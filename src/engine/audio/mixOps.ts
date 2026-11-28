@@ -24,7 +24,7 @@ import { audioProjectToJson, parseAudioProject } from "./project/format";
 import { coreSectionOf } from "./project/runtimeView";
 import type { AudioProject } from "./project/types";
 import { LIVE_KEYS, audioSection, withLiveKeys } from "./audioSection";
-import { deepEqual } from "./deepEqual";
+import { deepEqual } from "../core/deepEqual";
 import { uniqueName } from "../core/uniqueName";
 import {
   BED_PRIORITY_LIMITS, BUS_BEDS, DEFAULT_BED_PRIORITY, DEFAULT_LOUDNESS_TARGETS, EFFECT_TYPES, MAX_LOUDNESS_BUSES,

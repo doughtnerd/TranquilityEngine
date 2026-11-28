@@ -10,6 +10,7 @@
  * transform, and the drawing layer draws that chain.
  */
 import { Color } from "../core/math";
+import { tidy } from "../core/tidy";
 
 /** The filter fields (every `UIElement` has them). */
 export interface UIFilterFields {
@@ -118,8 +119,8 @@ export function transformFilterSteps(steps: readonly UIFilterStep[], linear: rea
   });
 }
 
-const px = (n: number) => `${Math.round(n * 1000) / 1000}px`;
-const rgba = (c: Color) => `rgba(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)}, ${Math.round(c.a * 1000) / 1000})`;
+const px = (n: number) => `${tidy(n, 3)}px`;
+const rgba = (c: Color) => `rgba(${Math.round(c.r * 255)}, ${Math.round(c.g * 255)}, ${Math.round(c.b * 255)}, ${tidy(c.a, 3)})`;
 
 /** Steps as CSS `filter` text (what `CanvasRenderingContext2D.filter` takes); "none" when empty. */
 export function filterText(steps: readonly UIFilterStep[]): string {
@@ -130,11 +131,11 @@ export function filterText(steps: readonly UIFilterStep[]): string {
         case "blur":
           return `blur(${px(s.radius)})`;
         case "hue-rotate":
-          return `hue-rotate(${Math.round(s.degrees * 1000) / 1000}deg)`;
+          return `hue-rotate(${tidy(s.degrees, 3)}deg)`;
         case "drop-shadow":
           return `drop-shadow(${px(s.x)} ${px(s.y)} ${px(s.blur)} ${rgba(s.color)})`;
         default:
-          return `${s.kind}(${Math.round(s.amount * 1e4) / 1e4})`;
+          return `${s.kind}(${tidy(s.amount, 4)})`;
       }
     })
     .join(" ");

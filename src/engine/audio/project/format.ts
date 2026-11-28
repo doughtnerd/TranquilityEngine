@@ -33,6 +33,7 @@ import {
   AUDIO_PROJECT_FORMAT, type AudioEngineSettings, type AudioProject, type AudioProjectParse, type Bus, type ConditionOp,
   type DuckingRule, type MixAutomation, type Return, type Send, type Snapshot, type SnapshotCondition, type SnapshotStart, type Vca,
 } from "./types";
+import { deepEqual } from "../../core/deepEqual";
 
 /** Moved to the runtime's views (`runtimeView.ts`); re-exported for the Studio's mix edits. */
 export { reverbSendOf, vcaOffsetDb } from "./runtimeView";
@@ -601,7 +602,7 @@ function settingsToJson(s: AudioEngineSettings): Record<string, unknown> {
   for (const [k, v] of Object.entries(pruned)) {
     if (v === undefined) continue;
     const d = k === "occlusion" ? defaultPruned : defaults[k];
-    if (JSON.stringify(v) !== JSON.stringify(d)) out[k] = structuredClone(v);
+    if (!deepEqual(v, d)) out[k] = structuredClone(v);
   }
   return out;
 }

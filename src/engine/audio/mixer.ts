@@ -48,6 +48,7 @@ import { coreSectionOf, coreShown, sectionReturnsOf, sendLevelOf, vcaOffsetDb } 
 import { SnapshotPlayer } from "./project/snapshotPlayer";
 import { valueOf, type ResolvedMix } from "./project/snapshots";
 import type { AudioProject, Bus as ProjectBus, Return } from "./project/types";
+import { deepEqual } from "../core/deepEqual";
 
 /** What a backend applies for one bus. */
 export interface ResolvedBus {
@@ -664,7 +665,7 @@ export class Mixer {
     this.settings.buses.forEach((b, i) => {
       const pb = next.buses.find((x) => x.name === b.name);
       const sends = pb ? pb.sends.filter((x) => this.returnSet.has(x.to)).map((x) => ({ to: x.to, level: sendLevelOf(x.levelDb) })) : [];
-      if (JSON.stringify(sends) === JSON.stringify(b.sends ?? [])) return;
+      if (deepEqual(sends, b.sends ?? [])) return;
       const { sends: _drop, ...rest } = b;
       const nb: BusSettings = sends.length > 0 ? { ...rest, sends } : rest;
       (buses ??= [...this.settings.buses])[i] = nb;
@@ -1091,13 +1092,13 @@ export class Mixer {
         for (const [p, v] of Object.entries(over)) params[p] = v.value;
         // The authored shape stays (a legacy filter or compressor stays legacy while an override moves it).
         const live: BusEffect = e.type === "fx" ? { ...e, params, held: Object.keys(over) } : toBusEffect({ ...ne, params }, []);
-        if (JSON.stringify(live) === JSON.stringify(e)) return e;
+        if (deepEqual(live, e)) return e;
         moved = true;
         return live;
       });
       const prev = s.effects;
       if (!moved) s.effects = base;
-      else if (prev.length === out.length && prev.every((e, i) => JSON.stringify(e) === JSON.stringify(out[i]))) s.effects = prev;
+      else if (prev.length === out.length && prev.every((e, i) => deepEqual(e, out[i]))) s.effects = prev;
       else s.effects = out;
     }
   }

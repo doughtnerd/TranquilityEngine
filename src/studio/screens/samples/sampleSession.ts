@@ -4,7 +4,7 @@
 // screen reads it: peaks (on the shared decoder worker), decoded PCM for the loudness measure, the loop seam and zero
 // crossings, and the WAV's chunks for the file diff, merge and Write to file.
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
-import { deepEqual } from "../../../engine/audio/deepEqual";
+import { deepEqual } from "../../../engine/core/deepEqual";
 import { audioSection } from "../../../engine/audio/audioSection";
 import { measureLoudness, type LoudnessMeasure } from "../../../engine/audio/loudness/integrated";
 import { defaultSampleEdits, derivedSampleToJson, parseDerivedSample, resolveSampleEdits, sampleEditsFromSidecar } from "../../../engine/audio/sample/format";
