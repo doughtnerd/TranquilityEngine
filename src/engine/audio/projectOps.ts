@@ -22,6 +22,7 @@ import { audioProjectToJson, MIX_LIMITS, parseAudioProject } from "./project/for
 import { clampDb } from "./project/gain";
 import type { AudioProject, Return, Snapshot, Vca } from "./project/types";
 import { parseOcclusionCurves, sameOcclusionCurves, type OcclusionCurves } from "./occlusionCurves";
+import { deepEqual } from "../core/deepEqual";
 
 export type ProjectMixOp =
   | { op: "setMute"; name: string; value: boolean }
@@ -252,8 +253,6 @@ export function invertProjectOp(op: ProjectMixOp, before: AudioProject): Project
   }
 }
 
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
 /**
  * The project ops that move `before`'s returns, VCAs, sends, return mutes and snapshots to `after`'s, in an order that
  * applies (returns before the sends to them, sends removed before their return). Renames show as a removal and an
@@ -272,7 +271,7 @@ export function diffProjectOps(before: AudioProject, after: AudioProject): Proje
   for (const r of before.returns) if (!afterReturns.has(r.name)) ops.push({ op: "setReturn", name: r.name, ret: null });
   for (const r of after.returns) {
     const was = returnOf(before, r.name);
-    if (!was || !same(was, r)) ops.push({ op: "setReturn", name: r.name, ret: structuredClone(r) });
+    if (!was || !deepEqual(was, r)) ops.push({ op: "setReturn", name: r.name, ret: structuredClone(r) });
   }
   for (const b of after.buses) {
     const was = busOf(before, b.name);
@@ -285,13 +284,13 @@ export function diffProjectOps(before: AudioProject, after: AudioProject): Proje
   for (const v of before.vcas) if (!afterVcas.has(v.name)) ops.push({ op: "setVca", name: v.name, vca: null });
   for (const v of after.vcas) {
     const was = before.vcas.find((x) => x.name === v.name);
-    if (!was || !same(was, v)) ops.push({ op: "setVca", name: v.name, vca: structuredClone(v) });
+    if (!was || !deepEqual(was, v)) ops.push({ op: "setVca", name: v.name, vca: structuredClone(v) });
   }
   const afterSnaps = new Set(after.snapshots.map((s) => s.name));
   for (const s of before.snapshots) if (!afterSnaps.has(s.name)) ops.push({ op: "setSnapshotDef", name: s.name, snapshot: null });
   for (const s of after.snapshots) {
     const was = before.snapshots.find((x) => x.name === s.name);
-    if (!was || !same(was, s)) ops.push({ op: "setSnapshotDef", name: s.name, snapshot: structuredClone(s) });
+    if (!was || !deepEqual(was, s)) ops.push({ op: "setSnapshotDef", name: s.name, snapshot: structuredClone(s) });
   }
   const curves = after.settings.occlusion.curves;
   if (!sameOcclusionCurves(before.settings.occlusion.curves, curves)) ops.push({ op: "setOcclusionCurves", curves: curves ? structuredClone(curves) : null });

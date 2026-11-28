@@ -10,7 +10,7 @@
  */
 import { fnv1aUtf16, hex32 } from "../../core/hash";
 import { colourNoteJson, readColourNote } from "../markColour";
-import { deepEqual } from "../deepEqual";
+import { deepEqual } from "../../core/deepEqual";
 import { parseMeter } from "../meter";
 import { effectsToJson, parseEffects } from "../effects/catalogue";
 import { curveToJson, IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../lenientRead";

@@ -31,6 +31,13 @@ describe("gizmo math: world pose → local Transform values", () => {
     expect(pose.scale).toEqual([1, 1, 1]);
   });
 
+  it("writes a half turn as one quaternion whichever way it was reached (ADR 0484)", () => {
+    const one = new Vector3(1, 1, 1);
+    const ccw = localPoseFromWorld(null, new Vector3(), quat(180), one), cw = localPoseFromWorld(null, new Vector3(), quat(-180), one);
+    expect(cw.rotation).toEqual(ccw.rotation);
+    expect(ccw.rotation).toEqual([0, 0, 1, 0]);
+  });
+
   it("cleans float noise and negative zero", () => {
     const pose = localPoseFromWorld(null, new Vector3(0.1 + 0.2, -0, 0), new Quaternion(), new Vector3(1, 1, 1));
     expect(pose.position).toEqual([0.3, 0, 0]);

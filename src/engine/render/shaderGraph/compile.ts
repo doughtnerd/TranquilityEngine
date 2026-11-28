@@ -16,6 +16,7 @@ import { keywordConstant, keywordConstantsWgsl, type ShaderKeyword } from "../..
 import { OUTPUT_NODE_TYPE, portRef, splitPortRef, type GraphNode, type GraphPropertyType, type GraphValue, type InputValue, type ShaderGraph } from "../../scene/shaderGraph";
 import { HELPER_DEPS, HELPERS_WGSL, OUTPUT_INPUTS, PORT_SIZE, canConnectTypes, nodeDef, nodePorts, resolveSubGraph, type Builtin, type EmitContext, type HelperName, type PortDef, type ShaderStage, type ValueType } from "./nodes";
 import { BUILTINS_WGSL, FACE_NORMAL_WGSL, SHARED_UNIFORM_EXPR, sampleWgsl, textureDeclarationsWgsl, usedVaryings, varyingDeclarationsWgsl, varyingsWgsl, wgslType } from "./wgsl";
+import { deepEqual } from "../../core/deepEqual";
 
 /** Uniforms every compiled graph may read (in the material's uniform buffer); the backend owns their values. */
 export const SHARED_UNIFORMS = { time: "uMycoTime", resolution: "uMycoResolution" } as const;
@@ -634,7 +635,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
       const used = (id: PhysicalInput) => {
         if (connected(id)) return true;
         const v = output.inputs?.[id], d = port(id).default;
-        return v !== undefined && JSON.stringify(v) !== JSON.stringify(d) && (Array.isArray(v) ? v.some((x) => x !== 0) || id !== "sheenColor" : true);
+        return v !== undefined && !deepEqual(v, d) && (Array.isArray(v) ? v.some((x) => x !== 0) || id !== "sheenColor" : true);
       };
       physical = {};
       const add = (id: PhysicalInput) => (physical![id] = fragment.surface(output, port(id)));

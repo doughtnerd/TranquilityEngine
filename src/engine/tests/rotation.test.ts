@@ -247,6 +247,15 @@ describe("scene format 3: quaternion rotations (ADR 0163)", () => {
     expect(plain.nodes.map((n) => n.components![0].data!.rotation)).toEqual([[0, 0, 0, 1], "text"]);
   });
 
+  it("writes a half turn as one quaternion whichever sign it was turned with (ADR 0484)", () => {
+    const node = (id: string, rotation: unknown) => ({ id, components: [{ type: "engine.Transform", data: { rotation } }] });
+    const rot = (f: SceneFile) => f.nodes.map((n) => n.components![0].data!.rotation);
+    expect(rot(migrateRotationsToQuaternions({ format: "myco.scene@2", nodes: [node("a", 180), node("b", -180)] }))).toEqual([[0, 0, 1, 0], [0, 0, 1, 0]]);
+    // Through the mirror (format 4) too: a half turn about x keeps x positive once its sign flips.
+    const out = migrateSceneFile({ format: "myco.scene@2", nodes: [node("a", [180, 0, 0]), node("b", [-180, 0, 0])] });
+    expect(rot(out)).toEqual([[1, 0, 0, 0], [1, 0, 0, 0]]);
+  });
+
   it("loads a version 2 scene mirrored into Unity's coordinates", async () => {
     await Engine.create({ headless: true, assets: Assets.fromObject({ "old.json": v2, "p.json": { format: "myco.scene@5", nodes: [{ id: "r" }] } }) });
     const scene = await SceneManager.load("old.json");

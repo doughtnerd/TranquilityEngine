@@ -18,6 +18,7 @@ import { linearToSrgb, srgbToLinear } from "../../core/colorSpace";
 import { Color } from "../../core/math";
 import { interpolateAffine, matrixText, parseMatrixText } from "../transform2d";
 import { parseDimension } from "../document/cssNumbers";
+import { tidy } from "../../core/tidy";
 
 /** What kind of value a field holds, for animating it. */
 export type AnimatedKind = "number" | "length" | "color" | "matrix" | "discrete";
@@ -58,10 +59,7 @@ export interface AnimatedPair {
 
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 /** Lengths write back without float noise. */
-const tidy = (n: number) => {
-  const r = Math.round(n * 1e4) / 1e4;
-  return Object.is(r, -0) ? 0 : r;
-};
+const tidyLength = (n: number) => tidy(n, 4);
 
 /** A matrix field's value as a map (null: none or the identity); undefined when it isn't one. */
 function matrixOf(v: unknown): ReturnType<typeof parseMatrixText> | undefined {
@@ -104,7 +102,7 @@ export function animatedPair(field: string, kind: AnimatedKind, a: unknown, b: u
       const x = lengthOf(a), y = lengthOf(b);
       if (!x || !y || x.pct !== y.pct) return discrete(a, b);
       const pct = x.pct;
-      return { width: 1, from: [x.n], to: [y.n], discrete: false, decode: (f, at) => (pct ? `${tidy(f[at])}%` : String(tidy(f[at]))) };
+      return { width: 1, from: [x.n], to: [y.n], discrete: false, decode: (f, at) => (pct ? `${tidyLength(f[at])}%` : String(tidyLength(f[at]))) };
     }
     case "color": {
       const ca = a instanceof Color ? a : null, cb = b instanceof Color ? b : null;

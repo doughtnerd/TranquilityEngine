@@ -31,11 +31,10 @@ import { levelDbOf } from "./gain";
 import { OPEN_CUTOFF, isCarrier, msOf, paramsOf, updatedParams } from "./legacyEffects";
 import { coreBusEffect, coreShown } from "./runtimeView";
 import type { AudioEngineSettings, AudioProject, Bus, DuckingRule, MixAutomation, Return, Snapshot } from "./types";
+import { deepEqual } from "../../core/deepEqual";
 
 /** The name the migration gives the return that replaces the old shared reverb. */
 export const REVERB_RETURN = "Reverb";
-
-const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 function newSnapshot(name: string): Snapshot {
   return { name, folder: "", start: { kind: "code" }, fadeInMs: DEFAULT_SNAPSHOT_FADE_MS, fadeOutMs: DEFAULT_SNAPSHOT_FADE_MS, holdMs: 0, priority: DEFAULT_SNAPSHOT_PRIORITY, combine: "override", buses: {}, effects: {} };
@@ -259,7 +258,7 @@ export function mergeLegacyIntoProject(original: AudioProject, section: unknown)
   const expEngine = engineSettingsOf(expected) as unknown as Record<string, unknown>;
   const settings = out.settings as unknown as Record<string, unknown>;
   for (const k of new Set([...Object.keys(nextEngine), ...Object.keys(expEngine)])) {
-    if (k === "submixes" || k === "bedBeyond" || k === "dopplerAmount" || same(nextEngine[k], expEngine[k])) continue;
+    if (k === "submixes" || k === "bedBeyond" || k === "dopplerAmount" || deepEqual(nextEngine[k], expEngine[k])) continue;
     if (nextEngine[k] === undefined) delete settings[k];
     else settings[k] = structuredClone(nextEngine[k]);
   }
@@ -286,7 +285,7 @@ export function mergeLegacyIntoProject(original: AudioProject, section: unknown)
     const eb = expected.buses.find((b) => b.name === ret.name);
     if (nb.parent !== undefined && (!eb || nb.parent !== eb.parent)) ret.output = nb.parent;
     ret.mute = nb.mute;
-    if (!eb || !same(nonReverb(nb), nonReverb(eb))) ret.effects = mergeEffects(project, ret.name, project.returns.find((r) => r.name === ret.name)?.effects ?? [], nonReverb(eb), nonReverb(nb));
+    if (!eb || !deepEqual(nonReverb(nb), nonReverb(eb))) ret.effects = mergeEffects(project, ret.name, project.returns.find((r) => r.name === ret.name)?.effects ?? [], nonReverb(eb), nonReverb(nb));
     returnVolumes.push({ ret, nb, changed: !eb || nb.volume !== eb.volume });
     return [ret];
   });
@@ -303,9 +302,9 @@ export function mergeLegacyIntoProject(original: AudioProject, section: unknown)
     if (!eb || nb.maxVoices !== eb.maxVoices) bus.voiceLimit = nb.maxVoices ?? null;
     if (!eb || rootChanged || nb.bed !== eb.bed || nb.bedPriority !== eb.bedPriority) bus.bed = bedOf(next, nb.name, root);
     if (!eb || rootChanged || nb.meter !== eb.meter) bus.meter = root || nb.meter === "loudness";
-    if (!eb || !same(nonReverb(nb), nonReverb(eb))) bus.effects = mergeEffects(project, nb.name, ob?.effects ?? [], nonReverb(eb), nonReverb(nb));
+    if (!eb || !deepEqual(nonReverb(nb), nonReverb(eb))) bus.effects = mergeEffects(project, nb.name, ob?.effects ?? [], nonReverb(eb), nonReverb(nb));
     const nRev = nb.effects.find((e) => e.type === "reverb"), eRev = eb?.effects.find((e) => e.type === "reverb");
-    if (!eb || !same(nRev, eRev)) {
+    if (!eb || !deepEqual(nRev, eRev)) {
       const old = ob ? reverbSendOf(project, ob) : null;
       const index = old ? bus.sends.findIndex((s) => s.to === old.send.to) : bus.sends.length;
       const sends = bus.sends.filter((s) => s.to !== old?.send.to);
@@ -318,7 +317,7 @@ export function mergeLegacyIntoProject(original: AudioProject, section: unknown)
       bus.sends = sends;
     }
     // ADR 0344: the section's sends (linear levels) into returns; an unchanged level keeps its exact dB.
-    if (!eb || !same(nb.sends ?? [], eb.sends ?? [])) {
+    if (!eb || !deepEqual(nb.sends ?? [], eb.sends ?? [])) {
       const was = new Map((eb?.sends ?? []).map((s) => [s.to, s.level]));
       const fromSection = (nb.sends ?? []).filter((s) => isReturn(s.to)).map((s) => {
         const old = ob?.sends.find((x) => x.to === s.to);
@@ -356,13 +355,13 @@ export function mergeLegacyIntoProject(original: AudioProject, section: unknown)
     const os = project.snapshots.find((s) => s.name === ns.name);
     const es = expected.snapshots.find((s) => s.name === ns.name);
     const snap = os ? structuredClone(os) : newSnapshot(ns.name);
-    if (!es || !same(ns.volumes, es.volumes)) {
+    if (!es || !deepEqual(ns.volumes, es.volumes)) {
       const buses: Record<string, number> = {};
       for (const [k, v] of Object.entries(snap.buses)) if (!busNames.has(k) && !shownReturns.has(k)) buses[k] = v; // returns past the core's slots: the section can't name them
       for (const [k, v] of Object.entries(ns.volumes)) buses[k] = es && os && es.volumes[k] === v && os.buses[k] !== undefined ? os.buses[k] : levelDbOf(v);
       snap.buses = buses;
     }
-    if (!es || !same(ns.lowpass, es.lowpass)) {
+    if (!es || !deepEqual(ns.lowpass, es.lowpass)) {
       for (const k of new Set([...Object.keys(ns.lowpass), ...Object.keys(es?.lowpass ?? {})])) {
         if (es && ns.lowpass[k] === es.lowpass[k]) continue;
         const bus = out.buses.find((b) => b.name === k) ?? out.returns.find((r) => r.name === k && shownReturns.has(r.name));
@@ -385,7 +384,7 @@ export function mergeLegacyIntoProject(original: AudioProject, section: unknown)
   });
 
   // Ducking: rules have no names, so they pair by position among the ones the view shows.
-  if (!same(next.ducking, expected.ducking)) {
+  if (!deepEqual(next.ducking, expected.ducking)) {
     const shown = project.ducking.filter((d) => showsRule(project, d));
     const update = (d: DuckingRule, n: RuntimeDuckingRule, e: RuntimeDuckingRule): DuckingRule => {
       const r = { ...d, target: n.target, trigger: n.trigger, mode: n.mode ?? d.mode };
@@ -402,7 +401,7 @@ export function mergeLegacyIntoProject(original: AudioProject, section: unknown)
   }
 
   // Automation: the same pairing.
-  if (!same(next.automation, expected.automation)) {
+  if (!deepEqual(next.automation, expected.automation)) {
     const shown = project.automation.filter((a) => showsAutomation(project, a));
     const fresh = (n: BusAutomation): MixAutomation | null => {
       if (n.target === "volume") return { on: n.bus, target: "volume", parameter: n.parameter, curve: curveToDb(n.curve), bypass: false };
@@ -415,7 +414,7 @@ export function mergeLegacyIntoProject(original: AudioProject, section: unknown)
     };
     const update = (a: MixAutomation, n: BusAutomation, e: BusAutomation): MixAutomation | null => {
       if (n.bus !== e.bus || n.target !== e.target || n.effect !== e.effect || n.param !== e.param || n.to !== e.to) return fresh(n);
-      const curve = same(n.curve, e.curve) ? structuredClone(a.curve) : n.target === "volume" ? curveToDb(n.curve) : n.log ? fromLog2Curve(n.curve) : (structuredClone(n.curve) as CurveKey[]);
+      const curve = deepEqual(n.curve, e.curve) ? structuredClone(a.curve) : n.target === "volume" ? curveToDb(n.curve) : n.log ? fromLog2Curve(n.curve) : (structuredClone(n.curve) as CurveKey[]);
       return { ...structuredClone(a), parameter: n.parameter, curve };
     };
     const list = shown.length === expected.automation.length && shown.length === next.automation.length
@@ -424,7 +423,7 @@ export function mergeLegacyIntoProject(original: AudioProject, section: unknown)
     out.automation = list.filter((a): a is MixAutomation => a !== null);
   }
 
-  if (!same(next.parameters, expected.parameters)) out.parameters = structuredClone(next.parameters);
+  if (!deepEqual(next.parameters, expected.parameters)) out.parameters = structuredClone(next.parameters);
   out.loudness = { targets: structuredClone(next.loudnessTargets ?? DEFAULT_LOUDNESS_TARGETS.map((t) => ({ ...t }))), resetOnPlay: next.loudnessResetOnPlay !== false };
 
   // A carrier no longer named by any snapshot or automation goes: it is open (neutral), and the old shape never showed it.

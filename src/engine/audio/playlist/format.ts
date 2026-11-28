@@ -44,6 +44,7 @@ import { isLineKey } from "../localisation/lines/format";
 import { isEventName } from "../dialogue/format";
 import { generatorBodyToJson, parseGeneratorBody } from "../generators/format";
 import type { GeneratorBody } from "../generators/types";
+import { deepEqual } from "../../core/deepEqual";
 
 /** Voice-level types a sequence clip's chain runs although the instance level doesn't list them (ADR 0345, 0362). */
 const CLIP_VOICE_TYPES = ["gain", "envelope"] as const;
@@ -759,8 +760,6 @@ export function parsePlaylist(raw: unknown, path?: string): PlaylistParse {
 
 // --- write -----------------------------------------------------------------------------------------------------------
 
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
 function inputToJson(input: CurveInput): unknown {
   return typeof input === "string" ? input : { parameter: input.parameter };
 }
@@ -935,7 +934,7 @@ export function playlistBodyToJson(b: PlaylistBody): JsonRecord {
     if (v === null) return;
     const json = write(v as NonNullable<PlaylistBody[K]>);
     // The type's own block is left out when it is all defaults (the parse fills it back).
-    if (key in own && sameJson(json, write(own[key] as NonNullable<PlaylistBody[K]>))) return;
+    if (key in own && deepEqual(json, write(own[key] as NonNullable<PlaylistBody[K]>))) return;
     out[key] = json;
   };
   block("queue", (q) => ({
