@@ -23,6 +23,7 @@
 // ships as Vorbis (D56); ADPCM has no loose container (D56, this module's choice): a loose sound set to ADPCM, or a
 // packaged `stream` one, ships as Vorbis with a note; inside a package ADPCM entries carry their facts in the TOC.
 import { shippedCodec } from "../engine/audio/encoding/defaults";
+import { sha256Hex } from "../engine/core/hash";
 import { defaultEncodingConfig, parseSidecarEncoding } from "../engine/audio/encoding/format";
 import { originLabel, resolveEncoding, type EncodingFile, type EncodingSubject } from "../engine/audio/encoding/resolve";
 import { ENCODING_KEYS, type EncodingConfig, type EncodingKey, type EncodingResolution, type LoadMode, type ResolvedEncoding, type ShippedCodec } from "../engine/audio/encoding/types";
@@ -237,8 +238,6 @@ export interface AudioCacheStore {
 /** A store that keeps nothing (every lookup misses). */
 export const NO_AUDIO_CACHE: AudioCacheStore = { read: async () => null, write: async () => undefined };
 
-const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
-
 /**
  * The cache key of converting `input` (the source's or the render's bytes) with `settings` (the resolved settings and
  * what they ship as): SHA-256 of the encoder's version, the settings as canonical JSON and the bytes, 64 hex digits.
@@ -249,7 +248,7 @@ export async function audioCacheKey(input: Uint8Array, settings: ResolvedEncodin
   const all = new Uint8Array(head.length + input.length);
   all.set(head, 0);
   all.set(input, head.length);
-  return hex(await crypto.subtle.digest("SHA-256", all));
+  return sha256Hex(all);
 }
 
 /** A converted sound's facts, cached beside its bytes as `<key>.json`. */

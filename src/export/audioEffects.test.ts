@@ -84,6 +84,21 @@ describe("plugin audio effects in a build (the tremolo sample)", () => {
     expect(fake.effectPlugins!.registrations.map((r) => [r.plugin, r.module, r.effects.map((e) => e.spec.type)])).toEqual([["example.tremolo", "dsp", ["example.tremolo"]]]);
   });
 
+  it("the player runs the module on a page without crypto.subtle (plain http, as `serve.mjs --debug-lan` serves it)", async () => {
+    const { file, manifest } = await exportSample();
+    const read = async (path: string) => (file(path) as Uint8Array | undefined) ?? null;
+    vi.stubGlobal("crypto", { getRandomValues: globalThis.crypto.getRandomValues.bind(globalThis.crypto) });
+    try {
+      const fake = makeFakeBackend();
+      setAudioBackend(fake);
+      expect(await registerBuildAudioEffects(manifest.audioEffects, read)).toEqual([]);
+      await new Promise((r) => setTimeout(r, 0));
+      expect(fake.effectPlugins!.registrations.map((r) => [r.plugin, r.module])).toEqual([["example.tremolo", "dsp"]]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("the player refuses a module whose bytes aren't the build's (its effects pass through), and an entry that isn't one", async () => {
     const { manifest } = await exportSample();
     const fake = makeFakeBackend();

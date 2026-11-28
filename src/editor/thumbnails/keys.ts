@@ -1,10 +1,11 @@
 // Asset thumbnails (ADR 0061): which assets get a rendered preview, what each preview depends on
 // (an asset's dependencies from the asset reference module, ADR 0148, followed transitively, plus
-// import settings sidecars), and the content key that names its cached file. Pure apart from
-// hashing (WebCrypto), so the rules are unit-tested.
+// import settings sidecars), and the content key that names its cached file (the engine's
+// `contentHash`). Pure, so the rules are unit-tested.
 import { previewOf, type PreviewKind } from "../assetKindLookup";
 import { sidecarPath } from "../../engine/scene/importSettings";
 import { assetDependencies, type ReferenceSource } from "../assetReferences";
+import { contentHash } from "../../engine/core/hash";
 
 export type { PreviewKind };
 
@@ -47,21 +48,8 @@ export function previewDependencies(path: string, source: DependencySource): str
  * hashed, so a renamed asset keeps its key, and the same files give the same key on any machine.
  */
 export async function contentKey(kind: PreviewKind, asset: Uint8Array, dependencies: readonly Uint8Array[]): Promise<string> {
-  const header = new TextEncoder().encode(`myco-thumbnail/${THUMBNAIL_FORMAT}/${kind}`);
-  const parts = [header, asset, ...dependencies];
   // Each part is length-prefixed, so ["ab", "c"] and ["a", "bc"] hash differently.
-  let total = 0;
-  for (const p of parts) total += 4 + p.length;
-  const buf = new Uint8Array(total);
-  const view = new DataView(buf.buffer);
-  let at = 0;
-  for (const p of parts) {
-    view.setUint32(at, p.length);
-    buf.set(p, at + 4);
-    at += 4 + p.length;
-  }
-  const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", buf));
-  return [...digest.slice(0, 10)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  return contentHash([`myco-thumbnail/${THUMBNAIL_FORMAT}/${kind}`, asset, ...dependencies], 20);
 }
 
 /** A cache file's key, or null for files that aren't thumbnails (`<20 hex>.<ext>`). */

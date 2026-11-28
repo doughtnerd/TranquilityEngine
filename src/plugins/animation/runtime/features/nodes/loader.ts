@@ -16,6 +16,7 @@
 //   handle bound to the module in the host the core calls (`./host.ts`).
 //
 // Every failure is one warning; the graph's plugin nodes then pass their input through. Internal to the animation plugin.
+import { sha256Hex } from "../../../../../engine/core/hash";
 import { registerPluginNodeModule } from "../../../../../engine/animation/graphNodes/plugin";
 import { parseAnimationNodes, NODE_FUEL } from "../../../../../engine/animation/pluginNodes";
 import { Assets, fetchAssetBytes } from "../../../../../engine/scene/Assets";
@@ -59,11 +60,6 @@ export function setNodeModuleMeter(fn: NodeModuleMeter | null): void {
   meter = fn;
 }
 
-async function contentHash(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 /** `bytes` metered (as they are when they already are), or why not. */
 async function meteredBytes(bytes: Uint8Array): Promise<{ readonly bytes: Uint8Array } | { readonly error: string }> {
   try {
@@ -73,7 +69,7 @@ async function meteredBytes(bytes: Uint8Array): Promise<{ readonly bytes: Uint8A
   }
   const pass = meter;
   if (!pass) return { error: "it isn't metered: export the game (exports meter node modules) or run it in the editor" };
-  const key = await contentHash(bytes);
+  const key = await sha256Hex(bytes);
   let pending = metered.get(key);
   if (!pending) {
     pending = pass(bytes);

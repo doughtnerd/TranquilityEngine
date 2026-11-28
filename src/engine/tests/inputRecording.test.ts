@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import type { DeviceEventSink } from "../input/devices";
 import { loadInputMapping } from "../input/mapping";
-import { fromHex, parseInputRecording, startInputRecording, tapNativeBatch, toHex, type InputRecording } from "../input/recording";
+import { bytesToHex, hexToBytes } from "../core/hash";
+import { parseInputRecording, startInputRecording, tapNativeBatch, type InputRecording } from "../input/recording";
 import { replayInputRecording } from "../input/replay";
 import { applyNativeBatch, type NativeGamepadEvent } from "../input/tauriGamepads";
 import { webGamepads } from "../input/webGamepads";
@@ -236,20 +237,30 @@ describe("input recording (recording.ts)", () => {
     expect(recording).toMatchObject({ format: "myco-input-recording", version: 1, web: { platform: "linux" }, native: { pads: [nativeConnect] } });
     const [ds, sw] = recording.hid;
     expect(ds).toMatchObject({ name: "DualSense Wireless Controller", vendor: 0x054c, product: 0x0ce6, at: 0, collections: [{ outputReports: [{ reportId: 0x02 }] }] });
-    expect(ds.features).toEqual([{ report: 0x05, data: toHex(sonyCalibration()) }]);
+    expect(ds.features).toEqual([{ report: 0x05, data: bytesToHex(sonyCalibration()) }]);
     // The Switch's handshake and subcommands, each with its reply.
     expect(sw.setup.filter((s) => s.t === "out").length).toBeGreaterThanOrEqual(10);
     expect(sw.setup.filter((s) => s.t === "in" && s.report === 0x21).length).toBeGreaterThanOrEqual(6);
     const kinds = recording.events.map((e) => ("hid" in e ? `hid${e.hid}:${e.report}` : "native" in e ? `native${e.native.length}` : `web${e.web.length}`));
     expect(kinds).toEqual(["hid0:1", "hid1:48", "web1", "native2", "hid0:1", "web1", "native1"]);
     const first = recording.events[0];
-    expect("hid" in first && fromHex(first.data)).toEqual(dualSenseReport(true));
+    expect("hid" in first && hexToBytes(first.data)).toEqual(dualSenseReport(true));
     expect(recording.events.every((e, i, all) => e.time >= 0 && (i === 0 || e.time >= all[i - 1].time))).toBe(true);
   });
 
   it("refuses a file that isn't a recording, or a later version", () => {
     expect(() => parseInputRecording({ format: "something" })).toThrow(/Not an input recording/);
     expect(() => parseInputRecording({ format: "myco-input-recording", version: 2, events: [], hid: [] })).toThrow(/version 2/);
+  });
+
+  it("refuses a recording whose report data isn't hex, instead of replaying guessed bytes", async () => {
+    const { recording } = await recordSession();
+    const withEvent = (data: string) => ({ ...recording, events: [{ time: 0, hid: 0, report: 1, data }, ...recording.events] });
+    expect(() => parseInputRecording(withEvent("zz"))).toThrow(/event 0 hold data that isn't hex/);
+    expect(() => parseInputRecording(withEvent("abc"))).toThrow(/isn't hex/);
+    const [ds, ...rest] = recording.hid;
+    expect(() => parseInputRecording({ ...recording, hid: [{ ...ds, features: [{ report: 5, data: "0g" }] }, ...rest] })).toThrow(/HID device 0's feature reports/);
+    expect(() => replayInputRecording(withEvent("zz"), {} as DeviceEventSink)).toThrow(/isn't hex/);
   });
 });
 

@@ -4,6 +4,7 @@
 // pass through, data kept). The build writer then reads each module's bytes (`withAudioEffects`), hashes them and writes
 // `game.json`'s `audioEffects`, which the player registers before the Engine starts.
 import type { OfflineEffectHost } from "../engine/audio/sample/offlinePlugins";
+import { sha256Hex } from "../engine/core/hash";
 import { offlineHostOf, type OfflineModuleFile } from "../plugins/audio/runtime/effectPlugins/offline";
 import { pluginModulePath, type FoundPlugin } from "../plugins/thirdParty";
 import { DEPS_DIR } from "../projectCode/buildTarget";
@@ -46,7 +47,6 @@ export function planAudioEffects(plugins: readonly FoundPlugin[], enabled: Reado
   return { modules, leaveOut };
 }
 
-const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
 const encoder = new TextEncoder();
 
 /**
@@ -75,7 +75,7 @@ export async function withAudioEffects(
       log(`${source}: the plugin ${entry.plugin}'s audio module ${entry.module} couldn't be read (${(err as Error)?.message ?? err}); its effects pass audio through in the game.`);
       continue;
     }
-    const hash = hex(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
+    const hash = await sha256Hex(bytes);
     if (!entry.url.startsWith(`${PROJECT_DIR}/`)) binaries.set(entry.url, bytes); // an npm plugin's: not a project file
     entries.push({ ...entry, hash });
     files.push({ plugin: entry.plugin, version: entry.version, module: entry.module, memoryMB: entry.memoryMB, effects: entry.effects, bytes });

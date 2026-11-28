@@ -1,5 +1,6 @@
 // Thin typed wrapper over `myco_audio_decode.wasm` (ABI in the header of native/audio/crates/audio-decode/src/lib.rs).
 // The module exports its memory and every call that allocates may grow it, so views are made per use.
+import { bytesToHex } from "../../../../engine/core/hash";
 import { IR_GENERATED } from "../reverbPresets";
 
 /** A decoder failure: `code` is the ABI's negative `ERR_*` (0 for a failure of this wrapper), `message` the decoder's text. */
@@ -81,8 +82,6 @@ export const DECODER_ABI_MINOR = 6;
 /** Size of the info record `myco_decode_info` writes (ABI 1.1; 1.0 wrote 32 bytes without the loop fields). */
 const INFO_BYTES = 40;
 
-const hex = (bytes: Uint8Array) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-
 export class DecoderWasm {
   private x: Exports;
   private constructor(
@@ -118,7 +117,7 @@ export class DecoderWasm {
   private static instantiate(module: WebAssembly.Module): { instance: Exports; abiVersion: number; sourceHash: string } {
     const instance = new WebAssembly.Instance(module, {}).exports as unknown as Exports;
     const abiVersion = instance.myco_decode_abi_version() >>> 0;
-    const sourceHash = hex(new Uint8Array(instance.memory.buffer, instance.myco_decode_source_hash(), 16));
+    const sourceHash = bytesToHex(new Uint8Array(instance.memory.buffer, instance.myco_decode_source_hash(), 16));
     return { instance, abiVersion, sourceHash };
   }
 

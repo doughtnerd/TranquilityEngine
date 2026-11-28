@@ -23,7 +23,7 @@
  *
  * The bake reads and writes only through its `BakeHost`; no plugin, no DOM.
  */
-import { sha256Hex } from "../../localisation/textHash";
+import { sha256HexSync } from "../../core/hash";
 import { defaultImportSettings, formatImportSettings, sidecarPath, type ImportSettings } from "../../scene/importSettings";
 import { defaultEntryUse, emptyPlaylistBody, formatPlaylist } from "../playlist/format";
 import type { EmbeddedEntry, SampleEntry } from "../playlist/types";
@@ -120,7 +120,7 @@ export type BakeResult =
   | { readonly refused: string };
 
 /** The SHA-256 (hex) of `body`'s `generatorPatchText`: what `generated.hash` holds. */
-export const generatorPatchHash = (body: GeneratorBody): string => sha256Hex(new TextEncoder().encode(generatorPatchText(body)));
+export const generatorPatchHash = (body: GeneratorBody): string => sha256HexSync(new TextEncoder().encode(generatorPatchText(body)));
 
 /**
  * True when a baked sample's sidecar says it came from a patch other than `generator` (the "out of date" badge). A
