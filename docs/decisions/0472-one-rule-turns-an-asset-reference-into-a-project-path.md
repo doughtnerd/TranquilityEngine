@@ -1,4 +1,4 @@
-# 0459. One rule turns an asset reference into a project path
+# 0472. One rule turns an asset reference into a project path
 
 - **Status:** Accepted
 - **Date:** 2026-11-28

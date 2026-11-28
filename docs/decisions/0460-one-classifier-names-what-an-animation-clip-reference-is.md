@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0371, 0372, 0459
+- **Related:** 0371, 0372, 0472
 
 ## Context
 
@@ -29,7 +29,7 @@ We will classify clip references in one function, next to `isClipSource` and `mo
 clipRefKind(ref): "source" | "timeline" | "compiled" | "model" | null
 ```
 
-- It ignores letter case, and it reads the reference through `normalizeAssetPath` (ADR 0459).
+- It ignores letter case, and it reads the reference through `normalizeAssetPath` (ADR 0472).
 - A model sub-asset (`#Anim/<name>`) is checked first.
 - `isClipSource` is now `kind === "source" || kind === "model"`.
 - All ten places call `clipRefKind`. None of them tests suffixes itself any more.

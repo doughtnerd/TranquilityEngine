@@ -4,7 +4,7 @@
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0013, 0077, 0088, 0394, 0423, 0454, 0459
+- **Related:** 0013, 0077, 0088, 0394, 0423, 0454, 0472
 
 ## Context
 

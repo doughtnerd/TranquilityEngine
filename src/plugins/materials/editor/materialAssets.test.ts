@@ -92,7 +92,7 @@ describe("material keywords and instancing (ADR 0106)", () => {
   });
 });
 
-describe("materialShaderFile (ADR 0459)", () => {
+describe("materialShaderFile (ADR 0472)", () => {
   it("names the project file however the reference is written, so a ./ form isn't reported missing", () => {
     for (const shader of ["asset:shaders/a.shadergraph.json", "asset:./shaders/a.shadergraph.json", "/shaders/a.shadergraph.json"]) {
       expect(materialShaderFile({ shader })).toBe("shaders/a.shadergraph.json");

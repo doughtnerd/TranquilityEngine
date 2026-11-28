@@ -1,4 +1,4 @@
-// ADR 0459: one rule turns an asset reference into a project path. The rule's forms, and a guard that no module
+// ADR 0472: one rule turns an asset reference into a project path. The rule's forms, and a guard that no module
 // outside `assetPath.ts` strips the `asset:` prefix by hand again (each copy decided on its own whether `./` and `/`
 // go too, so `asset:./x` named one file in one module and another in the next).
 import { readdirSync, readFileSync, statSync } from "node:fs";
@@ -38,7 +38,7 @@ function sources(dir: string, out: string[] = []): string[] {
   return out;
 }
 
-it("no module outside assetPath.ts strips `asset:` with its own regex (ADR 0459)", () => {
+it("no module outside assetPath.ts strips `asset:` with its own regex (ADR 0472)", () => {
   const copies = sources(SRC)
     .map((f) => relative(SRC, f).replaceAll("\\", "/"))
     .filter((f) => !ALLOWED.has(f) && !FROZEN.some((p) => f.startsWith(p)))

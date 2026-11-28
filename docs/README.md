@@ -441,7 +441,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0456](decisions/0456-the-audio-runtime-has-one-decibel-law-and-one-meter-reader.md) | The audio runtime has one decibel law (−60 dB is silence) and one meter reader | Accepted |
 | [0457](decisions/0457-the-codec-owns-how-field-types-travel-and-one-catalogue-owns-the-net-messages.md) | The codec owns how field types travel, and one catalogue owns the net messages a handshake lists | Accepted |
 | [0458](decisions/0458-one-mapping-shape-module-names-each-composites-parts-and-their-control-paths.md) | One mapping-shape module names each composite's parts and their control paths | Accepted |
-| [0459](decisions/0459-one-rule-turns-an-asset-reference-into-a-project-path.md) | One rule turns an asset reference into a project path | Accepted |
+| [0459](decisions/0459-water-surfaces-draw-wakes-in-their-shader-from-waterwake-components.md) | Water surfaces draw wakes in their own shader from WaterWake components on moving nodes; two modes (per-pixel trail, CPU height field) built for comparison | Proposed |
 | [0460](decisions/0460-one-classifier-names-what-an-animation-clip-reference-is.md) | One classifier names what an animation clip reference is | Accepted |
 | [0461](decisions/0461-one-colour-codec-hex-text-and-the-srgb-transfer-function.md) | One colour codec: hex text and the sRGB transfer function | Accepted |
 | [0462](decisions/0462-one-rule-picks-the-audio-listener.md) | One rule picks the audio listener | Accepted |
@@ -454,6 +454,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0469](decisions/0469-audio-data-files-read-numbers-and-curves-through-the-one-lenient-reader.md) | Audio data files read numbers and curves through the one lenient reader | Accepted |
 | [0470](decisions/0470-one-curve-cache-for-tween-backends-and-sequence-bytes-from-encodesequence.md) | One curve cache for tween backends, and sequence bytes from encodeSequence | Accepted |
 | [0471](decisions/0471-one-unreliable-sequence-for-transports-and-the-session-names-a-nodes-connection.md) | One unreliable sequence for transports, and the session names a node's connection | Accepted |
+| [0472](decisions/0472-one-rule-turns-an-asset-reference-into-a-project-path.md) | One rule turns an asset reference into a project path | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

@@ -1,5 +1,5 @@
 /**
- * How an asset reference string names a project path (ADR 0013, 0459): the one rule.
+ * How an asset reference string names a project path (ADR 0013, 0472): the one rule.
  *
  * A reference names a project path, written bare or with an `asset:` prefix and a leading `./` or `/`, all optional,
  * and may end in a `#sub-asset` (a sprite slice `images/sheet.png#walk_0`, ADR 0040; a model's clip

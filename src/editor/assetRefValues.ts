@@ -3,7 +3,7 @@
 //
 // A reference string names a project path, optionally with an `asset:` prefix and a leading `./`
 // or `/`, optionally followed by `#slice` (ADR 0040): `asset:images/sheet.png#walk_0`. The rule is the
-// engine's (`engine/scene/assetPath.ts`, ADR 0459); this module splits and rewrites references on it.
+// engine's (`engine/scene/assetPath.ts`, ADR 0472); this module splits and rewrites references on it.
 import { assetRefPrefix, normalizeAssetPath } from "../engine/scene/assetPath";
 import { REMOVE_FIELD, mapSceneFile } from "../engine/scene/sceneFileWalk";
 import { mapFieldNodeRefs } from "../engine/scene/nodeReferences";
