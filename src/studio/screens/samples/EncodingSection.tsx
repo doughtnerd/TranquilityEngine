@@ -7,7 +7,8 @@ import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { EncodingKey, EncodingSettings } from "../../../engine/audio/encoding/types";
 import { Chip } from "../../../editor/ui/Chip";
 import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
-import { figureText, formatBytes } from "../../encoding/estimate";
+import { formatBytes } from "../../../engine/core/byteSize";
+import { figureText } from "../../encoding/estimate";
 import { keyChoices, parseChoice, PLATFORM_LABELS, PLATFORM_OPTIONS, type EncodingRow, type PlatformReadout, type ProfileMatch } from "./encodingModel";
 
 /** Where an override goes: the chosen platform only, or every platform. */

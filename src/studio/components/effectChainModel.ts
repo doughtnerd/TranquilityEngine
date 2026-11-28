@@ -5,6 +5,7 @@
 // leaves its automation (`fx:<id>:<param>`) to the owner, which holds it.
 import { allowedAt, clampEffectParam, defaultEffect, effectParamSpec, effectSpec, effectTypesAt, pluginEffectNote, registeredPluginEffects } from "../../engine/audio/effects/catalogue";
 import type { Effect, EffectLevel, EffectType } from "../../engine/audio/effects/types";
+import { formatBytes } from "../../engine/core/byteSize";
 import type { EditResult } from "../../editor/sdk/editResult";
 import type { AudioPluginDebug, AudioPluginFaultReason } from "../../plugins/audio/runtime/debugTypes";
 import { formatParam } from "./parameterRowModel";
@@ -160,12 +161,6 @@ const FAULT_WORDS: Readonly<Record<AudioPluginFaultReason, string>> = {
   range: "output past ±64",
 };
 
-/** A byte count as the Studio shows memory ("64 KB", "1.0 MB"). */
-export function memoryText(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-  return `${Math.round(bytes / 1024)} KB`;
-}
-
 /** A health row's faults, most first ("over budget ×2, trapped ×1"), or "no faults". */
 export function faultsText(faults: Readonly<Record<AudioPluginFaultReason, number>>): string {
   const reasons = (Object.keys(FAULT_WORDS) as AudioPluginFaultReason[]).filter((r) => faults[r] > 0);
@@ -202,7 +197,7 @@ const STATE_WORDS: Readonly<Record<AudioPluginDebug["state"], string>> = { live:
 export function pluginHealthView(row: AudioPluginDebug, budget: number | null = pluginBudget(row.type)): PluginHealthView {
   const perFrame = Math.round(row.instructionsPerQuantum / QUANTUM_FRAMES / Math.max(1, row.inUse));
   const faults = faultsText(row.faults);
-  const memory = memoryText(row.memoryBytes);
+  const memory = formatBytes(row.memoryBytes);
   const state = STATE_WORDS[row.state];
   const instr = budget !== null ? `${perFrame} of ${budget} instructions per frame` : `${perFrame} instructions per frame`;
   const anyFault = Object.values(row.faults).some((n) => n > 0);

@@ -5,6 +5,8 @@
 // (the container's header and section table, `INFO`, `STRINGS`, `FEATURES`, `FRAMES`, `CLIPS`, `TAG_NAMES`, `TAGS`).
 // Lenient: bytes that aren't a pose database answer null. A pure library.
 
+import { formatBytes } from "../../../../engine/core/byteSize";
+
 const HEADER_LEN = 32;
 const ENTRY_LEN = 16;
 const NONE = 0xffffffff;
@@ -127,18 +129,11 @@ export function readPoseDbSummary(bytes: Uint8Array): PoseDbSummary | null {
   };
 }
 
-/** A byte count as "512 B", "12.4 KB" or "1.3 MB". */
-export function describeSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
-
 /** A summary as the lines the tool shows. */
 export function describeSummary(s: PoseDbSummary): { readonly label: string; readonly value: string }[] {
   const lines = [
     { label: "Frames", value: `${s.frames} (${s.seconds.toFixed(1)} s at ${s.rate} Hz)` },
-    { label: "Size", value: describeSize(s.size) },
+    { label: "Size", value: formatBytes(s.size) },
     { label: "Dimensions", value: `${s.dims} per frame, ${s.features.map((f) => `${f.count} ${f.kind}`).join(", ") || "no features"}` },
     { label: "Search", value: s.kdTree ? "KD-tree" : "linear scan" },
   ];

@@ -20,7 +20,7 @@ describe("the Profiler's plugin rows", () => {
     expect(rows[0]).toMatchObject({ perFrame: 100, budget: 50, load: 2, resettable: false });
     expect(rows[1]).toMatchObject({ state: "Off after faults", resettable: true });
     expect(rows[2]).toMatchObject({ faults: "trapped ×1", resettable: true });
-    expect(rows[3]!.text).toBe("Live · 100 of 300 instructions per frame · 64 KB · no faults");
+    expect(rows[3]!.text).toBe("Live · 100 of 300 instructions per frame · 64.0 KB · no faults");
   });
 
   it("is empty with nothing running", () => {

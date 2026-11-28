@@ -2,6 +2,7 @@
 // platform, sets `maxSize` or a `compression` is shipped resized and/or re-encoded. The planner
 // here is pure; the codec comes in as an `ImageTranscoder` (sharp in Node: imagesNode.ts; the
 // browser's own in the editor: imagesBrowser.ts), and the files come in through callbacks.
+import { formatBytes } from "../engine/core/byteSize";
 import { IMPORT_FORMAT, SIDECAR_SUFFIX, parseImportSettings, resolveImportSettings, type ImportPlatform, type TextureCompression } from "../engine/scene/importSettings";
 import { copiedPath, type WebBuildPlan } from "./webBuild";
 
@@ -98,6 +99,6 @@ export async function processImages(plan: WebBuildPlan, options: ProcessImagesOp
       log(`${path} couldn't be processed (${(err as Error)?.message ?? err}); the game gets the original.`);
     }
   }
-  if (count) log(`Processed ${count} image${count === 1 ? "" : "s"} for ${options.platform}: ${(before / 1024).toFixed(0)} KB → ${(after / 1024).toFixed(0)} KB.`);
+  if (count) log(`Processed ${count} image${count === 1 ? "" : "s"} for ${options.platform}: ${formatBytes(before)} → ${formatBytes(after)}.`);
   return count ? { ...plan, generated, binaries } : plan;
 }

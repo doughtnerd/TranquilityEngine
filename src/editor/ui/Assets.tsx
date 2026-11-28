@@ -1,4 +1,5 @@
 import { errorStatus } from "../messages";
+import { formatBytes } from "../../engine/core/byteSize";
 import { signal, type Signal } from "@preact/signals";
 import { createContext } from "preact";
 import { useContext } from "preact/hooks";
@@ -485,8 +486,7 @@ function AssetItems(props: { project: EditorProject; entries: string[]; selected
   );
 }
 
-const formatSize = (bytes: number | undefined) =>
-  bytes === undefined ? "—" : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+const formatSize = (bytes: number | undefined) => (bytes === undefined ? "—" : formatBytes(bytes));
 
 function AssetItem(props: { project: EditorProject; entry: string; entries: string[]; selected: boolean; showFolder: boolean }) {
   const { project, entry, entries, selected, showFolder } = props;

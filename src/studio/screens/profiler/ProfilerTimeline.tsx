@@ -25,7 +25,7 @@ import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { breakdownText, type BusReadout } from "./cursorReadout";
 import { EFFECT_SECTIONS, effectsCostText } from "./effectsCostModel";
 import { memoryText } from "./memoryModel";
-import { formatBytes } from "../../encoding/estimate";
+import { formatBytes } from "../../../engine/core/byteSize";
 import type { RulerMark } from "./messagesModel";
 import type { ProfilerData } from "./profilerData";
 import { BOX_H, BOX_W, clockText, extent, linePath, maxOf, pct, stepPath, valueAt, yOf } from "./timelineGeometry";

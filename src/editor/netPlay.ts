@@ -374,9 +374,3 @@ export function ghostTypeLabel(type: string): string {
   return type.replace(/[^#›]*?([^/#›]+?)(\.(prefab|scene))?\.json/, "$1");
 }
 
-/** `1234` → `"1.2 KB"`. */
-export function formatBytes(n: number): string {
-  if (n < 1000) return `${Math.round(n)} B`;
-  if (n < 1_000_000) return `${(n / 1000).toFixed(1)} KB`;
-  return `${(n / 1_000_000).toFixed(2)} MB`;
-}
