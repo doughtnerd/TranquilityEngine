@@ -181,7 +181,7 @@ describe("bus readouts at the cursor", () => {
     expect(r.map((x) => x.name)).toEqual(["Music", "Vehicles"]);
     expect(reasonsText(r[0]!)).toBe("ducked");
     expect(reasonsText(r[1]!)).toBe("dip");
-    expect(breakdownText(r[0]!)).toBe("Music -16.0 dB / authored -10.0 / duck -6.0");
+    expect(breakdownText(r[0]!)).toBe("Music −16.0 dB / authored −10.0 / duck −6.0");
     expect(busReadouts(null, busNames, 0)).toEqual([]);
   });
 });

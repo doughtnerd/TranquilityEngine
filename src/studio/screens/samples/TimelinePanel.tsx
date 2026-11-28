@@ -6,6 +6,7 @@
 // baked effects drawn into it, the playing band, snippets, cut lines with Tape, Close gap), dotted guides from every
 // marker and loop edge, the zoom group with the range scrollbar, the readout strip and the warnings. Everything is
 // drawn in timeline time (closed gaps removed, `sampleTime.ts`); edits store source time. Drags are one coalesced step.
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { Fragment, type ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
 import type { ReservedRange, SampleEdits, SampleLoop, SampleMarker } from "../../../engine/audio/sample/types";
@@ -718,7 +719,7 @@ function Timeline(props: { session: SampleSession }) {
     if (playT < ta || playT > tb) return "silent";
     const c = waveColumns(shown, { start: v(playT) - 0.01, end: v(playT) + 0.01 }, 1);
     const a = Math.max(Math.abs(c.min[0] ?? 0), Math.abs(c.max[0] ?? 0));
-    return Number.isFinite(a) && a > 0.0001 ? `${(20 * Math.log10(a)).toFixed(1).replace("-", "−")} dB` : "silent";
+    return Number.isFinite(a) && a > 0.0001 ? formatDb(20 * Math.log10(a), NO_FLOOR) : "silent";
   })();
   const playScope = mine ? `${mine.plan.held && !mine.released ? "holding" : "playing"} · ${mine.plan.scope}` : scope ? `${sel.kind === "sample" ? "Trim" : (sel.kind[0].toUpperCase() + sel.kind.slice(1))} · ${formatTime(v(scope.start), fmt, ctx)} – ${formatTime(v(scope.end), fmt, ctx)}` : "—";
   const readItem = (icon: SampleIconName, name: string, value: ComponentChildren) => (

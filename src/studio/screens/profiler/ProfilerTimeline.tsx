@@ -21,7 +21,7 @@ import { TimelineZoomStrip } from "../../components/TimelineZoomStrip";
 import { useElementWidth } from "../../components/useElementWidth";
 import { useTimelineView } from "../../components/useTimelineView";
 import { recordingView } from "../../components/recordingView";
-import { formatDb } from "../../../plugins/audio/editor/dbScale";
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { breakdownText, type BusReadout } from "./cursorReadout";
 import { EFFECT_SECTIONS, effectsCostText } from "./effectsCostModel";
 import { memoryText } from "./memoryModel";
@@ -264,16 +264,16 @@ function BusTrack({ data, track, slot, readout, cursor, onSeek }: { data: Profil
   const at = viewPct(cursor, view);
   const float = readout && (readout.lanes.length > 0 || readout.muted) && at >= 0 && at <= 100;
   return (
-    <TrackRow track={track} value={now === null ? "effective gain" : `${formatDb(now)} · effective gain`} duration={data.duration} onSeek={onSeek} height={40} overlay={
+    <TrackRow track={track} value={now === null ? "effective gain" : `${formatDb(now, NO_FLOOR)} · effective gain`} duration={data.duration} onSeek={onSeek} height={40} overlay={
       float && (
         <span class={`pf-float${at > 70 ? " left" : ""}`} style={{ left: `${at}%` }} role="note" aria-label={breakdownText(readout)}>
           <strong>
-            {readout.name} {formatDb(readout.db)}
+            {readout.name} {formatDb(readout.db, NO_FLOOR)}
           </strong>
-          <span>authored {formatDb(readout.authoredDb).replace(" dB", "")}</span>
+          <span>authored {formatDb(readout.authoredDb, { ...NO_FLOOR, unit: "" })}</span>
           {readout.lanes.map((l) => (
             <span key={l.lane}>
-              {l.lane} {formatDb(l.db).replace(" dB", "")} ({l.reason})
+              {l.lane} {formatDb(l.db, { ...NO_FLOOR, unit: "" })} ({l.reason})
             </span>
           ))}
         </span>

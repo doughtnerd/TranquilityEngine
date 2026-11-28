@@ -197,8 +197,8 @@ export const SnapshotWithVcaTicks: Story = {
   },
   play: async ({ canvasElement }) => {
     const row = canvasElement.querySelector('[data-bus-row="Footsteps"]')!;
-    await expect(row.querySelector(".studio-fader-ghost.vca")).toHaveAttribute("title", "With VCAs: -22.0 dB");
-    await expect(row.querySelector(".studio-fader-ghost.base")).toHaveAttribute("title", "Base level: -6.0 dB");
+    await expect(row.querySelector(".studio-fader-ghost.vca")).toHaveAttribute("title", "With VCAs: −22.0 dB");
+    await expect(row.querySelector(".studio-fader-ghost.base")).toHaveAttribute("title", "Base level: −6.0 dB");
   },
 };
 

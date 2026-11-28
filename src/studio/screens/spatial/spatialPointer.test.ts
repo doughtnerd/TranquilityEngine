@@ -122,6 +122,9 @@ describe("scene settings on audio.json", () => {
     expect(p.settings.occlusion.materials.some((m) => m.name === "Rock")).toBe(false);
     valid(p);
     expect(materialText({ name: "x", transmissionDb: -30, cutoffHz: 800, wetOcclusion: 0.5 })).toBe("−30 dB · low-pass 800 Hz");
+    // No negative zero, and a material is heard down to −80 dB: no −60 floor (ADR 0481).
+    expect(materialText({ name: "x", transmissionDb: -0.4, cutoffHz: 20000, wetOcclusion: 0 })).toBe("0 dB · no low-pass");
+    expect(materialText({ name: "x", transmissionDb: -70, cutoffHz: 20000, wetOcclusion: 0 })).toBe("−70 dB · no low-pass");
   });
 });
 

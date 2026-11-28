@@ -11,7 +11,7 @@ import { HistoryPopover } from "../../../editor/ui/HistoryPopover";
 import { InfoTip } from "../../../editor/ui/InfoTip";
 import { MoveToDialog } from "../../../editor/ui/MoveToDialog";
 import { Fader } from "../../components/Fader";
-import { formatDb } from "../../components/faderModel";
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { Icon } from "../../components/Icon";
 import { busColour, dragHint, rowMeta, stripKind } from "./busRows";
 import { busFolders, busOf, kindOf, masterOf, reroute, routingRows, whyNotReroute } from "./busTree";
@@ -44,7 +44,7 @@ function LevelFader(props: { session: MixerSession; name: string; orientation?: 
       ghosts={levelGhosts(p, name, editing)}
       disabled={session.readOnly}
       selected={session.selected.value === name}
-      title={auto ? "Level automation adds to this; open Automate in the Inspector" : `Drag to set the level · double-click for 0 dB (${formatDb(value)} dB)`}
+      title={auto ? "Level automation adds to this; open Automate in the Inspector" : `Drag to set the level · double-click for 0 dB (${formatDb(value)})`}
       onValue={(db, drag) => session.commit(setLevel(session.project.peek(), name, db, session.editing.peek()), levelLabel(session.project.peek(), name, session.editing.peek()), drag || undefined)}
     >
       {props.meter !== false && kind !== "vca" && <LiveMeter session={session} name={name} orientation={orientation} />}
@@ -61,7 +61,7 @@ function LevelCell(props: { session: MixerSession; name: string }) {
   return (
     <span class="mx-dbcell">
       <DbField value={shownLevel(p, name, editing)} label={`${name} level in dB`} disabled={session.readOnly} title="Type a level in dB (−60 to +6)" onCommit={(db) => session.commit(setLevel(session.project.peek(), name, db, session.editing.peek()), levelLabel(session.project.peek(), name, session.editing.peek()))} />
-      {vca && <span class="mx-vca-now" title={`${vca.title}: the fader stays where you set it`}>→ {formatDb(vca.db)} dB</span>}
+      {vca && <span class="mx-vca-now" title={`${vca.title}: the fader stays where you set it`}>→ {formatDb(vca.db)}</span>}
     </span>
   );
 }
@@ -410,7 +410,7 @@ function Strip(props: { session: MixerSession; name: string; compact?: boolean; 
   const v = kind === "bus" ? voiceLimitOf(p, name) : null;
   void session.tick.value;
   const loud = kind === "vca" ? null : (session.deps.readLoudness?.(name) ?? null);
-  const lufs = loud && Number.isFinite(loud.shortTerm) ? `${formatDb(loud.shortTerm)} LUFS` : "— LUFS";
+  const lufs = loud && Number.isFinite(loud.shortTerm) ? formatDb(loud.shortTerm, { ...NO_FLOOR, unit: "LUFS" }) : "— LUFS";
   return (
     <div
       class={`mx-strip${selected ? " selected" : ""}${props.compact ? " compact" : ""}`}

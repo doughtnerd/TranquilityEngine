@@ -7,8 +7,8 @@ import type { Effect } from "../../engine/audio/effects/types";
 import type { DuckingRule } from "../../engine/audio/project/types";
 import { START_VIEW, chainKey, chainText, chainWheel, fitView, shouldStack, worstSeverity, zoomAt, type CausalStep } from "./causalChainModel";
 import { addEffect, effectMenu, effectSummary, keyBusOptions, levelWarning, moveEffect, nextEffectId, removeEffect, setEffectKey, setEffectOn, setEffectParam, SUMMARY_MIN_PX, summaryFits, type EditResult } from "./effectChainModel";
-import { FADER_MAX_DB, FADER_MIN_DB, dbToPosition, faderGhosts, faderKey, formatDb, parseDb, pointerToDb, positionToDb, snapFaderDb } from "./faderModel";
-import { audibleUnderSolo, dbText, gainBreakdown, gainText, laneBar, laneText, parentsText, totalText, type GainInputs } from "./gainLanesModel";
+import { FADER_MAX_DB, FADER_MIN_DB, dbToPosition, faderGhosts, faderKey, parseDb, pointerToDb, positionToDb, snapFaderDb } from "./faderModel";
+import { audibleUnderSolo, gainBreakdown, gainText, laneBar, laneText, parentsText, totalText, type GainInputs } from "./gainLanesModel";
 import { EMPTY_HOLD, clearClip, meterFill, meterText, meterZone, nextHold } from "./meterModel";
 import { duckSummary, duckTriggerOptions, editDuck, editSendLevel, sendSummary, sendTargets, triggerEntries } from "./mixRowsModel";
 import { numericSpec, parameterRows, withTestValue } from "./parameterPanelModel";
@@ -62,7 +62,6 @@ describe("fader", () => {
   });
 
   it("writes and reads levels", () => {
-    expect([formatDb(-60), formatDb(-70), formatDb(0), formatDb(3), formatDb(-6.5), formatDb(-0.04)]).toEqual(["−∞", "−∞", "0.0", "+3.0", "−6.5", "0.0"]);
     expect(parseDb("−6.3 dB")).toBe(-6.5);
     expect(parseDb("+2")).toBe(2);
     expect(parseDb("-inf")).toBe(FADER_MIN_DB);
@@ -451,7 +450,7 @@ describe("gain lanes", () => {
     expect(gainBreakdown(solo, "Reverb")!.totalDb).toBe(-3);
     // The spec's words (§4.3.5): stage names, who sets a lane, the chain above, the total with its linear gain.
     expect(gainBreakdown(mix, "Music")!.lanes.map((l) => l.label)).toEqual(["authored", "runtime", "snapshot", "vca", "monitor", "dip", "duck", "automation"]);
-    expect(totalText(gainBreakdown(solo, "Music")!)).toBe("−∞ (monitor)");
+    expect(totalText(gainBreakdown(solo, "Music")!)).toBe("−∞ dB (monitor)");
     expect(totalText({ totalDb: -10, gain: Math.pow(10, -0.5), lanes: [] })).toBe("−10.0 dB · 0.32×");
     expect(parentsText({ parents: [{ name: "SFX", db: -2 }, { name: "Master", db: 0 }] })).toBe("SFX −2.0 · Master 0.0");
   });
@@ -461,8 +460,7 @@ describe("gain lanes", () => {
     expect(laneBar(-Infinity)).toEqual({ fill: 1, cut: true });
     expect(laneBar(80)).toEqual({ fill: 1, cut: false });
     expect(laneText({ db: 0, neutral: true })).toBe("neutral");
-    expect(laneText({ db: -Infinity, neutral: false })).toBe("−∞");
-    expect([dbText(2), dbText(-16), dbText(0)]).toEqual(["+2.0 dB", "−16.0 dB", "0.0 dB"]);
+    expect(laneText({ db: -Infinity, neutral: false })).toBe("−∞ dB");
     expect([gainText(0), gainText(0.5)]).toEqual(["× 0", "× 0.500"]);
   });
 });

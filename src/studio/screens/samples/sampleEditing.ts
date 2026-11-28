@@ -3,6 +3,7 @@
 // its undo label ("Add Marker 3", "Move brake_lockup", "Trim", "Close gap · 0.40 s"), or why it was refused; the view
 // applies it as one step of the sidecar's asset document (ADR 0307, 0313). Times are source seconds (`sampleTime.ts`).
 // Pure.
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { DEFAULT_CROSSFADE_MS, DEFAULT_LOUDNESS_TARGET, DEFAULT_PEAK_TARGET, MARKER_DEFAULT_NAMES, SAMPLE_LIMITS } from "../../../engine/audio/sample/format";
 import { NOTE_NAME_PATTERN } from "../../../engine/audio/sample/noteNames";
 import type { LoopDirection, MarkerType, RangeLook, ReservedRange, SampleEdits, SampleLoop, SampleMarker, SampleNormalize } from "../../../engine/audio/sample/types";
@@ -326,7 +327,7 @@ export function normalizeTargetText(n: Pick<SampleNormalize, "mode" | "target">)
 
 /** A normalize gain: "+7.0 dB", "−3.5 dB". */
 export function normalizeGainText(gainDb: number): string {
-  return `${gainDb > 0 ? "+" : ""}${gainDb.toFixed(1).replace("-", "−")} dB`;
+  return formatDb(gainDb, NO_FLOOR);
 }
 
 /** Where the peak lands after the normalize gain, when that passes −0.1 dBFS (the clip warning), else null. */

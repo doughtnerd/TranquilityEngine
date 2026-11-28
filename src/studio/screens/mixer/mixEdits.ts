@@ -4,6 +4,7 @@
 // (a removed send's automation goes with it), ducking rules, automation lanes and snapshot triggers. Each edit returns
 // `{ next } | { refused }`; the screen applies it as one labelled undo step of `audio.json`.
 // Pure.
+import { formatDb } from "../../../engine/audio/dbText";
 import { DEFAULT_SNAPSHOT_FADE_MS, MIX_LIMITS, vcaOffsetDb } from "../../../engine/audio/project/format";
 import type { FaderGhost } from "../../components/faderModel";
 import { clampDb } from "../../../engine/audio/project/gain";
@@ -50,10 +51,10 @@ export function levelGhosts(p: AudioProject, name: string, editing: string | nul
   const vca = kindOf(p, name) === "bus" ? vcaOffsetDb(p, name) : 0;
   if (vca !== 0) {
     const db = clampDb(shownLevel(p, name, editing) + vca);
-    out.push({ kind: "vca", db, title: `With VCAs: ${db.toFixed(1)} dB` });
+    out.push({ kind: "vca", db, title: `With VCAs: ${formatDb(db)}` });
   }
   const base = baseGhost(p, name, editing);
-  if (base !== null) out.push({ kind: "base", db: base, title: `Base level: ${base.toFixed(1)} dB` });
+  if (base !== null) out.push({ kind: "base", db: base, title: `Base level: ${formatDb(base)}` });
   return out;
 }
 

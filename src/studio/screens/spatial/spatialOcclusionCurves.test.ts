@@ -39,6 +39,8 @@ describe("Fully blocked", () => {
     expect(fullyBlockedText(undefined, concrete)).toBe("−30 dB · low-pass 800 Hz");
     expect(fullyBlockedText(DEFAULT_OCCLUSION_CURVES, concrete)).toBe("−9 dB · low-pass 1.2 kHz");
     expect(fullyBlockedText({ lowpass: [[0, 20000], [1, 500]] }, concrete)).toBe("−30 dB · low-pass 500 Hz");
+    // A level that rounds to zero is unsigned, not "−0 dB" (ADR 0481).
+    expect(fullyBlockedText({ volume: [[0, 0], [1, -0.04]] }, concrete)).toBe("0 dB · low-pass 800 Hz");
   });
 });
 

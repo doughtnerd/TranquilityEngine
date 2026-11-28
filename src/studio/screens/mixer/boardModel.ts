@@ -2,6 +2,7 @@
 // prototype's Gain lanes, Loudness and live board): automation values at the test parameters, the gain lane inputs
 // (authored values, with the runtime's public `Bus` readings when it runs), meter readings, loudness readouts, and the
 // live board's pins (a per-user preference, at most 8). Pure.
+import { formatDb } from "../../../engine/audio/dbText";
 import { evalCurve } from "../../../engine/core/curve";
 import { evalCurveBy, secondValueOf } from "../../../engine/audio/curveBy";
 import { isLabelled, type ParameterDef } from "../../../engine/audio/parameters";
@@ -50,12 +51,12 @@ export function automatedParams(p: AudioProject, name: string, values: TestValue
   return out;
 }
 
-/** The send level text when its lane is live ("-14 dB"), else undefined. */
+/** The send level text when its lane is live ("−14 dB"), else undefined. */
 export function automatedSend(p: AudioProject, name: string, to: string, values: TestValues): string | undefined {
   const a = p.automation.find((x) => !x.bypass && x.on === name && x.target === `send:${to}`);
   if (!a) return undefined;
   const v = automationValue(a, p.parameters, values);
-  return v === null ? "—" : `${round(v)} dB`;
+  return v === null ? "—" : formatDb(v, { trim: true });
 }
 
 // --- gain lanes ----------------------------------------------------------------------------------------------------------

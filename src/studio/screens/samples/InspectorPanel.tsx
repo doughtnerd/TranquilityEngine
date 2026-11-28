@@ -6,6 +6,7 @@
 // Sample (Tempo, Root note, Loudness, Normalize, Lip-sync, Lineage with its forks, a baked sample's generator), Music
 // (the Stinger tag and the Exit, Hit point and Cue lists, when it has a tempo), the whole sample's Source block, its
 // Encoding per platform (ADR 0351 §6) and Used by. Explanations live in tooltips (§1.3).
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
 import type { DerivedSampleAsset, SampleEdits, SampleLoop, SampleMarker, SampleKind, ReservedRange } from "../../../engine/audio/sample/types";
@@ -493,7 +494,7 @@ function SampleInspector(props: Part & { session: SampleSession }) {
     const parentEdits = sampleEditsFromSidecar(readAsset<ImportSettings>(project, sidecarPath(derived.lineage.parent), SIDECAR_KIND).value);
     parentChanged = parentChangedSincePin(derived, parentEdits);
   }
-  const db = (v: number) => (Number.isFinite(v) ? v.toFixed(1).replace("-", "−") : "−∞");
+  const db = (v: number) => formatDb(v, { ...NO_FLOOR, unit: "" });
   const n = e.normalize;
   const list = (type: SampleMarker["type"]) => e.markers.filter((m) => m.type === type);
   return (

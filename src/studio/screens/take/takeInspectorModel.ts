@@ -6,7 +6,7 @@
 // pass the readings in.
 import { gainToDb } from "../../../engine/audio/decibels";
 import type { Take } from "../../../engine/audio/take/reader";
-import { formatDb } from "../../components/faderModel";
+import { formatDb } from "../../../engine/audio/dbText";
 import type { TakeInstance } from "./takeTimeline";
 
 /** An instance's parameters at take time `t`: those it started with, then its PARAM records up to `t`. */
@@ -67,7 +67,7 @@ export function busStrip(r: BusReading, liveWord = "live"): BusStrip {
   const liveDb = gainToDb(r.authored * r.runtime * r.duck);
   const peakDb = r.peak > 0 ? gainToDb(r.peak) : null;
   const differs = Math.abs(liveDb - authoredDb) >= 0.05;
-  return { name: r.name, authoredDb, liveDb, peakDb, text: differs ? `${formatDb(authoredDb)} dB · ${liveWord} ${formatDb(liveDb)} dB` : `${formatDb(authoredDb)} dB` };
+  return { name: r.name, authoredDb, liveDb, peakDb, text: differs ? `${formatDb(authoredDb)} · ${liveWord} ${formatDb(liveDb)}` : formatDb(authoredDb) };
 }
 
 /** A bus's gains as one source has them, linear: the script volume, the ducking and the peak. */
