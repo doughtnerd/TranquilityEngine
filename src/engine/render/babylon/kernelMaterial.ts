@@ -6,6 +6,7 @@
 // Trails module draws with its trail material). So lights, shadows received, fog and the frame graph's
 // effects apply as on any mesh, and a graph's Particle Color node (ADR 0096) sees the particle's colour
 // (it arrives as the vertex colour).
+import { fnv1a } from "../../core/hash";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
@@ -57,9 +58,7 @@ class KernelParticleDefines extends MaterialDefines {
 
 /** A 31-bit hash of a string (FNV-1a). */
 function hashCode(s: string): number {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 0x01000193);
-  return (h >>> 1) || 1;
+  return (fnv1a(s) >>> 1) || 1;
 }
 
 interface PluginConfig {

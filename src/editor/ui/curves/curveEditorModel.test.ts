@@ -34,7 +34,6 @@ import {
   setKeyValue,
   setKeyX,
   setLaneInput,
-  snapTo,
   stretchDistance,
   toNorm,
   valueAt,
@@ -337,9 +336,5 @@ describe("time view", () => {
     const ctx = ctxOf(timeSpec, "gain");
     const r = ok(keyAtPlayhead(ctx, [[0, 0], [2, -12]], 0.5));
     expect(r.curve[1]).toEqual([0.5, -3]);
-  });
-  it("snaps without float noise", () => {
-    expect(snapTo(0.30000000000000004, 0.1)).toBe(0.3);
-    expect(snapTo(1.2345, 1)).toBe(1);
   });
 });

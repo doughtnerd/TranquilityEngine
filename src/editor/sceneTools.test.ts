@@ -4,7 +4,7 @@ import { actionLabel, runAlign } from "./align";
 import { alignOffsets, distributeOffsets, type Box } from "./boxAlign";
 import { OrbitCamera } from "./OrbitCamera";
 import { openSceneFile } from "./project";
-import { cleanSnap, gizmoPivot, gizmoSpace, installSceneToolKeys, snapActive, snapSettings, snapTo, updateSnap } from "./sceneTools";
+import { cleanSnap, gizmoPivot, gizmoSpace, installSceneToolKeys, snapActive, snapSettings, updateSnap } from "./sceneTools";
 import { openScene, playState, sceneCamera, snapping, status } from "./state";
 import { select } from "./inspectorTarget";
 import { DEMO_SCENE, demoAssets, demoSettings } from "./testing";
@@ -43,13 +43,6 @@ describe("align and distribute math", () => {
 });
 
 describe("snap settings", () => {
-  it("rounds to steps without float noise", () => {
-    expect(snapTo(0.37, 0.25)).toBe(0.25);
-    expect(snapTo(0.3, 0.1)).toBe(0.3);
-    expect(snapTo(-1.13, 0.5)).toBe(-1);
-    expect(snapTo(1.234, 0)).toBe(1.234);
-  });
-
   it("falls back to defaults for unusable stored values", () => {
     expect(cleanSnap(null)).toEqual(DEFAULT_SNAP);
     expect(cleanSnap({ move: -1, rotate: Number.NaN, grid: 2, showGrid: "yes" as never })).toEqual({ ...DEFAULT_SNAP, grid: 2 });

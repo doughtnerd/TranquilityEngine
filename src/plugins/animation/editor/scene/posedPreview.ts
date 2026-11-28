@@ -10,7 +10,7 @@
 // so an unchanged clip keeps its path (and its acquired handle) as the playhead moves.
 import type { PosedPreview } from "../../../../editor/sdk";
 import { animSourceToJson, type AnimSource } from "../../../../engine/animation/animSource";
-import { fnv1aHex } from "../../../../engine/animation/compile/hash";
+import { fnv1aHex } from "../../../../engine/core/hash";
 import { Assets, type AssetSource } from "../../../../engine/scene/Assets";
 import type { SceneFile } from "../../../../engine/scene/SceneLoader";
 import type { World } from "../../../../engine/core/World";

@@ -18,6 +18,7 @@
  * (0, 0), so objects land on the tiles they sat on.
  */
 
+import { fnv1aUtf16 } from "../../../../engine/core/hash";
 import { formatHex, parseHex } from "../../../../engine/core/colorSpace";
 import { randomUuid } from "../../../../engine/core/uuid";
 import { formatImportSettings, parseImportSettings, defaultImportSettings, sidecarPath, type ImportSettings } from "../../../../engine/scene/importSettings";
@@ -95,12 +96,8 @@ const fileSafe = (name: string) => name.replace(/[#/\\"':*?<>|]+/g, "_").trim() 
 /** A name usable in a node id. */
 const idSafe = (name: string) => name.replace(/[^A-Za-z0-9_-]+/g, "_") || "_";
 
-/** A short stable hash (FNV-1a, base 36) of a path, to keep node ids of different maps apart. */
-function shortHash(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(36);
-}
+/** A short stable hash (FNV-1a, base 36) of a path, to keep node ids of different maps apart. UTF-16 units: the ids are in saved scenes (ADR 0475). */
+const shortHash = (text: string): string => fnv1aUtf16(text).toString(36);
 
 /** A node id not yet used in `nodes` (`id`, else `id-2`…). */
 function uniqueId(id: string, nodes: readonly NodeEntry[]): string {

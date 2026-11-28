@@ -4,6 +4,7 @@
 //
 // A project's own scripts (`scripts/**/*.ts`, ADR 0030) are read here and loaded by the session
 // (scriptLoader.ts). No game code is compiled into the editor.
+import { fnv1a } from "../engine/core/hash";
 import { folderOf } from "./projectPath";
 import { isScenePath } from "../engine/scene/scenePath";
 import { Assets, type AssetSource, type ProjectSettingsInput } from "../engine";
@@ -95,9 +96,7 @@ export interface FileChanges {
 
 /** A cheap fingerprint of a binary file's bytes (FNV-1a and the length), to tell a file this project wrote from a changed one. */
 function bytesStamp(bytes: Uint8Array): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193);
-  return `${bytes.length}:${(h >>> 0).toString(36)}`;
+  return `${bytes.length}:${fnv1a(bytes).toString(36)}`;
 }
 
 /** True if `path` is `folder` or inside it. */

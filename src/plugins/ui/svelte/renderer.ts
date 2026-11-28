@@ -59,6 +59,7 @@
  * node already in the same view is a move (a keyed `{#each}` reorder keeps its GameObjects).
  */
 /// <reference path="./svelte-modules.d.ts" />
+import { stepDecimals } from "../../../engine/core/snap";
 import { createRenderer } from "svelte/renderer";
 import { flushSync, mount, tick, unmount, type Component } from "svelte";
 import { createSubscriber } from "svelte/reactivity";
@@ -1049,8 +1050,7 @@ export class UIRenderElement extends UINodeBase {
     let next = onStep ? current + n * step : base + (n > 0 ? Math.ceil(k) : Math.floor(k)) * step;
     if (next > hi) next = base + Math.floor((hi - base) / step) * step;
     if (next < lo) next = base + Math.ceil((lo - base) / step) * step;
-    const decimals = Math.max((String(step).split(".")[1] ?? "").length, (String(base).split(".")[1] ?? "").length);
-    this.value = String(Number(next.toFixed(decimals)));
+    this.value = String(Number(next.toFixed(Math.min(100, Math.max(stepDecimals(step), stepDecimals(base))))));
   }
 
   /** ADR 0428: a checkbox's or radio's state (a radio checked unchecks its group). Setting it isn't a player change. */

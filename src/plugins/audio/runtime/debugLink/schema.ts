@@ -128,7 +128,7 @@ export const BUILD_FILE_UPLOAD_FIRST_ID = 0x4000_0000;
 export interface BuildAudioFile {
   readonly kind: "project" | "build";
   readonly path: string;
-  /** A JSON file's text hash (`fnv1a`), so a changed file downloads again; null for a sound or a build file. */
+  /** A JSON file's text hash (`audioTextHash`), so a changed file downloads again; null for a sound or a build file. */
   readonly hash: string | null;
 }
 

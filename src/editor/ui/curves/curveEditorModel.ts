@@ -12,6 +12,7 @@
  *   over the lane's range (log lanes in octaves, ADR 0345's `scale`), quantised to 1/200 of it.
  * - Edits a user can get refused return `{ next } | { refused }` (ADR 0307, 0313); the view shows the reason.
  */
+import { snapTo, stepDecimals } from "../../../engine/core/snap";
 import { curveKeyHandles, evalCurve, type Curve, type CurveHandles, type CurveKey, type CurveKeyInterp } from "../../../engine/core/curve";
 import { axisTicks } from "./keyList";
 import type { LaneBy, SecondInput } from "./andByModel";
@@ -152,15 +153,6 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const EPS = 1e-9;
 /** A float without noise (6 significant figures). */
 export const tidy = (v: number): number => (v === 0 ? 0 : Number(v.toPrecision(6)));
-const decimalsOf = (step: number): number => {
-  if (!(step > 0) || step >= 1) return 0;
-  return Math.min(6, Math.max(0, Math.ceil(-Math.log10(step) - 1e-9)));
-};
-/** `x` rounded to a multiple of `step`, without float noise. */
-export function snapTo(x: number, step: number): number {
-  if (!(step > 0)) return x;
-  return Number((Math.round(x / step) * step).toFixed(decimalsOf(step) + 2));
-}
 
 // --- axes ------------------------------------------------------------------------------------------------------------
 
@@ -302,7 +294,7 @@ export function samplePath(lane: CurveLane, curve: Curve, range: readonly [numbe
 export function formatValue(lane: CurveLane, v: number): string {
   if (lane.bool) return v >= (lane.min + lane.max) / 2 ? "On" : "Off";
   if (lane.unit === "dB" && v <= lane.min && lane.min <= -60) return "−∞ dB";
-  const text = v.toFixed(decimalsOf(lane.step)).replace("-", "−");
+  const text = v.toFixed(stepDecimals(lane.step)).replace("-", "−");
   const shown = /^−?0(\.0+)?$/.test(text) ? text.replace("−", "") : text;
   return lane.unit ? `${shown} ${lane.unit}` : shown;
 }
@@ -310,7 +302,7 @@ export function formatValue(lane: CurveLane, v: number): string {
 /** A typed value as stored: clamped into the range, rounded to the lane's precision; on/off for a switch. */
 export function typedValue(lane: CurveLane, v: number): number {
   if (lane.bool) return v >= (lane.min + lane.max) / 2 ? lane.max : lane.min;
-  return Number(clamp(v, lane.min, lane.max).toFixed(decimalsOf(lane.step) + 2));
+  return Number(clamp(v, lane.min, lane.max).toFixed(stepDecimals(lane.step) + 2));
 }
 
 /** The top, middle and bottom labels of the y axis (the middle is the geometric middle on a log lane). */

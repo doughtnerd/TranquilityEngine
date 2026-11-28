@@ -4,6 +4,7 @@
 // (sin yaw, cos yaw)). Positions snap to half a metre; turns snap to 5°.
 //
 // Pure: no DOM, no signals.
+import { snapTo } from "../../../engine/core/snap";
 import { routeLength, routePose } from "../../../engine/audio/spatial/testScene";
 import type { SceneBox, Vec3 } from "../../../engine/audio/spatial/testSceneTypes";
 
@@ -20,7 +21,7 @@ export const SNAP_DEG = 5;
 /** The smallest a box gets by its handles, metres. */
 export const MIN_BOX_SIZE = 0.5;
 
-export const snap = (v: number, step = SNAP_M): number => Math.round(v / step) * step + 0; // + 0: no -0
+export const snap = (v: number, step = SNAP_M): number => snapTo(v, step);
 export const snapPoint = (p: P2, step = SNAP_M): P2 => ({ x: snap(p.x, step), z: snap(p.z, step) });
 
 const rad = (deg: number) => (deg * Math.PI) / 180;

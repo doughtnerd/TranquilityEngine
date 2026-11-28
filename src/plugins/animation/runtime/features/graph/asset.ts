@@ -15,6 +15,7 @@
 // (`../retarget/maps.ts`: the map reference and the Skeleton's `retargetSource` name the source side), and its source
 // graph is compiled and loaded for that map's source skeleton, not the target's. Pose databases load their baked
 // `*.posedb.bin` with their clips bound (`../matching/posedb.ts`).
+import { fnv1aHex } from "../../../../../engine/core/hash";
 import { parseAnimGraph, type AnimGraph, type Condition, type GraphNode, type GraphParamType } from "../../../../../engine/animation/animGraph";
 import { compileAnimGraph, type CompiledAnimGraph } from "../../../../../engine/animation/graphCompile";
 import type { AnimationWorldCore } from "../../core/AnimationWorldCore";
@@ -99,16 +100,6 @@ function warnOnce(key: string, message: string): void {
   if (warned.has(key)) return;
   warned.add(key);
   console.warn(message);
-}
-
-/** FNV-1a over a string's UTF-16 units (a content key; collisions also need the same length and bones). */
-function fnv(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16);
 }
 
 // ------------------------------------------------------------------------------------------------ meta
@@ -260,7 +251,7 @@ const compiles = new Map<string, Compiled | null>();
 
 function compileSource(path: string, raw: unknown, bones: readonly string[] | null, modules: string): Compiled | null {
   const text = JSON.stringify(raw) ?? "";
-  const key = `${text.length}:${fnv(text)}:${fnv(bones ? bones.join("\n") : "\u0000none")}${modules ? `:${fnv(modules)}` : ""}`;
+  const key = `${text.length}:${fnv1aHex(text)}:${fnv1aHex(bones ? bones.join("\n") : "\u0000none")}${modules ? `:${fnv1aHex(modules)}` : ""}`;
   if (compiles.has(key)) return compiles.get(key)!;
   const parsed = parseAnimGraph(raw, path);
   const compiled = compileAnimGraph(parsed.value, bones ? { bones } : {});

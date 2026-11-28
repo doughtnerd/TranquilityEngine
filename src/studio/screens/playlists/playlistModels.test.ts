@@ -100,6 +100,11 @@ describe("entry edits", () => {
     expect([b.entries[0]!.volume, b.entries[0]!.pitch, b.entries[0]!.weight]).toEqual([12, -24, 4]);
   });
 
+  it("writes rounded use settings without float noise (ADR 0476)", () => {
+    const b = ok(setEntryUse(queue(clipOf("a.wav")), 0, { volume: 0.3, pitch: 0.57 }));
+    expect([b.entries[0]!.volume, b.entries[0]!.pitch]).toEqual([0.3, 0.57]); // 3 * 0.1 and 57 * 0.01 carry float noise
+  });
+
   it("places new Blend entries in the widest gap (1D) and the first free spot (2D)", () => {
     let b: PlaylistBody = { ...emptyPlaylistBody("blend"), blend: { ...emptyPlaylistBody("blend").blend!, axes: [{ parameter: "speed" }] } };
     b = ok(addEntries(b, [sample("a.wav")], ctx));
