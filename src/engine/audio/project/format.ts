@@ -13,7 +13,7 @@ import type { Curve, CurveKey } from "../../core/curve";
 import { effectsToJson, parseEffects as parseEffectChain } from "../effects/catalogue";
 import type { Effect } from "../effects/types";
 import { parseParameters } from "../parameters";
-import { audioCurve } from "../audioCurveLimit";
+import { LenientReader } from "../lenientRead";
 import { curveByProblem, curveByToJson, parseCurveBy } from "../curveBy";
 import { BUILTIN_MATERIALS } from "../occlusionMaterials";
 import { sameMaterial } from "../audioSection";
@@ -75,19 +75,15 @@ export const CONDITION_OPS: readonly ConditionOp[] = ["lt", "le", "eq", "ne", "g
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-/** A number clamped to `[min, max]` (a problem when clamped); absent is `fallback`; anything else is `fallback` plus a problem. */
-function ranged(raw: unknown, where: string, [min, max]: readonly [number, number], fallback: number, problems: string[], whole = false): number {
-  if (raw === undefined) return fallback;
-  if (!isNum(raw)) {
-    problems.push(`${where}: must be a number from ${min} to ${max}; using ${fallback}.`);
-    return fallback;
-  }
-  const v = whole ? Math.round(raw) : raw;
-  const clamped = Math.min(max, Math.max(min, v));
-  if (clamped !== v) problems.push(`${where}: ${raw} is outside ${round2(min)}..${round2(max)}; using ${round2(clamped)}.`);
-  return clamped;
-}
-const round2 = (x: number): number => Math.round(x * 100) / 100;
+/**
+ * A number in `[min, max]` (`whole`: a whole number), read by the one number rule (`LenientReader.num`, ADR 0469):
+ * clamped, then a fraction rounded, each with a problem; absent is `fallback`; anything else is `fallback` plus a problem.
+ */
+const ranged = (raw: unknown, where: string, [min, max]: readonly [number, number], fallback: number, problems: string[], whole = false): number =>
+  new LenientReader(problems).num(raw, where, fallback, min, max, { whole, ranged: true });
+
+/** An automation curve: at least one key (else null, silently) and at most the core's `CURVE_KEY_LIMIT`. */
+const audioCurve = (raw: unknown, where: string, problems: string[]): Curve | null => new LenientReader(problems).curve(raw, where, { minKeys: 1 });
 
 function bool(raw: unknown, where: string, fallback: boolean, problems: string[]): boolean {
   if (raw === undefined) return fallback;
