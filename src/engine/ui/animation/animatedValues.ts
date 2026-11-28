@@ -17,6 +17,7 @@
 import { linearToSrgb, srgbToLinear } from "../../core/colorSpace";
 import { Color } from "../../core/math";
 import { interpolateAffine, matrixText, parseMatrixText } from "../transform2d";
+import { parseDimension } from "../document/cssNumbers";
 
 /** What kind of value a field holds, for animating it. */
 export type AnimatedKind = "number" | "length" | "color" | "matrix" | "discrete";
@@ -81,8 +82,8 @@ function discrete(a: unknown, b: unknown, field = ""): AnimatedPair {
 /** A length's number and unit, or null for `auto`, `none` or anything else. */
 function lengthOf(v: unknown): { n: number; pct: boolean } | null {
   if (typeof v !== "string") return null;
-  const m = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(%)?$/i.exec(v.trim());
-  return m ? { n: parseFloat(m[1]), pct: m[2] === "%" } : null;
+  const d = parseDimension(v);
+  return d && (d.unit === "" || d.unit === "%") ? { n: d.value, pct: d.unit === "%" } : null;
 }
 
 /**

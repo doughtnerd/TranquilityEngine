@@ -12,6 +12,7 @@
  */
 import type { UIMediaCondition, UIMediaEnvironment, UIMediaQuery } from "./types";
 import { UIPreferences } from "../preferences";
+import { parsePx, parseRatio } from "./cssNumbers";
 
 /** A query that never matches: what a query that can't be read becomes. */
 const NEVER: UIMediaQuery = { not: true, type: "all" };
@@ -325,14 +326,12 @@ function featureValue(name: string, text: string): number | string {
     return v;
   }
   if (name === "aspect-ratio") {
-    const m = /^(\d+\.?\d*|\.\d+)\s*(?:\/\s*(\d+\.?\d*|\.\d+))?$/.exec(text);
-    if (!m) throw new Error(`"${text}" isn't a ratio (16/9 or 1.5)`);
-    const r = parseFloat(m[1]) / (m[2] !== undefined ? parseFloat(m[2]) : 1);
-    if (!Number.isFinite(r)) throw new Error(`"${text}" isn't a ratio`);
+    const r = parseRatio(text);
+    if (r === undefined) throw new Error(`"${text}" isn't a ratio (16/9 or 1.5)`);
     return r;
   }
-  const m = /^(-?(?:\d+\.?\d*|\.\d+))(px|em|rem)?$/i.exec(text);
-  if (!m || (m[2] === undefined && parseFloat(m[1]) !== 0)) throw new Error(`"${text}" isn't a length (px)`);
-  const n = parseFloat(m[1]);
-  return m[2] && m[2].toLowerCase() !== "px" ? n * 16 : n;
+  // A media query's em and rem are the initial font size, 16px (Media Queries 4).
+  const n = parsePx(text, { em: 16 });
+  if (n === undefined) throw new Error(`"${text}" isn't a length (px)`);
+  return n;
 }

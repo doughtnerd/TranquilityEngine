@@ -7,6 +7,7 @@
  * follow CSS (the property or name list sets the count; shorter lists repeat).
  */
 import { splitTopLevel, type PaintParse } from "./paintValues";
+import { NUMBER } from "./cssNumbers";
 
 /**
  * A CSS timing function: `linear`, a cubic Bézier (the keywords are ones), `steps()`, or (ADR 0432) the `linear()`
@@ -50,7 +51,6 @@ export interface UIAnimationSpec {
 const ok = <T>(value: T): PaintParse<T> => ({ ok: true, value });
 const fail = <T>(problem: string): PaintParse<T> => ({ ok: false, problem });
 
-const NUMBER = "[-+]?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?";
 const TIME = new RegExp(`^(${NUMBER})(s|ms)?$`, "i");
 const TIME_WITH_UNIT = new RegExp(`^${NUMBER}(s|ms)$`, "i");
 const PLAIN_NUMBER = new RegExp(`^${NUMBER}$`);
