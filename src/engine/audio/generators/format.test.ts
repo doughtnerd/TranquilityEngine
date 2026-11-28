@@ -57,7 +57,7 @@ describe("myco.generator@1", () => {
     expect(generator.vary).toBe(1);
     expect(generator.note).toBeUndefined();
     expect(problems.every((p) => p.startsWith("ui/a.generator.json: "))).toBe(true);
-    expect(problems.join("\n")).toMatch(/format: expected/);
+    expect(problems.join("\n")).toMatch(/format: (unknown format|missing "format")/);
     for (const key of ["waveform", "frequency", "level", "gain", "seed", "preset", "vary", "note"]) expect(problems.join("\n")).toContain(key);
     expect(parseGenerator({ format: GENERATOR_FORMAT, kind: "granular" }).generator.kind).toBe("oscillator");
     expect(parseGenerator({ format: GENERATOR_FORMAT }).problems).toEqual(['kind: missing; using "oscillator".']);

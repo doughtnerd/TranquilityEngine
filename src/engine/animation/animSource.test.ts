@@ -63,7 +63,7 @@ describe("authored clips (myco.anim-source@1)", () => {
 
   it("name their path in problems and read a wrong format anyway", () => {
     const read = parseAnimSource({ format: "myco.anim@1", duration: 2 }, "clips/a.anim.json");
-    expect(read.problems).toEqual(['clips/a.anim.json: format: expected "myco.anim-source@1", found "myco.anim@1"; reading it anyway.']);
+    expect(read.problems).toEqual(['clips/a.anim.json: format: unknown format "myco.anim@1"; expected "myco.anim-source@1". Reading it as "myco.anim-source@1".']);
     expect(read.value.duration).toBe(2);
     expect(parseAnimSource("nope").problems).toEqual(["a clip must be a JSON object; using an empty one."]);
     expect(parseAnimSource(undefined).value).toEqual(emptyAnimSource());

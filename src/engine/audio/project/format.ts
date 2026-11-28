@@ -8,6 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { isMarkColour } from "../markColour";
 import type { Curve, CurveKey } from "../../core/curve";
 import { effectsToJson, parseEffects as parseEffectChain } from "../effects/catalogue";
@@ -200,7 +201,8 @@ export function parseAudioProject(raw: unknown, options: AudioParseOptions = {})
   const warnings: string[] = [];
   if (raw === undefined) return { project: defaultAudioProject(), problems, warnings };
   if (!isRecord(raw)) return { project: defaultAudioProject(), problems: ["audio.json must hold an object; using the default mix."], warnings };
-  if (raw.format !== AUDIO_PROJECT_FORMAT) problems.push(`format: expected "${AUDIO_PROJECT_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${AUDIO_PROJECT_FORMAT}.`);
+  const header = formatProblem(raw, AUDIO_PROJECT_FORMAT, "audio.json");
+  if (header) problems.push(header);
   const project = defaultAudioProject();
   project.settings = parseEngineSettings(raw.settings, options, problems);
   project.parameters = parseParameters(raw.parameters, "parameters", problems);

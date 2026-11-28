@@ -10,6 +10,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { IdScope, LenientReader, isRecord } from "../lenientRead";
 import { TAKE_NOTES_FORMAT, TAKE_NOTES_SUFFIX, TAKE_SUFFIX, type TakeNotes } from "./types";
 
@@ -55,7 +56,8 @@ export function parseTakeNotes(raw: unknown, where = "notes"): { value: TakeNote
     r.problem(where, "must be an object; using empty notes.");
     return { value: emptyTakeNotes(), problems };
   }
-  if (raw.format !== TAKE_NOTES_FORMAT) r.problem(`${where}.format`, `must be "${TAKE_NOTES_FORMAT}"; read as it.`);
+  const header = formatProblem(raw, TAKE_NOTES_FORMAT, where);
+  if (header) problems.push(header);
   const ids = new IdScope(r);
   const id = (v: unknown, at: string, prefix: string) => ids.take(typeof v === "string" ? v.slice(0, TAKE_NOTES_LIMITS.id) : v, `${at}.id`, prefix);
   const text = (v: unknown, at: string): string => {
