@@ -69,4 +69,12 @@ describe("glTF references", () => {
     const next = rewrite(modelReferences, "vehicles/car.gltf", text, moves("models/car.gltf", { "models/tex/paint red.png": "models/textures/paint red.png" }));
     expect(next).toBe(text.replace('"car.bin"', '"../models/car.bin"').replace('"./tex/paint%20red.png"', '"../models/textures/paint%20red.png"'));
   });
+
+  it("doesn't take a path that climbs above the project folder for a project file, as the loader doesn't (ADR 0490)", () => {
+    const above = `{ "images": [ { "uri": "../../shared/t.png" }, { "uri": "t.png" } ] }`;
+    expect(modelReferences.read("models/a.gltf", above)).toEqual(["models/t.png"]);
+    // Renaming shared/t.png doesn't turn the reference into one that resolves; moving the model leaves it as written.
+    expect(rewrite(modelReferences, "models/a.gltf", above, moves("models/a.gltf", { "shared/t.png": "shared/u.png" }))).toBeNull();
+    expect(rewrite(modelReferences, "models/sub/a.gltf", above, moves("models/a.gltf"))).toBe(above.replace('"t.png"', '"../t.png"'));
+  });
 });

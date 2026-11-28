@@ -27,7 +27,7 @@ import { MANIFEST_FILE, MANIFEST_FORMAT, PROJECT_DIR, modulePath, type GameManif
 import { planLocalisation, type BuildLanguages } from "./strings";
 import { planLineIndex } from "./lines";
 import { LINE_INDEX_PATH } from "../engine/audio/localisation/lines/lineIndex";
-import { DEFAULT_DEBUG_LINK, debugLinkAddress } from "../engine/debugLink/config";
+import { DEFAULT_DEBUG_LINK, debugLinkAddress, isDebugPort, MAX_DEBUG_PORT } from "../engine/debugLink/config";
 import { isGeneratorPath } from "../engine/audio/generators/format";
 import { isPlaylistPath } from "../engine/audio/playlist/format";
 
@@ -246,7 +246,7 @@ export async function planWebBuild(source: BuildSource, options: BuildOptions = 
   const listening = options.debugListen === true || options.debugLan === true || options.debugPort !== undefined || options.debugRendezvous !== undefined;
   if (options.debugLink !== undefined || listening) {
     debugLink = options.debugLink === undefined || options.debugLink === true ? DEFAULT_DEBUG_LINK : debugLinkAddress(options.debugLink);
-    if (options.debugPort !== undefined && !(Number.isInteger(options.debugPort) && options.debugPort >= 1 && options.debugPort <= 65526)) throw new ExportError(`The debug port ${options.debugPort} isn't a whole number from 1 to 65526.`);
+    if (options.debugPort !== undefined && !isDebugPort(options.debugPort)) throw new ExportError(`The debug port ${options.debugPort} isn't a whole number from 1 to ${MAX_DEBUG_PORT}.`);
     if (!debugLink) throw new ExportError(`The debug link address "${options.debugLink}" isn't a WebSocket address (ws://host:port, host:port or a port).`);
     if (options.debugRendezvous !== undefined && !isRendezvousUrl(options.debugRendezvous)) throw new ExportError(`The rendezvous address "${options.debugRendezvous}" isn't a ws:// or wss:// URL.`);
   }
