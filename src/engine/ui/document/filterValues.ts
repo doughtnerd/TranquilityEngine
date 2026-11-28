@@ -14,14 +14,10 @@
 import { Color } from "../../core/math";
 import { FILTER_DEFAULTS, type UIFilterFields } from "../filters";
 import { parseShadow, splitTopLevel, type PaintParse } from "./paintValues";
-import { parseAngle } from "./transformValues";
+import { parseAngle, parseNumber, parsePercent, parsePx } from "./cssNumbers";
 
 const ok = <T>(value: T): PaintParse<T> => ({ ok: true, value });
 const fail = <T>(problem: string): PaintParse<T> => ({ ok: false, problem });
-
-const NUMBER = "-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?";
-const FACTOR = new RegExp(`^(${NUMBER})(%)?$`, "i");
-const LENGTH = new RegExp(`^(${NUMBER})(px)?$`, "i");
 
 /** Every field `filter` sets. */
 export const FILTER_FIELDS = Object.keys(FILTER_DEFAULTS) as (keyof UIFilterFields)[];
@@ -61,20 +57,17 @@ export function parseFilter(raw: string): PaintParse<UIFilterFields> {
     seen.add(name);
     if (name === "url") return fail("uses url(), an SVG filter, which isn't supported.");
     if (name === "blur") {
-      const l = arg === "" ? { n: 0 } : (() => {
-        const x = LENGTH.exec(arg);
-        return x ? { n: parseFloat(x[1]) } : null;
-      })();
-      if (!l || l.n < 0) return fail("has a blur() that isn't one length in px, 0 or more.");
-      out.filterBlur = Math.sqrt(out.filterBlur * out.filterBlur + l.n * l.n);
+      const n = arg === "" ? 0 : parsePx(arg);
+      if (n === undefined || n < 0) return fail("has a blur() that isn't one length in px, 0 or more.");
+      out.filterBlur = Math.sqrt(out.filterBlur * out.filterBlur + n * n);
     } else if (name === "hue-rotate") {
       const a = arg === "" ? 0 : parseAngle(arg);
       if (a === undefined) return fail("has a hue-rotate() that isn't one angle (90deg, 0.5turn).");
       out.filterHueRotate += a;
     } else if (name in FACTORS) {
-      const x = arg === "" ? null : FACTOR.exec(arg);
-      if (arg !== "" && !x) return fail(`has a ${m[1]}() that isn't one number or percentage.`);
-      const k = !x ? 1 : x[2] ? parseFloat(x[1]) / 100 : parseFloat(x[1]);
+      const pct = parsePercent(arg);
+      const k = arg === "" ? 1 : pct !== undefined ? pct / 100 : parseNumber(arg);
+      if (k === undefined) return fail(`has a ${m[1]}() that isn't one number or percentage.`);
       if (k < 0) return fail(`has a negative ${m[1]}().`);
       const field = FACTORS[name];
       if (twice && !MULTIPLY.has(name)) return fail(`lists ${m[1]}() twice, which one field can't hold.`);

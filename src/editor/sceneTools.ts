@@ -60,13 +60,6 @@ export const cameraPreviewEnabled = persisted("myco.editor.cameraPreview", true)
 /** Light 2D draws by their 2D lights in the scene view (ADR 0399); off draws them unlit, like Unity's scene lighting toggle. */
 export const lighting2DShown = persisted("myco.editor.lighting2D", true);
 
-/** Round `value` to the nearest multiple of `step` (no step: unchanged), without float noise. */
-export function snapTo(value: number, step: number): number {
-  if (!(step > 0)) return value;
-  const r = Math.round(value / step) * step;
-  return Math.round(r * 1e6) / 1e6;
-}
-
 export const toggleGizmoSpace = () => (gizmoSpace.value = gizmoSpace.value === "local" ? "world" : "local");
 export const toggleGizmoPivot = () => (gizmoPivot.value = gizmoPivot.value === "pivot" ? "center" : "pivot");
 

@@ -21,6 +21,7 @@
  */
 import { GRAPH_PROPERTY_TYPES, parseGraphProperties, type GraphProperty } from "./shaderGraph";
 import { keywordsJSON, parseKeywords, type ShaderKeyword } from "./shaderKeywords";
+import { checkFormat } from "./formatHeader";
 
 export const SHADER_ASSET_FORMAT = "myco.shader@1";
 export const SHADER_ASSET_SUFFIX = ".shader.json";
@@ -50,9 +51,10 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 const IDENT = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
 /** Read a shader asset's parsed JSON leniently (defaults for what's missing or bad, listed in `problems`). Throws for something that isn't one. */
-export function parseShaderAsset(raw: unknown, where = "shader"): { shader: ShaderAsset; problems: string[] } {
-  if (!isObject(raw)) throw new Error(`${where}: expected an object with "format": "${SHADER_ASSET_FORMAT}".`);
-  if (raw.format !== SHADER_ASSET_FORMAT) throw new Error(`${where}: unknown format ${JSON.stringify(raw.format)}; expected "${SHADER_ASSET_FORMAT}".`);
+export function parseShaderAsset(input: unknown, where = "shader"): { shader: ShaderAsset; problems: string[] } {
+  const header = checkFormat(input, SHADER_ASSET_FORMAT, where);
+  if (!header.ok) throw new Error(header.message);
+  const raw = header.fields;
   const problems: string[] = [];
   const shader = defaultShaderAsset();
   if (raw.target !== undefined) {

@@ -28,6 +28,7 @@ interface Node {
   getElementsByTagName(t: string): Node[];
   getElementsByClassName(c: string): Node[];
   getAttribute(n: string): string | null;
+  setAttribute(n: string, v: string): void;
   click(): void;
   stepUp(n?: number): void;
   stepDown(n?: number): void;
@@ -129,6 +130,12 @@ describe("UIView: the Element subset as Svelte's fixtures use it", () => {
     expect(amount.value).toBe("10");
     amount.stepDown(2);
     expect(amount.value).toBe("6");
+    // A step written in exponent form keeps its precision (ADR 0476): "1e-7" has seven decimals, not none.
+    amount.setAttribute("step", "0.0000001");
+    engine.step(DT);
+    amount.value = "0.0000003";
+    amount.stepUp();
+    expect(Number(amount.value)).toBe(4e-7);
   });
 
   it("writes a boolean as HTML's boolean attribute only where the element has one, else as the word", async () => {

@@ -18,6 +18,7 @@ import { Assets } from "./Assets";
 import type { ContextKind, GraphBlock, GraphEdge, GraphInputValue, GraphNode, GraphProblem, ParticleGraph } from "./particleGraph";
 import { outputType, portRate, splitRef, whyNotConnect, type PortType, type Rate } from "./particleNodes";
 import { normalizeAssetPath } from "./assetPath";
+import { checkFormat } from "./formatHeader";
 
 export const SUBGRAPH_FORMAT = "myco.particlesubgraph@1";
 export const BLOCK_FORMAT = "myco.particleblock@1";
@@ -68,14 +69,18 @@ const nodes = (raw: unknown): GraphNode[] => (Array.isArray(raw) ? raw.filter((n
 const edges = (raw: unknown): GraphEdge[] => (Array.isArray(raw) ? raw.filter((e): e is GraphEdge => isObj(e) && typeof e.from === "string" && typeof e.to === "string") : []);
 
 /** A sub-graph asset's JSON, leniently (null when it isn't one). */
-export function parseSubgraphAsset(raw: unknown): ParticleSubgraphAsset | null {
-  if (!isObj(raw) || raw.format !== SUBGRAPH_FORMAT) return null;
+export function parseSubgraphAsset(input: unknown): ParticleSubgraphAsset | null {
+  const header = checkFormat(input, SUBGRAPH_FORMAT, "particle sub-graph");
+  if (!header.ok) return null;
+  const raw = header.fields;
   return { inputs: ports(raw.inputs), outputs: ports(raw.outputs), nodes: nodes(raw.nodes), edges: edges(raw.edges) };
 }
 
 /** A custom block asset's JSON, leniently (null when it isn't one). */
-export function parseBlockAsset(raw: unknown): ParticleBlockAsset | null {
-  if (!isObj(raw) || raw.format !== BLOCK_FORMAT) return null;
+export function parseBlockAsset(input: unknown): ParticleBlockAsset | null {
+  const header = checkFormat(input, BLOCK_FORMAT, "particle block");
+  if (!header.ok) return null;
+  const raw = header.fields;
   const contexts = (Array.isArray(raw.contexts) ? raw.contexts : ["update"]).filter((c): c is ContextKind => c === "spawn" || c === "initialize" || c === "update" || c === "output");
   const blocks = Array.isArray(raw.blocks)
     ? raw.blocks.filter((b): b is GraphBlock => isObj(b) && typeof b.id === "string" && typeof b.type === "string").map((b) => ({ ...b, inputs: isObj(b.inputs) ? (b.inputs as Record<string, GraphInputValue>) : {} }))

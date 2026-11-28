@@ -35,6 +35,7 @@
 import { parseHex } from "../core/colorSpace";
 import { evalCurve } from "../core/curve";
 import type { Gradient } from "../core/gradient";
+import { checkFormat } from "./formatHeader";
 
 export const PARTICLES_FORMAT = "myco.particles@1";
 export const PARTICLES_SUFFIX = ".particles.json";
@@ -625,9 +626,10 @@ function parseEmitter(raw: unknown, index: number, problems: Problems): Particle
  * Read a particle effect. Bad values read as their defaults and are listed in `problems`; a file
  * that isn't a particle effect at all throws.
  */
-export function parseParticleEffect(raw: unknown, where = "particle effect"): { effect: ParticleEffect; problems: string[] } {
-  if (!isObj(raw)) throw new Error(`${where} isn't a particle effect (expected a JSON object).`);
-  if (raw.format !== undefined && raw.format !== PARTICLES_FORMAT) throw new Error(`${where} has format "${String(raw.format)}"; expected "${PARTICLES_FORMAT}".`);
+export function parseParticleEffect(input: unknown, where = "particle effect"): { effect: ParticleEffect; problems: string[] } {
+  const header = checkFormat(input, PARTICLES_FORMAT, where);
+  if (!header.ok) throw new Error(header.message);
+  const raw = header.fields;
   const problems: string[] = [];
   const emitters: ParticleEmitterSettings[] = [];
   if (!Array.isArray(raw.emitters)) problems.push(`${where}: "emitters" should be a list.`);

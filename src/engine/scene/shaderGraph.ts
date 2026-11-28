@@ -19,6 +19,7 @@
  * ports). Optional `groups` and `notes` only organise the editor's canvas.
  */
 import { keywordsJSON, parseKeywords, type ShaderKeyword } from "./shaderKeywords";
+import { checkFormat } from "./formatHeader";
 
 export const SHADER_GRAPH_FORMAT = "myco.shadergraph@1";
 export const SHADER_GRAPH_SUFFIX = ".shadergraph.json";
@@ -264,13 +265,14 @@ export function parseGraphProperties(raw: unknown, where: string, problems: stri
  * throws only for something that isn't a shader graph of this format. A graph without an output
  * node gets one.
  */
-export function parseShaderGraph(raw: unknown, where = "shader graph"): { graph: ShaderGraph; problems: string[] } {
-  if (!isObject(raw)) throw new Error(`${where}: expected an object with "format": "${SHADER_GRAPH_FORMAT}".`);
-  if (raw.format !== SHADER_GRAPH_FORMAT && raw.format !== SHADER_SUBGRAPH_FORMAT) throw new Error(`${where}: unknown format ${JSON.stringify(raw.format)}; expected "${SHADER_GRAPH_FORMAT}".`);
+export function parseShaderGraph(input: unknown, where = "shader graph"): { graph: ShaderGraph; problems: string[] } {
+  const header = checkFormat(input, [SHADER_GRAPH_FORMAT, SHADER_SUBGRAPH_FORMAT], where);
+  if (!header.ok) throw new Error(header.message);
+  const raw = header.fields;
   const problems: string[] = [];
   const graph: ShaderGraph = { ...defaultShaderGraph(), nodes: [] };
   // Sub-graph outputs may be textures: the compiler passes the texture's uniform through (WGSL can't hold one in a variable).
-  if (raw.format === SHADER_SUBGRAPH_FORMAT) graph.subgraph = { outputs: parsePorts(raw.outputs, `${where} outputs`, problems, true) };
+  if (header.format === SHADER_SUBGRAPH_FORMAT) graph.subgraph = { outputs: parsePorts(raw.outputs, `${where} outputs`, problems, true) };
   if (raw.target !== undefined) {
     if ((SHADER_GRAPH_TARGETS as readonly unknown[]).includes(raw.target)) graph.target = raw.target as ShaderGraphTarget;
     else problems.push(`${where}: "target" should be one of ${SHADER_GRAPH_TARGETS.map((t) => `"${t}"`).join(", ")}; using "lit".`);

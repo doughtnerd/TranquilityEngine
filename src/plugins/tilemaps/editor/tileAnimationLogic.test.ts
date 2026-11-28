@@ -2,7 +2,7 @@
 // out when the last frame goes, and the preview's frame at a time.
 import { describe, expect, it } from "vitest";
 import type { TileAnimation } from "../runtime/tileset";
-import { addFrame, frameAt, frameProblem, loopDuration, moveFrame, removeFrame, setFrameDuration, setFrameSprite, setStart, spriteImage, type AnimationEdit } from "./tileAnimationLogic";
+import { addFrame, frameProblem, moveFrame, removeFrame, setFrameDuration, setFrameSprite, setStart, spriteImage, type AnimationEdit } from "./tileAnimationLogic";
 
 const TILE = "asset:images/water.png#water_0";
 const f = (n: number, duration = 0.15) => ({ sprite: `asset:images/water.png#water_${n}`, duration });
@@ -56,17 +56,7 @@ describe("tile animation frames", () => {
   });
 });
 
-describe("the preview's frame", () => {
-  const a = { frames: [f(0, 0.1), f(1, 0.1), f(2, 0.3)] };
-  it("walks the durations and loops", () => {
-    expect(loopDuration(a)).toBeCloseTo(0.5);
-    expect(frameAt(a, 0)).toBe(0);
-    expect(frameAt(a, 0.15)).toBe(1);
-    expect(frameAt(a, 0.45)).toBe(2);
-    expect(frameAt(a, 0.55)).toBe(0);
-    expect(frameAt(undefined, 1)).toBe(-1);
-  });
-
+describe("sprite images", () => {
   it("names a sprite's image", () => {
     expect(spriteImage(TILE)).toBe("images/water.png");
     expect(spriteImage("images/water.png")).toBe("images/water.png");

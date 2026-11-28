@@ -13,6 +13,7 @@
  * Pure and renderer-neutral: numbers in, numbers out. Not public API.
  */
 import type { UIRect } from "./layout";
+import { parsePercent } from "./document/cssNumbers";
 
 /**
  * A 2D affine map `[a, b, c, d, e, f]`, as Canvas2D's `setTransform` takes it: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
@@ -75,8 +76,8 @@ export function resolveTransformLength(v: UITransformLength | null | undefined, 
   if (typeof v === "number") return Number.isFinite(v) ? v : 0;
   if (typeof v !== "string") return 0;
   const s = v.trim();
-  const pct = /^(-?(?:\d+\.?\d*|\.\d+))%$/.exec(s);
-  if (pct) return (parseFloat(pct[1]) / 100) * size;
+  const pct = parsePercent(s);
+  if (pct !== undefined) return (pct / 100) * size;
   const n = Number(s.replace(/px$/, ""));
   return s !== "" && Number.isFinite(n) ? n : 0;
 }

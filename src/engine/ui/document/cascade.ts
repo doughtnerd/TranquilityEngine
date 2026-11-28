@@ -13,6 +13,7 @@ import { UI_TAGS as UI_KIND_TAGS } from "../elementKinds";
 import { HTML_TAGS } from "../host/htmlTags";
 import { resolveRelative } from "../../core/projectPath";
 import { parseColor } from "./cssColor";
+import { parseNumber, parsePercent, parsePx, parseRatio } from "./cssNumbers";
 import { parseBackgroundImage, parseCornerRadii, parseShadow } from "./paintValues";
 import { parseRotate, parseScale, parseTransform, parseTransformOrigin, parseTranslate } from "./transformValues";
 import { matrixText, type UIAffine } from "../transform2d";
@@ -485,18 +486,14 @@ function selectorUses(sel: Selector, test: (s: SimpleSelector) => boolean): bool
 
 export { parseColor };
 
-function parseNumber(raw: string): number | undefined {
-  const m = /^(-?(?:\d+\.?\d*|\.\d+))(px)?$/.exec(raw.trim());
-  return m ? parseFloat(m[1]) : undefined;
+/** A number field's value: a number, or a length in px (ADR 0473: fields hold UI pixels, so a bare number is px too). */
+function parseFieldNumber(raw: string): number | undefined {
+  return parsePx(raw, { bareOk: true });
 }
 
 /** `aspect-ratio` (ADR 0422): `16 / 9`, `1.5`, or `auto` or `0` (none). Undefined for anything else. */
 function parseAspectRatio(raw: string): number | undefined {
-  if (raw === "auto") return 0;
-  const m = /^(\d+\.?\d*|\.\d+)\s*(?:\/\s*(\d+\.?\d*|\.\d+))?$/.exec(raw);
-  if (!m) return undefined;
-  const r = parseFloat(m[1]) / (m[2] !== undefined ? parseFloat(m[2]) : 1);
-  return Number.isFinite(r) && r >= 0 ? r : undefined;
+  return raw === "auto" ? 0 : parseRatio(raw);
 }
 
 function unquote(raw: string): string {
@@ -528,13 +525,13 @@ export function convertValue(raw: string, info: FieldInfo, file: string): unknow
   if (type === Number) {
     if (NULLABLE_NUMBER_FIELDS.has(info.name) && (v === "auto" || v === "none")) return null;
     if (info.name === "aspectRatio") return parseAspectRatio(v);
-    return parseNumber(v);
+    return parseFieldNumber(v);
   }
   // A bare attribute (`<Canvas auto-focus>`) is true, as in HTML.
   if (type === Boolean) return v === "true" || v === "" ? true : v === "false" ? false : undefined;
   if (type === Color) return parseColor(v);
   if (type === Vector2) {
-    const parts = v.split(/[\s,]+/).filter(Boolean).map(parseNumber);
+    const parts = v.split(/[\s,]+/).filter(Boolean).map(parseFieldNumber);
     if (parts.length === 1 && parts[0] !== undefined) return new Vector2(parts[0], parts[0]);
     return parts.length === 2 && parts[0] !== undefined && parts[1] !== undefined ? new Vector2(parts[0], parts[1]) : undefined;
   }
@@ -552,11 +549,13 @@ export function convertValue(raw: string, info: FieldInfo, file: string): unknow
   if (type === String) {
     const s = unquote(v);
     if (LENGTH_FIELDS.has(info.name)) {
-      if (s === "auto" || /^-?(\d+\.?\d*|\.\d+)%$/.test(s)) return s;
+      if (s === "auto") return s;
+      const pct = parsePercent(s);
+      if (pct !== undefined) return `${pct}%`;
       if (s === "none" && NONE_LENGTH_FIELDS.has(info.name)) return s;
       // `calc()` mixing % and px (ADR 0422 wave 5), in the form `resolveMath` writes: the UI core resolves it at layout.
       if (linearLength(s)) return s;
-      const n = parseNumber(s);
+      const n = parseFieldNumber(s);
       return n === undefined ? undefined : String(n);
     }
     const choices = info.options?.choices;
@@ -857,7 +856,7 @@ const BORDER: Shorthand = {
     for (const part of valueParts(value)) {
       const p = part.toLowerCase();
       if (BORDER_STYLES.has(p) && style === null) style = p;
-      else if (parseNumber(p) !== undefined && width === null) width = p;
+      else if (parseFieldNumber(p) !== undefined && width === null) width = p;
       else if (p === "medium" || p === "thin" || p === "thick") width = p === "thin" ? "1" : p === "thick" ? "5" : "3";
       else if (parseColor(p) && color === null) color = part;
       else return null;
@@ -870,7 +869,8 @@ const BORDER: Shorthand = {
   },
 };
 
-const isFlexNumber = (p: string) => /^(\d+\.?\d*|\.\d+)$/.test(p);
+/** A flex grow or shrink factor: a number, not negative. */
+const isFlexNumber = (p: string) => (parseNumber(p) ?? -1) >= 0;
 
 /**
  * `flex: <grow> <shrink> <basis>`, as CSS reads it: `none` (0 0 auto), `auto` (1 1 auto), `initial` (0 1 auto),
@@ -1079,7 +1079,7 @@ export const UNITS_KEY = "@units";
 function fontSizeOf(v: ResolvedValue | undefined): number | undefined {
   const value = v?.value;
   if (typeof value === "number") return Number.isFinite(value) ? value : undefined;
-  return typeof value === "string" ? parseNumber(value) : undefined;
+  return typeof value === "string" ? parseFieldNumber(value) : undefined;
 }
 
 /** What an element's relative lengths resolved against (`UNITS_KEY`): `em` its font size, `parentEm` its parent's (`em` inside `font-size`). */
@@ -1245,7 +1245,7 @@ export const resolveStyle: ResolveStyle = (target, element, component, sheets, p
     let size: number | undefined;
     if (own) {
       const value = prepare(own.raw, own.where, "fontSize");
-      size = value === undefined ? undefined : parseNumber(value);
+      size = value === undefined ? undefined : parseFieldNumber(value);
     }
     size ??= (tagDefaults(target.tag, parent).find(([f]) => f === "fontSize")?.[1] as number | undefined) ?? parentFont;
     units = { em: size, rem: parent ? rem : size, viewport };

@@ -3,9 +3,10 @@
 // and a live preview. The edits are `tileAnimationLogic.ts`; each is one tileset edit, and a refused one (a frame of
 // another image, a duration of 0) is shown as a problem and changes nothing.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { tileAnimationTiming, tileFrameAt } from "../runtime/tileAnimation";
 import type { TileAnimation, TileDef } from "../runtime/tileset";
 import { AssetPicker, editor, type EditorProject } from "../../../editor/sdk";
-import { addFrame, frameAt, moveFrame, removeFrame, setFrameDuration, setFrameSprite, setStart, type AnimationEdit } from "./tileAnimationLogic";
+import { addFrame, moveFrame, removeFrame, setFrameDuration, setFrameSprite, setStart, type AnimationEdit } from "./tileAnimationLogic";
 import { TileThumb, tileSpriteSource } from "./TileThumb";
 
 const PREVIEW = 64;
@@ -117,11 +118,12 @@ function AnimationPreview(props: { project: EditorProject; tile: TileDef; animat
     const ctx = canvas?.getContext("2d");
     if (!canvas || !ctx) return;
     const sources = animation.frames.map((f) => tileSpriteSource(project, { ...tile, sprite: f.sprite }));
+    const timing = tileAnimationTiming(animation);
     const start = performance.now();
     let raf = 0;
     const draw = (now: number) => {
       raf = requestAnimationFrame(draw);
-      const source = sources[frameAt(animation, (now - start) / 1000)];
+      const source = sources[timing ? tileFrameAt(timing, (now - start) / 1000) : 0];
       ctx.clearRect(0, 0, canvas.width, canvas.height);
       if (!source) return;
       const img = imageAt(source.url);

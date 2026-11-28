@@ -9,6 +9,7 @@
  */
 
 import { parseHex, srgbToLinear } from "../core/colorSpace";
+import { checkFormat } from "../scene/formatHeader";
 
 export const SKY_FORMAT = "myco.sky@1";
 
@@ -183,15 +184,17 @@ const HEX = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
  * Read a sky asset. Unknown keys are ignored; bad values read as defaults with a warning. Throws
  * nothing: a file that isn't a sky at all reads as the default sky with an error problem.
  */
-export function parseSky(raw: unknown, path = "sky"): { settings: SkySettings; problems: SkyProblem[] } {
+export function parseSky(input: unknown, path = "sky"): { settings: SkySettings; problems: SkyProblem[] } {
   const settings = defaultSky();
   const problems: SkyProblem[] = [];
   const warn = (key: string, why: string) => problems.push({ severity: "warning", message: `${path}: ${key} ${why}; using the default.` });
-  if (!isObj(raw)) {
-    problems.push({ severity: "error", message: `${path} isn't a sky asset (expected a JSON object).` });
+  const header = checkFormat(input, SKY_FORMAT, path);
+  if (!header.ok) {
+    problems.push({ severity: "error", message: header.message });
     return { settings, problems };
   }
-  if (raw.format !== undefined && raw.format !== SKY_FORMAT) problems.push({ severity: "warning", message: `${path}: unknown format "${String(raw.format)}"; reading it as ${SKY_FORMAT}.` });
+  const raw = header.fields;
+  if (header.warning) problems.push({ severity: "warning", message: header.warning });
 
   // Copies the keys of `src` that match the type of the default's, clamping numbers.
   const group = <T extends object>(key: string, target: T, ranges: Partial<Record<keyof T, [number, number]>>, choices: Partial<Record<keyof T, readonly string[]>> = {}) => {

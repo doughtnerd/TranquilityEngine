@@ -12,6 +12,7 @@
 //   (`physics_read`), so the next evaluation (fixed or frame) shows the simulated pose.
 // - **Get-up:** `control` names the get-up states (the Base machine's), `drives().getup` reports the one the facing
 //   picks, `captureSnapshot` freezes the physical pose into a pose-snapshot node by node id.
+import { fnv1aHex } from "../../../../engine/core/hash";
 import type { Animator } from "../components/Animator";
 import type { AnimationCore } from "../core/AnimationCore";
 import type { AnimationWorldCore } from "../core/AnimationWorldCore";
@@ -76,16 +77,6 @@ function warnOnce(key: string, message: string): void {
   if (warned.has(key)) return;
   warned.add(key);
   console.warn(message);
-}
-
-/** FNV-1a over bytes (a content key). */
-function fnv(bytes: Uint8Array): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i++) {
-    h ^= bytes[i]!;
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16);
 }
 
 /** A description as the wire's `RAGDOLL_INFO` + `RAGDOLL_BONE` records. */
@@ -237,9 +228,9 @@ const source: PhysicalAnimationSource = {
       configured.add(core);
     }
     const bytes = encodeDescription(ragdoll);
-    const handle = ns.acquire(`ragdoll\u0000${s.path}\u0000${bytes.length}:${fnv(bytes)}`, "ragdoll", () => ({ kind: "ragdoll", skeleton: s.handle, bytes }));
+    const handle = ns.acquire(`ragdoll\u0000${s.path}\u0000${bytes.length}:${fnv1aHex(bytes)}`, "ragdoll", () => ({ kind: "ragdoll", skeleton: s.handle, bytes }));
     if (!handle) {
-      warnOnce(`refused:${animator.node.name}:${fnv(bytes)}`, `[myco] ${animator.node.name}: the animation core refused its ragdoll (status ${core.lastStatus()}): every body bone needs finite limits in range, non-negative drives and a pin in [0, 1].`);
+      warnOnce(`refused:${animator.node.name}:${fnv1aHex(bytes)}`, `[myco] ${animator.node.name}: the animation core refused its ragdoll (status ${core.lastStatus()}): every body bone needs finite limits in range, non-negative drives and a pin in [0, 1].`);
       return false;
     }
     const row = core.physicsAttach(rt.instance, handle);

@@ -2,6 +2,7 @@
 // `{ next } | { refused }` (ADR 0307, 0313); the screen lifts it to the file with `editAt` and applies it as one labelled
 // undo step. Entries are addressed by index; removing or moving one keeps a Switch's label map pointing at the same
 // entries. Values are clamped to the ranges the prototype's fields allow. Pure.
+import { snapTo } from "../../../engine/core/snap";
 import { defaultEntryUse, emptyPlaylistBody, PLAYLIST_LIMITS } from "../../../engine/audio/playlist/format";
 import { renamePlaylistParameter } from "../../../engine/audio/playlist/references";
 import type {
@@ -26,7 +27,6 @@ export interface EditContext {
 export const withParameter = (ctx: EditContext, def: ParameterDef): EditContext => ({ ...ctx, parameters: [...ctx.parameters.filter((p) => p.name !== def.name), def] });
 
 const clamp = (v: number, lo: number, hi: number): number => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo);
-const round = (v: number, step: number): number => Math.round(v / step) * step;
 
 /** The per-use ranges (the prototype's fields): volume −48..+12 dB, pitch ±24 st, weight 0..100 (whole numbers). */
 export const USE_LIMITS = { volume: [-48, 12], pitch: [-24, 24], weight: [0, 100] } as const;
@@ -128,8 +128,8 @@ export function setEntryUse(b: PlaylistBody, i: number, patch: Partial<EntryUse>
   const e = b.entries[i];
   if (!e) return refuse("that entry isn't there");
   const next = { ...e, ...patch } as Entry;
-  if (patch.volume !== undefined) next.volume = round(clamp(patch.volume, ...USE_LIMITS.volume), 0.1);
-  if (patch.pitch !== undefined) next.pitch = round(clamp(patch.pitch, ...USE_LIMITS.pitch), 0.01);
+  if (patch.volume !== undefined) next.volume = snapTo(clamp(patch.volume, ...USE_LIMITS.volume), 0.1);
+  if (patch.pitch !== undefined) next.pitch = snapTo(clamp(patch.pitch, ...USE_LIMITS.pitch), 0.01);
   if (patch.weight !== undefined) next.weight = Math.round(clamp(patch.weight, ...USE_LIMITS.weight));
   // ADR 0350: `region` or `weightCurve` patched to undefined is cleared ("reset to automatic").
   for (const k of ["region", "weightCurve"] as const) if (k in patch && patch[k] === undefined) delete next[k];
@@ -207,7 +207,7 @@ export function setLabelEntry(b: PlaylistBody, label: string, entry: number | nu
 export function setLabelGain(b: PlaylistBody, label: string, db: number): EditResult<PlaylistBody> {
   if (!b.switch) return refuse("this isn't a Switch");
   const labelGain = { ...b.switch.labelGain };
-  const v = round(clamp(db, -24, 12), 0.1);
+  const v = snapTo(clamp(db, -24, 12), 0.1);
   if (v === 0) delete labelGain[label];
   else labelGain[label] = v;
   return accept({ ...b, switch: { ...b.switch, labelGain } });
@@ -216,7 +216,7 @@ export function setLabelGain(b: PlaylistBody, label: string, db: number): EditRe
 /** A change's length in its unit: ms when it acts now or on the next trigger, else beats (0..9999 either way). */
 export function changeLength(c: ChangeHow, value: number): ChangeHow["length"] {
   const v = clamp(value, 0, 9999);
-  return c.when === "now" || c.when === "nextTrigger" ? { ms: Math.round(v) } : { beats: round(v, 0.25) };
+  return c.when === "now" || c.when === "nextTrigger" ? { ms: Math.round(v) } : { beats: snapTo(v, 0.25) };
 }
 
 /** A change with `patch` applied; switching between "now" and a musical time converts the length's unit (500 ms per beat). */
@@ -225,7 +225,7 @@ function patchChange<T extends ChangeHow>(c: T, patch: Partial<ChangeHow>): T {
   const timed = (w: ChangeHow["when"]) => w === "now" || w === "nextTrigger";
   if (patch.when && timed(patch.when) !== timed(c.when) && !patch.length) {
     const old = "ms" in c.length ? c.length.ms : c.length.beats * 500;
-    next.length = timed(patch.when) ? { ms: Math.round(old) } : { beats: Math.max(0.25, round(old / 500, 0.25)) };
+    next.length = timed(patch.when) ? { ms: Math.round(old) } : { beats: Math.max(0.25, snapTo(old / 500, 0.25)) };
   }
   if (next.how !== "transition") { delete next.transition; delete next.transitionIn; delete next.transitionOut; }
   // ADR 0350: a field patched to undefined goes back to its default (absent), as the parse reads it.
@@ -270,7 +270,7 @@ export function setBlend(b: PlaylistBody, patch: Partial<Omit<BlendSettings, "ax
 
 /** An axis for voice time (0.2..30 s) or a parameter. */
 export function voiceTimeAxis(seconds: number): BlendAxis {
-  return { voiceTime: round(clamp(seconds, 0.2, 30), 0.1) };
+  return { voiceTime: snapTo(clamp(seconds, 0.2, 30), 0.1) };
 }
 
 /**
@@ -283,7 +283,7 @@ export function setAxis(b: PlaylistBody, k: 0 | 1, axis: BlendAxis, ctx: EditCon
   if ("parameter" in axis && !ctx.parameters.some((p) => p.name === axis.parameter && !isLabelled(p))) return refuse(`${axis.parameter} isn't a numeric parameter`);
   const from = axisRange(b.blend.axes[k]!, ctx.parameters), to = axisRange(axis, ctx.parameters);
   const key = k === 0 ? "x" : "y";
-  const map = (v: number | undefined) => (v === undefined ? v : round(to[0] + ((v - from[0]) / (from[1] - from[0] || 1)) * (to[1] - to[0]), 1e-6));
+  const map = (v: number | undefined) => (v === undefined ? v : snapTo(to[0] + ((v - from[0]) / (from[1] - from[0] || 1)) * (to[1] - to[0]), 1e-6));
   const axes = [...b.blend.axes] as BlendSettings["axes"];
   axes[k] = axis;
   return accept({ ...b, blend: { ...b.blend, axes }, entries: b.entries.map((e) => ({ ...e, [key]: map(e[key]) })) });
@@ -299,7 +299,7 @@ export function setDimensions(b: PlaylistBody, dims: 1 | 2, ctx: EditContext): E
   const other = ctx.parameters.find((p) => !isLabelled(p) && p.name !== used);
   const axis: BlendAxis = other ? { parameter: other.name } : { voiceTime: 2 };
   const ry = axisRange(axis, ctx.parameters);
-  const entries = b.entries.map((e, i) => ({ ...e, y: round(ry[0] + (i % 2 === 0 ? 0.15 : 0.85) * (ry[1] - ry[0]), 1e-6) }));
+  const entries = b.entries.map((e, i) => ({ ...e, y: snapTo(ry[0] + (i % 2 === 0 ? 0.15 : 0.85) * (ry[1] - ry[0]), 1e-6) }));
   return accept({ ...b, blend: { ...b.blend, axes: [first, axis] }, entries });
 }
 
@@ -315,7 +315,7 @@ export const ADSR_LIMITS: Record<keyof Adsr, readonly [number, number]> = { atta
 export function setAdsr(b: PlaylistBody, which: "low" | "high", patch: Partial<Adsr>): EditResult<PlaylistBody> {
   if (!b.blend) return refuse("this isn't a Blend");
   const env = { ...b.blend.envelope[which], ...patch };
-  for (const k of Object.keys(ADSR_LIMITS) as (keyof Adsr)[]) env[k] = k === "sustain" ? round(clamp(env[k], ...ADSR_LIMITS[k]), 0.01) : Math.round(clamp(env[k], ...ADSR_LIMITS[k]));
+  for (const k of Object.keys(ADSR_LIMITS) as (keyof Adsr)[]) env[k] = k === "sustain" ? snapTo(clamp(env[k], ...ADSR_LIMITS[k]), 0.01) : Math.round(clamp(env[k], ...ADSR_LIMITS[k]));
   return accept({ ...b, blend: { ...b.blend, envelope: { ...b.blend.envelope, [which]: env } } });
 }
 
@@ -337,7 +337,7 @@ export function setClipSampleFields(b: PlaylistBody, patch: Partial<Pick<SampleE
   if (patch.trim) {
     const start = Math.max(0, patch.trim[0]);
     const end = Math.max(start + 0.02, patch.trim[1]);
-    next.trim = [round(start, 0.001), round(end, 0.001)];
+    next.trim = [snapTo(start, 0.001), snapTo(end, 0.001)];
   }
   return accept({ ...b, entries: [next, ...b.entries.slice(1)] });
 }
@@ -345,10 +345,10 @@ export function setClipSampleFields(b: PlaylistBody, patch: Partial<Pick<SampleE
 /** The playlist's own level and random variation per trigger ([low, high] dB within ±48, st within ±24). */
 export function setLevels(b: PlaylistBody, patch: Partial<Pick<PlaylistBody, "volume" | "pitch" | "volumeRandom" | "pitchRandom">>): EditResult<PlaylistBody> {
   const next = { ...b, ...patch };
-  next.volume = round(clamp(next.volume, -96, 24), 0.1);
-  next.pitch = round(clamp(next.pitch, -48, 48), 0.01);
+  next.volume = snapTo(clamp(next.volume, -96, 24), 0.1);
+  next.pitch = snapTo(clamp(next.pitch, -48, 48), 0.01);
   const pair = (p: [number, number], lim: number): [number, number] => {
-    const lo = round(clamp(p[0], -lim, lim), 0.1), hi = round(clamp(p[1], -lim, lim), 0.1);
+    const lo = snapTo(clamp(p[0], -lim, lim), 0.1), hi = snapTo(clamp(p[1], -lim, lim), 0.1);
     return lo <= hi ? [lo, hi] : [hi, lo];
   };
   next.volumeRandom = pair(next.volumeRandom, 48);
@@ -362,9 +362,9 @@ export function setLevels(b: PlaylistBody, patch: Partial<Pick<PlaylistBody, "vo
 export function setPlayback(b: PlaylistBody, patch: Partial<PlaybackRules>): EditResult<PlaylistBody> {
   const p = { ...b.playback, ...patch };
   p.maxInstances = Math.round(clamp(p.maxInstances, 0, 32));
-  p.cooldown = round(clamp(p.cooldown, 0, 5), 0.01);
-  p.chance = round(clamp(p.chance, 0, 1), 0.01);
-  p.delay = round(clamp(p.delay, 0, 2), 0.001);
+  p.cooldown = snapTo(clamp(p.cooldown, 0, 5), 0.01);
+  p.chance = snapTo(clamp(p.chance, 0, 1), 0.01);
+  p.delay = snapTo(clamp(p.delay, 0, 2), 0.001);
   p.priority = Math.round(clamp(p.priority, 0, 255));
   return accept({ ...b, playback: p });
 }
@@ -388,7 +388,7 @@ export function setSpatial(b: PlaylistBody, patch: Partial<PlaylistSpatial> | nu
   if (patch === null) return accept({ ...b, spatial: null });
   const base: PlaylistSpatial = b.spatial ?? { attenuation: null, occlusion: true, doppler: 0, spread: null };
   const next = { ...base, ...patch };
-  next.doppler = round(clamp(next.doppler, 0, 5), 0.1);
+  next.doppler = snapTo(clamp(next.doppler, 0, 5), 0.1);
   if (next.spread !== null) next.spread = Math.round(clamp(next.spread, 0, 360));
   return accept({ ...b, spatial: next });
 }

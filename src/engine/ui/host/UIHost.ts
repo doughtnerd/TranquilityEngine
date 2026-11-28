@@ -44,6 +44,7 @@ import { boundsOf, transformRect } from "../transform2d";
 import { backdropFilterFields, filterStepsOf, filterText, type UIFilterFields } from "../filters";
 import type { MarkupAttribute, MarkupElement, ResolvedValue, Selector, StyleTarget, UIMediaEnvironment, UIPseudo, UIPseudoElement, UIPseudoState, UIStylesheet, UITag } from "../document/types";
 import type { UIContentPiece } from "../document/contentValue";
+import { parsePx } from "../document/cssNumbers";
 import type { UIAnimationSpec, UITransitionSpec } from "../document/animationValues";
 import type { UIElementUnits, UIHasUse } from "../document/cascade";
 import { takeUIAnimationEvents, uiAnimatedField, uiAnimating, uiAnimationOwnerGone, uiAnimator, type UIAnimationEvent, type UIAnimationStop, type UIPlayback, type UIPlayHooks, type UIResolvedAnimation, type UIResolvedTransition, type UIStyleWrite } from "../animation/UIAnimator";
@@ -1737,7 +1738,7 @@ function partStyleOf(r: ReadonlyMap<string, ResolvedValue>, own: (map: ReadonlyM
   };
   const px = (field: string) => {
     const v = own(r, field)?.value;
-    return typeof v === "string" && /^-?(\d+\.?\d*|\.\d+)(px)?$/.test(v.trim()) ? parseFloat(v) : undefined;
+    return typeof v === "string" ? parsePx(v, { bareOk: true }) : undefined;
   };
   const color = (field: string) => {
     const v = own(r, field);

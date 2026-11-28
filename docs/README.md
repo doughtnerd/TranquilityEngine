@@ -455,6 +455,11 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0470](decisions/0470-one-curve-cache-for-tween-backends-and-sequence-bytes-from-encodesequence.md) | One curve cache for tween backends, and sequence bytes from encodeSequence | Accepted |
 | [0471](decisions/0471-one-unreliable-sequence-for-transports-and-the-session-names-a-nodes-connection.md) | One unreliable sequence for transports, and the session names a node's connection | Accepted |
 | [0472](decisions/0472-one-rule-turns-an-asset-reference-into-a-project-path.md) | One rule turns an asset reference into a project path | Accepted |
+| [0473](decisions/0473-one-module-reads-css-numbers-lengths-angles-and-ratios-in-the-ui.md) | One module reads CSS numbers, lengths, angles and ratios in the UI | Accepted |
+| [0474](decisions/0474-one-check-reads-an-asset-files-format-header.md) | One check reads an asset file's format header | Accepted |
+| [0475](decisions/0475-one-fnv-1a-hash.md) | One FNV-1a hash | Accepted |
+| [0476](decisions/0476-one-snap-to-step-rule.md) | One snap-to-step rule | Accepted |
+| [0477](decisions/0477-one-tile-animation-frame-rule.md) | One tile animation frame rule | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

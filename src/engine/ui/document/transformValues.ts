@@ -12,6 +12,7 @@
  */
 import { splitTopLevel, type PaintParse } from "./paintValues";
 import { matrixText, multiply, type UIAffine } from "../transform2d";
+import { parseAngle, parseNumber, parsePercent, parsePx } from "./cssNumbers";
 
 /** The transform fields a value sets, as the fields store them (lengths as `"12"` or `"50%"`). */
 export interface UITransformValue {
@@ -27,18 +28,21 @@ export interface UITransformValue {
 const ok = <T>(value: T): PaintParse<T> => ({ ok: true, value });
 const fail = <T>(problem: string): PaintParse<T> => ({ ok: false, problem });
 
-const NUMBER = "-?(?:\\d+\\.?\\d*|\\.\\d+)(?:e[-+]?\\d+)?";
-
-/** A length: `px` (or unitless) or `%`; 0 unitless. */
+/** A length: `px` or `%`; a bare number is px, as in the fields (ADR 0473). */
 interface Len {
   readonly n: number;
   readonly pct: boolean;
 }
 
 function parseLen(token: string): Len | undefined {
-  const m = new RegExp(`^(${NUMBER})(px|%)?$`, "i").exec(token.trim());
-  return m ? { n: parseFloat(m[1]), pct: m[2] === "%" } : undefined;
+  const pct = parsePercent(token);
+  if (pct !== undefined) return { n: pct, pct: true };
+  const px = parsePx(token, { bareOk: true });
+  return px === undefined ? undefined : { n: px, pct: false };
 }
+
+/** An angle in degrees; a bare number is degrees (`rotate="45"`, an engine convenience; ADR 0473). */
+const parseTransformAngle = (raw: string) => parseAngle(raw, { bareDegrees: true });
 
 const lenText = (l: Len) => (l.pct ? `${round(l.n)}%` : String(round(l.n)));
 
@@ -48,35 +52,17 @@ const round = (n: number) => {
   return Object.is(r, -0) ? 0 : r;
 };
 
-/** An angle in degrees: `deg`, `rad`, `grad`, `turn`, or a bare number (degrees; CSS takes only 0 bare). */
-export function parseAngle(raw: string): number | undefined {
-  const m = new RegExp(`^(${NUMBER})(deg|rad|grad|turn)?$`, "i").exec(raw.trim());
-  if (!m) return undefined;
-  const n = parseFloat(m[1]);
-  switch ((m[2] ?? "deg").toLowerCase()) {
-    case "rad":
-      return (n * 180) / Math.PI;
-    case "grad":
-      return n * 0.9;
-    case "turn":
-      return n * 360;
-    default:
-      return n;
-  }
-}
-
 /** A scale factor: a number, or a percentage (`150%` is 1.5). */
 function parseFactor(raw: string): number | undefined {
-  const m = new RegExp(`^(${NUMBER})(%)?$`, "i").exec(raw.trim());
-  if (!m) return undefined;
-  return m[2] ? parseFloat(m[1]) / 100 : parseFloat(m[1]);
+  const pct = parsePercent(raw);
+  return pct !== undefined ? pct / 100 : parseNumber(raw);
 }
 
 /** `rotate`: an angle, or `none` (0). */
 export function parseRotate(raw: string): PaintParse<number> {
   const v = raw.trim();
   if (v.toLowerCase() === "none") return ok(0);
-  const a = parseAngle(v);
+  const a = parseTransformAngle(v);
   return a === undefined ? fail("isn't an angle (45deg, 0.25turn, 1rad).") : ok(a);
 }
 
@@ -193,12 +179,11 @@ type Step =
 
 const ZERO: Len = { n: 0, pct: false };
 const tan = (deg: number) => Math.tan((deg * Math.PI) / 180);
-const NUMBER_ONLY = new RegExp(`^${NUMBER}$`, "i");
 
 /** Reads one function's arguments, or says why it can't. */
 function readStep(fn: string, name: string, a: string[]): Step | string {
   if (name === "rotate") {
-    const angle = a.length === 1 ? parseAngle(a[0]) : undefined;
+    const angle = a.length === 1 ? parseTransformAngle(a[0]) : undefined;
     return angle === undefined ? "has a rotate() that isn't one angle (45deg, 0.25turn)." : { kind: "rotate", angle };
   }
   if (name.startsWith("translate")) {
@@ -208,14 +193,14 @@ function readStep(fn: string, name: string, a: string[]): Step | string {
     return { kind: "translate", x, y };
   }
   if (name.startsWith("skew")) {
-    const angles = a.map(parseAngle);
+    const angles = a.map(parseTransformAngle);
     if (angles.some((x) => x === undefined) || a.length < 1 || a.length > (name === "skew" ? 2 : 1)) return `has a ${fn}() that isn't ${name === "skew" ? "one or two angles" : "one angle"}.`;
     const ax = name === "skewy" ? 0 : angles[0]!;
     const ay = name === "skewx" ? 0 : name === "skew" ? (angles[1] ?? 0) : angles[0]!;
     return { kind: "matrix", m: [1, tan(ay), tan(ax), 1, 0, 0] };
   }
   if (name === "matrix") {
-    const n = a.map((x) => (NUMBER_ONLY.test(x.trim()) ? parseFloat(x) : NaN));
+    const n = a.map((x) => parseNumber(x) ?? NaN);
     if (n.length !== 6 || n.some((x) => !Number.isFinite(x))) return "has a matrix() that isn't six numbers (a, b, c, d, e, f).";
     return { kind: "matrix", m: n as unknown as UIAffine };
   }
