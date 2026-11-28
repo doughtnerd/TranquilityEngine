@@ -1,6 +1,7 @@
 // A number field with a scrub label (the curve editor's key fields, ADR 0346): dragging the label left or right changes
 // the value (Shift 10× faster, Alt 10× slower) as one edit, Escape during the drag puts it back; typing commits on
 // Enter or blur, Escape restores the shown value.
+import { stepDecimals } from "../../../engine/core/snap";
 import { useEffect, useRef, useState } from "preact/hooks";
 
 export interface ScrubNumberProps {
@@ -20,7 +21,7 @@ export interface ScrubNumberProps {
   onCancel(): void;
 }
 
-const shownOf = (v: number | null, step: number) => (v === null ? "" : String(Number(v.toFixed(Math.max(0, Math.min(6, Math.ceil(-Math.log10(step) - 1e-9)))))));
+const shownOf = (v: number | null, step: number) => (v === null ? "" : String(Number(v.toFixed(stepDecimals(step)))));
 
 export function ScrubNumber(props: ScrubNumberProps) {
   const { value, step, disabled } = props;

@@ -2,7 +2,7 @@
 // public module (`runtime/index.ts`, ADR 0133): a skeleton file's bytes and header, the animation core's default ragdoll
 // description of a skeleton (for its Skeleton's profile, T70), and a bone's world matrix now. Also the mirror table of a
 // skeleton's profile (T70: the pose database bake's mirrored copies). Authoring support only: a running game never calls it.
-import { fnv1aHex } from "../../../engine/animation/compile/hash";
+import { fnv1aHex } from "../../../engine/core/hash";
 import { encodeSkeletonProfile, parseSkeletonProfile } from "../../../engine/animation/skeletonProfile";
 import { Quaternion } from "../../../engine/core/math";
 import type { GameObject } from "../../../engine/scene/GameObject";

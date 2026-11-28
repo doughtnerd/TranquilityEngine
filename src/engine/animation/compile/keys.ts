@@ -19,7 +19,7 @@ import { normalizeAssetPath } from "../../scene/assetPath";
 import { ANIM_SOURCE_SUFFIX } from "../animSource";
 import { referencePath } from "../shared";
 import { TIMELINE_SUFFIX } from "../timeline";
-import { contentHash, fnv1aHex } from "./hash";
+import { contentHash, fnv1aHex } from "../../core/hash";
 import type { ResolvedCompression } from "./settings";
 
 /**

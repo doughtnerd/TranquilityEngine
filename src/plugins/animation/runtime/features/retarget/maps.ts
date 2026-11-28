@@ -17,7 +17,7 @@
 //   core, so characters sharing both sides share one map.
 import type { AnimGraph } from "../../../../../engine/animation/animGraph";
 import { modelSkeletonOf } from "../../../../../engine/animation/compile/keys";
-import { fnv1aHex } from "../../../../../engine/animation/compile/hash";
+import { fnv1aHex } from "../../../../../engine/core/hash";
 import { encodeSkeletonProfile, parseSkeletonProfile } from "../../../../../engine/animation/skeletonProfile";
 import { loadModel } from "../../../../../engine/scene/models";
 import { readSkeletonInfo, type SkeletonInfo } from "../../assetInfo";

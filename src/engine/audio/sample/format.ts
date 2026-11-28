@@ -8,6 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { fnv1aUtf16, hex32 } from "../../core/hash";
 import { colourNoteJson, readColourNote } from "../markColour";
 import { deepEqual } from "../deepEqual";
 import { parseMeter } from "../meter";
@@ -566,16 +567,6 @@ export function resolveSampleEdits(derived: DerivedSampleAsset, parentEdits: Sam
   return out as unknown as SampleEdits;
 }
 
-/** FNV-1a over a string's UTF-16 units, 32 bits, from `seed`. */
-function fnv1a(text: string, seed: number): number {
-  let h = seed >>> 0;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h >>> 0;
-}
-
 /**
  * A stable hash of a resolved sample block (64 bits as 16 hex digits, from its canonical JSON): a pinned fork stores it
  * at pin time, and "parent changed" compares it with the parent's current one. Equal edits hash equal whatever their
@@ -583,8 +574,8 @@ function fnv1a(text: string, seed: number): number {
  */
 export function sampleEditsHash(edits: SampleEdits): string {
   const text = JSON.stringify(sampleEditsToJson(edits));
-  const hex = (n: number) => n.toString(16).padStart(8, "0");
-  return hex(fnv1a(text, 0x811c9dc5)) + hex(fnv1a(text, 0x050c5d1f));
+  // UTF-16 units: a pinned fork stores this in its file (ADR 0475).
+  return hex32(fnv1aUtf16(text)) + hex32(fnv1aUtf16(text, 0x050c5d1f));
 }
 
 /** True when a pinned fork's parent changed since the pin (no stored hash counts as unchanged). */

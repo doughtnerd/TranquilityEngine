@@ -34,6 +34,7 @@
 //   inert: nothing loads, nothing plays, no field is written. An editor preview loads it with `previewTimeline` (never
 //   playing on start; the preview writes `playhead` to seek) and lets it go with `endTimelinePreview`, which destroys the
 //   instance again. Audio and control keys don't fire in edit mode.
+import { fnv1aHex } from "../../../../engine/core/hash";
 import { parseAnimSource } from "../../../../engine/animation/animSource";
 import { parseTimeline } from "../../../../engine/animation/timeline";
 import { compileRawClip, usesBones, type RawClipSource, type SubclipRef } from "../../../../engine/animation/compile/rawClip";
@@ -119,13 +120,6 @@ function stale(loaded: Loaded): boolean {
   return false;
 }
 
-/** FNV-1a over bytes: the raw clip's content key. */
-function fnv(bytes: Uint8Array): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i]!, 0x01000193) >>> 0;
-  return h.toString(16);
-}
-
 /**
  * The timing and track list of a `*.timeline.json` or `*.anim.json` file, or null (warned). A clip source played as a
  * timeline keeps only these: its additive flag, bone rotation mode and root motion are an Animator's.
@@ -168,7 +162,7 @@ async function loadClip(ns: AnimationWorldCore, ref: string, depth: number, out:
     const written = compileRawClip(src, null, "", (curve, rate, end, frames) => ns.core.curveSamples(curve, rate, end, frames));
     if (usesBones(src)) warnOnce(`dropped:${path}`, `[myco] animation: "${path}" has bone tracks, which a timeline doesn't play (a character's motion comes through its own Animator); left out.`);
     for (const p of written.problems) if (!p.includes("bone track")) warnOnce(`written:${path}:${p}`, `[myco] animation: "${path}": ${p}`);
-    const handle = ns.acquire(`${path}#raw:${fnv(written.bytes)}`, "clip", { kind: "clip", bytes: written.bytes });
+    const handle = ns.acquire(`${path}#raw:${fnv1aHex(written.bytes)}`, "clip", { kind: "clip", bytes: written.bytes });
     if (handle === 0) {
       warnOnce(`refused:${path}`, `[myco] animation: the core refused the timeline "${path}" (status ${ns.core.lastStatus()}).`);
       return null;

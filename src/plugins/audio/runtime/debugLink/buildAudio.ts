@@ -6,7 +6,7 @@
 import { Assets, fetchAssetBytes } from "../../../../engine/scene/Assets";
 import { extensionOf } from "../../../../engine/scene/projectFiles";
 import { captureProject } from "../capture/capture";
-import { currentAudioHash, fnv1a } from "../capture/take";
+import { audioTextHash, currentAudioHash } from "../capture/take";
 import { buildUrl, installedAudio, mediaEntry } from "../media/mediaTable";
 import type { BuildAudioFile, BuildAudioIndex, BuildFileParams } from "./schema";
 
@@ -57,7 +57,7 @@ export function buildAudioIndex(host: BuildAudioHost = runningBuildAudio): Build
     const ext = extensionOf(path);
     if (ext === "json") {
       const value = host.json(path);
-      if (value !== undefined) files.push({ kind: "project", path, hash: fnv1a(jsonText(value)) });
+      if (value !== undefined) files.push({ kind: "project", path, hash: audioTextHash(jsonText(value)) });
     } else if (SOUND_EXTENSIONS.has(ext)) {
       const entry = manifest?.media?.[path] ?? mediaEntry(path);
       if (entry?.url) builds.add(entry.url); // a packaged stream sound: its media ships loose at a build path

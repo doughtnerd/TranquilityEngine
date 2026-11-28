@@ -15,6 +15,7 @@
 //
 // The capture's row layout (caps, state codes, quantising) is `capture/keyframeLayout.ts` (ADR 0230); this module imports
 // the keyframe types only from the lazy `capture/format.ts` chunk.
+import { FNV1A_OFFSET, fnv1aUtf16 } from "../../../engine/core/hash";
 import type { AudioBackend, AudioCaptureSource, AudioDebugInfo, MusicBackend, MusicBackendDebug, MusicDebugRow, MusicDebugTotals } from "./backend";
 import type { KeyframeEvent, KeyframeMusic, KeyframePayload } from "./capture/format";
 import { KEYFRAME_MAX_EVENTS } from "./capture/keyframeLayout";
@@ -112,14 +113,14 @@ export class KeyframeRows {
 
 /** FNV-1a over an event's parameters (sorted by name), so a change shows between two keyframes. */
 function paramsHash(parameters: Readonly<Record<string, number | string>>, keys: string[]): number {
-  let h = 0x811c9dc5;
+  let h = FNV1A_OFFSET;
   keys.length = 0;
   for (const key in parameters) if (Object.prototype.hasOwnProperty.call(parameters, key)) keys.push(key);
   keys.sort();
   for (let n = 0; n < keys.length; n++) {
     const key = keys[n]!;
     const text = `${key}=${parameters[key]}`;
-    for (let k = 0; k < text.length; k++) h = Math.imul(h ^ text.charCodeAt(k), 0x01000193);
+    h = fnv1aUtf16(text, h); // UTF-16 units: no encoding allocation per row each frame
   }
   return h >>> 0;
 }

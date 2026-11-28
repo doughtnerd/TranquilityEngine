@@ -88,18 +88,3 @@ export function setStart(animation: TileAnimation | undefined, start: "together"
   return { animation: animationOf(framesOf(animation), start) };
 }
 
-/** One loop's length in seconds (0 without frames). */
-export const loopDuration = (animation: TileAnimation | undefined) => (animation?.frames ?? []).reduce((sum, f) => sum + f.duration, 0);
-
-/** The frame showing `seconds` into the animation, looping; -1 without frames. */
-export function frameAt(animation: TileAnimation | undefined, seconds: number): number {
-  const frames = animation?.frames ?? [];
-  const loop = loopDuration(animation);
-  if (frames.length === 0 || !(loop > 0)) return frames.length ? 0 : -1;
-  let t = ((seconds % loop) + loop) % loop;
-  for (let i = 0; i < frames.length; i++) {
-    if (t < frames[i].duration) return i;
-    t -= frames[i].duration;
-  }
-  return frames.length - 1;
-}

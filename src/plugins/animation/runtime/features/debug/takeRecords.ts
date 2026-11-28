@@ -13,6 +13,7 @@
 //
 // A "same" row repeats the previous row written for the Animator (rows change rarely: a blackboard row only when a
 // parameter was set), so a take of a long run stays small. The encoder and decoder each keep that previous row.
+import { fnv1a } from "../../../../../engine/core/hash";
 import type { CompiledAnimGraph } from "../../../../../engine/animation/graphCompile";
 import { INPUT_STRIDE } from "../../wasm/wire/core";
 import { BLACKBOARD_STRIDE } from "../../wasm/wire/graph";
@@ -134,13 +135,7 @@ export interface TakeTargetInfo {
 
 /** 32-bit FNV-1a of `bytes` (a compiled graph's identity; null: 0). */
 export function graphHash(bytes: Uint8Array | null): number {
-  if (!bytes) return 0;
-  let h = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i++) {
-    h ^= bytes[i]!;
-    h = Math.imul(h, 0x01000193);
-  }
-  return h >>> 0;
+  return bytes ? fnv1a(bytes) : 0;
 }
 
 /** The tables as a take keeps them: no bytes, no problems. */

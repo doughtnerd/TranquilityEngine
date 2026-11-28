@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fnv1a } from "../capture/take";
+import { audioTextHash } from "../capture/take";
 import { buildAudioIndex, buildFileBytes, type BuildAudioHost } from "./buildAudio";
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -28,9 +28,9 @@ describe("the build's audio for a tool (ADR 0410)", () => {
     expect(index.project).toBe("Canyon");
     expect(index.audioHash).toBe("0badf00d");
     expect(index.files).toEqual([
-      { kind: "project", path: "project.json", hash: fnv1a(JSON.stringify({ name: "Canyon" })) },
-      { kind: "project", path: "audio.json", hash: fnv1a(JSON.stringify({ buses: [] })) },
-      { kind: "project", path: "sfx/click.playlist.json", hash: fnv1a(JSON.stringify({ root: "x" })) },
+      { kind: "project", path: "project.json", hash: audioTextHash(JSON.stringify({ name: "Canyon" })) },
+      { kind: "project", path: "audio.json", hash: audioTextHash(JSON.stringify({ buses: [] })) },
+      { kind: "project", path: "sfx/click.playlist.json", hash: audioTextHash(JSON.stringify({ root: "x" })) },
       { kind: "project", path: "sfx/click.wav", hash: null }, // loose: no media entry
       // music/theme.ogg is in the Core package; music/long.ogg streams from its own build file
       { kind: "build", path: "audio/packages/Core.mycopak", hash: null },
