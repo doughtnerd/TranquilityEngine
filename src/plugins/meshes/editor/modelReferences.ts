@@ -5,7 +5,8 @@
 // so the rest of the file (layout, comments, options) is kept byte for byte. A binary .glb or .fbx isn't read.
 import type { AssetReferences, ReferenceMoves } from "../../../editor/sdk";
 import { isTextureMapStatement, readTextureMap, wavefrontStatements } from "../../../engine/scene/wavefront";
-import { isRelativeReference, relativePath, resolveRelative } from "./relativePaths";
+import { resolveRelative } from "../../../engine/core/projectPath";
+import { isRelativeReference, relativePath } from "./relativePaths";
 
 /** One reference in a file's text: where it is written, and the relative path it holds (decoded). */
 interface Token {
@@ -68,9 +69,13 @@ const formatOf = (path: string): ReferenceFormat | null => {
   return lower.endsWith(".gltf") ? gltf : lower.endsWith(".obj") || lower.endsWith(".mtl") ? wavefront : null;
 };
 
+/** The project path a relative reference in the file at `path` names, the loader's way (ADR 0466); null for none (one above the project folder). */
+const projectReference = (path: string, ref: string): string | null => (isRelativeReference(ref) ? resolveRelative(path, ref) : null);
+
 function read(path: string, text: string): string[] {
   const format = formatOf(path);
-  return format ? format.tokens(text).filter((t) => isRelativeReference(t.ref)).map((t) => resolveRelative(path, t.ref)) : [];
+  if (!format) return [];
+  return format.tokens(text).flatMap((t) => projectReference(path, t.ref) ?? []);
 }
 
 function rewrite(path: string, text: string, moves: ReferenceMoves): string | null {
@@ -80,9 +85,10 @@ function rewrite(path: string, text: string, moves: ReferenceMoves): string | nu
   let at = 0;
   let changed = false;
   for (const token of format.tokens(text)) {
-    if (!isRelativeReference(token.ref)) continue;
-    const target = moves.to(resolveRelative(moves.from, token.ref));
-    if (resolveRelative(path, token.ref) === target) continue; // still names it from here
+    const named = projectReference(moves.from, token.ref);
+    if (named === null) continue; // not a project file: left as written
+    const target = moves.to(named);
+    if (projectReference(path, token.ref) === target) continue; // still names it from here
     out += text.slice(at, token.start) + format.write(relativePath(path, target));
     at = token.end;
     changed = true;

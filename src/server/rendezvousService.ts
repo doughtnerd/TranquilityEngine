@@ -5,13 +5,14 @@
 // `serve.mjs`'s: the rendezvous then answers upgrade requests at `path` on the same port as the pages, ADR 0067, and
 // leaves every other upgrade request alone) or `{ port, host }` (it opens an HTTP server of its own and refuses
 // everything but `path`). It carries only the signalling handshake, never debug traffic.
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { RENDEZVOUS_PATH } from "../engine/debugLink/rendezvous/protocol";
 import { RendezvousServer } from "../engine/debugLink/rendezvous/server";
 import { WebSocketTransport } from "../engine/net/transport/websocket";
+import { localWsUrl, refuseUpgrade, upgradeOnlyServer, upgradePath } from "./httpUpgrade";
 
 /** How often the rendezvous is polled, ms. */
 export const RENDEZVOUS_POLL_MS = 20;
@@ -50,21 +51,6 @@ class AttachedTransport extends WebSocketTransport {
   }
 }
 
-function pathOf(request: IncomingMessage): string {
-  const raw = request.url ?? "/";
-  const q = raw.indexOf("?");
-  return q >= 0 ? raw.slice(0, q) : raw;
-}
-
-function refuse(socket: Duplex, status: number, text: string): void {
-  try {
-    socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`);
-  } catch {
-    // The socket is already gone.
-  }
-  socket.destroy();
-}
-
 /** A running rendezvous. */
 export interface RunningRendezvous {
   readonly server: RendezvousServer;
@@ -84,17 +70,11 @@ export async function startRendezvous(target: Server | { port: number; host?: st
   const transport = new AttachedTransport();
   const server = new RendezvousServer({ transport, now: () => Date.now() });
   await server.listen(path);
-  const owned =
-    "on" in target
-      ? null
-      : createServer((_request, response) => {
-          response.writeHead(426, { "Content-Type": "text/plain" });
-          response.end("Upgrade Required");
-        });
+  const owned = "on" in target ? null : upgradeOnlyServer();
   const http: Server = owned ?? (target as Server);
   const onUpgrade = (request: IncomingMessage, socket: Duplex, head: Buffer): void => {
-    if (pathOf(request) === path) transport.upgrade(request, socket, head);
-    else if (owned) refuse(socket, 404, "Not Found");
+    if (upgradePath(request) === path) transport.upgrade(request, socket, head);
+    else if (owned) refuseUpgrade(socket, 404, "Not Found");
     // Attached: another handler (the dev server's HMR socket) may want it; leave it.
   };
   http.on("upgrade", onUpgrade);
@@ -109,11 +89,7 @@ export async function startRendezvous(target: Server | { port: number; host?: st
   }
   const a = http.address();
   const bound: AddressInfo | null = a && typeof a === "object" ? a : null;
-  let url: string | null = null;
-  if (bound) {
-    const local = bound.address === "0.0.0.0" || bound.address === "::" ? "localhost" : bound.family === "IPv6" ? `[${bound.address}]` : bound.address;
-    url = `ws://${local}:${bound.port}${path}`;
-  }
+  const url = bound ? localWsUrl(bound, path) : null;
   return {
     server,
     address: bound,
