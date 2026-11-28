@@ -22,6 +22,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { colourNoteJson, readColourNote } from "../markColour";
 import { attenuationToJson, parseAttenuation } from "../attenuation/format";
 import { effectSpec, effectsToJson, parseEffects } from "../effects/catalogue";
@@ -746,9 +747,8 @@ export function parsePlaylistBody(raw: unknown, where: string, problems: string[
  */
 export function parsePlaylist(raw: unknown, path?: string): PlaylistParse {
   const problems: string[] = [];
-  if (isRecord(raw) && raw.format !== PLAYLIST_FORMAT) {
-    problems.push(`format: expected "${PLAYLIST_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
-  }
+  const header = isRecord(raw) ? formatProblem(raw, PLAYLIST_FORMAT, "format") : null;
+  if (header) problems.push(header);
   let body: PlaylistBody;
   if (!isRecord(raw)) {
     problems.push("a playlist must be a JSON object; using an empty Queue.");

@@ -48,7 +48,7 @@ describe(".mycopak", () => {
       out.set(j, 12);
       return out;
     };
-    expect(readAudioPack(toc({ format: "other" }))).toEqual({ error: "the table of contents isn't myco.audiopack@1" });
+    expect(readAudioPack(toc({ format: "other" }))).toEqual({ error: 'table of contents: unknown format "other"; expected "myco.audiopack@1".' });
     // ADR 0386: a package from a newer build says so, naming both versions.
     expect(readAudioPack(toc({ format: "myco.audiopack@2" }))).toEqual({ error: "incompatible version: file is myco.audiopack@2, this build reads myco.audiopack@1: update Myco to open it" });
     const v2 = toc({ format: "myco.audiopack@1" });

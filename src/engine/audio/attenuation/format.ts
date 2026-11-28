@@ -13,6 +13,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import type { Curve, CurveKey } from "../../core/curve";
 import { curveToJson, isRecord, LenientReader } from "../lenientRead";
 import { ATTENUATION_FORMAT, type Attenuation, type AttenuationAsset, type AttenuationCurves, type AttenuationPreset } from "./types";
@@ -96,9 +97,8 @@ function withXY(k: CurveKey, x: number, y: number): CurveKey {
 /** `*.attenuation.json`, leniently. A wrong or missing `format` is a problem but the rest is still read. */
 export function parseAttenuationAsset(raw: unknown, path = "attenuation"): { attenuation: AttenuationAsset; problems: string[] } {
   const problems: string[] = [];
-  if (isRecord(raw) && raw.format !== ATTENUATION_FORMAT) {
-    problems.push(`${path}: format: expected "${ATTENUATION_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
-  }
+  const header = isRecord(raw) ? formatProblem(raw, ATTENUATION_FORMAT, path) : null;
+  if (header) problems.push(header);
   const body = parseAttenuation(raw, path, problems);
   return { attenuation: { format: ATTENUATION_FORMAT, ...body }, problems };
 }

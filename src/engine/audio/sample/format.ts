@@ -8,6 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { fnv1aUtf16, hex32 } from "../../core/hash";
 import { colourNoteJson, readColourNote } from "../markColour";
 import { deepEqual } from "../deepEqual";
@@ -520,7 +521,10 @@ export function parseDerivedSample(raw: unknown, path = "sample"): { sample: Der
   const r = new LenientReader(problems);
   const o: JsonRecord = isRecord(raw) ? raw : {};
   if (!isRecord(raw)) r.problem(path, "a derived sample must be a JSON object.");
-  else if (raw.format !== SAMPLE_FORMAT) r.problem(path, `format: expected "${SAMPLE_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
+  else {
+    const header = formatProblem(raw, SAMPLE_FORMAT, path);
+    if (header) problems.push(header);
+  }
   const source = r.str(o.source, `${path}.source`, "");
   if (source === "") r.problem(`${path}.source`, "names no audio file; it plays nothing.");
   let range: [number, number] | null = null;

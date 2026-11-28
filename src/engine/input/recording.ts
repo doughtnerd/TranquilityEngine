@@ -17,6 +17,7 @@
  * docs/plans/2026-11-input-hardware-checklist.md ("Recording"). Nothing here is public API: the
  * editor reaches it through the editor SDK (`recordInput`).
  */
+import { checkFormat } from "../scene/formatHeader";
 import type { NativeGamepadEvent } from "./tauriGamepads";
 import type { HidCollectionInfo, HidDevice, HidInputReportEvent, HidReportInfo } from "./webHid/hidTypes";
 
@@ -338,8 +339,9 @@ export function startInputRecording(): InputRecorder {
 
 /** Check that `json` is a recording this engine reads (format and version); throws with the reason if not. */
 export function parseInputRecording(json: unknown): InputRecording {
-  const r = json as Partial<InputRecording> | null;
-  if (!r || typeof r !== "object" || r.format !== RECORDING_FORMAT) throw new Error(`Not an input recording: expected "format": "${RECORDING_FORMAT}".`);
+  const header = checkFormat(json, RECORDING_FORMAT, "input recording");
+  if (!header.ok) throw new Error(header.message);
+  const r = header.fields as Partial<InputRecording>;
   if (r.version !== RECORDING_VERSION) throw new Error(`Input recording version ${String(r.version)} isn't supported (this engine reads version ${RECORDING_VERSION}).`);
   if (!Array.isArray(r.events) || !Array.isArray(r.hid)) throw new Error("The input recording has no events or hid list.");
   return r as InputRecording;

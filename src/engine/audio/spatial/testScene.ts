@@ -8,6 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { IdScope, isRecord, LenientReader, type JsonRecord } from "../lenientRead";
 import { occlusionCurvesToJson, parseOcclusionCurves } from "../occlusionCurves";
 import {
@@ -84,9 +85,8 @@ export function parseAudioTestScene(raw: unknown, path = "audioscene"): AudioTes
     r.problem(path, "must be an object; using an empty scene.");
     return { scene: emptyAudioTestScene(), problems };
   }
-  if (raw.format !== AUDIO_SCENE_FORMAT) {
-    r.problem(`${path}.format`, `expected "${AUDIO_SCENE_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
-  }
+  const header = formatProblem(raw, AUDIO_SCENE_FORMAT, path);
+  if (header) problems.push(header);
   scene.folder = r.str(raw.folder, `${path}.folder`, "");
   const ids = new IdScope(r); // one id space across every list, so an id names one object
   const list = <T>(key: string, prefix: string, read: (o: JsonRecord, base: SceneObjectBase, where: string) => T | null): T[] => {

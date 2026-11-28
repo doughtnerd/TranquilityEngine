@@ -8,6 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { canonicalLanguageCode } from "../languages";
 import { isFiniteNumber, isRecord, Reader, type JsonRecord } from "../lenient";
 import { MESSAGE_LIMITS } from "../message/parse";
@@ -139,7 +140,8 @@ export function parseStringTable(raw: unknown, path = "strings"): StringTablePar
     r.problem(path, "a string table must be an object; using an empty table.");
     return { table, problems };
   }
-  if (raw.format !== STRINGS_FORMAT) r.problem(`${path}.format`, `expected "${STRINGS_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${STRINGS_FORMAT}.`);
+  const header = formatProblem(raw, STRINGS_FORMAT, path);
+  if (header) problems.push(header);
   if (raw.language === undefined) r.problem(`${path}.language`, 'missing; using "en".');
   else {
     const code = typeof raw.language === "string" ? canonicalLanguageCode(raw.language) : null;

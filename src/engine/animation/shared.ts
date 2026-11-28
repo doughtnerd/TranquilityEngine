@@ -11,6 +11,7 @@
  *
  * Pure; no plugin, no DOM. Internal to the engine and the animation plugin: not public API.
  */
+import { formatProblem } from "../scene/formatHeader";
 import { isRecord, LenientReader, type JsonRecord } from "../audio/lenientRead";
 import { normalizeAssetPath } from "../scene/assetPath";
 
@@ -46,7 +47,8 @@ export function readRoot(raw: unknown, format: string, what: string, problems: s
     problems.push(`${what} must be a JSON object; using an empty one.`);
     return {};
   }
-  if (raw.format !== format) problems.push(`format: expected "${format}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
+  const header = formatProblem(raw, format, "format");
+  if (header) problems.push(header);
   return raw;
 }
 
