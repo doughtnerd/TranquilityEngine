@@ -35,7 +35,8 @@ export { AUDIO_EVENT_FORMAT, AUDIO_EVENT_SUFFIX, isAudioEventPath } from "../../
 
 import { isLabelled, MAX_LOCAL_PARAMETERS, MAX_PARAMETERS, parseParameters, type ParameterDef } from "../../parameters";
 export { isLabelled, MAX_LOCAL_PARAMETERS, MAX_PARAMETERS, parameterDefault, parameterRange, parseParameters, type LabelledParameter, type NumericParameter, type ParameterDef } from "../../parameters";
-import { audioCurve } from "../../audioCurveLimit";
+import { LenientReader } from "../../lenientRead";
+import { normalizeAssetPath } from "../../../scene/assetPath";
 
 // --- automation -----------------------------------------------------------------------------------------------------
 
@@ -266,52 +267,13 @@ export const NODE_PAIRS = {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-class Reader {
+/** The 0158 format's wording (ADR 0469): a fraction in a whole number rounds silently; a pair reports clamping once. */
+const LEGACY_WHOLE = { whole: "quietly" } as const;
+const LEGACY_PAIR = { clamps: "pair" } as const;
+
+/** The shared lenient reader (`lenientRead.ts`, ADR 0469) plus this format's node budget and automation lanes. */
+class Reader extends LenientReader {
   nodes = 0;
-  constructor(readonly problems: string[]) {}
-
-  num(raw: unknown, where: string, fallback: number, min = -Infinity, max = Infinity): number {
-    if (raw === undefined) return fallback;
-    if (!finite(raw)) { this.problems.push(`${where}: must be a number; using ${fallback}.`); return fallback; }
-    if (raw < min || raw > max) {
-      const c = Math.min(max, Math.max(min, raw));
-      this.problems.push(`${where}: ${raw} is outside ${min}..${max}; using ${c}.`);
-      return c;
-    }
-    return raw;
-  }
-
-  bool(raw: unknown, where: string, fallback: boolean): boolean {
-    if (raw === undefined) return fallback;
-    if (typeof raw !== "boolean") { this.problems.push(`${where}: must be true or false; using ${fallback}.`); return fallback; }
-    return raw;
-  }
-
-  str(raw: unknown, where: string, fallback: string): string {
-    if (raw === undefined) return fallback;
-    if (typeof raw !== "string") { this.problems.push(`${where}: must be a string; using "${fallback}".`); return fallback; }
-    return raw;
-  }
-
-  pick<T extends string>(raw: unknown, where: string, options: readonly T[], fallback: T): T {
-    if (raw === undefined) return fallback;
-    if (typeof raw === "string" && (options as readonly string[]).includes(raw)) return raw as T;
-    this.problems.push(`${where}: must be one of ${options.join(", ")}; using "${fallback}".`);
-    return fallback;
-  }
-
-  /** `[lo, hi]` with lo <= hi (swapped with a problem); absent gives `fallback`. */
-  pair(raw: unknown, where: string, fallback: [number, number] | undefined, min = -Infinity, max = Infinity): [number, number] | undefined {
-    if (raw === undefined) return fallback;
-    if (!Array.isArray(raw) || raw.length !== 2 || !finite(raw[0]) || !finite(raw[1])) {
-      this.problems.push(`${where}: must be [low, high] numbers.`);
-      return fallback;
-    }
-    let lo = Math.min(max, Math.max(min, raw[0])), hi = Math.min(max, Math.max(min, raw[1]));
-    if (lo !== raw[0] || hi !== raw[1]) this.problems.push(`${where}: clamped to ${min}..${max}.`);
-    if (lo > hi) { this.problems.push(`${where}: low was above high; swapped.`); [lo, hi] = [hi, lo]; }
-    return [lo, hi];
-  }
 
   automation(raw: unknown, where: string): Automation[] {
     if (raw === undefined) return [];
@@ -321,7 +283,7 @@ class Reader {
       const w = `${where}[${i}]`;
       if (!isRecord(a) || typeof a.parameter !== "string" || a.parameter === "") return void this.problems.push(`${w}: parameter must name a parameter; dropped.`);
       if (typeof a.target !== "string" || !(EVENT_TARGETS as readonly string[]).includes(a.target)) return void this.problems.push(`${w}: target must be one of ${EVENT_TARGETS.join(", ")}; dropped.`);
-      const curve = audioCurve(a.curve, `${w}.curve`, this.problems);
+      const curve = this.curve(a.curve, `${w}.curve`, { minKeys: 1 });
       if (!curve) return void this.problems.push(`${w}: the curve has no keys; dropped.`);
       out.push({ parameter: a.parameter, target: a.target as EventTarget, curve });
     });
@@ -368,7 +330,7 @@ class Reader {
     const num = (key: keyof typeof NODE_NUMBERS): number => this.num(raw[key], `${where}.${key}`, NODE_NUMBERS[key].default, ...NODE_NUMBERS[key].range);
     const pair = (key: keyof typeof NODE_PAIRS): [number, number] | undefined => {
       const p: { range: readonly [number, number]; default?: readonly [number, number] } = NODE_PAIRS[key];
-      return this.pair(raw[key], `${where}.${key}`, p.default && [p.default[0], p.default[1]], ...p.range);
+      return this.pair(raw[key], `${where}.${key}`, p.default && [p.default[0], p.default[1]], ...p.range, LEGACY_PAIR);
     };
     const base: NodeBase = {
       volume: num("volume"),
@@ -393,7 +355,7 @@ class Reader {
     const type = raw.type as NodeType;
     switch (type) {
       case "clip": {
-        const clip = this.str(raw.clip, `${where}.clip`, "").replace(/^asset:/, "");
+        const clip = normalizeAssetPath(this.str(raw.clip, `${where}.clip`, ""));
         if (clip === "") this.problems.push(`${where}: clip is empty; it plays nothing.`);
         const node: ClipNode = {
           ...base, type, clip, loop: this.bool(raw.loop, `${where}.loop`, false),
@@ -413,7 +375,7 @@ class Reader {
         if (type === "layer") return { ...base, type, children };
         return {
           ...base, type, children, mode: mode(), gap: gap(),
-          avoidRepeat: Math.round(this.num(raw.avoidRepeat, `${where}.avoidRepeat`, NODE_NUMBERS.avoidRepeat.default, NODE_NUMBERS.avoidRepeat.range[0], Math.max(0, children.length - 1))),
+          avoidRepeat: this.int(raw.avoidRepeat, `${where}.avoidRepeat`, NODE_NUMBERS.avoidRepeat.default, NODE_NUMBERS.avoidRepeat.range[0], Math.max(0, children.length - 1), LEGACY_WHOLE),
         };
       }
       case "sequence": {
@@ -521,9 +483,9 @@ export function parseAudioEvent(raw: unknown): { value: AudioEventAsset; problem
   value.bus = r.str(raw.bus, "bus", "");
   value.volume = r.num(raw.volume, "volume", 1, 0, 4);
   value.pitch = r.num(raw.pitch, "pitch", 1, 0.0625, 16);
-  value.volumeRandom = r.pair(raw.volumeRandom, "volumeRandom", [0, 0], -96, 24)!;
-  value.pitchRandom = r.pair(raw.pitchRandom, "pitchRandom", [0, 0], -48, 48)!;
-  value.priority = Math.round(r.num(raw.priority, "priority", 128, 0, 255));
+  value.volumeRandom = r.pair(raw.volumeRandom, "volumeRandom", [0, 0], -96, 24, LEGACY_PAIR)!;
+  value.pitchRandom = r.pair(raw.pitchRandom, "pitchRandom", [0, 0], -48, 48, LEGACY_PAIR)!;
+  value.priority = r.int(raw.priority, "priority", 128, 0, 255, LEGACY_WHOLE);
   if (raw.spatial !== undefined && raw.spatial !== null && raw.spatial !== false) {
     if (!isRecord(raw.spatial)) problems.push("spatial: must be an object; playing flat.");
     else if (raw.spatial.enabled !== false) {
@@ -535,7 +497,7 @@ export function parseAudioEvent(raw: unknown): { value: AudioEventAsset; problem
       if (raw.spatial.occlusion !== undefined) spatial.occlusion = r.bool(raw.spatial.occlusion, "spatial.occlusion", true);
       if (raw.spatial.dopplerLevel !== undefined) spatial.dopplerLevel = r.num(raw.spatial.dopplerLevel, "spatial.dopplerLevel", 0, 0, 5);
       if (raw.spatial.reverbSendCurve !== undefined) {
-        const curve = audioCurve(raw.spatial.reverbSendCurve, "spatial.reverbSendCurve", problems);
+        const curve = r.curve(raw.spatial.reverbSendCurve, "spatial.reverbSendCurve", { minKeys: 1 });
         if (curve) spatial.reverbSendCurve = curve;
         else if (Array.isArray(raw.spatial.reverbSendCurve)) problems.push("spatial.reverbSendCurve: the curve has no keys; using the default.");
       }
@@ -571,7 +533,7 @@ export function parseAudioEvent(raw: unknown): { value: AudioEventAsset; problem
   if (raw.limit !== undefined) {
     if (!isRecord(raw.limit)) problems.push("limit: must be an object.");
     else value.limit = {
-      maxInstances: Math.round(r.num(raw.limit.maxInstances, "limit.maxInstances", 0, 0, 4096)),
+      maxInstances: r.int(raw.limit.maxInstances, "limit.maxInstances", 0, 0, 4096, LEGACY_WHOLE),
       steal: r.pick(raw.limit.steal, "limit.steal", ["oldest", "quietest", "none"] as const, "oldest"),
     };
   }

@@ -28,7 +28,8 @@
  */
 
 import type { Curve } from "../../../core/curve";
-import { audioCurve } from "../../audioCurveLimit";
+import { normalizeAssetPath } from "../../../scene/assetPath";
+import { LenientReader } from "../../lenientRead";
 import type { Automation, NodeBase } from "./eventFormat";
 import {
   checkMusicRules, admitLibrarySegments, parseStingers, parseTransitions, stingerToJson, transitionToJson,
@@ -247,25 +248,18 @@ export interface MusicParseContext {
 /** A fresh context for a stand-alone parse. */
 const newMusicContext = (): MusicParseContext => ({ problems: [], ids: new Set() });
 
-// --- small readers (the 0158 `Reader`'s, repeated: see the header) -------------------------------------------------
+// --- small readers (numbers, pairs and curves through the shared `LenientReader`; the rest as the 0158 `Reader`) -------
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-function num(raw: unknown, where: string, fallback: number, problems: string[], min = -Infinity, max = Infinity): number {
-  if (raw === undefined) return fallback;
-  if (!finite(raw)) { problems.push(`${where}: must be a number; using ${fallback}.`); return fallback; }
-  if (raw < min || raw > max) {
-    const c = Math.min(max, Math.max(min, raw));
-    problems.push(`${where}: ${raw} is outside ${min}..${max}; using ${c}.`);
-    return c;
-  }
-  return raw;
-}
+// Numbers, pairs and curves read through the shared lenient reader (`lenientRead.ts`, ADR 0469), one rule for every format.
+const num = (raw: unknown, where: string, fallback: number, problems: string[], min = -Infinity, max = Infinity): number =>
+  new LenientReader(problems).num(raw, where, fallback, min, max);
 
-/** An integer: a fraction is rounded (no problem, as `priority` in 0158), the range clamped with a problem. */
+/** An integer: the range clamped with a problem, then a fraction rounded silently, as in 0158 (`LenientReader.int`). */
 const int = (raw: unknown, where: string, fallback: number, problems: string[], min: number, max: number): number =>
-  Math.round(num(raw, where, fallback, problems, min, max));
+  new LenientReader(problems).int(raw, where, fallback, min, max, { whole: "quietly" });
 
 function str(raw: unknown, where: string, fallback: string, problems: string[]): string {
   if (raw === undefined) return fallback;
@@ -280,18 +274,9 @@ function pick<T extends string>(raw: unknown, where: string, options: readonly T
   return fallback;
 }
 
-/** `[lo, hi]` in dB, clamped, swapped when reversed; absent or bad gives `[0, 0]`. */
-function pair(raw: unknown, where: string, problems: string[], min: number, max: number): [number, number] {
-  if (raw === undefined) return [0, 0];
-  if (!Array.isArray(raw) || raw.length !== 2 || !finite(raw[0]) || !finite(raw[1])) {
-    problems.push(`${where}: must be [low, high] numbers; using [0, 0].`);
-    return [0, 0];
-  }
-  let lo = Math.min(max, Math.max(min, raw[0])), hi = Math.min(max, Math.max(min, raw[1]));
-  if (lo !== raw[0] || hi !== raw[1]) problems.push(`${where}: clamped to ${min}..${max}.`);
-  if (lo > hi) { problems.push(`${where}: low was above high; swapped.`); [lo, hi] = [hi, lo]; }
-  return [lo, hi];
-}
+/** `[lo, hi]` in dB, clamped, swapped when reversed; absent or bad gives `[0, 0]` (`LenientReader.pair`). */
+const pair = (raw: unknown, where: string, problems: string[], min: number, max: number): [number, number] =>
+  new LenientReader(problems).pair(raw, where, [0, 0], min, max, { clamps: "pair" });
 
 function list(raw: unknown, where: string, problems: string[]): unknown[] {
   if (raw === undefined) return [];
@@ -441,8 +426,6 @@ function parseRegions(raw: unknown, where: string, problems: string[]): MusicReg
 
 // --- tracks ---------------------------------------------------------------------------------------------------------
 
-const assetPath = (v: string): string => v.replace(/^asset:/, "");
-
 function parseAutomation(raw: unknown, where: string, problems: string[]): MusicAutomation[] {
   const out: MusicAutomation[] = [];
   list(raw, where, problems).forEach((a, i) => {
@@ -452,7 +435,7 @@ function parseAutomation(raw: unknown, where: string, problems: string[]): Music
     if (typeof a.target !== "string" || !(MUSIC_AUTOMATION_TARGETS as readonly string[]).includes(a.target)) {
       return void problems.push(`${w}: target must be one of ${MUSIC_AUTOMATION_TARGETS.join(", ")}; dropped.`);
     }
-    const curve = audioCurve(a.curve, `${w}.curve`, problems); // capped at `MAX_CURVE_KEYS`, the one declaration
+    const curve = new LenientReader(problems).curve(a.curve, `${w}.curve`, { minKeys: 1 }); // capped at `CURVE_KEY_LIMIT`, the one declaration
     if (!curve) return void problems.push(`${w}: the curve has no keys; dropped.`);
     const binding: MusicAutomation = { parameter: a.parameter, target: a.target as MusicAutomationTarget, curve };
     if (a.quantize !== undefined) {
@@ -476,12 +459,12 @@ function parseTracks(raw: unknown, where: string, problems: string[]): MusicTrac
       problems.push(`${w}.name: ${t.name === undefined ? "missing" : "must be a non-empty string"}; using "${name}".`);
     }
     if (out.some((o) => o.name === name)) return void problems.push(`${w}: another track is already named "${name}"; dropped.`);
-    const clip = assetPath(str(t.clip, `${w}.clip`, "", problems));
+    const clip = normalizeAssetPath(str(t.clip, `${w}.clip`, "", problems));
     if (clip === "") problems.push(`${w}: clip is empty; it plays nothing.`);
     const alternatives: string[] = [];
     capped(t.alternatives, `${w}.alternatives`, MUSIC_LIMITS.alternatives, problems).forEach((a, j) => {
       if (typeof a !== "string" || a === "") return void problems.push(`${w}.alternatives[${j}]: must be a clip path; dropped.`);
-      alternatives.push(assetPath(a));
+      alternatives.push(normalizeAssetPath(a));
     });
     out.push({
       name, clip, alternatives,

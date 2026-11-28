@@ -41,6 +41,8 @@ export { CurveField, CurvePreview, type CurveFieldProps } from "../ui/curves/Cur
 export { addKey as addCurveKey, moveKey as moveCurveKey, removeKey as removeCurveKey, setKeyInterp as setCurveKeyInterp, type Key as CurveEditKey } from "../ui/curves/keyList";
 // ADR 0373: the dope sheet's grid (ruler, rows of keys, box select) and the key-list edits of several keys at once, shared
 // by the curve editor's dope sheet and the Animation window.
+// ADR 0468: the editor's one selection rule (Shift adds, Ctrl/Cmd toggles, a plain press on a selected item keeps the selection).
+export { combineSelection, pressSelection, selectModeFor, type SelectMode } from "../selectMode";
 export { DopeSheetGrid, type DopeBar, type DopeBarPart, type DopeKey, type DopeRow, type DopeSelectMode, type DopeSheetGridProps, type DopeSpan } from "../ui/curves/DopeSheetGrid";
 export { copyKeysAt, fitYRange, pasteKeys, removeKeys, rippleKeys, scaleKeys, shiftKeys, SAME_X, type CopiedKeys, type KeysEdit } from "../ui/curves/keyList";
 export { withEnds as withCurveEnds } from "../ui/curves/curveEditorModel";
@@ -69,6 +71,9 @@ export { clipboardForPaste, clipboardText, expectPaste, readClipboard, takePaste
 // The Assets panel's selected entries (read it, don't set it): what an asset browser drag carries (ADR 0022), for
 // plugin panels that take dropped assets (the Event editor).
 export { selectedAssets } from "../assetSelection";
+// Asset reference strings (ADR 0472): the project path a reference names (`assetRefTarget` keeps a `#slice` or
+// sub-asset, `assetRefPath` drops it) and the split form, all on the engine's one rule (`engine/scene/assetPath.ts`).
+export { assetRefPath, assetRefTarget, parseAssetRef, type AssetRef } from "../assetRefValues";
 // Drop targets for assets dragged from the Assets panel (ADR 0022): a plugin panel registers an element, the drag's
 // label shows its message over it and releasing calls it. `draggedAssets` is what a drag in progress carries.
 export { registerAssetDropTarget, draggedAssets, type AssetDropTargetSpec, type AssetDropPoint } from "../assetDropTargets";

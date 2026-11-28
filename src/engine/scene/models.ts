@@ -24,8 +24,10 @@ import { Assets, fetchAssetBytes, normalizeAssetPath, sidecarValue } from "./Ass
 import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
 import { BUILTIN_MESHES, builtinMeshData, type BuiltinMesh } from "./builtinMeshes";
 import { isTextureMapStatement, materialLibraryFiles, readTextureMap, wavefrontStatements } from "./wavefront";
+import { linearToSrgb } from "../core/colorSpace";
 import { Mat4 } from "../core/math";
 import { uniqueName } from "../core/uniqueName";
+import { fileName, folderOf, resolveRelative } from "../core/projectPath";
 import { splitSpriteRef, type ImportSettings } from "./importSettings";
 import type { GltfAnimationSource } from "./gltf";
 import { parentsFirstSkeleton, rolesFromBoneMap, type ImportedBone, type ImportedSkeleton, type MeshSkin, type MorphTargetData } from "../animation/import/skeleton";
@@ -714,10 +716,11 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
 /** Textures a model names, found among the project's assets: beside the model, by name, or in a `textures/` folder there. */
 function textureUrl(modelPath: string, url: string): string {
   if (/^(data|blob):/.test(url) || (/^[a-z]+:\/\//i.test(url) && Assets.has(url))) return url;
-  const name = url.replace(/\\/g, "/").replace(/^\.\//, "");
-  const folder = modelPath.includes("/") ? modelPath.slice(0, modelPath.lastIndexOf("/") + 1) : "";
-  const base = name.slice(name.lastIndexOf("/") + 1);
-  for (const candidate of [resolveRelative(folder, name), folder + base, `${folder}textures/${base}`, base]) {
+  const name = url.replace(/\\/g, "/");
+  const dir = folderOf(modelPath);
+  const folder = dir ? `${dir}/` : "";
+  const base = fileName(name);
+  for (const candidate of [resolveRelative(modelPath, name), folder + base, `${folder}textures/${base}`, base]) {
     if (candidate && Assets.has(candidate)) {
       const resolved = Assets.url(candidate);
       texturePaths.set(resolved, candidate);
@@ -726,20 +729,6 @@ function textureUrl(modelPath: string, url: string): string {
   }
   warnOnce(`${modelPath} uses the texture "${url}", which isn't in the project; it draws white.`);
   return WHITE_PIXEL;
-}
-
-/** `folder/` + a relative path, with `..` resolved; null if it climbs out of the project. */
-function resolveRelative(folder: string, rel: string): string | null {
-  if (/^([a-z]:|\/)/i.test(rel)) return null; // absolute: from another machine
-  const parts = (folder + rel).split("/");
-  const out: string[] = [];
-  for (const p of parts) {
-    if (p === "..") {
-      if (!out.length) return null;
-      out.pop();
-    } else if (p !== "." && p !== "") out.push(p);
-  }
-  return out.join("/");
 }
 
 /** A loading manager that also says when the textures it started have loaded (or failed). */
@@ -877,10 +866,9 @@ async function parseModel(path: string, url: string, settings: ImportSettings, u
     const { OBJLoader } = await import("three/examples/jsm/loaders/OBJLoader.js");
     const loader = new OBJLoader(loading);
     // Every file of every `mtllib` statement is a library, the first named searched first (ADR 0394).
-    const folder = path.includes("/") ? path.slice(0, path.lastIndexOf("/") + 1) : "";
     const libraries: string[] = [];
     for (const lib of materialLibraryFiles(text)) {
-      const mtl = resolveRelative(folder, lib.text.replace(/\\/g, "/"));
+      const mtl = resolveRelative(path, lib.text);
       if (mtl && Assets.has(mtl)) libraries.push(forMtlLoader(new TextDecoder().decode(await fetchBytes(Assets.url(mtl)))));
       else warnOnce(`${path} uses the material library "${lib.text}", which isn't in the project; the materials only it defines draw with the default material.`);
     }
@@ -1407,7 +1395,6 @@ interface TakeContext {
 }
 
 const MESH_RENDERER = "engine.MeshRenderer";
-const srgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(c, 1 / 2.4) - 0.055);
 
 /**
  * The file's animations as takes (ADR 0371; `animation/import/channels.ts` makes the tracks). Node paths are the ones
@@ -1500,7 +1487,7 @@ function importTakes(root: Object3D, cx: TakeContext): ImportedTake[] {
             const o = n.extensions?.KHR_lights_punctual?.light === pointed.light ? special(nodeObject(i), "mycoLight") : undefined;
             if (!o || c.sampler.width !== want) return;
             const binding = (field: string) => ({ nodePath: nodePath(o), component: "engine.Light", field });
-            if (pointed.property === "color") add({ kind: "property", track: "color", binding: binding("color"), map: (v) => [srgb(v[0]), srgb(v[1]), srgb(v[2]), 1], linear: false });
+            if (pointed.property === "color") add({ kind: "property", track: "color", binding: binding("color"), map: (v) => [linearToSrgb(v[0]), linearToSrgb(v[1]), linearToSrgb(v[2]), 1], linear: false });
             else if (pointed.property === "intensity") add({ kind: "property", track: "float", binding: binding("intensity") });
             else if (pointed.property === "range") add({ kind: "property", track: "float", binding: binding("range"), map: (v) => [v[0] * cx.scale] });
             else if (pointed.property === "outerConeAngle") add({ kind: "property", track: "float", binding: binding("spotAngle"), map: (v) => [(2 * v[0] * 180) / Math.PI] });

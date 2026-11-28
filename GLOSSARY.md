@@ -182,6 +182,7 @@ User-facing guide: [docs/wiki/guide/animation.md](docs/wiki/guide/animation.md).
 - **Debug link:** the versioned connection by which a running build is inspected from the editor (ADR 0376): topics, pulled subscriptions, commands applied at the next frame start.
 - **Binding path:** a track's or tween's target: a node path (child names joined by "/", first match per step, "" the root) relative to the Animator's or director's node, plus a field path (a field, an optional dotted sub-path, or "material.<name>" / "materials[N].<name>" on a MeshRenderer). Owned by engine/animation/bindingPath.ts (ADR 0452).
 - **Frame clock:** a clip's time-to-frame mapping (`anim_format::frames`, TS `compile/frames.ts`; ADR 0451): frame i sits at min(i / rate, duration), so a clip whose duration isn't a whole number of frames ends on a last frame placed at its duration.
+- **Curve cache:** the reference-counted set of loaded curve assets, by content, that tween users hold (`CurveCache`, ADR 0470); a refused load is not remembered.
 
 ## Tilemaps (ADR 0103)
 
@@ -215,6 +216,8 @@ User-facing guide: [docs/wiki/guide/animation.md](docs/wiki/guide/animation.md).
 - **Project context:** the process globals a project registers while something runs it (`acquireProjectContext` in `core/projectContext.ts`, ADR 0319): asset sources, the storage backend, the mixer's buses and the graphics tiers, applied by one acquire and undone by its `release()`. An Engine holds one from create to dispose; `launchGame`, the editor's open project and the exporter hold one for their asset sources. Nested contexts: sources go with their owner, storage returns to the newest live context's, mixer and graphics stay. _Avoid:_ `Assets.addSource`/`Storage.use` by hand in hosts, `Assets.clearSources` to reset.
 - **Mapping part:** one control slot of a mapping, named for rebinds, profile overrides and prompts: `control`; `up`/`down`/`left`/`right`; `negative`/`positive`; a chord's `modifier0`… then `control` (the asset keeps a chord's modifiers in one `modifier` field). ADR 0458.
 - **Node key:** a node of the open scene named as its document path joined with "/" (`id`, or `instanceId/innerId…` inside a prefab instance); read only through `editor/nodeKey.ts` (ADR 0453).
+- **Free path:** a project path no file, script or folder holds in any letter case; `freePath`/`freeFilePath` pick one (ADR 0465).
+- **Layer table:** the project's physics layers as collision groups (`layerTable`, ADR 0464): a layer's bit is its first index, filters come from the collision matrix, and queries are packed here.
 
 ## UI (ADR 0076, 0271)
 
@@ -245,6 +248,7 @@ User-facing guide: [docs/wiki/guide/animation.md](docs/wiki/guide/animation.md).
 - **Predicted plan:** a ghost layout's predicted values in one order, layout order (`PredictedPlan`, ADR 0312), for picking them from a received state, reading and writing the node and comparing a prediction with the server's (rotations by angle). _Avoid:_ restating the order of predicted values outside the plan.
 - **Command (scene document):** one edit of a scene document (`src/editor/document/commands.ts`, ADR 0026, 0321): a label, an `apply` that edits the document in place and returns its `Change`s for the Editor World, and optional text file writes. It never undoes itself: `CommandStack.execute` runs it and the stack undoes, redoes and jumps by patch (ADR 0027). _Avoid:_ an `undo` method or undo bookkeeping on a command; calling `apply` outside a stack.
 - **Message catalogue:** the process's list of net message kinds and RPC types (`net/catalogue.ts`, ADR 0457); a connection's handshake lists and numbers what it holds when the connection starts.
+- **Unreliable sequence:** the u32 number on each unreliable message; a receiver delivers only newer ones across the wrap (`UnreliableSequence`, ADR 0471).
 
 ## Browser tests (ADR 0023, 0330)
 
