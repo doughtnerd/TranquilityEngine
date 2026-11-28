@@ -225,6 +225,8 @@ describe("a debug web build hosts the rendezvous (ADR 0403 'Rendezvous' 2 and 3)
   it("a release build's serve.mjs is unchanged and has no bundle, whatever the bundle option says", async () => {
     const release = await files({ rendezvousBundle: BUNDLE });
     expect(release.get("serve.mjs")).toBe(SERVE_SCRIPT);
+    // ADR 0480: the server types every file the build ships from the one table (the converted .opus included).
+    for (const row of ['".opus":"audio/ogg"', '".oga":"audio/ogg"', '".aac":"audio/aac"', '".avif":"image/avif"', '".wasm":"application/wasm"']) expect(SERVE_SCRIPT).toContain(row);
     expect(release.get("serve.mjs")).toContain('server.listen(port, "127.0.0.1"');
     expect(release.has(RENDEZVOUS_FILE)).toBe(false);
   });

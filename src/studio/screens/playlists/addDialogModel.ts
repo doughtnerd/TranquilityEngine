@@ -12,7 +12,7 @@ import { isGeneratorPath } from "../../../engine/audio/generators/format";
 import type { GeneratorBody, GeneratorKind } from "../../../engine/audio/generators/types";
 import { generatorEntry, generatorName } from "./generator/generatorEntries";
 import { playlistBadge, sampleBadge, type BadgeCode } from "../../components/typeBadgeModel";
-import { isSamplePath } from "./libraryModel";
+import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { playlistTitle, sampleTitle } from "./playlistPaths";
 
 export type AddFilter = "all" | "samples" | "playlists" | "sequences" | "generators";

@@ -9,7 +9,7 @@ import { persisted } from "../../../editor/preferences";
 import { currentProject, docVersion } from "../../../editor/state";
 import type { TimeFormat, TimeSpan } from "../../components/timeRulerModel";
 import { openRoute, studioRouter } from "../../shell/studioServices";
-import { isSamplePath } from "./sampleLibrary";
+import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { sampleSession, type SampleSession } from "./sampleSession";
 import { parseSelection, selectionKey, type SampleSelection, type SnapSetting } from "./sampleView";
 

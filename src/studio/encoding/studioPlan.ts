@@ -11,7 +11,8 @@ import { audioDependencies, type PackageDef } from "../../engine/audio/packaging
 import type { AudioProject } from "../../engine/audio/project/types";
 import { isDerivedSamplePath } from "../../engine/audio/sample/format";
 import { parseImportSettings, sidecarPath, type ImportPlatform, type ImportSettings } from "../../engine/scene/importSettings";
-import { AUDIO_FILE, planAudio, type AudioPlan, type AudioPlanInput, type AudioSidecarFacts, type PlannedSound } from "../../export/audio";
+import { isAudioPath } from "../../engine/audio/audioFiles";
+import { planAudio, type AudioPlan, type AudioPlanInput, type AudioSidecarFacts, type PlannedSound } from "../../export/audio";
 
 /** What the plan reads of a project. */
 export interface StudioPlanSource {
@@ -47,7 +48,7 @@ function renderOwners(source: StudioPlanSource, facts: (p: string) => AudioSidec
   const out = new Map<string, EncodingSubject & { ambisonic: boolean }>();
   const renderPath = (src: string, name: string) => (name.includes("/") ? name : `${src.slice(0, src.lastIndexOf("/") + 1)}${name}`);
   for (const p of source.files) {
-    if (AUDIO_FILE.test(p)) {
+    if (isAudioPath(p)) {
       const raw = source.json(sidecarPath(p));
       const name = isRecord(raw) && isRecord(raw.sample) && typeof raw.sample.source === "string" ? raw.sample.source : "";
       if (!name) continue;
@@ -59,11 +60,11 @@ function renderOwners(source: StudioPlanSource, facts: (p: string) => AudioSidec
       const src = typeof raw.source === "string" ? raw.source : "";
       const name = isRecord(raw.sample) && typeof raw.sample.source === "string" ? raw.sample.source : "";
       if (!name) continue;
-      const sf = AUDIO_FILE.test(src) ? facts(src) : null;
+      const sf = isAudioPath(src) ? facts(src) : null;
       out.set(renderPath(src || p, name), {
         path: p,
         encoding: parseSidecarEncoding(raw.encoding, `${p}: encoding`, []),
-        source: AUDIO_FILE.test(src) ? { path: src, encoding: sf?.encoding ?? null, legacyStream: sf?.legacyStream ?? false } : null,
+        source: isAudioPath(src) ? { path: src, encoding: sf?.encoding ?? null, legacyStream: sf?.legacyStream ?? false } : null,
         ambisonic: sf?.ambisonic ?? false,
       });
     }
