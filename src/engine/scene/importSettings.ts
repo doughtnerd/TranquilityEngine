@@ -72,6 +72,7 @@ import type { SampleEdits } from "../audio/sample/types";
 import { modelAnimationToJson, parseModelAnimation, type ModelAnimationSettings } from "../animation/import/clips";
 import { flipbooksToJson, parseFlipbooks, parseSliceSkin, sliceSkinToJson, type SliceSkin, type SpriteFlipbook } from "../animation/sprites/sidecar";
 import { normalizeAssetPath } from "./assetPath";
+import { checkFormat } from "./formatHeader";
 
 export const IMPORT_FORMAT = "myco.import@1";
 export const SIDECAR_SUFFIX = ".meta.json";
@@ -272,12 +273,13 @@ const isCompression = (v: unknown): v is TextureCompression => (TEXTURE_COMPRESS
  * wrong type are skipped and listed in `problems` (a bad sidecar never stops an asset loading).
  * Throws for a sidecar of another format, such as a newer version.
  */
-export function parseImportSettings(raw: unknown, where = "import settings"): { settings: ImportSettings; problems: string[] } {
+export function parseImportSettings(input: unknown, where = "import settings"): { settings: ImportSettings; problems: string[] } {
   const settings = defaultImportSettings();
   const problems: string[] = [];
-  if (raw === undefined || raw === null) return { settings, problems };
-  if (!isObject(raw)) throw new Error(`${where}: expected an object with "format": "${IMPORT_FORMAT}".`);
-  if (raw.format !== IMPORT_FORMAT) throw new Error(`${where}: unknown format ${JSON.stringify(raw.format)}; expected "${IMPORT_FORMAT}".`);
+  if (input === undefined || input === null) return { settings, problems };
+  const header = checkFormat(input, IMPORT_FORMAT, where);
+  if (!header.ok) throw new Error(header.message);
+  const raw = header.fields;
   const bad = (key: string, expected: string) => problems.push(`${where}: "${key}" should be ${expected}; using the default.`);
 
   if (raw.pixelsPerUnit !== undefined) {
