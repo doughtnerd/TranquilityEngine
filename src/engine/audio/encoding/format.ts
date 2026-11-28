@@ -10,6 +10,7 @@
  * Pure; no plugin, no DOM.
  */
 import type { ImportPlatform } from "../../scene/importSettings";
+import { LenientReader } from "../lenientRead";
 import { ENCODING_LIMITS, ENCODING_PLATFORMS } from "./defaults";
 import {
   ENCODING_CODECS, ENCODING_KEYS, LOAD_MODES, SAMPLE_RATES,
@@ -17,21 +18,16 @@ import {
 } from "./types";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const isPlatform = (v: string): v is ImportPlatform => (ENCODING_PLATFORMS as readonly string[]).includes(v);
 const quoted = (xs: readonly unknown[]) => xs.map((x) => JSON.stringify(x)).join(", ");
 
-/** A number clamped to `[min, max]`, or undefined (with a problem) when it isn't a number. */
-function clamped(raw: unknown, where: string, [min, max]: readonly [number, number], problems: string[], whole = false): number | undefined {
-  if (!isNum(raw)) {
-    problems.push(`${where}: must be a number from ${min} to ${max}; ignored.`);
-    return undefined;
-  }
-  const v = whole ? Math.round(raw) : raw;
-  const c = Math.min(max, Math.max(min, v));
-  if (c !== v) problems.push(`${where}: ${raw} is outside ${min}..${max}; using ${c}.`);
-  return c;
-}
+/**
+ * A number in `[min, max]` (`whole`: a whole number), read by the one number rule (`LenientReader.optNum`, ADR 0469):
+ * clamped, then a fraction rounded, each with a problem; undefined with a problem when it isn't a number. Callers pass
+ * a present key's value (never undefined).
+ */
+const clamped = (raw: unknown, where: string, [min, max]: readonly [number, number], problems: string[], whole = false): number | undefined =>
+  new LenientReader(problems).optNum(raw, where, min, max, { whole, ranged: true, ifBad: "ignored" });
 
 /** One layer's keys from `raw` (every key optional). `extra` keys are the caller's (skipped here without a problem). */
 function parseKeys(raw: Record<string, unknown>, where: string, problems: string[], extra: readonly string[]): EncodingSettings {

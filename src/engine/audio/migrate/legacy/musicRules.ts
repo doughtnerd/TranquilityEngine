@@ -27,6 +27,7 @@
 
 import { MUSIC_LIMITS, type MusicContainerNode, type SegmentNode } from "./musicFormat";
 import type { GridSpec } from "../../musicTypes";
+import { LenientReader } from "../../lenientRead";
 
 // --- constants -----------------------------------------------------------------------------------------------------
 
@@ -134,12 +135,9 @@ function cappedList(raw: unknown, where: string, max: number, problems: string[]
   return raw.slice(0, max);
 }
 
-function clamped(raw: number, where: string, min: number, max: number, problems: string[]): number {
-  if (raw >= min && raw <= max) return raw;
-  const c = Math.min(max, Math.max(min, raw));
-  problems.push(`${where}: ${raw} is outside ${min}..${max}; using ${c}.`);
-  return c;
-}
+/** A finite number clamped to `min..max` with a problem (`LenientReader.num`, ADR 0469). */
+const clamped = (raw: number, where: string, min: number, max: number, problems: string[]): number =>
+  new LenientReader(problems).num(raw, where, raw, min, max);
 
 const gridText = (g: GridSpec): string => (typeof g === "string" ? `"${g}"` : JSON.stringify(g));
 

@@ -156,6 +156,7 @@ import {
   FX_PARAMS,
 } from "../wire.generated";
 import { curveKeyHandles, curveKeyInterpCode, type Curve, type CurveKey } from "../../../../engine/core/curve";
+import { CURVE_KEY_LIMIT } from "../../../../engine/audio/lenientRead";
 import type { BufferPool } from "./bufferPool";
 import type { VoiceCommandSink } from "./voiceTable";
 
@@ -249,8 +250,8 @@ export const generatorTarget = (param: number, log: boolean): number =>
 export const GEN_MASK_ALL = 0xffffffff;
 /** The core keeps at most this many bindings per voice and per bus, curves of at most `CORE_CURVE_KEYS` keys. */
 const CORE_BINDINGS = 8;
-/** The core's curve table keeps this many keys (`automation.rs` `CURVE_KEYS`; ADR 0346's limit, `MAX_CURVE_KEYS`). */
-export const CORE_CURVE_KEYS = 64;
+/** The core's curve table keeps this many keys (`automation.rs` `CURVE_KEYS`; ADR 0346's limit, declared once as `CURVE_KEY_LIMIT`, ADR 0469). */
+export const CORE_CURVE_KEYS = CURVE_KEY_LIMIT;
 
 /** One key as a CURVES record carries it: its interp code and, for a Bézier key, its handles (0 otherwise). */
 export function wireCurveKey(key: CurveKey): CurvesCurvesKeys {

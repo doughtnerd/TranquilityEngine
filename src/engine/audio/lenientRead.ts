@@ -1,5 +1,6 @@
 /**
- * The lenient JSON reading the Audio Studio formats share (effects, attenuation, playlists, samples): a bad value falls
+ * The lenient JSON reading the audio data files share (effects, attenuation, playlists, samples, the project and its
+ * settings, encoding, occlusion, and the legacy migrators; ADR 0469): a bad value falls
  * back to its default with one problem line under `where`, a value out of range is clamped with one problem line, and
  * nothing throws (the engine's lenient parse, ADR 0306). It sits at the top of `audio/` because every format folder
  * (effects, attenuation, playlist, sample, project) reads with it and none of them owns it.
@@ -8,13 +9,38 @@
  */
 import { parseCurve, type Curve } from "../core/curve";
 
-/** At most this many keys in one curve of the new audio formats (ADR 0343 "keys per curve ≤ 64"; declared once here). */
+/**
+ * At most this many keys in one audio curve (ADR 0343 "keys per curve ≤ 64", ADR 0346): the core's curve table
+ * (`automation.rs` `CURVE_KEYS`). Declared once, here: every audio format's curve read caps at it (ADR 0469) and the
+ * core command writer sends at most this many keys.
+ */
 export const CURVE_KEY_LIMIT = 64;
 
 export type JsonRecord = Record<string, unknown>;
 
 export const isRecord = (v: unknown): v is JsonRecord => typeof v === "object" && v !== null && !Array.isArray(v);
 export const isFiniteNumber = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** How a number reads (`LenientReader.num`, `int`, `optNum`). */
+export interface NumberOptions {
+  /**
+   * A whole number: clamped first, then a fraction is rounded with a problem. `"quietly"` rounds without one: only the
+   * legacy migrators, whose formats (ADR 0158, 0166) took a fraction as a whole number silently.
+   */
+  whole?: boolean | "quietly";
+  /** Word a non-number's problem with the range: `must be a number from 0 to 5` (default `must be a number`). */
+  ranged?: boolean;
+  /** A unit for that wording: `must be a number of milliseconds from 0 to 5`. */
+  unit?: string;
+}
+
+/** How a pair reports a clamped end: per end (the default) or once for the pair. */
+export interface PairOptions {
+  clamps?: "ends" | "pair";
+}
+
+/** A bound or clamped value as a problem shows it: whole numbers as they are, others to 6 significant digits (`MAX_DB` reads 6.0206). */
+const shown = (x: number): number => (Number.isInteger(x) || !Number.isFinite(x) ? x : Number(x.toPrecision(6)));
 
 /** Reads values into a shared problem list. */
 export class LenientReader {
@@ -24,29 +50,50 @@ export class LenientReader {
     this.problems.push(`${where}: ${message}`);
   }
 
-  /** A finite number in `min..max` (clamped with a problem); absent gives `fallback` silently. */
-  num(raw: unknown, where: string, fallback: number, min = -Infinity, max = Infinity): number {
+  /**
+   * A finite number in `min..max` (clamped with a problem); absent gives `fallback` silently; anything else gives
+   * `fallback` with `must be a number; using <fallback>.` (`opts` words that, and `whole` makes it a whole number).
+   */
+  num(raw: unknown, where: string, fallback: number, min = -Infinity, max = Infinity, opts: NumberOptions = {}): number {
     if (raw === undefined) return fallback;
-    if (!isFiniteNumber(raw)) {
-      this.problem(where, `must be a number; using ${fallback}.`);
-      return fallback;
-    }
-    if (raw < min || raw > max) {
-      const c = Math.min(max, Math.max(min, raw)) + 0;
-      this.problem(where, `${raw} is outside ${min}..${max}; using ${c}.`);
-      return c;
-    }
-    // `+ 0` turns -0 into 0, so a value the writer leaves out as "0" reads back the same.
-    return raw + 0;
+    return this.readNumber(raw, where, min, max, opts, `using ${fallback}`) ?? fallback;
   }
 
-  /** A whole number in `min..max`; a fraction is rounded with a problem. */
-  int(raw: unknown, where: string, fallback: number, min = -Infinity, max = Infinity): number {
-    const n = this.num(raw, where, fallback, min, max);
-    if (Number.isInteger(n)) return n;
-    const r = Math.min(max, Math.max(min, Math.round(n)));
-    this.problem(where, `must be a whole number; using ${r}.`);
-    return r;
+  /** A whole number in `min..max`: `num` with `whole` (clamped first, then a fraction is rounded with a problem). */
+  int(raw: unknown, where: string, fallback: number, min = -Infinity, max = Infinity, opts: NumberOptions = {}): number {
+    return this.num(raw, where, fallback, min, max, { ...opts, whole: opts.whole || true });
+  }
+
+  /**
+   * An optional number in `min..max`, read as `num` reads one: absent stays absent; anything not a finite number is
+   * absent with a problem ending in `opts.ifBad` (default `dropped`; null ends it after the wording).
+   */
+  optNum(raw: unknown, where: string, min = -Infinity, max = Infinity, opts: NumberOptions & { ifBad?: "dropped" | "ignored" | null } = {}): number | undefined {
+    if (raw === undefined) return undefined;
+    return this.readNumber(raw, where, min, max, opts, opts.ifBad === undefined ? "dropped" : opts.ifBad);
+  }
+
+  /**
+   * The one number rule (ADR 0469): a non-number is undefined with `must be <wording>[; <bad>].`; out of `min..max` is
+   * clamped with `<raw> is outside <min>..<max>; using <c>.`; then, for a whole number, a fraction is rounded with
+   * `must be a whole number; using <r>.`; -0 reads as 0.
+   */
+  private readNumber(raw: unknown, where: string, min: number, max: number, opts: NumberOptions, bad: string | null): number | undefined {
+    if (!isFiniteNumber(raw)) {
+      const what = `${opts.whole ? "a whole number" : "a number"}${opts.unit ? ` of ${opts.unit}` : ""}${opts.ranged ? ` from ${shown(min)} to ${shown(max)}` : ""}`;
+      this.problem(where, `must be ${what}${bad === null ? "" : `; ${bad}`}.`);
+      return undefined;
+    }
+    let n = raw + 0; // `+ 0` turns -0 into 0, so a value the writer leaves out as "0" reads back the same.
+    if (n < min || n > max) {
+      n = Math.min(max, Math.max(min, n)) + 0;
+      this.problem(where, `${raw} is outside ${shown(min)}..${shown(max)}; using ${shown(n)}.`);
+    }
+    if (opts.whole && !Number.isInteger(n)) {
+      n = Math.min(max, Math.max(min, Math.round(n))) + 0;
+      if (opts.whole !== "quietly") this.problem(where, `must be a whole number; using ${n}.`);
+    }
+    return n;
   }
 
   bool(raw: unknown, where: string, fallback: boolean): boolean {
@@ -95,15 +142,25 @@ export class LenientReader {
     return fallback;
   }
 
-  /** `[lo, hi]` finite numbers in `min..max` with lo <= hi (swapped with a problem); absent gives `fallback`. */
-  pair(raw: unknown, where: string, fallback: [number, number], min = -Infinity, max = Infinity): [number, number] {
-    if (raw === undefined) return [fallback[0], fallback[1]];
+  /**
+   * `[lo, hi]` finite numbers, each read as `num` reads one in `min..max` (clamped per element with a problem), with
+   * lo <= hi (swapped with a problem); absent gives `fallback`, and so does a value that isn't two numbers, with a
+   * problem (with no fallback, the pair is absent: `dropped`). `clamps: "pair"` reports clamping once for the pair
+   * (`clamped to <min>..<max>.`), the legacy migrators' wording.
+   */
+  pair(raw: unknown, where: string, fallback: [number, number], min?: number, max?: number, opts?: PairOptions): [number, number];
+  pair(raw: unknown, where: string, fallback: [number, number] | undefined, min?: number, max?: number, opts?: PairOptions): [number, number] | undefined;
+  pair(raw: unknown, where: string, fallback: [number, number] | undefined, min = -Infinity, max = Infinity, opts: PairOptions = {}): [number, number] | undefined {
+    const back = (): [number, number] | undefined => fallback && [fallback[0], fallback[1]];
+    if (raw === undefined) return back();
     if (!Array.isArray(raw) || raw.length !== 2 || !isFiniteNumber(raw[0]) || !isFiniteNumber(raw[1])) {
-      this.problem(where, `must be [low, high] numbers; using [${fallback.join(", ")}].`);
-      return [fallback[0], fallback[1]];
+      this.problem(where, `must be [low, high] numbers; ${fallback ? `using [${fallback.join(", ")}]` : "dropped"}.`);
+      return back();
     }
-    let lo = this.num(raw[0], `${where}[0]`, fallback[0], min, max);
-    let hi = this.num(raw[1], `${where}[1]`, fallback[1], min, max);
+    const ends = opts.clamps === "pair" ? new LenientReader([]) : this;
+    let lo = ends.num(raw[0], `${where}[0]`, 0, min, max);
+    let hi = ends.num(raw[1], `${where}[1]`, 0, min, max);
+    if (ends !== this && ends.problems.length > 0) this.problem(where, `clamped to ${shown(min)}..${shown(max)}.`);
     if (lo > hi) {
       this.problem(where, "low was above high; swapped.");
       [lo, hi] = [hi, lo];
@@ -131,10 +188,14 @@ export class LenientReader {
     return raw;
   }
 
-  /** An engine curve (`parseCurve`) of at most `CURVE_KEY_LIMIT` keys; null when it isn't a list. */
-  curve(raw: unknown, where: string): Curve | null {
+  /**
+   * An engine curve (`parseCurve`) of at most `CURVE_KEY_LIMIT` keys (more are dropped with a problem); null when it
+   * isn't a list (with `parseCurve`'s problem) or, silently, when it has fewer than `minKeys` keys (the caller says
+   * what that means for its entry).
+   */
+  curve(raw: unknown, where: string, opts: { minKeys?: number } = {}): Curve | null {
     const keys = parseCurve(raw, where, this.problems);
-    if (!keys) return null;
+    if (!keys || keys.length < (opts.minKeys ?? 0)) return null;
     if (keys.length > CURVE_KEY_LIMIT) {
       this.problem(where, `at most ${CURVE_KEY_LIMIT} keys; the rest are dropped.`);
       keys.length = CURVE_KEY_LIMIT;
