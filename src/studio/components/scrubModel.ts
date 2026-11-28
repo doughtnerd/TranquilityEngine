@@ -3,6 +3,7 @@
 // the field's min..max; Escape puts the start value back. A field's step is its `step` (number inputs), the last
 // decimal it shows (a typed "1.25" steps by 0.01), or 10 ms for a timecode ("00:01.250"). Pure: `labelScrub.ts`
 // drives it from pointer events, `NumberField` and `SliderField` through their own labels.
+import { parseClock, timecode } from "../../engine/core/timeText";
 
 /** Pixels the pointer moves before a press on a label becomes a scrub (a smaller move is still a click). */
 export const SCRUB_DEAD_ZONE_PX = 3;
@@ -70,20 +71,7 @@ export interface TextScrub {
 
 /** Seconds of a timecode "mm:ss.mmm". */
 export function parseTimecode(text: string): number | null {
-  const m = TIMECODE.exec(text.trim());
-  return m ? Number(m[1]) * 60 + Number(m[2]) + Number(m[3]) / 1000 : null;
-}
-
-/** A timecode "mm:ss.mmm" (two-digit minutes at least, spec §3.14) for `seconds` (0 or more). */
-export function formatTimecode(seconds: number): string {
-  const v = Math.max(0, seconds);
-  let m = Math.floor(v / 60);
-  let s = Number((v - m * 60).toFixed(3));
-  if (s >= 60) {
-    m += 1;
-    s -= 60;
-  }
-  return `${m < 10 ? "0" : ""}${m}:${s < 10 ? "0" : ""}${s.toFixed(3)}`;
+  return TIMECODE.test(text.trim()) ? parseClock(text) : null;
 }
 
 /** The scrub a field starts, from its attributes and text; null when it can't scrub. */
@@ -108,6 +96,6 @@ export function textScrubValue(s: TextScrub, dx: number, mods: ScrubMods = {}): 
   let v = s.start + Math.round(dx / SCRUB_PX_PER_STEP) * s.step * scale;
   if (s.min !== undefined) v = Math.max(s.min, v);
   if (s.max !== undefined) v = Math.min(s.max, v);
-  if (s.kind === "timecode") return formatTimecode(v);
+  if (s.kind === "timecode") return timecode(Math.max(0, v));
   return v.toFixed(Math.min(6, s.decimals + (scale < 1 ? 1 : 0)));
 }

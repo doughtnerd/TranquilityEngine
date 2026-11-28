@@ -4,6 +4,7 @@
 // `recordings/`. Pure.
 
 import { contentFolders } from "../../components/projectFolders";
+import { secondsText } from "../../../engine/core/timeText";
 
 /** ADR 0409: the one recording file type, for takes and captures alike (the header's take flag tells them apart). */
 export const RECORDING_SUFFIX = ".sporesample";
@@ -139,9 +140,7 @@ export const folderTrail = (path: string): string => folderOf(path).split("/").f
 /** A duration as the trees show it: "32.0 s" under a minute, else "1:05". */
 export function durationText(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "";
-  if (seconds < 60) return `${seconds.toFixed(1)} s`;
-  const whole = Math.round(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+  return secondsText(seconds, { decimals: 1 });
 }
 
 /** A tree row's meta: its duration, and while searching its folders first ("HoverBike › Canyon · 41.0 s"). */

@@ -3,6 +3,7 @@
 // `downsampleMinMax`, so a ten-minute capture costs as much to draw as a ten-second one; a step path for a parameter
 // (held until its next change); and where a time sits as a share of the capture. Pure.
 import { downsampleMinMax } from "../../../plugins/audio/editor/mix/timelineModel";
+import { clock } from "../../../engine/core/timeText";
 
 export const BOX_W = 1000;
 export const BOX_H = 100;
@@ -93,19 +94,5 @@ export function valueAt(line: LineInput, t: number): number | null {
   return found < 0 ? null : line.values[found]!;
 }
 
-/** `m:ss.s` for a ruler or a message ("1:02.5", "0:04.0"). */
-export function clockText(t: number): string {
-  const s = Math.max(0, t);
-  const m = Math.floor(s / 60);
-  const rest = s - m * 60;
-  return `${m}:${rest < 10 ? "0" : ""}${rest.toFixed(1)}`;
-}
-
-/** Ruler ticks: a step of 1, 2, 5, 10, 15, 30 or 60 s giving at most `max` labels over `duration`. */
-export function rulerTicks(duration: number, max = 10): number[] {
-  if (!(duration > 0)) return [];
-  const step = [0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600].find((s) => duration / s <= max) ?? 600;
-  const out: number[] = [];
-  for (let t = 0; t <= duration + 1e-9; t += step) out.push(Math.round(t * 1000) / 1000);
-  return out;
-}
+/** `m:ss.s` for a ruler or a message ("1:02.5", "0:04.0"; ADR 0487). */
+export const clockText = (t: number): string => clock(t, { decimals: 1 });

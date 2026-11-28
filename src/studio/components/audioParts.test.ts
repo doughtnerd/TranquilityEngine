@@ -15,7 +15,7 @@ import { numericSpec, parameterRows, withTestValue } from "./parameterPanelModel
 import { formatParam, paramKey, paramToFraction, paramToSlider, parseParam, scrubParam, sliderToParam, snapParam, stepDecimals, type ParamSpec } from "./parameterRowModel";
 import { flatItems, soundFolder, soundName, soundSections, stepActive, type SoundItem } from "./soundPickerModel";
 import { isDimmed, packSpans, spanAt, spanBoxes, stepSpan, type Span } from "./spanLaneModel";
-import { formatTime, linearTimeAxis, spanBox, zoomTimeAxis } from "./timeAxis";
+import { formatTime, linearTimeAxis, spanBox } from "./timeAxis";
 import { placeholderBadge, playlistBadge, sampleBadge } from "./typeBadgeModel";
 import { formatValue, lanePolyline, valueAt, valueRange, valueToY } from "./valueLaneModel";
 
@@ -334,18 +334,18 @@ describe("sound picker and badges", () => {
 });
 
 describe("time axis and lanes", () => {
-  it("maps time to x and back, zooms about a time within limits", () => {
+  it("maps time to x and back", () => {
     const axis = linearTimeAxis(10, 20, 500);
     expect(axis.toX(15)).toBe(250);
     expect(axis.toTime(100)).toBe(12);
     expect(linearTimeAxis(5, 5, 100).end).toBe(6);
-    const z = zoomTimeAxis(axis, 2, 15, { min: 0, max: 30 });
-    expect([z.start, z.end]).toEqual([12.5, 17.5]);
-    const edge = zoomTimeAxis(axis, 0.1, 15, { min: 0, max: 30 });
-    expect([edge.start, edge.end]).toEqual([0, 30]);
     expect(spanBox(axis.toX, 15, 15)).toEqual({ x: 250, width: 2 });
     expect(formatTime(4.2)).toBe("4.200 s");
     expect(formatTime(65.25)).toBe("1:05.250");
+    // Rounded before the minute is decided, so the carry reaches it (ADR 0487).
+    expect(formatTime(59.9996)).toBe("1:00.000");
+    expect(formatTime(119.9996)).toBe("2:00.000");
+    expect(formatTime(-4.2)).toBe("−4.200 s");
   });
 
   it("reads a value lane at a time, linear or held", () => {

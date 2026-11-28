@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { hexToHsv, hsvToHex, hueKey, readHex, removeColour, saveColour, svKey } from "./colourPickerModel";
 import { numberText, parseNumber, stepNumber } from "./numberFieldModel";
-import { SCRUB_TOOLTIP, formatTimecode, parseTimecode, scrubKind, scrubNumber, startTextScrub, textScrubValue } from "./scrubModel";
+import { SCRUB_TOOLTIP, parseTimecode, scrubKind, scrubNumber, startTextScrub, textScrubValue } from "./scrubModel";
 import { envelopeRuns } from "./waveformModel";
 
 describe("label scrubbing", () => {
@@ -38,11 +38,9 @@ describe("label scrubbing", () => {
     expect(textScrubValue(t, -100000)).toBe("00:00.000"); // never below zero
     expect(startTextScrub({ type: "text", value: "abc" })).toBeNull();
   });
-  it("reads and writes timecodes with two-digit minutes", () => {
+  it("reads timecodes with two-digit minutes", () => {
     expect(parseTimecode("01:02.500")).toBe(62.5);
     expect(parseTimecode("1:02")).toBeNull();
-    expect(formatTimecode(62.5)).toBe("01:02.500");
-    expect(formatTimecode(59.9996)).toBe("01:00.000");
   });
 });
 

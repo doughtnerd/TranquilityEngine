@@ -389,6 +389,7 @@ describe("marker colours, ruler labels and loop labels", () => {
 
   it("labels ruler ticks in short seconds and loops with their direction, count and file mark", () => {
     expect([0, 0.3, 2.6, 12, 75, 90.5].map(shortSeconds)).toEqual(["0", "0.3 s", "2.6 s", "12 s", "1:15", "1:30.5"]);
+    expect(shortSeconds(61.96)).toBe("1:02"); // ADR 0487: not "1:01.10"
     const e = skid();
     expect(loopLabel(e, e.loops[0])).toBe("▪ ↻ Loop 1");
     expect(loopLabel(e, { ...e.loops[0], file: null, direction: "pingPong", count: 2 })).toBe("↔ Loop 1 ×2");
@@ -500,6 +501,9 @@ describe("library", () => {
     const music = { ...defaultSampleEdits("music"), tempo: { bpm: 120, meter: "4/4", map: [], source: "file" as const } };
     expect(metaLine("h.wav", music, 24, null)).toBe("Music · 12 bars");
     expect(shortLength(72)).toBe("1:12");
+    // Rounded once before the minute is decided (ADR 0487): never "1:60" or "60 s".
+    expect(shortLength(119.6)).toBe("2:00");
+    expect(shortLength(59.97)).toBe("1:00");
     expect(fileChip(skid())).toBe("2 cues · 1 loop");
     expect(fileChip(defaultSampleEdits())).toBeNull();
   });

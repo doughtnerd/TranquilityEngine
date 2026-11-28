@@ -43,6 +43,7 @@ describe("row meta", () => {
   it("is the duration, in seconds under a minute", () => {
     expect(durationText(32)).toBe("32.0 s");
     expect(durationText(65)).toBe("1:05");
+    expect(durationText(59.96)).toBe("1:00"); // ADR 0487: not "60.0 s"
     expect(rowMeta("recordings/a.sporesample", 19, false)).toBe("19.0 s");
     expect(rowMeta("recordings/a.sporesample", null, false)).toBe("");
   });

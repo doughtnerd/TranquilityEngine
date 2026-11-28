@@ -7,6 +7,7 @@
 import { emptyAudioTestScene } from "../../../engine/audio/spatial/testScene";
 import type { AudioTestScene, StaticEmitter } from "../../../engine/audio/spatial/testSceneTypes";
 import { LISTENER_EMITTER, type TakeMeta, type TakeRequest } from "../../../engine/audio/take/types";
+import { clock } from "../../../engine/core/timeText";
 import { uniqueName } from "../../../engine/core/uniqueName";
 
 export type NewSceneKind = "blank" | "current" | "game" | "take";
@@ -71,4 +72,4 @@ export function sceneFromTake(take: TakeView, t: number, folder = ""): AudioTest
 }
 
 /** "0:41" for 41 s (the From take dialog's readout). */
-export const takeClock = (t: number): string => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+export const takeClock = (t: number): string => clock(t, { round: "down" });
