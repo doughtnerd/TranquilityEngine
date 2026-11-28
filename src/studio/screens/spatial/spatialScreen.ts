@@ -42,7 +42,7 @@ import { activeListener, deleteObject, framePoints, duplicateObject, findObject,
 import { isScenePath, sceneAfter, sceneName, sceneNote, type FolderChange, type SceneEntry } from "./sceneTree";
 import { escape as escapeTool, INITIAL_TOOLS, afterPlace, place, placeLabel, type Tool, type ToolState } from "./tools";
 import { DEFAULT_VIEW, fitView, type Size, type View } from "./viewTransform";
-import { isSamplePath } from "../playlists/libraryModel";
+import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { setRuntimeOcclusionCurves } from "../mixer/mixerRuntime";
 import { sameOcclusionCurves, type OcclusionCurves } from "../../../engine/audio/occlusionCurves";
 import { effectiveOcclusionCurves, OCCLUSION_CONTEXT, OCCLUSION_TARGET, occlusionDialog, occlusionFromResult, setProjectOcclusionCurves, setSceneOcclusionCurves } from "./occlusionCurvesModel";

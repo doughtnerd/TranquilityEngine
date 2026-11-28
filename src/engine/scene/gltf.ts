@@ -33,6 +33,7 @@
 // (ADR 0082, 0088). The helpers below take three's classes from `lib()`.
 import type { BufferAttribute, BufferGeometry, Group, Material, Mesh, Object3D, Texture, Wrapping } from "three";
 import { linearToSrgb } from "../core/colorSpace";
+import { mimeOf } from "../core/mimeTypes";
 import { Assets } from "./Assets";
 import { resolveRelative } from "../core/projectPath";
 import type { ModelCamera, ModelLight } from "./models";
@@ -274,7 +275,11 @@ function sourcePlugin(parser: Parser, files: GltfFiles): { name: string; loadTex
   };
 }
 
-const EXTENSION_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", webp: "image/webp", ktx2: "image/ktx2", avif: "image/avif", gif: "image/gif" };
+/** An image file's type by its extension (no dot), or undefined when it isn't a known image type. */
+function imageType(ext: string): string | undefined {
+  const type = mimeOf(`.${ext}`);
+  return type?.startsWith("image/") ? type : undefined;
+}
 
 async function imageSource(parser: Parser, image: NonNullable<GltfJson["images"]>[number], files: GltfFiles): Promise<GltfImageSource | null> {
   if (image.bufferView !== undefined) {
@@ -290,7 +295,7 @@ async function imageSource(parser: Parser, image: NonNullable<GltfJson["images"]
     files.warn(`its texture "${uri}" isn't in the project; it draws white.`);
     return null;
   }
-  return { src: files.url(path), path, mimeType: image.mimeType ?? EXTENSION_TYPES[ext] ?? null };
+  return { src: files.url(path), path, mimeType: image.mimeType ?? imageType(ext) ?? null };
 }
 
 /** Each multi-primitive glTF mesh (a Group of Meshes in three) as one Mesh with a geometry group per primitive. */

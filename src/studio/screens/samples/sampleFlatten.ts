@@ -12,14 +12,13 @@ import { hasRenderableEdits, type SamplePcm } from "../../../engine/audio/sample
 import type { SampleEdits } from "../../../engine/audio/sample/types";
 import { joinPath } from "../../../editor/projectPaths";
 import { docVersion } from "../../../editor/state";
-import { isFlatRender, nameOf } from "./sampleLibrary";
+import { isFlatRender } from "../../../engine/audio/audioFiles";
+import { nameOf } from "./sampleLibrary";
 import { projectRenderStore, renderInBackground } from "./sampleRenderClient";
 import type { SampleSession } from "./sampleSession";
 
 /** A render's file name: `<stem>.flat<n>.wav`. */
 const FLAT_NAME = /\.flat(\d+)\.wav$/i;
-
-export { isFlatRender };
 
 /** A render's number (`F<n>` in the version menu), or null for a path that isn't one. */
 export const flatNumber = (path: string): number | null => {

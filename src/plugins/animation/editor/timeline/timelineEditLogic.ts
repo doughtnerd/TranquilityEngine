@@ -16,6 +16,7 @@
 //   timeline as a clip with the same tracks (`asClip`), so keys and fields behave the same in both windows.
 //
 // Pure; no DOM.
+import { isAudioPath } from "../../../../engine/audio/audioFiles";
 import { emptyAnimSource, type AnimSource } from "../../../../engine/animation/animSource";
 import { CONTROL_ACTIONS, DEFAULT_NOTIFY_THRESHOLD, TRACK_LIMITS, type Binding, type ControlAction, type MarkerKind, type Track } from "../../../../engine/animation/tracks";
 import type { Timeline } from "../../../../engine/animation/timeline";
@@ -496,7 +497,7 @@ export function assetDropKind(path: string): "subclip" | "audio" | null {
   const kind = clipRefKind(path);
   if (kind === "source" || kind === "timeline") return "subclip";
   const p = path.toLowerCase();
-  if (p.endsWith(".playlist.json") || /\.(wav|mp3|ogg|flac|m4a|aac|opus)$/.test(p)) return "audio";
+  if (p.endsWith(".playlist.json") || isAudioPath(p)) return "audio";
   return null;
 }
 
