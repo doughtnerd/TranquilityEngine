@@ -4,6 +4,7 @@
 // whole take: the Loudness panel measures a take's replay from its start to its end (`takeLoudnessStep`). Pure.
 import type { AudioProject } from "../../../engine/audio/project/types";
 import { DEFAULT_LOUDNESS_TARGETS, LOUDNESS_TARGET_LIMITS, MAX_LOUDNESS_TARGETS, MAX_TARGET_NAME, type LoudnessTarget } from "../../../engine/audio/settings";
+import { clock as timeClock } from "../../../engine/core/timeText";
 import { uniqueName } from "../../../engine/core/uniqueName";
 import type { EditResult } from "../../../editor/sdk/editResult";
 
@@ -112,7 +113,8 @@ export function takeLoudnessStep(prev: TakeLoudness, r: TakeReplayReading | null
 }
 
 const lufs = (v: number) => (Number.isFinite(v) ? `${v < 0 ? "−" : ""}${Math.abs(Math.round(v * 10) / 10).toFixed(1)} LUFS` : "—");
-const clock = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+/** "1:05", truncated: a progress count reads a second only once it has passed (ADR 0487). */
+const clock = (s: number) => timeClock(s, { round: "down" });
 
 /** The panel's line for it, with a verdict against `target` (null text: nothing to say, no take open). */
 export function takeLoudnessText(t: TakeLoudness, target: LoudnessTarget | null): { text: string; verdict: "ok" | "warn" | null } | null {

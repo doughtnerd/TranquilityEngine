@@ -9,7 +9,7 @@ import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
 import { Icon, type IconName } from "./Icon";
 import { badgeFor, type BadgeCode } from "./typeBadgeModel";
-import { formatClock } from "./replayControlsModel";
+import { timecode } from "../../engine/core/timeText";
 import "./studioComponents.css";
 
 export interface TransportButtonProps {
@@ -155,7 +155,7 @@ export interface RecordSessionProps {
  * while linked, a grey "Disconnected" once the link has ended. A view over props.
  */
 export function RecordSession(props: RecordSessionProps) {
-  const clock = formatClock(props.time);
+  const clock = timecode(props.time);
   const label = props.recording ? "Stop and save the recording" : "Record session";
   return (
     <>

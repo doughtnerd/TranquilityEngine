@@ -7,6 +7,7 @@ import type { SampleEdits, SampleLoop, SampleMarker } from "../../../engine/audi
 import { effectiveFormat, type TimeContext } from "../../components/timeRulerModel";
 import { closeGap, isHold, loopName, MARKER_TYPE_NAMES, refusalOf, snippets, tapeSnippet, type Snippet } from "./sampleEditing";
 import { trimOf } from "./sampleTime";
+import { secondsText } from "../../../engine/core/timeText";
 
 // --- selection -------------------------------------------------------------------------------------------------------
 
@@ -385,10 +386,7 @@ const MARKER_TYPE_TOKENS: Readonly<Record<SampleMarker["type"], string>> = { not
 /** A ruler label in short seconds (spec §3.14): "0", "0.3 s", "12 s"; m:ss from a minute. */
 export function shortSeconds(t: number): string {
   if (Math.abs(t) < 1e-9) return "0";
-  if (t < 60) return `${Math.round(t * 1000) / 1000} s`;
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  return `${m}:${String(Math.floor(s)).padStart(2, "0")}${s % 1 > 1e-6 ? `.${String(Math.round((s % 1) * 10))}` : ""}`;
+  return secondsText(t, { decimals: 3, trim: true, clock: { decimals: 1, trim: true } });
 }
 
 /** The glyph a loop's direction shows on the loop row: ↻ forward, ↔ ping-pong, ↺ backward. */

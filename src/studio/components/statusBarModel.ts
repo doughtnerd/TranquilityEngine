@@ -5,7 +5,7 @@
 // the document in hand is saved. Each part has a tooltip saying more.
 import type { StudioAudioStats } from "../runtime/audioStats";
 import type { StudioAudioState } from "../runtime/studioAudioHost";
-import { formatClock } from "./replayControlsModel";
+import { timecode } from "../../engine/core/timeText";
 
 export interface StatusPart {
   readonly text: string;
@@ -40,7 +40,7 @@ function documentPart(doc: StatusContext["document"]): StatusPart[] {
 /** The readouts, left and right, each left to right. */
 export function statusReadouts(state: StudioAudioState, stats: StudioAudioStats | null, ctx: StatusContext = {}): StatusReadouts {
   const doc = documentPart(ctx.document);
-  const clock = ctx.clock ? [{ text: `${ctx.clock.label} ${formatClock(ctx.clock.seconds)}`, title: ctx.clock.label === "Playhead" ? "The playhead" : "The game session's clock (the open take's time)" }] : [];
+  const clock = ctx.clock ? [{ text: `${ctx.clock.label} ${timecode(ctx.clock.seconds)}`, title: ctx.clock.label === "Playhead" ? "The playhead" : "The game session's clock (the open take's time)" }] : [];
   switch (state.kind) {
     case "idle":
       return { left: [{ text: "No project open", tone: "muted" }], right: [] };

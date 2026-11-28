@@ -10,6 +10,7 @@ import { referencedPaths } from "../../../engine/audio/playlist/references";
 import { isSidecarPath } from "../../../engine/scene/importSettings";
 import { contentFolders } from "../../components/projectFolders";
 import { isAudioPath } from "./importPlan";
+import { secondsText } from "../../../engine/core/timeText";
 
 /** True for a flattened render (`<stem>.flat<n>.wav`, ADR 0342 Flatten): a source version of its sample, not a sample. */
 export const isFlatRender = (path: string): boolean => /\.flat\d+\.wav$/i.test(path);
@@ -80,10 +81,9 @@ const KIND_NAMES: Readonly<Record<SampleKind, string>> = { oneshot: "One-shot", 
 
 /** Seconds as a short length: "340 ms", "2.6 s", "1:12". */
 export function shortLength(seconds: number): string {
-  if (seconds < 1) return `${Math.round(seconds * 1000)} ms`;
-  if (seconds < 60) return `${Math.round(seconds * 10) / 10} s`;
-  const m = Math.floor(seconds / 60);
-  return `${m}:${String(Math.round(seconds - m * 60)).padStart(2, "0")}`;
+  const ms = Math.round(Math.abs(seconds) * 1000);
+  if (ms < 1000) return `${seconds < 0 && ms > 0 ? "−" : ""}${ms} ms`;
+  return secondsText(seconds, { decimals: 1, trim: true });
 }
 
 /** A row's meta line: "One-shot · 0.34 s", "Music · 12 bars", "Snippet · 0.8 s", "Fork of brake_skid.wav". */
