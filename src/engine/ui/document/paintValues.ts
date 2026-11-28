@@ -7,6 +7,7 @@
  */
 import { Color } from "../../core/math";
 import { parseColor } from "./cssColor";
+import { parseAngle, parseNumber, parsePercent, parsePx } from "./cssNumbers";
 
 /** One shadow: offsets and blur in UI pixels, and its colour (null: no shadow). */
 export interface UIShadowValue {
@@ -64,10 +65,8 @@ export function splitTopLevel(value: string, sep: "," | " "): string[] {
   return out;
 }
 
-function length(token: string): number | undefined {
-  const m = /^(-?(?:\d+\.?\d*|\.\d+))(px)?$/i.exec(token);
-  return m ? parseFloat(m[1]) : undefined;
-}
+/** A shadow offset or corner radius in px; a bare number is px, as in the fields (ADR 0473). */
+const length = (token: string) => parsePx(token, { bareOk: true });
 
 /**
  * One shadow, `offset-x offset-y [blur] [colour]` (the colour first or last; black when left out), or `none`.
@@ -114,21 +113,6 @@ export function parseCornerRadii(raw: string): PaintParse<UICornerRadii> {
 
 const SIDE_ANGLES: Readonly<Record<string, number>> = { top: 0, right: 90, bottom: 180, left: 270 };
 
-function angle(token: string): number | undefined {
-  const m = /^(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/i.exec(token.trim());
-  if (!m) return token.trim() === "0" ? 0 : undefined;
-  const n = parseFloat(m[1]);
-  switch (m[2].toLowerCase()) {
-    case "turn":
-      return n * 360;
-    case "rad":
-      return (n * 180) / Math.PI;
-    case "grad":
-      return n * 0.9;
-    default:
-      return n;
-  }
-}
 
 function colorStops(args: readonly string[]): PaintParse<UIColorStop[]> {
   if (args.length < 2) return fail("a gradient needs at least two colour stops.");
@@ -140,9 +124,9 @@ function colorStops(args: readonly string[]): PaintParse<UIColorStop[]> {
     if (tokens.length > 2) return fail(`"${arg}": a colour stop takes one position.`);
     let offset: number | null = null;
     if (tokens.length === 2) {
-      const m = /^(-?(?:\d+\.?\d*|\.\d+))%$/.exec(tokens[1]);
-      if (!m) return fail(`"${arg}": colour stop positions are in % (such as 40%).`);
-      offset = parseFloat(m[1]) / 100;
+      const pct = parsePercent(tokens[1]);
+      if (pct === undefined) return fail(`"${arg}": colour stop positions are in % (such as 40%).`);
+      offset = pct / 100;
     }
     raw.push({ color, offset });
   }
@@ -196,10 +180,12 @@ export function parseBackgroundImage(raw: string): PaintParse<UIBackgroundImage>
     } else if (/^to\s/i.test(first)) {
       return fail(`"${first}": corner directions aren't supported; use an angle (such as 135deg).`);
     } else {
-      const parsed = angle(first);
+      const parsed = parseAngle(first);
       if (parsed !== undefined) {
         a = parsed;
         args.shift();
+      } else if (parseNumber(first) !== undefined) {
+        return fail(`"${first}": an angle needs a unit (such as ${first}deg).`);
       }
     }
     const stops = colorStops(args);
