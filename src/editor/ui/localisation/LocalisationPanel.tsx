@@ -33,7 +33,7 @@ import { ExchangeView, type ExportChoice } from "./ExchangeView";
 import { exchangeProjectOf, studioOwnedTables, tableAccess } from "./localisationData";
 import { localisationReport } from "./reportModel";
 import { refreshStudioLock, studioLock } from "./studioLock";
-import { fitCheck, type FitMeasure, type FitResult } from "./textFit";
+import { fitCheck, type FitMeasure, type FitResult } from "../../textFit";
 import { ReportView } from "./ReportView";
 import { STRINGS_KIND, stringsFormat, type StringsFile } from "./stringsKind";
 import {

@@ -6,7 +6,7 @@ import { loadedScriptModule, replaceScripts } from "./scriptLoader";
 import { MemoryFileSystem } from "./memoryFs";
 import { joinPath, openFolderProject, useProjectAssets } from "./projects";
 import { currentProject, playState, scriptProblems, status } from "./state";
-import { saveCodeFile } from "./session";
+import { saveCodeFile } from "./codeFiles";
 import { loadProjectCode } from "./plugins/thirdPartyEditor";
 import { kindCreators } from "./assetKindHost";
 import { useCoreAssetKinds } from "./testing";

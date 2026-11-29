@@ -127,7 +127,7 @@ async function openTake(open: (request: StudioOpenRequest) => Promise<void>, tak
  */
 async function returnToLauncher(): Promise<void> {
   try {
-    const [{ tauriBus, showProjectsWindow }, { getCurrentWindow, Window }] = await Promise.all([import("../editor/launcher/handoff"), import("@tauri-apps/api/window")]);
+    const [{ tauriBus }, { showProjectsWindow }, { getCurrentWindow, Window }] = await Promise.all([import("../editor/eventBus"), import("../editor/launcher/handoff"), import("@tauri-apps/api/window")]);
     if (!(await Window.getByLabel("projects"))) return;
     await getCurrentWindow().hide();
     await showProjectsWindow(await tauriBus());
@@ -139,7 +139,7 @@ async function returnToLauncher(): Promise<void> {
 /** The desktop app: answer the editor's hand-off over Tauri events (ADR 0341). The page serves it while it lives. */
 async function serveHandoff(open: (request: StudioOpenRequest) => Promise<void>): Promise<void> {
   try {
-    const [{ tauriBus }, { serveStudioOpen }] = await Promise.all([import("../editor/launcher/handoff"), import("../editor/studioHandoff")]);
+    const [{ tauriBus }, { serveStudioOpen }] = await Promise.all([import("../editor/eventBus"), import("../editor/studioHandoff")]);
     serveStudioOpen(await tauriBus(), open);
   } catch (err) {
     console.warn("[studio] can't take projects handed over by the editor:", err);

@@ -18,7 +18,7 @@ import { reloadScripts } from "./session";
 import { currentProject, docVersion, openScene, openScenes, scriptsVersion, status } from "./state";
 import { whyNotEdit } from "./editGate";
 import { DEFAULT_CONTEXT_PATH } from "../engine/input/contexts";
-import { confirmInEditor } from "./ui/ConfirmDialog";
+import { confirmInEditor } from "./confirm";
 import { beginUndoStep } from "./undoStep";
 
 /** The scenes open in tabs, the active one first: none of them may be deleted or moved out from under the editor. */

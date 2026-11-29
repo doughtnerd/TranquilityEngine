@@ -17,7 +17,7 @@ import { exportFiles, formatOfFile, importPreviewOf, importWrites, previewSummar
 import { exchangeProjectOf, studioOwnedTables, tableAccess } from "./localisationData";
 import { extractToTable, keyMatches, keyPreview, suggestKey, suggestTable, unlinkText } from "./localiseKeys";
 import { localisationReport } from "./reportModel";
-import { fitCheck, type FitTarget } from "./textFit";
+import { fitCheck, type FitTarget } from "../../textFit";
 import { stringsFormat } from "./stringsKind";
 import {
   addKey, ALL_STRINGS, copyKeyName, deleteKey, duplicateKey, filterRows, renameKey, setMaxLength, setNotes, setReferenceText, setReviewed, setTranslation, stringRows,

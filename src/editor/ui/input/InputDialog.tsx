@@ -51,11 +51,11 @@ import { currentProject, docVersion, openScene, playState } from "../../state";
 import { UndoTree } from "../../widgets/undoTree/UndoTree";
 import { ContextMenu, type MenuEntry } from "../../widgets/ContextMenu";
 import { useDraftText } from "../../widgets/draftText";
-import { inputDialog } from "../dialogState";
+import { inputDialog } from "../../dialogState";
 import { UndoToasts, createToastQueue } from "../../widgets/UndoToast";
 import { ActionSetView } from "./ActionSetView";
 import { ContextView } from "./ContextView";
-import { inputDialogRename } from "./inputDialogIntent";
+import { inputDialogRename } from "../../inputDialogIntent";
 import "./inputDialog.css";
 
 const CONTEXT_EXTENSION = ".input.json";

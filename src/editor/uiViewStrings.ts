@@ -8,7 +8,7 @@ import { textRunOf } from "../engine/ui/elementKinds";
 import type { UIHostElement } from "../engine/ui/host/UIHost";
 import { uiBorderEdges, uiEdges } from "../engine/ui/layout";
 import { isSvelteComponentPath } from "../projectCode/uiModules";
-import type { FitTarget } from "./ui/localisation/textFit";
+import type { FitTarget } from "./textFit";
 import { textKeyOf, unkeyedTextIn, type UnkeyedText } from "./uiEdit/svelteStrings";
 import { elementAtLocation } from "./uiEdit/svelteText";
 import { sourceOfFile, viewsOn } from "./uiViews";

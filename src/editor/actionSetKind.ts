@@ -8,7 +8,7 @@ import type { ActionSetFile } from "../engine/input/actionAssets";
 import { ACTION_SET_EXTENSION } from "../engine/input/actionAssets";
 import { actionSetFormat } from "./actionSetModel";
 import type { AssetKindContribution } from "./contributions";
-import { openInputDialog } from "./ui/dialogState";
+import { openInputDialog } from "./dialogState";
 
 /** A list of actions with a play arrow, stroked in a 24×24 box. */
 const ACTION_SET_ICON = "M4 6h10M4 12h10M4 18h10M17 9l4 3-4 3z";

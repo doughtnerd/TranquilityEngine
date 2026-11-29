@@ -33,7 +33,7 @@ import {
 import { applyToolChange, renameInFlipbooks } from "../spriteToolEdits";
 import { currentProject, docVersion, status } from "../state";
 import { PivotRow } from "./ImageImportSettings";
-import { confirmInEditor } from "./ConfirmDialog";
+import { confirmInEditor } from "../confirm";
 import "./spriteEditor.css";
 import { eventWindow } from "../windows/dom";
 import { useDraftText } from "../widgets/draftText";

@@ -7,7 +7,7 @@ import type { OpenRequest } from "./handoff";
 
 /** Open `request` in the Studio window; resolves once it has opened it, throws `StudioRefusal` with its reason, or `StudioTimeout`. */
 export async function openInStudioWindow(request: StudioOpenRequest): Promise<void> {
-  const [{ invoke }, { tauriBus }] = await Promise.all([import("@tauri-apps/api/core"), import("./handoff")]);
+  const [{ invoke }, { tauriBus }] = await Promise.all([import("@tauri-apps/api/core"), import("../eventBus")]);
   // Listening before the window exists, so a window created now is heard saying it's ready.
   const link = linkToStudio(await tauriBus());
   try {

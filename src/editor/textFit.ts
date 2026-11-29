@@ -11,13 +11,13 @@
 // (`fitCheck.ts`, retired with them by ADR 0423 wave D), which read sizes from markup attributes instead.
 //
 // Pure: no DOM; the measurer is a port.
-import { fallbackChain, intlTagOf, shippedLanguages, type LanguageSettings } from "../../../engine/localisation/languages";
-import { messageArguments } from "../../../engine/localisation/message/check";
-import { formatMessage, type MessageArgs } from "../../../engine/localisation/message/format";
-import { parseMessage } from "../../../engine/localisation/message/parse";
-import { accentMessage, isPseudoLanguage, PSEUDO_LANGUAGE, pseudoWrap } from "../../../engine/localisation/pseudo";
-import { translationOf, type ExchangeProject } from "../../../engine/localisation/exchange/model";
-import type { TextMeasureRequest } from "../../../engine/ui/uiCoreTypes";
+import { fallbackChain, intlTagOf, shippedLanguages, type LanguageSettings } from "../engine/localisation/languages";
+import { messageArguments } from "../engine/localisation/message/check";
+import { formatMessage, type MessageArgs } from "../engine/localisation/message/format";
+import { parseMessage } from "../engine/localisation/message/parse";
+import { accentMessage, isPseudoLanguage, PSEUDO_LANGUAGE, pseudoWrap } from "../engine/localisation/pseudo";
+import { translationOf, type ExchangeProject } from "../engine/localisation/exchange/model";
+import type { TextMeasureRequest } from "../engine/ui/uiCoreTypes";
 
 /** Measures text in UI pixels, wrapped to `maxWidth` as `wrap` says (`UICoreHost.measureText`'s contract). */
 export type FitMeasure = (request: TextMeasureRequest) => { width: number; height: number };

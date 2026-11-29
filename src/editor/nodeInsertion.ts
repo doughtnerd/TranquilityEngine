@@ -13,7 +13,7 @@ import { writeAddNodes } from "./overrideWriter";
 import { AddNode, type NodeEntry, type SceneDocument, type SceneFile } from "./document";
 import { copyNodes, subtreeRoots, whyNotCopyable, type NodeClipboard } from "./nodeClipboard";
 import { kindTemplate, type NodeKind } from "./nodeKinds";
-import { wouldNest } from "./prefabs";
+import { wouldNest } from "./prefabNesting";
 import { findInner, instanceInnerNodes, parseKey } from "./nodeKey";
 import type { NodeTemplate } from "./contributions";
 import { whyNotEdit } from "./editGate";

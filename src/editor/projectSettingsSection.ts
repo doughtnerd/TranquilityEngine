@@ -10,7 +10,7 @@ import { disabledPluginsOf, graphicsOf, settingsKeys, settingsProblems, sortingL
 import { nameReferences, projectSettingsSections, type NamedList } from "./contributions";
 import { settingsNames, withReferences } from "./settingsNames";
 import { docVersion, status } from "./state";
-import type { ConfirmOptions } from "./ui/ConfirmDialog";
+import type { ConfirmOptions } from "./confirm";
 import { deepEqual } from "../engine/core/deepEqual";
 
 /** What a save changes outside `project.json`, given by the panel (the running editor's graphics and plugins). */

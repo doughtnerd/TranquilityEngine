@@ -5,7 +5,7 @@
 // resize handles and reorder marker are `uiHandles.ts`, in an overlay of their own above this one.
 import type { Engine } from "../engine";
 import { viewport, viewportCanvas } from "../engine/editor";
-import { viewportElements } from "./ui/ScenePanel";
+import { viewportElements } from "./viewportElements";
 import { openScene } from "./state";
 import { selectedUIComponent } from "./uiViews";
 

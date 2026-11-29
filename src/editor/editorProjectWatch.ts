@@ -9,7 +9,6 @@ import { isTauri } from "../engine/platform/FileSystem";
 import { assetDocumentsDeleted } from "./assetDocuments";
 import { followMovedAssets } from "./assetOps";
 import { isUISourcePath } from "../projectCode/uiModules";
-import { reloadScripts } from "./session";
 
 import { logMessage } from "./messages";
 import { acquireLock, takePendingMoves, type HeldLock } from "./projectLocks";
@@ -38,12 +37,16 @@ async function processId(): Promise<number | null> {
   }
 }
 
+/** Compiles the project's code again (the session's script reload), passed in by the session (ADR 0513). */
+export type ReloadCode = () => Promise<void>;
+
 /**
  * Apply outside `changes` to `project`, the open project: the Studio's pending moves first (so a file it moved is
  * followed, not read as deleted and added), then the changed files read again; open documents of deleted files are
- * dropped, and the rest take the new contents when `docVersion` moves. Resolves to what changed.
+ * dropped, and the rest take the new contents when `docVersion` moves. A change to UI code runs `reloadCode` (omitted,
+ * nothing reloads). Resolves to what changed.
  */
-export async function applyProjectChanges(project: EditorProject, changes: Pick<ProjectChanges, "files" | "pendingMoves">): Promise<FileChanges> {
+export async function applyProjectChanges(project: EditorProject, changes: Pick<ProjectChanges, "files" | "pendingMoves">, reloadCode?: ReloadCode): Promise<FileChanges> {
   const none: FileChanges = { changed: [], added: [], removed: [] };
   if (currentProject.peek() !== project) return none;
   await applyPendingMoves(project);
@@ -52,7 +55,7 @@ export async function applyProjectChanges(project: EditorProject, changes: Pick<
   if (result.removed.length > 0) await assetDocumentsDeleted(result.removed);
   if (result.changed.length + result.added.length + result.removed.length > 0) docVersion.value++;
   // UI code (ADR 0423) compiles with the scripts: an outside edit to it reloads them, as the Code panel's save does.
-  if ([...result.changed, ...result.added, ...result.removed].some((p) => isUISourcePath(p) || p.endsWith(".css"))) await reloadScripts();
+  if ([...result.changed, ...result.added, ...result.removed].some((p) => isUISourcePath(p) || p.endsWith(".css"))) await reloadCode?.();
   return result;
 
 }
@@ -72,10 +75,10 @@ export async function applyPendingMoves(project: EditorProject): Promise<boolean
 
 /**
  * Start sharing `project` (just opened in the editor) with other apps: hold the editor's lock, apply pending moves,
- * and follow outside changes until `stopProjectWatch` or another project opens. Does nothing for a project in memory
- * or a read-only one.
+ * and follow outside changes until `stopProjectWatch` or another project opens; an outside change to UI code runs
+ * `reloadCode`. Does nothing for a project in memory or a read-only one.
  */
-export async function startProjectWatch(project: EditorProject): Promise<void> {
+export async function startProjectWatch(project: EditorProject, reloadCode: ReloadCode): Promise<void> {
   await stopProjectWatch();
   const fs = project.fileSystem, root = project.root;
   if (!fs || !root || !project.canSave) return;
@@ -101,7 +104,7 @@ export async function startProjectWatch(project: EditorProject): Promise<void> {
   if (w.stopped) return void (await w.lock?.release());
   await applyPendingMoves(project).catch((err: unknown) => console.warn("[editor] couldn't apply the Audio Studio's pending moves:", err));
   try {
-    const watch = await watchProject(fs, root, (changes) => applyProjectChanges(project, changes).then(() => undefined));
+    const watch = await watchProject(fs, root, (changes) => applyProjectChanges(project, changes, reloadCode).then(() => undefined));
     if (w.stopped) return watch.stop();
     w.watch = watch;
   } catch (err) {

@@ -11,13 +11,13 @@ import { askBeforeDeletingAssets } from "./preferences";
 import { openSceneFile } from "./project";
 import { editorSettings, joinPath, openFolderProject, useProjectAssets, type EditorProject } from "./projects";
 import { replaceScripts } from "./scriptLoader";
-import { saveCodeFile } from "./session";
+import { saveCodeFile } from "./codeFiles";
 import { currentProject, sceneCamera, status } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder, useCoreAssetKinds } from "./testing";
-import type { ConfirmOptions } from "./ui/ConfirmDialog";
+import type { ConfirmOptions } from "./confirm";
 
 const asked: ConfirmOptions[] = [];
-vi.mock("./ui/ConfirmDialog", () => ({
+vi.mock("./confirm", () => ({
   confirmInEditor: (options: ConfirmOptions) => {
     asked.push(options);
     return Promise.resolve({ ok: true, option: false });

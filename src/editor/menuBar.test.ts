@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { registerBuiltinPanels } from "./ui/panels.builtin";
 import { registeredPanels } from "./layout/registeredPanels";
-import { buildMenus, redoLabel, undoLabel, type Menu, type MenuActions, type MenuEntry, type MenuState } from "./menuBar";
+import { buildMenus, redoLabel, undoLabel, type Menu, type MenuActions, type MenuState } from "./menuBar";
+import type { MenuEntry } from "./menuEntry";
 
 // Why menu items are disabled, as the menus say it.
 const NO_SCENE = "open a scene first";

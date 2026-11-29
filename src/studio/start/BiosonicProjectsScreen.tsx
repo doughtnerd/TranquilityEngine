@@ -19,7 +19,7 @@ import { ProjectsTab } from "../../editor/ui/appProjects/ProjectsTab";
 import { ProjectTabs, TabPanel } from "../../editor/ui/appProjects/ProjectTabs";
 import { Chip } from "../../editor/widgets/Chip";
 import { ContextMenu, type MenuEntry } from "../../editor/widgets/ContextMenu";
-import { confirmInEditor } from "../../editor/ui/ConfirmDialog";
+import { confirmInEditor } from "../../editor/confirm";
 import { status } from "../../editor/state";
 import { errorStatus } from "../../editor/messages";
 import { addedTakes, forgetTake, takesFolder } from "../takesFolder";
