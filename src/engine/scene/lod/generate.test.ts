@@ -361,6 +361,50 @@ describe("LOD generation (ADR 0459 §1)", () => {
     const floor = await generateLods(source(), { ...DEFAULT_LOD_SETTINGS, permissive: true, levels: [{ ratio: 0.001, error: 1 }] }, "auto");
     expect(floor.levels[1].triangles).toBeGreaterThanOrEqual(Math.ceil(0.01 * N * N * 2));
   }, 60_000);
+
+  it("simplifies a flat-shaded block with window frames under Permissive, normals weighed lightly enough to cross its hard edges", async () => {
+    // A 24 × 30 × 24 m block with 60 window frames: separate closed boxes, 2.7 × 1.7 × 0.25 m, on its four sides. Flat
+    // shaded, so no vertex is shared across a face. Each frame is 12 triangles that edge collapses can't reduce.
+    const positions: number[] = [], normals: number[] = [], uvs: number[] = [], indices: number[] = [];
+    const box = (x0: number, y0: number, z0: number, x1: number, y1: number, z1: number) => {
+      const faces: [number[], number[][]][] = [
+        [[0, 0, -1], [[x0, y0, z0], [x0, y1, z0], [x1, y1, z0], [x1, y0, z0]]],
+        [[0, 0, 1], [[x1, y0, z1], [x1, y1, z1], [x0, y1, z1], [x0, y0, z1]]],
+        [[-1, 0, 0], [[x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0]]],
+        [[1, 0, 0], [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]]],
+        [[0, 1, 0], [[x0, y1, z0], [x0, y1, z1], [x1, y1, z1], [x1, y1, z0]]],
+        [[0, -1, 0], [[x0, y0, z1], [x0, y0, z0], [x1, y0, z0], [x1, y0, z1]]],
+      ];
+      for (const [n, quad] of faces) {
+        const base = positions.length / 3;
+        quad.forEach((v, k) => {
+          positions.push(...v);
+          normals.push(...n);
+          uvs.push(k === 1 || k === 2 ? 1 : 0, k >= 2 ? 1 : 0);
+        });
+        indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
+      }
+    };
+    box(-12, 0, -12, 12, 30, 12);
+    for (let row = 0; row < 5; row++) {
+      for (let col = 0; col < 3; col++) {
+        const y = 3 + row * 5, u = -9 + col * 6;
+        box(u, y, 12, u + 2.7, y + 1.7, 12.25); // front
+        box(u, y, -12.25, u + 2.7, y + 1.7, -12); // back
+        box(12, y, u, 12.25, y + 1.7, u + 2.7); // right
+        box(-12.25, y, u, -12, y + 1.7, u + 2.7); // left
+      }
+    }
+    const source: LodSource = { streams: streamsOf({ positions, normals, uvs }), indices: new Uint32Array(indices), groups: [] };
+    const lods = await generateLods(source, { ...DEFAULT_LOD_SETTINGS, permissive: true }, "auto");
+    const lod0 = lods.levels[0].triangles;
+    expect(lod0).toBe(12 * 61);
+    // The frames stick out 0.25 m, under LOD1's limit (1 % of the 46 m diagonal): LOD1 reaches its half, the block stays.
+    expect(lods.levels[1].triangles).toBeLessThanOrEqual(lod0 / 2);
+    expect(lods.levels.at(-1)!.triangles).toBeLessThan(lods.levels[1].triangles);
+    expect(lods.levels[1].triangles).toBeGreaterThanOrEqual(12);
+    for (let l = 1; l < lods.levels.length; l++) expect(lods.levels[l].error).toBeLessThanOrEqual(DEFAULT_LOD_SETTINGS.levels[l - 1].error);
+  }, 60_000);
 });
 
 describe("occluder stand-in trimming (ADR 0460 §3)", () => {

@@ -2,6 +2,7 @@
 // CPU profile of one gate config: node spikes/occlusion-gate/profile.mjs --project forest-auto-lod --mode fly [--frames 150]
 // Needs an unminified build: npx vite build --config spikes/occlusion-gate/vite.config.ts --minify false
 // Prints self and total time by function over the measured frames, and writes the .cpuprofile beside it.
+// --info prints each model's level triangle counts instead.
 import { createReadStream, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
@@ -39,6 +40,13 @@ const page = await context.newPage();
 page.on("pageerror", (e) => console.error("pageerror", e.message));
 await page.goto(`http://127.0.0.1:${PORT}/bench/bench.html?project=${PROJECT}`);
 await page.waitForFunction(() => window.__benchReady === true, null, { timeout: 900_000, polling: 500 });
+if (argv.includes("--info")) {
+  // Each model reference's level triangle counts, then stop.
+  console.log(JSON.stringify((await page.evaluate(() => window.bench.info())).lodLevelTris));
+  await browser.close();
+  server.close();
+  process.exit(0);
+}
 const cdp = await context.newCDPSession(page);
 await cdp.send("Profiler.enable");
 await cdp.send("Profiler.setSamplingInterval", { interval: 200 });

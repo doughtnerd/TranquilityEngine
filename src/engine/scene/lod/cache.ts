@@ -78,7 +78,7 @@ function hashArrays(arrays: readonly ArrayBufferView[]): string {
  * an older generator (memory or `.myco/lod/` files) are never hit. 2: hole-trimmed stand-ins with per-triangle errors
  * and neighbours (ADR 0460 §3).
  */
-const GENERATOR_VERSION = 2;
+const GENERATOR_VERSION = 3; // 2: trimmed stand-ins; 3: lighter normals under Permissive
 
 /** The cache key of `source` generated with `settings` and `occluder`. */
 export function lodCacheKey(source: LodSource, settings: LodSettings, occluder: OccluderSetting): string {

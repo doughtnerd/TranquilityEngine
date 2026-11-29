@@ -139,3 +139,13 @@ Coordinator's log of merges, checks and findings. Newest last.
 - **Owner decision (2026-11-29): occlusion requires an `LODGroup` for now.** The visibility stage keeps starting only
   with the first `LODGroup`; a scene without one draws as before, with no occlusion. Starting the stage for occlusion
   alone (which would move every eligible scene to the per-view draw path) is deferred.
+- **Hard-edged models simplify (2026-11-29).** The benchmark city's buildings kept LOD0's triangles at every level.
+  Cause: the normal weight. meshoptimizer weighs attributes against positions scaled to a unit box, so at weight 1 a
+  collapse across a hard edge (normals 90° apart) costs about a whole mesh size, far over any level's limit, and that
+  cancels `Permissive` on the flat-shaded models it's for. A sweep on a block with window frames: no collapse at 0.25,
+  the full reduction at 0.1. Under `Permissive` normals now weigh 0.1 (other weights unchanged); `GENERATOR_VERSION` 3
+  regenerates cached levels. `Prune` was tried and dropped: it changed nothing on that block. Test: a flat-shaded block
+  with 60 window frames reaches LOD1's half (fails before: 732 of 732 kept). City levels now, e.g. bld3
+  4716 / 2364 / 1178 / 600 triangles (was 4716 at every level). City re-timed, interleaved, 2 rounds (ms p50, this
+  machine slower than earlier runs, so compare ratios): static base 35.5, 36.9 → LOD 21.6, 21.7 (LOD/base 0.60, was
+  0.68); fly 35.8, 35.1 → 25.4, 22.9 (0.68, was 0.79).

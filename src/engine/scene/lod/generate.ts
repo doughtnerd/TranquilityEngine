@@ -6,7 +6,7 @@
  * The pipeline, per mesh:
  * 1. Weld vertices whose every stream is bit-identical (`streams.ts`).
  * 2. Simplify each submesh with `Sparse`, locking vertices shared between submeshes; normals, UVs and colours weighted
- *    when `attributes`; `Permissive` and `LockBorder` from the settings; each level chained from the previous one, and no
+ *    when `attributes` (normals lightly under `Permissive`); `Permissive` and `LockBorder` from the settings; each level chained from the previous one, and no
  *    submesh below 1 % of its triangles (at least 12).
  * 3. Measure each level's error as a sampled two-way Hausdorff distance against LOD0 (`hausdorff.ts`), as a fraction
  *    of LOD0's bounding-box diagonal: never meshoptimizer's estimate.
@@ -59,12 +59,19 @@ export interface GeneratedLods {
 
 /** Attribute weights for `simplifyWithAttributes` (the spike's: normals 1, UVs 0.5; colours, used as wind weights, 0.5). */
 const WEIGHT = { normal: 1, uv: 0.5, color: 0.5 } as const;
+/**
+ * The normal weight under `Permissive`. The simplifier measures attributes against positions scaled to a unit box, so
+ * at weight 1 a collapse across a hard edge (normals 90° apart) costs about a whole mesh size: far over any level's
+ * limit, which cancels `Permissive` on the flat-shaded, hard-edged models it's for (a city block kept every triangle).
+ * A sweep on such a block collapses at 0.1 and not at 0.25; smooth surfaces stay held by the positional error.
+ */
+const PERMISSIVE_NORMAL_WEIGHT = 0.1;
 
 /** The interleaved attribute buffer the simplifier weighs, or an empty one. */
-function attributes(streams: VertexStreams, on: boolean): { buffer: Float32Array; stride: number; weights: number[] } {
+function attributes(streams: VertexStreams, on: boolean, permissive: boolean): { buffer: Float32Array; stride: number; weights: number[] } {
   const parts: { array: Float32Array; size: number; weight: number }[] = [];
   if (on) {
-    if (streams.normals) parts.push({ array: streams.normals, size: 3, weight: WEIGHT.normal });
+    if (streams.normals) parts.push({ array: streams.normals, size: 3, weight: permissive ? PERMISSIVE_NORMAL_WEIGHT : WEIGHT.normal });
     if (streams.uvs) parts.push({ array: streams.uvs, size: 2, weight: WEIGHT.uv });
     if (streams.colors) parts.push({ array: streams.colors, size: 4, weight: WEIGHT.color });
   }
@@ -174,7 +181,7 @@ export async function generateLods(source: LodSource, settings: LodSettings, occ
 
   // 2. Simplify each group, each level from the previous one.
   const lock = sharedVertices(lod0.indices, lod0.groups, count);
-  const attr = attributes(streams, settings.attributes);
+  const attr = attributes(streams, settings.attributes, settings.permissive);
   const flags: SimplifierFlags[] = ["ErrorAbsolute", "Sparse"];
   if (settings.permissive) flags.push("Permissive");
   if (settings.lockBorders) flags.push("LockBorder");
