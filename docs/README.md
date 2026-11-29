@@ -516,6 +516,11 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0531](decisions/0531-the-control-mapper-and-device-snapshot-are-composed-from-focused-parts.md) | The control mapper and the device snapshot are composed from focused parts | Accepted |
 | [0532](decisions/0532-the-replication-server-and-graph-compiler-are-composed-from-focused-parts.md) | The replication server and the graph compiler are composed from focused parts | Accepted |
 | [0533](decisions/0533-the-babylon-renderer-and-the-high-fan-out-editor-views-are-composed-from-focused-parts.md) | The Babylon renderer and the high fan-out editor views are composed from focused parts | Accepted |
+| [0534](decisions/0534-refused-edits-put-controlled-controls-back-and-the-code-buffers-leave-the-layout.md) | Refused edits put controlled controls back, and the Code panel's buffers leave the panel layout | Accepted |
+| [0535](decisions/0535-the-audio-package-sequence-and-clip-registry-runtimes-are-composed-from-focused-parts.md) | The audio package, sequence and clip registry runtimes are composed from focused parts | Accepted |
+| [0536](decisions/0536-the-audio-settings-and-playlist-formats-are-composed-from-focused-parts.md) | The audio settings and playlist formats are composed from focused parts | Accepted |
+| [0537](decisions/0537-the-kernel-program-format-and-its-ksl-lowering-are-apart-from-the-compiler-and-the-dialect-glue.md) | The kernel program format and its KSL lowering are apart from the compiler and the dialect glue | Accepted |
+| [0538](decisions/0538-the-svelte-nodes-delegate-media-and-form-fields-and-the-sequence-inspector-is-one-view-per-selection.md) | The Svelte nodes delegate media and form fields, and the Sequence Inspector is one view per selection | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
