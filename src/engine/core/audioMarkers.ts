@@ -1,7 +1,7 @@
 /**
  * ADR 0343: a marker passing in a playing playlist, the engine side of it. `AudioPlaylistHandle.onMarker` and the
- * component hook `onAudioMarker` (`LifecycleHooks`, `core/Component.ts`) both pass this; it lives in the engine because
- * the core's hooks can't name the audio plugin's types (the plugin re-exports it as its public `AudioMarkerEvent`).
+ * component hook `onAudioMarker` (`LifecycleHooks`, `core/Component.ts`) both pass this; it lives in the engine core
+ * (ADR 0509) because the core's hooks name it and the core imports no other domain (the audio plugin re-exports it as its public `AudioMarkerEvent`).
  *
  * Pure types; no plugin, no DOM.
  */

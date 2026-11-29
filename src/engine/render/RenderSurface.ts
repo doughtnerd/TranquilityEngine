@@ -180,3 +180,9 @@ export interface RenderSurface {
   /** The editor's handle on this surface's viewport (ADR 0128), made on first ask; asking loads the editor tools. */
   editorViewport(): EditorViewport;
 }
+
+/** @internal */
+declare module "../core/World" {
+  /** @internal A World's surface is the renderer's (ADR 0509): the core's port names only what the World calls. */
+  interface WorldSurface extends RenderSurface {}
+}

@@ -52,12 +52,12 @@ function reach(): { files: Set<string>; packages: Map<string, string[]> } {
   return { files: seen, packages };
 }
 
-/** `myco`'s exports, one `name: value|type` line each, sorted. */
-function exportList(): string {
-  const options: ts.CompilerOptions = { noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [], skipLibCheck: true };
+/** A program over the declarations, rooted at `roots`; `extra` adds files (a script that imports them). */
+function declarationProgram(roots: string[], extra: ReadonlyMap<string, string> = new Map()): ts.Program {
+  const options: ts.CompilerOptions = { noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [], skipLibCheck: true, strict: true };
   const host = ts.createCompilerHost(options);
-  const fileExists = (f: string) => files.has(f) || ts.sys.fileExists(f);
-  const readFile = (f: string) => files.get(f) ?? ts.sys.readFile(f);
+  const fileExists = (f: string) => files.has(f) || extra.has(f) || ts.sys.fileExists(f);
+  const readFile = (f: string) => files.get(f) ?? extra.get(f) ?? ts.sys.readFile(f);
   Object.assign(host, {
     fileExists,
     readFile,
@@ -68,7 +68,12 @@ function exportList(): string {
       return text === undefined ? undefined : ts.createSourceFile(f, text, version);
     },
   });
-  const program = ts.createProgram({ rootNames: [`${ROOT}/myco.d.ts`], options, host });
+  return ts.createProgram({ rootNames: roots, options, host });
+}
+
+/** `myco`'s exports, one `name: value|type` line each, sorted. */
+function exportList(): string {
+  const program = declarationProgram([`${ROOT}/myco.d.ts`]);
   const checker = program.getTypeChecker();
   const module = checker.getSymbolAtLocation(program.getSourceFile(`${ROOT}/myco.d.ts`)!)!;
   return checker
@@ -95,5 +100,23 @@ describe("the public myco module", () => {
     expect([...reached].some((f) => f.includes("/plugins/sky/"))).toBe(true);
     const banned = [...packages].filter(([name]) => /^(@babylonjs\/|three($|\/)|@dimforge\/|howler($|\/))/.test(name));
     expect(banned).toEqual([]);
+  });
+
+  it("types what domains merge into the core for a script (ADR 0509): settings sections, `input`, music and marker hooks", () => {
+    const script = `/script/check.ts`;
+    const source = [
+      `import { GameBehavior, type ProjectSettings, type MusicEvent, type AudioMarkerEvent } from "../types/myco";`,
+      `export class Check extends GameBehavior {`,
+      `  read(s: ProjectSettings): unknown[] {`,
+      `    return [s.languages.list[0]!.code, s.subtitles.defaults.size, s.lighting2D.blendStyles[0]!.name, s.navigation.agentTypes.length, s.display.width];`,
+      `  }`,
+      `  update(): void { this.input.vector2("move").x.toFixed(); this.input.performed("jump") satisfies boolean; }`,
+      `  onMusicBeat(e: MusicEvent): void { e.bar.toFixed(); }`,
+      `  onAudioMarker(e: AudioMarkerEvent): void { e.name.trim(); }`,
+      `}`,
+    ].join("\n");
+    const program = declarationProgram([`${ROOT}/myco.d.ts`, script], new Map([[script, source]]));
+    const errors = program.getSemanticDiagnostics(program.getSourceFile(script)).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
+    expect(errors).toEqual([]);
   });
 });

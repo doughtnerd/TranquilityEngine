@@ -9,7 +9,7 @@
  * in a playing sample (or a sequence `exit` marker), else that sample's loop end; with no tempo `beat` and `bar` have no
  * boundary and the change happens at once (the Studio lints it).
  */
-import type { GridSpec, MusicSeekResult } from "../../../../engine/audio/musicTypes";
+import type { GridSpec, MusicSeekResult } from "../../../../engine/core/musicEvents";
 
 /** A musical boundary a change can wait for. */
 export type MusicalBoundary = "beat" | "bar" | "exit";

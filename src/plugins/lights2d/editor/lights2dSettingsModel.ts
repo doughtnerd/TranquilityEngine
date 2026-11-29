@@ -1,13 +1,12 @@
 // The 2D Lighting settings section's model (ADR 0399): `project.json`'s `lighting2D` key, which the Lights 2D plugin's
 // settings category owns, as pure edits of the Project panel's draft. Reading it and its problems are the engine's
-// runtime section's (`RUNTIME_SETTINGS.lighting2D`, ADR 0272), so the panel and the Engine's start-up warnings agree;
+// runtime section's (`LIGHTING_2D_SECTION`, ADR 0272, 0509), so the panel and the Engine's start-up warnings agree;
 // the section declares no `problems` of its own, `projectSettingsIssues` gives the runtime section's (ADR 0446).
-import { RUNTIME_SETTINGS } from "../../../engine/core/settings";
 import { uniqueName } from "../../../engine/core/uniqueName";
-import { MAX_BLEND_STYLES, MAX_SHADOW_LAYERS, type BlendStyleMask, type LightBlendStyle } from "../../../engine/render/lights2D/settings";
+import { LIGHTING_2D_SECTION, MAX_BLEND_STYLES, MAX_SHADOW_LAYERS, type BlendStyleMask, type LightBlendStyle } from "../../../engine/render/lights2D/settings";
 import { settingsSection, type NamedList, type NameReferencesContribution, type SettingsDraft } from "../../../editor/sdk";
 
-const LIGHTING_2D = RUNTIME_SETTINGS.lighting2D;
+const LIGHTING_2D = LIGHTING_2D_SECTION;
 
 /** `project.json`'s `lighting2D` key in the settings draft, read and checked as the engine reads it. */
 export const lighting2DSettings = settingsSection({

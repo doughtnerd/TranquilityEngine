@@ -6,7 +6,7 @@
  * a playlist's cues are markers).
  */
 import type { Vec3Like } from "../../../../engine/core/math";
-import type { GridPoint, GridSpec, MusicEvent, MusicHandle, MusicKind, MusicPositionAt, MusicSeekResult } from "../../../../engine/audio/musicTypes";
+import type { GridPoint, GridSpec, MusicEvent, MusicHandle, MusicKind, MusicPositionAt, MusicSeekResult } from "../../../../engine/core/musicEvents";
 import type { AudioMarkerEvent, AudioMarkerType, AudioPanner, AudioPlaylistHandle, AudioReason } from "../backend";
 import { getCalibration } from "../music/calibration";
 import { audioTimeAt } from "../music/handle";

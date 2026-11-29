@@ -7,6 +7,7 @@
  * Pure, engine-level: no audio import, no plugin, no DOM.
  */
 import { isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
+import { registerSettingsSection } from "../core/settings";
 
 /** Limits of the section, declared once (ADR 0306). */
 export const LANGUAGE_LIMITS = Object.freeze({
@@ -334,3 +335,23 @@ export function voiceLanguageFor(s: LanguageSettings, code: string): string | nu
 
 /** The tag `Intl` formats `code` with (its `intl`, else the code). */
 export const intlTagOf = (s: LanguageSettings, code: string): string => languageOf(s, code)?.intl ?? code;
+
+declare module "../core/settings" {
+  interface ProjectSettings {
+    /**
+     * The game's languages for text and audio (ADR 0354 §1, 0356 §3, 0357 §2): codes, reference, default, fallbacks,
+     * shipping, fonts, direction, voice. Omitted: English only (`localisation/languages.ts`).
+     */
+    languages: LanguageSettings;
+  }
+}
+
+// The `languages` runtime section (ADR 0272, 0509), edited by the built-in Languages settings section.
+registerSettingsSection({
+  key: "languages",
+  owner: "section",
+  parse: (written) => {
+    const { languages, problems } = parseLanguages(written);
+    return { value: languages, problems };
+  },
+});
