@@ -6,7 +6,7 @@
 // (their sample or playlist), never by their ids. Pure.
 import type { PlaylistLint, PlaylistLintCode } from "../../../../engine/audio/playlist/lint";
 import type { Clip, PlaylistBody } from "../../../../engine/audio/playlist/types";
-import { clipName } from "./TimelineClip";
+import { clipName } from "./sequenceModel";
 
 /** Lints the timeline draws itself (never in the list above it). */
 const ON_THE_TIMELINE: ReadonlySet<PlaylistLintCode> = new Set(["overlappingSyncLoops", "unboundLoop", "tailWithoutExit"]);

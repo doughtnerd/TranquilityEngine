@@ -15,13 +15,12 @@ import { Icon } from "../../../components/Icon";
 import { TypeBadge } from "../../../components/TypeBadge";
 import { Waveform } from "../../../components/Waveform";
 import type { Pcm } from "../../samples/seam";
-import { sampleTitle, playlistTitle } from "../playlistPaths";
 import { ADSR_HANDLES, adsrHandleSpots, adsrShape, adsrTip, clipAdsr, type AdsrHandle } from "./adsrModel";
 import type { TargetSpec } from "./automationEdits";
 import { clipChips, clipMarkers, clipPlan, drawnLoopBand, wavePieces, type WavePiece } from "./clipGeometry";
 import { CurveOverlay } from "./CurveOverlay";
 import { activeIcon, SeqIcon } from "./sequenceIcons";
-import type { SourceFacts } from "./sequenceModel";
+import { clipName, type SourceFacts } from "./sequenceModel";
 import { SPECTRO_BANDS, spectrogramBands } from "./spectrogramModel";
 
 export interface TimelineClipProps {
@@ -79,8 +78,6 @@ const EDGE_PX = 6;
 /** The name bar's height. */
 const BAR = 16;
 const PLAYLIST_NAMES: Record<PlaylistType, string> = { clip: "Clip", queue: "Queue", switch: "Switch", blend: "Blend", layer: "Layer", sequence: "Sequence" };
-
-export const clipName = (c: Clip): string => (c.sample !== undefined ? sampleTitle(c.sample) : typeof c.playlist === "string" ? playlistTitle(c.playlist) : "Embedded playlist");
 
 /** The name the timeline shows: an embedded playlist by its kind and size ("Queue · 3"). */
 const shownName = (c: Clip, type: PlaylistType | null | undefined, count: number | null | undefined): string =>
