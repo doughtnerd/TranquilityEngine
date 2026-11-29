@@ -6,7 +6,7 @@
 import type { ComponentChildren } from "preact";
 import type { AnimGraph, GraphNode, NodeParamValue } from "../../../../engine/animation/animGraph";
 import type { NodeParamSchema, ParamUnit } from "../../../../engine/animation/graphNodes";
-import { AssetPicker, type EditResult } from "../../../../editor/sdk";
+import { AssetPicker, type EditResult, takeChecked, takeNumber, takeValue } from "../../../../editor/sdk";
 import { ASSET_FIELD_KINDS, FAMILY_LABELS, kindLabel, renameNode, schemaOf, setNodeName, setNodeParam, setOutput } from "./graphEditLogic";
 import type { PlacedProblem } from "./problemLogic";
 
@@ -49,7 +49,7 @@ function ParamField(props: { graph: AnimGraph; node: GraphNode; s: NodeParamSche
   const params = (types = s.parameterTypes) => graph.parameters.filter((p) => !types || types.includes(p.type));
   const numberInput = (v: number | undefined, step: string, commit: (n: number) => void, aria = label) => (
     <input type="number" step={step} min={s.min} max={s.max} aria-label={aria} value={v ?? ""} placeholder={s.default === null ? "none" : undefined} disabled={readOnly}
-      onChange={(e) => { const n = (e.currentTarget as HTMLInputElement).valueAsNumber; if (Number.isFinite(n)) commit(n); else if ((e.currentTarget as HTMLInputElement).value === "") set(undefined); }} />
+      onChange={(e) => { const n = takeNumber(e, v ?? ""); if (Number.isFinite(n)) commit(n); else set(undefined); }} />
   );
   switch (s.kind) {
     case "float": {
@@ -58,7 +58,7 @@ function ParamField(props: { graph: AnimGraph; node: GraphNode; s: NodeParamSche
         <span class="ag-field-control">
           {!bound && numberInput(typeof current === "number" ? current : undefined, "any", (n) => set(n))}
           {s.animatable && (
-            <select aria-label={`${label} parameter`} title="Drive it with a float parameter instead" value={bound} disabled={readOnly} onChange={(e) => set((e.currentTarget as HTMLSelectElement).value || undefined)}>
+            <select aria-label={`${label} parameter`} title="Drive it with a float parameter instead" value={bound} disabled={readOnly} onChange={(e) => set(takeValue(e, bound) || undefined)}>
               <option value="">{bound ? "Constant" : "No parameter"}</option>
               {params().map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
             </select>
@@ -67,10 +67,10 @@ function ParamField(props: { graph: AnimGraph; node: GraphNode; s: NodeParamSche
       );
     }
     case "int": return numberInput(typeof current === "number" ? current : undefined, "1", (n) => set(n));
-    case "bool": return <input type="checkbox" aria-label={label} checked={current === true} disabled={readOnly} onChange={(e) => set((e.currentTarget as HTMLInputElement).checked)} />;
+    case "bool": return <input type="checkbox" aria-label={label} checked={current === true} disabled={readOnly} onChange={(e) => set(takeChecked(e))} />;
     case "enum":
       return (
-        <select aria-label={label} value={String(current ?? s.choices![0])} disabled={readOnly} onChange={(e) => set((e.currentTarget as HTMLSelectElement).value)}>
+        <select aria-label={label} value={String(current ?? s.choices![0])} disabled={readOnly} onChange={(e) => set(takeValue(e, String(current ?? s.choices![0])))}>
           {s.choices!.map((c) => <option key={c} value={c}>{kindLabel(c)}</option>)}
         </select>
       );
@@ -85,7 +85,7 @@ function ParamField(props: { graph: AnimGraph; node: GraphNode; s: NodeParamSche
     }
     case "parameter":
       return (
-        <select aria-label={label} value={typeof value === "string" ? value : ""} disabled={readOnly} onChange={(e) => set((e.currentTarget as HTMLSelectElement).value || undefined)}>
+        <select aria-label={label} value={typeof value === "string" ? value : ""} disabled={readOnly} onChange={(e) => set(takeValue(e, typeof value === "string" ? value : "") || undefined)}>
           <option value="">None</option>
           {typeof value === "string" && !graph.parameters.some((p) => p.name === value) && <option value={value}>{value} (missing)</option>}
           {params().map((p) => <option key={p.name} value={p.name}>{p.name} ({p.type})</option>)}
@@ -105,12 +105,12 @@ function ParamField(props: { graph: AnimGraph; node: GraphNode; s: NodeParamSche
     case "name": case "bone": case "target":
       return (
         <input type="text" aria-label={label} value={typeof value === "string" ? value : ""} placeholder={s.kind === "bone" ? "bone or Humanoid role" : "none"} disabled={readOnly}
-          onChange={(e) => set((e.currentTarget as HTMLInputElement).value.trim() || undefined)} />
+          onChange={(e) => set(takeValue(e, typeof value === "string" ? value : "").trim() || undefined)} />
       );
     default:
       return (
         <input type="text" aria-label={label} value={listText(value)} placeholder={s.kind === "parameterList" ? "parameter names, comma-separated" : "comma-separated"} disabled={readOnly}
-          onChange={(e) => set(parseList(s, (e.currentTarget as HTMLInputElement).value))} />
+          onChange={(e) => set(parseList(s, takeValue(e, listText(value))))} />
       );
   }
 }
@@ -132,10 +132,10 @@ export function NodeCard(props: NodeCardProps) {
       {schema?.doc && <p class="ag-muted ag-doc">{schema.doc}</p>}
       <div class="ag-fields">
         <label class="ag-field"><span>Id</span>
-          <input type="text" aria-label={`${node.id} id`} value={node.id} disabled={readOnly} onChange={(e) => apply(renameNode(graph, node.id, (e.currentTarget as HTMLInputElement).value), `Rename node ${node.id}`)} />
+          <input type="text" aria-label={`${node.id} id`} value={node.id} disabled={readOnly} onChange={(e) => apply(renameNode(graph, node.id, takeValue(e, node.id)), `Rename node ${node.id}`)} />
         </label>
         <label class="ag-field"><span>Name</span>
-          <input type="text" aria-label={`${node.id} name`} value={node.name} placeholder={kindLabel(node.kind)} disabled={readOnly} onChange={(e) => apply(setNodeName(graph, node.id, (e.currentTarget as HTMLInputElement).value), `Name node ${node.id}`)} />
+          <input type="text" aria-label={`${node.id} name`} value={node.name} placeholder={kindLabel(node.kind)} disabled={readOnly} onChange={(e) => apply(setNodeName(graph, node.id, takeValue(e, node.name)), `Name node ${node.id}`)} />
         </label>
         {(schema?.params ?? []).filter((s) => !(node.kind === "blendSpace1D" || node.kind === "blendSpace2D") || s.name !== "coords").map((s) => {
           const problems = props.problems?.(s.name) ?? [];

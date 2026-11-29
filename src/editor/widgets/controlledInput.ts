@@ -24,3 +24,12 @@ export function takeValue(e: ChangeEvent, shown: string): string {
   el.value = shown;
   return value;
 }
+
+/**
+ * A controlled number field's change (ADR 0540): the number the user entered, NaN when the field is empty or isn't a
+ * number. The field goes back to `shown`, its rendered value (`""` for none).
+ */
+export function takeNumber(e: ChangeEvent, shown: number | string): number {
+  const text = takeValue(e, String(shown)).trim();
+  return text === "" ? NaN : Number(text);
+}

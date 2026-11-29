@@ -37,7 +37,7 @@ export { NameList, NumberField, ProblemList, Row, TextField } from "../widgets/s
 export { useDraftText, type DraftText, type DraftInputProps } from "../widgets/draftText";
 // ADR 0534: a controlled checkbox's or select's change through an edit that may refuse it; the control shows the
 // document's value again when it is refused.
-export { takeChecked, takeValue } from "../widgets/controlledInput";
+export { takeChecked, takeNumber, takeValue } from "../widgets/controlledInput";
 // ADR 0346: the one shared curve editor (a dialog over lanes, curves in units) and the inline curve field that opens
 // it (particles, audio, the Studio); ADR 0158 §7's generic key-list helpers (curves, gradients).
 export { CurveEditorDialog, type CurveEditorDialogProps } from "../widgets/curves/CurveEditorDialog";

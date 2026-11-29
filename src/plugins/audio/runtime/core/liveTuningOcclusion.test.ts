@@ -10,7 +10,7 @@ import { Assets, BoxCollider, Engine, GameObject, SceneManager } from "../../../
 import { AudioOccluder } from "../AudioOccluder";
 import { LP_TOP } from "../wire.generated";
 import { encodeVoiceId } from "./ids";
-import { OcclusionPass } from "./occlusion";
+import { engineOcclusionEnvironment, OcclusionPass, type OcclusionClock } from "./occlusion";
 import { ListenerFrame, SendCurveTable, SpatialViewFlag, type SpatialVoiceView } from "./spatial";
 
 const KEY = 1;
@@ -74,7 +74,10 @@ function rig() {
   const occluder = wall.addBehavior(AudioOccluder, { material: "glass" });
   engine.step(1 / 60); // the collider joins the physics World
   const view = new View();
-  const pass = new OcclusionPass(4);
+  // ADR 0540: the budget's clock is driven here, not measured: each read advances it by `stepMs` (0: a frozen clock,
+  // so no pass overruns and the ray cost stays at its 3.5 µs prior, whatever the machine's load).
+  const clock: OcclusionClock & { t: number; stepMs: number } = { t: 0, stepMs: 0, resolutionMs: 0.001, now: () => (clock.t += clock.stepMs) };
+  const pass = new OcclusionPass(4, engineOcclusionEnvironment(clock));
   const frame = new ListenerFrame();
   const settings: { occlusion: Occlusion } = {
     occlusion: { layers: null, budgetMs: 0.25, defaultMaterial: "concrete", smoothingMs: 10, materials: builtinMaterials() },
@@ -92,7 +95,7 @@ function rig() {
     return { gain: view.gain, lpHz: view.lpHz };
   };
   const material = (name: string) => settings.occlusion.materials.find((m) => m.name === name)!;
-  return { world, wall, occluder, view, pass, run, settle, settings, material };
+  return { world, wall, occluder, view, pass, clock, run, settle, settings, material };
 }
 
 describe("AudioOccluder fields apply next frame", () => {
@@ -220,9 +223,21 @@ describe("audio.occlusion settings (a new settings object, as Engine.create's re
     const r = rig();
     r.run(1);
     const base = r.pass.debug().budgetRays;
+    expect(base).toBe(Math.floor(250 / 3.5)); // 0.25 ms at the 3.5 µs prior
     r.settings.occlusion = { ...r.settings.occlusion, budgetMs: 0.5 };
     r.run(1);
-    expect(r.pass.debug().budgetRays).toBeGreaterThan(base);
+    expect(r.pass.debug().budgetRays).toBe(Math.floor(500 / 3.5));
+  });
+
+  it("budgetMs: a pass over 2x the budget on the pass's clock halves the next ray count", () => {
+    const r = rig();
+    r.run(1);
+    const base = r.pass.debug().budgetRays;
+    r.clock.stepMs = 1; // every read 1 ms later: the pass takes 3 ms against 0.25
+    r.run(1);
+    r.clock.stepMs = 0;
+    r.run(1);
+    expect(r.pass.debug().budgetRays).toBe(Math.floor(base * 0.5));
   });
 
   it("layers: an empty list turns occlusion off (voices open), null turns it on again", () => {

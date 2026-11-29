@@ -5,7 +5,7 @@
 // transitions may interrupt it. Every edit is `machineLogic.ts`'s refused-or-next result, applied as one undo step.
 import { useState } from "preact/hooks";
 import { FADE_SHAPES, TRANSITION_HOWS, type AnimGraph, type FadeShape, type TransitionHow, type TransitionWhen } from "../../../../engine/animation/animGraph";
-import { type EditResult, takeChecked, takeValue } from "../../../../editor/sdk";
+import { type EditResult, takeChecked, takeNumber, takeValue } from "../../../../editor/sdk";
 import { conditionText } from "./conditionLogic";
 import { ConditionRows } from "./ConditionRows";
 import { nodeById, nodeTitle } from "./graphEditLogic";
@@ -141,7 +141,7 @@ function TransitionDetails(props: TransitionListProps & { index: number; label: 
           </select>
         </label>
         <label class="ag-field"><span>Id</span>
-          <input type="text" aria-label={`Id of ${label}`} placeholder="none" value={t.id} disabled={readOnly} onChange={(e) => set({ id: (e.currentTarget as HTMLInputElement).value }, "Rename transition")} />
+          <input type="text" aria-label={`Id of ${label}`} placeholder="none" value={t.id} disabled={readOnly} onChange={(e) => set({ id: takeValue(e, t.id) }, "Rename transition")} />
         </label>
         <label class="ag-field"><span>When</span>
           <select
@@ -161,12 +161,12 @@ function TransitionDetails(props: TransitionListProps & { index: number; label: 
         </label>
         {kind === "marker" && (
           <label class="ag-field"><span>Marker</span>
-            <input type="text" aria-label={`Marker of ${label}`} value={(t.when as string).slice(7)} disabled={readOnly} onChange={(e) => set({ when: `marker:${(e.currentTarget as HTMLInputElement).value.trim()}` }, "Change marker")} />
+            <input type="text" aria-label={`Marker of ${label}`} value={(t.when as string).slice(7)} disabled={readOnly} onChange={(e) => set({ when: `marker:${takeValue(e, (t.when as string).slice(7)).trim()}` }, "Change marker")} />
           </label>
         )}
         {kind === "time" && (
           <label class="ag-field"><span>Time</span>
-            <input type="number" step="any" min={0} aria-label={`Normalised time of ${label}`} value={t.when as number} disabled={readOnly} onChange={(e) => set({ when: (e.currentTarget as HTMLInputElement).valueAsNumber }, "Change time")} />
+            <input type="number" step="any" min={0} aria-label={`Normalised time of ${label}`} value={t.when as number} disabled={readOnly} onChange={(e) => set({ when: takeNumber(e, t.when as number) }, "Change time")} />
           </label>
         )}
         <label class="ag-field"><span>How</span>
@@ -184,7 +184,7 @@ function TransitionDetails(props: TransitionListProps & { index: number; label: 
         ) : null}
         {t.how !== "cut" && (
           <label class="ag-field"><span>Duration (s)</span>
-            <input type="number" step="any" min={0} aria-label={`Duration of ${label}`} value={t.duration} disabled={readOnly} onChange={(e) => { const v = (e.currentTarget as HTMLInputElement).valueAsNumber; if (Number.isFinite(v)) set({ duration: v }, "Change duration"); }} />
+            <input type="number" step="any" min={0} aria-label={`Duration of ${label}`} value={t.duration} disabled={readOnly} onChange={(e) => { const v = takeNumber(e, t.duration); if (Number.isFinite(v)) set({ duration: v }, "Change duration"); }} />
           </label>
         )}
         {t.how !== "cut" && (
