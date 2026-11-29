@@ -3,6 +3,9 @@
  * the first-party plugins' runtime halves. three.js and Rapier are never part of this surface
  * (ADR 0010).
  */
+// Model files load through the model import pipeline, and sidecars read every built-in kind's section (ADR 0504).
+import "./models/install";
+import "./importSections";
 export { Engine, type EngineOptions } from "./boot/Engine";
 export type { WorldKind, TimeState } from "./core/World";
 export type { Bootstrap, BootstrapConfig, BootstrapEngine, BootstrapSetting, LinkConfig, ReplicationSettings, SystemSelection, WorldConfig, WorldHandle, WorldTag } from "./core/worlds";

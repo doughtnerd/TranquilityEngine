@@ -27,6 +27,7 @@
  * declared once. Pure. Internal: not public API.
  */
 import { compact, isFiniteNumber, LenientReader, limited, type JsonRecord } from "../shared";
+import { registerImportSection } from "../../scene/importSettings";
 
 /** @internal Limits of the flipbook and skin sections, declared once (ADR 0306). */
 export const SPRITE_2D_LIMITS = Object.freeze({ flipbooks: 256, framesPerFlipbook: 1024, maxFps: 240, bones: 128, vertices: 4096, triangles: 8192, influences: 4 });
@@ -239,3 +240,24 @@ export function sliceSkinToJson(skin: SliceSkin): JsonRecord {
     weights: skin.weights ? skin.weights.map((w) => [...w]) : undefined,
   });
 }
+
+// An image sidecar's `flipbooks` section and a slice's `skin` (ADR 0371, 0504).
+declare module "../../scene/importSettings" {
+  interface ImportSectionTypes {
+    flipbooks: Record<string, SpriteFlipbook>;
+    skin: SliceSkin;
+  }
+}
+registerImportSection("flipbooks", {
+  parse: (raw, where, problems, settings) => {
+    const flipbooks = parseFlipbooks(raw, where, problems);
+    const names = new Set(settings.sprites.map((s) => s.name));
+    for (const [name, f] of Object.entries(flipbooks)) {
+      const missing = f.slices.filter((s) => !names.has(s));
+      if (missing.length) problems.push(`${where}.${name} names slices the image doesn't have (${missing.join(", ")}); those frames draw the whole image.`);
+    }
+    return flipbooks;
+  },
+  toJson: flipbooksToJson,
+});
+registerImportSection("skin", { parse: parseSliceSkin, toJson: sliceSkinToJson });

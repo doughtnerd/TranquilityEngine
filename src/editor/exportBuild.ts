@@ -11,7 +11,7 @@ import { DECODER_WASM_URL, createAudioDecoder } from "../export/audioDecode";
 import { createBrowserAudioEncoder } from "../export/audioEncoderBrowser";
 import { joinPath } from "./projectPaths";
 import NOTICES from "../../THIRD_PARTY_NOTICES.md?raw";
-import { bakeModelFile } from "../engine/scene/models";
+import { bakeModelFile } from "../engine/models";
 import { editorUIRuntimeSource, packageSourceFor } from "./projectPackages";
 import { ExportError, isOutputInsideProject, planWebBuild, type BuildOptions, type WebBuildPlan } from "../export/webBuild";
 import { jsonFiles, uiFiles, type EditorProject } from "./projects";

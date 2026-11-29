@@ -7,7 +7,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets } from "../index";
 import { MeshRenderer } from "../render/components";
-import { decodeBakedModel, encodeBakedModel } from "../scene/bakedModel";
+import { decodeBakedModel, encodeBakedModel } from "../models/bakedModel";
 import { parseImportSettings } from "../scene/importSettings";
 import { migrateSceneFile } from "../scene/SceneLoader";
 import { drawnVariant, loadMeshes, loadModel, materialSlots } from "../scene/models";

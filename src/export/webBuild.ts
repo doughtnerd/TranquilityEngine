@@ -300,7 +300,7 @@ export async function planWebBuild(source: BuildSource, options: BuildOptions = 
 
 /** Model files the build bakes (ADR 0090; the same extensions as `scene/models.ts`, which isn't imported here). */
 const MODEL_FILE = /\.(obj|fbx|gltf|glb)$/i;
-/** The suffix of a baked model beside its model file (`scene/bakedModel.ts`). */
+/** The suffix of a baked model beside its model file (`models/bakedModel.ts`). */
 const BAKED_SUFFIX = ".mycomesh";
 
 /** Baking one model: its baked file, and textures that couldn't be kept. */

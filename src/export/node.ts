@@ -15,7 +15,8 @@ import { DEBUG_LISTENER_CRATES, DEBUG_MULTICAST_PLUGIN, DEFAULT_ICON_SVG, ICON_F
 import { PLAYER_FILE_LIST } from "./format";
 import { buildSettingsProblems } from "../engine/core/buildSettings";
 import { acquireProjectContext } from "../engine/boot/projectContext";
-import { bakeModelFile } from "../engine/scene/models";
+import { bakeModelFile } from "../engine/models";
+import "../engine/importSections"; // sidecars read and rewritten with every built-in kind's section (ADR 0504)
 import { NOTICES_FILE, writeWebBuild, type BuildFolder, type FileSource } from "./buildWriter";
 import type { AudioCacheStore } from "./audio";
 import { DECODER_WASM_URL, createAudioDecoder } from "./audioDecode";

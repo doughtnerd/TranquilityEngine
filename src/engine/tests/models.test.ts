@@ -33,7 +33,7 @@ describe("model assets (ADR 0044)", () => {
     expect(crate.name).toBe("Crate");
     expect(bounds(crate.geometry!)).toEqual({ min: [-0.5, -0.5, -0.5], max: [0.5, 0.5, 0.5] });
     expect(crate.materials).toHaveLength(1);
-    const m = crate.materials[0] as unknown as { type: string; color: { r: number } };
+    const m = crate.materials![0] as unknown as { type: string; color: { r: number } };
     expect(m.type).toBe("MeshStandardMaterial"); // converted to the default lit material
     expect(m.color.r).toBeGreaterThan(0.4);
     expect(meshTriangles(crate).indices.length).toBe(36); // six quads

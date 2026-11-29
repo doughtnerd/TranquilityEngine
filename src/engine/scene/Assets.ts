@@ -14,7 +14,7 @@
 import { projectFileKind } from "./projectFiles";
 import { normalizeAssetPath } from "./assetPath";
 import { localisedParts, variantPath } from "../localisation/variants";
-import { defaultImportSettings, parseImportSettings, resolveImportSettings, sidecarPath, splitSpriteRef, type ImportPlatform, type ImportSettings } from "./importSettings";
+import { defaultImportSettings, importSectionsVersion, parseImportSettings, resolveImportSettings, sidecarPath, splitSpriteRef, type ImportPlatform, type ImportSettings } from "./importSettings";
 
 export interface AssetSource {
   has(path: string): boolean;
@@ -34,8 +34,12 @@ const builtinSources: AssetSource[] = [];
 export { normalizeAssetPath } from "./assetPath";
 
 const defaults: ImportSettings = Object.freeze({ ...defaultImportSettings(), pivot: Object.freeze([0.5, 0.5]) as [number, number], sprites: Object.freeze([]) as unknown as [], platforms: Object.freeze({}) });
-/** Parsed sidecars by their raw JSON value, so a sidecar rewritten in the editor is parsed again. */
-const parsedSidecars = new WeakMap<object, ImportSettings>();
+/**
+ * Parsed sidecars by their raw JSON value, so a sidecar rewritten in the editor is parsed again; all parsed again
+ * once another kind registers its sidecar section (ADR 0504), which read them as written until then.
+ */
+let parsedSidecars = new WeakMap<object, ImportSettings>();
+let parsedWithSections = importSectionsVersion();
 /** The parsed sidecars resolved for each platform (ADR 0115). */
 const resolvedSidecars = new WeakMap<ImportSettings, Partial<Record<ImportPlatform, ImportSettings>>>();
 let platformOverride: ImportPlatform | null = null;
@@ -212,6 +216,10 @@ export const Assets = {
   importSettings(path: string): ImportSettings {
     const raw = sidecarValue(path);
     if (raw === undefined) return defaults;
+    if (parsedWithSections !== importSectionsVersion()) {
+      parsedSidecars = new WeakMap();
+      parsedWithSections = importSectionsVersion();
+    }
     let cached = parsedSidecars.get(raw);
     if (!cached) {
       const where = sidecarPath(splitSpriteRef(path).path);

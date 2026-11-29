@@ -34,10 +34,11 @@
 import type { BufferAttribute, BufferGeometry, Group, Material, Mesh, Object3D, Texture, Wrapping } from "three";
 import { linearToSrgb } from "../core/colorSpace";
 import { mimeOf } from "../core/mimeTypes";
-import { Assets } from "./Assets";
+import { Assets } from "../scene/Assets";
 import { resolveRelative } from "../core/projectPath";
-import type { ModelCamera, ModelLight } from "./models";
+import type { ModelCamera, ModelLight } from "../scene/models";
 import type { Sampler } from "../animation/import/channels";
+import { lib, loadThree } from "./three";
 
 /** What a texture's image is, kept on its three.js texture (`userData.mycoSource`) for the bake. */
 export interface GltfImageSource {
@@ -90,13 +91,6 @@ export interface GltfFiles {
   url(path: string): string;
   fetch(url: string): Promise<ArrayBuffer>;
   warn(message: string): void;
-}
-
-let three: typeof import("three") | null = null;
-/** three.js, once `parseGltf` has loaded it. */
-function lib(): typeof import("three") {
-  if (!three) throw new Error("three.js isn't loaded: glTF files are parsed through parseGltf.");
-  return three;
 }
 
 /** glTF sampler wrap modes as three.js's (same numbers: three uses WebGL's), without loading three.js. */
@@ -175,7 +169,7 @@ const SUPPORTED_EXTENSIONS = new Set([
 
 /** Parse a `.gltf` (JSON) or `.glb` file's bytes into three.js objects (internal to the model bake). */
 export async function parseGltf(bytes: ArrayBuffer, files: GltfFiles): Promise<GltfResult> {
-  three ??= await import("three");
+  await loadThree();
   const { GLTFLoader } = await import("three/examples/jsm/loaders/GLTFLoader.js");
   const loader = new GLTFLoader();
   const json = readJson(bytes);

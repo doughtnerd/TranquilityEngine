@@ -3,5 +3,8 @@
 // as physics start in test Engines. A test that needs a plugin off applies `applyTestPlugins` with it
 // disabled, and `applyTestPlugins()` afterwards.
 import { applyTestPlugins } from "./testPlugins";
+// As the game launch does (ADR 0504): model files load through the import pipeline, and sidecars read every kind's section.
+import "../engine/models/install";
+import "../engine/importSections";
 
 applyTestPlugins();

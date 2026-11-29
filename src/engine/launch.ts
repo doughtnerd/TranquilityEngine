@@ -8,6 +8,8 @@ import { World } from "./core/World";
 import { SceneManager } from "./scene/SceneManager";
 import type { AssetSource } from "./scene/Assets";
 import { _setScriptAssetRefs } from "./scene/warmUp";
+import "./models/install"; // model files load through the model import pipeline (ADR 0504) in every host
+import "./importSections"; // and sidecars read every built-in kind's section (ADR 0504)
 
 export interface GameLaunchOptions {
   /** The game's files; registered first, in a project context of their own (ADR 0319), and removed by `dispose()`. */
