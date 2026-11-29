@@ -11,6 +11,7 @@ import { World } from "../core/World";
 import { UICore } from "../ui/UICore";
 import { textRunOf } from "../ui/elementKinds";
 import { BabylonUI } from "../render/babylon/ui";
+import { uiDrawProvider } from "../ui/drawProvider";
 import { buildUI, byId, loadUITestSupport, uiAs } from "./uiMarkup";
 
 const DT = 1 / 60;
@@ -105,7 +106,7 @@ describe("Babylon UI: drawing inline runs (ADR 0429)", () => {
       return canvas;
     };
     const scene = new Scene(babylon);
-    const ui = new BabylonUI(scene, { texture: async () => new Texture("data:,", scene, { noMipmap: true }) });
+    const ui = new BabylonUI(scene, { fonts: uiDrawProvider, texture: async () => new Texture("data:,", scene, { noMipmap: true }) });
     const doc = buildUI(`<Canvas><p id="t" color="#ffffff">Go <b>now</b> <mark>!</mark></p></Canvas>`);
     const core = new UICore({ interactive: false });
     await core.ready;

@@ -25,71 +25,13 @@
  *
  * Pure: the caller passes the width of a string in a run's font (`RunMeasure`).
  */
-import { lineSegments, type LineBreakMode } from "./lineBreak";
+import { lineSegments, type LineBreakMode } from "../draw/lineBreak";
 import type { UIInlineBox, UIInlineRun, UITextWrap } from "../uiCoreTypes";
+import type { UIInlineBoxPart, UIInlineFragment, UIInlineLayout, UIInlineLine } from "../draw/contract";
+import { INLINE_ASCENT, INLINE_DESCENT, INLINE_OBJECT } from "../draw/inlineFont";
 
-/** The character an inline object (an image, an atomic inline box) stands for in the joined text (one UTF-16 unit). */
-export const INLINE_OBJECT = "￼";
-/** A run's ascent and descent as shares of its font size: the box glyphs are drawn and backgrounds painted in (1.2 em, as a line). */
-export const INLINE_ASCENT = 0.95;
-export const INLINE_DESCENT = 0.25;
-
-/** One run's part of a line: drawn at `x` (from the content box's left), its baseline `baseline` down from the content box's top. */
-export interface UIInlineFragment {
-  /** Index of its run. */
-  readonly run: number;
-  /** Its part of the joined text, `[start, end)`. */
-  readonly start: number;
-  readonly end: number;
-  readonly text: string;
-  readonly x: number;
-  readonly width: number;
-  readonly baseline: number;
-  /** The box its glyphs (or its image, or its atomic box's margin box) fill: what its background paints and its decorations span. */
-  readonly top: number;
-  readonly height: number;
-}
-
-/** ADR 0432: one line's part of an inline box (`UITextRun.boxes[box]`): its border box, from the content box's corner. */
-export interface UIInlineBoxPart {
-  readonly box: number;
-  readonly x: number;
-  readonly width: number;
-  readonly top: number;
-  readonly height: number;
-  /** Whether this part has the box's left side and its right side (a box broken across lines has its start side on its first line only, its end side on its last). */
-  readonly left: boolean;
-  readonly right: boolean;
-}
-
-/** One line: its fragments in visual order, and the part of the joined text it holds. */
-export interface UIInlineLine {
-  /** Its first character, the end of its content (trailing spaces excluded), and where the next line starts. */
-  readonly start: number;
-  readonly end: number;
-  readonly next: number;
-  readonly top: number;
-  readonly height: number;
-  /** Its baseline, down from the content box's top. */
-  readonly baseline: number;
-  /** Where its content starts and how wide it is, after alignment. */
-  readonly x: number;
-  readonly width: number;
-  readonly fragments: readonly UIInlineFragment[];
-  /** ADR 0432: its parts of inline boxes, outer boxes before the boxes inside them. Absent: none. */
-  readonly boxes?: readonly UIInlineBoxPart[];
-}
-
-/** A paragraph of runs laid out: its lines, the widest line's width and the total height. */
-export interface UIInlineLayout {
-  readonly lines: readonly UIInlineLine[];
-  readonly width: number;
-  readonly height: number;
-  /** The runs' text joined (inline objects as U+FFFC, line breaks as `\n`). */
-  readonly text: string;
-  /** Where the content box starts inside the element's border box (its padding and border), set by the UI core. */
-  readonly inset?: { readonly x: number; readonly y: number };
-}
+export type { UIInlineBoxPart, UIInlineFragment, UIInlineLayout, UIInlineLine } from "../draw/contract";
+export { INLINE_ASCENT, INLINE_DESCENT, INLINE_OBJECT, inlineFont } from "../draw/inlineFont";
 
 /** The width of `text` drawn in `run`'s font, in the same units as the layout. */
 export type RunMeasure = (text: string, run: UIInlineRun) => number;
@@ -110,11 +52,6 @@ export interface InlineLayoutOptions {
   readonly keepTrailingBreak?: boolean;
   /** ADR 0432: the text's inline boxes (`UITextRun.boxes`). */
   readonly boxes?: readonly UIInlineBox[];
-}
-
-/** A run's CSS font (`italic 700 16px Inter, system-ui`), as a 2D canvas takes it. */
-export function inlineFont(run: Pick<UIInlineRun, "fontStyle" | "fontWeight" | "fontSize" | "fontFamily">): string {
-  return `${run.fontStyle === "italic" ? "italic " : ""}${run.fontWeight} ${run.fontSize}px ${run.fontFamily}`;
 }
 
 /** The runs' text joined, as the layout's offsets count it. */

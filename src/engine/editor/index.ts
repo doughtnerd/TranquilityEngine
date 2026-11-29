@@ -30,6 +30,8 @@ import { predictionStats, type PredictionStats } from "../net/prediction";
 import { serverReplication } from "../net/replication/server";
 import { netSession, type NetPeer, type NetTraffic } from "../net/session";
 import type { LinkConditions } from "../net/Transport";
+import { createThumbnailRenderer } from "../render/previewRouting";
+import type { SceneInstantiator, ThumbnailRendererApi } from "../render/previewTypes";
 
 export type { InstantiateHooks } from "../scene/SceneLoader";
 // The preview renderers run on Babylon.js (ADR 0075, 0081); see render/previewRouting.ts.
@@ -178,6 +180,17 @@ export function instantiateDocument(world: World, file: SceneFile, path: string,
 /** Instantiate the nodes of `file` under `parent` (used to rebuild part of an edited scene). */
 export function instantiateNodes(world: World, file: SceneFile, parent: GameObject, path: string, hooks?: InstantiateHooks): GameObject[] {
   return instantiateFile(world, file, parent, path, hooks);
+}
+
+/** Thumbnails' scene files (ADR 0505): instantiated as the editor does, problems ignored (a thumbnail shows what loads). */
+const thumbnailScenes: SceneInstantiator = {
+  document: (world, file, path) => instantiateDocument(world, file, path, { onProblem: () => undefined }),
+  nodes: (world, file, path) => void instantiateNodes(world, file, world.root, path, { onProblem: () => undefined }),
+};
+
+/** The editor's asset thumbnail renderer (ADR 0061), loaded the first time it's needed, its scenes instantiated as above. */
+function thumbnailRendererFor(size?: number): Promise<ThumbnailRendererApi> {
+  return createThumbnailRenderer(thumbnailScenes, size);
 }
 
 /** Destroy a node and its subtree right away (editor commands, between frames); inside a frame, at its end (ADR 0239). */
@@ -879,4 +892,4 @@ export function liveLinks(engine: Engine): LiveLink[] {
 export type { PosedPreviewSpec, ThumbnailKind, ThumbnailPreview, ThumbnailRendererApi as ThumbnailRenderer } from "../render/previewTypes";
 
 /** The editor's asset thumbnail renderer (one offscreen GPU context), loaded the first time it's needed. */
-export { createThumbnailRenderer } from "../render/previewRouting";
+export { thumbnailRendererFor as createThumbnailRenderer };

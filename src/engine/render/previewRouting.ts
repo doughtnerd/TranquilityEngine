@@ -12,15 +12,18 @@
 import type { GraphValue, NodePreviewShape, ShaderGraph } from "../scene/shaderGraph";
 import { Graphics } from "./Graphics";
 import type { PreviewMesh } from "./previewTypes";
-import type { ParticleEffectPreviewApi, ThumbnailRendererApi } from "./previewTypes";
+import type { ParticleEffectPreviewApi, SceneInstantiator, ThumbnailRendererApi } from "./previewTypes";
 import { compileShaderGraph, type CompiledShaderGraph } from "./shaderGraph/compile";
 
 export type { PreviewMesh };
 
-/** The editor's asset thumbnail renderer (one offscreen GPU context), loaded the first time it's needed. */
-export async function createThumbnailRenderer(size?: number): Promise<ThumbnailRendererApi> {
+/**
+ * The editor's asset thumbnail renderer (one offscreen GPU context), loaded the first time it's needed. `scenes` puts
+ * prefab and scene files' nodes into its headless Worlds (the editor runtime's instantiation, ADR 0505).
+ */
+export async function createThumbnailRenderer(scenes: SceneInstantiator, size?: number): Promise<ThumbnailRendererApi> {
   const { ThumbnailRenderer } = await import("./babylon/previews/ThumbnailRenderer");
-  return ThumbnailRenderer.create(size);
+  return ThumbnailRenderer.create(size, { scenes });
 }
 
 /** The particle graph editor's effect preview class, loaded on demand. */

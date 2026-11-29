@@ -16,7 +16,7 @@ import { defaultGraphics, pipelineTierKey } from "../core/graphics";
 import { Assets } from "../index";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { BabylonParticles } from "../render/babylon/particles";
-import { worldCanvasWarm } from "../render/babylon/ui";
+import { worldCanvasWarm } from "../render/babylon/uiWorldCanvas";
 import { PipelineWarmer, WARM_PREFIX, type WarmCustom, type WarmParts } from "../render/babylon/warmUp";
 import { defaultEmitter, defaultShape, type ParticleEffect, type ParticleEmitterSettings, type ParticleRenderer, PARTICLES_FORMAT } from "../scene/particles";
 import { scriptAssetRefs } from "../scene/scriptAssetRefs";
