@@ -9,7 +9,8 @@ import { GlFeedbackBatch, GlFeedbackItemKernel } from "../render/gpuKernels/item
 import { GpuItemKernel } from "../render/gpuKernels/itemKernelWebgpu";
 import { GlItemKernel } from "../render/gpuKernels/itemKernelWebgl2";
 import { BUFFER, GpuComputeBatch, type GpuDevice } from "../render/gpuKernels/webgpu";
-import { compileParticleKernels, U } from "../scene/particleKernel";
+import { compileParticleKernels } from "../scene/particleKernel";
+import { U } from "../scene/particleKernelProgram";
 import { defaultBlock } from "../scene/particleBlocks";
 import type { ParticleGraph } from "../scene/particleGraph";
 import { newGraphId, systemTemplate } from "../scene/particleGraphFormat";

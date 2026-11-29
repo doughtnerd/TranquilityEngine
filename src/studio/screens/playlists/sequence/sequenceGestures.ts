@@ -1,13 +1,15 @@
 // What the Sequence view's pointer gestures edit (ADR 0343, 0517; proto A3–A5, A12): a clip moved, trimmed or split, a
-// clip's Amp envelope handle, automation keys, a loop, a marker and the sequence's end dragged, and drops from the
+// clip's Amp envelope handle, automation keys, a loop, a marker and the sequence's end dragged, a loop drawn on the
+// Loops row, a track's volume scrubbed, and drops from the
 // Library (samples) and the Playlists tree (playlists) on a track or below the last one. Each gives the edit and its
 // undo label; the view snaps the pointer's time, previews the edit while dragging and commits it once on release. Pure.
 import type { CurveKey } from "../../../../engine/core/curve";
 import type { Clip, PlaylistBody, SequenceLoop, SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { adsrHandleSpots, clipAdsr, dragAdsr, type AdsrHandle } from "./adsrModel";
 import { movePoints, ownerOf, targetSpec, type AutomationOwner } from "./automationEdits";
-import { moveLoop, moveMarker, setLoopEdge } from "./loopMarkerEdits";
-import { addPlaylistClip, addSampleClip, addSampleOnNewTrack, moveClips, newTrack, setClipEffects, setClipLength, setSequenceLength, splitClip, trimClipStart } from "./sequenceEdits";
+import { accept } from "../../../../editor/editResult";
+import { addLoop, moveLoop, moveMarker, setLoopEdge } from "./loopMarkerEdits";
+import { addPlaylistClip, addSampleClip, addSampleOnNewTrack, moveClips, newTrack, setClipEffects, setClipLength, setSequenceLength, setTrack, splitClip, trimClipStart } from "./sequenceEdits";
 import { clipLength, findClip, fitsTrack, kindRefusal, plural, type SeqEdit, type SourceFacts, type SourceOf } from "./sequenceModel";
 import { playlistTitle } from "../playlistPaths";
 
@@ -95,6 +97,18 @@ export function loopDrag(loop: SequenceLoop, part: ClipPart, to: number): Gestur
 
 export const markerDrag = (id: string, at: number): Gesture => ({ label: "Move marker", edit: (q) => moveMarker(q, id, at) });
 export const endDrag = (to: number): Gesture => ({ label: "Sequence length", edit: (q) => setSequenceLength(q, to) });
+
+/** A loop drawn on the Loops row from `a` to `b` (the view previews it; its release adds it through the commands, selected). */
+export const loopRowDrag = (a: number, b: number): Gesture => ({
+  label: "Add loop",
+  edit: (q) => {
+    const r = addLoop(q, a, b);
+    return "refused" in r ? r : accept(r.next.seq);
+  },
+});
+
+/** A track header's volume scrubbed to `volume` dB. */
+export const volumeDrag = (trackId: string, volume: number): Gesture => ({ label: "Track volume", edit: (q) => setTrack(q, trackId, { volume }) });
 
 /** Where a drop lands: a track by index, or a new track below the last. */
 export type DropRow = number | "new";

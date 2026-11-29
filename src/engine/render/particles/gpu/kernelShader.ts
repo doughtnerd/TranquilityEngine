@@ -1,251 +1,13 @@
-// Internal (ADR 0094, 0250): kernel programs as shaders, written in KSL (`render/shaderSource`), which
-// turns them into WGSL (WebGPU compute and draw) and GLSL ES 3.0 (the WebGL2 texture simulation and
-// draw), so the built-in steps are written once. The hashes and noise are `kernelMath.ts`'s KSL (`KERNEL_MATH_SHADER`),
-// the steps `kernelSteps.ts`'s (ADR 0251) and the expression operators and the set statement `kernelOps.ts`'s (ADR 0325),
-// each beside the JavaScript `kernelJs.ts` runs and held to it by a unit test.
-import {
-  ATTR,
-  LUT_SAMPLES,
-  U,
-  widthOf,
-  type KExpr,
-  type KStmt,
-  type KernelOutput,
-  type KernelSystem,
-} from "../../../scene/particleKernel";
+// Internal (ADR 0094, 0250, 0537): kernel programs as shaders. The kernel lowered to KSL (`render/shaderSource`)
+// is `kernelKsl.ts`'s; here it is wrapped in each dialect's entry points, bindings and draw code: WGSL (WebGPU
+// compute and draw) and GLSL ES 3.0 (the WebGL2 texture simulation and draw), so the built-in steps are written once.
+import { LUT_SAMPLES, U, type KernelOutput, type KernelSystem } from "../../../scene/particleKernelProgram";
 import { fl, shaderSource, type ShaderDialect } from "../../shaderSource/shaderSource";
-import { KERNEL_MATH_SHADER } from "./kernelMath";
-import { fitKsl, KERNEL_OPS, KERNEL_OPS_KSL, LOCAL_KSL, setKsl, VEC } from "./kernelOps";
-import { DEPTH_STEP_KSL, KERNEL_GLOBALS_KSL as GLOBALS, KERNEL_HELPERS_KSL, KERNEL_STEPS_KSL as STEPS, SHAPE_MODES as MODES, shapeKsl } from "./kernelSteps";
+import { kernelOutputKsl, kernelSimulationKsl } from "./kernelKsl";
 
 /** `src` (KSL) in `dialect`. */
 function ksl(src: string, dialect: ShaderDialect): string {
   return shaderSource(src).text(dialect);
-}
-
-// --- shared prelude (hashes, noise, colour, the built-in steps) ------------------------------------------
-
-/** KSL helpers every kernel shader includes. Needs `k_lutAt(row, i)` and the globals from `globals()`. */
-const PRELUDE = /* KSL */ `${KERNEL_MATH_SHADER.ksl}${KERNEL_HELPERS_KSL}${KERNEL_OPS_KSL}`;
-
-// --- expressions and statements -------------------------------------------------------------------------
-
-const COMP = "xyzw";
-
-/** Emits KSL for a stage: expressions bound to temporaries, in order. Operators and sets are `kernelOps.ts`'s. */
-class Emitter {
-  readonly lines: string[] = [];
-  private n = 0;
-  constructor(private readonly prefix: string) {}
-
-  tmp(w: number, value: string): string {
-    const name = `${this.prefix}${this.n++}`;
-    this.lines.push(`VAR(${VEC[w]}, ${name}) = ${value};`);
-    return name;
-  }
-
-  line(text: string): void {
-    this.lines.push(text);
-  }
-
-  expr(e: KExpr): string {
-    const w = widthOf(e);
-    switch (e.k) {
-      case "const":
-        return w === 1 ? fl(e.v[0]) : `${VEC[w]}(${e.v.map(fl).join(", ")})`;
-      case "uniform":
-        return w === 4 ? `ku[${e.slot}]` : `ku[${e.slot}].${COMP.slice(0, w)}`;
-      case "attr": {
-        const [slot, comp, aw] = ATTR[e.name];
-        return `a${slot}.${COMP.slice(comp, comp + aw)}`;
-      }
-      case "local":
-        return e.name === "speed" ? "(length(a1.xyz) * k_speedMod)" : LOCAL_KSL[e.name];
-      case "rand":
-        return `k_rand(a3.w, ${e.salt >>> 0}u)`;
-      case "lut": {
-        const t = fitKsl(this.expr(e.t), widthOf(e.t), 1);
-        const v = this.tmp(4, `k_lut(${e.row}, ${t})`);
-        return w === 1 ? `${v}.x` : v;
-      }
-      case "swz": {
-        const iw = widthOf(e.e);
-        const inner = this.expr(e.e);
-        if (iw === 1) return inner;
-        return `${this.tmp(iw, inner)}.${COMP[Math.min(e.i, iw - 1)]}`;
-      }
-      case "op": {
-        const args = e.args.map((a) => {
-          const text = this.expr(a);
-          const width = widthOf(a);
-          return { text, width, fitted: fitKsl(text, width, w) };
-        });
-        return this.tmp(w, KERNEL_OPS[e.op].ksl(e, args, w, this));
-      }
-    }
-  }
-
-  stmt(st: KStmt): void {
-    if (st.s === "set") {
-      setKsl(st, this.expr(st.e), widthOf(st.e), this);
-      return;
-    }
-    const arg = (i: number, w: number) => fitKsl(this.expr(st.args[i]), widthOf(st.args[i]), w);
-    switch (st.b) {
-      case "shape": {
-        const args = st.args.map((_, i) => arg(i, 1));
-        this.lines.push(`k_shape(${args.join(", ")}, ${MODES[st.shape?.mode ?? "random"] ?? 0});`);
-        if (st.rotation !== undefined) {
-          this.lines.push(`k_spos = k_mat3(${st.rotation}, k_spos);`, `k_sdir = k_mat3(${st.rotation}, k_sdir);`);
-        }
-        return;
-      }
-      case "place":
-        this.lines.push(`k_place(${arg(0, 3)}, ${arg(1, 1)});`);
-        return;
-      case "age":
-        this.lines.push("k_age();");
-        return;
-      case "gravity":
-        this.lines.push(`k_gravity(${arg(0, 1)});`);
-        return;
-      case "force":
-        this.lines.push(`k_force(${arg(0, 3)});`);
-        return;
-      case "gpoint":
-        this.lines.push(`k_gpoint(${arg(0, 3)}, ${arg(1, 1)});`);
-        return;
-      case "turbulence":
-        this.lines.push(`k_turbulence(${arg(0, 3)}, ${arg(1, 1)}, ${arg(2, 3)}, ${arg(3, 3)});`);
-        return;
-      case "limit":
-        this.lines.push(`k_limit(${arg(0, 1)}, ${arg(1, 1)});`);
-        return;
-      case "integrate":
-        this.lines.push("k_integrate();");
-        return;
-      case "noise":
-        this.lines.push(`k_noise(${arg(0, 1)}, ${arg(1, 1)}, ${arg(2, 1)}, ${arg(3, 1)}, ${st.index ?? 0}u);`);
-        return;
-      case "orbit":
-        this.lines.push(`k_orbit(${arg(0, 1)}, ${arg(1, 3)});`);
-        return;
-      case "plane":
-        this.lines.push(`k_plane(${arg(0, 1)}, ${arg(1, 1)}, ${arg(2, 1)});`);
-        return;
-      case "collidersStart":
-      case "colliders":
-        return; // JavaScript only (ADR 0251): GPU executors skip collider collision
-      case "depth":
-        this.lines.push(`k_depthCollide(${arg(0, 1)}, ${arg(1, 1)}, ${arg(2, 1)});`);
-        return;
-      case "spin":
-        this.lines.push(`k_spin(${arg(0, 1)});`);
-        return;
-    }
-  }
-}
-
-/** A stage's statements as a KSL function `name`. */
-function stageFunction(name: string, stmts: readonly KStmt[]): string {
-  const em = new Emitter(`${name}_`);
-  for (const s of stmts) em.stmt(s);
-  return `FN(void, ${name}) {\n  ${em.lines.join("\n  ")}\n}\n`;
-}
-
-
-/** The body every simulation shader runs for slot `k_idx`, after loading a0..a3 (and `k_spawnHere`). */
-function simulationBody(kernel: KernelSystem): string {
-  return /* KSL */ `
-FN(void, k_run, KF spawnHere) {
-  if (spawnHere > 0.5) {
-    a0 = KV4(0.0, 0.0, 0.0, 0.0);
-    a1 = KV4(0.0, 0.0, 0.0, 0.0);
-    a2 = KV4(0.0, 0.0, 0.0, 0.0);
-    a3 = KV4(0.0, 0.0, 0.0, k_seed(k_sidx, ku[${U.spawn}].w, ku[${U.misc}].y));
-    k_t = 0.0;
-    k_init();
-    return;
-  }
-  if (a1.w < 0.0) {
-    a1.w = 0.0;
-    return;
-  }
-  if (a1.w == 0.0 || ku[${U.time}].y <= 0.0) { return; }
-  k_step = ku[${U.time}].y;
-  k_dies = 0.0;
-  k_speedMod = 1.0;
-  k_update();
-  if (k_dies > 0.5) { a1.w = -a1.w; }
-}
-${kernel.event ? EVENT_MASK : ""}
-FN(KF, k_spawnRing) {
-  VAR(KF, cap) = ku[${U.spawn}].z;
-  VAR(KF, rel) = k_idx - ku[${U.spawn}].x;
-  rel = rel - floor(rel / cap) * cap;
-  k_rel = rel;
-  if (ku[${U.spawn}].y > 0.0 && rel < ku[${U.spawn}].y) { return 1.0; }
-  return 0.0;
-}
-`;
-}
-
-/** Event spawning (needs `k_par(i, slot)` and `k_srcLife(j)`), as `JsKernel.eventMask`. Sets the parent globals. */
-const EVENT_MASK = /* KSL */ `
-FN(KF, k_spawnEvent) {
-  VAR(KF, k) = max(1.0, ku[${U.misc}].z);
-  VAR(KF, p) = floor(k_idx / k);
-  if (p >= ku[${U.misc}].w) { return 0.0; }
-  if (k_srcLife(KI(k_idx)) > 0.0) { return 0.0; }
-  VAR(KV4, pa0) = k_par(KI(p), 0);
-  VAR(KV4, pa1) = k_par(KI(p), 1);
-  VAR(KV4, pa3) = k_par(KI(p), 3);
-  VAR(KF, trigger) = ku[${U.flags}].x;
-  VAR(KF, frame) = ku[${U.spawn}].w;
-  VAR(KF, fired) = 0.0;
-  if (trigger < 0.5) { if (pa1.w > 0.0 && pa0.w == 0.0) { fired = 1.0; } }
-  else if (trigger < 1.5) { if (pa1.w < 0.0) { fired = 1.0; } }
-  else { if (pa1.w > 0.0) { fired = 1.0; } }
-  if (fired < 0.5) { return 0.0; }
-  VAR(KU, salt) = 7001u;
-  if (trigger > 1.5) { salt = 7001u + KU(frame); }
-  if (k_rand(pa3.w, salt) >= ku[${U.event}].y) { return 0.0; }
-  VAR(KF, n) = ku[${U.event}].x;
-  if (trigger > 1.5) {
-    VAR(KF, rate) = ku[${U.event}].z;
-    n = floor(rate);
-    if (k_rand(pa3.w, 9001u + KU(frame)) < rate - floor(rate)) { n = n + 1.0; }
-  }
-  VAR(KF, dead) = 0.0;
-  for (VAR(KI, j) = KI(p * k); j < KI(k_idx); j++) {
-    if (k_srcLife(j) <= 0.0) { dead = dead + 1.0; }
-  }
-  if (dead >= n) { return 0.0; }
-  // The parent's world position and velocity (from the parent's space).
-  k_hasParent = 1.0;
-  k_parentPos = pa0.xyz;
-  k_parentVel = pa1.xyz;
-  if (ku[${U.flags}].w < 0.5) {
-    k_parentPos = k_xform(pa0.xyz);
-    k_parentVel = k_xformDir(pa1.xyz);
-  }
-  return 1.0;
-}
-`;
-
-/** Shared KSL for a kernel's simulation: prelude, steps, the shape, init and update. */
-function simulationKsl(kernel: KernelSystem): string {
-  const shapeStmt = kernel.init.find((s) => s.s === "builtin" && s.b === "shape") as Extract<KStmt, { s: "builtin" }> | undefined;
-  return [
-    GLOBALS,
-    PRELUDE,
-    STEPS,
-    kernel.depth ? DEPTH_STEP_KSL : "",
-    shapeKsl(shapeStmt?.shape?.type ?? "point"),
-    stageFunction("k_init", kernel.init),
-    stageFunction("k_update", kernel.update),
-    simulationBody(kernel),
-  ].join("\n");
 }
 
 // --- WGSL compute ---------------------------------------------------------------------------------------
@@ -306,7 +68,7 @@ fn main(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) grou
   ${kernel.trail ? "k_trailWrite(i);" : ""}
 }
 ${dead ? spawnMain(kernel) : ""}`;
-  return head + ksl(simulationKsl(kernel), "wgsl") + main;
+  return head + ksl(kernelSimulationKsl(kernel), "wgsl") + main;
 }
 
 /**
@@ -433,26 +195,10 @@ void main() {
   o3 = a3;
 }
 `;
-  return head + ksl(simulationKsl(kernel), "glsl") + main;
+  return head + ksl(kernelSimulationKsl(kernel), "glsl") + main;
 }
 
 // --- drawing --------------------------------------------------------------------------------------------
-
-/** The output stage as KSL `k_output()`: k_oColor/k_oSize/k_oTile from the particle (a0..a3 loaded). */
-function outputKsl(out: KernelOutput): string {
-  return `${stageFunction("k_output", out.stmts)}
-FN(void, k_outputStage) {
-  VAR(KF, life) = a1.w;
-  k_t = 1.0;
-  if (life > 0.0) { k_t = min(1.0, a0.w / life); }
-  k_speedMod = 1.0;
-  k_oColor = a2;
-  k_oSize = a3.x;
-  k_oTile = a3.z;
-  k_output();
-}
-`;
-}
 
 /** What a draw needs to know about its output (the Babylon side passes it). */
 export interface DrawShaderOptions {
@@ -499,7 +245,7 @@ varying float vDepth;
 varying vec3 vWorld;
 varying vec3 vEye;
 vec4 k_lutAt(int row, int i) { return texelFetch(kl, ivec2(i, row), 0); }
-${ksl(GLOBALS + PRELUDE + outputKsl(out), "glsl")}
+${ksl(kernelOutputKsl(out), "glsl")}
 ${ksl(ORIENT, "glsl")}
 void main() {
   int i = gl_InstanceID;
@@ -655,7 +401,7 @@ varying vDepth : f32;
 varying vWorld : vec3<f32>;
 varying vEye : vec3<f32>;
 fn k_lutAt(row: i32, i: i32) -> vec4f { return kl[row * ${LUT_SAMPLES} + i]; }
-${ksl(GLOBALS + PRELUDE + outputKsl(out), "wgsl")}
+${ksl(kernelOutputKsl(out), "wgsl")}
 ${ksl(ORIENT, "wgsl")}
 @vertex
 fn main(input : VertexInputs) -> FragmentInputs {
@@ -799,7 +545,7 @@ vec4 k_hist(float k) {
   int block = int(f - floor(f / ${fl(points)}) * ${fl(points)});
   return texelFetch(khist, ivec2(k_slot % w, block * ${rows} + k_slot / w), 0);
 }
-${ksl(GLOBALS + PRELUDE + outputKsl(out), "glsl")}
+${ksl(kernelOutputKsl(out), "glsl")}
 ${ksl(ORIENT + TRAIL, "glsl")}
 void main() {
   int i = gl_InstanceID;
@@ -860,7 +606,7 @@ fn k_hist(k: f32) -> vec4f {
   let block = u32(f - floor(f / ${fl(points)}) * ${fl(points)});
   return khist[block * ${kernel.capacity}u + k_slot];
 }
-${ksl(GLOBALS + PRELUDE + outputKsl(out), "wgsl")}
+${ksl(kernelOutputKsl(out), "wgsl")}
 ${ksl(ORIENT + TRAIL, "wgsl")}
 @vertex
 fn main(input : VertexInputs) -> FragmentInputs {
@@ -935,7 +681,7 @@ vec4 k_hist(float k) {
   return texelFetch(kphist, ivec2(k_slot % w, block * ${rows} + k_slot / w), 0);
 }`;
   // The KSL helpers read uniforms as `ku[i]`; here they come from a texture row.
-  const body = ksl(GLOBALS + PRELUDE + outputKsl(out) + ORIENT + (trail ? TRAIL : ""), dialect).replace(/\bku\[([^\]]+)\]/g, "k_u($1)");
+  const body = ksl(kernelOutputKsl(out) + ORIENT + (trail ? TRAIL : ""), dialect).replace(/\bku\[([^\]]+)\]/g, "k_u($1)");
   const fetch = (tex: string, x: string, y: string) => (wgsl ? `textureLoad(${tex}, vec2i(${x}, ${y}), 0)` : `texelFetch(${tex}, ivec2(${x}, ${y}), 0)`);
   const state = opts.interleaved
     ? wgsl

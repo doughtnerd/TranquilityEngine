@@ -16,8 +16,7 @@ afterEach(() => {
 });
 
 /** A context over the fixture, recording each edit (applied to the fixture's body), selection and note. */
-function harness(sel: SeqSelection = EMPTY_SELECTION, writable = true) {
-  const seq = fixtureSequence();
+function harness(sel: SeqSelection = EMPTY_SELECTION, writable = true, seq: SequenceSettings = fixtureSequence()) {
   const edits: { label: string; seq: SequenceSettings | null }[] = [];
   const notes: string[] = [];
   const selected: SeqSelection[] = [];
@@ -92,9 +91,47 @@ describe("the Sequence view's menus", () => {
     expect(h.notes[0]).toMatch(/^Can't split clip: /);
   });
 
+  it("a clip's Enable/Disable says what it does to the whole selection, not to the clip it was opened on", () => {
+    const base = fixtureSequence();
+    const seq = { ...base, tracks: base.tracks.map((t) => ({ ...t, clips: t.clips.map((c) => (c.id === "c2" ? { ...c, enabled: false } : c)) })) };
+    const h = harness({ ...EMPTY_SELECTION, focus: "clips", clips: ["c1", "c2"], track: "t1" }, true, seq);
+    const en = item(clipMenu(h.ctx, h.cmd, "c2", 1)!.entries, "en");
+    // c2 is off but c1 is on: E (and this item) disables them both.
+    expect(en.label).toBe("Disable");
+    en.run();
+    expect(h.edits.map((e) => e.label)).toEqual(["Disable 2 clips"]);
+    expect(h.edits[0]!.seq!.tracks.flatMap((t) => t.clips).filter((c) => c.enabled).map((c) => c.id)).toEqual(["c3", "c4"]);
+  });
+
   it("a track's menu can't move the first track up", () => {
     const h = harness();
     expect(item(trackMenu(h.ctx, h.cmd, "t1")!.entries, "up").disabled).toBe(true);
     expect(h.selected).toEqual([selectTrack("t1")]);
+  });
+});
+
+describe("the edits the view's gestures and the Inspector share", () => {
+  it("names a track toggle by what it does", () => {
+    const h = harness();
+    h.cmd.toggleTrack("t1", "mute");
+    h.cmd.toggleTrack("t1", "enabled");
+    expect(h.edits.map((e) => e.label)).toEqual(["Mute", "Disable track"]);
+    expect(h.edits[0]!.seq!.tracks[0]!.mute).toBe(true);
+  });
+
+  it("nudges the sequence's end by a grid step, never under 0.1 s", () => {
+    const h = harness();
+    h.cmd.nudgeEnd(1, false); // a beat at 120 BPM
+    h.cmd.endAt(-3);
+    expect(h.edits.map((e) => [e.label, e.seq!.length])).toEqual([["Sequence length", 6.5], ["Sequence length", 0.1]]);
+  });
+
+  it("deletes one or several points under one label each, and selects a point it adds", () => {
+    const h = harness();
+    h.cmd.removePoints({ clip: "c1" }, "a1", [1]);
+    h.cmd.removePoints({ clip: "c1" }, "a1", [1, 2]);
+    h.cmd.addPointAt({ track: "t1" }, "a1", 2, 0);
+    expect(h.edits.map((e) => e.label)).toEqual(["Delete automation point", "Delete automation points", "Add automation point"]);
+    expect(h.selected.at(-1)?.points).toEqual({ owner: { track: "t1" }, automation: "a1", keys: [1] });
   });
 });

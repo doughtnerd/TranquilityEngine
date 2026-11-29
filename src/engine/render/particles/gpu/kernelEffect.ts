@@ -3,7 +3,7 @@
 // `KernelRun` (made by the render backend: WebGPU compute, WebGL2 textures, or the JavaScript executor)
 // to step the particles.
 import type { SpawnSettings } from "../../../scene/particleCompile";
-import { HEADER_VEC4, KERNEL_FLOATS, LUT_SAMPLES, U, bakeLuts, writeBindings, type KernelExecutor, type KernelSystem } from "../../../scene/particleKernel";
+import { HEADER_VEC4, KERNEL_FLOATS, LUT_SAMPLES, U, bakeLuts, writeBindings, type KernelExecutor, type KernelSystem } from "../../../scene/particleKernelProgram";
 import type { EvalContext } from "../../../scene/particleNodes";
 import { JsKernel } from "./kernelJs";
 import type { ParticleRaycast } from "./kernelSteps";

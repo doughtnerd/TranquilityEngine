@@ -3,7 +3,7 @@
 // two storage buffers swapped each frame, uniforms and the look-up table in two more, one dispatch per
 // frame (two with a dead list). Renderer-neutral: the Babylon backend passes a buffer factory so its
 // draws can bind the same buffers.
-import { KERNEL_FLOATS, LUT_SAMPLES, U, type KernelSystem } from "../../../scene/particleKernel";
+import { KERNEL_FLOATS, LUT_SAMPLES, U, type KernelSystem } from "../../../scene/particleKernelProgram";
 import { PingPong } from "../../gpuKernels/layout";
 import { BUFFER, GpuKernel, GpuReadback, readBuffer, storageBufferFactory, type BufferFactory, type GpuBinding, type GpuBuffer, type GpuDevice, type GpuDispatch, type GpuResource } from "../../gpuKernels/webgpu";
 import type { KernelRun } from "./kernelEffect";

@@ -13,13 +13,71 @@ export function mediaOf(node: UIRenderElement): UIVideo | UIAudio | null {
   return c instanceof UIVideo || c instanceof UIAudio ? c : null;
 }
 
-/** Set a media property: on the hosted component, else kept until it's made. */
-export function setMediaField(node: UIRenderElement, field: "volume" | "muted" | "playbackRate", value: number | boolean): void {
+/** The media fields a script sets on the node, and what each reads before its component is made and nothing set it. */
+const FIELD_DEFAULTS = { volume: 1, muted: false, playbackRate: 1 } as const;
+export type MediaField = keyof typeof FIELD_DEFAULTS;
+
+/** A media field: the hosted component's, else what a script set before it was made, else its default. */
+export function mediaField(node: UIRenderElement, field: "muted"): boolean;
+export function mediaField(node: UIRenderElement, field: "volume" | "playbackRate"): number;
+export function mediaField(node: UIRenderElement, field: MediaField): number | boolean {
+  const m = mediaOf(node);
+  const v = m ? m[field] : (node._pendingMedia.get(field) ?? FIELD_DEFAULTS[field]);
+  return typeof FIELD_DEFAULTS[field] === "boolean" ? v === true : Number(v);
+}
+
+/** Set a media field: on the hosted component (onto its source at once), else kept until it's made. */
+export function setMediaField(node: UIRenderElement, field: MediaField, value: number | boolean): void {
   const m = mediaOf(node);
   if (m) {
     (m as unknown as Record<string, unknown>)[field] = value;
     m._player.refresh();
   } else node._pendingMedia.set(field, value);
+}
+
+/** Start playing (resolves at once); before the component is made, it plays when it's made. */
+export function playMedia(node: UIRenderElement): Promise<void> {
+  const m = mediaOf(node);
+  if (m) return m.play();
+  node._pendingMedia.set("paused", false);
+  return Promise.resolve();
+}
+
+export function pauseMedia(node: UIRenderElement): void {
+  const m = mediaOf(node);
+  if (m) m.pause();
+  else node._pendingMedia.set("paused", true);
+}
+
+/** Paused: the component's, else whether a script asked it to play before it was made. */
+export function mediaPaused(node: UIRenderElement): boolean {
+  const m = mediaOf(node);
+  return m ? m.paused : node._pendingMedia.get("paused") !== false;
+}
+
+/** Seconds played: the component's, else where a script seeked before it was made. */
+export function mediaTime(node: UIRenderElement): number {
+  return mediaOf(node)?.currentTime ?? Number(node._pendingMedia.get("currentTime") ?? 0);
+}
+
+export function seekMedia(node: UIRenderElement, seconds: number): void {
+  const m = mediaOf(node);
+  const t = Number(seconds) || 0;
+  if (m) m.currentTime = t;
+  else node._pendingMedia.set("currentTime", t);
+}
+
+/** The node's component was just made: what a script set before goes onto it, and its listeners hear its media events. */
+export function attachMedia(node: UIRenderElement): void {
+  const m = mediaOf(node);
+  if (!m) return;
+  for (const [k, v] of node._pendingMedia) {
+    if (k === "paused") void (v ? m.pause() : m.play());
+    else if (k === "currentTime") m.currentTime = Number(v);
+    else (m as unknown as Record<string, unknown>)[k] = v;
+  }
+  node._pendingMedia.clear();
+  for (const type of node._listeners.keys()) attachMediaRelay(node, type);
 }
 
 export const MEDIA_EVENT_SET: ReadonlySet<string> = new Set(UI_MEDIA_EVENTS);

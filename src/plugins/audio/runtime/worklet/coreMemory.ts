@@ -3,15 +3,12 @@
 // `myco_audio_memory_pages` and `myco_audio_memory_part_bytes` read it there. The core alone knows its layout, so the
 // Memory's `maximum` and the debug panel's memory row are its answers, asked of a throwaway instance on a Memory of
 // `MEMORY_INITIAL_PAGES` pages that never grows: no region size is mirrored here. (`zoneKernelBlobBytes` sizes a wire blob
-// main builds, from the schema's generated constants; `clipChunkBytes` sizes a CLIP_CHUNK's payload.) Since ABI 6.0 the
+// main builds, from the schema's generated constants; `core/clipBytes.ts` sizes a CLIP_CHUNK's payload.) Since ABI 6.0 the
 // core also imports `myco_ext`, the plugin effect glue (ADR 0352): every instance, the throwaway one included, binds it.
 import { bytesToHex } from "../../../../engine/core/hash";
 import type { CoreExports, CorePreset } from "./coreDriver";
 import { EffectGlue, type MycoExtImports } from "./effectGlue";
 import {
-  ADPCM_BLOCK_FRAMES,
-  ADPCM_CHANNEL_BYTES,
-  ClipFormat,
   CORE_ABI_MAJOR,
   ErrorCode,
   INIT_FIXED_END,
@@ -154,32 +151,6 @@ export function askCoreMemory(module: WebAssembly.Module, preset: CorePreset, sa
       spatialData: part(MemoryPart.SpatialData),
     },
   };
-}
-
-/**
- * @internal The bytes a CLIP_CHUNK of `frames` frames carries for a clip of `channels` in `format`: its samples, or (ADR 0351
- * A4, format 6) its whole IMA ADPCM blocks (`ADPCM_CHANNEL_BYTES` per channel per `ADPCM_BLOCK_FRAMES`, the last block
- * padded). 0 for a format the shell doesn't know.
- */
-export function clipChunkBytes(format: number, channels: number, frames: number): number {
-  if (format === ClipFormat.AdpcmIma) return Math.ceil(frames / ADPCM_BLOCK_FRAMES) * channels * ADPCM_CHANNEL_BYTES;
-  return frames * channels * clipSampleBytes(format);
-}
-
-/** @internal Bytes per sample of a CLIP_BEGIN format (0 for a format the shell doesn't know, and for ADPCM: `clipChunkBytes`): ADR 0162 C6 adds 3-5, all f32. */
-export function clipSampleBytes(format: number): number {
-  switch (format) {
-    case ClipFormat.F32:
-    case ClipFormat.ZoneKernel:
-    case ClipFormat.MagLS:
-    case ClipFormat.ZoneIrPcm:
-      return 4;
-    case ClipFormat.I16:
-    case ClipFormat.HRIR:
-      return 2;
-    default:
-      return 0;
-  }
 }
 
 /**

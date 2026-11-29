@@ -3,7 +3,7 @@
 // edits, applied by the window); a refused change says why in the status bar and leaves the key as it was.
 import type { AnimSource } from "../../../../engine/animation/animSource";
 import { MARKER_KINDS, type Track } from "../../../../engine/animation/tracks";
-import type { EditResult } from "../../../../editor/sdk";
+import { type EditResult, takeChecked, takeValue } from "../../../../editor/sdk";
 import { jsonText, removeRowKey, setActivationRange, setAudioKey, setEventKey, setMarkerKey } from "./rowEditorsLogic";
 import { assetRefTarget } from "../../../../editor/sdk";
 
@@ -55,7 +55,7 @@ export function RowEditor(props: RowEditorProps) {
           <input type="number" min={0} max={1} step={0.05} value={k.threshold} onChange={(e) => onApply(setEventKey(clip, ti, ki, { threshold: num(e) }), "Set notify threshold")} />
         </label>
         <label class="aw-check" title="Fire even when the clip's weight is under the threshold.">
-          <input type="checkbox" checked={k.always} onChange={(e) => onApply(setEventKey(clip, ti, ki, { always: (e.currentTarget as HTMLInputElement).checked }), "Set notify always")} />
+          <input type="checkbox" checked={k.always} onChange={(e) => onApply(setEventKey(clip, ti, ki, { always: takeChecked(e) }), "Set notify always")} />
           Always
         </label>
         <label title="A notify state runs from its time to its end; empty: an instant notify.">
@@ -73,7 +73,7 @@ export function RowEditor(props: RowEditorProps) {
         {head("Marker")}
         <label>
           Kind
-          <select value={k.kind} onChange={(e) => onApply(setMarkerKey(clip, ti, ki, { kind: (e.currentTarget as HTMLSelectElement).value }), "Set marker kind")}>
+          <select value={k.kind} onChange={(e) => onApply(setMarkerKey(clip, ti, ki, { kind: takeValue(e, k.kind) }), "Set marker kind")}>
             {MARKER_KINDS.map((m) => (
               <option key={m} value={m}>
                 {m}

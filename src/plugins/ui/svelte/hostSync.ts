@@ -10,7 +10,8 @@ import type { UITag } from "../../../engine/ui/document/types";
 import { relayListenedEvents } from "./eventRelay";
 import { DEFAULTED_TAGS, pushDefaults } from "./formDefaults";
 import { hostAttributes, rewriteHostAttributes, sourceOf, writtenAttributes } from "./hostAttributes";
-import { attachMediaRelay, dropMediaRelays, mediaOf } from "./media";
+import { applyPendingState, applyPendingValue, keepFieldState } from "./formFields";
+import { attachMedia, dropMediaRelays } from "./media";
 import { svgRootOf, UIRenderComment, UIRenderElement, UIRenderText, type UINode } from "./nodes";
 import { hostedNodes } from "./page";
 import { refreshSvg, svgChanged } from "./svg";
@@ -64,10 +65,7 @@ export function materialize(node: UINode, tree: UIHostTree): UIHostElement | nul
   node._dispatchers = new Map();
   hostedNodes.set(made, node);
   relayListenedEvents(node);
-  if (node._pendingValue !== null) {
-    made.value = node._pendingValue;
-    node._pendingValue = null;
-  }
+  applyPendingValue(node);
   if (node.localName === "input" && node._uiTag === "Button") inputButtonLabel(node);
   if (node._uiTag === "Svg") {
     refreshSvg(node);
@@ -81,25 +79,14 @@ export function materialize(node: UINode, tree: UIHostTree): UIHostElement | nul
     return made;
   }
   if (isMediaNode(node)) {
-    const m = mediaOf(node);
-    if (m) {
-      for (const [k, v] of node._pendingMedia) {
-        if (k === "paused") void (v ? m.pause() : m.play());
-        else if (k === "currentTime") m.currentTime = Number(v);
-        else (m as unknown as Record<string, unknown>)[k] = v;
-      }
-      node._pendingMedia.clear();
-      for (const type of node._listeners.keys()) attachMediaRelay(node, type);
-    }
+    attachMedia(node);
     return made;
   }
   const text = holdsText(node);
   for (const c of node._children) if (!(text && c instanceof UIRenderText)) materialize(c, tree);
   if (text) refreshText(node);
   // ADR 0428: state a binding or script set before the element was made.
-  const pending = node._pendingState;
-  node._pendingState = {};
-  for (const k of ["checked", "indeterminate", "selected"] as const) if (pending[k] !== undefined) node._writeState(k, pending[k]!);
+  applyPendingState(node);
   if (DEFAULTED_TAGS.has(node._uiTag)) pushDefaults(node);
   return made;
 }
@@ -108,8 +95,7 @@ export function materialize(node: UINode, tree: UIHostTree): UIHostElement | nul
 export function forget(node: UINode): void {
   if (node instanceof UIRenderElement) {
     // What the player changed stays with the node, for when it's made again (ADR 0428: a control's value and state too).
-    if (node._hosted && (node._uiTag === "InputField" || node._uiTag === "TextArea" || node._uiTag === "Slider" || node._uiTag === "Select")) node._pendingValue = node._hosted.value;
-    if (node._hosted && (node._uiTag === "Toggle" || node._uiTag === "Radio")) node._pendingState = { checked: node.checked, indeterminate: node.indeterminate };
+    keepFieldState(node);
     if (node._mediaRelays.size) dropMediaRelays(node);
     node._hosted = null;
     node._dispatchers = new Map();

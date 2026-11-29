@@ -17,6 +17,7 @@ import { attachDispatcher } from "./eventRelay";
 import { chooseBound, DEFAULT_KEYS, optionDefaultChanged, selectAround, selectOptionsChanged, setDefault, textAreaContentChanged } from "./formDefaults";
 import type { GlobalKind } from "./globalTargets";
 import { rewriteHostAttributes } from "./hostAttributes";
+import { writeFieldState } from "./formFields";
 import { attributeChanged, dematerialize, dropMediaListeners, forget, materialize, retag } from "./hostSync";
 import { htmlFragment } from "./htmlContent";
 import { BOOLEAN_KEYWORDS, isBooleanAttribute } from "./htmlRules";
@@ -119,7 +120,7 @@ const renderer = createRenderer<{ fragment: UIRenderFragment; element: UIRenderE
     if (name === "checked" && el._parent && (el._uiTag === "Toggle" || el._uiTag === "Radio")) {
       // Svelte's `checked={false}`: the current state, as the DOM property (whether or not the attribute was there).
       el._dirty.checked = true;
-      if (el._hosted) el._writeState("checked", false);
+      if (el._hosted) writeFieldState(el, "checked", false);
       else el._pendingState.checked = false;
     }
     if (!el._attrs.delete(name)) return;

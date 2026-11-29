@@ -22,6 +22,7 @@ import { mediaPlay } from "./media/packages";
 import { SAMPLE_END_FADE, samplePass, samplePlan } from "./clipResolver";
 import { playlistHost, type HostedRuntime } from "./playlists/host";
 import type { LoopBehaviour } from "../../../engine/audio/playlist/types";
+import { loopBindingHolds } from "../../../engine/audio/playlist/loopBehaviour";
 
 /** The core's pitch range (`core/voices.ts`): a rate outside it plays at the bound. */
 const MIN_PITCH = 0.0625;
@@ -151,7 +152,7 @@ function followed(voice: AudioVoice, k: Track): AudioVoice {
 function parameterHolds(b: LoopBehaviour["binding"]): boolean {
   if (!b) return false;
   const p = playlistHost().globalParameter(b.parameter);
-  return !!p && (b.op === ">" ? p.value > b.value : p.value < b.value);
+  return !!p && loopBindingHolds(b, p.value);
 }
 
 /**

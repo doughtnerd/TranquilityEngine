@@ -10,6 +10,7 @@ import type { EditResult } from "../editResult";
 import type { ParameterKind, ParameterList } from "./parameterList";
 import "./parameters.css";
 import { EmptyState } from "../widgets/EmptyState";
+import { takeValue } from "../widgets/controlledInput";
 
 export interface ParameterCardsProps<H> {
   list: ParameterList<H>;
@@ -63,7 +64,7 @@ export function ParameterCard<H>(props: ParameterCardsProps<H> & { parameter: Pa
           value={isLabelled(p) ? "labelled" : "numeric"}
           disabled={readOnly}
           onChange={(e) => {
-            const kind = (e.currentTarget as HTMLSelectElement).value as ParameterKind;
+            const kind = takeValue(e, isLabelled(p) ? "labelled" : "numeric") as ParameterKind;
             apply(list.setKind(holder, name, kind), `Make ${name} ${kind}`);
           }}
         >
@@ -82,7 +83,7 @@ export function ParameterCard<H>(props: ParameterCardsProps<H> & { parameter: Pa
           </label>
           <label class="param-field">
             <span>Default</span>
-            <select aria-label={`${name} default`} value={p.default} disabled={readOnly} onChange={(e) => apply(list.setDefaultLabel(holder, name, (e.currentTarget as HTMLSelectElement).value), `Set ${name} default`)}>
+            <select aria-label={`${name} default`} value={p.default} disabled={readOnly} onChange={(e) => apply(list.setDefaultLabel(holder, name, takeValue(e, p.default)), `Set ${name} default`)}>
               {p.labels.map((l) => <option key={l} value={l}>{l}</option>)}
             </select>
           </label>

@@ -1,7 +1,8 @@
 // ADR 0126: kernel systems keep a dead list on WebGPU and JavaScript (full systems stop spawning, exact counts).
 import { describe, expect, it } from "vitest";
 import { compileParticleGraph } from "../scene/particleCompile";
-import { compileParticleKernels, KERNEL_FLOATS } from "../scene/particleKernel";
+import { compileParticleKernels } from "../scene/particleKernel";
+import { KERNEL_FLOATS } from "../scene/particleKernelProgram";
 import { defaultBlock } from "../scene/particleBlocks";
 import type { ContextKind, GraphInputValue, ParticleGraph, ParticleGraphSystem } from "../scene/particleGraph";
 import { newGraphId, systemTemplate } from "../scene/particleGraphFormat";

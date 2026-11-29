@@ -6,7 +6,7 @@ import { useRef, useState } from "preact/hooks";
 import type { GameObject } from "../../engine";
 import type { ComponentInfo } from "../../engine/editor";
 import type { NodePath } from "../document";
-import { openScript } from "../code/codeBuffers";
+import { openScript } from "../openScript";
 import { scriptFor } from "../code/codeState";
 import { moveComponent, removeComponentFrom, setComponentEnabled, whyNotRemovable, whyNotReorderable, whyNotToggleable } from "../componentEdits";
 import { componentTitle, sameComponent } from "../componentNames";

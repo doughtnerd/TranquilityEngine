@@ -7,7 +7,6 @@
 import { formatJson } from "../../engine/core/jsonText";
 import { isSceneFile } from "../projectPath";
 import { signal, type ReadonlySignal } from "@preact/signals";
-import { showPanel } from "../layout/store";
 import { isTextAsset, isWithin, type EditorProject } from "../projects";
 import { currentProject } from "../state";
 
@@ -76,12 +75,14 @@ export const bufferRewrites: ReadonlySignal<number> = rewrites;
 /** A place to show once its file is open in the Code panel (a type error's line, ADR 0125). The view clears it. */
 export const revealAt = signal<{ path: string; line: number; column: number } | null>(null);
 
-/** Open a file in the Code panel (as a new tab, or its existing one) and bring the panel forward; with `at`, put the cursor there. */
-export function openScript(path: string, at?: { line: number; column: number }): void {
+/**
+ * Open a file as a tab (a new one, or its existing one) and show it; with `at`, put the cursor there. The panel layout
+ * isn't this module's: `openScript` (editor/openScript.ts) also brings the Code panel forward, and is what callers use.
+ */
+export function openScriptTab(path: string, at?: { line: number; column: number }): void {
   if (!tabs.value.includes(path)) tabs.value = [...tabs.value, path];
   active.value = path;
   if (at) revealAt.value = { path, ...at };
-  showPanel("code");
 }
 
 /** Show an open tab. */

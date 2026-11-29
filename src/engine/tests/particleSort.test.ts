@@ -1,6 +1,6 @@
 // ADR 0126: kernel particles sorted back to front (the bitonic network the GPU passes run, the JS sort).
 import { describe, expect, it } from "vitest";
-import { KERNEL_FLOATS, U } from "../scene/particleKernel";
+import { KERNEL_FLOATS, U } from "../scene/particleKernelProgram";
 import { outputSorts } from "../scene/particleGraph";
 import { parseParticleGraph } from "../scene/particleGraphFormat";
 import { bitonicStages, bitonicStep } from "../render/particles/gpu/bitonic";

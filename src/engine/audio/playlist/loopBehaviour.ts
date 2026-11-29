@@ -113,6 +113,20 @@ export function parseLoopOverride(raw: unknown, where: string, problems: string[
   return out;
 }
 
+/**
+ * A loop as a clip plays it (ADR 0343): `loop` with each field `override` gives (behaviour, shapes, `start`, `end`)
+ * in its place. The runtime's sequence clips and the Studio's clip drawing both read a clip's loop this way.
+ */
+export function withLoopOverride<T extends LoopBehaviour & { start: number; end: number }>(loop: T, override: LoopOverride | undefined): T {
+  if (!override) return loop;
+  const out = { ...loop };
+  for (const [k, v] of Object.entries(override)) if (v !== undefined) (out as Record<string, unknown>)[k] = v;
+  return out;
+}
+
+/** Whether a `parameter` loop's binding holds for its parameter's value `value` (above or below its threshold). */
+export const loopBindingHolds = (b: Binding, value: number): boolean => (b.op === ">" ? value > b.value : value < b.value);
+
 /** An override as JSON, fields in a stable order. */
 export function loopOverrideToJson(o: LoopOverride): Record<string, unknown> {
   const out: Record<string, unknown> = {};
