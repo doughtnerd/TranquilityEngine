@@ -5,7 +5,7 @@
 // DOM: the view says where a menu opens and what its zoom and rename gestures do.
 import type { CurveInterp } from "../../../../engine/core/curve";
 import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
-import { accept } from "../../../../editor/sdk/editResult";
+import { accept } from "../../../../editor/editResult";
 import { SEPARATOR, type MenuEntry } from "../../../../editor/widgets/ContextMenu";
 import { addAutomation, addVolumeEnvelope, deletePoints, ownerOf, setPointShape, SHAPES, targetSpecs, type AutomationOwner } from "./automationEdits";
 import { clipFollows } from "./clipGeometry";

@@ -2,13 +2,11 @@
 // refusal goes to the status bar and the message log, an accepted change is committed once with its undo label.
 // `applyToDocument` and `applyToSettings` are the asset document's and the settings draft's adapters; the music panels
 // apply through their node handle (`music/musicNodeHandle.ts`). The result values themselves are pure and live below the
-// SDK (`../editResult.ts`); they are re-exported here so `myco/editor` keeps its names.
+// SDK (`../editResult.ts`); the SDK index exports them under the same `myco/editor` names.
 import type { AssetDocument } from "../assetDocuments";
 import type { ProjectSettingsDraft as SettingsDraft } from "../../engine/core/settings";
 import type { EditResult } from "../editResult";
 import { editor } from "./editor";
-
-export { accept, refuse, refusalOf, mapEdit, placeEdit, type EditResult } from "../editResult";
 
 /** "Rename bus Music to SFX" as "rename bus Music to SFX", for "Can't …". */
 const lowerFirst = (label: string): string => label.charAt(0).toLowerCase() + label.slice(1);

@@ -10,7 +10,7 @@ import type {
 } from "../../../engine/audio/playlist/types";
 import { isLabelled, type ParameterDef } from "../../../engine/audio/parameters";
 import type { Effect } from "../../../engine/audio/effects/types";
-import { accept, refuse, type EditResult } from "../../../editor/sdk/editResult";
+import { accept, refuse, type EditResult } from "../../../editor/editResult";
 import { parameterList, type ParameterList } from "../../../editor/sdk/parameterList";
 import { axisRange, place1D, place2D } from "./blendPlacement";
 

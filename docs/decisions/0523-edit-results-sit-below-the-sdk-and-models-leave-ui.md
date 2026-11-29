@@ -73,3 +73,6 @@ moved, no copies kept. `sdk/editResult.ts`'s own definitions of the pure values:
 
 - `src/editor/sdk/sdkImports.test.ts`, `src/editor/appImports.test.ts`, `npm run deps -- metrics` (editor folders).
 - `src/studio/screens/mixer/mixerScreen.test.ts` ("sends a test value to the runtime as the game would").
+
+
+**As built (coordinator):** the 19 pure-only importers in `studio/screens/playlists/` now import `editor/editResult`, and `sdk/editResult.ts` no longer re-exports the pure names (the SDK index exports them).
