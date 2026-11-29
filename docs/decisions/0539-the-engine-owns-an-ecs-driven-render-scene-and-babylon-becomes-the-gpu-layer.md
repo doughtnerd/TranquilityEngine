@@ -1,10 +1,10 @@
-# 0462. The engine owns an ECS-driven render scene, and Babylon becomes the GPU layer it draws through
+# 0539. The engine owns an ECS-driven render scene, and Babylon becomes the GPU layer it draws through
 
 - **Status:** Accepted (owner, 2026-11-28; direction, each stage gets its own record)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0010, 0012, 0017, 0064, 0075, 0081, 0108, 0128, 0129, 0274, 0276, 0459, 0460, 0461
+- **Related:** 0010, 0012, 0017, 0064, 0075, 0081, 0108, 0128, 0129, 0274, 0276, 0536, 0537, 0538
 
 ## Context
 
@@ -18,8 +18,8 @@ core, as Unity's DOTS (Entities Graphics) and Unreal's renderer are built around
 - **GPU work:** materials and shaders (PBR, node and graph materials), shadow maps, the frame graph and post effects,
   shader compilation, and the WebGL2 and WebGPU backends.
 
-The engine already owns the frame plan (0129, 0274), the visibility stage (0459 §3: levels, culling, soon occlusion
-from 0460), and the ECS core's typed-array storage with change signals (`tVersion`, and `structureVersion` added for
+The engine already owns the frame plan (0129, 0274), the visibility stage (0536 §3: levels, culling, soon occlusion
+from 0537), and the ECS core's typed-array storage with change signals (`tVersion`, and `structureVersion` added for
 the visibility stage).
 
 **What the LOD work measured** (build log, "CPU against no LOD" and later; SwiftShader, forest scene, 10k trees):
@@ -28,7 +28,7 @@ the visibility stage).
 - Flying, LOD costs 1.8× (85.4 against 47.8 ms). Profiles put it in scene management, not GPU work: about 35 ms in
   Babylon's per-instance code and 13 ms in the engine's bookkeeping to keep one Babylon instance per object per level
   in step with each view.
-- 0459's spike measured thin-instance batches at about half the JS CPU of per-object instances.
+- 0536's spike measured thin-instance batches at about half the JS CPU of per-object instances.
 
 **What the browser allows.** WebGPU has compute shaders and indirect draws, so GPU culling and LOD selection with
 indirect draws are possible. Nanite's software rasteriser needs 64-bit atomics and mesh shaders, which WebGPU doesn't
@@ -40,14 +40,14 @@ We will move scene management into the engine, as data in the ECS core, and draw
 home-grown GPU layer may replace Babylon later, behind the same interface. In stages, each with its own record and a
 measured gate:
 
-1. **Engine-owned draw lists (0461).** Per-pass instance buffers and draw lists, built by the engine from the
+1. **Engine-owned draw lists (0538).** Per-pass instance buffers and draw lists, built by the engine from the
    visibility stage's results, for meshes under LOD. Babylon receives one source mesh per batch and pass and only
    draws it. Built as an engine-side layer fed from flat arrays, not as an extension of Babylon's instance meshes.
 2. **The render scene in the ECS core.** Renderable state (world matrix, bounds, level, mesh and material IDs, shadow
    flags) lives in typed arrays indexed by entity, kept current from change signals (`tVersion`,
    `structureVersion`, dirty lists) instead of walked per frame. The visibility stage and the draw-list builder read
    it. The 0017 data-component machinery is used where it fits.
-3. **Extraction off the main thread.** Culling, LOD selection and occlusion (0460's wasm core) run over that data in
+3. **Extraction off the main thread.** Culling, LOD selection and occlusion (0537's wasm core) run over that data in
    a worker or wasm, producing per-pass instance ranges.
 4. **GPU-driven on WebGPU.** Compute culling and LOD selection, indirect draws, and a hierarchical depth buffer for
    occlusion, with the CPU path kept for WebGL2. Cluster LOD (Nanite-like, without a software rasteriser) is a later

@@ -1,4 +1,4 @@
-/* The occlusion debug view's inset (ADR 0460 §6): bottom-left of the scene view (the camera preview is bottom-right). */
+/* The occlusion debug view's inset (ADR 0537 §6): bottom-left of the scene view (the camera preview is bottom-right). */
 .visibility-debug {
   position: absolute;
   left: 8px;

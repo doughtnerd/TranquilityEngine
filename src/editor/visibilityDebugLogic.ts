@@ -1,4 +1,4 @@
-// The scene view's occlusion debug view (ADR 0460 §6), without the DOM: the core's buffer as a grey image, culled
+// The scene view's occlusion debug view (ADR 0537 §6), without the DOM: the core's buffer as a grey image, culled
 // groups' boxes as overlay lines, and the readout's rows. Pure: the inset (`ui/VisibilityDebugInset.tsx`) and the
 // overlay (`visibilityDebug.ts`) draw what these return.
 import type { EditorOverlay } from "../engine/editor";

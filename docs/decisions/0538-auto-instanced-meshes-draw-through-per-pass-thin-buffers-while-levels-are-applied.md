@@ -1,19 +1,19 @@
-# 0461. Auto-instanced meshes draw through per-pass thin buffers while levels are applied
+# 0538. Auto-instanced meshes draw through per-pass thin buffers while levels are applied
 
 - **Status:** Accepted (owner, 2026-11-28)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0108, 0459 (amends §3), 0460, 0276, 0462 (stage 1 of its direction)
+- **Related:** 0108, 0536 (amends §3), 0537, 0276, 0539 (stage 1 of its direction)
 
 ## Context
 
-0459 §3 applies levels per view by giving each view an object list. An `auto` batch (0108) has one Babylon
+0536 §3 applies levels per view by giving each view an object list. An `auto` batch (0108) has one Babylon
 `InstancedMesh` per renderer, so with levels each renderer has an instance per level it uses. Thin batches already draw
 through one source mesh per pass (each view, the casters, each cascade, each probe capture), with a matrix buffer
 holding only what that pass draws.
 
-0459 sets a target: JS CPU no higher with LODs on than without. Measured on the gate scenes after the fixes in the
+0536 sets a target: JS CPU no higher with LODs on than without. Measured on the gate scenes after the fixes in the
 build log ("CPU against no LOD", 2026-11-28; SwiftShader, 1280×720, High, ms p50, 2 runs):
 
 | Scene | No LOD | LOD (auto, InstancedMesh) | Triangles no LOD → LOD |
@@ -33,7 +33,7 @@ The rest of the engine's share, and all of Babylon's, comes from the per-instanc
   batch (`FREE_FRAMES`) and short frame-counted pools cut this, but don't remove it.
 - **Sweeping:** keeping each instance's enabled state in step with what the views drew, for 10k renderers.
 
-0459's own measurements found thin batches at about half the JS CPU of auto (forest 24.8 ms, city 19.5 ms), and its
+0536's own measurements found thin batches at about half the JS CPU of auto (forest 24.8 ms, city 19.5 ms), and its
 first-wave spike found per-pass thin sources cost 1.88 ms p50 for 10k instances in each of 5 passes.
 
 ## Decision
@@ -56,12 +56,12 @@ object for them then.
   mesh feature asks with "levels applied" from the frame before, so the first frame a World applies levels still draws
   as before, and the batches move to thin from the next. Warm-up asks the same way, so it compiles the thin variants
   the renderers will draw.
-- **Culling:** the visibility stage's per-view `hidden` bits (and 0460's occlusion later) do it. Pass sources aren't
+- **Culling:** the visibility stage's per-view `hidden` bits (and 0537's occlusion later) do it. Pass sources aren't
   culled again by Babylon, as thin pass sources aren't now.
 - **Unchanged:** batch keys, the material's `instancing` field, `off`, thin, `LODGroup`, the sidecar and every public
   API. `RenderStats` and the variant report still count each pass source's draw.
 
-**Built as stage 1 of 0462:** the per-pass buffers and draw lists are an engine-side layer fed from flat arrays (the
+**Built as stage 1 of 0539:** the per-pass buffers and draw lists are an engine-side layer fed from flat arrays (the
 visibility stage's results), which Babylon only draws, so they carry over to an ECS-driven render scene.
 
 ## Alternatives considered

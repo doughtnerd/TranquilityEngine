@@ -9,7 +9,7 @@ import { cameraPreviewEnabled, cleanDebugMode, cleanSnap, freezeCulling, install
 import { theme, visibilityColors } from "./theme";
 import { docVersion, playState, selectedWorldNode } from "./state";
 
-/** The overlay id of the occlusion debug view's culled boxes (ADR 0460 §6). */
+/** The overlay id of the occlusion debug view's culled boxes (ADR 0537 §6). */
 const CULLED_OVERLAY = "myco.visibility.culled";
 
 /** The inset's frame element in the Scene panel, while it's shown. */
@@ -35,7 +35,7 @@ export function installSceneView(engine: Engine): () => void {
   });
   const stopPreview = effect(() => viewport(world).setCameraPreview(previewCamera.value?.getBehavior(Camera) ?? null, previewFrame.value));
   const stopLighting = effect(() => viewport(world).setLighting2D(lighting2DShown.value));
-  // The View menu's visibility tools (ADR 0460 §6), tinted from the theme's --lod0..7 and --danger tokens.
+  // The View menu's visibility tools (ADR 0537 §6), tinted from the theme's --lod0..7 and --danger tokens.
   const stopVisibility = effect(() => {
     const colors = visibilityColors(theme.value);
     viewport(world).setSceneVisibility({

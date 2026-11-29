@@ -4,11 +4,11 @@
 - **Date:** 2026-11-29
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0462 (amended), 0535, 0003, 0010, 0041, 0155, 0370, 0460
+- **Related:** 0539 (amended), 0535, 0003, 0010, 0041, 0155, 0370, 0537
 
 ## Context
 
-0462 sets the render direction: the engine owns an ECS-driven render scene, and Babylon becomes the GPU layer, with
+0539 sets the render direction: the engine owns an ECS-driven render scene, and Babylon becomes the GPU layer, with
 stage 5 choosing between (a) keeping Babylon's low-level layer and (b) a Rust render core on wgpu. It chose by web
 measurements only: JS CPU, start-up bytes, WebGL2 parity.
 
@@ -21,12 +21,12 @@ PlayStation, Switch and PC. That changes the comparison:
 - **Each console has its own graphics API.** Xbox uses DirectX 12 (through Microsoft's GDK). PlayStation and Switch
   use proprietary APIs under NDA, available only to registered developers. wgpu, the likely device layer for (b), has
   public backends for Vulkan, DirectX 12, Metal, OpenGL and WebGPU, and none for those two consoles.
-- **Native code already exists:** navigation (0065), the occlusion core (0460) and animation (0370) are Rust compiled to
+- **Native code already exists:** navigation (0065), the occlusion core (0537) and animation (0370) are Rust compiled to
   wasm, and Rapier is a Rust library. They compile natively from the same crates.
 
 ## Decision
 
-We amend 0462 with native publishing as a driver of its direction:
+We amend 0539 with native publishing as a driver of its direction:
 
 - **Render data stays language-neutral.** From stage 2 on, the render scene's draw lists, instance data, bounds and
   level state are flat typed buffers with a documented layout (no JavaScript objects in the draw path), so a Rust core
@@ -51,17 +51,17 @@ We amend 0462 with native publishing as a driver of its direction:
 - **Ship a browser engine on consoles.** Consoles don't ship one for games, and embedding one (a WebKit or Chromium
   port) still runs JavaScript without JIT, and costs memory and certification work.
 - **A C++ render core (Filament, bgfx, Diligent).** These are console-capable in practice, but bring a second native
-  language beside the existing Rust crates. Filament stays a fallback for the stage 5 spike, as 0462 says.
+  language beside the existing Rust crates. Filament stays a fallback for the stage 5 spike, as 0539 says.
 
 ## Consequences
 
 **Positive**
 - One renderer for web, desktop, mobile and consoles, and one shader and material model.
 - The existing Rust cores, Rapier and native audio carry over without a rewrite.
-- 0462's later stages (worker culling, GPU-driven drawing) already belong in Rust, so the work isn't wasted on web.
+- 0539's later stages (worker culling, GPU-driven drawing) already belong in Rust, so the work isn't wasted on web.
 
 **Negative / costs**
-- Path (b) is the more expensive stage 5: 25–40 against 10–18 person-weeks (0462's estimate).
+- Path (b) is the more expensive stage 5: 25–40 against 10–18 person-weeks (0539's estimate).
 - Each console backend is extra work that wgpu doesn't share, and needs that platform's developer programme, dev kits,
   and certification.
 - Private repositories for NDA code complicate builds and tests: the public CI can't run console backends.
@@ -70,7 +70,7 @@ We amend 0462 with native publishing as a driver of its direction:
 
 ## Deprecates
 
-Nothing. 0462's rules and stages stay; this adds a driver, a data-layout rule, and a lean for stage 5.
+Nothing. 0539's rules and stages stay; this adds a driver, a data-layout rule, and a lean for stage 5.
 
 ## Open questions
 
@@ -80,5 +80,5 @@ Nothing. 0462's rules and stages stay; this adds a driver, a data-layout rule, a
 
 ## References
 
-- 0462 (render direction, stage 5 paths); 0535 (how scripts run natively).
+- 0539 (render direction, stage 5 paths); 0535 (how scripts run natively).
 - wgpu backends: https://github.com/gfx-rs/wgpu (README, supported platforms).

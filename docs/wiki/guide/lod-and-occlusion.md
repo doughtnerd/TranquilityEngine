@@ -8,8 +8,8 @@ don't model the levels yourself.
 **Occlusion culling** skips objects hidden behind others, such as a room behind a wall. It is on by default for
 perspective game cameras. See [Occlusion culling](#occlusion-culling) below.
 
-The designs are in [ADR 0459](../../decisions/0459-meshes-get-import-generated-lod-levels-chosen-per-camera-by-an-lodgroup-with-dithered-crossfade.md)
-(LOD) and [ADR 0460](../../decisions/0460-occlusion-culling-v1-is-a-cpu-software-depth-buffer-in-a-rust-wasm-simd-core.md)
+The designs are in [ADR 0536](../../decisions/0536-meshes-get-import-generated-lod-levels-chosen-per-camera-by-an-lodgroup-with-dithered-crossfade.md)
+(LOD) and [ADR 0537](../../decisions/0537-occlusion-culling-v1-is-a-cpu-software-depth-buffer-in-a-rust-wasm-simd-core.md)
 (occlusion).
 
 ## Getting started

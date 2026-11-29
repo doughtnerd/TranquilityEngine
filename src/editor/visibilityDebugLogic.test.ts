@@ -1,4 +1,4 @@
-// The occlusion debug view's pure parts (ADR 0460 §6): the grey depth image, the culled boxes' lines and the readout.
+// The occlusion debug view's pure parts (ADR 0537 §6): the grey depth image, the culled boxes' lines and the readout.
 import { describe, expect, it } from "vitest";
 import { boxLines, depthImage, occlusionReadout, readoutSource } from "./visibilityDebugLogic";
 import { cleanDebugMode } from "./sceneTools";

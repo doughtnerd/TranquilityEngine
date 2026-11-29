@@ -1,4 +1,4 @@
-// The Meshes plugin's occlusion read-outs (ADR 0460 §6): the Inspector's role badge words, which components get it,
+// The Meshes plugin's occlusion read-outs (ADR 0537 §6): the Inspector's role badge words, which components get it,
 // and the Occlusion table.
 import { describe, expect, it } from "vitest";
 import { effectiveOcclusionRole } from "../../../engine/render/visibility/occlusion/role";

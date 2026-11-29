@@ -1,4 +1,4 @@
-# Build log: mesh LOD (0459) and occlusion culling (0460)
+# Build log: mesh LOD (0536) and occlusion culling (0537)
 
 Coordinator's log of merges, checks and findings. Newest last.
 
@@ -7,7 +7,7 @@ Coordinator's log of merges, checks and findings. Newest last.
 - **Owner decisions:** accepted both records; decision 1 opt-in LOD generation; decision 2 the owner runs real-hardware
   measurements later; decision 3 tolerant occlusion (false occlusions under 16 px at 1080p accepted).
 - **First wave:** `spikes/lod-apply/` (per-view object lists 0.055 ms/view at 10k instances; shared vertex buffers 1.13x),
-  `spikes/occlusion-safety/` (the rules as first written failed; sloppy stand-ins dropped; decided rules in 0460 §3).
+  `spikes/occlusion-safety/` (the rules as first written failed; sloppy stand-ins dropped; decided rules in 0537 §3).
 - **Wave 1 merged:** T1 import pipeline (946b858e), T2 visibility core and `LODGroup` (7b47b980), T4 benchmark and
   triangle stats (80f54ceb). Merge fixes: triangles report the last finished frame (a slow frame read early showed 0);
   `.mycomesh` v5 in two older tests; the editor installs the LOD host; `LodMember.castShadows` added to the contract.
@@ -52,7 +52,7 @@ Coordinator's log of merges, checks and findings. Newest last.
 - **Benchmark:** forest-auto didn't start play within 10 min on software GL under load (a forest frame takes ~47 s);
   limits raised to 30 min, forest variants to be re-run on an idle machine.
 - **CPU against no LOD (2026-11-28).** The first same-conditions run (occlusion-gate harness, `-base` projects without
-  `LODGroup`s, 3 runs) showed LOD costing JS CPU, against 0459's target "JS CPU ≤ baseline with LODs on": forest static
+  `LODGroup`s, 3 runs) showed LOD costing JS CPU, against 0536's target "JS CPU ≤ baseline with LODs on": forest static
   67 → 90 ms, fly 69 → 143 ms; city static 41 → 42, fly 41 → 53. Profiling (`spikes/occlusion-gate/profile.mjs`) found:
   - **Dead Babylon instances.** Pooled drawables never expired at level 0, so every renderer kept a disabled LOD0
     instance; the scene walks all meshes each frame (16,350 meshes for 10k renderers static, 36,626 flying, against
@@ -74,7 +74,7 @@ Coordinator's log of merges, checks and findings. Newest last.
 
   City static now meets the target. Forest static is 9 % over; both fly paths are over, forest by about 2×. What remains
   is the per-renderer `InstancedMesh` design under LOD: Babylon's per-mesh walk, frustum and caster tests on each
-  instance, level-switch churn, and the engine's per-member gather. 0459's own spike measured thin batches at about half
+  instance, level-switch churn, and the engine's per-member gather. 0536's own spike measured thin batches at about half
   the JS CPU of auto. Proposed next (owner decision): draw auto batches through per-pass thin sources while levels are
   applied, as thin batches already do.
 - **Visibility stage on the core's change signals (2026-11-28).** Membership is rebuilt only when the new internal
@@ -92,8 +92,8 @@ Coordinator's log of merges, checks and findings. Newest last.
   | fly | 51.0, 44.0, 48.3 | 88.7, 86.6, 80.9 | 47.8 → 85.4 |
 
   Static now meets "JS CPU ≤ baseline" within the noise (LOD lower in two rounds of three), with 4× fewer triangles.
-  The fly-through is still 1.8×: level-switch churn and Babylon's per-instance work, which ADR 0461 (Proposed) targets.
-- **ADR 0461 built (stage 1 of 0462).** Auto batches draw through per-pass thin buffers while levels apply, outside
+  The fly-through is still 1.8×: level-switch churn and Babylon's per-instance work, which ADR 0538 (Proposed) targets.
+- **ADR 0538 built (stage 1 of 0539).** Auto batches draw through per-pass thin buffers while levels apply, outside
   the editor's picking. Interleaved, forest (ms p50 per round, SwiftShader):
 
   | Path | No LOD | LOD | Mean no LOD → LOD |
@@ -101,12 +101,12 @@ Coordinator's log of merges, checks and findings. Newest last.
   | static | 35.9, 38.5, 38.5 | 28.3, 22.5, 23.7 | 37.6 → **24.8** (−34 %) |
   | fly | 37.8, 39.0, 34.9 | 31.9, 34.8, 31.0 | 37.2 → **32.6** (−12 %) |
 
-  LOD p99 on the fly-through: 45–61 ms (no LOD 60–72; before 0461, LOD 190–235). Triangles: static 61.4M → 15.2M,
-  fly 48.1M → 16.4M. 0459's target "JS CPU ≤ baseline with LODs on" now holds on both forest paths.
-- **City, interleaved, after 0461** (ms p50 per round): fly no LOD 21.1, 22.3, 20.8 against LOD 17.9, 16.2, 16.6
+  LOD p99 on the fly-through: 45–61 ms (no LOD 60–72; before 0538, LOD 190–235). Triangles: static 61.4M → 15.2M,
+  fly 48.1M → 16.4M. 0536's target "JS CPU ≤ baseline with LODs on" now holds on both forest paths.
+- **City, interleaved, after 0538** (ms p50 per round): fly no LOD 21.1, 22.3, 20.8 against LOD 17.9, 16.2, 16.6
   (mean 21.4 → **16.9**, −21 %); static 22.4, 20.8, 23.1 against 15.3, 14.9, 15.1 (22.1 → **15.1**, −32 %).
   Triangles: fly 6.9M → 1.4M, static 10.3M → 1.8M. All four gate paths now meet "JS CPU ≤ baseline".
-- **Occlusion integrated (ADR 0460 T10) and measured.** Interleaved, LOD alone against LOD + the engine's occlusion
+- **Occlusion integrated (ADR 0537 T10) and measured.** Interleaved, LOD alone against LOD + the engine's occlusion
   (High tier, 256×128 buffer, main camera; ms p50 means, SwiftShader):
 
   | Path | Main-view triangles | CPU | p99 |
@@ -120,8 +120,8 @@ Coordinator's log of merges, checks and findings. Newest last.
   1.2 ms. In the forest nothing occludes (trees fail the width test, as designed), yet gathering candidates over 10k
   renderers still costs, and the fly-through's worst frames get worse. Next: profile the step and cache which
   renderers can occlude at all.
-- **Merged master (2026-11-28).** Master took 0445–0458, so this build's records moved: LOD 0446 → 0459, occlusion
-  0447 → 0460, auto-thin 0448 → 0461, ECS render scene 0449 → 0462, one winding 0450 → 0463. Earlier entries in this
+- **Merged master (2026-11-28).** Master took 0445–0458, so this build's records moved: LOD 0446 → 0536, occlusion
+  0447 → 0537, auto-thin 0448 → 0538, ECS render scene 0449 → 0539, one winding 0450 → 0540. Earlier entries in this
   log use the old numbers.
 - **Occlusion step tuned:** per-renderer occluder info cached (geometry, triangles, opacity, recomputed when meshes or
   material change), arrays reused, and no occludee gathering when nothing occludes. Profiled city static: the step goes
@@ -149,3 +149,8 @@ Coordinator's log of merges, checks and findings. Newest last.
   4716 / 2364 / 1178 / 600 triangles (was 4716 at every level). City re-timed, interleaved, 2 rounds (ms p50, this
   machine slower than earlier runs, so compare ratios): static base 35.5, 36.9 → LOD 21.6, 21.7 (LOD/base 0.60, was
   0.68); fly 35.8, 35.1 → 25.4, 22.9 (0.68, was 0.79).
+- **Renumbered again before the second master merge (2026-11-29).** Master took 0459–0533, so this build's records
+  moved: LOD 0459 → 0536, occlusion 0460 → 0537, auto-thin 0461 → 0538, ECS render scene 0462 → 0539, one winding
+  0463 → 0540 (references in this log were rewritten to the new numbers; the native-publishing records stay 0534 and
+  0535). The occlusion wasm was rebuilt for its source hash (comments changed); navigation sources changed in
+  comments only, so its committed wasm stands.

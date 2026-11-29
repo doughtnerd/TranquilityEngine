@@ -1,6 +1,6 @@
-What I read: ADR 0459 and 0460 in full; `docs/design/lod-occlusion/goal.md`; READMEs of `spikes/render-bench`, `occlusion-raster` (+ `tables.md`), `lod-crossfade`, `lod-simplify` (§1–3), `lod-select`; `render/babylon/meshBatches.ts`, `meshes.ts`, `frameGraph.ts` (440–817), `shadowCulling.ts`, `BabylonRenderer.ts` (215–245, 445–605, 826), `feature.ts`, `probes.ts`, `materials.ts:404`, `render/framePlan.ts`, `changeDetection.ts`, `bakedModel.ts:41,223`, the skinning feature (`plugins/animation/runtime/features/skinning/renderFeature.ts`); 0108, 0322 and 0055 (the parts that bear on this), and 0370's LOD and culling section.
+What I read: ADR 0536 and 0537 in full; `docs/design/lod-occlusion/goal.md`; READMEs of `spikes/render-bench`, `occlusion-raster` (+ `tables.md`), `lod-crossfade`, `lod-simplify` (§1–3), `lod-select`; `render/babylon/meshBatches.ts`, `meshes.ts`, `frameGraph.ts` (440–817), `shadowCulling.ts`, `BabylonRenderer.ts` (215–245, 445–605, 826), `feature.ts`, `probes.ts`, `materials.ts:404`, `render/framePlan.ts`, `changeDetection.ts`, `bakedModel.ts:41,223`, the skinning feature (`plugins/animation/runtime/features/skinning/renderFeature.ts`); 0108, 0322 and 0055 (the parts that bear on this), and 0370's LOD and culling section.
 
-**0459: approve with changes.** §1, §2, §4–7 are sound. §3's Babylon application needs rework. **0460: approve with changes.** The core and the budgets are well measured, but the conservativeness rule for simplified occluders is unproven.
+**0536: approve with changes.** §1, §2, §4–7 are sound. §3's Babylon application needs rework. **0537: approve with changes.** The core and the budgets are well measured, but the conservativeness rule for simplified occluders is unproven.
 
 Top 3 concerns:
 1. Hiding per view in `fit` comes too late. The geometry pass and Babylon's cull have already run, and the shadows have rendered.
@@ -11,7 +11,7 @@ Top 3 concerns:
 
 1. **blocking.** `fit` runs inside the render task's `onBeforeRenderObservable` (`frameGraph.ts:644-649`, `BabylonRenderer.ts:227-230`). That is after the view's geometry pass (`frameGraph.ts:603-621`), which draws `cull.outputObjectList`. So AO and depth of field would see every enabled level and every occluded object. It is also after the per-view cull over all of `scene.meshes` (`frameGraph.ts:384,596-598`). **Change:** give each view's cull task its own `FrameGraphObjectList`, built from the engine's per-view visibility. The spike (§1) shows this works for `InstancedMesh`. Compact thin batches in a task placed before the geometry pass. Then the hide/restore dance and the new `afterView` hook can go.
 2. **blocking (portability).** Rewriting a thin buffer per cascade and per view relies on WebGL2's `bufferSubData` ordering (lod-crossfade §1). On WebGPU, `queue.writeBuffer` runs before any command buffer submitted after it. If Babylon records the frame in one submit, every pass sees the last write [U]. **Change:** verify this on WebGPU in wave 1. If it fails, give each (batch, view or cascade) its own matrix buffer, with thin source meshes sharing one geometry. That is also the form a GPU-driven path wants.
-3. **blocking (0460).** Three problems with "Push depth back by measured error":
+3. **blocking (0537).** Three problems with "Push depth back by measured error":
    - The "measured" error is meshoptimizer's estimate. lod-simplify §3 finds the estimate is not a bound: true error is 0.02–4.7× the limit.
    - It's scaled by the diagonal, but the estimate is relative to the largest extent (lod-simplify §3).
    - A depth push does nothing about a stand-in that sticks out sideways past the real silhouette.
@@ -68,7 +68,7 @@ Top 3 concerns:
 ## Cheaper alternatives
 
 - **Per-view object lists instead of toggling (#1).** Fewer moving parts, and closer to GPU-driven culling.
-- **Engine culling plus thin batches as the default for LOD meshes.** The engine now has bounds, frustum, LOD and occlusion. That removes the per-object `InstancedMesh` cost of 40–53 ms (0459's open question) instead of adding a new layer on top of it.
+- **Engine culling plus thin batches as the default for LOD meshes.** The engine now has bounds, frustum, LOD and occlusion. That removes the per-object `InstancedMesh` cost of 40–53 ms (0536's open question) instead of adding a new layer on top of it.
 - **Temporal reuse on the Low tier** (about 0.3 ms per view, spike §6), for slow cameras.
 
 ## Questions for the author

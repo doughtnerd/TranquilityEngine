@@ -133,12 +133,12 @@ export interface EditorViewport {
   setParticlePreview(preview: Partial<ParticlePreviewSettings>): void;
   restartParticlePreview(): void;
   /**
-   * Preview one LOD level of `node`'s `LODGroup` in this scene view only (ADR 0459 §7): `level` is its index, -1 shows
+   * Preview one LOD level of `node`'s `LODGroup` in this scene view only (ADR 0536 §7): `level` is its index, -1 shows
    * it culled, null stops. Not saved, and game views and `currentLevel` don't see it.
    */
   setLodPreview(node: GameObject | null, level?: number): void;
   /**
-   * The scene view's visibility tools (ADR 0459 §7, 0460 §6): occlusion culling, freeze culling, the validator, the
+   * The scene view's visibility tools (ADR 0536 §7, 0537 §6): occlusion culling, freeze culling, the validator, the
    * debug view and its tints. Unset fields keep their value; all are off until set.
    */
   setSceneVisibility(tools: Partial<SceneVisibilityTools>): void;
@@ -149,7 +149,7 @@ export interface EditorViewport {
   /** The scene camera's screen-relative height of `node`'s `LODGroup` (what its transition heights are compared with), or null before the scene view has drawn. */
   lodScreenHeight(node: GameObject): number | null;
   /**
-   * `world`'s last occlusion run for the debug view (ADR 0460 §6): the scene view's when it ran occlusion, else the main
+   * `world`'s last occlusion run for the debug view (ADR 0537 §6): the scene view's when it ran occlusion, else the main
    * camera's. Null unless the debug view is "occlusion" and a view ran occlusion in its last frame.
    */
   occlusionDebug(world: World): OcclusionDebug | null;

@@ -1,4 +1,4 @@
-// The occlusion debug view's inset (ADR 0460 §6): in the scene view's bottom-left corner, the occlusion buffer of the
+// The occlusion debug view's inset (ADR 0537 §6): in the scene view's bottom-left corner, the occlusion buffer of the
 // view the engine reports (the scene view's own while its Occlusion culling toggle is on, else the main camera's) as a
 // grey depth image, and the readout: occluders, triangles, tested, culled, milliseconds. The red boxes of what it
 // culled are the editor overlay's (`cameraPreview.ts`). Read through the viewport handle, about ten times a second.

@@ -4,7 +4,7 @@
 - **Date:** 2026-11-29
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0534, 0462, 0002, 0007, 0010, 0030, 0329, 0332, 0352, 0370
+- **Related:** 0534, 0539, 0002, 0007, 0010, 0030, 0329, 0332, 0352, 0370
 
 ## Context
 
@@ -47,7 +47,7 @@ with no JIT**, combined with wasm compiled ahead of time and a steady move of ho
   runtime through a C interface over JSI and calls the engine through the same public API (0010).
 - **The engine's hot paths move to Rust.** Interpreted code is several times slower than JIT-compiled code
   (estimate; the spike measures it), so the per-frame engine work moves into Rust cores, as navigation, occlusion and
-  animation already have: ECS storage and iteration, transforms, and the render scene (0462 stages 2–4). Scripts keep
+  animation already have: ECS storage and iteration, transforms, and the render scene (0539 stages 2–4). Scripts keep
   their TypeScript API; only the engine's internals move.
 - **wasm runs ahead-of-time compiled.** The engine's Rust cores compile natively from the same crates, with no wasm on
   native targets. Third-party wasm modules (audio effects, 0352) are turned into C by wasm2c at export and compiled
@@ -79,7 +79,7 @@ with no JIT**, combined with wasm compiled ahead of time and a steady move of ho
 **Positive**
 - The public API, the scripting model and the editor don't change; a game targets native by choosing an export target.
 - Hermes is proven where JIT is forbidden (React Native on iOS) and is MIT-licensed.
-- Moving hot engine code into Rust speeds web builds too, and matches 0462's stages.
+- Moving hot engine code into Rust speeds web builds too, and matches 0539's stages.
 
 **Negative / costs**
 - Script and engine code that stays in TypeScript runs slower on consoles than on the web; games heavy in script

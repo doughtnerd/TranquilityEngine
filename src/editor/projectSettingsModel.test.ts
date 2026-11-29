@@ -209,7 +209,7 @@ describe("the Project panel's settings", () => {
       expect(settingsProblems(d)).toEqual([]);
     });
 
-    it("sets the LOD and occlusion fields of a tier (ADR 0459 §5, 0460 §5)", () => {
+    it("sets the LOD and occlusion fields of a tier (ADR 0536 §5, 0537 §5)", () => {
       let d = setTierValue(readDraft({}), 1, "lodBias", 1.25);
       d = setTierValue(d, 1, "lodFirstLevel", 2);
       d = setTierValue(d, 1, "lodCrossfade", false);

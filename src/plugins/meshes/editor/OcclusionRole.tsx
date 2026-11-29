@@ -1,4 +1,4 @@
-// The badge beside a renderer's `occlusion` field in the Inspector (ADR 0460 §6), contributed as a field adornment:
+// The badge beside a renderer's `occlusion` field in the Inspector (ADR 0537 §6), contributed as a field adornment:
 // `MeshRenderer`'s, and any other visibility-stage member type's (`SkinnedMeshRenderer`, registered by the animation
 // plugin through `registerLodMemberType`), so no plugin imports another. The renderer's effective role (occluder and occludee, or occludee only) with why, from the engine's own rule
 // (`occlusionRoleOf`, the one the visibility stage picks occluders with). Looked at again a few times a second, as the

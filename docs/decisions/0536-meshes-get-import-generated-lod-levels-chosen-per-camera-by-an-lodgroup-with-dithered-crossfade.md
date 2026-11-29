@@ -1,10 +1,10 @@
-# 0459. Meshes get LOD levels generated at import, chosen per camera by an `LODGroup`, with dithered crossfade
+# 0536. Meshes get LOD levels generated at import, chosen per camera by an `LODGroup`, with dithered crossfade
 
-- **Status:** Accepted (owner, 2026-11-28, after the RFC round); amended by 0461 (auto batches draw through per-pass thin buffers while levels are applied)
+- **Status:** Accepted (owner, 2026-11-28, after the RFC round); amended by 0538 (auto batches draw through per-pass thin buffers while levels are applied)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0010, 0040, 0050, 0055, 0056, 0080, 0088, 0090, 0106, 0108, 0118, 0128, 0129, 0130, 0225, 0274, 0276, 0296, 0322, 0370, 0372, 0460
+- **Related:** 0010, 0040, 0050, 0055, 0056, 0080, 0088, 0090, 0106, 0108, 0118, 0128, 0129, 0130, 0225, 0274, 0276, 0296, 0322, 0370, 0372, 0537
 
 ## Glossary
 
@@ -12,7 +12,7 @@
 - **Simplification:** making a mesh with fewer triangles that keeps its shape. meshoptimizer's *simplifier* collapses edges until it reaches a triangle target or an error limit.
 - **Error:** how far the simplified surface strays from the original, here as a fraction of the mesh's bounding-box diagonal. The *measured* error is a Hausdorff distance (the farthest any point on one surface lies from the other).
 - **Weld:** merging vertices whose attributes are identical, so the simplifier sees connected triangles.
-- **Sloppy simplification:** meshoptimizer's fast mode that ignores topology. Good for occluder stand-ins (0460), not for drawing.
+- **Sloppy simplification:** meshoptimizer's fast mode that ignores topology. Good for occluder stand-ins (0537), not for drawing.
 - **Screen-relative height (h):** the object's size on screen as a fraction of the viewport's height (Unity's LODGroup measure). 1 fills the screen top to bottom.
 - **Transition height:** the h below which a group drops to the next level. Below the last one, the group is **culled** (not drawn).
 - **LOD bias:** a quality-tier multiplier on h. Above 1 keeps detail longer; below 1 drops it sooner.
@@ -85,14 +85,14 @@
   ```
 
   `ratio` is the triangle target relative to LOD0, and `error` the limit as a fraction of the diagonal. Each level simplifies from the previous one, which is as good as starting from LOD0 and about 2× faster. A level that can't reach its target stops at its error limit, and the import panel shows what it reached.
-- **Occluder stand-ins are a separate setting.** `occluder: "auto" | "lod" | "none"` (0460) sits beside `lod` in the sidecar, not inside it, so a model without levels can still have one.
+- **Occluder stand-ins are a separate setting.** `occluder: "auto" | "lod" | "none"` (0537) sits beside `lod` in the sidecar, not inside it, so a model without levels can still have one.
 - **Opt-in per model, with one click.** The import panel's "Generate LODs" switch fills in the defaults above. A sidecar with no `lod` field means no levels, so existing projects and samples, including the frozen navigation terrain, are unchanged. The panel suggests it for meshes of at least 2,000 triangles.
   - A project-wide "generate LODs for new models" default is an owner decision (decision list, item 1).
 - **Pipeline, per model mesh:**
   1. **Weld** vertices whose every stream is bit-identical: positions, normals, UVs, second UVs, colours, tangents, joints, weights, and every morph target's deltas.
   2. **Simplify** each submesh with `Sparse`, locking vertices shared between submeshes. Normals, UVs and vertex colours (wind weights) are weighted. Each submesh keeps a minimum of 1 % of its triangles (at least 12), so thin parts don't vanish.
   3. **Measure each level's error** as a sampled two-way Hausdorff distance against LOD0, as a fraction of the diagonal. meshoptimizer's own estimate isn't a bound (0.02–4.7× the limit, and relative to the largest extent rather than the diagonal), so it never sets heights or occluder safety.
-  4. **Build the occluder stand-in** (0460), and measure its error the same way.
+  4. **Build the occluder stand-in** (0537), and measure its error the same way.
   5. **Reorder** the shared vertex buffer coarsest-first with `optimizeVertexFetch`, and each level's indices with `optimizeVertexCache`.
 
   - **Remap.** Welding and reordering permute the vertices, so every per-vertex stream (skin, morph targets, tangents, second UVs, colours) is remapped with the same table, once.
@@ -137,7 +137,7 @@
 - **The editor adds the group.** Placing a model that has levels, or a prefab made from one, adds an `LODGroup` at its root with empty (automatic) heights. Scripts and scenes can add or remove one like any component.
 - **Script API.**
   - `lodGroup.currentLevel` is read-only: the level for the main camera, the lowest-depth enabled `Camera`, as 0370's views use.
-  - `lodGroup.visibility` is `"drawn" | "lodCulled" | "offScreen" | "occluded"` (0460), so "why is it gone?" has an answer.
+  - `lodGroup.visibility` is `"drawn" | "lodCulled" | "offScreen" | "occluded"` (0537), so "why is it gone?" has an answer.
   - Both come from the simulation-side selection (§3), so they read the same in the editor, the player and a headless World. With no camera they read 0 and `"drawn"`.
 - **Later: authored levels.** An optional `renderers` list per level (Unity's model) is reserved for importing `MSFT_lod` and `_LOD0`/`_LOD1` names. It is not built in v1.
 
@@ -151,7 +151,7 @@
     - each group's cached world sphere and transition heights;
     - the tier's `lodBias` and `lodFirstLevel`;
     - `forceLevel`.
-  - **Occlusion results** (0460).
+  - **Occlusion results** (0537).
 - **Hysteresis.** A level change needs h to cross the threshold by 4 %, so a group sitting on a boundary doesn't flicker.
 - **The simulation runs the main view's selection.** A World service runs `selectLevels` once per frame for the main camera, in the simulation's update after transforms. It feeds `currentLevel`, `visibility` and the Animator's `"lodGroup"` rate (§6) with no dependence on the renderer, so a headless or server World behaves the same.
   - The renderer reuses that result for its main view, and selects other views itself.
@@ -176,7 +176,7 @@
 - **Shadows.**
   - **Level:** casters use the level the main view chose (its settled level during a crossfade, switching at the fade's midpoint), so shadows match the main view's silhouettes.
   - **Culled groups still cast:** a group culled by LOD keeps casting at its coarsest level until it leaves the tier's `shadowDistance`, so a small object's long evening shadow doesn't pop.
-  - **Occlusion** (0460) never removes casters.
+  - **Occlusion** (0537) never removes casters.
   - **How:** caster lists come from the shadow map's custom render list per cascade, which `shadowCulling.ts` already installs, plus the per-cascade thin buffers.
 - **No churn.**
   - Drawables are pooled per level and kept while used in any view in the last second.
@@ -227,7 +227,7 @@ Automatic quality (0055, 0322) steps whole tiers, so it moves these too.
 - **Model import settings** (`plugins/meshes/editor/ModelImportSettings.tsx`) gain an LOD section:
   - level rows (ratio, error), the attributes, permissive and lock-borders switches, and pixel error;
   - after generating, each level's reached triangle count and measured error, with a warning when a level stopped short of its target.
-- **A "LOD level" debug colouring** for the scene view tints each renderer by its current level. It shares 0460's debug-view menu.
+- **A "LOD level" debug colouring** for the scene view tints each renderer by its current level. It shares 0537's debug-view menu.
 
 ### Path to a high-end pipeline
 
@@ -240,7 +240,7 @@ This is a constraint on the design, not a plan (open question O24, added by this
 
 ## RFC round (2026-11-28)
 
-Five reviewers (architect, senior engineer, junior engineer, user persona, premise challenger) all approved with changes. Every point and its resolution is in `docs/rfc/0459-0460/README.md`. The changes to this record:
+Five reviewers (architect, senior engineer, junior engineer, user persona, premise challenger) all approved with changes. Every point and its resolution is in `docs/rfc/0536-0537/README.md`. The changes to this record:
 - **Applying levels.** Per-view object lists replace per-view enable toggling, because the geometry pass ran before the hook. Thin batches get a buffer per pass, as WebGPU may not honour rewrites between passes.
 - **Engine-owned visibility.** A visibility stage (`render/visibility/`) and a `LodMember` interface keep core free of plugin imports.
 - **Selection in the simulation.** The main view's selection runs in the simulation, so headless Worlds and the Animator see it.
@@ -251,7 +251,7 @@ Five reviewers (architect, senior engineer, junior engineer, user persona, premi
 - **Targets.** JS CPU must not exceed baseline with LODs on, plus draw-call and GPU-memory targets.
 - **Smaller changes.** Babylon's dither plugin's real limitation is stated. `lodFirstLevel` and `visibility` are added. `customLODSelector` is measured in the first wave.
 
-**Estimate (provisional):** about 27 person-weeks for 0459 and 0460 together (range 22–32), from the senior engineer's task table plus a third in reserve. It is calibrated against estimates, not actuals.
+**Estimate (provisional):** about 27 person-weeks for 0536 and 0537 together (range 22–32), from the senior engineer's task table plus a third in reserve. It is calibrated against estimates, not actuals.
 
 ## Owner decisions (2026-11-28)
 
