@@ -13,6 +13,7 @@
 import { formatProblem } from "../../scene/formatHeader";
 import { IdScope, LenientReader, isRecord } from "../lenientRead";
 import { TAKE_NOTES_FORMAT, TAKE_NOTES_SUFFIX, TAKE_SUFFIX, type TakeNotes } from "./types";
+import { formatJson } from "../../core/jsonText";
 
 /** Limits of a notes file, declared once (ADR 0306). */
 export const TAKE_NOTES_LIMITS = Object.freeze({
@@ -105,7 +106,7 @@ export function formatTakeNotes(notes: TakeNotes): string {
     markers: n.markers.map((m) => ({ id: m.id, at: m.at, text: m.text, color: m.color })),
     regions: n.regions.map((g) => ({ id: g.id, from: g.from, to: g.to, text: g.text, color: g.color })),
   };
-  return `${JSON.stringify(out, null, 2)}\n`;
+  return formatJson(out);
 }
 
 /** An id unused by any marker or region of `notes`, `prefix1`, `prefix2`, … */

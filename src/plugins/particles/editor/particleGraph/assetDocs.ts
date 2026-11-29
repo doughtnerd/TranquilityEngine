@@ -30,6 +30,7 @@ import {
   type AssetResolver,
   type PortValueType,
 } from "../../../../engine/scene/particleSubgraphs";
+import { formatJson } from "../../../../engine/core/jsonText";
 
 export type AssetDocKind = "subgraph" | "block";
 
@@ -309,8 +310,7 @@ export function docToAsset(doc: ParticleGraph): Record<string, unknown> {
 
 /** An asset's file text: JSON, with arrays of plain values on one line like the other particle files. */
 export function formatAsset(asset: Record<string, unknown>): string {
-  const text = JSON.stringify(asset, null, 2).replace(/\[(\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null)(?:,\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null))*\s*)\]/g, (_, items: string) => `[${items.trim().replace(/\n\s*/g, " ")}]`);
-  return `${text}\n`;
+  return formatJson(asset, { inlineArrays: "scalars" });
 }
 
 // --- editing the pseudo-nodes ----------------------------------------------------------------------

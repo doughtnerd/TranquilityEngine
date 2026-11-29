@@ -10,6 +10,7 @@
 
 import { parseHex, srgbToLinear } from "../core/colorSpace";
 import { checkFormat } from "../scene/formatHeader";
+import { formatJson } from "../core/jsonText";
 
 export const SKY_FORMAT = "myco.sky@1";
 
@@ -276,7 +277,7 @@ function bakeSizeOf(size: number): number {
 
 /** The file text for a sky asset: stable key order, two-space indent, trailing newline. */
 export function formatSky(settings: SkySettings): string {
-  return `${JSON.stringify({ format: SKY_FORMAT, ...settings }, null, 2)}\n`;
+  return formatJson({ format: SKY_FORMAT, ...settings });
 }
 
 /** A deep copy of a sky's settings. */
