@@ -11,6 +11,8 @@
 // change 4). The caps below are security bounds, never tripwires: they are not raised (M5 ground rules). A declared length
 // or count past its cap is a `CaptureError`, never an allocation.
 import { CaptureError, badLength, badValue } from "./captureError";
+import { NAME_TABLES, type NameTable } from "./nameTables";
+import { utf8PrefixString } from "../../../../engine/core/byteCursor";
 import {
   isTakeRecordType, TAKE_FORMAT_MINOR, TakeRecordError, TakeRecordType, decodeTakeRecord, type TakeRecord,
 } from "../../../../engine/audio/take/records";
@@ -116,9 +118,8 @@ export const EPOCH_REASON_MAX = 6;
 /** GAP `reason`. `paused` means only `audio.background: "pause"`. */
 export const GapReason = { paused: 1, rebuild: 2, held: 3, dropped: 4, recordTooLarge: 5 } as const;
 export const GAP_REASON_MAX = 5;
-/** NAMES `table`, and the META `names` keys in the same order. The `buses` table is keyed by bus **slot** (`busRef & 0xff`), written into META by the saver; the event sink never interns into it. */
-export const NAME_TABLES = ["clips", "buses", "events", "parameters", "snapshots", "targets"] as const;
-export type NameTable = (typeof NAME_TABLES)[number];
+/** NAMES `table`, and the META `names` keys in the same order (owned by `nameTables.ts`, outside the lazy chunk; ADR 0524). */
+export { NAME_TABLES, type NameTable } from "./nameTables";
 /** MIXOP `origin`. */
 export const MixOpOrigin = { editor: 0, script: 1, undo: 2, redo: 3, compare: 4, debugLink: 5 } as const;
 export const MIXOP_ORIGIN_MAX = 5;
@@ -220,6 +221,11 @@ export function writeCaptureHeader(view: DataView, h: CaptureHeader): void {
   view.setUint16(84, h.formatMinor, true);
   view.setUint16(86, 0, true);
   view.setFloat64(88, h.firstFrame, true);
+}
+
+/** Sets `flag` (a `CAPTURE_FLAG_*` bit) in a header `writeCaptureHeader` wrote (the saver's `compressed`). No validation. */
+export function setCaptureHeaderFlag(view: DataView, flag: number): void {
+  view.setUint16(10, view.getUint16(10, true) | flag, true);
 }
 
 function hex16(bytes: Uint8Array, off: number): string {
@@ -361,15 +367,6 @@ export interface CaptureMetaInit {
 const utf8Encoder = new TextEncoder();
 const utf8Fatal = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 
-/** UTF-8 of `s` cut to at most `max` bytes on a code-point boundary. */
-export function cutUtf8(s: string, max: number): string {
-  const b = utf8Encoder.encode(s);
-  if (b.byteLength <= max) return s;
-  let end = max;
-  while (end > 0 && (b[end]! & 0xc0) === 0x80) end--;
-  return utf8Fatal.decode(b.subarray(0, end));
-}
-
 /** Decodes `n` bytes of UTF-8 at `off` in `bytes`, refusing invalid sequences (`badUtf8`). The caller checked bounds. */
 export function decodeUtf8(bytes: Uint8Array, off: number, n: number, errorOffset: number): string {
   try {
@@ -387,17 +384,17 @@ export function encodeCaptureMeta(meta: CaptureMetaInit): Uint8Array {
     const out: Record<string, string> = {};
     if (src) {
       const entries: Iterable<[number | string, string]> = src instanceof Map ? src.entries() : Object.entries(src);
-      for (const [id, name] of entries) out[String(id)] = cutUtf8(String(name), CAPTURE_NAME_MAX_BYTES);
+      for (const [id, name] of entries) out[String(id)] = utf8PrefixString(String(name), CAPTURE_NAME_MAX_BYTES);
     }
     names[t] = out;
   }
-  const device = { ...meta.device, userAgent: cutUtf8(meta.device.userAgent, CAPTURE_USER_AGENT_MAX_BYTES) };
+  const device = { ...meta.device, userAgent: utf8PrefixString(meta.device.userAgent, CAPTURE_USER_AGENT_MAX_BYTES) };
   return utf8Encoder.encode(JSON.stringify({ project: meta.project, engine: meta.engine, device, audio: meta.audio, target: meta.target, names, ...(meta.take ? { take: meta.take } : {}), ...(meta.replayOf ? { replayOf: replayOfJson(meta.replayOf) } : {}) }));
 }
 
 /** A replay capture's `replayOf`, its strings cut as the reader would. */
 function replayOfJson(r: CaptureReplayOf): CaptureReplayOf {
-  return { path: cutUtf8(String(r.path), CAPTURE_PATH_MAX_BYTES), audioHash: cutUtf8(String(r.audioHash), CAPTURE_NAME_MAX_BYTES) };
+  return { path: utf8PrefixString(String(r.path), CAPTURE_PATH_MAX_BYTES), audioHash: utf8PrefixString(String(r.audioHash), CAPTURE_NAME_MAX_BYTES) };
 }
 
 /** META `replayOf` as read: both strings, cut; anything else (absent, malformed) is null, never a refusal. */
@@ -438,18 +435,18 @@ export function decodeCaptureMeta(bytes: Uint8Array, offset = 0): CaptureMeta {
         if (!Object.prototype.hasOwnProperty.call(src, key)) continue;
         if (!/^(0|[1-9][0-9]{0,9})$/.test(key) || Number(key) > 0xffffffff) bad(`META.names.${t} has a key that is not a u32 id`);
         if (++count > CAPTURE_MAX_NAMES) throw new CaptureError("tooManyNames", offset, `more than ${CAPTURE_MAX_NAMES} names`);
-        table.set(Number(key), cutUtf8(String((src as Record<string, unknown>)[key]), CAPTURE_NAME_MAX_BYTES));
+        table.set(Number(key), utf8PrefixString(String((src as Record<string, unknown>)[key]), CAPTURE_NAME_MAX_BYTES));
       }
     }
     names[t] = table;
   }
   const out: CaptureMeta = {
-    project: { name: cutUtf8(String(project.name ?? ""), CAPTURE_NAME_MAX_BYTES), version: cutUtf8(String(project.version ?? ""), CAPTURE_NAME_MAX_BYTES) },
-    engine: cutUtf8(String(m.engine ?? ""), CAPTURE_NAME_MAX_BYTES),
+    project: { name: utf8PrefixString(String(project.name ?? ""), CAPTURE_NAME_MAX_BYTES), version: utf8PrefixString(String(project.version ?? ""), CAPTURE_NAME_MAX_BYTES) },
+    engine: utf8PrefixString(String(m.engine ?? ""), CAPTURE_NAME_MAX_BYTES),
     device: {
       preset: num(device.preset, "META.device.preset"),
       sampleRate: num(device.sampleRate, "META.device.sampleRate"),
-      userAgent: cutUtf8(String(device.userAgent ?? ""), CAPTURE_USER_AGENT_MAX_BYTES),
+      userAgent: utf8PrefixString(String(device.userAgent ?? ""), CAPTURE_USER_AGENT_MAX_BYTES),
     },
     audio: m.audio ?? null,
     target: m.target ?? null,
@@ -487,6 +484,24 @@ export function writeRecordHead(view: DataView, off: number, h: RecordHead): num
   view.setUint32(off + 8, h.seq, true);
   view.setFloat64(off + 12, h.frame, true);
   return CAPTURE_RECORD_HEAD_BYTES;
+}
+
+// A writer walking its own records (the ring, the saver) reads their heads unchecked through these; bytes from anywhere
+// else go through `readRecordHead`.
+
+/** The whole size (head and payload) of the trusted record at `off`. */
+export function recordBytesAt(view: DataView, off: number): number {
+  return CAPTURE_RECORD_HEAD_BYTES + view.getUint32(off + 4, true);
+}
+
+/** The seq of the trusted record at `off`. */
+export function recordSeqAt(view: DataView, off: number): number {
+  return view.getUint32(off + 8, true);
+}
+
+/** The epoch, seq and frame of the trusted record at `off`. */
+export function recordStampAt(view: DataView, off: number): { epoch: number; seq: number; frame: number } {
+  return { epoch: view.getUint16(off + 2, true), seq: view.getUint32(off + 8, true), frame: view.getFloat64(off + 12, true) };
 }
 
 /**

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ByteIn, ByteOut, ByteReadError, utf8Prefix } from "./byteCursor";
+import { ByteIn, ByteOut, ByteReadError, utf8Prefix, utf8PrefixString } from "./byteCursor";
 
 describe("byte cursors", () => {
   it("read back what was written, growing past the first buffer", () => {
@@ -18,6 +18,14 @@ describe("byte cursors", () => {
     const o = new ByteOut();
     o.text("😀😀", 6);
     expect(new ByteIn(o.done()).text(6)).toBe("😀");
+  });
+
+  it("cut strings as strings: the same prefix, and the string itself when it fits", () => {
+    expect(utf8PrefixString("aé", 2)).toBe("a");
+    expect(utf8PrefixString("😀😀", 7)).toBe("😀");
+    expect(utf8PrefixString("é".repeat(200), 256)).toBe("é".repeat(128));
+    const lone = "a\ud800"; // a lone surrogate encodes as U+FFFD, but a string that fits is handed back unchanged
+    expect(utf8PrefixString(lone, 8)).toBe(lone);
   });
 
   it("refuse reads past the end, strings over the cap and bytes that aren't UTF-8", () => {

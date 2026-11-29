@@ -6,7 +6,8 @@ import {
   CAPTURE_ABI_VERSION, CAPTURE_FLAG_HAS_INDEX, CAPTURE_FLAG_MAIN_SIDE_ONLY, CAPTURE_FLAG_TAKE, CAPTURE_FLAG_TRUNCATED, CAPTURE_FORMAT,
   CAPTURE_FORMAT_MINOR, CAPTURE_HEADER_BYTES, CAPTURE_KEYFRAME_INTERVAL_MS, CAPTURE_RECORD_HEAD_BYTES, DEFERRED_STAMP_BYTES, EPOCH_BYTES,
   GAP_BYTES, RECORD_FLAG_DEFERRED, RecordType, encodeCaptureMeta, encodeEpoch, encodeEvent, encodeGap, encodeIndex, encodeMarker,
-  encodeMixOpRecord, encodeNames, eventBytes, indexBytes, markerBytes, mixOpBytes, namesBytes, writeCaptureHeader, writeRecordHead,
+  encodeMixOpRecord, encodeNames, eventBytes, indexBytes, markerBytes, mixOpBytes, namesBytes, recordBytesAt, recordStampAt, writeCaptureHeader,
+  writeRecordHead,
   type CaptureHeaderInit, type CaptureMetaInit, type EpochPayload, type EventPayload, type GapPayload, type IndexEntry, type IndexPayload,
   type MarkerPayload, type MixOpPayload, type NamesPayload,
 } from "./format";
@@ -144,7 +145,7 @@ function lastRecordHead(bytes: Uint8Array): { epoch: number; seq: number; frame:
   let last = -1;
   while (off + CAPTURE_RECORD_HEAD_BYTES <= bytes.byteLength) {
     last = off;
-    off += CAPTURE_RECORD_HEAD_BYTES + view.getUint32(off + 4, true);
+    off += recordBytesAt(view, off);
   }
-  return last < 0 ? null : { epoch: view.getUint16(last + 2, true), seq: view.getUint32(last + 8, true), frame: view.getFloat64(last + 12, true) };
+  return last < 0 ? null : recordStampAt(view, last);
 }

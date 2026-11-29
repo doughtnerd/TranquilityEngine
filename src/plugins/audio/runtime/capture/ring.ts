@@ -11,7 +11,7 @@
 //
 // Loaded only inside the recorder chunk: `capture/recorder.ts` is its one importer (and is itself loaded only through
 // `capture/capture.ts`'s dynamic import), so a game that never captures loads neither.
-import { CAPTURE_RECORD_HEAD_BYTES, CAPTURE_RECORD_MAX_BYTES, RecordType, type IndexEntry } from "./format";
+import { CAPTURE_RECORD_HEAD_BYTES, CAPTURE_RECORD_MAX_BYTES, RecordType, recordBytesAt, type IndexEntry } from "./format";
 
 /** Segment table rows (R13): 4,096 one-second segments, 68 minutes. A new segment past it evicts the oldest. */
 export const KEYFRAME_INDEX_SLOTS = 4096;
@@ -281,7 +281,7 @@ export class RecorderRing {
     let d = 0;
     while (off !== to) {
       if (this.bytes[off] === RecordType.WRAP) { off = 0; continue; }
-      const n = CAPTURE_RECORD_HEAD_BYTES + this.view.getUint32(off + 4, true);
+      const n = recordBytesAt(this.view, off);
       d += n;
       off += n;
     }

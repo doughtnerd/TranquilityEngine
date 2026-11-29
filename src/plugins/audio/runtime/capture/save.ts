@@ -13,7 +13,8 @@ import { getFileSystem, isTauri } from "../../../../engine/platform/FileSystem";
 import { Storage } from "../../../../engine/platform/Storage";
 import { assembleCapture, assembleCaptureRecords } from "./assemble";
 import {
-  CAPTURE_FLAG_COMPRESSED, CAPTURE_HEADER_BYTES, CAPTURE_RECORD_HEAD_BYTES, CAPTURE_TRIGGER_MAX_FILES, type CaptureHeaderInit, type CaptureMetaInit,
+  CAPTURE_FLAG_COMPRESSED, CAPTURE_HEADER_BYTES, CAPTURE_RECORD_HEAD_BYTES, CAPTURE_TRIGGER_MAX_FILES, recordBytesAt, recordSeqAt, setCaptureHeaderFlag,
+  type CaptureHeaderInit, type CaptureMetaInit,
 } from "./format";
 import type { RingSpan } from "./ring";
 
@@ -83,7 +84,7 @@ export function mergeRequests(span: RingSpan, requests: { bytes: Uint8Array; rec
   let ib = 0;
   let at = 0;
   const copy = (src: Uint8Array, view: DataView, off: number): number => {
-    const n = CAPTURE_RECORD_HEAD_BYTES + view.getUint32(off + 4, true);
+    const n = recordBytesAt(view, off);
     if (src === a) moved.set(off, at);
     out.set(src.subarray(off, off + n), at);
     at += n;
@@ -92,7 +93,7 @@ export function mergeRequests(span: RingSpan, requests: { bytes: Uint8Array; rec
   while (ia + CAPTURE_RECORD_HEAD_BYTES <= a.byteLength || ib + CAPTURE_RECORD_HEAD_BYTES <= b.byteLength) {
     const hasA = ia + CAPTURE_RECORD_HEAD_BYTES <= a.byteLength;
     const hasB = ib + CAPTURE_RECORD_HEAD_BYTES <= b.byteLength;
-    if (hasA && (!hasB || va.getUint32(ia + 8, true) < vb.getUint32(ib + 8, true))) ia = copy(a, va, ia);
+    if (hasA && (!hasB || recordSeqAt(va, ia) < recordSeqAt(vb, ib))) ia = copy(a, va, ia);
     else ib = copy(b, vb, ib);
   }
   const keyframes = span.keyframes.map((e) => ({ ...e, byteOffset: moved.get(e.byteOffset) ?? e.byteOffset }));
@@ -195,8 +196,7 @@ async function compressCapture(file: Uint8Array, compress: SaveEnv["compress"]):
   const out = new Uint8Array(CAPTURE_HEADER_BYTES + packed.byteLength);
   out.set(file.subarray(0, CAPTURE_HEADER_BYTES), 0);
   out.set(packed, CAPTURE_HEADER_BYTES);
-  const view = new DataView(out.buffer);
-  view.setUint16(10, view.getUint16(10, true) | CAPTURE_FLAG_COMPRESSED, true);
+  setCaptureHeaderFlag(new DataView(out.buffer), CAPTURE_FLAG_COMPRESSED);
   return out;
 }
 

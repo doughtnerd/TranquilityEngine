@@ -426,7 +426,13 @@ export class PlaylistInstance implements NodeHost {
 
   // --- parameters --------------------------------------------------------------------------------------------------
 
+  /**
+   * The handle's `setParameter`. A stopped instance takes none (ADR 0524): its group goes back to the host once its voices
+   * end and a newer instance can take it, so a stale handle's write would reach that instance's slot. Like the event
+   * handle's members once its voice has stopped, it is a silent no-op.
+   */
   setParameter(name: string, value: number | string): void {
+    if (this.stopped) return;
     const l = this.locals.set(name, value);
     if (!l) return;
     this.sys.noteParameter(name, l.def, l.value, this.group);
