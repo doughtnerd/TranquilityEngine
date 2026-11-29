@@ -287,14 +287,14 @@ export class UIHostElement {
         if (value === undefined || value === null || String(value).trim() === "") continue;
         const name = cssPropertyName(property);
         const field = P.propertyField(name);
-        const substituted = P.substituteVars(String(value), vars);
-        // ADR 0432: relative lengths as the element's own declarations take them.
-        const raw = substituted === undefined ? undefined : P.withElementUnits(substituted, field, units);
-        const values = substituted === undefined ? "uses a variable that isn't defined." : raw === undefined ? "uses a viewport length before the canvas size is known." : P.keyframeValues(field, raw, fields, file);
+        // ADR 0520, 0522: variables, relative lengths and math functions as the element's own declarations and keyframes take them.
+        const prepared = P.prepareElementValue(String(value), field, vars, units);
+        const values = prepared.ok ? P.keyframeValues(field, prepared.value, fields, file) : prepared.problem;
         if (typeof values === "string") {
           const later = /^stroke|^fill/.test(name) ? " SVG paint applies to shapes inside an <svg> (ADR 0430); the rest of the animation runs." : "";
-          // Once per tag, property and reason (a transition's keyframes hold a new value each frame).
-          warnOnce(`<${this.tag}> can't animate ${name}: "${raw ?? value}" ${values}${later}`, `animate|${this.tag}|${name}|${values}`);
+          const problem = prepared.ok ? `"${prepared.value}" ${values}` : values;
+          // Once per tag, property and reason (a transition's keyframes hold a new value each frame): the reason without the value it quotes.
+          warnOnce(`<${this.tag}> can't animate ${name}: ${problem}${later}`, `animate|${this.tag}|${name}|${problem.slice(problem.lastIndexOf('" ') + 1)}`);
           continue;
         }
         for (const [f, v] of values) {

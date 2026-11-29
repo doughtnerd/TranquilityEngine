@@ -29,7 +29,7 @@ export { pseudoElementsUsed, usesStructure, usesMedia, usesPseudo, hasUse, could
 export { parseColor } from "./cssColor";
 export { convertValue, fieldsOf, cloneValue } from "./fieldValues";
 export { camelCase, propertyField, attributeField, referenceField } from "./propertyNames";
-export { substituteVars, UNITS_KEY, unitsOf, withElementUnits, type UIElementUnits } from "./declaredValue";
+export { UNITS_KEY, unitsOf, prepareElementValue, type UIElementUnits } from "./declaredValue";
 export { isPaintShorthand, expandPaintShorthand, backdropField, BACKDROP_FIELDS } from "./shorthands";
 export { TRANSITION_KEY, ANIMATION_KEY, isAnimationProperty, transitionFields, keyframeTracks, keyframeValues, type UIKeyframeStop } from "./animationCascade";
 

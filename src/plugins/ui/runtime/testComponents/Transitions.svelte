@@ -33,6 +33,10 @@
       },
     };
   }
+  // A CSS transition whose keyframes use math functions and a variable (ADR 0522: they convert as a stylesheet's do).
+  function math(_node: unknown, { duration = 100 }: { duration?: number } = {}) {
+    return { duration, css: (t: number) => `opacity: calc(${t} * var(--peak)); width: min(${t * 200}px, 100px)` };
+  }
 </script>
 
 {#if show && kind === "fade"}
@@ -53,6 +57,8 @@
   <p id="box" in:typewriter={{ duration: 100 }}>Hello</p>
 {:else if show && kind === "tickstyle"}
   <div id="box" in:grow={{ duration: 100 }}></div>
+{:else if show && kind === "math"}
+  <div id="box" style="--peak: 0.5" in:math={{ duration: 100 }}></div>
 {:else if show && kind === "probe"}
   <div id="box" class="probe" bind:this={probe}></div>
 {/if}
