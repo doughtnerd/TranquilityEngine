@@ -7,6 +7,7 @@
 // serves the editor's hand-off (`myco://studio-open`, studioHandoff.ts): Window > Audio Studio and Open in Audio
 // Studio open their project, screen and asset here. It never boots the scene editor.
 import { render } from "preact";
+import "../engine/importSections"; // sidecars read every built-in kind's section (ADR 0504)
 import { Audio } from "../plugins/audio/runtime";
 import { registerCoreAssetKinds } from "../editor/assetKinds.builtin";
 import { errorStatus, installMessageLog } from "../editor/messages";

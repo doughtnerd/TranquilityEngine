@@ -3,7 +3,7 @@
 // Revert are the shell's, so every change a card makes is one change of the draft, written by the one Apply.
 import { applyEdit, type EditResult, type ImportSettingsViewProps } from "../../../../editor/sdk";
 import { defaultModelAnimationSettings, modelAnimationToJson, type ModelAnimationSettings } from "../../../../engine/animation/import/clips";
-import type { ModelAnimation } from "../../../../engine/scene/models";
+import type { ModelAnimation } from "../../../../engine/models";
 
 /** The draft's animation section, with the defaults when it has none. */
 export const animationOf = (draft: ImportSettingsViewProps["draft"]): ModelAnimationSettings => draft.animation ?? defaultModelAnimationSettings();

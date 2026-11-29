@@ -1,6 +1,6 @@
 /**
  * Internal (ADR 0351 §2, A1): encoding settings read and written — a sidecar's `encoding` block (`myco.import@1`,
- * `importSettings.ts` calls these) and `audio.json`'s `encoding` section (`project/format.ts` calls these).
+ * registered with `scene/importSettings.ts`, ADR 0504) and `audio.json`'s `encoding` section (`project/format.ts` calls these).
  *
  * Parses are lenient (ADR 0306): unknown keys, bad values and unknown platforms are skipped with one problem line each,
  * numbers out of range are clamped with one; parses never throw. Profile names that match no profile are kept (so a
@@ -9,7 +9,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import type { ImportPlatform } from "../../scene/importSettings";
+import { registerImportSection, type ImportPlatform } from "../../scene/importSettings";
 import { LenientReader } from "../../core/lenientRead";
 import { ENCODING_LIMITS, ENCODING_PLATFORMS } from "./defaults";
 import {
@@ -249,3 +249,11 @@ export function encodingConfigToJson(config: EncodingConfig): Record<string, unk
   if (Object.keys(budgets).length > 0) out.budgets = budgets;
   return out;
 }
+
+// The sidecar's `encoding` section (ADR 0351 §2, 0504).
+declare module "../../scene/importSettings" {
+  interface ImportSectionTypes {
+    encoding: SidecarEncoding;
+  }
+}
+registerImportSection("encoding", { parse: parseSidecarEncoding, toJson: sidecarEncodingToJson });

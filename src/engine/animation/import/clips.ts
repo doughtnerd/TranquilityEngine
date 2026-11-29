@@ -39,6 +39,7 @@ import { compact, isFiniteNumber, LenientReader, limited, type JsonRecord } from
 import { parseTracks, trackToJson, TRACK_LIMITS, type EventKey, type MarkerKey, type QuatKey, type RangeKey, type Track, type Vec3Key } from "../tracks";
 import type { ImportedTake } from "./channels";
 import { readCompressionLevel, type CompressionLevel } from "../compile/settings";
+import { registerImportSection } from "../../scene/importSettings";
 
 /** @internal Limits of the section, declared once (ADR 0306). */
 export const ANIMATION_IMPORT_LIMITS = Object.freeze({ takes: 1024, clipsPerTake: 256, boneMap: 1024, error: 1000, maxRate: TRACK_LIMITS.maxRate });
@@ -345,3 +346,17 @@ export function clipsFromTakes(takes: readonly ImportedTake[], settings: ModelAn
   }
   return out;
 }
+
+// A model sidecar's `animation` section (ADR 0371, 0504): absent when every value is the default.
+declare module "../../scene/importSettings" {
+  interface ImportSectionTypes {
+    animation: ModelAnimationSettings;
+  }
+}
+registerImportSection("animation", {
+  parse: (raw, where, problems) => {
+    const animation = parseModelAnimation(raw, where, problems);
+    return modelAnimationToJson(animation) ? animation : null;
+  },
+  toJson: modelAnimationToJson,
+});

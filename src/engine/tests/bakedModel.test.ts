@@ -2,9 +2,10 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets } from "../index";
-import { BAKED_SUFFIX, decodeBakedModel } from "../scene/bakedModel";
+import { BAKED_SUFFIX, decodeBakedModel } from "../models/bakedModel";
 import { defaultImportSettings } from "../scene/importSettings";
-import { bakeModelFile, loadMeshes } from "../scene/models";
+import { loadMeshes } from "../scene/models";
+import { bakeModelFile } from "../models";
 
 const sample = (p: string) => readFileSync(new URL(`../../../samples/playground3d/${p}`, import.meta.url));
 const dataUrl = (bytes: Uint8Array | Buffer) => `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}`;

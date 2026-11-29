@@ -9,6 +9,7 @@
  * Pure; no plugin, no DOM.
  */
 import { formatProblem } from "../../scene/formatHeader";
+import { registerImportSection } from "../../scene/importSettings";
 import { fnv1aUtf16, hex32 } from "../../core/hash";
 import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
 import { deepEqual } from "../../core/deepEqual";
@@ -604,3 +605,11 @@ export function forkSample(parent: string, source: string, parentEdits: SampleEd
     : { kind: "fork", parent, mode, pinnedHash: sampleEditsHash(parentEdits) };
   return { format: SAMPLE_FORMAT, source, range: null, lineage, sample: copy };
 }
+
+// The sidecar's `sample` section (ADR 0342, 0504).
+declare module "../../scene/importSettings" {
+  interface ImportSectionTypes {
+    sample: SampleEdits;
+  }
+}
+registerImportSection("sample", { parse: parseSampleEdits, toJson: sampleEditsToJson });

@@ -27,8 +27,9 @@
  *
  * A file of another version (older or newer) is refused, and the model loads from its file instead.
  */
-import type { ImportSettings } from "./importSettings";
-import { LAYER_MAP_KEYS, type MeshData, type ModelAnimation, type ModelData, type ModelMesh, type ModelNode, type NodePose, type SurfaceInfo, type TextureInfo } from "./models";
+import type { ImportSettings } from "../scene/importSettings";
+import { LAYER_MAP_KEYS, type MeshData, type ModelData, type ModelMesh, type ModelNode, type NodePose, type SurfaceInfo, type TextureInfo } from "../scene/models";
+import type { ModelAnimation } from "./types";
 import { modelAnimationToJson, type ImportedClip } from "../animation/import/clips";
 import type { ImportedBone, MeshSkin, MorphTargetData } from "../animation/import/skeleton";
 import { animSourceToJson, parseAnimSource } from "../animation/animSource";

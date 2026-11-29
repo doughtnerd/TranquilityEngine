@@ -2,7 +2,7 @@
  * Flipbooks (ADR 0371 "Sprites and 2D"): an image sidecar's `flipbooks.<name>` is a clip `image.png#Flip/<name>`, one
  * `discrete` track writing `engine.SpriteRenderer` `sprite` on the Animator's own node: slice `i` from `i / fps`
  * seconds, for `slices.length / fps` seconds, looping as the flipbook says. The image's sub-assets follow the model's
- * (`model.glb#Anim/<name>`, `scene/models.ts`): a sub-asset name says what field kinds it satisfies, an image lists its
+ * (`model.glb#Anim/<name>`, `models/animation.ts`): a sub-asset name says what field kinds it satisfies, an image lists its
  * flipbooks, and a reference resolves to the flipbook's clip.
  *
  * Internal: not public API.

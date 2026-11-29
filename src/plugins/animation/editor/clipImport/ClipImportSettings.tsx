@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { Chip, LargePreview, editor, type ImportSettingsViewProps } from "../../../../editor/sdk";
 import { ROOT_MOTION_AXES, type AnimSource } from "../../../../engine/animation/animSource";
-import type { ModelAnimation } from "../../../../engine/scene/models";
+import type { ModelAnimation } from "../../../../engine/models";
 import { loadModel } from "../../../../engine/scene/models";
 import { clipCompileService } from "../compile/register";
 import { PosedClipPreview, previewClipOfSource } from "../scene/posedPreview";

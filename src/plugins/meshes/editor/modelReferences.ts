@@ -4,7 +4,7 @@
 // once; `read` resolves them against the file's folder, `rewrite` splices new relative paths into the same places,
 // so the rest of the file (layout, comments, options) is kept byte for byte. A binary .glb or .fbx isn't read.
 import type { AssetReferences, ReferenceMoves } from "../../../editor/sdk";
-import { isTextureMapStatement, readTextureMap, wavefrontStatements } from "../../../engine/scene/wavefront";
+import { isTextureMapStatement, readTextureMap, wavefrontStatements } from "../../../engine/models/wavefront";
 import { resolveRelative } from "../../../engine/core/projectPath";
 import { isRelativeReference, relativePath } from "./relativePaths";
 
@@ -24,7 +24,7 @@ interface ReferenceFormat {
 /**
  * An .obj's material libraries (every file of every `mtllib`) and an .mtl's texture maps (`map_Kd`, `bump`…, the one
  * file after the statement's options), read as the Wavefront specifications define them (ADR 0394), the same reading
- * the model loader uses (`engine/scene/wavefront.ts`). A file name is one word: the format has no quoting.
+ * the model loader uses (`engine/models/wavefront.ts`). A file name is one word: the format has no quoting.
  */
 const wavefront: ReferenceFormat = {
   tokens(text) {

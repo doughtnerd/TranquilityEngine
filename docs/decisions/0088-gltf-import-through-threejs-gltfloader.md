@@ -1,6 +1,6 @@
 # 0088. glTF 2.0 models import through three.js's GLTFLoader, baked into model space like OBJ and FBX, with the file's node tree kept for the editor
 
-- **Status:** Proposed, amended by 0371 (skins, animations, morph targets and `KHR_animation_pointer` are imported)
+- **Status:** Proposed, amended by 0371 (skins, animations, morph targets and `KHR_animation_pointer` are imported), amended by 0504 (the loaders moved from `scene/` to the model import pipeline, `engine/models/`)
 - **Date:** 2026-11-07
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
