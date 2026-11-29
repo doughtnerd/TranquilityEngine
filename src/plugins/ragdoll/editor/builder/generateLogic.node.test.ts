@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { Assets } from "../../../../engine/scene/Assets";
 import { readSkeletonInfo } from "../../../animation/runtime/assetInfo";
-import { HUMANOID_ROLES } from "../../../animation/runtime/core/boneMap";
+import { HUMANOID_ROLES } from "../../../../engine/animation/humanoidRoles";
 import { loadAnimationCompiler } from "../../../animation/editor/compile/compiler";
 import type { RagdollBone } from "../../runtime/Ragdoll";
 import { boneProblem } from "./ragdollLogic";
