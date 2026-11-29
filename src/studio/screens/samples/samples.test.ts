@@ -11,7 +11,7 @@ import {
   setRoot, setTempo, setTrim, slideLoop, snip, snippets, tapeSnippet, toggleSnippet, updateLoop, updateMarker, type SampleEdit,
 } from "./sampleEditing";
 import { applyMerge, changedCount, detachAll, loopDiff, markerDiff, mergeRows, revertLoop, revertMarker, summarizeMerge, writeSummary, wroteText } from "./sampleFile";
-import { allSamples, audioFolders, cleanFolderName, cleanPath, fileChip, folderChoices, libraryTree, metaLine, moveUpPlan, sampleName, searchSamples, shortLength, usesOf } from "./sampleLibrary";
+import { allSamples, audioFolders, cleanFolderName, cleanPath, dropFolderFor, fileChip, folderChoices, folderCrumbs, libraryTree, metaLine, moveUpPlan, renamedSample, renameSelection, sampleName, searchSamples, shortLength, usesOf } from "./sampleLibrary";
 import { editedLength, inClosedGap, toSource, toView } from "./sampleTime";
 import {
   fitToSource, landmarks, liveSelection, loopLabel, loopRegions, MARKER_PRESETS, markerColour, nextMarker, shortSeconds, musicalSpans, outlineGroups, packMarkerRows, parseSelection, parseSnapStep, regionAt, sampleWarnings, selectionKey, selectionSpan,
@@ -462,6 +462,28 @@ describe("import plan", () => {
 describe("library", () => {
   const files = ["audio/sfx/door.wav", "audio/sfx/door.wav.meta.json", "audio/music/hook.ogg", "audio/sfx/door_fork.sample.json", "scenes/main.scene.json", "a.wav"];
   const folders = ["audio", "audio/sfx", "audio/music", "scenes", "empty"];
+  it("renames a sample keeping its extension, selecting the name without it", () => {
+    expect(renameSelection("audio/sfx/door.wav")).toBe(4);
+    expect(renameSelection("audio/sfx/door_fork.sample.json")).toBe(9);
+    expect(renameSelection("noext")).toBe(5);
+    expect(renamedSample("audio/sfx/door.wav", "gate")).toEqual({ name: "gate.wav", to: "audio/sfx/gate.wav" });
+    expect(renamedSample("audio/sfx/door.wav", "gate.WAV")).toEqual({ name: "gate.WAV", to: "audio/sfx/gate.WAV" });
+    expect(renamedSample("door_fork.sample.json", "fork2")).toEqual({ name: "fork2.sample.json", to: "fork2.sample.json" });
+    expect(renamedSample("audio/sfx/door.wav", "door")).toBeNull();
+  });
+
+  it("drops a dragged row only where it moves, never into itself", () => {
+    expect(dropFolderFor("audio/sfx/door.wav", "audio/music")).toBe("audio/music");
+    expect(dropFolderFor("audio/sfx/door.wav", "")).toBe("");
+    expect(dropFolderFor("audio/sfx/door.wav", "audio/sfx")).toBeNull(); // where it is
+    expect(dropFolderFor("audio", "audio/sfx")).toBeNull(); // inside itself
+    expect(dropFolderFor("audio", "audio")).toBeNull();
+    expect(dropFolderFor("a.wav", "")).toBeNull();
+    expect(dropFolderFor("a.wav", null)).toBeNull();
+    expect(folderCrumbs("audio/sfx")).toBe("audio › sfx");
+    expect(folderCrumbs("", "top level")).toBe("top level");
+  });
+
   it("builds the tree of folders holding samples, and empty folders", () => {
     const t = libraryTree(files, folders);
     expect(t.samples).toEqual(["a.wav"]);
