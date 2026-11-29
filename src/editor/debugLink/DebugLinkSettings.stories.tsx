@@ -14,7 +14,7 @@ function Demo(props: { unavailable?: boolean; initial?: Partial<DebugLinkPrefere
   return (
     <div class="settings-dialog" style={{ width: "520px" }}>
       <DebugLinkFields value={value} listen={listen} onChange={setValue} />
-      <output aria-label="Stored">{JSON.stringify(value)}</output>
+      <span aria-label="Stored">{JSON.stringify(value)}</span>
     </div>
   );
 }
@@ -44,11 +44,11 @@ export const Default: Story = {
       const port = c.getByLabelText<HTMLInputElement>("Debug link port");
       await userEvent.clear(port);
       await userEvent.type(port, "8123");
-      port.blur();
+      await userEvent.tab(); // leaving the field commits it
       expect(c.getByLabelText("Stored").textContent).toContain('"port":8123');
       await userEvent.clear(port);
       await userEvent.type(port, "80");
-      port.blur();
+      await userEvent.tab(); // leaving the field commits it
       expect(c.getByLabelText("Stored").textContent).toContain('"port":7790');
     });
     await step("empty: no rendezvous and no ICE servers", async () => {
@@ -71,7 +71,7 @@ export const RendezvousFilled: Story = {
     await step("a ws:// rendezvous is kept", async () => {
       const rendezvous = c.getByLabelText<HTMLInputElement>("Rendezvous URL");
       await userEvent.type(rendezvous, "ws://rv.example.org:7800/myco-rendezvous");
-      rendezvous.blur();
+      await userEvent.tab(); // leaving the field commits it
       expect(c.getByLabelText("Stored").textContent).toContain('"rendezvous":"ws://rv.example.org:7800/myco-rendezvous"');
       expect(c.queryByText(/isn't a ws:\/\/ or wss:\/\/ address/)).toBeNull();
     });
@@ -84,7 +84,7 @@ export const RendezvousInvalid: Story = {
     await step("an http:// address is dropped to empty, with a note", async () => {
       const rendezvous = c.getByLabelText<HTMLInputElement>("Rendezvous URL");
       await userEvent.type(rendezvous, "https://rv.example.org");
-      rendezvous.blur();
+      await userEvent.tab(); // leaving the field commits it
       expect(rendezvous).toHaveValue("");
       expect(c.getByLabelText("Stored").textContent).toContain('"rendezvous":""');
       expect(c.getByText(/"https:\/\/rv\.example\.org" isn't a ws:\/\/ or wss:\/\/ address, so it was dropped\./)).toBeInTheDocument();
@@ -98,7 +98,7 @@ export const IceServersFilled: Story = {
     await step("STUN and TURN lines are kept, one per entry", async () => {
       const ice = c.getByLabelText<HTMLTextAreaElement>("ICE servers");
       await userEvent.type(ice, "stun:stun.example.org:3478{enter}turns:turn.example.org:5349");
-      ice.blur();
+      await userEvent.tab(); // leaving the field commits it
       expect(c.getByLabelText("Stored").textContent).toContain('"iceServers":["stun:stun.example.org:3478","turns:turn.example.org:5349"]');
       expect(c.queryByText(/a stun:, turn: or turns: address/)).toBeNull();
     });
@@ -111,7 +111,7 @@ export const IceServersInvalid: Story = {
     await step("a line that isn't STUN or TURN is dropped, the others kept", async () => {
       const ice = c.getByLabelText<HTMLTextAreaElement>("ICE servers");
       await userEvent.type(ice, "stun:stun.example.org:3478{enter}https://bad.example.org");
-      ice.blur();
+      await userEvent.tab(); // leaving the field commits it
       expect(c.getByLabelText("Stored").textContent).toContain('"iceServers":["stun:stun.example.org:3478"]');
       expect(ice).toHaveValue("stun:stun.example.org:3478");
       expect(c.getByText(/One line isn't a stun:, turn: or turns: address, so it was dropped\./)).toBeInTheDocument();
