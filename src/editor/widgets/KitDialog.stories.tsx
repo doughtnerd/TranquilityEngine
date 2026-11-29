@@ -6,7 +6,7 @@ import { useState } from "preact/hooks";
 import { expect, userEvent, within } from "storybook/test";
 import { InfoTip } from "./InfoTip";
 import { KitDialog } from "./KitDialog";
-import { Section } from "./PanelFields";
+import { Section } from "../ui/PanelFields";
 
 const meta: Meta = { title: "Kit/KitDialog", component: KitDialog };
 export default meta;

@@ -3,7 +3,7 @@
 // held by the control's component across its re-renders (the writes re-render it mid-drag) and closed if it unmounts.
 // A field that reports `(value, drag)` (ADR 0282) instead, such as a colour picker's, goes through `follow` (ADR 0290).
 import { useEffect, useRef } from "preact/hooks";
-import { beginFieldDrag, type ComponentPlace, type FieldDrag } from "../componentField";
+import { beginFieldDrag, type ComponentPlace, type FieldDrag } from "./componentField";
 
 /** Pointer handlers to spread on the control, and `follow` for a field that reports its own drag. */
 export interface FieldDragHandlers {

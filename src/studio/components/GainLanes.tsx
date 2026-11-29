@@ -4,7 +4,7 @@
 import { NO_FLOOR, formatDb } from "../../engine/audio/dbText";
 import { gainBreakdown, laneBar, laneText, parentsText, totalText, type GainInputs } from "./gainLanesModel";
 import "./audioParts.css";
-import { EmptyState } from "../../editor/ui/EmptyState";
+import { EmptyState } from "../../editor/widgets/EmptyState";
 
 export interface GainLanesProps {
   readonly inputs: GainInputs;

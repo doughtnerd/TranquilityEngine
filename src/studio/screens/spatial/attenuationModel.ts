@@ -6,7 +6,7 @@
 // (dB) and spread (degrees), with Min and Max (keys between them stretch, ADR 0346).
 //
 // Pure: no DOM, no signals.
-import type { CurveEditorResult, CurveEditorSpec, CurveLane } from "../../../editor/ui/curves/curveEditorModel";
+import type { CurveEditorResult, CurveEditorSpec, CurveLane } from "../../../editor/widgets/curves/curveEditorModel";
 import { ATTENUATION_CURVES, ATTENUATION_FLOOR_DB, ATTENUATION_PRESETS, applyAttenuationPreset, defaultAttenuation } from "../../../engine/audio/attenuation/format";
 import type { Attenuation, AttenuationCurves, AttenuationPreset } from "../../../engine/audio/attenuation/types";
 import { ATTENUATION_SUFFIX } from "../../../engine/audio/attenuation/types";

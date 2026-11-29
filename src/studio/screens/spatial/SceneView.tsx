@@ -9,8 +9,8 @@
 // Rays run from the listener that hears the scene to each sound heard in place: solid when clear, dashed when occluded.
 import type { JSX } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { ContextMenu, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { HistoryPopover } from "../../../editor/ui/HistoryPopover";
+import { ContextMenu, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { HistoryPopover } from "../../../editor/historyPopover";
 import { Icon } from "../../components/Icon";
 import type { SceneBox, Vec3 } from "../../../engine/audio/spatial/testSceneTypes";
 import { dragSlabEdge, heightMarks, heightRange, heightTicks, inRange, inSlab, LISTENER_STEP, moveSlab, relativeHeight, shiftSpan, sideRange, slabRange, type HeightMark } from "./elevation";

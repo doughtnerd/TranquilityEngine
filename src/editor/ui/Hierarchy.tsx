@@ -2,7 +2,7 @@ import { sceneDisplayName } from "../projectPath";
 import { createContext } from "preact";
 import { useContext } from "preact/hooks";
 import { computed, signal, type Signal } from "@preact/signals";
-import { Panel, usePanelValue } from "./panel/Panel";
+import { Panel, usePanelValue } from "../widgets/panel/Panel";
 import { pathKey, type SceneDocument } from "../document";
 import { deleteSelected } from "../deleteSelection";
 import { renameNode } from "../nodeEdits";
@@ -27,8 +27,8 @@ import { startUIViewElementDrag, uiDropDescription, uiElementDrag } from "../uiE
 import "./hierarchy.css";
 import { liveInspecting } from "../runtimeInspect";
 import { RuntimeHierarchy, WorldPicker } from "./RuntimeHierarchy";
-import { TreeView, renameRow, type TreeRow, type TreeSelect } from "./TreeView";
-import { EmptyState } from "./EmptyState";
+import { TreeView, renameRow, type TreeRow, type TreeSelect } from "../widgets/TreeView";
+import { EmptyState } from "../widgets/EmptyState";
 
 /**
  * One Hierarchy panel's view state (ADR 0174): each copy of the panel has its own, so expanding a row or

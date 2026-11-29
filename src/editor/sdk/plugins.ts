@@ -5,7 +5,7 @@ import type { PluginManifest } from "../../plugins/manifest";
 import { orderPlugins } from "../../plugins/order";
 import type { PluginsView } from "../../plugins/pluginSet";
 import { assetActions, assetKinds, componentHeaderActions, componentNotes, componentWireframes, fieldAdornments, fieldChoices, fieldWriteInterceptors, hierarchyCreateEntries, idlePrefetches, nameReferences, nodeAssetDrops, assetNodesAugments, importSettingsSections, spriteEditorTools, panelExtensions, panels, playStatsCounters, playStatsTables, playToolbarItems, projectSettingsSections, sceneOpenMigrations, sceneToolbarItems, skeletonBones, viewportTools } from "./contributions";
-import { registerInspectorSection, type InspectorSectionOptions, type InspectorSectionProps } from "../ui/inspectorSections";
+import { registerInspectorSection, type InspectorSectionOptions, type InspectorSectionProps } from "../inspectorSections";
 import { componentEditToggle } from "../componentEditToggle";
 import type { LoadComponent } from "./contributions";
 import { checkSettingsSectionKeys } from "../projectSettingsModel";

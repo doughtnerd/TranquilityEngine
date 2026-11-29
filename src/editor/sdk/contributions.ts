@@ -3,7 +3,7 @@
 // is a registry; plugins add to them through `EditorPluginContext` so their entries are removed when
 // the plugin is.
 import type { FunctionComponent } from "preact";
-import type { SettingsDraft } from "../projectSettingsModel";
+import type { ProjectSettingsDraft as SettingsDraft } from "../../engine/core/settings";
 import type { EditorProject } from "../projects";
 import type { ReadonlySignal } from "@preact/signals";
 import { createRegistry } from "./registry";

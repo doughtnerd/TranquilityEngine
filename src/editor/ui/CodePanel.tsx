@@ -1,5 +1,5 @@
 import { errorStatus } from "../messages";
-import { Panel } from "./panel/Panel";
+import { Panel } from "../widgets/panel/Panel";
 import { effect } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type * as Monaco from "monaco-editor";
@@ -11,7 +11,7 @@ import { currentProject, scriptsVersion, status } from "../state";
 import { codeAppearance } from "../theme";
 import { isScriptPath } from "../projectPaths";
 import { confirmInEditor } from "./ConfirmDialog";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /**
  * The Code panel (ADR 0030): project scripts, JSON, JavaScript and TypeScript modules (such as

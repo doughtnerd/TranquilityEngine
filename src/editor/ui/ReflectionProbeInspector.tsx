@@ -3,7 +3,7 @@ import { useState } from "preact/hooks";
 import { bakeOpenSceneProbe } from "../probeBake";
 import { currentProject, type OpenScene } from "../state";
 import "./bake.css";
-import type { InspectorSectionProps } from "./inspectorSections";
+import type { InspectorSectionProps } from "../inspectorSections";
 
 function ReflectionProbeBake(props: { scene: OpenScene; nodeId: string }) {
   const { scene, nodeId } = props;

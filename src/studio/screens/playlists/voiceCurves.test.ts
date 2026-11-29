@@ -1,8 +1,8 @@
 // An entry's voice curves in the shared curve editor, through the model: the dialog an entry opens (a lane per target,
 // driven by voice time or a parameter) and its result written back as the entry's curves with one undo label.
 import { describe, expect, it } from "vitest";
-import { createDraft, draftResult, setLaneInput, withLane, type CurveDraft } from "../../../editor/ui/curves/curveEditorModel";
-import { setBy, setByMode, writeLayer } from "../../../editor/ui/curves/andByModel";
+import { createDraft, draftResult, setLaneInput, withLane, type CurveDraft } from "../../../editor/widgets/curves/curveEditorModel";
+import { setBy, setByMode, writeLayer } from "../../../editor/widgets/curves/andByModel";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import { curvesLabel, parameterInputs, parameterOfInput, setParameterHistogramSource } from "../curveInputs";
 import { applyVoiceCurveResult, voiceCurveDialog, type VoiceCurves } from "./voiceCurves";

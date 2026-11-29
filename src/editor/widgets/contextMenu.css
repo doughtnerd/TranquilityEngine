@@ -1,0 +1,18 @@
+/* The context menu look: ContextMenu, and the menus that borrow `.context-menu` (menu bar, dock menus, scene tabs). */
+.context-menu {
+  position: fixed;
+  z-index: 50;
+  min-width: 190px;
+  padding: 4px 0;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  box-shadow: 0 6px 18px var(--shadow);
+  max-height: calc(100vh - 8px);
+  overflow-y: auto;
+}
+.context-menu button { display: flex; justify-content: space-between; gap: 16px; width: 100%; border: none; border-radius: 0; background: none; padding: 3px 12px; text-align: left; font-size: var(--fs-md); }
+.context-menu button:hover:not(:disabled), .context-menu button:focus-visible { background: var(--selection); color: var(--selection-text); outline: none; box-shadow: none; }
+.context-menu button:disabled { color: var(--faint); cursor: default; }
+.context-key { color: var(--muted); font-size: var(--fs-sm); }
+.context-sep { height: 1px; margin: 4px 0; background: var(--border); }

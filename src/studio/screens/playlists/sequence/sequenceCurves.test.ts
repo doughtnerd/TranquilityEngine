@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ParameterDef } from "../../../../engine/audio/parameters";
-import { createDraft, draftResult, TIME_INPUT } from "../../../../editor/ui/curves/curveEditorModel";
-import { setBy, setByMode, writeLayer } from "../../../../editor/ui/curves/andByModel";
+import { createDraft, draftResult, TIME_INPUT } from "../../../../editor/widgets/curves/curveEditorModel";
+import { setBy, setByMode, writeLayer } from "../../../../editor/widgets/curves/andByModel";
 import { applyCurveResult, curveSpec } from "./sequenceCurves";
 import { fixtureSequence } from "./sequenceFixture";
 import { findClip } from "./sequenceModel";

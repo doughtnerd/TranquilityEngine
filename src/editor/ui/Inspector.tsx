@@ -1,10 +1,10 @@
-import { Panel } from "./panel/Panel";
+import { Panel } from "../widgets/panel/Panel";
 import { signal } from "@preact/signals";
 import { useMemo, useRef, useState } from "preact/hooks";
 import { GameObject } from "../../engine";
 import { listComponents, type ComponentInfo } from "../../engine/editor";
 import { pathKey, type NodePath } from "../document";
-import { MIXED } from "../fields/NumberInput";
+import { MIXED } from "../widgets/NumberInput";
 import {
   cleanTag,
   componentWorlds,
@@ -19,7 +19,7 @@ import {
   type WorldsSetting,
 } from "../inspectorEdits";
 import "./inspector-fields.css";
-import { useDraftText } from "./draftText";
+import { useDraftText } from "../widgets/draftText";
 import { FieldRows, TextInput } from "./fieldRows";
 import { documentFieldTarget } from "../fieldTarget";
 import {
@@ -42,7 +42,7 @@ import { AssetInspector } from "./AssetInspector";
 import { inspectorTarget } from "../inspectorTarget";
 import { listedFiles } from "../assetBrowser";
 import { inspectorFields } from "../fieldVisibility";
-import { InspectorSections } from "./inspectorSections";
+import { InspectorSections } from "../inspectorSections";
 import "./inspectorSections.builtin";
 import { addToPreload, preloadCandidates, removeFromPreload } from "../scenePreload";
 import { RuntimeInspector } from "./RuntimeInspector";
@@ -52,10 +52,10 @@ import { scriptFor } from "../code/codeState";
 import { applyPrefabOverrides, createPrefabFrom, nodeHeader, openPrefabOf, prefabActions, renameNode, renameNodeId, revertAllOverrides, revertNameAndActive, setNodesActive } from "../nodeEdits";
 import { currentProject, docVersion, scriptsVersion, status, type OpenScene } from "../state";
 import { componentHeaderActions, skeletonBones, type BoneInspectorProps, type ComponentHeaderActionContribution, type SkeletonBonesContribution } from "../sdk/contributions";
-import { lazyComponent, type LazyComponent } from "./lazy";
-import { usePopover } from "./popover";
+import { lazyComponent, type LazyComponent } from "../widgets/lazy";
+import { usePopover } from "../widgets/popover";
 import { editableNow, statusSentence, whyNotEdit } from "../editGate";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 import { assetRefTarget } from "../assetRefValues";
 
 /**

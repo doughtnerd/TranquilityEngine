@@ -5,7 +5,7 @@ import { readAsset } from "../../../../editor/assetDocuments";
 import { sidecarPath, type ImportSettings } from "../../../../engine/scene/importSettings";
 import { SIDECAR_KIND } from "../../samples/sampleSession";
 import type { EditorProject } from "../../../../editor/projects";
-import { Chip } from "../../../../editor/ui/Chip";
+import { Chip } from "../../../../editor/widgets/Chip";
 import { generatorIsEndless } from "../../../../engine/audio/generators/catalogue";
 import type { GeneratedProvenance as GeneratedBlock } from "../../../../engine/audio/generators/provenance";
 import type { GeneratorAsset, GeneratorBody } from "../../../../engine/audio/generators/types";

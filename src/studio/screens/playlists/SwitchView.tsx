@@ -11,7 +11,7 @@ import type { ChangeHow, ChangeRule, Entry, PlaylistBody } from "../../../engine
 import type { PlaylistLint } from "../../../engine/audio/playlist/lint";
 import { isLabelled, type ParameterDef } from "../../../engine/audio/parameters";
 import { defaultEntryUse } from "../../../engine/audio/playlist/format";
-import { ContextMenu, type MenuEntry } from "../../../editor/ui/ContextMenu";
+import { ContextMenu, type MenuEntry } from "../../../editor/widgets/ContextMenu";
 import { NumberBox, SelectBox } from "../../../editor/ui/PanelFields";
 import { Icon } from "../../components/Icon";
 import { TypeBadge } from "../../components/TypeBadge";
@@ -23,7 +23,7 @@ import { MiniPopover } from "./MiniPopover";
 import { ChangeExtras, changeText, unitOf } from "./ModeToolbar";
 import { addRule, changeLength, removeRule, setLabelEntry, setLabelGain, setRule } from "./playlistEdits";
 import { entryName, playlistTitle } from "./playlistPaths";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 
 export interface SwitchViewProps extends EntryListProps {
   /** The parameter's test value (a label's index), when one is set. */

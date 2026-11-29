@@ -8,7 +8,8 @@ import type { Curve } from "../../../engine/core/curve";
 import { CurveEditorDialog, type CurveEditorDialogProps } from "./CurveEditorDialog";
 import { CurveField } from "./CurveField";
 import { openCurveEditorDialog } from "./openCurveEditorDialog";
-import { activeHistory, usePanelHistory, type UndoHistory } from "../../activeHistory";
+import { activeHistory } from "../../activeHistory";
+import { usePanelHistory, type UndoHistory } from "../../panelHistory";
 import type { CurveLane } from "./curveEditorModel";
 
 const gain: CurveLane = { id: "gain", name: "Gain", unit: "dB", min: -48, max: 12, step: 0.5, color: 1, base: 0, curve: [[0, -48], [0.1, 0], [1.2, -3, "bezier", { in: [-0.3, 1], out: [0.3, -1] }], [2.4, -48]] };

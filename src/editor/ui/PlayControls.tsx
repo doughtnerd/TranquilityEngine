@@ -3,7 +3,7 @@ import { choosePlayLanguage, playLanguageChoices, playLanguageOf, previewLanguag
 import { currentProject, docVersion, playState } from "../state";
 import { PlayLanguageMenu } from "./PlayLanguageMenu";
 import { playToolbarItems, type PlayToolbarItemContribution } from "../sdk/contributions";
-import { lazyComponent, type LazyComponent } from "./lazy";
+import { lazyComponent, type LazyComponent } from "../widgets/lazy";
 import { PauseIcon, PlayIcon, StepIcon } from "./toolIcons";
 import "./playdebug.css";
 

@@ -4,8 +4,8 @@
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useMemo, useRef, useState } from "preact/hooks";
 import { expect, userEvent, within } from "storybook/test";
-import { usePanelHistory, type UndoHistory } from "../activeHistory";
-import { HistoryPopover } from "./HistoryPopover";
+import { usePanelHistory, type UndoHistory } from "./panelHistory";
+import { HistoryPopover } from "./historyPopover";
 
 const T0 = Date.now() - 60_000;
 const STATES = [

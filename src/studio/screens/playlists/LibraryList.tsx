@@ -6,7 +6,7 @@
 // Shift-click selects a range. A view over props.
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ContextMenu, SEPARATOR } from "../../../editor/ui/ContextMenu";
+import { ContextMenu, SEPARATOR } from "../../../editor/widgets/ContextMenu";
 import type { PeakMips } from "../../../plugins/audio/editor/music/peaksMip";
 import { envelopeRuns, waveColumns } from "../../components/waveformModel";
 import { Icon } from "../../components/Icon";
@@ -14,7 +14,7 @@ import { secondsText } from "./entryRowModel";
 import { COLLAPSE_GLYPH, Glyph } from "./glyphs";
 import { createPlaylistLabel, libraryClick, libraryGroups, menuTargets, sampleDragText, type LibrarySelection } from "./libraryModel";
 import { playlistTitle } from "./playlistPaths";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 
 /** What a thumbnail knows of a sample (null fields until its peaks are read). */
 export interface SampleFacts {

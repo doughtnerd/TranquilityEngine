@@ -2,7 +2,7 @@
 // degrees or as raw x, y, z, w, one box per axis. Axes that differ across the selection show a dash.
 import { signal } from "@preact/signals";
 import { Quaternion } from "../../engine";
-import { NumberInput } from "./NumberInput";
+import { NumberInput } from "../widgets/NumberInput";
 import { nextRotationView, rotationAxes, rotationCodec, withRotationAxis, type RotationView } from "./rotationCodec";
 import "./rotation-field.css";
 

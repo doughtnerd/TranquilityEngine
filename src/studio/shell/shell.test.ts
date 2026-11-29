@@ -1,6 +1,6 @@
 // The Studio shell's rules: the seven screens, the router and its hash, the keymap's scopes and preferences.
 import { describe, expect, it, vi } from "vitest";
-import type { KeyEventLike } from "../../editor/ui/keyCombo";
+import type { KeyEventLike } from "../../editor/widgets/keyCombo";
 import { startRequest } from "../boot/startQuery";
 import { studioUrl } from "../../editor/studioAssets";
 import { createKeymap, panelScopesOf, type KeyContext } from "./keymap";

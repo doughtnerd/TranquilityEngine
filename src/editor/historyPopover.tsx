@@ -6,14 +6,14 @@
 // doesn't trap it. An app with its own icon set gives the buttons their glyphs through `HistoryIcons`.
 import { createContext, type ComponentChildren } from "preact";
 import { useContext, useRef, useState } from "preact/hooks";
-import { activeHistory, redo, undo, type ActiveHistory } from "../activeHistory";
-import { docVersion } from "../state";
-import { FloatingPortal } from "./FloatingPortal";
+import { activeHistory, redo, undo, type ActiveHistory } from "./activeHistory";
+import { docVersion } from "./state";
+import { FloatingPortal } from "./widgets/FloatingPortal";
 import { historyPopoverText } from "./historyPopoverModel";
-import { isMacPlatform } from "./keyCombo";
-import { usePopover } from "./popover";
-import { UndoTree } from "./undoTree/UndoTree";
-import "./kit.css";
+import { isMacPlatform } from "./widgets/keyCombo";
+import { usePopover } from "./widgets/popover";
+import { UndoTree } from "./widgets/undoTree/UndoTree";
+import "./widgets/kit.css";
 
 export interface HistoryPopoverProps {
   /** What the heading says with no active history (default "Nothing here to undo"). */

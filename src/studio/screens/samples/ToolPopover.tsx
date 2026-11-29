@@ -5,8 +5,8 @@
 // S-03) and keeps the sample's history active while it's used.
 import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
-import { usePopover } from "../../../editor/ui/popover";
-import { FloatingPortal } from "../../../editor/ui/FloatingPortal";
+import { usePopover } from "../../../editor/widgets/popover";
+import { FloatingPortal } from "../../../editor/widgets/FloatingPortal";
 import { SampleIcon, type SampleIconName } from "./sampleIcons";
 
 export interface ToolPopoverProps {

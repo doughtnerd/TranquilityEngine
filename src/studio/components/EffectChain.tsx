@@ -6,16 +6,16 @@
 import { useRef, useState } from "preact/hooks";
 import { allowedAt, effectSpec } from "../../engine/audio/effects/catalogue";
 import type { Effect, EffectLevel, EffectType } from "../../engine/audio/effects/types";
-import { ContextMenu } from "../../editor/ui/ContextMenu";
-import { InfoTip } from "../../editor/ui/InfoTip";
-import { SEPARATOR, type MenuEntry } from "../../editor/ui/contextMenuModel";
+import { ContextMenu } from "../../editor/widgets/ContextMenu";
+import { InfoTip } from "../../editor/widgets/InfoTip";
+import { SEPARATOR, type MenuEntry } from "../../editor/widgets/contextMenuModel";
 import type { AudioPluginDebug } from "../../plugins/audio/runtime/debugTypes";
 import { addEffect, effectMenuGroups, moveEffect, nextEffectId, removeEffect, setEffectKey, setEffectOn, setEffectParam, type EditResult, type EffectMenuItem } from "./effectChainModel";
 import { EffectCard } from "./EffectCard";
 import { Icon } from "./Icon";
 import { resetPluginEffect, usePluginHealth } from "./EffectChainHealth";
 import "./audioParts.css";
-import { EmptyState } from "../../editor/ui/EmptyState";
+import { EmptyState } from "../../editor/widgets/EmptyState";
 
 export interface EffectChainProps {
   readonly effects: readonly Effect[];

@@ -8,7 +8,7 @@
 // layouts wrap it in `.studio-fieldrow`. Values are reported as `onValue(v, drag)` (ADR 0282): drag true while the
 // label scrubs, then the last value with false on release; a typed value or a key step reports once with false.
 import { useRef, useState } from "preact/hooks";
-import type { ValueReport } from "../../editor/ui/valueControls";
+import type { ValueReport } from "../../editor/widgets/valueControls";
 import { useLabelScrub } from "./labelScrub";
 import { numberText, parseNumber, stepNumber } from "./numberFieldModel";
 import { SCRUB_TOOLTIP, scrubNumber, type ScrubMods } from "./scrubModel";

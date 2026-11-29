@@ -2,11 +2,11 @@
 // and every plugin editor. It is given the slot's field kinds (the names asset kinds declare in `referencedAs`, ADR
 // 0131, 0143) and lists what fits from the open project, which it follows; `assetChoices` decides the entries, their
 // labels, the stored form (`asset:` or the bare path) and how a value that isn't offered shows (missing or not).
-import type { AssetFieldKind } from "../../engine/core/registry";
-import { assetChoices, type AssetStoredForm } from "../assetFieldKinds";
-import { assetRefTarget } from "../assetRefValues";
-import { MIXED } from "../fields/NumberInput";
-import { currentProject, docVersion } from "../state";
+import type { AssetFieldKind } from "../engine/core/registry";
+import { assetChoices, type AssetStoredForm } from "./assetFieldKinds";
+import { assetRefTarget } from "./assetRefValues";
+import { MIXED } from "./widgets/NumberInput";
+import { currentProject, docVersion } from "./state";
 
 export interface AssetPickerProps {
   /** The stored reference: `asset:<path>`, a bare path, `builtin:<name>`, or "" for none. Any reference form reads. */

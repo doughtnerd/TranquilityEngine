@@ -4,8 +4,8 @@
 // layout's saved versions. `layoutHistory` (historyLayout.ts) does the layout.
 import type { ComponentChildren } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { layoutHistory, relativeTime } from "../../historyLayout";
-import "../history.css";
+import { layoutHistory, relativeTime } from "./historyLayout";
+import "./undoTree.css";
 
 const ROW = 22;
 const COL = 16;

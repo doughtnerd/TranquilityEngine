@@ -7,8 +7,8 @@
 // Colours are CSS colour strings: a preset may be a theme token (`var(--accent)`), so Appearance themes it; custom and
 // saved colours are "#rrggbb". The owner keeps the saved palette (one per project) and hands it in.
 import { useRef, useState } from "preact/hooks";
-import { FloatingPortal } from "../../editor/ui/FloatingPortal";
-import { usePopover } from "../../editor/ui/popover";
+import { FloatingPortal } from "../../editor/widgets/FloatingPortal";
+import { usePopover } from "../../editor/widgets/popover";
 import { opaqueHex } from "../../engine/core/colorSpace";
 import { hexToHsv, hsvToHex, hueKey, removeColour, saveColour, svKey, type Hsv } from "./colourPickerModel";
 import "./formControls.css";

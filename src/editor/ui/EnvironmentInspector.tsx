@@ -5,7 +5,7 @@ import { assetKind } from "../assetBrowser";
 import { registeredKind } from "../assetKindLookup";
 import { assetRefTarget } from "../assetReferences";
 import { currentProject } from "../state";
-import { sectionField, type InspectorSectionProps } from "./inspectorSections";
+import { sectionField, type InspectorSectionProps } from "../inspectorSections";
 
 export function EnvironmentSection({ info }: InspectorSectionProps) {
   const path = assetRefTarget(String(sectionField(info, "map") ?? ""));

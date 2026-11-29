@@ -5,8 +5,8 @@
 // and the undo label an Apply commits.
 // Pure, apart from the histogram source a take registers.
 import { isLabelled, parameterRange, type ParameterDef } from "../../engine/audio/parameters";
-import type { CurveInput } from "../../editor/ui/curves/curveEditorModel";
-import type { LaneBy, SecondInput } from "../../editor/ui/curves/andByModel";
+import type { CurveInput } from "../../editor/widgets/curves/curveEditorModel";
+import type { LaneBy, SecondInput } from "../../editor/widgets/curves/andByModel";
 import type { CurveBy } from "../../engine/audio/curveBy";
 
 const PREFIX = "param:";

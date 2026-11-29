@@ -5,7 +5,7 @@
 // `*.audioscene.json` (`settings.occlusion.curves`).
 //
 // Pure: no DOM, no signals.
-import type { CurveEditorResult, CurveEditorSpec, CurveLane } from "../../../editor/ui/curves/curveEditorModel";
+import type { CurveEditorResult, CurveEditorSpec, CurveLane } from "../../../editor/widgets/curves/curveEditorModel";
 import { formatDb } from "../../../engine/audio/dbText";
 import { OCCLUSION_CURVE_LIMITS, occlusionCutoffHz, occlusionVolumeDb, type OcclusionCurves } from "../../../engine/audio/occlusionCurves";
 import type { OccluderMaterial } from "../../../engine/audio/occlusionMaterials";

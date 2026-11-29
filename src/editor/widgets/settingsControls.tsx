@@ -1,9 +1,9 @@
 // Controls the Project and Worlds panels share, and plugins' sections too (ADR 0133, 0147): a labelled row,
 // a list of problems, an editable list of names, and text and number fields that commit on Enter or blur.
 import type { ComponentChildren } from "preact";
-import type { SettingsProblem } from "../projectSettingsModel";
+import type { SettingsIssue as SettingsProblem } from "../../engine/core/settings";
 import { useDraftText } from "./draftText";
-import "./worlds.css"; // NumberField's worlds-number and worlds-hint
+import "./settingsControls.css";
 
 export function ProblemList(props: { list: readonly string[]; label: string; warning?: boolean }) {
   return (

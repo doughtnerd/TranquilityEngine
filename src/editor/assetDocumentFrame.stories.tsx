@@ -5,9 +5,9 @@
 // problems list and the read-only notice.
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import { activeHistory, assetKinds, editor, openAssetDocument, type AssetKindContribution } from "../sdk";
-import { fileJson, storyProject, withEditor, type EditorStoryParameters } from "../stories/editorStory";
-import { AssetDocumentFrame } from "./AssetDocumentFrame";
+import { activeHistory, assetKinds, editor, openAssetDocument, type AssetKindContribution } from "./sdk";
+import { fileJson, storyProject, withEditor, type EditorStoryParameters } from "./stories/editorStory";
+import { AssetDocumentFrame } from "./assetDocumentFrame";
 
 interface Counter {
   n: number;

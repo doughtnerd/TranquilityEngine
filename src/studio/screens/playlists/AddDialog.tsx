@@ -4,7 +4,7 @@
 // playlists, items that would make a cycle listed but disabled with why. Double-click adds one at once; Enter adds the
 // picked ones (arrow keys move through the list, Space picks); Escape closes. A view over the list model (`addDialogModel.ts`).
 import { useEffect, useRef, useState } from "preact/hooks";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { TypeBadge } from "../../components/TypeBadge";
 import { filterCounts, filterItems, pickRange, togglePick, type AddFilter, type AddItem } from "./addDialogModel";
 import { GeneratorBadge } from "./generator/GeneratorParts";

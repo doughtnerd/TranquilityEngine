@@ -3,8 +3,8 @@
 // sample. Each review is a pure view over its props; `SampleDialogs` wires them to the open sample.
 import { useState } from "preact/hooks";
 import { currentProject, status } from "../../../editor/state";
-import { KitDialog } from "../../../editor/ui/KitDialog";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { KitDialog } from "../../../editor/widgets/KitDialog";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { FolderCombo } from "./FolderCombo";
 import { toasts } from "../../shell/studioServices";
 import { ImportDialog } from "./ImportDialog";

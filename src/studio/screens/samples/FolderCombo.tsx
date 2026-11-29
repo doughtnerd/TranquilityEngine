@@ -4,8 +4,8 @@
 // paths ("Vehicles › HoverBike") and offers + New folder "…" when nothing matches exactly; Enter picks the first match
 // or makes the new folder. ↑ ↓ move, Escape closes.
 import { useRef, useState } from "preact/hooks";
-import { FloatingPortal } from "../../../editor/ui/FloatingPortal";
-import { usePopover } from "../../../editor/ui/popover";
+import { FloatingPortal } from "../../../editor/widgets/FloatingPortal";
+import { usePopover } from "../../../editor/widgets/popover";
 import { Icon } from "../../components/Icon";
 import { SampleIcon } from "./sampleIcons";
 import { folderChoices } from "./sampleLibrary";

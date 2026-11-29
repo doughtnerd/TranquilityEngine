@@ -12,7 +12,7 @@
 import { Color } from "../../engine";
 import { parseHex } from "../../engine/core/colorSpace";
 import { hexWithAlpha } from "../colorMath";
-import { MIXED } from "../fields/NumberInput";
+import { MIXED } from "./NumberInput";
 import "./valueControls.css";
 
 /** How a control reports a value: `drag` while a gesture is under way, false for the value that closes it (see the file comment). */

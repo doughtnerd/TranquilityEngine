@@ -5,10 +5,10 @@
 // headers fold with a caret, and Collapse all folds every group. Clicking a row selects it, Enter or a double-click
 // also moves the playhead there; right-click (or Shift+F10) opens its menu.
 import { useState } from "preact/hooks";
-import { Chip } from "../../../editor/ui/Chip";
-import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { Panel } from "../../../editor/ui/panel/Panel";
+import { Chip } from "../../../editor/widgets/Chip";
+import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { Panel } from "../../../editor/widgets/panel/Panel";
 import { Icon } from "../../components/Icon";
 import { formatTime, type TimeContext } from "../../components/timeRulerModel";
 import * as act from "./sampleActions";

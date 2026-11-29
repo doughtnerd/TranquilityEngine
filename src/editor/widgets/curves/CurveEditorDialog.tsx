@@ -5,7 +5,7 @@
 import type { Signal } from "@preact/signals";
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { CurveKey } from "../../../engine/core/curve";
-import { usePanelHistory, type UndoHistory } from "../../activeHistory";
+import { usePanelHistory, type UndoHistory } from "../../panelHistory";
 import { editorFocus } from "../../windows/editorFocus";
 import { EditHistory } from "../../editHistory";
 import { persisted } from "../../preferences";

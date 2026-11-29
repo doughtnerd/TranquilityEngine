@@ -3,7 +3,7 @@
 import type { VNode } from "preact";
 import { describe, expect, it } from "vitest";
 import { Quaternion } from "../../engine";
-import { NumberInput } from "./NumberInput";
+import { NumberInput } from "../widgets/NumberInput";
 import { RotationField } from "./RotationField";
 import { nextRotationView, quaternionJSON, rotationCodec, rotationFrom, withRotationAxis } from "./rotationCodec";
 

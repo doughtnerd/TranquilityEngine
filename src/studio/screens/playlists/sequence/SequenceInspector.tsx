@@ -24,7 +24,7 @@ import type { PlaylistLint } from "../../../../engine/audio/playlist/lint";
 import type { Automation, LoopBehaviour, PlaylistBody, SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { evalCurve } from "../../../../engine/core/curve";
 import { evalCurveBy, secondValueOf } from "../../../../engine/audio/curveBy";
-import { SegmentedControl } from "../../../../editor/ui/SegmentedControl";
+import { SegmentedControl } from "../../../../editor/widgets/SegmentedControl";
 import { FieldRow, SelectBox, Section } from "../../../../editor/ui/PanelFields";
 import { accept, type EditResult } from "../../../../editor/sdk/editResult";
 import { Checkbox } from "../../../components/Checkbox";
@@ -54,7 +54,7 @@ import { clipName } from "./TimelineClip";
 import { TimecodeField } from "./TimecodeField";
 import { loopName } from "./timelineOverlays";
 import "./sequence.css";
-import { EmptyState } from "../../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../../editor/widgets/EmptyState";
 
 export interface SequenceInspectorProps {
   readonly body: PlaylistBody;

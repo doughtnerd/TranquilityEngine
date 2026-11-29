@@ -8,7 +8,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { KIND_TEXT, START_VIEW, chainKey, chainText, chainWheel, fitView, panBy, shouldStack, worstSeverity, zoomAt, ZOOM_STEP, type CausalStep, type ChainView } from "./causalChainModel";
 import { Icon } from "./Icon";
 import "./audioParts.css";
-import { EmptyState } from "../../editor/ui/EmptyState";
+import { EmptyState } from "../../editor/widgets/EmptyState";
 
 export interface CausalChainProps {
   readonly steps: readonly CausalStep[];

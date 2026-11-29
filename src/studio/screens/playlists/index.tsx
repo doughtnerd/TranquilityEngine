@@ -6,8 +6,8 @@
 // (Trigger / Release, Pause / Resume, Stop, previous and next voice event, the voice log's scrub).
 import { audioProject } from "../../shell/audioProject";
 import { effect, signal } from "@preact/signals";
-import { openCurveEditorDialog } from "../../../editor/ui/curves/openCurveEditorDialog";
-import { ContextMenu, SEPARATOR } from "../../../editor/ui/ContextMenu";
+import { openCurveEditorDialog } from "../../../editor/widgets/curves/openCurveEditorDialog";
+import { ContextMenu, SEPARATOR } from "../../../editor/widgets/ContextMenu";
 import { effectSpec } from "../../../engine/audio/effects/catalogue";
 import type { PlaylistBody } from "../../../engine/audio/playlist/types";
 import { timeFormat } from "../samples/samplesState";
@@ -21,9 +21,9 @@ import { replaceLinks } from "./structureEdits";
 import { useEffect } from "preact/hooks";
 import { deleteAssets } from "../../../editor/assetDelete";
 import { docVersion, status } from "../../../editor/state";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { Icon } from "../../components/Icon";
-import { Panel } from "../../../editor/ui/panel/Panel";
+import { Panel } from "../../../editor/widgets/panel/Panel";
 import { Section } from "../../../editor/ui/PanelFields";
 import type { Entry } from "../../../engine/audio/playlist/types";
 import { ParameterPanel } from "../../components/ParameterPanel";

@@ -5,7 +5,7 @@
 // between them (Flatten's own step).
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { SourceVersions } from "../../../engine/audio/sample/sourceVersions";
-import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/ui/ContextMenu";
+import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/widgets/ContextMenu";
 import { toasts } from "../../shell/studioServices";
 import { flatNumber, renderPathOf, unflattenSample } from "./sampleFlatten";
 import { SampleIcon } from "./sampleIcons";

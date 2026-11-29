@@ -3,7 +3,7 @@ import { formatBytes } from "../../engine/core/byteSize";
 import { signal, type Signal } from "@preact/signals";
 import { createContext } from "preact";
 import { useContext } from "preact/hooks";
-import { Panel, usePanelValue } from "./panel/Panel";
+import { Panel, usePanelValue } from "../widgets/panel/Panel";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { addAssets, whyNotAddAssets } from "../addAssets";
 import { fileName, folderOf, parentFolder } from "../projectPath";
@@ -48,15 +48,15 @@ import { newScript, scriptFolderFor } from "../newScript";
 import { assetTileSize, assetView } from "../preferences";
 import { joinPath, type EditorProject } from "../projects";
 import { currentProject, docVersion, openScene, sceneCamera, scriptsVersion, selection, status } from "../state";
-import { TileThumbnail } from "./AssetPreview";
+import { TileThumbnail } from "../assetPreview";
 import { PanelMenu } from "./PanelMenu";
 import type { MenuEntry } from "../menuBar";
-import { RenameField } from "./RenameField";
-import { TreeView, type TreeRow } from "./TreeView";
+import { RenameField } from "../widgets/RenameField";
+import { TreeView, type TreeRow } from "../widgets/TreeView";
 import { studioAssetItems } from "../studioLaunch";
 import "./assets.css";
 import "./assetSlices.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /** A context menu item: a label, a shortcut, why it's unavailable, a submenu (the menu bar's shape). */
 type MenuItem = MenuEntry;

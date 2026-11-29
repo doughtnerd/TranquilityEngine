@@ -3,7 +3,7 @@
 // ContextMenu) offers Save, Write to file… (the WAV's chunks, after the review dialog) and Fork as new sample…
 // (Ctrl+Shift+S). Pure view over its props.
 import { useRef, useState } from "preact/hooks";
-import { ContextMenu } from "../../../editor/ui/ContextMenu";
+import { ContextMenu } from "../../../editor/widgets/ContextMenu";
 import { Icon } from "../../components/Icon";
 import { SampleIcon } from "./sampleIcons";
 

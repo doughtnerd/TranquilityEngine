@@ -4,8 +4,8 @@
 // shows the same table as a collapsible tree. Lints sit inline. An argument change (labels, remove, unlink, add, link)
 // shows the paths it affects before it is applied. Rows take the test bench's highlight. A view over props.
 import { useState } from "preact/hooks";
-import { Chip } from "../../../../editor/ui/Chip";
-import { SegmentedControl } from "../../../../editor/ui/SegmentedControl";
+import { Chip } from "../../../../editor/widgets/Chip";
+import { SegmentedControl } from "../../../../editor/widgets/SegmentedControl";
 import { argumentName, WILDCARD, type DialogueEvent, type DialogueLine } from "../../../../engine/audio/dialogue/types";
 import type { EditResult } from "../../../../editor/sdk/editResult";
 import { Icon } from "../../../components/Icon";

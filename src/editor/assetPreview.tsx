@@ -3,11 +3,11 @@
 // larger previews. Thumbnails come from `../thumbnails` (rendered once, cached by content).
 import { effect, signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { kindIcon, type AssetKind } from "../assetKindLookup";
-import { autoPlayAudio } from "../preferences";
-import { animateThumbnail, audioSummaryFor, canAnimate, contentKeyFor, previewAsset, previewPosed, previewKind, thumbnailFor, holdThumbnail, type AssetPreviewHandle, type AudioSummary } from "../thumbnails";
-import { currentProject, docVersion } from "../state";
-import type { PosedPreview } from "../posedPreview";
+import { kindIcon, type AssetKind } from "./assetKindLookup";
+import { autoPlayAudio } from "./preferences";
+import { animateThumbnail, audioSummaryFor, canAnimate, contentKeyFor, previewAsset, previewPosed, previewKind, thumbnailFor, holdThumbnail, type AssetPreviewHandle, type AudioSummary } from "./thumbnails";
+import { currentProject, docVersion } from "./state";
+import type { PosedPreview } from "./posedPreview";
 
 // --- tiles ----------------------------------------------------------------------------------------
 

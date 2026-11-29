@@ -1,6 +1,6 @@
 // "In this take" (ADR 0348 "The Take screen"; the prototype's Playlists in this take, spec §4.5.3): each playlist the open
 // take plays, as one row button (its folder / name, how it plays, its instance count) that opens it on Playlists.
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 
 export interface PlaylistInTakeRow {
   readonly path: string;

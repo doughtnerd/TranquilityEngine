@@ -1,9 +1,9 @@
 import { activeHistory } from "../activeHistory";
 import { docVersion } from "../state";
-import { Panel } from "./panel/Panel";
-import { UndoTree } from "./undoTree/UndoTree";
+import { Panel } from "../widgets/panel/Panel";
+import { UndoTree } from "../widgets/undoTree/UndoTree";
 import "./history.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /** What the History panel says that depends on its host: the scene editor's words, or the Audio Studio's (ADR 0341). */
 export interface HistoryPanelWording {

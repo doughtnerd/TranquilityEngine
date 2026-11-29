@@ -2,12 +2,12 @@
 // Component type (the particle effect editor under a ParticleSystem, Bake under a NavChunk…). Each
 // section lives beside its feature's UI and is registered with a dynamic import, so its module loads
 // the first time a component that has one is inspected (ADR 0083). The built-in registrations are in
-// `inspectorSections.builtin.ts`.
+// `ui/inspectorSections.builtin.ts`.
 import type { FunctionComponent } from "preact";
-import type { ComponentInfo } from "../../engine/editor";
-import type { NodePath } from "../document";
-import type { OpenScene } from "../state";
-import { lazyComponent, type LazyComponent } from "./lazy";
+import type { ComponentInfo } from "../engine/editor";
+import type { NodePath } from "./document";
+import type { OpenScene } from "./state";
+import { lazyComponent, type LazyComponent } from "./widgets/lazy";
 
 /** What a section is given: the open scene, every selected node with the component, and the active node's component. */
 export interface InspectorSectionProps {

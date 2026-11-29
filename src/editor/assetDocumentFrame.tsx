@@ -3,13 +3,13 @@
 // `data-asset-document`, so focus inside makes the document the active history (ADR 0145); the head with the kind,
 // the file name and Undo / Redo; the problems list; the read-only notice; and writing a pending coalesced edit when
 // it closes. The kind supplies only its body.
-import { fileName } from "../projectPath";
+import { fileName } from "./projectPath";
 import type { ComponentChildren } from "preact";
 import { useEffect } from "preact/hooks";
-import type { AssetDocument } from "../assetDocuments";
-import { readOnlyMessage } from "../readOnly";
-import { currentProject } from "../state";
-import "./assetInspector.css";
+import type { AssetDocument } from "./assetDocuments";
+import { readOnlyMessage } from "./readOnly";
+import { currentProject } from "./state";
+import "./ui/assetInspector.css";
 
 export interface AssetDocumentFrameProps {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- any document: the frame reads no value

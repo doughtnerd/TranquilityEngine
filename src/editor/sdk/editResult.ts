@@ -4,7 +4,7 @@
 // change is committed once with its undo label. `applyToDocument` and `applyToSettings` are the asset document's and the
 // settings draft's adapters; the music panels apply through their node handle (`music/musicNodeHandle.ts`).
 import type { AssetDocument } from "../assetDocuments";
-import type { SettingsDraft } from "../projectSettingsModel";
+import type { ProjectSettingsDraft as SettingsDraft } from "../../engine/core/settings";
 import { editor } from "./editor";
 
 /** The next value, or why the edit was refused (nothing changes). */

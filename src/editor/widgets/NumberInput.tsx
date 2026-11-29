@@ -1,5 +1,5 @@
 // The Inspector's number box: commits on Enter or blur, reverts on Escape, accepts simple arithmetic.
-import { useDraftText } from "../ui/draftText";
+import { useDraftText } from "./draftText";
 import { parseNumber } from "../fieldValues";
 
 /** Shown for values that differ between the selected nodes. */

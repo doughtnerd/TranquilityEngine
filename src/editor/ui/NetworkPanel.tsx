@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { Panel } from "./panel/Panel";
+import { Panel } from "../widgets/panel/Panel";
 import { netWorldInfo } from "../../engine/editor";
 import { formatBytes } from "../../engine/core/byteSize";
 import { CONDITION_LIMITS, MAX_CLIENTS, MAX_THIN_CLIENTS, NO_CONDITIONS, NetStatsSampler, TRAFFIC_CATEGORIES, clampConditions, clientLayout, ghostTypeLabel, hostLayout, type NetConditionValues, type PeerStats, type WorldStats } from "../netPlay";
@@ -7,7 +7,7 @@ import { netConditionsSetting, netPlaySetup } from "../preferences";
 import { playing, togglePlaying } from "../session";
 import { currentProject, openScene, playState } from "../state";
 import "./network.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /** Stats refresh this often while playing (not every frame). */
 const REFRESH_MS = 250;

@@ -20,7 +20,7 @@ import { ACTION_SET_EXTENSION, type ActionSetFile } from "../../../engine/input/
 import type { ActionKind } from "../../../engine/input/actions";
 import type { InputContextSpec } from "../../../engine/input/contextTypes";
 import type { NodeEntry, SceneFile } from "../../../engine/scene/SceneLoader";
-import { usePanelHistory, type UndoHistory } from "../../activeHistory";
+import { usePanelHistory, type UndoHistory } from "../../panelHistory";
 import { actionSetFileName, newSetId } from "../../actionSetCreate";
 import { addAction, formatActionSet, freeActionName, newActionSet, parseActionSet, removeAction, renameAction, setActionType, setSetId, whyNotSetId } from "../../actionSetModel";
 import { openScenePaths, whyNotDeletableAsset } from "../../assetDelete";
@@ -48,11 +48,11 @@ import {
 } from "../../inputDialogModel";
 import type { EditorProject } from "../../projects";
 import { currentProject, docVersion, openScene, playState } from "../../state";
-import { UndoTree } from "../undoTree/UndoTree";
-import { ContextMenu, type MenuEntry } from "../ContextMenu";
-import { useDraftText } from "../draftText";
+import { UndoTree } from "../../widgets/undoTree/UndoTree";
+import { ContextMenu, type MenuEntry } from "../../widgets/ContextMenu";
+import { useDraftText } from "../../widgets/draftText";
 import { inputDialog } from "../dialogState";
-import { UndoToasts, createToastQueue } from "../UndoToast";
+import { UndoToasts, createToastQueue } from "../../widgets/UndoToast";
 import { ActionSetView } from "./ActionSetView";
 import { ContextView } from "./ContextView";
 import { inputDialogRename } from "./inputDialogIntent";

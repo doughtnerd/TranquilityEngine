@@ -5,7 +5,7 @@ import { allPluginManifests, projectPlugins } from "../../plugins/thirdPartyEdit
 import { pluginTitle } from "../../plugins/manifest";
 import { showPanel } from "../layout/store";
 import { projectSettingsCategory } from "../preferences";
-import { Panel, usePanel } from "./panel/Panel";
+import { Panel, usePanel } from "../widgets/panel/Panel";
 import type { PanelInfo } from "../layout/model";
 
 export function UnavailablePanel(props: { info?: PanelInfo }) {

@@ -8,7 +8,7 @@
 // Values are reported as `onValue(db, drag)` (ADR 0282's rule): `drag` true while the pointer moves, then the last
 // value again with false on release; keys and double-clicks report once with false. The owner makes the drag one undo step.
 import { useRef } from "preact/hooks";
-import type { ValueReport } from "../../editor/ui/valueControls";
+import type { ValueReport } from "../../editor/widgets/valueControls";
 import { formatDb } from "../../engine/audio/dbText";
 import { FADER_MAX_DB, FADER_MIN_DB, FADER_UNITY_DB, dbToPosition, faderGhosts, faderKey, pointerToDb, type FaderGhost } from "./faderModel";
 import "./audioParts.css";

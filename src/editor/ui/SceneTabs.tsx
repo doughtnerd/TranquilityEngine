@@ -6,8 +6,9 @@ import { tabsToClose, type CloseMode } from "../sceneTabs";
 import { activateScene, closeScene, closeScenes } from "../session";
 import { docVersion, openScene, openScenes, type OpenScene } from "../state";
 import "./assets.css";
+import "../widgets/contextMenu.css";
 import "./hierarchy.css";
-import { usePopover } from "./popover";
+import { usePopover } from "../widgets/popover";
 
 /** The tab context menu: where, and which tab it was opened on. */
 const tabMenu = signal<{ x: number; y: number; scene: OpenScene } | null>(null);

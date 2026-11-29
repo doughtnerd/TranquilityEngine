@@ -7,10 +7,10 @@
 // Picking a snapshot makes it the mix you edit ("EDITING"): faders then edit its offsets and effect parameters its
 // overrides. A dot says whether it is active with the test values; its trigger summary sits at the right.
 import { useRef, useState } from "preact/hooks";
-import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { MoveToDialog } from "../../../editor/ui/MoveToDialog";
-import { TreeView, renameRow, type TreeRow } from "../../../editor/ui/TreeView";
+import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
+import { TreeView, renameRow, type TreeRow } from "../../../editor/widgets/TreeView";
 import type { Snapshot } from "../../../engine/audio/project/types";
 import { Icon } from "../../components/Icon";
 import { labelOn } from "./mixEdits";

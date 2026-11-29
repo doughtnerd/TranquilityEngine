@@ -17,8 +17,8 @@ import { mixerFixture } from "./mixerFixture";
 import { openMixDocument } from "./mixerDocument";
 import { createMixerSession, type MixerSession } from "./mixerScreen";
 import { applyAutomationResult, automationDialog } from "./automationCurves";
-import { createDraft, draftResult } from "../../../editor/ui/curves/curveEditorModel";
-import { setBy, writeLayer } from "../../../editor/ui/curves/andByModel";
+import { createDraft, draftResult } from "../../../editor/widgets/curves/curveEditorModel";
+import { setBy, writeLayer } from "../../../editor/widgets/curves/andByModel";
 
 useCoreAssetKinds();
 

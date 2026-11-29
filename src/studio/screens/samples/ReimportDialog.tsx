@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import type { RemapMode } from "../../../engine/audio/sample/remap";
 import type { SourceVersions } from "../../../engine/audio/sample/sourceVersions";
 import { status } from "../../../editor/state";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { toasts } from "../../shell/studioServices";
 import { nameOf } from "./sampleLibrary";
 import { lengthOf } from "./sampleSession";

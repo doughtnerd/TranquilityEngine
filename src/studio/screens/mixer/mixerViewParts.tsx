@@ -4,8 +4,8 @@
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { activeHistory } from "../../../editor/activeHistory";
-import type { MenuEntry } from "../../../editor/ui/ContextMenu";
-import { formatKeys, isMacPlatform } from "../../../editor/ui/keyCombo";
+import type { MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { formatKeys, isMacPlatform } from "../../../editor/widgets/keyCombo";
 import { Meter } from "../../components/Meter";
 import { formatDb } from "../../../engine/audio/dbText";
 import { parseDb } from "../../components/faderModel";

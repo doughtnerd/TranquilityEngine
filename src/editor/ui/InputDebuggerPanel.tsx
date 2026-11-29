@@ -17,7 +17,7 @@ import { clearInputLog, followedInputWorld, inputOverlayShown, inputRecording, s
 import { actionLabel, formatValue, logText, pickWorld, recordingFileName, recordingSummary, seconds, sourceLabel, splitPhases, valueMagnitude } from "../inputDebuggerLogic";
 import { editor, Panel, usePanelState } from "../sdk";
 import "./inputDebugger.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /** Log lines shown, newest first. */
 const LOG_LINES = 60;

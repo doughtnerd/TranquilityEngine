@@ -5,9 +5,9 @@
 // or a package, or from its menu; remove one from its menu (refused, with why, when a glob or another asset holds it).
 // A view over props.
 import { useState } from "preact/hooks";
-import { Chip } from "../../../editor/ui/Chip";
-import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { Chip } from "../../../editor/widgets/Chip";
+import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 import type { LoadMode } from "../../../engine/audio/encoding/types";
 import type { PackCodec } from "../../../engine/audio/packaging/format";
 import { Icon } from "../../components/Icon";

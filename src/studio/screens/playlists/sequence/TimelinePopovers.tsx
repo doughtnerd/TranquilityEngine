@@ -5,8 +5,8 @@
 import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
 import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
-import { FloatingPortal } from "../../../../editor/ui/FloatingPortal";
-import { usePopover } from "../../../../editor/ui/popover";
+import { FloatingPortal } from "../../../../editor/widgets/FloatingPortal";
+import { usePopover } from "../../../../editor/widgets/popover";
 import { Checkbox } from "../../../components/Checkbox";
 import { customUnit, METERS, snapPresets, type SnapSetting } from "./sequenceGrid";
 

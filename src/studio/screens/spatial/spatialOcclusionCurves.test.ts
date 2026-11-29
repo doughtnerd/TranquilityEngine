@@ -1,7 +1,7 @@
 // ADR 0362 item 6: the Scene settings' occlusion curves — the Curves window's Occlusion mode, what Apply writes, the
 // Fully blocked readout, which curves a scene hears, and the scene's own curves.
 import { describe, expect, it } from "vitest";
-import { draftResult, createDraft } from "../../../editor/ui/curves/curveEditorModel";
+import { draftResult, createDraft } from "../../../editor/widgets/curves/curveEditorModel";
 import { builtinMaterials } from "../../../engine/audio/occlusionMaterials";
 import { audioProjectToJson, defaultAudioProject, parseAudioProject } from "../../../engine/audio/project/format";
 import { audioTestSceneToJson, emptyAudioTestScene, parseAudioTestScene } from "../../../engine/audio/spatial/testScene";

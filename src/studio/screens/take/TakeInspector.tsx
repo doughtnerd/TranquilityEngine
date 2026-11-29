@@ -7,8 +7,8 @@
 import { Fragment } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { TAKE_NOTE_COLOURS, type TakeNoteMarker, type TakeNoteRegion } from "../../../engine/audio/take/notes";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { InfoTip } from "../../../editor/ui/InfoTip";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { InfoTip } from "../../../editor/widgets/InfoTip";
 import { Fader } from "../../components/Fader";
 import { Icon } from "../../components/Icon";
 import { Meter } from "../../components/Meter";

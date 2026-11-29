@@ -5,8 +5,8 @@
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useState } from "preact/hooks";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import { withEditor, type EditorStoryParameters } from "../stories/editorStory";
-import { AssetPicker, type AssetPickerProps } from "./AssetPicker";
+import { withEditor, type EditorStoryParameters } from "./stories/editorStory";
+import { AssetPicker, type AssetPickerProps } from "./assetPicker";
 
 /** The picker over a value in state, and what it stores shown beside it. */
 function PickerDemo(props: Omit<AssetPickerProps, "onCommit">) {

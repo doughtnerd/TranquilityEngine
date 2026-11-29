@@ -6,8 +6,8 @@
 // lime seam playhead; click or drag to scrub across the seam (the main playhead follows). A ruler beneath follows the
 // Time display.
 import { useEffect, useRef, useState } from "preact/hooks";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { Panel } from "../../../editor/ui/panel/Panel";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { Panel } from "../../../editor/widgets/panel/Panel";
 import { Icon } from "../../components/Icon";
 import { NumberField } from "../../components/NumberField";
 import { formatTime } from "../../components/timeRulerModel";

@@ -8,8 +8,8 @@ import { docVersion, openScene, sceneCamera, selectedKeys, viewMode } from "../s
 import { rotationAngles } from "../preferences";
 import { previewedQuality, previewQuality, qualityTiers } from "../graphicsPreview";
 import { sceneToolbarItems, type SceneToolbarItemContribution } from "../sdk/contributions";
-import { lazyComponent, type LazyComponent } from "./lazy";
-import { usePopover } from "./popover";
+import { lazyComponent, type LazyComponent } from "../widgets/lazy";
+import { usePopover } from "../widgets/popover";
 import "./scene-tools.css";
 
 /**

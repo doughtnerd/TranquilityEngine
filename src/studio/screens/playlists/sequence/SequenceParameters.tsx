@@ -4,7 +4,7 @@
 // active until it is released, as Space does while playing). Empty: "No parameters used by this sequence".
 import type { ParameterDef } from "../../../../engine/audio/parameters";
 import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
-import { EmptyState } from "../../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../../editor/widgets/EmptyState";
 import { ParameterPanel } from "../../../components/ParameterPanel";
 import { parameterUses, useChip } from "./parameterUses";
 import type { SourceOf } from "./sequenceModel";

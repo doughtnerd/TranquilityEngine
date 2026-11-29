@@ -3,8 +3,8 @@
 // player bar shows the choices as a segmented control with its caption; a narrower one (≤1700px, as at 1440) a compact
 // select, so no segment is ever clipped (UI pass P14). A view over props; the shell feeds it the page's Hear as service
 // (`encoding/hearAs.ts`).
-import { Chip } from "../../editor/ui/Chip";
-import { SegmentedControl } from "../../editor/ui/SegmentedControl";
+import { Chip } from "../../editor/widgets/Chip";
+import { SegmentedControl } from "../../editor/widgets/SegmentedControl";
 import { HEAR_AS_CHOICES, hearAsStatus, type HearAsChoice } from "../encoding/hearAs";
 import "./studioComponents.css";
 

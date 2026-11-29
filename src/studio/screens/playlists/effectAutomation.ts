@@ -5,7 +5,7 @@
 // automate button's menu edits (copy, paste, turn off or on, clear) and the "automated now" text a card shows. Each lane
 // may also follow a second parameter ("And by", ADR 0362 §5): the dialog offers the playlist's parameters as second
 // inputs and Apply writes the lane's `by` (a lane with one is never "flat"). Pure.
-import { TIME_INPUT, type CurveEditorResult, type CurveEditorSpec, type CurveInput as DialogInput, type CurveLane } from "../../../editor/ui/curves/curveEditorModel";
+import { TIME_INPUT, type CurveEditorResult, type CurveEditorSpec, type CurveInput as DialogInput, type CurveLane } from "../../../editor/widgets/curves/curveEditorModel";
 import { effectParamValue, effectSpec } from "../../../engine/audio/effects/catalogue";
 import type { Effect } from "../../../engine/audio/effects/types";
 import type { ParameterDef } from "../../../engine/audio/parameters";

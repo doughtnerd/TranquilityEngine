@@ -5,7 +5,7 @@
 import { createContext, type ComponentChildren } from "preact";
 import { useContext } from "preact/hooks";
 import type { Signal } from "@preact/signals";
-import { instanceSignal, instanceValue } from "../../layout/instanceState";
+import { instanceSignal, instanceValue } from "./instanceState";
 
 /** The panel instance a view is drawn for. */
 export interface PanelInstance {

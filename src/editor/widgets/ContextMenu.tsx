@@ -11,7 +11,7 @@ import { useRef, useState } from "preact/hooks";
 import { edgeIndex, hasCheckColumn, isGroup, isItem, stepIndex, typeaheadIndex, type MenuEntry, type MenuItem } from "./contextMenuModel";
 import { FloatingPortal } from "./FloatingPortal";
 import { usePopover, type PopoverPoint } from "./popover";
-import "./assets.css";
+import "./contextMenu.css";
 import "./kit.css";
 
 export { SEPARATOR, tidyEntries, type MenuEntry, type MenuGroup, type MenuItem } from "./contextMenuModel";

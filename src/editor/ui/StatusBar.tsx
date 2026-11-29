@@ -5,7 +5,7 @@ import { docVersion, openScene, scriptProblems, status } from "../state";
 import { menuOpen } from "./MenuBar";
 import { DebugLinkBuilds } from "../debugLink/BuildsMenu";
 import { settingsOpen } from "./dialogState";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /**
  * The status bar: the latest message, any action it offers, and markers for problems. Clicking it

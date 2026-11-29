@@ -28,7 +28,8 @@ import { aboutOpen } from "./AboutDialog";
 import { exportOpen, openInputDialog, settingsOpen } from "./dialogState";
 import { createMenuItems } from "./HierarchyMenu";
 import { openNewProjectDialog } from "./NewProjectDialog";
-import { usePopover } from "./popover";
+import { usePopover } from "../widgets/popover";
+import "../widgets/contextMenu.css";
 import "./menubar.css";
 
 const RECENT_IN_MENU = 5;

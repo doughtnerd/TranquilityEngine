@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { activeHistory, providePanelHistory, redo, stepBack, undo, type UndoHistory } from "./activeHistory";
+import { activeHistory, redo, stepBack, undo } from "./activeHistory";
+import { providePanelHistory, type UndoHistory } from "./panelHistory";
 import { openAssetDocument, type AssetDocument } from "./assetDocuments";
 import { joinPath, openFolderProject, type EditorProject } from "./projects";
 import { installShortcuts } from "./shortcuts";

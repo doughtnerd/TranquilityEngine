@@ -1,6 +1,6 @@
 import { sceneDisplayName } from "../projectPath";
 import { backFromPrefab, prefabOrigin } from "../prefabTabs";
-import { Panel } from "./panel/Panel";
+import { Panel } from "../widgets/panel/Panel";
 import { effect } from "@preact/signals";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { cleanSnap, snapSettings } from "../sceneTools";

@@ -2,7 +2,7 @@
 // confirm button), an optional list and checkbox.
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { KitDialog } from "./KitDialog";
+import { KitDialog } from "../widgets/KitDialog";
 
 export interface ConfirmOptions {
   title: string;

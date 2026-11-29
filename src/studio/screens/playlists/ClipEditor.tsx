@@ -6,8 +6,8 @@
 // A view over props.
 import { useRef, useState } from "preact/hooks";
 import type { PlaylistBody, SampleEntry } from "../../../engine/audio/playlist/types";
-import { ContextMenu } from "../../../editor/ui/ContextMenu";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { ContextMenu } from "../../../editor/widgets/ContextMenu";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { NumberBox } from "../../../editor/ui/PanelFields";
 import type { PeakMips } from "../../../plugins/audio/editor/music/peaksMip";
 import { Icon } from "../../components/Icon";

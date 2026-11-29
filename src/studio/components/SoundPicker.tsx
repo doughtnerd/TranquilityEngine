@@ -5,12 +5,12 @@
 // returns a project path. It floats at the page's floating root (`FloatingPortal`), so a click in it never reaches an
 // enclosing `<label>` (a field row), whose activation would press the opener again and reopen it (journeys walk 2, J9.1).
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { FloatingPortal } from "../../editor/ui/FloatingPortal";
-import { usePopover, type PopoverPoint } from "../../editor/ui/popover";
+import { FloatingPortal } from "../../editor/widgets/FloatingPortal";
+import { usePopover, type PopoverPoint } from "../../editor/widgets/popover";
 import { flatItems, soundFolder, soundName, soundSections, stepActive, type SoundItem } from "./soundPickerModel";
 import { TypeBadge } from "./TypeBadge";
 import "./audioParts.css";
-import { EmptyState } from "../../editor/ui/EmptyState";
+import { EmptyState } from "../../editor/widgets/EmptyState";
 
 export interface SoundPickerProps {
   /** What it opens beside (the "Add…" button) or at (a point). */

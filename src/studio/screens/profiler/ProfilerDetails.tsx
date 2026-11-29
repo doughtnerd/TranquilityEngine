@@ -4,8 +4,8 @@
 // what a capture doesn't record yet, and Open in Take), Why it played (the decision path as a flow chart, `whyModel.ts`,
 // `WhyGraph.tsx`) and Messages (warnings, errors and notes in time order, with a filter; a click seeks and selects).
 import { useState } from "preact/hooks";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { InfoTip } from "../../../editor/ui/InfoTip";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { InfoTip } from "../../../editor/widgets/InfoTip";
 import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { gainToDb } from "../../../plugins/audio/editor/dbScale";
 import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/format";
