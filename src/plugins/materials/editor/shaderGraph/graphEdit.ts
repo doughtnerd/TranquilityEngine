@@ -247,7 +247,7 @@ const CATEGORY_ORDER = { Input: 0, Math: 1, Vector: 2, Color: 3, Noise: 4, Light
 export const categoryRank = (category: keyof typeof CATEGORY_ORDER) => CATEGORY_ORDER[category];
 
 /** The first input of a node type that an output of `type` can connect to, or null. */
-export function firstInputFor(nodeType: string, type: ValueType, graph: ShaderGraph, settings?: Record<string, string>): string | null {
+export function firstInputFor(nodeType: string, type: ValueType | "dynamic", graph: ShaderGraph, settings?: Record<string, string>): string | null {
   const def = nodeDef(nodeType);
   if (!def) return null;
   const ports = nodePorts({ id: "_", type: nodeType, position: [0, 0], settings, function: nodeType === "customFunction" ? defaultFunction() : undefined }, graph);
@@ -424,6 +424,74 @@ export function setFunction(graph: ShaderGraph, nodeId: string, fn: CustomFuncti
     if (to.node === nodeId && renamed[to.port]) e.to = portRef(nodeId, renamed[to.port]);
   }
   return dropInvalidEdges(g);
+}
+
+export type FunctionSide = "inputs" | "outputs";
+
+/**
+ * Why a Custom Function's `side` port `from` can't be renamed `to`, or null. Inputs and outputs share one name space:
+ * the WGSL function takes the inputs as parameters and declares each output as a `var` in the same body.
+ */
+export function whyNotFunctionPortName(f: CustomFunction, side: FunctionSide, from: string, to: string): string | null {
+  const others = [...f.inputs, ...f.outputs].filter((p) => !(p.name === from && f[side].includes(p))).map((p) => p.name);
+  return whyNotPortName(to, others);
+}
+
+/** A Custom Function with a new float port on `side`, named apart from every other port (`In2`, `Out2`…). */
+export const addFunctionPort = (f: CustomFunction, side: FunctionSide): CustomFunction => ({
+  ...f,
+  [side]: [...f[side], { name: freePortName([...f.inputs, ...f.outputs].map((p) => p.name), side === "inputs" ? "In" : "Out"), type: "float" }],
+});
+
+/** A Custom Function with `side` port `from` renamed `to`, and the rename `setFunction` follows; null when refused. */
+export function renameFunctionPort(f: CustomFunction, side: FunctionSide, from: string, to: string): { fn: CustomFunction; renamed: Record<string, string> } | null {
+  if (from === to || whyNotFunctionPortName(f, side, from, to)) return null;
+  return { fn: { ...f, [side]: f[side].map((p) => (p.name === from ? { ...p, name: to } : p)) }, renamed: { [from]: to } };
+}
+
+export const setFunctionPortType = (f: CustomFunction, side: FunctionSide, name: string, type: FunctionPort["type"]): CustomFunction => ({ ...f, [side]: f[side].map((p) => (p.name === name ? { ...p, type } : p)) });
+
+export const removeFunctionPort = (f: CustomFunction, side: FunctionSide, name: string): CustomFunction => ({ ...f, [side]: f[side].filter((p) => p.name !== name) });
+
+/** A keyword name as typed, made one: trimmed, upper case, spaces as `_` ("fog mode" → `FOG_MODE`). */
+export const keywordNameFrom = (text: string): string => text.trim().toUpperCase().replace(/\s+/g, "_");
+
+/** An enum keyword's values as typed: comma-separated, trimmed, upper case, empty ones left out. */
+export const keywordValuesFrom = (text: string): string[] => text.split(",").map((v) => v.trim().toUpperCase()).filter((v) => v);
+
+/** What a wire dropped in empty space, or the node search opened from it, connects a new node to. */
+export interface PendingWire {
+  readonly side: "output" | "input";
+  readonly ref: string;
+  readonly type: ValueType | "dynamic";
+}
+
+/** Whether a node type (with `settings`) has a port the pending wire can connect to; any type fits without one. */
+export function fitsPending(graph: ShaderGraph, type: string, settings: Record<string, string> | undefined, pending: PendingWire | null): boolean {
+  if (!pending) return true;
+  return pending.side === "output" ? firstInputFor(type, pending.type, graph, settings) !== null : firstOutputFor(type, pending.type, graph, settings) !== null;
+}
+
+/**
+ * Add a node picked in the node search with its header's left end at `at` (a Custom Function with the starting code),
+ * connected to the pending wire when one fits: an output's wire to its first fitting input; an input's wire from its
+ * first fitting output, the node then placed `gap` left of where it was picked, `width` being its width.
+ */
+export function addSearchedNode(graph: ShaderGraph, type: string, settings: Record<string, string> | undefined, at: readonly [number, number], pending: PendingWire | null, width: (g: ShaderGraph, id: string) => number, gap = 20): { graph: ShaderGraph; id: string } {
+  const made = addNode(graph, type, [at[0], at[1]], settings);
+  let next = made.graph;
+  if (type === "customFunction") next = setFunction(next, made.id, defaultFunction());
+  if (pending?.side === "output") {
+    const input = firstInputFor(type, pending.type, next, settings);
+    if (input) next = connect(next, pending.ref, portRef(made.id, input));
+  } else if (pending?.side === "input") {
+    const output = firstOutputFor(type, pending.type, next, settings);
+    if (output) {
+      next = moveNodes(next, new Map([[made.id, [at[0] - (width(next, made.id) + gap), at[1]] as [number, number]]]));
+      next = connect(next, portRef(made.id, output), pending.ref);
+    }
+  }
+  return { graph: next, id: made.id };
 }
 
 /** Show or collapse a node's preview. */
