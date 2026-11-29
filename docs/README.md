@@ -497,6 +497,13 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0512](decisions/0512-the-svelte-renderer-is-split-into-focused-modules-behind-its-entry.md) | The Svelte renderer is split into focused modules behind its entry | Accepted |
 | [0513](decisions/0513-the-editors-app-modules-never-import-its-views.md) | The editor's app modules never import its views | Accepted |
 | [0514](decisions/0514-a-playlist-instance-is-composed-from-focused-parts.md) | A playlist instance is composed from focused parts | Accepted |
+| [0515](decisions/0515-the-ui-core-is-composed-from-focused-parts-behind-its-class.md) | The UI core is composed from focused parts behind its class | Accepted |
+| [0516](decisions/0516-the-capture-format-is-split-into-focused-modules.md) | The capture format is split into focused modules | Accepted |
+| [0517](decisions/0517-the-playlists-screen-separates-its-models-from-its-views.md) | The Playlists screen separates its models from its views | Accepted |
+| [0518](decisions/0518-the-net-session-is-composed-from-focused-parts.md) | The net session is composed from focused parts | Accepted |
+| [0519](decisions/0519-the-ui-host-is-composed-from-focused-parts-behind-its-entry.md) | The UI host is composed from focused parts behind its entry | Accepted |
+| [0520](decisions/0520-the-ui-cascade-is-composed-from-focused-parts.md) | The UI cascade is composed from focused parts | Accepted |
+| [0521](decisions/0521-copied-rules-get-one-owner-module.md) | Copied rules get one owner module | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
