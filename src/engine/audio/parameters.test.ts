@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BOOL_LABELS, parameterKind, parameterKindText, parseParameters } from "./parameters";
+import { BOOL_LABELS, parameterKind, parameterKindText, parameterValue, parseParameters, type ParameterDef } from "./parameters";
 
 describe("parameter types (true / false and text read as labels)", () => {
   it("parses a true / false parameter as the labels false, true", () => {
@@ -26,5 +26,21 @@ describe("parameter types (true / false and text read as labels)", () => {
     const [x] = parseParameters([{ name: "x", type: "colour", min: 0, max: 2 }], "p", problems);
     expect(x).toMatchObject({ name: "x", min: 0, max: 2 });
     expect(problems).toEqual(['p[0].type: must be "bool" or "text"; ignored.']);
+  });
+});
+
+describe("a test value as the runtime takes it", () => {
+  const surface: ParameterDef = { name: "surface", labels: ["dirt", "metal", "grass"], default: "metal" };
+  const rpm: ParameterDef = { name: "rpm", min: 0, max: 8000, default: 3200, seekSpeed: 0 };
+  it("names a labelled parameter's label by its index (rounded), its default when absent or out of range", () => {
+    expect(parameterValue(surface, 2)).toBe("grass");
+    expect(parameterValue(surface, 0.4)).toBe("dirt");
+    expect(parameterValue(surface, undefined)).toBe("metal");
+    expect(parameterValue(surface, 7)).toBe("metal");
+  });
+  it("passes a numeric parameter's number through, its default when absent", () => {
+    expect(parameterValue(rpm, 1200)).toBe(1200);
+    expect(parameterValue(rpm, 0)).toBe(0);
+    expect(parameterValue(rpm, undefined)).toBe(3200);
   });
 });
