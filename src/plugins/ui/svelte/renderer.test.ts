@@ -23,6 +23,55 @@ describe("renderer nodes: the Element subset", () => {
     expect(el.getAttributeNames()).toEqual(["data-foo-bar"]);
   });
 
+  const numberInput = (attrs: Record<string, string>, value: string) => {
+    const el = new UIRenderElement("input");
+    for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+    el.value = value;
+    return el;
+  };
+
+  it("steps a number field on its step from min, within min..max", () => {
+    const el = numberInput({ type: "number", min: "1", max: "10", step: "3" }, "1");
+    el.stepUp();
+    expect(el.value).toBe("4");
+    el.stepUp(2);
+    expect(el.value).toBe("10");
+    el.stepUp();
+    expect(el.value).toBe("10");
+    const off = numberInput({ type: "number", step: "0.5" }, "1.2");
+    off.stepDown();
+    expect(off.value).toBe("1");
+  });
+
+  it("leaves the value when the clamp to max would step it backwards (HTML's stepUp)", () => {
+    // 10 is off the step from 0; the step up (12) is past max and the last step under it (9) is below 10.
+    const el = numberInput({ type: "number", min: "0", max: "10", step: "3" }, "10");
+    el.stepUp();
+    expect(el.value).toBe("10");
+    const down = numberInput({ type: "number", min: "1", max: "20", step: "5" }, "0");
+    down.stepDown();
+    expect(down.value).toBe("0");
+  });
+
+  it("doesn't step when min is above max", () => {
+    const crossed = numberInput({ type: "number", min: "10", max: "5" }, "7");
+    crossed.stepUp();
+    expect(crossed.value).toBe("7");
+    crossed.stepDown();
+    expect(crossed.value).toBe("7");
+  });
+
+  it("keeps a media element's volume, muted state and rate until its component is made", () => {
+    const video = new UIRenderElement("video");
+    expect([video.volume, video.muted, video.playbackRate, video.paused]).toEqual([1, false, 1, true]);
+    video.volume = 2;
+    video.muted = true;
+    video.playbackRate = 0;
+    video.currentTime = 3;
+    void video.play();
+    expect([video.volume, video.muted, video.playbackRate, video.currentTime, video.paused]).toEqual([1, true, 1, 3, false]);
+  });
+
   it("keeps attributes named like Object's members as attributes", () => {
     const box = new UIRenderElement("input");
     box.setAttribute("type", "checkbox");

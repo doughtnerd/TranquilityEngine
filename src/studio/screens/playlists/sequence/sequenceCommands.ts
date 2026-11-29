@@ -1,20 +1,23 @@
 // What the Sequence view's menus and keys do (ADR 0343, 0517; proto A6–A8, A13): the context menus of a clip, an empty
 // lane, a loop, a marker, a track and an automation point, the commands they share with the keyboard (copy, paste,
-// duplicate, enable, delete, add a track or loop, automate a target), and the keyboard map. Each change is one labelled
-// edit through the view's `SequenceRunner`; the selection, clipboard, razor and Write live in `sequenceState.ts`. No
-// DOM: the view says where a menu opens and what its zoom and rename gestures do.
+// duplicate, enable, delete, add a track or loop, automate a target), the edits the view's gestures and the Inspector's
+// fields share with them (a track's toggles and order, automation points and lanes, a marker's name, the tempo, meter and
+// length, a curve shown on a clip, a track's lanes opened), and the keyboard map. Each change is one labelled edit
+// through the view's `SequenceRunner`, its label written here once; the selection, clipboard, razor and Write live in
+// `sequenceState.ts`. No DOM: the view says where a menu opens and what its zoom and rename gestures do.
 import type { CurveInterp } from "../../../../engine/core/curve";
-import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
+import type { Automation, CurveInput, SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { accept } from "../../../../editor/editResult";
 import { SEPARATOR, type MenuEntry } from "../../../../editor/widgets/ContextMenu";
-import { addAutomation, addVolumeEnvelope, deletePoints, ownerOf, setPointShape, SHAPES, targetSpecs, type AutomationOwner } from "./automationEdits";
+import { addAutomation, addPoint, addVolumeEnvelope, deletePoints, ownerOf, removeAutomation, setDrivenBy, setPointShape, SHAPES, targetSpecs, writeAutomation, type AutomationOwner } from "./automationEdits";
 import { clipFollows } from "./clipGeometry";
-import { addLoop, addMarker, deleteLoops, deleteMarkers, makeHoldPoint, nudgeLoopsAndMarkers, setMarkerType } from "./loopMarkerEdits";
+import { addLoop, addMarker, deleteLoops, deleteMarkers, makeHoldPoint, nudgeLoopsAndMarkers, renameMarker, setMarkerType } from "./loopMarkerEdits";
 import { copySelection, paste, pasteLabel } from "./sequenceClipboard";
 import {
-  addTrack, deleteClips, duplicateClips, duplicateTrack, makeAsync, moveClips, moveClipsToAdjacentTrack, moveTrack, nudgeClipEdge, removeTracks, setTrack, splitClip, toggleClipsEnabled, trimToPlayhead,
+  addTrack, deleteClips, duplicateClips, duplicateTrack, makeAsync, moveClips, moveClipsToAdjacentTrack, moveTrack, nudgeClipEdge, removeTracks, setMeter, setSequenceLength, setTempo, setTrack, splitClip,
+  toggleClipsEnabled, trimToPlayhead,
 } from "./sequenceEdits";
-import { beatSeconds, beatsPerBar, nudgeStep, type SnapSetting } from "./sequenceGrid";
+import { beatSeconds, beatsPerBar, MAX_BPM, MIN_BPM, nudgeStep, typedTempo, type SnapSetting } from "./sequenceGrid";
 import { clipLength, clipName, findClip, plural, type SourceOf } from "./sequenceModel";
 import type { SequenceRunner } from "./sequenceRunner";
 import { clickClip, clickPoint, EMPTY_SELECTION, selectAll, selectLoop, selectMarker, selectTrack, type SeqSelection } from "./sequenceSelection";
@@ -48,6 +51,12 @@ export interface SequenceMenu {
 
 const lowerFirst = (s: string) => s.charAt(0).toLowerCase() + s.slice(1);
 
+/** What Enable/Disable does to the clips `ids`, as its menu item says it. */
+function enableVerb(seq: SequenceSettings, ids: readonly string[]): "Enable" | "Disable" {
+  const r = toggleClipsEnabled(seq, ids);
+  return "next" in r && r.next.enabled ? "Enable" : "Disable";
+}
+
 /** The commands the menus and the keyboard share. */
 export function sequenceCommands(ctx: SequenceCommandContext) {
   const { seq, sel, runner, select } = ctx;
@@ -78,9 +87,7 @@ export function sequenceCommands(ctx: SequenceCommandContext) {
     }, (r) => select({ ...EMPTY_SELECTION, focus: "clips", clips: r.ids, track: sel.track }));
 
   const toggleEnabled = (ids: readonly string[]) => {
-    const r = toggleClipsEnabled(seq, ids);
-    const label = "refused" in r ? "Disable clip" : `${r.next.enabled ? "Enable" : "Disable"} ${plural(ids.length, "clip")}`;
-    runWith(label, (q) => {
+    runWith(`${enableVerb(seq, ids)} ${plural(ids.length, "clip")}`, (q) => {
       const x = toggleClipsEnabled(q, ids);
       return "refused" in x ? x : accept({ seq: x.next.seq });
     });
@@ -104,14 +111,15 @@ export function sequenceCommands(ctx: SequenceCommandContext) {
   const addTrackOf = (kind: "audio" | "playlist") => runSeq(kind === "audio" ? "Add audio track" : "Add playlist track", (q) => addTrack(q, kind), (x) => select(selectTrack(x.tracks[x.tracks.length - 1]!.id)));
 
   /** A loop a bar long at the playhead, or a hold point there. */
+  /** A loop from `a` to `b` (a hold point when they're the same); it becomes the selection. */
+  const addLoopSpan = (a: number, b: number) => runWith(a === b ? "Add hold point" : "Add loop", (q) => addLoop(q, a, b), (r) => select(selectLoop(sel, r.id)));
   const addLoopAtPlayhead = (hold: boolean) => {
     const a = ctx.playhead;
-    const b = hold ? a : a + beatSeconds(seq.tempo) * beatsPerBar(seq.tempo);
-    runWith(hold ? "Add hold point" : "Add loop", (q) => addLoop(q, a, b), (r) => select(selectLoop(sel, r.id)));
+    addLoopSpan(a, hold ? a : a + beatSeconds(seq.tempo) * beatsPerBar(seq.tempo));
   };
 
   const addMarkerAt = (t: number) => runWith("Add marker", (q) => addMarker(q, t), (r) => select(selectMarker(sel, r.id)));
-  const addHoldAt = (t: number) => runWith("Add hold point", (q) => addLoop(q, t, t), (r) => select(selectLoop(sel, r.id)));
+  const addHoldAt = (t: number) => addLoopSpan(t, t);
 
   /** "Automate X" items for an owner (the targets it hasn't automated yet). */
   const automateItems = (owner: AutomationOwner, curveLength: number, only?: readonly string[]): MenuEntry[] => {
@@ -122,15 +130,66 @@ export function sequenceCommands(ctx: SequenceCommandContext) {
       label: `Automate ${lowerFirst(t.name)}`,
       disabled: !ctx.writable || v.automation.some((a) => a.target === t.target),
       run: () => runWith(`Automate ${t.name}`, (q) => addAutomation(q, owner, t.target, curveLength), (r) => {
-        if ("track" in owner) seqOpenLanes.value = new Set([...seqOpenLanes.peek(), owner.track]);
-        else seqShownCurve.value = { ...seqShownCurve.peek(), [owner.clip]: r.id };
+        if ("track" in owner) openLanes(owner.track);
+        else showCurve(owner.clip, r.id);
       }),
     }));
   };
 
+  /** Show curve `id` on clip `clipId` (drawn over the clip, its points editable there). */
+  const showCurve = (clipId: string, id: string) => (seqShownCurve.value = { ...seqShownCurve.peek(), [clipId]: id });
+  /** Open a track's automation lanes under it. */
+  const openLanes = (trackId: string) => (seqOpenLanes.value = new Set([...seqOpenLanes.peek(), trackId]));
+  const toggleLanes = (trackId: string) => {
+    const next = new Set(seqOpenLanes.peek());
+    if (next.has(trackId)) next.delete(trackId);
+    else next.add(trackId);
+    seqOpenLanes.value = next;
+  };
+
+  /** A volume envelope on a clip `length` long, its first point at (x, y); it shows on the clip. */
+  const addEnvelope = (clipId: string, x: number, y: number, length: number) =>
+    runWith("Add volume envelope", (q) => addVolumeEnvelope(q, clipId, x, y, length), (r) => showCurve(clipId, r.id));
+  /** A point added to a curve at (x, y); it becomes the selection. */
+  const addPointAt = (owner: AutomationOwner, automation: string, x: number, y: number) =>
+    runWith("Add automation point", (q) => addPoint(q, owner, automation, x, y), (r) => select(clickPoint(EMPTY_SELECTION, owner, automation, r.index)));
+  const removePoints = (owner: AutomationOwner, automation: string, keys: readonly number[]) =>
+    runSeq(keys.length > 1 ? "Delete automation points" : "Delete automation point", (q) => deletePoints(q, owner, automation, keys));
+  /** The segment shape after the points `keys`. */
+  const shapePoints = (owner: AutomationOwner, automation: string, keys: readonly number[], shape: CurveInterp) =>
+    runSeq(`Curve shape: ${SHAPES.find((x) => x.shape === shape)?.label ?? shape}`, (q) => setPointShape(q, owner, automation, keys, shape));
+  const removeLane = (owner: AutomationOwner, automation: string) => runSeq("Delete automation", (q) => removeAutomation(q, owner, automation));
+  const drivenBy = (owner: AutomationOwner, automation: string, label: string, input: CurveInput, min: number, max: number) =>
+    runSeq(label, (q) => setDrivenBy(q, owner, automation, input, min, max));
+  /** A control moved with Write armed while playing: the samples `w` written into its curve. True when it ran. */
+  const writeCurve = (owner: AutomationOwner, target: Automation["target"], name: string, w: readonly (readonly [number, number])[]) =>
+    runWith(`Write ${name} automation`, (q) => writeAutomation(q, owner, target, w));
+
+  /** A track's Enabled, Mute or Solo flipped. */
+  const toggleTrack = (trackId: string, field: "enabled" | "mute" | "solo") => {
+    const t = seq.tracks.find((x) => x.id === trackId);
+    if (!t) return;
+    const label = field === "enabled" ? (t.enabled ? "Disable track" : "Enable track") : field === "mute" ? (t.mute ? "Unmute" : "Mute") : t.solo ? "Unsolo" : "Solo";
+    runSeq(label, (q) => setTrack(q, trackId, { [field]: !t[field] }));
+  };
+  const reorderTrack = (trackId: string, to: number) => runSeq("Reorder tracks", (q) => moveTrack(q, trackId, to));
+  const renameMarkerTo = (id: string, name: string) => runSeq("Rename marker", (q) => renameMarker(q, id, name));
+  const tempo = (bpm: number | null) => runSeq(bpm === null ? "No tempo" : "Tempo", (q) => setTempo(q, bpm));
+  /** A tempo typed in a field: empty for none, else a BPM in range (anything else is a toast). */
+  const typeTempo = (text: string) => {
+    const typed = typedTempo(text);
+    if (!typed) ctx.notify(`Not a valid tempo (${MIN_BPM}–${MAX_BPM} BPM)`);
+    else if (typed.bpm !== null || seq.tempo) tempo(typed.bpm);
+  };
+  const meter = (m: string) => runSeq("Meter", (q) => setMeter(q, m));
+  /** The sequence's end at `t` (at least 0.1 s). */
+  const endAt = (t: number) => runSeq("Sequence length", (q) => setSequenceLength(q, Math.max(0.1, t)));
+  /** The sequence's end a grid step (`big`: ten) earlier or later. */
+  const nudgeEnd = (dir: -1 | 1, big: boolean) => endAt(ctx.length + nudgeStep(ctx.snap, seq.tempo) * (big ? 10 : 1) * dir);
+
   /** Delete what the selection focuses: points, a loop, a marker, the clips or the track. False with nothing to delete. */
   const deleteSelection = (): boolean => {
-    if (sel.focus === "points" && sel.points) runSeq(sel.points.keys.length > 1 ? "Delete automation points" : "Delete automation point", (q) => deletePoints(q, sel.points!.owner, sel.points!.automation, sel.points!.keys));
+    if (sel.focus === "points" && sel.points) removePoints(sel.points.owner, sel.points.automation, sel.points.keys);
     else if (sel.focus === "loop" && sel.loop) runSeq("Delete loop", (q) => deleteLoops(q, [sel.loop!]));
     else if (sel.focus === "marker" && sel.marker) runSeq("Delete marker", (q) => deleteMarkers(q, [sel.marker!]));
     else if (sel.clips.length) removeClips(sel.clips);
@@ -150,7 +209,11 @@ export function sequenceCommands(ctx: SequenceCommandContext) {
     else if (!playback.peek()) seqPlayhead.value = Math.max(0, ctx.playhead + dir * step);
   };
 
-  return { copyClips, pasteAt, duplicate, toggleEnabled, removeClips, deleteTrack, addTrackOf, addLoopAtPlayhead, addMarkerAt, addHoldAt, automateItems, deleteSelection, nudge };
+  return {
+    copyClips, pasteAt, duplicate, toggleEnabled, removeClips, deleteTrack, addTrackOf, addLoopAtPlayhead, addMarkerAt, addHoldAt, addLoopSpan, automateItems, deleteSelection, nudge,
+    showCurve, openLanes, toggleLanes, addEnvelope, addPointAt, removePoints, shapePoints, removeLane, drivenBy, writeCurve,
+    toggleTrack, reorderTrack, renameMarkerTo, tempo, typeTempo, meter, endAt, nudgeEnd,
+  };
 }
 
 export type SequenceCommands = ReturnType<typeof sequenceCommands>;
@@ -175,13 +238,13 @@ export function clipMenu(ctx: SequenceCommandContext, cmd: SequenceCommands, cli
       { id: "paste", label: "Paste", hint: "Ctrl+V", disabled: !writable || !seqClipboard.peek(), run: () => cmd.pasteAt(f.track.id, t) },
       { id: "dup", label: "Duplicate", hint: "Ctrl+D", disabled: !writable, run: () => cmd.duplicate(ids) },
       { id: "split", label: "Split here", hint: "C", disabled: !writable || ids.length > 1, run: () => runner.runSeq("Split clip", (q) => splitClip(q, clipId, t, sourceOf)) },
-      { id: "en", label: f.clip.enabled ? "Disable" : "Enable", hint: "E", disabled: !writable, run: () => cmd.toggleEnabled(ids) },
+      { id: "en", label: enableVerb(seq, ids), hint: "E", disabled: !writable, run: () => cmd.toggleEnabled(ids) },
       { id: "del", label: "Delete", hint: "Del", danger: true, disabled: !writable, run: () => cmd.removeClips(ids) },
       SEPARATOR,
       ...(f.clip.sample !== undefined && open ? [{ id: "samples", label: "Open sample in Samples", hint: "Ctrl+1", run: () => open(f.clip.sample!) }] : []),
       ...(follows ? [{ id: "async", label: "Make Async", title: "Let this clip loop on its own clock instead of following the clip before it on this track", disabled: !writable, run: () => runner.runSeq("Clip async", (q) => makeAsync(q, clipId)) }] : []),
       SEPARATOR,
-      { id: "env", label: "Add volume envelope", disabled: !writable || f.clip.automation.some((a) => a.target === "volume"), run: () => runner.runWith("Add volume envelope", (q) => addVolumeEnvelope(q, clipId, len / 2, 0, len), (r) => (seqShownCurve.value = { ...seqShownCurve.peek(), [clipId]: r.id })) },
+      { id: "env", label: "Add volume envelope", disabled: !writable || f.clip.automation.some((a) => a.target === "volume"), run: () => cmd.addEnvelope(clipId, len / 2, 0, len) },
       { id: "automate", label: "Automate", submenu: cmd.automateItems({ clip: clipId }, len), run: () => {} },
       { id: "curves", label: "Edit curves…", run: () => ctx.openCurves({ clip: clipId }, len, clipName(f.clip)) },
     ],
@@ -252,13 +315,13 @@ export function trackMenu(ctx: SequenceCommandContext, cmd: SequenceCommands, tr
     label: "Track",
     entries: [
       { kind: "group", label: t.name },
-      { id: "enable", label: t.enabled ? "Disable track" : "Enable track", disabled: !writable, run: () => runner.runSeq(t.enabled ? "Disable track" : "Enable track", (q) => setTrack(q, t.id, { enabled: !t.enabled })) },
+      { id: "enable", label: t.enabled ? "Disable track" : "Enable track", disabled: !writable, run: () => cmd.toggleTrack(t.id, "enabled") },
       ...cmd.automateItems({ track: trackId }, ctx.length, ["enabled", "volume"]),
       { id: "automate", label: "Automate", submenu: all.filter((x) => !("id" in x) || (x.id !== "auto-enabled" && x.id !== "auto-volume")), run: () => {} },
       SEPARATOR,
       { id: "dup", label: "Duplicate track", disabled: !writable, run: () => runner.runSeq("Duplicate track", (q) => duplicateTrack(q, trackId)) },
-      { id: "up", label: "Move up", hint: "drag the header", disabled: !writable || ti === 0, run: () => runner.runSeq("Reorder tracks", (q) => moveTrack(q, trackId, ti - 1)) },
-      { id: "down", label: "Move down", disabled: !writable || ti === seq.tracks.length - 1, run: () => runner.runSeq("Reorder tracks", (q) => moveTrack(q, trackId, ti + 1)) },
+      { id: "up", label: "Move up", hint: "drag the header", disabled: !writable || ti === 0, run: () => cmd.reorderTrack(trackId, ti - 1) },
+      { id: "down", label: "Move down", disabled: !writable || ti === seq.tracks.length - 1, run: () => cmd.reorderTrack(trackId, ti + 1) },
       { id: "del", label: "Delete track", hint: "Del", danger: true, disabled: !writable, run: () => cmd.deleteTrack(trackId) },
       SEPARATOR,
       { id: "add", label: "Add audio track", disabled: !writable, run: () => cmd.addTrackOf("audio") },
@@ -267,11 +330,11 @@ export function trackMenu(ctx: SequenceCommandContext, cmd: SequenceCommands, tr
 }
 
 /** An automation point's menu: the segment shape of it (or of the selected points around it), the curve editor, copy, delete. */
-export function pointMenu(ctx: SequenceCommandContext, owner: AutomationOwner, automation: string, index: number, title: string, curveLength: number): SequenceMenu {
-  const { seq, sel, writable, runner } = ctx;
+export function pointMenu(ctx: SequenceCommandContext, cmd: SequenceCommands, owner: AutomationOwner, automation: string, index: number, title: string, curveLength: number): SequenceMenu {
+  const { seq, sel, writable } = ctx;
   const keys = sel.points && sel.points.automation === automation && sel.points.keys.includes(index) ? sel.points.keys : [index];
   if (!(sel.points?.keys.includes(index))) ctx.select(clickPoint(sel, owner, automation, index));
-  const shape = (sh: CurveInterp, label: string): MenuEntry => ({ id: sh, label, disabled: !writable, run: () => runner.runSeq(`Curve shape: ${label}`, (q) => setPointShape(q, owner, automation, keys, sh)) });
+  const shape = (sh: CurveInterp, label: string): MenuEntry => ({ id: sh, label, disabled: !writable, run: () => cmd.shapePoints(owner, automation, keys, sh) });
   return {
     label: "Segment shape",
     entries: [
@@ -280,7 +343,7 @@ export function pointMenu(ctx: SequenceCommandContext, owner: AutomationOwner, a
       SEPARATOR,
       { id: "curves", label: "Open in curve editor…", run: () => ctx.openCurves(owner, curveLength, title) },
       { id: "copy", label: "Copy", hint: "Ctrl+C", run: () => (seqClipboard.value = copySelection(seq, { ...clickPoint(EMPTY_SELECTION, owner, automation, index), points: { owner, automation, keys: [...keys] } })) },
-      { id: "delete", label: "Delete", hint: "Del", danger: true, disabled: !writable, run: () => runner.runSeq(keys.length > 1 ? "Delete automation points" : "Delete automation point", (q) => deletePoints(q, owner, automation, keys)) },
+      { id: "delete", label: "Delete", hint: "Del", danger: true, disabled: !writable, run: () => cmd.removePoints(owner, automation, keys) },
     ],
   };
 }
