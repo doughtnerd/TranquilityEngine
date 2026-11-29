@@ -47,6 +47,8 @@ export interface OcclusionDebug {
   readonly depth: { readonly width: number; readonly height: number; readonly data: Float32Array } | null;
   /** The culled groups' world boxes, 6 floats each (min xyz, max xyz). */
   readonly culled: Float32Array;
+  /** The renderer slots whose triangles went into the buffer (the debug view tints them). */
+  readonly occluders: readonly number[];
 }
 
 /** The scene view's debugging tools (ADR 0460 §6), as the renderer hands them over each frame. */
@@ -702,6 +704,7 @@ export class VisibilityService {
     order.sort((a, b) => sizes[b] - sizes[a]);
     const scratch = this.occ;
     let budget = tier.occluderBudget, n = 0, occluders = 0;
+    const occluderSlots: number[] = [];
     for (const i of order) {
       const m = candidates[i];
       const info = m.occluderInfo!;
@@ -722,6 +725,7 @@ export class VisibilityService {
       }
       n += wo.count;
       occluders++;
+      if (this.tools.capture) occluderSlots.push(m.slot);
     }
     // 5. Occludees: each drawn group once with its bounds (a lone renderer with its own), unless a member is "none".
     // Without an occluder nothing can be hidden: skip gathering them.
@@ -773,7 +777,7 @@ export class VisibilityService {
     if (this.tools.capture) {
       const boxes = new Float32Array(culled * 6);
       for (let k = 0, c = 0; k < groups.length; k++) if (hidden[k]) boxes.set(scratch.boxes.subarray(k * 6, k * 6 + 6), 6 * c++);
-      this.debugCaptures.set(view.key, { key: view.key, kind: view.kind, stats, depth: rasterised ? core.depth() : null, culled: boxes });
+      this.debugCaptures.set(view.key, { key: view.key, kind: view.kind, stats, depth: rasterised ? core.depth() : null, culled: boxes, occluders: occluderSlots });
     }
     return stats;
   }

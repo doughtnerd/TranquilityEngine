@@ -243,7 +243,9 @@ export class BabylonMeshes implements BabylonFeature {
     const fadeFrom = views.map((v) => (v.result ? service.fadeLevels(v.result) : null));
     // The scene view's debug tints (ADR 0459 §7, 0460 §6): only views of kind "sceneView" use them.
     const tools = this.host.sceneVisibility?.() ?? null;
-    const tinting = tools && (tools.debug === "lodLevels" || tools.validator) ? views.map((v) => v.visibility.kind === "sceneView") : null;
+    const tinting = tools && (tools.debug !== "none" || tools.validator) ? views.map((v) => v.visibility.kind === "sceneView") : null;
+    // The occlusion debug view tints the renderers whose triangles went into the buffer it shows.
+    const occluding = tools?.debug === "occlusion" ? new Set(service.occlusionDebug()?.occluders ?? []) : null;
     for (const [r, e] of this.meshRenderers) {
       e.shown.length = 0;
       const n = e.sources?.length ?? 0;
@@ -284,6 +286,11 @@ export class BabylonMeshes implements BabylonFeature {
         if (tint?.debug === "lodLevels" && level !== LOD_CULLED) {
           // LOD levels (ADR 0459 §7): its (incoming) level whole, in that level's tint.
           this.drawTinted(r, e, level, levelTint(tint.colors.levels, level), false, pass, lists[k], k === 0, frame);
+          continue;
+        }
+        if (tint?.debug === "occlusion" && occluding?.has(slot) && level !== LOD_CULLED) {
+          // Occlusion (ADR 0460 §6): an occluder of the run the debug view shows, in the occluder tint.
+          this.drawTinted(r, e, level, tint.colors.occluder, false, pass, lists[k], k === 0, frame);
           continue;
         }
         const list = lists[k];

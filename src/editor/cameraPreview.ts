@@ -43,7 +43,7 @@ export function installSceneView(engine: Engine): () => void {
       freeze: freezeCulling.value === true,
       validator: occlusionValidator.value === true,
       debug: cleanDebugMode(visibilityDebug.value),
-      colors: { levels: colors.levels, occluded: colors.occluded },
+      colors: { levels: colors.levels, occluded: colors.occluded, occluder: colors.occluder },
     });
   });
   // The occlusion debug view's red boxes: what the last run culled, through the editor overlay.

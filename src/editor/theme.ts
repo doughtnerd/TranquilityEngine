@@ -477,7 +477,7 @@ export function viewportColors(t: ThemeTokens): { background: number; grid: numb
  * `--lod0..7` tokens), the culled colour (`--lod-culled`), and the occlusion debug's red (`--danger`: the validator's
  * colour and the culled boxes).
  */
-export function visibilityColors(t: ThemeTokens): { levels: number[]; culled: number; occluded: number } {
+export function visibilityColors(t: ThemeTokens): { levels: number[]; culled: number; occluded: number; occluder: number } {
   const n = (c: string) => parseInt(toHex(rgb(c)).slice(1), 16);
-  return { levels: [t.lod0, t.lod1, t.lod2, t.lod3, t.lod4, t.lod5, t.lod6, t.lod7].map(n), culled: n(t.lodCulled), occluded: n(t.danger) };
+  return { levels: [t.lod0, t.lod1, t.lod2, t.lod3, t.lod4, t.lod5, t.lod6, t.lod7].map(n), culled: n(t.lodCulled), occluded: n(t.danger), occluder: n(t.accent) };
 }

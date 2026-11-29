@@ -52,12 +52,15 @@ export interface SceneVisibilityTools {
   readonly validator: boolean;
   /** A debug view: none, each renderer tinted by its LOD level, or the occlusion buffer, culled boxes and readout. */
   readonly debug: "none" | "lodLevels" | "occlusion";
-  /** The tints, 0xRRGGBB: one per LOD level (the last repeats past it) and the validator's. The editor's theme sets them. */
-  readonly colors: { readonly levels: readonly number[]; readonly occluded: number };
+  /**
+   * The tints, 0xRRGGBB: one per LOD level (the last repeats past it), the validator's, and the occluders' in the
+   * occlusion debug view. The editor's theme sets them.
+   */
+  readonly colors: { readonly levels: readonly number[]; readonly occluded: number; readonly occluder: number };
 }
 
 /** @internal The scene view's visibility tools when the editor hasn't set any: everything off. */
-export const SCENE_VISIBILITY_OFF: SceneVisibilityTools = Object.freeze({ occlusion: false, freeze: false, validator: false, debug: "none", colors: Object.freeze({ levels: Object.freeze([0x4caf50, 0x2196f3, 0x9c27b0, 0xe91e63, 0xff9800, 0xffeb3b, 0x00bcd4, 0x795548]), occluded: 0xff0000 }) });
+export const SCENE_VISIBILITY_OFF: SceneVisibilityTools = Object.freeze({ occlusion: false, freeze: false, validator: false, debug: "none", colors: Object.freeze({ levels: Object.freeze([0x4caf50, 0x2196f3, 0x9c27b0, 0xe91e63, 0xff9800, 0xffeb3b, 0x00bcd4, 0x795548]), occluded: 0xff0000, occluder: 0x3d8bfd }) });
 
 /**
  * @internal The particle preview as render policy (ADR 0057, 0154): which nodes' effects play, the

@@ -384,7 +384,7 @@ export class ViewportHandle implements EditorViewport {
       freeze: tools.freeze ?? was.freeze,
       validator: tools.validator ?? was.validator,
       debug: tools.debug ?? was.debug,
-      colors: tools.colors ? { levels: [...tools.colors.levels], occluded: tools.colors.occluded } : was.colors,
+      colors: tools.colors ? { levels: [...tools.colors.levels], occluded: tools.colors.occluded, occluder: tools.colors.occluder } : was.colors,
     };
     this.sceneVisibility = next;
     this.policy.setPolicy({ sceneVisibility: next });

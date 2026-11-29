@@ -467,6 +467,7 @@ describe("the scene view's debug tints and occlusion diagnostics in the mesh fea
   let tools: SceneVisibilityTools = SCENE_VISIBILITY_OFF;
   const LEVELS = [0x110000, 0x002200, 0x000033];
   const OCCLUDED = 0xff0000;
+  const OCCLUDER = 0x0000ff;
 
   beforeEach(async () => {
     setLodHost({ generate: generateLods, cache: memoryLodCache() });
@@ -534,7 +535,7 @@ describe("the scene view's debug tints and occlusion diagnostics in the mesh fea
     let drawing = feature.prepareViews(views(false), null);
     expect([tints(listOf(drawing, 0)), tints(listOf(drawing, 1))]).toEqual([[null], [null]]);
     // LOD levels: the scene view tints level 2 in the third colour; the game view doesn't change.
-    tools = { ...SCENE_VISIBILITY_OFF, debug: "lodLevels", colors: { levels: LEVELS, occluded: OCCLUDED } };
+    tools = { ...SCENE_VISIBILITY_OFF, debug: "lodLevels", colors: { levels: LEVELS, occluded: OCCLUDED, occluder: OCCLUDER } };
     frame();
     drawing = feature.prepareViews(views(false), null);
     expect([tints(listOf(drawing, 0)), tints(listOf(drawing, 1))]).toEqual([[LEVELS[2]], [null]]);
@@ -544,7 +545,7 @@ describe("the scene view's debug tints and occlusion diagnostics in the mesh fea
     const wall = GameObject.create("wall").addComponent(MeshRenderer);
     wall.node.transform!.scale.set(20, 20, 0.5);
     wall.node.transform!.position.set(0, 0, 4);
-    tools = { ...SCENE_VISIBILITY_OFF, occlusion: true, colors: { levels: LEVELS, occluded: OCCLUDED } };
+    tools = { ...SCENE_VISIBILITY_OFF, occlusion: true, colors: { levels: LEVELS, occluded: OCCLUDED, occluder: OCCLUDER } };
     frame();
     feature.prepareViews(views(true), null); // loads the occlusion core
     await loadOcclusionCore(256, 128);
@@ -563,5 +564,16 @@ describe("the scene view's debug tints and occlusion diagnostics in the mesh fea
     drawing = feature.prepareViews(views(true), null);
     expect(tints(rockOf(listOf(drawing, 0)))).toEqual([OCCLUDED]);
     expect(tints(rockOf(listOf(drawing, 1)))).toEqual([null]);
+    // The occlusion debug view tints the occluders of the run it shows (the scene view's): the wall, in the scene view only.
+    const wallOf = (list: readonly AbstractMesh[]) => list.filter((m) => m.name.includes("wall"));
+    expect(tints(wallOf(listOf(drawing, 0)))).toEqual([null]);
+    tools = { ...tools, validator: false, debug: "occlusion" };
+    s.setSceneViewTools({ freeze: false, capture: true });
+    frame();
+    feature.prepareViews(views(true), null); // captures the run
+    frame();
+    drawing = feature.prepareViews(views(true), null);
+    expect(tints(wallOf(listOf(drawing, 0)))).toEqual([OCCLUDER]);
+    expect(tints(wallOf(listOf(drawing, 1)))).toEqual([null]);
   });
 });
