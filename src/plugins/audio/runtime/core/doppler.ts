@@ -230,6 +230,13 @@ export class DopplerPass {
     view.setDopplerRate(i, f);
   }
 
+  /** ADR 0264 `SpatialPassHost.velocityOf` (both backends, ADR 0508): slot `i`'s velocity (the estimate or the override) into `out`. */
+  velocityInto(i: number, out: { x: number; y: number; z: number }): void {
+    out.x = this.velX[i]!;
+    out.y = this.velY[i]!;
+    out.z = this.velZ[i]!;
+  }
+
   /** §1.2 read-only `velocity` and `AudioVoice.setVelocity` (K0): slot `i`'s velocity from physics (bypasses the estimate), or null to estimate again. */
   setVelocity(i: number, v: Vec3Like | null): void {
     if (i < 0 || i >= this.capacity) return;

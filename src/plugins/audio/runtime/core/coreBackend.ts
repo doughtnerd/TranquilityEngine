@@ -10,7 +10,15 @@
 // happens in `onmessage`, separately.
 //
 // ADR 0176: a voice's state and changes are `voices.ts` (`CoreVoices`: start, launch, the setters, what is sent, the stem
-// re-sends, refusals); this file wires it to the frame and the lifecycle, and its `Voice` handle is an adapter onto it.
+// re-sends, refusals); this file wires it to the frame and the lifecycle, and its `Voice` handle (`coreVoice.ts`) is an
+// adapter onto it.
+//
+// ADR 0508: this file is the composition and the lifecycle: it makes the parts, passes each what it needs, joins them to
+// the session and runs the frame stages. The parts by concern: `coreMedia.ts` (decoder, worklet channel, fetch, streams,
+// the page's clip registry), `coreSpatial.ts` (the M3 spatial parts and the panner stage), `coreMix.ts` (buses, lanes,
+// presence, live edits, loudness, what the mixer reads back), `coreVoice.ts` (the voice handle and the play paths),
+// `heardClock.ts` (the clock seam's readings), `tableSpatialView.ts` (the view main's passes read). The master level is
+// shared with the Babylon fallback (`masterLevel.ts`).
 //
 // Selection (A3.1): a new voice's PLAY carries the `mixed` bit `Selection.admit` decides (room under the cap); each
 // frame `Selection.run` promotes and demotes with hysteresis and dwell, and the core fades 5 ms either way. Spatial
@@ -55,83 +63,44 @@
 // (`CorePlayRequest.music`: musicOps opened and primed its stream, its PLAY carries the gate), `Voice.fadeShaped`,
 // `onFree` for members, `reopenStreams` (music voices skipped, then `musicOps.reopenGroups`), and `musicOps` on the
 // `DebugSource` (P10).
-import type { Vec3Like } from "../../../../engine/core/math";
 import { mixer as defaultMixer, type Mixer, type MixOpTarget, type ResolvedBus } from "../../../../engine/audio/mixer";
-import { Assets } from "../../../../engine/scene/Assets";
-import type { Attenuation, AudioBackend, AudioBackground, AudioCaptureSource, AudioCodecs, AudioGenerators, AudioOutputDevice, AudioPacks, BackendKeyframe, AudioClipCache, AudioClock, AudioCpuDebug, AudioFrameMap, AudioLiveMix, AudioMixCaps, AudioMixDebug, AudioPanner, AudioStatus, AudioVoice, ClipSpanHold, ListenerPose, MusicBackend, PlayRequest, RecorderTap, ShapedFade, ShapedParams, VoiceSpatialOptions, ZoneIrService } from "../backend";
-import type { AudioLatency } from "../../../../engine/audio/musicTypes";
-import { MAX_BUSES } from "../../../../engine/audio/settings";
-import { BUS_LP_OFF_HZ, FX_MEMORY_SECONDS, readStatus, type BusConfigBuses } from "../wire.generated";
-import { AudioHandle, type AudioReason } from "./handle";
-import { limiterLatencyFrames } from "./limiterLatency";
-import { ClockMap } from "./clock";
+import type { AudioBackend, AudioBackground, AudioCaptureSource, AudioCodecs, AudioGenerators, AudioOutputDevice, AudioPacks, BackendKeyframe, AudioClipCache, AudioClock, AudioCpuDebug, AudioFrameMap, AudioLiveMix, AudioMixCaps, AudioMixDebug, AudioStatus, ClipSpanHold, ListenerPose, MusicBackend, RecorderTap, ZoneIrService } from "../backend";
+import { readStatus, type BusConfigBuses } from "../wire.generated";
+import type { ClockMap } from "./clock";
 import { CommandWriter } from "./commandWriter";
-import { createHrirLoader, createMaglsLoader, type HrirLoader, type MaglsLoader, type SpatialPrepare } from "./hrir";
-import { createClipRegistry, type ClipInfo, type ClipRegistry } from "./clipRegistry";
-import { DEFAULT_CLIP_CEILING_MB, type AudioHost, type CoreLink, type HostHealth } from "./context";
+import type { ClipInfo, ClipRegistry } from "./clipRegistry";
+import type { AudioHost, CoreLink, HostHealth } from "./context";
 import { PlayheadTracker, Replayer, replayBusConfig, replayMaster, type ReplaySource } from "./replay";
 import { CoreSession } from "./session";
-import { CoreLoudness } from "./coreLoudness";
-import { buildDebugInfo, fxStarvedOwnerName, mixDebugInfo, type AudioDebugInfo, type DebugSource } from "./debug";
-import { BackgroundController } from "./background";
+import { buildDebugInfo, mixDebugInfo, type AudioDebugInfo, type DebugSource } from "./debug";
+import { attachBackgroundController } from "./background";
 import { browserHostClock, type HostClock } from "./hostClock";
 import { StatusMirror } from "./mirror";
 import { StatusReader } from "./statusReader";
-import { UnlockQueue } from "./unlockQueue";
-import { connectVoiceTable, VoiceFlag, VoiceFlag2, VoiceState, VoiceTable } from "./voiceTable";
-import { reopenStamp, StreamManager, type StreamDecoderLike, type StreamManagerDeps } from "./streams";
-import { WorkletChannel } from "./workletChannel";
-import { sharedDecoderClient, type DecoderClient } from "../decoder/decoderClient";
+import { connectVoiceTable, VoiceFlag, VoiceTable } from "./voiceTable";
+import { reopenStamp } from "./streams";
 import { createPackHost } from "./packHost";
-import { packedMediaUrl, packedSound } from "./packMedia";
-import { headedVoice } from "./headedVoice";
 import { createWarnOnce, type WarnOnce } from "./codecs";
 import { effectiveMixedCap, Selection } from "./selection";
-import { PannerKind, PannerPick, type PannerKindCode, type PannerSink } from "./pannerPick";
-import { BedPlanner } from "./beds";
-import { ZoneManager } from "./zones";
-import { createZoneIrService, type ZoneIrChannel } from "./zoneIr";
-import { OcclusionPass } from "./occlusion";
-import { DopplerPass } from "./doppler";
-import { ListenerStage } from "./listener";
-import { LowpassBy, VoiceFx } from "./voiceFx";
-import { type ListenerFrame, SendCurveTable, SpatialViewFlag, type SpatialVoiceView, type StagedFrameHost } from "./spatial";
-import { BusIndex } from "./busIndex";
-import { LaneWriter } from "./laneWriter";
+import type { ListenerFrame, StagedFrameHost } from "./spatial";
 import { KeyframeSource, type KeyframeHost } from "./keyframeSource";
-import { Presence, type PresenceHost } from "./presence";
-import { LiveMix } from "./liveMix";
-import { StructuralDip } from "./structuralDip";
-import { DeferredAdds } from "./deferredAdds";
 import { setRecoveryProfileSink } from "./recovery";
 import { NULL_PROFILE_SINK, type ProfileSink } from "../mix/profileSink";
 import { EffectPluginHost } from "../effectPlugins/host";
 import { wireProfileTaps } from "../mix/profileTaps";
 import { CoreAutomation } from "./coreAutomation";
 import { CoreSubmixes } from "./submixes";
-import { CoreMusicOps, type MusicMemberTag } from "./musicOps";
+import { CoreMusicOps } from "./musicOps";
 import { CoreVoices } from "./voices";
+import { MasterLevel } from "../masterLevel";
+import { CoreMedia, createPageClipRegistry, type CoreStreamDeps } from "./coreMedia";
+import { CoreSpatial, type CoreSpatialDeps } from "./coreSpatial";
+import { CoreMix, type CoreMixHost } from "./coreMix";
+import { CorePlayer, type CorePlayRequest, type CoreVoice } from "./coreVoice";
+import { clockFrameMap, clockHorizon, clockLatency, clockTimeAt, createClockMap, rebaseClockMap } from "./heardClock";
+import { TableSpatialView } from "./tableSpatialView";
 
-
-/** `PlayRequest` plus the core's World key. */
-export interface CorePlayRequest extends PlayRequest {
-  /** ADR 0166 (Q2; P1 sets it in `musicOps.stampGroup`): a music group member (`musicOps.ts` `MusicMemberTag`). */
-  music?: MusicMemberTag;
-  /** The World key of the playing World (0 or omitted: none). */
-  world?: number;
-  /** W12: a stream voice opens its stream at this frame of the file (after a prefetch head that plays frames before it). */
-  streamStartFrame?: number;
-}
-
-/** One voice as `AudioVoice`, with §6's optional members required, plus the handle. */
-export interface CoreVoice extends AudioVoice {
-  readonly id: number;
-  readonly reason: AudioReason | null;
-  readonly handle: AudioHandle;
-  fade(to: number, seconds: number): void;
-  setPriority(priority: number): void;
-  stop(fadeSeconds?: number): void;
-}
+export type { CorePlayRequest, CoreVoice } from "./coreVoice";
 
 /**
  * What the backend needs of the host: `createCoreBackend` adapts the `AudioHost` to it. Module-private, as is the class's
@@ -172,35 +141,24 @@ interface CoreBackendHost {
   outputSink?(): string;
 }
 
-/** What `createCoreBackend` takes beyond the host (tests inject fakes). */
-export interface CoreBackendDeps {
+/** What `createCoreBackend` takes beyond the host (tests inject fakes; the HRIR, MagLS and zone IR parts: `CoreSpatialDeps`). */
+export interface CoreBackendDeps extends CoreSpatialDeps {
   /** The registry for clips; defaults to one wired to the host (CoreLink, `fetch`, the decoder worker). */
   clips?: ClipRegistry;
   clock?: HostClock;
   mixer?: Mixer;
-  /** The HRTF table loader (H2); defaults to one on `clips` at the host rate. Tests inject a fake. */
-  hrir?: HrirLoader;
-  /** ADR 0162 (A5): the MagLS bed filters' loader (default: the real one). */
-  magls?: MaglsLoader;
   /**
    * B3: stream plumbing. Defaults: the page's decoder client, `host.link.connectStreamPort`, a `MessageChannel`, and a
    * fetch of the asset's URL. Tests pass an in-process decoder and channel.
    */
-  streams?: Partial<Pick<StreamManagerDeps, "decoder" | "connectWorklet" | "channel" | "fetchBytes" | "packRef">>;
+  streams?: CoreStreamDeps;
   /** B4: warns once per asset the core can't decode (shared with the clip registry); default: the backend's own over `console.warn`. */
   warnOnce?: WarnOnce;
-  /** ADR 0162 (K0, C9): zone IR preparation; default `createZoneIrService` (`zoneIr.ts`). Tests inject a fake. */
-  zoneIr?: ZoneIrService;
 }
 
 
 /** What the backend's parts read of it through its private view (`CoreBackend.view`). */
-type CoreView = DebugSource & KeyframeHost & ReplaySource & PresenceHost;
-
-const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
-
-/** ADR 0171 (K0): the core backend that last registered its clock and op target on each mixer. */
-const mixerOwners = new WeakMap<Mixer, CoreBackend>();
+type CoreView = DebugSource & KeyframeHost & ReplaySource & CoreMixHost["view"];
 
 /**
  * The core backend. Exported as a type only (below the class): the one way to make one is `assembleCore`
@@ -236,7 +194,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
   }
   /** ADR 0351 §7 (W12): packages in the decoder, their sounds committed to the arena at load (`packHost.ts`). */
   get packs(): AudioPacks {
-    return (this.packHost ??= createPackHost({ decoder: () => this.decoderOf(), clips: this.clips, locked: () => this.status === "locked" }));
+    return (this.packHost ??= createPackHost({ decoder: () => this.media.decoder(), clips: this.clips, locked: () => this.status === "locked" }));
   }
   private packHost: AudioPacks | null = null;
 
@@ -278,38 +236,18 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
   readonly playheads: PlayheadTracker;
   /** The hard rebuild's replay (A3.4a; `replay.ts`). */
   private readonly replayer: Replayer;
-  /** ADR 0162 (K4): each voice's panner kind (`pannerPick.ts`; H3's HRTF pick until A5). */
-  readonly panners: PannerPick;
-  private readonly pannerSink: PannerSink;
-  /** ADR 0162 (K4): the bed planner (`beds.ts`). */
-  readonly beds: BedPlanner;
-  /** ADR 0162 (K4): per-voice fx staging (`voiceFx.ts`: lpHz, SET_VOICE_FX). */
-  readonly voiceFx: VoiceFx;
-  /** ADR 0162 (K4, K0): zone IR preparation (`zoneIr.ts`). */
-  readonly zoneIr: ZoneIrService;
-  /**
-   * B3, ADR 0162 C9: the decoder worker ↔ worklet channel (`workletChannel.ts`) streams and zone IRs share; whichever
-   * needs it first connects it, and a respawned worker or a rebuilt node gets a new one.
-   */
-  readonly worklet: WorkletChannel<StreamDecoderLike>;
-  /** ADR 0162 (K4): the zone manager (`zones.ts`). */
-  readonly zones: ZoneManager;
-  /** ADR 0162 (K4): main's occlusion pass (`occlusion.ts`), run by the frame step (`audioFrame.ts`). */
-  readonly occlusion: OcclusionPass;
-  /** ADR 0162 (K4): main's Doppler pass (`doppler.ts`), run by the frame step (`audioFrame.ts`). */
-  readonly doppler: DopplerPass;
-  /** ADR 0162 (K4): LISTENER staging (`listener.ts`). */
-  readonly listener: ListenerStage;
-  /** ADR 0162 (K4): the interned send curves (`spatial.ts`). */
-  readonly sendCurves = new SendCurveTable();
-  /** ADR 0162 (K4): the voices as main's passes see them (`spatial.ts`). */
+  /** ADR 0508: the decoder, the worklet channel, the fetch and the stream voices (`coreMedia.ts`). */
+  private readonly media: CoreMedia;
+  /** ADR 0508: the M3 spatial parts and the panner stage (`coreSpatial.ts`). */
+  private readonly spatial: CoreSpatial;
+  /** ADR 0508: buses, lanes, presence, live edits and loudness (`coreMix.ts`). */
+  private readonly mixParts: CoreMix;
+  /** ADR 0162 (K4): the voices as main's passes see them (`tableSpatialView.ts`). */
   readonly spatialVoices: TableSpatialView;
   /** ADR 0176: the core voice: start, launch, the setters, what is sent, stem re-sends and refusals (`voices.ts`). */
   private readonly voices: CoreVoices;
-  /** B3: the stream voices' main side (`streams.ts`). */
-  readonly streams: StreamManager;
-  /** The decoder client clips and streams use (W12: packages load into it). */
-  private readonly decoderOf: () => StreamDecoderLike;
+  /** ADR 0508: plays (`coreVoice.ts`). */
+  private readonly player: CorePlayer;
   /** ADR 0158 (E3.1): the event runtime's automation sink on the core, and its mirror for a rebuild (`coreAutomation.ts`). */
   readonly automation: CoreAutomation;
   /** ADR 0345: the instance submix pool (`submixes.ts`). */
@@ -318,6 +256,72 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
   private readonly plugins: EffectPluginHost;
   /** ADR 0166 (Q2): the music group operations (`music`); P1 and P9 fill them in `musicOps.ts`. */
   readonly musicOps: CoreMusicOps;
+
+  // The parts' members callers and tests read on the backend (ADR 0179: the browser specs read some by name).
+  /** ADR 0162 (K4): each voice's panner kind (`pannerPick.ts`). */
+  get panners() {
+    return this.spatial.panners;
+  }
+  /** ADR 0162 (K4): the bed planner (`beds.ts`). */
+  get beds() {
+    return this.spatial.beds;
+  }
+  /** ADR 0162 (K4): per-voice fx staging (`voiceFx.ts`). */
+  get voiceFx() {
+    return this.spatial.voiceFx;
+  }
+  /** ADR 0162 (K4, K0): zone IR preparation (`zoneIr.ts`). */
+  get zoneIr(): ZoneIrService {
+    return this.spatial.zoneIr;
+  }
+  /** ADR 0162 (K4): the zone manager (`zones.ts`). */
+  get zones() {
+    return this.spatial.zones;
+  }
+  /** ADR 0162 (K4): main's occlusion pass, run by the frame step (`audioFrame.ts`). */
+  get occlusion() {
+    return this.spatial.occlusion;
+  }
+  /** ADR 0162 (K4): main's Doppler pass, run by the frame step (`audioFrame.ts`). */
+  get doppler() {
+    return this.spatial.doppler;
+  }
+  /** ADR 0162 (K4): LISTENER staging (`listener.ts`). */
+  get listener() {
+    return this.spatial.listener;
+  }
+  /** ADR 0162 (K4): the interned send curves (`spatial.ts`). */
+  get sendCurves() {
+    return this.spatial.sendCurves;
+  }
+  /** B3, ADR 0162 C9: the decoder worker ↔ worklet channel streams and zone IRs share (`workletChannel.ts`). */
+  get worklet() {
+    return this.media.worklet;
+  }
+  /** B3: the stream voices' main side (`streams.ts`). */
+  get streams() {
+    return this.media.streams;
+  }
+  /** ADR 0171 (K0): the bus indexing (`busIndex.ts`). */
+  get buses() {
+    return this.mixParts.buses;
+  }
+  /** ADR 0171 (K0): presence ducking's hooks (`presence.ts`; Dp1). */
+  get presence() {
+    return this.mixParts.presence;
+  }
+  private get lanes() {
+    return this.mixParts.lanes;
+  }
+  private get loudness() {
+    return this.mixParts.loudness;
+  }
+  private get deferredAdds() {
+    return this.mixParts.deferredAdds;
+  }
+  private get dip() {
+    return this.mixParts.dip;
+  }
 
   private readonly hostClock: HostClock;
   private readonly reader = new StatusReader();
@@ -329,50 +333,16 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
    * parts that write ask it.
    */
   readonly session = new CoreSession(() => this.host.status);
-  /** ADR 0171 (K0): the bus indexing (`busIndex.ts`; Ma1 moves it onto the slot table). */
-  readonly buses: BusIndex;
-  /** ADR 0171 (K0): the bus gain writer (`laneWriter.ts`; Wa2, then Mx2). */
-  private readonly lanes: LaneWriter;
   /**
    * What the backend's own parts read of it: `debug()` (`debug.ts`), the capture's keyframe (`keyframeSource.ts`), the
    * hard rebuild's replay (`replay.ts`) and presence ducking (`presence.ts`). The table, mirror and writer stay private
    * to the backend; each part sees them through this view (getters over the backend, no allocation per read).
    */
   private readonly view: CoreView = this.createView();
-  /** ADR 0171 (K0): presence ducking's hooks (`presence.ts`; Dp1). */
-  readonly presence = new Presence(this.view);
-  /** ADR 0171 (K0): structural live edits (`structuralDip.ts`; Ma2). */
-  private readonly dip = new StructuralDip();
-  /** ADR 0171 (K0): deferred live adds (`deferredAdds.ts`; Ma3). */
-  private readonly deferredAdds = new DeferredAdds();
-  /** ADR 0171 (K0), 0175: the live-edit path, `mixer.apply`'s target (`liveMix.ts`; Ma1). */
-  private readonly liveMix = new LiveMix({
-    dip: this.dip,
-    deferred: this.deferredAdds,
-    mixer: () => this.mixer,
-    buses: () => this.buses,
-    writer: () => this.writer,
-    automation: () => this.automation,
-    // The mixer's change notification, run at once so the op's records go with this frame's BATCH (or `flushNow`).
-    syncMix: () => {
-      if (this.disposed) return;
-      this.buses.replanBedsOnSettings();
-      this.presence.settingsChanged(this.mixer);
-      this.lanes.sync();
-      this.loudness.liveApplied(); // Ld2: the live op sent its own LOUD_CONFIG (or changed nothing it carries)
-    },
-    session: this.session,
-    firstFrame: () => this.clockMap.nextFirstFrame(),
-    framesNow: () => this.clockMap.framesNow(),
-    stampAt: (t) => this.clockMap.stampFor(this.clockMap.frameOfTime(t)),
-    // §6.6: the preview path's coalescing window, on the page's clock.
-    nowMs: () => performance.now(),
-    setTimer: (fn, ms) => void setTimeout(fn, ms),
-  });
   /** ADR 0171 (K0): the capture's event taps (`mix/profileSink.ts`); the null object until a recorder runs (Rc3). */
   profile: ProfileSink = NULL_PROFILE_SINK;
-  /** Ld2: the page's loudness hub's wiring (`coreLoudness.ts`). */
-  private readonly loudness: CoreLoudness;
+  /** ADR 0508: the volume, mute and hidden-page mute, as the Babylon fallback holds them (`masterLevel.ts`). */
+  private readonly level = new MasterLevel(() => this.profile);
   private get names(): string[] {
     return this.buses.names;
   }
@@ -380,7 +350,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     return this.buses.busIndexByName;
   }
   /** D5: voices played while locked (`voices.ts` owns the queue). */
-  get lockedQueue(): UnlockQueue<number> {
+  get lockedQueue() {
     return this.voices.lockedQueue;
   }
   /** Each slot's `PlayRequest.owner`, for `debug()`'s voice rows (`voices.ts`). */
@@ -388,16 +358,12 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     return this.voices.owners;
   }
   private idlePending = false;
-  private master = 1;
-  private isMuted = false;
   private get disposed(): boolean {
     return this.session.disposed;
   }
   private get recovering(): boolean {
     return this.session.recovering;
   }
-  private readonly hrir: HrirLoader;
-  private readonly magls: MaglsLoader;
   private readonly clipSink: { event(id: number, code: number): void };
   private readonly warnOnce: WarnOnce;
   private streamSink!: { event(id: number, code: number): void };
@@ -412,99 +378,59 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     this.clips = deps.clips;
     this.table = new VoiceTable(host.preset.maxLogical);
     this.selection = new Selection(this.table);
-    this.panners = new PannerPick(this.table);
-    this.pannerSink = { setPanner: (i, kind) => this.sendPanner(i, kind) };
-    this.occlusion = new OcclusionPass(this.table.capacity);
-    this.doppler = new DopplerPass(this.table.capacity);
     this.mirror = new StatusMirror(this.table, host.sampleRate);
     this.writer = new CommandWriter(host.link, host.sampleRate);
-    // ADR 0162 (K4): the M3 parts that write through the writer and read the mirror.
-    const preset = host.preset;
-    this.voiceFx = new VoiceFx(this.table, this.writer);
-    this.beds = new BedPlanner(this.writer, preset.maxBeds ?? 0);
-    const streamDeps = deps.streams ?? {};
-    // B4: the AAC build's worker when the project decodes AAC, else the default one.
-    const decoder = streamDeps.decoder ?? (() => sharedDecoderClient(this.aac ? "aac" : "default"));
-    this.decoderOf = decoder;
-    // ADR 0331: the HRIR table and the MagLS filters are prepared for the context rate on that same worker.
-    const prepare: SpatialPrepare = (kind, asset, rate) => {
-      const worker = decoder() as StreamDecoderLike & Partial<Pick<DecoderClient, "prepareSpatial">>;
-      if (!worker.prepareSpatial) return Promise.reject(new Error("audio: this decoder can't prepare the spatial assets"));
-      return worker.prepareSpatial(kind, asset, rate);
-    };
-    this.hrir = deps.hrir ?? createHrirLoader({ clips: deps.clips, sampleRate: host.sampleRate, prepare });
-    this.magls = deps.magls ?? createMaglsLoader({ clips: deps.clips, sampleRate: host.sampleRate, prepare });
-    this.worklet = new WorkletChannel<StreamDecoderLike>({
-      decoder,
-      connectWorklet:
-        streamDeps.connectWorklet ??
-        ((port) => {
-          if (!host.link.connectStreamPort) throw new Error("audio: this host can't connect the decoder worker to the worklet");
-          host.link.connectStreamPort(port as MessagePort);
-        }),
-      channel: streamDeps.channel,
+    // ADR 0508: the decoder, the shared worklet channel and the stream voices; their results reach the voices below lazily.
+    this.media = new CoreMedia({
+      table: this.table,
+      link: host.link,
+      streams: deps.streams,
+      aac: () => this.aac,
+      hooks: {
+        streamFailed: (id, asset, message, code) => this.voices.streamFailed(id, asset, message, code),
+        sendSeek: (id, frame, epoch) => this.writer.seek(id, frame, epoch),
+        // ADR 0162 B4: a FuMa stream's headroom scale multiplies its volume, as a FuMa clip's import volume.
+        scaleVolume: (id, gain) => this.voices.scaleVolume(id, gain),
+        // E4.4: a stream loop's change lands at the end of the voice's current pass, predicted from its STATUS playhead
+        // at the playhead estimate's rate (the estimate itself before the voice sounds).
+        positionAt: (id, frame) => (this.table.isLive(id) ? this.playheads.positionNow(id & 0xffff, frame) : null),
+        rateOf: (id) => this.playheads.rate[id & 0xffff] ?? 0,
+        afterSeek: (voice, frame) => this.voices.reanchorSeek(voice, frame),
+      },
     });
-    // ADR 0162 C9: kernels go to the worklet on that channel, from the streams' worker.
-    const worklet = this.worklet;
-    this.zoneIr =
-      deps.zoneIr ??
-      createZoneIrService({
+    // ADR 0162 (K4): the M3 parts that write through the writer and read the mirror.
+    this.spatial = new CoreSpatial(
+      {
+        table: this.table,
+        writer: this.writer,
+        mirror: this.mirror,
+        mixer: this.mixer,
+        clips: deps.clips,
         sampleRate: host.sampleRate,
-        worklet: {
-          ensure: () => {
-            const decoder = worklet.ensure() as StreamDecoderLike & Partial<ZoneIrChannel>;
-            if (!decoder.postIr || !decoder.onIr) throw new Error("audio: this decoder can't prepare zone impulse responses");
-            return decoder as StreamDecoderLike & ZoneIrChannel;
-          },
-          get connections() {
-            return worklet.connections;
-          },
-          onConnect: (listener) => worklet.onConnect(listener),
-        },
-      });
-    this.zones = new ZoneManager({ writer: this.writer, fx: this.voiceFx, irs: this.zoneIr, mirror: this.mirror, maxZoneSlots: preset.maxZoneSlots ?? 0, zoneMaxSeconds: preset.zoneMaxSeconds ?? 0, sampleRate: host.sampleRate, wet: this.occlusion.wet });
-    this.listener = new ListenerStage(this.writer);
-    this.spatialVoices = new TableSpatialView(this.table, this.sendCurves, {
+        preset: host.preset,
+        worklet: this.media.worklet,
+        prepare: this.media.prepare,
+        voices: () => this.voices,
+        lanes: () => this.lanes,
+      },
+      deps,
+    );
+    this.spatialVoices = new TableSpatialView(this.table, this.spatial.sendCurves, {
       setOcclusion: (i, gain, lpHz) => this.voices.setOcclusionAt(i, gain, lpHz),
       setDopplerRate: (i, factor) => this.voices.setDopplerRateAt(i, factor),
     });
-    this.clockMap = new ClockMap(this.hostClock, host.sampleRate, limiterLatencyFrames(host.sampleRate, host.preset.limiterLookaheadMs));
-    const fetchBytes =
-      streamDeps.fetchBytes ??
-      (async (path: string) => {
-        // ADR 0351 §7 (W12): a packaged `stream` sound's loose media (music stems read it through here).
-        const response = await fetch(packedMediaUrl(path) ?? Assets.url(path));
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.arrayBuffer();
-      });
-    this.streams = new StreamManager({
-      table: this.table,
-      decoder,
-      connectWorklet: () => {},
-      worklet,
-      fetchBytes,
-      // ADR 0351 A4: entries of packages the worker holds stream from its copy.
-      ...(streamDeps.packRef ? { packRef: streamDeps.packRef } : {}),
-      onError: (id, asset, message, code) => this.voices.streamFailed(id, asset, message, code),
-      sendSeek: (id, frame, epoch) => this.writer.seek(id, frame, epoch),
-      // ADR 0162 B4: a FuMa stream's headroom scale multiplies its volume, as a FuMa clip's import volume.
-      onImportGain: (id, gain) => this.voices.scaleVolume(id, gain),
-      // E4.4: a stream loop's change lands at the end of the voice's current pass, predicted from its STATUS playhead
-      // at the playhead estimate's rate (the estimate itself before the voice sounds).
-      positionAt: (id, frame) => (this.table.isLive(id) ? this.playheads.positionNow(id & 0xffff, frame) : null),
-      rateOf: (id) => this.playheads.rate[id & 0xffff] ?? 0,
-    });
-    this.streams.afterSeek = (voice, frame) => this.voices.reanchorSeek(voice, frame);
+    this.clockMap = createClockMap(this.hostClock, host.sampleRate, host.preset.limiterLookaheadMs);
+    const streams = this.media.streams;
     // ADR 0166 (Q2): the music group operations, over closures to what they need of the backend (P1, P9 fill them).
     this.musicOps = new CoreMusicOps({
       table: this.table,
       writer: this.writer,
       mirror: this.mirror,
       clockMap: this.clockMap,
-      streams: this.streams,
-      worklet,
-      decoder,
-      fetchBytes,
+      streams,
+      worklet: this.media.worklet,
+      decoder: this.media.decoder,
+      fetchBytes: this.media.fetchBytes,
       clips: this.clips,
       play: (req) => this.play(req),
       session: this.session,
@@ -514,7 +440,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
       setStemLevel: (i, level, at, nowFrame, rampFrames, shape) => this.voices.setStemLevel(i, level, at, nowFrame, rampFrames, shape),
     });
     // ADR 0166 (Q2): stream event 4 and music members' stream events go to musicOps (`streams.ts`).
-    this.streams.music = this.musicOps;
+    streams.music = this.musicOps;
     // Stream voices' positions are in their stream's frames, at its rate (B3).
     // M2 F1: the tracker reads only `sampleRate` (per voice start and retime), so a clip's comes without an info object.
     const rateInfo = { sampleRate: 0 };
@@ -522,7 +448,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
       this.table,
       {
         info: (id) => {
-          const stream = this.streams.clipInfo(id);
+          const stream = streams.clipInfo(id);
           if (stream || !this.clips.sampleRate) return stream ?? this.clips.info(id);
           const rate = this.clips.sampleRate(id);
           if (rate === null) return null;
@@ -541,18 +467,13 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
       clockMap: this.clockMap,
       playheads: this.playheads,
       // ADR 0360: a generator voice has no clip; its SET_LOOP (the key-off, region 0..0) counts in the context's frames.
-      clipInfo: (i) => (this.table.genKind[i] !== 0 ? this.generatorClipInfo(i) : (this.table.flags[i]! & VoiceFlag.STREAM) !== 0 ? this.streams.clipInfo(this.table.clip[i]!) : this.clips.info(this.table.clip[i]!)),
+      clipInfo: (i) => (this.table.genKind[i] !== 0 ? this.generatorClipInfo(i) : (this.table.flags[i]! & VoiceFlag.STREAM) !== 0 ? streams.clipInfo(this.table.clip[i]!) : this.clips.info(this.table.clip[i]!)),
       busIndex: (name) => this.busIndexByName.get(name) ?? -1,
       session: this.session,
-      streamLoop: (i, loop, at) => this.streams.setLoop(this.table.clip[i]!, loop, at),
+      streamLoop: (i, loop, at) => streams.setLoop(this.table.clip[i]!, loop, at),
       writerBatches: () => this.writer.stats.batches,
       busView: (name, gain) => this.mixer._setAutomationView(name, gain),
-      busSelection: (name, gain) => {
-        const b = this.busIndexByName.get(name);
-        if (b === undefined || b >= MAX_BUSES) return;
-        this.lanes.selAuto[b] = gain;
-        this.lanes.refreshBusGain();
-      },
+      busSelection: (name, gain) => this.mixParts.setBusSelection(name, gain),
     });
     this.submixes = new CoreSubmixes({
       writer: this.writer,
@@ -571,7 +492,28 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
       },
     });
     this.replayer = new Replayer(this.view, host.link);
-    // ADR 0176: the core voice, over the parts above (closures read the backend lazily: the buses come next).
+    // ADR 0171 (K0), ADR 0508: the mix side (closures read the backend lazily: the voices come next).
+    this.mixParts = new CoreMix({
+      mixer: this.mixer,
+      writer: this.writer,
+      clockMap: this.clockMap,
+      session: this.session,
+      mirror: this.mirror,
+      table: this.table,
+      beds: this.spatial.beds,
+      automation: this.automation,
+      busGain: this.selection.busGain,
+      view: this.view,
+      warnOnce: this.warnOnce,
+      applyMix: (buses) => this.applyMix(buses),
+      moveVoice: (i, to) => this.voices.moveBus(i, to),
+      refreshSharedLowpass: () => this.spatial.refreshSharedLowpass(),
+      heardTime: () => this.time,
+      status: () => this.host.status,
+      disposed: () => this.disposed,
+    });
+    // ADR 0176: the core voice, over the parts above.
+    const spatial = this.spatial;
     this.voices = new CoreVoices({
       table: this.table,
       writer: this.writer,
@@ -580,18 +522,18 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
       mixer: this.mixer,
       selection: this.selection,
       playheads: this.playheads,
-      voiceFx: this.voiceFx,
-      listener: this.listener,
-      sendCurves: this.sendCurves,
-      panners: this.panners,
-      doppler: this.doppler,
-      occlusion: this.occlusion,
-      zones: this.zones,
-      streams: this.streams,
+      voiceFx: spatial.voiceFx,
+      listener: spatial.listener,
+      sendCurves: spatial.sendCurves,
+      panners: spatial.panners,
+      doppler: spatial.doppler,
+      occlusion: spatial.occlusion,
+      zones: spatial.zones,
+      streams,
       musicOps: this.musicOps,
       automation: this.automation,
-      dip: this.dip,
-      presence: this.presence,
+      dip: this.mixParts.dip,
+      presence: this.mixParts.presence,
       warnOnce: this.warnOnce,
       busNames: () => this.buses.names,
       busIndexByName: () => this.buses.busIndexByName,
@@ -603,30 +545,14 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
       session: this.session,
       holdStemResends: () => this.recovering || this.replayer.waitingForClock,
     });
-    // ADR 0171 (K0): the per-concern modules (closures read the backend lazily).
-    this.buses = new BusIndex({
-      mixer: this.mixer,
-      writer: this.writer,
-      beds: this.beds,
-      automation: this.automation,
-      mirror: this.mirror,
+    this.player = new CorePlayer({
+      voices: this.voices,
       table: this.table,
-      presence: this.presence,
-      onCore: (i) => {
-        const s = this.table.state[i]!;
-        return s === VoiceState.PLAYING || s === VoiceState.VIRTUAL;
-      },
-      applyMix: (buses) => this.applyMix(buses),
-      busesReset: () => this.session.busesReset(),
-      moveVoice: (i, to) => this.voices.moveBus(i, to),
-    });
-    this.lanes = new LaneWriter({
-      mixer: this.mixer,
-      writer: this.writer,
+      automation: this.automation,
+      clips: this.clips,
       clockMap: this.clockMap,
-      busIndexByName: this.buses.busIndexByName,
-      busGain: this.selection.busGain,
-      refreshSharedLowpass: () => this.refreshSharedLowpass(),
+      session: this.session,
+      horizon: () => this.horizon(),
     });
     this.clipSink = { event: (id, code) => this.clips.applyClipEvent(id, code) };
 
@@ -636,10 +562,10 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     const unlisten = host.link.onShellEvent?.((event) => this.plugins.onShellEvent(event));
     if (unlisten) this.cleanups.push(unlisten);
     // B3, after the mirror: a stream voice that moves again is no longer waiting for data.
-    this.cleanups.push(this.streams.attach(host.link));
-    this.streamSink = { event: (id, code) => this.streams.streamEvent(id, code) };
+    this.cleanups.push(streams.attach(host.link));
+    this.streamSink = { event: (id, code) => streams.streamEvent(id, code) };
     // Ld2: the loudness sections, after the mirror and the recorder tap (api §3.2).
-    this.loudness = new CoreLoudness({ mixer: this.mixer, writer: this.writer, link: host.link, buses: () => this.buses, disposed: () => this.disposed });
+    this.mixParts.attachLoudness(host.link);
     this.joinSession();
     // Voice ends free the slot's clip reference and the bus count (api §3 "Mixer counting").
     this.table.onFree = (id, bus) => this.voices.onFree(id, bus);
@@ -657,40 +583,14 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
         onRecoveryFailed: () => this.session.recoveryFailed(),
       }),
     );
-    this.cleanups.push(
-      this.mixer.onChange(() => {
-        this.buses.replanBedsOnSettings();
-        if (!this.disposed) this.presence.settingsChanged(this.mixer);
-        if (!this.disposed) this.lanes.sync();
-        this.loudness.sync(false); // Ld2: a settings edit of the meters, targets or loudnessResetOnPlay
-      }),
-    );
+    this.cleanups.push(this.mixParts.watchMixer());
     this.configureBuses(this.mixer);
-    // ADR 0171 (K0, Mx1's H2), 0175: `mixer.apply(op)` sends to `liveMix`; the mixer evaluates its ramps on the heard clock once
-    // the core runs (`syncMixerClock`, each frame). Only the newest backend on a mixer clears them at its dispose (a
-    // replacement is made before the old one goes).
-    mixerOwners.set(this.mixer, this);
-    this.mixer._setOpTarget(this.liveMix);
-    this.mixer._setDuckSource(this.duckSource);
-    this.cleanups.push(() => {
-      if (mixerOwners.get(this.mixer) !== this) return;
-      mixerOwners.delete(this.mixer);
-      if (this.mixerOnHeardClock) this.mixer.setClock(null);
-      this.mixerOnHeardClock = false;
-      this.mixer._setOpTarget(null);
-      this.mixer._setDuckSource(null);
-    });
+    // ADR 0171 (K0, Mx1's H2), 0175: `mixer.apply(op)` sends to the live mix, and the mixer's ramps follow the heard clock.
+    this.cleanups.push(this.mixParts.ownMixer());
     // Ld2: the hub reads for the mixer, its gate sink, and each Engine's audio configure as a Play.
     this.loudness.attach();
   }
 
-  /** ADR 0171 (K0): the mixer's ramps run on `heardClock` while this is true. */
-  private mixerOnHeardClock = false;
-  private readonly heardClock = (): number => this.time;
-  /** Dp1: the heard time a stamped ramp written now starts at (the lane writer's stamp), for the mixer's ramp records. */
-  private readonly stampClock = (): number => this.lanes.stampTime();
-  /** Dp1: the mixer reads the duck lane from STATUS (`duckGain`); main computes no presence duck on this backend. */
-  private readonly duckSource = (bus: string): number => this.duckGain(bus);
   /** Dp1: the table's queued commands go to the writer; an explicit stop ends the voice's presence at once (asap, with its STOP). */
   private readonly commandSink = {
     stop: (id: number, fadeSeconds: number): void => {
@@ -699,18 +599,6 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     },
     fade: (id: number, to: number, seconds: number): void => this.writer.fade(id, to, seconds),
   };
-
-  /**
-   * ADR 0171 (K0, Mx1's H2): once the core runs and the clock map is anchored, the mixer evaluates fades, snapshots and
-   * presence ducks on the heard clock (`Audio.time`'s base); before that (locked, loading) and after a failure, on its own
-   * `dt` clock. Re-anchoring is the mixer's (`setClock` keeps each running ramp's remaining length).
-   */
-  private syncMixerClock(): void {
-    const heard = this.host.status === "running" && this.clockMap.anchored;
-    if (heard === this.mixerOnHeardClock || mixerOwners.get(this.mixer) !== this) return;
-    this.mixerOnHeardClock = heard;
-    this.mixer.setClock(heard ? this.heardClock : null, heard ? this.stampClock : null);
-  }
 
   /** §1 `Audio.time`. */
   get time(): number {
@@ -736,12 +624,11 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
 
   // --- Background hooks (A3.4b; `background.ts` is the `BackgroundTarget` caller) ---
 
-  private hiddenMuteOn = false;
   private hidden = false;
 
   /** @internal MASTER is held at 0 by the hidden-page policy (a rebuild's replayed MASTER keeps it so). */
   get hiddenMuted(): boolean {
-    return this.hiddenMuteOn;
+    return this.level.hiddenMuted;
   }
   /** @internal The background controller, when `createCoreBackend` made one (its counters feed `debug()`). */
   health: { readonly backgroundEnters: number; readonly interruptions: number } | null = null;
@@ -773,9 +660,9 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
   /** @internal §3.8: MASTER to 0 (or back) over `rampMs`, flushed now since no frame will. `Audio.muted` and the volume are kept. */
   hiddenMute(on: boolean, rampMs: number): void {
     if (this.disposed) return;
-    this.hiddenMuteOn = on;
+    this.level.hiddenMuted = on;
     this.profile.hiddenTab(on);
-    this.lanes.master(this.master, this.isMuted || on, Math.max(1, Math.round((rampMs / 1000) * this.host.sampleRate)));
+    this.lanes.master(this.level.volume, this.level.silenced, Math.max(1, Math.round((rampMs / 1000) * this.host.sampleRate)));
     this.writer.flush(this.clockMap.nextFirstFrame());
   }
 
@@ -784,72 +671,15 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     this.clockMap.reanchor();
   }
 
-  /** ABI 4.8: STATUS `fxStarved` as last seen (a new core starts again from its own count). */
-  private fxStarvedSeen = 0;
-
-  /**
-   * ADR 0345 (ABI 4.8): the core's effect memory ran out for an effect (it passes its signal through): one warning per
-   * owner (a bus, a return, an instance submix), and `Audio.debug().mix.fxStarved` counts them.
-   */
-  private noteFxStarved(): void {
-    const h = this.mirror.header;
-    if (h.fxStarved === this.fxStarvedSeen) return;
-    const grew = h.fxStarved > this.fxStarvedSeen;
-    this.fxStarvedSeen = h.fxStarved;
-    if (!grew) return;
-    const who = fxStarvedOwnerName(h.fxStarvedOwner, this.names) ?? "an effect chain";
-    this.warnOnce(`fx-starved:${who}`, `[myco] audio: an effect of ${who} got no effect memory (the audio core holds ${FX_MEMORY_SECONDS} s of stereo for delays, reverbs, chorus and pitch shifters) and passes its signal through; shorten delay times or run fewer of those effects (ADR 0345).`);
-  }
-
   /** The bus names by index (root first), as last configured. */
   get busNames(): readonly string[] {
     return this.names;
   }
 
-  /** Starts a clip. Returns null only when the backend can't play at all (the host failed). */
+  /** Starts a clip (`coreVoice.ts`). Returns null only when the backend can't play at all (the host failed). */
   play(req: CorePlayRequest): CoreVoice | null {
     if (this.disposed || this.host.status === "failed") return null;
-    const head = this.prefetchHead(req);
-    if (head) return this.playHeaded(req, head);
-    // A3.4a: while locked or a hard rebuild runs, new plays wait in the locked queue (`voices.start` asks `maySend`).
-    const id = this.voices.start(req);
-    if (id === 0) return null;
-    const voice = new Voice(this.voices, this.table, id, this.automation);
-    this.automation.onPlay(voice, req);
-    return voice;
-  }
-
-  /**
-   * ADR 0351 §3 (W12): the resident prefetch head a stream play of a packaged `stream` sound starts on (frames and rate),
-   * or null to stream as usual: no head, not resident, a stamp can't be exact (locked, a rebuild, no clock yet), or the
-   * play asks for what a head can't give (a start offset, a span, a music member).
-   */
-  private prefetchHead(req: CorePlayRequest): { frames: number; rate: number } | null {
-    if (!req.stream || req.music || req.span || (req.offset ?? 0) > 0 || !this.session.maySend || !this.clips.acquireSpan) return null;
-    const packed = packedSound(req.path);
-    if (!packed || packed.load !== "stream" || packed.headFrames <= 0) return null;
-    // A peek: the package holds the head, so this reference changes nothing.
-    const id = this.clips.acquireSpan(req.path, 0, packed.headFrames);
-    const info = this.clips.info(id);
-    this.clips.release(id);
-    if (!info || info.state !== "ready" || !(info.sampleRate > 0) || info.frames <= 0) return null;
-    const now = this.clockMap.framesNow();
-    if (!(now > 0)) return null;
-    return { frames: info.frames, rate: info.sampleRate };
-  }
-
-  /** W12: the head as a clip voice at T0 and the stream from the head's end at T0 + its length, as one voice (`headedVoice.ts`). */
-  private playHeaded(req: CorePlayRequest, head: { frames: number; rate: number }): CoreVoice | null {
-    const horizon = this.horizon();
-    const at = req.at !== undefined && Number.isFinite(req.at) && req.at > horizon ? req.at : horizon;
-    const pitch = req.pitch !== undefined && Number.isFinite(req.pitch) && req.pitch > 0 ? req.pitch : 1;
-    const bodyId = this.voices.start({ ...req, at: at + head.frames / (head.rate * pitch), streamStartFrame: head.frames });
-    if (bodyId === 0) return null;
-    const body = new Voice(this.voices, this.table, bodyId, this.automation);
-    this.automation.onPlay(body, req);
-    const headId = this.voices.start({ ...req, stream: false, loop: false, at, span: { startFrame: 0, endFrame: head.frames } });
-    if (headId === 0) return body;
-    return headedVoice(new Voice(this.voices, this.table, headId, this.automation), body);
+    return this.player.play(req);
   }
 
   /** The listener pose the spatial voices' distance gains and directions come from (`voices.setListener`). */
@@ -863,22 +693,6 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     this.lanes.applyMix(buses);
   }
 
-  /**
-   * ADR 0162 (A5, S3): the sharing chain's snapshot low-pass. A voice on the bed (kind 2) of an ancestor's slot skips the
-   * buses between its own and the host, so main folds their snapshot cutoffs into its low-pass (`LowpassBy.SNAPSHOT`,
-   * the lowest wins); the core folds the gains. Run where a snapshot's cutoff or the bed plan changes.
-   */
-  private refreshSharedLowpass(): void {
-    if (!this.beds.foldLowpass(this.lanes.snapLp, this.lanes.selCount)) return;
-    const t = this.table;
-    for (let i = 0; i < t.capacity; i++) {
-      if (t.state[i] === VoiceState.FREE) continue;
-      this.voiceFx.setLowpass(i, LowpassBy.SNAPSHOT, this.panners.kindOf(i) === PannerKind.BED ? this.beds.chainLowpass[t.bus[i]!]! : BUS_LP_OFF_HZ);
-    }
-  }
-  /** R13: game time, ms (the kind dwell's clock). */
-  private gameMs = 0;
-
   /** Rebuilds the core's bus tree: the session's `reconfigure` phase (queued live adds go, BUS_CONFIG and every bus lane, LOUD_CONFIG). */
   configureBuses(mixer: Mixer): void {
     this.session.reconfigure(mixer);
@@ -889,24 +703,25 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     return this.buses.busConfigWire(mixer);
   }
 
+  /** §1 `Audio.masterVolume`: clamped to 0..1, a non-finite value is 1 (`masterLevel.ts`, shared with the fallback). */
   get masterVolume(): number {
-    return this.master;
+    return this.level.volume;
   }
 
   set masterVolume(v: number) {
-    this.master = clamp(Number.isFinite(v) ? v : 1, 0, 1);
-    this.lanes.master(this.master, this.isMuted || this.hiddenMuteOn, this.clockMap.rampFrames());
-    if (this.profile !== NULL_PROFILE_SINK) this.profile.masterChange(this.master, this.isMuted || this.hiddenMuteOn);
+    const level = this.level;
+    level.volume = v;
+    this.lanes.master(level.volume, level.silenced, this.clockMap.rampFrames());
   }
 
   get muted(): boolean {
-    return this.isMuted;
+    return this.level.muted;
   }
 
   set muted(m: boolean) {
-    this.isMuted = m;
-    this.lanes.master(this.master, m || this.hiddenMuteOn, this.clockMap.rampFrames());
-    if (this.profile !== NULL_PROFILE_SINK) this.profile.masterChange(this.master, m || this.hiddenMuteOn);
+    const level = this.level;
+    level.muted = m;
+    this.lanes.master(level.volume, level.silenced, this.clockMap.rampFrames());
   }
 
   /** B4: `audio.codecs.aac` (read when used, like the rest of the settings). */
@@ -918,18 +733,18 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
   frameAttenuate(dt: number): void {
     if (this.disposed) return;
     // R13: the panner kind dwell runs in game time (`dt` is 0 while `Time.scale` is 0).
-    if (dt > 0) this.gameMs += dt * 1000;
+    this.spatial.advance(dt);
     const clockMap = this.clockMap;
     clockMap.beginFrame();
     // A3.4c: after a context swap, the old core's last STATUS is in the old context's frames: wait for the new one's.
     if (this.mirror.blocks > this.staleBlocks) clockMap.noteStatus(this.mirror.frameAudio, this.mirror.frameDateMs);
-    this.syncMixerClock();
+    this.mixParts.syncMixerClock();
     this.mirror.beginFrame();
-    this.noteFxStarved();
+    this.mixParts.noteFxStarved();
     // F-9b: stem levels whose stamps come before this frame's asap records land (selection and dry-gain writes read them).
     // Asap records apply on arrival, about `framesNow`; a stamp after that is still pending (`ClockMap.stampFor`'s rule).
     this.table.resolveStems(clockMap.framesNow());
-    this.publishPeaks();
+    this.mixParts.publishPeaks();
     this.table.freeEnded();
     this.mirror.drainClipEvents(this.clipSink);
     this.mirror.drainStreamEvents(this.streamSink);
@@ -953,10 +768,10 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     this.voices.select();
   }
 
-  /** ADR 0162 (K4) `StagedFrameHost`: the panner kinds. */
+  /** ADR 0162 (K4) `StagedFrameHost`: the panner kinds (`coreSpatial.ts` `pickPanners`). */
   framePickPanners(): void {
     if (this.disposed) return;
-    this.pickPanners();
+    this.spatial.pickPanners();
   }
 
   /** ADR 0162 (K4) `StagedFrameHost`: per-voice fx changes past their thresholds. */
@@ -979,7 +794,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     this.table.drainCommands(this.commandSink);
     this.dip.update(this.clockMap.framesNow());
     // E2: a mute in force (master, hidden tab, or any bus's authored or script mute) or MASTER not 1 suspends the loudness target check.
-    this.loudness.frame(this.isMuted || this.hiddenMuteOn || this.mixer.anyMuted(), this.master !== 1);
+    this.loudness.frame(this.level.silenced || this.mixer.anyMuted(), this.level.volume !== 1);
     // A3.4a: during a rebuild (or after recovery gave up) no core keeps what is sent; the replay re-derives it all.
     if (!this.session.mayQueue) this.writer.clear();
     else if (this.writer.pending > 0) this.writer.flush(this.clockMap.nextFirstFrame());
@@ -1024,19 +839,13 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     // A3.4c, architecture §3.7: the clock map takes the new rate and the limiter latency at it and keeps `Audio.time`
     // continuous from the old clock's newest estimate; the writer converts seconds at the new rate. The HRIR and the MagLS
     // filters are resampled for it from their original assets (clips keep their own rate).
-    const limiter = (rate: number) => limiterLatencyFrames(rate, this.host.preset.limiterLookaheadMs);
     s.join("clock", {
       contextReplaced: (rate) => {
-        clockMap.rebase(rate, limiter(rate), clockMap.carryPoint());
+        rebaseClockMap(clockMap, rate, this.host.preset.limiterLookaheadMs);
         this.writer.sampleRate = rate;
       },
     });
-    s.join("hrir", {
-      contextReplaced: (rate) => {
-        this.hrir.retarget?.(rate);
-        this.magls.retarget(rate);
-      },
-    });
+    s.join("hrir", { contextReplaced: (rate) => this.spatial.contextReplaced(rate) });
     s.join("zones", { contextReplaced: (rate) => this.zones.contextReplaced(rate), replayHeader: (b) => this.zones.replay(b), dispose: () => this.zones.dispose() });
     s.join("mirror", {
       contextReplaced: (rate) => {
@@ -1047,7 +856,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     });
     s.join("beds", { replayHeader: (b) => this.beds.replay(b) });
     s.join("presence", { replayHeader: (b) => this.presence.replay(b) });
-    s.join("master", { replayHeader: (b) => replayMaster(b, this.master, this.isMuted || this.hiddenMuteOn) });
+    s.join("master", { replayHeader: (b) => replayMaster(b, this.level.volume, this.level.silenced) });
     s.join("listener", { replayHeader: (b) => this.listener.replay(b) });
     s.join("automation", { replayHeader: (b) => this.automation.replayHeader(b), replayVoice: (b, v) => this.automation.replayVoice(b, v.id, v.i) });
     s.join("effectPlugins", { endRecovery: () => this.plugins.replay(), dispose: () => this.plugins.dispose() });
@@ -1074,17 +883,6 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     s.requireComplete();
   }
 
-  /** `Bus.peak` (A2.3): the newest STATUS peaks (already decayed in the core) by bus name; 0 while locked and past the 32 the core reports. */
-  private publishPeaks(): void {
-    const m = this.mirror;
-    const running = this.host.status === "running";
-    const names = this.names;
-    for (let b = 0; b < names.length; b++) {
-      const peak = running && b < m.peakCount ? Math.max(m.peakL[b]!, m.peakR[b]!) : 0;
-      this.mixer._setPeak(names[b]!, peak);
-    }
-  }
-
   /**
    * The mixed cap selection uses (architecture §6.3): `min(voices.mixed, mixedCap)`, where `mixedCap` is STATUS's: the
    * core's adaptive cap (A3.3), through the mirror. Before the first STATUS it is `voices.mixed`. `Audio.debug()`
@@ -1105,27 +903,22 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
 
   /** True once the core reported hrtfReady for the HRIR table (spatial voices stay equal-power until then). */
   get hrtfReady(): boolean {
-    return this.hrir.ready;
+    return this.spatial.hrir.ready;
   }
 
   /** ADR 0162 (A5): the MagLS bed filters failed to load (beds decode through the matrix: `bedFilterLoadFailure`). */
   get maglsFailed(): boolean {
-    return this.magls.failed;
+    return this.spatial.magls.failed;
   }
 
   /** H3, STATUS `hrtfLoadFailure` with main's part: 2 when the core found the table invalid, 1 when the fetch failed, else 0. */
   get hrtfLoadFailure(): number {
-    return this.mirror.header.hrtfLoadFailure || (this.hrir.failed ? 1 : 0);
+    return this.spatial.hrtfLoadFailure;
   }
 
   /** H3: the panner kind the core holds for slot `i` (0 equal-power, 1 HRTF), which a rebuild's replayed PLAY carries. */
   hrtfPanner(i: number): number {
     return this.panners.panner(i);
-  }
-
-  /** H3's name for the panner pick (`debug.ts`'s `hrtf`). */
-  private get hrtf(): PannerPick {
-    return this.panners;
   }
 
   /** `Audio.debug()` (K10): delegates to `debug.ts`. */
@@ -1160,26 +953,17 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
 
   /** §1.3 `Audio.debug().mix` (Dbg1): the slot table reads the identity layout until Ma1 wires the table in. */
   private mixDebug(): AudioMixDebug {
-    return mixDebugInfo(this.view, this.liveMix.refused, this.deferredAdds.count);
+    return mixDebugInfo(this.view, this.mixParts.liveMix.refused, this.deferredAdds.count);
   }
 
   /** §6.2, ADR 0175: where `mixer.apply` sends a checked op (`liveMix.ts`). */
   get mixOpTarget(): MixOpTarget {
-    return this.liveMix;
+    return this.mixParts.liveMix;
   }
 
   /** §6.6: post the pending batch now (Ma1). */
   flushNow(): void {
-    this.liveMix.flushNow();
-  }
-
-  /** §1.1 `Bus.duckGain`: the STATUS `busDuck` section's gain for `bus` (a block old); 1 when no rule ducks it. The mixer reads it through `duckSource` (not part of the seam, ADR 0179). */
-  private duckGain(bus: string): number {
-    const b = this.busIndexByName.get(bus);
-    if (b === undefined) return 1;
-    const m = this.mirror;
-    for (let k = 0; k < m.duckCount; k++) if (m.duckSlot[k] === b) return m.duckGain[k]!;
-    return 1;
+    this.mixParts.liveMix.flushNow();
   }
 
   /** Architecture §2.1: the recorder's STATUS tap, set on the link (`CoreLink.handleMessage` calls it before RECYCLE). */
@@ -1273,8 +1057,9 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
       get hrtfLoadFailure() {
         return b.hrtfLoadFailure;
       },
+      // H3's name for the panner pick (`debug.ts`'s `hrtf`).
       get hrtf() {
-        return b.hrtf;
+        return b.panners;
       },
       get beds() {
         return b.beds;
@@ -1334,8 +1119,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
 
   /** ADR 0166 (G-1): Δ̄, seconds (the clock map's frame-interval EMA). */
   frameMap(): AudioFrameMap {
-    const m = this.clockMap;
-    return { sampleRate: m.sampleRate, timeOffset: m.timeOffset, carryPending: m.carryPending };
+    return clockFrameMap(this.clockMap);
   }
 
   frameInterval(): number {
@@ -1380,15 +1164,9 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     return this.clips.duration?.(path) ?? null;
   }
 
-  /**
-   * ADR 0158: the earliest `Audio.time` a play with `at` lands on exactly: the time of frame *F*_now + L (a stamp the
-   * writer keeps, `lookahead.ts`). Before the clock has an estimate, `time` (such a play goes asap).
-   */
+  /** ADR 0158: the earliest `Audio.time` a play with `at` lands on exactly (`heardClock.ts`). */
   horizon(): number {
-    const clock = this.clockMap;
-    const now = clock.framesNow();
-    if (!(now > 0)) return this.time;
-    return Math.ceil(now + clock.lookaheadFrames()) / clock.sampleRate + clock.timeOffset;
+    return clockHorizon(this.clockMap, this.time);
   }
 
   // --- ADR 0166 (Q2): the music seam (`backend.ts` `MusicBackend`, `beginFrame`, `timeAt`, `latency`) ---
@@ -1408,32 +1186,18 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     const clockMap = this.clockMap;
     clockMap.beginFrame();
     if (this.mirror.blocks > this.staleBlocks) clockMap.noteStatus(this.mirror.frameAudio, this.mirror.frameDateMs);
-    this.syncMixerClock();
+    this.mixParts.syncMixerClock();
     this.musicOps.beginFrame();
   }
 
-  /**
-   * §1.3 `Audio.timeAt` (R18: the raw map, calibration never applied): the heard time of the `performance.now()` instant
-   * `performanceTime` (ms) by the clock map's offset filter. `Audio.time` while the clock has no output-timestamp estimate
-   * (the fallback, or a rebuild's carry).
-   */
+  /** §1.3 `Audio.timeAt` (R18: the raw map, calibration never applied; `heardClock.ts`). */
   timeAt(performanceTime: number): number {
-    const clock = this.clockMap;
-    if (!clock.anchored || clock.carryPending || !Number.isFinite(performanceTime)) return this.time;
-    const sr = clock.sampleRate;
-    return Math.max(0, ((performanceTime * sr) / 1000 + clock.offsetFrames - clock.outputLatencyFrames) / sr) + clock.timeOffset;
+    return clockTimeAt(this.clockMap, performanceTime, this.time);
   }
 
-  /**
-   * §1.3 `Audio.latency`, seconds: the context's base and output latency (`host.latency`, Rh1's read-back; 0 without it),
-   * the core's limiter look-ahead, their total, and `reliable` (0 < output < 0.5, S13).
-   */
-  latency(): AudioLatency {
-    const ctx = this.host.latency?.();
-    const base = ctx && Number.isFinite(ctx.base) ? Math.max(0, ctx.base) : 0;
-    const output = ctx && Number.isFinite(ctx.output) ? Math.max(0, ctx.output) : 0;
-    const limiter = this.clockMap.outputLatencyFrames / this.clockMap.sampleRate;
-    return { base, output, limiter, total: base + output + limiter, reliable: output > 0 && output < 0.5 && ctx?.reliable !== false };
+  /** §1.3 `Audio.latency`, seconds (`heardClock.ts`): the context's part from `host.latency` (Rh1), the limiter's, the total. */
+  latency() {
+    return clockLatency(this.clockMap, this.host.latency?.());
   }
 
   // --- The voice (`voices.ts`, ADR 0176): the handles and the passes call it ---
@@ -1451,59 +1215,6 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     this.session.reopenStreams(ids);
   }
 
-  /**
-   * The panner kinds after selection (`pannerPick.ts`): the top `voices.hrtf` mixed spatial voices by audibility get HRTF
-   * while `audio.spatial` is `"hrtf"` and the table hasn't failed to load (the first starts the lazy HRIR fetch; until
-   * the core has it they pan equal-power, then crossfade), and the other mixed spatial voices go to the bed where their
-   * bus has one (the first bed hosted starts the MagLS fetch in HRTF mode; `"equalPower"` keeps beds and fetches nothing,
-   * R9). With neither, every voice is equal-power.
-   */
-  private pickPanners(): void {
-    const settings = this.mixer.audioSettings;
-    const hrtfOn = settings.spatial === "hrtf";
-    const limit = hrtfOn && this.hrtfLoadFailure === 0 ? settings.voices.hrtf : 0;
-    const beds = this.beds.slotCount > 0;
-    if ((limit <= 0 && !beds) || this.voices.spatialCount === 0) {
-      if (this.panners.count > 0 || this.panners.bedCount > 0) this.panners.clear(this.pannerSink);
-      return;
-    }
-    if (beds && hrtfOn) this.magls.ensure();
-    const limits = this.pannerLimits;
-    limits.hrtf = limit;
-    limits.nowMs = this.gameMs;
-    limits.bedSlot = this.beds.bedSlot;
-    limits.bedOnly = beds ? this.markBedOnly(settings.bed.beyond) : undefined;
-    if (this.panners.run(limits, this.pannerSink) > 0) this.hrir.ensure();
-  }
-  /** ADR 0162 (K4): the panner pick's inputs, reused (`bedSlot` is the bed planner's live map). */
-  private readonly pannerLimits: { hrtf: number; nowMs: number; bedSlot: ArrayLike<number>; bedOnly: ArrayLike<number> | undefined } = { hrtf: 0, nowMs: 0, bedSlot: new Uint8Array(0), bedOnly: undefined };
-  /** ADR 0347: per slot, 1 for a voice the pick sends to its bus's bed whatever its rank (reused). */
-  private bedOnly = new Uint8Array(0);
-
-  /**
-   * ADR 0347: marks the spatial voices that go to their bus's bed whatever their rank: those asking for it (an audio
-   * zone's interior, `PlayRequest.bed`) and those farther from the listener than `beyond` metres (`audio.bed.beyond`,
-   * the project's `settings.bedBeyond`; absent or 0: none by distance).
-   */
-  private markBedOnly(beyond: number | undefined): Uint8Array {
-    const t = this.table;
-    if (this.bedOnly.length !== t.capacity) this.bedOnly = new Uint8Array(t.capacity);
-    const out = this.bedOnly;
-    const far = beyond !== undefined && Number.isFinite(beyond) && beyond > 0 ? beyond : Infinity;
-    for (let i = 0; i < t.capacity; i++) {
-      out[i] = (t.flags[i]! & VoiceFlag.SPATIAL) !== 0 && t.state[i] !== VoiceState.FREE && ((t.flags2[i]! & VoiceFlag2.BED) !== 0 || this.voices.distanceOf(i) > far) ? 1 : 0;
-    }
-    return out;
-  }
-
-  /** H3, ADR 0162 C1: SET_PARAMS `flags` for slot `i`'s panner kind (0 equal-power, 1 HRTF, 2 bed). */
-  private sendPanner(i: number, kind: PannerKindCode): void {
-    const t = this.table;
-    this.writer.setPanner(((t.gen[i]! << 16) | i) >>> 0, kind);
-    // A voice on the bed takes its sharing chain's snapshot low-pass; one leaving it drops it.
-    if (kind === PannerKind.BED || this.beds.slotCount > 0) this.voiceFx.setLowpass(i, LowpassBy.SNAPSHOT, kind === PannerKind.BED ? this.beds.chainLowpass[t.bus[i]!]! : BUS_LP_OFF_HZ);
-  }
-
   /** `onIdle`: RESET 0 once no voice is live and no clip is resident (the registry unloads one frame after the World left). */
   private checkIdle(): void {
     if (this.host.worldCount > 0) {
@@ -1518,203 +1229,18 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
   }
 }
 
-/**
- * One voice: an adapter from `AudioVoice` to the core voice (`voices.ts`, ADR 0176), by id; every call there checks the id
- * is still live. M2 F1: the voice is its own `AudioHandle` (one object per voice start, not two): `playing`, `alive`,
- * `reason`, `stop` and `fade` are the handle's, with M1's semantics; `handle` is the voice itself.
- */
-class Voice extends AudioHandle implements CoreVoice {
-  constructor(
-    private readonly voices: CoreVoices,
-    table: VoiceTable,
-    id: number,
-    /** ADR 0264: the voice's loop region goes through the core's automation sink (SET_LOOP, stamped behind its PLAY). */
-    private readonly loops: Pick<CoreAutomation, "setLoop">,
-  ) {
-    super(table, id);
-  }
-
-  get handle(): AudioHandle {
-    return this;
-  }
-
-  setVolume(v: number): void {
-    this.voices.setVolume(this.id, v);
-  }
-
-  setPitch(rate: number): void {
-    this.voices.setPitch(this.id, rate);
-  }
-
-  setAttenuation(a: Attenuation): void {
-    this.voices.setAttenuation(this.id, a);
-  }
-
-  setPosition(p: Vec3Like): void {
-    this.voices.setPosition(this.id, p);
-  }
-
-  setBus(bus: string): void {
-    this.voices.setBus(this.id, bus);
-  }
-
-  setPriority(priority: number): void {
-    this.voices.setPriority(this.id, priority);
-  }
-
-  pause(at?: number): void {
-    this.voices.setPaused(this.id, true, at);
-  }
-
-  resume(at?: number): void {
-    this.voices.setPaused(this.id, false, at);
-  }
-
-  seek(seconds: number): void {
-    this.voices.seek(this.id, seconds);
-  }
-
-  setLoop(start: number, end: number, looping: boolean): void {
-    this.loops.setLoop(this, start, end, looping);
-  }
-
-  /** ADR 0166 §4.2 (Q2): a shaped, stamped fade of the `fade` ramp (`musicOps.fadeShaped`, P1). */
-  fadeShaped(f: ShapedFade): void {
-    this.voices.fadeShaped(this.id, f);
-  }
-
-  /** ADR 0166 (G-1): a stamped gain and/or low-pass ramp with a law (`musicOps.paramsShaped`). */
-  paramsShaped(r: ShapedParams): void {
-    this.voices.paramsShaped(this.id, r);
-  }
-
-  // ADR 0162 (K0, K4): main's M3 results and options.
-  setVelocity(v: Vec3Like): void {
-    this.voices.setVelocity(this.id, v);
-  }
-
-  setOcclusion(gain: number, lpHz: number): void {
-    this.voices.setOcclusion(this.id, gain, lpHz);
-  }
-
-  get panner(): AudioPanner | null {
-    return this.voices.pannerOf(this.id);
-  }
-
-  get occlusion(): number {
-    return this.voices.occlusionOf(this.id);
-  }
-
-  setDopplerRate(factor: number): void {
-    this.voices.setDopplerRate(this.id, factor);
-  }
-
-  setSpatialOptions(o: VoiceSpatialOptions): void {
-    this.voices.setSpatialOptions(this.id, o);
-  }
-}
-
-/**
- * ADR 0162 (K4): the core's `SpatialVoiceView` over its voice table (`spatial.ts`). `collect` lists the voices on the core
- * (PLAYING or VIRTUAL) once per frame and computes their view flags; the per-slot arrays are the table's own. Results go
- * to the core voice (`voices.setOcclusionAt`, `setDopplerRateAt`), so the passes never touch the table.
- */
-class TableSpatialView implements SpatialVoiceView {
-  readonly capacity: number;
-  readonly slots: Uint16Array;
-  count = 0;
-  readonly viewFlags: Uint8Array;
-
-  constructor(
-    private readonly table: VoiceTable,
-    readonly curves: SendCurveTable,
-    private readonly sink: Pick<SpatialVoiceView, "setOcclusion" | "setDopplerRate">,
-  ) {
-    this.capacity = table.capacity;
-    this.slots = new Uint16Array(table.capacity);
-    this.viewFlags = new Uint8Array(table.capacity);
-  }
-
-  get gen(): ArrayLike<number> { return this.table.gen; }
-  get world(): ArrayLike<number> { return this.table.world; }
-  get posX(): ArrayLike<number> { return this.table.posX; }
-  get posY(): ArrayLike<number> { return this.table.posY; }
-  get posZ(): ArrayLike<number> { return this.table.posZ; }
-  get minDist(): ArrayLike<number> { return this.table.minDist; }
-  get maxDist(): ArrayLike<number> { return this.table.maxDist; }
-  get volume(): ArrayLike<number> { return this.table.volume; }
-  get audibility0(): ArrayLike<number> { return this.table.audibility0; }
-  get dopplerLevel(): ArrayLike<number> { return this.table.dopplerLevel; }
-  get reverbSend(): ArrayLike<number> { return this.table.reverbSend; }
-  get sendCurve(): ArrayLike<number> { return this.table.sendCurve; }
-
-  /** This frame's list: every voice on the core, with its view flags. Allocates nothing. */
-  collect(): void {
-    const t = this.table;
-    let n = 0;
-    if (t.liveCount > 0) {
-      const state = t.state;
-      const flags = t.flags;
-      const flags2 = t.flags2;
-      for (let i = 0; i < t.capacity; i++) {
-        const s = state[i]!;
-        if (s !== VoiceState.PLAYING && s !== VoiceState.VIRTUAL) continue;
-        const f = flags[i]!;
-        const f2 = flags2[i]!;
-        const spatial = (f & VoiceFlag.SPATIAL) !== 0;
-        const ambisonic = (f2 & VoiceFlag2.AMBISONIC) !== 0;
-        this.viewFlags[i] =
-          (spatial && !ambisonic ? SpatialViewFlag.SPATIAL : 0) |
-          (s === VoiceState.PLAYING ? SpatialViewFlag.MIXED : 0) |
-          (spatial && !ambisonic && f2 & VoiceFlag2.OCCLUSION ? SpatialViewFlag.OCCLUSION : 0) |
-          (ambisonic ? SpatialViewFlag.AMBISONIC : 0) |
-          ((spatial || ambisonic) && f2 & VoiceFlag2.SENDS ? SpatialViewFlag.SENDS : 0);
-        this.slots[n++] = i;
-      }
-    }
-    this.count = n;
-  }
-
-  setOcclusion(i: number, gain: number, lpHz: number): void {
-    this.sink.setOcclusion(i, gain, lpHz);
-  }
-
-  setDopplerRate(i: number, factor: number): void {
-    this.sink.setDopplerRate(i, factor);
-  }
-}
-
 export type { CoreBackend };
 
 /**
- * `assembleCore`'s backend factory (its only caller, ADR 0221): wires the registry to the host (its messages go
- * through `CoreLink.post` with the link's `seq`, clips are fetched from the project's asset URLs and decoded on the
- * decoder worker) and the clock to the context.
+ * `assembleCore`'s backend factory (its only caller, ADR 0221): wires the registry to the host (`coreMedia.ts`
+ * `createPageClipRegistry`) and the clock to the context.
  */
 export function createCoreBackend(host: AudioHost, deps: CoreBackendDeps = {}): CoreBackend {
   const settings = (deps.mixer ?? defaultMixer).audioSettings;
   const link = host.link;
-  const aac = settings.codecs?.aac === true;
   // B4: one set of "can't decode" warnings for clips and streams alike.
   const warnOnce = deps.warnOnce ?? createWarnOnce();
-  const clips =
-    deps.clips ??
-    createClipRegistry({
-      // `seq` is per sender on one port: the registry shares the link's counter.
-      send: (message) => link.post(message),
-      nextSeq: () => link.nextSeq(),
-      fetchBytes: async (path) => {
-        const response = await fetch(Assets.url(path));
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.arrayBuffer();
-      },
-      clipFormat: settings.clipFormat === "f32" ? 0 : 1,
-      ceilingBytes: (settings.clipMemoryMB ?? DEFAULT_CLIP_CEILING_MB) * (1 << 20),
-      // B4: the worker loads the AAC build of the decoder only when the project asks for AAC.
-      decodeWorker: sharedDecoderClient(aac ? "aac" : "default"),
-      aac,
-      warnOnce,
-    });
+  const clips = deps.clips ?? createPageClipRegistry(link, settings, warnOnce);
   const backendHost: CoreBackendHost = {
     link,
     get status() {
@@ -1737,19 +1263,7 @@ export function createCoreBackend(host: AudioHost, deps: CoreBackendDeps = {}): 
     outputSink: () => host.snapshot().sink,
   };
   const backend = new CoreBackend(backendHost, { ...deps, clips, warnOnce, clock: deps.clock ?? browserHostClock(() => host.context) });
-  attachBackground(backend, host);
+  // A3.4b: the visibility, device-event and stall controller (`background.ts`).
+  attachBackgroundController(backend, host);
   return backend;
-}
-
-/** A3.4b: the visibility, device-event and stall controller (`background.ts`) for a backend on the page's host. */
-function attachBackground(backend: CoreBackend, host: AudioHost): void {
-  // The stall check's heartbeat age is on the host's clock (`performance.now` in a page; the loopback's rendered time).
-  const controller = new BackgroundController({
-    host, target: backend, now: host.now,
-    // ADR 0248: a device event is reported up the seam (`Audio.calibration` follows the output device there, Rh2).
-    onDevice: () => backend.onOutputDevice?.(host.snapshot().sink, "changed"),
-  });
-  backend.health = controller.counters;
-  backend.addCleanup(() => controller.dispose());
-  controller.start();
 }

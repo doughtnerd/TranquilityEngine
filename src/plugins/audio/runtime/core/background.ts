@@ -331,3 +331,28 @@ export class BackgroundController {
     this.interruptTimer = null;
   }
 }
+
+/** A3.4b: what `attachBackgroundController` sets on the backend it watches (the core backend, ADR 0508). */
+export interface WatchedBackend extends BackgroundTarget {
+  /** The controller's counters, for `debug()`. */
+  health: { readonly backgroundEnters: number; readonly interruptions: number } | null;
+  /** Runs `fn` when the backend is disposed. */
+  addCleanup(fn: () => void): void;
+  /** ADR 0248: set by the layer above; told on each device event. */
+  readonly onOutputDevice: ((sink: string, change: "opened" | "changed") => void) | null;
+}
+
+/**
+ * A3.4b: the visibility, device-event and stall controller for a backend on the page's host, started now and disposed
+ * with the backend. The stall check's heartbeat age is on the host's clock (`performance.now` in a page; the loopback's
+ * rendered time); a device event is reported up the seam (ADR 0248: `Audio.calibration` follows the output device, Rh2).
+ */
+export function attachBackgroundController(backend: WatchedBackend, host: BackgroundHost & { readonly now?: () => number }): void {
+  const controller = new BackgroundController({
+    host, target: backend, now: host.now,
+    onDevice: () => backend.onOutputDevice?.(host.snapshot().sink, "changed"),
+  });
+  backend.health = controller.counters;
+  backend.addCleanup(() => controller.dispose());
+  controller.start();
+}

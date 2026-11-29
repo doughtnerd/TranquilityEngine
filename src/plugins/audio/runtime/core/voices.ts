@@ -36,7 +36,7 @@ import { ambisonicImportGain, type ClipInfo, type ClipRegistry } from "./clipReg
 import { aacRefusal, unsupportedFormat, type WarnOnce } from "./codecs";
 import type { CoreAutomation } from "./coreAutomation";
 import { wrapPosition } from "./coreAutomation";
-import type { CorePlayRequest } from "./coreBackend";
+import type { CorePlayRequest } from "./coreVoice";
 import type { SendGate } from "./session";
 import type { DopplerPass } from "./doppler";
 import type { CoreMusicOps } from "./musicOps";
@@ -988,10 +988,7 @@ export class CoreVoices {
   velocityOf(id: number, out: { x: number; y: number; z: number }): boolean {
     const i = this.slot(id);
     if (i < 0) return false;
-    const d = this.host.doppler;
-    out.x = d.velX[i]!;
-    out.y = d.velY[i]!;
-    out.z = d.velZ[i]!;
+    this.host.doppler.velocityInto(i, out);
     return true;
   }
 

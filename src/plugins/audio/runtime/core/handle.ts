@@ -6,6 +6,7 @@ import type { VoiceTableHandleApi } from "./voiceTable";
 
 import type { AudioReason } from "../backend";
 import { onAudioSessionReleased } from "../audioSession";
+import { fadeDuration, fadeGain, stopFadeSeconds } from "../voiceArgs";
 
 export type { AudioReason };
 
@@ -14,9 +15,6 @@ export type { AudioReason };
  * Codes: 0 none, 1 virtual, 2 stolen, 3 busMuted, 4 locked, 5 failed, 6 waitingForData.
  */
 const REASON_NAMES: readonly (AudioReason | null)[] = [null, "virtual", "stolen", "busMuted", "locked", "failed", "waitingForData"];
-
-/** @internal §1: `fade`'s `to` is linear, 0..4. */
-const MAX_FADE_GAIN = 4;
 
 /** @internal `id` names a live slot: non-zero, `gen[index]` matches the id's generation, and the slot isn't FREE (§3). */
 function isCurrent(t: VoiceTableHandleApi, id: number): boolean {
@@ -37,11 +35,6 @@ function shownEndReason(code: number): AudioReason | null {
   if (code === VoiceReason.STOLEN) return "stolen";
   if (code === VoiceReason.FAILED) return "failed";
   return null;
-}
-
-/** @internal A value for a warning message, without calling any method on it (so nothing a caller passes can throw). */
-function show(value: unknown): string {
-  return typeof value === "number" ? String(value) : typeof value;
 }
 
 /**
@@ -135,39 +128,22 @@ export class AudioHandle {
   stop(fadeSeconds = 0): void {
     const t = this.table;
     if (t === null || !isActive(t, this.id)) return;
-    let seconds = fadeSeconds;
-    if (!Number.isFinite(seconds) || seconds < 0) {
-      warnOnce("handle.stop.fadeSeconds", `AudioHandle.stop: fadeSeconds ${show(fadeSeconds)} is not a finite number >= 0; using 0.`);
-      seconds = 0;
-    }
-    t.requestStop(this.id, seconds);
+    t.requestStop(this.id, stopFadeSeconds(fadeSeconds, warnOnce));
   }
 
   /**
    * §1: "Ease this sound's own gain multiplier to `to` (linear, 0..4) over `seconds` (0 = at once)."
    *
    * No-op unless the id is current and not STOPPING or ENDING. A non-finite `to` is ignored (no-op) with a one-time
-   * warning; a finite one is clamped to 0..`MAX_FADE_GAIN`, warning once if it was out of range. A non-finite or
+   * warning; a finite one is clamped to 0..4, warning once if it was out of range. A non-finite or
    * negative `seconds` becomes 0 with a one-time warning. Then `table.requestFade(id, to, seconds)`.
    */
   fade(to: number, seconds: number): void {
     const t = this.table;
     if (t === null || !isActive(t, this.id)) return;
-    if (!Number.isFinite(to)) {
-      warnOnce("handle.fade.to", `AudioHandle.fade: to ${show(to)} is not a finite gain; ignored.`);
-      return;
-    }
-    let gain = to;
-    if (gain < 0 || gain > MAX_FADE_GAIN) {
-      warnOnce("handle.fade.range", `AudioHandle.fade: to ${String(to)} is outside 0..${MAX_FADE_GAIN}; clamped.`);
-      gain = gain < 0 ? 0 : MAX_FADE_GAIN;
-    }
-    let secs = seconds;
-    if (!Number.isFinite(secs) || secs < 0) {
-      warnOnce("handle.fade.seconds", `AudioHandle.fade: seconds ${show(seconds)} is not a finite number >= 0; using 0.`);
-      secs = 0;
-    }
-    t.requestFade(this.id, gain, secs);
+    const gain = fadeGain(to, warnOnce); // ADR 0508: the rules both backends share (`voiceArgs.ts`)
+    if (gain === null) return;
+    t.requestFade(this.id, gain, fadeDuration(seconds, warnOnce));
   }
 }
 
