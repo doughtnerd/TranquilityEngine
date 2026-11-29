@@ -2,7 +2,7 @@
  * The DOM's attribute views on a Svelte renderer node (ADR 0423): `classList`, `style` (by kebab-case and camel-case
  * name) and `dataset`, each reading and rewriting the node's attributes through its Element methods.
  */
-import { kebabCase } from "../../../engine/ui/document/propertyNames";
+import { cssPropertyName, inlineDeclarations } from "../../../engine/ui/document/inlineStyle";
 
 /** What the views read and write: an element's attributes. */
 export interface AttributeOwner {
@@ -58,10 +58,7 @@ export class RenderStyle {
   constructor(private readonly el: AttributeOwner) {}
   private read(): Map<string, string> {
     const out = new Map<string, string>();
-    for (const decl of (this.el.getAttribute("style") ?? "").split(";")) {
-      const colon = decl.indexOf(":");
-      if (colon > 0) out.set(decl.slice(0, colon).trim(), decl.slice(colon + 1).trim());
-    }
+    for (const { name, value } of inlineDeclarations(this.el.getAttribute("style") ?? "")) out.set(name, value);
     return out;
   }
   private write(map: Map<string, string>): void {
@@ -94,21 +91,16 @@ export class RenderStyle {
   }
 }
 
-/** `backgroundColor` → `background-color` (`cssFloat` → `float`). */
-function kebab(name: string): string {
-  return name === "cssFloat" ? "float" : kebabCase(name);
-}
-
 /** A `RenderStyle` that also reads and writes properties by camel-case name, as a `CSSStyleDeclaration` does. */
 export function styleProxy(style: RenderStyle): RenderStyle {
   return new Proxy(style, {
     get(target, key, receiver) {
       if (typeof key !== "string" || key in target) return Reflect.get(target, key, receiver);
-      return target.getPropertyValue(kebab(key));
+      return target.getPropertyValue(cssPropertyName(key));
     },
     set(target, key, value, receiver) {
       if (typeof key !== "string" || key in target) return Reflect.set(target, key, value, receiver);
-      target.setProperty(kebab(key), value === null || value === undefined ? null : String(value));
+      target.setProperty(cssPropertyName(key), value === null || value === undefined ? null : String(value));
       return true;
     },
   });
