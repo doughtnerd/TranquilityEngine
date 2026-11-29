@@ -12,7 +12,8 @@ import { defineInput } from "../net/input";
 import { Interest } from "../net/interest";
 import { isResimulating, predictedTick } from "../net/prediction";
 import { Replicated } from "../net/Replicated";
-import { connectWorlds, netSession } from "../net/session";
+import { connectWorlds } from "../net/links";
+import { netSession } from "../net/session";
 import { GameObject } from "../core/GameObject";
 
 let clock = 0;

@@ -1,4 +1,5 @@
-import { connectWorlds, netSession } from "../net/session";
+import { connectWorlds } from "../net/links";
+import { netSession } from "../net/session";
 import type { World } from "../core/World";
 import type { LinkConfig } from "../core/worlds";
 
