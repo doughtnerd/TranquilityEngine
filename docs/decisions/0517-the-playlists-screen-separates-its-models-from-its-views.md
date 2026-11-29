@@ -83,7 +83,8 @@ that render props and call those actions. For the Playlists screen:
   index (they used the label string), and the track header's automated volume at the parameter's default (it used 0);
   both apply a second parameter the lane follows, as the Inspector and the runtime do (`sequenceViews.test.ts`).
 - The Sequence Inspector's saved custom colours are the Samples screen's (`myco.studio.samples.savedColours`), as its
-  comment promised; colours saved under the old `myco.studio.savedColours` key are no longer offered.
+  comment promised; colours saved under the old `myco.studio.savedColours` key are folded into that list once
+  and the old key removed (`samplesState.ts`, `savedColours.test.ts`).
 - A route whose `select` isn't a list of entry indices opens the file (it used to drop the bad parts and open a
   different entry).
 
