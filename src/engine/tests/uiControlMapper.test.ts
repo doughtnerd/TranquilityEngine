@@ -169,6 +169,22 @@ describe("UIControlMapper (ADR 0337)", () => {
     expect(InputPlayers.get(0)!.prompt("jump", "keyboard")!.label).toBe("K");
   });
 
+  it("stops waiting when the player it rebinds for leaves, so a player who joins in their place can rebind", async () => {
+    const m = await mapper();
+    pointers[0].click(row(m, "Jump").keyboard!.button);
+    step(2);
+    expect(m.rebinding).toEqual({ action: "jump", device: "keyboard" });
+    InputPlayers.leave(0); // the rebind dies with the player's node: no result ever comes
+    step(2); // player 0 joins again (automatic joining), a new node
+    expect(InputPlayers.get(0)).not.toBeNull();
+    expect(m.rebinding).toBeNull();
+    expect(m.status).not.toMatch(/^Press/); // "Canceled.", or "There's no player 0." while nobody had joined, then cleared
+    pointers[0].click(row(m, "Jump").keyboard!.button);
+    step(2);
+    expect(m.rebinding).toEqual({ action: "jump", device: "keyboard" });
+    expect(m.status).toBe("Press a key… (Esc to cancel)");
+  });
+
   it("gives its first cell focus under a game's canvas, unless something on that canvas has it", async () => {
     const m = await mapper();
     expect(focused(m)).toBe("Jump/keyboard");
@@ -209,7 +225,7 @@ describe("UIControlMapper (ADR 0337)", () => {
     tap("enter");
     tap("escape");
     expect(m.rebinding).toBeNull();
-    expect(m.status).toBe("Canceled.");
+    expect(m.status).not.toMatch(/^Press/); // "Canceled.", or "There's no player 0." while nobody had joined, then cleared
     expect(focused(m)).toBe("Move Up/keyboard"); // Escape and the key that ends a wait don't move focus
 
     tap("enter");
