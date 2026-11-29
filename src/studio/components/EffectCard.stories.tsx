@@ -111,7 +111,7 @@ export const PluginHealthRow: StoryObj = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
     await expect(c.getByText("Tremolo 1.0.0")).toBeVisible();
-    await expect(c.getByLabelText("Tremolo health")).toHaveTextContent("Live · 41 of 1000 instructions per frame · 64 KB · no faults");
+    await expect(c.getByLabelText("Tremolo health")).toHaveTextContent("Live · 41 of 1000 instructions per frame · 64.0 KB · no faults");
     await expect(c.queryByRole("status")).toBeNull();
     await expect(c.queryByRole("button", { name: "Reset plugin" })).toBeNull();
   },

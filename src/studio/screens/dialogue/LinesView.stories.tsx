@@ -70,6 +70,8 @@ export const Lines: StoryObj = {
     await waitFor(() => expect(within(table).queryByRole("textbox", { name: "Key of intro_01" })).toBeNull());
     await expect(within(table).getByRole("textbox", { name: "Key of intro_02" })).toBeInTheDocument();
     await userEvent.selectOptions(c.getByRole("combobox", { name: "Show" }), "all");
+    // The rows shown again sync their fields to the file after they paint; typing before that would be overwritten.
+    await new Promise((r) => setTimeout(r, 100));
 
     // A key already used is refused; the text edit writes the string table.
     const key = within(table).getByRole("textbox", { name: "Key of intro_01" });

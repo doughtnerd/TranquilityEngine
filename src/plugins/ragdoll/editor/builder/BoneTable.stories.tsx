@@ -69,19 +69,23 @@ export const Bodies: Story = {
 export const EditCells: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
-    const set = (label: string, value: string) => fireEvent.change(c.getByLabelText(label), { target: { value } });
-    set("Mass of spine", "4.5");
+    // One edit at a time, each rendered before the next, as a user's edits come.
+    const set = async (label: string, value: string) => {
+      fireEvent.change(c.getByLabelText(label), { target: { value } });
+      await new Promise((r) => setTimeout(r));
+    };
+    await set("Mass of spine", "4.5");
     await waitFor(() => expect(c.getByLabelText("Mass of spine")).toHaveValue(4.5));
-    set("Swing Y of spine", "60");
-    set("Swing Z of spine", "10");
-    set("Twist min of spine", "-90");
-    set("Twist max of spine", "90");
-    set("Stiffness of spine", "800");
-    set("Damping of spine", "80");
-    set("Max force of spine", "2000");
-    set("Pin of spine", "0.5");
-    set("Radius of spine", "0.06");
-    set("Height of spine", "0.5");
+    await set("Swing Y of spine", "60");
+    await set("Swing Z of spine", "10");
+    await set("Twist min of spine", "-90");
+    await set("Twist max of spine", "90");
+    await set("Stiffness of spine", "800");
+    await set("Damping of spine", "80");
+    await set("Max force of spine", "2000");
+    await set("Pin of spine", "0.5");
+    await set("Radius of spine", "0.06");
+    await set("Height of spine", "0.5");
     await waitFor(() => expect(c.getByLabelText("Accepted edits").children).toHaveLength(11));
     expect(c.getByLabelText("Swing Y of spine")).toHaveValue(60);
     expect(c.getByLabelText("Height of spine")).toHaveValue(0.5);

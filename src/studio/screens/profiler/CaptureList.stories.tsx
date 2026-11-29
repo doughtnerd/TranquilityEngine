@@ -133,13 +133,13 @@ export const AddMenuAndCollapse: Story = {
     const body = within(canvasElement.ownerDocument.body);
     // The open capture's folder is where new things go (the menu says so).
     await userEvent.click(c.getByRole("button", { name: "More ways to add captures" }));
-    await expect((await body.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["Open capture file…into captures", "New folderin captures"]);
+    await expect((await body.findAllByRole("menuitem")).map((m) => m.textContent)).toEqual(["Open capture file…into recordings", "New folderin recordings"]);
     await userEvent.click(body.getByRole("menuitem", { name: /New folder/ }));
     await expect(args.onNewFolder).toHaveBeenCalledWith("recordings");
     // Collapse all closes every folder.
     await userEvent.click(c.getByRole("button", { name: "Collapse all" }));
     await waitFor(() => expect(c.queryByText("slot 07")).toBeNull());
-    await expect(c.getAllByRole("treeitem").map((r) => r.getAttribute("aria-expanded"))).toEqual(["false", "false"]);
+    await expect(c.getAllByRole("treeitem").map((r) => r.getAttribute("aria-expanded"))).toEqual(["false"]); // the one top-level folder, recordings
   },
 };
 

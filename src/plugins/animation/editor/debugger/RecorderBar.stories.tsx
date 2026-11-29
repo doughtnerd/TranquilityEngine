@@ -87,7 +87,8 @@ export const Strip: Story = {
   ),
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
-    expect(c.getByRole("status").textContent).toBe("Debugging Hero");
+    // The hint, not the scrubbed time (an <output>, which is a status too).
+    expect(c.getAllByRole("status").map((s) => s.textContent)).toEqual(["Debugging Hero", "live"]);
     await userEvent.selectOptions(c.getByLabelText("Debugged Animator"), "b");
     expect(choose).toHaveBeenLastCalledWith("b");
     await userEvent.selectOptions(c.getByLabelText("Debugged Animator"), "");

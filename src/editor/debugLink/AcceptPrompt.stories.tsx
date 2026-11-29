@@ -2,7 +2,7 @@
 // Don't allow, Escape (refuses), and the note when more builds are waiting.
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useState } from "preact/hooks";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import { AcceptPrompt } from "./AcceptPrompt";
 import type { BuildEntry } from "./debugLinkLogic";
 
@@ -27,7 +27,7 @@ export const Allow: Story = {
     const c = within(canvasElement);
     const dialog = await c.findByRole("alertdialog", { name: "Allow Racer to connect?" });
     expect(within(dialog).getByText(/"Racer" \(desktop\) on 192\.168\.1\.30 wants to connect/)).toBeTruthy();
-    expect(within(dialog).getByRole("button", { name: "Don't allow" })).toHaveFocus(); // refusing is the default
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Don't allow" })).toHaveFocus()); // refusing is the default
     expect(within(dialog).queryByText(/waiting/)).toBeNull();
     await userEvent.click(within(dialog).getByRole("button", { name: "Allow" }));
     expect(c.getByLabelText("Result").textContent).toBe("allowed");
@@ -45,7 +45,8 @@ export const DontAllow: Story = {
 export const EscapeRefuses: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
-    await c.findByRole("alertdialog");
+    const dialog = await c.findByRole("alertdialog");
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Don't allow" })).toHaveFocus()); // the prompt takes focus after it paints
     await userEvent.keyboard("{Escape}");
     expect(c.getByLabelText("Result").textContent).toBe("refused");
   },
