@@ -1,7 +1,7 @@
 // The editor's debug link, the parts without state (ADR 0376): where it listens (this machine only, or the LAN when
 // Preferences allow it), which connecting builds are local (accepted without asking) and which need the accept prompt,
 // and how the connected-builds menu reads. Pure.
-import { DEBUG_LINK_PATH, DEFAULT_DEBUG_LINK_PORT } from "../../engine/debugLink/config";
+import { DEBUG_LINK_PATH, DEFAULT_DEBUG_LINK_PORT, MAX_DEBUG_PORT, isDebugPort } from "../../engine/debugLink/config";
 
 /** The editor's debug link preferences. */
 export interface DebugLinkPreferences {
@@ -57,10 +57,19 @@ export function cleanIceServers(raw: unknown): string[] {
   return raw.filter((u): u is string => typeof u === "string" && isIceServerUrl(u)).map((u) => u.trim());
 }
 
-/** A port from a field: an integer 1024..65535, else the default. */
+/** The lowest port the editor listens on (below it are the system's ports). */
+export const MIN_EDITOR_DEBUG_PORT = 1024;
+/**
+ * The highest port the editor listens on (ADR 0490, 0502): the editor's Play listens from the next port up and tries the
+ * nine after that, like a build, so the next port must still be one a listening build may start from.
+ */
+export const MAX_EDITOR_DEBUG_PORT = MAX_DEBUG_PORT - 1;
+
+/** A port from a field: an integer `MIN_EDITOR_DEBUG_PORT`..`MAX_EDITOR_DEBUG_PORT` (65525), else the default. */
 export function cleanPort(raw: unknown): number {
   const n = typeof raw === "string" ? Number(raw.trim()) : raw;
-  return typeof n === "number" && Number.isInteger(n) && n >= 1024 && n <= 65535 ? n : DEFAULT_DEBUG_LINK_PORT;
+  // Play's first port is the next one up, so it must be a port a build may start from (`isDebugPort`).
+  return typeof n === "number" && n >= MIN_EDITOR_DEBUG_PORT && isDebugPort(n + 1) ? n : DEFAULT_DEBUG_LINK_PORT;
 }
 
 /** The transport address the editor listens at: loopback only, or every interface with `lan`. */

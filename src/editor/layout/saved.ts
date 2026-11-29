@@ -5,6 +5,7 @@
 // (never `head`; old branches before head's own line). A layout can live in the project (`.layouts/`), in per-user
 // storage, or both; `mergeSaved` lists each file name once, with the newer copy.
 import type { PanelCatalog } from "./catalog";
+import { checkFormat } from "../../engine/scene/formatHeader";
 import { layoutShape, parseLayout, type Layout } from "./model";
 
 const LAYOUT_FORMAT = "myco.layout@1";
@@ -102,7 +103,7 @@ function pruneVersions(file: LayoutFile, max = MAX_VERSIONS): LayoutFile {
 export function parseLayoutFile(value: unknown): LayoutFile | null {
   try {
     const f = (typeof value === "string" ? JSON.parse(value) : structuredClone(value)) as LayoutFile;
-    if (!f || f.format !== LAYOUT_FORMAT || typeof f.name !== "string" || !Array.isArray(f.versions) || f.versions.length === 0) return null;
+    if (!checkFormat(f, LAYOUT_FORMAT, "layout file").ok || typeof f.name !== "string" || !Array.isArray(f.versions) || f.versions.length === 0) return null;
     const seqs = new Set<number>();
     for (const v of f.versions) {
       if (!v || typeof v.seq !== "number" || typeof v.parent !== "number" || seqs.has(v.seq) || !v.layout || typeof v.layout !== "object") return null;
@@ -111,6 +112,7 @@ export function parseLayoutFile(value: unknown): LayoutFile | null {
       seqs.add(v.seq);
     }
     if (!seqs.has(f.head)) f.head = Math.max(...seqs);
+    f.format = LAYOUT_FORMAT; // as written today, also when the file has the former name's spelling
     return f;
   } catch {
     return null;

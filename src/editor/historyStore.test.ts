@@ -37,6 +37,16 @@ describe("history slots (ADR 0027)", () => {
     expect(await loadOne(good)).toBeNull(); // wrong checksum
   });
 
+  it("reads a slot by its header only (ADR 0502): the former name's spelling counts, another format or none is discarded", async () => {
+    const store = memorySlots();
+    await new HistoryStore(store).save(historyOf(3));
+    const envelope = JSON.parse(store.slots.a!) as Record<string, unknown>;
+    expect(await loadOne(JSON.stringify({ ...envelope, format: "tranquility.history-slot@1" }))).toEqual(historyOf(3));
+    expect(await loadOne(JSON.stringify({ ...envelope, format: "myco.history@1" }))).toBeNull();
+    const { format: _, ...headless } = envelope;
+    expect(await loadOne(JSON.stringify(headless))).toBeNull();
+  });
+
   it("alternates between the two slots and loads the newest", async () => {
     const backend = memorySlots();
     const store = new HistoryStore(backend);

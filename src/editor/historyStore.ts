@@ -8,6 +8,9 @@ import { folderOf } from "./projectPath";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { hashText, type HistoryFile } from "./document";
 import { joinPath } from "./projects";
+import { checkFormat } from "../engine/scene/formatHeader";
+
+const SLOT_FORMAT = "myco.history-slot@1";
 
 /** Where slot texts are read and written. */
 export interface SlotBackend {
@@ -18,7 +21,7 @@ export interface SlotBackend {
 }
 
 interface Envelope {
-  format: "myco.history-slot@1";
+  format: typeof SLOT_FORMAT;
   generation: number;
   /** `hashText` of `JSON.stringify(history)`. */
   checksum: string;
@@ -29,8 +32,10 @@ interface Envelope {
 function readSlot(text: string | null): Envelope | null {
   if (!text) return null;
   try {
-    const e = JSON.parse(text) as Envelope;
-    if ((e?.format !== "myco.history-slot@1" && (e?.format as string) !== "tranquility.history-slot@1") || typeof e.generation !== "number" || !e.history) return null;
+    const raw: unknown = JSON.parse(text);
+    if (!checkFormat(raw, SLOT_FORMAT, "history slot").ok) return null;
+    const e = raw as Envelope;
+    if (typeof e.generation !== "number" || !e.history) return null;
     return hashText(JSON.stringify(e.history)) === e.checksum ? e : null;
   } catch {
     return null;
@@ -53,7 +58,7 @@ export class HistoryStore {
   /** Write `history` as the next generation, into the slot that doesn't hold the current one. */
   async save(history: HistoryFile): Promise<void> {
     const generation = this.generation + 1;
-    const envelope: Envelope = { format: "myco.history-slot@1", generation, checksum: hashText(JSON.stringify(history)), history };
+    const envelope: Envelope = { format: SLOT_FORMAT, generation, checksum: hashText(JSON.stringify(history)), history };
     await this.backend.write(generation % 2 === 1 ? "a" : "b", JSON.stringify(envelope));
     this.generation = generation;
   }

@@ -3,7 +3,7 @@
 // for networks beyond this one, a rendezvous URL and ICE servers (ADR 0403). `DebugLinkFields` is the view;
 // `DebugLinkSettings` connects it to the stored preferences and the link's state.
 import { useState } from "preact/hooks";
-import { cleanIceServers, cleanPort, cleanPreferences, cleanRendezvous, connectAddress, type DebugLinkPreferences } from "./debugLinkLogic";
+import { MAX_EDITOR_DEBUG_PORT, MIN_EDITOR_DEBUG_PORT, cleanIceServers, cleanPort, cleanPreferences, cleanRendezvous, connectAddress, type DebugLinkPreferences } from "./debugLinkLogic";
 import type { ListenState } from "./editorLink";
 import { debugLinkPreferences, editorDebugLink } from "./link";
 import "./debugLink.css";
@@ -52,8 +52,8 @@ export function DebugLinkFields({ value, listen, onChange }: DebugLinkFieldsProp
         <input
           type="number"
           class="settings-size"
-          min={1024}
-          max={65535}
+          min={MIN_EDITOR_DEBUG_PORT}
+          max={MAX_EDITOR_DEBUG_PORT}
           step={1}
           aria-label="Debug link port"
           disabled={!value.listen}
