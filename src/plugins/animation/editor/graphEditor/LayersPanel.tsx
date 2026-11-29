@@ -3,7 +3,7 @@
 // float parameter that may drive it. Every edit is refused-or-next (a duplicate name, a non-float weight parameter), one
 // undo step.
 import { LAYER_MODES, type AnimGraph, type LayerMode } from "../../../../engine/animation/animGraph";
-import { AssetPicker, TextField, editor, type EditResult, assetRefTarget } from "../../../../editor/sdk";
+import { AssetPicker, TextField, editor, type EditResult, assetRefTarget, takeValue } from "../../../../editor/sdk";
 import { addLayer, moveLayer, nodeTitle, removeLayer, setLayer } from "./graphEditLogic";
 import type { PlacedProblem } from "./problemLogic";
 
@@ -33,7 +33,7 @@ export function LayersPanel(props: LayersPanelProps) {
             </div>
             <div class="ag-fields">
               <label class="ag-field"><span>Plays</span>
-                <select aria-label={`Layer ${l.name} root`} value={l.root} disabled={readOnly} onChange={(e) => apply(setLayer(graph, l.name, { root: (e.currentTarget as HTMLSelectElement).value }), `Change layer ${l.name}`)}>
+                <select aria-label={`Layer ${l.name} root`} value={l.root} disabled={readOnly} onChange={(e) => apply(setLayer(graph, l.name, { root: takeValue(e, l.root) }), `Change layer ${l.name}`)}>
                   {graph.nodes.map((n) => <option key={n.id} value={n.id}>{nodeTitle(n)}</option>)}
                 </select>
               </label>
@@ -43,7 +43,7 @@ export function LayersPanel(props: LayersPanelProps) {
               </label>
               {l.mask && <button class="ag-link" onClick={() => editor.assets.open(assetRefTarget(l.mask!))}>Open the mask</button>}
               <label class="ag-field"><span>Mode</span>
-                <select aria-label={`Layer ${l.name} mode`} value={l.mode} disabled={readOnly} onChange={(e) => apply(setLayer(graph, l.name, { mode: (e.currentTarget as HTMLSelectElement).value as LayerMode }), `Change layer ${l.name} mode`)}>
+                <select aria-label={`Layer ${l.name} mode`} value={l.mode} disabled={readOnly} onChange={(e) => apply(setLayer(graph, l.name, { mode: takeValue(e, l.mode) as LayerMode }), `Change layer ${l.name} mode`)}>
                   {LAYER_MODES.map((m) => <option key={m} value={m}>{m === "override" ? "Override" : "Additive"}</option>)}
                 </select>
               </label>

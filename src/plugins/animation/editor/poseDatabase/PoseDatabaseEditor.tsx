@@ -5,7 +5,7 @@
 // Every edit is a refused-or-next result of `poseDbLogic.ts` applied to the source's asset document: one labelled undo
 // step each, with Undo and Redo in the frame's head (ADR 0265).
 import { useState } from "preact/hooks";
-import { AssetDocumentFrame, AssetPicker, applyToDocument, editor, openAssetDocument, refuse, type AssetDocument, type EditorProject, type EditResult, EmptyState, assetRefTarget } from "../../../../editor/sdk";
+import { AssetDocumentFrame, AssetPicker, applyToDocument, editor, openAssetDocument, refuse, type AssetDocument, type EditorProject, type EditResult, EmptyState, assetRefTarget, takeChecked, takeValue } from "../../../../editor/sdk";
 import { NORMALISATIONS, type PoseDatabaseSource, type PoseRange } from "../../../../engine/animation/poseDatabase";
 import { BakeCard } from "./BakeCard";
 import { RangeStrip } from "./RangeStrip";
@@ -70,7 +70,7 @@ function SourceCard({ db, doc, apply, inherited }: CardProps & { inherited: stri
       </label>
       <label class="import-row" title="How feature dimensions are scaled so they weigh alike: by one deviation per feature, per dimension, or not at all">
         <span>Normalisation</span>
-        <select aria-label="Normalisation" disabled={!!readOnly} value={db.normalisation} onChange={(e) => apply(setNormalisation(db, select(e).value as Db["normalisation"]), "Set the normalisation")}>
+        <select aria-label="Normalisation" disabled={!!readOnly} value={db.normalisation} onChange={(e) => apply(setNormalisation(db, takeValue(e, db.normalisation) as Db["normalisation"]), "Set the normalisation")}>
           {NORMALISATIONS.map((n) => (
             <option key={n} value={n}>
               {n}
@@ -125,7 +125,7 @@ function ClipRow(props: { index: number; db: Db; apply: Apply; readOnly: boolean
         </span>
         <span class="posedb-note">{duration > 0 ? `${duration.toFixed(2)} s` : "length unknown"}</span>
         <label class="posedb-inline" title="Bake a mirrored copy too (the editor's bake doesn't make mirrored copies yet)">
-          <input type="checkbox" aria-label={`Mirror ${name}`} disabled={readOnly} checked={s.mirror} onChange={(e) => apply(setMirror(db, i, input(e).checked), `Set ${name} ${input(e).checked ? "mirrored" : "not mirrored"}`)} />
+          <input type="checkbox" aria-label={`Mirror ${name}`} disabled={readOnly} checked={s.mirror} onChange={(e) => { const on = takeChecked(e); apply(setMirror(db, i, on), `Set ${name} ${on ? "mirrored" : "not mirrored"}`); }} />
           Mirror
         </label>
         <button aria-label={`Remove ${name}`} title={`Remove ${name} from the database`} disabled={readOnly} onClick={() => apply(removeClip(db, i), `Remove ${name}`)}>
@@ -237,10 +237,10 @@ function FeaturesCard({ db, doc, apply, bones }: CardProps & { bones: readonly s
             <tr key={f.bone} class={lacking.includes(f.bone) ? "missing" : undefined} title={lacking.includes(f.bone) ? `The skeleton has no bone ${f.bone}` : undefined}>
               <th scope="row">{f.bone}</th>
               <td>
-                <input type="checkbox" aria-label={`Position of ${f.bone}`} disabled={readOnly} checked={f.position} onChange={(e) => apply(setBoneFeature(db, f.bone, { position: input(e).checked }), `Set the position of ${f.bone}`)} />
+                <input type="checkbox" aria-label={`Position of ${f.bone}`} disabled={readOnly} checked={f.position} onChange={(e) => apply(setBoneFeature(db, f.bone, { position: takeChecked(e) }), `Set the position of ${f.bone}`)} />
               </td>
               <td>
-                <input type="checkbox" aria-label={`Velocity of ${f.bone}`} disabled={readOnly} checked={f.velocity} onChange={(e) => apply(setBoneFeature(db, f.bone, { velocity: input(e).checked }), `Set the velocity of ${f.bone}`)} />
+                <input type="checkbox" aria-label={`Velocity of ${f.bone}`} disabled={readOnly} checked={f.velocity} onChange={(e) => apply(setBoneFeature(db, f.bone, { velocity: takeChecked(e) }), `Set the velocity of ${f.bone}`)} />
               </td>
               <td>
                 <input type="number" aria-label={`Weight of ${f.bone}`} min={0} step={0.1} disabled={readOnly} value={f.weight} onChange={(e) => apply(setBoneFeature(db, f.bone, { weight: input(e).valueAsNumber }), `Set the weight of ${f.bone}`)} />

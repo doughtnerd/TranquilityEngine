@@ -3,7 +3,8 @@
 // file and npm package's declarations), for each script's errors. With errors, a dialog lists
 // them: clicking one opens the script at that line, Play anyway starts the game, and a checkbox
 // turns the check off (Settings > General has it too).
-import { bufferTexts, openScript } from "./code/codeBuffers";
+import { bufferTexts } from "./code/codeBuffers";
+import { openScript } from "./openScript";
 import { loadMonaco, loadedMonaco } from "./code/codeState";
 import type { ScriptDiagnostic } from "./code/monaco";
 import { packageTypes } from "../projectCode/packages";

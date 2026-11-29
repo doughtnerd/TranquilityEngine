@@ -2,6 +2,7 @@
  * What the control mapper's view draws (ADR 0423 wave B, 0531): `ControlMapper.svelte`'s `model` prop, plain data
  * made from the rows, the accessibility rows, the status line and the mapper's look fields.
  */
+import { formatCssPercent } from "../../../../engine/core/colorSpace";
 import type { Color } from "../../../../engine/core/math";
 import { InputGlyphs } from "../../../../engine/input/glyphs";
 import type { UILength } from "../../../../engine/ui/components";
@@ -71,10 +72,8 @@ export interface ViewState {
   readonly unbindable: boolean;
 }
 
-/** Its CSS colour, exact for the colour fields' values (percentages keep two-decimal channels as they are). */
-function css(c: Color): string {
-  return `rgba(${c.r * 100}%, ${c.g * 100}%, ${c.b * 100}%, ${c.a})`;
-}
+/** Its CSS colour, exact for the colour fields' values. */
+const css = (c: Color): string => formatCssPercent([c.r, c.g, c.b], c.a);
 
 /** The view's model: everything as plain data, its look from the mapper's fields. */
 export function viewModel(s: ViewState, look: ViewLook): ViewModel {

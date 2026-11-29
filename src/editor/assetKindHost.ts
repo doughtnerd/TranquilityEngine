@@ -141,7 +141,7 @@ export function openAsset(path: string): boolean {
     return true;
   }
   if (kind !== "sprite" && opensInCodePanel(kind)) {
-    void import("./code/codeBuffers").then((m) => m.openScript(file));
+    void import("./openScript").then((m) => m.openScript(file));
     return true;
   }
   // ADR 0341: the Studio's files (playlists, samples, legacy audio events, ...) open there.

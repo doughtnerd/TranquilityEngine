@@ -12,7 +12,7 @@ import type { TranslationFile } from "../../../engine/localisation/strings/trans
 import { estimateText } from "../../../engine/ui/layout";
 import { openAssetDocument } from "../../assetDocuments";
 import { openAsset } from "../../assetKindHost";
-import { openScript } from "../../code/codeBuffers";
+import { openScript } from "../../openScript";
 import type { EditResult } from "../../editResult";
 import { errorStatus } from "../../messages";
 import { joinPath } from "../../projectPaths";

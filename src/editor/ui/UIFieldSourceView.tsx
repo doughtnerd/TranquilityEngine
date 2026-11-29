@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { useDraftText } from "../widgets/draftText";
 import { Color } from "../../engine";
 import { hexWithAlpha } from "../colorMath";
-import { openScript } from "../code/codeBuffers";
+import { openScript } from "../openScript";
 import { describeOrigin, originBadge, type FieldOrigin, type FieldSourceRow } from "../uiFieldSources";
 
 /** The file and line an origin points into, to open in the Code panel there. */
