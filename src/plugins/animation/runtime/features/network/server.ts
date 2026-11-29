@@ -6,7 +6,8 @@
 // assigned only when its string changes.
 import type { AnimationFrame } from "../../stages/frame";
 import type { Animator } from "../../components/Animator";
-import { graphMeta, graphState, writtenParameters, warnOnce } from "../graph/runtime";
+import { graphMeta, graphState, writtenParameters } from "../graph/runtime";
+import { warnOnce } from "../graph/warnOnce";
 import { animatorsOf } from "../instances";
 import { roleOf, sessionOf } from "./ghosts";
 import { netAnimator, resolveTrack, toNetSlot } from "./state";

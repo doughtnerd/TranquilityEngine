@@ -13,7 +13,8 @@
 import type { Animator } from "../components/Animator";
 import type { AnimationPlayResult, AnimatorCrossfadeOptions, AnimatorLayer, AnimatorMusicTiming, AnimatorPlayOptions, AnimatorStateInfo, AnimatorStopOptions } from "../types";
 import { MAX_LAYERS } from "../wasm/wire/core";
-import { flushGraphQueue, graphMeta, graphState, latestSlotPlay, layerWeightIndex, queueLayerWeight, queueSlotPlay, queueSlotStop } from "./graph/runtime";
+import { layerWeightIndex } from "./graph/graphNames";
+import { flushGraphQueue, graphMeta, graphState, latestSlotPlay, queueLayerWeight, queueSlotPlay, queueSlotStop } from "./graph/runtime";
 import { animatorRuntime, clipEntry } from "./instances";
 import { forgetHeldPlay, holdPlay, latestHeldPlay, wantsMusic } from "./music";
 import { flushQueue, layerState, queueLayerMask, queuePlay, queueStop, stoppedPlay } from "./playback/plays";
