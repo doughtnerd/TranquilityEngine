@@ -29,6 +29,11 @@
  * view's canvas takes that canvas's settings and draws just above it. Its node belongs to the mapper: it isn't in the
  * scene file and goes when the mapper does. The editor and Vitest compile the component with the engine's build; a game
  * build compiles it into the game's own code when the project uses a control mapper (ADR 0425).
+ *
+ * Its parts (ADR 0531): `controlMapper/rows.ts` works out the binding rows from the player's prompts,
+ * `controlMapper/settings.ts` the accessibility rows and what their clicks write, `controlMapper/view.ts` the view's
+ * model, and `controlMapper/text.ts` holds the words. This file is the component: its fields, the frame, what each
+ * click does (rebind, unbind, reset, save) and where focus goes.
  */
 import { Component } from "../../../engine/core/Component";
 import { Color } from "../../../engine/core/math";
@@ -36,123 +41,22 @@ import { component, field, getComponentClass } from "../../../engine/core/regist
 import { defineBuiltinSystem } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
 import type { GameObject } from "../../../engine/core/GameObject";
-import { actionSets } from "../../../engine/input/actions";
 import { DEFAULT_CONTEXT } from "../../../engine/input/contexts";
-import { control, type DeviceFamily } from "../../../engine/input/controls";
-import { DeviceEvents, DeviceKind, InputDevice } from "../../../engine/input/deviceEntities";
-import { DEFAULT_STICK_DEADZONE } from "../../../engine/input/evaluate";
+import { control } from "../../../engine/input/controls";
+import { DeviceEvents, InputDevice } from "../../../engine/input/deviceEntities";
 import { InputPlayers, type PlayerInput } from "../../../engine/input/facade";
-import { InputGlyphs } from "../../../engine/input/glyphs";
-import { familyName } from "../../../engine/input/players";
-import type { InputAccessibility } from "../../../engine/input/profiles";
-import { controlLabel, type InputPrompt } from "../../../engine/input/prompts";
+import { controlLabel } from "../../../engine/input/prompts";
 import { RebindResults, type RebindResult } from "../../../engine/input/rebind";
 import { UIButton, UICanvas, UIPanel, type UILength } from "../../../engine/ui/components";
 import { uiInteractions } from "../../../engine/ui/interactions";
+import { canvasAbove } from "../../../engine/ui/navigation";
 import { UIView } from "./UIView";
+import { actsOn, boundLabel, cellsOf, chordLabel, firstCell, focusedCell, holdsCell, syncedRows, type CellState, type RowState, type UIControlMapperDevice } from "./controlMapper/rows";
+import { DEFAULT_REPEAT, changedSettings, settingsNav, showSettings, syncedSettings, type SettingOp, type SettingState, type UIControlMapperSettingKind } from "./controlMapper/settings";
+import { defaultText, fill, titleCase, type UIControlMapperText } from "./controlMapper/text";
+import { viewModel } from "./controlMapper/view";
 
-export interface UIControlMapperText {
-  keyboard: string;
-  gamepad: string;
-  action: string;
-  /** The button that unbinds the focused cell, or the one last focused. */
-  unbind: string;
-  reset: string;
-  save: string;
-  /** In the cell being rebound. */
-  pressKey: string;
-  pressButton: string;
-  /** The status line while waiting; `{cancel}` is the cancel key's label. */
-  waitingKey: string;
-  waitingButton: string;
-  /** No binding for that device. */
-  none: string;
-  bound: string;
-  canceled: string;
-  /** `{control}` and `{actions}` are filled in. */
-  conflict: string;
-  /** After unbinding; `{action}` is filled in. */
-  unbound: string;
-  resetDone: string;
-  saved: string;
-  saveFailed: string;
-  noPlayer: string;
-  /** Part names of composite bindings, after the action's name ("Move Up"). */
-  parts: Record<string, string>;
-  /** Between a chord's controls ("Shift + B"). */
-  chord: string;
-  /** In a chord's cell being rebound. */
-  pressChordKey: string;
-  pressChordButton: string;
-  /** The status line while waiting for a chord; `{cancel}` is the cancel key's label. */
-  waitingChordKey: string;
-  waitingChordButton: string;
-  /** The accessibility section's heading and rows; `{action}` is the action's display name. */
-  accessibility: string;
-  invertY: string;
-  sensitivity: string;
-  holdToToggle: string;
-  repeat: string;
-  repeatDelay: string;
-  repeatInterval: string;
-  deadzone: string;
-  /** A toggle's value. */
-  on: string;
-  off: string;
-  /** A stepper's buttons. */
-  decrease: string;
-  increase: string;
-  /** Stepper values: `{value}` is the number. */
-  multiplier: string;
-  seconds: string;
-  percent: string;
-}
-
-const DEFAULT_TEXT: UIControlMapperText = {
-  keyboard: "Keyboard",
-  gamepad: "Gamepad",
-  action: "Action",
-  unbind: "Unbind",
-  reset: "Reset to defaults",
-  save: "Save",
-  pressKey: "Press a key…",
-  pressButton: "Press a button…",
-  waitingKey: "Press a key… ({cancel} to cancel)",
-  waitingButton: "Press a button… ({cancel} to cancel)",
-  none: "—",
-  bound: "{action}: {control}",
-  canceled: "Canceled.",
-  conflict: "{control} is also bound to {actions}.",
-  unbound: "{action}: unbound.",
-  resetDone: "Bindings reset to the defaults.",
-  saved: "Saved.",
-  saveFailed: "Couldn't save the bindings.",
-  noPlayer: "There's no player {player}.",
-  parts: { up: "Up", down: "Down", left: "Left", right: "Right", negative: "−", positive: "+" },
-  chord: " + ",
-  pressChordKey: "Press the keys…",
-  pressChordButton: "Press the buttons…",
-  waitingChordKey: "Hold the keys together, then let go… ({cancel} to cancel)",
-  waitingChordButton: "Hold the buttons together, then let go… ({cancel} to cancel)",
-  accessibility: "Accessibility",
-  invertY: "{action}: Invert Y",
-  sensitivity: "{action}: Sensitivity",
-  holdToToggle: "{action}: Press to toggle",
-  repeat: "Repeat held buttons",
-  repeatDelay: "Repeat delay",
-  repeatInterval: "Repeat interval",
-  deadzone: "Stick dead zone",
-  on: "On",
-  off: "Off",
-  decrease: "−",
-  increase: "+",
-  multiplier: "{value}×",
-  seconds: "{value} s",
-  percent: "{value}%",
-};
-
-/** A device column. */
-export type UIControlMapperDevice = "keyboard" | "gamepad";
+export type { UIControlMapperText, UIControlMapperDevice, UIControlMapperSettingKind };
 
 /** One binding cell: what it shows and the button that rebinds it. */
 export interface UIControlMapperCell {
@@ -185,9 +89,6 @@ export interface UIControlMapperRow {
   readonly gamepad: UIControlMapperCell | null;
 }
 
-/** An accessibility setting the screen edits. */
-export type UIControlMapperSettingKind = "invertY" | "sensitivity" | "holdToToggle" | "repeat" | "repeatDelay" | "repeatInterval" | "deadzone";
-
 /** One accessibility row: a toggle (On/Off) or a stepper (− value +). */
 export interface UIControlMapperSetting {
   readonly setting: UIControlMapperSettingKind;
@@ -205,69 +106,8 @@ export interface UIControlMapperSetting {
   readonly increase: UIButton | null;
 }
 
-interface Entry {
-  readonly part: string;
-  readonly label: string;
-  readonly icons: readonly string[];
-  readonly controls: readonly string[];
-  readonly chord: boolean;
-}
-
-
-interface CellState {
-  action: string;
-  device: UIControlMapperDevice;
-  label: string;
-  icons: readonly string[];
-  part: string | null;
-  adds: boolean;
-  context: string | null;
-  controls: readonly string[];
-  chord: boolean;
-  conflict: boolean;
-  /** The element id the view gives its button. */
-  id: string;
-  /** The rendered button (found by `id` once the view has drawn the row). */
-  button: UIButton | null;
-}
-
-interface SettingState {
-  setting: UIControlMapperSettingKind;
-  action: string | null;
-  label: string;
-  value: string;
-  enabled: boolean;
-  /** The element ids of its buttons (a toggle's, or a stepper's two). */
-  ids: { toggle: string | null; decrease: string | null; increase: string | null };
-  toggle: UIButton | null;
-  decrease: UIButton | null;
-  increase: UIButton | null;
-}
-/** A button of an accessibility row. */
-interface SettingColumn {
-  readonly row: SettingState;
-  readonly op: "toggle" | "decrease" | "increase";
-}
-
 /** What a button of the screen does when clicked. */
-type Target = { readonly kind: "cell"; readonly row: number; readonly cell: CellState } | { readonly kind: "setting"; readonly column: SettingColumn } | { readonly kind: "unbind" | "reset" | "save" };
-
-/** Stepper ranges: step, least and most. */
-const STEPPERS: Record<"sensitivity" | "repeatDelay" | "repeatInterval" | "deadzone", { step: number; min: number; max: number }> = {
-  sensitivity: { step: 0.1, min: 0.1, max: 5 },
-  repeatDelay: { step: 0.05, min: 0, max: 2 },
-  repeatInterval: { step: 0.05, min: 0.05, max: 1 },
-  deadzone: { step: 0.05, min: 0, max: 0.9 },
-};
-const DEFAULT_REPEAT = { delay: 0.4, interval: 0.1 };
-
-interface RowState {
-  action: string;
-  part: string | null;
-  label: string;
-  keyboard: CellState | null;
-  gamepad: CellState | null;
-}
+type Target = { readonly kind: "cell"; readonly row: number; readonly cell: CellState } | { readonly kind: "setting"; readonly row: SettingState; readonly op: SettingOp } | { readonly kind: "unbind" | "reset" | "save" };
 
 interface Built {
   /** The node of the view it draws with. */
@@ -295,55 +135,16 @@ interface Built {
   refocusSettings: boolean;
 }
 
-/** What the view draws (`ControlMapper.svelte`'s `model` prop): plain data. */
-interface Nav {
-  up: string | null;
-  down: string | null;
-  left: string | null;
-  right: string | null;
-}
-interface ViewCell {
-  id: string;
-  label: string;
-  glyphs: { asset: string; width: number; height: number }[];
-  tone: "text" | "muted" | "warning";
-  waiting: boolean;
-  interactable: boolean;
-}
-interface ViewButton {
-  id: string;
-  interactable: boolean;
-}
-interface ViewModel {
-  title: string;
-  headers: { action: string; keyboard: string | null; gamepad: string | null };
-  rows: { key: string; label: string; keyboard: ViewCell | null; gamepad: ViewCell | null }[];
-  accessibility: string | null;
-  settings: { key: string; label: string; value: string; enabled: boolean; toggle: ViewButton | null; decrease: ViewButton | null; increase: ViewButton | null }[];
-  decrease: string;
-  increase: string;
-  status: string;
-  statusWarning: boolean;
-  unbind: { label: string; enabled: boolean };
-  reset: string;
-  save: string;
-  look: { width: string; fontSize: number; glyphSize: number; colors: Record<string, string> };
-}
-
 /** The built-in component the screen is drawn with (ADR 0423 wave B). */
 export const CONTROL_MAPPER_COMPONENT = "@myco/ui/ControlMapper.svelte";
 
-/** The UI actions' set (ADR 0340): listed only when `actions` names it. */
-const UI_ACTIONS_SET = "engine.UIActions";
 /** The screen's editing keys, read as the player's device events while one of its cells has focus. */
 const UNBIND = new Set(["<Keyboard>/delete", "<Keyboard>/backspace"]);
+/** The control that cancels a rebind. */
+const CANCEL = "<Keyboard>/escape";
 
 const live = new Set<UIControlMapper>();
 let warnedNoUI = false;
-
-const fill = (template: string, values: Record<string, string | number>) => template.replace(/\{(\w+)\}/g, (m, k: string) => (k in values ? String(values[k]) : m));
-/** "jumpHigh" → "Jump High". */
-const titleCase = (name: string) => name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 /**
  * A rebinding screen for one player: put it on any node (it draws on a screen canvas of its own, or
@@ -399,7 +200,7 @@ export class UIControlMapper extends Component {
   @field(Color) warningColor = new Color(1, 0.72, 0.3, 1);
 
   /** Words it shows (change them to translate). Display names for actions go in `actionLabels`. */
-  text: UIControlMapperText = { ...DEFAULT_TEXT, parts: { ...DEFAULT_TEXT.parts } };
+  text: UIControlMapperText = defaultText();
   /** Display names by action name (`{ jump: "Jump", "game.Vehicle:honk": "Horn" }`); others are title-cased. */
   actionLabels: Record<string, string> = {};
 
@@ -408,7 +209,8 @@ export class UIControlMapper extends Component {
   private lastCell: CellState | null = null;
   /** Under a game's canvas: the first cell has been given focus since the screen became active. */
   private focusGiven = false;
-  private waiting: { action: string; device: UIControlMapperDevice; cell: CellState; chord: boolean } | null = null;
+  /** The rebind waited for, and the player node it was started for (it ends with that node). */
+  private waiting: { action: string; device: UIControlMapperDevice; cell: CellState; player: GameObject } | null = null;
   /** Repeat's delay and interval while it's off, for when it's turned back on. */
   private repeatMemory = { ...DEFAULT_REPEAT };
   private statusMessage = "";
@@ -449,7 +251,7 @@ export class UIControlMapper extends Component {
    * `button.focused`.
    */
   get focusedCell(): UIControlMapperCell | null {
-    const c = this.built && this.focusedCellState(this.built);
+    const c = this.built && focusedCell(this.built.rows);
     return c ? cellView(c) : null;
   }
 
@@ -490,7 +292,6 @@ export class UIControlMapper extends Component {
     if (root?.isValid) root.world._destroyNode(root.entity);
   }
 
-
   // --- The frame --------------------------------------------------------------------------------
 
   /** @internal Read the player's bindings, handle clicks, presses and rebind results, and update the view. */
@@ -506,7 +307,7 @@ export class UIControlMapper extends Component {
     // The view mounts once the UI cascade has loaded (the first time a World has a view).
     if (!built.mounted) return;
     const input = InputPlayers.get(this.player);
-    const finished = input ? this.collectResults(input) : false;
+    const finished = this.collectResults(input);
     this.syncRows(built, input);
     this.syncSettings(built, input);
     this.render(built);
@@ -523,45 +324,38 @@ export class UIControlMapper extends Component {
     this.focusGiven = true;
     const canvas = built.above ?? built.view.root?.as(UICanvas) ?? null;
     const focused = uiInteractions(world).focused;
-    if (focused?.node.isValid && focused.isActiveAndEnabled && canvasOf(focused.owner) === canvas) return;
-    const first = this.firstCell(built);
+    if (focused?.node.isValid && focused.isActiveAndEnabled && canvasAbove(focused.owner) === canvas) return;
+    const first = firstCell(built.rows);
     if (first?.button) first.button.focused = true;
   }
 
   /** Remember the focused binding cell: what Unbind acts on once focus has moved to the button. */
   private noteFocusedCell(built: Built): void {
-    const c = this.focusedCellState(built);
+    const c = focusedCell(built.rows);
     if (c) this.lastCell = c;
   }
 
-  /** The binding cell that has focus, or null. */
-  private focusedCellState(built: Built): CellState | null {
-    for (const r of built.rows) for (const c of [r.keyboard, r.gamepad]) if (c?.button?.focused) return c;
-    return null;
-  }
-
-  /** The first cell that does something (rebinds or adds), or null. */
-  private firstCell(built: Built, device?: UIControlMapperDevice): CellState | null {
-    for (const r of built.rows) for (const c of [r.keyboard, r.gamepad]) if (c && (!device || c.device === device) && (c.part !== null || c.adds)) return c;
-    return null;
-  }
-
-  private collectResults(input: PlayerInput): boolean {
+  /**
+   * The rebind waited for, once it finished: its result as the status line (true), or false while it waits. A rebind
+   * whose player left (their node, and the rebind with it, is gone, even when a player has joined in their place)
+   * never finishes: the wait is dropped.
+   */
+  private collectResults(input: PlayerInput | null): boolean {
     const w = this.waiting;
     if (!w) return false;
     let result: RebindResult | null = null;
-    for (const r of RebindResults.read()) if (r.player === input.player && r.action === w.action) result = r;
+    for (const r of RebindResults.read()) if (r.player === w.player && r.action === w.action) result = r;
     if (!result) {
-      if (!input.player?.isValid) this.waiting = null;
+      if (!w.player.isValid || input?.player !== w.player) this.waiting = null;
       return false;
     }
     this.waiting = null;
     this.lastConflicts = result.conflicts;
-    if (result.canceled || !result.control) {
+    if (result.canceled || !result.control || !input) {
       this.setStatus(this.text.canceled);
       return true;
     }
-    const label = result.chord.length > 1 ? this.chordLabel(input, w.device, result.chord) : this.controlLabel(input, w.action, w.device, result.control);
+    const label = result.chord.length > 1 ? chordLabel(input, w.device, result.chord, this.text.chord) : boundLabel(input, w.action, w.device, result.control);
     if (result.conflicts.length) {
       const names = result.conflicts.map((c) => {
         const colon = c.indexOf(": ");
@@ -574,37 +368,9 @@ export class UIControlMapper extends Component {
     return true;
   }
 
-  /** The label of a control as the given device's prompt names it (after the rebind recompiles). */
-  private controlLabel(input: PlayerInput, action: string, device: UIControlMapperDevice, path: string): string {
-    const prompt = this.promptOf(input, action, device);
-    const i = prompt?.controls.indexOf(path) ?? -1;
-    if (prompt && i >= 0) return prompt.labels[i];
-    return path.slice(path.indexOf("/") + 1);
-  }
-
-  /** Controls' labels joined as a chord ("Shift + B"), named for the device's family. */
-  private chordLabel(input: PlayerInput, device: UIControlMapperDevice, paths: readonly string[]): string {
-    const family = device === "keyboard" ? "keyboard" : this.padFamily(input);
-    return paths.map((path) => (control(path) ? controlLabel(control(path)!, family) : path)).join(this.text.chord);
-  }
-
   private setStatus(message: string, warning = false): void {
     this.statusMessage = message;
     this.statusWarning = warning;
-  }
-
-  /** The actions listed: the `actions` field's, else every action (a set's name only when another set has it too). */
-  private actionNames(): string[] {
-    const listed = this.actions
-      .split(",")
-      .map((s) => s.trim())
-      .filter(Boolean);
-    if (listed.length) return listed;
-    // The engine's UI actions aren't the game's: listed only when named.
-    const sets = actionSets().filter((s) => s.id !== UI_ACTIONS_SET);
-    const count = new Map<string, number>();
-    for (const s of sets) for (const a of s.actions) count.set(a.name, (count.get(a.name) ?? 0) + 1);
-    return sets.flatMap((s) => s.actions.map((a) => (count.get(a.name)! > 1 ? `${s.id}:${a.name}` : a.name)));
   }
 
   private labelOf(action: string): string {
@@ -612,39 +378,10 @@ export class UIControlMapper extends Component {
     return this.actionLabels[action] ?? this.actionLabels[bare] ?? titleCase(bare);
   }
 
-  /** The family the gamepad column is named for: the pad the player last used, else a paired pad's, else generic. */
-  private padFamily(input: PlayerInput): DeviceFamily {
-    const last = input.lastFamily;
-    if (last !== "keyboard" && last !== "pointer") return last;
-    for (const d of input.devices) {
-      const data = d.getData(InputDevice)!;
-      if (data.kind === DeviceKind.gamepad && data.connected) return familyName(data.family);
-    }
-    return "generic";
-  }
-
-  private promptOf(input: PlayerInput, action: string, device: UIControlMapperDevice): InputPrompt | null {
-    try {
-      return input.prompt(action, device === "keyboard" ? "keyboard" : this.padFamily(input));
-    } catch {
-      return null; // no such action: its row says so with the "none" text
-    }
-  }
-
-  /** A prompt as cells: one per part for a d-pad or axis composite, else one for the whole binding. */
-  private entries(prompt: InputPrompt | null): Entry[] {
-    if (!prompt) return [];
-    const composite = prompt.parts.length > 1 && !prompt.parts.some((p) => p === "control");
-    if (composite) return prompt.parts.map((part, i) => ({ part, label: prompt.labels[i], icons: [prompt.icons[i]], controls: [prompt.controls[i]], chord: false }));
-    // A chord is one cell: its label and glyphs show the whole chord, and its rebind takes the controls pressed together.
-    const chord = prompt.parts.length > 1;
-    return [{ part: "control", label: chord ? prompt.labels.join(this.text.chord) : prompt.label, icons: prompt.icons, controls: prompt.controls, chord }];
-  }
-
   // --- Building ---------------------------------------------------------------------------------
 
   private build(world: World): Built {
-    const above = canvasOf(this.node);
+    const above = canvasAbove(this.node);
     const root = world._createNode("ControlMapper", this.node.entity);
     const view = root.addBehavior(UIView, { component: `asset:${CONTROL_MAPPER_COMPONENT}`, props: { model: null } });
     const built: Built = { root, view, above, rowsGeneration: 0, settingsGeneration: 0, settingsSignature: "", settings: [], unbind: null, reset: null, save: null, signature: "", rows: [], mounted: false, shown: "", anchor: null, refocusSettings: false };
@@ -679,81 +416,36 @@ export class UIControlMapper extends Component {
     v.modal = this.modal;
   }
 
-  private newCell(row: number, action: string, device: UIControlMapperDevice): CellState {
-    return { action, device, label: "", icons: [], part: null, adds: false, context: null, controls: [], chord: false, conflict: false, id: `cell-${row}-${device}`, button: null };
-  }
-
   /** Work out the rows from the player's bindings; new row states (drawn afresh) when their shape changed. */
   private syncRows(built: Built, input: PlayerInput | null): void {
-    type Want = { action: string; part: string | null; label: string; keyboard: Entry | null; gamepad: Entry | null; kbContext: string | null; gpContext: string | null; kbAdds: boolean; gpAdds: boolean };
-    const want: Want[] = [];
-    if (input) {
-      for (const action of this.actionNames()) {
-        const kp = this.keyboard ? this.promptOf(input, action, "keyboard") : null;
-        const gp = this.gamepad ? this.promptOf(input, action, "gamepad") : null;
-        const ke = this.entries(kp);
-        const ge = this.entries(gp);
-        const n = Math.max(1, ke.length, ge.length);
-        for (let i = 0; i < n; i++) {
-          const k = ke.length > 1 || i === 0 ? (ke[i] ?? null) : null;
-          const g = ge.length > 1 || i === 0 ? (ge[i] ?? null) : null;
-          const part = n > 1 ? ((ke.length > 1 ? ke[i]?.part : undefined) ?? (ge.length > 1 ? ge[i]?.part : undefined) ?? null) : null;
-          const name = this.labelOf(action);
-          // A device with no binding at all for the action: its cell on the action's first row adds one.
-          want.push({ action, part, label: part ? `${name} ${this.text.parts[part] ?? part}` : name, keyboard: k, gamepad: g, kbContext: kp?.context ?? null, gpContext: gp?.context ?? null, kbAdds: i === 0 && !kp, gpAdds: i === 0 && !gp });
-        }
-      }
-    }
-    const signature = `${this.keyboard}|${this.gamepad}|${want.map((w) => `${w.action}/${w.part}`).join(",")}`;
-    if (signature !== built.signature) {
-      built.signature = signature;
+    const rows = syncedRows(input, { actions: this.actions, keyboard: this.keyboard, gamepad: this.gamepad, text: this.text, labelOf: (a) => this.labelOf(a) });
+    if (rows.signature !== built.signature) {
+      built.signature = rows.signature;
       // Where the focused (else the last focused) cell was, to put focus back near it once the new rows are drawn.
-      const was = this.focusedCellState(built) ?? this.lastCell;
+      const was = focusedCell(built.rows) ?? this.lastCell;
       const at = was ? built.rows.findIndex((r) => r.keyboard === was || r.gamepad === was) : -1;
       built.anchor = was && at >= 0 ? { row: at, device: was.device, focused: !!was.button?.focused } : null;
       this.lastCell = null;
       built.rowsGeneration++;
-      built.rows = want.map((w, i) => ({ action: w.action, part: w.part, label: w.label, keyboard: this.keyboard ? this.newCell(i, w.action, "keyboard") : null, gamepad: this.gamepad ? this.newCell(i, w.action, "gamepad") : null }));
+      built.rows = rows.fresh();
     }
-    // Contents.
-    const uses = new Map<string, number>();
-    want.forEach((w, i) => {
-      const r = built.rows[i];
-      r.label = w.label;
-      for (const [cell, entry, context, adds] of [
-        [r.keyboard, w.keyboard, w.kbContext, w.kbAdds],
-        [r.gamepad, w.gamepad, w.gpContext, w.gpAdds],
-      ] as const) {
-        if (!cell) continue;
-        cell.adds = adds;
-        cell.label = entry?.label ?? this.text.none;
-        cell.icons = entry?.icons ?? [];
-        cell.part = entry?.part ?? null;
-        cell.context = entry ? context : null;
-        cell.controls = entry?.controls ?? [];
-        cell.chord = entry?.chord ?? false;
-        if (entry && entry.controls.length === 1) {
-          const key = `${cell.device}|${entry.controls[0]}`;
-          uses.set(key, (uses.get(key) ?? 0) + 1);
-        }
-      }
-    });
-    for (const r of built.rows) for (const cell of [r.keyboard, r.gamepad]) if (cell) cell.conflict = cell.controls.length === 1 && (uses.get(`${cell.device}|${cell.controls[0]}`) ?? 0) > 1;
+    rows.fillInto(built.rows);
     const noPlayer = fill(this.text.noPlayer, { player: this.player });
     if (!input) this.setStatus(noPlayer, true);
     else if (this.statusMessage === noPlayer) this.setStatus("");
   }
 
-  /** After new rows are drawn: focus the same row (or the last) in the same column, else the column's first cell that does something. */
-  private placeAnchor(built: Built): void {
-    const anchor = built.anchor;
-    built.anchor = null;
-    if (!anchor || !built.rows.length) return;
-    const r = built.rows[Math.min(anchor.row, built.rows.length - 1)];
-    const same = anchor.device === "keyboard" ? r.keyboard : r.gamepad;
-    const cell = same && (same.part !== null || same.adds) ? same : (this.firstCell(built, anchor.device) ?? this.firstCell(built));
-    this.lastCell = cell;
-    if (cell?.button && anchor.focused) cell.button.focused = true;
+  /** The accessibility rows when the list changed (drawn afresh), and each one's value from the player's settings. */
+  private syncSettings(built: Built, input: PlayerInput | null): void {
+    const settings = syncedSettings(input ? this : null);
+    if (settings.signature !== built.settingsSignature) {
+      built.settingsSignature = settings.signature;
+      // Focus on a row being removed goes back to the cells.
+      if (built.settings.some((r) => [r.toggle, r.decrease, r.increase].some((b) => b?.focused))) built.refocusSettings = true;
+      built.settingsGeneration++;
+      built.settings = settings.fresh();
+    }
+    if (input?.player) showSettings(built.settings, input.accessibility, this.text, (a) => this.labelOf(a), this.repeatMemory);
   }
 
   // --- Input ------------------------------------------------------------------------------------
@@ -764,11 +456,7 @@ export class UIControlMapper extends Component {
     built.rows.forEach((r, row) => {
       for (const cell of [r.keyboard, r.gamepad]) if (cell?.button) out.push({ button: cell.button, target: { kind: "cell", row, cell } });
     });
-    for (const s of built.settings) {
-      if (s.toggle) out.push({ button: s.toggle, target: { kind: "setting", column: { row: s, op: "toggle" } } });
-      if (s.decrease) out.push({ button: s.decrease, target: { kind: "setting", column: { row: s, op: "decrease" } } });
-      if (s.increase) out.push({ button: s.increase, target: { kind: "setting", column: { row: s, op: "increase" } } });
-    }
+    for (const s of built.settings) for (const op of ["toggle", "decrease", "increase"] as const) if (s[op]) out.push({ button: s[op], target: { kind: "setting", row: s, op } });
     for (const [button, kind] of [
       [built.unbind, "unbind"],
       [built.reset, "reset"],
@@ -786,7 +474,7 @@ export class UIControlMapper extends Component {
       if (this.waiting) return;
     }
     // Delete and Backspace on the focused cell, from the player's own devices.
-    const focused = this.focusedCellState(built);
+    const focused = focusedCell(built.rows);
     if (!focused) return;
     for (const e of DeviceEvents.read()) {
       if (Math.abs(e.value) < 0.5 || !UNBIND.has(e.control) || e.device.getData(InputDevice)?.player !== input.index) continue;
@@ -819,7 +507,7 @@ export class UIControlMapper extends Component {
         return;
       }
       case "setting":
-        if (input.player) this.changeSetting(input, target.column);
+        if (input.player) this.changeSetting(built, input, target.row, target.op);
         return;
       case "cell":
         this.rebindCell(built, input, target.row, target.cell);
@@ -829,25 +517,26 @@ export class UIControlMapper extends Component {
 
   /** Wait for the player's next press for a cell (`PlayerInput.rebind`; an empty cell adds a binding). */
   private rebindCell(built: Built, input: PlayerInput, row: number, c: CellState): void {
-    if (!c.part && !c.adds) return;
+    const player = input.player;
+    if ((!c.part && !c.adds) || !player) return;
     const action = built.rows[row].action;
     const timeout = this.timeout > 0 ? this.timeout : undefined;
     try {
       const options = c.part ? { device: c.device, part: c.part, context: c.context ?? undefined } : { device: c.device, add: true };
-      input.rebind(action, { ...options, cancel: "<Keyboard>/escape", timeout }).catch(() => {});
+      input.rebind(action, { ...options, cancel: CANCEL, timeout }).catch(() => {});
     } catch (err) {
       this.setStatus(err instanceof Error ? err.message : String(err), true);
       return;
     }
-    this.waiting = { action, device: c.device, cell: c, chord: c.chord };
+    this.waiting = { action, device: c.device, cell: c, player };
     const waitingText = c.chord ? (c.device === "keyboard" ? this.text.waitingChordKey : this.text.waitingChordButton) : c.device === "keyboard" ? this.text.waitingKey : this.text.waitingButton;
-    this.setStatus(fill(waitingText, { cancel: "Esc" }));
+    this.setStatus(fill(waitingText, { cancel: controlLabel(control(CANCEL)!, "keyboard") }));
   }
 
   /** The binding cell Unbind acts on: the focused one, else the one last focused (null when that's gone). */
   private unbindTarget(built: Built): CellState | null {
-    const c = this.focusedCellState(built) ?? this.lastCell;
-    return c && built.rows.some((r) => r.keyboard === c || r.gamepad === c) ? c : null;
+    const c = focusedCell(built.rows) ?? this.lastCell;
+    return holdsCell(built.rows, c) ? c : null;
   }
 
   /** Remove a cell's binding (`PlayerInput.unbind`). */
@@ -864,209 +553,36 @@ export class UIControlMapper extends Component {
     this.setStatus(fill(this.text.unbound, { action: this.labelOf(action) }));
   }
 
-  // --- Accessibility ----------------------------------------------------------------------------
-
-  /** The settings rows wanted: per listed action, then repeat and the dead zone. */
-  private settingRows(): { setting: UIControlMapperSettingKind; action: string | null }[] {
-    if (!this.showAccessibility) return [];
-    const list = (field: string) =>
-      field
-        .split(",")
-        .map((x) => x.trim())
-        .filter(Boolean);
-    return [
-      ...list(this.invertYActions).map((action) => ({ setting: "invertY" as const, action })),
-      ...list(this.sensitivityActions).map((action) => ({ setting: "sensitivity" as const, action })),
-      ...list(this.holdToToggleActions).map((action) => ({ setting: "holdToToggle" as const, action })),
-      { setting: "repeat", action: null },
-      { setting: "repeatDelay", action: null },
-      { setting: "repeatInterval", action: null },
-      { setting: "deadzone", action: null },
-    ];
-  }
-
-  /** The accessibility rows when the list changed (drawn afresh), and each one's value from the player's settings. */
-  private syncSettings(built: Built, input: PlayerInput | null): void {
-    const want = input ? this.settingRows() : [];
-    const signature = want.map((w) => `${w.setting}/${w.action ?? ""}`).join(",");
-    if (signature !== built.settingsSignature) {
-      built.settingsSignature = signature;
-      // Focus on a row being removed goes back to the cells.
-      if (built.settings.some((r) => [r.toggle, r.decrease, r.increase].some((b) => b?.focused))) built.refocusSettings = true;
-      built.settingsGeneration++;
-      built.settings = want.map((w, i) => {
-        const toggle = w.setting === "invertY" || w.setting === "holdToToggle" || w.setting === "repeat";
-        const ids = toggle ? { toggle: `setting-${i}-toggle`, decrease: null, increase: null } : { toggle: null, decrease: `setting-${i}-decrease`, increase: `setting-${i}-increase` };
-        return { setting: w.setting, action: w.action, label: "", value: "", enabled: true, ids, toggle: null, decrease: null, increase: null };
-      });
-    }
-    if (!input?.player) return;
-    const a = input.accessibility;
-    const t = this.text;
-    const num = (v: number) => String(Math.round(v * 100) / 100);
-    for (const r of built.settings) {
-      const action = r.action ? this.labelOf(r.action) : "";
-      r.enabled = true;
-      switch (r.setting) {
-        case "invertY":
-        case "holdToToggle": {
-          r.label = fill(r.setting === "invertY" ? t.invertY : t.holdToToggle, { action });
-          r.value = (a[r.setting] ?? []).includes(r.action!) ? t.on : t.off;
-          break;
-        }
-        case "repeat":
-          r.label = t.repeat;
-          r.value = a.repeat ? t.on : t.off;
-          break;
-        case "sensitivity":
-          r.label = fill(t.sensitivity, { action });
-          r.value = fill(t.multiplier, { value: (a.sensitivity?.[r.action!] ?? 1).toFixed(1) });
-          break;
-        case "repeatDelay":
-        case "repeatInterval": {
-          const key = r.setting === "repeatDelay" ? "delay" : "interval";
-          r.label = r.setting === "repeatDelay" ? t.repeatDelay : t.repeatInterval;
-          r.value = fill(t.seconds, { value: num(a.repeat?.[key] ?? this.repeatMemory[key]) });
-          r.enabled = !!a.repeat;
-          break;
-        }
-        case "deadzone":
-          r.label = t.deadzone;
-          r.value = fill(t.percent, { value: Math.round((a.deadzone ?? DEFAULT_STICK_DEADZONE) * 100) });
-          break;
-      }
-    }
-  }
   /** Toggle or step a setting, writing the player's accessibility (Save writes it with the bindings). */
-  private changeSetting(input: PlayerInput, c: SettingColumn): void {
-    const r = c.row;
-    if (!r.enabled) return;
-    const cur = input.accessibility;
-    const next: InputAccessibility = {
-      ...cur,
-      ...(cur.invertY && { invertY: [...cur.invertY] }),
-      ...(cur.holdToToggle && { holdToToggle: [...cur.holdToToggle] }),
-      ...(cur.sensitivity && { sensitivity: { ...cur.sensitivity } }),
-      ...(cur.repeat && { repeat: { ...cur.repeat } }),
-    };
-    const round = (v: number) => Math.round(v * 100) / 100;
-    const stepped = (kind: keyof typeof STEPPERS, value: number) => {
-      const { step, min, max } = STEPPERS[kind];
-      return round(Math.max(min, Math.min(max, value + (c.op === "increase" ? step : -step))));
-    };
-    switch (r.setting) {
-      case "invertY":
-      case "holdToToggle": {
-        const list = next[r.setting] ?? [];
-        next[r.setting] = list.includes(r.action!) ? list.filter((x) => x !== r.action) : [...list, r.action!];
-        break;
-      }
-      case "repeat":
-        if (next.repeat) {
-          this.repeatMemory = { delay: next.repeat.delay, interval: next.repeat.interval };
-          delete next.repeat;
-        } else {
-          const actions = this.repeatActions
-            .split(",")
-            .map((x) => x.trim())
-            .filter(Boolean);
-          next.repeat = { ...this.repeatMemory, ...(actions.length && { actions }) };
-        }
-        break;
-      case "sensitivity":
-        next.sensitivity = { ...next.sensitivity, [r.action!]: stepped("sensitivity", next.sensitivity?.[r.action!] ?? 1) };
-        break;
-      case "repeatDelay":
-        next.repeat!.delay = stepped("repeatDelay", next.repeat!.delay);
-        break;
-      case "repeatInterval":
-        next.repeat!.interval = stepped("repeatInterval", next.repeat!.interval);
-        break;
-      case "deadzone":
-        next.deadzone = stepped("deadzone", next.deadzone ?? DEFAULT_STICK_DEADZONE);
-        break;
-    }
+  private changeSetting(built: Built, input: PlayerInput, row: SettingState, op: SettingOp): void {
+    if (!row.enabled) return;
+    const { next, repeatMemory } = changedSettings(input.accessibility, row, op, this.repeatMemory, this.repeatActions);
+    this.repeatMemory = { ...repeatMemory };
     input.accessibility = next;
     // Shown now, not next frame: the value text follows what was just written.
-    this.syncSettings(this.built!, input);
+    this.syncSettings(built, input);
   }
 
-  // --- Focus -------------------------------------------------------------------------------------
+  // --- Focus and drawing ------------------------------------------------------------------------
+
+  /** After new rows are drawn: focus the same row (or the last) in the same column, else the column's first cell that does something. */
+  private placeAnchor(built: Built): void {
+    const anchor = built.anchor;
+    built.anchor = null;
+    if (!anchor || !built.rows.length) return;
+    const r = built.rows[Math.min(anchor.row, built.rows.length - 1)];
+    const same = anchor.device === "keyboard" ? r.keyboard : r.gamepad;
+    const cell = same && actsOn(same) ? same : (firstCell(built.rows, anchor.device) ?? firstCell(built.rows));
+    this.lastCell = cell;
+    if (cell?.button && anchor.focused) cell.button.focused = true;
+  }
 
   /** Put focus back on the cells (the one last focused, else the first) when the button that had it stops taking it. */
   private refocus(built: Built, leaving?: UIButton): void {
-    const last = this.lastCell && built.rows.some((r) => r.keyboard === this.lastCell || r.gamepad === this.lastCell) ? this.lastCell : null;
-    const cell = last && last.button !== leaving && (last.part !== null || last.adds) ? last : this.firstCell(built);
+    const last = holdsCell(built.rows, this.lastCell) ? this.lastCell : null;
+    const cell = last && last.button !== leaving && actsOn(last) ? last : firstCell(built.rows);
     const to = cell?.button && cell.button !== leaving ? cell.button : built.reset;
     if (to) to.focused = true;
-  }
-
-  /** Set a button's `interactable`; one losing it while focused hands focus back to the cells, so a d-pad player isn't left without it. */
-
-  /**
-   * Up and down between the accessibility rows go row by row (explicit neighbours, ADR 0340): a
-   * stepper's small − and + don't line up with a toggle's wide button, so the spatial search would skip
-   * rows to reach the next small button straight below. A toggle goes to a stepper's −, a + to the
-   * stepper's + or a toggle; disabled rows are passed over; the last row goes down to Reset. A
-   * stepper's − and + go right and left to each other; leaving the section upwards is the search's.
-   * Each button's neighbours, by element id.
-   */
-  private settingsNav(built: Built): Map<string, Nav> {
-    const out = new Map<string, Nav>();
-    const rows = built.settings.map((r) => (r.ids.toggle ? [r.ids.toggle] : r.enabled ? [r.ids.decrease!, r.ids.increase!] : [])).filter((b) => b.length > 0);
-    for (const r of built.settings) for (const id of [r.ids.toggle, r.ids.decrease, r.ids.increase]) if (id) out.set(id, { up: null, down: null, left: null, right: null });
-    rows.forEach((ids, i) =>
-      ids.forEach((id, column) => {
-        const above = rows[i - 1];
-        const below = rows[i + 1];
-        const nav = out.get(id)!;
-        nav.up = above ? above[Math.min(column, above.length - 1)] : null;
-        nav.down = below ? below[Math.min(column, below.length - 1)] : "reset";
-      }),
-    );
-    // A stepper's − and + are each other's neighbours across its value (else a wide toggle nearby can be nearer).
-    for (const r of built.settings) {
-      if (!r.ids.decrease || !r.ids.increase) continue;
-      out.get(r.ids.decrease)!.right = r.ids.increase;
-      out.get(r.ids.increase)!.left = r.ids.decrease;
-    }
-    return out;
-  }
-
-  /** What the view draws: everything as plain data, its look from the mapper's fields. */
-  private model(built: Built): ViewModel {
-    const t = this.text;
-    const cell = (c: CellState | null): ViewCell | null => {
-      if (!c) return null;
-      const waiting = this.waiting?.cell === c;
-      const pressText = c.chord ? (c.device === "keyboard" ? t.pressChordKey : t.pressChordButton) : c.device === "keyboard" ? t.pressKey : t.pressButton;
-      const glyphs = waiting ? [] : c.icons.map((k) => InputGlyphs.get(k)).filter((g) => g !== null).map((g) => ({ asset: g.asset, width: g.width, height: g.height }));
-      // A cell with nothing to rebind or add isn't interactable, so navigation skips it.
-      return { id: c.id, label: waiting ? pressText : c.label, glyphs, tone: waiting ? "text" : c.conflict ? "warning" : c.part ? "text" : "muted", waiting, interactable: c.part !== null || c.adds };
-    };
-    const side = (id: string | null, interactable: boolean) => (id ? { id, interactable } : null);
-    const unbindable = this.unbindTarget(built)?.part != null;
-    const w = String(this.width).trim();
-    return {
-      title: this.title,
-      headers: { action: t.action, keyboard: this.keyboard ? t.keyboard : null, gamepad: this.gamepad ? t.gamepad : null },
-      rows: built.rows.map((r, i) => ({ key: `${built.rowsGeneration}-${i}`, label: r.label, keyboard: cell(r.keyboard), gamepad: cell(r.gamepad) })),
-      accessibility: built.settings.length > 0 ? t.accessibility : null,
-      settings: built.settings.map((s, i) => ({ key: `${built.settingsGeneration}-${i}`, label: s.label, value: s.value, enabled: s.enabled, toggle: side(s.ids.toggle, true), decrease: side(s.ids.decrease, s.enabled), increase: side(s.ids.increase, s.enabled) })),
-      decrease: t.decrease,
-      increase: t.increase,
-      status: this.statusMessage,
-      statusWarning: this.statusWarning,
-      unbind: { label: t.unbind, enabled: unbindable },
-      reset: t.reset,
-      save: t.save,
-      look: {
-        width: /^-?\d+(\.\d+)?$/.test(w) ? `${w}px` : w,
-        fontSize: this.fontSize,
-        glyphSize: this.glyphSize,
-        colors: { background: css(this.backgroundColor), cell: css(this.cellColor), hover: css(this.hoverColor), pressed: css(this.pressedColor), accent: css(this.accentColor), text: css(this.textColor), muted: css(this.mutedColor), warning: css(this.warningColor) },
-      },
-    };
   }
 
   /**
@@ -1074,7 +590,22 @@ export class UIControlMapper extends Component {
    * being interactable while focused hands focus back to the cells, so a d-pad player isn't left without it.
    */
   private render(built: Built): void {
-    const model = this.model(built);
+    const model = viewModel(
+      {
+        text: this.text,
+        keyboard: this.keyboard,
+        gamepad: this.gamepad,
+        rows: built.rows,
+        rowsGeneration: built.rowsGeneration,
+        settings: built.settings,
+        settingsGeneration: built.settingsGeneration,
+        waiting: this.waiting?.cell ?? null,
+        status: this.statusMessage,
+        statusWarning: this.statusWarning,
+        unbindable: this.unbindTarget(built)?.part != null,
+      },
+      this,
+    );
     const json = JSON.stringify(model);
     if (json === built.shown) return;
     built.shown = json;
@@ -1082,7 +613,7 @@ export class UIControlMapper extends Component {
     view.props.model = model;
     view._flush();
     const at = (id: string | null) => (id ? (view.query(`#${id}`)?.as(UIButton) ?? null) : null);
-    for (const r of built.rows) for (const c of [r.keyboard, r.gamepad]) if (c) c.button = at(c.id);
+    for (const c of cellsOf(built.rows)) c.button = at(c.id);
     for (const s of built.settings) {
       s.toggle = at(s.ids.toggle);
       s.decrease = at(s.ids.decrease);
@@ -1091,7 +622,7 @@ export class UIControlMapper extends Component {
     built.unbind = at("unbind");
     built.reset = at("reset");
     built.save = at("save");
-    for (const [id, nav] of this.settingsNav(built)) {
+    for (const [id, nav] of settingsNav(built.settings, "reset")) {
       const b = at(id);
       if (!b) continue;
       const node = (to: string | null) => (to ? (at(to)?.node ?? null) : null);
@@ -1106,31 +637,11 @@ export class UIControlMapper extends Component {
       this.refocus(built);
     }
     const off: (UIButton | null)[] = [];
-    built.rows.forEach((r, i) => {
-      if (r.keyboard && !model.rows[i].keyboard!.interactable) off.push(r.keyboard.button);
-      if (r.gamepad && !model.rows[i].gamepad!.interactable) off.push(r.gamepad.button);
-    });
-    built.settings.forEach((s, i) => {
-      if (model.settings[i].decrease?.interactable === false) off.push(s.decrease, s.increase);
-    });
+    for (const c of cellsOf(built.rows)) if (!actsOn(c)) off.push(c.button);
+    for (const s of built.settings) if (!s.enabled) off.push(s.decrease, s.increase);
     if (!model.unbind.enabled) off.push(built.unbind);
     for (const b of off) if (b?.focused) this.refocus(built, b);
   }
-
-}
-
-/** Its CSS colour, exact for the colour fields' values (percentages keep two-decimal channels as they are). */
-function css(c: Color): string {
-  return `rgba(${c.r * 100}%, ${c.g * 100}%, ${c.b * 100}%, ${c.a})`;
-}
-
-/** The UICanvas at or above a node, or null. */
-function canvasOf(node: GameObject): UICanvas | null {
-  for (let n: GameObject | null = node; n?.isValid; n = n.parent) {
-    const c = n.getComponent(UICanvas);
-    if (c) return c;
-  }
-  return null;
 }
 
 function cellView(c: CellState): UIControlMapperCell {
