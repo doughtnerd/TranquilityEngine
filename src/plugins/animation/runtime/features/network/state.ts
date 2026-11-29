@@ -12,7 +12,8 @@
 import { netSession } from "../../../../../engine/net/session";
 import type { Animator } from "../../components/Animator";
 import type { AnimationPlayResult } from "../../types";
-import type { SlotPlayAdmission, SlotPlayRecord, SlotSection } from "../graph/runtime";
+import type { SlotPlayAdmission, SlotPlayRecord } from "../graph/runtime";
+import type { SlotSection } from "../graph/slotSections";
 import { slotPlaySection } from "../graph/runtime";
 import { animatorRuntime, clipEntry, type AnimatorRuntime } from "../instances";
 import { replicatedOf, roleOf, sessionOf } from "./ghosts";

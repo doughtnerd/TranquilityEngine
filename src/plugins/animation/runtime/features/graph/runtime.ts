@@ -14,18 +14,19 @@
 // - **Apply** reads the graph state-change records: states entered (the `AnimatorStateChanges` buffer, travels that
 //   arrived), slot plays finished, interrupted or stopped (their promises), and the core's refusals of graph commands
 //   (`CHANGE_REFUSED` with the index the command named: an unreachable travel, a refused slot play or link).
+//
+// Its parts (ADR 0542): `parameterBlock.ts` (parameter values and their flush into the blackboard), `machineClocks.ts`
+// (which state each machine is in, the `AnimatorStateChanges` records and `state()`), `slotSections.ts` (the part of
+// a clip a slot play plays) and `graphNames.ts` (layer and machine names). This file keeps the instance's lifecycle,
+// the API's queue and its translation into commands, and the routing of the core's records.
 import type { Animator } from "../../components/Animator";
 import { AnimatorStateChanges } from "../../buffers";
 import type { AnimationWorldCore } from "../../core/AnimationWorldCore";
 import type { RecordFields } from "../../core/records";
 import type { AnimationFrame } from "../../stages/frame";
 import type { AnimationPlayEndReason, AnimationPlayResult, AnimatorLayer, AnimatorParameterValue, AnimatorStateInfo, AnimatorTravelResult } from "../../types";
-import { CHANGE_REFUSED, HANDLE_INDEX_MASK, MAX_LAYERS, STATE_CHANGE, STATUS_TOO_LARGE } from "../../wasm/wire/core";
+import { CHANGE_REFUSED, MAX_LAYERS, STATE_CHANGE, STATUS_TOO_LARGE } from "../../wasm/wire/core";
 import {
-  BLACKBOARD_DIRTY,
-  BLACKBOARD_PARAMS,
-  BLACKBOARD_STRIDE,
-  BLACKBOARD_VALUES,
   DEBUG,
   DEBUG_ON,
   GRAPH_CHANGE,
@@ -37,33 +38,23 @@ import {
   REASON_STOPPED,
   REQUEST,
   SECTION_LOOP,
-  SET_PARAM,
   SLOT_PLAY,
   SLOT_STOP,
   STATUS_UNREACHABLE,
   TRAVEL,
 } from "../../wasm/wire/graph";
 import { animatorRuntime, animatorsOf, clipEntry, skeletonProfileOf, type AnimatorRuntime, type ClipEntry, type SkeletonRuntime } from "../instances";
-import { readDebugReport, reportMachine, reportNode, type DebugReport } from "../debug/report";
+import { readDebugReport, type DebugReport } from "../debug/report";
 import { acquireGraph, releaseGraph, type GraphMeta, type LoadedGraph } from "./asset";
-import { readClipCues, sectionRange } from "./clipCues";
-import { decodeParameter, encodeParameter, PARAM_TYPE_IDS } from "./parameters";
+import { layerWeightIndex, machineFor } from "./graphNames";
+import { MachineClocks } from "./machineClocks";
+import { ParameterBlock } from "./parameterBlock";
+import { sectionRangeOf, sectionToPlay, type SlotSection } from "./slotSections";
+import { warnOnce } from "./warnOnce";
 import { normalizeAssetPath } from "../../../../../engine/scene/assetPath";
 
-const NONE = 0xffffffff;
-
-const warned = new Set<string>();
-/** @internal Logs `message` once per `key`. */
-export function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
 
 // ------------------------------------------------------------------------------------------------ state
-
-/** @internal A section to play: a cue name of the clip, or clip seconds. */
-export type SlotSection = string | { readonly start: number; readonly end?: number } | undefined;
 
 /** @internal A slot play (a one-shot over the graph). */
 export interface SlotPlayRecord {
@@ -120,30 +111,15 @@ type Intent =
   | { readonly kind: "link"; readonly node: string; readonly path: string | null; loaded?: LoadedGraph | null; loading?: boolean; dropped?: boolean }
   | { readonly kind: "weight"; readonly layer: AnimatorLayer; readonly weight: number };
 
-interface MachineClock {
-  current: number;
-  previous: number;
-  /** Seconds in the current state (host clock), and in the previous one when it was left. */
-  time: number;
-  previousTime: number;
-}
-
 /** @internal A graph instance's host state. */
 interface GraphRuntime {
   readonly rt: AnimatorRuntime;
   readonly ns: AnimationWorldCore;
   readonly graph: LoadedGraph;
   readonly instance: number;
-  /** Parameter words waiting for the blackboard (4 per parameter) and which are dirty. */
-  readonly values: Uint32Array;
-  readonly dirty: Uint8Array;
-  /** Parameters the host has written at least once (the others hold the graph's defaults in the core). */
-  readonly written: Uint8Array;
-  anyDirty: boolean;
+  readonly params: ParameterBlock;
   debugSent: boolean;
-  readonly machines: MachineClock[];
-  /** Machines (re)started at their entry state whose first entry `AnimatorStateChanges` hasn't had yet. */
-  started: number[];
+  readonly machines: MachineClocks;
   readonly plays: Map<number, SlotPlayRecord>;
   readonly travels: TravelWait[];
   /** Graphs linked at run time, by linked-graph slot. */
@@ -207,20 +183,15 @@ export async function createGraphInstance(rt: AnimatorRuntime, ns: AnimationWorl
     return 0;
   }
   const meta = graph.meta;
-  const n = meta.paramTypes.length;
   const g: GraphRuntime = {
     rt,
     ns,
     graph,
     instance,
-    values: new Uint32Array(n * 4),
-    dirty: new Uint8Array(n),
-    written: new Uint8Array(n),
-    anyDirty: false,
+    params: new ParameterBlock(meta, graph.path, () => a.node.name),
     debugSent: false,
     // Top machines start in their entry state at creation (the core doesn't report it; `apply` does, once).
-    machines: meta.machines.map((m) => ({ current: m.parent ? -1 : m.entry, previous: -1, time: 0, previousTime: 0 })),
-    started: meta.machines.flatMap((m, i) => (m.parent ? [] : [i])),
+    machines: new MachineClocks(meta.machines, (layer, from, to) => AnimatorStateChanges.push({ animator: a, layer, from, to })),
     plays: new Map(),
     travels: [],
     links: new Map(),
@@ -232,8 +203,8 @@ export async function createGraphInstance(rt: AnimatorRuntime, ns: AnimationWorl
   const ag = animatorGraph(a);
   ag.runtime = g;
   // The Animator's own starting values, then what code set while the graph loaded.
-  for (const [name, value] of Object.entries(a.parameters ?? {})) writeParameter(g, name, value, `parameters.${name}`);
-  for (const [name, value] of ag.named) writeParameter(g, name, value, name);
+  for (const [name, value] of Object.entries(a.parameters ?? {})) g.params.write(name, value, `parameters.${name}`);
+  for (const [name, value] of ag.named) g.params.write(name, value, name);
   ag.named.clear();
   // Linked-graph choices made in the Inspector go first, before anything code queued.
   const links: Intent[] = [];
@@ -295,32 +266,6 @@ export function graphInstanceUnbound(rt: AnimatorRuntime, instance: number): voi
 
 // ------------------------------------------------------------------------------------------------ parameters
 
-function writeParameter(g: GraphRuntime, name: string | number, value: AnimatorParameterValue | readonly number[], label: string): boolean {
-  const meta = g.graph.meta;
-  const index = typeof name === "number" ? (Number.isInteger(name) && name >= 0 && name < meta.paramTypes.length ? name : -1) : (meta.params.get(name) ?? -1);
-  const who = g.rt.animator.node.name;
-  if (index < 0) {
-    warnOnce(`param:${g.graph.path}:${label}`, `[myco] ${who}: the graph "${g.graph.path}" has no parameter ${JSON.stringify(label)}; set ignored.`);
-    return false;
-  }
-  const type = meta.paramTypes[index]!;
-  if (!encodeParameter(type, value, g.values, index * 4)) {
-    warnOnce(`ptype:${g.graph.path}:${index}`, `[myco] ${who}: parameter "${meta.compiled.parameters[index]}" of "${g.graph.path}" is a ${type}; ${describe(value)} doesn't fit, ignored.`);
-    return false;
-  }
-  g.dirty[index] = 1;
-  g.written[index] = 1;
-  g.anyDirty = true;
-  return true;
-}
-
-function describe(v: unknown): string {
-  if (v === null) return "null";
-  if (Array.isArray(v)) return `an array of ${v.length}`;
-  if (typeof v === "object") return `a ${(v as object).constructor?.name ?? "object"}`;
-  return `${typeof v} ${String(v)}`;
-}
-
 /** @internal `Animator.set` and `AnimatorParams.set`: a typed write, landing at the next gather. */
 export function setParameter(animator: Animator, name: string | number, value: AnimatorParameterValue): void {
   if (!animator.graph) {
@@ -328,7 +273,7 @@ export function setParameter(animator: Animator, name: string | number, value: A
     return;
   }
   const ag = animatorGraph(animator);
-  if (ag.runtime) writeParameter(ag.runtime, name, value, String(name));
+  if (ag.runtime) ag.runtime.params.write(name, value, String(name));
   else if (typeof name === "string") ag.named.set(name, value);
   else warnOnce(`early:${animator.node.name}`, `[myco] ${animator.node.name}: Animator's graph hasn't loaded yet, so parameters can't be set by index; set by name instead.`);
 }
@@ -344,41 +289,7 @@ export function parameterIndex(animator: Animator, name: string): number {
  * are left out too. Empty while the graph loads.
  */
 export function writtenParameters(animator: Animator, include: (index: number) => boolean): [number, number | boolean | number[]][] {
-  const g = animatorGraphs.get(animator)?.runtime;
-  if (!g) return [];
-  const out: [number, number | boolean | number[]][] = [];
-  const types = g.graph.meta.paramTypes;
-  for (let i = 0; i < types.length; i++) {
-    if (!g.written[i] || !include(i)) continue;
-    const v = decodeParameter(types[i]!, g.values, i * 4);
-    if (v !== null) out.push([i, v]);
-  }
-  return out;
-}
-
-/** Copies dirty parameters into the instance's blackboard row (0–63) or `SET_PARAM` commands (64 and up). */
-function flushParameters(frame: AnimationFrame, g: GraphRuntime): void {
-  if (!g.anyDirty) return;
-  g.anyDirty = false;
-  const bb = frame.core.core.views().blackboard;
-  const row = (g.instance & HANDLE_INDEX_MASK) * BLACKBOARD_STRIDE;
-  let lo = bb.getUint32(row + BLACKBOARD_DIRTY, true), hi = bb.getUint32(row + BLACKBOARD_DIRTY + 4, true);
-  const types = g.graph.meta.paramTypes;
-  for (let i = 0; i < g.dirty.length; i++) {
-    if (!g.dirty[i]) continue;
-    g.dirty[i] = 0;
-    const w = i * 4;
-    if (i < BLACKBOARD_PARAMS) {
-      const at = row + BLACKBOARD_VALUES + 16 * i;
-      for (let k = 0; k < 4; k++) bb.setUint32(at + 4 * k, g.values[w + k]!, true);
-      if (i < 32) lo |= 1 << i;
-      else hi |= 1 << (i - 32);
-    } else {
-      frame.core.commands.put(SET_PARAM, { instance: g.instance, param: i, paramType: PARAM_TYPE_IDS[types[i]!], w0: g.values[w]!, w1: g.values[w + 1]!, w2: g.values[w + 2]!, w3: g.values[w + 3]! });
-    }
-  }
-  bb.setUint32(row + BLACKBOARD_DIRTY, lo >>> 0, true);
-  bb.setUint32(row + BLACKBOARD_DIRTY + 4, hi >>> 0, true);
+  return animatorGraphs.get(animator)?.runtime?.params.written(include) ?? [];
 }
 
 // ------------------------------------------------------------------------------------------------ API intents
@@ -489,23 +400,6 @@ export function setCompute(animator: Animator, name: string, fn: (() => Animator
   else ag.computes.delete(name);
 }
 
-// ------------------------------------------------------------------------------------------------ names
-
-/** @internal The machine `layer` names (default and 0: "Base"; a layer's name, n ≥ 1 its index + 1, or a machine node's id), or -1. */
-export function machineFor(meta: GraphMeta, layer: AnimatorLayer | undefined): number {
-  let key: string | undefined;
-  if (layer === undefined || layer === 0 || layer === "Base") key = "Base";
-  else if (typeof layer === "number") key = meta.compiled.layers[layer - 1];
-  else key = layer;
-  return key === undefined ? -1 : (meta.layerMachines.get(key) ?? -1);
-}
-
-/** @internal The input view's weight index of `layer` (a layer's name, or n ≥ 1 for layer n − 1), or -1. */
-export function layerWeightIndex(meta: GraphMeta, layer: AnimatorLayer): number {
-  const i = typeof layer === "number" ? layer - 1 : meta.compiled.layers.indexOf(layer);
-  return Number.isInteger(i) && i >= 0 && i < meta.compiled.layers.length ? i : -1;
-}
-
 // ------------------------------------------------------------------------------------------------ gather
 
 function machineAndState(g: GraphRuntime, layer: AnimatorLayer | undefined, state: string, what: string): [number, number] | null {
@@ -534,16 +428,8 @@ function linkedIndex(meta: GraphMeta, node: string): number {
   return meta.compiled.linked.indexOf(node);
 }
 
-/**
- * Section `[start, end)` in clip seconds for a slot play, its start moved on by the play's late start (`offset`, T33);
- * null (with a warning) when the cue isn't in the clip.
- */
-function sectionOf(g: GraphRuntime, p: SlotPlayRecord): { start: number; end: number } | null {
-  const range = sectionRangeOf(g, p);
-  if (!range || !p.offset) return range;
-  const last = range.end > range.start ? range.end : (p.clip.info?.duration ?? range.start);
-  return { start: Math.min(last, range.start + p.offset), end: range.end };
-}
+/** The bytes of a slot play's loaded clip, for its cues. */
+const cuesOf = (g: GraphRuntime, p: SlotPlayRecord) => () => g.ns.core.assetBytes(p.clip.handle!);
 
 /**
  * @internal A slot play's section `[start, end)` in clip seconds, before any late start (end 0: the clip's end):
@@ -552,21 +438,7 @@ function sectionOf(g: GraphRuntime, p: SlotPlayRecord): { start: number; end: nu
 export function slotPlaySection(animator: Animator, p: SlotPlayRecord): { start: number; end: number } | null | undefined {
   const g = animatorGraphs.get(animator)?.runtime;
   if (!g || p.clip.handle === undefined) return undefined;
-  return p.clip.handle ? sectionRangeOf(g, p) : null;
-}
-
-function sectionRangeOf(g: GraphRuntime, p: SlotPlayRecord): { start: number; end: number } | null {
-  const duration = p.clip.info?.duration ?? 0;
-  if (p.section === undefined) return { start: Math.min(1, Math.max(0, p.normalizedTime)) * duration, end: 0 };
-  if (typeof p.section === "object") {
-    const start = Number.isFinite(p.section.start) ? Math.max(0, p.section.start) : 0;
-    const end = p.section.end !== undefined && Number.isFinite(p.section.end) && p.section.end > start ? p.section.end : 0;
-    return { start, end };
-  }
-  const bytes = g.ns.core.assetBytes(p.clip.handle!);
-  const range = bytes ? sectionRange(readClipCues(bytes), p.section) : null;
-  if (!range) warnOnce(`section:${p.clip.path}:${p.section}`, `[myco] ${g.rt.animator.node.name}: the clip "${p.clip.path}" has no section (cue) "${p.section}"; the play was refused.`);
-  return range;
+  return p.clip.handle ? sectionRangeOf(p, cuesOf(g, p), g.rt.animator.node.name) : null;
 }
 
 /** Turns one intent into commands; false when it must wait (later intents wait behind it). */
@@ -596,7 +468,7 @@ function flushIntent(frame: AnimationFrame, g: GraphRuntime, intent: Intent): bo
         cmds.put(JUMP, { instance, machine: m, state: s, normalizedTime: intent.normalizedTime, time: intent.time });
         return true;
       }
-      if (g.machines[m]!.current === s) {
+      if (g.machines.current(m) === s) {
         endTravel(intent.wait, "arrived");
         return true;
       }
@@ -615,7 +487,7 @@ function flushIntent(frame: AnimationFrame, g: GraphRuntime, intent: Intent): bo
         endPlay(p, "stopped");
         return true;
       }
-      const section = sectionOf(g, p);
+      const section = sectionToPlay(p, cuesOf(g, p), who);
       if (!section) {
         endPlay(p, "stopped");
         return true;
@@ -700,7 +572,7 @@ function runComputes(ag: AnimatorGraph, g: GraphRuntime): void {
       }
       continue;
     }
-    writeParameter(g, name, value, name);
+    g.params.write(name, value, name);
   }
 }
 
@@ -718,7 +590,7 @@ export function gatherGraphs(frame: AnimationFrame): void {
     if (!g) continue;
     const ag = animatorGraph(rt.animator);
     runComputes(ag, g);
-    flushParameters(frame, g);
+    g.params.flush(frame.core.core.views().blackboard, frame.core.commands, g.instance);
     if (!g.debugSent) {
       g.debugSent = true;
       frame.core.commands.put(DEBUG, { instance: g.instance, flags: DEBUG_ON });
@@ -758,7 +630,7 @@ export function applyGraphs(frame: AnimationFrame): void {
       core.graphChange(i, change);
       const g = map.get(change.instance);
       if (!g) continue;
-      flushStarted(g);
+      g.machines.flushStarted();
       if (change.kind === GRAPH_STATE_ENTERED) entered(g, change.index, change.value);
       else if (change.kind === GRAPH_SLOT_FINISHED || change.kind === GRAPH_SLOT_INTERRUPTED) {
         const p = g.plays.get(change.value);
@@ -779,54 +651,14 @@ export function applyGraphs(frame: AnimationFrame): void {
     const g = graphInPass(frame, rt);
     if (!g) continue;
     g.debug = null;
-    flushStarted(g);
-    const dt = rt.animator.updateMode === "unscaled" ? frame.unscaledDt : frame.dt;
-    for (const m of g.machines) if (m.current >= 0) m.time += dt;
+    g.machines.flushStarted();
+    g.machines.advance(rt.animator.updateMode === "unscaled" ? frame.unscaledDt : frame.dt);
   }
 }
 
-/** The first entries of machines started at creation (before any later change of the frame). */
-function flushStarted(g: GraphRuntime): void {
-  if (!g.started.length) return;
-  const started = g.started;
-  g.started = [];
-  for (const m of started) {
-    const entry = g.graph.meta.machines[m]!.entry;
-    pushChange(g, m, -1, entry);
-    restartNested(g, m, entry);
-  }
-}
-
-/** The `AnimatorStateChanges` record of machine `machine` entering `state` from `from` (-1: its first entry). */
-function pushChange(g: GraphRuntime, machine: number, from: number, state: number): void {
-  const meta = g.graph.meta.machines[machine]!;
-  AnimatorStateChanges.push({ animator: g.rt.animator, layer: meta.layer ?? meta.node, from: from >= 0 ? (meta.states[from] ?? null) : null, to: meta.states[state] ?? "" });
-}
-
-/** Machines nested in `machine`'s `state` restart at their entry (re-initialised on entry, D50). */
-function restartNested(g: GraphRuntime, machine: number, state: number): void {
-  g.graph.meta.machines.forEach((m, i) => {
-    if (m.parent?.machine !== machine || m.parent.state !== state) return;
-    const clock = g.machines[i]!;
-    clock.previous = -1;
-    clock.current = m.entry;
-    clock.time = 0;
-    pushChange(g, i, -1, m.entry);
-    restartNested(g, i, m.entry);
-  });
-}
-
+/** Machine `machine` entered `state`: the clocks follow, and travels to it arrive. */
 function entered(g: GraphRuntime, machine: number, state: number): void {
-  const clock = g.machines[machine];
-  const meta = g.graph.meta.machines[machine];
-  if (!clock || !meta) return;
-  const from = clock.current;
-  clock.previous = from;
-  clock.previousTime = clock.time;
-  clock.current = state;
-  clock.time = 0;
-  pushChange(g, machine, from, state);
-  restartNested(g, machine, state);
+  if (!g.machines.entered(machine, state)) return;
   for (let i = g.travels.length - 1; i >= 0; i--) {
     const w = g.travels[i]!;
     if (w.done) g.travels.splice(i, 1);
@@ -893,23 +725,6 @@ const EMPTY_STATE: AnimatorStateInfo = Object.freeze({ name: "", time: 0, normal
 export function graphState(animator: Animator, layer: AnimatorLayer): AnimatorStateInfo {
   const g = animatorGraphs.get(animator)?.runtime;
   if (!g) return EMPTY_STATE;
-  const meta = g.graph.meta;
-  const m = machineFor(meta, layer);
-  const clock = g.machines[m];
-  const mm = meta.machines[m];
-  if (!clock || !mm || clock.current < 0) return EMPTY_STATE;
-  const dbg = debugView(g);
-  const rec = dbg ? reportMachine(dbg, m) : undefined;
-  const blending = rec !== undefined && rec.active !== NONE && rec.duration > 0 && rec.elapsed < rec.duration && clock.previous >= 0;
-  if (blending) {
-    const root = mm.roots[clock.previous] ?? -1;
-    return {
-      name: mm.states[clock.previous] ?? "",
-      time: clock.previousTime + rec.elapsed,
-      normalizedTime: reportNode(dbg!, root)?.normalized ?? 0,
-      weight: 1 - rec.elapsed / rec.duration,
-      transitioningTo: mm.states[clock.current] ?? null,
-    };
-  }
-  return { name: mm.states[clock.current] ?? "", time: rec ? rec.stateTime : clock.time, normalizedTime: rec ? rec.normalized : 0, weight: 1, transitioningTo: null };
+  const m = machineFor(g.graph.meta, layer);
+  return g.machines.current(m) < 0 ? EMPTY_STATE : g.machines.stateInfo(m, debugView(g));
 }

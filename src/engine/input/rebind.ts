@@ -25,7 +25,9 @@ import { DeviceEvents, DeviceKind, InputDevice, deviceNodes } from "./deviceEnti
 import { devices } from "./devices";
 import type { MappingSpec } from "./contextTypes";
 import { DEFAULT_CONTEXT } from "./contexts";
-import { knownContexts, playerTable, resolveAction, type CompiledContext, type CompiledMapping } from "./evaluate";
+import { resolveAction } from "./actionNames";
+import { knownContexts, type CompiledContext, type CompiledMapping } from "./bindingTable";
+import { playerTable } from "./evaluate";
 import { InputPlayer, familyName } from "./players";
 import { modifierPart, partsOf } from "./mappingShape";
 import { addMapping, profileOf, removeMapping, replaceAddition, setControls, type MappingRef } from "./profiles";

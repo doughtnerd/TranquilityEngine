@@ -6,7 +6,9 @@
 import type { World } from "../core/World";
 import type { GameObject } from "../core/GameObject";
 import { controlById, type Control, type DeviceFamily } from "./controls";
-import { playerTable, resolveAction, type CompiledMapping } from "./evaluate";
+import { resolveAction } from "./actionNames";
+import type { CompiledMapping } from "./bindingTable";
+import { playerTable } from "./evaluate";
 import { partsOf } from "./mappingShape";
 import { InputPlayer, familyName } from "./players";
 
