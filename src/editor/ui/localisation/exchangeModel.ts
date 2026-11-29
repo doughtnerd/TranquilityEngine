@@ -12,6 +12,16 @@ import { readXliff, writeXliff } from "../../../engine/localisation/exchange/xli
 
 export type ExchangeFormat = "csv" | "xliff" | "po";
 
+/** What the Exchange tab exports. */
+export interface ExportChoice {
+  readonly format: ExchangeFormat;
+  /** Chosen tables (empty: all). */
+  readonly tables: readonly string[];
+  /** Chosen target languages (empty: all). */
+  readonly languages: readonly string[];
+  readonly onlyNeedsWork: boolean;
+}
+
 export const EXCHANGE_FORMATS: readonly { readonly value: ExchangeFormat; readonly label: string; readonly title: string }[] = [
   { value: "csv", label: "CSV", title: "One sheet: a row per key, a column per language and its status (spreadsheets, vendors)" },
   { value: "xliff", label: "XLIFF 1.2", title: "One .xlf per language, which every CAT tool reads" },

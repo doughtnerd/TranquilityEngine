@@ -46,6 +46,9 @@ export function exchangeProjectOf(languages: LanguageSettings, files: Iterable<r
   return { languages, tables: list };
 }
 
+/** Whether `path` is audio data that names string tables, the only files `studioOwnedTables` reads: a line table or `audio.json`. */
+export const namesStudioTables = (path: string): boolean => isLineTablePath(path) || path === "audio.json";
+
 /** The string tables audio data names (0357 §1, §4): each line table's string table and the captions table. */
 export function studioOwnedTables(files: Iterable<readonly [string, unknown]>): Set<string> {
   const out = new Set<string>();
