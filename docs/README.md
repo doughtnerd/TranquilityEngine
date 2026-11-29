@@ -446,6 +446,8 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0461](decisions/0461-auto-instanced-meshes-draw-through-per-pass-thin-buffers-while-levels-are-applied.md) | Auto-instanced meshes draw through per-pass thin buffers while levels are applied | Accepted |
 | [0462](decisions/0462-the-engine-owns-an-ecs-driven-render-scene-and-babylon-becomes-the-gpu-layer.md) | The engine owns an ECS-driven render scene, and Babylon becomes the GPU layer it draws through (direction, in stages) | Accepted |
 | [0463](decisions/0463-engine-meshes-and-native-cores-share-one-triangle-winding.md) | Engine meshes and native cores share one triangle winding (`scene/winding.ts`) | Accepted |
+| [0534](decisions/0534-native-console-publishing-drives-the-render-direction-toward-a-rust-core-with-pluggable-gpu-backends.md) | Native console publishing drives the render direction (amends 0462): language-neutral render data, stage 5 leans to the Rust core, pluggable GPU backends | Proposed |
+| [0535](decisions/0535-native-builds-run-the-engines-typescript-and-game-scripts-as-precompiled-bytecode-without-a-jit.md) | Native builds run the engine's TypeScript and scripts as Hermes bytecode (no JIT), wasm via wasm2c, hot paths into Rust | Proposed |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
