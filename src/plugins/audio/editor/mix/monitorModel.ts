@@ -21,6 +21,7 @@
 // soloed bus (a descendant) or on the way to one (an ancestor); several solos union. A monitor mute silences its bus and
 // everything below it (the gain multiplies up the tree) and wins over a solo on the same bus.
 import type { LoudnessResetWhat } from "../../../../engine/audio/loudnessTypes";
+import { audibleUnderSolo, type SoloTree } from "../../../../engine/audio/soloRule";
 
 /** One bus of the tree, as `AudioSettings.buses` gives it. */
 export interface MonitorBus {
@@ -99,6 +100,8 @@ export function createMonitorModel(options: MonitorOptions): MonitorModel {
     for (let n: string | null | undefined = bus; n != null && known(n) && !out.includes(n); n = parentOf.get(n)) out.push(n);
     return out;
   };
+  /** The monitor's tree for the mixer's solo rule (ADR 0529); the monitor lists buses only, no returns. */
+  const soloTree: SoloTree = { parentOf: (n) => (known(n) ? parentOf.get(n) : undefined), returns: [] };
   const root = (): string | null => {
     for (const n of order) if (parentOf.get(n) == null || !known(parentOf.get(n)!)) return n;
     return null;
@@ -171,10 +174,7 @@ export function createMonitorModel(options: MonitorOptions): MonitorModel {
       if (!known(bus)) return false;
       const path = chain(bus);
       if (path.some((n) => muted.has(n))) return false;
-      if (soloed.size === 0) return true;
-      if (path.some((n) => soloed.has(n))) return true;
-      for (const s of soloed) if (chain(s).includes(bus)) return true;
-      return false;
+      return audibleUnderSolo(soloTree, bus, soloed);
     },
     taint: (bus) => marks.get(bus) ?? [],
     taintedMeters: () => order.filter((n) => marks.has(n)),

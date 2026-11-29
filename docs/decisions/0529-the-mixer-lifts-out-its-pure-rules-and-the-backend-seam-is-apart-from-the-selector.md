@@ -61,3 +61,6 @@ We will keep one copy of each pure mixer rule in a module of its own that the mi
 
 - `Mixer` hands `soloRule` a `SoloTree` it makes once (`parentOf` through the bus states, `returns` over the live return set).
 - `soloRule.chainOf` ends at a cycle (the old `Mixer.chain` stopped at 64 steps).
+
+
+**As built (coordinator):** `plugins/audio/editor/mix/monitorModel.ts` (used by the Studio's `liveMix.ts`) also reads the solo rule from `soloRule.ts` now; it lists buses only, so it passes no returns.
