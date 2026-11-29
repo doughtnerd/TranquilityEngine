@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultAudioSettings, type AudioSettings, type BusSettings } from "../../../../engine/audio/settings";
 import { MAX_BUSES } from "../../../../engine/audio/settings";
-import { AudioHost, CoreLink, presetFromSettings } from "./context";
+import { AudioHost, presetFromSettings } from "./context";
+import { CoreLink } from "./coreLink";
 import { StatusMirror } from "./mirror";
 import { makeStatusBlock } from "./statusFixtures";
 import { Unlock, type UnlockContext } from "./unlock";

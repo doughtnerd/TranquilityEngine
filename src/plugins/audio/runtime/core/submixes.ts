@@ -30,8 +30,8 @@
 import { effectParamValue } from "../../../../engine/audio/effects/catalogue";
 import type { Effect } from "../../../../engine/audio/effects/types";
 import {
-  AUTO_TARGET_FX, AUTO_TARGET_LOG, AUTO_TARGET_PARAM_SHIFT, AUTO_TARGET_SLOT_SHIFT, SUBMIX_AUTOMATE_BINDINGS_FIXED_END, BUS_AUTOMATE_MAX_BINDINGS, SUBMIX_EFFECTS_MAX,
-  SUBMIX_FIXED_END, SUBMIX_EFFECTS_FIXED_END, SUBMIX_FX_ON, SUBMIXES_MAX, ASAP, writeSubmix, writeSubmixAutomate, type SubmixAutomateBindings as AutomateBindings, type SubmixEffects,
+  AUTO_TARGET_FX, AUTO_TARGET_LOG, AUTO_TARGET_PARAM_SHIFT, AUTO_TARGET_SLOT_SHIFT, BUS_AUTOMATE_MAX_BINDINGS, SUBMIX_EFFECTS_MAX,
+  SUBMIX_FX_ON, SUBMIXES_MAX, ASAP, writeSubmix, writeSubmixAutomate, type SubmixAutomateBindings as AutomateBindings, type SubmixEffects,
 } from "../wire.generated";
 import type { SubmixLane } from "../backend";
 import { AUTOMATION_GLOBAL, AUTOMATION_TIME } from "./commandWriter";
@@ -41,6 +41,7 @@ import type { CommandWriter } from "./commandWriter";
 import type { ReplayBuilder } from "./replay";
 import type { SendGate } from "./session";
 import type { SubmixLevel } from "../backend";
+import { submixAutomateBytes, submixBytes } from "./recordBytes";
 
 /** The default pool when the settings name none (ADR 0345). */
 export const DEFAULT_SUBMIXES = 32;
@@ -274,10 +275,10 @@ export class CoreSubmixes {
     this.slots.forEach((s, index) => {
       if (!s) return;
       const rec = { voiceId: index, frameOffset: ASAP, group: s.group, bus: this.busIndex(s.bus), parent: s.parent === null ? 0 : s.parent + 1, reserved: 0, effects: s.effects };
-      b.record(SUBMIX_FIXED_END + SUBMIX_EFFECTS_FIXED_END * s.effects.length, (view, off) => writeSubmix(view, off, rec));
+      b.record(submixBytes(s.effects.length), (view, off) => writeSubmix(view, off, rec));
       if (s.bindings.length > 0 && s.group !== 0) {
         const auto = { voiceId: index, frameOffset: ASAP, bindings: s.bindings };
-        b.record(16 + SUBMIX_AUTOMATE_BINDINGS_FIXED_END * s.bindings.length, (view, off) => writeSubmixAutomate(view, off, auto));
+        b.record(submixAutomateBytes(s.bindings.length), (view, off) => writeSubmixAutomate(view, off, auto));
       }
     });
   }

@@ -29,26 +29,34 @@
 // runtime (G3) decides when to send them.
 import {
   ASAP,
+  BUS_PRESENCE_FIXED_END,
+  BUS_RAMP_FIXED_END,
+  FADE_FIXED_END,
+  LISTENER_FIXED_END,
+  MASTER_FIXED_END,
+  PLAY_FIXED_END,
+  RESET_FIXED_END,
+  SEEK_FIXED_END,
+  SET_LOOP_FIXED_END,
+  SET_MIXED_FIXED_END,
+  SET_PARAMS_FIXED_END,
+  SET_PAUSED_FIXED_END,
+  STOP_FIXED_END,
+  TIME_FIXED_END,
   AMP_ENV_KEY_OFF_NONE,
   AMP_ENV_ON,
   BUS_AUTOMATE_MAX_BINDINGS,
-  SUBMIX_AUTOMATE_BINDINGS_FIXED_END,
   writeSubmixAutomate,
   type SubmixAutomate,
   PARAM_GLOBAL,
   PARAM_TIME,
   TIME_SEQUENCE,
-  AUTOMATE_BINDINGS_FIXED_END,
-  BUS_AUTOMATE_BINDINGS_FIXED_END,
   ROUTE_FIXED_END,
   writeRoute,
   type Route,
   AMP_ENVELOPE_FIXED_END,
   writeAmpEnvelope,
   type AmpEnvelope,
-  CURVES_CURVES_FIXED_END,
-  CURVES_CURVES_KEYS_FIXED_END,
-  CURVES_FIXED_END,
   PARAM_FIXED_END,
   BATCH_HEADER_FLAGS_OVERFLOWED,
   BATCH_MAX_BYTES,
@@ -80,7 +88,6 @@ import {
   LISTENER_FLAGS_SNAP,
   MAX_BEDS,
   MAX_ZONE_SLOTS,
-  Op,
   SET_LOOP_FLAGS_LOOPING,
   SET_VOICE_FX_FIXED_END,
   writeAutomate,
@@ -96,16 +103,12 @@ import {
   writeTime,
   writeLoops,
   writeGen,
-  GEN_FIXED_END,
   GEN_PARAMS_MAX,
   AUTO_TARGET_GEN,
   AUTO_TARGET_GEN_PARAM_SHIFT,
   AUTO_TARGET_LOG,
   type Gen,
-  LOOPS_LOOPS_FIXED_END,
   writeSubmix,
-  SUBMIX_EFFECTS_FIXED_END,
-  SUBMIX_FIXED_END,
   writePlay,
   writeReset,
   writeSeek,
@@ -150,13 +153,11 @@ import {
   type SetVoiceFx,
   type ZoneConfig,
   type ZoneConfigSlots,
-  type CurvesCurvesKeys,
-  BUS_CONFIG_BUSES_EFFECTS_FIXED_END,
-  BUS_SLOT_EFFECTS_FIXED_END,
   FX_PARAMS,
 } from "../wire.generated";
-import { curveKeyHandles, curveKeyInterpCode, type Curve, type CurveKey } from "../../../../engine/core/curve";
-import { CURVE_KEY_LIMIT } from "../../../../engine/audio/lenientRead";
+import type { Curve } from "../../../../engine/core/curve";
+import { curvesRunBytes, curvesRunEnd, writeCurvesRun } from "./curvesRecord";
+import { automateBytes, bedConfigBytes, busAutomateBytes, busConfigBytes, busDuckBytes, busSendsBytes, busSlotBytes, genBytes, loopsBytes, loudConfigBytes, submixAutomateBytes, submixBytes, zoneConfigBytes } from "./recordBytes";
 import type { BufferPool } from "./bufferPool";
 import type { VoiceCommandSink } from "./voiceTable";
 
@@ -250,19 +251,6 @@ export const generatorTarget = (param: number, log: boolean): number =>
 export const GEN_MASK_ALL = 0xffffffff;
 /** The core keeps at most this many bindings per voice and per bus, curves of at most `CORE_CURVE_KEYS` keys. */
 const CORE_BINDINGS = 8;
-/** The core's curve table keeps this many keys (`automation.rs` `CURVE_KEYS`; ADR 0346's limit, declared once as `CURVE_KEY_LIMIT`, ADR 0469). */
-export const CORE_CURVE_KEYS = CURVE_KEY_LIMIT;
-
-/** One key as a CURVES record carries it: its interp code and, for a Bézier key, its handles (0 otherwise). */
-export function wireCurveKey(key: CurveKey): CurvesCurvesKeys {
-  const h = curveKeyHandles(key);
-  return { x: key[0], y: key[1], interp: curveKeyInterpCode(key), inDx: h ? h.in[0] : 0, inDy: h ? h.in[1] : 0, outDx: h ? h.out[0] : 0, outDy: h ? h.out[1] : 0 };
-}
-/** Most bytes of curves in one CURVES record: larger uploads are split into several records (each fits a batch). */
-export const CURVES_RECORD_BUDGET = 32 * 1024;
-/** Bytes `curve` takes in a CURVES record (its key count, then at most `CORE_CURVE_KEYS` keys); a record adds `CURVES_FIXED_END`. */
-export const curveBytes = (curve: Curve): number => CURVES_CURVES_FIXED_END + CURVES_CURVES_KEYS_FIXED_END * Math.min(curve.length, CORE_CURVE_KEYS);
-
 /** The staging area's size in bytes: four full batches. */
 const STAGING_BYTES = 4 * BATCH_MAX_BYTES;
 /** The smallest record is 16 bytes (SET_PAUSED, RESET). */
@@ -281,12 +269,10 @@ const NO_LOUD_METERS: LoudConfigMeters[] = [];
 /** The BED_CONFIG and ZONE_CONFIG scratch arrays between records (never written to). */
 const NO_NUMBERS: number[] = [];
 const NO_ZONE_SLOTS: ZoneSlotArgs[] = [];
-/** Pads a byte count to a multiple of 4 (the record and list padding of the M3 records). */
-const pad4 = (n: number): number => Math.ceil(n / 4) * 4;
-/** A ramp's start phase, 0..1, as the u0.16 the shape word carries (clamped). */
 /** @internal ADR 0347 (ABI 4.11): a spread in degrees as SET_VOICE_FX carries it, hundredths of a degree 0..36000. */
 export const spreadCentidegrees = (deg: number): number => (Number.isFinite(deg) ? Math.round(Math.min(360, Math.max(0, deg)) * 100) : 0);
 
+/** A ramp's start phase, 0..1, as the u0.16 the shape word carries (clamped). */
 const phase16 = (p: number): number => Math.min(65535, Math.max(0, Math.round(p * 65536)));
 
 /**
@@ -428,7 +414,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.lpHz = args.lpHz;
     r.score = args.score;
     r.startOffsetFrames = args.startOffsetFrames;
-    const at = this.begin(56);
+    const at = this.begin(PLAY_FIXED_END);
     if (at < 0) return;
     this.end(at, writePlay(this.view, at, r), atFrame);
   }
@@ -439,7 +425,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.voiceId = id;
     r.fadeFrames = this.frames(fadeSeconds);
     r.shape = 0;
-    const at = this.begin(24);
+    const at = this.begin(STOP_FIXED_END);
     if (at < 0) return;
     this.end(at, writeStop(this.view, at, r));
   }
@@ -452,7 +438,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.frames = this.frames(seconds);
     r.flags = 0;
     r.shape = 0;
-    const at = this.begin(28);
+    const at = this.begin(FADE_FIXED_END);
     if (at < 0) return;
     this.end(at, writeFade(this.view, at, r));
   }
@@ -465,7 +451,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.frames = this.frames(seconds);
     r.flags = FADE_FLAGS_STOP_AT_END;
     r.shape = 0;
-    const at = this.begin(28);
+    const at = this.begin(FADE_FIXED_END);
     if (at < 0) return;
     this.end(at, writeFade(this.view, at, r));
   }
@@ -477,7 +463,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.mask = SET_PARAMS_MASK_SCORE;
     r.score = score;
     r.shape = 0;
-    const at = this.begin(60);
+    const at = this.begin(SET_PARAMS_FIXED_END);
     if (at < 0) return;
     this.end(at, writeSetParams(this.view, at, r));
     r.score = 0;
@@ -490,7 +476,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.mask = SET_PARAMS_MASK_FLAGS;
     r.flags = (panner & 3) << SET_PARAMS_FLAGS_PANNER_SHIFT;
     r.shape = 0;
-    const at = this.begin(60);
+    const at = this.begin(SET_PARAMS_FIXED_END);
     if (at < 0) return;
     this.end(at, writeSetParams(this.view, at, r));
     r.flags = 0;
@@ -513,7 +499,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.bus = bus;
     r.rampFrames = rampFrames;
     r.shape = shape;
-    const at = this.begin(60);
+    const at = this.begin(SET_PARAMS_FIXED_END);
     if (at < 0) return;
     this.end(at, writeSetParams(this.view, at, r), atFrame);
   }
@@ -543,7 +529,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.frames = this.frames(seconds);
     r.flags = stopAtEnd ? FADE_FLAGS_STOP_AT_END : 0;
     r.shape = packShape(law, phase16(startPhase));
-    const at = this.begin(28);
+    const at = this.begin(FADE_FIXED_END);
     if (at < 0) return;
     this.end(at, writeFade(this.view, at, r), atFrame);
   }
@@ -554,7 +540,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.voiceId = id;
     r.fadeFrames = this.frames(fadeSeconds);
     r.shape = packShape(law, phase16(startPhase));
-    const at = this.begin(24);
+    const at = this.begin(STOP_FIXED_END);
     if (at < 0) return;
     this.end(at, writeStop(this.view, at, r), atFrame);
   }
@@ -569,7 +555,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.dirY = dirY;
     r.dirZ = dirZ;
     r.lpHz = lpHz;
-    const at = this.begin(36);
+    const at = this.begin(SET_MIXED_FIXED_END);
     if (at < 0) return;
     this.end(at, writeSetMixed(this.view, at, r));
   }
@@ -579,7 +565,7 @@ export class CommandWriter implements VoiceCommandSink {
     const r = this.pausedRec;
     r.voiceId = id;
     r.paused = paused ? 1 : 0;
-    const at = this.begin(16);
+    const at = this.begin(SET_PAUSED_FIXED_END);
     if (at < 0) return;
     this.end(at, writeSetPaused(this.view, at, r), atFrame);
   }
@@ -590,16 +576,14 @@ export class CommandWriter implements VoiceCommandSink {
     r.voiceId = id;
     r.clipFrame = clipFrame >>> 0;
     r.epoch = epoch >>> 0;
-    const at = this.begin(20);
+    const at = this.begin(SEEK_FIXED_END);
     if (at < 0) return;
     this.end(at, writeSeek(this.view, at, r));
   }
 
   /** BUS_CONFIG: the whole tree, root first (`parent` 0xFFFF for the root). */
   busConfig(buses: readonly BusConfigBuses[]): void {
-    let size = 16;
-    for (const b of buses) size += 4 + BUS_CONFIG_BUSES_EFFECTS_FIXED_END * b.effects.length;
-    const at = this.begin(size);
+    const at = this.begin(busConfigBytes(buses));
     if (at < 0) return;
     this.end(at, writeBusConfig(this.view, at, { voiceId: 0, frameOffset: ASAP, buses: buses as BusConfigBuses[] }));
   }
@@ -627,7 +611,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.lpHz = lpHz;
     r.frames = frames;
     r.shape = packRampShape(law, sequenceId, 0);
-    const at = this.begin(32);
+    const at = this.begin(BUS_RAMP_FIXED_END);
     if (at < 0) return;
     this.end(at, writeBusRamp(this.view, at, r), atFrame);
   }
@@ -652,7 +636,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.flags = (args.structural ? BUS_SLOT_FLAGS_STRUCTURAL : 0) | (args.fresh ? BUS_SLOT_FLAGS_FRESH : 0);
     r.sequenceId = (args.sequenceId ?? 0) & 0x1fff;
     r.effects = this.slotEffectViews[n]!;
-    const at = this.begin(28 + BUS_SLOT_EFFECTS_FIXED_END * n);
+    const at = this.begin(busSlotBytes(n));
     if (at >= 0) this.end(at, writeBusSlot(this.view, at, r), atFrame);
     r.effects = NO_SLOT_EFFECTS;
   }
@@ -665,7 +649,7 @@ export class CommandWriter implements VoiceCommandSink {
     if (rules.length > MAX_DUCK_RULES) throw new WireError(ErrorCode.OVERSIZE, "BusDuck: rules over its cap " + MAX_DUCK_RULES);
     const r = this.duckRec;
     r.rules = rules as BusDuckRules[];
-    const at = this.begin(16 + 24 * rules.length);
+    const at = this.begin(busDuckBytes(rules.length));
     if (at >= 0) this.end(at, writeBusDuck(this.view, at, r));
     r.rules = NO_DUCK_RULES; // drops the caller's list without a new array per record
   }
@@ -676,7 +660,7 @@ export class CommandWriter implements VoiceCommandSink {
    */
   busSends(slot: number, sends: readonly BusSendsSends[]): void {
     const n = Math.min(sends.length, MAX_BUS_SENDS);
-    const at = this.begin(16 + 12 * n);
+    const at = this.begin(busSendsBytes(n));
     if (at >= 0) this.end(at, writeBusSends(this.view, at, { voiceId: slot >>> 0, frameOffset: ASAP, sends: sends.slice(0, n) as BusSendsSends[] }));
   }
 
@@ -688,7 +672,7 @@ export class CommandWriter implements VoiceCommandSink {
   busPresence(mask: number, atFrame?: number): void {
     const r = this.presenceRec;
     r.mask = mask >>> 0;
-    const at = this.begin(16);
+    const at = this.begin(BUS_PRESENCE_FIXED_END);
     if (at < 0) return;
     this.end(at, writeBusPresence(this.view, at, r), atFrame);
   }
@@ -704,7 +688,7 @@ export class CommandWriter implements VoiceCommandSink {
     for (let i = 0; i < slots.length; i++) this.loudMeters[i]!.slot = slots[i]!;
     r.tpGateDbfs = tpGateDbfs;
     r.meters = this.loudMeterViews[slots.length]!;
-    const at = this.begin(20 + 4 * slots.length);
+    const at = this.begin(loudConfigBytes(slots.length));
     if (at >= 0) this.end(at, writeLoudConfig(this.view, at, r));
     r.meters = NO_LOUD_METERS;
   }
@@ -715,7 +699,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.volume = volume;
     r.muted = muted ? 1 : 0;
     r.rampFrames = rampFrames;
-    const at = this.begin(24);
+    const at = this.begin(MASTER_FIXED_END);
     if (at < 0) return;
     this.end(at, writeMaster(this.view, at, r));
   }
@@ -731,7 +715,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.loopStartFrame = startFrame >>> 0;
     r.loopEndFrame = endFrame >>> 0;
     r.flags = looping ? SET_LOOP_FLAGS_LOOPING : 0;
-    const at = this.begin(24);
+    const at = this.begin(SET_LOOP_FIXED_END);
     if (at < 0) return;
     this.end(at, writeSetLoop(this.view, at, r), atFrame);
   }
@@ -745,7 +729,7 @@ export class CommandWriter implements VoiceCommandSink {
     const r = this.automateRec;
     r.voiceId = voiceId;
     r.bindings = (bindings.length > CORE_BINDINGS ? bindings.slice(0, CORE_BINDINGS) : bindings) as AutomateBindings[];
-    const at = this.begin(16 + AUTOMATE_BINDINGS_FIXED_END * r.bindings.length);
+    const at = this.begin(automateBytes(r.bindings.length));
     if (at >= 0) this.end(at, writeAutomate(this.view, at, r), atFrame);
     r.bindings = NO_AUTOMATE_BINDINGS; // drops the caller's list without a new array per record (M2 F1)
   }
@@ -774,7 +758,7 @@ export class CommandWriter implements VoiceCommandSink {
     const r = this.loopsRec;
     r.voiceId = voiceId;
     r.loops = loops as LoopsLoops[];
-    const at = this.begin(16 + LOOPS_LOOPS_FIXED_END * loops.length);
+    const at = this.begin(loopsBytes(loops.length));
     if (at >= 0) this.end(at, writeLoops(this.view, at, r), atFrame);
     r.loops = [];
   }
@@ -801,7 +785,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.seed = seed >>> 0;
     r.rampFrames = Math.max(0, Math.round(rampFrames)) >>> 0;
     r.values = this.genViews[n]!;
-    const at = this.begin(GEN_FIXED_END + 4 * n);
+    const at = this.begin(genBytes(n));
     if (at >= 0) this.end(at, writeGen(this.view, at, r), atFrame);
     r.values = NO_NUMBERS;
   }
@@ -818,7 +802,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.bus = bus;
     r.parent = parent === null || effects.length === 0 ? 0 : parent + 1;
     r.effects = effects as SubmixEffects[];
-    const at = this.begin(SUBMIX_FIXED_END + SUBMIX_EFFECTS_FIXED_END * effects.length);
+    const at = this.begin(submixBytes(effects.length));
     if (at >= 0) this.end(at, writeSubmix(this.view, at, r), undefined);
     r.effects = [];
   }
@@ -867,7 +851,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.group = group;
     r.value = value;
     r.rate = rate;
-    const at = this.begin(24);
+    const at = this.begin(TIME_FIXED_END);
     if (at < 0) return;
     this.end(at, writeTime(this.view, at, r), atFrame);
   }
@@ -881,44 +865,10 @@ export class CommandWriter implements VoiceCommandSink {
     let i = 0;
     while (i < curves.length) {
       // As many curves as fit the record budget (at least one).
-      let end = i;
-      let bytes = CURVES_FIXED_END;
-      while (end < curves.length) {
-        const size = curveBytes(curves[end]!);
-        if (end > i && bytes + size > CURVES_RECORD_BUDGET) break;
-        bytes += size;
-        end++;
-      }
-      const at = this.begin(bytes);
+      const end = curvesRunEnd(curves, i);
+      const at = this.begin(curvesRunBytes(curves, i, end));
       if (at < 0) return;
-      const v = this.view;
-      v.setUint16(at, Op.CURVES, true);
-      v.setUint16(at + 2, bytes / 4, true);
-      v.setUint32(at + 4, 0, true);
-      v.setUint32(at + 8, ASAP, true);
-      v.setUint32(at + 12, (first + i) >>> 0, true);
-      v.setUint32(at + 16, end - i, true);
-      let off = at + 20;
-      for (let c = i; c < end; c++) {
-        const keys = curves[c]!;
-        const n = Math.min(keys.length, CORE_CURVE_KEYS);
-        v.setUint16(off, n, true);
-        v.setUint16(off + 2, 0, true);
-        off += 4;
-        for (let k = 0; k < n; k++) {
-          const key = keys[k]!;
-          const h = curveKeyHandles(key);
-          v.setFloat32(off, key[0], true);
-          v.setFloat32(off + 4, key[1], true);
-          v.setUint32(off + 8, curveKeyInterpCode(key), true);
-          v.setFloat32(off + 12, h ? h.in[0] : 0, true);
-          v.setFloat32(off + 16, h ? h.in[1] : 0, true);
-          v.setFloat32(off + 20, h ? h.out[0] : 0, true);
-          v.setFloat32(off + 24, h ? h.out[1] : 0, true);
-          off += CURVES_CURVES_KEYS_FIXED_END;
-        }
-      }
-      this.end(at, bytes);
+      this.end(at, writeCurvesRun(this.view, at, first + i, curves, i, end));
       i = end;
     }
   }
@@ -928,7 +878,7 @@ export class CommandWriter implements VoiceCommandSink {
     const r = this.busAutomateRec;
     r.voiceId = bus;
     r.bindings = (bindings.length > BUS_AUTOMATE_MAX_BINDINGS ? bindings.slice(0, BUS_AUTOMATE_MAX_BINDINGS) : bindings) as BusAutomate["bindings"];
-    const at = this.begin(16 + BUS_AUTOMATE_BINDINGS_FIXED_END * r.bindings.length);
+    const at = this.begin(busAutomateBytes(r.bindings.length));
     if (at >= 0) this.end(at, writeBusAutomate(this.view, at, r));
     r.bindings = [];
   }
@@ -941,7 +891,7 @@ export class CommandWriter implements VoiceCommandSink {
     const r = this.submixAutomateRec;
     r.voiceId = slot;
     r.bindings = (bindings.length > BUS_AUTOMATE_MAX_BINDINGS ? bindings.slice(0, BUS_AUTOMATE_MAX_BINDINGS) : bindings) as SubmixAutomate["bindings"];
-    const at = this.begin(16 + SUBMIX_AUTOMATE_BINDINGS_FIXED_END * r.bindings.length);
+    const at = this.begin(submixAutomateBytes(r.bindings.length));
     if (at >= 0) this.end(at, writeSubmixAutomate(this.view, at, r));
     r.bindings = [];
   }
@@ -979,7 +929,7 @@ export class CommandWriter implements VoiceCommandSink {
       return;
     }
     const r = this.bedConfigRec;
-    const at = this.begin(20 + pad4(bedSlot.length) + pad4(2 * hostBus.length));
+    const at = this.begin(bedConfigBytes(bedSlot.length, hostBus.length));
     if (at >= 0) {
       r.bedSlot = bedSlot;
       r.hostBus = hostBus;
@@ -1001,7 +951,7 @@ export class CommandWriter implements VoiceCommandSink {
       return;
     }
     const r = this.zoneConfigRec;
-    const at = this.begin(24 + 16 * slots.length);
+    const at = this.begin(zoneConfigBytes(slots.length));
     if (at >= 0) {
       r.sharedReturnGain = sharedReturnGain;
       r.rampFrames = rampFrames;
@@ -1023,7 +973,7 @@ export class CommandWriter implements VoiceCommandSink {
     r.qw = qw;
     r.rampFrames = rampFrames;
     r.flags = snap ? LISTENER_FLAGS_SNAP : 0;
-    const at = this.begin(36);
+    const at = this.begin(LISTENER_FIXED_END);
     if (at < 0) return;
     this.end(at, writeListener(this.view, at, r));
   }
@@ -1032,7 +982,7 @@ export class CommandWriter implements VoiceCommandSink {
   reset(keepClips: boolean): void {
     const r = this.resetRec;
     r.keepClips = keepClips ? 1 : 0;
-    const at = this.begin(16);
+    const at = this.begin(RESET_FIXED_END);
     if (at < 0) return;
     this.end(at, writeReset(this.view, at, r));
   }
