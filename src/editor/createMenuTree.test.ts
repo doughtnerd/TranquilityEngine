@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { nodeCreateTree } from "./createMenuTree";
-import type { MenuEntry } from "./menuBar";
+import type { MenuEntry } from "./menuEntry";
 import { hierarchyCreateEntries, type HierarchyCreateContribution } from "./contributions";
 
 /** The tree as text: "-" a separator, "Category: a, b" a submenu. */

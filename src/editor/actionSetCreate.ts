@@ -13,8 +13,8 @@ import { PROJECT_FILE } from "./projectPaths";
 import { addActionSet, type SettingsDraft } from "./projectSettingsModel";
 import type { EditorProject } from "./projects";
 import { currentProject } from "./state";
-import { openInputDialog } from "./ui/dialogState";
-import { inputDialogRename } from "./ui/input/inputDialogIntent";
+import { openInputDialog } from "./dialogState";
+import { inputDialogRename } from "./inputDialogIntent";
 
 /** The ids of the sets the project's files define (whether listed or not). */
 export function assetSetIds(project: EditorProject): string[] {

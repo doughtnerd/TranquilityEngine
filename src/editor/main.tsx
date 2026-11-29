@@ -31,11 +31,12 @@ import { forEachChildWindow } from "./windows/editorWindows";
 registerCoreAssetKinds();
 
 const session = () => import("./session");
+const opening = () => import("./editorOpening");
 
 /** The start screen's actions: the project opens here (ADR 0318), loading the session first (usually loaded by the time one is clicked). */
 const startActions: StartActions = {
-  open: async (intent) => (await session()).openProject(intent),
-  pickProjectLocation: async () => (await session()).pickProjectLocation(),
+  open: async (intent) => (await opening()).openProject(intent),
+  pickProjectLocation: async () => (await opening()).pickProjectLocation(),
 };
 
 async function main(): Promise<void> {
@@ -44,10 +45,10 @@ async function main(): Promise<void> {
   installProjectTheme(); // a project's own .myco/theme.json overrides it while the project is open (ADR 0116)
   setStartActions(startActions);
   // End-to-end test hook; usable before the session has loaded.
-  Object.assign(window, { openTestProject: async (extra?: Record<string, string | Uint8Array>) => (await session()).openTestProject(extra) });
+  Object.assign(window, { openTestProject: async (extra?: Record<string, string | Uint8Array>) => (await opening()).openTestProject(extra) });
   const root = document.getElementById("app")!;
   const sample = new URLSearchParams(location.search).get("sample");
-  const load = () => Promise.all([import("./ui/App"), import("./shortcuts"), import("./ui/panels"), session()]);
+  const load = () => Promise.all([import("./ui/App"), import("./shortcuts"), import("./ui/panels"), session(), import("./ui/PlayStats")]);
   const shell = !isTauri() && !sample;
   // With the start screen showing, the rest starts after its first paint, so parsing it doesn't delay that paint.
   const app = shell ? new Promise<void>((painted) => requestAnimationFrame(() => setTimeout(painted, 0))).then(load) : load();
@@ -61,7 +62,8 @@ async function main(): Promise<void> {
       root,
     );
   }
-  const [{ App }, { installShortcuts }, { preloadPanels }] = await app;
+  const [{ App }, { installShortcuts }, { preloadPanels }, { setPlayViewTools }, { mountPlayTools }] = await app;
+  setPlayViewTools(mountPlayTools); // the session mounts the play view's tools without importing the view (ADR 0513)
   render(<App />, root);
   installShortcuts();
   forEachChildWindow((win) => installShortcuts(win)); // and in each detached panel window (ADR 0174)
@@ -69,11 +71,11 @@ async function main(): Promise<void> {
   // ADR 0376: builds exported with debugging on connect here. The desktop editor listens through its native server (ADR 0379).
   const desktopListener = isTauri() ? import("../engine/debugLink/tauriListener").then((m) => m.registerTauriWebSocketTransport()) : Promise.resolve();
   void desktopListener.then(() => import("./debugLink/link")).then((m) => m.startEditorDebugLink());
-  if (isTauri()) await (await import("./launcher/editorWindow")).serveDesktopProjectsWindow();
+  if (isTauri()) await (await import("./desktopEditorWindow")).serveDesktopProjectsWindow();
   // A sample to open goes first; the background loading waits for it so as not to compete.
-  const opening = sample ? (await session()).openProject({ kind: "sample", sample: await findSample(sample) }) : Promise.resolve();
+  const opened = sample ? (await opening()).openProject({ kind: "sample", sample: await findSample(sample) }) : Promise.resolve();
   void preloadPanels(layout.peek()); // the panels the layout shows, the rest when idle (ADR 0083)
-  await opening;
+  await opened;
   prefetchWhenIdle();
 }
 

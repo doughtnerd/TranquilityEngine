@@ -13,7 +13,7 @@ import { loadSvelteParser, parseSvelte, svelteParserLoaded } from "../../uiEdit/
 import { FIXTURE_FILES, FIXTURE_LANGUAGES, fixtureProject } from "./localisationFixture";
 import { localisationReport } from "./reportModel";
 import { ReportView } from "./ReportView";
-import { fitCheck, type FitResult } from "./textFit";
+import { fitCheck, type FitResult } from "../../textFit";
 
 const meta: Meta = { title: "Editor/Localisation/Report" };
 export default meta;

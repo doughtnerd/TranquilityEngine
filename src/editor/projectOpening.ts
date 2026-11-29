@@ -1,6 +1,6 @@
 // Opening a project from the start screen (ADR 0318): one module turns what the user asked for (pick a folder, a
 // recent entry, a sample, a copy of one, a new project) into an outcome: opened, cancelled, or refused with a reason
-// worded once for both windows. Its seam is the last step: the editor window opens the project there (session.ts),
+// worded once for both windows. Its seam is the last step: the editor window opens the project there (editorOpening.ts),
 // the desktop Projects window hands it to the editor window (src/launcher/actions.ts). Resolving a recent entry (its
 // folder probed, picked again where it can't be reached, a browser folder asked for access) and choosing a folder
 // live here only. Nothing here loads the engine, so the Projects window can use it.

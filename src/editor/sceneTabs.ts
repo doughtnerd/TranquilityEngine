@@ -19,7 +19,7 @@ import { sceneOpenMigrations } from "./contributions";
 import { docVersion, openScene, openScenes, sceneCamera, selectedKeys, setViewMode, status, viewMode, type OpenScene } from "./state";
 import { select } from "./inspectorTarget";
 import { editorTextFiles } from "./textFiles";
-import type { ConfirmOptions } from "./ui/ConfirmDialog";
+import type { ConfirmOptions } from "./confirm";
 
 // --- which tabs a "close" command closes (pure) ------------------------------------------------
 

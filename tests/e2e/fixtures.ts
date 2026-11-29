@@ -149,7 +149,7 @@ export type HookRect = { left: number; top: number; right: number; bottom: numbe
 export type ProjectFiles = Record<string, string | Uint8Array>;
 
 /**
- * The editor's debug and end-to-end hooks on `window` (src/editor/session.ts, main.tsx, playSession.ts): the one declaration
+ * The editor's debug and end-to-end hooks on `window` (src/editor/session.ts, editorOpening.ts, main.tsx, playSession.ts): the one declaration
  * every spec reads them through. Page callbacks are serialized, so each casts `window` itself: `(window as unknown as Hooks)`.
  * They only find things: read the running game through the public `myco` API (`./liveWorld`), never engine internals.
  */

@@ -11,7 +11,7 @@ import type { SceneDocument } from "./document";
 import { IMAGE_SUB_ASSETS } from "./imageSubAssets";
 import { actionSetKind } from "./actionSetKind";
 import { inputContextKind } from "./inputContextKind";
-import { wouldNest } from "./prefabs";
+import { wouldNest } from "./prefabNesting";
 import { assetKinds, type AssetKindContribution, type AssetSceneNodes } from "./contributions";
 import { STRINGS_ASSET_KIND } from "./ui/localisation/stringsKind";
 

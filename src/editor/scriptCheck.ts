@@ -13,7 +13,7 @@ import { packageSourceFor } from "./projectPackages";
 import type { EditorProject } from "./projects";
 import { loadedPackageSpecifiers } from "./scriptLoader";
 import { status } from "./state";
-import { confirmInEditor, type ConfirmOptions, type ConfirmResult } from "./ui/ConfirmDialog";
+import { confirmInEditor, type ConfirmOptions, type ConfirmResult } from "./confirm";
 
 export type { ScriptDiagnostic };
 

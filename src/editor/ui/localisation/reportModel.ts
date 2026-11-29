@@ -7,7 +7,7 @@
 // Pure.
 import type { GatherReport } from "../../../engine/localisation/exchange/gather";
 import { unkeyedId, type UnkeyedText } from "../../uiEdit/svelteStrings";
-import type { FitResult } from "./textFit";
+import type { FitResult } from "../../textFit";
 
 export type ReportSectionId = "missing" | "undefined" | "unused" | "unkeyed" | "duplicates" | "fit";
 

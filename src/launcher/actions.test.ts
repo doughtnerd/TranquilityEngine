@@ -6,7 +6,8 @@ import { NO_FOLDERS_NOTE } from "../editor/projectFs";
 import { RecentProjects } from "../editor/recentProjectList";
 import { status } from "../editor/state";
 import { launcherActions } from "./actions";
-import { linkToEditor, serveProjectsWindow, type Bus, type OpenRequest } from "../editor/launcher/handoff";
+import type { Bus } from "../editor/eventBus";
+import { linkToEditor, serveProjectsWindow, type OpenRequest } from "../editor/launcher/handoff";
 
 /** One event bus both windows share, like Tauri's app-wide events. */
 function fakeBus(): Bus {

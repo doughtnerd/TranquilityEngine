@@ -2,9 +2,11 @@
 // project the Projects window hands it and shows itself, and when its project closes it hides and
 // shows the Projects window again.
 import { effect } from "@preact/signals";
-import { openPickedProject, sceneViewStarted } from "../session";
-import { currentProject } from "../state";
-import { serveProjectsWindow, showProjectsWindow, tauriBus } from "./handoff";
+import { openPickedProject } from "./editorOpening";
+import { sceneViewStarted } from "./session";
+import { currentProject } from "./state";
+import { tauriBus } from "./eventBus";
+import { serveProjectsWindow, showProjectsWindow } from "./launcher/handoff";
 
 export async function serveDesktopProjectsWindow(): Promise<void> {
   const [bus, { getCurrentWindow, Window }] = await Promise.all([tauriBus(), import("@tauri-apps/api/window")]);

@@ -9,7 +9,7 @@ import { noticesOf, pluginNotices } from "../../plugins/pluginNotices";
 import { pluginTitle, type PluginManifest } from "../../plugins/manifest";
 import { disabledPluginsOf, type SettingsDraft } from "../projectSettingsModel";
 import { switchPlugin, type PluginSwitchAnswer, type PluginSwitchQuestion } from "../pluginSwitch";
-import { confirmInEditor } from "./ConfirmDialog";
+import { confirmInEditor } from "../confirm";
 import { panelTitle } from "../layout/catalog";
 import { registeredPanels } from "../layout/registeredPanels";
 

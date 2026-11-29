@@ -121,6 +121,17 @@ describe("outside changes to the project's files", () => {
     expect(onDisk(PATH)).toBeUndefined();
   });
 
+  it("reloads the project's code through the callback it is given when UI code changes, and not for other files", async () => {
+    let reloads = 0;
+    const reloadCode = async () => void reloads++;
+    fs.files.set(at(PATH), '{ "n": 4 }');
+    await applyProjectChanges(project, { files: [PATH], pendingMoves: false }, reloadCode);
+    expect(reloads).toBe(0);
+    fs.files.set(at("ui/menu.css"), "p { color: red; }");
+    await applyProjectChanges(project, { files: ["ui/menu.css"], pendingMoves: false }, reloadCode);
+    expect(reloads).toBe(1);
+  });
+
   it("serves a binary file's new bytes and tells Assets.onChanged listeners", async () => {
     const seen: string[] = [];
     const off = Assets.onChanged((path) => seen.push(path));
@@ -180,7 +191,7 @@ describe("the Audio Studio's pending moves", () => {
   it("applies moves waiting when the project opens", async () => {
     await recordPendingMoves(fs, ROOT, [{ from: "music/town.mp3", to: "music/theme.mp3" }]);
     await fs.rename(at("music/town.mp3"), at("music/theme.mp3"));
-    await startProjectWatch(project);
+    await startProjectWatch(project, async () => {});
     expect(JSON.parse(onDisk("data/refs.json") as string)).toEqual({ clip: "music/theme.mp3" });
     expect(project.files).toContain("music/theme.mp3");
   });
@@ -191,7 +202,7 @@ describe("sharing the folder while it's open", () => {
     const folder = new WatchedFs();
     await openProject(folder);
     const doc = open();
-    await startProjectWatch(project);
+    await startProjectWatch(project, async () => {});
     expect(JSON.parse(onDisk(".myco/locks/editor.json") as string)).toMatchObject({ app: "editor", pid: null });
     fs.files.set(at(PATH), '{ "n": 4 }');
     folder.fire(PATH);
@@ -205,7 +216,7 @@ describe("sharing the folder while it's open", () => {
 
   it("doesn't share a project it can't write", async () => {
     const readOnly = { ...project, canSave: false } as EditorProject;
-    await startProjectWatch(readOnly);
+    await startProjectWatch(readOnly, async () => {});
     expect(onDisk(".myco/locks/editor.json")).toBeUndefined();
   });
 });

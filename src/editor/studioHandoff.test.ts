@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { StudioOpenRequest } from "./studioAssets";
-import { linkToStudio, serveStudioOpen, StudioRefusal, StudioTimeout, type Bus } from "./studioHandoff";
+import type { Bus } from "./eventBus";
+import { linkToStudio, serveStudioOpen, StudioRefusal, StudioTimeout } from "./studioHandoff";
 
 /** One event bus both windows share, like Tauri's app-wide events. */
 function fakeBus(): Bus & { sent: string[] } {

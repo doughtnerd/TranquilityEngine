@@ -6,7 +6,7 @@ import { signal } from "@preact/signals";
 import { deleteSelected } from "../deleteSelection";
 import { copySelection, createNodeAt, cutSelection, duplicateSelection, nodeClipboard, pasteClipboardAt, whyNotPasteAt } from "../hierarchyActions";
 import { nodeCreateTree } from "../createMenuTree";
-import type { MenuEntry } from "../menuBar";
+import type { MenuEntry } from "../menuEntry";
 import { whyNotInsert, type InsertPlace } from "../nodeInsertion";
 import { isHidden, isLocked, nodeFlags, setHidden, setLocked } from "../nodeVisibility";
 import { isInnerKey, keyExists, parseKey, rootOf } from "../nodeKey";

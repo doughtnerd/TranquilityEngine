@@ -24,7 +24,7 @@ import { applyNetConditions, conditionsOff, createThinInput, playBootstrap, with
 import type { EditorProject } from "./projects";
 import { loadedScriptModule } from "./scriptLoader";
 import { applyEditorPlugins } from "./plugins/editorPlugins";
-import type { OpenScene } from "./state";
+import type { SceneDocument } from "./document";
 
 export interface PlaySession {
   /** The game's Engine, with the Worlds the project's bootstrap made. */
@@ -59,7 +59,8 @@ export interface PlaySession {
 
 export interface PlayOptions {
   editor: Engine;
-  scene: OpenScene;
+  /** The scene to play (an open scene tab): its path and its document as it is now, unsaved edits included. */
+  scene: { readonly path: string; readonly doc: SceneDocument };
   project: EditorProject;
   /** Element for the game view (its Worlds' canvases); omit to run headless (tests). */
   container?: HTMLElement;

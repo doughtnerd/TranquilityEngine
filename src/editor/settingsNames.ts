@@ -10,7 +10,7 @@ import { editProjectFiles, projectFileUsers, type ProjectFileEdit } from "./proj
 import type { SettingsDraft } from "./projectSettingsModel";
 import type { EditorProject } from "./projects";
 import type { NamedList, NameField, NameReferences } from "./contributions";
-import type { ConfirmOptions } from "./ui/ConfirmDialog";
+import type { ConfirmOptions } from "./confirm";
 
 /** One entry of a named list renamed. */
 export interface NameRename {

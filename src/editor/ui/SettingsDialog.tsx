@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { settingsOpen } from "./dialogState";
+import { settingsOpen } from "../dialogState";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { PRODUCT_NAME } from "../brand";
 import { askBeforeClearingReferences, askBeforeDeletingAssets, checkScriptsBeforePlay, historyLocation, historyPruneDays, preloadCodeEditor, rotationAngles } from "../preferences";

@@ -6,11 +6,11 @@ import type * as Monaco from "monaco-editor";
 import { fileName } from "../projectPath";
 import { activeScript, bufferRewrites, bufferTexts, closeScript, codeFilePath, codeFiles, dirtyScripts, editBuffer, openScripts, revealAt, saveBuffer, showScript } from "../code/codeBuffers";
 import { loadMonaco } from "../code/codeState";
-import { openScriptExternally, saveCodeFile } from "../session";
+import { openScriptExternally, saveCodeFile } from "../codeFiles";
 import { currentProject, scriptsVersion, status } from "../state";
 import { codeAppearance } from "../theme";
 import { isScriptPath } from "../projectPaths";
-import { confirmInEditor } from "./ConfirmDialog";
+import { confirmInEditor } from "../confirm";
 import { EmptyState } from "../widgets/EmptyState";
 
 /**

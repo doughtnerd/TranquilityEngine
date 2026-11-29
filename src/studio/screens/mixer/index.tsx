@@ -10,7 +10,7 @@ import type { AssetDocument } from "../../../editor/assetDocuments";
 import { persisted } from "../../../editor/preferences";
 import { editProjectFiles, projectFileUsers } from "../../../editor/projectFileEdits";
 import { status } from "../../../editor/state";
-import { confirmInEditor } from "../../../editor/ui/ConfirmDialog";
+import { confirmInEditor } from "../../../editor/confirm";
 import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { Panel } from "../../../editor/widgets/panel/Panel";
 import { AUDIO_PROJECT_FILE, type AudioProject } from "../../../engine/audio/project/types";

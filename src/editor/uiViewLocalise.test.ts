@@ -24,7 +24,7 @@ import { loadSvelteParser } from "./uiEdit/svelteText";
 import { refOfViewElement, type UIViewRef } from "./uiViews";
 import { extractUIViewText, localiseUIViewText, uiViewElementTexts, unlinkUIViewText } from "./uiViewEdits";
 import { fitTargets } from "./uiViewStrings";
-import { fitCheck } from "./ui/localisation/textFit";
+import { fitCheck } from "./textFit";
 import { exchangeProjectOf } from "./ui/localisation/localisationData";
 import { parseLanguages } from "../engine/localisation/languages";
 import "./session"; // what reloads the project's code when an edit writes UI code
