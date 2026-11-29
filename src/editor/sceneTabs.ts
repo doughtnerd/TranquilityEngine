@@ -8,6 +8,8 @@
 import { batch, type ReadonlySignal } from "@preact/signals";
 import { Assets, Camera, DEG2RAD, GameObject, type Engine } from "../engine";
 import type { World } from "../engine/core/World";
+import { worldBounds } from "../engine/editor";
+import { isPrefabPath } from "../engine/scene/scenePath";
 import { CommandStack, SceneDocument, WorldSync, type SceneFile } from "./document";
 import { liveKeys } from "./nodeKey";
 import { persistHistory, sceneHistory, type HistoryLocation, type HistoryOutcome, type PersistedHistory } from "./historyPersistence";
@@ -147,7 +149,8 @@ function enter(tabs: readonly OpenScene[], scene: OpenScene, world: World): void
   show(tabs, scene);
   select([]);
   docVersion.value++;
-  frameSceneCamera(world);
+  if (isPrefabPath(scene.path)) framePrefab(scene);
+  else frameSceneCamera(world);
 }
 
 /** Put the active tab aside: remember its view, and take its nodes out of the Editor World. */
@@ -188,19 +191,40 @@ function forget(scene: OpenScene): void {
   if (h) track(h.stop());
 }
 
-/** Match the scene view to the scene's own camera: 2D for orthographic scenes, centred on it. */
+/** Open a scene focused on the origin; 2D (sized to its camera's view) when the scene's camera is orthographic. */
 function frameSceneCamera(world: World): void {
   const orbit = sceneCamera.value;
   if (!orbit) return;
   const camera = GameObject.findObjectsOfType(Camera).find((c) => world.inEditMode(c.node.entity));
-  if (!camera) return;
-  const p = camera.transform!.worldPosition;
-  if (camera.projection === "orthographic") {
+  if (camera?.projection === "orthographic") {
     setViewMode("2d");
-    orbit.focus([p.x, p.y, 0], (camera.orthographicSize * 1.15) / Math.tan((orbit.fieldOfView * DEG2RAD) / 2));
+    orbit.focus([0, 0, 0], (camera.orthographicSize * 1.15) / Math.tan((orbit.fieldOfView * DEG2RAD) / 2));
   } else {
-    orbit.focus([p.x, p.y, p.z]);
+    orbit.focus([0, 0, 0]);
   }
+}
+
+/** Open a prefab focused on its nodes: the centre of the box around what they draw, far enough back to fit it. */
+function framePrefab(scene: OpenScene): void {
+  const orbit = sceneCamera.value;
+  const root = scene.sync.sceneNode;
+  if (!orbit || !root) return;
+  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
+  const visit = (node: GameObject) => {
+    if (node.transform) {
+      const b = worldBounds(node);
+      for (let i = 0; i < 3; i++) {
+        min[i] = Math.min(min[i], b.min[i]);
+        max[i] = Math.max(max[i], b.max[i]);
+      }
+    }
+    for (const child of node.children) visit(child);
+  };
+  for (const child of root.children) visit(child);
+  if (!Number.isFinite(min[0])) return orbit.focus([0, 0, 0]);
+  const centre = min.map((v, i) => (v + max[i]) / 2);
+  const radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2;
+  orbit.focus(centre, radius > 0 ? (radius * 1.15) / Math.sin((orbit.fieldOfView * DEG2RAD) / 2) : undefined);
 }
 
 export function createSceneTabs(seams: SceneTabSeams): SceneTabs {
