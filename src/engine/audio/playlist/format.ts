@@ -23,7 +23,7 @@
  * Pure; no plugin, no DOM.
  */
 import { formatProblem } from "../../scene/formatHeader";
-import { colourNoteJson, readColourNote } from "../markColour";
+import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
 import { attenuationToJson, parseAttenuation } from "../attenuation/format";
 import { effectSpec, effectsToJson, parseEffects } from "../effects/catalogue";
 import { curveToJson, IdScope, isFiniteNumber, isRecord, LenientReader, CURVE_KEY_LIMIT, type JsonRecord } from "../lenientRead";
@@ -83,7 +83,6 @@ export const CHANGE_WHEN: readonly ChangeWhen[] = ["now", "beat", "bar", "exit",
 export const TIME_INPUTS = ["voiceTime", "clipTime", "sequenceTime"] as const;
 
 const WHEN_FULL = ["stealOldest", "stealQuietest", "stealFarthest", "refuse"] as const;
-const HEX_COLOUR = /^#[0-9a-fA-F]{6}$/;
 const FX_TARGET = /^fx:[^:]+:[^:]+$/;
 /** ADR 0360 §4: a generator parameter target, `gen:<param>`. */
 export const GEN_TARGET = /^gen:[A-Za-z][A-Za-z0-9]*$/;
@@ -619,7 +618,7 @@ class PlaylistReader {
       const kind = r.pick(raw.kind, `${w}.kind`, ["audio", "playlist"] as const, "audio");
       let color: number | string = 1;
       if (raw.color !== undefined) {
-        if ((Number.isInteger(raw.color) && (raw.color as number) >= 1 && (raw.color as number) <= 8) || (typeof raw.color === "string" && HEX_COLOUR.test(raw.color))) color = raw.color as number | string;
+        if (isSeriesColour(raw.color)) color = raw.color;
         else r.problem(`${w}.color`, "must be a series index 1..8 or #rrggbb; using 1.");
       }
       const track: Track = {

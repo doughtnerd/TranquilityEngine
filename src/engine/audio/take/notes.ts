@@ -12,6 +12,7 @@
  */
 import { formatProblem } from "../../scene/formatHeader";
 import { IdScope, LenientReader, isRecord } from "../lenientRead";
+import { NUMBERED, uniqueName } from "../../core/uniqueName";
 import { TAKE_NOTES_FORMAT, TAKE_NOTES_SUFFIX, TAKE_SUFFIX, type TakeNotes } from "./types";
 
 /** Limits of a notes file, declared once (ADR 0306). */
@@ -110,8 +111,5 @@ export function formatTakeNotes(notes: TakeNotes): string {
 
 /** An id unused by any marker or region of `notes`, `prefix1`, `prefix2`, … */
 export function freeNoteId(notes: TakeNotes, prefix: "m" | "r"): string {
-  const used = new Set([...notes.markers.map((m) => m.id), ...notes.regions.map((g) => g.id)]);
-  let n = 1;
-  while (used.has(`${prefix}${n}`)) n++;
-  return `${prefix}${n}`;
+  return uniqueName(prefix, [...notes.markers.map((m) => m.id), ...notes.regions.map((g) => g.id)], NUMBERED);
 }

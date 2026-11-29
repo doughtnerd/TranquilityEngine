@@ -6,6 +6,7 @@
 import { allowedAt, clampEffectParam, defaultEffect, effectParamSpec, effectSpec, effectTypesAt, pluginEffectNote, registeredPluginEffects } from "../../engine/audio/effects/catalogue";
 import type { Effect, EffectLevel, EffectType } from "../../engine/audio/effects/types";
 import { formatBytes } from "../../engine/core/byteSize";
+import { NUMBERED, uniqueName } from "../../engine/core/uniqueName";
 import type { EditResult } from "../../editor/sdk/editResult";
 import type { AudioPluginDebug, AudioPluginFaultReason } from "../../plugins/audio/runtime/debugTypes";
 import { formatParam } from "./parameterRowModel";
@@ -29,8 +30,7 @@ export function effectMenu(level: EffectLevel): EffectMenuItem[] {
 
 /** The first `fx<n>` id the chain doesn't use. */
 export function nextEffectId(list: readonly Effect[]): string {
-  const used = new Set(list.map((e) => e.id));
-  for (let n = 1; ; n++) if (!used.has(`fx${n}`)) return `fx${n}`;
+  return uniqueName("fx", list.map((e) => e.id), NUMBERED);
 }
 
 const at = (list: readonly Effect[], id: string) => list.findIndex((e) => e.id === id);

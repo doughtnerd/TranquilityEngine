@@ -1,7 +1,7 @@
 // The Studio kit's field models: label scrubbing (the owner's prototype rules), the number field's typed text and
 // steps, the colour picker's colour maths and keys, and the waveform's mirrored envelope.
 import { describe, expect, it } from "vitest";
-import { hexToHsv, hsvToHex, hueKey, readHex, removeColour, saveColour, svKey } from "./colourPickerModel";
+import { hexToHsv, hsvToHex, hueKey, removeColour, saveColour, svKey } from "./colourPickerModel";
 import { numberText, parseNumber, stepNumber } from "./numberFieldModel";
 import { SCRUB_TOOLTIP, parseTimecode, scrubKind, scrubNumber, startTextScrub, textScrubValue } from "./scrubModel";
 import { envelopeRuns } from "./waveformModel";
@@ -66,13 +66,11 @@ describe("number field", () => {
 });
 
 describe("colour picker", () => {
-  it("converts hex and HSV both ways and reads typed hex leniently", () => {
+  it("converts hex and HSV both ways", () => {
     expect(hsvToHex(hexToHsv("#6aa8ff"))).toBe("#6aa8ff");
     expect(hexToHsv("#ff0000")).toEqual({ h: 0, s: 1, v: 1 });
     expect(hsvToHex({ h: 120, s: 1, v: 1 })).toBe("#00ff00");
-    expect(readHex("ABC")).toBe("#aabbcc");
-    expect(readHex(" #6AA8FF ")).toBe("#6aa8ff");
-    expect(readHex("blue")).toBeNull();
+    expect(hexToHsv("#f00f")).toEqual({ h: 0, s: 1, v: 1 });
   });
   it("moves the square and the hue strip with keys", () => {
     expect(svKey({ h: 0, s: 0.5, v: 0.5 }, "ArrowRight", false)).toEqual({ h: 0, s: 0.52, v: 0.5 });

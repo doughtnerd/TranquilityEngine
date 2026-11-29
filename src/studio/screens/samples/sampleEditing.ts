@@ -9,6 +9,7 @@ import { NOTE_NAME_PATTERN } from "../../../engine/audio/sample/noteNames";
 import type { LoopDirection, MarkerType, RangeLook, ReservedRange, SampleEdits, SampleLoop, SampleMarker, SampleNormalize } from "../../../engine/audio/sample/types";
 import { isMarkColour, MARK_NOTE_MAX } from "../../../engine/audio/markColour";
 import { isMeter } from "../../../engine/audio/meter";
+import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
 import { editedLength, inClosedGap, toSource, toView, trimOf } from "./sampleTime";
 
 export type SampleEdit = { readonly next: SampleEdits; readonly label: string } | { readonly refused: string };
@@ -48,8 +49,7 @@ const ARTICLE: Readonly<Record<MarkerType, string>> = { note: "a note", exit: "a
 
 /** A free id with `prefix` among `taken`. */
 export function freeId(prefix: string, taken: Iterable<string>): string {
-  const used = new Set(taken);
-  for (let i = 1; ; i++) if (!used.has(`${prefix}${i}`)) return `${prefix}${i}`;
+  return uniqueName(prefix, taken, NUMBERED);
 }
 
 export const isHold = (l: Pick<SampleLoop, "start" | "end">): boolean => l.end - l.start < HOLD_EPSILON;

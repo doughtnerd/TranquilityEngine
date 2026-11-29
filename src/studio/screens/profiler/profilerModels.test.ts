@@ -161,6 +161,12 @@ describe("the captures tree", () => {
     expect(captureTitle("recordings/test pc/slot 07.sporesample")).toBe("slot 07");
   });
 
+  it("orders folders and files by number, not by character", () => {
+    const tree = captureTree(["Take 10/a.sporesample", "Take 9/a.sporesample", "Take 2/a.sporesample", "c_10.sporesample", "c_9.sporesample"]);
+    expect(tree.map((n) => n.name)).toEqual(["Take 2", "Take 9", "Take 10", "c_9.sporesample", "c_10.sporesample"]);
+    expect(nextCapturePath(["recordings/CAPTURE_01.sporesample"])).toBe("recordings/capture_02.sporesample");
+  });
+
   it("searches by path, names the next free capture and refuses other files", () => {
     expect(searchCaptures(files, "PC slot")).toEqual(["recordings/test pc/slot 07.sporesample"]);
     expect(searchCaptures(files, "boom")).toEqual([]);

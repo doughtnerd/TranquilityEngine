@@ -2,6 +2,7 @@
 // (`*.sample.json`) by folder, the search's flat list with paths, the meta line and the file chip of a row, deleting a
 // folder by moving what's in it up, and the playlists that use a sample ("Used by", the Delete prompt). Pure: the view
 // passes the project's paths and parsed files.
+import { naturalOrder } from "../../../engine/core/naturalOrder";
 import { isDerivedSamplePath } from "../../../engine/audio/sample/format";
 import { meterParts } from "../../../engine/audio/meter";
 import type { DerivedSampleAsset, SampleEdits, SampleKind } from "../../../engine/audio/sample/types";
@@ -38,7 +39,6 @@ export interface LibraryFolder {
  * in), sorted by name; samples sorted naturally.
  */
 export function libraryTree(files: readonly string[], folders: readonly string[]): LibraryFolder {
-  const natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
   // By name without the extension, so a fork ("door_fork") sorts after what it came from ("door.wav").
   const stem = (p: string) => (isDerivedSamplePath(p) ? sampleName(p) : nameOf(p).replace(/\.[^.]+$/, ""));
   const samples = files.filter(isSamplePath);
@@ -53,8 +53,8 @@ export function libraryTree(files: readonly string[], folders: readonly string[]
   const make = (path: string): LibraryFolder => ({
     path,
     name: path === "" ? "" : nameOf(path),
-    folders: [...keep].filter((f) => folderOf(f) === path).sort(natural.compare).map(make),
-    samples: samples.filter((s) => folderOf(s) === path).sort((a, b) => natural.compare(stem(a), stem(b)) || natural.compare(nameOf(a), nameOf(b))),
+    folders: [...keep].filter((f) => folderOf(f) === path).sort(naturalOrder).map(make),
+    samples: samples.filter((s) => folderOf(s) === path).sort((a, b) => naturalOrder(stem(a), stem(b)) || naturalOrder(nameOf(a), nameOf(b))),
   });
   return make("");
 }
