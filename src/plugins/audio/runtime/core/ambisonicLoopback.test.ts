@@ -16,7 +16,7 @@ import { createDecoderClient, type WorkerLike } from "../decoder/decoderClient";
 import { createDecoderHandler } from "../decoder/handler";
 import type { DecoderRequest } from "../decoder/protocol";
 import hash from "../wasm/hash.json";
-import { ambisonicImportGain, ambisonicStreamsByDefault } from "./clipRegistry";
+import { ambisonicImportGain, ambisonicStreamsByDefault } from "./ambisonicClips";
 import { ListenerFrame } from "./spatial";
 import type { World } from "../../../../engine/core/World";
 import type { GameObject } from "../../../../engine/core/GameObject";

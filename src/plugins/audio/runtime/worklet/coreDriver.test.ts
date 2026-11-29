@@ -25,7 +25,8 @@ import {
   type StatusBlock,
 } from "../wire.generated";
 import { CLIP_BYTES_PER_QUANTUM, CoreDriver, CORE_ABI_MAJOR, instantiateCore, type CoreExports, type CoreInstance, type CorePreset } from "./coreDriver";
-import { askCoreMemory, clipChunkBytes, clipSampleBytes, MEMORY_INITIAL_PAGES, openCore, zoneKernelBlobBytes } from "./coreMemory";
+import { askCoreMemory, MEMORY_INITIAL_PAGES, openCore, zoneKernelBlobBytes } from "./coreMemory";
+import { clipChunkBytes, clipSampleBytes } from "../core/clipBytes";
 import { EffectGlue } from "./effectGlue";
 import { UnderrunProbe } from "./underrunProbe";
 

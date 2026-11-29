@@ -5,6 +5,7 @@
 // clip (hidden ones flagged) and the chips (loop activation, parameter binding, FX count, the playlist it picks, the
 // "follows" warning). Pure.
 import type { Clip, LoopBehaviour, SequenceSettings } from "../../../../engine/audio/playlist/types";
+import { withLoopOverride } from "../../../../engine/audio/playlist/loopBehaviour";
 import { clipLength, type SourceFacts, type SourceLoop, type SourceOf } from "./sequenceModel";
 
 /** A loop as this clip plays it. */
@@ -17,14 +18,8 @@ export interface ClipLoop extends SourceLoop {
 export function clipLoops(c: Clip, src: SourceFacts | null): ClipLoop[] {
   return (src?.loops ?? []).map((l) => {
     const o = c.loops[l.id];
-    if (!o) return { ...l, overridden: false };
-    const merged: SourceLoop = { ...l, ...stripUndefined(o) } as SourceLoop;
-    return { ...merged, overridden: true };
+    return { ...withLoopOverride(l, o), overridden: o !== undefined };
   });
-}
-
-function stripUndefined<T extends object>(o: T): Partial<T> {
-  return Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as Partial<T>;
 }
 
 /** Where the clip starts in the sample's file time. */
