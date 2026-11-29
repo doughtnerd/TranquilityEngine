@@ -6,7 +6,7 @@
 import type { ComponentChildren } from "preact";
 import { TextField } from "../widgets/settingsControls";
 import { isLabelled, type ParameterDef } from "../../engine/audio/parameters";
-import type { EditResult } from "./editResult";
+import type { EditResult } from "../editResult";
 import type { ParameterKind, ParameterList } from "./parameterList";
 import "./parameters.css";
 import { EmptyState } from "../widgets/EmptyState";

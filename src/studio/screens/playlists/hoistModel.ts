@@ -4,7 +4,7 @@
 import { effectSpec } from "../../../engine/audio/effects/catalogue";
 import type { Effect } from "../../../engine/audio/effects/types";
 import type { PlaylistBody } from "../../../engine/audio/playlist/types";
-import { accept, refuse, type EditResult } from "../../../editor/sdk/editResult";
+import { accept, refuse, type EditResult } from "../../../editor/editResult";
 import { nextEffectId } from "../../components/effectChainModel";
 import { deepEqual } from "../../../engine/core/deepEqual";
 

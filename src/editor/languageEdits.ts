@@ -1,5 +1,5 @@
 // The edits of `project.json`'s `languages` section (ADR 0354 §1, 0356 §1/§3, 0357 §2), one copy for every app that
-// edits it: the editor's Project Settings > Languages (through the settings draft, `languagesSettingsModel.ts`)
+// edits it: the editor's Project Settings > Languages (through the settings draft, `ui/settings/languagesSettingsModel.ts`)
 // and the Studio's Dialogue > Languages tab (straight on the section, while no editor holds the project). Each edit is
 // refused or next (0313) on a `LanguageSettings`, so both apps keep the same rules: one language must ship, the start
 // language must ship, the reference and start languages can't be removed, and the reference can't change while string
@@ -7,8 +7,8 @@
 import {
   canonicalLanguageCode, defaultDirection, LANGUAGE_LIMITS, languageDef, languageOf,
   type LanguageDef, type LanguageSettings, type TextDirection, type VoiceMode,
-} from "../../../engine/localisation/languages";
-import { accept, mapEdit, refuse, type EditResult } from "../../sdk/editResult";
+} from "../engine/localisation/languages";
+import { accept, mapEdit, refuse, type EditResult } from "./editResult";
 
 type Edit = EditResult<LanguageSettings>;
 

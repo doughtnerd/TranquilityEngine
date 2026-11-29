@@ -3,7 +3,7 @@
 // re-run against the document's sequence when it lands. Tap tempo goes through it too. Pure: the caller gives the
 // sequence and where edits and notes go.
 import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
-import { accept, type EditResult } from "../../../../editor/sdk/editResult";
+import { accept, type EditResult } from "../../../../editor/editResult";
 import { setTempo } from "./sequenceEdits";
 import { keepTaps, tapTempo } from "./sequenceGrid";
 import { onSequence, type BodyEdit, type SeqEdit } from "./sequenceModel";

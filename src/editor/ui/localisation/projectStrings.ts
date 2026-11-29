@@ -7,7 +7,7 @@ import { stringsPathKind } from "../../../engine/localisation/strings/format";
 import { readAsset } from "../../assetDocuments";
 import type { EditorProject } from "../../projects";
 import { exchangeProjectOf } from "./localisationData";
-import { STRINGS_KIND, type StringsFile } from "./stringsKind";
+import { STRINGS_KIND, type StringsFile } from "../../stringsKind";
 
 /** The project's languages (`project.json`'s `languages`, English only when absent). */
 export const languagesOf = (project: EditorProject): LanguageSettings => parseLanguages(project.settings.languages).languages;

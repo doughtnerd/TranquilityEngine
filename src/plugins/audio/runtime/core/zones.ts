@@ -43,6 +43,7 @@ import { SpatialViewFlag, type ListenerFrame, type SpatialVoiceView } from "./sp
 import type { VoiceFx } from "./voiceFx";
 import { makeZoneVolume, normalizeWeights, outsideDistance, sendCurveGain, ZONE_SHAPE_BOX, ZONE_SHAPE_SPHERE, zoneSend, zoneVolumeFromMatrix, zoneWeight, type ZoneVolume } from "./zoneWeights";
 import { evalCurve } from "../../../../engine/core/curve";
+import { zoneConfigBytes } from "./recordBytes";
 
 /** @internal [API §3.2]: live zones per World before extras go inert. */
 export const MAX_ZONES_PER_WORLD = 64;
@@ -286,7 +287,7 @@ export class ZoneManager {
     const n = this.config.length;
     const slots = this.config;
     const shared = this.shared;
-    b.record(24 + 16 * n, (view, off) => writeZoneConfig(view, off, { voiceId: 0, frameOffset: ASAP, sharedReturnGain: shared, rampFrames: 0, slots }));
+    b.record(zoneConfigBytes(n), (view, off) => writeZoneConfig(view, off, { voiceId: 0, frameOffset: ASAP, sharedReturnGain: shared, rampFrames: 0, slots }));
     this.remember();
   }
 

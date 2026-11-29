@@ -851,6 +851,19 @@ describe("paint on Babylon GUI (ADR 0422 wave 2)", () => {
     expect([rect.cornerRadiusX, rect.cornerRadiusY, rect.cornerRadiusZ, rect.cornerRadiusW]).toEqual([8, 8, 8, 8]);
   });
 
+  it("draws an input field moved to another canvas at that canvas's scale (ADR 0527)", () => {
+    const a = node("A", null, UICanvas);
+    const b = node("B", null, UICanvas);
+    const field = node("F", a.node, UIInputField, { boxShadowColor: new Color(0, 0, 0, 0.5), boxShadowOffsetX: 2, boxShadowOffsetY: 4, boxShadowBlur: 6 });
+    const core = new FakeCore();
+    core.set([canvasInfo(a), canvasInfo(b, { scale: 3 })], [[field, a]]);
+    sync(core);
+    core.set([canvasInfo(a), canvasInfo(b, { scale: 3 })], [[field, b]]);
+    sync(core);
+    const rect = byName(ui.screen.rootContainer.children.find((c) => c.name === "myco.canvas.B") as Container, "F") as Rectangle;
+    expect([rect.shadowOffsetX, rect.shadowOffsetY, rect.shadowBlur]).toEqual([6, 12, 18]);
+  });
+
   it("casts a box-shadow from the background, in UI pixels scaled with the canvas, and takes it away", () => {
     const { rect, panel, core } = painted({ boxShadowColor: new Color(0, 0, 0, 0.5), boxShadowOffsetX: 2, boxShadowOffsetY: 4, boxShadowBlur: 6 }, { scale: 2, pixelRatio: 1.5 });
     expect(rect.shadowColor).toBe("rgba(0, 0, 0, 0.5)");

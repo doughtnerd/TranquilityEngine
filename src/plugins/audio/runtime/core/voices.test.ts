@@ -10,7 +10,8 @@ import type { PlayArgs } from "./commandWriter";
 import { Selection } from "./selection";
 import { Presence } from "./presence";
 import { VoiceReason, VoiceState, VoiceTable } from "./voiceTable";
-import { CoreVoices, dryGainBeforeStem, effectiveDryGain, effectivePitch, reportedGain, type CoreVoicesHost } from "./voices";
+import { CoreVoices, type CoreVoicesHost } from "./voices";
+import { dryGainBeforeStem, effectiveDryGain, effectivePitch, reportedGain } from "./voiceViews";
 
 type Rec = { op: string; id: number; mask?: number; gain?: number; pitch?: number; at?: number; mixed?: boolean; ramp?: number };
 

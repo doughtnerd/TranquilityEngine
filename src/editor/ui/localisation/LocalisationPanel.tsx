@@ -27,7 +27,7 @@ import { currentProject, docVersion, openScene, status } from "../../state";
 import { loadSvelteParser, svelteParserLoaded } from "../../uiEdit/svelteText";
 import { fitTargets, unkeyedTextOf, type SizeOf } from "../../uiViewStrings";
 import { Panel, usePanelState } from "../../widgets/panel/Panel";
-import type { EditResult } from "../../sdk/editResult";
+import type { EditResult } from "../../editResult";
 import { exportFiles, importPreviewOf, importWrites } from "./exchangeModel";
 import { ExchangeView, type ExportChoice } from "./ExchangeView";
 import { exchangeProjectOf, studioOwnedTables, tableAccess } from "./localisationData";
@@ -35,7 +35,7 @@ import { localisationReport } from "./reportModel";
 import { refreshStudioLock, studioLock } from "./studioLock";
 import { fitCheck, type FitMeasure, type FitResult } from "../../textFit";
 import { ReportView } from "./ReportView";
-import { STRINGS_KIND, stringsFormat, type StringsFile } from "./stringsKind";
+import { STRINGS_KIND, stringsFormat, type StringsFile } from "../../stringsKind";
 import {
   addKey, ALL_STRINGS, deleteKey, duplicateKey, filterRows, renameKey, setMaxLength, setNotes, setReferenceText, setReviewed, setTranslation, stringRows,
   type KeyChange, type StringsQuery,

@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { CoreLink, type LinkPort } from "../core/context";
+import { CoreLink, type LinkPort } from "../core/coreLink";
 import {
   CLIP_BEGIN_FIXED_END,
   CLIP_CHUNK_FIXED_END,

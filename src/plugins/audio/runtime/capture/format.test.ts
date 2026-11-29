@@ -1,13 +1,14 @@
 // ADR 0171/0172 (Rc1; api-and-models §5.1-§5.4): the header and every record codec round-trip; the header refuses in
 // §5.1's order. The fuzz and bombs are format.fuzz.test.ts (L-Rc1a); the vectors format.vectors.test.ts (L-Rc1c).
 import { describe, expect, it } from "vitest";
+import { utf8PrefixString } from "../../../../engine/core/byteCursor";
 import { MIX_OP_NAMES, OP_CLASSES } from "../../../../engine/audio/mixOps";
 import { CORE_ABI_MAJOR } from "../worklet/coreDriver";
 import { CORE_ABI_VERSION, SCHEMA_HASH } from "../wire.generated";
 import { CaptureError, type CaptureErrorCode } from "./captureError";
 import { assembleCapture } from "./assemble";
 import {
-  CAPTURE_ABI_VERSION, CAPTURE_FORMAT_MINOR, CAPTURE_HEADER_BYTES, CAPTURE_MIXOP_CLASSES, CAPTURE_MIXOP_CODES, RecordType, cutUtf8,
+  CAPTURE_ABI_VERSION, CAPTURE_FORMAT_MINOR, CAPTURE_HEADER_BYTES, CAPTURE_MIXOP_CLASSES, CAPTURE_MIXOP_CODES, RecordType,
   decodeCaptureMeta, decodeEpoch, decodeEvent, decodeGap, decodeIndex, decodeMarker, decodeMixOpRecord, decodeNames,
   encodeCaptureMeta, encodeEpoch, encodeEvent, encodeGap, encodeIndex, encodeMarker, encodeMixOpRecord, encodeNames, eventBytes,
   indexBytes, markerBytes, mixOpBytes, namesBytes, readCaptureHeader, readRecordHead, splitCaptureRecords, writeRecordHead,
@@ -185,7 +186,7 @@ describe("META (§5.2)", () => {
     const m = decodeCaptureMeta(new TextEncoder().encode(JSON.stringify({ project: {}, device: { preset: 1, sampleRate: 48000 }, names: { clips: { 0: long } } })));
     const cut = m.names.clips.get(0)!;
     expect(new TextEncoder().encode(cut).byteLength).toBe(256);
-    expect(cut).toBe(cutUtf8(long, 256));
+    expect(cut).toBe(utf8PrefixString(long, 256));
   });
   it("ADR 0348: a replay capture's replayOf round-trips; absent or malformed it reads as null, never a refusal", () => {
     expect(decodeCaptureMeta(encodeCaptureMeta(SAMPLE_META)).replayOf).toBeNull();

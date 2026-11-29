@@ -103,6 +103,7 @@ export * as shapeKit3d from "../shapeKit3d";
 // Point editing for polygons (ADR 0439): handles, hit tests and what a press does, shared by outline and collision editors.
 export { hitHandle, insidePolygon, pointHandles, pointIndex, pressPoints, type PointPress, type V2 } from "../polygonEdit";
 // One refused-or-next result and the one place it is applied (ADR 0307, 0313); one parameter list and its cards (ADR 0304).
-export { accept, refuse, refusalOf, mapEdit, placeEdit, applyEdit, applyToDocument, applyToSettings, type EditResult } from "./editResult";
+export { accept, refuse, refusalOf, mapEdit, placeEdit, type EditResult } from "../editResult";
+export { applyEdit, applyToDocument, applyToSettings } from "./editResult";
 export { parameterList, type ParameterHolder, type ParameterKind, type ParameterList, type ParameterRangePatch } from "./parameterList";
 export { ParameterCards } from "./ParameterCard";

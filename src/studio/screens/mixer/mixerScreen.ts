@@ -8,6 +8,7 @@
 // deps); the screen's `index.tsx` makes the real one over the open project.
 import { computed, effect, signal, type ReadonlySignal, type Signal } from "@preact/signals";
 import type { AudioProject } from "../../../engine/audio/project/types";
+import { parameterGameValue } from "../../../engine/audio/parameters";
 import { addBus, addReturn, addVca, deleteItem, kindOf, masterOf, planDelete, renameItem, type EditResult } from "./busTree";
 import { createLiveMix, type LiveMix, type LiveMixHost, type LiveOrigin } from "./liveMix";
 import { labelOn } from "./mixEdits";
@@ -383,10 +384,7 @@ export function createMixerSession(deps: MixerDeps): MixerSession {
       else next[name] = value;
       session.testValues.value = next;
       const def = project.peek().parameters.find((p) => p.name === name);
-      if (def && deps.setParameter) {
-        if ("labels" in def) deps.setParameter(name, def.labels[Math.round(value ?? Math.max(0, def.labels.indexOf(def.default)))] ?? def.default);
-        else deps.setParameter(name, value ?? def.default);
-      }
+      if (def && deps.setParameter) deps.setParameter(name, parameterGameValue(def, value ?? undefined));
     },
     togglePin(name) {
       const next = togglePin(pins.peek(), name);

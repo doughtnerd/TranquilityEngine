@@ -17,7 +17,8 @@ import { contentAttributesOf } from "./hostMarkup";
 import { applyPseudoElementStyles, generatesContent } from "./hostPseudoElements";
 import { noteHostChange, registerElement } from "./hostRegistry";
 import { lastSheets } from "./hostStyles";
-import { animatedFieldsOf, defaultOf, passesOnSame, sameValue, type ComponentClass } from "./hostValues";
+import { sameValue } from "../document/valueIdentity";
+import { animatedFieldsOf, defaultOf, passesOnSame, type ComponentClass } from "./hostValues";
 import { warn } from "./hostWarnings";
 import type { UIHostTree } from "./hostTree";
 

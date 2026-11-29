@@ -11,7 +11,7 @@ import { BusIndex } from "./busIndex";
 import type { ClockMap } from "./clock";
 import type { WarnOnce } from "./codecs";
 import type { CommandWriter } from "./commandWriter";
-import type { CoreLink } from "./context";
+import type { CoreLink } from "./coreLink";
 import type { CoreAutomation } from "./coreAutomation";
 import { CoreLoudness } from "./coreLoudness";
 import { fxStarvedOwnerName } from "./debug";
@@ -22,7 +22,7 @@ import type { StatusMirror } from "./mirror";
 import { Presence, type PresenceHost } from "./presence";
 import type { CoreSession } from "./session";
 import { StructuralDip } from "./structuralDip";
-import { VoiceState, type VoiceTable } from "./voiceTable";
+import { isOnCore, type VoiceTable } from "./voiceTable";
 
 /** ADR 0171 (K0): the core mix that last registered its clock and op target on each mixer. */
 const mixerOwners = new WeakMap<Mixer, CoreMix>();
@@ -115,10 +115,7 @@ export class CoreMix {
       mirror: host.mirror,
       table: host.table,
       presence: this.presence,
-      onCore: (i) => {
-        const s = host.table.state[i]!;
-        return s === VoiceState.PLAYING || s === VoiceState.VIRTUAL;
-      },
+      onCore: (i) => isOnCore(host.table.state[i]!),
       applyMix: (buses) => host.applyMix(buses),
       busesReset: () => session.busesReset(),
       moveVoice: (i, to) => host.moveVoice(i, to),

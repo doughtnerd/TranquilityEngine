@@ -4,9 +4,8 @@
 // The loopback half, where the mode change really rebuilds and the music re-enters aligned, is `rhythmModeLoopback.test.ts`.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultAudioSettings, type AudioSettings } from "../../../../engine/audio/settings";
-import {
-  AudioHost, CoreLink, presetFromSettings, type ContextParts, type LinkPort,
-} from "./context";
+import { AudioHost, presetFromSettings, type ContextParts } from "./context";
+import { CoreLink, type LinkPort } from "./coreLink";
 /** The host's timings (context.ts): latency evidence counts for 10 s; a mode rebuild waits 1 s, a failed one retries after 5 s. */
 const LATENCY_EVIDENCE_WINDOW_MS = 10_000;
 const MODE_REBUILD_INTERVAL_MS = 1_000;

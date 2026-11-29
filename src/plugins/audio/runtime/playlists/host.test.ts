@@ -79,6 +79,22 @@ describe("instance groups (E3.10)", () => {
     expect(fake.voices.at(-2)!.volume).toBeCloseTo(0.2);
   });
 
+  it("ADR 0524: a stopped instance's handle sets no parameter, so it can't reach the newer instance that took its group", async () => {
+    await kit.boot({ [P]: speed() });
+    const old = Audio.play(P, { parameters: { Speed: 8 } });
+    const g = fake.plays[0]!.group;
+    for (let i = 1; i < 1024; i++) Audio.play(P); // every group used once
+    old.stop(0); // its group is free again
+    Audio.play(P, { parameters: { Speed: 2 } });
+    expect(fake.plays.at(-1)!.group).toBe(g);
+    frame();
+    expect(fake.voices.at(-1)!.volume).toBeCloseTo(0.2);
+    old.setParameter("Speed", 10); // the stale handle
+    frame();
+    expect(fake.voices.at(-1)!.volume).toBeCloseTo(0.2);
+    expect(old.getParameter("Speed")).toBe(8); // it reads the value it stopped with
+  });
+
   it("1,025 live instances still warn once", async () => {
     await kit.boot({ [P]: pla("clip", [sample("a.wav")]) });
     for (let i = 0; i < 1025; i++) Audio.play(P);

@@ -13,7 +13,7 @@ import { isRecord } from "../../../engine/core/lenientRead";
 import { emptyStringTable, parseStringTable, stringsPathKind, type StringTable } from "../../../engine/localisation/strings/format";
 import { parseTranslation, type TranslationFile } from "../../../engine/localisation/strings/translation";
 import type { ExchangeProject, ExchangeTable } from "../../../engine/localisation/exchange/model";
-import type { StringsFile } from "./stringsKind";
+import type { StringsFile } from "../../stringsKind";
 
 const isStringsFile = (v: unknown): v is StringsFile => isRecord(v) && (v.kind === "table" || v.kind === "translation") && ("table" in v || "translation" in v);
 

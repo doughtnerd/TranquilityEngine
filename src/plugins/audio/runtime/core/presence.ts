@@ -24,12 +24,13 @@
 // never uses this: it keeps main's presence computation (`mixer.ts`).
 import type { Mixer } from "../../../../engine/audio/mixer";
 import type { DuckingRule } from "../../../../engine/audio/settings";
-import { ASAP, DUCK_FLAG_LEVEL, DUCK_FLAG_RMS, MAX_DUCK_RULES, MAX_LEVEL_RULES, writeBusDuck, writeBusPresence, type BusDuckRules } from "../wire.generated";
+import { ASAP, DUCK_FLAG_LEVEL, DUCK_FLAG_RMS, MAX_DUCK_RULES, MAX_LEVEL_RULES, writeBusDuck, writeBusPresence, type BusDuckRules, BUS_PRESENCE_FIXED_END } from "../wire.generated";
 import type { ClockMap } from "./clock";
 import type { BusIndex } from "./busIndex";
 import type { CommandWriter } from "./commandWriter";
 import type { ReplayBuilder } from "./replay";
 import { VoiceState, type VoiceTable } from "./voiceTable";
+import { busDuckBytes } from "./recordBytes";
 
 /** Bits in a presence mask (`BUS_PRESENCE`'s `u32`): slots past it never trigger. */
 const MASK_BITS = 32;
@@ -143,11 +144,11 @@ export class Presence {
   replay(out: ReplayBuilder): void {
     if (!this.host) return;
     const rules = this.rules;
-    out.record(16 + 24 * rules.length, (view, off) => writeBusDuck(view, off, { voiceId: 0, frameOffset: ASAP, rules }));
+    out.record(busDuckBytes(rules.length), (view, off) => writeBusDuck(view, off, { voiceId: 0, frameOffset: ASAP, rules }));
     // Every counted voice, waiting ones included: the new core's frames are not the old one's.
     this.pendLen = 0;
     const mask = this.maskAt(Infinity);
-    out.record(16, (view, off) => writeBusPresence(view, off, { voiceId: 0, frameOffset: ASAP, mask }));
+    out.record(BUS_PRESENCE_FIXED_END, (view, off) => writeBusPresence(view, off, { voiceId: 0, frameOffset: ASAP, mask }));
   }
 
   /** The presence mask now and at every frame after the waiting changes (bit b while bus b counts a voice). */

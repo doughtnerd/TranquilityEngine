@@ -16,7 +16,7 @@ import { choicesFor, fieldTitle, itemField } from "../fieldValues";
 import { FIELD_KINDS, fieldKind, noNodeRefs, type FieldKind, type FieldKindName } from "../fields/kinds";
 import { MIXED, NumberInput } from "../widgets/NumberInput";
 import { hexWithAlpha } from "../colorMath";
-import { RotationField } from "../fields/RotationField";
+import { RotationField } from "./RotationField";
 import { fieldAdornments, type FieldChoicesContribution } from "../contributions";
 import { currentProject, status } from "../state";
 import { AssetPicker } from "../assetPicker";

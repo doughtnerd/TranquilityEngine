@@ -12,7 +12,7 @@ import { languagesToJson, parseLanguages } from "../../../engine/localisation/la
 import { formatStringTable } from "../../../engine/localisation/strings/format";
 import { findLine } from "./dialogueData";
 import { FIXTURE_LANGUAGES, fixtureStrings, fixtureTable, FR_PATH, STRINGS_PATH, TABLE_PATH } from "./dialogueFixture";
-import { addLanguage } from "../../../editor/ui/settings/languageEdits";
+import { addLanguage } from "../../../editor/languageEdits";
 import { applyDocEdit, commitTo, dialogueData, LINES_KIND, openDoc, PROJECT_FILE, PROJECT_FILE_KIND, TRANSLATION_KIND } from "./dialogueProject";
 import { setSpeaker, textEdit } from "./linesModel";
 

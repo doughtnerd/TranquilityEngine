@@ -1,7 +1,7 @@
 // Little-endian byte cursors for small binary record codecs: `ByteOut` writes into a buffer that grows, `ByteIn` reads
 // untrusted bytes and throws `ByteReadError` (never misreads) when a field runs past the end or a string is too long or
 // isn't UTF-8. Strings are a u16 byte length then UTF-8, cut on a code-point boundary to the codec's cap when written
-// (`utf8Prefix`). Pure; no engine state.
+// (`utf8Prefix`; `utf8PrefixString` is the same cut for a string, ADR 0524). Pure; no engine state.
 
 const enc = new TextEncoder();
 const fatal = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
@@ -9,10 +9,20 @@ const fatal = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
 /** UTF-8 of `s` cut to at most `maxBytes` bytes on a code-point boundary (never half a character). */
 export function utf8Prefix(s: string, maxBytes: number): Uint8Array {
   const b = enc.encode(s);
-  if (b.byteLength <= maxBytes) return b;
+  return b.byteLength <= maxBytes ? b : b.subarray(0, codePointCut(b, maxBytes));
+}
+
+/** `s` cut to at most `maxBytes` bytes of UTF-8 on a code-point boundary, as a string: `s` itself when it fits. */
+export function utf8PrefixString(s: string, maxBytes: number): string {
+  const b = enc.encode(s);
+  return b.byteLength <= maxBytes ? s : fatal.decode(b.subarray(0, codePointCut(b, maxBytes)));
+}
+
+/** The longest length at most `maxBytes` that ends `b` (valid UTF-8, longer than that) between two code points. */
+function codePointCut(b: Uint8Array, maxBytes: number): number {
   let end = maxBytes;
   while (end > 0 && (b[end]! & 0xc0) === 0x80) end--;
-  return b.subarray(0, end);
+  return end;
 }
 
 /** Bytes that don't read back as the record they should be; a codec also throws it for its own checks. */

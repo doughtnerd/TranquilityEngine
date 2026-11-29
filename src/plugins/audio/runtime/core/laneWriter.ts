@@ -37,6 +37,7 @@ import {
   LANE_SNAPSHOT,
   packRampShape,
   writeBusRamp,
+  BUS_RAMP_FIXED_END,
 } from "../wire.generated";
 import { MAX_BUSES } from "../../../../engine/audio/settings";
 import type { CommandWriter } from "./commandWriter";
@@ -318,7 +319,7 @@ export class LaneWriter {
     const now = mixer.time;
     const rate = this.host.clockMap.sampleRate;
     const step = (b: number, lane: number, mask: number, gain: number, lpHz: number, frames: number, db = false) =>
-      out.record(32, (view, off) => writeBusRamp(view, off, { voiceId: b, frameOffset: ASAP, lane, mask, gain, lpHz, frames, shape: db ? DECIBEL : LINEAR }));
+      out.record(BUS_RAMP_FIXED_END, (view, off) => writeBusRamp(view, off, { voiceId: b, frameOffset: ASAP, lane, mask, gain, lpHz, frames, shape: db ? DECIBEL : LINEAR }));
     const remaining = (r: Readonly<Ramp>) => (r.seconds > 0 && r.from !== r.to ? Math.round((r.start + r.seconds - now) * rate) : 0);
     // Ma2: each removed bus still holding its slot (a tombstone), then the live buses by slot. A tombstone sends only its
     // dip lane, at its end state (0), since a silent root carries nothing else. G7c: the mixer holds a tombstone's state

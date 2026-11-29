@@ -183,7 +183,7 @@ export class CoreSpatial {
   /** H3, ADR 0162 C1: SET_PARAMS `flags` for slot `i`'s panner kind (0 equal-power, 1 HRTF, 2 bed). */
   private sendPanner(i: number, kind: PannerKindCode): void {
     const t = this.host.table;
-    this.host.writer.setPanner(((t.gen[i]! << 16) | i) >>> 0, kind);
+    this.host.writer.setPanner(t.idAt(i), kind);
     // A voice on the bed takes its sharing chain's snapshot low-pass; one leaving it drops it.
     if (kind === PannerKind.BED || this.beds.slotCount > 0) this.voiceFx.setLowpass(i, LowpassBy.SNAPSHOT, kind === PannerKind.BED ? this.beds.chainLowpass[t.bus[i]!]! : BUS_LP_OFF_HZ);
   }

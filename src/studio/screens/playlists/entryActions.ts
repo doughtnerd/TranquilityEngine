@@ -8,7 +8,7 @@ import { SEPARATOR, type MenuEntry } from "../../../editor/widgets/ContextMenu";
 import { status } from "../../../editor/state";
 import { effectSpec } from "../../../engine/audio/effects/catalogue";
 import type { PlaylistBody } from "../../../engine/audio/playlist/types";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import type { EditResult } from "../../../editor/editResult";
 import { toasts } from "../../shell/studioServices";
 import { copiedCurves, pasteRefusal } from "./curveClipboard";
 import { openCurveEditor, openWeightCurveEditor } from "./curveEditorAdapter";

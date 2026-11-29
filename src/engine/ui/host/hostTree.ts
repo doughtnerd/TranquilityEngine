@@ -22,6 +22,18 @@ import { UIHostStyler } from "./hostStyler";
 import { hostSheets, lastSheets } from "./hostStyles";
 
 /** ADR 0432: a canvas's reference resolution, what viewport lengths resolve against before its first layout. */
+/** The same attributes with the same values, in the same order (the order an inline style's declarations cascade in). */
+function sameAttributes(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a === b) return true;
+  if (a.size !== b.size) return false;
+  const bs = b.entries();
+  for (const [k, v] of a) {
+    const [l, w] = bs.next().value!;
+    if (k !== l || v !== w) return false;
+  }
+  return true;
+}
+
 function referenceSize(canvas: UIComponentType): UIMediaEnvironment {
   const r = (canvas as UICanvas).referenceResolution;
   return { width: r.x, height: r.y };
@@ -109,10 +121,13 @@ export class UIHostTree {
 
   /**
    * Replace an element's attributes (all of them, as the renderer now has them, and `written` as in `create`); restyled
-   * in this frame's late sync, with its siblings when the styles have sibling or structural selectors.
+   * in this frame's late sync, with its siblings when the styles have sibling or structural selectors. ADR 0522: the same
+   * attributes again change nothing (renderers write an element's whole set when one style property or class is set,
+   * often to the value it has), as setting an attribute to its value restyles nothing in the DOM.
    */
   setAttributes(el: UIHostElement, attributes: ReadonlyMap<string, string>, written?: ReadonlyMap<string, string>): void {
     if (!el._alive) return;
+    if (sameAttributes(el._attributes, attributes) && sameAttributes(el._written, written ?? attributes)) return;
     this.applyAttributes(el, attributes, written);
     this.styler.restyleLater(lastSheets().structure && el._parent ? el._parent : el);
     this.styler.hasChanged(el);

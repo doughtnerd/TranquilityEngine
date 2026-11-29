@@ -6,7 +6,7 @@ import { wouldContain } from "../../../../engine/audio/playlist/references";
 import { withoutAudioExtension } from "../../../../engine/audio/audioFiles";
 import type { Automation, Clip, PlaylistBody, SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
 import { isMeter } from "../../../../engine/audio/meter";
-import { accept, refuse, type EditResult } from "../../../../editor/sdk/editResult";
+import { accept, refuse, type EditResult } from "../../../../editor/editResult";
 import { clipPlan, clipToSource } from "./clipGeometry";
 import { cutCurve } from "./curveCut";
 import {

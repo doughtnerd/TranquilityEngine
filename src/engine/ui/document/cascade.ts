@@ -18,7 +18,8 @@ import type { UIRelativeUnits } from "./cssMath";
 import { computeVariables, isVariable, prepareValue, substituteVars, unitsOf, UNITS_KEY, type UIElementUnits } from "./declaredValue";
 import { matchMediaQueries } from "./mediaQuery";
 import { parseContent } from "./contentValue";
-import { cloneValue, convertValue, fieldsOf, parseFieldNumber } from "./fieldValues";
+import { convertValue, fieldsOf, parseFieldNumber } from "./fieldValues";
+import { cloneValue } from "./valueIdentity";
 import { attributeField, propertyField } from "./propertyNames";
 import { compareSpecificity, matchSelector } from "./selectorMatch";
 import { declaredFields, isKnownProperty, isTypedShorthand, longhandsOf, shorthandApplies } from "./shorthands";
@@ -27,9 +28,10 @@ import type { Declaration, ResolvedValue, ResolveStyle, StyleRule, StyleTarget, 
 export { UI_TAGS, PSEUDO, PSEUDO_ELEMENTS, matchSelector, selectorSpecificity, isKnownTag, groupSpecificity, type SelectorGroup } from "./selectorMatch";
 export { pseudoElementsUsed, usesStructure, usesMedia, usesPseudo, hasUse, couldAnchorHas, usesViewportUnits, usesLang, type UIHasUse } from "./sheetUse";
 export { parseColor } from "./cssColor";
-export { convertValue, fieldsOf, cloneValue } from "./fieldValues";
+export { convertValue, fieldsOf } from "./fieldValues";
+export { cloneValue } from "./valueIdentity";
 export { camelCase, propertyField, attributeField, referenceField } from "./propertyNames";
-export { substituteVars, UNITS_KEY, unitsOf, withElementUnits, type UIElementUnits } from "./declaredValue";
+export { UNITS_KEY, unitsOf, prepareElementValue, type UIElementUnits } from "./declaredValue";
 export { isPaintShorthand, expandPaintShorthand, backdropField, BACKDROP_FIELDS } from "./shorthands";
 export { TRANSITION_KEY, ANIMATION_KEY, isAnimationProperty, transitionFields, keyframeTracks, keyframeValues, type UIKeyframeStop } from "./animationCascade";
 

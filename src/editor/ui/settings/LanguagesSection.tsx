@@ -12,13 +12,13 @@ import { showPanel } from "../../layout/store";
 import { Chip } from "../../widgets/Chip";
 import { ProblemList, TextField } from "../../widgets/settingsControls";
 import { SegmentedControl } from "../../widgets/SegmentedControl";
-import { refusalOf, type EditResult } from "../../sdk/editResult";
+import { refusalOf, type EditResult } from "../../editResult";
 import {
   addFont, addLanguage, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,
   setDirection, setLanguageCode, setLanguageFallback, setLanguageVoice, setProjectFallback, setReference, setRemember, setShip,
   setUseSystemLanguage, setVoiceMode,
 } from "./languagesSettingsModel";
-import { codesOf, fontFiles } from "./languageEdits";
+import { codesOf, fontFiles } from "../../languageEdits";
 import "./settingsSections.css";
 
 /** What the section needs: the Project panel's section props, minus what it doesn't read. */

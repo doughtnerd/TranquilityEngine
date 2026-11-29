@@ -20,7 +20,7 @@ import {
   type StatusBlock,
   type StatusHeader,
 } from "../wire.generated";
-import type { CoreLink } from "./context";
+import type { CoreLink } from "./coreLink";
 import type { VoiceTable } from "./voiceTable";
 import { CpuMeter } from "../mix/cpuMeter";
 

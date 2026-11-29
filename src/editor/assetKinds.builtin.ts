@@ -13,7 +13,7 @@ import { actionSetKind } from "./actionSetKind";
 import { inputContextKind } from "./inputContextKind";
 import { wouldNest } from "./prefabNesting";
 import { assetKinds, type AssetKindContribution, type AssetSceneNodes } from "./contributions";
-import { STRINGS_ASSET_KIND } from "./ui/localisation/stringsKind";
+import { STRINGS_ASSET_KIND } from "./stringsKind";
 
 const CODE_ICON = "M9 8l-4 4 4 4M15 8l4 4-4 4M13 6l-2 12";
 const FILE_ICON = "M7 3h7l5 5v13H7zM14 3v5h5";

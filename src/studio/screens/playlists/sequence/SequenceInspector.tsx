@@ -23,7 +23,7 @@ import type { PlaylistLint } from "../../../../engine/audio/playlist/lint";
 import type { Automation, LoopBehaviour, PlaylistBody, SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { SegmentedControl } from "../../../../editor/widgets/SegmentedControl";
 import { FieldRow, SelectBox, Section } from "../../../../editor/ui/PanelFields";
-import { accept, type EditResult } from "../../../../editor/sdk/editResult";
+import { accept, type EditResult } from "../../../../editor/editResult";
 import { Checkbox } from "../../../components/Checkbox";
 import { ColourPicker, type ColourPreset } from "../../../components/ColourPicker";
 import { EffectChain } from "../../../components/EffectChain";

@@ -6,7 +6,7 @@ import type { BootstrapConfig, LinkConfig, ReplicationSettings, SystemSelection,
 import { validateBootstrap } from "../engine/core/settings";
 import type { SystemCatalogEntry } from "../engine/core/systems";
 import { DEFAULT_WORLD_NAME, DEFAULT_WORLD_TAGS, worldsMatch } from "../engine/core/worlds";
-import { bootstrapTopology, isServerConfig } from "../engine/core/bootstrapTopology";
+import { bootstrapTopology, isServerConfig, wantsToRender } from "../engine/core/bootstrapTopology";
 import { uniqueName } from "../engine/core/uniqueName";
 
 /** Tags offered as one-click chips; projects can type their own. */
@@ -204,10 +204,8 @@ export function lobbyLinks(model: WorldsModel): ImpliedLink[] {
     ...model.templates.map((t) => ({ name: spawnableName(t), lobby: t.config.lobby })),
   ].filter((l) => l.lobby);
   for (const { name, lobby } of lobbies) {
-    model.worlds.forEach((w, i) => {
-      const renders = w.renders ?? i === 0;
-      if (renders && !w.lobby && !isServerConfig(w)) push(w.name, name, "joins lobby");
-    });
+    // The start-up Worlds that draw (the players' menus) join it; servers and other lobbies don't.
+    for (const w of model.worlds) if (wantsToRender(w) && !w.lobby && !isServerConfig(w)) push(w.name, name, "joins lobby");
     const match = template(lobby!.matchTemplate);
     if (!match) continue;
     push(name, spawnableName(match), "creates matches");

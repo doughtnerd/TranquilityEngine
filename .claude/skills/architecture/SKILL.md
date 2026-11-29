@@ -99,7 +99,9 @@ When the user asks for an architecture round:
    docs; the coordinator pastes their rows (avoids conflicts) and fixes doc paths for moved files.
 5. **Coordinator merges** each branch as it finishes, resolves conflicts, runs typecheck and `vitest related` on
    the merged changes, then once at the end the affected e2e specs (audio e2e: only `audio-mix-smoke` and
-   `studio`). Then a PR to master, merge, sync the working branch, and **republish the dependency map** with the
+   `studio`). Frame-time tripwires (`ui-css` "frame time") are wall-clock checks: under parallel load they swing
+   several-fold, so judge a failure by rerunning it alone (`--workers 1`), and judge a suspected regression by
+   counting work per frame headless at both commits (ADR 0522), not by e2e timings. Then a PR to master, merge, sync the working branch, and **republish the dependency map** with the
    new graph (`npm run deps -- graph`), adding any new contracts to `CONTRACTS`.
 6. Keep going between batches and waves without asking; report at the end with the metrics deltas.
 

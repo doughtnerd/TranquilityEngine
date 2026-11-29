@@ -3,9 +3,9 @@
 // edits are undo steps in each file's own history (ADR 0027, 0233) and project-wide changes reach them through their
 // owner (ADR 0302). Opening one opens the Localisation panel. The path says which of the two a file is; a translation
 // that doesn't exist yet reads as an empty one in its language, so the first translated key creates it.
-import { emptyStringTable, formatStringTable, parseStringTable, stringsPathKind, type StringTable } from "../../../engine/localisation/strings/format";
-import { emptyTranslation, formatTranslation, parseTranslation, type TranslationFile } from "../../../engine/localisation/strings/translation";
-import type { AssetFormat, AssetKindContribution } from "../../contributions";
+import { emptyStringTable, formatStringTable, parseStringTable, stringsPathKind, type StringTable } from "../engine/localisation/strings/format";
+import { emptyTranslation, formatTranslation, parseTranslation, type TranslationFile } from "../engine/localisation/strings/translation";
+import type { AssetFormat, AssetKindContribution } from "./contributions";
 
 /** A strings file's value: a table or a translation. */
 export type StringsFile = { readonly kind: "table"; readonly table: StringTable } | { readonly kind: "translation"; readonly translation: TranslationFile };

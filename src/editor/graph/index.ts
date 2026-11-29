@@ -17,6 +17,7 @@
 // - selection: `useGraphSelection`, a panel's selection, box select, keyboard shortcuts and item drags;
 //   its `rootProps` go on the panel's root, with keyOwner's marker that the root owns the editor's node keys.
 // - previewCard: `GraphPreviewCard`, a panel's live preview docked in the canvas's bottom-right corner (its wheel is the preview's).
+// - groupFrame: `groupFrame`, the frame a group draws around its member nodes.
 // Copy and paste go through the editor's clipboard text (`../clipboard.ts`, ADR 0226), shared with the node clipboard.
 // Styles are in graph.css (import it from the panel).
 export * from "./xyflow";
@@ -27,3 +28,4 @@ export * from "./wiring";
 export * from "./graphFind";
 export * from "./findBox";
 export * from "./previewCard";
+export * from "./groupFrame";
