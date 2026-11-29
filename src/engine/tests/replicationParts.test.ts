@@ -237,6 +237,23 @@ describe("snapshot parts (ADR 0334)", () => {
     }
   });
 
+  it("plans split snapshots only from the sizes of ghosts the connection still has (ADR 0532)", async () => {
+    const engine = await create();
+    step(engine, 10);
+    spawn(engine, "prefabs/partsBall.json", 200);
+    step(engine, 60);
+    const ps = peerState(engine);
+    expect(ps.lastParts).toBeGreaterThan(1);
+    // Despawn half while the rest still need several parts: their measured sizes go with them.
+    inWorld(world(engine, "Server"), () => {
+      for (const [id, node] of ghosts(world(engine, "Server"))) if (id % 2 === 0) GameObject.destroy(node);
+    });
+    step(engine, 30);
+    expect(ps.lastParts).toBeGreaterThan(1);
+    expect(ps.known.size).toBe(100);
+    expect([...ps.lastCosts.keys()].every((id) => ps.known.has(id))).toBe(true);
+  });
+
   it("structure changes in a split snapshot reach the client under loss", async () => {
     const engine = await create({ loss: 0.25 });
     step(engine, 10);
