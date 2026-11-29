@@ -2,7 +2,7 @@
 // parameter card): the SDK's `ParameterCards` over the graph's list (`parameterLogic.ts`), with the graph's own fields in
 // each card — its type, a typed default and the replicate / predicted / computed flags — and where it is used.
 import { GRAPH_PARAM_TYPES, type AnimGraph, type GraphParamType, type GraphParameter } from "../../../../engine/animation/animGraph";
-import { ParameterCards, type EditResult } from "../../../../editor/sdk";
+import { ParameterCards, type EditResult, takeChecked, takeValue } from "../../../../editor/sdk";
 import { graphParameters, parameterOf, parameterUses, setParameterDefault, setParameterFlag, setParameterType } from "./parameterLogic";
 import type { PlacedProblem } from "./problemLogic";
 
@@ -16,7 +16,7 @@ export interface GraphParametersProps {
 function DefaultField(props: { p: GraphParameter; disabled: boolean; set(v: GraphParameter["default"]): void }) {
   const { p } = props;
   const label = `${p.name} default`;
-  if (p.type === "bool") return <input type="checkbox" aria-label={label} checked={p.default === true} disabled={props.disabled} onChange={(e) => props.set((e.currentTarget as HTMLInputElement).checked)} />;
+  if (p.type === "bool") return <input type="checkbox" aria-label={label} checked={p.default === true} disabled={props.disabled} onChange={(e) => props.set(takeChecked(e))} />;
   if (p.type === "node") return <input type="text" aria-label={label} value={typeof p.default === "string" ? p.default : ""} placeholder="none" disabled={props.disabled} onChange={(e) => props.set((e.currentTarget as HTMLInputElement).value.trim() || null)} />;
   if (p.type === "float" || p.type === "int") {
     return <input type="number" step={p.type === "int" ? "1" : "any"} aria-label={label} value={p.default as number} disabled={props.disabled}
@@ -56,7 +56,7 @@ export function GraphParameters(props: GraphParametersProps) {
           return (
             <div class="param-fields">
               <label class="param-field"><span>Type</span>
-                <select aria-label={`${p.name} type`} value={p.type} disabled={readOnly} onChange={(e) => apply(setParameterType(graph, p.name, (e.currentTarget as HTMLSelectElement).value as GraphParamType), `Make ${p.name} ${(e.currentTarget as HTMLSelectElement).value}`)}>
+                <select aria-label={`${p.name} type`} value={p.type} disabled={readOnly} onChange={(e) => { const type = takeValue(e, p.type) as GraphParamType; apply(setParameterType(graph, p.name, type), `Make ${p.name} ${type}`); }}>
                   {GRAPH_PARAM_TYPES.map((t) => <option key={t} value={t}>{t}</option>)}
                 </select>
               </label>
@@ -66,7 +66,7 @@ export function GraphParameters(props: GraphParametersProps) {
               {(["replicate", "predicted", "computed"] as const).map((f) => (
                 <label class="param-field ag-flag" key={f} title={f === "computed" ? "Filled by anim.compute in Gather, not set by code" : f === "predicted" ? "Predicted on clients (needs replicate)" : "Sent to clients"}>
                   <span>{f === "replicate" ? "Replicated" : f === "predicted" ? "Predicted" : "Computed"}</span>
-                  <input type="checkbox" aria-label={`${p.name} ${f}`} checked={p[f]} disabled={readOnly} onChange={(e) => apply(setParameterFlag(graph, p.name, f, (e.currentTarget as HTMLInputElement).checked), `${(e.currentTarget as HTMLInputElement).checked ? "Set" : "Clear"} ${p.name} ${f}`)} />
+                  <input type="checkbox" aria-label={`${p.name} ${f}`} checked={p[f]} disabled={readOnly} onChange={(e) => { const on = takeChecked(e); apply(setParameterFlag(graph, p.name, f, on), `${on ? "Set" : "Clear"} ${p.name} ${f}`); }} />
                 </label>
               ))}
               <span class="param-field param-wide ag-muted">{used.length ? `Used by ${used.join(", ")}` : "Not used yet"}</span>
