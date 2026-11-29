@@ -12,7 +12,7 @@ import type { EditResult } from "../../../editor/sdk/editResult";
 import { Icon } from "../../components/Icon";
 import {
   addLanguage, codesOf, removeLanguage, renameLanguage, setDefault, setLanguageFallback, setProjectFallback, setReference, setShip,
-} from "../../../editor/languageEdits";
+} from "../../../editor/ui/settings/languageEdits";
 import { setLoudness, setMissing, setRoots, setTolerance, type LanguagesAccess } from "./languagesModel";
 import { InlineText } from "./LinesView";
 

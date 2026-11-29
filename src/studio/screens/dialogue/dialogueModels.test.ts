@@ -17,7 +17,7 @@ import { findLine } from "./dialogueData";
 import { FIXTURE_LANGUAGES, fixtureData, fixtureStrings, fixtureTable, FR_PATH, INTRO_01_TEXT, STRINGS_PATH, TABLE_PATH } from "./dialogueFixture";
 import {
   addLanguage, codesOf, removeLanguage, setDefault, setLanguageFallback, setReference, setShip,
-} from "../../../editor/languageEdits";
+} from "../../../editor/ui/settings/languageEdits";
 import { languagesAccess, previewLanguageOf, setRoots, setTolerance } from "./languagesModel";
 import {
   addLine, ALL_LINES, deleteLine, duplicateLine, filterFromId, filterId, filterOptions, filterRows, lineRows, renameLine, setCooldown, setNotes, setOnce, setSpeaker,

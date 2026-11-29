@@ -12,6 +12,7 @@
 //
 // Decoding is untrusted input: every length is checked before it's used, counts and strings are capped, and a payload
 // that doesn't read back is refused (null) rather than misread.
+import { ByteIn, ByteOut, ByteReadError } from "../../../../../engine/core/byteCursor";
 import { putRecord } from "../../core/records";
 import { DEBUG_HEADER, DEBUG_MACHINE, DEBUG_NODE, DEBUG_REQUEST, DEBUG_TRANSITION } from "../../wasm/wire/debug";
 import type { AnimatorDebugFrame, DebugInput, DebugParamValue } from "./frame";
@@ -49,67 +50,8 @@ const MAX_VECTOR = 16;
 
 const INPUT_KINDS = ["param", "request", "travel", "jump", "slotPlay", "slotStop", "link", "layerWeight", "ik", "other"] as const;
 
-const enc = new TextEncoder();
-const dec = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-class Out {
-  private bytes = new Uint8Array(256);
-  private view = new DataView(this.bytes.buffer);
-  at = 0;
-  private room(n: number): void {
-    if (this.at + n <= this.bytes.byteLength) return;
-    const grown = new Uint8Array(Math.max(this.bytes.byteLength * 2, this.at + n));
-    grown.set(this.bytes);
-    this.bytes = grown;
-    this.view = new DataView(grown.buffer);
-  }
-  u8(n: number): void { this.room(1); this.view.setUint8(this.at, n); this.at += 1; }
-  u16(n: number): void { this.room(2); this.view.setUint16(this.at, n, true); this.at += 2; }
-  u32(n: number): void { this.room(4); this.view.setUint32(this.at, n >>> 0, true); this.at += 4; }
-  i32(n: number): void { this.room(4); this.view.setInt32(this.at, n | 0, true); this.at += 4; }
-  f64(x: number): void { this.room(8); this.view.setFloat64(this.at, x, true); this.at += 8; }
-  raw(b: Uint8Array): void { this.room(b.byteLength); this.bytes.set(b, this.at); this.at += b.byteLength; }
-  text(s: string): void {
-    let b = enc.encode(s);
-    if (b.byteLength > FRAME_TEXT_MAX_BYTES) {
-      let end = FRAME_TEXT_MAX_BYTES;
-      while (end > 0 && (b[end]! & 0xc0) === 0x80) end--;
-      b = b.subarray(0, end);
-    }
-    this.u16(b.byteLength);
-    this.raw(b);
-  }
-  done(): Uint8Array { return this.bytes.slice(0, this.at); }
-}
-
-class Bad extends Error {}
-
-class In {
-  private at = 0;
-  private readonly view: DataView;
-  constructor(private readonly bytes: Uint8Array) { this.view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); }
-  private need(n: number): void { if (this.at + n > this.bytes.byteLength) throw new Bad(`cut off at byte ${this.at}`); }
-  u8(): number { this.need(1); return this.view.getUint8(this.at++); }
-  u16(): number { this.need(2); const v = this.view.getUint16(this.at, true); this.at += 2; return v; }
-  u32(): number { this.need(4); const v = this.view.getUint32(this.at, true); this.at += 4; return v; }
-  i32(): number { this.need(4); const v = this.view.getInt32(this.at, true); this.at += 4; return v; }
-  f64(): number { this.need(8); const v = this.view.getFloat64(this.at, true); this.at += 8; return v; }
-  raw(n: number): Uint8Array { this.need(n); const b = this.bytes.subarray(this.at, this.at + n); this.at += n; return b; }
-  text(): string {
-    const n = this.u16();
-    if (n > FRAME_TEXT_MAX_BYTES) throw new Bad(`a string of ${n} bytes`);
-    try {
-      return dec.decode(this.raw(n));
-    } catch (err) {
-      if (err instanceof Bad) throw err;
-      throw new Bad("a string isn't UTF-8");
-    }
-  }
-  get left(): number { return this.bytes.byteLength - this.at; }
-}
-
 /** A value: 0 null, 1 a number (f64), 2 false, 3 true, 4 a vector (u8 n, n f64). */
-function putValue(o: Out, v: DebugParamValue | null): void {
+function putValue(o: ByteOut, v: DebugParamValue | null): void {
   if (v === null) o.u8(0);
   else if (typeof v === "number") { o.u8(1); o.f64(v); }
   else if (typeof v === "boolean") o.u8(v ? 3 : 2);
@@ -120,19 +62,19 @@ function putValue(o: Out, v: DebugParamValue | null): void {
   }
 }
 
-function getValue(i: In): DebugParamValue | null {
+function getValue(i: ByteIn): DebugParamValue | null {
   const tag = i.u8();
   if (tag === 0) return null;
   if (tag === 1) return i.f64();
   if (tag === 2 || tag === 3) return tag === 3;
   if (tag === 4) {
     const n = i.u8();
-    if (n > MAX_VECTOR) throw new Bad(`a vector of ${n}`);
+    if (n > MAX_VECTOR) throw new ByteReadError(`a vector of ${n}`);
     const out: number[] = [];
     for (let k = 0; k < n; k++) out.push(i.f64());
     return out;
   }
-  throw new Bad(`value tag ${tag}`);
+  throw new ByteReadError(`value tag ${tag}`);
 }
 
 /** The report in the core's wire form (what `readDebugReport` reads). */
@@ -150,7 +92,7 @@ function reportBytes(r: DebugReport): Uint8Array {
 
 /** `frame` as an `ANIM_FRAME` payload. */
 export function encodeFrameRecord(frame: AnimatorDebugFrame): Uint8Array {
-  const o = new Out();
+  const o = new ByteOut();
   o.f64(frame.time);
   o.i32(frame.index);
   const report = reportBytes(frame.report);
@@ -164,15 +106,15 @@ export function encodeFrameRecord(frame: AnimatorDebugFrame): Uint8Array {
   for (const input of inputs) {
     o.u8(INPUT_KINDS.indexOf(input.kind));
     switch (input.kind) {
-      case "param": o.text(input.name); putValue(o, input.value); break;
-      case "request": o.text(input.name); o.f64(input.lifetime); break;
-      case "travel": case "jump": o.text(input.machine); o.text(input.state); break;
-      case "slotPlay": o.text(input.slot); o.text(input.clip); break;
-      case "slotStop": o.text(input.slot); break;
-      case "link": o.text(input.linked); break;
-      case "layerWeight": o.text(input.layer); o.f64(input.weight); break;
+      case "param": o.text(input.name, FRAME_TEXT_MAX_BYTES); putValue(o, input.value); break;
+      case "request": o.text(input.name, FRAME_TEXT_MAX_BYTES); o.f64(input.lifetime); break;
+      case "travel": case "jump": o.text(input.machine, FRAME_TEXT_MAX_BYTES); o.text(input.state, FRAME_TEXT_MAX_BYTES); break;
+      case "slotPlay": o.text(input.slot, FRAME_TEXT_MAX_BYTES); o.text(input.clip, FRAME_TEXT_MAX_BYTES); break;
+      case "slotStop": o.text(input.slot, FRAME_TEXT_MAX_BYTES); break;
+      case "link": o.text(input.linked, FRAME_TEXT_MAX_BYTES); break;
+      case "layerWeight": o.text(input.layer, FRAME_TEXT_MAX_BYTES); o.f64(input.weight); break;
       case "ik": break;
-      case "other": o.text(input.what); break;
+      case "other": o.text(input.what, FRAME_TEXT_MAX_BYTES); break;
     }
   }
   const root = frame.root.slice(0, FRAME_MAX_ROOT);
@@ -183,44 +125,44 @@ export function encodeFrameRecord(frame: AnimatorDebugFrame): Uint8Array {
 
 /** An `ANIM_FRAME` payload read back, or why it can't be. */
 export function decodeFrameRecord(payload: Uint8Array): { frame: AnimatorDebugFrame } | { refused: string } {
-  const i = new In(payload);
+  const i = new ByteIn(payload);
   try {
     const time = i.f64();
-    if (!Number.isFinite(time)) throw new Bad("the time isn't finite");
+    if (!Number.isFinite(time)) throw new ByteReadError("the time isn't finite");
     const index = i.i32();
     const n = i.u32();
-    if (n > i.left) throw new Bad(`a report of ${n} bytes`);
+    if (n > i.left) throw new ByteReadError(`a report of ${n} bytes`);
     const raw = i.raw(n);
     const report = readDebugReport(new DataView(raw.buffer, raw.byteOffset, raw.byteLength), 0);
     const pc = i.u16();
-    if (pc > FRAME_MAX_PARAMETERS) throw new Bad(`${pc} parameters`);
+    if (pc > FRAME_MAX_PARAMETERS) throw new ByteReadError(`${pc} parameters`);
     const parameters: (DebugParamValue | null)[] = [];
     for (let k = 0; k < pc; k++) parameters.push(getValue(i));
     const ic = i.u16();
-    if (ic > FRAME_MAX_INPUTS) throw new Bad(`${ic} inputs`);
+    if (ic > FRAME_MAX_INPUTS) throw new ByteReadError(`${ic} inputs`);
     const inputs: DebugInput[] = [];
     for (let k = 0; k < ic; k++) {
       const kind = INPUT_KINDS[i.u8()];
       switch (kind) {
-        case "param": inputs.push({ kind, name: i.text(), value: getValue(i) }); break;
-        case "request": inputs.push({ kind, name: i.text(), lifetime: i.f64() }); break;
-        case "travel": case "jump": inputs.push({ kind, machine: i.text(), state: i.text() }); break;
-        case "slotPlay": inputs.push({ kind, slot: i.text(), clip: i.text() }); break;
-        case "slotStop": inputs.push({ kind, slot: i.text() }); break;
-        case "link": inputs.push({ kind, linked: i.text() }); break;
-        case "layerWeight": inputs.push({ kind, layer: i.text(), weight: i.f64() }); break;
+        case "param": inputs.push({ kind, name: i.text(FRAME_TEXT_MAX_BYTES), value: getValue(i) }); break;
+        case "request": inputs.push({ kind, name: i.text(FRAME_TEXT_MAX_BYTES), lifetime: i.f64() }); break;
+        case "travel": case "jump": inputs.push({ kind, machine: i.text(FRAME_TEXT_MAX_BYTES), state: i.text(FRAME_TEXT_MAX_BYTES) }); break;
+        case "slotPlay": inputs.push({ kind, slot: i.text(FRAME_TEXT_MAX_BYTES), clip: i.text(FRAME_TEXT_MAX_BYTES) }); break;
+        case "slotStop": inputs.push({ kind, slot: i.text(FRAME_TEXT_MAX_BYTES) }); break;
+        case "link": inputs.push({ kind, linked: i.text(FRAME_TEXT_MAX_BYTES) }); break;
+        case "layerWeight": inputs.push({ kind, layer: i.text(FRAME_TEXT_MAX_BYTES), weight: i.f64() }); break;
         case "ik": inputs.push({ kind }); break;
-        case "other": inputs.push({ kind, what: i.text() }); break;
-        default: throw new Bad("an unknown input kind");
+        case "other": inputs.push({ kind, what: i.text(FRAME_TEXT_MAX_BYTES) }); break;
+        default: throw new ByteReadError("an unknown input kind");
       }
     }
     const rc = i.u8();
-    if (rc > FRAME_MAX_ROOT) throw new Bad(`${rc} root floats`);
+    if (rc > FRAME_MAX_ROOT) throw new ByteReadError(`${rc} root floats`);
     const root: number[] = [];
     for (let k = 0; k < rc; k++) root.push(i.f64());
     return { frame: { index, time, report, parameters, inputs, root } };
   } catch (err) {
-    if (err instanceof Bad) return { refused: `an animation frame record doesn't read: ${err.message}` };
+    if (err instanceof ByteReadError) return { refused: `an animation frame record doesn't read: ${err.message}` };
     throw err;
   }
 }

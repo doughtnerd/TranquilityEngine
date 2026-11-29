@@ -18,7 +18,7 @@ import {
   setDirection, setLanguageCode, setLanguageFallback, setLanguageVoice, setProjectFallback, setReference, setRemember, setShip,
   setUseSystemLanguage, setVoiceMode,
 } from "./languagesSettingsModel";
-import { codesOf, fontFiles } from "../../languageEdits";
+import { codesOf, fontFiles } from "./languageEdits";
 import "./settingsSections.css";
 
 /** What the section needs: the Project panel's section props, minus what it doesn't read. */

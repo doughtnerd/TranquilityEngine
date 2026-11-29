@@ -5,14 +5,14 @@
 // language, fallback chain, `useSystemLanguage`, `remember` and `voice` mode (followText or separate).
 //
 // The editor owns `project.json`; the Studio edits this section only while no editor holds the project (0354 §1), so
-// the editor never has to wait for it. The edits' rules are `../../languageEdits.ts`, shared with the Studio; this
+// the editor never has to wait for it. The edits' rules are `languageEdits.ts`, shared with the Studio; this
 // module lifts them into the draft.
 //
 // Pure.
 import {
   languagesToJson, parseLanguages, type LanguageSettings, type TextDirection, type VoiceMode,
 } from "../../../engine/localisation/languages";
-import * as edits from "../../languageEdits";
+import * as edits from "./languageEdits";
 import type { SettingsDraft, SettingsProblem } from "../../projectSettingsModel";
 import { settingsSection } from "../../settingsSection";
 import { mapEdit, type EditResult } from "../../sdk/editResult";

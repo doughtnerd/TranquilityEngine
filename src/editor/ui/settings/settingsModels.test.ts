@@ -9,7 +9,7 @@ import {
   setDirection, setLanguageCode, setLanguageFallback, setLanguageVoice, setProjectFallback, setReference, setRemember, setShip,
   setUseSystemLanguage, setVoiceMode,
 } from "./languagesSettingsModel";
-import { codesOf } from "../../languageEdits";
+import { codesOf } from "./languageEdits";
 import {
   addSpeaker, removeSpeaker, setMinDisplay, setReadingSpeed, setSpeakerColor, setSpeakerName, setSubtitleDefault, subtitlesProblems, subtitlesSettings, unlistedSpeakers,
 } from "./subtitlesSettingsModel";
