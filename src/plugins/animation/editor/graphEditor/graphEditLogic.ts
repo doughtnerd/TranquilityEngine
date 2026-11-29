@@ -40,7 +40,7 @@ export const schemaOf = (node: Pick<GraphNode, "family" | "kind">): NodeKindSche
 
 /** A kind's label, from its name ("blendSpace1D" → "Blend Space 1D"). */
 export function kindLabel(kind: string): string {
-  const spaced = kind.replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/(\d)([A-Z])/g, "$1 $2");
+  const spaced = kind.replace(/([a-z])([A-Z0-9])/g, "$1 $2");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 

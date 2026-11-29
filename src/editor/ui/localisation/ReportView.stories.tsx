@@ -59,7 +59,8 @@ export const Lists: StoryObj = {
     await expect(c.getByLabelText("Opened")).toHaveTextContent("ui/Menu.svelte:6");
     await expect(c.getByRole("region", { name: "Unused keys" })).toHaveTextContent("old.unused");
     const unkeyed = c.getByRole("region", { name: "Unkeyed text" });
-    await expect(await within(unkeyed).findByRole("button", { name: "Press any key" })).toBeInTheDocument();
+    // The list waits for the Svelte parser to load, which can take a few seconds on a busy machine.
+    await expect(await within(unkeyed).findByRole("button", { name: "Press any key" }, { timeout: 10000 })).toBeInTheDocument();
     await userEvent.click(within(unkeyed).getByRole("button", { name: "Press any key" }));
     await expect(c.getByLabelText("Opened")).toHaveTextContent("ui/Menu.svelte:7");
     await userEvent.click(c.getByRole("button", { name: 'Dismiss "Press any key"' }));

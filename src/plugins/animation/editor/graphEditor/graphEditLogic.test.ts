@@ -6,7 +6,7 @@ import { emptyAnimGraph, formatAnimGraph, parseAnimGraph, type AnimGraph } from 
 import { compileAnimGraph } from "../../../../engine/animation/graphCompile";
 import { refusalOf, type EditResult } from "../../../../editor/sdk";
 import {
-  addChooserRow, addLayer, addNode, connect, disconnect, inputPins, moveChooserRow, moveNodes, removeNodes, renameNode, setChooserCondition, setChooserFallback, setLayer, setLinked, setNodeParam, setOutput, setSlot, whyNotConnect, type Added,
+  addChooserRow, addLayer, addNode, catalogueEntries, connect, disconnect, inputPins, moveChooserRow, moveNodes, nodeTitle, removeNodes, renameNode, setChooserCondition, setChooserFallback, setLayer, setLinked, setNodeParam, setOutput, setSlot, whyNotConnect, type Added,
 } from "./graphEditLogic";
 
 const ok = <T>(r: EditResult<T>): T => {
@@ -42,6 +42,12 @@ describe("pose nodes (T51)", () => {
     expect(b.id).toBe("clipPlayer2");
     expect(b.graph.output).toBe("clipPlayer");
     roundTrip(b.graph);
+  });
+
+  it("labels kinds by their words, keeping a dimension whole", () => {
+    const label = (kind: string) => catalogueEntries().find((e) => e.kind === kind)?.label;
+    expect([label("clipPlayer"), label("blendSpace1D"), label("blendSpace2D"), label("blend2")]).toEqual(["Clip Player", "Blend Space 1D", "Blend Space 2D", "Blend 2"]);
+    expect(nodeTitle(add(emptyAnimGraph(), "sources", "blendSpace1D").graph.nodes[0]!)).toBe("Blend Space 1D");
   });
 
   it("gives side-table kinds their tables, which round-trip", () => {
