@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { defaultGeneratorParams, generatorWireValues } from "./catalogue";
 import { emptyGeneratorBody } from "./format";
 import { ENDLESS_RENDER_SECONDS, LOOP_CROSSFADE_SECONDS, renderGenerator, renderResolvedGenerator } from "./generatorRender";
-import { mulberry32 } from "./random";
+import { mulberry32 } from "../../core/random";
 import { resolveGenerator } from "./resolve";
 import type { GeneratorBody, GeneratorKind } from "./types";
 

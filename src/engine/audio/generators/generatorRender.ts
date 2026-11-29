@@ -22,7 +22,7 @@ import { curveKeyHandles, curveKeyInterpCode, type Curve } from "../../core/curv
 import { log2Curve } from "../project/fxAutomation";
 import { generateOffline } from "../sample/offlineWasm";
 import { generatorIsEndless, generatorKindIndex, generatorParamIndex, generatorSpec } from "./catalogue";
-import { mulberry32, type Draw } from "./random";
+import { mulberry32, type Draw } from "../../core/random";
 import { resolveGenerator, type ResolvedGenerator } from "./resolve";
 import type { GeneratorBody, GeneratorKind } from "./types";
 

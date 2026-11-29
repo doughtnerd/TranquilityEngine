@@ -28,25 +28,7 @@ import { busAutomationBinding, MAX_BUS_BINDINGS, MAX_CURVES, MAX_GROUPS, TsAutom
 import { secondValueOf, sliceCurveBy } from "../../../../engine/audio/curveBy";
 import { busAutomationCurve } from "../../../../engine/audio/project/runtimeView";
 import type { BusAutomation } from "../../../../engine/audio/settings";
-
-/** mulberry32: small, fast and seedable, so tests and goldens reproduce picks. */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = mulberryStep(a);
-    return mulberryValue(a);
-  };
-}
-
-/** mulberry32's state after one draw. */
-const mulberryStep = (a: number): number => (a + 0x6d2b79f5) >>> 0;
-/** mulberry32's number in [0, 1) for a state just stepped. */
-function mulberryValue(a: number): number {
-  let t = a;
-  t = Math.imul(t ^ (t >>> 15), t | 1);
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-}
+import { mulberry32Step, mulberry32Value } from "../../../../engine/core/random";
 
 /** One World's generator: mulberry32's state (null: unseeded, `Math.random`); `ready` false until it starts from the seed. */
 interface WorldRandom {
@@ -237,8 +219,8 @@ export class PlaylistHost {
   random(world: number): number {
     const s = this.worldRandom(world);
     if (s.state === null) return Math.random();
-    s.state = mulberryStep(s.state);
-    return mulberryValue(s.state);
+    s.state = mulberry32Step(s.state);
+    return mulberry32Value(s.state);
   }
 
   /**

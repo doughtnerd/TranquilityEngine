@@ -18,7 +18,8 @@
  * Pure; no plugin, no DOM.
  */
 import { clampGeneratorParam, defaultGeneratorParams, generatorSpec } from "./catalogue";
-import { mulberry32, seedFrom, type Draw } from "./random";
+import { mulberry32, type Draw } from "../../core/random";
+import { seedFrom } from "./random";
 import type { GeneratorBody } from "./types";
 
 export const BLIP_PRESETS = [

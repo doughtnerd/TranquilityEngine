@@ -12,7 +12,7 @@ import { defaultGeneratorParams } from "./catalogue";
 import { formatGenerator } from "./format";
 import { renderResolvedGenerator } from "./generatorRender";
 import { generatorPatchText, resolveGenerator } from "./resolve";
-import { mulberry32 } from "./random";
+import { mulberry32 } from "../../core/random";
 import type { GeneratorBody } from "./types";
 
 const GEN = "audio/ui/coin.generator.json";
