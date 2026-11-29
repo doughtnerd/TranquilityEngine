@@ -5,7 +5,7 @@
  * moves its top with it). Shared by every one-way collider: the shape collider's tiles and runs, and any 2D
  * collider with `oneWay` on. Internal, loaded with the core.
  */
-import { frameDirection, type Frame2D } from "../../../../engine/scene/frame2d";
+import { frameDirection, type Frame2D } from "../../../../engine/core/frame2d";
 import type { Pose, ShapeDesc2D, Vec2, Dim2 } from "../backend";
 
 /** A one-way collider's description, as `ColliderDesc.oneWay` takes it. */

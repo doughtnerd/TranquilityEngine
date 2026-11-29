@@ -4,7 +4,7 @@ import { useEditorPlugins } from "../../testEditorPlugins";
 import { materialsEditorPlugin } from ".";
 import { moveAssets } from "../../../editor/assetOps";
 import { joinPath, openFolderProject, type EditorProject } from "../../../editor/projects";
-import { assetKinds } from "../../../editor/sdk/contributions";
+import { assetKinds } from "../../../editor/contributions";
 import { editor } from "../../../editor/sdk";
 import type { ShaderGraph } from "../../../engine/scene/shaderGraph";
 import { addNode, moveNodes } from "./shaderGraph/graphEdit";

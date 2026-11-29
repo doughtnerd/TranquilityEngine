@@ -12,8 +12,8 @@
  * same on every host.
  */
 import { projectFileKind } from "./projectFiles";
-import { localisedParts, variantPath } from "../localisation/variants";
-import { defaultImportSettings, parseImportSettings, resolveImportSettings, sidecarPath, splitSpriteRef, type ImportPlatform, type ImportSettings } from "./importSettings";
+import { normalizeAssetPath } from "./assetPath";
+import { defaultImportSettings, importSectionsVersion, parseImportSettings, resolveImportSettings, sidecarPath, splitSpriteRef, type ImportPlatform, type ImportSettings } from "./importSettings";
 
 export interface AssetSource {
   has(path: string): boolean;
@@ -30,23 +30,15 @@ const sources: AssetSource[] = [];
 /** Files the engine provides (the input glyphs, ADR 0337): looked up after the game's sources, and kept by `clearSources`. */
 const builtinSources: AssetSource[] = [];
 
-/** Normalised paths by the reference they came from: renderers resolve the same few references every frame. */
-const normalised = new Map<string, string>();
-
-/** Strip the `asset:` prefix and leading `./` or `/`. */
-export function normalizeAssetPath(path: string): string {
-  let p = normalised.get(path);
-  if (p === undefined) {
-    p = path.replace(/^asset:/, "").replace(/^\.?\//, "");
-    if (normalised.size >= 4096) normalised.clear();
-    normalised.set(path, p);
-  }
-  return p;
-}
+export { normalizeAssetPath } from "./assetPath";
 
 const defaults: ImportSettings = Object.freeze({ ...defaultImportSettings(), pivot: Object.freeze([0.5, 0.5]) as [number, number], sprites: Object.freeze([]) as unknown as [], platforms: Object.freeze({}) });
-/** Parsed sidecars by their raw JSON value, so a sidecar rewritten in the editor is parsed again. */
-const parsedSidecars = new WeakMap<object, ImportSettings>();
+/**
+ * Parsed sidecars by their raw JSON value, so a sidecar rewritten in the editor is parsed again; all parsed again
+ * once another kind registers its sidecar section (ADR 0504), which read them as written until then.
+ */
+let parsedSidecars = new WeakMap<object, ImportSettings>();
+let parsedWithSections = importSectionsVersion();
 /** The parsed sidecars resolved for each platform (ADR 0115). */
 const resolvedSidecars = new WeakMap<ImportSettings, Partial<Record<ImportPlatform, ImportSettings>>>();
 let platformOverride: ImportPlatform | null = null;
@@ -78,19 +70,26 @@ export function sidecarValue(path: string): object | undefined {
 /**
  * Localised textures and fonts (ADR 0356 §10): under a `languages.assetRoots` folder the first folder is a language
  * code, a reference names the reference language's file, and `Assets.url` serves the variant the current language's
- * fallback chain finds (`variantPath`). The localisation runtime sets the roots and the chain on every language change
- * (`setAssetLanguage`); references resolved so far are remembered so a switch can preload and announce theirs.
+ * fallback chain finds. The scene doesn't know the folder rule: the localisation runtime installs a resolver
+ * (`setAssetVariantResolver`, ADR 0511) on every language change; references resolved so far are remembered so a
+ * switch can preload and announce theirs.
  */
 const LOCALISED_FILE = /\.(png|jpe?g|webp|gif|avif|bmp|tga|ktx2|svg|ttf|otf|woff2?)$/i;
-let assetLanguage: { roots: readonly string[]; chain: readonly string[] } | null = null;
+
+/**
+ * @internal The file a texture or font reference loads in the current language, given what exists: null when the
+ * reference isn't localised (outside every asset root); the reference itself when no language of the chain has it.
+ */
+export type AssetVariantResolver = (path: string, exists: (path: string) => boolean) => string | null;
+let variantResolver: AssetVariantResolver | null = null;
 const localisedRefs = new Set<string>();
 
 /**
- * @internal The localisation runtime (ADR 0356 §10): the asset roots and the current language's fallback chain textures
- * and fonts resolve through (empty roots: nothing is localised).
+ * @internal The localisation runtime (ADR 0356 §10, 0511): how textures and fonts resolve in the current language
+ * (null: nothing is localised).
  */
-export function setAssetLanguage(roots: readonly string[], chain: readonly string[]): void {
-  assetLanguage = roots.length ? { roots: [...roots], chain: [...chain] } : null;
+export function setAssetVariantResolver(resolve: AssetVariantResolver | null): void {
+  variantResolver = resolve;
 }
 
 /** @internal The localised texture and font references `Assets.url` has resolved (for a language switch's preload). */
@@ -100,9 +99,11 @@ export function localisedAssetRefs(): readonly string[] {
 
 /** The file a texture or font reference loads in the current language (the reference itself outside the asset roots). */
 function localisedPath(p: string): string {
-  if (!assetLanguage || !LOCALISED_FILE.test(p) || localisedParts(p, assetLanguage.roots) === null) return p;
+  if (!variantResolver || !LOCALISED_FILE.test(p)) return p;
+  const variant = variantResolver(p, (c) => sources.some((s) => s.has(c)));
+  if (variant === null) return p;
   localisedRefs.add(p);
-  return variantPath(p, assetLanguage.chain, assetLanguage.roots, (c) => sources.some((s) => s.has(c)))?.path ?? p;
+  return variant;
 }
 
 /** Listeners of `Assets.onChanged`. */
@@ -225,6 +226,10 @@ export const Assets = {
   importSettings(path: string): ImportSettings {
     const raw = sidecarValue(path);
     if (raw === undefined) return defaults;
+    if (parsedWithSections !== importSectionsVersion()) {
+      parsedSidecars = new WeakMap();
+      parsedWithSections = importSectionsVersion();
+    }
     let cached = parsedSidecars.get(raw);
     if (!cached) {
       const where = sidecarPath(splitSpriteRef(path).path);

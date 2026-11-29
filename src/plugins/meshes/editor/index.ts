@@ -4,7 +4,8 @@
 // up axis, normals, pivots, material slots), which the shell's import Inspector shows (ADR 0040, 0143);
 // and the choices of MeshRenderer's `variant` field (ADR 0118, 0152).
 // Both the model kind and the `.mtl` kind name the files they use in their own formats (ADR 0148).
-import { loadModel, modelSubAssetKinds, modelSubAssetsIfLoaded } from "../../../engine/scene/models";
+import { loadModel } from "../../../engine/scene/models";
+import { modelSubAssetKinds, modelSubAssetsIfLoaded } from "../../../engine/models";
 import { materialLibraryReferences, modelReferences } from "./modelReferences";
 import { disabledCamerasNote, modelNodeTemplates } from "./modelNodes";
 import { LargePreview, type EditorPlugin } from "../../../editor/sdk";

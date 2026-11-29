@@ -51,6 +51,13 @@ export const parameterRange = (p: ParameterDef): [number, number] => (isLabelled
 /** The default as a number (a label's index). */
 export const parameterDefault = (p: ParameterDef): number => (isLabelled(p) ? Math.max(0, p.labels.indexOf(p.default)) : p.default);
 
+/**
+ * A test value as the runtime takes it: a labelled parameter's label (the value is the label's index; out of range or
+ * absent, its default label), a numeric parameter's number (absent: its default).
+ */
+export const parameterGameValue = (p: ParameterDef, value: number | undefined): number | string =>
+  isLabelled(p) ? (value === undefined ? p.default : (p.labels[Math.round(value)] ?? p.default)) : (value ?? p.default);
+
 /** At most this many parameters globally (the core's global slots). */
 export const MAX_PARAMETERS = 64;
 /** At most this many local parameters per playlist instance (the core's slots per instance). */

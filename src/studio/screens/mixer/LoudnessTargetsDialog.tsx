@@ -3,8 +3,8 @@
 // remove), Add target and Defaults. Each change is one undo step of the mix document through `commit`.
 import type { AudioProject } from "../../../engine/audio/project/types";
 import { LOUDNESS_TARGET_LIMITS, MAX_LOUDNESS_TARGETS } from "../../../engine/audio/settings";
-import { KitDialog } from "../../../editor/ui/KitDialog";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import { KitDialog } from "../../../editor/widgets/KitDialog";
+import type { EditResult } from "../../../editor/editResult";
 import { Icon } from "../../components/Icon";
 import { NumberField } from "../../components/NumberField";
 import { addTarget, editTarget, makeDefaultTarget, removeTarget, resetTargets } from "./loudnessTargetsModel";

@@ -1,5 +1,5 @@
 /* The Timeline window (ADR 0373). Theme tokens only. It shares the Animation window's toolbar and row-editor styles
-   (`../animationWindow/animationWindow.css`, `.aw-*`) and the dope sheet grid's (`src/editor/ui/curves/curveEditor.css`,
+   (`../animationWindow/animationWindow.css`, `.aw-*`) and the dope sheet grid's (`src/editor/widgets/curves/curveEditor.css`,
    `.ce-*`, bars and blend regions included); this file adds what only the timeline has. */
 
 .tw-crumbs { display: inline-flex; align-items: center; gap: 4px; min-width: 0; }

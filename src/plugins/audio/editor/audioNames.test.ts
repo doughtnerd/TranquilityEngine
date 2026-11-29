@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createProjectSettingsSection } from "../../../editor/projectSettingsSection";
-import { nameReferences } from "../../../editor/sdk/contributions";
+import { nameReferences } from "../../../editor/contributions";
 import { closeTestProject, openTestProject } from "../../../editor/testing";
 import { useEditorPlugins } from "../../testEditorPlugins";
 import { physicsEditorPlugin } from "../../physics/editor";
@@ -35,5 +35,13 @@ describe("the occlusion layers' references to physics layers", () => {
     expect(asset!.rename(listed, "Glass", "Pane")).toBe(listed);
     const other = { format: "something@1", settings: { occlusion: { layers: ["Glass"] } } };
     expect(asset!.rename(other, "Glass", "Pane")).toBe(other);
+    const headless = { settings: { occlusion: { layers: ["Glass"] } } };
+    expect(asset!.rename(headless, "Glass", "Pane")).toBe(headless);
+  });
+
+  it("follow a rename in an audio.json written under the engine's former name (ADR 0502)", () => {
+    const [asset] = occlusionLayerReferences.assets!;
+    const legacy = { format: "tranquility.audio@1", settings: { occlusion: { layers: ["Glass", "Walls"] } } };
+    expect(asset!.rename(legacy, "Glass", "Pane")).toEqual({ ...legacy, settings: { occlusion: { layers: ["Pane", "Walls"] } } });
   });
 });

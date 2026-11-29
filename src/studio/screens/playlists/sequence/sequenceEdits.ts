@@ -3,9 +3,10 @@
 // applies one per gesture through the screen's `applyEdit` path, so every edit is one labelled undo step. Pure.
 import type { Effect, EffectType } from "../../../../engine/audio/effects/types";
 import { wouldContain } from "../../../../engine/audio/playlist/references";
+import { withoutAudioExtension } from "../../../../engine/audio/audioFiles";
 import type { Automation, Clip, PlaylistBody, SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
 import { isMeter } from "../../../../engine/audio/meter";
-import { accept, refuse, type EditResult } from "../../../../editor/sdk/editResult";
+import { accept, refuse, type EditResult } from "../../../../editor/editResult";
 import { clipPlan, clipToSource } from "./clipGeometry";
 import { cutCurve } from "./curveCut";
 import {
@@ -134,7 +135,7 @@ export function addSampleClip(s: SequenceSettings, trackId: string, sample: stri
 
 /** A track name from a sample path's prefix ("audio/brake_skid_02.wav" → "brake"). */
 function trackNameFor(sample: string): string {
-  const file = sample.slice(sample.lastIndexOf("/") + 1).replace(/\.(sample\.json|wav|ogg|mp3|flac|m4a)$/i, "");
+  const file = withoutAudioExtension(sample.slice(sample.lastIndexOf("/") + 1).replace(/\.sample\.json$/i, ""));
   const head = file.split(/[_\-\s.]+/).find(Boolean) ?? "Audio";
   return head.charAt(0).toUpperCase() + head.slice(1);
 }

@@ -9,7 +9,7 @@ import { setAudioBackend, type AudioVoice } from "../backend";
 import { Audio } from "../index";
 import { playlistHost } from "../playlists/host";
 import { AutoTarget, TsAutomation, type Binding } from "../automation";
-import { CORE_CURVE_KEYS } from "./commandWriter";
+import { CORE_CURVE_KEYS } from "./curvesRecord";
 import { BATCH_FLAGS_OVERFLOWED } from "../wire.generated";
 import { endAudioSession, loopbackAudio, closeLoopbackAudio } from "../testing";
 

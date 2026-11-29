@@ -15,6 +15,7 @@
 // (`../retarget/maps.ts`: the map reference and the Skeleton's `retargetSource` name the source side), and its source
 // graph is compiled and loaded for that map's source skeleton, not the target's. Pose databases load their baked
 // `*.posedb.bin` with their clips bound (`../matching/posedb.ts`).
+import { fnv1aHex } from "../../../../../engine/core/hash";
 import { parseAnimGraph, type AnimGraph, type Condition, type GraphNode, type GraphParamType } from "../../../../../engine/animation/animGraph";
 import { compileAnimGraph, type CompiledAnimGraph } from "../../../../../engine/animation/graphCompile";
 import type { AnimationWorldCore } from "../../core/AnimationWorldCore";
@@ -27,6 +28,7 @@ import { warpWindows } from "../warp/windows";
 import { readJsonAsset } from "./jsonAsset";
 import { acquireMask, type MaskRig } from "./masks";
 import { subAssetClip } from "../subAssetClips";
+import { normalizeAssetPath } from "../../../../../engine/scene/assetPath";
 
 /** @internal A state machine of a graph, as the host names it. */
 export interface MachineMeta {
@@ -99,18 +101,6 @@ function warnOnce(key: string, message: string): void {
   warned.add(key);
   console.warn(message);
 }
-
-/** FNV-1a over a string's UTF-16 units (a content key; collisions also need the same length and bones). */
-function fnv(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h.toString(16);
-}
-
-const stripRef = (ref: string): string => ref.replace(/^asset:/, "").replace(/^\.?\//, "");
 
 // ------------------------------------------------------------------------------------------------ meta
 
@@ -241,7 +231,7 @@ function metaOf(g: AnimGraph, compiled: CompiledAnimGraph): GraphMeta {
   const layerWeights = compiled.layers.map((name) => g.layers.find((l) => l.name === name)?.weight ?? 1);
   const linkedDefaults = compiled.linked.map((name) => {
     const n = g.nodes.find((x) => x.kind === "linked" && (x.linked?.name || x.id) === name);
-    return n?.linked?.graph ? stripRef(n.linked.graph) : "";
+    return n?.linked?.graph ? normalizeAssetPath(n.linked.graph) : "";
   });
   return {
     compiled, params, paramTypes, paramReplication, requests, machines, layerMachines, layerWeights, linkedDefaults,
@@ -261,7 +251,7 @@ const compiles = new Map<string, Compiled | null>();
 
 function compileSource(path: string, raw: unknown, bones: readonly string[] | null, modules: string): Compiled | null {
   const text = JSON.stringify(raw) ?? "";
-  const key = `${text.length}:${fnv(text)}:${fnv(bones ? bones.join("\n") : "\u0000none")}${modules ? `:${fnv(modules)}` : ""}`;
+  const key = `${text.length}:${fnv1aHex(text)}:${fnv1aHex(bones ? bones.join("\n") : "\u0000none")}${modules ? `:${fnv1aHex(modules)}` : ""}`;
   if (compiles.has(key)) return compiles.get(key)!;
   const parsed = parseAnimGraph(raw, path);
   const compiled = compileAnimGraph(parsed.value, bones ? { bones } : {});
@@ -323,7 +313,7 @@ async function bindAssets(ns: AnimationWorldCore, handle: number, meta: GraphMet
   }
   await Promise.all(
     meta.compiled.bindings.map(async (b) => {
-      const path = stripRef(b.ref);
+      const path = normalizeAssetPath(b.ref);
       let asset = 0;
       switch (b.asset) {
         case "plugin":

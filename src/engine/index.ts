@@ -3,14 +3,18 @@
  * the first-party plugins' runtime halves. three.js and Rapier are never part of this surface
  * (ADR 0010).
  */
-export { Engine, type EngineOptions } from "./core/Engine";
+// Model files load through the model import pipeline, and sidecars read every built-in kind's section (ADR 0504).
+import "./models/install";
+import "./importSections";
+export { Engine, type EngineOptions } from "./boot/Engine";
 export type { WorldKind, TimeState } from "./core/World";
 export type { Bootstrap, BootstrapConfig, BootstrapEngine, BootstrapSetting, LinkConfig, ReplicationSettings, SystemSelection, WorldConfig, WorldHandle, WorldTag } from "./core/worlds";
-export type { NetworkTime } from "./net/time";
+export type { NetworkTime } from "./core/networkTime";
 export { Connection, ConnectionState, defineInput, defineRpc, str, MAX_STR_BYTES, type ConnectionNode, type ConnectionStateValue, type InputDef, type InputOptions, type InputStats, type RpcDef, type RpcRow, type RpcSchema, type RpcTarget, type RpcValues, type StringType } from "./net/messages";
 export { Lobby, type LobbyConnectOptions, type LobbyProfile } from "./net/lobby/client";
 export { Match, type MatchInfo, type MatchPlayer } from "./net/lobby/match";
-export type { LobbyMe, LobbyMember, LobbyOptions, LobbyRoom, LobbyRoomInfo, LobbyRoomState, LobbyState } from "./net/lobby/protocol";
+export type { LobbyOptions } from "./core/lobbyOptions";
+export type { LobbyMe, LobbyMember, LobbyRoom, LobbyRoomInfo, LobbyRoomState, LobbyState } from "./net/lobby/protocol";
 export { Replicated } from "./net/Replicated";
 export { Interest } from "./net/interest";
 export { replicate, type DataReplication, type ReplicatedSettings, type ReplicationMode } from "./net/replication";
@@ -31,9 +35,9 @@ export type { InputJoinPolicy, ProjectSettings, ProjectSettingsInput, ScaleMode 
 export type { AntialiasMode, GraphicsSettings, OcclusionBufferQuality, ParticleQuality, QualityTier, ShaderLevel, ShadowQuality } from "./core/graphics";
 export { Graphics } from "./render/Graphics";
 
-export { GameObject, type InstantiateOptions } from "./scene/GameObject";
-export { Transform } from "./scene/Transform";
-export { LocalToWorld } from "./scene/LocalToWorld";
+export { GameObject, type InstantiateOptions } from "./core/GameObject";
+export { Transform } from "./core/Transform";
+export { LocalToWorld } from "./core/LocalToWorld";
 export { SceneManager, type LoadSceneOptions } from "./scene/SceneManager";
 export { SceneInstance, registerSceneMigration, type SceneFile } from "./scene/SceneLoader";
 export { scene, prefab, ref, asset, setField, SceneBuilder, PrefabBuilder, NodeBuilder, type InstanceOptions, type NodeComponentOptions, type ComponentEntry, type NodeEntry, type OverrideEntry } from "./scene/sceneBuilder";

@@ -4,8 +4,8 @@
 // history) on the panel it was opened from (`data-keeps-history-focus`). Its button toggles it.
 import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
-import { FloatingPortal } from "../../../editor/ui/FloatingPortal";
-import { usePopover } from "../../../editor/ui/popover";
+import { FloatingPortal } from "../../../editor/widgets/FloatingPortal";
+import { usePopover } from "../../../editor/widgets/popover";
 
 export function MiniPopover(props: {
   /** The dialog's accessible name and its caps heading. */

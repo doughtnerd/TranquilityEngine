@@ -2,10 +2,10 @@
 // empty state saying what the panel is for. And the History panel every screen can add (the engine's history tree,
 // ADR 0341 "Undo and history are the engine's").
 import type { ComponentChildren } from "preact";
-import type { PanelDock } from "../../editor/sdk/contributions";
-import { EmptyState } from "../../editor/ui/EmptyState";
+import type { PanelDock } from "../../editor/contributions";
+import { EmptyState } from "../../editor/widgets/EmptyState";
 import { HistoryView } from "../../editor/ui/HistoryPanel";
-import { Panel } from "../../editor/ui/panel/Panel";
+import { Panel } from "../../editor/widgets/panel/Panel";
 import type { StudioPanel } from "../shell/studioPanels";
 import type { ScreenId } from "../shell/screens";
 

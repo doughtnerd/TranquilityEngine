@@ -1,8 +1,9 @@
 // ADR 0350: a Blend entry's weight curve in the shared curve editor (ADR 0346): a dialog of kind "parameter" over the
 // entry's raw blend weight (0..1) with one Gain lane (0..1), and the dialog's result turned back into the entry's
 // `weightCurve` (the identity, or a flat lane, clears it: the default). Pure.
-import type { CurveEditorResult, CurveEditorSpec } from "../../../editor/ui/curves/curveEditorModel";
+import type { CurveEditorResult, CurveEditorSpec } from "../../../editor/widgets/curves/curveEditorModel";
 import type { Curve } from "../../../engine/core/curve";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** The lane's id. */
 export const WEIGHT_LANE = "gain";
@@ -23,6 +24,6 @@ export function applyWeightCurveResult(was: Curve | undefined, result: CurveEdit
   const lane = result.lanes.find((l) => l.id === WEIGHT_LANE);
   if (!lane) return null;
   const next = lane.curve.length === 0 || isIdentity(lane.curve) ? undefined : (lane.curve as Curve);
-  if (JSON.stringify(next) === JSON.stringify(was)) return null;
+  if (deepEqual(next, was)) return null;
   return { curve: next };
 }

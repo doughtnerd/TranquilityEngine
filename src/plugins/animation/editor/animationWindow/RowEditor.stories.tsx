@@ -52,12 +52,12 @@ export const EventKey: Story = {
     const method = c.getByLabelText("Method");
     await userEvent.clear(method);
     await userEvent.type(method, "land{Enter}");
-    method.blur();
+    await userEvent.tab(); // leaving the field commits it
     expect(c.getByLabelText("Keys")).toHaveTextContent('"method":"land"');
     const args = c.getByLabelText("Args (JSON)");
     await userEvent.clear(args);
     await userEvent.type(args, "{{nope");
-    args.blur();
+    await userEvent.tab(); // leaving the field commits it
     expect(c.getByLabelText("Last edit")).toHaveTextContent("Can't set notify args: that isn't valid JSON");
   },
 };
@@ -81,7 +81,7 @@ export const AudioKey: Story = {
     const c = within(canvasElement);
     const params = c.getByLabelText("Params (JSON)");
     await userEvent.type(params, '{{"surface":2}');
-    params.blur();
+    await userEvent.tab(); // leaving the field commits it
     expect(c.getByLabelText("Keys")).toHaveTextContent('"params":{"surface":2}');
   },
 };
@@ -94,7 +94,7 @@ export const ActivationKey: Story = {
     const end = c.getByLabelText("To (s)");
     await userEvent.clear(end);
     await userEvent.type(end, "0.1");
-    end.blur();
+    await userEvent.tab(); // leaving the field commits it
     expect(c.getByLabelText("Last edit")).toHaveTextContent("Can't set activation end: the span must end after it starts");
     await userEvent.click(c.getByRole("button", { name: "Delete key" }));
     expect(c.getByLabelText("Keys")).toHaveTextContent("[]");

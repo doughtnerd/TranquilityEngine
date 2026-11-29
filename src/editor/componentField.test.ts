@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Engine, GameObject, Input } from "../myco";
 import { beginFieldDrag, storedFieldValue, writeComponentField } from "./componentField";
 import { OrbitCamera } from "./OrbitCamera";
-import { fieldWriteInterceptors, type InterceptedFieldWrite } from "./sdk/contributions";
+import { fieldWriteInterceptors, type InterceptedFieldWrite } from "./contributions";
 import { openSceneFile } from "./project";
 import { openScene, playState, sceneCamera, status } from "./state";
 import { DEMO_SCENE, demoAssets, demoSettings } from "./testing";
@@ -47,6 +47,16 @@ describe("in a scene document", () => {
     const states = scene().stack.allStates.length;
     expect(writeComponentField(at(["bird"]), "position", [1, 2, 0])).toBeNull();
     expect(scene().stack.allStates).toHaveLength(states);
+  });
+
+  it("skips a value equal to the stored one with its keys in another order (ADR 0499)", () => {
+    const body = { scene: scene(), path: ["bird"], type: "engine.RigidBody2D" };
+    const { stack } = scene();
+    const states = stack.allStates.length;
+    // The scene file holds { freezePosition: { x: true, y: false }, freezeRotation: true }.
+    expect(writeComponentField(body, "constraints", { freezeRotation: true, freezePosition: { y: false, x: true } })).toBeNull();
+    expect(stack.allStates).toHaveLength(states);
+    expect(stack.dirty).toBe(false);
   });
 
   it("makes a drag one undo step, however many writes; cancelling puts the values back", () => {

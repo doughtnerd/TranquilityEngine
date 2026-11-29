@@ -6,12 +6,13 @@
 // "Edit dirt_02 curves" (more). Each lane may also follow a second parameter ("And by", ADR 0362 §5): the dialog offers
 // the playlist's parameters as second inputs and Apply writes the lane's `by` (a lane with one is never "flat").
 // Pure.
-import { TIME_INPUT, withEnds, type CurveEditorResult, type CurveEditorSpec, type CurveInput as DialogInput, type CurveLane } from "../../../editor/ui/curves/curveEditorModel";
+import { TIME_INPUT, withEnds, type CurveEditorResult, type CurveEditorSpec, type CurveInput as DialogInput, type CurveLane } from "../../../editor/widgets/curves/curveEditorModel";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import { VOICE_CURVE_TARGETS } from "../../../engine/audio/playlist/format";
 import type { CurveInput, VoiceCurve, VoiceCurveTarget } from "../../../engine/audio/playlist/types";
 import type { Curve } from "../../../engine/core/curve";
 import { curveByOf, curvesLabel, inputHistogram, laneByOf, parameterInputId, parameterInputs, parameterOfInput, secondInputsOf } from "../curveInputs";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 export type VoiceCurves = Partial<Record<VoiceCurveTarget, VoiceCurve>>;
 
@@ -113,8 +114,8 @@ export function applyVoiceCurveResult(dialog: VoiceCurveDialog, result: CurveEdi
     const same =
       inputId(was.input) === r.input &&
       was.bypass === r.bypass &&
-      JSON.stringify(was.by ?? null) === JSON.stringify(by ?? null) &&
-      (JSON.stringify(was.curve) === JSON.stringify(r.curve) || JSON.stringify(withEnds(was.curve, a, b, lane)) === JSON.stringify(r.curve));
+      deepEqual(was.by ?? null, by ?? null) &&
+      (deepEqual(was.curve, r.curve) || deepEqual(withEnds(was.curve, a, b, lane), r.curve));
     if (same) continue;
     // A quantised curve stays quantised while it is still keyed on a parameter (quantize means nothing on time).
     next[t] = { input, curve: r.curve, bypass: r.bypass, ...(was.quantize !== undefined && parameter !== null ? { quantize: was.quantize } : {}), ...withBy };

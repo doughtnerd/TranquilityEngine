@@ -6,8 +6,8 @@ import { describe, expect, it } from "vitest";
 import { defaultEntryUse, emptyPlaylistBody } from "../../../engine/audio/playlist/format";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import type { Entry, PlaylistBody } from "../../../engine/audio/playlist/types";
-import { createDraft, draftResult } from "../../../editor/ui/curves/curveEditorModel";
-import { setBy, setByMode, writeLayer } from "../../../editor/ui/curves/andByModel";
+import { createDraft, draftResult } from "../../../editor/widgets/curves/curveEditorModel";
+import { setBy, setByMode, writeLayer } from "../../../editor/widgets/curves/andByModel";
 import { applyEffectAutomationResult, automatedNow, bypassLanes, clearLanes, effectAutomationDialog, pasteLanes } from "./effectAutomation";
 import { entryMeta, shares, voiceSummary } from "./entryRowModel";
 import { hoistEffect, sharedClipEffects } from "./hoistModel";
@@ -103,6 +103,8 @@ describe("entry rows", () => {
     const v = voiceSummary({ volume: -4, pitch: 0, curves: { gain: { input: "voiceTime", curve: [[0, 0]], bypass: true } } });
     expect(v).toMatchObject({ text: "−4 dB", set: true, shaped: false });
     expect(v.title).toMatch(/1 curve \(1 off\)/);
+    // Silence reads −∞ like every other dB readout, not "−Infinity dB" (ADR 0481).
+    expect(voiceSummary({ volume: -Infinity, pitch: 0, curves: {} }).text).toBe("−∞ dB");
   });
 
   it("writes what an entry is after its name", () => {

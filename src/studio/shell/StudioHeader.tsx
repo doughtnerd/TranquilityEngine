@@ -3,8 +3,8 @@
 // Run, Ship; Ctrl/⌘+1…8), the preview-language chip (ADR 0354 §1), Undo, Redo and History over the active history, the
 // shortcut list, and the output-device menu.
 import { art } from "../../editor/brand";
-import { HistoryPopover } from "../../editor/ui/HistoryPopover";
-import { formatKeys, isMacPlatform } from "../../editor/ui/keyCombo";
+import { HistoryPopover } from "../../editor/historyPopover";
+import { formatKeys, isMacPlatform } from "../../editor/widgets/keyCombo";
 import { AudioDeviceMenu } from "../components/AudioDeviceMenu";
 import { Icon } from "../components/Icon";
 import { ProjectPreviewChip } from "../screens/dialogue/PreviewLanguageChip";

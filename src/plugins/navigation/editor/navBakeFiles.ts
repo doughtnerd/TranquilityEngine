@@ -3,7 +3,7 @@
 // for the stale notice), and pointing a scene file's NavChunk at its bake. No editor state: Node runs it too.
 import type { NavBakeReport } from "../../../engine/nav/bake";
 import { findNavChunks, NAV_CHUNK, navBakePath, navChunkOf } from "../../../engine/nav/geometry";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import type { SceneFile } from "../../../engine/scene/SceneLoader";
 
 /** What a bake did, kept in `.myco/nav/<asset>.json`. */

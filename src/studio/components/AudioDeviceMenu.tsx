@@ -7,8 +7,8 @@
 // (`FloatingPortal`): the header has container queries, which would otherwise trap them inside it.
 import { Fragment } from "preact";
 import { useRef, useState } from "preact/hooks";
-import { FloatingPortal } from "../../editor/ui/FloatingPortal";
-import { usePopover } from "../../editor/ui/popover";
+import { FloatingPortal } from "../../editor/widgets/FloatingPortal";
+import { usePopover } from "../../editor/widgets/popover";
 import { OFFSET_LIMIT_MS, clampOffset, formatOffset } from "./calibrationModel";
 import type { DeviceOffsets } from "./deviceOffsets";
 import { LatencyCalibrationDialog } from "./LatencyCalibrationDialog";

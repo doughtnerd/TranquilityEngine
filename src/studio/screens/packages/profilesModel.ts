@@ -11,8 +11,8 @@ import { ENCODING_KEYS, type AudioBudget, type EncodingConfig, type EncodingKey,
 import type { AudioProject } from "../../../engine/audio/project/types";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { ProjectFileEdit } from "../../../editor/projectFileEdits";
-import type { EditResult } from "../../../editor/sdk/editResult";
-import { AUDIO_FILE } from "../../../export/audio";
+import type { EditResult } from "../../../editor/editResult";
+import { isAudioPath } from "../../../engine/audio/audioFiles";
 import { isRecord } from "../../jsonObjects";
 
 export const configOfDoc = (p: Pick<AudioProject, "encoding">): EncodingConfig => p.encoding ?? defaultEncodingConfig();
@@ -169,7 +169,7 @@ export interface RulePreview {
 }
 
 export function rulePreview(config: EncodingConfig, files: readonly string[]): RulePreview[] {
-  const audio = files.filter((f) => AUDIO_FILE.test(f)).sort();
+  const audio = files.filter(isAudioPath).sort();
   const taken = new Set<string>();
   return config.rules.map((r, index) => {
     const g = compileGlob(r.path);

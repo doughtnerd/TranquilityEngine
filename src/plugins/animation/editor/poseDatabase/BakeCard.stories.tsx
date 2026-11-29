@@ -129,7 +129,7 @@ export const DebugView: Story = {
   },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
-    expect(c.getByText(/Nothing feeds the view yet/)).toBeTruthy();
+    expect(c.getByText(/While playing, the selected Animator.s predicted trajectory/)).toBeTruthy(); // the play session feeds it
     await userEvent.click(c.getByLabelText("Show the match debug view in the viewport"));
     await waitFor(() => expect(matchDebugView.value).toBe(true));
     await userEvent.click(c.getByLabelText("Show the match debug view in the viewport"));

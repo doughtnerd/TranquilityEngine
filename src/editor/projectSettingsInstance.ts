@@ -9,7 +9,7 @@
 // plugins reaches `session.ts` on demand (it's loaded long before any save in the editor), as `assetKinds.builtin.ts` does.
 import { reloadGraphics } from "./graphicsPreview";
 import { createProjectSettingsSection } from "./projectSettingsSection";
-import { confirmInEditor } from "./ui/ConfirmDialog";
+import { confirmInEditor } from "./confirm";
 
 const reapplyPlugins = (): void => void import("./session").then((m) => m.reapplyPlugins());
 

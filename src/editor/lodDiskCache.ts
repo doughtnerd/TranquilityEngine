@@ -4,9 +4,9 @@
 // `lodCacheKey`'s, content hashes of the mesh and the settings, so a stale entry can never be hit and a cache file is
 // never wrong, only unused: nothing here needs invalidating.
 import type { FileSystem } from "../engine/platform/FileSystem";
-import type { GeneratedLevel, GeneratedLods, LodGroup } from "../engine/scene/lod/generate";
-import { memoryLodCache, type LodCache } from "../engine/scene/lod/cache";
-import type { MorphStreams, VertexStreams } from "../engine/scene/lod/streams";
+import type { GeneratedLevel, GeneratedLods, LodGroup } from "../engine/models/lod/generate";
+import { memoryLodCache, type LodCache } from "../engine/models/lod/cache";
+import type { MorphStreams, VertexStreams } from "../engine/models/lod/streams";
 import type { Bounds6 } from "../engine/scene/lod/types";
 import { joinPath } from "./projectPaths";
 import { currentProject } from "./state";

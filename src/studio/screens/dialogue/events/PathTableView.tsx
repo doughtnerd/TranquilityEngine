@@ -4,12 +4,12 @@
 // shows the same table as a collapsible tree. Lints sit inline. An argument change (labels, remove, unlink, add, link)
 // shows the paths it affects before it is applied. Rows take the test bench's highlight. A view over props.
 import { useState } from "preact/hooks";
-import { Chip } from "../../../../editor/ui/Chip";
-import { SegmentedControl } from "../../../../editor/ui/SegmentedControl";
+import { Chip } from "../../../../editor/widgets/Chip";
+import { SegmentedControl } from "../../../../editor/widgets/SegmentedControl";
 import { argumentName, WILDCARD, type DialogueEvent, type DialogueLine } from "../../../../engine/audio/dialogue/types";
-import type { EditResult } from "../../../../editor/sdk/editResult";
+import type { EditResult } from "../../../../editor/editResult";
 import { Icon } from "../../../components/Icon";
-import { codesOf } from "../languagesModel";
+import { codesOf } from "../../../../editor/languageEdits";
 import { InlineText } from "../LinesView";
 import { labelsChange, labelsOf, pathTree, type ArgumentChange, type ArgumentImpact, type EventContext, type PathLint, type PathNode } from "./eventsModel";
 import type { BenchRow } from "./testBench";

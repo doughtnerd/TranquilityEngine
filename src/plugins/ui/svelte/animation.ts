@@ -20,6 +20,8 @@
 import type { UIHostElement } from "../../../engine/ui/host/UIHost";
 import type { UIPlayback, UIPlayHooks } from "../../../engine/ui/animation/UIAnimator";
 import { frameNow } from "./timing";
+import { cssPropertyName } from "../../../engine/ui/document/inlineStyle";
+import { camelCase } from "../../../engine/ui/document/propertyNames";
 
 /** The renderer nodes the hooks get: an element shown through its hosted UI element. */
 interface AnimatedNode {
@@ -108,8 +110,6 @@ export function animateNode(node: AnimatedNode, keyframes: readonly Readonly<Rec
   return animation;
 }
 
-/** A keyframe's property as CSS's kebab-case name. */
-const kebab = (name: string) => (name.startsWith("--") ? name : name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
 
 const NUMBER_UNIT = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
 
@@ -143,7 +143,7 @@ export function animateSvgNode(clock: UIHostElement | null, keyframes: readonly 
     animation._finishSoon();
     return animation;
   }
-  const frames = keyframes.map((k) => Object.fromEntries(Object.entries(k).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "").map(([p, v]) => [kebab(p), String(v)])));
+  const frames = keyframes.map((k) => Object.fromEntries(Object.entries(k).filter(([, v]) => v !== undefined && v !== null && String(v).trim() !== "").map(([p, v]) => [cssPropertyName(p), String(v)])));
   write(sampleKeyframes(frames, 0));
   let playback: UIPlayback | null = null;
   const hooks: UIPlayHooks = {
@@ -164,7 +164,7 @@ export function animateSvgNode(clock: UIHostElement | null, keyframes: readonly 
 }
 
 /** `paddingTop` for `padding-top` (custom properties stay). */
-const camel = (name: string) => (name.startsWith("--") ? name : name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()));
+const camel = (name: string) => (name.startsWith("--") ? name : camelCase(name));
 
 /** Computed values read as a `CSSStyleDeclaration` is: by camel-case property or `getPropertyValue(kebab-case)`, "" when unknown. */
 function declaration(values: Readonly<Record<string, string>>): Record<string, string> {

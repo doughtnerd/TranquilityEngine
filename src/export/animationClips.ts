@@ -14,6 +14,8 @@
 //   and maximum error go to the log. A clip that can't compile is logged and plays its raw form.
 //
 // Runs while `Assets` serves the project (both exporters hold a project context during the build).
+import { formatJson } from "../engine/core/jsonText";
+import { formatBytes } from "../engine/core/byteSize";
 import { compiledClipPath, compiledSkeletonPath, isClipSource, modelClipOf, modelSkeletonOf } from "../engine/animation/compile/keys";
 import { usesBones } from "../engine/animation/compile/rawClip";
 import { animationSettingsOf } from "../engine/animation/compile/settings";
@@ -23,6 +25,7 @@ import { prepareClipJob } from "../plugins/animation/editor/compile/jobs";
 import { loadClipSource, loadSkeletonBytes } from "../plugins/animation/runtime/features/clipSources";
 import { MANIFEST_FILE } from "./format";
 import { copiedPath, type WebBuildPlan } from "./webBuild";
+import { normalizeAssetPath } from "../engine/scene/assetPath";
 
 export interface CompileClipsOptions {
   readonly platform: ImportPlatform;
@@ -42,8 +45,6 @@ function walkStrings(v: unknown, key: string, out: (s: string, key: string) => v
   else if (Array.isArray(v)) for (const x of v) walkStrings(x, key, out);
   else if (v && typeof v === "object") for (const [k, x] of Object.entries(v)) walkStrings(x, k, out);
 }
-
-const kb = (n: number) => `${(n / 1024).toFixed(1)} KB`;
 
 /** The build's clips compiled to `*.anim.bin` and its model skeletons to `*.skel.bin` (see the file header). */
 export async function withCompiledClips(plan: WebBuildPlan, options: CompileClipsOptions): Promise<WebBuildPlan> {
@@ -65,8 +66,8 @@ export async function withCompiledClips(plan: WebBuildPlan, options: CompileClip
   for (const path of plan.copies) {
     if (!path.toLowerCase().endsWith(".json") || path === "project.json") continue;
     walkStrings(await readJson(path), "", (s, key) => {
-      if (isClipSource(s)) clips.add(s.replace(/^asset:/, "").replace(/^\.?\//, ""));
-      else if (modelSkeletonOf(s) !== null || (key === "skeleton" && s !== "")) skeletons.add(s.replace(/^asset:/, "").replace(/^\.?\//, ""));
+      if (isClipSource(s)) clips.add(normalizeAssetPath(s));
+      else if (modelSkeletonOf(s) !== null || (key === "skeleton" && s !== "")) skeletons.add(normalizeAssetPath(s));
     });
   }
   if (!clips.size && !skeletons.size) return plan;
@@ -114,7 +115,7 @@ export async function withCompiledClips(plan: WebBuildPlan, options: CompileClip
       const path = compiledClipPath(clip, data.ownSkeleton ? null : skeleton);
       if (!place(path, out.bytes)) continue;
       const r = out.report;
-      log(`${clip}${skeleton ? ` (for ${skeleton})` : ""}: ${kb(r.rawSize)} raw → ${kb(r.fileSize)}, max error ${(r.maxError * 1000).toFixed(3)} mm${r.withinBounds ? "" : " (over its bound)"} → ${path}`);
+      log(`${clip}${skeleton ? ` (for ${skeleton})` : ""}: ${formatBytes(r.rawSize)} raw → ${formatBytes(r.fileSize)}, max error ${(r.maxError * 1000).toFixed(3)} mm${r.withinBounds ? "" : " (over its bound)"} → ${path}`);
     }
   }
 
@@ -134,6 +135,6 @@ export async function withCompiledClips(plan: WebBuildPlan, options: CompileClip
   if (!added.length) return plan;
   const manifest = { ...plan.manifest, files: [...plan.manifest.files, ...added].sort() };
   const generated = new Map(plan.generated);
-  generated.set(MANIFEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
+  generated.set(MANIFEST_FILE, formatJson(manifest));
   return { ...plan, manifest, generated, binaries };
 }

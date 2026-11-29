@@ -10,9 +10,14 @@
  * `+` and `-` take values of one kind (numbers, or lengths, where px and % mix); `*` needs a number on one side; `/` a
  * non-zero number on the right. `min()`, `max()` and `clamp()` compare values of one unit. Pure, no CSS parser.
  */
+import { NUMBER } from "./cssNumbers";
+import { tidy } from "../../core/tidy";
 
 /** A value as a sum of unit terms: `{ "": 2 }` is the number 2, `{ px: 10, "%": 50 }` is 50% + 10px. */
 type Terms = Map<string, number>;
+
+/** A number with its unit, at the start of what's left to read (ADR 0473's number token). */
+const VALUE = new RegExp(`^(${NUMBER})(%|[a-zA-Z]+)?`);
 
 const UNITS: ReadonlySet<string> = new Set(["", "px", "%", "deg", "rad", "grad", "turn", "s", "ms"]);
 const FUNCTION = /(?<![\w-])(calc|min|max|clamp)\(/i;
@@ -56,8 +61,8 @@ export interface UIRelativeUnits {
   readonly viewport: { readonly width: number; readonly height: number } | null;
 }
 
-const RELATIVE = /(?<![\w.#-])([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(rem|em|vw|vh|vmin|vmax)(?![\w-])/gi;
-const VIEWPORT = /(?<![\w.#-])[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?(?:vw|vh|vmin|vmax)(?![\w-])/i;
+const RELATIVE = new RegExp(`(?<![\\w.#-])(${NUMBER})(rem|em|vw|vh|vmin|vmax)(?![\\w-])`, "gi");
+const VIEWPORT = new RegExp(`(?<![\\w.#-])${NUMBER}(?:vw|vh|vmin|vmax)(?![\\w-])`, "i");
 
 /** The parts of a value outside quoted strings and `url()`, where lengths can be: `[text, isValuePart]` in order. */
 function valueSegments(value: string): [string, boolean][] {
@@ -222,7 +227,7 @@ function readValue(r: Reader): Terms {
     return inner;
   }
   if (/^(calc|min|max|clamp)\(/i.test(rest)) return readFunction(r);
-  const m = /^([+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?)(%|[a-zA-Z]+)?/.exec(rest);
+  const m = VALUE.exec(rest);
   if (!m) throw new Error(rest.trim() ? `"${rest.trim().split(/[\s,)]/)[0]}" isn't a number or a length` : "a value is missing");
   const unit = (m[2] ?? "").toLowerCase();
   if (!UNITS.has(unit)) throw new Error(`the unit "${m[2]}" isn't supported`);
@@ -247,10 +252,7 @@ function add(a: Terms, b: Terms, sign: number): Terms {
   return out;
 }
 
-const round = (n: number) => {
-  const r = Math.round(n * 1e6) / 1e6;
-  return Object.is(r, -0) ? 0 : r;
-};
+const round = (n: number) => tidy(n, 6);
 
 function format(t: Terms): string {
   const px = t.get("px");

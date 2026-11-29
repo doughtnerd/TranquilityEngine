@@ -5,7 +5,7 @@
 // commands). The listening transport is given, so a headless test listens over loopback; in the editor it is the
 // WebSocket transport where this host can listen.
 import { batch, computed, signal, type ReadonlySignal, type Signal } from "@preact/signals";
-import type { Engine } from "../../engine/core/Engine";
+import type { Engine } from "../../engine/boot/Engine";
 import { createTransport, type Transport } from "../../engine/net/Transport";
 import { DebugLinkListener, ToolConnector, type DebugLinkPeer } from "../../engine/debugLink/client";
 import type { EndpointKind } from "../../engine/debugLink/protocol";

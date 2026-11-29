@@ -3,7 +3,7 @@
 // Biosonic screen's takes tab. Also what taking a project off the list does: the entry goes, its folder stays, and a
 // toast offers Undo.
 import type { RecentProject, RecentProjects } from "../../recentProjectList";
-import type { ToastQueue } from "../undoToastModel";
+import type { ToastQueue } from "../../widgets/undoToastModel";
 
 /**
  * Take `entry` off the recent projects (never touching its folder) and show a toast saying so, whose Undo puts it back.

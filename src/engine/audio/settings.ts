@@ -26,7 +26,9 @@ import type { Curve } from "../core/curve";
 import type { CurveBy } from "./curveBy";
 import { detectPlatform, type PlatformEnv } from "../core/graphics";
 import { parseParameters, type ParameterDef } from "./parameters";
-import { audioCurve } from "./audioCurveLimit";
+import { LenientReader } from "../core/lenientRead";
+import { registerSettingsSection } from "../core/settings";
+import { audioCurve } from "./lenientRead";
 import { BUS_RULES, MAX_BUSES, MAX_CORE_BUS_EFFECTS, busRuleFindings, coreRuns, findingText, type CoreEffectType } from "./busCapability";
 import type { PluginEffectType } from "./effects/types";
 import { effectSpec, isPluginEffectType, parseEffect as parseCatalogueEffect } from "./effects/catalogue";
@@ -676,14 +678,7 @@ function parseDucking(list: readonly unknown[], settings: AudioSettings, known: 
         continue;
       }
       rule.detector = raw.detector === undefined ? DEFAULT_DUCK_DETECTOR : pick(raw.detector, `${where}.detector`, ["peak", "rms"] as const, DEFAULT_DUCK_DETECTOR, problems);
-      if (raw.threshold === undefined) rule.threshold = DEFAULT_DUCK_THRESHOLD;
-      else if (typeof raw.threshold !== "number" || !Number.isFinite(raw.threshold)) {
-        problems.push(`${where}.threshold: must be a number of dBFS from -80 to 0; using ${DEFAULT_DUCK_THRESHOLD}.`);
-        rule.threshold = DEFAULT_DUCK_THRESHOLD;
-      } else {
-        rule.threshold = Math.min(0, Math.max(-80, raw.threshold));
-        if (rule.threshold !== raw.threshold) problems.push(`${where}.threshold: ${raw.threshold} is outside -80..0; using ${rule.threshold}.`);
-      }
+      rule.threshold = new LenientReader(problems).num(raw.threshold, `${where}.threshold`, DEFAULT_DUCK_THRESHOLD, -80, 0, { ranged: true, unit: "dBFS" });
       levelRules.push({ index: i, rule });
     }
     settings.ducking.push(rule);
@@ -697,34 +692,16 @@ export interface AudioParseOptions {
 }
 
 /**
- * Integer `min`..`max`: a finite number is rounded then clamped (a problem only when clamping changed it).
- * `undefined` gives `undefined` with no problem; a non-number, NaN or Infinity gives `undefined` plus a problem.
+ * A whole number `min`..`max`, read by the one number rule (`LenientReader`, ADR 0469): clamped, then a fraction rounded,
+ * each with a problem. `undefined` gives `undefined` with no problem; a non-number, NaN or Infinity gives `undefined`
+ * plus `must be a whole number from <min> to <max>.`.
  */
-function wholeNumber(raw: unknown, key: string, min: number, max: number, problems: string[]): number | undefined {
-  if (raw === undefined) return undefined;
-  if (typeof raw !== "number" || !Number.isFinite(raw)) {
-    problems.push(`${key}: must be a whole number from ${min} to ${max}.`);
-    return undefined;
-  }
-  const rounded = Math.round(raw);
-  const clamped = Math.min(max, Math.max(min, rounded));
-  if (clamped !== rounded) problems.push(`${key}: ${rounded} is outside ${min}..${max}; using ${clamped}.`);
-  return clamped;
-}
+const wholeNumber = (raw: unknown, key: string, min: number, max: number, problems: string[]): number | undefined =>
+  new LenientReader(problems).optNum(raw, key, min, max, { whole: true, ranged: true, ifBad: null });
 
 /** `audio.limiterLookaheadMs`: a number clamped to 0..5 (a problem when clamped); absent is 1.5; anything else is 1.5 plus a problem. */
-function lookaheadMs(raw: unknown, problems: string[]): number {
-  const key = "audio.limiterLookaheadMs";
-  const [min, max] = range("limiterLookaheadMs");
-  if (raw === undefined) return DEFAULT_LIMITER_LOOKAHEAD_MS;
-  if (typeof raw !== "number" || !Number.isFinite(raw)) {
-    problems.push(`${key}: must be a number of milliseconds from ${min} to ${max}; using ${DEFAULT_LIMITER_LOOKAHEAD_MS}.`);
-    return DEFAULT_LIMITER_LOOKAHEAD_MS;
-  }
-  const clamped = Math.min(max, Math.max(min, raw));
-  if (clamped !== raw) problems.push(`${key}: ${raw} is outside ${min}..${max}; using ${clamped}.`);
-  return clamped;
-}
+const lookaheadMs = (raw: unknown, problems: string[]): number =>
+  new LenientReader(problems).num(raw, "audio.limiterLookaheadMs", DEFAULT_LIMITER_LOOKAHEAD_MS, ...range("limiterLookaheadMs"), { ranged: true, unit: "milliseconds" });
 
 /** An enum: `undefined` gives `fallback`; any other value outside `options` gives `fallback` plus a problem. */
 function pick<T extends string>(raw: unknown, key: string, options: readonly T[], fallback: T, problems: string[]): T {
@@ -803,17 +780,9 @@ function parseCoreKeys(input: Record<string, unknown>, settings: AudioSettings, 
   }
 }
 
-/** A number `min`..`max`: clamped (a problem when clamping changed it); absent is `fallback`; a non-number or NaN is `fallback` plus a problem. */
-function rangedNumber(raw: unknown, key: string, min: number, max: number, fallback: number, problems: string[]): number {
-  if (raw === undefined) return fallback;
-  if (typeof raw !== "number" || !Number.isFinite(raw)) {
-    problems.push(`${key}: must be a number from ${min} to ${max}; using ${fallback}.`);
-    return fallback;
-  }
-  const clamped = Math.min(max, Math.max(min, raw));
-  if (clamped !== raw) problems.push(`${key}: ${raw} is outside ${min}..${max}; using ${clamped}.`);
-  return clamped;
-}
+/** A number `min`..`max` (`LenientReader.num`): clamped with a problem; absent is `fallback`; a non-number or NaN is `fallback` plus a problem. */
+const rangedNumber = (raw: unknown, key: string, min: number, max: number, fallback: number, problems: string[]): number =>
+  new LenientReader(problems).num(raw, key, fallback, min, max, { ranged: true });
 
 /** A section object (`audio.zones`…): `undefined` gives `undefined`, a non-object gives `undefined` plus a problem. */
 function section(raw: unknown, key: string, problems: string[]): Record<string, unknown> | undefined {
@@ -985,7 +954,7 @@ function parseEventKeys(input: Record<string, unknown>, settings: AudioSettings,
       const bus = settings.buses.find((b) => b.name === raw.bus)!;
       if (raw.target === "fx" && (!index(raw.effect) || !index(raw.param) || (raw.effect as number) >= bus.effects.length)) return void problems.push(`${where}: an fx automation needs effect (one of the bus's effects, by index) and param (an index); dropped.`);
       if (raw.target === "send" && (typeof raw.to !== "string" || !settings.buses.some((b) => b.name === raw.to))) return void problems.push(`${where}: a send automation's to must name a bus; dropped.`);
-      const curve = audioCurve(raw.curve, `${where}.curve`, problems);
+      const curve = audioCurve(new LenientReader(problems), raw.curve, `${where}.curve`, { minKeys: 1 });
       if (!curve) return void problems.push(`${where}: the curve has no keys; dropped.`);
       const extra = raw.target === "fx" ? { effect: raw.effect as number, param: raw.param as number, ...(raw.log === true ? { log: true } : {}) } : raw.target === "send" ? { to: raw.to as string } : {};
       settings.automation.push({ bus: raw.bus, parameter: raw.parameter, target: raw.target, ...extra, curve });
@@ -994,3 +963,25 @@ function parseEventKeys(input: Record<string, unknown>, settings: AudioSettings,
   const seed = wholeNumber(input.seed, "audio.seed", 0, 0xffffffff, problems);
   if (seed !== undefined) settings.seed = seed;
 }
+
+declare module "../core/settings" {
+  interface ProjectSettings {
+    /** Audio mixer buses, snapshots, ducking and the backend (ADR 0097, 0098): `audio.json`'s runtime view (ADR 0344), never a `project.json` section. Omitted: Master with Music, SFX, UI and Voice. */
+    audio: AudioSettings;
+  }
+  interface ProjectSettingsInputForms {
+    /** The runtime's audio settings: `audio.json`'s runtime view, which hosts set with `projectWithAudio` (ADR 0344; a `project.json` `audio` section is refused there). Read leniently by `parseAudioSettings`; bad entries are reported, not fatal. */
+    audio: Record<string, unknown>;
+  }
+}
+
+// The runtime's `audio` settings (ADR 0272, 0509). No settings section may own the `project.json` key.
+registerSettingsSection({
+  key: "audio",
+  owner: "reserved",
+  reservedBecause: "the project's audio is audio.json's (ADR 0344).",
+  parse: (written) => {
+    const { settings, problems, warnings } = parseAudioSettings(written);
+    return { value: settings, problems, warnings };
+  },
+});

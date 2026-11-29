@@ -16,12 +16,14 @@
 //   handle bound to the module in the host the core calls (`./host.ts`).
 //
 // Every failure is one warning; the graph's plugin nodes then pass their input through. Internal to the animation plugin.
-import { pluginModulePath, registerPluginNodeModule } from "../../../../../engine/animation/graphNodes/plugin";
+import { sha256Hex } from "../../../../../engine/core/hash";
+import { registerPluginNodeModule } from "../../../../../engine/animation/graphNodes/plugin";
 import { parseAnimationNodes, NODE_FUEL } from "../../../../../engine/animation/pluginNodes";
 import { Assets, fetchAssetBytes } from "../../../../../engine/scene/Assets";
 import type { AnimationWorldCore } from "../../core/AnimationWorldCore";
 import { bindNodeModule } from "./host";
 import { isMeteredModule, NodeModule } from "./module";
+import { normalizeAssetPath } from "../../../../../engine/scene/assetPath";
 
 /** @internal The fuel pass: unmetered module bytes → metered ones; rejects with the reason a module is refused. */
 export type NodeModuleMeter = (bytes: Uint8Array) => Promise<Uint8Array>;
@@ -58,11 +60,6 @@ export function setNodeModuleMeter(fn: NodeModuleMeter | null): void {
   meter = fn;
 }
 
-async function contentHash(bytes: Uint8Array): Promise<string> {
-  const digest = await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>);
-  return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 /** `bytes` metered (as they are when they already are), or why not. */
 async function meteredBytes(bytes: Uint8Array): Promise<{ readonly bytes: Uint8Array } | { readonly error: string }> {
   try {
@@ -72,7 +69,7 @@ async function meteredBytes(bytes: Uint8Array): Promise<{ readonly bytes: Uint8A
   }
   const pass = meter;
   if (!pass) return { error: "it isn't metered: export the game (exports meter node modules) or run it in the editor" };
-  const key = await contentHash(bytes);
+  const key = await sha256Hex(bytes);
   let pending = metered.get(key);
   if (!pending) {
     pending = pass(bytes);
@@ -166,7 +163,7 @@ function watch(): void {
  */
 export function loadNodeModule(ref: string): Promise<LoadedNodeModule | null> {
   watch();
-  const path = pluginModulePath(ref);
+  const path = normalizeAssetPath(ref);
   const known = loads.get(path);
   if (known) return known.promise;
   const entry: { promise: Promise<LoadedNodeModule | null>; unregister: (() => void) | null } = { promise: Promise.resolve(null), unregister: null };
@@ -180,7 +177,7 @@ export function loadNodeModule(ref: string): Promise<LoadedNodeModule | null> {
 
 /** @internal Forgets a loaded module (its descriptor leaves the catalogue); the next use loads it again. */
 export function unloadNodeModule(ref: string): void {
-  const path = pluginModulePath(ref);
+  const path = normalizeAssetPath(ref);
   const entry = loads.get(path);
   if (!entry) return;
   loads.delete(path);
@@ -213,7 +210,7 @@ export async function loadGraphNodeModules(source: unknown): Promise<string> {
   if (!Array.isArray(nodes)) return "";
   const paths = new Set<string>();
   for (const n of nodes as { family?: unknown; params?: { module?: unknown; node?: unknown } }[]) {
-    if (n?.family === "plugin" && typeof n.params?.module === "string" && typeof n.params.node === "string" && n.params.module !== "") paths.add(pluginModulePath(n.params.module));
+    if (n?.family === "plugin" && typeof n.params?.module === "string" && typeof n.params.node === "string" && n.params.module !== "") paths.add(normalizeAssetPath(n.params.module));
   }
   if (!paths.size) return "";
   const loaded = await Promise.all([...paths].sort().map(async (p) => `${p}:${(await loadNodeModule(p))?.id ?? 0}`));

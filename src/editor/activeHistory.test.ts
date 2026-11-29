@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { activeHistory, providePanelHistory, redo, stepBack, undo, type UndoHistory } from "./activeHistory";
+import { activeHistory, redo, stepBack, undo } from "./activeHistory";
+import { providePanelHistory, type UndoHistory } from "./panelHistory";
 import { openAssetDocument, type AssetDocument } from "./assetDocuments";
 import { joinPath, openFolderProject, type EditorProject } from "./projects";
 import { installShortcuts } from "./shortcuts";
-import { assetKinds, type AssetKindContribution } from "./sdk/contributions";
+import { assetKinds, type AssetKindContribution } from "./contributions";
 import { currentProject, openScene, type OpenScene } from "./state";
 import { MemoryFileSystem, ROOT } from "./testing";
 import { KEEPS_HISTORY_FOCUS } from "./windows/editorFocus";

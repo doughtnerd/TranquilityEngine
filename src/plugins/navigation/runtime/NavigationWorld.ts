@@ -16,7 +16,7 @@ import type { World } from "../../../engine/core/World";
 import { getComponentClass } from "../../../engine/core/registry";
 import { Quaternion, Vector3 } from "../../../engine/core/math";
 import { Mat4 } from "../../../engine/core/math";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { SceneInstance } from "../../../engine/scene/SceneLoader";
 import { NavAgent, NavAvoidanceObstacle, NavChunk, NavCostVolume, NavFlowGoal, NavGate, NavGroup, NavSurround, type NavAgentStateData, type NavWaypoint } from "./components";
 import { loadNavigation, type NavigationModule } from "../../../engine/nav/loader";

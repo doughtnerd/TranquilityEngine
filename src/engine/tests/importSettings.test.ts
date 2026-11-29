@@ -122,7 +122,8 @@ describe("parseImportSettings", () => {
   });
 
   it("refuses another format", () => {
-    expect(() => parseImportSettings({ format: "myco.import@2" })).toThrow(/unknown format/);
+    expect(() => parseImportSettings({ format: "myco.import@2" })).toThrow(/newer than this build reads/);
+    expect(() => parseImportSettings({ format: "myco.material@1" })).toThrow(/myco.import@1/);
   });
 });
 

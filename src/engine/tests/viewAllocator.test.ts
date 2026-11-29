@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ViewAllocator, type ViewWish } from "../core/viewAllocator";
+import { ViewAllocator, type ViewWish } from "../boot/viewAllocator";
 import { World } from "../core/World";
 import type { RenderSurface } from "../render/RenderSurface";
 

@@ -18,7 +18,8 @@ import { Component } from "../../../engine/core/Component";
 import { Vector3 } from "../../../engine/core/math";
 import { component, field } from "../../../engine/core/registry";
 import type { World } from "../../../engine/core/World";
-import { readSkyAsset, worldSkyPath } from "../../../engine/sky/skyAsset";
+import { readSkyAsset } from "../../../engine/sky/skyAsset";
+import { worldSkyPath } from "../../../engine/render/worldSky";
 import { cloneSky, type SkySettings } from "../../../engine/sky/skyFormat";
 import { bodyDirections, skyLight } from "../../../engine/sky/skyMath";
 

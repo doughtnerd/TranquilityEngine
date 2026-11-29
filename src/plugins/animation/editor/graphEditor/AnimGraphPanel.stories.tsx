@@ -93,7 +93,8 @@ export const StateMachine: Story = {
     await step("double-clicking the machine opens its canvas", async () => {
       await userEvent.dblClick(node("loco").querySelector(".ag-node-head")!);
       await waitFor(() => expect(canvasElement.querySelector('.ag-state[data-state="Idle"]')).not.toBeNull());
-      expect(c.getByRole("button", { name: "Transition 1" })).toBeTruthy();
+      // Priorities count within each state: Idle → Move and Move → Idle are each their state's first.
+      expect(c.getAllByRole("button", { name: "Transition 1" })).toHaveLength(2);
       expect(canvasElement.querySelector(".ag-state.entry")?.getAttribute("data-state")).toBe("Idle");
     });
     await step("selecting a state lists its transitions; adding one writes the file", async () => {

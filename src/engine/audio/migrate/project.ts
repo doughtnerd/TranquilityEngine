@@ -10,8 +10,8 @@
  * (`src/editor/audioEventMigration.ts`).
  *
  * The order keeps a stopped run recoverable: new playlists first, then references, then the old files move. Scripts
- * that quote a migrated path are reported, not rewritten. Folders whose names start with a dot (`.myco`, `.git`),
- * `node_modules`, `dist` and `target` are not searched.
+ * that quote a migrated path are reported, not rewritten. The folders a project leaves out (`skipsFolder`: dot
+ * folders such as `.myco`, dependencies, build and test output) are not searched.
  *
  * Internal: tooling, not the engine's public API.
  */
@@ -22,6 +22,8 @@ import { rewriteJsonReferences } from "./jsonReferences";
 import { readWavMetadata } from "../sample/wavChunks";
 import { sampleEditsFromWav } from "../sample/wavSample";
 import type { SampleLoop } from "../sample/types";
+import { normalizeAssetPath } from "../../scene/assetPath";
+import { skipsFolder } from "../../scene/projectFiles";
 
 /** The file access the driver needs; the editor's `FileSystem` (`engine/platform/FileSystem.ts`) has it all. */
 export interface MigrationFileSystem {
@@ -56,22 +58,19 @@ export interface AudioMigrationReport {
 /** Where the migration keeps the old files (the same folder as `audio.json`'s migration, ADR 0344). */
 export const MIGRATED_FOLDER = ".myco/migrated";
 
-const SKIPPED_FOLDERS = new Set(["node_modules", "dist", "target"]);
 const SCRIPT_EXTENSIONS = [".ts", ".tsx", ".js", ".mjs", ".cjs"];
 
 const join = (root: string, path: string): string => (root === "" ? path : `${root.replace(/[\\/]+$/, "")}/${path}`);
 const endsWithAny = (path: string, endings: readonly string[]): boolean => endings.some((e) => path.toLowerCase().endsWith(e));
 const folderOf = (path: string): string => path.slice(0, Math.max(0, path.lastIndexOf("/")));
-/** A clip path as a project path (`asset:` and a leading `./` or `/` dropped). */
-const projectPath = (ref: string): string => ref.replace(/^asset:/, "").replace(/^\.?\//, "");
 
-/** Every file under `root` (project paths, forward slashes), skipping dot folders, `node_modules`, `dist` and `target`. */
+/** Every file under `root` (project paths, forward slashes), skipping the folders a project leaves out (`skipsFolder`). */
 export async function listProjectFiles(fs: MigrationFileSystem, root: string, dir = ""): Promise<string[]> {
   const out: string[] = [];
   for (const e of await fs.list(dir === "" ? root : join(root, dir))) {
     const path = dir === "" ? e.name : `${dir}/${e.name}`;
     if (!e.isDirectory) out.push(path);
-    else if (!e.name.startsWith(".") && !SKIPPED_FOLDERS.has(e.name)) out.push(...(await listProjectFiles(fs, root, path)));
+    else if (!skipsFolder(e.name)) out.push(...(await listProjectFiles(fs, root, path)));
   }
   return out.sort();
 }
@@ -113,7 +112,7 @@ export async function migrateProjectAudio(fs: MigrationFileSystem, root: string,
     } catch {
       continue; // migrateProjectAudioEvents notes it
     }
-    for (const clip of eventClips(parseAudioEvent(raw).value).map(projectPath)) {
+    for (const clip of eventClips(parseAudioEvent(raw).value).map(normalizeAssetPath)) {
       if (seconds.has(clip)) continue;
       if (!fileSet.has(clip)) {
         seconds.set(clip, undefined);
@@ -136,7 +135,7 @@ export async function migrateProjectAudio(fs: MigrationFileSystem, root: string,
   }
 
   const migration = migrateProjectAudioEvents(json, {
-    sampleSeconds: (p) => seconds.get(projectPath(p)),
+    sampleSeconds: (p) => seconds.get(normalizeAssetPath(p)),
     fileLoops: (p) => wavLoops.get(p),
   });
   report.notes.push(...migration.notes);

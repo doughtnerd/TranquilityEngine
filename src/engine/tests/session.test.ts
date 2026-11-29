@@ -175,8 +175,9 @@ describe("connections (T10)", () => {
   it("removes the client's connection node when the server World is destroyed", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const engine = await create(clientServer({ latencyMs: 50 }));
-    step(engine, 10);
+    step(engine, 20);
     expect(connections(world(engine, "Client"))).toHaveLength(1);
+    expect(world(engine, "Client").time.network!.rtt).toBeGreaterThan(0);
     engine.findWorld("Server")!.destroy();
     step(engine, 1);
     expect(connections(world(engine, "Client"))).toHaveLength(1); // the close is 50 ms away
@@ -184,6 +185,8 @@ describe("connections (T10)", () => {
     expect(connections(world(engine, "Client"))).toEqual([]);
     expect(netSession(world(engine, "Client"))!.closed.at(-1)!.reason).toMatch(/World "Server" was closed/);
     expect(warn).toHaveBeenCalledWith(expect.stringMatching(/World "Client" lost its connection to the server/));
+    // The round trip belonged to the lost link: it reads 0 until a new connection measures one.
+    expect(world(engine, "Client").time.network!.rtt).toBe(0);
   });
 
   it("closes a client's connection when the server destroys its connection node (a kick)", async () => {
@@ -348,6 +351,35 @@ describe("RPCs (T10)", () => {
 
     // Read between frames: the last frame's rows, which had none.
     expect([...World._runIn(server, () => Ping.read())]).toEqual([]);
+  });
+
+  it("never arrive from a kicked client once the server destroyed its connection node", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const engine = await create({
+      ...clientServer(),
+      worlds: [
+        { name: "Client", tags: ["client", "kick-client"] },
+        { name: "Server", tags: ["server", "kick-server"] },
+      ],
+    });
+    const client = world(engine, "Client");
+    const server = world(engine, "Server");
+    const fromLiveNode: boolean[] = [];
+    // The client keeps sending every frame; the server notes whether each row's connection node still lives.
+    defineSystem({ name: "test.session.kickSend", phase: "update", worlds: ["kick-client"], run: () => void (netSession(client)?.serverPeer?.state === "open" && Ping.send({ n: 1 })) });
+    defineSystem({ name: "test.session.kickRead", phase: "fixedUpdate", worlds: ["kick-server"], run: () => fromLiveNode.push(...[...Ping.read()].map((m) => m.connection.isValid)) });
+    step(engine, 5);
+    expect(fromLiveNode).toContain(true);
+    const [s] = connections(server);
+    World._runIn(server, () => GameObject.destroy(s.node));
+    step(engine, 1); // the node goes at the end of this frame
+    expect(s.node.isValid).toBe(false);
+    fromLiveNode.length = 0;
+    step(engine, 1);
+    expect(netSession(server)!.openPeers().length).toBe(0);
+    step(engine, 4);
+    expect(fromLiveNode).toEqual([]);
+    expect(connections(client)).toEqual([]);
   });
 
   it("are seen once by fixedUpdate readers even with several fixed steps in a frame, and once by update readers", async () => {

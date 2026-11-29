@@ -19,7 +19,7 @@ import type {
   TestReverbZone,
   Vec3,
 } from "../../../engine/audio/spatial/testSceneTypes";
-import { uniqueName } from "../../../engine/core/uniqueName";
+import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
 import { insertWaypoint, moveBox, moveWaypoint, projectOnRoute, removeWaypoint, shiftRoute, snap, snapPoint, type P2, type RouteEdit } from "./geometry";
 
 export type EditResult<T> = { readonly next: T } | { readonly refused: string };
@@ -239,10 +239,7 @@ const idsOf = (scene: AudioTestScene): Set<string> => new Set(allObjects(scene).
 
 /** A fresh id: `<prefix><n>`, the first n not taken. */
 export function freshId(scene: AudioTestScene, prefix: string): string {
-  const taken = idsOf(scene);
-  let n = 1;
-  while (taken.has(`${prefix}${n}`)) n++;
-  return `${prefix}${n}`;
+  return uniqueName(prefix, idsOf(scene), NUMBERED);
 }
 
 /** The id prefix of each kind (the format's ids are free text; these read well in the debug rows). */

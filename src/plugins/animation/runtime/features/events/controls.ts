@@ -4,7 +4,7 @@
 // (`../timeline/controls.ts`: particles, camera cuts, nested slots); an action with no handler has its keys skipped
 // with one warning per action.
 import type { ControlAction } from "../../../../../engine/animation/tracks";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import type { Animator } from "../../components/Animator";
 import type { TimelineDirector } from "../../components/TimelineDirector";
 

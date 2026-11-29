@@ -7,9 +7,9 @@
 // labelled "<what> · <bus>".
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ContextMenu, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { InfoTip } from "../../../editor/ui/InfoTip";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { ContextMenu, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { InfoTip } from "../../../editor/widgets/InfoTip";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { Checkbox } from "../../components/Checkbox";
 import { ColourPicker } from "../../components/ColourPicker";
@@ -20,7 +20,7 @@ import { BED_PRIORITY_LIMITS } from "../../../engine/audio/settings";
 import { DuckRow } from "../../components/DuckRow";
 import { EffectChain } from "../../components/EffectChain";
 import { Fader } from "../../components/Fader";
-import { formatDb } from "../../components/faderModel";
+import { formatDb } from "../../../engine/audio/dbText";
 import { Icon } from "../../components/Icon";
 import { SendRow } from "../../components/SendRow";
 import { keyBusOptions } from "../../components/effectChainModel";
@@ -93,7 +93,7 @@ function LevelField(props: { session: MixerSession; name: string }) {
       <Fader value={value} label="Level" ghosts={levelGhosts(p, name, editing)} disabled={session.readOnly} selected onValue={(db, drag) => commit(db, drag || undefined)} />
       <DbField value={value} label="Level in dB" disabled={session.readOnly} title="Type a level in dB (−60 to +6)" onCommit={(db) => commit(db)} />
       <span class="mx-unit">dB</span>
-      {live.length > 0 && <span class="mx-avalue" title={`Driven by ${driverText}`}>→ {formatDb(Math.max(-60, Math.min(6, value + auto)))} dB</span>}
+      {live.length > 0 && <span class="mx-avalue" title={`Driven by ${driverText}`}>→ {formatDb(Math.max(-60, Math.min(6, value + auto)))}</span>}
       {kindOf(p, name) !== "vca" && <Diamond set={lanes.length > 0} label={`Automate ${name}'s level`} title={live.length > 0 ? `Driven by ${driverText} · click to edit the curves` : "Curves for the level (driven by a game parameter)"} disabled={session.readOnly} onClick={() => automate(session, name, "volume")} />}
     </div>
   );
@@ -109,7 +109,7 @@ function LevelRows(props: { session: MixerSession; name: string }) {
       <Field label="Level"><LevelField session={session} name={name} /></Field>
       {snap && offset !== undefined && (
         <p class="mx-inote">
-          {snap.name}: {formatDb(offset)} dB on the base level.{" "}
+          {snap.name}: {formatDb(offset)} on the base level.{" "}
           <button class="mx-link" disabled={session.readOnly} onClick={() => session.commit(clearOffset(session.project.peek(), snap.name, name), labelOn("Clear offset", name))}>Clear offset</button>
         </p>
       )}
@@ -418,7 +418,7 @@ function ReturnInspector(props: { session: MixerSession; name: string }) {
   return (
     <>
       <Field label="Name"><NameField session={session} name={name} locked={false} /></Field>
-      <Field label="Fed by">{feeders.length > 0 ? feeders.map((b) => `${b.name} (${formatDb(b.sends.find((x) => x.to === name)!.levelDb)} dB)`).join(", ") : <span class="mx-faint">No sends yet</span>}</Field>
+      <Field label="Fed by">{feeders.length > 0 ? feeders.map((b) => `${b.name} (${formatDb(b.sends.find((x) => x.to === name)!.levelDb)})`).join(", ") : <span class="mx-faint">No sends yet</span>}</Field>
       <Field label="Output">
         <MixDropdown label="Output" value={ret.output} disabled={session.readOnly} options={p.buses.map((b) => ({ value: b.name, label: busPath(p, b.name) }))} onChange={(v) => session.commit(setReturnOutput(session.project.peek(), name, v), labelOn("Return output", name))} />
       </Field>

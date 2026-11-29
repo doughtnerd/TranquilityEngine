@@ -18,9 +18,9 @@
  * compile, a missing bootstrap script or scene, an output folder that isn't empty), 2 for bad
  * arguments. Node runs it from source through `cli.mjs` and the server's TypeScript hooks.
  */
-import { parseCommandLine, readCommandLine, UsageError, type Command } from "../server/commandLine";
-import { ExportError, ServerError, exportProject, type ExportOptions, type ExportTarget } from "./node";
-import { debugLinkAddress } from "../engine/debugLink/config";
+import { parseCommandLine, readCommandLine, UsageError, type Command } from "../node/commandLine";
+import { ExportError, ProjectFolderError, exportProject, type ExportOptions, type ExportTarget } from "./node";
+import { debugLinkAddress, isDebugPort, MAX_DEBUG_PORT } from "../engine/debugLink/config";
 
 export const USAGE = `Usage: npm run export -- <projectDir> [options]
 
@@ -110,7 +110,7 @@ const EXPORT_COMMAND: Command<ExportOptions> = {
       takes: "a port",
       set: (o, v) => {
         const port = /^\d+$/.test(v) ? Number(v) : NaN;
-        if (!(port >= 1 && port <= 65526)) throw new UsageError(`--debug-port is a whole number from 1 to 65526 (got ${JSON.stringify(v)}).`);
+        if (!isDebugPort(port)) throw new UsageError(`--debug-port is a whole number from 1 to ${MAX_DEBUG_PORT} (got ${JSON.stringify(v)}).`);
         o.debugPort = port;
       },
     },
@@ -149,7 +149,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (result.web === result.out) console.log(`Done. To play it here: node "${result.out.replace(/\\/g, "/")}/serve.mjs", then open the address it prints.`);
     return 0;
   } catch (err) {
-    if (err instanceof ExportError || err instanceof ServerError) {
+    if (err instanceof ExportError || err instanceof ProjectFolderError) {
       console.error(`export: ${err.message}`);
       return 1;
     }

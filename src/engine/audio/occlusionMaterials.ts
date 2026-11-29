@@ -4,6 +4,7 @@
  * combine and cache steps (several hits on one ray: add dB, lowest cutoff, floor -60 dB) beside this parse.
  * Pure data and parsing: imports nothing from `settings.ts` (which imports this file).
  */
+import { LenientReader } from "../core/lenientRead";
 
 /** One material: what a ray hit through an `AudioOccluder` of this material does to a sound. */
 export interface OccluderMaterial {
@@ -108,28 +109,15 @@ export function parseOccluderMaterials(raw: unknown, key: string, problems: stri
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /**
- * One numeric field of an authored material, clamped to `limits` (a problem when clamped). `undefined` gives
- * `fallback` with no problem. A non-number or non-finite value gives `fallback` plus a problem saying so; with no
- * `fallback` (attackMs/releaseMs) the value is dropped instead.
+ * One numeric field of an authored material, read by the one number rule (`LenientReader`, ADR 0469): clamped to
+ * `limits` with a problem. `undefined` gives `fallback` with no problem. A non-number or non-finite value gives
+ * `fallback` plus a problem saying so; with no `fallback` (attackMs/releaseMs) the value is dropped instead.
  */
 function materialNumber(raw: unknown, key: string, limits: readonly [number, number], fallback: number, problems: string[]): number;
 function materialNumber(raw: unknown, key: string, limits: readonly [number, number], fallback: undefined, problems: string[]): number | undefined;
-function materialNumber(
-  raw: unknown,
-  key: string,
-  limits: readonly [number, number],
-  fallback: number | undefined,
-  problems: string[],
-): number | undefined {
-  const [min, max] = limits;
-  if (raw === undefined) return fallback;
-  if (typeof raw !== "number" || !Number.isFinite(raw)) {
-    problems.push(`${key}: must be a number from ${min} to ${max}; ${fallback === undefined ? "dropped" : `using ${fallback}`}.`);
-    return fallback;
-  }
-  const clamped = Math.min(max, Math.max(min, raw));
-  if (clamped !== raw) problems.push(`${key}: ${raw} is outside ${min}..${max}; using ${clamped}.`);
-  return clamped;
+function materialNumber(raw: unknown, key: string, [min, max]: readonly [number, number], fallback: number | undefined, problems: string[]): number | undefined {
+  const r = new LenientReader(problems);
+  return fallback === undefined ? r.optNum(raw, key, min, max, { ranged: true }) : r.num(raw, key, fallback, min, max, { ranged: true });
 }
 
 /**

@@ -10,6 +10,7 @@
  * and count, and refuses rather than misreads: a `TakeRecordError` (the capture reader turns it into its `CaptureError` with
  * the same code). Every payload starts with `t`, an f64 of seconds on the take's clock (0 = recording start, never negative).
  */
+import { utf8Prefix } from "../../core/byteCursor";
 import type { Vec3 } from "../spatial/testSceneTypes";
 import type { TakeFrame, TakeKeyframe, TakePlayOptions, TakeRequest, TakeSayOptions, TakeSayPick } from "./types";
 
@@ -99,17 +100,7 @@ export class TakeRecordError extends Error {
   }
 }
 
-const enc = new TextEncoder();
 const fatal = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
-
-/** UTF-8 of `s` cut to at most `max` bytes on a code-point boundary. */
-export function cutTakeText(s: string, max: number): Uint8Array {
-  const b = enc.encode(s);
-  if (b.byteLength <= max) return b;
-  let end = max;
-  while (end > 0 && (b[end]! & 0xc0) === 0x80) end--;
-  return b.subarray(0, end);
-}
 
 // --- a cursor over one payload ------------------------------------------------------------------------------------------
 
@@ -247,7 +238,7 @@ const params = (p: Record<string, number> | undefined): [Uint8Array, number][] =
   for (const k of Object.keys(p)) {
     if (out.length >= TAKE_MAX_PARAMETERS) break;
     const v = p[k]!;
-    if (Number.isFinite(v)) out.push([cutTakeText(k, TAKE_NAME_MAX_BYTES), v]);
+    if (Number.isFinite(v)) out.push([utf8Prefix(k, TAKE_NAME_MAX_BYTES), v]);
   }
   return out;
 };
@@ -265,7 +256,7 @@ export function encodeTakeRecord(view: DataView, off: number, r: TakeRecordInit)
       const flags = (opt.volume !== undefined ? PLAY_VOLUME : 0) | (opt.pitch !== undefined ? PLAY_PITCH : 0) | (opt.bus !== undefined ? PLAY_BUS : 0) | (opt.priority !== undefined ? PLAY_PRIORITY : 0);
       o.f64(p.t); o.u32(p.instance); o.u32(id(p.emitter)); o.u8(flags);
       o.f32(opt.volume ?? 0); o.f32(opt.pitch ?? 0); o.u16(Math.max(0, Math.min(0xffff, Math.round(opt.priority ?? 0))));
-      o.text(cutTakeText(p.path, TAKE_PATH_MAX_BYTES)); o.text(cutTakeText(opt.bus ?? "", TAKE_NAME_MAX_BYTES));
+      o.text(utf8Prefix(p.path, TAKE_PATH_MAX_BYTES)); o.text(utf8Prefix(opt.bus ?? "", TAKE_NAME_MAX_BYTES));
       writeParams(o, params(opt.parameters));
       break;
     }
@@ -274,7 +265,7 @@ export function encodeTakeRecord(view: DataView, off: number, r: TakeRecordInit)
     case TakeRecordType.PAUSE:
     case TakeRecordType.RESUME: o.f64(r.payload.t); o.u32(r.payload.instance); break;
     case TakeRecordType.FADE: o.f64(r.payload.t); o.u32(r.payload.instance); o.f32(r.payload.to); o.f32(r.payload.seconds); break;
-    case TakeRecordType.PARAM: o.f64(r.payload.t); o.u32(id(r.payload.instance)); o.f64(r.payload.value); o.text(cutTakeText(r.payload.name, TAKE_NAME_MAX_BYTES)); break;
+    case TakeRecordType.PARAM: o.f64(r.payload.t); o.u32(id(r.payload.instance)); o.f64(r.payload.value); o.text(utf8Prefix(r.payload.name, TAKE_NAME_MAX_BYTES)); break;
     case TakeRecordType.POSE: {
       const poses = r.payload.poses.slice(0, TAKE_MAX_POSES);
       o.f64(r.payload.t); o.u16(poses.length);
@@ -283,11 +274,11 @@ export function encodeTakeRecord(view: DataView, off: number, r: TakeRecordInit)
     }
     case TakeRecordType.MIX: {
       const p = r.payload;
-      o.f64(p.t); o.u8(TAKE_MIX_OPS.indexOf(p.op)); o.f64(p.value); o.f32(p.seconds); o.text(cutTakeText(p.target, TAKE_NAME_MAX_BYTES));
+      o.f64(p.t); o.u8(TAKE_MIX_OPS.indexOf(p.op)); o.f64(p.value); o.f32(p.seconds); o.text(utf8Prefix(p.target, TAKE_NAME_MAX_BYTES));
       break;
     }
-    case TakeRecordType.TRIGGER: o.f64(r.payload.t); o.u32(r.payload.instance); o.text(cutTakeText(r.payload.name, TAKE_NAME_MAX_BYTES)); break;
-    case TakeRecordType.MARK: o.f64(r.payload.t); o.text(cutTakeText(r.payload.text, TAKE_MARK_MAX_BYTES)); break;
+    case TakeRecordType.TRIGGER: o.f64(r.payload.t); o.u32(r.payload.instance); o.text(utf8Prefix(r.payload.name, TAKE_NAME_MAX_BYTES)); break;
+    case TakeRecordType.MARK: o.f64(r.payload.t); o.text(utf8Prefix(r.payload.text, TAKE_MARK_MAX_BYTES)); break;
     case TakeRecordType.FRAME: {
       const p = r.payload;
       o.f64(p.t); o.u16(p.width); o.u16(p.height); o.u32(p.jpeg.byteLength); o.raw(p.jpeg);
@@ -300,7 +291,7 @@ export function encodeTakeRecord(view: DataView, off: number, r: TakeRecordInit)
       const instances = k.instances.slice(-TAKE_MAX_KEYFRAME_INSTANCES);
       o.u16(instances.length);
       for (const i of instances) {
-        o.u32(i.instance); o.u32(id(i.emitter)); o.f64(i.started); o.text(cutTakeText(i.path, TAKE_PATH_MAX_BYTES));
+        o.u32(i.instance); o.u32(id(i.emitter)); o.f64(i.started); o.text(utf8Prefix(i.path, TAKE_PATH_MAX_BYTES));
         writeParams(o, params(i.parameters));
       }
       // The World's pick generator state, when it has one: a trailing u32 (a keyframe without it ends at its instances).
@@ -311,13 +302,13 @@ export function encodeTakeRecord(view: DataView, off: number, r: TakeRecordInit)
       const p = r.payload;
       o.f64(p.t); o.u32(p.instance);
       writePlayOptions(o, p.options, p.language !== null ? LINE_LANGUAGE : 0);
-      o.text(cutTakeText(p.key, TAKE_NAME_MAX_BYTES)); o.text(cutTakeText(p.language ?? "", TAKE_NAME_MAX_BYTES));
+      o.text(utf8Prefix(p.key, TAKE_NAME_MAX_BYTES)); o.text(utf8Prefix(p.language ?? "", TAKE_NAME_MAX_BYTES));
       writeParams(o, params(p.options.parameters));
       break;
     }
     case TakeRecordType.LANGUAGE: {
       const p = r.payload;
-      o.f64(p.t); o.u8(p.subtitles !== null ? 1 : 0); o.text(cutTakeText(p.audio, TAKE_NAME_MAX_BYTES)); o.text(cutTakeText(p.subtitles ?? "", TAKE_NAME_MAX_BYTES));
+      o.f64(p.t); o.u8(p.subtitles !== null ? 1 : 0); o.text(utf8Prefix(p.audio, TAKE_NAME_MAX_BYTES)); o.text(utf8Prefix(p.subtitles ?? "", TAKE_NAME_MAX_BYTES));
       break;
     }
     case TakeRecordType.SAY: {
@@ -326,7 +317,7 @@ export function encodeTakeRecord(view: DataView, off: number, r: TakeRecordInit)
       o.f64(p.t); o.u32(p.instance);
       writePlayOptions(o, p.options, extra);
       o.u8(TAKE_SAY_STATES.indexOf(p.state)); o.u8(p.options.whenBusy !== undefined ? TAKE_SAY_WHEN_BUSY.indexOf(p.options.whenBusy) : 0); o.u32(p.random ?? 0);
-      o.text(cutTakeText(p.event, TAKE_NAME_MAX_BYTES)); o.text(cutTakeText(p.options.channel ?? "", TAKE_NAME_MAX_BYTES));
+      o.text(utf8Prefix(p.event, TAKE_NAME_MAX_BYTES)); o.text(utf8Prefix(p.options.channel ?? "", TAKE_NAME_MAX_BYTES));
       const args = sayArgs(p.args);
       o.u16(args.length);
       for (const [k, v] of args) { o.text(k); o.text(v); }
@@ -356,20 +347,20 @@ const PICK_NULL = 0, PICK_KEY = 1, PICK_NONE = 2;
 function writePlayOptions(o: Out, opt: TakePlayOptions, extraFlags: number): void {
   const flags = (opt.volume !== undefined ? PLAY_VOLUME : 0) | (opt.pitch !== undefined ? PLAY_PITCH : 0) | (opt.bus !== undefined ? PLAY_BUS : 0) | (opt.priority !== undefined ? PLAY_PRIORITY : 0) | extraFlags;
   o.u8(flags); o.f32(opt.volume ?? 0); o.f32(opt.pitch ?? 0); o.u16(Math.max(0, Math.min(0xffff, Math.round(opt.priority ?? 0))));
-  o.text(cutTakeText(opt.bus ?? "", TAKE_NAME_MAX_BYTES));
+  o.text(utf8Prefix(opt.bus ?? "", TAKE_NAME_MAX_BYTES));
 }
-const playOptionsBytes = (opt: TakePlayOptions): number => 1 + 4 + 4 + 2 + 2 + cutTakeText(opt.bus ?? "", TAKE_NAME_MAX_BYTES).byteLength;
+const playOptionsBytes = (opt: TakePlayOptions): number => 1 + 4 + 4 + 2 + 2 + utf8Prefix(opt.bus ?? "", TAKE_NAME_MAX_BYTES).byteLength;
 
 const sayArgs = (args: Record<string, string>): [Uint8Array, Uint8Array][] =>
-  Object.keys(args).slice(0, TAKE_MAX_SAY_ARGS).map((k) => [cutTakeText(k, TAKE_NAME_MAX_BYTES), cutTakeText(String(args[k]), TAKE_NAME_MAX_BYTES)]);
+  Object.keys(args).slice(0, TAKE_MAX_SAY_ARGS).map((k) => [utf8Prefix(k, TAKE_NAME_MAX_BYTES), utf8Prefix(String(args[k]), TAKE_NAME_MAX_BYTES)]);
 
 function writePick(o: Out, pick: TakeSayPick | null): void {
   if (pick === null) o.u8(PICK_NULL);
-  else if ("key" in pick) { o.u8(PICK_KEY); o.text(cutTakeText(pick.key, TAKE_NAME_MAX_BYTES)); o.u32(pick.pathIndex); }
-  else { o.u8(PICK_NONE); o.text(cutTakeText(pick.none, TAKE_NAME_MAX_BYTES)); }
+  else if ("key" in pick) { o.u8(PICK_KEY); o.text(utf8Prefix(pick.key, TAKE_NAME_MAX_BYTES)); o.u32(pick.pathIndex); }
+  else { o.u8(PICK_NONE); o.text(utf8Prefix(pick.none, TAKE_NAME_MAX_BYTES)); }
 }
 const pickBytes = (pick: TakeSayPick | null): number =>
-  pick === null ? 1 : "key" in pick ? 1 + 2 + cutTakeText(pick.key, TAKE_NAME_MAX_BYTES).byteLength + 4 : 1 + 2 + cutTakeText(pick.none, TAKE_NAME_MAX_BYTES).byteLength;
+  pick === null ? 1 : "key" in pick ? 1 + 2 + utf8Prefix(pick.key, TAKE_NAME_MAX_BYTES).byteLength + 4 : 1 + 2 + utf8Prefix(pick.none, TAKE_NAME_MAX_BYTES).byteLength;
 
 function readPlayOptions(i: In, knownExtra: number): { options: TakePlayOptions; flags: number } {
   const at = i.at;
@@ -417,35 +408,35 @@ export function takeRecordBytes(r: TakeRecordInit): number {
   switch (r.type) {
     case TakeRecordType.PLAY: {
       const p = r.payload;
-      return 8 + 4 + 4 + 1 + 4 + 4 + 2 + 2 + cutTakeText(p.path, TAKE_PATH_MAX_BYTES).byteLength + 2 + cutTakeText(p.options.bus ?? "", TAKE_NAME_MAX_BYTES).byteLength + paramsBytes(params(p.options.parameters));
+      return 8 + 4 + 4 + 1 + 4 + 4 + 2 + 2 + utf8Prefix(p.path, TAKE_PATH_MAX_BYTES).byteLength + 2 + utf8Prefix(p.options.bus ?? "", TAKE_NAME_MAX_BYTES).byteLength + paramsBytes(params(p.options.parameters));
     }
     case TakeRecordType.STOP: return 16;
     case TakeRecordType.RELEASE:
     case TakeRecordType.PAUSE:
     case TakeRecordType.RESUME: return 12;
     case TakeRecordType.FADE: return 20;
-    case TakeRecordType.PARAM: return 8 + 4 + 8 + 2 + cutTakeText(r.payload.name, TAKE_NAME_MAX_BYTES).byteLength;
+    case TakeRecordType.PARAM: return 8 + 4 + 8 + 2 + utf8Prefix(r.payload.name, TAKE_NAME_MAX_BYTES).byteLength;
     case TakeRecordType.POSE: return 10 + r.payload.poses.slice(0, TAKE_MAX_POSES).reduce((n, p) => n + 5 + 2 * vecBytes + (p.forward ? vecBytes : 0), 0);
-    case TakeRecordType.MIX: return 8 + 1 + 8 + 4 + 2 + cutTakeText(r.payload.target, TAKE_NAME_MAX_BYTES).byteLength;
-    case TakeRecordType.TRIGGER: return 8 + 4 + 2 + cutTakeText(r.payload.name, TAKE_NAME_MAX_BYTES).byteLength;
-    case TakeRecordType.MARK: return 8 + 2 + cutTakeText(r.payload.text, TAKE_MARK_MAX_BYTES).byteLength;
+    case TakeRecordType.MIX: return 8 + 1 + 8 + 4 + 2 + utf8Prefix(r.payload.target, TAKE_NAME_MAX_BYTES).byteLength;
+    case TakeRecordType.TRIGGER: return 8 + 4 + 2 + utf8Prefix(r.payload.name, TAKE_NAME_MAX_BYTES).byteLength;
+    case TakeRecordType.MARK: return 8 + 2 + utf8Prefix(r.payload.text, TAKE_MARK_MAX_BYTES).byteLength;
     case TakeRecordType.FRAME: return 8 + 2 + 2 + 4 + r.payload.jpeg.byteLength;
     case TakeRecordType.KEYFRAME: {
       const k = r.payload;
       let n = 8 + paramsBytes(params(k.globals)) + 2;
-      for (const i of k.instances.slice(-TAKE_MAX_KEYFRAME_INSTANCES)) n += 4 + 4 + 8 + 2 + cutTakeText(i.path, TAKE_PATH_MAX_BYTES).byteLength + paramsBytes(params(i.parameters));
+      for (const i of k.instances.slice(-TAKE_MAX_KEYFRAME_INSTANCES)) n += 4 + 4 + 8 + 2 + utf8Prefix(i.path, TAKE_PATH_MAX_BYTES).byteLength + paramsBytes(params(i.parameters));
       return k.random !== undefined ? n + 4 : n;
     }
     case TakeRecordType.LINE: {
       const p = r.payload;
-      return 8 + 4 + playOptionsBytes(p.options) + 2 + cutTakeText(p.key, TAKE_NAME_MAX_BYTES).byteLength + 2 + cutTakeText(p.language ?? "", TAKE_NAME_MAX_BYTES).byteLength + paramsBytes(params(p.options.parameters));
+      return 8 + 4 + playOptionsBytes(p.options) + 2 + utf8Prefix(p.key, TAKE_NAME_MAX_BYTES).byteLength + 2 + utf8Prefix(p.language ?? "", TAKE_NAME_MAX_BYTES).byteLength + paramsBytes(params(p.options.parameters));
     }
     case TakeRecordType.LANGUAGE:
-      return 8 + 1 + 2 + cutTakeText(r.payload.audio, TAKE_NAME_MAX_BYTES).byteLength + 2 + cutTakeText(r.payload.subtitles ?? "", TAKE_NAME_MAX_BYTES).byteLength;
+      return 8 + 1 + 2 + utf8Prefix(r.payload.audio, TAKE_NAME_MAX_BYTES).byteLength + 2 + utf8Prefix(r.payload.subtitles ?? "", TAKE_NAME_MAX_BYTES).byteLength;
     case TakeRecordType.SAY: {
       const p = r.payload;
       const args = sayArgs(p.args).reduce((n, [k, v]) => n + 2 + k.byteLength + 2 + v.byteLength, 2);
-      return 8 + 4 + playOptionsBytes(p.options) + 1 + 1 + 4 + 2 + cutTakeText(p.event, TAKE_NAME_MAX_BYTES).byteLength + 2 + cutTakeText(p.options.channel ?? "", TAKE_NAME_MAX_BYTES).byteLength
+      return 8 + 4 + playOptionsBytes(p.options) + 1 + 1 + 4 + 2 + utf8Prefix(p.event, TAKE_NAME_MAX_BYTES).byteLength + 2 + utf8Prefix(p.options.channel ?? "", TAKE_NAME_MAX_BYTES).byteLength
         + args + paramsBytes(params(p.options.parameters)) + pickBytes(p.picked);
     }
     case TakeRecordType.SAYSTATE: return 8 + 4 + 1 + 1 + 4 + pickBytes(r.payload.picked);

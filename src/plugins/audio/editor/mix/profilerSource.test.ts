@@ -3,7 +3,9 @@
 // progress, refusals as `CaptureError`, cancel through an `AbortSignal`, the live path, close and a dying Worker. The
 // same client on a real `node:worker_threads` thread is `profilerSource.thread.test.ts`.
 import { describe, expect, it } from "vitest";
-import { CaptureError, RecordType, assembleCapture, encodeRecords, type CaptureRecordInit } from "../../runtime/capture/format";
+import { CaptureError } from "../../runtime/capture/captureError";
+import { assembleCapture, encodeRecords, type CaptureRecordInit } from "../../runtime/capture/assemble";
+import { RecordType } from "../../runtime/capture/format";
 import { SAMPLE_HEADER, SAMPLE_META, longCapture, longCaptureRecords, sampleCapture } from "../../runtime/capture/testSupport";
 import { createCaptureWorkerHandler, type CaptureRequest, type CaptureResponse } from "../../runtime/capture/worker";
 import { CaptureSource, statusColumns, type CaptureWorkerLike } from "./profilerSource";

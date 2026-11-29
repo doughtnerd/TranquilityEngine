@@ -7,6 +7,7 @@
  * script reload doesn't re-create its instances. A changed module file (a rebuilt `.wasm`) re-registers: the worklet
  * swaps the module and its instances are re-created.
  */
+import { fnv1a } from "../../../../engine/core/hash";
 import type { PluginAudio } from "../../../../engine/audio/effects/types";
 import { pluginModulePath, type FoundPlugin } from "../../../thirdParty";
 import type { EffectPluginEngines } from "./engineGate";
@@ -17,9 +18,7 @@ const applied = new Map<string, string>();
 
 const fingerprint = (bytes: Uint8Array | null): string => {
   if (!bytes) return "-";
-  let h = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i]!, 0x01000193);
-  return `${bytes.length}:${(h >>> 0).toString(36)}`;
+  return `${bytes.length}:${fnv1a(bytes).toString(36)}`;
 };
 
 /**

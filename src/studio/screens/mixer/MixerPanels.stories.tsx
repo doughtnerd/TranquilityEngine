@@ -6,8 +6,8 @@
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useMemo } from "preact/hooks";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import { UndoToasts } from "../../../editor/ui/UndoToast";
-import { createToastQueue } from "../../../editor/ui/undoToastModel";
+import { UndoToasts } from "../../../editor/widgets/UndoToast";
+import { createToastQueue } from "../../../editor/widgets/undoToastModel";
 import type { AudioProject } from "../../../engine/audio/project/types";
 import { BusesPanel } from "./BusesPanel";
 import { MixerInspector } from "./MixerInspector";
@@ -197,8 +197,8 @@ export const SnapshotWithVcaTicks: Story = {
   },
   play: async ({ canvasElement }) => {
     const row = canvasElement.querySelector('[data-bus-row="Footsteps"]')!;
-    await expect(row.querySelector(".studio-fader-ghost.vca")).toHaveAttribute("title", "With VCAs: -22.0 dB");
-    await expect(row.querySelector(".studio-fader-ghost.base")).toHaveAttribute("title", "Base level: -6.0 dB");
+    await expect(row.querySelector(".studio-fader-ghost.vca")).toHaveAttribute("title", "With VCAs: −22.0 dB");
+    await expect(row.querySelector(".studio-fader-ghost.base")).toHaveAttribute("title", "Base level: −6.0 dB");
   },
 };
 

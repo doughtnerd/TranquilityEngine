@@ -18,7 +18,7 @@ const saved = async () => (await fileJson<Saved>(`${HERO}.meta.json`)).animation
 const meta = {
   title: "Animation/Clip import settings",
   beforeEach: withEditor,
-  parameters: { editor: { files: { [HERO]: skinnedGltf() } } satisfies EditorStoryParameters },
+  parameters: { editor: { files: { [HERO]: new TextEncoder().encode(skinnedGltf()) } } satisfies EditorStoryParameters },
   render: () => <PanelStory id="inspector" />,
 } satisfies Meta;
 export default meta;

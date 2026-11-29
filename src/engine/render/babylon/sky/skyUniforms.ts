@@ -4,7 +4,7 @@
  */
 import type { ShaderLevel } from "../../../core/graphics";
 import { hexToLinear, type SkySettings } from "../../../sky/skyFormat";
-import { bodyDirections, moonPhase, skyLight, starRotation, transmittance } from "../../../sky/skyMath";
+import { bodyDirections, moonPhase, skyLight, smoothstep, starRotation, sunElevation, sunTint } from "../../../sky/skyMath";
 import { SKY_UNIFORMS, type SkyUniform } from "./skyShader";
 
 /**
@@ -41,18 +41,13 @@ export interface SkyFrame {
   level?: ShaderLevel;
 }
 
-const smoothstep = (a: number, b: number, x: number) => {
-  const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
-  return t * t * (3 - 2 * t);
-};
-
 /** The uniforms in `SKY_UNIFORMS` order, four floats each. Reuses `out` when given. */
 export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS.length * 4)): Float32Array {
   const s = f.settings;
   // The Environment's rotation turns the whole sky, sun and moon included.
   const sky: SkySettings = f.rotation ? { ...s, sun: { ...s.sun, northOffset: s.sun.northOffset + f.rotation } } : s;
   const { sun, moon } = bodyDirections(sky, f.time);
-  const sunEl = (Math.asin(Math.max(-1, Math.min(1, sun[1]))) * 180) / Math.PI;
+  const sunEl = sunElevation(sun);
   const light = skyLight(sky, f.time);
   const day = smoothstep(-6, 10, sunEl);
   const set = (name: SkyUniform, x: number, y = 0, z = 0, w = 0) => {
@@ -69,15 +64,8 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   set("moonDir", moon[0], moon[1], moon[2], f.baking ? 1 : 0);
 
   const disc = hexToLinear(s.sunDisc.color);
-  let tint: number[] = disc;
-  if (atmosphere) {
-    const t = transmittance(sunEl, s.atmosphere.rayleigh, s.atmosphere.mie);
-    const t0 = transmittance(90, s.atmosphere.rayleigh, s.atmosphere.mie);
-    tint = disc.map((c, i) => c * (t[i] / t0[i]));
-  } else {
-    const warm = 1 - smoothstep(0, 20, sunEl);
-    tint = [disc[0], disc[1] * (1 - 0.3 * warm), disc[2] * (1 - 0.6 * warm)];
-  }
+  const through = sunTint(s, sunEl);
+  const tint = disc.map((c, i) => c * through[i]!);
   const rad = (deg: number) => Math.cos((Math.max(deg, 0.01) * Math.PI) / 360);
   set("sunDisc", rad(s.sunDisc.size), s.sunDisc.glow, s.sunDisc.enabled ? s.sunDisc.intensity : 0);
   set3("sunTint", tint, SUN_RADIANCE);

@@ -16,7 +16,7 @@ import type { LineTable } from "../../../engine/audio/localisation/types";
 import type { SampleEdits, SampleLipsync, SampleVo } from "../../../engine/audio/sample/types";
 import { languageOf } from "../../../engine/localisation/languages";
 import { textHash } from "../../../engine/localisation/textHash";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import type { EditResult } from "../../../editor/editResult";
 import { normalizeGain, type Measured } from "../samples/sampleEditing";
 import { fileIn, findLine, recordingPath, referenceText, type DialogueData, type LineRef, type TableDoc } from "./dialogueData";
 import { tableStem } from "./scriptCsv";
@@ -185,4 +185,17 @@ export function importedBlock(e: SampleEdits, vo: SampleVo | null, loudness: Dia
   const { vo: _old, ...rest } = e;
   const normalize = { mode: loudness.mode, target: loudness.target, gainDb: normalizeGain(loudness.mode, loudness.target, measured) };
   return { ...rest, normalize, ...(vo ? { vo } : {}), ...(lipsync ? { lipsync } : {}) };
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/**
+ * What a finished batch import says: how many of the `total` copied files went in, the files that failed (`failed`,
+ * "rel: why") and the lip-sync files beside them that couldn't be read (`lipsync`; their audio still went in).
+ */
+export function batchSummary(total: number, failed: readonly string[], lipsync: readonly string[]): { kind: "info" | "error"; text: string } {
+  const unread = lipsync.length ? `${plural(lipsync.length, "lip-sync file")} not read (${lipsync[0]})` : "";
+  if (failed.length) return { kind: "error", text: `Imported ${total - failed.length} of ${total}; ${failed.length} failed (${failed[0]})${unread ? `; ${unread}` : ""}.` };
+  if (unread) return { kind: "error", text: `Imported ${plural(total, "voice-over file")}; ${unread}.` };
+  return { kind: "info", text: `Imported ${plural(total, "voice-over file")}.` };
 }

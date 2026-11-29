@@ -4,6 +4,7 @@
 import { signal } from "@preact/signals";
 import type { ComponentChildren } from "preact";
 import { useEffect } from "preact/hooks";
+import { formatBytes } from "../../../engine/core/byteSize";
 import { launcherArt, PRODUCT_NAME, VERSION } from "../../brand";
 import { canOpenFolders } from "../../projectFs";
 import { listSamples, type SampleInfo } from "../../samples";
@@ -20,10 +21,7 @@ const samples = signal<SampleInfo[] | null>(null);
 /** The sample being opened or copied, so its buttons say so. */
 const busy = signal<string | null>(null);
 
-const sizeOf = (s: SampleInfo) => {
-  const bytes = s.files.reduce((n, f) => n + f.size, 0);
-  return bytes < 1024 * 1024 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
-};
+const sizeOf = (s: SampleInfo) => formatBytes(s.files.reduce((n, f) => n + f.size, 0));
 
 async function run(id: string, action: () => Promise<unknown>): Promise<void> {
   busy.value = id;

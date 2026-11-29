@@ -6,7 +6,7 @@
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Animator, Assets, Engine, GameObject, Light, SceneManager, SpriteRenderer } from "../../myco";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 import { SproutController } from "../../../samples/animation/scripts/behaviors/SproutController";
 import { GemPulse } from "../../../samples/animation/scripts/behaviors/GemPulse";
 import { TweenShowcase } from "../../../samples/animation/scripts/behaviors/TweenShowcase";

@@ -8,7 +8,7 @@ import { messageLog } from "./messages";
 import { OrbitCamera } from "./OrbitCamera";
 import { openSceneFile } from "./project";
 import { editorSettings, useProjectAssets } from "./projects";
-import { assetKinds, type AssetKindContribution } from "./sdk/contributions";
+import { assetKinds, type AssetKindContribution } from "./contributions";
 import { openScene, playState, sceneCamera } from "./state";
 import { sampleProject, useCoreAssetKinds } from "./testing";
 

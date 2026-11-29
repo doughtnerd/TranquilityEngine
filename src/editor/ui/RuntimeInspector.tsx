@@ -9,7 +9,8 @@ import { AddComponentMenu } from "./AddComponentMenu";
 import { FieldRows } from "./fieldRows";
 import { liveFieldTarget } from "../fieldTarget";
 import "./playdebug.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
+import { componentTitle as titleOf } from "../componentNames";
 
 /** Live values refresh this often (not every frame); a field being typed in keeps its draft. */
 const REFRESH_MS = 250;
@@ -129,7 +130,6 @@ function KeptList() {
   );
 }
 
-const titleOf = (type: string) => type.replace(/^(engine|game|editor)\./, "");
 
 function LiveComponent(props: { node: GameObject; info: ComponentInfo; keepable: boolean; isKept: boolean; onEdit: () => void }) {
   const { node, info, keepable, isKept, onEdit } = props;

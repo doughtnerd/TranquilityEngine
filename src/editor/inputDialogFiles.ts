@@ -5,6 +5,7 @@
 // rest of project.json keeps its layout (`withMember`).
 import { ACTION_SET_EXTENSION } from "../engine/input/actionAssets";
 import type { FileEdit } from "./inputDialogHistory";
+import { takenInAnyCase } from "./freePath";
 import { withMember } from "./jsonMember";
 import { PROJECT_FILE } from "./projectPaths";
 
@@ -12,16 +13,6 @@ import { PROJECT_FILE } from "./projectPaths";
 export interface DialogFiles {
   text(path: string): string | undefined;
   readonly files: readonly string[];
-}
-
-const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
-
-/** `<stem><ext>` in `folder`, or the first of `<stem> 2<ext>`, `<stem> 3<ext>`… that no file has. */
-export function freeFilePath(files: readonly string[], folder: string, stem: string, ext: string): string {
-  for (let n = 1; ; n++) {
-    const path = join(folder, `${stem}${n > 1 ? ` ${n}` : ""}${ext}`);
-    if (!files.includes(path)) return path;
-  }
 }
 
 const isSetFile = (path: string) => path.endsWith(ACTION_SET_EXTENSION);
@@ -59,12 +50,13 @@ export function deleteFileEdits(files: DialogFiles, path: string): FileEdit[] {
 
 /**
  * Move `from` to `to` holding `text` (a new entry named: its file takes the name); a set's `input.actionSets` entry
- * is renamed where it stands. When `to` is `from`, or another file has it, the file stays where it is with `text`.
+ * is renamed where it stands. When `to` is `from`, or another file has it in any letter case (ADR 0465), the file stays
+ * where it is with `text`; a change of case alone (`brake` to `Brake`) moves it.
  */
 export function moveFileEdits(files: DialogFiles, from: string, to: string, text: string): FileEdit[] {
   const before = files.text(from);
   if (before === undefined) return [];
-  if (to === from || files.files.includes(to)) return [{ path: from, before, after: text }];
+  if (to === from || takenInAnyCase(files.files.filter((p) => p !== from))(to)) return [{ path: from, before, after: text }];
   const list = isSetFile(from) ? editList(files, (l) => l.map((p) => (p === from ? to : p))) : null;
   return [{ path: from, before, after: null }, { path: to, before: null, after: text }, ...(list ? [list] : [])];
 }

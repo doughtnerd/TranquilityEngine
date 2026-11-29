@@ -42,6 +42,8 @@ import type { CoreAutomation } from "./coreAutomation";
 import type { StatusMirror } from "./mirror";
 import type { VoiceTable } from "./voiceTable";
 import type { Presence } from "./presence";
+import { deepEqual } from "../../../../engine/core/deepEqual";
+import { busSendsBytes } from "./recordBytes";
 
 /**
  * Maps a `BusEffect` to its wire record (§4.2 BUS_CONFIG: q in dB, p unused = 0). A catalogue effect (ADR 0345, ABI 4.6)
@@ -208,7 +210,7 @@ export class BusIndex {
     const t = this.host.table;
     for (let i = 0; i < t.capacity; i++) {
       if (!this.host.onCore(i)) continue;
-      this.host.writer.setParams(((t.gen[i]! << 16) | i) >>> 0, SET_PARAMS_MASK_BUS, 0, 0, 0, 0, 0, 0, 0, t.bus[i]!);
+      this.host.writer.setParams(t.idAt(i), SET_PARAMS_MASK_BUS, 0, 0, 0, 0, 0, 0, 0, t.bus[i]!);
     }
     // ADR 0171 (K0): presence ducking's rules and mask for the new tree (Dp1; a no-op until then).
     this.host.presence.configured(mixer, t.busLive);
@@ -293,7 +295,7 @@ export class BusIndex {
     for (let s = 0; s < MAX_BUSES; s++) {
       const sends = s < this.slots.slots.length ? this.wireSends(s) : [];
       if (sends.length === 0 && this.sentSends[s] === "") continue;
-      if (s < this.slots.slots.length) b.record(16 + 12 * sends.length, (view, off) => writeBusSends(view, off, { voiceId: s, frameOffset: ASAP, sends }));
+      if (s < this.slots.slots.length) b.record(busSendsBytes(sends.length), (view, off) => writeBusSends(view, off, { voiceId: s, frameOffset: ASAP, sends }));
       this.sentSends[s] = BusIndex.sendsKey(sends);
       this.sentWire[s] = sends;
     }
@@ -322,7 +324,7 @@ export class BusIndex {
       const sent = this.sentEffects[s];
       if (!live || live === sent || !sent) continue;
       if (live.length !== sent.length || live.some((e, i) => e.type !== sent[i]!.type)) continue;
-      if (live.every((e, i) => JSON.stringify(e) === JSON.stringify(sent[i]))) { this.sentEffects[s] = live; continue; }
+      if (live.every((e, i) => deepEqual(e, sent[i]))) { this.sentEffects[s] = live; continue; }
       this.writeSlot(slot.name);
     }
   }
@@ -427,7 +429,7 @@ export class BusIndex {
     for (let i = 0; i < t.capacity; i++) {
       if (t.state[i] === VoiceState.FREE || !from.has(t.bus[i]!)) continue;
       host.moveVoice(i, to);
-      ids.push(((t.gen[i]! << 16) | i) >>> 0);
+      ids.push(t.idAt(i));
     }
     return ids;
   }

@@ -2,7 +2,7 @@
 // closed and fills the middle). A screen's folder (`src/studio/screens/<screen>/`) lists its panels; the shell makes
 // the screen's panel catalog, layout store (`myco.studio.layout.<screen>`) and dock host from the list.
 import type { ComponentChildren } from "preact";
-import type { PanelDock } from "../../editor/sdk/contributions";
+import type { PanelDock } from "../../editor/contributions";
 import { panelCatalog, type PanelCatalog } from "../../editor/layout/catalog";
 import type { DockHost } from "../../editor/layout/dockHost";
 import { createLayoutStore, type LayoutStore } from "../../editor/layout/layoutStore";

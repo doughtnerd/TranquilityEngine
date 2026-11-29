@@ -12,7 +12,7 @@
  */
 import { secondsToTicks, ticksToPosition, ticksToSeconds, spanAtTicks, type SegmentGrid } from "../../../../engine/audio/musicGrid";
 import { MUSIC_TICKS_PER_BEAT } from "../../../../engine/audio/musicPosition";
-import type { GridSpec, MusicSeekResult } from "../../../../engine/audio/musicTypes";
+import type { GridSpec, MusicSeekResult } from "../../../../engine/core/musicEvents";
 import type { AudioMarkerEvent } from "../backend";
 import { nextGridHeardOn, nextHeardOn, ticksAtOn, type LoopAnchor, type NextPoint } from "../music/anchors";
 import type { SegmentLoops } from "../music/anchors";

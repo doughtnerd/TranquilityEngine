@@ -11,7 +11,8 @@ import { afterEach, beforeEach, describe, expect, it, vi, type Mock } from "vite
 import { World } from "../core/World";
 import { Assets, Camera, Engine, GameObject, Material, SceneManager } from "../index";
 import { MeshRenderer, SpriteRenderer } from "../render/components";
-import { BabylonRenderer, loadPluginFeatures } from "../render/babylon/BabylonRenderer";
+import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
+import { loadPluginFeatures } from "../render/babylon/featureSet";
 import type { BabylonEditorContext, BabylonEditorRendererHooks, EditorDrawn } from "../render/babylon/editorContext";
 import { PICK_ORDER } from "../render/babylon/feature";
 import { BabylonEditorViewport } from "../render/babylon/editorViewport";
@@ -36,7 +37,7 @@ describe("the editor viewport's Babylon adapter (ADR 0128)", () => {
     const ctx = {
       scene,
       overlay: layer,
-      canvas: { clientWidth: 800, clientHeight: 600 },
+      canvasSize: () => ({ width: 800, height: 600 }),
       settings: World.require().settings,
       editor,
       world: () => World.require(),

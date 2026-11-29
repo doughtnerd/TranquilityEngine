@@ -11,7 +11,7 @@ import { audioProject } from "../../shell/audioProject";
 import { currentAudioProject, audioProjectText } from "../../../editor/audioProjectFile";
 import { openAssetDocument, type AssetDocument } from "../../../editor/assetDocuments";
 import type { EditorProject } from "../../../editor/projects";
-import { assetKinds, type AssetFormat } from "../../../editor/sdk/contributions";
+import { assetKinds, type AssetFormat } from "../../../editor/contributions";
 import { parseAudioProject } from "../../../engine/audio/project/format";
 import { AUDIO_PROJECT_FILE, type AudioProject } from "../../../engine/audio/project/types";
 

@@ -89,6 +89,16 @@ describe("the Project panel's settings", () => {
     expect(withSettings(crlf, d, previous)).not.toMatch(/[^\r]\n/);
   });
 
+  it("leaves a section's text alone when only its key order differs from the draft's (ADR 0499)", () => {
+    const text = ["{", '  "name": "Game",', '  "display": { "scaling": "pixel-perfect", "width": 640 }', "}", ""].join("\n");
+    const previous = JSON.parse(text);
+    const display = previous.display as Record<string, unknown>;
+    const d = { ...setName(readDraft(previous), "Renamed"), display: { width: display.width, scaling: display.scaling } } as SettingsDraft;
+    const out = withSettings(text, d, previous);
+    expect(JSON.parse(out).name).toBe("Renamed");
+    expect(out).toContain('"display": { "scaling": "pixel-perfect", "width": 640 }');
+  });
+
   it("keeps keys it doesn't edit: unknown top-level sections, unknown keys inside its sections, their text and order", () => {
     const text = [
       "{",

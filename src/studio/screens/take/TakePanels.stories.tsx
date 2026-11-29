@@ -194,7 +194,7 @@ export const PictureAtThePlayhead: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
     await expect(c.getByRole("img", { name: "The game view at 8.020 s" })).toBeVisible();
-    await expect(c.getByText("Game view at 8.020 s")).toBeVisible();
+    await expect(c.getByText("Game view at 8.020 s · 48×27")).toBeVisible(); // the caption names the picture's size too
   },
 };
 

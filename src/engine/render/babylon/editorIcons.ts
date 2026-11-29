@@ -18,7 +18,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { Vector3 as EngineVector3 } from "../../core/math";
 import type { World } from "../../core/World";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import { frustumSegments } from "../cameraGizmo";
 import { Camera, Light, ParticleSystem } from "../components";
 import type { EditorColors } from "../editorViewport";

@@ -75,10 +75,11 @@ export const RangesAndTags: Story = {
     const tags = c.getByLabelText("Tags of range 3 of walk.anim.json");
     fireEvent.change(tags, { target: { value: "turn, loop turn" } });
     await waitFor(async () => expect((await saved()).sources?.[0]?.ranges?.[2]?.tags).toEqual(["turn", "loop"]));
-    fireEvent.change(tags, { target: { value: "no good" } });
+    fireEvent.change(tags, { target: { value: "no good" } }); // two tag names
+    await waitFor(async () => expect((await saved()).sources?.[0]?.ranges?.[2]?.tags).toEqual(["no", "good"]));
     fireEvent.change(tags, { target: { value: "bad$tag" } });
     await new Promise((r) => setTimeout(r, 150));
-    expect((await saved()).sources?.[0]?.ranges?.[2]?.tags).toEqual(["turn", "loop"]);
+    expect((await saved()).sources?.[0]?.ranges?.[2]?.tags).toEqual(["no", "good"]);
     await userEvent.click(c.getByRole("button", { name: "Remove range 3 of walk.anim.json" }));
     await waitFor(async () => expect((await saved()).sources?.[0]?.ranges).toHaveLength(2));
   },

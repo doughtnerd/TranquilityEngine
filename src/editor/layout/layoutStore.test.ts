@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { panelCatalog } from "./catalog";
-import { instanceValue } from "./instanceState";
+import { instanceValue } from "../widgets/panel/instanceState";
 import { createLayoutStore } from "./layoutStore";
 import { closePanel, defaultLayout, instancesOf, openTypes, type Layout } from "./model";
 

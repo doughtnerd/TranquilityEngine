@@ -43,7 +43,7 @@ describe("audio settings: the §2 keys (ADR 0157)", () => {
   });
 
   describe("buses[].maxVoices", () => {
-    it("rounds a fraction, clamps to 1..voices.logical (with a problem when clamped), absent or null is unlimited", () => {
+    it("rounds a fraction and clamps to 1..voices.logical (each with a problem, ADR 0469), absent or null is unlimited", () => {
       const { settings, problems } = parseAudioSettings({
         buses: [
           { name: "Master", maxVoices: 3.6 },
@@ -57,9 +57,10 @@ describe("audio settings: the §2 keys (ADR 0157)", () => {
       expect(settings.buses.map((b) => b.maxVoices)).toEqual([4, 1, 256, undefined, undefined]);
       expect(settings.buses[3]).not.toHaveProperty("maxVoices");
       expect(settings.buses[4]).not.toHaveProperty("maxVoices");
-      expect(problems).toHaveLength(2);
-      expect(problems[0]).toMatch(/^audio\.buses\[1\]\.maxVoices: /);
-      expect(problems[1]).toMatch(/^audio\.buses\[2\]\.maxVoices: /);
+      expect(problems).toHaveLength(3);
+      expect(problems[0]).toBe("audio.buses[0].maxVoices: must be a whole number; using 4.");
+      expect(problems[1]).toMatch(/^audio\.buses\[1\]\.maxVoices: /);
+      expect(problems[2]).toMatch(/^audio\.buses\[2\]\.maxVoices: /);
     });
     it("a wrong type is dropped with a problem", () => {
       const { settings, problems } = parseAudioSettings({ buses: [{ name: "Master" }, { name: "SFX", parent: "Master", maxVoices: "8" }] });
@@ -72,13 +73,13 @@ describe("audio settings: the §2 keys (ADR 0157)", () => {
   // buses[].effects on the audio core (a fifth effect, a second compressor: warnings, G9b, FU4): `busCapability.table.test.ts`.
 
   describe("voices", () => {
-    it("mixed clamps to 8..512 with a problem when clamped, and rounds", () => {
+    it("mixed clamps to 8..512 with a problem when clamped, and rounds with a problem (ADR 0469)", () => {
       const high = parseAudioSettings({ voices: { mixed: 600 } });
       expect(high.settings.voices.mixed).toBe(512);
       expect(high.problems).toEqual(["audio.voices.mixed: 600 is outside 8..512; using 512."]);
       const rounded = parseAudioSettings({ voices: { mixed: 10.4 } });
       expect(rounded.settings.voices.mixed).toBe(10);
-      expect(rounded.problems).toEqual([]);
+      expect(rounded.problems).toEqual(["audio.voices.mixed: must be a whole number; using 10."]);
     });
     it("logical clamps to mixed..8192; below mixed raises it to mixed", () => {
       const high = parseAudioSettings({ voices: { logical: 9000 } });
@@ -123,13 +124,13 @@ describe("audio settings: the §2 keys (ADR 0157)", () => {
   });
 
   describe("clipMemoryMB", () => {
-    it("clamps to 16..1024 and rounds; absent stays undefined", () => {
+    it("clamps to 16..1024 and rounds (each with a problem, ADR 0469); absent stays undefined", () => {
       const high = parseAudioSettings({ clipMemoryMB: 2000 });
       expect(high.settings.clipMemoryMB).toBe(1024);
       expect(high.problems).toHaveLength(1);
       const rounded = parseAudioSettings({ clipMemoryMB: 64.6 });
       expect(rounded.settings.clipMemoryMB).toBe(65);
-      expect(rounded.problems).toEqual([]);
+      expect(rounded.problems).toEqual(["audio.clipMemoryMB: must be a whole number; using 65."]);
       const absent = parseAudioSettings({});
       expect(absent.settings.clipMemoryMB).toBeUndefined();
       expect(absent.settings).not.toHaveProperty("clipMemoryMB");

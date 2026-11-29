@@ -8,15 +8,16 @@
 // one undo step: it opens on the press and closes on release; Escape reverts it, and the window
 // losing focus, a tool switch or play close it. The host follows the registry, so a plugin enabled or disabled while a project is open
 // adds or removes its tools.
+import { snapTo } from "../engine/core/snap";
 import { computed, effect, signal, untracked } from "@preact/signals";
 import type { Engine } from "../engine";
 import type { World } from "../engine/core/World";
 import { addEditorOverlay, removeEditorOverlay, viewportCanvas, type EditorOverlay, type EditorOverlayKind } from "../engine/editor";
 import { isEditable } from "./editable";
 import { errorStatus } from "./messages";
-import { cleanSnap, snapActive, snapSettings, snapTo } from "./sceneTools";
-import { viewportTools, type SelectableOutline, type ViewportCancel, type ViewportDrag, type ViewportPointer, type ViewportToolContext, type ViewportToolContribution } from "./sdk/contributions";
-import { viewport } from "./sdk/viewport";
+import { cleanSnap, snapActive, snapSettings } from "./sceneTools";
+import { viewportTools, type SelectableOutline, type ViewportCancel, type ViewportDrag, type ViewportPointer, type ViewportToolContext, type ViewportToolContribution } from "./contributions";
+import { viewport } from "./viewportSurface";
 import { activateViewportTool, activeViewportTool, activeViewportToolMode, openScene, playState, selection, status } from "./state";
 import { beginEditStep } from "./editGate";
 

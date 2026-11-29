@@ -7,7 +7,7 @@ import { MemoryFileSystem } from "../../editor/memoryFs";
 import { acquireLock, parsePendingMoves } from "../../editor/projectLocks";
 import { joinPath, openFolderProject, useProjectAssets, type EditorProject } from "../../editor/projects";
 import type { RecentProject } from "../../editor/recentProjects";
-import { assetKinds, type AssetKindContribution } from "../../editor/sdk/contributions";
+import { assetKinds, type AssetKindContribution } from "../../editor/contributions";
 import { currentProject, status } from "../../editor/state";
 import { ROOT, useCoreAssetKinds } from "../../editor/testing";
 import type { StudioAudioRuntime } from "../runtime/studioAudioHost";

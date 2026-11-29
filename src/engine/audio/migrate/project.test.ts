@@ -6,9 +6,9 @@ import { describe, expect, it } from "vitest";
 import { MemoryFileSystem } from "../../../editor/memoryFs";
 import { parsePlaylist } from "../playlist/format";
 import type { SampleEntry } from "../playlist/types";
-import { parseDerivedSample } from "../sample/format";
+import { parseDerivedSample, parseSampleEdits } from "../sample/format";
 import { writeWavMetadata } from "../sample/wavChunks";
-import { parseImportSettings } from "../../scene/importSettings";
+import { defaultImportSettings, formatImportSettings, parseImportSettings } from "../../scene/importSettings";
 import { findAudioEvents, migrateProjectAudio, type MigrationFileSystem } from "./project";
 
 const ROOT = "C:\\games\\demo";
@@ -80,6 +80,13 @@ describe("migrateProjectAudio", () => {
 
   it("finds the project's audio events, skipping dot folders", async () => {
     expect(await findAudioEvents(project(), ROOT)).toEqual(["audio/music.audioevent.json", "audio/sfx/step.audioevent.json"]);
+  });
+
+  it("skips the folders the engine never reads a project from: test and report output too (ADR 0490)", async () => {
+    const fs = project();
+    put(fs, "test-results/run/old.audioevent.json", event({ type: "clip", clip: "audio/step.wav" }));
+    put(fs, "playwright-report/data/old.audioevent.json", event({ type: "clip", clip: "audio/step.wav" }));
+    expect(await findAudioEvents(fs, ROOT)).toEqual(["audio/music.audioevent.json", "audio/sfx/step.audioevent.json"]);
   });
 
   it("writes playlists with the samples' lengths, rewrites references, moves the old files and reports it all", async () => {
@@ -172,6 +179,17 @@ describe("migrateProjectAudio: looping clips' loops go into the samples' sidecar
     await migrateProjectAudio(fs, ROOT);
     expect(text(fs, "hum.wav.meta.json")).toBe(sidecar);
     expect(firstSample(fs, "a.playlist.json")).toBe("hum.wav");
+  });
+
+  it("a changed sidecar is written as the import settings format writes it (number lists on one line, ADR 0500)", async () => {
+    const sidecar = formatImportSettings({ ...defaultImportSettings(), volume: 0.5, sample: parseSampleEdits({ trim: [0, 1.9] }, "sample", []) });
+    const fs = small({ "a.audioevent.json": loopClip("hum.wav", { loopRegion: [0.25, 1.25] }) }, { "hum.wav": wav(2), "hum.wav.meta.json": sidecar });
+    await migrateProjectAudio(fs, ROOT);
+    const written = text(fs, "hum.wav.meta.json")!;
+    expect(written).not.toBe(sidecar);
+    expect(written).toContain(`"trim": [0, 1.9]`);
+    // A save in the Studio (the sidecar's canonical writer) leaves the migrated file as it is.
+    expect(formatImportSettings(parseImportSettings(JSON.parse(written)).settings)).toBe(written);
   });
 
   it("a sidecar with a different loop keeps it: the clip names a derived sample carrying its loop", async () => {

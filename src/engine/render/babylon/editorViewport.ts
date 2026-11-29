@@ -18,7 +18,7 @@ import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { Vector2, Vector3 } from "../../core/math";
 import type { World } from "../../core/World";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import type { Camera, ReflectionProbe, SpriteRenderer } from "../components";
 import type { EditorColors, EditorOverlay, GizmoHandlers, GizmoOptions, ScreenRect, ViewportAdapter, ViewportUI, ViewRay, WorldBox } from "../editorViewport";
 import { readView } from "./editorBatches";
@@ -133,7 +133,8 @@ export class BabylonEditorViewport implements ViewportAdapter {
   // --- Picking and canvas queries ----------------------------------------------------------------
 
   private hasSize(): boolean {
-    return this.ctx.canvas.clientWidth > 0 && this.ctx.canvas.clientHeight > 0;
+    const size = this.ctx.canvasSize();
+    return size.width > 0 && size.height > 0;
   }
 
   /** The camera that draws the view (the first in depth order), once there is a World. */

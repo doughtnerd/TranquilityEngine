@@ -23,8 +23,8 @@ import { STEP_SECONDS, createGameView, type GameView } from "./gameView";
 import { applyNetConditions, conditionsOff, createThinInput, playBootstrap, withConditions, type NetConditionValues, type NetPlayBootstrap, type NetPlayOptions, type ThinInput, type ThinInputMode } from "./netPlay";
 import type { EditorProject } from "./projects";
 import { loadedScriptModule } from "./scriptLoader";
-import { applyEditorPlugins } from "../plugins/editorPlugins";
-import type { OpenScene } from "./state";
+import { applyEditorPlugins } from "./plugins/editorPlugins";
+import type { SceneDocument } from "./document";
 
 export interface PlaySession {
   /** The game's Engine, with the Worlds the project's bootstrap made. */
@@ -59,7 +59,8 @@ export interface PlaySession {
 
 export interface PlayOptions {
   editor: Engine;
-  scene: OpenScene;
+  /** The scene to play (an open scene tab): its path and its document as it is now, unsaved edits included. */
+  scene: { readonly path: string; readonly doc: SceneDocument };
   project: EditorProject;
   /** Element for the game view (its Worlds' canvases); omit to run headless (tests). */
   container?: HTMLElement;

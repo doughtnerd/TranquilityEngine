@@ -42,6 +42,8 @@ import { Color } from "../core/math";
 import { isShaderAssetPath } from "./shaderAsset";
 import { isShaderGraphPath, type GraphValue } from "./shaderGraph";
 import { parseKeywordValues, type KeywordValue } from "./shaderKeywords";
+import { checkFormat } from "../core/formatHeader";
+import { formatJson } from "../core/jsonText";
 
 export const MATERIAL_FORMAT = "myco.material@1";
 export const MATERIAL_SUFFIX = ".material.json";
@@ -242,11 +244,12 @@ const HEX = /^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
  * Read a material file's parsed JSON, with defaults for anything missing; bad values are skipped
  * and listed in `problems`. Throws for something that isn't a material of this format.
  */
-export function parseMaterial(raw: unknown, where = "material"): { settings: MaterialSettings; problems: string[] } {
+export function parseMaterial(input: unknown, where = "material"): { settings: MaterialSettings; problems: string[] } {
   const settings = defaultMaterialSettings();
   const problems: string[] = [];
-  if (!isObject(raw)) throw new Error(`${where}: expected an object with "format": "${MATERIAL_FORMAT}".`);
-  if (raw.format !== MATERIAL_FORMAT) throw new Error(`${where}: unknown format ${JSON.stringify(raw.format)}; expected "${MATERIAL_FORMAT}".`);
+  const header = checkFormat(input, MATERIAL_FORMAT, where);
+  if (!header.ok) throw new Error(header.message);
+  const raw = header.fields;
   const bad = (key: string, expected: string) => problems.push(`${where}: "${key}" should be ${expected}; using the default.`);
   const color = (key: string, fallback: Color): Color => {
     const v = raw[key];
@@ -377,6 +380,5 @@ function materialJSON(settings: MaterialSettings): Record<string, unknown> {
 
 /** Material file text: two-space JSON with number lists on one line. */
 export function formatMaterial(settings: MaterialSettings): string {
-  const text = JSON.stringify(materialJSON(settings), null, 2).replace(/\[\s+([-\d.e+,\s]+?)\s+\]/g, (_, inner: string) => `[${inner.split(/,\s*/).join(", ")}]`);
-  return `${text}\n`;
+  return formatJson(materialJSON(settings), { inlineArrays: "numbers" });
 }

@@ -7,9 +7,9 @@ import { cameraPreviewEnabled, cleanDebugMode, cleanSnap, freezeCulling, gizmoPi
 import { docVersion, openScene, sceneCamera, selectedKeys, viewMode } from "../state";
 import { rotationAngles } from "../preferences";
 import { previewedQuality, previewQuality, qualityTiers } from "../graphicsPreview";
-import { sceneToolbarItems, type SceneToolbarItemContribution } from "../sdk/contributions";
-import { lazyComponent, type LazyComponent } from "./lazy";
-import { usePopover } from "./popover";
+import { sceneToolbarItems, type SceneToolbarItemContribution } from "../contributions";
+import { lazyComponent, type LazyComponent } from "../widgets/lazy";
+import { usePopover } from "../widgets/popover";
 import "./scene-tools.css";
 
 /**

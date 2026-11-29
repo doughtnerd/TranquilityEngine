@@ -3,7 +3,7 @@
 // `p_w = P + R (S ∘ p_m)`. Normals go back with the inverse transpose (`n_m ∝ S ∘ (R⁻¹ n_w)`). A pure library; it
 // allocates nothing per call (the grounder converts every ray of every character each frame).
 import { Mat4 } from "../../../../../engine/core/math";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 
 /** `Transform.worldRotation`'s decomposition target: f32, so the rotation read here has that getter's bits. */
 const decomposed = { p: new Float32Array(3), q: new Float32Array(4), s: new Float32Array(3) };

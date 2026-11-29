@@ -240,6 +240,23 @@ describe("reparenting (ADR 0100)", () => {
     expect(moves).toHaveLength(1);
     expect(ghostIn(world(engine, "P1"), crate)!.parent).toBe(world(engine, "P1").activeScene);
   });
+
+  it("spawns a ghost made under a Replicated node clients can't find, in the same tick, under their active scene (ADR 0532)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const engine = await create(clientsAndServer(1, { latencyMs: 20 }));
+    const server = world(engine, "Server");
+    step(engine, 10);
+    // Both seen in one sent tick: the made node can't be replicated, so its child's parent mustn't name it as a ghost.
+    const crate = inWorld(server, () => {
+      const made = GameObject.create("Made");
+      made.addBehavior(Replicated);
+      return GameObject.instantiate(CRATE, { parent: made });
+    });
+    step(engine, 40);
+    const ghost = ghostIn(world(engine, "P1"), crate);
+    expect(ghost).not.toBeNull();
+    expect(ghost!.parent).toBe(world(engine, "P1").activeScene);
+  });
 });
 
 describe("the per-connection string table (ADR 0100)", () => {

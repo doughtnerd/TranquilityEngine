@@ -19,9 +19,9 @@ import type { Component } from "../../core/Component";
 import type { World } from "../../core/World";
 import type { WarmContent } from "../../scene/warmUp";
 import type { Camera } from "../components";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import type { ProjectSettings } from "../../core/settings";
-import type { UICore } from "../../ui/UICore";
+import type { UIViewportQueries } from "../../ui/draw/contract";
 import type { DrawnMaterial, PixelGrid, RenderDiagnostics } from "../RenderSurface";
 import type { RenderPolicy } from "../renderPolicy";
 import type { QuadBatch } from "../quadBatches";
@@ -197,7 +197,7 @@ export interface BabylonFeature {
    */
   loaded?(): boolean;
   /** ADR 0154: the UI layout and routing core it runs (the editor's UI queries), or null. */
-  uiCore?(): UICore | null;
+  uiCore?(): UIViewportQueries<Component, Component> | null;
   /** Before each view is drawn: follow its camera (the sky's box around it). A feature with `fitView` gets that instead. */
   fit?(camera: TargetCamera): void;
   /** ADR 0536 §3: before each view is drawn, follow it (`fit` with the view's key and visibility). */

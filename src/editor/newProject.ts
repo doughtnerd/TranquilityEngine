@@ -1,6 +1,8 @@
 // New projects (ADR 0038): a folder with `project.json`, a main scene with a camera, `scripts/`
 // and the scripting files external code editors need (ADR 0030).
+import { formatJson } from "../engine/core/jsonText";
 import type { FileSystem } from "../engine/platform/FileSystem";
+import { formatSceneJSON } from "./document/format";
 import { joinPath } from "./projectPaths";
 import { ensureDefaultInputContext } from "./defaultInputContext";
 import { writeScriptingFiles } from "./scriptingSetup";
@@ -23,11 +25,9 @@ export function whyNotProjectName(name: string): string | null {
   return null;
 }
 
-const json = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
-
 /** The new project's `project.json`: every setting written out, so the Project panel and a text editor both show them. */
 function newProjectJson(name: string, template: ProjectTemplate): string {
-  return json({
+  return formatJson({
     name: name.trim(),
     display: { width: 1280, height: 720, backgroundColor: template === "2d" ? "#1d1f24" : "#20242c" },
     time: { fixedDeltaTime: 1 / 60, maxSubSteps: 5, maxFrameTime: 0.25 },
@@ -59,7 +59,8 @@ function newMainScene(template: ProjectTemplate): string {
     ],
   };
   const ambient = { id: "ambient", name: "Ambient Light", components: [{ type: "engine.Transform", data: {} }, { type: "engine.Light", data: { type: "ambient", intensity: 0.35 } }] };
-  return json({
+  // Laid out as the editor writes scenes, so its first save doesn't rewrite the file (ADR 0500).
+  return formatSceneJSON({
     format: "myco.scene@1",
     settings: { physics: template === "2d" ? "2d" : "3d" },
     nodes: [{ id: "camera", name: "Camera", components: camera }, ...(template === "3d" ? [sun, ambient] : [])],

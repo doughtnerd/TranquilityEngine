@@ -7,7 +7,8 @@ import type { ListenDefaults, WorldOwner } from "../core/worldOwner";
 import type { WorldConfig } from "../core/worlds";
 import { lobbyFromConfig, lobbyServerOf } from "../net/lobby/server";
 import { serverReplication } from "../net/replication/server";
-import { listenWorld, netSession } from "../net/session";
+import { listenWorld } from "../net/links";
+import { netSession } from "../net/session";
 
 const worlds: World[] = [];
 afterEach(() => {

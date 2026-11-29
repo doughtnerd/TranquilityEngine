@@ -5,7 +5,7 @@
  * shapes (`lights2D/casterOutlines.ts`, ADR 0413). Renderer-neutral: no renderer types, local units only.
  */
 import type { Component } from "../core/Component";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 
 /** Shadow shapes in the source node's local XY. */
 export interface ShadowShapes2D {

@@ -4,9 +4,12 @@
 //
 // A project's own scripts (`scripts/**/*.ts`, ADR 0030) are read here and loaded by the session
 // (scriptLoader.ts). No game code is compiled into the editor.
+import { fnv1a } from "../engine/core/hash";
+import { mimeOf } from "../engine/core/mimeTypes";
 import { folderOf } from "./projectPath";
+import { pickMainScene } from "../engine/scene/scenePath";
 import { Assets, type AssetSource, type ProjectSettingsInput } from "../engine";
-import { acquireProjectContext, type ProjectContext } from "../engine/core/projectContext";
+import { acquireProjectContext, type ProjectContext } from "../engine/boot/projectContext";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { isSidecarPath, sidecarPath } from "../engine/scene/importSettings";
 import { isProjectFile, isProjectFileText, isTsxPath, loadProjectFiles, projectFileKind, skipsFolder, textFileValue } from "../engine/scene/projectFiles";
@@ -94,9 +97,7 @@ export interface FileChanges {
 
 /** A cheap fingerprint of a binary file's bytes (FNV-1a and the length), to tell a file this project wrote from a changed one. */
 function bytesStamp(bytes: Uint8Array): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i], 0x01000193);
-  return `${bytes.length}:${(h >>> 0).toString(36)}`;
+  return `${bytes.length}:${fnv1a(bytes).toString(36)}`;
 }
 
 /** True if `path` is `folder` or inside it. */
@@ -126,26 +127,12 @@ export function jsonFiles(project: EditorProject): Map<string, string> {
   return out;
 }
 
-const MIME: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
-  mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", flac: "audio/flac", m4a: "audio/mp4",
-  obj: "model/obj", mtl: "model/mtl", fbx: "application/octet-stream", gltf: "model/gltf+json", glb: "model/gltf-binary", ktx2: "image/ktx2",
-  hdr: "application/octet-stream", exr: "application/octet-stream", cube: "text/plain", env: "application/octet-stream", dds: "application/octet-stream", bin: "application/octet-stream",
-  woff2: "font/woff2", woff: "font/woff", ttf: "font/ttf", otf: "font/otf",
-};
-
 
 /** An object URL serving a binary asset's bytes. */
 const blobUrl = (path: string, bytes: Uint8Array) =>
-  URL.createObjectURL(new Blob([bytes as BlobPart], { type: MIME[path.split(".").pop()!.toLowerCase()] ?? "application/octet-stream" }));
+  URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeOf(path) ?? "application/octet-stream" }));
 
 const textBytes = (text: string) => new TextEncoder().encode(text).length;
-
-/** The first scene to open: `scenes/main.scene.json`, else the first scene file. */
-export function pickMainScene(files: readonly string[]): string | null {
-  if (files.includes("scenes/main.scene.json")) return "scenes/main.scene.json";
-  return files.find((f) => f.endsWith(".scene.json")) ?? null;
-}
 
 class MapProject implements EditorProject {
   readonly mainScene: string | null;

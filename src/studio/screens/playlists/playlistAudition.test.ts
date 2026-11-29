@@ -21,7 +21,8 @@ import { provideStudio } from "../../shell/studioServices";
 import { sampleEntry } from "./playlistEdits";
 import { filePath } from "./playlistPaths";
 import { playlistPlayerSlots } from "./playlistPlayer";
-import { auditionTarget, frozen, lastChange, openPlaylist, pauseAudition, resumeAudition, setTestValue, stopAudition, trigger, triggerOffReason, voiceLog } from "./playlistsScreen";
+import { auditionTarget, pauseAudition, resumeAudition, setTestValue, stopAudition, trigger, triggerOffReason } from "./playlistAudition";
+import { frozen, lastChange, openPlaylist, voiceLog } from "./playlistsScreen";
 import { bindSequence, playSequence, stopSequence } from "./sequence/sequenceState";
 
 const plugin: EditorPlugin = { manifest: { name: "studio-playlist-audition-test", version: "1.0.0" } as EditorPlugin["manifest"], activate: registerStudioAssetKinds };

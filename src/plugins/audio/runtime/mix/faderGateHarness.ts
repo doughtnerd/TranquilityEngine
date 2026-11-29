@@ -19,6 +19,7 @@
 import { vi } from "vitest";
 import { mixer, DRAG_RAMP_MS } from "../../../../engine/audio/mixer";
 import { parseAudioSettings } from "../../../../engine/audio/settings";
+import { mulberry32 } from "../../../../engine/core/random";
 import { Kind, LANE_AUTHORED, Op, readBusRamp } from "../wire.generated";
 import { playlistHost } from "../playlists/host";
 import { presetFromSettings } from "../core/context";
@@ -37,18 +38,6 @@ const PROJECT = {
   buses: [{ name: "Master" }, { name: "Music", parent: "Master" }, { name: "Voice", parent: "Master" }],
 };
 const VOICE_SLOT = 2;
-
-/** mulberry32: the gate's seeded stream, so every run draws the same drags. */
-export function rng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 /** Nearest-rank percentile of `xs` (`p` in 0..1). */
 export function percentile(xs: readonly number[], p: number): number {
@@ -120,7 +109,7 @@ export async function runFaderGate(options: GateOptions): Promise<DragResult[] |
   const { audio, posts, collect } = rig;
   const backend = audio.backend;
   const preview = options.preview ?? true;
-  const rand = rng(options.seed);
+  const rand = mulberry32(options.seed);
   const between = (lo: number, hi: number) => lo + rand() * (hi - lo);
   const pick = <T>(xs: readonly T[]) => xs[Math.floor(rand() * xs.length)]!;
 

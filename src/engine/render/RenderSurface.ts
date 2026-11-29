@@ -10,7 +10,7 @@
 import type { WarmContent } from "../scene/warmUp";
 import type { Component } from "../core/Component";
 import type { World } from "../core/World";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import type { Camera } from "./components";
 import type { EditorViewport } from "./editorViewport";
 import type { PostEffects, ToneMappingName } from "./postEffects";
@@ -179,4 +179,10 @@ export interface RenderSurface {
   diagnostics(): RenderDiagnostics;
   /** The editor's handle on this surface's viewport (ADR 0128), made on first ask; asking loads the editor tools. */
   editorViewport(): EditorViewport;
+}
+
+/** @internal */
+declare module "../core/World" {
+  /** @internal A World's surface is the renderer's (ADR 0509): the core's port names only what the World calls. */
+  interface WorldSurface extends RenderSurface {}
 }

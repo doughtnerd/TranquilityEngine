@@ -6,20 +6,9 @@
 import { ListenerBasis, Selection, type SelectionSink, type SelectionStats } from "./selection";
 import { DistanceEffect } from "./spatial";
 import { VoiceFlag, VoiceState, VoiceTable } from "./voiceTable";
+import { mulberry32 } from "../../../../engine/core/random";
 
 export const VOICES = 4096;
-
-/** Seeded generator (mulberry32). */
-function rng(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = (a + 0x6d2b79f5) >>> 0;
-    let t = a;
-    t = Math.imul(t ^ (t >>> 15), t | 1);
-    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
 
 export interface RigRun {
   /** SET_MIXED changes the sink saw over the whole run (warmup included). */
@@ -39,7 +28,7 @@ export function runRig(
   frames: number,
   observe: (frame: number, stats: SelectionStats, dtMs: number) => void,
 ): RigRun {
-  const r = rng(seed);
+  const r = mulberry32(seed);
   const table = new VoiceTable(VOICES);
   const sel = new Selection(table);
   let changes = 0;

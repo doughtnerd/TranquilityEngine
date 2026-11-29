@@ -12,7 +12,16 @@
  * Pure registry: no plugin, no DOM. Like the debug link's topic registry, it holds loaders (`import()` functions), so a
  * game that never records a take loads none of a source's code.
  */
-import type { Engine } from "../../core/Engine";
+import type { WorldOwner } from "../../core/worldOwner";
+
+/**
+ * What a source sees of the Engine whose Worlds a take records: its Worlds and a hook around its frames. The Engine
+ * (`engine/boot`) is the one implementation; audio doesn't import the composition root (ADR 0511).
+ */
+export interface TakeEngine extends Pick<WorldOwner, "worlds" | "_world"> {
+  /** Runs `hook` around every frame from now on (`Engine._addFrameHook`); returns the removal. */
+  _addFrameHook(hook: { begin?(dt: number): void; end?(dt: number): void }): () => void;
+}
 
 /** The first and last record type a plugin may write into a take. */
 export const TAKE_EXTENSION_FIRST = 0x40;
@@ -32,7 +41,7 @@ export interface TakeExtensionRecord {
 /** What a source gets while a take records. */
 export interface TakeSourceHost {
   /** The Engine whose Worlds are recorded. */
-  readonly engine: Engine;
+  readonly engine: TakeEngine;
   /** Seconds since the take began (its wall clock). */
   readonly seconds: number;
   /**

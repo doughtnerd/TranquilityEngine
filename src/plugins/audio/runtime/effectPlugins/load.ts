@@ -18,6 +18,7 @@
  */
 import { registerPluginEffects, unregisterPluginEffects } from "../../../../engine/audio/effects/catalogue";
 import type { PluginAudio } from "../../../../engine/audio/effects/types";
+import { sha256Hex } from "../../../../engine/core/hash";
 import { audioBackend, hasAudioBackend, isPendingCoreBackend, onAudioBackendAttached, type AudioBackend, type EffectPluginLoad, type EffectPluginModule } from "../backend";
 import { warnOnce } from "../core/handle";
 import { effectPluginGate, scriptEngineOf, type EffectPluginEngines } from "./engineGate";
@@ -64,13 +65,6 @@ function installed(): AudioBackend | null {
 
 /** Validations by content (hex digest), so a module is checked and instrumented once however often it is loaded. */
 const validated = new Map<string, Promise<EffectModuleValidation>>();
-
-async function digest(bytes: Uint8Array): Promise<string> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) return `${bytes.length}:${bytes.reduce((h, b) => (Math.imul(h, 31) + b) >>> 0, 7)}`;
-  const hash = new Uint8Array(await subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>));
-  return Array.from(hash, (b) => b.toString(16).padStart(2, "0")).join("");
-}
 
 type Say = (key: string, line: string) => void;
 
@@ -122,7 +116,7 @@ async function prepare(pkg: EffectPluginPackage, say: Say): Promise<Prepared[]> 
       out.push({ module: m.id, ready: null });
       continue;
     }
-    const hash = await digest(bytes);
+    const hash = await sha256Hex(bytes);
     const key = `${hash}:${m.memoryMB}`;
     let check = validated.get(key);
     if (!check) {

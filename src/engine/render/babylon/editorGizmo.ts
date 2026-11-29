@@ -24,7 +24,7 @@ import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { TransformNode } from "@babylonjs/core/Meshes/transformNode.js";
 import { Mat4, Quat, Quaternion as EngineQuaternion, Vector3 as EngineVector3 } from "../../core/math";
 import type { World } from "../../core/World";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import { composeMatrix, localPoseFromMatrix, matrixFrom, type LocalPose } from "../gizmoMath";
 import type { GizmoHandlers, GizmoOptions } from "../editorViewport";
 import type { BabylonEditorContext } from "./editorContext";

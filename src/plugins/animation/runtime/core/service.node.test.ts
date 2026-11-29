@@ -5,8 +5,8 @@
 // tolerance: 1e-4 on matrix entries). Time comes from `engine.step(dt)`.
 import { readFileSync } from "node:fs";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { Engine } from "../../../../engine/core/Engine";
-import { GameObject } from "../../../../engine/scene/GameObject";
+import { Engine } from "../../../../engine/boot/Engine";
+import { GameObject } from "../../../../engine/core/GameObject";
 import { Assets } from "../../../../engine/scene/Assets";
 import { Animator } from "../components/Animator";
 import { frameFor } from "../stages/frame";

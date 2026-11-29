@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import type { GeneratedLods } from "../engine/scene/lod/generate";
+import type { GeneratedLods } from "../engine/models/lod/generate";
 import { decodeLods, diskLodCache, encodeLods } from "./lodDiskCache";
 import { MemoryFileSystem } from "./memoryFs";
 

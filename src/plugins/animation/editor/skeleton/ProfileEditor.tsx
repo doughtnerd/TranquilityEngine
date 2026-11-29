@@ -6,8 +6,9 @@
 import { useState } from "preact/hooks";
 import { AssetDocumentFrame, applyToDocument, editor, openAssetDocument, type AssetDocument, type EditResult, EmptyState } from "../../../../editor/sdk";
 import { CHAIN_KINDS, FLIPS, type ChainKind, type Flip, type JointRange, type SkeletonProfile } from "../../../../engine/animation/skeletonProfile";
-import { addChain, addRole, freshName, moveChainRole, removeChain, removeRole, renameChain, renameProfile, renameRole, setChainIk, setChainKind, setChainRoles, setFlip, setMirror, setRange, setRequired, setRootRole } from "./chainLogic";
+import { addChain, addRole, moveChainRole, removeChain, removeRole, renameChain, renameProfile, renameRole, setChainIk, setChainKind, setChainRoles, setFlip, setMirror, setRange, setRequired, setRootRole } from "./chainLogic";
 import "./skeleton.css";
+import { uniqueName } from "../../../../engine/core/uniqueName";
 
 const FREE: JointRange = { swingY: 180, swingZ: 180, twistMin: -180, twistMax: 180 };
 const input = (e: Event) => e.currentTarget as HTMLInputElement;
@@ -48,6 +49,13 @@ export function ProfileEditor(props: { path: string }) {
       <ChainsCard p={p} doc={doc} apply={apply} />
     </AssetDocumentFrame>
   );
+}
+
+/** A checkbox's edit through `apply`. A refused one puts the box back as the profile has it: nothing re-renders it otherwise. */
+function applyChecked(apply: CardProps["apply"], e: Event, was: boolean, edit: (on: boolean) => EditResult<SkeletonProfile>, label: (on: boolean) => string): void {
+  const box = input(e);
+  const on = box.checked;
+  if (!apply(edit(on), label(on))) box.checked = was;
 }
 
 interface CardProps {
@@ -103,7 +111,7 @@ function RolesCard({ p, doc, apply }: CardProps) {
                 </select>
               </td>
               <td>
-                <input type="checkbox" aria-label={`${r.name} is required`} disabled={readOnly} checked={r.required} onChange={(e) => apply(setRequired(p, r.name, input(e).checked), `Set ${r.name} ${input(e).checked ? "required" : "optional"}`)} />
+                <input type="checkbox" aria-label={`${r.name} is required`} disabled={readOnly} checked={r.required} onChange={(e) => applyChecked(apply, e, r.required, (on) => setRequired(p, r.name, on), (on) => `Set ${r.name} ${on ? "required" : "optional"}`)} />
               </td>
               <td>
                 <RangeCells role={r.name} range={r.range} disabled={readOnly} onChange={(range) => apply(setRange(p, r.name, range), `Set the joint range of ${r.name}`)} />
@@ -183,7 +191,7 @@ function ChainsCard({ p, doc, apply }: CardProps) {
               ))}
             </select>
             <label title="Solve this chain with two-bone IK (needs three roles)">
-              <input type="checkbox" aria-label={`IK on ${c.name}`} disabled={readOnly} checked={c.ik} onChange={(e) => apply(setChainIk(p, c.name, input(e).checked), `Turn IK ${input(e).checked ? "on" : "off"} for ${c.name}`)} /> IK
+              <input type="checkbox" aria-label={`IK on ${c.name}`} disabled={readOnly} checked={c.ik} onChange={(e) => applyChecked(apply, e, c.ik, (on) => setChainIk(p, c.name, on), (on) => `Turn IK ${on ? "on" : "off"} for ${c.name}`)} /> IK
             </label>
             <button aria-label={`Remove chain ${c.name}`} title={`Remove ${c.name}`} disabled={readOnly} onClick={() => apply(removeChain(p, c.name), `Remove chain ${c.name}`)}>
               ✕
@@ -224,12 +232,12 @@ function ChainsCard({ p, doc, apply }: CardProps) {
         </div>
       ))}
       <div class="skeleton-actions">
-        <input type="text" aria-label="New chain name" placeholder={freshName("Chain", p.chains.map((c) => c.name))} disabled={readOnly} value={name} onInput={(e) => setName(input(e).value)} />
+        <input type="text" aria-label="New chain name" placeholder={uniqueName("Chain", p.chains.map((c) => c.name))} disabled={readOnly} value={name} onInput={(e) => setName(input(e).value)} />
         <button
           disabled={readOnly}
           title="A new chain of the first role; add the rest in its card"
           onClick={() => {
-            const chain = name.trim() || freshName("Chain", p.chains.map((c) => c.name));
+            const chain = name.trim() || uniqueName("Chain", p.chains.map((c) => c.name));
             if (apply(addChain(p, chain, "custom", [p.roles[0].name]), `Add the chain ${chain}`)) setName("");
           }}
         >

@@ -20,7 +20,8 @@
  *
  * Pure; no plugin, no DOM. Internal: not public API.
  */
-import { compact, isRecord, jsonText, LenientReader, limited, readRef, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { compact, isRecord, LenientReader, limited, readRef, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { formatJson } from "../core/jsonText";
 
 /** @internal The format name. */
 export const MASK_FORMAT = "myco.mask@1";
@@ -79,7 +80,7 @@ export const maskToJson = (m: AvatarMask): JsonRecord =>
   });
 
 /** @internal A mask's file text. */
-export const formatMask = (m: AvatarMask): string => jsonText(maskToJson(m));
+export const formatMask = (m: AvatarMask): string => formatJson(maskToJson(m));
 
 /** @internal The project files a mask names (its profile). */
 export const maskReferences = (m: AvatarMask): string[] => referencePaths([m.profile]);

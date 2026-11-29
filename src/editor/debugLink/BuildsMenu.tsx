@@ -3,7 +3,7 @@
 // is the view; `DebugLinkBuilds` connects it to the editor's link.
 import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
-import { usePopover } from "../ui/popover";
+import { usePopover } from "../widgets/popover";
 import { buildLabel, buildsButtonText, type BuildEntry } from "./debugLinkLogic";
 import type { ListenState } from "./editorLink";
 import { ConnectDialog } from "./ConnectDialog";
@@ -11,7 +11,7 @@ import { OfferRoomDialog } from "./OfferRoomDialog";
 import { editorDebugLink } from "./link";
 import { PlayBuildSlot } from "./playBuild";
 import "./debugLink.css";
-import { EmptyState } from "../ui/EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 export interface BuildsMenuProps {
   readonly builds: readonly BuildEntry[];

@@ -19,8 +19,10 @@ export type { AudioCaptionEvent } from "./localisation/captions";
 export type { SayOptions } from "./dialogue/dialogueSystem";
 export type { DialogueMemory } from "./dialogue/memory";
 export { Calibration } from "./music/calibration";
-export type { GridSpec, GridPoint, MusicEvent, MusicKind, MusicHandle, MusicPositionAt, MusicSeekResult, CalibrationResult, AudioLatency } from "../../../engine/audio/musicTypes";
+export type { GridSpec, GridPoint, MusicEvent, MusicKind, MusicHandle, MusicPositionAt, MusicSeekResult } from "../../../engine/core/musicEvents";
+export type { CalibrationResult, AudioLatency } from "../../../engine/audio/musicTypes";
 export type { AudioCapture, AudioCaptureState } from "./capture/capture";
 export type { AudioTake, AudioTakeState } from "./capture/take";
 // Interactive-music types, as types only (ADR 0168): a script can name them in annotations; nothing reaches the bundle.
-export type { MusicEventHandle, CalibrationApi } from "../../../engine/audio/musicTypes";
+export type { MusicEventHandle } from "../../../engine/core/musicEvents";
+export type { CalibrationApi } from "../../../engine/audio/musicTypes";

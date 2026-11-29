@@ -3,6 +3,7 @@ import { Engine, GameObject, getComponentClass } from "../engine";
 import { FsaFileSystem } from "./fsaFileSystem";
 import { MemoryDirectoryHandle } from "./fsaMemory";
 import { scaffoldProject, whyNotProjectName } from "./newProject";
+import { formatSceneJSON } from "./document/format";
 import { openSceneFile } from "./project";
 import { editorSettings, joinPath, openFolderProject, useProjectAssets } from "./projects";
 import { openScene } from "./state";
@@ -57,6 +58,13 @@ describe("new projects", () => {
     const component = GameObject.findObjectOfType(Camera) as unknown as { projection: string; gameObject: { name: string } } | null;
     expect(component?.gameObject.name).toBe("Camera");
     expect(component?.projection).toBe(template === "2d" ? "orthographic" : "perspective");
+  });
+
+  it.each(["2d", "3d"] as const)("the %s template's main scene is laid out as the editor writes scenes (ADR 0500)", async (template) => {
+    const fs = new MemoryFileSystem();
+    await scaffoldProject(fs, ROOT, { name: "Game", template });
+    const written = fs.files.get(joinPath(ROOT, "scenes/main.scene.json")) as string;
+    expect(written).toBe(formatSceneJSON(JSON.parse(written)));
   });
 
   it("refuses a folder that already has files in it, and a bad name", async () => {

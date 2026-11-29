@@ -2,6 +2,7 @@
 // which place a backend reads and writes (an exported game's own app data, a project played in the editor, the
 // editor's own data) and what a stored value is (JSON data or bytes, encoded once here, so the platform adapters
 // below only keep text and bytes). Game code still uses the static `Storage` API; this module picks its backend.
+import { fnv1aUtf16, hex32 } from "../core/hash";
 import { getFileSystem, isTauri } from "./FileSystem";
 import type { StorageBackend, StorageNamespace, StorageValue } from "./Storage";
 
@@ -121,12 +122,8 @@ export class MemoryRecords implements RecordStore {
 
 // --- where each scope lives ----------------------------------------------------------------------
 
-/** FNV-1a, as eight hex digits: a stable short name for a project's folder path. */
-function shortHash(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(16).padStart(8, "0");
-}
+/** FNV-1a, as eight hex digits: a stable short name for a project's folder path. UTF-16 units: these name folders on disk (ADR 0475). */
+const shortHash = (text: string): string => hex32(fnv1aUtf16(text));
 
 const slug = (name: string) => name.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "").slice(0, 40).toLowerCase() || "project";
 

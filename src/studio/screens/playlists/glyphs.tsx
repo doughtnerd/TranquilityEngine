@@ -3,7 +3,7 @@
 // part where the prototype has one. Beside them, the icon segmented control those toolbars use (`.seg.mseg`: joined
 // 16px icon buttons, the chosen one filled with the accent), with the kit's radio-group keys (`segmentedModel.ts`).
 import { useRef } from "preact/hooks";
-import { segmentForKey } from "../../../editor/ui/segmentedModel";
+import { segmentForKey } from "../../../editor/widgets/segmentedModel";
 
 /** A glyph: its stroke path and, optionally, a filled path (16-unit grid). */
 export interface GlyphPaths {

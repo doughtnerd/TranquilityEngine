@@ -4,7 +4,7 @@
 // a seeded generator, so a seed and the same data give the same line. Pure.
 import { argumentValues, candidateOrder, decide, rememberLine, type DecideContext, type DecideResult } from "../../../../engine/audio/dialogue/decide";
 import { argumentName, WILDCARD, type DialogueEvent } from "../../../../engine/audio/dialogue/types";
-import { seededRandom } from "../../../../engine/render/particles/random";
+import { mulberry32 } from "../../../../engine/core/random";
 
 /** The value the bench gives an argument: a label, or "from global" (a parameter argument reads the global's label). */
 export const FROM_GLOBAL = "";
@@ -43,7 +43,7 @@ const describeNone: Record<"silence" | "noMatch" | "unavailable", string> = {
 /** One decision with every path's part in it. */
 export function bench(e: DialogueEvent, picked: Readonly<Record<string, string>>, ctx: BenchContext): BenchView {
   const args = benchArgs(picked);
-  const result = decide(e, args, { ...ctx, rng: seededRandom(ctx.seed) });
+  const result = decide(e, args, { ...ctx, rng: mulberry32(ctx.seed) });
   const { values, order, tried } = result.trace;
   const vals = e.arguments.map((a) => values[argumentName(a)] ?? null);
   const triedAt = new Map(tried.map((t) => [t.pathIndex, t.outcome]));
@@ -75,7 +75,7 @@ export function bench(e: DialogueEvent, picked: Readonly<Record<string, string>>
 /** The candidates in the order best match (or weighted mode's draw) tries them, for highlighting. */
 export function candidateRanks(e: DialogueEvent, picked: Readonly<Record<string, string>>, ctx: BenchContext): number[] {
   const values = argumentValues(e, benchArgs(picked), ctx);
-  return candidateOrder(e, values, seededRandom(ctx.seed));
+  return candidateOrder(e, values, mulberry32(ctx.seed));
 }
 
 // --- the bench's memory (0355 §4: event history, line cooldowns and once-lines) -----------------------------------------
@@ -126,7 +126,7 @@ export interface RollBar {
  * runtime's memory would, avoid-repeat included). Bars by count, most first, then by name.
  */
 export function roll(e: DialogueEvent, picked: Readonly<Record<string, string>>, ctx: BenchContext, n = 50): RollBar[] {
-  const rng = seededRandom(ctx.seed);
+  const rng = mulberry32(ctx.seed);
   const args = benchArgs(picked);
   let history = [...(ctx.history ?? [])];
   const counts = new Map<string, { count: number; said: boolean }>();

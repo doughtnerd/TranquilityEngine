@@ -14,8 +14,9 @@
  * The parse is lenient: a block without a generator path is dropped with a problem; other bad values take their
  * defaults with a problem. Pure; no plugin, no DOM.
  */
-import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../lenientRead";
+import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { MAX_SEED } from "./random";
+import { registerImportSection } from "../../scene/importSettings";
 
 export interface GeneratedProvenance {
   generator: string;
@@ -47,3 +48,11 @@ export function parseGeneratedProvenance(raw: unknown, where: string, problems: 
 
 /** The block as JSON (every key: the block is small and always written whole). */
 export const generatedProvenanceToJson = (g: GeneratedProvenance): JsonRecord => ({ generator: g.generator, hash: g.hash, seed: g.seed, variation: g.variation });
+
+// The sidecar's `generated` section (ADR 0360 §6, 0504).
+declare module "../../scene/importSettings" {
+  interface ImportSectionTypes {
+    generated: GeneratedProvenance;
+  }
+}
+registerImportSection("generated", { parse: parseGeneratedProvenance, toJson: generatedProvenanceToJson });

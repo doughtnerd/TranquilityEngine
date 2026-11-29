@@ -5,14 +5,15 @@
 // at boot; tests that resolve kinds call `useCoreAssetKinds()` (`testing/coreAssetKinds.ts`).
 // Views load on first use (ADR 0083); scene switching and creating files load with the session.
 // Scenes and render textures declare their New… entries here, as plugins' kinds do (ADR 0149).
+import { AUDIO_EXTENSIONS } from "../engine/audio/audioFiles";
 import { openSpriteEditor } from "./assetImport";
 import type { SceneDocument } from "./document";
 import { IMAGE_SUB_ASSETS } from "./imageSubAssets";
 import { actionSetKind } from "./actionSetKind";
 import { inputContextKind } from "./inputContextKind";
-import { wouldNest } from "./prefabs";
-import { assetKinds, type AssetKindContribution, type AssetSceneNodes } from "./sdk/contributions";
-import { STRINGS_ASSET_KIND } from "./ui/localisation/stringsKind";
+import { wouldNest } from "./prefabNesting";
+import { assetKinds, type AssetKindContribution, type AssetSceneNodes } from "./contributions";
+import { STRINGS_ASSET_KIND } from "./stringsKind";
 
 const CODE_ICON = "M9 8l-4 4 4 4M15 8l4 4-4 4M13 6l-2 12";
 const FILE_ICON = "M7 3h7l5 5v13H7zM14 3v5h5";
@@ -78,14 +79,14 @@ const CORE_ASSET_KINDS: readonly AssetKindContribution[] = [
   },
   {
     id: "audio",
-    extensions: [".mp3", ".ogg", ".wav", ".flac", ".m4a"],
+    extensions: AUDIO_EXTENSIONS,
     label: "Audio",
     icon: "M9 17V6l10-2v11M9 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 15a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z",
     referencedAs: ["audio"],
     preview: "audio",
     addToScene: { nodes: assetNode("engine.AudioSource", "clip") },
     importSettings: {
-      preview: () => import("./ui/AssetPreview").then((m) => m.AudioPreview),
+      preview: () => import("./assetPreview").then((m) => m.AudioPreview),
       view: () => import("./ui/AudioImportSettings").then((m) => m.AudioImportSettings),
     },
   },

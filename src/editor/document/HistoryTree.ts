@@ -8,6 +8,7 @@
 // The scene's `CommandStack` (document diff plus text-file replay) and an asset document's
 // `TextHistory` (one text patch per state, ADR 0141) are the two adapters.
 import type { DocPatch } from "./patch";
+import { checkFormat } from "../../engine/core/formatHeader";
 import type { FilePatch } from "./textPatch";
 
 /** One state of the history tree (ADR 0027). */
@@ -47,8 +48,6 @@ export interface HistoryFile {
 }
 
 const FORMAT = "myco.history@1";
-/** The format's name before the rename (ADR 0037), still read. */
-const LEGACY_FORMAT = "tranquility.history@1";
 
 /** Most states kept (like Vim's 'undolevels'). */
 export const HISTORY_LIMIT = 1000;
@@ -114,8 +113,7 @@ function pruneByAge(states: Map<number, HistoryState>, keepFrom: readonly number
  * root (a missing parent, a second root, a cycle).
  */
 function readStates(file: HistoryFile, accepts?: (s: HistoryState) => boolean): Map<number, HistoryState> | null {
-  const format = (file as { format?: unknown } | null)?.format;
-  if ((format !== FORMAT && format !== LEGACY_FORMAT) || !Array.isArray(file.states)) return null;
+  if (!checkFormat(file, FORMAT, "history file").ok || !Array.isArray(file.states)) return null;
   const states = new Map<number, HistoryState>();
   for (const s of file.states as unknown[]) {
     const st = s as HistoryState | null;

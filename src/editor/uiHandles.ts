@@ -26,7 +26,7 @@ import { selectedUIViewRef, type UIViewRef } from "./uiViews";
 
 /** The selected UI element's ref (one a UIView rendered, ADR 0423 wave C). */
 const selectedRef = (): UIViewRef | null => selectedUIViewRef();
-import { viewportElements } from "./ui/ScenePanel";
+import { viewportElements } from "./viewportElements";
 
 /** Pointer travel (CSS pixels) before a press on the box becomes a move (as a click's slop in `viewportSelection.ts`). */
 const MOVE_THRESHOLD = 4;

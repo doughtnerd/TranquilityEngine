@@ -7,6 +7,18 @@ import type { ParticleProgram } from "../scene/particleCompile";
 import type { BuiltinMesh } from "../scene/models";
 import type { World } from "../core/World";
 import type { SceneFile } from "../scene/SceneLoader";
+import type { GameObject } from "../core/GameObject";
+
+/**
+ * How a thumbnail's headless World gets a scene file's nodes: the editor runtime's instantiation, which the editor
+ * passes in (ADR 0505), so the renderer doesn't import the editor runtime. Problems are the instantiator's to report.
+ */
+export interface SceneInstantiator {
+  /** `file` as an edit-mode scene under the World root (no scripts run); returns its scene node. */
+  document(world: World, file: SceneFile, path: string): GameObject;
+  /** `file`'s nodes under the World root, live (a posed preview's World, whose frames the preview steps). */
+  nodes(world: World, file: SceneFile, path: string): void;
+}
 
 /** What gets a rendered thumbnail. */
 export type ThumbnailKind = "model" | "material" | "shadergraph" | "environment" | "sky" | "particles" | "prefab" | "scene";

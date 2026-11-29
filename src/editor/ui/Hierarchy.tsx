@@ -2,19 +2,21 @@ import { sceneDisplayName } from "../projectPath";
 import { createContext } from "preact";
 import { useContext } from "preact/hooks";
 import { computed, signal, type Signal } from "@preact/signals";
-import { Panel, usePanelValue } from "./panel/Panel";
+import { Panel, usePanelValue } from "../widgets/panel/Panel";
 import { pathKey, type SceneDocument } from "../document";
 import { deleteSelected } from "../deleteSelection";
 import { renameNode } from "../nodeEdits";
 import { assetDrag } from "../assetDrag";
+import { DragGhost } from "./AssetDragOverlay";
 import { filterHierarchy } from "../hierarchyFilter";
 import { nodeDrag, startNodeDrag } from "../nodeDrag";
 import { isHidden, isLocked, nodeFlags, setHidden, setLocked } from "../nodeVisibility";
 import { instanceInnerNodes, isInnerKey, parseKey, type InnerNode } from "../nodeKey";
 import { openPrefabFrom } from "../prefabTabs";
-import { ancestorKeys, combineSelection, rangeBetween } from "../selectionModel";
+import { ancestorKeys, rangeBetween } from "../selectionModel";
+import { combineSelection } from "../selectMode";
 import { inspectorTarget, select, selectBone, selectUIElement, showSceneSettings } from "../inspectorTarget";
-import { skeletonBones, type SkeletonBoneRow, type SkeletonBonesContribution } from "../sdk/contributions";
+import { skeletonBones, type SkeletonBoneRow, type SkeletonBonesContribution } from "../contributions";
 import { docVersion, isSelected, openScene, selectedKeys, selectedUIElement, type OpenScene } from "../state";
 import { HIERARCHY_TREE, HierarchyMenu, openCreateMenu, openHierarchyMenu, openUIViewElementMenu, uiTreeKey } from "./HierarchyMenu";
 import { resolveUIViewElement, selectedUIViewRef, uiViewVersion, viewRowAncestry, viewRows, watchUIViews, whyViewOnly, type UIViewRow, type UIViewRows } from "../uiViews";
@@ -25,8 +27,8 @@ import { startUIViewElementDrag, uiDropDescription, uiElementDrag } from "../uiE
 import "./hierarchy.css";
 import { liveInspecting } from "../runtimeInspect";
 import { RuntimeHierarchy, WorldPicker } from "./RuntimeHierarchy";
-import { TreeView, renameRow, type TreeRow, type TreeSelect } from "./TreeView";
-import { EmptyState } from "./EmptyState";
+import { TreeView, renameRow, type TreeRow, type TreeSelect } from "../widgets/TreeView";
+import { EmptyState } from "../widgets/EmptyState";
 
 /**
  * One Hierarchy panel's view state (ADR 0174): each copy of the panel has its own, so expanding a row or
@@ -457,9 +459,9 @@ function UIElementDragGhost() {
   const drag = uiElementDrag.value;
   if (!drag) return null;
   return (
-    <div class={`asset-drag-ghost${drag.target ? "" : " invalid"}`} style={{ left: `${drag.x + 14}px`, top: `${drag.y + 14}px` }} role="status">
+    <DragGhost x={drag.x} y={drag.y} invalid={!drag.target}>
       {uiDropDescription(drag)}
-    </div>
+    </DragGhost>
   );
 }
 

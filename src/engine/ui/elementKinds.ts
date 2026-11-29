@@ -19,6 +19,7 @@ import { UIAudio, UIButton, UICanvas, UIForm, UIImage, UIInputField, UILabel, UI
 import { selectLabel } from "./formControls";
 import { uiInteractions } from "./interactions";
 import type { UIPseudo, UIPseudoState, UITag } from "./document/types";
+import { parsePx } from "./document/cssNumbers";
 import { fontFamilyOf } from "./fonts";
 import { uiBorderEdges, uiEdges } from "./layout";
 import type { UIInlineAtomSize, UIInlineBox, UIInlineRun, UIKind, UITextRun, UITextWrap } from "./uiCoreTypes";
@@ -386,7 +387,7 @@ function decorationsOf(own: string, inherited: string): string {
 
 /** A length field as UI pixels when it's a plain number, else `fallback` (`auto`, percentages). */
 function pixelsOr(v: unknown, fallback: number): number {
-  const n = typeof v === "number" ? v : typeof v === "string" && /^-?(\d+\.?\d*|\.\d+)(px)?$/.test(v.trim()) ? parseFloat(v) : NaN;
+  const n = typeof v === "number" ? v : typeof v === "string" ? (parsePx(v, { bareOk: true }) ?? NaN) : NaN;
   return Number.isFinite(n) && n >= 0 ? n : fallback;
 }
 

@@ -2,8 +2,8 @@
 // (`menuBar.ts`'s `MenuEntry`: a label, a shortcut, why it's unavailable, a submenu), drawn as the shared context menu
 // (`ContextMenu`, ADR 0349) in the panel's own window, so submenus open beside their item with the keys a menu has
 // (→ opens one, ← or Escape goes back).
-import type { MenuEntry as ActionEntry } from "../menuBar";
-import { ContextMenu, SEPARATOR, type MenuEntry } from "./ContextMenu";
+import type { MenuEntry as ActionEntry } from "../menuEntry";
+import { ContextMenu, SEPARATOR, type MenuEntry } from "../widgets/ContextMenu";
 
 /** An open panel menu: where it opened, and its items. */
 export interface PanelMenuState {

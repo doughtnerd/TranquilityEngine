@@ -5,7 +5,7 @@ import type { ParameterDef } from "../../../engine/audio/parameters";
 import { place1D, place2D, spreadPositions, axisRange } from "./blendPlacement";
 import {
   addEntries, addRule, duplicateEntry, moveEntry, removeEntry, setAxis, setClipSample, setClipSampleFields, setDimensions, setEntryUse, setLabelEntry,
-  setOnChange, setPlayback, setRule, setSwitchParameter, unlinkEntry, linkEntry, setParameters,
+  setOnChange, setPlayback, setRule, setSwitchParameter, unlinkEntry, linkEntry, localParameterList,
 } from "./playlistEdits";
 import { bodyAt, breadcrumb, canonical, childPath, editAt, effectiveOutput, entryName, pathTarget, selectToIndices, indicesToSelect } from "./playlistPaths";
 import { convertType, typeOptions } from "./typeConversion";
@@ -100,6 +100,11 @@ describe("entry edits", () => {
     expect([b.entries[0]!.volume, b.entries[0]!.pitch, b.entries[0]!.weight]).toEqual([12, -24, 4]);
   });
 
+  it("writes rounded use settings without float noise (ADR 0476)", () => {
+    const b = ok(setEntryUse(queue(clipOf("a.wav")), 0, { volume: 0.3, pitch: 0.57 }));
+    expect([b.entries[0]!.volume, b.entries[0]!.pitch]).toEqual([0.3, 0.57]); // 3 * 0.1 and 57 * 0.01 carry float noise
+  });
+
   it("places new Blend entries in the widest gap (1D) and the first free spot (2D)", () => {
     let b: PlaylistBody = { ...emptyPlaylistBody("blend"), blend: { ...emptyPlaylistBody("blend").blend!, axes: [{ parameter: "speed" }] } };
     b = ok(addEntries(b, [sample("a.wav")], ctx));
@@ -146,7 +151,6 @@ describe("entry edits", () => {
     const t = ok(setClipSampleFields(c, { trim: [1, 1.001] }));
     expect((t.entries[0] as { trim: number[] }).trim).toEqual([1, 1.02]);
     expect(ok(setPlayback(c, { maxInstances: 99, chance: 2 })).playback).toMatchObject({ maxInstances: 32, chance: 1 });
-    expect(no(setParameters(c, [params[0]!, params[0]!]))).toMatch(/share a name/);
   });
 
   it("renaming a local parameter renames what reads it, in the same edit", () => {
@@ -158,13 +162,63 @@ describe("entry edits", () => {
       entries: [{ ...clipOf("a.wav"), curves: { gain: { input: { parameter: "depth" }, curve: [[0, 0]], bypass: false } } } as Entry],
       blend: { ...emptyPlaylistBody("blend").blend!, axes: [{ parameter: "depth" }] },
     };
-    const next = ok(setParameters(b, [{ ...local, name: "waterDepth" }]));
+    const next = ok(localParameterList.rename(b, "depth", "waterDepth"));
     expect(next.parameters.map((p) => p.name)).toEqual(["waterDepth"]);
     expect(next.automation[0]!.input).toEqual({ parameter: "waterDepth" });
     expect(next.entries[0]!.curves.gain!.input).toEqual({ parameter: "waterDepth" });
     expect(next.blend!.axes).toEqual([{ parameter: "waterDepth" }]);
     // Any other change of the list leaves the references alone.
-    expect(ok(setParameters(b, [{ ...local, max: 2 }])).automation).toBe(b.automation);
+    expect(ok(localParameterList.setRange(b, "depth", { max: 2 })).automation).toBe(b.automation);
+    expect(no(localParameterList.rename(ok(localParameterList.add(b)), "Parameter", "depth"))).toMatch(/another parameter is named "depth"/);
+  });
+
+  it("local parameters follow the SDK list: names, kinds, ranges and the limit (ADR 0497)", () => {
+    const list = localParameterList;
+    let b = ok(list.add(emptyPlaylistBody("clip")));
+    b = ok(list.add(b, "labelled"));
+    expect(b.parameters).toEqual([
+      { name: "Parameter", min: 0, max: 1, default: 0, seekSpeed: 0 },
+      { name: "Parameter 2", labels: ["State 1", "State 2"], default: "State 1" },
+    ]);
+    // A min above max swaps, as the parse does.
+    expect(ok(list.setRange(b, "Parameter", { min: 4 })).parameters[0]).toEqual({ name: "Parameter", min: 1, max: 4, default: 1, seekSpeed: 0 });
+    // Labels to numeric keeps a range over the labels and the default's index.
+    const three = ok(list.setDefaultLabel(ok(list.setLabels(b, "Parameter 2", "a, b, c")), "Parameter 2", "c"));
+    expect(ok(list.setKind(three, "Parameter 2", "numeric")).parameters[1]).toEqual({ name: "Parameter 2", min: 0, max: 2, default: 2, seekSpeed: 0 });
+    let full = emptyPlaylistBody("clip");
+    for (let i = 0; i < list.limit; i++) full = ok(list.add(full));
+    expect(list.full(full)).toBe(true);
+    expect(no(list.add(full))).toMatch(/at most 16 parameters/);
+  });
+
+  it("removing a local parameter unbinds or drops what read it, leaving no dangling reference (ADR 0497)", () => {
+    const surface: ParameterDef = { name: "surface", labels: ["dirt", "wood"], default: "dirt" };
+    const sw: PlaylistBody = { ...emptyPlaylistBody("switch"), parameters: [surface], entries: [clipOf("a.wav")] };
+    const swOn = { ...sw, switch: { ...sw.switch!, parameter: "surface" } };
+    expect(ok(localParameterList.remove(swOn, "surface"))).toMatchObject({ parameters: [], switch: { parameter: "" } });
+
+    const speed: ParameterDef = { name: "speed", min: 0, max: 1, default: 0, seekSpeed: 0 };
+    const other: ParameterDef = { name: "other", min: 0, max: 1, default: 0, seekSpeed: 0 };
+    const lane = (id: string, input: string, by?: string): PlaylistBody["automation"][number] => ({ id, target: "volume", input: { parameter: input }, curve: [[0, 0]], bypass: false, ...(by ? { by: { input: by, mode: "morph" as const } } : {}) });
+    const bl: PlaylistBody = {
+      ...emptyPlaylistBody("blend"),
+      parameters: [speed, other],
+      automation: [lane("a", "speed"), lane("b", "other", "speed"), lane("c", "other")],
+      entries: [{ ...clipOf("a.wav"), curves: { gain: { input: { parameter: "speed" }, curve: [[0, 0]], bypass: false }, pitch: { input: "voiceTime", curve: [[0, 0]], bypass: false } } } as Entry],
+      blend: { ...emptyPlaylistBody("blend").blend!, axes: [{ parameter: "speed" }, { parameter: "other" }] },
+    };
+    const next = ok(localParameterList.remove(bl, "speed"));
+    expect(next.parameters).toEqual([other]);
+    expect(next.blend!.axes).toEqual([{ parameter: "" }, { parameter: "other" }]);
+    expect(next.automation).toEqual([lane("b", "other"), lane("c", "other")]);
+    expect(Object.keys(next.entries[0]!.curves)).toEqual(["pitch"]);
+
+    // An embedded playlist that defines it too keeps every reference reading that one (the runtime's rule).
+    const nested: PlaylistBody = { ...bl, entries: [...bl.entries, { ...clipOf("b.wav"), embedded: { ...emptyPlaylistBody("clip"), parameters: [speed] } } as Entry] };
+    const kept = ok(localParameterList.remove(nested, "speed"));
+    expect(kept.parameters).toEqual([other]);
+    expect(kept.automation).toBe(nested.automation);
+    expect(kept.blend).toBe(nested.blend);
   });
 });
 

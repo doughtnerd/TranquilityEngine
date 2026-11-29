@@ -4,6 +4,7 @@
 // documents (assetOps.ts, assetDelete.ts); and a project-wide edit asks it, as a file's owner, to rewrite unsaved text
 // (`codeBufferOwner`, ADR 0302). Monaco (code/monaco.ts) is an adapter: its models hold `bufferTexts`, and the Code
 // panel reports typing with `editBuffer`. No Monaco here, so it is tested without it.
+import { formatJson } from "../../engine/core/jsonText";
 import { isSceneFile } from "../projectPath";
 import { signal, type ReadonlySignal } from "@preact/signals";
 import { showPanel } from "../layout/store";
@@ -207,7 +208,7 @@ export function codeBufferOwner(project: EditorProject, path: string): CodeBuffe
       }
       const next = change(json);
       if (next === null) return false;
-      editBuffer(path, `${JSON.stringify(next, null, 2)}\n`);
+      editBuffer(path, formatJson(next));
       rewrites.value++;
       return true;
     },

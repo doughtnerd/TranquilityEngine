@@ -11,7 +11,7 @@ import { useId, useRef, useState } from "preact/hooks";
 import type { Adsr, BlendAxis, PlaylistBody } from "../../../engine/audio/playlist/types";
 import { adsrLevel, lerpAdsr } from "../../../engine/audio/playlist/envelope";
 import { NumberBox, SelectBox, Section } from "../../../editor/ui/PanelFields";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import type { BodyEdit } from "./EntryList";
 import { axisRange, denormalise, normalise } from "./blendPlacement";
 import {
@@ -24,7 +24,8 @@ import { FadeShapeSelect } from "../../components/FadeShapeSelect";
 import { FADE_SHAPE_OPTIONS, narrowWeightCurve, weightCurvePreset } from "../../components/fadeShapeModel";
 import { ADSR_LIMITS, setAdsr, setEntryUse, setEnvelopeMode, type EditContext } from "./playlistEdits";
 import { entryName } from "./playlistPaths";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 export interface BlendViewProps {
   readonly body: PlaylistBody;
@@ -323,7 +324,7 @@ function EntryShaping(props: BlendViewProps & { twoD: boolean; regionOf(i: numbe
         onValue={(v) => props.setRegion(i, key === "start" || key === "end" ? dragRegion(region, key, v) : dragRegion(region, key, key === "fadeIn" ? region.start + v : region.end - v), `Region · ${name}`)} />
     </span>
   );
-  const preset = WEIGHT_PRESETS.find((p) => JSON.stringify(p.curve()) === JSON.stringify(e.weightCurve))?.value ?? "custom";
+  const preset = WEIGHT_PRESETS.find((p) => deepEqual(p.curve(), e.weightCurve))?.value ?? "custom";
   return (
     <Section title={`Shaping · ${name}`} hint={props.twoD ? "In 2D an entry's reach comes from where its point sits; its weight curve narrows or shapes its fade." : "Where this entry plays on the axis: its region and fades (drag the handles on the lane, ← → to nudge), and its weight curve."}>
       {!props.twoD && (

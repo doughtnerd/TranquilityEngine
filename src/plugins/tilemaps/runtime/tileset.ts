@@ -24,6 +24,7 @@
  * without one (a file from before ADR 0392) gets `legacyTileUuid(id)`, the same on every load, and keeps it once the
  * file is saved. The integer `id` is the scripting handle (`Tilemap.setTile`, `getTile`).
  */
+import { checkFormat } from "../../../engine/core/formatHeader";
 
 export const TILESET_FORMAT = "myco.tileset@1";
 export const TILESET_SUFFIX = ".tileset.json";
@@ -246,10 +247,11 @@ function parseStamp(raw: unknown): TileStamp | null {
  * Read a tileset's parsed JSON, with defaults for missing values. Bad tiles are skipped and listed
  * in `problems`. Throws for another format.
  */
-export function parseTileset(raw: unknown, where = "tileset"): { tileset: TilesetData; problems: string[] } {
+export function parseTileset(json: unknown, where = "tileset"): { tileset: TilesetData; problems: string[] } {
   const problems: string[] = [];
-  if (!isObject(raw)) throw new Error(`${where}: expected an object with "format": "${TILESET_FORMAT}".`);
-  if (raw.format !== TILESET_FORMAT) throw new Error(`${where}: unknown format ${JSON.stringify(raw.format)}; expected "${TILESET_FORMAT}".`);
+  const header = checkFormat(json, TILESET_FORMAT, where);
+  if (!header.ok) throw new Error(header.message);
+  const raw = header.fields;
   const ts = newTileset();
   if (Array.isArray(raw.tileSize) && raw.tileSize.length === 2 && raw.tileSize.every((n) => typeof n === "number" && n > 0)) ts.tileSize = [raw.tileSize[0], raw.tileSize[1]];
   else if (raw.tileSize !== undefined) problems.push(`${where}: "tileSize" should be [width, height] in pixels; using 16 × 16.`);

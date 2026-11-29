@@ -4,7 +4,8 @@
 import type { Signal } from "@preact/signals";
 import { useState } from "preact/hooks";
 import type { TimeSpan } from "./timeRulerModel";
-import { clampTimeline, MIN_SPAN, followView, wheelTimeline, zoomTimeline, type WheelLike } from "./timelineView";
+import type { WheelLike } from "../../engine/core/timeWindow";
+import { clampTimeline, MIN_SPAN, followView, wheelTimeline, zoomTimeline } from "./timelineView";
 
 export interface TimelineView {
   /** The seconds on show. */

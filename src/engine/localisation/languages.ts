@@ -6,7 +6,8 @@
  *
  * Pure, engine-level: no audio import, no plugin, no DOM.
  */
-import { isRecord, Reader, type JsonRecord } from "./lenient";
+import { isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
+import { registerSettingsSection } from "../core/settings";
 
 /** Limits of the section, declared once (ADR 0306). */
 export const LANGUAGE_LIMITS = Object.freeze({
@@ -153,7 +154,7 @@ export function cleanFolder(raw: string): string | null {
   return f;
 }
 
-function parseRow(raw: unknown, where: string, r: Reader, seen: Map<string, string>): LanguageDef | null {
+function parseRow(raw: unknown, where: string, r: LenientReader, seen: Map<string, string>): LanguageDef | null {
   if (typeof raw === "string") raw = { code: raw };
   if (!isRecord(raw)) return void r.problem(where, "a language must be an object with a code; dropped."), null;
   if (typeof raw.code !== "string") return void r.problem(`${where}.code`, "must be a language tag such as \"fr\" or \"pt-BR\"; dropped."), null;
@@ -212,7 +213,7 @@ function parseRow(raw: unknown, where: string, r: Reader, seen: Map<string, stri
  */
 export function parseLanguages(raw: unknown, where = "languages"): LanguagesParse {
   const problems: string[] = [];
-  const r = new Reader(problems);
+  const r = new LenientReader(problems);
   const out = defaultLanguages();
   if (raw === undefined || raw === null) return { languages: out, problems };
   if (!isRecord(raw)) {
@@ -334,3 +335,23 @@ export function voiceLanguageFor(s: LanguageSettings, code: string): string | nu
 
 /** The tag `Intl` formats `code` with (its `intl`, else the code). */
 export const intlTagOf = (s: LanguageSettings, code: string): string => languageOf(s, code)?.intl ?? code;
+
+declare module "../core/settings" {
+  interface ProjectSettings {
+    /**
+     * The game's languages for text and audio (ADR 0354 §1, 0356 §3, 0357 §2): codes, reference, default, fallbacks,
+     * shipping, fonts, direction, voice. Omitted: English only (`localisation/languages.ts`).
+     */
+    languages: LanguageSettings;
+  }
+}
+
+// The `languages` runtime section (ADR 0272, 0509), edited by the built-in Languages settings section.
+registerSettingsSection({
+  key: "languages",
+  owner: "section",
+  parse: (written) => {
+    const { languages, problems } = parseLanguages(written);
+    return { value: languages, problems };
+  },
+});

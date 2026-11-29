@@ -6,7 +6,7 @@ import type { StorageBackend } from "../engine/platform/Storage";
 import { editorPlatform } from "./projectPlace";
 import { askBeforeDeletingAssets, historyLocation } from "./preferences";
 import { joinPath, openFolderProject, readOnlyProject, type EditorProject } from "./projects";
-import { assetKinds, type AssetKindContribution } from "./sdk/contributions";
+import { assetKinds, type AssetKindContribution } from "./contributions";
 import { currentProject, docVersion, status } from "./state";
 import { MemoryFileSystem, ROOT } from "./testing";
 import { KEEPS_HISTORY_FOCUS } from "./windows/editorFocus";

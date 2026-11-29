@@ -13,7 +13,7 @@
  * Interest.setViewer(connection, rig);
  * ```
  */
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { Connection } from "./connection";
 import type { ConnectionNode } from "./messages";
 import { Replicated } from "./Replicated";

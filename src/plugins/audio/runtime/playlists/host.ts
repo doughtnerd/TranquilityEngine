@@ -15,11 +15,13 @@
  * The playlist runtime (`playlistSystem.ts`) is hosted here (`host`) and hears what changes this state.
  */
 import type { Curve } from "../../../../engine/core/curve";
+import { World } from "../../../../engine/core/World";
 import { mixer } from "../../../../engine/audio/mixer";
 import { isLabelled, parameterDefault, parameterRange, type ParameterDef } from "../../../../engine/audio/parameters";
 import { audioBackend, onMixOpSent, type AudioBackend } from "../backend";
 import { warnOnce } from "../core/handle";
 import { clipDuration } from "../clipResolver";
+import { parameterNumber } from "./parameterValue";
 import { taps } from "../mix/profileTaps";
 import { NULL_PROFILE_SINK } from "../mix/profileSink";
 import { onAudioSessionReleased } from "../audioSession";
@@ -27,25 +29,7 @@ import { busAutomationBinding, MAX_BUS_BINDINGS, MAX_CURVES, MAX_GROUPS, TsAutom
 import { secondValueOf, sliceCurveBy } from "../../../../engine/audio/curveBy";
 import { busAutomationCurve } from "../../../../engine/audio/project/runtimeView";
 import type { BusAutomation } from "../../../../engine/audio/settings";
-
-/** mulberry32: small, fast and seedable, so tests and goldens reproduce picks. */
-export function mulberry32(seed: number): () => number {
-  let a = seed >>> 0;
-  return () => {
-    a = mulberryStep(a);
-    return mulberryValue(a);
-  };
-}
-
-/** mulberry32's state after one draw. */
-const mulberryStep = (a: number): number => (a + 0x6d2b79f5) >>> 0;
-/** mulberry32's number in [0, 1) for a state just stepped. */
-function mulberryValue(a: number): number {
-  let t = a;
-  t = Math.imul(t ^ (t >>> 15), t | 1);
-  t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
-  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-}
+import { mulberry32Step, mulberry32Value } from "../../../../engine/core/random";
 
 /** One World's generator: mulberry32's state (null: unseeded, `Math.random`); `ready` false until it starts from the seed. */
 interface WorldRandom {
@@ -101,7 +85,7 @@ export class PlaylistHost {
   /** Per-World generators, by World key. */
   private readonly worlds = new Map<number, WorldRandom>();
   /** The World object last seen for a key, so a reused key (or a collected World) drops its state. */
-  private readonly worldRefs = new Map<number, WeakRef<object>>();
+  private readonly worldRefs = new Map<number, WeakRef<World>>();
   private globals = new Map<string, GlobalParam>();
   private globalsOf: unknown = null;
   private busOf: unknown = null;
@@ -122,7 +106,7 @@ export class PlaylistHost {
     this.refresh();
     const g = this.globals.get(name);
     if (!g) { warnOnce(`event:global:${name}`, `Audio.setParameter: no global audio parameter "${name}" (Audio Studio > Parameters).`); return; }
-    const v = toNumber(g.def, value, `Audio.setParameter("${name}")`);
+    const v = parameterNumber(g.def, value, `Audio.setParameter("${name}")`, "event");
     if (v === null || v === g.value) return;
     g.value = v;
     if (taps.sink !== NULL_PROFILE_SINK) noteParameter(name, g.def, v);
@@ -199,7 +183,7 @@ export class PlaylistHost {
   // --- Worlds -----------------------------------------------------------------------------------------------------
 
   /** The World `key` is (still) this `world`: a different object under the same key means the key was reused, so the old state goes. Cheap; per frame. */
-  noteWorld(key: number, world: object): void {
+  noteWorld(key: number, world: World): void {
     const ref = this.worldRefs.get(key);
     if (ref?.deref() === world) return;
     if (ref) {
@@ -207,6 +191,16 @@ export class PlaylistHost {
       for (const h of this.hosted) h.forgetWorld(key);
     }
     this.worldRefs.set(key, new WeakRef(world));
+  }
+
+  /**
+   * @internal ADR 0462: the World an instance of World key `key` plays in: the World noted under `key`, or null when it has
+   * gone. Key 0 (no core share: the Babylon backend or a test backend, where keys don't tell Worlds apart) and a key not
+   * noted yet (a play before that World's first audio frame) give the active World.
+   */
+  worldOf(key: number): World | null {
+    const ref = key === 0 ? undefined : this.worldRefs.get(key);
+    return ref ? ref.deref() ?? null : World.active;
   }
 
   /** Forget a World's generator and pick state (the World went away). */
@@ -226,8 +220,8 @@ export class PlaylistHost {
   random(world: number): number {
     const s = this.worldRandom(world);
     if (s.state === null) return Math.random();
-    s.state = mulberryStep(s.state);
-    return mulberryValue(s.state);
+    s.state = mulberry32Step(s.state);
+    return mulberry32Value(s.state);
   }
 
   /**
@@ -413,23 +407,6 @@ function noteParameter(name: string, def: ParameterDef, v: number): void {
   const sink = taps.sink;
   sink.parameter(name, v, null);
   if (isLabelled(def)) sink.stateChange(name, def.labels[v] ?? String(v));
-}
-
-/** A parameter value as a number in its range (a label's index); null with a warning when it can't be. */
-function toNumber(def: ParameterDef, value: number | string, where: string): number | null {
-  if (isLabelled(def)) {
-    const i = typeof value === "string" ? def.labels.indexOf(value) : Number.isInteger(value) ? value : -1;
-    if (i < 0 || i >= def.labels.length) {
-      warnOnce(`event:label:${def.name}:${String(value)}`, `${where}: "${String(value)}" is not one of ${def.labels.join(", ")}.`);
-      return null;
-    }
-    return i;
-  }
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    warnOnce(`event:nan:${def.name}`, `${where}: must be a finite number.`);
-    return null;
-  }
-  return Math.min(def.max, Math.max(def.min, value));
 }
 
 let host: PlaylistHost | null = null;

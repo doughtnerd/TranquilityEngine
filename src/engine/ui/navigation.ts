@@ -19,7 +19,7 @@
 import { getDataComponentDef } from "../core/data";
 import { defineBuiltinSystem } from "../core/systems";
 import type { World } from "../core/World";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { actionView, button, defineActions, vec2 } from "../input/actions";
 import type { TriggerSpec } from "../input/contextTypes";
 import { addContextSource, defineInputContext } from "../input/contexts";
@@ -103,8 +103,8 @@ function canFocus(c: UIFocusableElement): boolean {
 
 const isFocusableComp = isFocusableUI;
 
-/** The UICanvas above an element's node. */
-function canvasAbove(node: GameObject): UICanvas | null {
+/** The UICanvas at or above a node, or null. */
+export function canvasAbove(node: GameObject): UICanvas | null {
   for (let n: GameObject | null = node; n?.isValid; n = n.parent) {
     const c = n.getComponent(UICanvas);
     if (c) return c;

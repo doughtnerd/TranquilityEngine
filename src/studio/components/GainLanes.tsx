@@ -1,9 +1,10 @@
 // The gain lanes panel (ADR 0349 `GainLanes`, ADR 0344 "Gain"): for the selected bus or return, each lane of its level
 // (fader, runtime, snapshot, VCA, monitor, dip, duck, automation) as a value and a bar, the levels added from above,
 // and what you hear (total dB and linear gain). The sums are `gainLanesModel.ts`'s.
-import { dbText, gainBreakdown, laneBar, laneText, parentsText, totalText, type GainInputs } from "./gainLanesModel";
+import { NO_FLOOR, formatDb } from "../../engine/audio/dbText";
+import { gainBreakdown, laneBar, laneText, parentsText, totalText, type GainInputs } from "./gainLanesModel";
 import "./audioParts.css";
-import { EmptyState } from "../../editor/ui/EmptyState";
+import { EmptyState } from "../../editor/widgets/EmptyState";
 
 export interface GainLanesProps {
   readonly inputs: GainInputs;
@@ -32,7 +33,7 @@ export function GainLanes(props: GainLanesProps) {
           </div>
         );
       })}
-      <div class={`studio-gain-row parents${b.parents.length === 0 ? " neutral" : ""}`} role="row" title={b.parents.map((p) => `${p.name} ${dbText(p.db)}`).join(" · ") || "No bus above"}>
+      <div class={`studio-gain-row parents${b.parents.length === 0 ? " neutral" : ""}`} role="row" title={b.parents.map((p) => `${p.name} ${formatDb(p.db, NO_FLOOR)}`).join(" · ") || "No bus above"}>
         <span class="studio-gain-label" role="rowheader">
           × parents
         </span>
@@ -40,7 +41,7 @@ export function GainLanes(props: GainLanesProps) {
           {parentsText(b) || "—"}
         </span>
         <span class="studio-gain-value" role="cell">
-          {b.parents.length === 0 || b.parentsDb === 0 ? "neutral" : dbText(b.parentsDb)}
+          {b.parents.length === 0 || b.parentsDb === 0 ? "neutral" : formatDb(b.parentsDb, NO_FLOOR)}
         </span>
       </div>
       <div class="studio-gain-row total" role="row">

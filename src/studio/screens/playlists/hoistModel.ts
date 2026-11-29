@@ -4,10 +4,11 @@
 import { effectSpec } from "../../../engine/audio/effects/catalogue";
 import type { Effect } from "../../../engine/audio/effects/types";
 import type { PlaylistBody } from "../../../engine/audio/playlist/types";
-import { accept, refuse, type EditResult } from "../../../editor/sdk/editResult";
+import { accept, refuse, type EditResult } from "../../../editor/editResult";
 import { nextEffectId } from "../../components/effectChainModel";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
-const sameEffect = (a: Effect, b: Effect) => a.type === b.type && a.on === b.on && JSON.stringify(a.params) === JSON.stringify(b.params);
+const sameEffect = (a: Effect, b: Effect) => a.type === b.type && a.on === b.on && deepEqual(a.params, b.params);
 
 /** The effects every entry's clip has (at least two clips, all embedded Clips), the first clip's copies; empty when none. */
 export function sharedClipEffects(body: PlaylistBody): Effect[] {

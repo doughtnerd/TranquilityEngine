@@ -1,7 +1,7 @@
 // The Playlists screen's one door to the shared curve editor (ADR 0346, `src/editor/ui/curves/`): "Edit voice curves…"
 // opens the dialog on an entry's voice curves (`voiceCurves.ts`: gain, pitch, pan, low-pass, high-pass over voice time or
 // a parameter) and applies its result through `apply`, one labelled undo step on the playlist.
-import { openCurveEditorDialog } from "../../../editor/ui/curves/openCurveEditorDialog";
+import { openCurveEditorDialog } from "../../../editor/widgets/curves/openCurveEditorDialog";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import { parameterInputs } from "../curveInputs";
 import { applyVoiceCurveResult, voiceCurveDialog, type VoiceCurves } from "./voiceCurves";

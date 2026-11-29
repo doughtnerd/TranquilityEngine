@@ -11,7 +11,8 @@
 // ADR 0221: the rig is `loopbackAudio` (the production assembly on the loopback); this file keeps only the measurement.
 import { parseAudioSettings } from "../../../../engine/audio/settings";
 import { Kind, Op, readBusRamp, readBusSlot, rampSequenceId } from "../wire.generated";
-import { presetFromSettings, type CoreLink } from "../core/context";
+import { presetFromSettings } from "../core/context";
+import type { CoreLink } from "../core/coreLink";
 import { CommandWriter } from "../core/commandWriter";
 import { closeLoopbackAudio, loopbackAudio } from "../testing";
 

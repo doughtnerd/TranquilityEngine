@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { TrackList, clampViewport, createMinMaxPyramid, downsampleMinMax, downsampleMinMaxPyramid, downsampleTicks, downsampleTicksIndexed, extendMinMaxPyramid, followLiveViewport, panViewport, timeToX, xToTime, zoomViewport, type Track, type Viewport } from "./timelineModel";
+import { TrackList, clampViewport, createMinMaxPyramid, downsampleMinMax, downsampleMinMaxPyramid, downsampleTicks, downsampleTicksIndexed, extendMinMaxPyramid, followLiveViewport, panViewport, zoomViewport, type Track, type Viewport } from "./timelineModel";
 
 // The narrowest span the viewport allows.
 const MIN_SPAN_S = 0.005;
@@ -112,15 +112,6 @@ describe("panViewport", () => {
   it("only followLiveViewport sets it again", () => {
     const f = followLiveViewport(vp(2, 4), 10);
     expect(f).toEqual({ start: 8, end: 10, followLive: true });
-  });
-});
-
-describe("timeToX / xToTime", () => {
-  it("are inverses", () => {
-    const v = vp(2, 6);
-    expect(timeToX(v, 2, 400)).toBe(0);
-    expect(timeToX(v, 6, 400)).toBe(400);
-    for (const t of [2, 2.5, 3.1415, 5.9]) expect(xToTime(v, timeToX(v, t, 640), 640)).toBeCloseTo(t, 12);
   });
 });
 

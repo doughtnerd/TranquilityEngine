@@ -9,13 +9,14 @@
  * unknown node, a missing property or a loop is reported, and the input it fed reads its default.
  */
 import type { ShaderLevel } from "../../core/graphics";
-import { Color } from "../../core/math";
+import { parseHex, srgbToLinear } from "../../core/colorSpace";
 import { Assets, normalizeAssetPath } from "../../scene/Assets";
 import { projectFileKind } from "../../scene/projectFiles";
 import { keywordConstant, keywordConstantsWgsl, type ShaderKeyword } from "../../scene/shaderKeywords";
 import { OUTPUT_NODE_TYPE, portRef, splitPortRef, type GraphNode, type GraphPropertyType, type GraphValue, type InputValue, type ShaderGraph } from "../../scene/shaderGraph";
 import { HELPER_DEPS, HELPERS_WGSL, OUTPUT_INPUTS, PORT_SIZE, canConnectTypes, nodeDef, nodePorts, resolveSubGraph, type Builtin, type EmitContext, type HelperName, type PortDef, type ShaderStage, type ValueType } from "./nodes";
 import { BUILTINS_WGSL, FACE_NORMAL_WGSL, SHARED_UNIFORM_EXPR, sampleWgsl, textureDeclarationsWgsl, usedVaryings, varyingDeclarationsWgsl, varyingsWgsl, wgslType } from "./wgsl";
+import { deepEqual } from "../../core/deepEqual";
 
 /** Uniforms every compiled graph may read (in the material's uniform buffer); the backend owns their values. */
 export const SHARED_UNIFORMS = { time: "uMycoTime", resolution: "uMycoResolution" } as const;
@@ -132,13 +133,10 @@ function floatLiteral(n: number): string {
 const SIZE_TYPE = ["float", "float", "vec2", "vec3", "vec4"] as const;
 const sizeOf = (t: ValueType) => (t === "texture" ? 1 : PORT_SIZE[t]);
 
-/** sRGB component (0–1) to linear. */
-export const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
-
-/** A `#rrggbb[aa]` colour as linear `[r, g, b, a]`. */
+/** A hex colour (`#rgb[a]`, `#rrggbb[aa]`, ADR 0461) as linear `[r, g, b, a]`; anything else reads as white. */
 export function linearColor(hex: string): [number, number, number, number] {
-  const c = Color.from(/^#([0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(hex) ? hex : "#ffffff");
-  return [srgbToLinear(c.r), srgbToLinear(c.g), srgbToLinear(c.b), c.a];
+  const [r, g, b, a] = parseHex(hex) ?? [1, 1, 1, 1];
+  return [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b), a];
 }
 
 /** Convert an expression between value types: floats fill every component, wider vectors are truncated, narrower ones padded (alpha with 1). */
@@ -637,7 +635,7 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
       const used = (id: PhysicalInput) => {
         if (connected(id)) return true;
         const v = output.inputs?.[id], d = port(id).default;
-        return v !== undefined && JSON.stringify(v) !== JSON.stringify(d) && (Array.isArray(v) ? v.some((x) => x !== 0) || id !== "sheenColor" : true);
+        return v !== undefined && !deepEqual(v, d) && (Array.isArray(v) ? v.some((x) => x !== 0) || id !== "sheenColor" : true);
       };
       physical = {};
       const add = (id: PhysicalInput) => (physical![id] = fragment.surface(output, port(id)));

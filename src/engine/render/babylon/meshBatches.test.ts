@@ -11,7 +11,7 @@ import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { meshesIfLoaded, type ModelMesh } from "../../scene/models";
-import { attachLods } from "../../scene/lod/meshLods";
+import { attachLods } from "../../models/lod/meshLods";
 import { meshOf } from "./materials";
 import type { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
 import { LOD_FADE_ATTRIBUTE } from "./lodFade";

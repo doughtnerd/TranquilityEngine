@@ -1,7 +1,7 @@
 // The Packages screen's package inspector (ADR 0351 §6, §7): the selected package's Preload, the platforms it ships on,
 // its size and memory for the chosen platform against the budgets, the project's Strict rule, and the scripts naming
 // packages that don't exist (the lint of `Audio.package("…")`). A view over props.
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { Icon } from "../../components/Icon";
 import { ENCODING_PLATFORMS } from "../../../engine/audio/encoding/defaults";
 import type { PackageDef } from "../../../engine/audio/packaging/definitions";

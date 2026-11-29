@@ -12,7 +12,9 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../lenientRead";
+import { formatJson } from "../../core/jsonText";
+import { formatProblem } from "../../core/formatHeader";
+import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { isBlipPreset } from "./blipPresets";
 import { choiceIndex, defaultGeneratorParams, generatorSpec, GENERATOR_CATALOGUE } from "./catalogue";
 import { MAX_SEED } from "./random";
@@ -88,9 +90,8 @@ export function parseGenerator(raw: unknown, path?: string): GeneratorParse {
     problems.push("a generator must be a JSON object; using a default oscillator.");
     body = emptyGeneratorBody();
   } else {
-    if (raw.format !== GENERATOR_FORMAT) {
-      problems.push(`format: expected "${GENERATOR_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
-    }
+    const header = formatProblem(raw, GENERATOR_FORMAT, "format");
+    if (header) problems.push(header);
     body = readBody(raw, "", problems);
   }
   return { generator: { format: GENERATOR_FORMAT, ...body }, problems: path ? problems.map((p) => `${path}: ${p}`) : problems };
@@ -125,4 +126,4 @@ export function generatorBodyToJson(g: GeneratorBody): JsonRecord {
 export const generatorToJson = (g: GeneratorBody): JsonRecord => ({ format: GENERATOR_FORMAT, ...generatorBodyToJson(g) });
 
 /** The asset's file text: two-space JSON and a final newline. */
-export const formatGenerator = (g: GeneratorBody): string => `${JSON.stringify(generatorToJson(g), null, 2)}\n`;
+export const formatGenerator = (g: GeneratorBody): string => formatJson(generatorToJson(g));

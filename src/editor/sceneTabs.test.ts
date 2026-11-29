@@ -7,12 +7,12 @@ import { MemoryStorage, type StorageNamespace, type StorageValue } from "../engi
 import { SetField } from "./document";
 import type { HistoryLocation } from "./historyPersistence";
 import { OrbitCamera } from "./OrbitCamera";
-import { sceneOpenMigrations } from "./sdk/contributions";
+import { sceneOpenMigrations } from "./contributions";
 import { createSceneTabs, tabsToClose, type SceneTabs } from "./sceneTabs";
 import { openScene, openScenes, sceneCamera, selectedKeys, status, type OpenScene } from "./state";
 import { select } from "./inspectorTarget";
 import { DEMO_SCENE, demoAssets, demoSettings, sampleProject } from "./testing";
-import type { ConfirmOptions } from "./ui/ConfirmDialog";
+import type { ConfirmOptions } from "./confirm";
 
 const tabs = ["a", "b", "c", "d"];
 const dirty = (t: string) => t === "b" || t === "d";

@@ -7,7 +7,7 @@ import { defaultImportSettings, formatImportSettings, sidecarPath } from "../eng
 import { newNodeKinds, type NodeKind } from "../editor/nodeKinds";
 import { nodeCreateTree } from "../editor/createMenuTree";
 import { joinPath, openFolderProject } from "../editor/projects";
-import { assetActions, hierarchyCreateEntries, idlePrefetches, panelExtensions, playStatsCounters, sceneOpenMigrations, viewportTools } from "../editor/sdk/contributions";
+import { assetActions, hierarchyCreateEntries, idlePrefetches, panelExtensions, playStatsCounters, sceneOpenMigrations, viewportTools } from "../editor/contributions";
 import { CommandStack, SceneDocument } from "../editor/document";
 import type { OpenScene } from "../editor/state";
 import { MemoryFileSystem, ROOT, insertNew, useCoreAssetKinds } from "../editor/testing";

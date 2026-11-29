@@ -13,7 +13,7 @@ import { inspectorTarget, selectAssets } from "../../editor/inspectorTarget";
 import { canAddToScene, kindIcon, kindLabel, kindOpens, registeredKind, satisfiesFieldKind } from "../../editor/assetKindLookup";
 import { registeredPanels } from "../../editor/layout/registeredPanels";
 import { joinPath, openFolderProject } from "../../editor/projects";
-import { assetKinds, panels } from "../../editor/sdk/contributions";
+import { assetKinds, panels } from "../../editor/contributions";
 import { editor } from "../../editor/sdk";
 import type { ParticleGraph } from "../../engine/scene/particleGraph";
 import { isPluginActive } from "../../editor/sdk/plugins";

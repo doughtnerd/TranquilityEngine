@@ -154,3 +154,18 @@ Coordinator's log of merges, checks and findings. Newest last.
   0463 → 0540 (references in this log were rewritten to the new numbers; the native-publishing records stay 0534 and
   0535). The occlusion wasm was rebuilt for its source hash (comments changed); navigation sources changed in
   comments only, so its committed wasm stands.
+- **Second master merge (2026-11-29).** Master's architecture rounds (ADR 0503–0533) moved code this build touched;
+  the build's changes now follow the new layout:
+  - **LOD generation joins the model import pipeline** (ADR 0504): `scene/lod/` → `models/lod/` (generation,
+    Hausdorff, stand-in trimming, cache, worker, `meshLods.ts`), and the `withLods` step moved with `parseModel` and
+    `bakeModelFile` into `models/parse.ts`. Only the sidecar types stay in `scene/lod/types.ts`. This also removes a
+    scene → animation import (`meshLods.ts`'s skin types), which 0504's guard forbids.
+  - **`World.structureVersion`** (ADR 0528's composed World): bumped where components are indexed, removed or
+    swapped; a component's active change reaches it through a new `LifecycleHost.activeChanged`.
+  - **The renderer's per-view visibility** (ADR 0533's composed renderer): `applyVisibility` left `BabylonRenderer`
+    for its own part, `render/babylon/viewVisibility.ts`; the feature set gained `fit(camera, view?)` (a feature's
+    `fitView`) and `prepareViews`.
+  - Smaller: `snapTo` now from `core/snap.ts`; `GameObject` from `core/`; master's one `normalizeAssetPath` rule
+    (`scene/assetPath.ts`) replaces this branch's memoised copy; `splitSpriteRef` keeps its memo over it.
+  - Guards (`*Imports.test.ts`) pass; `npm run deps -- metrics`: no new cycle or SDP violation (plugins → editor +2
+    edges, both into the SDK contract).

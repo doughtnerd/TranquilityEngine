@@ -10,7 +10,8 @@ import { MeshRenderer, SpriteRenderer } from "../render/components";
 import { WaterSurface } from "../render/water/WaterSurface";
 import { Tilemap } from "../../plugins/tilemaps/runtime/Tilemap";
 import { newLayer } from "../../plugins/tilemaps/runtime/format";
-import { BabylonRenderer, loadPluginFeatures, type PluginFeature } from "../render/babylon/BabylonRenderer";
+import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
+import { loadPluginFeatures, type PluginFeature } from "../render/babylon/featureSet";
 import type { BabylonFeatureFactory } from "../render/babylon/feature";
 import type { RenderFeatureSpec } from "../render/renderFeatures";
 

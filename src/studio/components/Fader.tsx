@@ -8,8 +8,9 @@
 // Values are reported as `onValue(db, drag)` (ADR 0282's rule): `drag` true while the pointer moves, then the last
 // value again with false on release; keys and double-clicks report once with false. The owner makes the drag one undo step.
 import { useRef } from "preact/hooks";
-import type { ValueReport } from "../../editor/ui/valueControls";
-import { FADER_MAX_DB, FADER_MIN_DB, FADER_UNITY_DB, dbToPosition, faderGhosts, faderKey, formatDb, pointerToDb, type FaderGhost } from "./faderModel";
+import type { ValueReport } from "../../editor/widgets/valueControls";
+import { formatDb } from "../../engine/audio/dbText";
+import { FADER_MAX_DB, FADER_MIN_DB, FADER_UNITY_DB, dbToPosition, faderGhosts, faderKey, pointerToDb, type FaderGhost } from "./faderModel";
 import "./audioParts.css";
 
 export interface FaderProps {
@@ -51,9 +52,9 @@ export function Fader(props: FaderProps) {
       aria-valuemin={FADER_MIN_DB}
       aria-valuemax={FADER_MAX_DB}
       aria-valuenow={value}
-      aria-valuetext={`${formatDb(value)} dB`}
+      aria-valuetext={formatDb(value)}
       aria-disabled={disabled || undefined}
-      title={props.title ?? `${formatDb(value)} dB · double-click for 0 dB`}
+      title={props.title ?? `${formatDb(value)} · double-click for 0 dB`}
       onPointerDown={(e) => {
         if (disabled || e.button !== 0) return;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

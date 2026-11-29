@@ -26,7 +26,9 @@
  */
 
 import { MUSIC_LIMITS, type MusicContainerNode, type SegmentNode } from "./musicFormat";
-import type { GridSpec } from "../../musicTypes";
+import type { GridSpec } from "../../../core/musicEvents";
+import { LenientReader } from "../../../core/lenientRead";
+import { deepEqual } from "../../../core/deepEqual";
 
 // --- constants -----------------------------------------------------------------------------------------------------
 
@@ -42,7 +44,7 @@ export type IfTooLate = (typeof IF_TOO_LATE)[number];
 export const MAX_CONCURRENT_STINGERS = 4;
 /** The fade of a stolen stinger, seconds (5 ms, §2.5). */
 export const STINGER_STEAL_FADE_SECONDS = 0.005;
-/** A grid spec's `every` count, `n` 2..64 (`GridSpec`, `musicTypes.ts`). */
+/** A grid spec's `every` count, `n` 2..64 (`GridSpec`, `core/musicEvents.ts`). */
 export const GRID_EVERY_MIN = 2;
 export const GRID_EVERY_MAX = 64;
 /** Sanity bounds of a fade, in its own unit (not in the spec): amount 0..64 beats or 0..60 s; offset the same, signed. */
@@ -123,7 +125,6 @@ export const DEFAULT_TRANSITION_RULE: Readonly<TransitionRule> = {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v !== "";
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** A list cut at `max` entries with one problem; a non-list is a problem and gives none. */
 function cappedList(raw: unknown, where: string, max: number, problems: string[]): unknown[] {
@@ -134,12 +135,9 @@ function cappedList(raw: unknown, where: string, max: number, problems: string[]
   return raw.slice(0, max);
 }
 
-function clamped(raw: number, where: string, min: number, max: number, problems: string[]): number {
-  if (raw >= min && raw <= max) return raw;
-  const c = Math.min(max, Math.max(min, raw));
-  problems.push(`${where}: ${raw} is outside ${min}..${max}; using ${c}.`);
-  return c;
-}
+/** A finite number clamped to `min..max` with a problem (`LenientReader.num`, ADR 0469). */
+const clamped = (raw: number, where: string, min: number, max: number, problems: string[]): number =>
+  new LenientReader(problems).num(raw, where, raw, min, max);
 
 const gridText = (g: GridSpec): string => (typeof g === "string" ? `"${g}"` : JSON.stringify(g));
 
@@ -498,10 +496,10 @@ export function transitionToJson(rule: TransitionRule): Record<string, unknown> 
   const out: Record<string, unknown> = {};
   if (rule.from !== RULE_WILDCARD) out.from = rule.from;
   if (rule.to !== RULE_WILDCARD) out.to = rule.to;
-  if (!sameJson(rule.exit, d.exit)) out.exit = rule.exit;
-  if (!sameJson(rule.enter, d.enter)) out.enter = rule.enter;
-  if (!sameJson(rule.fadeOut, d.fadeOut)) out.fadeOut = fadeToJson(rule.fadeOut);
-  if (!sameJson(rule.fadeIn, d.fadeIn)) out.fadeIn = fadeToJson(rule.fadeIn);
+  if (!deepEqual(rule.exit, d.exit)) out.exit = rule.exit;
+  if (!deepEqual(rule.enter, d.enter)) out.enter = rule.enter;
+  if (!deepEqual(rule.fadeOut, d.fadeOut)) out.fadeOut = fadeToJson(rule.fadeOut);
+  if (!deepEqual(rule.fadeIn, d.fadeIn)) out.fadeIn = fadeToJson(rule.fadeIn);
   if (rule.bridge) {
     out.bridge = {
       segment: rule.bridge.segment,

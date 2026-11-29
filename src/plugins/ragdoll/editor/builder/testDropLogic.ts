@@ -6,7 +6,7 @@
 // gravity: the character drops) as a live write that the scene never saves, and **Reset** puts the mode back to what it was.
 // While not playing, the button is off and says to press Play first.
 import type { World } from "../../../../engine/core/World";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { listNodes } from "../../../../engine/editor";
 import type { RagdollMode } from "../../runtime/Ragdoll";
 

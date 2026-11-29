@@ -4,11 +4,12 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { GAMEPAD_COMMANDS, GAMEPAD_DEPENDENCIES, desktopProjectFiles, slug } from "./desktop";
-import { modulePath, relativeSpecifier, type GameManifest } from "./format";
+import { modulePath, relativeSpecifier } from "../projectCode/buildLayout";
+import type { GameManifest } from "./format";
 import { exportProject } from "./node";
 import { USAGE, parseArgs } from "./main";
 import { ExportError, RENDEZVOUS_FILE, SERVE_SCRIPT, debugServeScript, isOutputInsideProject, planWebBuild, type BuildSource } from "./webBuild";
-import { typescript } from "../editor/moduleImports";
+import { typescript } from "../projectCode/moduleImports";
 
 const SAMPLES = join(__dirname, "..", "..", "samples");
 const SRC_TAURI = join(__dirname, "..", "..", "src-tauri");
@@ -225,6 +226,8 @@ describe("a debug web build hosts the rendezvous (ADR 0403 'Rendezvous' 2 and 3)
   it("a release build's serve.mjs is unchanged and has no bundle, whatever the bundle option says", async () => {
     const release = await files({ rendezvousBundle: BUNDLE });
     expect(release.get("serve.mjs")).toBe(SERVE_SCRIPT);
+    // ADR 0480: the server types every file the build ships from the one table (the converted .opus included).
+    for (const row of ['".opus":"audio/ogg"', '".oga":"audio/ogg"', '".aac":"audio/aac"', '".avif":"image/avif"', '".wasm":"application/wasm"']) expect(SERVE_SCRIPT).toContain(row);
     expect(release.get("serve.mjs")).toContain('server.listen(port, "127.0.0.1"');
     expect(release.has(RENDEZVOUS_FILE)).toBe(false);
   });

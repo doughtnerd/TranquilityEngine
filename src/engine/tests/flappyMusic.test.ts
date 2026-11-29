@@ -4,7 +4,7 @@
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, Input, SceneManager, UIView } from "../../myco";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 import { Audio, AudioSource } from "../../plugins/audio/runtime";
 import { setAudioBackend } from "../../plugins/audio/runtime/backend";
 import { makeFakeBackend, endAudioSession } from "../../plugins/audio/runtime/testing";

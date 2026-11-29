@@ -10,6 +10,7 @@
 // (`drainCommands`) into the frame's BATCH.
 import type { AudioHost, BusRemap, HostLifecycleListener, WorldKey } from "./context";
 import { MAX_BUSES } from "../../../../engine/audio/settings";
+import { encodeVoiceId, INVALID_VOICE_ID, MAX_VOICE_INDEX, MIN_VOICE_GEN, nextVoiceGen } from "./ids";
 import { NULL_PROFILE_SINK, type ProfileSink, type ProfileStealReason, type ProfileStopReason } from "../mix/profileSink";
 
 /**
@@ -46,6 +47,18 @@ export const VoiceState = {
   ENDING: 6,
 } as const;
 export type VoiceStateCode = (typeof VoiceState)[keyof typeof VoiceState];
+
+/**
+ * @internal The voice-state rules every part reads (one definition each). `isOnCore`: its PLAY reached the core and it
+ * takes parameter changes there (PLAYING, VIRTUAL). `isRunningOnCore`: the core still runs it, so a steal must stop it and
+ * a record for it lands (`isOnCore`, or STOPPING). `isPlaySent`: its PLAY went out at some point (`isRunningOnCore`, or ENDING:
+ * the core reported its end), as `Audio.debug()` and the capture's keyframes report it.
+ */
+export const isOnCore = (s: number): boolean => s === VoiceState.PLAYING || s === VoiceState.VIRTUAL;
+/** @internal See `isOnCore`. */
+export const isRunningOnCore = (s: number): boolean => s === VoiceState.PLAYING || s === VoiceState.VIRTUAL || s === VoiceState.STOPPING;
+/** @internal See `isOnCore`. */
+export const isPlaySent = (s: number): boolean => isRunningOnCore(s) || s === VoiceState.ENDING;
 
 /** @internal §3 `reason`: why a voice isn't audible (`AudioReason`, §1), as a code. */
 export const VoiceReason = {
@@ -452,7 +465,7 @@ export class VoiceTable implements VoiceTableHandleApi {
    */
   noteStart(i: number): void {
     this.started[i] = 1;
-    this.profile.voiceStart(this.idOf(i), this.clipName(i), this.busRef(this.bus[i]!), this.flags[i]! | (this.flags2[i]! << 8), this.startFrame[i]!, this.gain[i]!);
+    this.profile.voiceStart(this.idAt(i), this.clipName(i), this.busRef(this.bus[i]!), this.flags[i]! | (this.flags2[i]! << 8), this.startFrame[i]!, this.gain[i]!);
   }
 
   /** `voiceQueued` for the slots allocated waiting for their clip that still wait: they really spent a frame queued. */
@@ -461,7 +474,7 @@ export class VoiceTable implements VoiceTableHandleApi {
     this.queuedTop = 0;
     for (let k = 0; k < n; k++) {
       const i = this.queuedSlots[k]!;
-      if (this.idOf(i) !== this.queuedIds[k] || this.state[i] !== VoiceState.WAITING_FOR_DATA) continue;
+      if (this.idAt(i) !== this.queuedIds[k] || this.state[i] !== VoiceState.WAITING_FOR_DATA) continue;
       this.profile.voiceQueued(this.clipName(i), this.busRef(this.bus[i]!), (this.flags[i]! & VoiceFlag.STREAM) !== 0 ? "streamPriming" : "clipLoading");
     }
   }
@@ -469,7 +482,7 @@ export class VoiceTable implements VoiceTableHandleApi {
   /** Every slot FREE at generation 1, the free list full (slot 0 on top), counts, limits and queues empty. */
   reset(): void {
     const n = this.capacity;
-    this.gen.fill(MIN_GEN);
+    this.gen.fill(MIN_VOICE_GEN);
     this.state.fill(VoiceState.FREE);
     this.reason.fill(VoiceReason.NONE);
     this.freedReason.fill(VoiceReason.NONE);
@@ -744,7 +757,7 @@ export class VoiceTable implements VoiceTableHandleApi {
       }
       this.stolenCount++;
       if (profile !== NULL_PROFILE_SINK) {
-        victimId = this.idOf(victim);
+        victimId = this.idAt(victim);
         this.thiefPending = true;
       }
       this.freeSlot(victim, VoiceReason.STOLEN); // pushed last, so the pop below takes it
@@ -798,7 +811,7 @@ export class VoiceTable implements VoiceTableHandleApi {
     this.clearStem(i);
     this.busLive[b]!++;
     this.liveCount++;
-    const id = this.idOf(i);
+    const id = this.idAt(i);
     if (profile !== NULL_PROFILE_SINK) {
       if (victimId !== 0) profile.voiceSteal(victimId, id, busFull ? "busMaxVoices" : "globalLimit");
       if (state === VoiceState.WAITING_FOR_DATA && this.queuedTop < this.queuedSlots.length) {
@@ -828,6 +841,11 @@ export class VoiceTable implements VoiceTableHandleApi {
       }
     }
     return best >= 0 && bestPriority < priority ? best : -1;
+  }
+
+  /** Slot `i`'s current id (`encodeVoiceId(i, gen[i])`): every part names a slot's voice through this, never by its own bit layout. */
+  idAt(i: number): number {
+    return encodeVoiceId(i, this.gen[i]!);
   }
 
   /** Whether `id` names a live voice: valid, its slot's generation matches and the slot isn't FREE. */
@@ -876,7 +894,7 @@ export class VoiceTable implements VoiceTableHandleApi {
     const i = id & MAX_VOICE_INDEX;
     const g = id >>> 16;
     if (g === 0 || i >= this.capacity) return VoiceReason.NONE;
-    const next = g === MAX_GEN ? MIN_GEN : g + 1;
+    const next = nextVoiceGen(g);
     return this.gen[i] === next ? (this.freedReason[i] as VoiceReasonCode) : VoiceReason.NONE;
   }
 
@@ -914,7 +932,7 @@ export class VoiceTable implements VoiceTableHandleApi {
       const d = this.dirty[i]!;
       this.dirty[i] = 0;
       if (this.state[i] === VoiceState.FREE) continue;
-      const id = this.idOf(i);
+      const id = this.idAt(i);
       if (d & DIRTY_FADE) sink.fade(id, this.fadeTo[i]!, this.fadeSeconds[i]!);
       if (d & DIRTY_STOP) sink.stop(id, this.stopSeconds[i]!);
     }
@@ -948,7 +966,7 @@ export class VoiceTable implements VoiceTableHandleApi {
     if (i < 0 || this.state[i] !== VoiceState.PLAYING) return false;
     this.state[i] = VoiceState.VIRTUAL;
     this.reason[i] = VoiceReason.VIRTUAL;
-    if (this.profile !== NULL_PROFILE_SINK) this.profile.voiceVirtual(this.idOf(i), "capDemoted");
+    if (this.profile !== NULL_PROFILE_SINK) this.profile.voiceVirtual(this.idAt(i), "capDemoted");
     return true;
   }
 
@@ -1040,11 +1058,6 @@ export class VoiceTable implements VoiceTableHandleApi {
 
   // --- Internals ---
 
-  /** Slot `i`'s current id. */
-  private idOf(i: number): number {
-    return ((this.gen[i]! << 16) | i) >>> 0;
-  }
-
   /** `id`'s slot if it is live (valid, same generation, not FREE), else -1. */
   private slotOf(id: number): number {
     if (id >>> 0 !== id) return -1;
@@ -1072,7 +1085,7 @@ export class VoiceTable implements VoiceTableHandleApi {
   /** Records live slot `i` in the recent-steals ring (before it is freed). */
   private noteStolen(i: number): void {
     const k = this.stolenHead;
-    this.stolenIds[k] = this.idOf(i);
+    this.stolenIds[k] = this.idAt(i);
     this.stolenClip[k] = this.clip[i]!;
     this.stolenBus[k] = this.bus[i]!;
     this.stolenWorld[k] = this.world[i]!;
@@ -1098,13 +1111,13 @@ export class VoiceTable implements VoiceTableHandleApi {
       // §5.6: a steal is one `voiceSteal` (allocate's reports it with the thief's id once it has one); every other free that
       // follows a start is one `voiceStop`.
       if (reason === VoiceReason.STOLEN) {
-        if (!this.thiefPending) profile.voiceSteal(this.idOf(i), 0, this.stealWhy);
+        if (!this.thiefPending) profile.voiceSteal(this.idAt(i), 0, this.stealWhy);
       } else if (this.started[i] === 1) {
-        profile.voiceStop(this.idOf(i), reason === VoiceReason.FAILED ? "failed" : STOP_REASONS[this.stopWhy[i]!]!);
+        profile.voiceStop(this.idAt(i), reason === VoiceReason.FAILED ? "failed" : STOP_REASONS[this.stopWhy[i]!]!);
       }
     }
     this.started[i] = 0;
-    this.onFree?.(this.idOf(i), b);
+    this.onFree?.(this.idAt(i), b);
     this.state[i] = VoiceState.FREE;
     this.reason[i] = VoiceReason.NONE;
     this.freedReason[i] = reason;
@@ -1116,16 +1129,11 @@ export class VoiceTable implements VoiceTableHandleApi {
     if (this.busLive[b]! > 0) this.busLive[b]!--;
     this.liveCount--;
     const g = this.gen[i]!;
-    this.gen[i] = g === MAX_GEN ? MIN_GEN : g + 1;
+    this.gen[i] = nextVoiceGen(g);
     this.freeStack[this.freeTop++] = i;
   }
 }
 
-/** §3: generations run 1..65535 (`ids.ts` names them too; inlined here, where every call is hot). */
-const MIN_GEN = 1;
-const MAX_GEN = 0xffff;
-const MAX_VOICE_INDEX = 0xffff;
-const INVALID_VOICE_ID = 0;
 const DIRTY_STOP = 1;
 const DIRTY_FADE = 2;
 const DIRTY_LISTED = 0x80;

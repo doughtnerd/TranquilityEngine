@@ -12,7 +12,7 @@
 // What each collider type looks like and how its handles change it is its entry in the collider shape
 // table (`colliderShapes.ts`, ADR 0288); this module is the loop over it: drawing, picking, and turning
 // pointer moves into the entry's field patches (a 3D handle through the 3D shape kit's axis drag, ADR 0295). 2D
-// colliders are placed by their node's 2D frame (`engine/scene/frame2d.ts`, ADR 0301), as the 2D physics world places
+// colliders are placed by their node's 2D frame (`engine/core/frame2d.ts`, ADR 0301), as the 2D physics world places
 // them, so a mirrored node's outline is mirrored. It
 // also offers the 3D colliders' wireframes to other plugins' tools (`colliderWireframes`, ADR 0295: the Audio
 // plugin's occluder tool draws them).
@@ -20,7 +20,7 @@ import type { ReadonlySignal } from "@preact/signals";
 import { GameObject, type Engine } from "../../../engine";
 import { Collider, Collider2D } from "../runtime";
 import { type EditorOverlay, viewport } from "../../../engine/editor";
-import { frame2DOf, frameToLocal, upright2D, type Frame2D } from "../../../engine/scene/frame2d";
+import { frame2DOf, frameToLocal, upright2D, type Frame2D } from "../../../engine/core/frame2d";
 import { COLLIDER_SHAPES, colliderShapeFor, colliderShapeOf, type AnyColliderShape2D, type AnyColliderShape3D, type EditableColliderType, type FieldPatch, type V2 } from "./colliderShapes";
 import { type ComponentEditMode, type ComponentWireframeContribution, type ViewportDrag, type ViewportPointer, type ViewportToolContext, type ViewportToolContribution, editor, type OpenScene, shapeKit3d, theme, viewportColors } from "../../../editor/sdk";
 

@@ -9,7 +9,7 @@ import { styleDeclarations } from "../uiEdit/svelteText";
 import { DraftInput, FieldSourceView, MoveToClass } from "./UIFieldSourceView";
 import { UIViewLocalise } from "./localisation/UIViewLocalise";
 import "./ui-element-inspector.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 
 /** What a field's editor starts with: the literal attribute (or style declaration) as written, the text, or the current value. */

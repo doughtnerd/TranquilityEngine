@@ -4,8 +4,8 @@
 // curves, Paste curves [from X], Turn automation off / on, Clear all automation.
 import { useState } from "preact/hooks";
 import type { Automation } from "../../../../engine/audio/playlist/types";
-import { ContextMenu, SEPARATOR } from "../../../../editor/ui/ContextMenu";
-import type { PopoverPoint } from "../../../../editor/ui/popover";
+import { ContextMenu, SEPARATOR } from "../../../../editor/widgets/ContextMenu";
+import type { PopoverPoint } from "../../../../editor/widgets/popover";
 import { seqCurveClipboard, seqWrite } from "./sequenceState";
 
 export interface AutomateButtonProps {

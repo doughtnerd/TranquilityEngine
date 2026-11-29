@@ -4,7 +4,7 @@
 // arrays too (the Animator's saved `parameters`). A value of another kind doesn't encode. A pure library.
 import type { GraphParamType } from "../../../../../engine/animation/animGraph";
 import { Quaternion, Vector2, Vector3 } from "../../../../../engine/core/math";
-import { GameObject } from "../../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../../engine/core/GameObject";
 
 /** @internal `myco.animgraph@1`'s parameter type ids. */
 export const PARAM_TYPE_IDS: Readonly<Record<GraphParamType, number>> = Object.freeze({ float: 0, int: 1, bool: 2, vec2: 3, vec3: 4, quat: 5, node: 6 });

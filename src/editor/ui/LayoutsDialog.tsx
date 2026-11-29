@@ -5,8 +5,8 @@ import { useEffect, useState } from "preact/hooks";
 import { manageLayoutsOpen } from "../layout/layoutDialogs";
 import { LAYOUTS_FOLDER, scopeLabel, scopesOf, type LayoutScope } from "../layout/saved";
 import { activeLayoutFile, applySavedLayout, deleteLayout, renameLayout, restoreLayoutVersion, savedLayouts, setLayoutScopes, whyNoProjectLayouts } from "../layout/savedStore";
-import { confirmInEditor } from "./ConfirmDialog";
-import { UndoTree } from "./undoTree/UndoTree";
+import { confirmInEditor } from "../confirm";
+import { UndoTree } from "../widgets/undoTree/UndoTree";
 
 export function LayoutsDialog() {
   const open = manageLayoutsOpen.value;

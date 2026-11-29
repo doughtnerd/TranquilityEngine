@@ -2,40 +2,15 @@
 // KEYFRAME codec at its caps (8,192 voices fit one 256 KB record and round-trip exactly), each cap refused one past it,
 // the framing and value refusals, a hand-assembled byte vector, and the NAMES codec for every table.
 import { describe, expect, it } from "vitest";
+import { KEYFRAME_MAX_BUSES, KEYFRAME_MAX_EVENTS, KEYFRAME_MAX_METERED, KEYFRAME_MAX_MUSIC, KEYFRAME_MAX_VOICES, NO_NAME } from "./keyframeLayout";
+import { CaptureError } from "./captureError";
 import {
-  CAPTURE_NAME_MAX_BYTES,
-  CAPTURE_RECORD_MAX_BYTES,
-  CaptureError,
-  KEYFRAME_BUS_BYTES,
-  KEYFRAME_EVENT_BYTES,
-  KEYFRAME_MAX_BUSES,
-  KEYFRAME_MAX_EVENTS,
-  KEYFRAME_MAX_METERED,
-  KEYFRAME_MAX_MUSIC,
-  KEYFRAME_MAX_VOICES,
-  KEYFRAME_METERED_BYTES,
-  KEYFRAME_MIX_BYTES,
-  KEYFRAME_MUSIC_BYTES,
-  KEYFRAME_VOICE_BYTES,
-  NAME_TABLES,
-  RecordType,
-  assembleCapture,
-  checkKeyframe,
-  decodeKeyframe,
-  decodeNames,
-  encodeKeyframe,
-  encodeNames,
-  keyframeBytes,
-  namesBytes,
-  NO_NAME,
-  type CaptureRecordInit,
-  type KeyframeBus,
-  type KeyframeEvent,
-  type KeyframeMetered,
-  type KeyframeMusic,
-  type KeyframePayload,
-  type KeyframeVoice,
-} from "./format";
+  KEYFRAME_BUS_BYTES, KEYFRAME_EVENT_BYTES, KEYFRAME_METERED_BYTES, KEYFRAME_MIX_BYTES, KEYFRAME_MUSIC_BYTES, KEYFRAME_VOICE_BYTES,
+  checkKeyframe, decodeKeyframe, encodeKeyframe, keyframeBytes, type KeyframeBus, type KeyframeEvent, type KeyframeMetered,
+  type KeyframeMusic, type KeyframePayload, type KeyframeVoice,
+} from "./keyframeCodec";
+import { assembleCapture, type CaptureRecordInit } from "./assemble";
+import { CAPTURE_NAME_MAX_BYTES, CAPTURE_RECORD_MAX_BYTES, NAME_TABLES, RecordType, decodeNames, encodeNames, namesBytes } from "./format";
 import { CaptureTimeIndex, decodeRecordAt, openCapture, seekCapture } from "./reader";
 import { EMPTY_KEYFRAME_PAYLOAD, SAMPLE_HEADER, SAMPLE_META, statusBytes } from "./testSupport";
 

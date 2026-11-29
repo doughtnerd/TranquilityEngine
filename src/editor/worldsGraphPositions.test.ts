@@ -33,6 +33,11 @@ describe("the Worlds graph's stored positions", () => {
     expect([...read]).toEqual([["world:A", [1, 2]]]);
   });
 
+  it("read a file by its header only (ADR 0502): the former name's spelling counts, a missing header is no positions", () => {
+    expect([...parseWorldsGraph(JSON.stringify({ format: "tranquility.worldsGraph@1", positions: { "world:A": [1, 2] } }))]).toEqual([["world:A", [1, 2]]]);
+    expect(parseWorldsGraph(JSON.stringify({ positions: { "world:A": [1, 2] } })).size).toBe(0);
+  });
+
   it("place moved nodes and drop the ones the graph no longer has", () => {
     const before = positions({ "world:A": [0, 0], "world:Gone": [5, 5] });
     const after = placeNodes(before, [["template:S", [40, 8]], ["world:Stray", [1, 1]]], ["world:A", "template:S"]);
@@ -50,6 +55,15 @@ describe("the Worlds graph's stored positions", () => {
     expect(after.has("world:A")).toBe(false);
     expect(after.get("template:A")).toEqual([9, 9]);
     expect(renameNode(before, "world", "Missing", "C")).toBe(before);
+  });
+
+  it("keep another World's position when a World is renamed onto its name, so renaming back restores both", () => {
+    const before = positions({ "world:A": [1, 2], "world:B": [3, 4] });
+    const clash = renameNode(before, "world", "A", "B");
+    expect(clash.get("world:B")).toEqual([3, 4]);
+    const back = renameNode(clash, "world", "B", "A");
+    expect(back.get("world:A")).toEqual([1, 2]);
+    expect(back.get("world:B")).toEqual([3, 4]);
   });
 
   it("are kept in the project folder's .myco/worlds-graph.json", async () => {

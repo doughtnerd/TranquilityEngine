@@ -28,7 +28,7 @@ import { evalCurve, type Curve, type CurveKey } from "../../../../engine/core/cu
 import type { Quantize } from "../../../../engine/audio/playlist/types";
 import { evalCurveBy, secondValueOf, type CurveBy } from "../../../../engine/audio/curveBy";
 import { dbToGain, semitonesToRatio } from "../../../../engine/audio/decibels";
-import type { GridSpec } from "../../../../engine/audio/musicTypes";
+import type { GridSpec } from "../../../../engine/core/musicEvents";
 import type { ParameterDef } from "../../../../engine/audio/parameters";
 import { AutoTarget, MAX_BINDINGS, QUANTIZED_RAMP_SECONDS, TimeParam, timeParam, type Binding } from "../automation";
 import { warnOnce } from "../core/handle";

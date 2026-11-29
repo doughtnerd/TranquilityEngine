@@ -8,7 +8,7 @@ import { CaptureRecorder, recorderStatus, type RecorderSeams } from "./captureRe
 import { fixtureCapture } from "./profilerFixture";
 import { ProfilerStore } from "./profilerStore";
 import { whyNotRecord } from "./RecordButton";
-import { clockText, extent, linePath, pct, rulerTicks, stepPath, valueAt } from "./timelineGeometry";
+import { clockText, extent, linePath, pct, stepPath, valueAt } from "./timelineGeometry";
 
 function store(files: Record<string, Uint8Array> = { "recordings/run.sporesample": fixtureCapture() }) {
   return new ProfilerStore({
@@ -167,6 +167,6 @@ describe("the timeline's geometry", () => {
     expect(valueAt(line, -1)).toBeNull();
     expect(extent([3, 3])).toEqual({ min: 2, max: 4 });
     expect(clockText(62.54)).toBe("1:02.5");
-    expect(rulerTicks(12)).toEqual([0, 2, 4, 6, 8, 10, 12]);
+    expect(clockText(59.97)).toBe("1:00.0"); // the carry reaches the minute (ADR 0487), never "0:60.0"
   });
 });

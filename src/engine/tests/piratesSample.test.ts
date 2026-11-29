@@ -1,14 +1,14 @@
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, Input, Lobby, Replicated, SceneInstance } from "../index";
-import { LineRenderer } from "../../plugins/lines/runtime";
-import { Water } from "../../plugins/water/runtime";
+import { WaterWake } from "../../plugins/water/runtime";
+import { ParticleSystem } from "../../plugins/particles/runtime";
 import { UIButton, UIPanel, UIText } from "../ui/components";
 import { UIView } from "../../plugins/ui/runtime/UIView";
 import type { UIHostElement } from "../ui/host/UIHost";
 import { serveSampleUI } from "./sampleUI";
 import { World } from "../core/World";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 import { UIPointer } from "./uiPointer";
 import "../../server/websocketServer"; // the Node "websocket" transport, which can listen
 // The sample's scripts, registered as loading the project's scripts would (ADR 0031).
@@ -172,7 +172,10 @@ describe("the King of Pirates sample", () => {
     const menu = engine._world("Menu")!;
     await stepUntil(engine, () => Lobby.state === "lobby", "the menu's lobby");
     // Practice, as the player would click it.
-    await click(menu, at(uiOf(menu._componentsOfType(Menu)[0]), "#practice").as(UIButton));
+    // The view mounts asynchronously (its component and the cascade load), and the lobby can open first under load.
+    const menuUI = uiOf(menu._componentsOfType(Menu)[0]);
+    await menuUI.ready;
+    await click(menu, at(menuUI, "#practice").as(UIButton));
     await stepUntil(engine, () => Lobby.state === "match", "the practice match");
     expect(Lobby.room).toMatchObject({ name: "Practice", public: false, settings: { arena: "bay", ships: "6", length: "300" } });
     const server = engine._world("Match 1")!, client = engine._world("Match 1 Client")!;
@@ -232,20 +235,23 @@ describe("the King of Pirates sample", () => {
     const mine = seen.filter((s) => s.rep.isOwnedLocally);
     expect(mine).toHaveLength(1);
     expect(mine[0].rep.isPredictedLocally).toBe(true);
-    // Ships under way churn the water on the client: each afloat and seen draws a stern wake and a bow wave lying on the
-    // waves (the marks are only for the eye: the server World draws none).
-    const marks = (world: World, name: string) => world._componentsOfType(LineRenderer).filter((l) => l.node.name === name && l.isActiveAndEnabled);
-    expect(marks(server, "Stern Wake")).toEqual([]);
-    expect(marks(client, "Stern Wake").length).toBeGreaterThan(0);
-    expect(marks(client, "Bow Wave").length).toBeGreaterThan(0);
-    for (const line of [...marks(client, "Stern Wake"), ...marks(client, "Bow Wave")]) {
-      expect(line.color.a).toBeGreaterThan(0);
-      expect(line.positionCount).toBeGreaterThan(2);
-      for (const p of line.positions) {
-        const sea = World._runIn(client, () => Water.sample(p.x, p.z))!.height;
-        expect(Math.abs(p.y - sea)).toBeLessThan(0.25);
-      }
+    // Ships churn the water on the client: each carries a WaterWake the sea's shader draws (ADR 0459), shown
+    // while it's afloat and seen (the wakes are only for the eye: the server World has none).
+    expect(server._componentsOfType(WaterWake)).toEqual([]);
+    const wakes = client._componentsOfType(WaterWake);
+    expect(wakes).toHaveLength(6);
+    for (const s of seen) {
+      const wake = s.rep.node.getComponent(WaterWake)!;
+      expect(wake).toBeTruthy();
+      expect(wake.strength).toBe(s.data.sunk > 0 ? 0 : wake.strength);
     }
+    expect(wakes.some((w) => w.strength === 1)).toBe(true);
+    // Each also throws bow spray, port and starboard, as hard as it is fast (none on the server; none while sunk or unseen).
+    const sprays = (world: World) => world._componentsOfType(ParticleSystem).filter((p) => p.node.name.startsWith("Bow Spray"));
+    expect(sprays(server)).toEqual([]);
+    expect(sprays(client)).toHaveLength(12);
+    expect(sprays(client).some((p) => p.emissionScale > 0)).toBe(true);
+    for (const s of seen) if (s.data.sunk > 0) for (const p of s.rep.node.children.flatMap((c) => c.getComponents(ParticleSystem))) expect(p.emissionScale).toBe(0);
     // The player's ship sails under their room slot's colours; the HUD names the bots.
     expect(mine[0].data.team).toBe(Lobby.me!.slot);
     // The HUD is a Svelte component (ui/Hud.svelte): its leaderboard rows are an {#each} of the captains.
@@ -442,7 +448,10 @@ describe("the King of Pirates sample", () => {
     engines.push(engine);
     const menu = engine._world("Menu")!;
     await stepUntil(engine, () => Lobby.state === "lobby", "the menu's lobby");
-    await click(menu, at(uiOf(menu._componentsOfType(Menu)[0]), "#practice").as(UIButton));
+    // The view mounts asynchronously (its component and the cascade load), and the lobby can open first under load.
+    const menuUI = uiOf(menu._componentsOfType(Menu)[0]);
+    await menuUI.ready;
+    await click(menu, at(menuUI, "#practice").as(UIButton));
     await stepUntil(engine, () => Lobby.state === "match", "the practice match");
     const server = engine._world("Match 1")!, client = engine._world("Match 1 Client")!;
     await stepUntil(engine, () => shipsIn(server).some((s) => !s.data.bot) && client._componentsOfType(Hud).length > 0, "the player's ship and the HUD", 1200);

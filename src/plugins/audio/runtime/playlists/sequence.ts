@@ -61,7 +61,7 @@ import { ampStages, firstAmpEnvelope, type AmpStages } from "../../../../engine/
 import type { Effect } from "../../../../engine/audio/effects/types";
 import { compileTempoMap, nextGridSeconds, positionToTicks, ticksToSeconds, type SegmentGrid } from "../../../../engine/audio/musicGrid";
 import { isBarBeatTick, parsePosition } from "../../../../engine/audio/musicPosition";
-import type { GridSpec, MusicSeekResult } from "../../../../engine/audio/musicTypes";
+import type { GridSpec, MusicSeekResult } from "../../../../engine/core/musicEvents";
 import type {
   Clip, LoopBehaviour, PlaylistAsset, PlaylistBody, SampleEntry, SequenceSettings, Track,
 } from "../../../../engine/audio/playlist/types";
@@ -80,6 +80,7 @@ import { meterParts } from "../../../../engine/audio/meter";
 import { sampleFacts, tempoGrid, type FactMarker, type SampleFacts } from "./sampleFacts";
 import { Playhead, type PlayheadLoop, type PlayheadMove } from "./sequencePlayhead";
 import { positionOn } from "./voiceMusical";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 /** How far past the earliest stampable time the playhead is planned (decisions inside it are final). */
 const PLAN_AHEAD = 0.1;
@@ -816,7 +817,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
       warnOnce(`playlist:reload:${this.key}`, `[myco] ${this.ctx.where}: the reloaded playlist no longer holds this sequence where it was; the old version keeps playing.`);
       return;
     }
-    if (JSON.stringify(body.sequence) === JSON.stringify(this.body.sequence)) return;
+    if (deepEqual(body.sequence, this.body.sequence)) return;
     const from = this.host.startOf(null);
     const at = this.grid ? (this.nextBoundary("bar", from + PLAN_AHEAD) ?? from) : from;
     this.reload = { body, at };

@@ -9,7 +9,8 @@ import { openSceneFile } from "./project";
 import { editorSettings, joinPath, openFolderProject, useProjectAssets, type EditorProject } from "./projects";
 import { replaceScripts } from "./scriptLoader";
 import { createPlaySession } from "./playSession";
-import { reloadScripts, saveScript } from "./session";
+import { saveScript } from "./codeFiles";
+import { reloadScripts } from "./session";
 import { currentProject, openScene, playState, sceneCamera, scriptProblems, status } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder } from "./testing";
 

@@ -17,8 +17,9 @@
 //   A folder whose name isn't a listed language ships as an ordinary folder.
 // - **Fonts**: each shipped language's `fonts` that the build ships, in `localisation.fonts`. String files and fonts
 //   ship loose, never in `.mycopak` packages.
+import { formatJson } from "../engine/core/jsonText";
 import { fallbackChain, intlTagOf, languageOf, parseLanguages, shippedLanguages, type LanguageSettings } from "../engine/localisation/languages";
-import { isRecord } from "../engine/localisation/lenient";
+import { isRecord } from "../engine/core/lenientRead";
 import { checkTranslation } from "../engine/localisation/message/check";
 import { buildStringsFile, formatBuildStrings, type BuildStringsSource } from "../engine/localisation/runtime/buildFile";
 import { ProjectStrings } from "../engine/localisation/runtime/strings";
@@ -200,7 +201,7 @@ export function planLocalisation(json: ReadonlyMap<string, string>, copies: read
       const def = languageOf(languages.settings, r.code);
       return def && !languages.codes.includes(def.code) ? { ...r, ship: false } : r;
     });
-    generated.set(projectFile, `${JSON.stringify({ ...rawProject, languages: { ...rawProject.languages, list } }, null, 2)}\n`);
+    generated.set(projectFile, formatJson({ ...rawProject, languages: { ...rawProject.languages, list } }));
   }
 
   const manifest: LocalisationManifest = { strings, fonts, ...(languages.pseudo ? { pseudo: true as const } : {}) };

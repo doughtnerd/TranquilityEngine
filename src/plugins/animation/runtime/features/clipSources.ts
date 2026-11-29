@@ -15,7 +15,7 @@
 // Authored clips with bone tracks bind to the Animator's skeleton by name (ADR 0371), so they resolve per skeleton; a
 // model's clip binds its own model's skeleton. Never throws: what can't be read resolves to null (the caller warns).
 import { parseAnimSource, type AnimSource } from "../../../../engine/animation/animSource";
-import { fnv1aHex } from "../../../../engine/animation/compile/hash";
+import { fnv1aHex } from "../../../../engine/core/hash";
 import { compiledClipPath, compiledSkeletonPath, isClipSource, modelClipOf, modelSkeletonOf } from "../../../../engine/animation/compile/keys";
 import { compileRawClip, importedClipSkeleton, usesBones, type ClipSkeleton } from "../../../../engine/animation/compile/rawClip";
 import type { CompressionLevel } from "../../../../engine/animation/compile/settings";

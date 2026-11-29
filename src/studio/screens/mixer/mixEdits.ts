@@ -4,6 +4,7 @@
 // (a removed send's automation goes with it), ducking rules, automation lanes and snapshot triggers. Each edit returns
 // `{ next } | { refused }`; the screen applies it as one labelled undo step of `audio.json`.
 // Pure.
+import { formatDb } from "../../../engine/audio/dbText";
 import { DEFAULT_SNAPSHOT_FADE_MS, MIX_LIMITS, vcaOffsetDb } from "../../../engine/audio/project/format";
 import type { FaderGhost } from "../../components/faderModel";
 import { clampDb } from "../../../engine/audio/project/gain";
@@ -12,6 +13,7 @@ import type { Effect } from "../../../engine/audio/effects/types";
 import type { Curve } from "../../../engine/core/curve";
 import { curveByProblem } from "../../../engine/audio/curveBy";
 import { busOf, kindOf, masterOf, returnOf, type EditResult } from "./busTree";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** The undo label of an edit on `name` ("Set level · SFX"). */
 export const labelOn = (label: string, name: string | null | undefined): string => (name ? `${label} · ${name}` : label);
@@ -50,10 +52,10 @@ export function levelGhosts(p: AudioProject, name: string, editing: string | nul
   const vca = kindOf(p, name) === "bus" ? vcaOffsetDb(p, name) : 0;
   if (vca !== 0) {
     const db = clampDb(shownLevel(p, name, editing) + vca);
-    out.push({ kind: "vca", db, title: `With VCAs: ${db.toFixed(1)} dB` });
+    out.push({ kind: "vca", db, title: `With VCAs: ${formatDb(db)}` });
   }
   const base = baseGhost(p, name, editing);
-  if (base !== null) out.push({ kind: "base", db: base, title: `Base level: ${base.toFixed(1)} dB` });
+  if (base !== null) out.push({ kind: "base", db: base, title: `Base level: ${formatDb(base)}` });
   return out;
 }
 
@@ -359,7 +361,7 @@ export function setTrigger(p: AudioProject, name: string, patch: TriggerPatch): 
     priority: patch.priority !== undefined ? clampTo(patch.priority, MIX_LIMITS.snapshotPriority, true) : s.priority,
     combine: patch.combine ?? s.combine,
   };
-  if (JSON.stringify(next) === JSON.stringify(s)) return { next: p };
+  if (deepEqual(next, s)) return { next: p };
   return { next: withSnapshot(p, name, () => next) };
 }
 

@@ -50,13 +50,13 @@ describe("audio settings: the M3 keys (ADR 0162 §2.1)", () => {
   });
 
   describe("bed.maxBeds", () => {
-    it("integer 0..4: 3 is kept, 2.6 rounds to 3, 0 is kept without a problem", () => {
+    it("integer 0..4: 3 and 0 are kept without a problem, 2.6 rounds to 3 with one (ADR 0469)", () => {
       const three = parseAudioSettings({ bed: { maxBeds: 3 } });
       expect(three.settings.bed.maxBeds).toBe(3);
       expect(three.problems).toEqual([]);
       const rounded = parseAudioSettings({ bed: { maxBeds: 2.6 } });
       expect(rounded.settings.bed.maxBeds).toBe(3);
-      expect(rounded.problems).toEqual([]);
+      expect(rounded.problems).toEqual(["audio.bed.maxBeds: must be a whole number; using 3."]);
       const zero = parseAudioSettings({ bed: { maxBeds: 0 } });
       expect(zero.settings.bed.maxBeds).toBe(0);
       expect(zero.problems).toEqual([]);
@@ -118,7 +118,7 @@ describe("audio settings: the M3 keys (ADR 0162 §2.1)", () => {
       expect(busBedPriority(settings, "SFX")).toBe(128);
       expect(bus(settings, "SFX")).not.toHaveProperty("bedPriority");
     });
-    it("an authored 0, 200 and 255 are kept; 12.4 rounds to 12", () => {
+    it("an authored 0, 200 and 255 are kept; 12.4 rounds to 12 with a problem (ADR 0469)", () => {
       const { settings, problems } = parseAudioSettings({
         buses: [
           { name: "Master", bedPriority: 0 },
@@ -127,7 +127,7 @@ describe("audio settings: the M3 keys (ADR 0162 §2.1)", () => {
           { name: "C", parent: "Master", bedPriority: 12.4 },
         ],
       });
-      expect(problems).toEqual([]);
+      expect(problems).toEqual(["audio.buses[3].bedPriority: must be a whole number; using 12."]);
       expect(bus(settings, "Master").bedPriority).toBe(0);
       expect(bus(settings, "A").bedPriority).toBe(200);
       expect(bus(settings, "B").bedPriority).toBe(255);

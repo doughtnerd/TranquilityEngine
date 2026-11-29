@@ -8,7 +8,7 @@ import { registerPluginEffects, unregisterPluginEffects } from "../../engine/aud
 import { parsePluginAudio } from "../../engine/audio/effects/pluginEffects";
 import type { Effect, EffectType } from "../../engine/audio/effects/types";
 import type { AudioPluginDebug } from "../../plugins/audio/runtime/debugTypes";
-import { effectMenuGroups, faultsText, memoryText, pluginCardView, pluginHealthView } from "./effectChainModel";
+import { effectMenuGroups, faultsText, pluginCardView, pluginHealthView } from "./effectChainModel";
 
 const decl = (type: string, label: string, budget = 300, kind = 0) => ({
   type, module: "dsp", kind, label, levels: ["bus", "instance"], budget: { instructionsPerFrame: budget },
@@ -62,7 +62,7 @@ describe("a plugin effect's card", () => {
   it("reads its health row: healthy, faulted, off after faults, no free instance, starved, loading, failed", () => {
     const view = (r: Partial<AudioPluginDebug>) => pluginCardView(fx("example.tremolo"), row(r))!;
     expect(view({})).toMatchObject({ status: null, canReset: false });
-    expect(view({}).health?.text).toBe("Live · 41 of 300 instructions per frame · 64 KB · no faults");
+    expect(view({}).health?.text).toBe("Live · 41 of 300 instructions per frame · 64.0 KB · no faults");
     expect(view({ faults: { trap: 1, budget: 2, grow: 0, nonFinite: 0, range: 0 } })).toMatchObject({ status: "Faulted: over budget ×2, trapped ×1; those blocks passed through dry", canReset: true });
     expect(view({ state: "disabled", faults: { trap: 3, budget: 0, grow: 0, nonFinite: 0, range: 0 } })).toMatchObject({
       status: "Off after three faults within a second (trapped ×3): passes audio through until reset",
@@ -79,8 +79,7 @@ describe("a health row", () => {
   it("is instructions per frame per instance in use against the declared budget, memory and faults", () => {
     const v = pluginHealthView(row({ type: "acme.fx.crush", instructionsPerQuantum: 3 * 250 * 128, inUse: 3, memoryBytes: 3 * 1024 * 1024 }));
     expect(v).toMatchObject({ perFrame: 250, budget: 200, load: 1.25, memory: "3.0 MB", state: "Live" });
-    expect(pluginHealthView(row({ inUse: 0, instructionsPerQuantum: 0 }), null).text).toBe("Live · 0 instructions per frame · 64 KB · no faults");
-    expect(memoryText(1536)).toBe("2 KB");
+    expect(pluginHealthView(row({ inUse: 0, instructionsPerQuantum: 0 }), null).text).toBe("Live · 0 instructions per frame · 64.0 KB · no faults");
     expect(faultsText({ trap: 0, budget: 0, grow: 1, nonFinite: 4, range: 0 })).toBe("non-finite output ×4, grew its memory ×1");
   });
 });

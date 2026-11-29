@@ -6,7 +6,7 @@ import { defaultEffect } from "../../../engine/audio/effects/catalogue";
 import { defaultSampleEdits } from "../../../engine/audio/sample/format";
 import { renderSample } from "../../../engine/audio/sample/sampleRender";
 import type { SampleEdits } from "../../../engine/audio/sample/types";
-import type { CurveEditorResult } from "../../../editor/ui/curves/curveEditorModel";
+import type { CurveEditorResult } from "../../../editor/widgets/curves/curveEditorModel";
 import { applyAutomationResult, automatedCount, automationDialog } from "./sampleAutomation";
 import { effectEdits } from "./sampleEffects";
 

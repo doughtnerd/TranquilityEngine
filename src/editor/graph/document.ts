@@ -9,7 +9,8 @@
 // (so it adds no undo step).
 import { readClipboard, type ClipboardPayload } from "../clipboard";
 import type { NoteData } from "./canvas";
-import { uniqueName } from "../../engine/core/uniqueName";
+import { NUMBERED, uniqueName } from "../../engine/core/uniqueName";
+import { deepEqual } from "../../engine/core/deepEqual";
 
 /** A position or size on the canvas, in graph units. */
 export type GraphVec = [number, number];
@@ -129,9 +130,9 @@ export const DUPLICATE_OFFSET: GraphVec = [40, 40];
 /** The smallest a note can be resized to. */
 const NOTE_MIN: GraphVec = [80, 40];
 
-/** The first of `prefix1`, `prefix2`… that `taken` doesn't hold (never the bare prefix, unlike `uniqueName`). */
+/** The first of `prefix1`, `prefix2`… that `taken` doesn't hold (never the bare prefix: `NUMBERED`, ADR 0495). */
 export function freeId(prefix: string, taken: (id: string) => boolean): string {
-  for (let i = 1; ; i++) if (!taken(`${prefix}${i}`)) return `${prefix}${i}`;
+  return uniqueName(prefix, taken, NUMBERED);
 }
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -282,7 +283,7 @@ export function graphDocument<G extends { nodes: N[]; properties: P[] }, N exten
       if (patch.position) n.position = round(patch.position);
       if (patch.size) n.size = [Math.max(NOTE_MIN[0], Math.round(patch.size[0])), Math.max(NOTE_MIN[1], Math.round(patch.size[1]))];
       if (patch.text !== undefined) n.text = patch.text;
-      if (JSON.stringify(n) === JSON.stringify(before)) return graph;
+      if (deepEqual(n, before)) return graph;
       const g = clone(graph);
       kind.notes.set(g, kind.notes.get(g).map((x) => (x.id === id ? n : x)));
       return g;

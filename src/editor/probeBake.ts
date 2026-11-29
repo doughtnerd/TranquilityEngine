@@ -3,7 +3,7 @@
 import { fileName, folderOf, isSceneFile, sceneDisplayName } from "./projectPath";
 import { ReflectionProbe } from "../engine";
 import { viewport, type EditorViewport } from "../engine/editor";
-import type { GameObject } from "../engine/scene/GameObject";
+import type { GameObject } from "../engine/core/GameObject";
 import { freePath } from "./assetOps";
 import { assetRefTarget } from "./assetReferences";
 import { SetField } from "./document";

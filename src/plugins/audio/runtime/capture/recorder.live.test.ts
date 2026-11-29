@@ -5,7 +5,8 @@
 // file, the per-block path allocating nothing with a live feed attached, the lost-segment rule, and the 10-minute live
 // recording's seek and redraw (logged, never asserted on wall-clock time).
 import { describe, expect, it } from "vitest";
-import { RecordType, readCaptureHeader, writeCaptureHeader, type CaptureWorkerRequest } from "./format";
+import type { CaptureWorkerRequest } from "./workerProtocol";
+import { RecordType, readCaptureHeader, writeCaptureHeader } from "./format";
 import { Recorder, createRecorder, type EpochContext, type RecorderOptions } from "./recorder";
 import { SAMPLE_RATE, keyframeCodecForTests, liveHead, statusBytesWith } from "./testSupport";
 import { createCaptureWorkerHandler, type CaptureResponse } from "./worker";

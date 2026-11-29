@@ -7,6 +7,11 @@
  */
 import { Color } from "../../core/math";
 import { parseColor } from "./cssColor";
+import { parseAngle, parseNumber, parsePercent, parsePx } from "./cssNumbers";
+import type { UIBackgroundImage, UIColorStop, UICornerRadii } from "../draw/contract";
+
+export type { PaintBox, UIBackgroundImage, UIColorStop, UICornerRadii } from "../draw/contract";
+export { linearGradientLine, radialGradientCircle } from "../draw/gradients";
 
 /** One shadow: offsets and blur in UI pixels, and its colour (null: no shadow). */
 export interface UIShadowValue {
@@ -15,25 +20,6 @@ export interface UIShadowValue {
   readonly blur: number;
   readonly color: Color | null;
 }
-
-/** A gradient's colour stop: `offset` 0..1 along the gradient line (or out from the centre). */
-export interface UIColorStop {
-  readonly color: Color;
-  readonly offset: number;
-}
-
-/**
- * A parsed `backgroundImage`: nothing, a texture (`url()`), a linear gradient at a CSS angle (degrees clockwise
- * from "to top", so 180 runs top to bottom), or a radial gradient (a circle at the centre reaching the corners).
- */
-export type UIBackgroundImage =
-  | { readonly kind: "none" }
-  | { readonly kind: "url"; readonly path: string }
-  | { readonly kind: "linear-gradient"; readonly angle: number; readonly stops: readonly UIColorStop[] }
-  | { readonly kind: "radial-gradient"; readonly stops: readonly UIColorStop[] };
-
-/** Corner radii in CSS order: top-left, top-right, bottom-right, bottom-left. */
-export type UICornerRadii = readonly [number, number, number, number];
 
 /** A parse result: the value, or a message saying what's wrong with it. */
 export type PaintParse<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly problem: string };
@@ -64,16 +50,24 @@ export function splitTopLevel(value: string, sep: "," | " "): string[] {
   return out;
 }
 
-function length(token: string): number | undefined {
-  const m = /^(-?(?:\d+\.?\d*|\.\d+))(px)?$/i.exec(token);
-  return m ? parseFloat(m[1]) : undefined;
+/** A shadow offset or corner radius in px; a bare number is px, as in the fields (ADR 0473). */
+const length = (token: string) => parsePx(token, { bareOk: true });
+
+/** How `parseShadow` reads a shadow: `box-shadow`'s way unless told otherwise. */
+export interface ShadowOptions {
+  /** A bare number is px, as in the fields (ADR 0473). False: CSS lengths only (a bare 0 still), as `drop-shadow()`. Default true. */
+  readonly bareLengths?: boolean;
+  /** A fourth length is CSS's spread (refused as unsupported). False where CSS has no spread (`drop-shadow()`). Default true. */
+  readonly allowSpread?: boolean;
 }
 
 /**
  * One shadow, `offset-x offset-y [blur] [colour]` (the colour first or last; black when left out), or `none`.
- * `inset`, a spread and several shadows aren't supported (ADR 0422).
+ * `inset`, a spread and several shadows aren't supported (ADR 0422). `filter`'s `drop-shadow()` reads it strictly
+ * (ADR 0494).
  */
-export function parseShadow(raw: string): PaintParse<UIShadowValue> {
+export function parseShadow(raw: string, options: ShadowOptions = {}): PaintParse<UIShadowValue> {
+  const bare = options.bareLengths ?? true;
   const v = raw.trim();
   if (v.toLowerCase() === "none") return ok({ offsetX: 0, offsetY: 0, blur: 0, color: null });
   if (splitTopLevel(v, ",").length > 1) return fail("takes one shadow; several shadows aren't supported.");
@@ -82,7 +76,8 @@ export function parseShadow(raw: string): PaintParse<UIShadowValue> {
   let colorLast = false; // the colour came after lengths: nothing may follow it
   for (const token of splitTopLevel(v, " ")) {
     if (token.toLowerCase() === "inset") return fail("inset shadows aren't supported.");
-    const n = length(token);
+    const n = bare ? length(token) : parsePx(token);
+    if (n === undefined && length(token) !== undefined) return fail(`"${token}" needs a unit (${token}px).`);
     if (n !== undefined) {
       if (colorLast) return fail("the colour goes before or after the lengths, not between them.");
       lengths.push(n);
@@ -94,7 +89,9 @@ export function parseShadow(raw: string): PaintParse<UIShadowValue> {
     colorLast = lengths.length > 0;
   }
   if (lengths.length < 2) return fail("needs an x and a y offset (offset-x offset-y blur colour).");
-  if (lengths.length > 3) return fail("a spread isn't supported; it takes offset-x offset-y blur colour.");
+  if (lengths.length > 3) {
+    return fail(options.allowSpread ?? true ? "a spread isn't supported; it takes offset-x offset-y blur colour." : "takes at most three lengths: offset-x offset-y blur.");
+  }
   const blur = lengths[2] ?? 0;
   if (blur < 0) return fail("the blur can't be negative.");
   return ok({ offsetX: lengths[0], offsetY: lengths[1], blur, color: color ?? new Color(0, 0, 0, 1) });
@@ -114,22 +111,6 @@ export function parseCornerRadii(raw: string): PaintParse<UICornerRadii> {
 
 const SIDE_ANGLES: Readonly<Record<string, number>> = { top: 0, right: 90, bottom: 180, left: 270 };
 
-function angle(token: string): number | undefined {
-  const m = /^(-?(?:\d+\.?\d*|\.\d+))(deg|turn|rad|grad)$/i.exec(token.trim());
-  if (!m) return token.trim() === "0" ? 0 : undefined;
-  const n = parseFloat(m[1]);
-  switch (m[2].toLowerCase()) {
-    case "turn":
-      return n * 360;
-    case "rad":
-      return (n * 180) / Math.PI;
-    case "grad":
-      return n * 0.9;
-    default:
-      return n;
-  }
-}
-
 function colorStops(args: readonly string[]): PaintParse<UIColorStop[]> {
   if (args.length < 2) return fail("a gradient needs at least two colour stops.");
   const raw: { color: Color; offset: number | null }[] = [];
@@ -140,9 +121,9 @@ function colorStops(args: readonly string[]): PaintParse<UIColorStop[]> {
     if (tokens.length > 2) return fail(`"${arg}": a colour stop takes one position.`);
     let offset: number | null = null;
     if (tokens.length === 2) {
-      const m = /^(-?(?:\d+\.?\d*|\.\d+))%$/.exec(tokens[1]);
-      if (!m) return fail(`"${arg}": colour stop positions are in % (such as 40%).`);
-      offset = parseFloat(m[1]) / 100;
+      const pct = parsePercent(tokens[1]);
+      if (pct === undefined) return fail(`"${arg}": colour stop positions are in % (such as 40%).`);
+      offset = pct / 100;
     }
     raw.push({ color, offset });
   }
@@ -196,10 +177,12 @@ export function parseBackgroundImage(raw: string): PaintParse<UIBackgroundImage>
     } else if (/^to\s/i.test(first)) {
       return fail(`"${first}": corner directions aren't supported; use an angle (such as 135deg).`);
     } else {
-      const parsed = angle(first);
+      const parsed = parseAngle(first);
       if (parsed !== undefined) {
         a = parsed;
         args.shift();
+      } else if (parseNumber(first) !== undefined) {
+        return fail(`"${first}": an angle needs a unit (such as ${first}deg).`);
       }
     }
     const stops = colorStops(args);
@@ -217,29 +200,3 @@ export function parseBackgroundImage(raw: string): PaintParse<UIBackgroundImage>
   return fail(`${name}() isn't supported; use url(), linear-gradient() or radial-gradient().`);
 }
 
-/** A box, in whatever pixels the gradient is drawn in. */
-export interface PaintBox {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-/**
- * The line a CSS linear gradient at `angle` runs along in `box`: through the centre, long enough that the corners
- * get the first and last stop's colours (CSS Images 3 §3.1.1).
- */
-export function linearGradientLine(angleDeg: number, box: PaintBox): { x0: number; y0: number; x1: number; y1: number } {
-  const rad = (angleDeg * Math.PI) / 180;
-  const dx = Math.sin(rad);
-  const dy = -Math.cos(rad);
-  const half = (Math.abs(box.width * dx) + Math.abs(box.height * dy)) / 2;
-  const cx = box.left + box.width / 2;
-  const cy = box.top + box.height / 2;
-  return { x0: cx - dx * half, y0: cy - dy * half, x1: cx + dx * half, y1: cy + dy * half };
-}
-
-/** The circle a radial gradient fills `box` with: at its centre, reaching its farthest corner (`circle farthest-corner`). */
-export function radialGradientCircle(box: PaintBox): { cx: number; cy: number; r: number } {
-  return { cx: box.left + box.width / 2, cy: box.top + box.height / 2, r: Math.hypot(box.width, box.height) / 2 };
-}

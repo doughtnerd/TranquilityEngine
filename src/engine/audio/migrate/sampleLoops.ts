@@ -20,16 +20,16 @@
  *
  * Pure: it takes the project's JSON texts and returns files to write. Internal: tooling, not the engine's public API.
  */
-import { isRecord, type JsonRecord } from "../lenientRead";
-import { defaultSampleEdits, derivedSampleToJson, parseSampleEdits, sampleEditsFromSidecar, sampleEditsToJson } from "../sample/format";
+import { formatJson } from "../../core/jsonText";
+import { isRecord, type JsonRecord } from "../../core/lenientRead";
+import { NUMBERED, uniqueName } from "../../core/uniqueName";
+import { defaultSampleEdits, formatDerivedSample, parseSampleEdits, sampleEditsFromSidecar, sampleEditsToJson } from "../sample/format";
 import { SAMPLE_FORMAT, SAMPLE_SUFFIX, type DerivedSampleAsset, type SampleEdits, type SampleLoop } from "../sample/types";
 import type { SampleLoopRequest } from "./audioEvent1";
+import { normalizeAssetPath } from "../../scene/assetPath";
 
 /** Seconds closer than this are the same loop point. */
 const EPS = 1e-6;
-
-/** A clip path as a project path (`asset:` and a leading `./` or `/` dropped). */
-export const projectAudioPath = (ref: string): string => ref.replace(/^asset:/, "").replace(/^\.?\//, "");
 
 const sidecarOf = (path: string): string => `${path}.meta.json`;
 const fmt = (s: number): string => `${Math.round(s * 1000) / 1000}`;
@@ -127,7 +127,7 @@ export class SampleLoopPlanner {
 
   /** The sample (or derived sample) a clip of `event` should name for `request`, or null when there is nothing to loop. */
   place(request: SampleLoopRequest, event: string): string | null {
-    const path = projectAudioPath(request.sample);
+    const path = normalizeAssetPath(request.sample);
     const st = this.state(path);
     const own = st.edits.loops.find((l) => l.end > l.start);
     const span = request.region ?? (own ? [own.start, own.end] as [number, number] : null) ?? request.whole;
@@ -175,13 +175,9 @@ export class SampleLoopPlanner {
     const slash = audio.lastIndexOf("/");
     const dot = audio.lastIndexOf(".");
     const stem = dot > slash ? audio.slice(0, dot) : audio;
-    for (let n = 1; ; n++) {
-      const p = `${stem}.loop${n}${SAMPLE_SUFFIX}`;
-      if (!this.files.has(p) && !this.taken.has(p)) {
-        this.taken.add(p);
-        return p;
-      }
-    }
+    const p = uniqueName(`${stem}.loop`, (s) => this.files.has(s + SAMPLE_SUFFIX) || this.taken.has(s + SAMPLE_SUFFIX), NUMBERED) + SAMPLE_SUFFIX;
+    this.taken.add(p);
+    return p;
   }
 
   /** The files the placed loops need. */
@@ -194,7 +190,9 @@ export class SampleLoopPlanner {
         const sidecar = sidecarOf(path);
         const raw: JsonRecord = st.raw ? { ...st.raw } : { format: "myco.import@1" };
         raw.sample = sampleEditsToJson(st.edits);
-        out.writes.set(sidecar, JSON.stringify(raw, null, 2) + "\n");
+        // As the import settings format lays a sidecar out (number lists on one line, `formatImportSettings`), keeping
+        // every other field as it was.
+        out.writes.set(sidecar, formatJson(raw, { inlineArrays: "numbers" }));
         (st.raw ? out.changedSidecars : out.newSidecars).push(sidecar);
         const loops = st.edits.loops.filter((l) => st.claimed.has(l.id));
         out.notes.push(`${sidecar}: ${st.raw ? "now holds" : "written with"} the sample loop${loops.length > 1 ? "s" : ""} ${loops.map((l) => `${l.id} at ${describe(l)}`).join("; ")} for ${by(sidecar)}.`);
@@ -203,7 +201,7 @@ export class SampleLoopPlanner {
         const base = st.broken ? defaultSampleEdits() : st.edits;
         const sample: SampleEdits = { ...base, kind: base.kind === "oneshot" ? "loop" : base.kind, loops: [d.loop] };
         const asset: DerivedSampleAsset = { format: SAMPLE_FORMAT, source: path, range: null, lineage: { kind: "duplicate", parent: path, mode: "follow" }, sample };
-        out.writes.set(d.path, JSON.stringify(derivedSampleToJson(asset), null, 2) + "\n");
+        out.writes.set(d.path, formatDerivedSample(asset));
         out.derived.push(d.path);
         const why = st.broken ? `${sidecarOf(path)} isn't a JSON object` : `${sidecarOf(path)} already has a different loop`;
         out.notes.push(`${d.path}: a derived sample of ${path} with the loop ${describe(d.loop)} for ${by(d.path)} (${why}).`);

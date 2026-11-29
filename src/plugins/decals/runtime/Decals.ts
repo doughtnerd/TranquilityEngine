@@ -10,7 +10,7 @@
 import { Color, Mat4, Quaternion, Vector2, Vector3, type QuatLike, type Vec2Input, type Vec3Input } from "../../../engine/core/math";
 import type { BuiltinSystem } from "../../../engine/core/systems";
 import { World } from "../../../engine/core/World";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import type { DecalBlend } from "../../../engine/render/decals";
 
 /** A spawned decal. */

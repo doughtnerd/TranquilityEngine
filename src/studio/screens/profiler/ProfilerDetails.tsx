@@ -4,10 +4,11 @@
 // what a capture doesn't record yet, and Open in Take), Why it played (the decision path as a flow chart, `whyModel.ts`,
 // `WhyGraph.tsx`) and Messages (warnings, errors and notes in time order, with a filter; a click seeks and selects).
 import { useState } from "preact/hooks";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { InfoTip } from "../../../editor/ui/InfoTip";
-import { formatDb, gainToDb } from "../../../plugins/audio/editor/dbScale";
-import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/format";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { InfoTip } from "../../../editor/widgets/InfoTip";
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
+import { gainToDb } from "../../../plugins/audio/editor/dbScale";
+import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/reader";
 import type { ScreenId } from "../../shell/screens";
 import { CURSOR_KEYS_HINT } from "./cursorKeys";
 import { breakdownText, reasonsText, type BusReadout } from "./cursorReadout";
@@ -83,7 +84,7 @@ export function AtCursor(props: AtCursorProps) {
                 {r.removed ? `${r.name} (removed)` : r.name}
                 {reasonsText(r) && <span class="pf-why-word"> {reasonsText(r)}</span>}
               </th>
-              <td class="num">{formatDb(r.db).replace(" dB", "")}</td>
+              <td class="num">{formatDb(r.db, { ...NO_FLOOR, unit: "" })}</td>
             </tr>
           ))}
         </tbody>
@@ -161,13 +162,13 @@ export function VoiceDetails(props: VoiceDetailsProps) {
           <>
             <dt>You hear</dt>
             <dd title={breakdownText(props.bus)}>
-              {formatDb(props.bus.db)}
+              {formatDb(props.bus.db, NO_FLOOR)}
               {reasonsText(props.bus) && <span class="pf-why-word"> {reasonsText(props.bus)}</span>}
             </dd>
           </>
         )}
         <dt>Peak</dt>
-        <dd>{v.startGain === null ? "—" : formatDb(gainToDb(v.startGain))}</dd>
+        <dd>{v.startGain === null ? "—" : formatDb(gainToDb(v.startGain), NO_FLOOR)}</dd>
         <dt>Distance</dt>
         <dd class="pf-missing" title="Captures don't record the emitter's distance yet">Not recorded</dd>
         <dt>Version</dt>

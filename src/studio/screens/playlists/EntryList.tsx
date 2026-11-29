@@ -7,9 +7,9 @@
 // labelled edit handed to the owner.
 import { useRef, useState } from "preact/hooks";
 import type { Entry, PlaylistBody, SequenceSettings } from "../../../engine/audio/playlist/types";
-import { ContextMenu, SEPARATOR, tidyEntries } from "../../../editor/ui/ContextMenu";
+import { ContextMenu, SEPARATOR, tidyEntries } from "../../../editor/widgets/ContextMenu";
 import { NumberBox } from "../../../editor/ui/PanelFields";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import type { EditResult } from "../../../editor/editResult";
 import { Icon } from "../../components/Icon";
 import { TypeBadge } from "../../components/TypeBadge";
 import { entryMeta, pct, sequenceLength, shares } from "./entryRowModel";
@@ -18,7 +18,7 @@ import { duplicateEntry, moveEntry, setEntryUse, USE_LIMITS, type EditContext } 
 import { entryName } from "./playlistPaths";
 import type { PlaylistFacts } from "./playlistTree";
 import { VoiceButton } from "./VoiceButton";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 
 export type BodyEdit = (b: PlaylistBody) => EditResult<PlaylistBody>;
 

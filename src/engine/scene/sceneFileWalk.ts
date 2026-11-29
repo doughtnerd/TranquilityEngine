@@ -14,6 +14,16 @@
  * changed, so a rule that changes nothing gives back the very same file.
  */
 import type { ComponentEntry, NodeEntry, OverrideEntry, SceneFile } from "./SceneLoader";
+import { tidy } from "../core/tidy";
+
+/** The decimals a scene file keeps for a written number (ADR 0467, 0484). */
+export const SCENE_FILE_DECIMALS = 7;
+
+/** A number as the migrations and the editor write it to the file (ADR 0467, 0484): `tidy` to 7 decimals, with no -0. */
+export const tidyNumber = (n: number): number => tidy(n, SCENE_FILE_DECIMALS);
+
+/** True for an array of exactly `length` numbers (a vector or quaternion as a file stores it). */
+export const isNumberTuple = (v: unknown, length: number): v is number[] => Array.isArray(v) && v.length === length && v.every((x) => typeof x === "number");
 
 /** Returned by a field rule to drop the value: a component field goes back to its default, an override goes (the prefab's value shows again). */
 export const REMOVE_FIELD: unique symbol = Symbol("REMOVE_FIELD");

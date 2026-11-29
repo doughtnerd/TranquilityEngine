@@ -1,7 +1,7 @@
 // ADR 0435: what in the game asked for a playlist instance, for the capture's `eventStart` (the profiler's "Why it
 // played" game step). The request names itself (`trigger`, and the node a component plays for); the engine says which
 // behaviour hook and defined system are running (`runningScript`). Built only while a recorder runs.
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { getComponentId, type ComponentClass } from "../../../../engine/core/registry";
 import { runningScript } from "../../../../engine/core/runningScript";
 import type { ProfileCause } from "../mix/profileSink";

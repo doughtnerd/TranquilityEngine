@@ -7,7 +7,7 @@
 import { effect } from "@preact/signals";
 import { useRef, useState } from "preact/hooks";
 import type { SampleEdits } from "../../../engine/audio/sample/types";
-import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/ui/ContextMenu";
+import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/widgets/ContextMenu";
 import { Icon } from "../../components/Icon";
 import { MiniWaveform, TransportButton } from "../../components/PlayerBar";
 import { formatTime } from "../../components/timeRulerModel";

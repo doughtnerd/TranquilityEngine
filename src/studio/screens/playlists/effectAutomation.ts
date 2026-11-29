@@ -5,14 +5,16 @@
 // automate button's menu edits (copy, paste, turn off or on, clear) and the "automated now" text a card shows. Each lane
 // may also follow a second parameter ("And by", ADR 0362 §5): the dialog offers the playlist's parameters as second
 // inputs and Apply writes the lane's `by` (a lane with one is never "flat"). Pure.
-import { TIME_INPUT, type CurveEditorResult, type CurveEditorSpec, type CurveInput as DialogInput, type CurveLane } from "../../../editor/ui/curves/curveEditorModel";
+import { TIME_INPUT, type CurveEditorResult, type CurveEditorSpec, type CurveInput as DialogInput, type CurveLane } from "../../../editor/widgets/curves/curveEditorModel";
 import { effectParamValue, effectSpec } from "../../../engine/audio/effects/catalogue";
 import type { Effect } from "../../../engine/audio/effects/types";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import type { Automation, CurveInput } from "../../../engine/audio/playlist/types";
 import { evalCurve } from "../../../engine/core/curve";
+import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
 import { evalCurveBy, secondValueOf } from "../../../engine/audio/curveBy";
 import { curveByOf, curvesLabel, laneByOf, parameterInputId, parameterInputs, parameterOfInput, secondInputsOf } from "../curveInputs";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** The voice time axis is at least this long, seconds. */
 const MIN_LENGTH = 2;
@@ -77,7 +79,7 @@ const flatAt = (c: readonly (readonly [number, number, ...unknown[]])[], y: numb
 
 /** A fresh lane id not in `automation`. */
 function freeId(automation: readonly Automation[]): string {
-  for (let n = 1; ; n++) if (!automation.some((a) => a.id === `a${n}`)) return `a${n}`;
+  return uniqueName("a", automation.map((a) => a.id), NUMBERED);
 }
 
 /** The playlist's automation after the dialog's `result`, and the undo label; null when nothing changed. */
@@ -103,7 +105,7 @@ export function applyEffectAutomationResult(dialog: EffectAutomationDialog, auto
       changed.push(lane.name);
       continue;
     }
-    if (inputId(was.input) === r.input && was.bypass === r.bypass && JSON.stringify(was.curve) === JSON.stringify(r.curve) && JSON.stringify(was.by ?? null) === JSON.stringify(by ?? null)) continue;
+    if (inputId(was.input) === r.input && was.bypass === r.bypass && deepEqual(was.curve, r.curve) && deepEqual(was.by ?? null, by ?? null)) continue;
     next = next.map((a) => {
       if (a !== was) return a;
       const { by: _old, ...rest } = a;

@@ -11,8 +11,9 @@
  * The reader here is what the player loads with (`BuildStrings`); the writer and `game.json`'s `localisation` section
  * are what the export (0356 T8) writes. Parsed leniently (never throws). Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../core/formatHeader";
 import { canonicalLanguageCode, defaultDirection, fallbackChain, languageOf, type LanguageSettings, type TextDirection } from "../languages";
-import { isRecord, Reader, type JsonRecord } from "../lenient";
+import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { parseMessage } from "../message/parse";
 import { isStringKey, STRINGS_LIMITS } from "../strings/format";
 
@@ -32,13 +33,14 @@ export interface BuildStringsFile {
 /** A build file, leniently: bad keys and non-string messages dropped with a problem each. */
 export function parseBuildStrings(raw: unknown, where = "strings"): { file: BuildStringsFile; problems: string[] } {
   const problems: string[] = [];
-  const r = new Reader(problems);
+  const r = new LenientReader(problems);
   const file: BuildStringsFile = { format: BUILD_STRINGS_FORMAT, language: "en", direction: "ltr", strings: {}, sources: {} };
   if (!isRecord(raw)) {
     r.problem(where, "a build string file must be an object; using no strings.");
     return { file, problems };
   }
-  if (raw.format !== BUILD_STRINGS_FORMAT) r.problem(`${where}.format`, `expected "${BUILD_STRINGS_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${BUILD_STRINGS_FORMAT}.`);
+  const header = formatProblem(raw, BUILD_STRINGS_FORMAT, where);
+  if (header) problems.push(header);
   file.language = r.str(raw.language, `${where}.language`, "en");
   file.direction = r.pick(raw.direction, `${where}.direction`, ["ltr", "rtl"] as const, defaultDirection(file.language));
   const strings = r.record(raw.strings, `${where}.strings`) ?? {};

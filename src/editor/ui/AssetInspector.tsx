@@ -2,13 +2,13 @@ import { useMemo, useState } from "preact/hooks";
 import type { ImportSettings } from "../../engine/scene/importSettings";
 import { fileName } from "../projectPath";
 import { assetKind, kindImportSections, kindImportSettings, kindInspector, kindLabel } from "../assetKindLookup";
-import type { ImportSettingsContribution, ImportSettingsSectionContribution, ImportSettingsViewProps, LoadComponent } from "../sdk/contributions";
-import { lazyComponent, type LazyComponent } from "./lazy";
+import type { ImportSettingsContribution, ImportSettingsSectionContribution, ImportSettingsViewProps, LoadComponent } from "../contributions";
+import { lazyComponent, type LazyComponent } from "../widgets/lazy";
 import { readImportSettings, sameSettings, writeImportSettings } from "../assetImport";
 import { errorStatus } from "../messages";
 import { currentProject, docVersion, status } from "../state";
 import "./assetInspector.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /** One lazy view per loader (ADR 0083): created on first use, so its module loads then. */
 const lazyViews = new WeakMap<LoadComponent<never>, LazyComponent<never>>();

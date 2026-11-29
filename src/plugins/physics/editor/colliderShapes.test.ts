@@ -25,7 +25,7 @@ import {
 } from "../../../myco";
 import { polygonArea } from "../../../editor/polygonMath";
 import { shapeKit3d } from "../../../editor/sdk";
-import { frame2D, frame2DOf, frameToLocal, upright2D, type Frame2D } from "../../../engine/scene/frame2d";
+import { frame2D, frame2DOf, frameToLocal, upright2D, type Frame2D } from "../../../engine/core/frame2d";
 import { COLLIDER_SHAPES, colliderShapeFor, colliderShapeOf, type AnyColliderShape2D, type AnyColliderShape3D, type EditableColliderType, type FieldPatch, type Press2D } from "./colliderShapes";
 
 const { MIN_EXTENT, axisDrag, resizeAxis, worldCenter } = shapeKit3d;

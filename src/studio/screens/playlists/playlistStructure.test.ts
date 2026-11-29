@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { defaultEntryUse, emptyPlaylistBody } from "../../../engine/audio/playlist/format";
 import type { Entry, PlaylistBody } from "../../../engine/audio/playlist/types";
 import { addItems, entriesFor, filterCounts, filterItems, pickRange, togglePick, addLabel } from "./addDialogModel";
-import { isSamplePath, libraryGroups, sampleDragText, sampleFromDrag } from "./libraryModel";
+import { libraryGroups, sampleDragText, sampleFromDrag } from "./libraryModel";
 import { ancestorKeys, entryKey, fileKey, findNode, folderKey, linkedByIndex, nodePath, playlistTree, searchTree } from "./playlistTree";
 import { childrenToKeep, countLinks, deleteEntry, moveAcrossFiles, moveWithinFile, planDelete, replaceLinks, shiftAfterRemoval } from "./structureEdits";
 import { dropLabel, dropZone, planDrop } from "./treeDrop";
@@ -177,8 +177,9 @@ describe("add dialog", () => {
 
 describe("library", () => {
   it("groups samples by folder and searches by path", () => {
-    expect(isSamplePath("a.WAV")).toBe(true);
-    expect(isSamplePath("a.playlist.json")).toBe(false);
+    // ADR 0479: every sound file extension is a sample; a flattened render and an import sidecar aren't.
+    const extra = libraryGroups(["fx/door.flat1.wav", "fx/door.wav", "fx/door.wav.meta.json", "fx/hum.opus", "fx/pad.aiff"]);
+    expect(extra.groups[0]!.samples.map((s) => s.path)).toEqual(["fx/door.wav", "fx/hum.opus", "fx/pad.aiff"]);
     const all = libraryGroups(files);
     expect(all.groups.map((g) => g.folder)).toEqual(["audio", "audio/sub"]);
     expect(all.groups[1]!.samples[0]).toEqual({ path: "audio/sub/x.sample.json", name: "x", derived: true });

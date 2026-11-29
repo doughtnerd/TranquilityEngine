@@ -14,14 +14,14 @@ import { fieldChoicesFor, listedChoices, loadFieldChoices } from "../fieldChoice
 import type { FieldDrag, FieldTarget, NodeRefs } from "../fieldTarget";
 import { choicesFor, fieldTitle, itemField } from "../fieldValues";
 import { FIELD_KINDS, fieldKind, noNodeRefs, type FieldKind, type FieldKindName } from "../fields/kinds";
-import { MIXED, NumberInput } from "../fields/NumberInput";
+import { MIXED, NumberInput } from "../widgets/NumberInput";
 import { hexWithAlpha } from "../colorMath";
-import { RotationField } from "../fields/RotationField";
-import { fieldAdornments, type FieldChoicesContribution } from "../sdk/contributions";
+import { RotationField } from "./RotationField";
+import { fieldAdornments, type FieldChoicesContribution } from "../contributions";
 import { currentProject, status } from "../state";
-import { AssetPicker } from "./AssetPicker";
-import { useDraftText } from "./draftText";
-import { ColorField } from "./valueControls";
+import { AssetPicker } from "../assetPicker";
+import { useDraftText } from "../widgets/draftText";
+import { ColorField } from "../widgets/valueControls";
 import "./inspector-fields.css";
 
 /** A component's fields as rows. `readOnly` fields show their value as JSON. */

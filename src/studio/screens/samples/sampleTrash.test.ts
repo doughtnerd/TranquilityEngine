@@ -7,7 +7,8 @@ import { joinPath, openFolderProject, type EditorProject } from "../../../editor
 import { currentProject, status } from "../../../editor/state";
 import { MemoryFileSystem, ROOT } from "../../../editor/testing";
 import { sampleSession } from "./sampleSession";
-import { restoreSample, trashSample, TRASH_FOLDER } from "./sampleTrash";
+import { TRASH_FOLDER } from "../../projectTrash";
+import { restoreSample, trashSample } from "./sampleTrash";
 
 const WAV = "audio/door.wav";
 const SIDE = sidecarPath(WAV);

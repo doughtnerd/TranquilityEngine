@@ -3,7 +3,8 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { theme } from "../../../../editor/sdk";
 import { RULER_HEIGHT, TimelineCanvas, readTimelineColors, type TimelineColors, type TimelineOptions, type TrackData } from "./drawTimeline";
-import { TrackList, timeToX, xToTime, zoomViewport } from "./timelineModel";
+import { pxToTime, timeToPx, wheelZoomFactor } from "../../../../engine/core/timeWindow";
+import { TrackList, zoomViewport } from "./timelineModel";
 
 const TIMELINE_TOKENS = {
   bg: "--bg-sunken",
@@ -17,8 +18,6 @@ const TIMELINE_TOKENS = {
   warning: "--warning",
   danger: "--danger",
 } as const;
-
-const ZOOM_PER_PX = 1.0015;
 
 const CLICK_SLOP_PX = 3;
 
@@ -149,11 +148,12 @@ describe("viewport: wheel zoom", () => {
     settle(r);
     r.tl.setViewport({ start: 20, end: 60, followLive: false });
     const x = 300;
-    const t = xToTime(r.tl.viewport, x, W);
+    const t = pxToTime(x, r.tl.viewport, W);
     expect(r.tl.wheel({ x, deltaY: -240 })).toBe(true);
     const v = r.tl.viewport;
-    expect(v.end - v.start).toBeCloseTo(40 / Math.pow(ZOOM_PER_PX, 240), 9);
-    expect(xToTime(v, x, W)).toBeCloseTo(t, 6);
+    // The editor-wide wheel rate (ADR 0501): 240 px up zooms in by e^(0.002 x 240).
+    expect(v.end - v.start).toBeCloseTo(40 / Math.exp(0.002 * 240), 9);
+    expect(pxToTime(x, v, W)).toBeCloseTo(t, 6);
   });
 
   it("matches the model's zoomViewport exactly", () => {
@@ -161,7 +161,7 @@ describe("viewport: wheel zoom", () => {
     r.tl.setViewport({ start: 10, end: 90, followLive: false });
     const before = r.tl.viewport;
     r.tl.wheel({ x: 123, deltaY: -150 });
-    expect(r.tl.viewport).toEqual(zoomViewport(before, Math.pow(ZOOM_PER_PX, 150), xToTime(before, 123, W), 100));
+    expect(r.tl.viewport).toEqual(zoomViewport(before, wheelZoomFactor(-150), pxToTime(123, before, W), 100));
   });
 
   it("zooms out and clamps at the whole capture, and in at MIN_SPAN_S", () => {
@@ -274,7 +274,7 @@ describe("selection", () => {
     r.tl.setViewport({ start: 0, end: 100, followLive: false });
     r.tl.pointerDown({ x: 400, y: TRACK_Y, shiftKey: true });
     r.tl.pointerMove({ x: 240, y: TRACK_Y, shiftKey: true });
-    expect(r.tl.selection).toEqual({ start: xToTime(r.tl.viewport, 240, W), end: 50 });
+    expect(r.tl.selection).toEqual({ start: pxToTime(240, r.tl.viewport, W), end: 50 });
     r.tl.pointerMove({ x: 560, y: TRACK_Y, shiftKey: true });
     expect(r.tl.selection).toEqual({ start: 50, end: 70 });
     r.tl.pointerUp({ x: 560, y: TRACK_Y });
@@ -302,7 +302,7 @@ describe("selection", () => {
     r.tl.setSelection({ start: 25, end: 75 });
     r.f.step();
     expect(r.g.styles).toContain("c-soft");
-    expect(timeToX(r.tl.viewport, 25, W)).toBe(200);
+    expect(timeToPx(25, r.tl.viewport, W)).toBe(200);
   });
 });
 
@@ -703,7 +703,7 @@ describe("hover: track tooltips", () => {
     r.tl.hover({ x: W / 2, y: yOf.voices });
     expect(shown).toEqual([]); // nothing until the frame
     r.f.step();
-    const t = xToTime(r.tl.viewport, W / 2, W);
+    const t = pxToTime(W / 2, r.tl.viewport, W);
     expect(asked).toEqual([["voices", t]]);
     expect(shown).toEqual([`voices@${t.toFixed(1)}`]);
   });
@@ -724,7 +724,7 @@ describe("hover: track tooltips", () => {
     r.f.step();
     r.tl.hover(null);
     r.f.step();
-    expect(shown).toEqual([`cpu@${xToTime(r.tl.viewport, 100, W).toFixed(1)}`, null]);
+    expect(shown).toEqual([`cpu@${pxToTime(100, r.tl.viewport, W).toFixed(1)}`, null]);
   });
 
   it("dragging shows none, and a press hides what was shown", () => {
@@ -752,7 +752,7 @@ describe("hover: track tooltips", () => {
     for (let x = 0; x < 50; x++) r.tl.hover({ x, y: yOf.cpu });
     expect(r.f.requested - requested).toBe(1);
     r.f.step();
-    expect(asked).toEqual([["cpu", xToTime(r.tl.viewport, 49, W)]]);
+    expect(asked).toEqual([["cpu", pxToTime(49, r.tl.viewport, W)]]);
   });
 
   it("an idle leave (nothing shown) schedules nothing", () => {

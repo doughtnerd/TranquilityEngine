@@ -8,11 +8,16 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { colourNoteJson, readColourNote } from "../markColour";
-import { deepEqual } from "../deepEqual";
+import { formatProblem } from "../../core/formatHeader";
+import { registerImportSection } from "../../scene/importSettings";
+import { fnv1aUtf16, hex32 } from "../../core/hash";
+import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
+import { deepEqual } from "../../core/deepEqual";
+import { formatJson } from "../../core/jsonText";
 import { parseMeter } from "../meter";
 import { effectsToJson, parseEffects } from "../effects/catalogue";
-import { curveToJson, IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../lenientRead";
+import { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
+import { curveToJson, audioCurve } from "../lenientRead";
 import { loopBehaviourToJson, parseLoopBehaviour } from "../playlist/loopBehaviour";
 import { isLineKey } from "../localisation/lines/format";
 import { NOTE_NAME_PATTERN } from "./noteNames";
@@ -64,7 +69,6 @@ export const DEFAULT_PEAK_TARGET = -1;
 /** The name a marker type gets when none is given (exit, hit and entry have fixed names in the Studio). */
 export const MARKER_DEFAULT_NAMES: Record<MarkerType, string> = { note: "Marker", exit: "Exit", hit: "Hit point", cue: "cue", entry: "Entry" };
 
-const HEX_COLOUR = /^#[0-9a-fA-F]{6}$/;
 
 /** True for a derived-sample asset path. */
 export const isDerivedSamplePath = (path: string): boolean => path.toLowerCase().endsWith(SAMPLE_SUFFIX);
@@ -165,7 +169,7 @@ function parseMarker(raw: unknown, where: string, r: LenientReader, ids: IdScope
   }
   if (raw.color !== undefined) {
     if (type !== "note") r.problem(`${where}.color`, "only a note has a colour; dropped.");
-    else if ((Number.isInteger(raw.color) && (raw.color as number) >= 1 && (raw.color as number) <= 8) || (typeof raw.color === "string" && HEX_COLOUR.test(raw.color))) marker.color = raw.color as number | string;
+    else if (isSeriesColour(raw.color)) marker.color = raw.color;
     else r.problem(`${where}.color`, "must be a series index 1..8 or #rrggbb; dropped.");
   }
   const note = r.optStr(raw.note, `${where}.note`);
@@ -236,7 +240,7 @@ function parseSampleAutomation(raw: unknown, where: string, r: LenientReader): S
     if (out.length >= SAMPLE_LIMITS.automation) return void r.problem(w, `at most ${SAMPLE_LIMITS.automation} automation lanes; dropped.`);
     if (!isRecord(a)) return void r.problem(w, "automation must be an object; dropped.");
     if (typeof a.target !== "string" || !FX_TARGET.test(a.target)) return void r.problem(`${w}.target`, "must be fx:<effect id>:<parameter>; dropped.");
-    const curve = r.curve(a.curve, `${w}.curve`);
+    const curve = audioCurve(r, a.curve, `${w}.curve`);
     if (!curve || curve.length === 0) return void r.problem(`${w}.curve`, "needs keys; dropped.");
     if (a.input !== undefined && a.input !== "clipTime") r.problem(`${w}.input`, 'a sample\'s automation reads sample time; using "clipTime".');
     out.push({ id: ids.take(a.id, w, "a"), target: a.target as SampleAutomation["target"], input: "clipTime", curve, bypass: r.bool(a.bypass, `${w}.bypass`, false) });
@@ -519,7 +523,10 @@ export function parseDerivedSample(raw: unknown, path = "sample"): { sample: Der
   const r = new LenientReader(problems);
   const o: JsonRecord = isRecord(raw) ? raw : {};
   if (!isRecord(raw)) r.problem(path, "a derived sample must be a JSON object.");
-  else if (raw.format !== SAMPLE_FORMAT) r.problem(path, `format: expected "${SAMPLE_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
+  else {
+    const header = formatProblem(raw, SAMPLE_FORMAT, path);
+    if (header) problems.push(header);
+  }
   const source = r.str(o.source, `${path}.source`, "");
   if (source === "") r.problem(`${path}.source`, "names no audio file; it plays nothing.");
   let range: [number, number] | null = null;
@@ -541,6 +548,9 @@ export function derivedSampleToJson(a: DerivedSampleAsset): JsonRecord {
   if (a.lineage.pinnedHash) lineage.pinnedHash = a.lineage.pinnedHash;
   return { format: SAMPLE_FORMAT, source: a.source, range: a.range ? [a.range[0], a.range[1]] : null, lineage, sample: sampleEditsToJson(a.sample) };
 }
+
+/** A derived sample's file text (`formatJson`, ADR 0498, 0500): every writer of `*.sample.json` uses this. */
+export const formatDerivedSample = (a: DerivedSampleAsset): string => formatJson(derivedSampleToJson(a));
 
 // --- forks -----------------------------------------------------------------------------------------------------------
 
@@ -566,16 +576,6 @@ export function resolveSampleEdits(derived: DerivedSampleAsset, parentEdits: Sam
   return out as unknown as SampleEdits;
 }
 
-/** FNV-1a over a string's UTF-16 units, 32 bits, from `seed`. */
-function fnv1a(text: string, seed: number): number {
-  let h = seed >>> 0;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193) >>> 0;
-  }
-  return h >>> 0;
-}
-
 /**
  * A stable hash of a resolved sample block (64 bits as 16 hex digits, from its canonical JSON): a pinned fork stores it
  * at pin time, and "parent changed" compares it with the parent's current one. Equal edits hash equal whatever their
@@ -583,8 +583,8 @@ function fnv1a(text: string, seed: number): number {
  */
 export function sampleEditsHash(edits: SampleEdits): string {
   const text = JSON.stringify(sampleEditsToJson(edits));
-  const hex = (n: number) => n.toString(16).padStart(8, "0");
-  return hex(fnv1a(text, 0x811c9dc5)) + hex(fnv1a(text, 0x050c5d1f));
+  // UTF-16 units: a pinned fork stores this in its file (ADR 0475).
+  return hex32(fnv1aUtf16(text)) + hex32(fnv1aUtf16(text, 0x050c5d1f));
 }
 
 /** True when a pinned fork's parent changed since the pin (no stored hash counts as unchanged). */
@@ -605,3 +605,11 @@ export function forkSample(parent: string, source: string, parentEdits: SampleEd
     : { kind: "fork", parent, mode, pinnedHash: sampleEditsHash(parentEdits) };
   return { format: SAMPLE_FORMAT, source, range: null, lineage, sample: copy };
 }
+
+// The sidecar's `sample` section (ADR 0342, 0504).
+declare module "../../scene/importSettings" {
+  interface ImportSectionTypes {
+    sample: SampleEdits;
+  }
+}
+registerImportSection("sample", { parse: parseSampleEdits, toJson: sampleEditsToJson });

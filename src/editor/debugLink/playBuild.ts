@@ -19,7 +19,7 @@
 // C7 (plan §8): U3 fills it and wires it into `EditorDebugLink` (`servePlay`).
 import { signal, type ReadonlySignal } from "@preact/signals";
 import { h as el } from "preact";
-import type { Engine } from "../../engine/core/Engine";
+import type { Engine } from "../../engine/boot/Engine";
 import { DEFAULT_DEBUG_LINK_PORT } from "../../engine/debugLink/config";
 import { startBuildListener, type BuildListener, type ConnectedTool, type ToolAtTheDoor } from "../../engine/debugLink/host";
 import type { NetworkInterfaceAddress } from "../../engine/debugLink/pairing/address";

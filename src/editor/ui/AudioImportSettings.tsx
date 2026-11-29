@@ -1,6 +1,6 @@
 // An audio clip's import settings (ADR 0040): the core `audio` kind's `importSettings` (ADR 0143),
 // loaded the first time a clip is inspected. Its preview is the clip player (`AudioPreview`).
-import type { ImportSettingsViewProps } from "../sdk/contributions";
+import type { ImportSettingsViewProps } from "../contributions";
 import { AmbisonicBlock } from "./AmbisonicBlock";
 import "./assetInspector.css";
 

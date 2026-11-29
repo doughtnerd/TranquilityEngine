@@ -11,9 +11,9 @@
  * Plugins register services through their runtime context (`registerWorldService`). Other plugins reach
  * one through a typed key (`defineWorldService`, `worldService`) for optional coupling (ADR 0133).
  */
-import { layerGroups } from "../physics/layers";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "./GameObject";
 import { getComponentId, type ComponentClass } from "./registry";
+import { _worldOf } from "./worldHandles";
 import type { World } from "./World";
 import type { WorldHandle, WorldTag } from "./worlds";
 
@@ -54,7 +54,7 @@ export interface WorldRayInto {
 
 /** @internal What `raycastInto` may hit (ADR 0162, C14). The caller reuses one query object across calls. */
 export interface WorldRayQuery {
-  /** Which colliders can be hit: `rayGroupsFor(world, layers)`, computed when settings change; undefined: every layer. */
+  /** Which colliders can be hit: `layerTable(physics).queryGroups(layers)` (ADR 0464), computed when settings change; undefined: every layer. */
   groups: number | undefined;
   /** Colliders on these nodes are never hit (the source's subtree, the listener's node); tested inside the query. */
   excludeNodes: ReadonlySet<GameObject>;
@@ -317,23 +317,6 @@ export function raycastInto(world: World, out: WorldRayInto, origin: { x: number
 }
 
 /**
- * @internal The `WorldRayQuery.groups` mask for colliders on any of `layers` (physics layer names; none:
- * every layer), read from the World's physics settings, so it needs no running service. Compute it when
- * settings change, not per call. Throws on a layer the project doesn't define.
- */
-export function rayGroupsFor(world: World, layers?: readonly string[]): number | undefined {
-  if (!layers?.length) return undefined;
-  const map = layerGroups(world.settings.physics);
-  let membership = 0;
-  for (const l of layers) {
-    const g = map.get(l);
-    if (g === undefined) throw new Error(`rayGroupsFor: unknown physics layer "${l}".`);
-    membership |= g >>> 16;
-  }
-  return (0xffff << 16) | membership;
-}
-
-/**
  * @internal A Component attached (`World._addComponent`): start the services its type needs that aren't
  * running. Asynchronous while a service loads: the Component starts working once it has.
  */
@@ -383,12 +366,10 @@ export function defineWorldService<T>(id: string): WorldServiceKey<T> {
   return Object.freeze({ id });
 }
 
-let worldOfHandle: ((handle: WorldHandle) => World | null) | null = null;
 let currentWorld: (() => World | null) | null = null;
 
-/** @internal The World module wires these up, so this file needn't import it (it imports this one). */
-export function _setWorldServiceLookup(ofHandle: (handle: WorldHandle) => World | null, current: () => World | null): void {
-  worldOfHandle = ofHandle;
+/** @internal The World module says which World is current, so this file needn't import it (it imports this one). */
+export function _setWorldServiceLookup(current: () => World | null): void {
   currentWorld = current;
 }
 
@@ -403,7 +384,7 @@ export function worldService<T>(a: WorldServiceKey<T> | WorldHandle | null | und
   let world: World | null;
   if (b === undefined) world = currentWorld?.() ?? null;
   else if (!a) world = currentWorld?.() ?? null;
-  else world = isWorld(a) ? a : (worldOfHandle?.(a as WorldHandle) ?? null);
+  else world = isWorld(a) ? a : _worldOf(a as WorldHandle);
   return world ? ((_worldServiceOf(world, key.id) as T | null) ?? null) : null;
 }
 

@@ -11,11 +11,11 @@ import { loadScripts, replaceScripts } from "./scriptLoader";
 import { scriptId, scriptName, scriptTemplate, whyNotScriptName } from "./scriptTemplates";
 import { currentProject, openScene, sceneCamera, status } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder } from "./testing";
-import { askNewScript } from "./ui/NewScriptDialog";
+import { askNewScript } from "./newScriptRequest";
 import type { NodePath } from "./document";
 
 // What the user answers in the New Script dialog (a UI the tests don't render).
-vi.mock("./ui/NewScriptDialog", () => ({ askNewScript: vi.fn() }));
+vi.mock("./newScriptRequest", () => ({ askNewScript: vi.fn() }));
 
 describe("script names", () => {
   it("turn what's typed into a PascalCase name", () => {

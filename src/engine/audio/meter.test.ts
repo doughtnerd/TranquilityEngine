@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LenientReader } from "./lenientRead";
+import { LenientReader } from "../core/lenientRead";
 import { DEFAULT_METER, isMeter, meterParts, parseMeter } from "./meter";
 
 describe("meter", () => {

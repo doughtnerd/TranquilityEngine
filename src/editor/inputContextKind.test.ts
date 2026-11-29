@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Engine, GameObject, Input, InputContext, InputPlayers, button, defineActions, defineInputContext, type InputContextSpec } from "../engine";
 import { kindCreators } from "./assetKindHost";
 import { registeredKind } from "./assetKindLookup";
-import { inputDialog } from "./ui/dialogState";
+import { inputDialog } from "./dialogState";
 import { fieldChoicesFor, listedChoices, loadFieldChoices } from "./fieldChoices";
 import { useProjectAssets } from "./projects";
 import { editor, openAssetDocument } from "./sdk";

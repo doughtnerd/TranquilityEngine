@@ -24,10 +24,11 @@
 // copy by design (§4.2: a save and the live hand-off are the allocations) and is outside that check.
 import { describe, expect, it } from "vitest";
 import { createEventSink, type EventSink } from "./events";
+import { KEYFRAME_BUS_LANES } from "./keyframeLayout";
 import {
-  KEYFRAME_BUS_LANES, type KeyframeBus, type KeyframeEvent, type KeyframeMetered, type KeyframeMusic, type KeyframePayload, type KeyframeVoice,
+  type KeyframeBus, type KeyframeEvent, type KeyframeMetered, type KeyframeMusic, type KeyframePayload, type KeyframeVoice,
   keyframeBytes, encodeKeyframe,
-} from "./format";
+} from "./keyframeCodec";
 import { createRecorder, type EpochContext, type Recorder } from "./recorder";
 import { SAMPLE_RATE, liveHead, statusBytesWith, statusBytesWithVoices } from "./testSupport";
 import { LOUD_METERS, MAX_DUCK_RULES, MAX_LOUD_ENERGIES, STATUS_WORST_CASE_BYTES } from "../wire.generated";

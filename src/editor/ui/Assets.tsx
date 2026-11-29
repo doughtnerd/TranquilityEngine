@@ -1,8 +1,9 @@
 import { errorStatus } from "../messages";
+import { formatBytes } from "../../engine/core/byteSize";
 import { signal, type Signal } from "@preact/signals";
 import { createContext } from "preact";
 import { useContext } from "preact/hooks";
-import { Panel, usePanelValue } from "./panel/Panel";
+import { Panel, usePanelValue } from "../widgets/panel/Panel";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { addAssets, whyNotAddAssets } from "../addAssets";
 import { fileName, folderOf, parentFolder } from "../projectPath";
@@ -32,31 +33,30 @@ import {
   arrowSelection,
   assetAnchor,
   assetCursor,
-  boxSelection,
   clickSelection,
   AssetBrowserView,
   defaultAssetBrowser,
   lastAssetBrowser,
   renamingAsset,
   selectedAssets,
-  type Modifiers,
 } from "../assetSelection";
 import { previewAssets, select, selectAssets } from "../inspectorTarget";
+import { combineSelection, selectModeFor } from "../selectMode";
 import { installOsDrop } from "../osDrop";
 import { osDrag } from "../osDropController";
 import { newScript, scriptFolderFor } from "../newScript";
 import { assetTileSize, assetView } from "../preferences";
 import { joinPath, type EditorProject } from "../projects";
 import { currentProject, docVersion, openScene, sceneCamera, scriptsVersion, selection, status } from "../state";
-import { TileThumbnail } from "./AssetPreview";
+import { TileThumbnail } from "../assetPreview";
 import { PanelMenu } from "./PanelMenu";
-import type { MenuEntry } from "../menuBar";
-import { RenameField } from "./RenameField";
-import { TreeView, type TreeRow } from "./TreeView";
+import type { MenuEntry } from "../menuEntry";
+import { RenameField } from "../widgets/RenameField";
+import { TreeView, type TreeRow } from "../widgets/TreeView";
 import { studioAssetItems } from "../studioLaunch";
 import "./assets.css";
 import "./assetSlices.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /** A context menu item: a label, a shortcut, why it's unavailable, a submenu (the menu bar's shape). */
 type MenuItem = MenuEntry;
@@ -414,7 +414,7 @@ function AssetItems(props: { project: EditorProject; entries: string[]; selected
     const el = list.current!;
     el.focus();
     const before = selectedAssets.value.filter((x) => entries.includes(x));
-    const mods: Modifiers = { shift: e.shiftKey, toggle: toggleKey(e) };
+    const mode = selectModeFor(e);
     const x0 = e.clientX, y0 = e.clientY;
     startPointerDrag(e, {
       move: (m) => {
@@ -426,13 +426,13 @@ function AssetItems(props: { project: EditorProject; entries: string[]; selected
             return b.left < r.right && b.right > r.left && b.top < r.bottom && b.bottom > r.top;
           })
           .map((item) => item.dataset.entry!);
-        previewAssets(boxSelection(before, hits, mods)); // the Inspector follows once the box is let go
+        previewAssets(combineSelection(before, hits, mode)); // the Inspector follows once the box is let go
       },
       end: (how) => {
         box.value = null;
         if (how === "cancel") previewAssets(before);
         else if (how === "drop") selectAssets(selectedAssets.peek());
-        else if (!mods.shift && !mods.toggle) selectAssets([]); // a click on empty space
+        else if (mode === "replace") selectAssets([]); // a click on empty space
       },
     });
   };
@@ -486,8 +486,7 @@ function AssetItems(props: { project: EditorProject; entries: string[]; selected
   );
 }
 
-const formatSize = (bytes: number | undefined) =>
-  bytes === undefined ? "—" : bytes < 1024 ? `${bytes} B` : bytes < 1024 * 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+const formatSize = (bytes: number | undefined) => (bytes === undefined ? "—" : formatBytes(bytes));
 
 function AssetItem(props: { project: EditorProject; entry: string; entries: string[]; selected: boolean; showFolder: boolean }) {
   const { project, entry, entries, selected, showFolder } = props;

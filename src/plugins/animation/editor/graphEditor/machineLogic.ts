@@ -13,6 +13,7 @@ import { shapeLevel } from "../../../../engine/audio/playlist/fadeShapes";
 import { accept, refuse, type EditResult } from "../../../../editor/sdk";
 import { uniqueName } from "../../../../engine/core/uniqueName";
 import { addNode, nodeById, nodeTitle, reaches, withMachine, type Added } from "./graphEditLogic";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 /** Where a transition lives: a state's list (by name) or the machine's any-state list (null). */
 export type TransitionOwner = string | null;
@@ -219,7 +220,7 @@ export function moveTransition(graph: AnimGraph, machine: string, ref: Transitio
 
 /** A transition's condition (null: always). */
 export const setTransitionCondition = (graph: AnimGraph, machine: string, ref: TransitionRef, condition: Condition | null) =>
-  withTransition(graph, machine, ref, (t) => accept(JSON.stringify(t.if) === JSON.stringify(condition) ? t : { ...t, if: condition }));
+  withTransition(graph, machine, ref, (t) => accept(deepEqual(t.if, condition) ? t : { ...t, if: condition }));
 
 /** What `setTransition` may change. */
 export interface TransitionPatch {
@@ -293,7 +294,7 @@ export function setTransition(graph: AnimGraph, machine: string, ref: Transition
         next.interrupt = ir.length ? [...new Set(ir)] : "never";
       } else next.interrupt = ir;
     }
-    return accept(JSON.stringify(next) === JSON.stringify(t) ? t : next);
+    return accept(deepEqual(next, t) ? t : next);
   });
   const ids = renamed as [string, string] | null; // set inside the closure
   if ("refused" in r || !ids) return r;

@@ -563,11 +563,12 @@ export function lazyOnly(rules: readonly LazyOnlyRule[]): Plugin {
 /**
  * The audio capture codec (ADR 0171, 0172, 0230): everything in `capture/` but the service a game always has
  * (`capture.ts`, and ADR 0348's take service beside it: `take.ts`, the request tap `takeTap.ts`, the generator seam
- * `takeSeed.ts` and the mix-op origin `mixOpOrigin.ts`, all small and without the codec) and the keyframe row layout the
- * writers share (`keyframeLayout.ts`). The player loads it on the first `Audio.capture.start()` or take.
+ * `takeSeed.ts` and the mix-op origin `mixOpOrigin.ts`, all small and without the codec), the keyframe row layout the
+ * writers share (`keyframeLayout.ts`) and the name tables the service seeds (`nameTables.ts`, ADR 0524). The player loads
+ * it on the first `Audio.capture.start()` or take.
  */
 export const CAPTURE_CODEC: LazyOnlyRule = {
-  matches: (id) => /\/src\/plugins\/audio\/runtime\/capture\/(?!(?:capture|keyframeLayout|take|takeTap|takeSeed|mixOpOrigin)\.ts$)[^/]+\.ts$/.test(id),
+  matches: (id) => /\/src\/plugins\/audio\/runtime\/capture\/(?!(?:capture|keyframeLayout|nameTables|take|takeTap|takeSeed|mixOpOrigin)\.ts$)[^/]+\.ts$/.test(id),
   why: "the audio capture codec loads with Audio.capture.start(), by import() (ADR 0230)",
 };
 
@@ -677,7 +678,8 @@ export const UNWATCHED = ["**/src-tauri/**", "**/src-studio-tauri/**", "**/targe
  */
 export function componentViteConfig(): UserConfig {
   return {
-    plugins: [typescriptTranspile(), engineTypes()],
+    // uiRuntimeFiles: editor modules a story reaches (projectPackages through the session) import its virtual module.
+    plugins: [typescriptTranspile(), engineTypes(), uiRuntimeFiles()],
     server: { watch: { ignored: UNWATCHED } },
     worker: { format: "es", plugins: () => [typescriptTranspile()] },
     oxc: false,

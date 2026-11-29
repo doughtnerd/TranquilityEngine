@@ -27,7 +27,6 @@ import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
-import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
@@ -38,8 +37,8 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import type { DecalBatch, DecalBlend, DecalHost, DecalLook } from "../decals";
 import { requestSceneDepth, sceneDepth } from "./frameGraph";
 import { placeDecal } from "./layeredQuads";
+import { SharedLooks, type SharedLook } from "./sharedLooks";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
-import { pbr } from "./materials";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 
 /** The per-instance attributes beside Babylon's `matrix` and `instanceColor`: the box's inverse (rows 0..2), UV scale and offset, angle fade. */
@@ -240,16 +239,9 @@ export interface BabylonDecalDeps {
   warnOnce(key: string, message: string): void;
 }
 
-interface SharedLook {
-  material: Material | null;
-  dispose: (() => void) | null;
-  ready: boolean;
-  users: number;
-}
-
 /** @internal */
 export class BabylonDecals implements DecalHost {
-  private readonly looks = new Map<string, SharedLook>();
+  private readonly looks: SharedLooks;
   private readonly batches = new Set<BabylonDecalBatch>();
   /** While any batch has decals, every camera keeps a depth pass (ADR 0109); this releases it. */
   private releaseDepth: (() => void) | null = null;
@@ -257,7 +249,9 @@ export class BabylonDecals implements DecalHost {
   private standIn: BaseTexture | null = null;
   private readonly fallback = (): BaseTexture => (this.standIn ??= RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, this.deps.scene, false));
 
-  constructor(private readonly deps: BabylonDecalDeps) {}
+  constructor(private readonly deps: BabylonDecalDeps) {
+    this.looks = new SharedLooks(deps);
+  }
 
   createBatch(name: string, look: DecalLook): DecalBatch {
     const b = new BabylonDecalBatch(this, name, look);
@@ -284,60 +278,26 @@ export class BabylonDecals implements DecalHost {
   /** @internal The shared material for `look`, made (or retried, while its asset loads) now. */
   acquire(look: DecalLook): { key: string; look: SharedLook } {
     const key = `${look.material}|${look.texture}|${look.blend}`;
-    let shared = this.looks.get(key);
-    if (!shared) {
-      shared = { material: null, dispose: null, ready: false, users: 0 };
-      this.looks.set(key, shared);
-    }
-    shared.users++;
-    this.build(shared, look);
+    const fallback = this.fallback;
+    const shared = this.looks.acquire(key, {
+      asset: look.material,
+      texture: look.texture,
+      name: look.material ? `decal:${look.material}:${look.blend}` : `decal:${look.texture || "plain"}:${look.blend}`,
+      missing: { key: `decal-material|${look.material}`, message: `decal material "${look.material}" couldn't be loaded; the decal doesn't draw.` },
+      adapt: (m) => asDecalMaterial(m, look.blend, fallback),
+      configure: (m) => asDecalMaterial(m, look.blend, fallback),
+    });
     return { key, look: shared };
   }
 
-  /** Build a look's material if it isn't yet. */
-  build(shared: SharedLook, look: DecalLook): void {
-    if (shared.material) return;
-    if (look.material) {
-      const copy = this.deps.materials.copy(look.material, `decal:${look.material}:${look.blend}`);
-      if (!copy) {
-        if (!this.deps.materials.loading()) this.deps.warnOnce(`decal-material|${look.material}`, `decal material "${look.material}" couldn't be loaded; the decal doesn't draw.`);
-        return;
-      }
-      asDecalMaterial(copy.material, look.blend, this.fallback);
-      shared.material = copy.material;
-      shared.dispose = () => copy.dispose();
-      shared.ready = true;
-      return;
-    }
-    const m = pbr(`decal:${look.texture || "plain"}:${look.blend}`, this.deps.scene);
-    m.metallic = 0;
-    m.roughness = 1;
-    m.useAlphaFromAlbedoTexture = true;
-    asDecalMaterial(m, look.blend, this.fallback);
-    shared.material = m;
-    let gone = false;
-    shared.dispose = () => {
-      gone = true;
-      m.dispose(false, false);
-    };
-    shared.ready = !look.texture;
-    if (look.texture) {
-      const apply = (t: Texture | null): void => {
-        if (!t || gone) return;
-        t.hasAlpha = true;
-        m.albedoTexture = t;
-        shared.ready = true;
-      };
-      apply(this.deps.materials.texture(look.texture, "color", apply));
-    }
+  /** @internal Retry a look whose asset was loading, or whose texture wasn't on yet. */
+  refresh(key: string): void {
+    this.looks.refresh(key);
   }
 
   /** @internal */
   release(key: string): void {
-    const shared = this.looks.get(key);
-    if (!shared || --shared.users > 0) return;
-    shared.dispose?.();
-    this.looks.delete(key);
+    this.looks.release(key);
   }
 
   /** @internal */
@@ -348,8 +308,7 @@ export class BabylonDecals implements DecalHost {
 
   dispose(): void {
     for (const b of [...this.batches]) b.dispose();
-    for (const s of this.looks.values()) s.dispose?.();
-    this.looks.clear();
+    this.looks.dispose();
     this.releaseDepth?.();
     this.releaseDepth = null;
     this.standIn?.dispose();
@@ -425,7 +384,7 @@ class BabylonDecalBatch implements DecalBatch {
       }
       mesh.thinInstanceCount = count;
       for (const kind of ["matrix", "instanceColor", ATTR.r0, ATTR.r1, ATTR.r2, ATTR.uv, ATTR.ang]) mesh.thinInstanceBufferUpdated(kind);
-      this.owner.build(this.shared, this.look);
+      this.owner.refresh(this.key);
       if (this.shared.material && mesh.material !== this.shared.material) mesh.material = this.shared.material;
       mesh.setEnabled(this.visible && count > 0 && !!this.shared.material);
     }

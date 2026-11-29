@@ -17,8 +17,8 @@ import { lodMemberTypes } from "../render/visibility/lodMember";
 import { makeView } from "../render/visibility/views";
 import type { VisibilityView } from "../render/visibility/types";
 import { loadMeshes, type ModelMesh } from "../scene/models";
-import { memoryLodCache, setLodHost } from "../scene/lod/cache";
-import { generateLods } from "../scene/lod/generate";
+import { memoryLodCache, setLodHost } from "../models/lod/cache";
+import { generateLods } from "../models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../scene/lod/types";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 

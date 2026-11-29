@@ -44,6 +44,7 @@ import type { Curve } from "../../core/curve";
 import { generatorIsEndless, generatorParamSpec, generatorSpec } from "../generators/catalogue";
 import type { GeneratorBody } from "../generators/types";
 import type { Automation, ChangeHow, Entry, PlaylistBody, Track } from "./types";
+import { instanceParameters } from "./instanceParameters";
 
 export type PlaylistLintCode =
   | "noTempoSource" | "tempoClash" | "overlappingSyncLoops" | "allWeightsZero" | "unboundLoop" | "unboundParameter" | "unknownLabel"
@@ -247,12 +248,7 @@ export function lintPlaylist(body: PlaylistBody, ctx: LintContext = {}): Playlis
  */
 function lintSecondInputs(root: PlaylistBody, ctx: LintContext, add: (code: PlaylistLintCode, where: string, message: string) => void): void {
   const join = (where: string, key: string) => (where ? `${where}.${key}` : key);
-  const locals = new Map<string, ParameterDef>();
-  const collect = (b: PlaylistBody) => {
-    for (const p of b.parameters) if (!locals.has(p.name)) locals.set(p.name, p);
-    for (const e of b.entries) if (e.kind === "embedded") collect(e.embedded);
-  };
-  collect(root);
+  const locals = instanceParameters(root);
   const globals = ctx.globalParameters?.();
   const check = (by: CurveBy | undefined, target: string, time: boolean, where: string, owner: string) => {
     if (!by) return;

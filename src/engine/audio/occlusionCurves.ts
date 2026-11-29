@@ -15,11 +15,13 @@
  *   property (the dry gain or the cutoff); a curve absent leaves that property to the materials (ADR 0347 behaviour).
  *   The materials still decide how much each obstacle blocks; the curves map the total to sound.
  * - Lenient parse, never throws: a bad curve is dropped with a problem, keys outside 0..1 or the value range are
- *   clamped with one problem per curve.
+ *   clamped with one problem per curve, and a curve keeps at most `CURVE_KEY_LIMIT` keys (the core's; ADR 0469).
  *
  * Pure; no plugin, no DOM.
  */
-import { curveToJson, evalCurve, parseCurve, type Curve, type CurveKey } from "../core/curve";
+import { curveToJson, evalCurve, type Curve, type CurveKey } from "../core/curve";
+import { LenientReader } from "../core/lenientRead";
+import { audioCurve } from "./lenientRead";
 
 /** The curves; each optional. */
 export interface OcclusionCurves {
@@ -67,7 +69,7 @@ export function occlusionCutoffHz(curves: OcclusionCurves | undefined, blocked: 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
 /** Keys moved into x 0..1 and the curve's value range; whether anything moved. */
-function clampKeys(keys: CurveKey[], [lo, hi]: readonly [number, number]): { keys: CurveKey[]; moved: boolean } {
+function clampKeys(keys: Curve,[lo, hi]: readonly [number, number]): { keys: CurveKey[]; moved: boolean } {
   let moved = false;
   const out = keys.map((k): CurveKey => {
     const x = clamp(k[0], 0, 1), y = clamp(k[1], lo, hi);
@@ -90,13 +92,14 @@ export function parseOcclusionCurves(raw: unknown, key: string, problems: string
     return undefined;
   }
   const out: OcclusionCurves = {};
+  const r = new LenientReader(problems);
   for (const name of Object.keys(raw)) {
     if (!(OCCLUSION_CURVES as readonly string[]).includes(name)) problems.push(`${key}.${name}: unknown curve (volume or lowpass); ignored.`);
   }
   for (const name of OCCLUSION_CURVES) {
     if (raw[name] === undefined) continue;
     const where = `${key}.${name}`;
-    const keys = parseCurve(raw[name], where, problems);
+    const keys = audioCurve(r, raw[name], where); // at most `CURVE_KEY_LIMIT` keys, the core's (ADR 0469)
     if (!keys) continue;
     if (keys.length === 0) {
       problems.push(`${where}: a curve needs at least one key; ignored.`);

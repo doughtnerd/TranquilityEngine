@@ -1,9 +1,11 @@
 // Action set assets in the editor (ADR 0433): the `*.actions.json` format as an asset kind reads it, the edits the
 // Input dialog's set view makes (each a new value, so one history step), and the networking estimate it shows. The
 // format's problems are the engine's own (`actionSetProblems`), so the editor says what the boot would log.
+import { formatJson } from "../engine/core/jsonText";
 import { actionSetProblems, type ActionSetFile, type ActionSetFileAction } from "../engine/input/actionAssets";
 import type { ActionKind } from "../engine/input/actions";
-import type { AssetFormat, AssetProblem } from "./sdk/contributions";
+import type { AssetFormat, AssetProblem } from "./contributions";
+import { JOINED, uniqueName } from "../engine/core/uniqueName";
 
 export const ACTION_KINDS: readonly ActionKind[] = ["button", "axis", "vec2", "vec3"];
 
@@ -27,7 +29,7 @@ export function parseActionSet(raw: unknown, path: string): { value: ActionSetFi
   return { value, problems: actionSetProblems(raw).map((p) => ({ message: p.field ? `${p.field}: ${p.message}` : p.message })) };
 }
 
-export const formatActionSet = (spec: ActionSetFile): string => `${JSON.stringify(spec, null, 2)}\n`;
+export const formatActionSet = (spec: ActionSetFile): string => formatJson(spec);
 
 export const actionSetFormat: AssetFormat<ActionSetFile> = { parse: parseActionSet, format: formatActionSet, empty: newActionSet, writeDelay: 300 };
 
@@ -44,9 +46,7 @@ export function defaultKey(id: string): string {
 
 /** `base`, or `base2`, `base3`… : the first name no action of the set has. */
 export function freeActionName(spec: ActionSetFile, base = "action"): string {
-  const taken = new Set(spec.actions.map((a) => a.name));
-  if (!taken.has(base)) return base;
-  for (let n = 2; ; n++) if (!taken.has(`${base}${n}`)) return `${base}${n}`;
+  return uniqueName(base, spec.actions.map((a) => a.name), JOINED);
 }
 
 const ID = /^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)+$/;

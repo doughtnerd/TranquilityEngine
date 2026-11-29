@@ -5,7 +5,7 @@
  * Contract stub written by the coordinator before wave 1 (docs/plans/2026-11-lod-occlusion-plan.md, "Contracts");
  * only the coordinator edits it.
  */
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import type { ModelMesh } from "../../scene/models";
 
 /** A level byte meaning "not drawn because LOD culled it". */

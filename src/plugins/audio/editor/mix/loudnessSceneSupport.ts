@@ -4,9 +4,11 @@
 import { LoudnessHub } from "../../runtime/mix/loudnessHub";
 import { LoudnessTrackModel } from "../../runtime/mix/loudnessTrackModel";
 import { LOUD_OUTPUT_TAP, readStatus } from "../../runtime/wire.generated";
-import {
-  KeyframeMeteredFlag, NO_NAME, RecordType, assembleCapture, readCaptureKeyframe, type CaptureRecordInit, type KeyframeMetered, type KeyframePayload,
-} from "../../runtime/capture/format";
+import { KeyframeMeteredFlag, NO_NAME } from "../../runtime/capture/keyframeLayout";
+import type { KeyframeMetered, KeyframePayload } from "../../runtime/capture/keyframeCodec";
+import { readCaptureKeyframe } from "../../runtime/capture/keyframeByName";
+import { assembleCapture, type CaptureRecordInit } from "../../runtime/capture/assemble";
+import { RecordType } from "../../runtime/capture/format";
 import { EMPTY_KEYFRAME_PAYLOAD, SAMPLE_HEADER, SAMPLE_META, SAMPLE_RATE, statusBytesWith } from "../../runtime/capture/testSupport";
 
 export const MUSIC_SLOT = 1;

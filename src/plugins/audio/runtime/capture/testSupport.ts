@@ -1,11 +1,10 @@
 // @internal Tests only (Rc1 and its leaves L-Rc1a, L-Rc1c; Rc1b, Rc5, Rc6 may reuse it): a capture holding every record
-// type, built with `format.ts`'s writers. Never imported by runtime code.
+// type, built with `assemble.ts`'s writers. Never imported by runtime code.
 import { makeStatusBlock } from "../core/statusFixtures";
 import { STATUS_BUFFER_BYTES, writeStatus, type StatusBlock } from "../wire.generated";
-import {
-  NAME_TABLES, RecordType, assembleCapture, encodeKeyframe, keyframeBytes, type CaptureHeaderInit, type CaptureMetaInit, type CaptureRecordInit, type KeyframePayload,
-  type NameTable,
-} from "./format";
+import { encodeKeyframe, keyframeBytes, type KeyframePayload } from "./keyframeCodec";
+import { assembleCapture, type CaptureRecordInit } from "./assemble";
+import { NAME_TABLES, RecordType, type CaptureHeaderInit, type CaptureMetaInit, type NameTable } from "./format";
 import { CaptureNames, type CaptureNameEntry } from "./names";
 import type { Recorder, RecorderOptions } from "./recorder";
 import type { SaveEnv } from "./save";

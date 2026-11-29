@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { RecentProjects } from "../../recentProjectList";
-import { createToastQueue } from "../undoToastModel";
+import { createToastQueue } from "../../widgets/undoToastModel";
 import { openedWhen, removeFromList, searchRows, splitLatest } from "./appProjectsLogic";
 
 const rows = [

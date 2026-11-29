@@ -10,11 +10,11 @@
 // (the editor serves the same files, `collectUIRuntimeFiles`), so both make the same code. What the renderer
 // imports from the engine's own modules stays in the player: an import of its `myco-ui-host.js` entry.
 import type * as Esbuild from "esbuild-wasm";
-import { importSites, rewriteImports, typescript } from "../editor/moduleImports";
-import type { EsbuildApi } from "../editor/packages";
-import { PackageResolver, join, type PackageFiles } from "../editor/packageResolver";
-import { folderOf } from "../editor/projectPath";
-import { relativeSpecifier } from "../export/format";
+import { importSites, rewriteImports, typescript } from "./moduleImports";
+import type { EsbuildApi } from "./packages";
+import { PackageResolver, join, type PackageFiles } from "./packageResolver";
+import { folderOf } from "../engine/core/projectPath";
+import { relativeSpecifier } from "./buildLayout";
 import { compilerOptions, SCRIPT_EMIT } from "../scriptCompiler.mjs";
 import { BUILTIN_UI_COMPONENTS } from "./builtinUI";
 import { ENGINE_SOURCE_DIR, UI_HOST_FILE, UI_HTML_SOURCE, UI_REACTIVITY_SOURCE, UI_RENDERER_SOURCE, UI_RUNTIME_SPECIFIERS } from "./uiModules";

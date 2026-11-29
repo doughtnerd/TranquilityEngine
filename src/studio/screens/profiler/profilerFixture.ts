@@ -4,7 +4,9 @@
 // limit), impacts (one stolen), a missing dialogue file, Music ducked from 4 s to 7 s, a Speed parameter, a marker, a
 // music transition, and the Forest package loaded from 1.2 s to 9 s (the clip arena and the memory track). Never
 // imported by the screen's code.
-import { EventKind, RecordType, assembleCapture, encodeKeyframe, keyframeBytes, type CaptureRecordInit, type CaptureReplayOf, type KeyframeBus, type KeyframePayload } from "../../../plugins/audio/runtime/capture/format";
+import { encodeKeyframe, keyframeBytes, type KeyframeBus, type KeyframePayload } from "../../../plugins/audio/runtime/capture/keyframeCodec";
+import { assembleCapture, type CaptureRecordInit } from "../../../plugins/audio/runtime/capture/assemble";
+import { EventKind, RecordType, type CaptureReplayOf } from "../../../plugins/audio/runtime/capture/format";
 import { EMPTY_KEYFRAME_PAYLOAD, SAMPLE_HEADER, SAMPLE_META, SAMPLE_RATE, statusBytesWith } from "../../../plugins/audio/runtime/capture/testSupport";
 
 /** Frames per STATUS block (6 quanta of 128). */

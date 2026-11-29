@@ -190,7 +190,8 @@ export function skinnedGltf(options: SkinnedGltfOptions = {}): string {
     ],
     accessors: b.accessors,
     bufferViews: b.views,
-    buffers: [{ uri: `data:application/octet-stream;base64,${Buffer.from(b.bytes()).toString("base64")}`, byteLength: b.bytes().length }],
+    // btoa, not Node's Buffer: stories build this fixture in a browser too.
+    buffers: [{ uri: `data:application/octet-stream;base64,${btoa(Array.from(b.bytes(), (x) => String.fromCharCode(x)).join(""))}`, byteLength: b.bytes().length }],
   };
   return JSON.stringify(json);
 }

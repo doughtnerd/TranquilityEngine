@@ -118,7 +118,7 @@ describe("the Studio's asset kinds", () => {
       expect(read).toEqual({ value: parseGenerator(JSON.parse(COIN)).generator, problems: [] });
       expect(g.format(read.value)).toBe(COIN);
       expect(g.parse(JSON.parse(g.format(g.empty())), "x.generator.json").problems).toEqual([]);
-      expect(g.parse({ kind: "blip" }, "x.generator.json").problems).toEqual([{ message: 'x.generator.json: format: expected "myco.generator@1"; reading it anyway.' }]);
+      expect(g.parse({ kind: "blip" }, "x.generator.json").problems).toEqual([{ message: 'x.generator.json: format: missing "format"; expected "myco.generator@1". Reading it as "myco.generator@1".' }]);
     });
 
     it("are named by playlists and baked samples' sidecars, and a move rewrites both", async () => {

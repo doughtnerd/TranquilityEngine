@@ -151,7 +151,7 @@ describe("exportDesktopProject (ADR 0406)", () => {
   const OUT = "C:\\Out\\desktop";
   const file = (fs: MemoryFileSystem, p: string) => fs.files.get(joinPath(OUT, p));
   /** project.json's exporter-only `build` settings (ADR 0041). */
-  const setBuild = (fs: MemoryFileSystem, build: Record<string, string>) => {
+  const setBuild = (fs: MemoryFileSystem, build: Record<string, unknown>) => {
     const at = joinPath(ROOT, "project.json");
     fs.files.set(at, JSON.stringify({ ...(JSON.parse(fs.files.get(at) as string) as object), build }));
   };
@@ -192,6 +192,14 @@ describe("exportDesktopProject (ADR 0406)", () => {
     setBuild(fs, { icon: "images/ground.jpg" });
     const project = await folderProject(fs);
     await expect(exportDesktopProject(project, fs, OUT)).rejects.toThrow(/PNG or SVG/);
+    expect([...fs.files.keys()].some((k) => k.startsWith(OUT))).toBe(false);
+  });
+
+  it("refuses an icon that isn't a path with the Project panel's message, not a crash (ADR 0490)", async () => {
+    const fs = demoFolder();
+    setBuild(fs, { icon: 5 });
+    const project = await folderProject(fs);
+    await expect(exportDesktopProject(project, fs, OUT)).rejects.toThrow(/build\.icon "5": The icon must be a square PNG or SVG file\./);
     expect([...fs.files.keys()].some((k) => k.startsWith(OUT))).toBe(false);
   });
 

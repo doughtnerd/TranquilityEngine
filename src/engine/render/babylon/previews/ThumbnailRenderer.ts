@@ -22,7 +22,7 @@ import { aimCamera, ensureCanvasSize, readGraph, readMaterial, renderFrame, uses
 import { PreviewStage } from "./previewStage";
 import { ThumbnailScenes, type ThumbnailOptions, type ThumbnailScene } from "./thumbnailScenes";
 
-export { frameView, seededRandom } from "../../thumbnailMath";
+export { frameView } from "../../thumbnailMath";
 export type { ThumbnailKind, ThumbnailPreview } from "../../previewTypes";
 export type { ThumbnailOptions } from "./thumbnailScenes";
 
@@ -51,7 +51,7 @@ export class ThumbnailRenderer implements ThumbnailRendererApi {
   lost = false;
 
   /** A renderer on its own offscreen engine (WebGPU where there is, else WebGL2). Rejects if no engine starts. */
-  static async create(size = THUMBNAIL_SIZE, options: ThumbnailOptions = {}): Promise<ThumbnailRenderer> {
+  static async create(size = THUMBNAIL_SIZE, options: ThumbnailOptions): Promise<ThumbnailRenderer> {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = size;
     const stage = new PreviewStage(canvas, { scene: "none" });
@@ -62,8 +62,8 @@ export class ThumbnailRenderer implements ThumbnailRendererApi {
   /** A renderer on `stage` (up, with no scene of its own), which it then owns (disposes); `size` is the thumbnails' pixels. */
   private constructor(
     private readonly stage: PreviewStage,
-    readonly size: number = THUMBNAIL_SIZE,
-    options: ThumbnailOptions = {},
+    readonly size: number,
+    options: ThumbnailOptions,
   ) {
     this.engine = stage.engine!;
     this.scenes = new ThumbnailScenes(this.engine, size, options);

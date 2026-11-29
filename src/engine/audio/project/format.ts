@@ -8,12 +8,14 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../core/formatHeader";
 import { isMarkColour } from "../markColour";
 import type { Curve, CurveKey } from "../../core/curve";
 import { effectsToJson, parseEffects as parseEffectChain } from "../effects/catalogue";
 import type { Effect } from "../effects/types";
 import { parseParameters } from "../parameters";
-import { audioCurve } from "../audioCurveLimit";
+import { LenientReader } from "../../core/lenientRead";
+import { audioCurve } from "../lenientRead";
 import { curveByProblem, curveByToJson, parseCurveBy } from "../curveBy";
 import { BUILTIN_MATERIALS } from "../occlusionMaterials";
 import { sameMaterial } from "../audioSection";
@@ -33,6 +35,8 @@ import {
   AUDIO_PROJECT_FORMAT, type AudioEngineSettings, type AudioProject, type AudioProjectParse, type Bus, type ConditionOp,
   type DuckingRule, type MixAutomation, type Return, type Send, type Snapshot, type SnapshotCondition, type SnapshotStart, type Vca,
 } from "./types";
+import { deepEqual } from "../../core/deepEqual";
+import { NUMBERED, uniqueName } from "../../core/uniqueName";
 
 /** Moved to the runtime's views (`runtimeView.ts`); re-exported for the Studio's mix edits. */
 export { reverbSendOf, vcaOffsetDb } from "./runtimeView";
@@ -75,19 +79,15 @@ export const CONDITION_OPS: readonly ConditionOp[] = ["lt", "le", "eq", "ne", "g
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-/** A number clamped to `[min, max]` (a problem when clamped); absent is `fallback`; anything else is `fallback` plus a problem. */
-function ranged(raw: unknown, where: string, [min, max]: readonly [number, number], fallback: number, problems: string[], whole = false): number {
-  if (raw === undefined) return fallback;
-  if (!isNum(raw)) {
-    problems.push(`${where}: must be a number from ${min} to ${max}; using ${fallback}.`);
-    return fallback;
-  }
-  const v = whole ? Math.round(raw) : raw;
-  const clamped = Math.min(max, Math.max(min, v));
-  if (clamped !== v) problems.push(`${where}: ${raw} is outside ${round2(min)}..${round2(max)}; using ${round2(clamped)}.`);
-  return clamped;
-}
-const round2 = (x: number): number => Math.round(x * 100) / 100;
+/**
+ * A number in `[min, max]` (`whole`: a whole number), read by the one number rule (`LenientReader.num`, ADR 0469):
+ * clamped, then a fraction rounded, each with a problem; absent is `fallback`; anything else is `fallback` plus a problem.
+ */
+const ranged = (raw: unknown, where: string, [min, max]: readonly [number, number], fallback: number, problems: string[], whole = false): number =>
+  new LenientReader(problems).num(raw, where, fallback, min, max, { whole, ranged: true });
+
+/** An automation curve: at least one key (else null, silently) and at most the core's `CURVE_KEY_LIMIT`. */
+const automationCurve = (raw: unknown, where: string, problems: string[]): Curve | null => audioCurve(new LenientReader(problems), raw, where, { minKeys: 1 });
 
 function bool(raw: unknown, where: string, fallback: boolean, problems: string[]): boolean {
   if (raw === undefined) return fallback;
@@ -185,10 +185,7 @@ function parseDialogueSettings(raw: unknown, problems: string[]): AudioEngineSet
 
 /** The first `fxN` not in `taken`. */
 export function freeEffectId(taken: ReadonlySet<string> | readonly string[]): string {
-  const has = (id: string) => (Array.isArray(taken) ? (taken as readonly string[]).includes(id) : (taken as ReadonlySet<string>).has(id));
-  let n = 1;
-  while (has(`fx${n}`)) n++;
-  return `fx${n}`;
+  return uniqueName("fx", taken, NUMBERED);
 }
 
 /** A bus's or return's insert chain: the catalogue's parse at the bus level (ADR 0345), at most `effectsPerOwner`. */
@@ -203,7 +200,8 @@ export function parseAudioProject(raw: unknown, options: AudioParseOptions = {})
   const warnings: string[] = [];
   if (raw === undefined) return { project: defaultAudioProject(), problems, warnings };
   if (!isRecord(raw)) return { project: defaultAudioProject(), problems: ["audio.json must hold an object; using the default mix."], warnings };
-  if (raw.format !== AUDIO_PROJECT_FORMAT) problems.push(`format: expected "${AUDIO_PROJECT_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${AUDIO_PROJECT_FORMAT}.`);
+  const header = formatProblem(raw, AUDIO_PROJECT_FORMAT, "audio.json");
+  if (header) problems.push(header);
   const project = defaultAudioProject();
   project.settings = parseEngineSettings(raw.settings, options, problems);
   project.parameters = parseParameters(raw.parameters, "parameters", problems);
@@ -387,12 +385,12 @@ function parseAutomation(raw: unknown, project: AudioProject, problems: string[]
       if (!id || !name || target.split(":").length !== 3) return void problems.push(`${where}: target "${target}" must be fx:<effect id>:<param>; dropped.`);
       if (!owner.effects.some((e) => e.id === id)) return void problems.push(`${where}: ${owner.name} has no effect "${id}"; dropped.`);
     } else if (target !== "volume") return void problems.push(`${where}: target must be "volume", "send:<return>" or "fx:<effect>:<param>"; dropped.`);
-    const curve = audioCurve(a.curve, `${where}.curve`, problems);
+    const curve = automationCurve(a.curve, `${where}.curve`, problems);
     if (!curve) return void problems.push(`${where}: the curve has no keys; dropped.`);
     const lane: MixAutomation = { on: owner.name, target: target as MixAutomation["target"], parameter: a.parameter, curve, bypass: bool(a.bypass, `${where}.bypass`, false, problems) };
     // ADR 0362 §5: a second global parameter; bus lanes are keyed on a parameter, so no rate.
     const problem = (w: string, m: string) => void problems.push(`${w}: ${m}`);
-    const by = parseCurveBy(a.by, `${where}.by`, { time: false }, (c, w) => audioCurve(c, w, problems), problem);
+    const by = parseCurveBy(a.by, `${where}.by`, { time: false }, (c, w) => automationCurve(c, w, problems), problem);
     if (by) {
       const why = by.input === a.parameter ? "the second input is the lane's own parameter; dropped" : curveByProblem(by, project.parameters.find((p) => p.name === by.input), { time: false });
       if (why) problem(`${where}.by`, why.endsWith("dropped") ? `${why}.` : `${why}; dropped.`);
@@ -555,7 +553,7 @@ function parseLoudness(raw: unknown, problems: string[]): AudioProject["loudness
 // --- write ------------------------------------------------------------------------------------------------------------
 
 /**
- * `project` as `audio.json`'s JSON value (`JSON.stringify(v, null, 2)` for the file). Engine settings at their default
+ * `project` as `audio.json`'s JSON value (the editor's `audioProjectText` writes the file). Engine settings at their default
  * are left out, and so are built-in occlusion materials left as they ship (the parse re-adds both); everything else is
  * written, so `parseAudioProject(audioProjectToJson(p)).project` equals `p`.
  */
@@ -605,7 +603,7 @@ function settingsToJson(s: AudioEngineSettings): Record<string, unknown> {
   for (const [k, v] of Object.entries(pruned)) {
     if (v === undefined) continue;
     const d = k === "occlusion" ? defaultPruned : defaults[k];
-    if (JSON.stringify(v) !== JSON.stringify(d)) out[k] = structuredClone(v);
+    if (!deepEqual(v, d)) out[k] = structuredClone(v);
   }
   return out;
 }

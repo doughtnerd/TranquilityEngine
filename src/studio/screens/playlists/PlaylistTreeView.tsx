@@ -4,15 +4,15 @@
 // multi-select bar, and drag to move or nest (before / into / after, checked by `treeDrop.ts` while dragging). The empty
 // state offers New playlist, New folder and, with no samples yet, Samples. A view over props; the panel wires actions.
 import { useMemo, useRef, useState } from "preact/hooks";
-import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { MoveToDialog } from "../../../editor/ui/MoveToDialog";
-import { TreeView, renameRow, type TreeRow } from "../../../editor/ui/TreeView";
+import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
+import { TreeView, renameRow, type TreeRow } from "../../../editor/widgets/TreeView";
 import { Icon } from "../../components/Icon";
 import { TypeBadge } from "../../components/TypeBadge";
 import { findNode, folderKey, searchTree, type PlaylistNode } from "./playlistTree";
 import { dropZone, type DragSource, type DropPlan, type DropTarget, type DropZone } from "./treeDrop";
 import { COLLAPSE_GLYPH, Glyph } from "./glyphs";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 
 export interface TreeActions {
   open(node: PlaylistNode): void;

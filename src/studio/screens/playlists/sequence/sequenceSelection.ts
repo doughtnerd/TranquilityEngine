@@ -4,6 +4,7 @@
 import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { ownerOf, type AutomationOwner } from "./automationEdits";
 import { allClips, clipLength, type SourceOf } from "./sequenceModel";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 export interface PointSelection {
   readonly owner: AutomationOwner;
@@ -50,7 +51,7 @@ export const selectMarker = (sel: SeqSelection, id: string): SeqSelection => ({ 
 
 /** Points of a lane: alone selects, Shift adds or removes. */
 export function clickPoint(sel: SeqSelection, owner: AutomationOwner, automation: string, key: number, mod: Modifiers = {}): SeqSelection {
-  const same = sel.points && sel.points.automation === automation && JSON.stringify(sel.points.owner) === JSON.stringify(owner);
+  const same = sel.points && sel.points.automation === automation && deepEqual(sel.points.owner, owner);
   let keys: number[];
   if ((mod.shift || mod.ctrl) && same) keys = sel.points!.keys.includes(key) ? sel.points!.keys.filter((k) => k !== key) : [...sel.points!.keys, key];
   else if (same && sel.points!.keys.includes(key)) keys = [...sel.points!.keys];

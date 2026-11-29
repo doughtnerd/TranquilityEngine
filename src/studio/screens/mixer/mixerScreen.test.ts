@@ -204,4 +204,28 @@ describe("the Mixer session", () => {
     s.toggleSolo("Music");
     expect(f.reports.at(-1)).toMatch(/Solo needs/);
   });
+
+  it("sends a test value to the runtime as the game would: a label for a state, a number otherwise, the default on reset", () => {
+    const value = signal(mixerFixture());
+    const sent: [string, number | string][] = [];
+    const s = createMixerSession({ doc: { value, readOnly: false, edit: (next) => void (value.value = next) }, confirm: async () => true, toast: () => {}, report: () => {}, setParameter: (n, v) => void sent.push([n, v]) });
+    s.setTestValue("gameState", 2);
+    s.setTestValue("gameState", 1.6);
+    s.setTestValue("gameState", 9);
+    s.setTestValue("gameState", null);
+    s.setTestValue("inCombat", 1);
+    s.setTestValue("depth", 12);
+    s.setTestValue("health", null);
+    s.setTestValue("unknown", 3);
+    expect(sent).toEqual([
+      ["gameState", "Cutscene"],
+      ["gameState", "Cutscene"],
+      ["gameState", "Playing"],
+      ["gameState", "Playing"],
+      ["inCombat", "true"],
+      ["depth", 12],
+      ["health", 100],
+    ]);
+    s.dispose();
+  });
 });

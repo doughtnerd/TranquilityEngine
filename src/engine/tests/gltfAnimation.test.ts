@@ -3,9 +3,10 @@
 // `fixtures/gltf/skinnedGltf.ts`. Tolerances: 1e-5 on floats the import computes (float32 storage, quaternion maths).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets } from "../index";
-import { decodeBakedModel } from "../scene/bakedModel";
+import { decodeBakedModel } from "../models/bakedModel";
 import { defaultImportSettings, parseImportSettings } from "../scene/importSettings";
-import { bakeModelFile, loadModel, loadModelSubAsset, modelSubAssetKinds, modelSubAssets } from "../scene/models";
+import { loadModel } from "../scene/models";
+import { bakeModelFile, loadModelSubAsset, modelSubAssetKinds, modelSubAssets } from "../models";
 import type { BoneTrack, CurveTrack, QuatTrack, Track } from "../animation/tracks";
 import { skinnedGltf } from "./fixtures/gltf/skinnedGltf";
 import { boneMapGuesser, setBoneMapGuesser } from "../animation/import/boneMapGuess";

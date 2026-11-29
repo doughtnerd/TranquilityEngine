@@ -29,12 +29,12 @@ import { loadMeshes, meshesIfLoaded } from "../../../scene/models";
 import { CURRENT_FORMAT_VERSION, SCENE_FORMAT, type SceneFile } from "../../../scene/SceneLoader";
 import { World } from "../../../core/World";
 import type { ProjectSettings, ProjectSettingsInput } from "../../../core/settings";
-import { instantiateDocument, instantiateNodes } from "../../../editor";
 import { MeshRenderer, ParticleSystem } from "../../components";
-import { BabylonRenderer, loadPluginFeatures } from "../BabylonRenderer";
+import { BabylonRenderer } from "../BabylonRenderer";
+import { loadPluginFeatures } from "../featureSet";
 import { EffectPlayer, EffectResources, libraryEffectHost } from "../effectPlayer";
 import { frameView, type Bounds } from "../../thumbnailMath";
-import type { PosedPreviewSpec, ThumbnailKind } from "../../previewTypes";
+import type { PosedPreviewSpec, SceneInstantiator, ThumbnailKind } from "../../previewTypes";
 import type { GraphShared } from "../graphMaterial";
 import { environmentKind } from "../lighting";
 import { meshOf, pbr } from "../materials";
@@ -87,6 +87,8 @@ export interface ThumbnailScene {
 
 /** What to build thumbnails with; tests pass a headless engine and switch the studio room off. */
 export interface ThumbnailOptions {
+  /** Puts prefab and scene files' nodes into the headless Worlds (the editor runtime's instantiation, ADR 0505). */
+  scenes: SceneInstantiator;
   /** The studio environment reflections (default on). */
   studio?: boolean;
   /** Longest wait, in ms, for a scene's shaders and textures before drawing it anyway (default: a few seconds per kind). */
@@ -114,14 +116,16 @@ export class ThumbnailScenes {
   private studioOk = false;
   private readonly readyTimeout: number | undefined;
   private readonly settings: () => ProjectSettingsInput | ProjectSettings;
+  private readonly scenes: SceneInstantiator;
   private disposed = false;
 
   /** `size` is the thumbnails' pixels (what time-based shader graphs see as their resolution until drawn). */
   constructor(
     private readonly engine: AbstractEngine,
     private readonly size: number,
-    options: ThumbnailOptions = {},
+    options: ThumbnailOptions,
   ) {
+    this.scenes = options.scenes;
     this.readyTimeout = options.readyTimeout;
     this.settings = options.settings ?? (() => World.active?.settings ?? {});
     this.host = createPreviewScene(engine);
@@ -414,9 +418,9 @@ export class ThumbnailScenes {
     try {
       if (stepped) {
         // A posed preview's nodes run as in a game (Animators start and evaluate): not an edit-mode scene, whose components stay inactive.
-        World._runIn(world, () => instantiateNodes(world, file, world.root, path, { onProblem: () => undefined }));
+        World._runIn(world, () => this.scenes.nodes(world, file, path));
       } else {
-        const root = World._runIn(world, () => instantiateDocument(world, file, path, { onProblem: () => undefined }));
+        const root = World._runIn(world, () => this.scenes.document(world, file, path));
         world.setEditMode(root.entity, false);
       }
       const renderer = BabylonRenderer.forThumbnail(this.engine, world.settings, await loadPluginFeatures(world), { studio: this.studioOk ? this.studio : null });

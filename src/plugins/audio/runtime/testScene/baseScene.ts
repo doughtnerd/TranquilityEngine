@@ -14,7 +14,7 @@
  */
 import { importBaseScene, type BaseSceneImport } from "../../../../engine/audio/spatial/baseScene";
 import { Assets } from "../../../../engine/scene/Assets";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { SceneManager } from "../../../../engine/scene/SceneManager";
 
 /** Where the imported part of a base scene is served from while it loads (not a project path). */

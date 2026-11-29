@@ -7,7 +7,7 @@
  */
 import { Component } from "../../../engine/core/Component";
 import { component, field } from "../../../engine/core/registry";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 
 @component("engine.AudioOccluder")
 export class AudioOccluder extends Component {

@@ -5,6 +5,9 @@
 import type { UILength } from "./components";
 import type { TextMeasureRequest } from "./uiCoreTypes";
 import { linearLength } from "./document/cssMath";
+import type { UIRect } from "./draw/contract";
+
+export type { UIRect } from "./draw/contract";
 
 /**
  * Canvas CSS pixels per UI pixel for a screen canvas, like Unity's Canvas Scaler in "scale with
@@ -69,13 +72,6 @@ export function uiLimit(v: UILength | null | undefined): number | `${number}%` |
   return l === "auto" ? undefined : l;
 }
 
-/** A rectangle in a canvas's UI pixels. */
-export interface UIRect {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}
 
 /** The overlap of two rectangles (zero-sized, at the nearer edge, when they don't overlap); `a` when `b` is null. */
 export function intersectRect(a: UIRect, b: UIRect | null): UIRect {
@@ -90,12 +86,15 @@ export function inRect(x: number, y: number, r: UIRect | null): boolean {
   return !r || (x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height);
 }
 
+/** The Node fallback's width of a character, in em (no font to measure with). */
+export const ESTIMATED_CHAR_EM = 0.55;
+
 /**
  * The Node fallback: 0.55 em per character, greedy wrapping to `maxWidth` at spaces (`wrap: "word"`,
  * a longer word overflows) or at any character (`"anywhere"`); `"none"` breaks only at line breaks.
  */
 export function estimateText(req: TextMeasureRequest): { width: number; height: number } {
-  const charW = 0.55 * req.fontSize;
+  const charW = ESTIMATED_CHAR_EM * req.fontSize;
   const lineH = req.fontSize * req.lineHeight;
   const maxWidth = req.wrap === "none" ? Infinity : req.maxWidth;
   const anywhere = req.wrap === "anywhere";

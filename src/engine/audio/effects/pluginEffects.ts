@@ -25,7 +25,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { isFiniteNumber, isRecord } from "../lenientRead";
+import { isFiniteNumber, isRecord } from "../../core/lenientRead";
 import { EFFECT_LEVELS, isPluginEffectType } from "./catalogue";
 import type { EffectLevel, EffectParamSpec, EffectPluginInfo, PluginAudio, PluginEffectDecl, PluginEffectModule } from "./types";
 

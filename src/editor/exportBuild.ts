@@ -6,17 +6,18 @@
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { fileSystemFolder, writeWebBuild, type FileSource } from "../export/buildWriter";
 import { browserTranscoder } from "../export/imagesBrowser";
-import { NO_AUDIO_CACHE, type AudioCacheStore } from "../export/audio";
 import { DECODER_WASM_URL, createAudioDecoder } from "../export/audioDecode";
 import { createBrowserAudioEncoder } from "../export/audioEncoderBrowser";
 import { joinPath } from "./projectPaths";
+import { projectAudioCache } from "./projectAudioCache";
 import NOTICES from "../../THIRD_PARTY_NOTICES.md?raw";
-import { bakeModelFile } from "../engine/scene/models";
+import { bakeModelFile } from "../engine/models";
 import { editorUIRuntimeSource, packageSourceFor } from "./projectPackages";
 import { ExportError, isOutputInsideProject, planWebBuild, type BuildOptions, type WebBuildPlan } from "../export/webBuild";
 import { jsonFiles, uiFiles, type EditorProject } from "./projects";
 import { DEFAULT_DEBUG_LINK_PORT } from "../engine/debugLink/config";
 import { DEBUG_LISTENER_CRATES, DEBUG_MULTICAST_PLUGIN, DEFAULT_ICON_SVG, ICON_SOURCES, desktopProjectFiles, desktopReadme, type BuildSettings } from "../export/desktop";
+import { buildSettingsProblems } from "../engine/core/buildSettings";
 // ADR 0335: exported games' gamepad module is the editor shell's, copied verbatim (as the command line's exporter does).
 import GAMEPAD_MODULE from "../../src-tauri/src/gamepad.rs?raw";
 
@@ -85,8 +86,11 @@ export function exportProjectBuild(project: EditorProject, fs: FileSystem, out: 
  */
 export async function exportDesktopProject(project: EditorProject, fs: FileSystem, out: string, progress?: (done: number, total: number) => void, options: BuildOptions = {}): Promise<WebBuildPlan> {
   const settings = project.settings as typeof project.settings & { build?: BuildSettings };
-  const icon = settings.build?.icon?.replace(/^\.?\//, "");
-  if (icon && !/\.(png|svg)$/i.test(icon)) throw new ExportError(`project.json's build.icon "${icon}" must be a square PNG or SVG.`);
+  // ADR 0446, 0490: the icon rule the Project panel and the command line's exporter use; an empty one means the default.
+  const written: unknown = settings.build?.icon;
+  const icon = typeof written === "string" ? written.replace(/^\.?\//, "") : undefined;
+  const bad = written !== undefined && icon !== "" ? buildSettingsProblems({ icon: written }).find((p) => p.field === "build.icon") : undefined;
+  if (bad) throw new ExportError(`project.json's build.icon "${String(written)}": ${bad.message}`);
   const iconSource = icon ? await projectFiles(project).read(icon).catch(() => { throw new ExportError(`project.json's build.icon "${icon}" isn't in the project.`); }) : DEFAULT_ICON_SVG;
   const plan = await writeBuild(project, fs, out, "desktop", progress, options);
   const folder = fileSystemFolder(fs, out);
@@ -162,7 +166,7 @@ async function writeBuild(project: EditorProject, fs: FileSystem, out: string, t
     transcode: browserTranscoder,
     bake: bakeModelFile,
     // ADR 0351: audio converted in Web Workers (at most two at once, ADR 0359 §3), cached in the project's .myco/cache/audio/ when it is a folder.
-    audio: { encoder, decode: createAudioDecoder(() => fetchBytes(DECODER_WASM_URL.href)), cache: projectCache(project) },
+    audio: { encoder, decode: createAudioDecoder(() => fetchBytes(DECODER_WASM_URL.href)), cache: projectAudioCache(project) },
     // ADR 0359 §6: every game ships the third-party notices.
     notices: NOTICES,
     log: (line) => console.warn(`[myco] ${line}`),
@@ -170,19 +174,3 @@ async function writeBuild(project: EditorProject, fs: FileSystem, out: string, t
   }).finally(() => encoder.close());
 }
 
-/** The audio cache in the project folder (paths relative to it); none for a project without a folder. */
-function projectCache(project: EditorProject): AudioCacheStore {
-  const fs = project.fileSystem, root = project.root;
-  if (!fs || !root) return NO_AUDIO_CACHE;
-  return {
-    read: (path) => fs.readBinary(joinPath(root, path)).catch(() => null),
-    write: async (path, bytes) => {
-      const dir = path.split("/").slice(0, -1);
-      for (let i = 1; i <= dir.length; i++) {
-        const at = joinPath(root, dir.slice(0, i).join("/"));
-        if (!(await fs.exists(at))) await fs.mkdir(at);
-      }
-      await fs.writeBinary(joinPath(root, path), bytes);
-    },
-  };
-}

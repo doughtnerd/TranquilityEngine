@@ -3,7 +3,7 @@
 import { CreateBoxVertexData } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { describe, expect, it } from "vitest";
 import { Assets } from "../index";
-import { decodeBakedModel, encodeBakedModel } from "../scene/bakedModel";
+import { decodeBakedModel, encodeBakedModel } from "../models/bakedModel";
 import { formatImportSettings, parseImportSettings, type ModelFacing } from "../scene/importSettings";
 import { loadMeshes, loadModel, type ModelMesh } from "../scene/models";
 

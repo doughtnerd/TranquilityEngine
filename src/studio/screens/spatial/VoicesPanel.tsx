@@ -3,7 +3,7 @@
 // (HRTF, panned, ambisonic bed, 2D), its occlusion and Doppler, read from the test scene player while the scene plays,
 // then the base game scene's own sounds (marked "base"; read-only, so a click doesn't select them). Each of the scene's
 // rows plays it solo or mutes it. A click selects.
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { Icon } from "../../components/Icon";
 import type { VoiceTableRow } from "./voicesTable";
 

@@ -22,7 +22,7 @@
  *
  * Pure (the plugin effect registry is module state, set by the audio plugin and the player); no plugin, no DOM.
  */
-import { IdScope, isFiniteNumber, isRecord, LenientReader } from "../lenientRead";
+import { IdScope, isFiniteNumber, isRecord, LenientReader } from "../../core/lenientRead";
 import {
   EFFECT_TYPES,
   type BuiltinEffectType, type Effect, type EffectLevel, type EffectParamSpec, type EffectSpec, type EffectType, type PluginEffectDecl, type PluginEffectType,

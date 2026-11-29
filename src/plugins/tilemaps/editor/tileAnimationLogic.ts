@@ -4,6 +4,7 @@
 // shows. Durations are seconds, > 0. Removing the last frame removes the animation (the field is left out), and the
 // default start, "together", is left out too. `TilesetInspector.tsx` draws it; each change is one tileset edit.
 import type { TileAnimation, TileFrameDef } from "../runtime/tileset";
+import { assetRefTarget } from "../../../editor/sdk";
 
 /** An edit's result: the tile's next `animation` (undefined: the field is removed), or why it was refused. */
 export type AnimationEdit = { animation: TileAnimation | undefined } | { problem: string };
@@ -13,7 +14,7 @@ export const DEFAULT_FRAME_DURATION = 0.1;
 
 /** The image a sprite reference draws from: `asset:images/water.png#water_0` and `images/water.png` are `images/water.png`. */
 export function spriteImage(sprite: string): string {
-  const ref = sprite.replace(/^asset:/, "");
+  const ref = assetRefTarget(sprite);
   const hash = ref.indexOf("#");
   return hash >= 0 ? ref.slice(0, hash) : ref;
 }
@@ -87,18 +88,3 @@ export function setStart(animation: TileAnimation | undefined, start: "together"
   return { animation: animationOf(framesOf(animation), start) };
 }
 
-/** One loop's length in seconds (0 without frames). */
-export const loopDuration = (animation: TileAnimation | undefined) => (animation?.frames ?? []).reduce((sum, f) => sum + f.duration, 0);
-
-/** The frame showing `seconds` into the animation, looping; -1 without frames. */
-export function frameAt(animation: TileAnimation | undefined, seconds: number): number {
-  const frames = animation?.frames ?? [];
-  const loop = loopDuration(animation);
-  if (frames.length === 0 || !(loop > 0)) return frames.length ? 0 : -1;
-  let t = ((seconds % loop) + loop) % loop;
-  for (let i = 0; i < frames.length; i++) {
-    if (t < frames[i].duration) return i;
-    t -= frames[i].duration;
-  }
-  return frames.length - 1;
-}

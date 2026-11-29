@@ -14,6 +14,9 @@
  * or the selection redraws from the cache. Colours come only from theme tokens, read once per theme change.
  */
 
+import { pickStep } from "../../../../engine/core/rulerStep";
+import { clock } from "../../../../engine/core/timeText";
+import { pxToTime, timeToPx, wheelZoomFactor } from "../../../../engine/core/timeWindow";
 import { theme, type ThemeTokens } from "../../../../editor/sdk";
 import {
   clampViewport,
@@ -23,8 +26,6 @@ import {
   extendMinMaxPyramid,
   followLiveViewport,
   panViewport,
-  timeToX,
-  xToTime,
   zoomViewport,
   type Buckets,
   type MinMaxPyramid,
@@ -166,8 +167,6 @@ export interface TimelineHover {
 export const RULER_HEIGHT = 18;
 /** Pointer travel (px) below which a track-area press is a click, not a pan. */
 const CLICK_SLOP_PX = 3;
-/** Zoom per wheel pixel: factor = ZOOM_PER_PX ** -deltaY, so one 100 px notch up zooms in by about 1.16. */
-const ZOOM_PER_PX = 1.0015;
 const RULER_STEPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 1800, 3600];
 const MIN_LABEL_PX = 80;
 const BAND_PAD = 2;
@@ -319,13 +318,15 @@ export class TimelineCanvas {
 
   // ---- input -------------------------------------------------------------------------------------------------------
 
-  /** Wheel zooms around the pointer's time; a horizontal delta pans. Returns true when the event was used. */
+  /**
+   * Wheel zooms around the pointer's time at the editor-wide rate (`wheelZoomFactor`, ADR 0501); a horizontal delta pans.
+   * A plain vertical wheel zooms here (ADR 0171's canvas binding), where the Studio's timelines need Ctrl/⌘. Returns true when used.
+   */
   wheel(e: TimelineWheel): boolean {
     const d = this.duration();
     let v = this.vp;
     if (e.deltaY) {
-      const factor = Math.pow(ZOOM_PER_PX, -e.deltaY);
-      v = zoomViewport(v, factor, xToTime(v, e.x, this.w), d);
+      v = zoomViewport(v, wheelZoomFactor(e.deltaY), pxToTime(e.x, v, this.w), d);
     }
     if (e.deltaX) v = panViewport(v, (e.deltaX / this.w) * (v.end - v.start), d);
     if (!e.deltaY && !e.deltaX) return false;
@@ -342,7 +343,7 @@ export class TimelineCanvas {
       this.moveCursorTo(e.x);
     } else if (e.shiftKey) {
       this.mode = "select";
-      this.anchorT = this.clampTime(xToTime(this.vp, e.x, this.w));
+      this.anchorT = this.clampTime(pxToTime(e.x, this.vp, this.w));
     } else {
       this.mode = "pending";
     }
@@ -353,7 +354,7 @@ export class TimelineCanvas {
     if (this.mode === "cursor") {
       this.moveCursorTo(e.x);
     } else if (this.mode === "select") {
-      const t = this.clampTime(xToTime(this.vp, e.x, this.w));
+      const t = this.clampTime(pxToTime(e.x, this.vp, this.w));
       this.setSelection({ start: this.anchorT, end: t });
       this.notifySelection();
     } else {
@@ -422,7 +423,7 @@ export class TimelineCanvas {
       return;
     }
     this.hoverShown = true;
-    this.opt.onHover?.({ trackId: track.id, t: this.clampTime(xToTime(this.vp, p.x, this.w)), x: p.x, y: p.y });
+    this.opt.onHover?.({ trackId: track.id, t: this.clampTime(pxToTime(p.x, this.vp, this.w)), x: p.x, y: p.y });
   }
 
   // ---- internals ---------------------------------------------------------------------------------------------------
@@ -448,7 +449,7 @@ export class TimelineCanvas {
   }
 
   private moveCursorTo(x: number): void {
-    const t = this.clampTime(xToTime(this.vp, x, this.w));
+    const t = this.clampTime(pxToTime(x, this.vp, this.w));
     this.setCursor(t);
     this.opt.onCursor?.(t);
   }
@@ -552,15 +553,15 @@ export class TimelineCanvas {
 
     const bottom = Math.max(y, RULER_HEIGHT);
     if (this.sel) {
-      const x0 = Math.max(0, timeToX(this.vp, this.sel.start, w));
-      const x1 = Math.min(w, timeToX(this.vp, this.sel.end, w));
+      const x0 = Math.max(0, timeToPx(this.sel.start, this.vp, w));
+      const x1 = Math.min(w, timeToPx(this.sel.end, this.vp, w));
       if (x1 > x0) {
         g.fillStyle = c.accentSoft;
         g.fillRect(x0, 0, x1 - x0, bottom);
       }
     }
     if (this.cur !== null) {
-      const x = timeToX(this.vp, this.cur, w);
+      const x = timeToPx(this.cur, this.vp, w);
       if (x >= 0 && x <= w) {
         g.fillStyle = c.accent;
         g.fillRect(Math.round(x), 0, 1, bottom);
@@ -576,11 +577,11 @@ export class TimelineCanvas {
     g.fillStyle = c.panel;
     g.fillRect(0, 0, w, RULER_HEIGHT);
     if (!(span > 0)) return;
-    const step = RULER_STEPS.find((s) => (s / span) * w >= MIN_LABEL_PX) ?? RULER_STEPS[RULER_STEPS.length - 1]!;
+    const step = pickStep(RULER_STEPS, span, w / MIN_LABEL_PX);
     g.fillStyle = c.muted;
     g.font = "10px system-ui, sans-serif";
     for (let t = Math.ceil(this.vp.start / step) * step; t < this.vp.end; t += step) {
-      const x = Math.round(timeToX(this.vp, t, w));
+      const x = Math.round(timeToPx(t, this.vp, w));
       g.fillRect(x, RULER_HEIGHT - 5, 1, 5);
       g.fillText(formatTime(t, step), x + 3, 10);
     }
@@ -627,9 +628,8 @@ export class TimelineCanvas {
 
 function formatTime(t: number, step: number): string {
   if (step >= 1) {
-    const m = Math.floor(t / 60);
-    const s = Math.round(t - m * 60);
-    return m > 0 ? `${m}:${String(s).padStart(2, "0")}` : `${s}s`;
+    const s = Math.round(t);
+    return Math.abs(s) >= 60 ? clock(s) : `${s}s`;
   }
   return `${(t * 1000).toFixed(step < 0.01 ? 1 : 0)}ms`;
 }

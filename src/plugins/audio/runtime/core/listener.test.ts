@@ -1,7 +1,7 @@
 // ADR 0162 B5: LISTENER staging (architecture §3.5): the world to listener quaternion, the 0.001 rad threshold, snaps and the replay.
 import { describe, expect, it } from "vitest";
 import type { World } from "../../../../engine/core/World";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { ListenerStage, worldToListenerQuaternion } from "./listener";
 import { ListenerFrame, listenerSpaceDirection, type Vec3 } from "./spatial";
 

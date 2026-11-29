@@ -42,6 +42,7 @@ import { CHUNK_SIZE, flagsOf, parseChunkKey, tileIdOf } from "./format";
 import type { TileGrid } from "./grids";
 import { buildChunkMeshes, writeTileQuad, type ChunkMesh, type TileFrame } from "./mesh";
 import { Tilemap } from "./Tilemap";
+import { tileAnimationTiming, tileFrameAt, tileFrameRemaining, type TileAnimationTiming } from "./tileAnimation";
 import { tileAnchor, type TileDef, type Tileset } from "./tileset";
 
 /** @internal The world position (x, y) of the camera that draws the view, or null when there is none (ADR 0441 parallax). */
@@ -50,9 +51,8 @@ export type ViewPosition = (world: World) => readonly [number, number] | null;
 /** A tile's resolved frames (ADR 0437). */
 interface TileAnim {
   frames: TileFrame[];
-  /** Each frame's end time within one loop (seconds, increasing); the last is `total`. */
-  ends: number[];
-  total: number;
+  /** When each frame shows (ADR 0477). */
+  timing: TileAnimationTiming;
   random: boolean;
 }
 
@@ -274,7 +274,7 @@ export class TilemapRenderer implements BabylonFeature {
     const idOf = (n: number) => map._tileIdAt(li, n);
     const sortOffsetOf = (id: number) => ts?.tile(id)?.sortOffset ?? 0;
     const seed = map.variantSeed;
-    const offsetOf = (anim: TileAnim, i: number) => (anim.random && time !== null ? cellRandom(seed, cellX(i), cellY(i), ANIMATION_STREAM) * anim.total : 0);
+    const offsetOf = (anim: TileAnim, i: number) => (anim.random && time !== null ? cellRandom(seed, cellX(i), cellY(i), ANIMATION_STREAM) * anim.timing.total : 0);
     let random = false;
     const meshes = buildChunkMeshes(
       cells,
@@ -285,7 +285,7 @@ export class TilemapRenderer implements BabylonFeature {
         const look = this.look(entry, map, idOf(n));
         if (!look?.anim) return look?.base ?? null;
         if (look.anim.random) random = true;
-        return look.anim.frames[time === null ? 0 : frameAt(look.anim, time + offsetOf(look.anim, i))];
+        return look.anim.frames[time === null ? 0 : tileFrameAt(look.anim.timing, time + offsetOf(look.anim, i))];
       },
       (i, n) => {
         const id = idOf(n);
@@ -308,7 +308,7 @@ export class TilemapRenderer implements BabylonFeature {
         const anim = this.look(entry, map, idOf(tileIdOf(cells[i])))?.anim;
         if (!anim) continue;
         const offset = offsetOf(anim, i);
-        animated.push({ q, x: cellX(i), y: cellY(i), flags: flagsOf(cells[i]), anim, offset, frame: time === null ? 0 : frameAt(anim, time + offset) });
+        animated.push({ q, x: cellX(i), y: cellY(i), flags: flagsOf(cells[i]), anim, offset, frame: time === null ? 0 : tileFrameAt(anim.timing, time + offset) });
       }
       let sortPoint: [number, number] | null = null;
       if (ySorted) {
@@ -334,7 +334,7 @@ export class TilemapRenderer implements BabylonFeature {
       if (!be.animated.length) continue;
       let changed = false;
       for (const aq of be.animated) {
-        const f = frameAt(aq.anim, time + aq.offset);
+        const f = tileFrameAt(aq.anim.timing, time + aq.offset);
         if (f === aq.frame) continue;
         aq.frame = f;
         writeTileQuad(be.mesh.positions, be.mesh.uvs, aq.q, grid, aq.x, aq.y, aq.anim.frames[f], aq.flags);
@@ -376,17 +376,15 @@ export class TilemapRenderer implements BabylonFeature {
     let anim: TileAnim | null = null;
     if (def.animation) {
       const image = splitSpriteRef(def.sprite).path;
-      const frames: TileFrame[] = [], ends: number[] = [];
-      let total = 0;
+      const frames: TileFrame[] = [];
       for (const f of def.animation.frames) {
         let frame: TileFrame | null = null;
         if (splitSpriteRef(f.sprite).path !== image) warnOnce(`frame|${map.tileset}|${id}|${f.sprite}`, `${map.node.name}: tile ${id}'s animation frame ${f.sprite} isn't from its sprite's image ${image}; the tile's sprite is drawn instead.`);
         else frame = this.frame(entry, map, id, def, f.sprite);
         frames.push(frame ?? base);
-        total += f.duration;
-        ends.push(total);
       }
-      if (frames.length && total > 0) anim = { frames, ends, total, random: def.animation.start === "random" };
+      const timing = tileAnimationTiming(def.animation);
+      if (timing) anim = { frames, timing, random: def.animation.start === "random" };
     }
     const look = { base, anim };
     entry.looks.set(id, look);
@@ -435,23 +433,13 @@ function mapSpeed(map: Tilemap): number {
   return Number.isFinite(map.animationSpeed) ? map.animationSpeed : 0;
 }
 
-/** The frame an animation shows at loop time `t` (any real number; it loops). */
-function frameAt(anim: TileAnim, t: number): number {
-  const p = ((t % anim.total) + anim.total) % anim.total;
-  const ends = anim.ends;
-  for (let i = 0; i < ends.length; i++) if (p < ends[i]) return i;
-  return ends.length - 1;
-}
-
 /** The animation time after `time` at which one of a chunk's animated quads next changes frame (Infinity: none has frames to change). */
 function nextChange(ce: ChunkEntry, time: number): number {
   let next = Infinity;
   for (const be of ce.batches) {
     for (const aq of be.animated) {
       if (aq.anim.frames.length < 2) continue;
-      const t = time + aq.offset;
-      const p = ((t % aq.anim.total) + aq.anim.total) % aq.anim.total;
-      next = Math.min(next, time + (aq.anim.ends[frameAt(aq.anim, t)] - p));
+      next = Math.min(next, time + tileFrameRemaining(aq.anim.timing, time + aq.offset));
     }
   }
   return next;

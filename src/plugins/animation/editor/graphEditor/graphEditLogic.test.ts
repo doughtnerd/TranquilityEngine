@@ -6,7 +6,7 @@ import { emptyAnimGraph, formatAnimGraph, parseAnimGraph, type AnimGraph } from 
 import { compileAnimGraph } from "../../../../engine/animation/graphCompile";
 import { refusalOf, type EditResult } from "../../../../editor/sdk";
 import {
-  addChooserRow, addLayer, addNode, connect, disconnect, inputPins, moveChooserRow, moveNodes, removeNodes, renameNode, setChooserCondition, setChooserFallback, setLayer, setLinked, setNodeParam, setOutput, setSlot, whyNotConnect, type Added,
+  addChooserRow, addLayer, addNode, catalogueEntries, connect, disconnect, inputPins, moveChooserRow, moveNodes, nodeTitle, removeNodes, renameNode, setChooserCondition, setChooserFallback, setLayer, setLinked, setNodeParam, setOutput, setSlot, whyNotConnect, type Added,
 } from "./graphEditLogic";
 
 const ok = <T>(r: EditResult<T>): T => {
@@ -42,6 +42,12 @@ describe("pose nodes (T51)", () => {
     expect(b.id).toBe("clipPlayer2");
     expect(b.graph.output).toBe("clipPlayer");
     roundTrip(b.graph);
+  });
+
+  it("labels kinds by their words, keeping a dimension whole", () => {
+    const label = (kind: string) => catalogueEntries().find((e) => e.kind === kind)?.label;
+    expect([label("clipPlayer"), label("blendSpace1D"), label("blendSpace2D"), label("blend2")]).toEqual(["Clip Player", "Blend Space 1D", "Blend Space 2D", "Blend 2"]);
+    expect(nodeTitle(add(emptyAnimGraph(), "sources", "blendSpace1D").graph.nodes[0]!)).toBe("Blend Space 1D");
   });
 
   it("gives side-table kinds their tables, which round-trip", () => {
@@ -153,6 +159,10 @@ describe("pose nodes (T51)", () => {
     g = ok(setSlot(g, "slot2", { name: "UpperBody", group: "Actions" }));
     g = add(g, "slots", "linked").graph;
     expect(refusalOf(setLinked(g, "linked", { graph: "asset:graphs/me.animgraph.json" }, "graphs/me.animgraph.json"))).toMatch(/can't link itself/);
+    // Every written form of the reference names the graph itself (ADR 0472): the runtime reads `asset:./x` as `x`.
+    for (const graph of ["asset:./graphs/me.animgraph.json", "/graphs/me.animgraph.json", "graphs/me.animgraph.json"]) {
+      expect(refusalOf(setLinked(g, "linked", { graph }, "graphs/me.animgraph.json"))).toMatch(/can't link itself/);
+    }
     g = ok(setLinked(g, "linked", { name: "Weapon", graph: "asset:graphs/sword.animgraph.json" }, "graphs/me.animgraph.json"));
     g = ok(addLayer(g, "slot"));
     expect(refusalOf(setLayer(g, "Layer", { weightParameter: "grounded" }))).toMatch(/type mismatch/);

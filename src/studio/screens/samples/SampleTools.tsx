@@ -4,14 +4,15 @@
 // (Off / Loudness / Peak, Target, the gain and the clip warning), the Snap split button (the left half toggles it; the
 // caret picks the increment in the Time display's unit, a custom step, zero crossings) and the Time display menu with a
 // live example per format. Explanations live in tooltips (§1.3). Each change is one step.
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { LoudnessMeasure } from "../../../engine/audio/loudness/integrated";
 import type { SampleEdits, ValueSource } from "../../../engine/audio/sample/types";
 import type { DetectKind } from "../../../engine/audio/sample/detect/detect";
 import { meterParts } from "../../../engine/audio/meter";
-import { Chip } from "../../../editor/ui/Chip";
-import { ContextMenu, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { KitDialog } from "../../../editor/ui/KitDialog";
+import { Chip } from "../../../editor/widgets/Chip";
+import { ContextMenu, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { KitDialog } from "../../../editor/widgets/KitDialog";
 import { formatTime, TIME_FORMATS, type TimeContext, type TimeFormat } from "../../components/timeRulerModel";
 import { clipAfterGain, isNoteName, NORMALIZE_RANGES, normalizeGain, normalizeGainText, normalizeTargetText, setNormalize, setRoot, setTempo, type SampleEdit } from "./sampleEditing";
 import type { DetectOutcome } from "./sampleDetect";
@@ -217,7 +218,7 @@ export function RootPopover(props: { edits: SampleEdits; commit(r: SampleEdit): 
 
 // --- normalize -------------------------------------------------------------------------------------------------------
 
-const db = (v: number) => (Number.isFinite(v) ? v.toFixed(1).replace("-", "−") : "−∞");
+const db = (v: number) => formatDb(v, { ...NO_FLOOR, unit: "" });
 
 export function NormalizePopover(props: { edits: SampleEdits; measured: LoudnessMeasure | null; bextLoudness: number | null; commit(r: SampleEdit): void; disabled?: boolean }) {
   const n = props.edits.normalize;

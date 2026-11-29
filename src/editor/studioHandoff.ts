@@ -3,10 +3,8 @@
 // create or focus the `studio` window, then asks the Studio whether it is ready, sends `myco://studio-open
 // {id, request}` and waits for the Studio's answer. App-agnostic: the editor uses `linkToStudio`, the Studio page
 // `serveStudioOpen`. Messages are Tauri events (a `Bus`, so tests pass their own).
-import type { Bus } from "./launcher/handoff";
+import type { Bus } from "./eventBus";
 import type { StudioOpenRequest } from "./studioAssets";
-
-export type { Bus };
 
 export const STUDIO_EVENTS = {
   /** Editor → Studio: are you ready? */

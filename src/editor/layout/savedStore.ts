@@ -30,7 +30,7 @@ import {
   type SavedLayout,
 } from "./saved";
 import { layout } from "./store";
-import { panels } from "../sdk/contributions";
+import { panels } from "../contributions";
 import { registeredPanels } from "./registeredPanels";
 import { captureWindowBounds } from "./detached";
 

@@ -4,9 +4,11 @@
 // without its META section, a capture opened as a take. The recorder: ids, emitters, poses at 30 Hz changes only,
 // keyframes each second, the cap stops it with a message rather than dropping requests.
 import { describe, expect, it } from "vitest";
+import { CaptureError } from "./captureError";
+import { assembleCapture, encodeRecords, recordPayloadBytes, type CaptureRecordInit } from "./assemble";
 import {
-  CAPTURE_FLAG_TAKE, CAPTURE_FORMAT_MINOR, CAPTURE_HEADER_BYTES, CAPTURE_MAX_UNCOMPRESSED_BYTES, CAPTURE_RECORD_HEAD_BYTES, CaptureError, RecordType,
-  TAKE_MAX_UNCOMPRESSED_BYTES, assembleCapture, encodeRecords, readCaptureHeader, recordPayloadBytes, type CaptureMetaInit, type CaptureRecordInit, type IndexEntry,
+  CAPTURE_FLAG_TAKE, CAPTURE_FORMAT_MINOR, CAPTURE_HEADER_BYTES, CAPTURE_MAX_UNCOMPRESSED_BYTES, CAPTURE_RECORD_HEAD_BYTES,
+  RecordType, TAKE_MAX_UNCOMPRESSED_BYTES, readCaptureHeader, type CaptureMetaInit, type IndexEntry,
 } from "./format";
 import { decodeRecordAt, openCapture } from "./reader";
 import { assembleTakeFile, captureFileBytes, mergeRequests, type SaveTake } from "./save";

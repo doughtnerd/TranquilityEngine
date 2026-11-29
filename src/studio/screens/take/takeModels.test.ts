@@ -5,11 +5,11 @@
 import { describe, expect, it } from "vitest";
 import { TAKE_NOTES_LIMITS } from "../../../engine/audio/take/notes";
 import { Take } from "../../../engine/audio/take/reader";
-import { formatClock } from "../../components/replayControlsModel";
+import { timecode } from "../../../engine/core/timeText";
 import { addMarker, addRegion, deleteNote, editNote, moveNote, noteColourCss, setRegionSpan } from "./notesEdits";
 import { FIXTURE_DURATION, FIXTURE_NOTES, SURFACE_LABELS, fixtureTake } from "./takeFixture";
 import { NO_TAKES, TAKES_FOLDER, takeDeletion, takeEmptyCopy, takeFiles, takeMoves, takeTree, whyNotTakeFile } from "./takeFiles";
-import { busStrip, instanceParametersAt, mixerStripRows, parameterRows, playheadSummary, valueText } from "./takeInspectorModel";
+import { busStrip, globalValuesAt, instanceParametersAt, mixerStripRows, parameterRows, playheadSummary, stripSources, valuesAt, valueText } from "./takeInspectorModel";
 import { findInstance, labelSegments, laneValueAt, parameterText, pathLabel, pathTitle, playlistsInTake, takeInstances, takeTimeline } from "./takeTimeline";
 import { frameIndexAt, pictureStrip, visibleFrames } from "../../components/filmstripModel";
 
@@ -267,6 +267,29 @@ describe("the inspector's values", () => {
       expect(at({ runtime: 1, duck: 1, peak: 0.5 })).toBe(0);
       expect(at({ runtime: 1, duck: 0.5, peak: 0.5 })).toBeCloseTo(-6.02, 1);
     });
+
+    it("are sourced from the runtime's buses while it runs, else audio.json's, with the take's reading only at the playhead", () => {
+      const liveBus = { name: "Music", authored: 0.5, gains: live };
+      const authored = [{ name: "Music", volumeDb: -6 }, { name: "SFX", volumeDb: 0 }];
+      const readings = (name: string) => (name === "Music" ? { volume: 0.5, duckGain: 0.5, peak: 0.25 } : null);
+      expect(stripSources(true, [liveBus], authored, false, readings)).toEqual([{ name: "Music", authored: 0.5, live, recorded: null }]);
+      const paused = stripSources(false, [], authored, true, readings);
+      expect(paused.map((b) => b.name)).toEqual(["Music", "SFX"]);
+      expect(paused[0]).toMatchObject({ live: null, recorded });
+      expect(paused[0]!.authored).toBeCloseTo(0.501, 3);
+      expect(paused[1]).toMatchObject({ authored: 1, recorded: null });
+    });
+  });
+
+  it("reads the game's values for an instance (its own first, then the take's globals) and the globals' words", () => {
+    const tl = takeTimeline(take, labelsOf);
+    const engine = takeInstances(take).find((i) => i.path.endsWith("engine.playlist.json"))!;
+    const own = valuesAt(take, tl, 10, engine);
+    expect(own("Rpm")).toBe(instanceParametersAt(take, engine, 10).Rpm);
+    const global = tl.parameters.find((p) => p.path === null)!;
+    expect(valuesAt(take, tl, 10, null)(global.name)).toBe(laneValueAt(global, 10));
+    expect(valuesAt(take, tl, 10, null)("Nothing")).toBeNull();
+    expect(globalValuesAt(tl, 10)).toContainEqual({ name: global.name, text: parameterText(global, 10) });
   });
 });
 
@@ -295,10 +318,10 @@ describe("the take at the playhead (ADR 0408)", () => {
 
 describe("the replay clock", () => {
   it("writes take time as timecode, mm:ss.mmm (spec §3.14)", () => {
-    expect(formatClock(0)).toBe("00:00.000");
-    expect(formatClock(20.48)).toBe("00:20.480");
-    expect(formatClock(59.9996)).toBe("01:00.000");
-    expect(formatClock(65.25)).toBe("01:05.250");
-    expect(formatClock(-3)).toBe("00:00.000");
+    expect(timecode(0)).toBe("00:00.000");
+    expect(timecode(20.48)).toBe("00:20.480");
+    expect(timecode(59.9996)).toBe("01:00.000");
+    expect(timecode(65.25)).toBe("01:05.250");
+    expect(timecode(-3)).toBe("−00:03.000");
   });
 });

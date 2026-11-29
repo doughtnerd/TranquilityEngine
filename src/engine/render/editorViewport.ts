@@ -13,9 +13,9 @@
  * in-memory fake for tests (`fakeViewport.ts`). Both speak engine types only (ADR 0010): node ids live on `GameObject`s,
  * points are canvas CSS pixels (origin top-left), and nothing a renderer owns is ever handed out.
  */
-import type { GameObject } from "../scene/GameObject";
-import type { UICanvas, UIComponentType } from "../ui/components";
-import type { UICoreLike } from "../ui/uiCoreTypes";
+import type { GameObject } from "../core/GameObject";
+import type { Component } from "../core/Component";
+import type { UIViewportQueries } from "../ui/draw/contract";
 import type { Camera, ReflectionProbe } from "./components";
 import { LODGroup, SpriteRenderer } from "./components";
 import type { LocalPose } from "./gizmoMath";
@@ -100,8 +100,8 @@ export interface EditorGrid {
   divisions: number;
 }
 
-/** @internal The UI core queries the editor needs (ADR 0069, 0077, 0117). */
-export type ViewportUI = Pick<UICoreLike, "pickAll" | "pickCanvases" | "cornersOf">;
+/** @internal The UI core queries the editor needs (ADR 0069, 0077, 0117), through the draw contract (ADR 0505). */
+export type ViewportUI = UIViewportQueries<Component, Component>;
 
 /**
  * @internal The editor's viewport handle (ADR 0128). Setters keep their value until changed, from
@@ -175,12 +175,12 @@ export interface EditorViewport {
   pickOverlayHandle(x: number, y: number, radius?: number): string | null;
   /** Where each light icon is on the canvas. */
   lightIcons(): { node: GameObject; x: number; y: number }[];
-  /** UI elements under a canvas point, topmost first (world canvases hit with the view's ray). */
-  pickUI(x: number, y: number): UIComponentType[];
-  /** UI canvases a click at a canvas point selects, topmost first (ADR 0117). */
-  pickUICanvases(x: number, y: number): UICanvas[];
+  /** UI elements (their components) under a canvas point, topmost first (world canvases hit with the view's ray). */
+  pickUI(x: number, y: number): Component[];
+  /** UI canvases (their components) a click at a canvas point selects, topmost first (ADR 0117). */
+  pickUICanvases(x: number, y: number): Component[];
   /** A UI element's four corners on the canvas and its size in UI pixels, or null (not laid out, or behind the camera); `clip`: the drawn part's corners when an `overflow: hidden` ancestor clips it (ADR 0422). */
-  uiElementBox(c: UIComponentType): { points: [number, number][]; size: readonly [number, number]; clip?: [number, number][] | null } | null;
+  uiElementBox(c: Component): { points: [number, number][]; size: readonly [number, number]; clip?: [number, number][] | null } | null;
   /** Editor (ADR 0110): a reflection probe's current capture as a prefiltered `.env` file. Rejects until ready. */
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer>;
 }
@@ -472,17 +472,17 @@ export class ViewportHandle implements EditorViewport {
     return this.live()?.lightIcons() ?? [];
   }
 
-  pickUI(x: number, y: number): UIComponentType[] {
+  pickUI(x: number, y: number): Component[] {
     const ui = this.live()?.ui();
     return ui ? ui.pickAll(x, y, this.rayAt(x, y)) : [];
   }
 
-  pickUICanvases(x: number, y: number): UICanvas[] {
+  pickUICanvases(x: number, y: number): Component[] {
     const ui = this.live()?.ui();
     return ui ? ui.pickCanvases(x, y, this.rayAt(x, y)) : [];
   }
 
-  uiElementBox(c: UIComponentType): { points: [number, number][]; size: readonly [number, number]; clip: [number, number][] | null; layoutPoints: [number, number][] | null } | null {
+  uiElementBox(c: Component): { points: [number, number][]; size: readonly [number, number]; clip: [number, number][] | null; layoutPoints: [number, number][] | null } | null {
     const corners = this.live()?.ui()?.cornersOf(c);
     if (!corners) return null;
     const onCanvas = (points: number[][]): [number, number][] | null => {

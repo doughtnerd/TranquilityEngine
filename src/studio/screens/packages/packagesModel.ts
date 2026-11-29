@@ -12,9 +12,10 @@ import { AUDIO_PROJECT_FILE, type AudioProject } from "../../../engine/audio/pro
 import { isDerivedSamplePath } from "../../../engine/audio/sample/format";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { ProjectFileEdit } from "../../../editor/projectFileEdits";
-import type { EditResult } from "../../../editor/sdk/editResult";
-import { AUDIO_FILE } from "../../../export/audio";
+import type { EditResult } from "../../../editor/editResult";
+import { isAudioPath } from "../../../engine/audio/audioFiles";
 import { isRecord, mapObjects } from "../../jsonObjects";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** What `audio.json` holds of packages. */
 export type PackagesDoc = Pick<AudioProject, "packages" | "packaging">;
@@ -27,7 +28,7 @@ export type ContentKind = "sample" | "playlist" | "derived" | "other";
 export function contentKind(path: string): ContentKind {
   if (isPlaylistPath(path)) return "playlist";
   if (isDerivedSamplePath(path)) return "derived";
-  if (AUDIO_FILE.test(path)) return "sample";
+  if (isAudioPath(path)) return "sample";
   return "other";
 }
 
@@ -209,7 +210,7 @@ export function setShipsOn(p: AudioProject, name: string, platform: ImportPlatfo
     const next = ENCODING_PLATFORMS.filter((x) => (x === platform ? on : now.includes(x)));
     if (next.length === 0) return { refused: "a package ships on at least one platform (delete it instead)" };
     const platforms = next.length === ENCODING_PLATFORMS.length ? null : next;
-    return { next: JSON.stringify(platforms) === JSON.stringify(d.platforms) ? d : { ...d, platforms } };
+    return { next: deepEqual(platforms, d.platforms) ? d : { ...d, platforms } };
   });
 }
 

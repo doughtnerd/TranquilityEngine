@@ -23,7 +23,7 @@ import {
   whyNotSetId,
 } from "../../actionSetModel";
 import { unmappedActions, type MappedIn, type SetEntry } from "../../inputDialogModel";
-import { useDraftText } from "../draftText";
+import { useDraftText } from "../../widgets/draftText";
 
 export interface ActionSetViewProps {
   readonly entry: SetEntry;

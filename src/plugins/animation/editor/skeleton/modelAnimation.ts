@@ -3,7 +3,8 @@
 // `boneMap`), and skeleton profiles by reference. `useModelAnimation` loads the model when the card shows and again when
 // the project's files change (an Apply rewrites the sidecar, which loads the model afresh).
 import { useEffect, useState } from "preact/hooks";
-import { loadModel, type ModelAnimation } from "../../../../engine/scene/models";
+import { loadModel } from "../../../../engine/scene/models";
+import type { ModelAnimation } from "../../../../engine/models";
 import { Assets, normalizeAssetPath } from "../../../../engine/scene/Assets";
 import { parseSkeletonProfile, type SkeletonProfile } from "../../../../engine/animation/skeletonProfile";
 import { editor } from "../../../../editor/sdk";

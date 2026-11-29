@@ -6,7 +6,7 @@ import { GameBehavior, behavior, defineComponent, f32, field, i32, replicate } f
 import { World } from "../core/World";
 import { Replicated } from "../net/Replicated";
 import { ROTATION_TOLERANCE, bind, layoutOf, predictedPlan, type LayoutSpec } from "../net/replication/layout";
-import { GameObject } from "../scene/GameObject";
+import { GameObject } from "../core/GameObject";
 
 const Body = defineComponent("test.plan.Body", { vx: f32, hits: i32, other: f32 });
 replicate(Body, { predicted: ["hits", "vx"] }); // listed out of order: the plan follows the layout

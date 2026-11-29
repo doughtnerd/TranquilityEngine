@@ -1,7 +1,7 @@
 // `animation.Gather`'s warp sub-step (ADR 0372; T40t): each Animator's motion-warp requests (`../warp.ts`) as
 // `WARP_TARGET` commands for its graph instance, in world space (the character frame's space). Runs after the ik
 // sub-step, so the character frame it reads is this frame's.
-import { GameObject } from "../../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../../engine/core/GameObject";
 import type { AnimationFrame } from "../../stages/frame";
 import { WARP_CLEAR, WARP_TARGET } from "../../wasm/wire/rig";
 import { graphMeta } from "../graph/runtime";

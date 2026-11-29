@@ -5,7 +5,8 @@
 // (an event's references; the settings' bus automation). Every edit is a refused-or-next result (ADR 0307).
 import { isLabelled, parameterDefault, parameterRange, type LabelledParameter, type NumericParameter, type ParameterDef } from "../../engine/audio/parameters";
 import { uniqueName } from "../../engine/core/uniqueName";
-import { accept, refuse, type EditResult } from "./editResult";
+import { accept, refuse, type EditResult } from "../editResult";
+import { deepEqual } from "../../engine/core/deepEqual";
 
 export type ParameterKind = "numeric" | "labelled";
 
@@ -68,8 +69,6 @@ function withRange(p: NumericParameter, patch: ParameterRangePatch): NumericPara
   return { name: p.name, min, max, default: Math.min(max, Math.max(min, finite(patch.default) ?? p.default)), seekSpeed };
 }
 
-const same = (a: ParameterDef, b: ParameterDef): boolean => JSON.stringify(a) === JSON.stringify(b);
-
 export function parameterList<H>(holder: ParameterHolder<H>): ParameterList<H> {
   const missing = (name: string) => refuse(`no parameter named "${name}"`);
   /** Replace parameter `name` by `change(p)` (a string refuses); an equal parameter is no change. */
@@ -79,7 +78,7 @@ export function parameterList<H>(holder: ParameterHolder<H>): ParameterList<H> {
     if (!p) return missing(name);
     const next = change(p);
     if (typeof next === "string") return refuse(next);
-    return accept(same(next, p) ? h : holder.write(h, list.map((q) => (q === p ? next : q))));
+    return accept(deepEqual(next, p) ? h : holder.write(h, list.map((q) => (q === p ? next : q))));
   };
   return {
     limit: holder.limit,

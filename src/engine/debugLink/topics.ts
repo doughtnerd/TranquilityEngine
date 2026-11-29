@@ -3,7 +3,7 @@
 // build holds: a map of names to `import()` functions, with type-only imports, so a release export (which ships none of
 // the link's code, ADR 0376 "Security") still lets plugins register without loading anything. The link loads a topic's
 // code when it starts, and only in a build with debugging on.
-import type { Engine } from "../core/Engine";
+import type { Engine } from "../boot/Engine";
 import type { RecordWriter } from "./records";
 
 /** What a topic gets from the link. */

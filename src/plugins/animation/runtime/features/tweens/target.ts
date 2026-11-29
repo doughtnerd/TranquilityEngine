@@ -15,8 +15,8 @@ import { TRACK_KINDS } from "../../../../../engine/animation/tracks";
 import type { Component } from "../../../../../engine/core/Component";
 import { Color, Quaternion, Vector2, Vector3 } from "../../../../../engine/core/math";
 import { MeshRenderer } from "../../../../../engine/render/components";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
-import { Transform } from "../../../../../engine/scene/Transform";
+import type { GameObject } from "../../../../../engine/core/GameObject";
+import { Transform } from "../../../../../engine/core/Transform";
 import { componentFieldWrite, transformFieldWrite, type FieldWrite } from "../properties/bindings";
 import type { TweenTarget, TweenValue } from "../../types";
 

@@ -6,11 +6,12 @@ import { joinPath, openFolderProject, type EditorProject } from "../../../editor
 import { activatePlugins, deactivatePlugin, type EditorPlugin } from "../../../editor/sdk/plugins";
 import { currentProject, status } from "../../../editor/state";
 import { MemoryFileSystem, ROOT } from "../../../editor/testing";
-import { emptyPlaylist } from "../../../engine/audio/playlist/format";
+import { emptyPlaylist, formatPlaylist } from "../../../engine/audio/playlist/format";
 import type { PlaylistAsset } from "../../../engine/audio/playlist/types";
 import { registerStudioAssetKinds } from "../../../plugins/audio/editor/studioAssets";
 import { toasts } from "../../shell/studioServices";
-import { askDeleteFolder, confirmDelete, deleteFolderKeepingContents, deletingFolder, loadPlaylist } from "./playlistsScreen";
+import { askDeleteFolder, confirmDelete, deleteFolderKeepingContents, deletingFolder } from "./playlistFiles";
+import { loadPlaylist } from "./playlistsScreen";
 import { planDelete } from "./structureEdits";
 
 const plugin: EditorPlugin = { manifest: { name: "studio-playlist-deletes-test", version: "1.0.0" } as EditorPlugin["manifest"], activate: registerStudioAssetKinds };
@@ -85,5 +86,12 @@ describe("deleting a playlist file", () => {
     await vi.waitFor(() => expect(project.files).toContain("audio/foot/grass.playlist.json"));
     expect(loadPlaylist("audio/foot/grass.playlist.json")).toMatchObject({ type: "queue", entries: [] });
     expect(loadPlaylist("audio/world.playlist.json")!.entries[0]).toMatchObject({ kind: "linked", playlist: "audio/foot/grass.playlist.json" });
+  });
+
+  it("Undo writes the playlist back in its file form, as a save writes it (ADR 0500)", async () => {
+    await confirmDelete(plan(), "up", "remove");
+    undoLastToast();
+    await vi.waitFor(() => expect(project.files).toContain("audio/foot/grass.playlist.json"));
+    expect(fs.files.get(joinPath(ROOT, "audio/foot/grass.playlist.json"))).toBe(formatPlaylist(loadPlaylist("audio/foot/grass.playlist.json")!));
   });
 });

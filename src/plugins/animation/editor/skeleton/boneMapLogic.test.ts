@@ -7,7 +7,7 @@ import { defaultModelAnimationSettings, type ModelAnimationSettings } from "../.
 import type { ImportedSkeleton } from "../../../../engine/animation/import/skeleton";
 import { defaultImportSettings, formatImportSettings, parseImportSettings } from "../../../../engine/scene/importSettings";
 import { humanoidProfile } from "./humanoidProfile";
-import { HUMANOID_ROLES } from "../../runtime/core/boneMap";
+import { HUMANOID_ROLES } from "../../../../engine/animation/humanoidRoles";
 import { applyGuess, boneMapRows, boneNameMatch, clearBoneMap, guessFor, keepBoneMap, mirrorBoneMap, missingRequired, setBone, setProfile, sideSwapped, staleEntries } from "./boneMapLogic";
 
 const profile = humanoidProfile();

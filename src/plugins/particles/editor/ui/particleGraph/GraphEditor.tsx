@@ -10,7 +10,7 @@ import { expandParticleGraph, outputTypeResolved, portRateResolved } from "../..
 import type { ParticleProgram } from "../../../../../engine/scene/particleCompile";
 import type { ContextKind, GraphGroup, GraphNode, GraphProblem, ParticleGraph, Vec2 } from "../../../../../engine/scene/particleGraph";
 import type { PortType } from "../../../../../engine/scene/particleNodes";
-import { usePanelHistory, type UndoHistory, editor, GraphPreviewCard, NO_DRAG, NO_PAN, NoteView, NodeSearchPopup, Minimap, SelectionBox, GraphFindBox, WireRefusal, px, toGraph, useGraphCanvas, useGraphFind, useGraphSearch, useGraphSelection, useGraphWiring, usePreviewCardSize, type CanvasNode, type Point, type EditorProject, EmptyState } from "../../../../../editor/sdk";
+import { usePanelHistory, type UndoHistory, editor, GraphPreviewCard, groupFrame, NO_DRAG, NO_PAN, NoteView, NodeSearchPopup, Minimap, SelectionBox, GraphFindBox, WireRefusal, px, toGraph, useGraphCanvas, useGraphFind, useGraphSearch, useGraphSelection, useGraphWiring, usePreviewCardSize, type CanvasNode, type Point, type EditorProject, EmptyState } from "../../../../../editor/sdk";
 import { compileEffectGraph, effectFileMigrated, particleDocument, projectParticleAssets } from "../../particleAssets";
 import { ASSET_INPUT, BLOCK_CONTEXTS, addPseudoNode, assetMeta, assetToDoc, canMoveToAsset, editorNodeDef, extractSubgraph, isPseudo, setAssetMeta, wireRulesGraph } from "../../particleGraph/assetDocs";
 import {
@@ -522,14 +522,7 @@ export function ParticleGraphEditor(props: { project: EditorProject; path: strin
     zoom: () => canvas.viewRef.current.zoom,
   };
 
-  const groupRect = (g: GraphGroup) => {
-    const members = canvasNodes.filter((n) => g.members.includes(n.id));
-    if (members.length === 0) return null;
-    const pad = 16, head = 28;
-    const x0 = Math.min(...members.map((n) => n.x)) - pad, y0 = Math.min(...members.map((n) => n.y)) - pad - head;
-    const x1 = Math.max(...members.map((n) => n.x + n.width)) + pad, y1 = Math.max(...members.map((n) => n.y + n.height)) + pad;
-    return { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
-  };
+  const groupRect = (g: GraphGroup) => groupFrame(canvasNodes.filter((n) => g.members.includes(n.id)));
 
   const errors = problems.filter((p) => p.severity === "error").length;
   const empty = graph.systems.length === 0 && graph.nodes.length === 0;

@@ -11,6 +11,7 @@
 //   and deletes the file (`takePendingMoves`). One file channel for both delivery modes (Tauri events and the browser).
 //
 // Lenient reads (ADR 0306): a bad file reads as no lock / no moves, with the problem said once; reads never throw.
+import { formatJson } from "../engine/core/jsonText";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { joinPath } from "./projectPaths";
 
@@ -68,7 +69,7 @@ export function parseLock(text: string, path = "lock"): { lock: ProjectLock | nu
 }
 
 /** A lock file's text. */
-export const formatLock = (lock: ProjectLock): string => `${JSON.stringify({ app: lock.app, pid: lock.pid, started: lock.started }, null, 2)}\n`;
+export const formatLock = (lock: ProjectLock): string => formatJson({ app: lock.app, pid: lock.pid, started: lock.started });
 
 /** A held lock: `release` removes the file (once; later calls do nothing). */
 export interface HeldLock {
@@ -150,7 +151,7 @@ function validPath(path: string): boolean {
 }
 
 /** `pending-moves.json`'s text for `moves`. */
-export const formatPendingMoves = (moves: readonly PendingMove[]): string => `${JSON.stringify({ moves: moves.map(({ from, to }) => ({ from, to })) }, null, 2)}\n`;
+export const formatPendingMoves = (moves: readonly PendingMove[]): string => formatJson({ moves: moves.map(({ from, to }) => ({ from, to })) });
 
 /**
  * `before` followed by `after`, as one list: a later move of something an earlier move put in place (`a → b`, then

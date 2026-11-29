@@ -1,35 +1,15 @@
 import { sceneDisplayName } from "../projectPath";
 import { backFromPrefab, prefabOrigin } from "../prefabTabs";
-import { Panel } from "./panel/Panel";
-import { effect } from "@preact/signals";
+import { Panel } from "../widgets/panel/Panel";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { cleanSnap, snapSettings } from "../sceneTools";
-import { openScene, pickTool, playState, sceneCamera, setViewMode, snapping, tool, viewMode, type Tool } from "../state";
+import { openScene, pickTool, sceneCamera, setViewMode, snapping, tool, viewMode, type Tool } from "../state";
 import { ViewportDropHighlight } from "./AssetDragOverlay";
 import { MoveIcon, RotateIcon, ScaleIcon, SelectIcon } from "./toolIcons";
 import { CameraPreviewFrame, OcclusionDebugInset, SceneToolButtons } from "./SceneTools";
 import { PanelExtensions } from "./panelExtensions";
 import { SceneTabs } from "./SceneTabs";
-
-/** The elements the engines render into: kept for the whole session, whichever dock shows the scene. */
-let elements: { viewport: HTMLDivElement; gameView: HTMLDivElement } | null = null;
-
-/**
- * The Editor World's container (`#viewport`) and the game view during play mode
- * (`#game-view`, ADR 0022, tiled when several Worlds render). They outlive the Scene panel: when it moves to another dock, or
- * another tab hides it, they're detached and re-attached rather than recreated, so the engine
- * keeps its canvas and WebGL context.
- */
-export function viewportElements(): { viewport: HTMLDivElement; gameView: HTMLDivElement } {
-  if (elements) return elements;
-  const make = (id: string) => Object.assign(document.createElement("div"), { id, className: id });
-  elements = { viewport: make("viewport"), gameView: make("game-view") };
-  const gameView = elements.gameView;
-  effect(() => {
-    gameView.hidden = playState.value === "edit";
-  });
-  return elements;
-}
+import { viewportElements } from "../viewportElements";
 
 /** While editing a prefab opened from an instance (ADR 0122): which prefab, from where, and Back. */
 function PrefabBar() {

@@ -18,6 +18,9 @@
  * (0, 0), so objects land on the tiles they sat on.
  */
 
+import { formatSceneJSON } from "../../../../editor/sdk";
+import { fnv1aUtf16 } from "../../../../engine/core/hash";
+import { formatHex, parseHex } from "../../../../engine/core/colorSpace";
 import { randomUuid } from "../../../../engine/core/uuid";
 import { formatImportSettings, parseImportSettings, defaultImportSettings, sidecarPath, type ImportSettings } from "../../../../engine/scene/importSettings";
 import { CURRENT_FORMAT_VERSION, SCENE_FORMAT, type ComponentEntry, type NodeEntry, type SceneFile } from "../../../../engine/scene/SceneLoader";
@@ -43,6 +46,8 @@ import type {
   ImportValue,
 } from "./model";
 import { baseName } from "./shared";
+import { tilesetFormat } from "../tilesetFormat";
+import { HYPHENATED, UNDERSCORED, uniqueName } from "../../../../engine/core/uniqueName";
 
 // ---------------------------------------------------------------------------------------------------------------
 // Options and results
@@ -93,36 +98,26 @@ const fileSafe = (name: string) => name.replace(/[#/\\"':*?<>|]+/g, "_").trim() 
 /** A name usable in a node id. */
 const idSafe = (name: string) => name.replace(/[^A-Za-z0-9_-]+/g, "_") || "_";
 
-/** A short stable hash (FNV-1a, base 36) of a path, to keep node ids of different maps apart. */
-function shortHash(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 0x01000193);
-  return (h >>> 0).toString(36);
-}
+/** A short stable hash (FNV-1a, base 36) of a path, to keep node ids of different maps apart. UTF-16 units: the ids are in saved scenes (ADR 0475). */
+const shortHash = (text: string): string => fnv1aUtf16(text).toString(36);
 
 /** A node id not yet used in `nodes` (`id`, else `id-2`…). */
 function uniqueId(id: string, nodes: readonly NodeEntry[]): string {
-  const ids = new Set(nodes.map((n) => n.id));
-  let out = id;
-  for (let i = 2; ids.has(out); i++) out = `${id}-${i}`;
-  return out;
+  return uniqueName(id, nodes.map((n) => n.id), HYPHENATED);
 }
 
-/** `name` made unique among `taken` (adds " 2", " 3"…), and taken. */
+/** `name` made unique among `taken` in any letter case (adds " 2", " 3"…), and taken. */
 function unique(name: string, taken: Set<string>): string {
-  let out = name;
-  for (let i = 2; taken.has(out.toLowerCase()); i++) out = `${name} ${i}`;
+  const out = uniqueName(name, (n) => taken.has(n.toLowerCase()));
   taken.add(out.toLowerCase());
   return out;
 }
 
-/** Split `#rrggbb` / `#rrggbbaa` into the colour and its alpha 0..1. */
+/** Split a hex colour (ADR 0461) into its `#rrggbb` and its alpha 0..1; anything else is opaque white. */
 function splitColor(c: string | undefined): { rgb: string; alpha: number } {
-  if (!c || !/^#[0-9a-f]{6}([0-9a-f]{2})?$/i.test(c)) return { rgb: "#ffffff", alpha: 1 };
-  return { rgb: c.slice(0, 7).toLowerCase(), alpha: c.length === 9 ? parseInt(c.slice(7), 16) / 255 : 1 };
+  const p = c ? parseHex(c) : null;
+  return p ? { rgb: formatHex(p), alpha: p[3] } : { rgb: "#ffffff", alpha: 1 };
 }
-
-const hex2 = (a: number) => Math.round(Math.max(0, Math.min(1, a)) * 255).toString(16).padStart(2, "0");
 
 function transform(position: GridPoint, angle = 0): ComponentEntry {
   const data: Record<string, unknown> = { position: [r(position[0]), r(position[1]), 0] };
@@ -130,9 +125,10 @@ function transform(position: GridPoint, angle = 0): ComponentEntry {
   return { type: "engine.Transform", data };
 }
 
+/** A prefab's text, laid out as the editor writes scenes, so opening and saving it doesn't rewrite it (ADR 0500). */
 function prefabText(nodes: NodeEntry[]): string {
   const file: SceneFile = { format: `${SCENE_FORMAT}@${CURRENT_FORMAT_VERSION}`, nodes };
-  return `${JSON.stringify(file, null, 2)}\n`;
+  return formatSceneJSON(file);
 }
 
 /** Points of an ellipse inscribed in a box, counter-clockwise from the right, in the box's own frame. */
@@ -247,9 +243,7 @@ class Writer {
     if (s.broken) return null;
     const same = s.settings.sprites.find((sp) => sp.rect[0] === rect.x && sp.rect[1] === rect.y && sp.rect[2] === rect.w && sp.rect[3] === rect.h);
     if (same) return same.name;
-    const names = new Set(s.settings.sprites.map((sp) => sp.name));
-    let n = name;
-    for (let i = 2; names.has(n); i++) n = `${name}_${i}`;
+    const n = uniqueName(name, s.settings.sprites.map((sp) => sp.name), UNDERSCORED);
     s.settings.sprites.push({ name: n, rect: [rect.x, rect.y, rect.w, rect.h], pivot: [0.5, 0.5] });
     s.changed = true;
     return n;
@@ -362,8 +356,8 @@ class Writer {
   }
 }
 
-/** Tileset text as the tileset format writes it (pretty JSON). */
-const tilesetText = (data: TilesetData) => `${JSON.stringify(data, null, 2)}\n`;
+/** Tileset text as the tileset format writes it. */
+const tilesetText = (data: TilesetData) => tilesetFormat.format(data);
 
 /** A tile's collision from its polygons (ADR 0439): none, one polygon, or several. */
 function collisionOf(shapes: readonly TilePolygon[]): TileCollision {
@@ -731,7 +725,7 @@ function tiledImageLayer(layer: ImportImageLayer, order: number, id: string, par
     data.pixelsPerUnit = ppu;
     centre = space.screen(layer.offset[0], layer.offset[1]);
   }
-  if (rgb !== "#ffffff" || a < 1) data.color = a < 1 ? `${rgb}${hex2(a)}` : rgb;
+  if (rgb !== "#ffffff" || a < 1) data.color = formatHex(parseHex(rgb)!, a);
   const components: ComponentEntry[] = [transform([centre[0] / ppu, centre[1] / ppu]), { type: "engine.SpriteRenderer", data }];
   if (layer.class || Object.keys(layer.properties).length) components.push(mapObject(layer.class ?? "", jsonProps(layer.properties, { object: () => null, point: (x, y) => [x, y], tile: (_i, rr) => rr })));
   return { id, name: layer.name, parent, ...(layer.visible ? {} : { active: false }), components };

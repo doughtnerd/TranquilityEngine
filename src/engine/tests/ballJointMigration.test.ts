@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { Assets, BallJoint, Engine, SceneManager } from "../../myco";
 import { CURRENT_FORMAT_VERSION, migrateSceneFile, type SceneFile } from "../scene/SceneLoader";
-import { GameObject } from "../scene/GameObject";
+import { GameObject } from "../core/GameObject";
 
 const V4 = "myco.scene@4";
 

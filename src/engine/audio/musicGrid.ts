@@ -29,7 +29,7 @@
  * lead's contract.
  */
 
-import type { GridSpec } from "./musicTypes";
+import type { GridSpec } from "../core/musicEvents";
 import {
   MAX_POSITION_BAR, MUSIC_TICKS_PER_BEAT, formatPosition, isBarBeatTick, parsePosition, type BarBeatTick,
 } from "./musicPosition";

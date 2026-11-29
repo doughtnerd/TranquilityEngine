@@ -4,8 +4,8 @@
 // without a modifier ("single-key shortcuts": Space, M, ?) follow a per-user preference and never fire while typing;
 // combos fire while typing only when they say so (screen switching does; Undo doesn't, text fields keep their own).
 // The shortcuts dialog lists the registry.
-import { formatKeys, isSingleKey, matchesCombo, parseCombo, type KeyCombo, type KeyEventLike } from "../../editor/ui/keyCombo";
-import type { ShortcutGroup } from "../../editor/ui/shortcutListModel";
+import { formatKeys, isSingleKey, matchesCombo, parseCombo, type KeyCombo, type KeyEventLike } from "../../editor/widgets/keyCombo";
+import type { ShortcutGroup } from "../../editor/widgets/shortcutListModel";
 import type { ScreenId } from "./screens";
 
 export type KeyScope = "global" | { readonly screen: ScreenId } | { readonly panel: string };

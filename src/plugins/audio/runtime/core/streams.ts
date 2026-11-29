@@ -50,12 +50,12 @@ import { Assets, fetchAssetBytes } from "../../../../engine/scene/Assets";
 import type { AmbisonicImport } from "../../../../engine/scene/importSettings";
 import { packedMediaUrl, streamPackRef } from "./packMedia";
 import { setFileLoopPoints } from "../loopPoints";
-import { wrapPosition, type LoopRecord } from "./coreAutomation";
+import { wrapPosition, type LoopRecord } from "./loopRegions";
 import type { DecodeHint, PackRef, StreamLoopProgram, StreamPortLike } from "../decoder/protocol";
 import { hintFromName } from "../decoder/protocol";
 import type { DecoderClient, StreamReply } from "../decoder/decoderClient";
 import { checkAmbisonic, type ClipInfo } from "./clipRegistry";
-import type { CoreLink } from "./context";
+import type { CoreLink } from "./coreLink";
 import { VoiceFlag, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
 import { WorkletChannel, type StreamChannel } from "./workletChannel";
 

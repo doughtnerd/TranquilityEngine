@@ -14,75 +14,22 @@
 // their heads; the folds last while the dialog is open.
 import { useMemo, useRef, useState } from "preact/hooks";
 import { Input } from "../../../engine/input/Input";
-import { inputActionSets } from "../../../engine/editor";
-import { ACTION_SET_EXTENSION, type ActionSetFile } from "../../../engine/input/actionAssets";
-import type { ActionKind } from "../../../engine/input/actions";
-import type { InputContextSpec } from "../../../engine/input/contextTypes";
-import type { NodeEntry, SceneFile } from "../../../engine/scene/SceneLoader";
-import { usePanelHistory, type UndoHistory } from "../../activeHistory";
-import { actionSetFileName, newSetId } from "../../actionSetCreate";
-import { addAction, formatActionSet, freeActionName, newActionSet, parseActionSet, removeAction, renameAction, setActionType, setSetId, whyNotSetId } from "../../actionSetModel";
-import { openScenePaths, whyNotDeletableAsset } from "../../assetDelete";
-import { assetDocumentsDeleted } from "../../assetDocuments";
-import { codeBuffersDeleted } from "../../code/codeBuffers";
-import { emptyInputContext, formatInputContext, parseInputContext, typeForMapping, actionRefFor } from "../../inputContextModel";
-import { deleteFileEdits, freeFilePath, makeFileEdits, moveFileEdits, type DialogFiles } from "../../inputDialogFiles";
-import { InputDialogHistory, type FileEdit } from "../../inputDialogHistory";
-import {
-  DEFAULT_CONTEXT_PATH,
-  contextEntries,
-  contextUsers,
-  mapInDefault,
-  mappedIn,
-  renameInContexts,
-  renameSetInContexts,
-  retypeInContexts,
-  scriptMappings,
-  setEntries,
-  setInfos,
-  type ContextChange,
-  type ContextEntry,
-  type SetEntry,
-} from "../../inputDialogModel";
+import { usePanelHistory, type UndoHistory } from "../../panelHistory";
+import { contextUsersIn, inputDialogEdits, inputDialogHistoryOf, inputDialogView, keyOfSet } from "../../inputDialogEdits";
+import { DEFAULT_CONTEXT_PATH } from "../../inputDialogModel";
 import type { EditorProject } from "../../projects";
-import { currentProject, docVersion, openScene, playState } from "../../state";
-import { UndoTree } from "../undoTree/UndoTree";
-import { ContextMenu, type MenuEntry } from "../ContextMenu";
-import { useDraftText } from "../draftText";
-import { inputDialog } from "../dialogState";
-import { UndoToasts, createToastQueue } from "../UndoToast";
+import { currentProject, docVersion, playState } from "../../state";
+import { UndoTree } from "../../widgets/undoTree/UndoTree";
+import { ContextMenu, type MenuEntry } from "../../widgets/ContextMenu";
+import { inputDialog } from "../../dialogState";
+import { UndoToasts, createToastQueue } from "../../widgets/UndoToast";
 import { ActionSetView } from "./ActionSetView";
 import { ContextView } from "./ContextView";
-import { inputDialogRename } from "./inputDialogIntent";
+import { ListEntry } from "./InputListEntry";
+import { inputDialogRename } from "../../inputDialogIntent";
 import "./inputDialog.css";
 
-const CONTEXT_EXTENSION = ".input.json";
 const NO_FOLDS: ReadonlySet<number> = new Set();
-
-/** Each project's dialog history: kept while the project is open, across closing and opening the dialog. */
-const histories = new WeakMap<EditorProject, InputDialogHistory>();
-
-function historyFor(project: EditorProject): InputDialogHistory {
-  let h = histories.get(project);
-  if (!h) {
-    h = new InputDialogHistory({
-      read: (p) => project.textOf(p),
-      write: async (p, t) => {
-        const made = !project.files.includes(p);
-        await project.writeText(p, t);
-        if (made) docVersion.value++; // the Assets panel lists it
-      },
-      remove: async (p) => {
-        await project.deleteFile(p);
-        codeBuffersDeleted([p]); // a Code panel tab on it closes
-        docVersion.value++;
-        await assetDocumentsDeleted([p]);
-      },
-    });
-    histories.set(project, h);
-  }
-  return h;
-}
 
 /** A key per project, so another project's dialog starts afresh. */
 const projectKeys = new WeakMap<EditorProject, number>();
@@ -90,9 +37,6 @@ let projectCount = 0;
 
 /** What the dialog showed last, for File › Input… (which asks for no file). */
 let lastShown = "";
-
-const codeKey = (id: string) => `code:${id}`;
-const keyOfSet = (s: SetEntry) => s.path ?? codeKey(s.id);
 
 export function InputDialog() {
   const request = inputDialog.value;
@@ -106,7 +50,7 @@ export function InputDialog() {
 function InputDialogBody(props: { project: EditorProject; request: string }) {
   const { project } = props;
   docVersion.value; // files, scripts and scenes change with it
-  const history = historyFor(project);
+  const history = inputDialogHistoryOf(project);
   history.version.value;
   const root = useRef<HTMLDivElement>(null);
   const toasts = useMemo(() => createToastQueue(), []);
@@ -117,30 +61,8 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
   /** The mapping cards folded to their heads, by context path: kept while the dialog is open. */
   const [folds, setFolds] = useState<ReadonlyMap<string, ReadonlySet<number>>>(new Map());
   const readOnly = !project.canSave;
-  /** The project's files as the dialog's edits leave them (a file being made is listed, one being deleted isn't). */
-  const files = history.files(project.files);
-  const dialogFiles: DialogFiles = { text: (p) => history.text(p), files };
-
-  // --- the files, as the dialog's edits leave them -------------------------------------------------
-  const readJson = (path: string): unknown => {
-    const text = history.text(path);
-    if (text === undefined) return project.assets.get(path);
-    try {
-      return JSON.parse(text);
-    } catch {
-      return project.assets.get(path);
-    }
-  };
-  const engineSets = inputActionSets();
-  const setFiles = files.filter((f) => f.endsWith(ACTION_SET_EXTENSION));
-  const assetSets = setFiles.map((path) => ({ path, spec: parseActionSet(readJson(path), path).value }));
-  const contexts = contextEntries(files.filter((f) => f.endsWith(CONTEXT_EXTENSION)).map((path) => ({ path, spec: parseInputContext(readJson(path), path).value })));
-  const sets = setEntries(assetSets, engineSets);
-  const infos = setInfos(sets);
-  const scripts = scriptMappings(engineSets);
-  const mapped = mappedIn(contexts, infos, scripts);
-  const pickerSets = infos.map((s) => ({ id: s.id, editable: s.source === "asset", actions: s.actions }));
-  const ids = sets.filter((s) => s.source === "asset").map((s) => s.id);
+  const dialogView = inputDialogView(project, history);
+  const { sets, contexts, infos, scripts, mapped, pickerSets, ids } = dialogView;
 
   // --- selection -----------------------------------------------------------------------------------
   const [selected, setSelected] = useState(() => props.request || lastShown || DEFAULT_CONTEXT_PATH);
@@ -162,17 +84,7 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
   };
 
   // --- history ---------------------------------------------------------------------------------------
-  const textOf = (path: string) => history.text(path) ?? "";
-  const record = (label: string, writes: readonly { path: string; text: string }[], fileEdits: readonly FileEdit[] = []): number | null => {
-    if (readOnly) return null;
-    setMessage(null);
-    return history.record(label, [...fileEdits, ...writes.map((w) => ({ path: w.path, before: textOf(w.path), after: w.text }))]) ? history.current : null;
-  };
-  const contextWrites = (changes: readonly ContextChange[]) => changes.map((c) => ({ path: c.path, text: formatInputContext(c.spec) }));
-  const editSet = (entry: SetEntry, next: ActionSetFile, label: string, changes: readonly ContextChange[] = []) =>
-    entry.path ? record(label, [{ path: entry.path, text: formatActionSet(next) }, ...contextWrites(changes)]) : null;
-  const editContext = (path: string, next: InputContextSpec, label: string) => record(label, [{ path, text: formatInputContext(next) }]);
-  const moved = (result: ReturnType<InputDialogHistory["go"]>, verb: string) => {
+  const moved = (result: ReturnType<typeof history.go>, verb: string) => {
     if (!result && verb) setMessage(`Couldn't ${verb}: a file changed outside the dialog since that step.`);
   };
   /** A toast whose Undo takes back the step `seq`, if it's still the current one. */
@@ -217,121 +129,9 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
   );
   usePanelHistory(root, panelHistory);
 
-  // --- set edits --------------------------------------------------------------------------------------
-  const setOps = (entry: SetEntry) => {
-    const spec = entry.spec!;
-    return {
-      renameSet: (id: string) => {
-        if (id === entry.id) return;
-        editSet(entry, setSetId(spec, id), `Rename ${entry.id} to ${id}`, renameSetInContexts(contexts, entry.id, id));
-      },
-      addAction: () => {
-        const name = freeActionName(spec);
-        editSet(entry, addAction(spec, name, "button"), `Add action ${name}`);
-      },
-      renameAction: (from: string, to: string) => editSet(entry, renameAction(spec, from, to), `Rename ${from} to ${to}`, renameInContexts(contexts, { set: entry.id, name: from }, to, infos)),
-      retype: (name: string, to: ActionKind) => {
-        const from = spec.actions.find((a) => a.name === name)?.type;
-        if (!from || from === to) return;
-        const changes = retypeInContexts(contexts, { set: entry.id, name }, from, to, infos);
-        const seq = editSet(entry, setActionType(spec, name, to), `Change ${name} to ${to}`, changes);
-        const notes = changes.flatMap((c) => c.notes);
-        if (seq !== null) undoToast(notes.length ? `Changed ${name} to ${to}. ${notes.join(" ")}` : `Changed ${name} to ${to}; its mappings needed no change.`, seq);
-      },
-      removeAction: (name: string) => undoToast(`Removed ${name}`, editSet(entry, removeAction(spec, name), `Remove action ${name}`)),
-    };
-  };
-  const mapInDefaultContext = (entry: SetEntry, name: string) => {
-    const def = contexts.find((c) => c.isDefault);
-    if (!def) return setMessage(`There's no ${DEFAULT_CONTEXT_PATH} to map it in.`);
-    if (editContext(def.path, mapInDefault(def.spec, actionRefFor(entry.id, name, infos)), `Map ${name} in default`) !== null) select(def.path, def.spec.mappings.length);
-  };
-
-  // --- context edits ---------------------------------------------------------------------------------------
-  const createActionFor = (context: ContextEntry, set: string, name: string, index: number) => {
-    const target = sets.find((s) => s.id === set && s.source === "asset" && s.spec && s.path);
-    const m = context.spec.mappings[index];
-    if (!target || !m) return;
-    const type = typeForMapping(m);
-    const shared = infos.some((s) => s.id !== set && s.actions.some((a) => a.name === name));
-    const mappings = context.spec.mappings.map((x, i) => (i === index ? { ...x, action: shared ? `${set}:${name}` : name } : x));
-    const seq = record(`Add action ${name}`, [
-      { path: target.path!, text: formatActionSet(addAction(target.spec!, name, type)) },
-      { path: context.path, text: formatInputContext({ ...context.spec, mappings }) },
-    ]);
-    undoToast(`Added ${name} (${type}) to ${target.path}`, seq);
-  };
-  const newSetFor = (context: ContextEntry, name: string, index: number) => {
-    const m = context.spec.mappings[index];
-    if (!m || readOnly) return;
-    const id = newSetId(project);
-    const path = setPath(id);
-    const mappings = context.spec.mappings.map((x, i) => (i === index ? { ...x, action: name } : x));
-    const seq = record(`New set ${id} with ${name}`, [{ path: context.path, text: formatInputContext({ ...context.spec, mappings }) }], makeFileEdits(dialogFiles, path, formatActionSet({ id, actions: [{ name, type: typeForMapping(m) }] })));
-    undoToast(`Made ${path} with ${name}; rename the set from the list.`, seq);
-  };
-  /** A free path for a new set file named after `id`, in the folder new files go in. */
-  const setPath = (id: string) => freeFilePath(files, folderFor(project), actionSetFileName(id).slice(0, -ACTION_SET_EXTENSION.length), ACTION_SET_EXTENSION);
-
-  // --- the list's entries -------------------------------------------------------------------------------------
-  /** Make a file as a step of the history, then show it with its name selected for typing. */
-  const addFile = (label: string, path: string, text: string) => {
-    if (record(label, [], makeFileEdits(dialogFiles, path, text)) === null) return;
-    inputDialogRename.value = path;
-    select(path);
-  };
-  const addSet = () => {
-    const id = newSetId(project);
-    addFile(`New action set ${id}`, setPath(id), formatActionSet(newActionSet(id)));
-  };
-  const addContext = () => {
-    const value = emptyInputContext();
-    addFile("New context", freeFilePath(files, folderFor(project), value.name, CONTEXT_EXTENSION), formatInputContext(value));
-  };
-  /** A new entry's name committed: one step that writes the name and moves the file to a name after it (when that's free). */
-  const commitNew = (key: string, name: string) => {
-    inputDialogRename.value = null;
-    const set = sets.find((s) => s.path === key);
-    const context = contexts.find((c) => c.path === key);
-    const folder = key.includes("/") ? key.slice(0, key.lastIndexOf("/") + 1) : "";
-    const named = (fileName: string) => (/[\\/:*?"<>|]/.test(name) ? key : folder + fileName);
-    let to = key;
-    if (set?.spec && name !== set.id) {
-      to = named(actionSetFileName(name));
-      record(`Name ${name}`, [], moveFileEdits(dialogFiles, key, to, formatActionSet(setSetId(set.spec, name))));
-    } else if (context && name !== context.spec.name) {
-      to = named(`${name}${CONTEXT_EXTENSION}`);
-      record(`Name ${name}`, [], moveFileEdits(dialogFiles, key, to, formatInputContext({ ...context.spec, name })));
-    }
-    if (history.text(to) !== undefined) select(to);
-  };
-  const rename = (key: string, name: string) => {
-    const set = sets.find((s) => s.path === key);
-    const why = set && name !== set.id ? whyNotSetId(name, ids) : null;
-    if (why) {
-      if (key === renaming) inputDialogRename.value = null;
-      return setMessage(`Can't rename ${set!.id} to ${name}: ${why}`);
-    }
-    if (key === renaming) return commitNew(key, name);
-    if (set) return setOps(set).renameSet(name);
-    const context = contexts.find((c) => c.path === key);
-    if (context && !context.isDefault && name !== context.spec.name) editContext(key, { ...context.spec, name }, `Rename ${context.name} to ${name}`);
-  };
+  const edits = inputDialogEdits(project, history, dialogView, { say: setMessage, toast: undoToast, select, shownKey, renaming });
+  const { editSet, editContext, rename, canRename } = edits;
   const [editing, setEditing] = useState<string | null>(null);
-  const duplicate = (key: string) => {
-    const set = sets.find((s) => keyOfSet(s) === key);
-    const context = contexts.find((c) => c.path === key);
-    let made: { path: string; text: string; label: string } | null = null;
-    if (set) {
-      const actions = set.spec?.actions ?? set.actions.map((a) => ({ name: a.name, type: a.kind, ...(a.consume !== undefined ? { consume: a.consume } : {}) }));
-      const id = newSetId(project, `${set.id}Copy`);
-      made = { path: setPath(id), text: formatActionSet({ ...(set.spec ?? {}), id, actions }), label: `Duplicate ${set.id}` };
-    } else if (context) {
-      const name = `${context.name} copy`;
-      made = { path: freeFilePath(files, folderFor(project), name, CONTEXT_EXTENSION), text: formatInputContext({ ...context.spec, name }), label: `Duplicate ${context.name}` };
-    }
-    if (made && record(made.label, [], makeFileEdits(dialogFiles, made.path, made.text)) !== null) select(made.path);
-  };
   const copyId = (key: string) => {
     const set = sets.find((s) => keyOfSet(s) === key);
     const text = set ? set.id : key;
@@ -340,28 +140,14 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
       () => setMessage(`Couldn't copy ${text}.`),
     );
   };
-  /** Delete a set or context file (and a set's `input.actionSets` entry) as one step, undoable from the toast it shows. */
-  const remove = (key: string) => {
-    const why = whyNotDeletableAsset(project, key, openScenePaths());
-    if (why) return setMessage(`Can't delete ${key}: ${why}.`);
-    const set = sets.find((s) => s.path === key);
-    const context = contexts.find((c) => c.path === key);
-    const users = context ? contextUsers(context, sceneFiles(project)) : [];
-    const seq = record(`Delete ${set?.id ?? context?.name ?? key}`, [], deleteFileEdits(dialogFiles, key));
-    if (seq === null) return;
-    if (shownKey === key) select(DEFAULT_CONTEXT_PATH);
-    const still = users.length ? ` ${users.length === 1 ? "A node's InputContext still names it" : `${users.length} nodes' InputContext still name it`}.` : "";
-    undoToast(`Deleted ${key}.${still}`, seq);
-  };
-  const canRename = (key: string) => !readOnly && (sets.some((s) => s.path === key) || contexts.some((c) => c.path === key && !c.isDefault));
   const menuEntries = (key: string): MenuEntry[] => {
     const fixed = !canRename(key);
-    const why = readOnly ? "this project is read-only" : sets.some((s) => keyOfSet(s) === key) ? "it's defined in a script" : "every project has the default context";
+    const why = edits.whyFixed(key);
     return [
       { id: "rename", label: "Rename", hint: "F2", disabled: fixed, title: fixed ? why : undefined, run: () => setEditing(key) },
-      { id: "duplicate", label: "Duplicate", disabled: readOnly, run: () => duplicate(key) },
+      { id: "duplicate", label: "Duplicate", disabled: readOnly, run: () => edits.duplicate(key) },
       { id: "copy", label: sets.some((s) => keyOfSet(s) === key) ? "Copy id" : "Copy path", run: () => copyId(key) },
-      { id: "delete", label: "Delete", danger: true, disabled: fixed, title: fixed ? why : undefined, run: () => remove(key) },
+      { id: "delete", label: "Delete", danger: true, disabled: fixed, title: fixed ? why : undefined, run: () => edits.remove(key) },
     ];
   };
 
@@ -385,7 +171,7 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
   };
 
   // --- what the right pane shows ----------------------------------------------------------------------------------
-  const users = useMemo(() => (selectedContext ? contextUsers(selectedContext, sceneFiles(project)) : []), [selectedContext?.path, selectedContext?.spec.name, docVersion.value]);
+  const users = useMemo(() => (selectedContext ? contextUsersIn(project, selectedContext) : []), [selectedContext?.path, selectedContext?.spec.name, docVersion.value]);
   let view = null;
   if (shown && "isDefault" in shown) {
     view = (
@@ -409,13 +195,13 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
         onFocused={() => setFocusMapping(null)}
         onEdit={(next, label) => editContext(shown.path, next, label)}
         onRename={(name) => rename(shown.path, name)}
-        onRemoveMapping={(i) => undoToast(`Removed mapping ${i + 1}`, editContext(shown.path, { ...shown.spec, mappings: shown.spec.mappings.filter((_, j) => j !== i) }, "Remove Mapping"))}
-        onCreateAction={(set, name, i) => createActionFor(shown, set, name, i)}
-        onNewSet={(name, i) => newSetFor(shown, name, i)}
+        onRemoveMapping={(i) => edits.removeMapping(shown, i)}
+        onCreateAction={(set, name, i) => edits.createActionFor(shown, set, name, i)}
+        onNewSet={(name, i) => edits.newSetFor(shown, name, i)}
       />
     );
   } else if (shown) {
-    const ops = shown.spec ? setOps(shown) : null;
+    const ops = shown.spec ? edits.setOps(shown) : null;
     view = (
       <ActionSetView
         key={keyOfSet(shown)}
@@ -429,7 +215,7 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
         onRenameAction={(from, to) => ops?.renameAction(from, to)}
         onRetype={(name, to) => ops?.retype(name, to)}
         onRemoveAction={(name) => ops?.removeAction(name)}
-        onMapInDefault={(name) => mapInDefaultContext(shown, name)}
+        onMapInDefault={(name) => edits.mapInDefaultContext(shown, name)}
         onJump={(path, index) => select(path, index >= 0 ? index : null)}
       />
     );
@@ -483,7 +269,7 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
           <nav class="input-dialog-list" aria-label="Action sets and contexts">
             <div class="input-list-head">
               <h3>Action sets</h3>
-              <button aria-label="New action set" title="New action set" disabled={readOnly} onClick={addSet}>
+              <button aria-label="New action set" title="New action set" disabled={readOnly} onClick={edits.addSet}>
                 +
               </button>
             </div>
@@ -492,7 +278,7 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
             </ul>
             <div class="input-list-head">
               <h3>Contexts</h3>
-              <button aria-label="New context" title="New context" disabled={readOnly} onClick={addContext}>
+              <button aria-label="New context" title="New context" disabled={readOnly} onClick={edits.addContext}>
                 +
               </button>
             </div>
@@ -518,88 +304,4 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
       </div>
     </div>
   );
-}
-
-/** One entry of the left list: its name (an edit box while renaming), a count or note, and its menu. */
-function ListEntry(props: {
-  label: string;
-  meta: string;
-  clash?: boolean;
-  readOnlyEntry?: boolean;
-  selected: boolean;
-  editing: boolean;
-  canRename: boolean;
-  onSelect(): void;
-  onMenu(at: { x: number; y: number } | Element): void;
-  onEdit(): void;
-  onCommit(name: string): void;
-}) {
-  const draft = useDraftText(props.label, (v) => props.onCommit(v.trim() === props.label ? "" : v.trim()));
-  const input = useRef<HTMLInputElement>(null);
-  const focused = useRef(false);
-  if (!props.editing) focused.current = false;
-  return (
-    <li class={`input-entry${props.selected ? " selected" : ""}${props.clash ? " clash" : ""}`}>
-      {props.editing ? (
-        <input
-          ref={(el) => {
-            (input as { current: HTMLInputElement | null }).current = el;
-            if (el && !focused.current) {
-              focused.current = true;
-              queueMicrotask(() => {
-                el.focus();
-                el.select();
-              });
-            }
-          }}
-          type="text"
-          aria-label={`Rename ${props.label}`}
-          spellcheck={false}
-          {...draft.input}
-        />
-      ) : (
-        <button
-          class="input-entry-button"
-          aria-current={props.selected ? "true" : undefined}
-          onClick={props.onSelect}
-          onContextMenu={(e) => {
-            e.preventDefault();
-            props.onSelect();
-            props.onMenu({ x: e.clientX, y: e.clientY });
-          }}
-          onKeyDown={(e) => {
-            if (e.key === "F2") {
-              e.preventDefault();
-              props.onEdit();
-            } else if (e.key === "ContextMenu" || (e.shiftKey && e.key === "F10")) {
-              e.preventDefault();
-              props.onMenu(e.currentTarget);
-            }
-          }}
-        >
-          <span class="input-entry-label">{props.label}</span>
-          {props.clash && (
-            <span class="input-entry-clash" title="A script and an asset both define this id; the asset's set is used">
-              clash
-            </span>
-          )}
-          <span class="input-entry-meta">{props.meta}</span>
-        </button>
-      )}
-    </li>
-  );
-}
-
-/** Where new set and context files go: `input/` when the project has it (it always should: the default context is there). */
-const folderFor = (project: EditorProject) => (project.folders.includes("input") ? "input" : "");
-
-/** The project's scenes and prefabs as their nodes, the open scene as edited. */
-function sceneFiles(project: EditorProject): { path: string; nodes: readonly NodeEntry[] }[] {
-  const open = openScene.peek();
-  return project.files
-    .filter((f) => f.endsWith(".scene.json") || f.endsWith(".prefab.json"))
-    .flatMap((path) => {
-      const file = path === open?.path ? open.doc.toJSON() : (project.assets.get(path) as SceneFile | undefined);
-      return file && Array.isArray(file.nodes) ? [{ path, nodes: file.nodes }] : [];
-    });
 }

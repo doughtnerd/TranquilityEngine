@@ -6,15 +6,16 @@
 // Sample (Tempo, Root note, Loudness, Normalize, Lip-sync, Lineage with its forks, a baked sample's generator), Music
 // (the Stinger tag and the Exit, Hit point and Cue lists, when it has a tempo), the whole sample's Source block, its
 // Encoding per platform (ADR 0351 §6) and Used by. Explanations live in tooltips (§1.3).
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
 import type { DerivedSampleAsset, SampleEdits, SampleLoop, SampleMarker, SampleKind, ReservedRange } from "../../../engine/audio/sample/types";
 import { parentChangedSincePin, sampleEditsHash, sampleEditsFromSidecar } from "../../../engine/audio/sample/format";
 import { readAsset } from "../../../editor/assetDocuments";
-import { Chip } from "../../../editor/ui/Chip";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { Panel } from "../../../editor/ui/panel/Panel";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { Chip } from "../../../editor/widgets/Chip";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { Panel } from "../../../editor/widgets/panel/Panel";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { ColourPicker } from "../../components/ColourPicker";
 import { NumberField } from "../../components/NumberField";
 import { SampleEncoding } from "./SampleEncoding";
@@ -34,11 +35,11 @@ import { SampleIcon, type SampleIconName } from "./sampleIcons";
 import { nameOf, usesOf } from "./sampleLibrary";
 import { DERIVED_KIND, lengthOf, loudnessOf, SIDECAR_KIND, wavMetadataOf, type SampleSession } from "./sampleSession";
 import { trimOf } from "./sampleTime";
-import { colourCss, colourValue, liveSelection, loopRegions, MARKER_PRESETS, markerColour, RANGE_PRESETS, rangeLook, trimHoldingMarkers } from "./sampleView";
-import { markColourOf } from "../../../engine/audio/markColour";
+import { liveSelection, loopRegions, MARKER_PRESETS, markerColour, RANGE_PRESETS, rangeLook, trimHoldingMarkers } from "./sampleView";
+import { markColourOf, seriesColourCss, seriesColourOf } from "../../../engine/audio/markColour";
 import { dialog, openSample, openSession, savedColours, select, selection, timeFormat } from "./samplesState";
 
-const PRESETS = MARKER_PRESETS.map((p) => ({ name: p.name, color: colourCss(p.series) }));
+const PRESETS = MARKER_PRESETS.map((p) => ({ name: p.name, color: seriesColourCss(p.series) }));
 
 const TYPE_TIPS: Record<SampleMarker["type"], string> = {
   note: "Note: an annotation only; can be a range",
@@ -329,12 +330,12 @@ function MarkerInspector(props: Part & { m: SampleMarker }) {
           <Row label="Colour">
             <ColourPicker
               label="Marker colour"
-              value={m.color !== undefined ? colourCss(m.color) : null}
+              value={m.color !== undefined ? seriesColourCss(m.color) : null}
               presets={PRESETS}
               saved={savedColours.value}
               disabled={ro}
               onChange={(c) => {
-                const v = colourValue(c);
+                const v = seriesColourOf(c);
                 if (v !== null) commit(updateMarker(e, m.id, { color: v }));
               }}
               onSavedChange={(s) => (savedColours.value = s)}
@@ -493,7 +494,7 @@ function SampleInspector(props: Part & { session: SampleSession }) {
     const parentEdits = sampleEditsFromSidecar(readAsset<ImportSettings>(project, sidecarPath(derived.lineage.parent), SIDECAR_KIND).value);
     parentChanged = parentChangedSincePin(derived, parentEdits);
   }
-  const db = (v: number) => (Number.isFinite(v) ? v.toFixed(1).replace("-", "−") : "−∞");
+  const db = (v: number) => formatDb(v, { ...NO_FLOOR, unit: "" });
   const n = e.normalize;
   const list = (type: SampleMarker["type"]) => e.markers.filter((m) => m.type === type);
   return (

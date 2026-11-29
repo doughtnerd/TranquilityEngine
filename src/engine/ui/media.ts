@@ -17,7 +17,7 @@ import { getComponentClass } from "../core/registry";
 import { defineBuiltinSystem } from "../core/systems";
 import type { World } from "../core/World";
 import { Assets } from "../scene/Assets";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 
 /** The `HTMLMediaElement` members a UI media element uses (an `HTMLVideoElement` or `HTMLAudioElement` has them all). */
 export interface UIMediaSource {
@@ -352,6 +352,46 @@ export class UIMediaPlayer {
 
   pause(): void {
     this.source?.pause();
+  }
+
+  /** The source's state, without making one: paused (true with none), ended, its time and duration (seconds; NaN until known). */
+  get paused(): boolean {
+    return this.source?.paused ?? true;
+  }
+
+  get ended(): boolean {
+    return this.source?.ended ?? false;
+  }
+
+  get currentTime(): number {
+    return this.source?.currentTime ?? 0;
+  }
+
+  /** Seeks the source (made from `src` if there's none yet). */
+  set currentTime(seconds: number) {
+    const m = this.media;
+    if (m) m.currentTime = seconds;
+  }
+
+  get duration(): number {
+    return this.source?.duration ?? NaN;
+  }
+
+  /** The element became active: it ticks with its World. */
+  activate(): void {
+    _addMediaPlayer(this.owner._world, this);
+  }
+
+  /** The element was disabled: it stops ticking and pauses. */
+  deactivate(): void {
+    _removeMediaPlayer(this.owner._world, this);
+    this.stop();
+  }
+
+  /** The element was removed: it stops ticking and lets go of its source. */
+  release(): void {
+    _removeMediaPlayer(this.owner._world, this);
+    this.dispose();
   }
 
   /**

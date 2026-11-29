@@ -1,0 +1,263 @@
+// Reading model files (ADR 0044, 0088, 0090, 0394): a game build's baked copy when it matches the import settings, else
+// the file through three.js's loaders (OBJ with its MTL libraries, FBX, glTF in `gltf.ts`), baked (`bake.ts`) and its
+// animation finished (`animation.ts`). three.js loads with the first file parsed (ADR 0082).
+import type { LoadingManager, Object3D } from "three";
+import { Assets, fetchAssetBytes, normalizeAssetPath } from "../scene/Assets";
+import { splitSpriteRef, type ImportSettings } from "../scene/importSettings";
+import type { ModelData } from "../scene/models";
+import { fileName, folderOf, resolveRelative } from "../core/projectPath";
+import { finishAnimation } from "./animation";
+import { cachedLods, lodHost, memoryLodCache, type LodHost } from "./lod/cache";
+import { lodSourceOf, meshWithLods } from "./lod/meshLods";
+import { bakeMeshes } from "./bake";
+import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
+import { texturePaths } from "./surfaces";
+import { lib, loadThree, warnOnce } from "./three";
+import { isTextureMapStatement, materialLibraryFiles, readTextureMap, wavefrontStatements } from "./wavefront";
+
+/** A 1×1 white PNG: what a texture the model names but the project lacks draws as. */
+const WHITE_PIXEL = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8/x8AAwMCAO+ip1sAAAAASUVORK5CYII=";
+
+/** A file's bytes from its URL (`fetchAssetBytes`: fetched, or read from disk for the server's `file:` URLs), as the loaders' ArrayBuffer. */
+async function fetchBytes(url: string): Promise<ArrayBuffer> {
+  const bytes = await fetchAssetBytes(url);
+  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
+}
+
+/** Textures a model names, found among the project's assets: beside the model, by name, or in a `textures/` folder there. */
+function textureUrl(modelPath: string, url: string): string {
+  if (/^(data|blob):/.test(url) || (/^[a-z]+:\/\//i.test(url) && Assets.has(url))) return url;
+  const name = url.replace(/\\/g, "/");
+  const dir = folderOf(modelPath);
+  const folder = dir ? `${dir}/` : "";
+  const base = fileName(name);
+  for (const candidate of [resolveRelative(modelPath, name), folder + base, `${folder}textures/${base}`, base]) {
+    if (candidate && Assets.has(candidate)) {
+      const resolved = Assets.url(candidate);
+      texturePaths.set(resolved, candidate);
+      return resolved;
+    }
+  }
+  warnOnce(`${modelPath} uses the texture "${url}", which isn't in the project; it draws white.`);
+  return WHITE_PIXEL;
+}
+
+/** A loading manager that also says when the textures it started have loaded (or failed). */
+type ModelLoadingManager = LoadingManager & { settled(): Promise<void> };
+
+/** A loading manager that finds a model's textures in the project, and (headless) leaves them blank. */
+function manager(modelPath: string): ModelLoadingManager {
+  const { LoadingManager } = lib();
+  const m = new LoadingManager() as ModelLoadingManager;
+  m.setURLModifier((url) => textureUrl(modelPath, url));
+  if (typeof document === "undefined") {
+    // Headless: no image is decoded, but the texture keeps its URL and project path (a baked model refers to it, ADR 0090).
+    const load = (url: string) => {
+      const t = new (lib().Texture)();
+      const src = textureUrl(modelPath, url);
+      const path = texturePaths.get(src);
+      t.userData.mycoSource = !path && src === WHITE_PIXEL ? null : { src, mimeType: null, path };
+      return t;
+    };
+    const blank = { path: "", setPath() { return blank; }, setCrossOrigin() { return blank; }, load };
+    m.addHandler(/\.(png|jpe?g|gif|webp|bmp|tga|tiff?|dds)$/i, blank as never);
+  }
+  // The loaders hand textures back at once and fill their images in later. The renderer-neutral
+  // surfaces (`neutralMesh`) are a snapshot of them, so a model waits for its textures before it's
+  // baked; otherwise every texture is missing from the snapshot and the Babylon backend draws white.
+  let pending = 0;
+  let waiters: (() => void)[] = [];
+  const start = m.itemStart, end = m.itemEnd;
+  m.itemStart = (url) => {
+    pending++;
+    start(url);
+  };
+  m.itemEnd = (url) => {
+    end(url);
+    if (--pending > 0) return;
+    const done = waiters;
+    waiters = [];
+    for (const w of done) w();
+  };
+  m.settled = () => (pending > 0 ? new Promise<void>((resolve) => waiters.push(resolve)) : Promise.resolve());
+  return m;
+}
+
+/**
+ * An `.mtl` as three.js's MTLLoader reads it right. Its map reader takes the rest of the line after `-bm`, `-mm`, and
+ * a three-number `-s`/`-o` as the file name, so every other option (`-clamp on`, `-imfchan r`…) and a shorter `-s`/`-o`
+ * ended up in the name. Each map statement is rewritten as the specifications read it (`wavefront.ts`, ADR 0394): the
+ * options three.js uses, padded to their full arguments with the specification's defaults, then the one file name.
+ * Continued lines are joined; everything else is kept as written.
+ */
+function forMtlLoader(text: string): string {
+  const lines: string[] = [];
+  for (const s of wavefrontStatements(text)) {
+    const keyword = s.keyword.text.toLowerCase();
+    const last = s.args.at(-1) ?? s.keyword;
+    const written = text.slice(s.keyword.start, last.end);
+    if (!isTextureMapStatement(keyword)) {
+      lines.push(written.includes("\n") ? [s.keyword, ...s.args].map((t) => t.text).join(" ") : written);
+      continue;
+    }
+    const map = readTextureMap(s.args);
+    if (!map.file) continue;
+    if (map.extra.length) warnOnce(`A material library's "${written}" names one file, "${map.file.text}"; the rest of the line isn't part of it (Wavefront file names have no spaces).`);
+    const out = [keyword];
+    for (const o of map.options) {
+      const a = o.args.map((t) => t.text);
+      if (o.name === "-bm" && (keyword === "bump" || keyword === "map_bump" || keyword === "norm")) out.push("-bm", a[0]!);
+      else if (o.name === "-mm" && keyword === "disp") out.push("-mm", a[0]!, a[1] ?? "1");
+      else if (o.name === "-s") out.push("-s", a[0]!, a[1] ?? "1", a[2] ?? "1");
+      else if (o.name === "-o") out.push("-o", a[0]!, a[1] ?? "0", a[2] ?? "0");
+    }
+    out.push(map.file.text);
+    lines.push(out.join(" "));
+  }
+  return lines.join("\n");
+}
+
+/** Space between the centres of a material library's swatch spheres (each one unit across). */
+const SWATCH_SPACING = 1.25;
+
+/**
+ * A material library (`.mtl`) as a model to look at: one unit sphere per material, named after it and drawing it
+ * (textures found as an .obj's are), in rows of a square grid. It's what the library's preview shows; an .obj
+ * that uses the library still loads it itself.
+ */
+async function materialLibraryRoot(text: string, loading: LoadingManager): Promise<Object3D> {
+  const { MTLLoader } = await import("three/examples/jsm/loaders/MTLLoader.js");
+  const creator = new MTLLoader(loading).parse(forMtlLoader(text), "");
+  creator.preload();
+  const names = Object.keys(creator.materialsInfo);
+  const root = new (lib().Group)();
+  const sphere = new (lib().SphereGeometry)(0.5, 48, 24);
+  const columns = Math.max(1, Math.ceil(Math.sqrt(names.length)));
+  names.forEach((name, i) => {
+    const mesh = new (lib().Mesh)(sphere, creator.create(name));
+    mesh.name = name;
+    mesh.position.set((i % columns) * SWATCH_SPACING, -Math.floor(i / columns) * SWATCH_SPACING, 0);
+    root.add(mesh);
+  });
+  return root;
+}
+
+/** A model file's data: its baked copy when `useBaked` and one matches `settings`, else the file itself, baked with them. */
+export async function parseModel(path: string, url: string, settings: ImportSettings, useBaked = true, lods: LodHost | null = lodHost()): Promise<ModelData> {
+  // A game build's baked copy (ADR 0090), when it was baked with these import settings.
+  if (useBaked && Assets.has(path + BAKED_SUFFIX)) {
+    try {
+      const baked = decodeBakedModel(await fetchBytes(Assets.url(path + BAKED_SUFFIX)), settings, (p) => Assets.url(p));
+      if (baked) return baked;
+      warnOnce(`${path}${BAKED_SUFFIX} was baked with other import settings; loading ${path} instead.`);
+    } catch (err) {
+      warnOnce(`Couldn't read ${path}${BAKED_SUFFIX} (${(err as Error).message}); loading ${path} instead.`);
+    }
+  }
+  await loadThree();
+  const bytes = await fetchBytes(url);
+  if (/\.(gltf|glb)$/i.test(path)) {
+    const { parseGltf, projectFiles } = await import("./gltf");
+    const gltf = await parseGltf(bytes, projectFiles(path, fetchBytes, warnOnce)).catch((err: unknown) => {
+      throw new Error(`${path}: ${(err as Error)?.message ?? err}`);
+    });
+    if (gltf.ignored.length) warnOnce(`${path}: not imported yet: ${gltf.ignored.join(", ")}.`);
+    const data = bakeMeshes(gltf.root, settings, { flipV: true, gltf: gltf.animation, warn: (m) => warnOnce(`${path}: ${m}`) });
+    if (!data.meshes.length) warnOnce(`${path} has no meshes.`);
+    return withLods(path, await finishAnimation(path, data, settings), settings, lods);
+  }
+  const loading = manager(path);
+  let root: Object3D;
+  if (/\.fbx$/i.test(path)) {
+    const { FBXLoader } = await import("three/examples/jsm/loaders/FBXLoader.js");
+    root = new FBXLoader(loading).parse(bytes, "");
+  } else if (/\.mtl$/i.test(path)) {
+    root = await materialLibraryRoot(new TextDecoder().decode(bytes), loading);
+  } else {
+    const text = new TextDecoder().decode(bytes);
+    const { OBJLoader } = await import("three/examples/jsm/loaders/OBJLoader.js");
+    const loader = new OBJLoader(loading);
+    // Every file of every `mtllib` statement is a library, the first named searched first (ADR 0394).
+    const libraries: string[] = [];
+    for (const lib of materialLibraryFiles(text)) {
+      const mtl = resolveRelative(path, lib.text);
+      if (mtl && Assets.has(mtl)) libraries.push(forMtlLoader(new TextDecoder().decode(await fetchBytes(Assets.url(mtl)))));
+      else warnOnce(`${path} uses the material library "${lib.text}", which isn't in the project; the materials only it defines draw with the default material.`);
+    }
+    if (libraries.length) {
+      const { MTLLoader } = await import("three/examples/jsm/loaders/MTLLoader.js");
+      // MTLLoader keeps the last definition of a name, so the libraries go in last first.
+      const creator = new MTLLoader(loading).parse(libraries.reverse().join("\n"), "");
+      creator.preload();
+      loader.setMaterials(creator);
+    }
+    root = loader.parse(text);
+  }
+  await loading.settled();
+  const data = bakeMeshes(root, settings, { warn: (m) => warnOnce(`${path}: ${m}`) });
+  if (!data.meshes.length) warnOnce(`${path} has no meshes.`);
+  return withLods(path, await finishAnimation(path, data, settings), settings, lods);
+}
+
+/**
+ * `data` with each mesh's LOD levels (ADR 0536 §1) when its sidecar asks for them (`lod`), generated through `host`
+ * (cached). Without a host (a game: levels come only from its baked file) the model loads without levels and says so
+ * once. A mesh whose generation fails keeps its own data, with a warning.
+ */
+async function withLods(path: string, data: ModelData, settings: ImportSettings, host: LodHost | null): Promise<ModelData> {
+  const lod = settings.lod;
+  if (!lod) return data;
+  if (!host) {
+    warnOnce(`${path} asks for LOD levels, which only the editor generates and game builds bake; it loads without them.`);
+    return data;
+  }
+  const meshes = await Promise.all(
+    data.meshes.map(async (mesh) => {
+      if (mesh.data.indices.length < 3) return mesh;
+      try {
+        return meshWithLods(mesh, await cachedLods(host, lodSourceOf(mesh), lod, settings.occluder), lod.pixelError);
+      } catch (err) {
+        warnOnce(`${path}: couldn't generate LOD levels for ${mesh.name} (${(err as Error)?.message ?? err}); it draws at full detail.`);
+        return mesh;
+      }
+    }),
+  );
+  return { ...data, meshes };
+}
+
+/** The bake's own LOD host when the editor installed none (the export CLI): generation inline, cached for the session. */
+let inlineLodHost: LodHost | null = null;
+async function bakeLodHost(): Promise<LodHost> {
+  const installed = lodHost();
+  if (installed) return installed;
+  if (!inlineLodHost) {
+    const { generateLods } = await import("./lod/generate");
+    inlineLodHost = { generate: generateLods, cache: memoryLodCache() };
+  }
+  return inlineLodHost;
+}
+
+/**
+ * @internal A model file baked for a game build (ADR 0090): loaded from the file itself (never an
+ * earlier baked copy) with its import settings, then encoded. `dropped` lists textures that
+ * couldn't be kept (neither a project file nor stored in the model). Its LOD levels (ADR 0536) are
+ * generated here when its sidecar asks for them, so the game only reads them.
+ */
+export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; dropped: string[] }> {
+  const path = splitSpriteRef(normalizeAssetPath(ref)).path;
+  const settings = Assets.importSettings(path);
+  const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null);
+  try {
+    return encodeBakedModel(data, settings);
+  } finally {
+    disposeModel(data);
+  }
+}
+
+/** Frees the three.js geometry and materials of a model this pipeline loaded. */
+export function disposeModel(data: ModelData): void {
+  for (const mesh of data.meshes) {
+    mesh.geometry?.dispose();
+    for (const m of mesh.materials ?? []) m.dispose();
+  }
+}

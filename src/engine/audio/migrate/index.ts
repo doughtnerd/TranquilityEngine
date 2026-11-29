@@ -5,6 +5,7 @@
  * references (scenes' `AudioSource.clip`, scripts, other assets) themselves; `project.ts` (`migrateProjectAudio`) does all
  * of that over a project folder. Never throws.
  */
+import { formatJson } from "../../core/jsonText";
 import { formatPlaylist } from "../playlist/format";
 import { AUDIO_EVENT_SUFFIX, isAudioEventPath, parseAudioEvent } from "./legacy/eventFormat";
 import { PLAYLIST_SUFFIX, type PlaylistAsset } from "../playlist/types";
@@ -74,7 +75,7 @@ export function migrateProjectAudioEvents(files: ReadonlyMap<string, string>, op
     for (const p of problems) out.notes.push(`${path}: ${p}`);
     const migrated = migrateAudioEvent(value, path, { sampleSeconds: options.sampleSeconds, placeLoop: (r) => planner.place(r, path) });
     out.writes.set(to, writePlaylistText(migrated.playlist));
-    for (const x of migrated.extra) out.writes.set(x.path, JSON.stringify(x.asset, null, 2) + "\n");
+    for (const x of migrated.extra) out.writes.set(x.path, formatJson(x.asset));
     out.notes.push(...migrated.notes);
     out.deletes.push(path);
     out.references.push({ from: path, to });

@@ -1,11 +1,11 @@
 // ADR 0230 (amends 0227 and 0171; api-and-models §5.5): what a KEYFRAME row's fields mean, in one place for its writers and
 // its reader. The writers are the core's keyframe source (`core/keyframeSource.ts`), the bus lanes both backends share
-// (`mix/keyframeBus.ts`) and the Babylon fallback's `keyframe()`; the reader is `readCaptureKeyframe` in `format.ts`, which
-// re-exports everything here.
+// (`mix/keyframeBus.ts`) and the Babylon fallback's `keyframe()`; the reader is `readCaptureKeyframe` in `keyframeByName.ts`
+// (ADR 0516).
 //
-// **Chunk boundary.** The recorder (`format.ts` and the codecs) is a lazy chunk (ADR 0171 amended by 0172, Rc4), while the
+// **Chunk boundary.** The recorder (`format.ts`, `keyframeCodec.ts` and the other codecs) is a lazy chunk (ADR 0171 amended by 0172, Rc4), while the
 // writers are in every game that plays sound. So this file holds only the row layout: the section caps, the state codes, the
-// flag bits, NO_NAME and the quantising steps. It imports nothing, and a writer value-imports it, never `format.ts`.
+// flag bits, NO_NAME and the quantising steps. It imports nothing, and a writer value-imports it, never the codecs.
 
 // --- caps -------------------------------------------------------------------------------------------------------------
 

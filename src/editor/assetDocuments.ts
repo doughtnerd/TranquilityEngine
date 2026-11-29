@@ -9,15 +9,16 @@
 // saved with the scene's store and rules by assetHistory.ts: undoing then editing keeps the undone
 // branch, and reopening the project brings the history back. It follows renames and is deleted
 // with its file.
+import { formatJson } from "../engine/core/jsonText";
 import { fileName } from "./projectPath";
 import { computed, effect, signal, untracked, type ReadonlySignal } from "@preact/signals";
-import { deepEqual } from "../engine/audio/deepEqual";
+import { deepEqual } from "../engine/core/deepEqual";
 import { deleteAssetHistories, moveAssetHistories, persistHistory, type HistoryOutcome, type PersistedHistory } from "./historyPersistence";
 import type { HistoryState } from "./document/HistoryTree";
 import { TextHistory } from "./document/TextHistory"; // by leaf path: the barrel pulls in the scene loader (ADR 0341)
 import { errorStatus } from "./messages";
 import { isWithin, type EditorProject } from "./projects";
-import { assetKinds, type AssetFormat, type AssetProblem } from "./sdk/contributions";
+import { assetKinds, type AssetFormat, type AssetProblem } from "./contributions";
 import { assetKind } from "./assetKindLookup";
 import { currentProject, docVersion, status } from "./state";
 import { editorFocus } from "./windows/editorFocus";
@@ -573,7 +574,7 @@ export function assetFileOwner(project: EditorProject, path: string): AssetFileO
       }
       const next = change(raw);
       if (next === null) return false;
-      await project.writeText(path, formattedLosslessly(format, next, path) ?? `${JSON.stringify(next, null, 2)}\n`);
+      await project.writeText(path, formattedLosslessly(format, next, path) ?? formatJson(next));
       return true;
     },
   };

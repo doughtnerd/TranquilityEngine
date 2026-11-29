@@ -7,7 +7,7 @@
 // space. Skinned draws and BoneAttachments live in the skeleton node's world space (D104), so the gizmo multiplies by it.
 import { accept, applyEdit, editor, refuse, type EditResult, type NodePath, type NodeTemplate, type OpenScene, type SkeletonBoneRow, type SkeletonBonesContribution } from "../../../../editor/sdk";
 import { localPoseFromMatrix } from "../../../../engine/render/gizmoMath";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { multiply34, toMat4 } from "../../runtime/affine";
 import type { SkeletonInfo } from "../../runtime/assetInfo";
 import { Skeleton } from "../../runtime/components/Skeleton";

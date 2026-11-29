@@ -2,6 +2,7 @@
 // `buildDebugInfo`, which reads the voice table, the status mirror, the mixer and the clip registry: nothing is
 // stored here, so every call is a fresh copy.
 import { buildMixDebug } from "../mix/mixDebug";
+import { writePassCounters } from "../passCounters";
 import type { AudioBackground, AudioDebugInfo, AudioMixDebug,AudioMemoryDebug, AudioM3Counters, AudioStatus, AudioVoiceM3Debug } from "../backend";
 import type { Mixer } from "../../../../engine/audio/mixer";
 import { MAX_BUSES } from "../../../../engine/audio/settings";
@@ -28,8 +29,8 @@ import { pannerName, PannerKind, type PannerPick } from "./pannerPick";
 import { LowpassBy, type VoiceFx } from "./voiceFx";
 import type { ZoneManager } from "./zones";
 import type { PlayheadTracker } from "./replay";
-import { VoiceFlag, VoiceFlag2, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
-import { reportedGain, reportedPitch } from "./voices";
+import { isPlaySent, VoiceFlag, VoiceFlag2, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
+import { reportedGain, reportedPitch } from "./voiceViews";
 
 export type { AudioDebugInfo };
 
@@ -143,8 +144,7 @@ function playheadSeconds(backend: DebugSource, i: number, clip: ClipInfo | null)
   if ((table.flags[i]! & VoiceFlag.WANTS_PLAYHEAD) !== 0) return table.playhead[i]! / rate;
   const tracker = backend.playheads;
   const now = backend.clockMap?.framesNow;
-  const s = table.state[i];
-  const sent = s === VoiceState.PLAYING || s === VoiceState.VIRTUAL || s === VoiceState.STOPPING || s === VoiceState.ENDING;
+  const sent = isPlaySent(table.state[i]!);
   if (table.group[i]! === 0 || !tracker || !now || !sent) return null;
   let pos = tracker.wrappedNow(i, now.call(backend.clockMap));
   const frames = clip?.frames ?? 0;
@@ -205,7 +205,7 @@ export function buildDebugInfo(backend: DebugSource): AudioDebugInfo {
     // ADR 0360 (G3): a generator voice is named by its generator and shows its kind.
     const genKind = table.genKind[i]!;
     voices.push({
-      id: ((table.gen[i]! << 16) | i) >>> 0,
+      id: table.idAt(i),
       clip: genKind !== 0 ? (table.genPath[i] ?? "") : (clip?.path ?? ""),
       ...(genKind !== 0 ? { generator: GENERATOR_KINDS[genKind - 1] } : {}),
       bus: busNames[table.bus[i]!] ?? "",
@@ -353,22 +353,7 @@ function m3Counters(backend: DebugSource): AudioM3Counters {
     // Kernels are always prepared by the decoder worker (`zones[].by`); the core's own path doesn't exist on main yet.
     out.irPrepInCore = 0;
   }
-  const o = backend.occlusion?.counters;
-  if (o) {
-    out.occlusionRays = o.occlusionRays;
-    out.occlusionUsedMs = o.occlusionUsedMs;
-    out.occlusionOverruns = o.occlusionOverruns;
-    out.occlusionSources = o.occlusionSources;
-    out.occlusionNoPhysics = o.occlusionNoPhysics;
-    out.oldestOcclusionAgeFrames = o.oldestOcclusionAgeFrames;
-  }
-  const d = backend.doppler?.counters;
-  if (d) {
-    out.dopplerClamps = d.dopplerClamps;
-    out.dopplerTeleports = d.dopplerTeleports;
-    out.dopplerGuardTrips = d.dopplerGuardTrips;
-  }
-  return out;
+  return writePassCounters(out, backend.occlusion?.counters, backend.doppler?.counters);
 }
 
 /** ADR 0162 §1.6 (D5): `zones[]` (while a zone slot is laid out), `occlusion` and `memory`. */

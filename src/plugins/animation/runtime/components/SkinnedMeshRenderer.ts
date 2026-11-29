@@ -8,7 +8,7 @@ import type { LodMember, OcclusionRole } from "../../../../engine/render/visibil
 import { meshesIfLoaded, type ModelMesh } from "../../../../engine/scene/models";
 import { Vector3 } from "../../../../engine/core/math";
 import { AssetRef, component, field } from "../../../../engine/core/registry";
-import { GameObject } from "../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../engine/core/GameObject";
 import { skinnedMeshHooks } from "../features/skinning";
 import type { SkinnedBoundsMode } from "../types";
 

@@ -30,6 +30,8 @@ import {
   type AssetResolver,
   type PortValueType,
 } from "../../../../engine/scene/particleSubgraphs";
+import { formatJson } from "../../../../engine/core/jsonText";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 export type AssetDocKind = "subgraph" | "block";
 
@@ -261,9 +263,7 @@ export function docToAsset(doc: ParticleGraph): Record<string, unknown> {
   const uniqueNames = (list: GraphNode[], fallback: string): string[] => {
     const seen = new Set<string>();
     return list.map((n) => {
-      const base = portNameOf(n, fallback).replace(/\./g, "") || fallback;
-      let name = base;
-      for (let k = 2; seen.has(name); k++) name = `${base} ${k}`;
+      const name = uniqueName(portNameOf(n, fallback).replace(/\./g, "") || fallback, seen);
       seen.add(name);
       return name;
     });
@@ -311,8 +311,7 @@ export function docToAsset(doc: ParticleGraph): Record<string, unknown> {
 
 /** An asset's file text: JSON, with arrays of plain values on one line like the other particle files. */
 export function formatAsset(asset: Record<string, unknown>): string {
-  const text = JSON.stringify(asset, null, 2).replace(/\[(\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null)(?:,\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null))*\s*)\]/g, (_, items: string) => `[${items.trim().replace(/\n\s*/g, " ")}]`);
-  return `${text}\n`;
+  return formatJson(asset, { inlineArrays: "scalars" });
 }
 
 // --- editing the pseudo-nodes ----------------------------------------------------------------------
@@ -487,6 +486,6 @@ export function setAssetMeta(graph: ParticleGraph, patch: Partial<Omit<AssetMeta
   const meta = assetMeta(graph);
   if (!meta) return graph;
   const next: AssetMeta = { ...meta, ...patch };
-  if (JSON.stringify(next) === JSON.stringify(meta)) return graph;
+  if (deepEqual(next, meta)) return graph;
   return { ...clone(graph), editor: { ...graph.editor, asset: next } };
 }

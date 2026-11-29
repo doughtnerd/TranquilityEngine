@@ -6,7 +6,8 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { isRecord, Reader, type JsonRecord } from "./lenient";
+import { isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
+import { registerSettingsSection } from "../core/settings";
 
 /** Limits of the section, declared once (ADR 0306). */
 export const SUBTITLE_LIMITS = Object.freeze({
@@ -62,7 +63,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 
 /** Player settings over the defaults (`Subtitles.set` patches and stored values read through it too). */
 export function parseSubtitlePlayerSettings(raw: unknown, where: string, problems: string[], base: SubtitleSettings = defaultSubtitleSettings()): SubtitleSettings {
-  const r = new Reader(problems);
+  const r = new LenientReader(problems);
   const o = r.record(raw, where);
   if (!o) return { ...base };
   return {
@@ -77,7 +78,7 @@ export function parseSubtitlePlayerSettings(raw: unknown, where: string, problem
 /** `project.json`'s `subtitles` section, leniently. Absent: the defaults. */
 export function parseSubtitleSettings(raw: unknown, where = "subtitles"): { subtitles: SubtitleProjectSettings; problems: string[] } {
   const problems: string[] = [];
-  const r = new Reader(problems);
+  const r = new LenientReader(problems);
   const out = defaultSubtitleProjectSettings();
   if (raw === undefined || raw === null) return { subtitles: out, problems };
   if (!isRecord(raw)) {
@@ -117,3 +118,20 @@ export function subtitleSettingsToJson(s: SubtitleProjectSettings): JsonRecord {
   if (Object.keys(s.speakers).length) out.speakers = Object.fromEntries(Object.entries(s.speakers).map(([id, sp]) => [id, { ...sp }]));
   return out;
 }
+
+declare module "../core/settings" {
+  interface ProjectSettings {
+    /** Subtitles (ADR 0357 §5): player defaults, reading speed, speakers. Omitted: the defaults (`localisation/subtitleSettings.ts`). */
+    subtitles: SubtitleProjectSettings;
+  }
+}
+
+// The `subtitles` runtime section (ADR 0272, 0509), edited by the built-in Subtitles settings section.
+registerSettingsSection({
+  key: "subtitles",
+  owner: "section",
+  parse: (written) => {
+    const { subtitles, problems } = parseSubtitleSettings(written);
+    return { value: subtitles, problems };
+  },
+});

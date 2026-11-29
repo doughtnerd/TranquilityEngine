@@ -12,7 +12,8 @@
  */
 import type { DeviceEventSink } from "./devices";
 import { loadInputMapping } from "./mapping";
-import { fromHex, parseInputRecording, type InputRecording, type RecordedHidDevice, type RecordedWebPad, type WebPlatform } from "./recording";
+import { hexToBytes } from "../core/hash";
+import { parseInputRecording, type InputRecording, type RecordedHidDevice, type RecordedWebPad, type WebPlatform } from "./recording";
 import { applyNativeBatch } from "./tauriGamepads";
 import { webGamepads } from "./webGamepads";
 import type { Hid, HidConnectionEvent, HidDevice, HidInputReportEvent } from "./webHid/hidTypes";
@@ -35,6 +36,13 @@ export interface InputReplay {
 }
 
 const tick = () => new Promise<void>((r) => setTimeout(r, 0));
+
+/** A recorded report's bytes: `parseInputRecording` has checked each is hex, so a malformed one is a broken recording. */
+function reportBytes(hex: string): Uint8Array<ArrayBuffer> {
+  const bytes = hexToBytes(hex);
+  if (!bytes) throw new Error(`An input recording's report data isn't hex: "${hex}".`);
+  return bytes;
+}
 
 /** A user agent the Gamepad API adapter reads as `platform` (it picks the controller database's platform from it). */
 const USER_AGENTS: Record<WebPlatform, string> = {
@@ -90,7 +98,7 @@ class ReplayHidDevice implements HidDevice {
     if (!replies.length) throw new Error(`The recording has no reply to feature report ${reportId}.`);
     const n = this.featureCalls.get(reportId) ?? 0;
     this.featureCalls.set(reportId, n + 1);
-    const bytes = fromHex(replies[Math.min(n, replies.length - 1)].data);
+    const bytes = reportBytes(replies[Math.min(n, replies.length - 1)].data);
     return new DataView(bytes.buffer);
   }
   addEventListener(_type: "inputreport", l: (e: HidInputReportEvent) => void) {
@@ -117,7 +125,7 @@ class ReplayHidDevice implements HidDevice {
         const step = steps[this.cursor];
         if (step.t === "out") return;
         this.cursor++;
-        this.emit(step.report, fromHex(step.data));
+        this.emit(step.report, reportBytes(step.data));
       }
       if (!this.setupDone) {
         this.setupDone = true;
@@ -213,7 +221,7 @@ export function replayInputRecording(recording: InputRecording | unknown, sink: 
       }
       if ("hid" in e) {
         await whenReady(e.hid);
-        hidDevices[e.hid].emit(e.report, fromHex(e.data));
+        hidDevices[e.hid].emit(e.report, reportBytes(e.data));
       } else if ("native" in e) applyNativeBatch(sink, e.native);
       else await applyWeb(e.web);
       position = e.time;

@@ -1,7 +1,7 @@
 // Prefab tools (ADR 0013, 0022, 0026): the structure inside prefab instances, Apply (write an instance's overrides into its prefab file) and Create Prefab (turn a node and
 // its children into a prefab file plus an instance).
 import { Assets } from "../engine";
-import { isScenePath } from "../engine/scene/SceneLoader";
+import { isScenePath } from "../engine/scene/scenePath";
 import { foldNodes, type FoldAdapter, type NodeStep, type OverrideHome } from "../engine/scene/overrideFold";
 import { mapEntryNodeRefs, nodeRefId } from "../engine/scene/nodeReferences";
 import {
@@ -33,7 +33,8 @@ import type { OpenScene } from "./state";
 import { readOnlyMessage } from "./readOnly";
 import { insertNodes } from "./nodeInsertion";
 import { findInner, instanceInnerNodes, type InnerNode } from "./nodeKey";
-import { DASHED, uniqueName } from "../engine/core/uniqueName";
+import { DASHED, HYPHENATED, uniqueName } from "../engine/core/uniqueName";
+import { freeFilePath } from "./freePath";
 import { undoStep } from "./undoStep";
 
 function prefabFile(path: string): SceneFile | null {
@@ -210,13 +211,8 @@ function prefabFileName(name: string): string {
   return name.trim().replace(/([a-z0-9])([A-Z])/g, "$1-$2").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "prefab";
 }
 
-/** `prefabs/<name>.prefab.json`, numbered if that file already exists. */
-function newPrefabPath(project: EditorProject, name: string): string {
-  const base = `prefabs/${prefabFileName(name)}`;
-  let path = `${base}.prefab.json`;
-  for (let n = 2; project.files.includes(path); n++) path = `${base}-${n}.prefab.json`;
-  return path;
-}
+/** `prefabs/<name>.prefab.json`, else `<name>-2`… when a file or folder is there in any letter case (ADR 0465). */
+const newPrefabPath = (project: EditorProject, name: string): string => freeFilePath(project, "prefabs", prefabFileName(name), ".prefab.json", HYPHENATED);
 
 /** What Create Prefab made: the prefab file, and how many references out of it became overrides on the new instance. */
 export interface CreatedPrefab {
@@ -355,16 +351,4 @@ export async function applyOverridesTo(open: OpenScene, project: EditorProject, 
   let total = 0;
   for (const id of instances) total += await applyOverrides(open, project, id);
   return total;
-}
-
-
-/**
- * True if instancing `file` inside the document at `into` would contain itself: the same file,
- * or a file whose instances (at any depth) include `into`.
- */
-export function wouldNest(file: string, into: string, seen: ReadonlySet<string> = new Set()): boolean {
-  if (file === into) return true;
-  if (seen.has(file) || !Assets.has(file)) return false;
-  const next = new Set(seen).add(file);
-  return Assets.json<SceneFile>(file).nodes.some((n) => n.prefab !== undefined && wouldNest(n.prefab, into, next));
 }

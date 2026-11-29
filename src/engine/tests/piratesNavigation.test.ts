@@ -3,7 +3,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, Navigation, Replicated } from "../../myco";
 import { World } from "../core/World";
 import { releaseBakeCaches } from "../nav/bake";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 // The sample's scripts, registered as loading the project's scripts would (ADR 0031).
 import { CLOUD_PREFAB, Cloud, FlagState, Fx, SHIP_PREFAB, SHIP_RADIUS, Ship, bearing, headingRotation, type CloudView, type FlagView, type ShipView } from "../../../samples/pirates/scripts/data";
 import { obstacleList } from "../../../samples/pirates/scripts/systems";

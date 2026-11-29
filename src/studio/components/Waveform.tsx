@@ -11,7 +11,8 @@ import { useEffect, useRef } from "preact/hooks";
 import { Icon } from "./Icon";
 import { useElementSize } from "./useElementSize";
 import type { TimeSpan } from "./timeRulerModel";
-import { bandRect, envelopeRuns, scrollBy, waveColumns, xToTime, zoomAt, type PeakMips, type WaveBand } from "./waveformModel";
+import { bandRect, envelopeRuns, type PeakMips, sampleTimeline, type WaveBand, waveColumns } from "./waveformModel";
+import { pxToTime } from "../../engine/core/timeWindow";
 import "./audioParts.css";
 import "./timelineComponents.css";
 
@@ -84,16 +85,14 @@ export function Waveform(props: WaveformProps) {
   });
   const timeAt = (clientX: number) => {
     const r = box.current!.getBoundingClientRect();
-    return Math.max(0, Math.min(props.length, xToTime(clientX - r.left, props.view, r.width)));
+    return Math.max(0, Math.min(props.length, pxToTime(clientX - r.left, props.view, r.width)));
   };
   const onWheel = (e: WheelEvent) => {
     if (!props.onView) return;
     e.preventDefault();
-    if (e.ctrlKey || e.metaKey) props.onView(zoomAt(props.view, Math.exp(-e.deltaY * 0.002), timeAt(e.clientX), props.length));
-    else {
-      const d = e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX || e.deltaY : e.deltaY;
-      props.onView(scrollBy(props.view, (d / Math.max(1, width)) * (props.view.end - props.view.start), props.length));
-    }
+    // A plain wheel scrolls the waveform too (the shared rules leave it to the page).
+    const { view, length } = props;
+    props.onView(sampleTimeline.wheel(view, e, timeAt(e.clientX), width, length) ?? sampleTimeline.scroll(view, (e.deltaY / Math.max(1, width)) * (view.end - view.start), length));
   };
   return (
     <div
@@ -132,10 +131,10 @@ function ZoomButtons(props: { view: TimeSpan; length: number; onView(view: TimeS
   const whole = view.start <= 0 && view.end >= length;
   return (
     <div class="tl-wave-zoom" role="toolbar" aria-label="Zoom" onPointerDown={(e) => e.stopPropagation()} onDblClick={(e) => e.stopPropagation()}>
-      <button type="button" class="studio-icon-button" aria-label="Zoom out" title="Zoom out (Ctrl+wheel)" disabled={whole} onClick={() => props.onView(zoomAt(view, 1 / 1.5, mid, length))}>
+      <button type="button" class="studio-icon-button" aria-label="Zoom out" title="Zoom out (Ctrl+wheel)" disabled={whole} onClick={() => props.onView(sampleTimeline.zoom(view, 1 / 1.5, mid, length))}>
         <Icon name="zoomOut" size={14} />
       </button>
-      <button type="button" class="studio-icon-button" aria-label="Zoom in" title="Zoom in (Ctrl+wheel)" onClick={() => props.onView(zoomAt(view, 1.5, mid, length))}>
+      <button type="button" class="studio-icon-button" aria-label="Zoom in" title="Zoom in (Ctrl+wheel)" onClick={() => props.onView(sampleTimeline.zoom(view, 1.5, mid, length))}>
         <Icon name="zoomIn" size={14} />
       </button>
       <button type="button" class="studio-icon-button" aria-label="Fit" title="Show the whole sample" disabled={whole} onClick={() => props.onView({ start: 0, end: length })}>

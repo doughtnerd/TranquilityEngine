@@ -9,7 +9,7 @@
 // what it reads comes from the stream voice, except `playing` and `reason` while the head is the one sounding. A seek
 // during the head drops the head (the stream seeks); a pitch change or a pause during the head can move the seam by the
 // difference (the stream's stamp is fixed), which a head of a few hundred milliseconds rarely meets.
-import type { CoreVoice } from "./coreBackend";
+import type { CoreVoice } from "./coreVoice";
 
 /** The fade a seek during the head stops the head with, seconds. */
 const HEAD_DROP_FADE = 0.005;

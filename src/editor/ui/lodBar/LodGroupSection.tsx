@@ -7,12 +7,12 @@ import { LODGroup } from "../../../engine/render/components";
 import { automaticHeights, type MeshLevelErrors } from "../../../engine/render/visibility/select";
 import { lodMemberTypes } from "../../../engine/render/visibility/lodMember";
 import type { ModelMesh } from "../../../engine/scene/models";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { whyNotEdit } from "../../editGate";
 import { setField } from "../../fieldEdits";
 import { LodBar } from "./LodBar";
 import { heightsToEdit, levelTriangles, MAX_LEVELS, type MeshTriangles } from "./lodBarLogic";
-import { sectionField, type InspectorSectionProps } from "../inspectorSections";
+import { sectionField, type InspectorSectionProps } from "../../inspectorSections";
 
 /** The LOD0 model meshes of every renderer the group controls: its node's subtree, stopping at a nested LODGroup. Null while a model loads. */
 function groupMeshes(root: GameObject): ModelMesh[] | null {

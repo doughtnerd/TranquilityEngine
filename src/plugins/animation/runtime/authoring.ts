@@ -2,56 +2,28 @@
 // public module (`runtime/index.ts`, ADR 0133): a skeleton file's bytes and header, the animation core's default ragdoll
 // description of a skeleton (for its Skeleton's profile, T70), and a bone's world matrix now. Also the mirror table of a
 // skeleton's profile (T70: the pose database bake's mirrored copies). Authoring support only: a running game never calls it.
-import { fnv1aHex } from "../../../engine/animation/compile/hash";
+import { fnv1aHex } from "../../../engine/core/hash";
 import { encodeSkeletonProfile, parseSkeletonProfile } from "../../../engine/animation/skeletonProfile";
-import { Quaternion } from "../../../engine/core/math";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { multiply34, toMat4 } from "./affine";
 import { readSkeletonInfo, type SkeletonInfo } from "./assetInfo";
 import type { AnimationCore } from "./core/AnimationCore";
 import { loadAnimationCore } from "./core/loader";
-import { getRecord } from "./core/records";
 import { loadSkeletonBytes } from "./features/clipSources";
+import { decodeRagdollDescription } from "./features/physical/description";
 import { readJsonAsset } from "./features/graph/jsonAsset";
 import { modelBoneMap } from "./features/retarget/maps";
 import type { RagdollDescription } from "./ragdoll";
 import { skinningMatrices } from "./skeletonInstances";
-import { BONE_BODY, RAGDOLL_BONE, RAGDOLL_INFO } from "./wasm/wire/physics";
+import { normalizeAssetPath } from "../../../engine/scene/assetPath";
 
 export { loadSkeletonBytes, readSkeletonInfo, type SkeletonInfo };
-
-const NONE = 0xffffffff;
-const FRONT_AXES = ["+x", "-x", "+y", "-y", "+z", "-z"] as const;
-
-/** @internal The core's description records as a description, or null when they don't parse. */
-export function decodeRagdollDescription(bytes: Uint8Array): RagdollDescription | null {
-  if (bytes.length < RAGDOLL_INFO.stride) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const info = getRecord(view, 0, RAGDOLL_INFO);
-  if (bytes.length !== RAGDOLL_INFO.stride + info.boneCount * RAGDOLL_BONE.stride) return null;
-  const bones = [];
-  for (let i = 0; i < info.boneCount; i++) {
-    const b = getRecord(view, RAGDOLL_INFO.stride + i * RAGDOLL_BONE.stride, RAGDOLL_BONE);
-    bones.push({
-      body: (b.flags & BONE_BODY) !== 0,
-      jointFrame: new Quaternion(b.frameX, b.frameY, b.frameZ, b.frameW),
-      swing: { y: b.swingY, z: b.swingZ },
-      twist: { min: b.twistMin, max: b.twistMax },
-      stiffness: b.stiffness,
-      damping: b.damping,
-      maxForce: b.maxForce,
-      strength: b.strength,
-      pin: b.pin,
-    });
-  }
-  return { bones, pelvis: info.pelvis === NONE ? undefined : info.pelvis, front: FRONT_AXES[info.front] ?? "+z" };
-}
 
 /** A skeleton profile (`*.skelprofile.json`) loaded into `core` as one reference (release it after use), or why not. */
 async function profileIn(core: AnimationCore, path: string): Promise<{ readonly handle: number; readonly bytes: Uint8Array } | { readonly error: string }> {
   let value: unknown;
   try {
-    value = await readJsonAsset(path.replace(/^asset:/, ""));
+    value = await readJsonAsset(normalizeAssetPath(path));
   } catch {
     return { error: `the skeleton profile "${path}" can't be read.` };
   }

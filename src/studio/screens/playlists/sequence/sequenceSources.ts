@@ -14,19 +14,22 @@ import { lengthOf, pcmNow, peaksOf } from "../../samples/sampleSession";
 import type { Pcm } from "../../samples/seam";
 import type { SourceFacts, SourceOf } from "./sequenceModel";
 
-/** The audio file a sample path plays, where its playable part starts in that file, and its sample block. */
-function resolveSample(p: EditorProject, path: string): { file: string; base: number; edits: SampleEdits | null } {
+/**
+ * The audio file a sample path plays, where its playable part starts in that file, and its sample block: null when it
+ * has none (no sidecar), undefined when that can't be known (a derived sample not read yet, a sidecar that doesn't parse).
+ */
+function resolveSample(p: EditorProject, path: string): { file: string; base: number; edits: SampleEdits | null | undefined } {
   try {
     if (path.toLowerCase().endsWith(".sample.json")) {
       const raw = p.assets.get(path);
-      if (raw === undefined) return { file: path, base: 0, edits: null };
+      if (raw === undefined) return { file: path, base: 0, edits: undefined };
       const d = parseDerivedSample(raw).sample;
       return { file: d.source, base: d.range?.[0] ?? 0, edits: d.sample };
     }
     const side = p.assets.get(sidecarPath(path));
-    return { file: path, base: 0, edits: side === undefined ? null : parseImportSettings(side).settings.sample };
+    return { file: path, base: 0, edits: side === undefined ? null : (parseImportSettings(side).settings.sample ?? null) };
   } catch {
-    return { file: path, base: 0, edits: null };
+    return { file: path, base: 0, edits: undefined };
   }
 }
 
@@ -58,6 +61,15 @@ export function projectSources(): SourceOf {
     if (!cache.has(c.sample)) cache.set(c.sample, sampleFacts(p, c.sample));
     return cache.get(c.sample)!;
   };
+}
+
+/** A sample's tempo (its sidecar's or derived sample's edits), null when it has none, undefined when unknown (the lint's `sampleTempo`). */
+export function projectSampleTempo(path: string): { bpm: number } | null | undefined {
+  const p = audioProject.peek();
+  if (!p) return undefined;
+  const { edits } = resolveSample(p, path);
+  if (edits === undefined) return undefined;
+  return edits?.tempo ? { bpm: edits.tempo.bpm } : null;
 }
 
 /** A sample's decoded audio (its audio file's), for the spectrogram; null while it decodes (decoding starts on the first ask). */

@@ -2,14 +2,11 @@
 // entries"), a random Queue's share of the picks ("50%"), and the Voice button's summary (the use's gain, "set" when
 // the use changes anything, "shaped" when it has curves) with its tooltip; and the curve menu's edits of an entry's
 // curves (copy, paste, turn off or on, clear). Pure.
+import { formatDb } from "../../../engine/audio/dbText";
 import type { Entry, EntryUse, PlaylistBody, SequenceSettings } from "../../../engine/audio/playlist/types";
 
-/** dB as the prototype writes it: "0 dB", "−4 dB", "+2.5 dB" (a real minus sign). */
-export function dbText(db: number): string {
-  const r = Math.round(db * 10) / 10;
-  if (r === 0) return "0 dB";
-  return `${r < 0 ? "−" : "+"}${Math.abs(r)} dB`;
-}
+/** dB as the prototype writes it: "0 dB", "−4 dB", "+2.5 dB", "−∞ dB" at the floor. */
+const dbText = (db: number): string => formatDb(db, { trim: true });
 
 const st = (v: number) => `${v < 0 ? "−" : "+"}${Math.abs(Math.round(v * 100) / 100)} st`;
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;

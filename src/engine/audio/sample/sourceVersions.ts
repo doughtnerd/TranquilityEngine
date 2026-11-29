@@ -11,7 +11,8 @@
  *
  * The parse is lenient (nothing throws; bad entries are dropped). Pure; no plugin, no DOM.
  */
-import { isFiniteNumber, isRecord } from "../lenientRead";
+import { checkFormat } from "../../core/formatHeader";
+import { isFiniteNumber, isRecord } from "../../core/lenientRead";
 
 export const SOURCE_VERSIONS_FORMAT = "myco.sampleVersions@1";
 /** The list's file name inside a sample's versions folder. */
@@ -45,7 +46,7 @@ export const emptySourceVersions = (): SourceVersions => ({ current: 0, versions
 
 /** `versions.json`, leniently (anything unreadable is the empty list). */
 export function parseSourceVersions(raw: unknown): SourceVersions {
-  if (!isRecord(raw) || !Array.isArray(raw.versions)) return emptySourceVersions();
+  if (!isRecord(raw) || !Array.isArray(raw.versions) || !checkFormat(raw, SOURCE_VERSIONS_FORMAT, SOURCE_VERSIONS_FILE).ok) return emptySourceVersions();
   const versions: SourceVersion[] = [];
   for (const v of raw.versions) {
     if (!isRecord(v) || !Number.isInteger(v.n) || (v.n as number) < 1 || typeof v.file !== "string" || !/^v\d+\.[^/\\]+$/.test(v.file)) continue;

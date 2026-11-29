@@ -1,7 +1,7 @@
 // The player bar's replay slot (ADR 0348, 0349 `PlayerBar`; owner decision 2026-11-22: take replay stands in for the
 // game session in v1): the open take on every screen, with play/pause, a scrub over the take and its time, a link to the
 // Take screen and a close. A view over props; the shell wires it to the replay store (`shell/ReplaySlot.tsx`).
-import { formatClock } from "./replayControlsModel";
+import { timecode } from "../../engine/core/timeText";
 import { Icon } from "./Icon";
 import "./replayControls.css";
 
@@ -36,14 +36,14 @@ export function ReplayControls(props: ReplayControlsProps) {
         type="range"
         class="studio-replay-scrub"
         aria-label="Take position"
-        aria-valuetext={`${formatClock(time)} of ${formatClock(duration)}`}
+        aria-valuetext={`${timecode(time)} of ${timecode(duration)}`}
         min={0}
         max={Math.max(0.001, duration)}
         step={0.01}
         value={time}
         onInput={(e) => props.onSeek(Number((e.currentTarget as HTMLInputElement).value))}
       />
-      <span class="studio-replay-time">{formatClock(time)}</span>
+      <span class="studio-replay-time">{timecode(time)}</span>
       <button type="button" class="studio-replay-close" aria-label="Close the take" title="Close the take (its sounds stop)" onClick={props.onClose}>
         <Icon name="close" size={14} />
       </button>

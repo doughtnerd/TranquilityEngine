@@ -4,12 +4,12 @@
 // list's refused-or-next result, handed to the holder's adapter (ADR 0307), which applies it as one undo step or reports
 // the refusal.
 import type { ComponentChildren } from "preact";
-import { TextField } from "../ui/settingsControls";
+import { TextField } from "../widgets/settingsControls";
 import { isLabelled, type ParameterDef } from "../../engine/audio/parameters";
-import type { EditResult } from "./editResult";
+import type { EditResult } from "../editResult";
 import type { ParameterKind, ParameterList } from "./parameterList";
 import "./parameters.css";
-import { EmptyState } from "../ui/EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 export interface ParameterCardsProps<H> {
   list: ParameterList<H>;

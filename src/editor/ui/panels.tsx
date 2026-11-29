@@ -5,15 +5,15 @@
 // At start-up, `preloadPanels` loads the panels the saved layout shows straight away and the rest (but
 // on-demand ones) when the editor is idle, so switching to a tab rarely waits.
 //
-// Every panel type renders its content inside `<Panel>` (ui/panel/Panel.tsx, ADR 0174), which gives the frame and
+// Every panel type renders its content inside `<Panel>` (widgets/panel/Panel.tsx, ADR 0174), which gives the frame and
 // the instance's own view state.
 import type { ComponentChildren } from "preact";
 import { isOnDemand } from "../layout/catalog";
 import { typeOf, type Layout, type PanelId } from "../layout/model";
 import { registeredPanels } from "../layout/registeredPanels";
 import { layout } from "../layout/store";
-import { panels as panelRegistry, type PanelContribution } from "../sdk/contributions";
-import { lazyComponent, whenIdle, type LazyComponent } from "./lazy";
+import { panels as panelRegistry, type PanelContribution } from "../contributions";
+import { lazyComponent, whenIdle, type LazyComponent } from "../widgets/lazy";
 import { UnavailablePanel } from "./UnavailablePanel";
 
 // One lazy wrapper per contribution object (a re-registered panel is a new object, so a new wrapper).

@@ -9,12 +9,13 @@
 // list, so a fixed input can be wired once the ones before it are, and a variadic kind (blend-space samples, random
 // choices) shows one free pin after its wired ones.
 import {
-  GRAPH_FAMILIES, GRAPH_LIMITS, LAYER_MODES,
+  GRAPH_FAMILIES, GRAPH_LIMITS, LAYER_MODES, nodeDependencies,
   type AnimGraph, type ChooserTable, type Condition, type GraphFamily, type GraphLayer, type GraphNode, type GraphParamType, type LayerMode, type NodeParamValue, type StateMachine,
 } from "../../../../engine/animation/animGraph";
 import { NODE_CATALOGUE, nodeKindSchema, type AssetRefKind, type NodeKindSchema, type NodeParamSchema } from "../../../../engine/animation/graphNodes";
-import { accept, refuse, type EditResult } from "../../../../editor/sdk";
+import { accept, refuse, type EditResult, assetRefTarget } from "../../../../editor/sdk";
 import { uniqueName, type Numbering } from "../../../../engine/core/uniqueName";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 /** `walk`, `walk2`, `walk3`…: node ids, slot and linked names (no spaces, so they stay valid names). */
 export const JOINED: Numbering = { format: (stem, n) => `${stem}${n}`, first: 2 };
@@ -39,7 +40,7 @@ export const schemaOf = (node: Pick<GraphNode, "family" | "kind">): NodeKindSche
 
 /** A kind's label, from its name ("blendSpace1D" → "Blend Space 1D"). */
 export function kindLabel(kind: string): string {
-  const spaced = kind.replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/(\d)([A-Z])/g, "$1 $2");
+  const spaced = kind.replace(/([a-z])([A-Z0-9])/g, "$1 $2");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
@@ -72,23 +73,6 @@ export function inputPins(node: GraphNode): { id: string; label: string; wired: 
   }));
 }
 
-/** The nodes `id` evaluates directly: its inputs, its machine's state roots and bridges, its chooser's results. */
-export function dependencies(node: GraphNode): string[] {
-  const out = [...node.inputs];
-  if (node.machine) {
-    for (const s of node.machine.states) {
-      if (s.root) out.push(s.root);
-      for (const t of s.transitions) if (t.bridge) out.push(t.bridge);
-    }
-    for (const t of node.machine.anyState) if (t.bridge) out.push(t.bridge);
-  }
-  if (node.chooser) {
-    for (const r of node.chooser.rows) out.push(r.result);
-    if (node.chooser.fallback) out.push(node.chooser.fallback);
-  }
-  return out;
-}
-
 /** Whether `from` evaluates `target` (directly or below), so making `target` evaluate `from` would close a cycle. */
 export function reaches(graph: AnimGraph, from: string, target: string): boolean {
   const seen = new Set<string>();
@@ -99,7 +83,7 @@ export function reaches(graph: AnimGraph, from: string, target: string): boolean
     if (seen.has(id)) continue;
     seen.add(id);
     const n = nodeById(graph, id);
-    if (n) stack.push(...dependencies(n));
+    if (n) stack.push(...nodeDependencies(n));
   }
   return false;
 }
@@ -116,7 +100,7 @@ export function subGraph(graph: AnimGraph, root: string | null): Set<string> {
     if (!n) continue;
     out.add(id);
     // A machine's states are its own canvases: its sub-graph stops at it.
-    stack.push(...(n.machine ? [] : dependencies(n)));
+    stack.push(...(n.machine ? [] : nodeDependencies(n)));
   }
   return out;
 }
@@ -294,7 +278,6 @@ export const ASSET_FIELD_KINDS: Readonly<Record<AssetRefKind, readonly string[]>
   clip: ["animclip"], mask: ["avatarmask"], graph: ["animgraph"], posedb: ["posedb"], retargetMap: [], plugin: [],
 };
 
-const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const paramType = (graph: AnimGraph, name: string): GraphParamType | undefined => graph.parameters.find((p) => p.name === name)?.type;
 
 /** Why the graph parameter `name` can't be bound where `types` are taken, or null. */
@@ -370,10 +353,10 @@ export function setNodeParam(graph: AnimGraph, id: string, name: string, value: 
   if (!schema) return refuse(`"${n.kind}" has no schema`);
   const s = schema.params.find((p) => p.name === name);
   if (!s && value !== undefined) return refuse(`a ${kindLabel(n.kind)} node has no parameter "${name}"`);
-  if (value !== undefined && !(s && s.default !== null && sameValue(value, s.default))) {
+  if (value !== undefined && !(s && s.default !== null && deepEqual(value, s.default))) {
     const why = whyNotValue(graph, s!, value);
     if (why) return refuse(why);
-    if (sameValue(n.params[name], value)) return accept(graph);
+    if (deepEqual(n.params[name], value)) return accept(graph);
     return accept(mapNode(graph, id, (x) => ({ ...x, params: { ...x.params, [name]: value } })));
   }
   if (!(name in n.params)) return accept(graph);
@@ -405,7 +388,7 @@ export function setLinked(graph: AnimGraph, id: string, patch: { name?: string; 
   if (name === "") return refuse("a linked graph needs a name");
   if (graph.nodes.some((m) => m.id !== id && m.linked?.name === name)) return refuse(`another linked graph is named "${name}"`);
   const ref = patch.graph === undefined ? n.linked.graph : patch.graph || null;
-  if (ref && self && ref.replace(/^asset:/, "") === self) return refuse("a graph can't link itself (that would be a cycle)");
+  if (ref && self && assetRefTarget(ref) === self) return refuse("a graph can't link itself (that would be a cycle)");
   return accept(mapNode(graph, id, (x) => ({ ...x, linked: { name, graph: ref } })));
 }
 

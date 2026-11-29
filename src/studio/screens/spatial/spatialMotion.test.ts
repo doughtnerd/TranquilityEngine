@@ -16,7 +16,9 @@ import { provideStudio } from "../../shell/studioServices";
 import type { StudioAudioRuntime } from "../../runtime/studioAudioHost";
 import { dopplerRatioText, liveDistanceText, livePlace, placeNow, sameMotion, speedText, startFrameLoop, type FrameSource } from "./liveMotion";
 import { findObject, moveObjectTo } from "./sceneEdits";
-import { editScene, motion, openScene, playing, playScene, scene, stopAudition } from "./spatialScreen";
+import { openScene } from "./sceneFiles";
+import { playScene, stopAudition } from "./spatialAudition";
+import { editScene, motion, playing, scene } from "./spatialScreen";
 
 const kit = eventKit();
 const PATH = "audio/scenes/flyby.audioscene.json";

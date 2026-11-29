@@ -13,7 +13,7 @@ const select = (key: string | null) => editor.scene.selection.set(key ? [key] : 
 
 const close = (a: readonly number[], b: readonly number[]) => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], 6));
 
-// The 2D frame maths (where a node's local points are in the world): engine/scene/frame2d.test.ts.
+// The 2D frame maths (where a node's local points are in the world): engine/core/frame2d.test.ts.
 // Each collider type's outline, handles and drags are its entry in the collider shape table: colliderShapes.test.ts.
 
 describe("the overlay with the demo scene open", () => {

@@ -6,7 +6,7 @@ import { Sky } from "../../plugins/sky/runtime/Sky";
 import { GameObject } from "../index";
 import { World } from "../core/World";
 import { defaultSky, formatSky, hexToLinear, isSkyPath, parseSky, SKY_FORMAT } from "../sky/skyFormat";
-import { bodyDirections, directionFromAngles, hoursApart, moonPhase, SkyBakeScheduler, skyLight, starRotation, sunAngles, transmittance } from "../sky/skyMath";
+import { bodyDirections, directionFromAngles, hoursApart, moonPhase, SkyBakeScheduler, skyLight, starRotation, sunAngles, sunElevation, sunTint, transmittance } from "../sky/skyMath";
 
 const near = (a: number, b: number, eps = 1e-3) => expect(Math.abs(a - b)).toBeLessThan(eps);
 
@@ -253,6 +253,28 @@ describe("sky uniforms and cubemaps", async () => {
     expect(at(g, "sunDir")[3]).toBe(1);
     expect(at(g, "skyOut")[0]).toBe(4);
     expect(at(g, "cloudADrift")[2]).toBe(0);
+  });
+
+  it("tints the drawn sun as the scene light's sun: one elevation and tint (ADR 0493)", () => {
+    for (const mode of ["atmosphere", "gradient"] as const) {
+      const s = defaultSky();
+      s.mode = mode;
+      s.sunDisc.color = "#ffffff";
+      for (const time of [6.5, 8, 12]) {
+        const el = sunElevation(bodyDirections(s, time).sun);
+        const tint = sunTint(s, el);
+        expect(at(packSkyUniforms(frame({ settings: s, time })), "sunTint").slice(0, 3)).toEqual(Array.from(new Float32Array(tint)));
+        // The scene light's sun colour is the same tint, normalised to its brightest channel.
+        const light = skyLight(s, time);
+        if (light.body === "sun") light.color.forEach((c, i) => near(c, tint[i]! / Math.max(...tint)));
+      }
+    }
+    expect(sunElevation([0, 1, 0])).toBe(90);
+    expect(sunElevation([0, 2, 0])).toBe(90); // clamped
+    const g = defaultSky();
+    g.mode = "gradient";
+    expect(sunTint(g, 45)).toEqual([1, 1, 1]);
+    expect(sunTint(g, 0)).toEqual([1, 0.7, 0.4]);
   });
 
   it("takes fewer steps on lower quality tiers, but always bakes at full quality", async () => {

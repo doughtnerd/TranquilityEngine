@@ -10,10 +10,11 @@
 // Files come in through `FileSource`s (the project, the player) and go out through a
 // `BuildFolder`: Node's fs (node.ts) and the platform FileSystem (`fileSystemFolder` here) are the
 // two adapters.
-import type { DirEntry, FileSystem } from "../engine/platform/FileSystem";
+import { formatJson } from "../engine/core/jsonText";
+import { joinPath, type DirEntry, type FileSystem } from "../engine/platform/FileSystem";
 import type { ImportPlatform } from "../engine/scene/importSettings";
-import { joinPath } from "../editor/projectPaths";
-import { ENGINE_FILE, MANIFEST_FILE, PLAYER_FILE_LIST, PLAYER_PAGE } from "./format";
+import { MANIFEST_FILE, PLAYER_FILE_LIST, PLAYER_PAGE } from "./format";
+import { ENGINE_FILE } from "../projectCode/buildLayout";
 import { AUDIO_REPORT_FILE, processAudio, type AudioCacheStore, type DecodeAudio } from "./audio";
 import type { AudioEncoder } from "./audioEncoder";
 import { withAudioEffects } from "./audioEffects";
@@ -133,7 +134,7 @@ export async function writeWebBuild(plan: WebBuildPlan, options: WriteBuildOptio
   const omit = plan.omit ?? new Set<string>();
   // A processed image (or its sidecar) or a converted sound is written instead of its copy, never over it; a packaged sound not at all.
   const copies = plan.copies.filter((path) => !omit.has(path) && !binaries.has(copiedPath(path)) && !generated.has(copiedPath(path)));
-  const report = plan.audioReport ? `${JSON.stringify(plan.audioReport, null, 2)}\n` : null;
+  const report = plan.audioReport ? formatJson(plan.audioReport) : null;
   const total = player.length + copies.length + generated.size + binaries.size + (report ? 1 : 0);
   let done = 0;
   const step = () => options.progress?.(++done, total);

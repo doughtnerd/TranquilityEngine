@@ -73,7 +73,9 @@
  *
  * Pure; no plugin, no DOM. Internal: not public API.
  */
-import { compact, IdScope, isFiniteNumber, isRecord, jsonText, LenientReader, limited, readRef, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { compact, IdScope, isFiniteNumber, isRecord, LenientReader, limited, readRef, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { deepEqual } from "../core/deepEqual";
+import { formatJson } from "../core/jsonText";
 
 /** @internal The format name. */
 export const ANIM_GRAPH_FORMAT = "myco.animgraph-source@1";
@@ -239,6 +241,42 @@ export const emptyAnimGraph = (): AnimGraph => ({ format: ANIM_GRAPH_FORMAT, nam
 /** @internal The family a kind belongs to, or undefined. */
 export function familyOfKind(kind: string): GraphFamily | undefined {
   return GRAPH_FAMILIES.find((f) => (GRAPH_NODE_KINDS[f] as readonly string[]).includes(kind));
+}
+
+/** @internal A node reference outside a node's inputs, with its path under the node (`machine.states[1].root`). */
+export interface SideReference {
+  readonly id: string;
+  readonly path: string;
+}
+
+/**
+ * @internal The nodes a node evaluates besides its inputs, in order: a state machine's state roots (each followed by
+ * its state's bridge nodes), then its any-state bridges; a chooser's row results, then its fallback. A transition's
+ * `bridge` counts only on a bridge transition (`how: "bridge"`). The one rule for the graph's edges: the compiler orders
+ * and checks nodes by it, the editor refuses cycles by it.
+ */
+export function sideReferences(node: GraphNode): SideReference[] {
+  const out: SideReference[] = [];
+  const bridge = (t: Transition, path: string) => {
+    if (t.how === "bridge" && t.bridge !== null) out.push({ id: t.bridge, path: `${path}.bridge` });
+  };
+  if (node.kind === "stateMachine" && node.machine) {
+    node.machine.states.forEach((s, k) => {
+      if (s.root !== null) out.push({ id: s.root, path: `machine.states[${k}].root` });
+      s.transitions.forEach((t, j) => bridge(t, `machine.states[${k}].transitions[${j}]`));
+    });
+    node.machine.anyState.forEach((t, j) => bridge(t, `machine.anyState[${j}]`));
+  }
+  if (node.kind === "chooser" && node.chooser) {
+    node.chooser.rows.forEach((r, k) => out.push({ id: r.result, path: `chooser.rows[${k}].result` }));
+    if (node.chooser.fallback !== null) out.push({ id: node.chooser.fallback, path: "chooser.fallback" });
+  }
+  return out;
+}
+
+/** @internal Every node a node evaluates directly: its inputs, then its `sideReferences`. */
+export function nodeDependencies(node: GraphNode): string[] {
+  return [...node.inputs, ...sideReferences(node).map((r) => r.id)];
 }
 
 /** @internal A parameter type's default value. */
@@ -555,7 +593,6 @@ export function parseAnimGraph(raw: unknown, path?: string): FormatParse<AnimGra
 
 // --- write -------------------------------------------------------------------------------------------------------------
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function conditionToJson(c: Condition): JsonRecord {
   if ("all" in c) return { all: c.all.map(conditionToJson) };
@@ -606,7 +643,7 @@ export function animGraphToJson(g: AnimGraph): JsonRecord {
     skeleton: g.skeleton ?? undefined,
     output: g.output ?? undefined,
     parameters: g.parameters.map((p) => compact({
-      name: p.name, type: p.type, default: sameJson(p.default, defaultParamValue(p.type)) ? undefined : Array.isArray(p.default) ? [...p.default] : p.default,
+      name: p.name, type: p.type, default: deepEqual(p.default, defaultParamValue(p.type)) ? undefined : Array.isArray(p.default) ? [...p.default] : p.default,
       replicate: p.replicate || undefined, predicted: p.predicted || undefined, computed: p.computed || undefined,
     })),
     nodes: g.nodes.map(nodeToJson),
@@ -615,7 +652,7 @@ export function animGraphToJson(g: AnimGraph): JsonRecord {
 }
 
 /** @internal A graph's file text. */
-export const formatAnimGraph = (g: AnimGraph): string => jsonText(animGraphToJson(g));
+export const formatAnimGraph = (g: AnimGraph): string => formatJson(animGraphToJson(g));
 
 /** @internal The asset references a graph holds, as written: its skeleton, node parameters starting with `asset:`, linked graphs' defaults and layers' masks. */
 export function animGraphReferenceStrings(g: AnimGraph): string[] {

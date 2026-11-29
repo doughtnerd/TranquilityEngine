@@ -12,7 +12,7 @@
 //   long a finite generator sounds (a sequence clip's default length).
 import { generatorParamIndex, generatorSpec } from "../../../../engine/audio/generators/catalogue";
 import { renderGenerator } from "../../../../engine/audio/generators/generatorRender";
-import { mulberry32 } from "../../../../engine/audio/generators/random";
+import { mulberry32 } from "../../../../engine/core/random";
 import type { GeneratorBody, GeneratorKind } from "../../../../engine/audio/generators/types";
 import { buildMips, type PeakMips } from "../../../../plugins/audio/editor/music/peaksMip";
 

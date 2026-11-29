@@ -24,7 +24,7 @@ describe("audio settings: the M4 keys (ADR 0166 §2.1)", () => {
     }
   });
 
-  it("music.rings: out of range is clamped with a problem; a fraction is rounded", () => {
+  it("music.rings: out of range is clamped with a problem; a fraction is rounded with a problem (ADR 0469)", () => {
     let r = parseAudioSettings({ music: { rings: 17 } });
     expect(r.settings.music.rings).toBe(16);
     expect(r.problems).toEqual(["audio.music.rings: 17 is outside 0..16; using 16."]);
@@ -33,7 +33,7 @@ describe("audio settings: the M4 keys (ADR 0166 §2.1)", () => {
     expect(r.problems).toEqual(["audio.music.rings: -2 is outside 0..16; using 0."]);
     r = parseAudioSettings({ music: { rings: 9.4 } });
     expect(r.settings.music.rings).toBe(9);
-    expect(r.problems).toEqual([]);
+    expect(r.problems).toEqual(["audio.music.rings: must be a whole number; using 9."]);
   });
 
   it("music.rings: a wrong type gives the default and a problem; a non-object section is a problem", () => {

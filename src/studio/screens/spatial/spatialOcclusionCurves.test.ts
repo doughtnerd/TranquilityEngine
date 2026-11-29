@@ -1,7 +1,7 @@
 // ADR 0362 item 6: the Scene settings' occlusion curves — the Curves window's Occlusion mode, what Apply writes, the
 // Fully blocked readout, which curves a scene hears, and the scene's own curves.
 import { describe, expect, it } from "vitest";
-import { draftResult, createDraft } from "../../../editor/ui/curves/curveEditorModel";
+import { draftResult, createDraft } from "../../../editor/widgets/curves/curveEditorModel";
 import { builtinMaterials } from "../../../engine/audio/occlusionMaterials";
 import { audioProjectToJson, defaultAudioProject, parseAudioProject } from "../../../engine/audio/project/format";
 import { audioTestSceneToJson, emptyAudioTestScene, parseAudioTestScene } from "../../../engine/audio/spatial/testScene";
@@ -39,6 +39,8 @@ describe("Fully blocked", () => {
     expect(fullyBlockedText(undefined, concrete)).toBe("−30 dB · low-pass 800 Hz");
     expect(fullyBlockedText(DEFAULT_OCCLUSION_CURVES, concrete)).toBe("−9 dB · low-pass 1.2 kHz");
     expect(fullyBlockedText({ lowpass: [[0, 20000], [1, 500]] }, concrete)).toBe("−30 dB · low-pass 500 Hz");
+    // A level that rounds to zero is unsigned, not "−0 dB" (ADR 0481).
+    expect(fullyBlockedText({ volume: [[0, 0], [1, -0.04]] }, concrete)).toBe("0 dB · low-pass 800 Hz");
   });
 });
 

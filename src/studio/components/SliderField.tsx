@@ -6,7 +6,7 @@
 //
 // Values are reported as `onValue(v, drag)` (ADR 0282): drag true while the slider or the label moves, then the last
 // value with false on release; a typed value or a key step reports once with false. One undo step per gesture.
-import type { ValueReport } from "../../editor/ui/valueControls";
+import type { ValueReport } from "../../editor/widgets/valueControls";
 import { useRef } from "preact/hooks";
 import { useLabelScrub } from "./labelScrub";
 import { NumberField } from "./NumberField";

@@ -11,7 +11,7 @@
  * - every shape sits at `center` × world scale, turned with the node (a capsule doesn't turn).
  *
  * Polygon and edge colliders take their points scaled per axis (`polygon.ts` cleans and splits them).
- * The scale is the node's 2D frame's (`scene/frame2d.ts`, ADR 0301), signed: sizes take its magnitude, while
+ * The scale is the node's 2D frame's (`core/frame2d.ts`, ADR 0301), signed: sizes take its magnitude, while
  * `center` and points take its sign, so a mirrored node's shapes are mirrored with it.
  *
  * `ShapeFields2D` is what each 2D collider class says its shape is (`_shapeFields()`, ADR 0305): the physics

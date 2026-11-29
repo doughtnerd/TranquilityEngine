@@ -68,14 +68,16 @@
  * ```jsonc
  * "generated": { "generator": "audio/ui/coin.generator.json", "hash": "…", "seed": 1734, "variation": 0 }
  * ```
+ *
+ * Kind sections (ADR 0504): `sample`, `encoding`, `generated`, `animation`, `flipbooks` and a slice's `skin` belong
+ * to one kind of asset each, whose own module reads and writes them (named above). This file fixes where each sits
+ * in the sidecar and its default; the kind declares the section's type by merging into `ImportSectionTypes` and
+ * registers its codec with `registerImportSection`. A section whose kind hasn't registered is kept as written.
  */
-import { parseSidecarEncoding, sidecarEncodingToJson } from "../audio/encoding/format";
-import type { SidecarEncoding } from "../audio/encoding/types";
-import { generatedProvenanceToJson, parseGeneratedProvenance, type GeneratedProvenance } from "../audio/generators/provenance";
-import { parseSampleEdits, sampleEditsToJson } from "../audio/sample/format";
-import type { SampleEdits } from "../audio/sample/types";
-import { modelAnimationToJson, parseModelAnimation, type ModelAnimationSettings } from "../animation/import/clips";
-import { flipbooksToJson, parseFlipbooks, parseSliceSkin, sliceSkinToJson, type SliceSkin, type SpriteFlipbook } from "../animation/sprites/sidecar";
+import { normalizeAssetPath } from "./assetPath";
+import { checkFormat } from "../core/formatHeader";
+import { deepEqual } from "../core/deepEqual";
+import { formatJson } from "../core/jsonText";
 import { DEFAULT_LOD_SETTINGS, type LodLevelSettings, type LodSettings, type OccluderSetting } from "./lod/types";
 
 export const IMPORT_FORMAT = "myco.import@1";
@@ -136,8 +138,8 @@ export interface SpriteSlice {
   border?: [number, number, number, number];
   /** How the edges and centre fill their area: `stretch` (default) or `tile` (repeat at pixel size; ADR 0115). Written only when `tile`. */
   fill?: SpriteFill;
-  /** A 2D skin (ADR 0371): bones, a mesh and weights, drawn deformed under a `Skeleton2D`. */
-  skin?: SliceSkin;
+  /** A 2D skin (ADR 0371): bones, a mesh and weights, drawn deformed under a `Skeleton2D` (`animation/sprites/sidecar.ts`). */
+  skin?: ImportSectionValue<"skin">;
   /** Closed polygons in slice pixels from the slice's bottom-left, y up (ADR 0414): its outline, for 2D shadow casters (ADR 0413). Absent: the rect. */
   outline?: [number, number][][];
 }
@@ -147,6 +149,61 @@ export const SECONDARY_TEXTURE_NAMES = ["normalMap", "maskMap"] as const;
 export type SecondaryTextureName = (typeof SECONDARY_TEXTURE_NAMES)[number];
 /** Whether `name` can name a secondary texture: lit sprites read the built-in ones, Secondary Texture graph nodes any (ADR 0415). */
 export const isSecondaryTextureName = (name: string): boolean => /^[A-Za-z_][A-Za-z0-9_]*$/.test(name);
+
+/**
+ * The type of each kind section (ADR 0504), declared by its kind by merging into this interface:
+ * `declare module "…/scene/importSettings" { interface ImportSectionTypes { sample: SampleEdits } }`.
+ */
+// eslint-disable-next-line @typescript-eslint/no-empty-object-type -- filled by declaration merging
+export interface ImportSectionTypes {}
+
+/** A kind section's key. */
+export type ImportSectionKey = "sample" | "encoding" | "generated" | "animation" | "flipbooks" | "skin";
+
+/** A kind section's value: the type its kind declares, or `unknown` where the kind isn't part of the program. */
+export type ImportSectionValue<K extends ImportSectionKey> = K extends keyof ImportSectionTypes ? ImportSectionTypes[K] : unknown;
+
+/** How a kind reads and writes its section (ADR 0504). */
+export interface ImportSectionCodec<K extends ImportSectionKey> {
+  /**
+   * The section's value from its raw JSON (present: never undefined or null), with what's wrong pushed to `problems`
+   * (each starting with `where`). `settings` holds what the sidecar's earlier keys gave. Null leaves the default.
+   */
+  parse(raw: unknown, where: string, problems: string[], settings: Readonly<ImportSettings>): ImportSectionValue<K> | null;
+  /** The JSON to write for a value, or null or undefined to leave the key out. */
+  toJson(value: ImportSectionValue<K>): unknown;
+}
+
+const sectionCodecs = new Map<ImportSectionKey, ImportSectionCodec<ImportSectionKey>>();
+let sectionsVersion = 0;
+
+/** Registers the codec of a kind section (ADR 0504); the kind's own module does so when it loads. */
+export function registerImportSection<K extends ImportSectionKey>(key: K, codec: ImportSectionCodec<K>): void {
+  sectionCodecs.set(key, codec as unknown as ImportSectionCodec<ImportSectionKey>);
+  sectionsVersion++;
+}
+
+/** @internal Changes whenever a section codec registers, so a cache of parsed sidecars knows to parse them again. */
+export const importSectionsVersion = (): number => sectionsVersion;
+
+/** A kind section read from `raw` (absent or null: `fallback`); kept as written when its kind hasn't registered. */
+function readSection<K extends ImportSectionKey>(key: K, raw: unknown, where: string, problems: string[], settings: ImportSettings, fallback: ImportSectionValue<K> | null): ImportSectionValue<K> | null {
+  if (raw === undefined || raw === null) return fallback;
+  const codec = sectionCodecs.get(key);
+  if (!codec) return structuredClone(raw) as ImportSectionValue<K>;
+  return (codec.parse(raw, where, problems, settings) as ImportSectionValue<K> | null) ?? fallback;
+}
+
+/**
+ * A kind section's JSON, or undefined to leave it out. A section whose kind hasn't registered is written as read, and
+ * left out while it is still its default (`fallback`).
+ */
+function sectionJson<K extends ImportSectionKey>(key: K, value: ImportSectionValue<K> | null | undefined, fallback: ImportSectionValue<K> | null = null): unknown {
+  if (value === undefined || value === null) return undefined;
+  const codec = sectionCodecs.get(key);
+  if (codec) return codec.toJson(value) ?? undefined;
+  return deepEqual(value, fallback) ? undefined : value;
+}
 
 export interface ImportSettings {
   pixelsPerUnit: number;
@@ -169,8 +226,8 @@ export interface ImportSettings {
   secondaryTextures: Record<string, string>;
   /** Images (ADR 0414): the normal map's green channel points up (OpenGL, default) or down (DirectX). */
   normalMapGreen: "up" | "down";
-  /** Images (ADR 0371): flipbooks by name, each a clip `image.png#Flip/<name>` over the named slices. */
-  flipbooks: Record<string, SpriteFlipbook>;
+  /** Images (ADR 0371): flipbooks by name, each a clip `image.png#Flip/<name>` over the named slices (`animation/sprites/sidecar.ts`). */
+  flipbooks: ImportSectionValue<"flipbooks">;
   volume: number;
   stream: boolean;
   /** Audio (ADR 0158 §4): the loop region's start in seconds, or null to use the file's own. Wins over the file. */
@@ -184,11 +241,11 @@ export interface ImportSettings {
    * effects…), parsed by `audio/sample/format.ts`; null (absent) for a file nobody edited. When present its `loops`
    * replace `loopStart`/`loopEnd` (`sampleEditsFromSidecar`).
    */
-  sample: SampleEdits | null;
+  sample: ImportSectionValue<"sample"> | null;
   /** Audio (ADR 0351 §2): the file's encoding overrides and profile; null (absent) when it inherits everything. */
-  encoding: SidecarEncoding | null;
+  encoding: ImportSectionValue<"encoding"> | null;
   /** Audio (ADR 0360 §6): where a baked sample came from (generator, patch hash, seed, variation); null (absent) otherwise. */
-  generated: GeneratedProvenance | null;
+  generated: ImportSectionValue<"generated"> | null;
   /** Models (ADR 0044): multiplies the model's size. */
   scale: number;
   upAxis: ModelUpAxis;
@@ -203,7 +260,7 @@ export interface ImportSettings {
    * Models (ADR 0371): skin influences, the bone map and its profile, the retarget source pose and the clips cut from
    * each take, parsed by `animation/import/clips.ts`; null (absent) when every value is the default.
    */
-  animation: ModelAnimationSettings | null;
+  animation: ImportSectionValue<"animation"> | null;
   /** Models (ADR 0536 §1): how LOD levels are generated; null (absent) for none. */
   lod: LodSettings | null;
   /** Models (ADR 0537 §3): the occluder stand-in, beside `lod`. */
@@ -223,7 +280,7 @@ const DEFAULT_IMPORT_SETTINGS: Readonly<ImportSettings> = Object.freeze<ImportSe
   sprites: [],
   secondaryTextures: Object.freeze({}) as Record<string, string>,
   normalMapGreen: "up",
-  flipbooks: Object.freeze({}) as Record<string, SpriteFlipbook>,
+  flipbooks: Object.freeze({}) as ImportSectionValue<"flipbooks">,
   volume: 1,
   stream: false,
   loopStart: null,
@@ -244,7 +301,7 @@ const DEFAULT_IMPORT_SETTINGS: Readonly<ImportSettings> = Object.freeze<ImportSe
 });
 
 /** A copy of the defaults (safe to change). */
-export const defaultImportSettings = (): ImportSettings => ({ ...DEFAULT_IMPORT_SETTINGS, pivot: [0.5, 0.5], sprites: [], secondaryTextures: {}, flipbooks: {}, materials: {}, platforms: {} });
+export const defaultImportSettings = (): ImportSettings => ({ ...DEFAULT_IMPORT_SETTINGS, pivot: [0.5, 0.5], sprites: [], secondaryTextures: {}, flipbooks: {} as ImportSectionValue<"flipbooks">, materials: {}, platforms: {} });
 
 /** `images/a.png` → `images/a.png.meta.json`. */
 export const sidecarPath = (assetPath: string): string => `${assetPath}${SIDECAR_SUFFIX}`;
@@ -263,7 +320,7 @@ const splitRefs = new Map<string, { readonly path: string; readonly slice: strin
 export function splitSpriteRef(ref: string): { readonly path: string; readonly slice: string | null } {
   let parts = splitRefs.get(ref);
   if (!parts) {
-    const p = ref.replace(/^asset:/, "").replace(/^\.?\//, "");
+    const p = normalizeAssetPath(ref);
     const i = p.indexOf("#");
     parts = Object.freeze(i < 0 ? { path: p, slice: null } : { path: p.slice(0, i), slice: p.slice(i + 1) });
     if (splitRefs.size >= 4096) splitRefs.clear();
@@ -292,12 +349,13 @@ const isCompression = (v: unknown): v is TextureCompression => (TEXTURE_COMPRESS
  * wrong type are skipped and listed in `problems` (a bad sidecar never stops an asset loading).
  * Throws for a sidecar of another format, such as a newer version.
  */
-export function parseImportSettings(raw: unknown, where = "import settings"): { settings: ImportSettings; problems: string[] } {
+export function parseImportSettings(input: unknown, where = "import settings"): { settings: ImportSettings; problems: string[] } {
   const settings = defaultImportSettings();
   const problems: string[] = [];
-  if (raw === undefined || raw === null) return { settings, problems };
-  if (!isObject(raw)) throw new Error(`${where}: expected an object with "format": "${IMPORT_FORMAT}".`);
-  if (raw.format !== IMPORT_FORMAT) throw new Error(`${where}: unknown format ${JSON.stringify(raw.format)}; expected "${IMPORT_FORMAT}".`);
+  if (input === undefined || input === null) return { settings, problems };
+  const header = checkFormat(input, IMPORT_FORMAT, where);
+  if (!header.ok) throw new Error(header.message);
+  const raw = header.fields;
   const bad = (key: string, expected: string) => problems.push(`${where}: "${key}" should be ${expected}; using the default.`);
 
   if (raw.pixelsPerUnit !== undefined) {
@@ -396,9 +454,9 @@ export function parseImportSettings(raw: unknown, where = "import settings"): { 
       settings.ambisonic = amb;
     }
   }
-  if (raw.sample !== undefined && raw.sample !== null) settings.sample = parseSampleEdits(raw.sample, `${where}: sample`, problems);
-  settings.encoding = parseSidecarEncoding(raw.encoding, `${where}: encoding`, problems);
-  settings.generated = parseGeneratedProvenance(raw.generated, `${where}: generated`, problems);
+  settings.sample = readSection("sample", raw.sample, `${where}: sample`, problems, settings, null);
+  settings.encoding = readSection("encoding", raw.encoding, `${where}: encoding`, problems, settings, null);
+  settings.generated = readSection("generated", raw.generated, `${where}: generated`, problems, settings, null);
   if (raw.scale !== undefined) {
     if (typeof raw.scale === "number" && raw.scale > 0 && Number.isFinite(raw.scale)) settings.scale = raw.scale;
     else bad("scale", "a number > 0");
@@ -429,10 +487,7 @@ export function parseImportSettings(raw: unknown, where = "import settings"): { 
       }
     }
   }
-  if (raw.animation !== undefined && raw.animation !== null) {
-    const animation = parseModelAnimation(raw.animation, `${where}: animation`, problems);
-    settings.animation = modelAnimationToJson(animation) ? animation : null;
-  }
+  settings.animation = readSection("animation", raw.animation, `${where}: animation`, problems, settings, null);
   if (raw.lod !== undefined && raw.lod !== null) settings.lod = parseLodSettings(raw.lod, `${where}: lod`, problems);
   if (raw.occluder !== undefined) {
     if (raw.occluder === "auto" || raw.occluder === "lod" || raw.occluder === "none") settings.occluder = raw.occluder;
@@ -467,7 +522,7 @@ export function parseImportSettings(raw: unknown, where = "import settings"): { 
           if (s.fill === "stretch" || s.fill === "tile") slice.fill = s.fill;
           else problems.push(`${where}: ${at}.fill should be "stretch" or "tile"; ignored.`);
         }
-        const skin = parseSliceSkin(s.skin, `${where}: ${at}.skin`, problems);
+        const skin = readSection("skin", s.skin, `${where}: ${at}.skin`, problems, settings, null);
         if (skin) slice.skin = skin;
         if (s.outline !== undefined) {
           const outline = Array.isArray(s.outline) ? s.outline.map((poly) => (Array.isArray(poly) ? poly.filter((p): p is [number, number] => isNumberArray(p, 2)).map((p): [number, number] => [p[0], p[1]]) : [])).filter((poly) => poly.length >= 3) : [];
@@ -497,14 +552,8 @@ export function parseImportSettings(raw: unknown, where = "import settings"): { 
     if (raw.normalMapGreen === "up" || raw.normalMapGreen === "down") settings.normalMapGreen = raw.normalMapGreen;
     else bad("normalMapGreen", '"up" or "down"');
   }
-  if (raw.flipbooks !== undefined && raw.flipbooks !== null) {
-    settings.flipbooks = parseFlipbooks(raw.flipbooks, `${where}: flipbooks`, problems);
-    const names = new Set(settings.sprites.map((s) => s.name));
-    for (const [name, f] of Object.entries(settings.flipbooks)) {
-      const missing = f.slices.filter((s) => !names.has(s));
-      if (missing.length) problems.push(`${where}: flipbooks.${name} names slices the image doesn't have (${missing.join(", ")}); those frames draw the whole image.`);
-    }
-  }
+  const flipbooks = readSection("flipbooks", raw.flipbooks, `${where}: flipbooks`, problems, settings, null);
+  if (flipbooks) settings.flipbooks = flipbooks;
   return { settings, problems };
 }
 
@@ -634,10 +683,12 @@ function importSettingsJSON(settings: ImportSettings): Record<string, unknown> {
     const a = settings.ambisonic;
     out.ambisonic = { ...(a.order !== null ? { order: a.order } : {}), ...(a.convention !== "ambix" ? { convention: a.convention } : {}) };
   }
-  if (settings.sample) out.sample = sampleEditsToJson(settings.sample);
-  const encoding = sidecarEncodingToJson(settings.encoding ?? null);
+  const sample = sectionJson("sample", settings.sample);
+  if (sample) out.sample = sample;
+  const encoding = sectionJson("encoding", settings.encoding);
   if (encoding) out.encoding = encoding;
-  if (settings.generated) out.generated = generatedProvenanceToJson(settings.generated);
+  const generated = sectionJson("generated", settings.generated);
+  if (generated) out.generated = generated;
   if (settings.scale !== d.scale) out.scale = settings.scale;
   if (settings.upAxis !== d.upAxis) out.upAxis = settings.upAxis;
   if (settings.normals !== d.normals) out.normals = settings.normals;
@@ -645,17 +696,17 @@ function importSettingsJSON(settings: ImportSettings): Record<string, unknown> {
   if (settings.pivots !== d.pivots) out.pivots = settings.pivots;
   const materials = Object.entries(settings.materials ?? {}).filter(([, v]) => v);
   if (materials.length) out.materials = Object.fromEntries(materials);
-  const animation = modelAnimationToJson(settings.animation);
+  const animation = sectionJson("animation", settings.animation);
   if (animation) out.animation = animation;
   if (settings.lod) out.lod = lodSettingsToJson(settings.lod);
   if (settings.occluder !== d.occluder) out.occluder = settings.occluder;
   if (settings.sprites.length > 0) {
-    out.sprites = settings.sprites.map((s) => ({ name: s.name, rect: [...s.rect], pivot: [...s.pivot], ...(s.border && s.border.some((b) => b !== 0) ? { border: [...s.border] } : {}), ...(s.fill === "tile" ? { fill: "tile" } : {}), ...(s.skin ? { skin: sliceSkinToJson(s.skin) } : {}), ...(s.outline && s.outline.length ? { outline: s.outline.map((poly) => poly.map((p) => [p[0], p[1]])) } : {}) }));
+    out.sprites = settings.sprites.map((s) => ({ name: s.name, rect: [...s.rect], pivot: [...s.pivot], ...(s.border && s.border.some((b) => b !== 0) ? { border: [...s.border] } : {}), ...(s.fill === "tile" ? { fill: "tile" } : {}), ...(s.skin ? { skin: sectionJson("skin", s.skin) } : {}), ...(s.outline && s.outline.length ? { outline: s.outline.map((poly) => poly.map((p) => [p[0], p[1]])) } : {}) }));
   }
   const secondary = Object.entries(settings.secondaryTextures ?? {}).filter(([, v]) => v);
   if (secondary.length) out.secondaryTextures = Object.fromEntries(secondary);
   if (settings.normalMapGreen === "down") out.normalMapGreen = "down";
-  const flipbooks = flipbooksToJson(settings.flipbooks);
+  const flipbooks = sectionJson("flipbooks", settings.flipbooks, d.flipbooks);
   if (flipbooks) out.flipbooks = flipbooks;
   return out;
 }
@@ -664,7 +715,7 @@ function importSettingsJSON(settings: ImportSettings): Record<string, unknown> {
 export function formatImportSettings(settings: ImportSettings): string {
   const json = importSettingsJSON(settings);
   const { sprites, flipbooks, ...rest } = json;
-  let text = JSON.stringify(rest, null, 2).replace(/\[\s+([-\d.e+,\s]+?)\s+\]/g, (_, inner: string) => `[${inner.split(/,\s*/).join(", ")}]`);
+  let text = formatJson(rest, { inlineArrays: "numbers" }).slice(0, -1);
   // One object per line: `"key": value` pairs, number lists spaced.
   const inline = (o: Record<string, unknown>) => `{ ${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}: ${Array.isArray(v) && v.every((x) => typeof x === "number") ? `[${v.join(", ")}]` : JSON.stringify(v)}`).join(", ")} }`;
   if (Array.isArray(sprites)) {

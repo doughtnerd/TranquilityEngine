@@ -8,6 +8,10 @@
  * reads as its default and is reported, never thrown.
  */
 
+import { parseHex, srgbToLinear } from "../core/colorSpace";
+import { checkFormat } from "../core/formatHeader";
+import { formatJson } from "../core/jsonText";
+
 export const SKY_FORMAT = "myco.sky@1";
 
 /** The most cloud layers a sky draws. */
@@ -181,15 +185,17 @@ const HEX = /^#[0-9a-f]{6}([0-9a-f]{2})?$/i;
  * Read a sky asset. Unknown keys are ignored; bad values read as defaults with a warning. Throws
  * nothing: a file that isn't a sky at all reads as the default sky with an error problem.
  */
-export function parseSky(raw: unknown, path = "sky"): { settings: SkySettings; problems: SkyProblem[] } {
+export function parseSky(input: unknown, path = "sky"): { settings: SkySettings; problems: SkyProblem[] } {
   const settings = defaultSky();
   const problems: SkyProblem[] = [];
   const warn = (key: string, why: string) => problems.push({ severity: "warning", message: `${path}: ${key} ${why}; using the default.` });
-  if (!isObj(raw)) {
-    problems.push({ severity: "error", message: `${path} isn't a sky asset (expected a JSON object).` });
+  const header = checkFormat(input, SKY_FORMAT, path);
+  if (!header.ok) {
+    problems.push({ severity: "error", message: header.message });
     return { settings, problems };
   }
-  if (raw.format !== undefined && raw.format !== SKY_FORMAT) problems.push({ severity: "warning", message: `${path}: unknown format "${String(raw.format)}"; reading it as ${SKY_FORMAT}.` });
+  const raw = header.fields;
+  if (header.warning) problems.push({ severity: "warning", message: header.warning });
 
   // Copies the keys of `src` that match the type of the default's, clamping numbers.
   const group = <T extends object>(key: string, target: T, ranges: Partial<Record<keyof T, [number, number]>>, choices: Partial<Record<keyof T, readonly string[]>> = {}) => {
@@ -271,7 +277,7 @@ function bakeSizeOf(size: number): number {
 
 /** The file text for a sky asset: stable key order, two-space indent, trailing newline. */
 export function formatSky(settings: SkySettings): string {
-  return `${JSON.stringify({ format: SKY_FORMAT, ...settings }, null, 2)}\n`;
+  return formatJson({ format: SKY_FORMAT, ...settings });
 }
 
 /** A deep copy of a sky's settings. */
@@ -280,13 +286,8 @@ export const cloneSky = (s: SkySettings): SkySettings => structuredClone(s);
 /** True for a sky asset path. */
 export const isSkyPath = (path: string): boolean => /\.sky\.json$/i.test(path.split(/[?#]/)[0]!);
 
-/** `#rrggbb` (sRGB) to linear RGB 0–1; bad text reads as black. */
+/** A hex colour (sRGB, ADR 0461; alpha ignored) to linear RGB 0–1; bad text reads as black. */
 export function hexToLinear(hex: string): [number, number, number] {
-  const out: [number, number, number] = [0, 0, 0];
-  if (!HEX.test(hex)) return out;
-  for (let i = 0; i < 3; i++) {
-    const c = parseInt(hex.slice(1 + i * 2, 3 + i * 2), 16) / 255;
-    out[i] = c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  }
-  return out;
+  const c = parseHex(hex);
+  return c ? [srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2])] : [0, 0, 0];
 }

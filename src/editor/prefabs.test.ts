@@ -11,7 +11,7 @@ import { editorSettings, joinPath, openFolderProject, useProjectAssets, type Edi
 import { currentProject, openScene, sceneCamera } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder, insertNew } from "./testing";
 import { insertNodes } from "./nodeInsertion";
-import type { NodeTemplate } from "./sdk/contributions";
+import type { NodeTemplate } from "./contributions";
 
 const POSITION = { kind: "field", type: "engine.Transform", index: 0, field: "position" } as const;
 
@@ -156,6 +156,13 @@ describe("Create Prefab (ADR 0022)", () => {
     expect((await createPrefabFromNodes(scene, project, ["ceiling", "ground-collider"], "GroundCollider")).path).toBe("prefabs/ground-collider.prefab.json");
     expect((await createPrefabFromNodes(scene, project, ["bg-a", "bg-b"], "  My Pipe #2 ")).path).toBe("prefabs/my-pipe-2.prefab.json");
     expect((await createPrefabFromNodes(scene, project, ["ground-a", "ground-b"], "Ground")).path).toBe("prefabs/ground-2.prefab.json"); // ground.prefab.json exists
+  });
+
+  it("avoids a file or folder whose name differs only in case (ADR 0465)", async () => {
+    // On Windows and macOS `prefabs/bird.prefab.json` would be `prefabs/Bird.prefab.json`.
+    await project.writeText("prefabs/Bird.prefab.json", JSON.stringify({ format: 1, nodes: [] }));
+    await project.createFolder("prefabs/Bird-2.prefab.json");
+    expect((await createPrefab(openScene.value!, project, "bird")).path).toBe("prefabs/bird-3.prefab.json");
   });
 
   it("turns a node into a prefab file plus an instance in the same place", async () => {

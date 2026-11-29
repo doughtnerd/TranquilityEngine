@@ -24,7 +24,8 @@
  * Pure; no plugin, no DOM. Internal: not public API.
  */
 import { parseTracks, readTiming, trackReferences, trackToJson, QUAT_INTERPS, type QuatInterp, type Track } from "./tracks";
-import { compact, jsonText, LenientReader, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { compact, LenientReader, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { formatJson } from "../core/jsonText";
 
 /** @internal The format name. */
 export const ANIM_SOURCE_FORMAT = "myco.anim-source@1";
@@ -115,7 +116,7 @@ export function animSourceToJson(clip: AnimSource): JsonRecord {
 }
 
 /** @internal A clip's file text. */
-export const formatAnimSource = (clip: AnimSource): string => jsonText(animSourceToJson(clip));
+export const formatAnimSource = (clip: AnimSource): string => formatJson(animSourceToJson(clip));
 
 /** @internal The project files a clip names (sprite and other asset keys, audio, subclips), once each. */
 export const animSourceReferences = (clip: AnimSource): string[] => referencePaths(trackReferences(clip.tracks));

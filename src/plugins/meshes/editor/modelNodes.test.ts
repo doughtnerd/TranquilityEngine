@@ -2,8 +2,8 @@
 // model kind's `addToScene` templates (the add's single undoable step builds nodes from them). Models without levels get none.
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets } from "../../../engine/index";
-import { memoryLodCache, setLodHost } from "../../../engine/scene/lod/cache";
-import { generateLods } from "../../../engine/scene/lod/generate";
+import { memoryLodCache, setLodHost } from "../../../engine/models/lod/cache";
+import { generateLods } from "../../../engine/models/lod/generate";
 import { DEFAULT_LOD_SETTINGS } from "../../../engine/scene/lod/types";
 import { loadModel } from "../../../engine/scene/models";
 import { modelNodeTemplates } from "./modelNodes";

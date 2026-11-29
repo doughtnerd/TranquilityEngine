@@ -44,6 +44,8 @@ import {
   type ParticleEffect,
   type ParticleNumber,
 } from "./particles";
+import { checkFormat } from "../core/formatHeader";
+import { formatJson } from "../core/jsonText";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -651,15 +653,18 @@ function parseNode(raw: unknown, index: number, ctx: Ctx, options: ParseGraphOpt
 }
 
 /** Read a particle graph document, migrating `myco.particles@1` files. Nothing here throws. */
-export function parseParticleGraph(raw: unknown, where = "particle graph", options: ParseGraphOptions = {}): { graph: ParticleGraph; problems: GraphProblem[]; migrated: boolean } {
+export function parseParticleGraph(input: unknown, where = "particle graph", options: ParseGraphOptions = {}): { graph: ParticleGraph; problems: GraphProblem[]; migrated: boolean } {
   const problems: GraphProblem[] = [];
   const bail = (message: string) => {
     problems.push({ message, severity: "error" });
     return { graph: emptyParticleGraph(), problems, migrated: false };
   };
-  if (!isObj(raw)) return bail(`${where} isn't a particle graph (expected a JSON object).`);
+  const header = checkFormat(input, [PARTICLE_GRAPH_FORMAT, PARTICLES_FORMAT], where);
+  if (!header.ok) return bail(header.message);
+  const raw = header.fields;
 
-  if (raw.format === PARTICLES_FORMAT || (raw.format === undefined && Array.isArray(raw.emitters))) {
+  // A header-less file with an emitter list is the old format.
+  if (header.format === PARTICLES_FORMAT || (header.format === null && Array.isArray(raw.emitters))) {
     try {
       const { effect, problems: old } = parseParticleEffect(raw, where);
       for (const message of old) problems.push({ message, severity: "warning" });
@@ -668,7 +673,6 @@ export function parseParticleGraph(raw: unknown, where = "particle graph", optio
       return bail((e as Error).message);
     }
   }
-  if (raw.format !== undefined && raw.format !== PARTICLE_GRAPH_FORMAT) return bail(`${where} has format "${String(raw.format)}"; expected "${PARTICLE_GRAPH_FORMAT}".`);
 
   const reserved = reserveIds(raw);
   const ctx: Ctx = { problems, seen: new Set(), reserved, ids: new IdAllocator(new Set(reserved)) };
@@ -808,6 +812,5 @@ function particleGraphJSON(graph: ParticleGraph): Record<string, unknown> {
 /** The graph as file text. */
 export function formatParticleGraph(graph: ParticleGraph): string {
   // Arrays of plain values (positions, vectors, curve keys) go on one line each, so files stay short and diff well.
-  const text = JSON.stringify(particleGraphJSON(graph), null, 2).replace(/\[(\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null)(?:,\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null))*\s*)\]/g, (_, items: string) => `[${items.trim().replace(/\n\s*/g, " ")}]`); // JSON strings never hold a raw newline
-  return `${text}\n`;
+  return formatJson(particleGraphJSON(graph), { inlineArrays: "scalars" });
 }

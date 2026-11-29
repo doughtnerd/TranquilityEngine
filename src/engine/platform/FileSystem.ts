@@ -42,6 +42,15 @@ export interface FileSystem {
   reveal?(path: string): Promise<void>;
 }
 
+/**
+ * Join a project-relative path ("/"-separated) onto a folder path of this file system, using the folder's separator
+ * (a Windows folder given with backslashes gets backslashes).
+ */
+export function joinPath(root: string, path: string): string {
+  const sep = root.includes("\\") && !root.includes("/") ? "\\" : "/";
+  return root.replace(/[\\/]+$/, "") + sep + path.split("/").join(sep);
+}
+
 class UnsupportedError extends Error {
   constructor(operation: string) {
     super(`FileSystem.${operation} is not available in the browser; run the editor under Tauri.`);

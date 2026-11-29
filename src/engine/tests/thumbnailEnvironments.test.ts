@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets } from "../index";
 import { applyTestPlugins } from "../../plugins/testPlugins";
 import { ThumbnailScenes } from "../render/babylon/previews/thumbnailScenes";
+import { editorScenes } from "./sceneInstantiator";
 import { defaultSky, formatSky } from "../sky/skyFormat";
 
 /** A 1×1 PNG, for the cubemap's faces. */
@@ -50,7 +51,7 @@ describe("environment and sky thumbnails through the render features (ADR 0189)"
     warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     engine = new NullEngine();
-    scenes = new ThumbnailScenes(engine, 64, { studio: false, readyTimeout: 300, settings: () => ({}) });
+    scenes = new ThumbnailScenes(engine, 64, { scenes: editorScenes, studio: false, readyTimeout: 300, settings: () => ({}) });
   });
 
   afterEach(() => {
@@ -98,7 +99,7 @@ describe("environment and sky thumbnails through the render features (ADR 0189)"
   it("loads an environment map through the lighting rig, and gives up as soon as it fails rather than wait out its time", async () => {
     // NullEngine in Node can't decode images, so the cubemap's faces fail to load (a loaded map can't be
     // shown here). The rig reports the failure; the thumbnail stops waiting at once and draws nothing.
-    const patient = new ThumbnailScenes(engine, 64, { studio: false, readyTimeout: 20_000, settings: () => ({}) });
+    const patient = new ThumbnailScenes(engine, 64, { scenes: editorScenes, studio: false, readyTimeout: 20_000, settings: () => ({}) });
     try {
       const started = Date.now();
       expect(await patient.prepare("environment", "env/box.cubemap.json", false)).toBeNull();
@@ -112,7 +113,7 @@ describe("environment and sky thumbnails through the render features (ADR 0189)"
 
   it("draws a prefab under a sky lit by the sky's first bake: the thumbnail waits for it", async () => {
     // NullEngine computes no diffuse light for the bake: the sky uses it after its 90-frame wait instead.
-    const patient = new ThumbnailScenes(engine, 64, { studio: false, readyTimeout: 4_000, settings: () => ({}) });
+    const patient = new ThumbnailScenes(engine, 64, { scenes: editorScenes, studio: false, readyTimeout: 4_000, settings: () => ({}) });
     const p = (await patient.prepare("prefab", "sky.prefab.json", false))!;
     try {
       expect(p.scene.environmentTexture?.name).toBe("myco.skyBake");

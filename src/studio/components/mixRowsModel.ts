@@ -1,11 +1,12 @@
 // The mixer's send and ducking rows (ADR 0349 `SendRow`, `DuckRow`; ADR 0344 sends, ducking): what a collapsed row
 // says, which buses a ducking rule may be triggered by, and each row's edits as `{ next } | { refused }`, held to the
 // limits `audio.json`'s parse declares (`MIX_LIMITS`), so the owner applies them as undo steps.
-import type { MenuEntry } from "../../editor/ui/ContextMenu";
+import type { MenuEntry } from "../../editor/widgets/ContextMenu";
 import { MIX_LIMITS } from "../../engine/audio/project/format";
 import type { DuckingRule, Send } from "../../engine/audio/project/types";
-import type { EditResult } from "../../editor/sdk/editResult";
-import { FADER_MAX_DB, FADER_MIN_DB, formatDb, snapFaderDb } from "./faderModel";
+import type { EditResult } from "../../editor/editResult";
+import { formatDb } from "../../engine/audio/dbText";
+import { FADER_MAX_DB, FADER_MIN_DB, snapFaderDb } from "./faderModel";
 
 const clamp = (v: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, v));
 
@@ -17,7 +18,7 @@ export function editSendLevel(send: Send, db: number): EditResult<Send> {
 }
 
 /** A collapsed send row's summary ("→ Reverb · −12.0 dB"). */
-export const sendSummary = (send: Send): string => `→ ${send.to} · ${formatDb(send.levelDb)} dB`;
+export const sendSummary = (send: Send): string => `→ ${send.to} · ${formatDb(send.levelDb)}`;
 
 /** The returns `bus` may still send to: not Master, and not a return it already sends to. */
 export function sendTargets(returns: readonly string[], bus: string, sends: readonly Send[], master = "Master"): { name: string; disabled: string | null }[] {
@@ -30,8 +31,8 @@ export function sendTargets(returns: readonly string[], bus: string, sends: read
 /** A collapsed ducking row's summary ("−6.0 dB · while playing", "−8.0 dB · above −20 dBFS", or "Off"). */
 export function duckSummary(rule: DuckingRule): string {
   if (!rule.enabled) return "Off";
-  const when = rule.mode === "level" ? `above ${formatDb(rule.thresholdDb)} dBFS` : "while playing";
-  return `${formatDb(rule.amountDb)} dB · ${when}`;
+  const when = rule.mode === "level" ? `above ${formatDb(rule.thresholdDb, { unit: "dBFS" })}` : "while playing";
+  return `${formatDb(rule.amountDb)} · ${when}`;
 }
 
 /** What a ducking row may change. */

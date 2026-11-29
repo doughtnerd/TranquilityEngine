@@ -7,7 +7,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, SceneManager, UIView } from "../../myco";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 import { Storage } from "../platform/Storage";
 // The sample's scripts, registered as loading the project's scripts would (ADR 0031).
 import.meta.glob("../../../samples/sound-lab/scripts/behaviors/*.ts", { eager: true });

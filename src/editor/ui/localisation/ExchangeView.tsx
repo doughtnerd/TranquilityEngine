@@ -2,18 +2,9 @@
 // Import (pick CSV, XLIFF or PO files, see what would change and what is skipped and why, then apply: one undo step per
 // translation file). A view: the export files, the preview and the writes come from `exchangeModel.ts` through the panel.
 import type { ImportPreview } from "../../../engine/localisation/exchange/importPreview";
-import { SegmentedControl } from "../SegmentedControl";
-import { EXCHANGE_FORMATS, previewSummary, SKIP_REASONS, type ExchangeFormat } from "./exchangeModel";
+import { SegmentedControl } from "../../widgets/SegmentedControl";
+import { EXCHANGE_FORMATS, previewSummary, SKIP_REASONS, type ExportChoice } from "./exchangeModel";
 import "./localisation.css";
-
-export interface ExportChoice {
-  readonly format: ExchangeFormat;
-  /** Chosen tables (empty: all). */
-  readonly tables: readonly string[];
-  /** Chosen target languages (empty: all). */
-  readonly languages: readonly string[];
-  readonly onlyNeedsWork: boolean;
-}
 
 export interface ExchangeViewProps {
   readonly tables: readonly string[];

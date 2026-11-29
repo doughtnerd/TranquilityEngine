@@ -7,6 +7,7 @@
 // The render is the Studio's (`renderSample`, the Rust kernels) on the source decoded from WAV (`decodeWavPcm`); a render
 // the Studio already cached in `.myco/cache/samples/` under the same content hash is shipped as it is. A source that
 // isn't a WAV can't be decoded here: it ships without its effects, said through `log` (Flatten it in the Studio).
+import { formatJson } from "../engine/core/jsonText";
 import { isDerivedSamplePath } from "../engine/audio/sample/format";
 import type { OfflineEffectHost } from "../engine/audio/sample/offlinePlugins";
 import { cachedRender, type RenderStore } from "../engine/audio/sample/renderCache";
@@ -113,11 +114,11 @@ export async function withRenderedSamples(
     const raw = json.get(file);
     const doc: Record<string, unknown> = isRecord(raw) ? { ...raw } : { format: "myco.import@1" };
     doc.sample = { ...(isRecord(doc.sample) ? doc.sample : {}), source: render };
-    generated.set(copiedPath(file), `${JSON.stringify(doc, null, 2)}\n`);
+    generated.set(copiedPath(file), formatJson(doc));
     log(`${path}: rendered its baked effects${out.hit ? " (from the Studio's render cache)" : ""} into ${render}.`);
   }
   if (!added.length && generated.size === plan.generated.size) return plan;
   const manifest: GameManifest = { ...plan.manifest, files: [...plan.manifest.files, ...added].sort() };
-  generated.set(MANIFEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
+  generated.set(MANIFEST_FILE, formatJson(manifest));
   return { ...plan, manifest, generated, binaries };
 }

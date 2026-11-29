@@ -6,12 +6,12 @@ import { signal } from "@preact/signals";
 import { useRef } from "preact/hooks";
 import { DockLayout } from "../../editor/layout/DockLayout";
 import { instanceTitle, typeOf, type PanelInstanceId } from "../../editor/layout/model";
-import { PanelInstanceContext } from "../../editor/ui/panel/Panel";
+import { PanelInstanceContext } from "../../editor/widgets/panel/Panel";
 import { useElementWidth } from "../components/useElementWidth";
 import { screenById, type ScreenId } from "./screens";
 import { dockOf } from "./screenDocks";
 import type { ScreenDockModel } from "./studioPanels";
-import { EmptyState } from "../../editor/ui/EmptyState";
+import { EmptyState } from "../../editor/widgets/EmptyState";
 
 /** Below this width (CSS px) the screen shows one panel at a time. */
 export const SINGLE_PANEL_BELOW = 640;

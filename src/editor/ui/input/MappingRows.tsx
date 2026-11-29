@@ -51,8 +51,8 @@ import {
   type StepSpec,
   type TriggerName,
 } from "../../inputContextModel";
-import { ContextMenu } from "../ContextMenu";
-import { useDraftText } from "../draftText";
+import { ContextMenu } from "../../widgets/ContextMenu";
+import { useDraftText } from "../../widgets/draftText";
 import { SortableList } from "../SortableList";
 import { moveItem as moveTo } from "../sortableListLogic";
 import "./inputDialog.css";

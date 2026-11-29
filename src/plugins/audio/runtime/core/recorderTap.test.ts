@@ -1,7 +1,7 @@
 // ADR 0171 (K0): the recorder's hook in `CoreLink.handleMessage` runs after the STATUS decode and before the RECYCLE,
 // on the raw block (its STATUS envelope intact) with the envelope's total bytes; with no tap nothing changes.
 import { describe, expect, it } from "vitest";
-import { CoreLink, type LinkPort } from "./context";
+import { CoreLink, type LinkPort } from "./coreLink";
 import { Kind, MAGIC, type StatusBlock } from "../wire.generated";
 
 function statusBuffer(bodyBytes: number): ArrayBuffer {

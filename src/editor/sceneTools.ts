@@ -75,13 +75,6 @@ export const visibilityDebug = persisted<VisibilityDebugMode>("myco.editor.visib
 /** A stored debug mode, or "none" for anything else (older or hand-edited storage). */
 export const cleanDebugMode = (v: unknown): VisibilityDebugMode => (v === "lodLevels" || v === "occlusion" ? v : "none");
 
-/** Round `value` to the nearest multiple of `step` (no step: unchanged), without float noise. */
-export function snapTo(value: number, step: number): number {
-  if (!(step > 0)) return value;
-  const r = Math.round(value / step) * step;
-  return Math.round(r * 1e6) / 1e6;
-}
-
 export const toggleGizmoSpace = () => (gizmoSpace.value = gizmoSpace.value === "local" ? "world" : "local");
 export const toggleGizmoPivot = () => (gizmoPivot.value = gizmoPivot.value === "pivot" ? "center" : "pivot");
 

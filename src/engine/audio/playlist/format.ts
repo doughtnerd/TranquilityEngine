@@ -22,10 +22,13 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { colourNoteJson, readColourNote } from "../markColour";
+import { formatJson } from "../../core/jsonText";
+import { formatProblem } from "../../core/formatHeader";
+import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
 import { attenuationToJson, parseAttenuation } from "../attenuation/format";
 import { effectSpec, effectsToJson, parseEffects } from "../effects/catalogue";
-import { curveToJson, IdScope, isFiniteNumber, isRecord, LenientReader, CURVE_KEY_LIMIT, type JsonRecord } from "../lenientRead";
+import { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
+import { curveToJson, CURVE_KEY_LIMIT, audioCurve } from "../lenientRead";
 import type { EffectLevel } from "../effects/types";
 import { parseMeter } from "../meter";
 import { isLabelled, MAX_LOCAL_PARAMETERS, parseParameters, type ParameterDef } from "../parameters";
@@ -44,6 +47,7 @@ import { isLineKey } from "../localisation/lines/format";
 import { isEventName } from "../dialogue/format";
 import { generatorBodyToJson, parseGeneratorBody } from "../generators/format";
 import type { GeneratorBody } from "../generators/types";
+import { deepEqual } from "../../core/deepEqual";
 
 /** Voice-level types a sequence clip's chain runs although the instance level doesn't list them (ADR 0345, 0362). */
 const CLIP_VOICE_TYPES = ["gain", "envelope"] as const;
@@ -81,7 +85,6 @@ export const CHANGE_WHEN: readonly ChangeWhen[] = ["now", "beat", "bar", "exit",
 export const TIME_INPUTS = ["voiceTime", "clipTime", "sequenceTime"] as const;
 
 const WHEN_FULL = ["stealOldest", "stealQuietest", "stealFarthest", "refuse"] as const;
-const HEX_COLOUR = /^#[0-9a-fA-F]{6}$/;
 const FX_TARGET = /^fx:[^:]+:[^:]+$/;
 /** ADR 0360 §4: a generator parameter target, `gen:<param>`. */
 export const GEN_TARGET = /^gen:[A-Za-z][A-Za-z0-9]*$/;
@@ -254,7 +257,7 @@ class PlaylistReader {
       if (region) out.region = region;
     }
     if (o.weightCurve !== undefined && o.weightCurve !== null) {
-      const c = r.curve(o.weightCurve, `${where}.weightCurve`);
+      const c = audioCurve(r, o.weightCurve, `${where}.weightCurve`);
       if (c && c.length > 0) out.weightCurve = c;
       else if (c) r.problem(`${where}.weightCurve`, "has no keys; dropped.");
     }
@@ -336,7 +339,7 @@ class PlaylistReader {
   voiceCurve(raw: unknown, where: string): VoiceCurve | null {
     const r = this.r;
     if (!isRecord(raw)) { r.problem(where, "a curve must be an object { input, curve }; dropped."); return null; }
-    const curve = r.curve(raw.curve, `${where}.curve`);
+    const curve = audioCurve(r, raw.curve, `${where}.curve`);
     if (!curve || curve.length === 0) { if (curve) r.problem(`${where}.curve`, "has no keys; dropped."); return null; }
     const out: VoiceCurve = { input: this.input(raw.input, `${where}.input`, "voiceTime"), curve, bypass: r.bool(raw.bypass, `${where}.bypass`, false) };
     const quantize = this.quantize(raw.quantize, `${where}.quantize`);
@@ -349,7 +352,7 @@ class PlaylistReader {
   /** ADR 0362 §5: a lane's second input; rate only on a lane keyed on time. */
   by(raw: unknown, where: string, input: CurveInput): CurveBy | undefined {
     const r = this.r;
-    return parseCurveBy(raw, where, { time: typeof input === "string" }, (c, w) => r.curve(c, w), (w, m) => r.problem(w, m));
+    return parseCurveBy(raw, where, { time: typeof input === "string" }, (c, w) => audioCurve(r, c, w), (w, m) => r.problem(w, m));
   }
 
   /** Automation lanes; `instance` (a playlist's own lanes) takes voice time or a parameter only. */
@@ -365,7 +368,7 @@ class PlaylistReader {
       if (!(target === "volume" || target === "pitch" || target === "pan" || target === "enabled" || (typeof target === "string" && (FX_TARGET.test(target) || isGenTarget(target))))) {
         return void r.problem(`${w}.target`, `must be volume, pitch, pan, enabled, fx:<effect id>:<parameter> or gen:<parameter>; dropped.`);
       }
-      const curve = r.curve(a.curve, `${w}.curve`);
+      const curve = audioCurve(r, a.curve, `${w}.curve`);
       if (!curve || curve.length === 0) return void r.problem(`${w}.curve`, "needs keys; dropped.");
       let input = this.input(a.input, `${w}.input`, defaultInput);
       if (instance && (input === "clipTime" || input === "sequenceTime")) {
@@ -617,7 +620,7 @@ class PlaylistReader {
       const kind = r.pick(raw.kind, `${w}.kind`, ["audio", "playlist"] as const, "audio");
       let color: number | string = 1;
       if (raw.color !== undefined) {
-        if ((Number.isInteger(raw.color) && (raw.color as number) >= 1 && (raw.color as number) <= 8) || (typeof raw.color === "string" && HEX_COLOUR.test(raw.color))) color = raw.color as number | string;
+        if (isSeriesColour(raw.color)) color = raw.color;
         else r.problem(`${w}.color`, "must be a series index 1..8 or #rrggbb; using 1.");
       }
       const track: Track = {
@@ -746,9 +749,8 @@ export function parsePlaylistBody(raw: unknown, where: string, problems: string[
  */
 export function parsePlaylist(raw: unknown, path?: string): PlaylistParse {
   const problems: string[] = [];
-  if (isRecord(raw) && raw.format !== PLAYLIST_FORMAT) {
-    problems.push(`format: expected "${PLAYLIST_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
-  }
+  const header = isRecord(raw) ? formatProblem(raw, PLAYLIST_FORMAT, "format") : null;
+  if (header) problems.push(header);
   let body: PlaylistBody;
   if (!isRecord(raw)) {
     problems.push("a playlist must be a JSON object; using an empty Queue.");
@@ -758,8 +760,6 @@ export function parsePlaylist(raw: unknown, path?: string): PlaylistParse {
 }
 
 // --- write -----------------------------------------------------------------------------------------------------------
-
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 function inputToJson(input: CurveInput): unknown {
   return typeof input === "string" ? input : { parameter: input.parameter };
@@ -935,7 +935,7 @@ export function playlistBodyToJson(b: PlaylistBody): JsonRecord {
     if (v === null) return;
     const json = write(v as NonNullable<PlaylistBody[K]>);
     // The type's own block is left out when it is all defaults (the parse fills it back).
-    if (key in own && sameJson(json, write(own[key] as NonNullable<PlaylistBody[K]>))) return;
+    if (key in own && deepEqual(json, write(own[key] as NonNullable<PlaylistBody[K]>))) return;
     out[key] = json;
   };
   block("queue", (q) => ({
@@ -952,4 +952,4 @@ export function playlistBodyToJson(b: PlaylistBody): JsonRecord {
 export const playlistToJson = (p: PlaylistBody): JsonRecord => ({ format: PLAYLIST_FORMAT, ...playlistBodyToJson(p) });
 
 /** The asset's file text: two-space JSON and a final newline. */
-export const formatPlaylist = (p: PlaylistBody): string => `${JSON.stringify(playlistToJson(p), null, 2)}\n`;
+export const formatPlaylist = (p: PlaylistBody): string => formatJson(playlistToJson(p));

@@ -8,14 +8,15 @@ vi.mock("../render/babylon/previews/ThumbnailRenderer", () => ({
 
 import * as editor from "../editor";
 import { createThumbnailRenderer, loadParticleEffectPreview } from "../render/previewRouting";
+import { editorScenes } from "./sceneInstantiator";
 
 describe("preview renderer routing (ADR 0075 stage 7)", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it("uses Babylon's thumbnail renderer, even when an old link asks for three.js", async () => {
-    expect(await createThumbnailRenderer(128)).toMatchObject({ renderer: "babylon", size: 128 });
+    expect(await createThumbnailRenderer(editorScenes, 128)).toMatchObject({ renderer: "babylon", size: 128 });
     vi.stubGlobal("location", { search: "?renderer=three" });
-    expect(await createThumbnailRenderer()).toMatchObject({ renderer: "babylon" });
+    expect(await createThumbnailRenderer(editorScenes)).toMatchObject({ renderer: "babylon" });
   });
 
   it("loads Babylon's effect preview", async () => {

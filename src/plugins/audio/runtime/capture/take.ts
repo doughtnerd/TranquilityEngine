@@ -9,11 +9,12 @@
 // **Budgets (ADR 0348).** The profile keeps the ring's budget (its oldest data dropped behind GAP records on a long run);
 // the requests are never dropped: a take that would pass the take cap (256 MiB) stops recording with a message, and what
 // it holds can still be saved. A take stops by itself when Play stops (or the Engine goes): it is kept for a `save()`.
+import { fnv1aUtf16, hex32 } from "../../../../engine/core/hash";
 import { mixer } from "../../../../engine/audio/mixer";
 import { takeSources, type TakeSourceRun } from "../../../../engine/audio/take/extensions";
 import type { TakeMetaSection } from "../../../../engine/audio/take/reader";
 import { TAKE_PICTURE_DEFAULT_WIDTH, TAKE_PICTURE_MAX_WIDTH, TAKE_PICTURE_MIN_WIDTH } from "../../../../engine/audio/take/types";
-import type { Engine } from "../../../../engine/core/Engine";
+import type { Engine } from "../../../../engine/boot/Engine";
 import { World } from "../../../../engine/core/World";
 import { onAudioSessionReleased } from "../audioSession";
 import { playlistHost } from "../playlists/host";
@@ -139,17 +140,10 @@ type TakeRecorderModule = typeof import("./takeRecorder");
 type TakeRecorder = ReturnType<TakeRecorderModule["createTakeRecorder"]>;
 
 /**
- * @internal 32-bit FNV-1a of `text`, as 8 hex digits: a take's `audioHash`, and the build audio index's JSON file hashes
- * (ADR 0410). Kept here, in the module the player loads anyway, so the lazy recorder chunks stay lazy (ADR 0230).
+ * @internal The hash of an audio JSON text, as 8 hex digits: a take's `audioHash`, and the build audio index's JSON
+ * file hashes (ADR 0410). FNV-1a over UTF-16 units, since takes store it (ADR 0475).
  */
-export function fnv1a(text: string): string {
-  let h = 0x811c9dc5;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 0x01000193);
-  }
-  return (h >>> 0).toString(16).padStart(8, "0");
-}
+export const audioTextHash = (text: string): string => hex32(fnv1aUtf16(text));
 
 /**
  * The hash of the mix settings in force now, as a take records it in META `take.audioHash` (which `audio.json` it was
@@ -162,7 +156,7 @@ export function currentAudioHash(): string {
   } catch {
     // Data only: an unserialisable section leaves the hash of what remains.
   }
-  return fnv1a(json);
+  return audioTextHash(json);
 }
 
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));

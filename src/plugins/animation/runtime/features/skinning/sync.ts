@@ -14,7 +14,7 @@
 import { Mat4 } from "../../../../../engine/core/math";
 import type { World } from "../../../../../engine/core/World";
 import { meshesIfLoaded, type ModelMesh } from "../../../../../engine/scene/models";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import { morphedBox, morphReach, restBox, skinnedBox, transformBox, type Box6 } from "../../../../../engine/render/skinning/skinBounds";
 import { jointsNeeded, skinnedSourceOf, usedJoints, type SkinnedMeshSource } from "../../../../../engine/render/skinning/skinData";
 import { paletteFor } from "../../../../../engine/render/skinning/skinKernel";

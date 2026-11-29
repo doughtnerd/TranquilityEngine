@@ -5,7 +5,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import type { LenientReader } from "./lenientRead";
+import type { LenientReader } from "../core/lenientRead";
 
 /** The meter a missing or bad one reads as. */
 export const DEFAULT_METER = "4/4";

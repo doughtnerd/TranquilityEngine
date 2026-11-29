@@ -7,7 +7,7 @@
 // put together is made here, so no rig assembles it slightly differently.
 import { mixer as pageMixer, type Mixer } from "../../../../engine/audio/mixer";
 import type { AudioSettings } from "../../../../engine/audio/settings";
-import { onAudioConfigured } from "../../../../engine/core/audioConfigure";
+import { onAudioConfigured } from "../../../../engine/audio/audioConfigure";
 import type { AudioHost } from "./context";
 import { createCoreBackend, type CoreBackend, type CoreBackendDeps } from "./coreBackend";
 import { watchForTraps, type RecoveryOptions } from "./recovery";

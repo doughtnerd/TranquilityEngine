@@ -7,9 +7,10 @@
 // Colours are CSS colour strings: a preset may be a theme token (`var(--accent)`), so Appearance themes it; custom and
 // saved colours are "#rrggbb". The owner keeps the saved palette (one per project) and hands it in.
 import { useRef, useState } from "preact/hooks";
-import { FloatingPortal } from "../../editor/ui/FloatingPortal";
-import { usePopover } from "../../editor/ui/popover";
-import { hexToHsv, hsvToHex, hueKey, readHex, removeColour, saveColour, svKey, type Hsv } from "./colourPickerModel";
+import { FloatingPortal } from "../../editor/widgets/FloatingPortal";
+import { usePopover } from "../../editor/widgets/popover";
+import { opaqueHex } from "../../engine/core/colorSpace";
+import { hexToHsv, hsvToHex, hueKey, removeColour, saveColour, svKey, type Hsv } from "./colourPickerModel";
 import "./formControls.css";
 
 export interface ColourPreset {
@@ -85,7 +86,7 @@ export function ColourPicker(props: ColourPickerProps) {
         <FloatingPortal>
         <CustomColour
           anchor={plus.current}
-          start={readHex(props.value ?? "") ?? START_HEX}
+          start={opaqueHex(props.value ?? "") ?? START_HEX}
           saved={saved}
           canSave={!!props.onSavedChange}
           onSave={(hex) => {
@@ -140,7 +141,7 @@ function CustomColour(props: { anchor: HTMLElement | null; start: string; saved:
       onKeyDown={(e) => {
         if (e.key === "Enter") {
           e.preventDefault();
-          const read = typed !== null ? readHex(typed) : null;
+          const read = typed !== null ? opaqueHex(typed) : null;
           props.onApply(read ?? hex);
         }
       }}
@@ -204,7 +205,7 @@ function CustomColour(props: { anchor: HTMLElement | null; start: string; saved:
           value={typed ?? hex}
           onInput={(e) => setTyped((e.currentTarget as HTMLInputElement).value)}
           onChange={(e) => {
-            const read = readHex((e.currentTarget as HTMLInputElement).value);
+            const read = opaqueHex((e.currentTarget as HTMLInputElement).value);
             setTyped(null);
             if (read) setHsv(hexToHsv(read));
           }}

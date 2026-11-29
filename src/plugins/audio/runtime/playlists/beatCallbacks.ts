@@ -16,7 +16,7 @@
  *
  * `cue` has no playlist meaning here: a playlist's cues are markers (`onMarker`, `onAudioMarker`).
  */
-import type { MusicEvent, MusicEventHandle, MusicKind } from "../../../../engine/audio/musicTypes";
+import type { MusicEvent, MusicEventHandle, MusicKind } from "../../../../engine/core/musicEvents";
 import type { MusicalSource } from "./musical";
 
 type Listener = (e: MusicEvent) => void;

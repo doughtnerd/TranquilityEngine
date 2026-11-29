@@ -3,29 +3,13 @@
 // live state into a `MenuState`, wires the `MenuActions`, and draws the result.
 import { panelTitle, type PanelCatalog, type PanelId } from "./layout/catalog";
 import { nodeCreateTree } from "./createMenuTree";
-
-export interface MenuEntry {
-  label: string;
-  /** Shown on the right, e.g. "Ctrl+S". */
-  shortcut?: string;
-  run?: () => void;
-  /** Why the item is unavailable (its tooltip); null/false/undefined when it is available. */
-  disabled?: string | false | null;
-  /** Present on checkable items (Window's panels). */
-  checked?: boolean;
-  submenu?: readonly MenuEntry[];
-  separator?: boolean;
-  /** Tooltip for an enabled item. */
-  title?: string;
-}
+import { SEPARATOR, type MenuEntry } from "./menuEntry";
 
 export interface Menu {
   id: "file" | "edit" | "create" | "window" | "layouts" | "help";
   label: string;
   items: readonly MenuEntry[];
 }
-
-export const SEPARATOR: MenuEntry = { label: "", separator: true };
 
 /** What Edit's Undo and Redo show about the active history. */
 export interface HistoryInfo {

@@ -6,6 +6,7 @@
  * `worker_threads` thread or in-process alike.
  */
 import type { ShippedCodec } from "../engine/audio/encoding/types";
+import { bytesToHex } from "../engine/core/hash";
 import { AudioEncodeError, type EncodeErrorKind, type EncodeRequest, type EncodedAudio } from "./audioEncoder";
 
 /** The ABI major this wrapper speaks. */
@@ -96,7 +97,7 @@ export async function instantiateEncoder(wasm: BufferSource | WebAssembly.Module
   const major = x.myco_encode_abi_version() >> 8;
   if (major !== ABI_MAJOR) throw new Error(`myco_audio_encode.wasm speaks ABI ${major}, this build ${ABI_MAJOR}; run npm run build:audio`);
   const e = x;
-  const hex = (ptr: number, n: number) => [...new Uint8Array(e.memory.buffer, ptr, n)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const hex = (ptr: number, n: number) => bytesToHex(new Uint8Array(e.memory.buffer, ptr, n));
   const str = (ptr: number, n: number) => new TextDecoder().decode(new Uint8Array(e.memory.buffer, ptr, n));
   return {
     sourceHash: hex(e.myco_encode_source_hash(), 16),

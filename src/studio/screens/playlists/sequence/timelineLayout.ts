@@ -5,7 +5,9 @@
 import type { SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
 import { meterParts } from "../../../../engine/audio/meter";
 import type { TimeSpan } from "../../../components/timeRulerModel";
-import { clampTimeline, followView, MIN_SPAN, pxToTime, scrollTimeline, thumbOf, timeToPx, viewFromThumb, zoomPercentOf, zoomTimeline } from "../../../components/timelineView";
+import { pxToTime, thumbOf, timeToPx, zoomPercentOf } from "../../../../engine/core/timeWindow";
+import { clampTimeline, followView, MIN_SPAN, scrollTimeline, viewFromThumb, wheelTimeline, zoomTimeline } from "../../../components/timelineView";
+import { pickStep, SAMPLE_STEPS } from "../../../../engine/core/rulerStep";
 import { allClips, clipLength, type SourceOf } from "./sequenceModel";
 
 /** Track header width, px (proto: 168). */
@@ -65,7 +67,7 @@ export function trackIndexAt(rows: readonly TrackRow[], y: number): number {
 
 // --- the view --------------------------------------------------------------------------------------------------------
 
-export { clampTimeline, followView, MIN_SPAN, pxToTime, scrollTimeline, thumbOf, timeToPx, viewFromThumb, zoomTimeline };
+export { clampTimeline, followView, MIN_SPAN, pxToTime, scrollTimeline, thumbOf, timeToPx, viewFromThumb, wheelTimeline, zoomTimeline };
 
 /** The whole sequence with a little room after its end. */
 export const fitTimeline = (length: number): TimeSpan => ({ start: 0, end: Math.max(1, length * 1.08) });
@@ -96,7 +98,6 @@ export function zoomToSpan(a: number, b: number, limit: number): TimeSpan {
 export const zoomPercent = (view: TimeSpan, length: number): number => zoomPercentOf(view, fitTimeline(length).end - fitTimeline(length).start);
 
 const SECOND_STEPS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300];
-const SAMPLE_STEPS = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000];
 const BAR_STEPS = [1, 2, 4, 8, 16, 32, 64];
 
 /**
@@ -107,7 +108,7 @@ export function rulerMarks(view: TimeSpan, width: number, format: "timecode" | "
   const span = view.end - view.start;
   if (!(span > 0) || width <= 0) return [];
   const want = Math.max(2, Math.floor(width / 90));
-  const pick = (steps: readonly number[], unit: number) => steps.find((s) => span / (s * unit) <= want) ?? steps[steps.length - 1]!;
+  const pick = (steps: readonly number[], unit: number) => pickStep(steps, span / unit, want);
   const out: { t: number; label: string }[] = [];
   if (format === "bars" && ctx.bpm) {
     const bar = (60 / ctx.bpm) * meterParts(ctx.meter).beatsPerBar;

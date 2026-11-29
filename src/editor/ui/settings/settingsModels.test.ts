@@ -3,12 +3,13 @@
 import { describe, expect, it } from "vitest";
 import { parseLanguages } from "../../../engine/localisation/languages";
 import type { SettingsDraft } from "../../projectSettingsModel";
-import type { EditResult } from "../../sdk/editResult";
+import type { EditResult } from "../../editResult";
 import {
-  addFont, addLanguage, codesOf, languagesProblems, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,
+  addFont, addLanguage, languagesProblems, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,
   setDirection, setLanguageCode, setLanguageFallback, setLanguageVoice, setProjectFallback, setReference, setRemember, setShip,
   setUseSystemLanguage, setVoiceMode,
 } from "./languagesSettingsModel";
+import { codesOf } from "../../languageEdits";
 import {
   addSpeaker, removeSpeaker, setMinDisplay, setReadingSpeed, setSpeakerColor, setSpeakerName, setSubtitleDefault, subtitlesProblems, subtitlesSettings, unlistedSpeakers,
 } from "./subtitlesSettingsModel";
@@ -107,6 +108,8 @@ describe("Project Settings > Subtitles", () => {
     expect(subtitlesSettings.read(d).speakers).toEqual({ Ava: { name: "speaker.ava", color: "#ffcc00" } });
     expect(refused(setSpeakerName(d, "Ava", "not a key!"))).toMatch(/isn't a string key/);
     expect(refused(setSpeakerColor(d, "Ava", "yellow"))).toMatch(/isn't a colour/);
+    expect(refused(setSpeakerColor(d, "Ava", "#ffcc0080"))).toMatch(/isn't a colour/); // stored colours have no alpha
+    expect(subtitlesSettings.read(next(setSpeakerColor(d, "Ava", "#fc0"))).speakers.Ava!.color).toBe("#ffcc00");
     expect(refused(addSpeaker(d, "Ava"))).toBe("Ava is listed already");
     expect(subtitlesSettings.read(next(setSpeakerColor(next(setSpeakerName(d, "Ava", "")), "Ava", null))).speakers).toEqual({ Ava: {} });
     const files: [string, unknown][] = [["audio/vo/ch1.lines.json", { lines: [{ key: "a", speaker: "Ava" }, { key: "b", speaker: "Bo" }, { key: "c" }] }], ["x.json", {}]];

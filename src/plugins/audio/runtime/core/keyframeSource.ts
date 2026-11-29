@@ -20,10 +20,10 @@
 // and the per-event voice counts are reused, and there are no per-keyframe Sets, closures or `?? []` fallbacks: the recorder
 // asks for allocation-free sources.
 //
-// **Chunk boundary.** The recorder chunk (`capture/format.ts`) is lazy and this file is in every game that uses the core, so it
+// **Chunk boundary.** The recorder chunk (`capture/keyframeCodec.ts`, `capture/format.ts`) is lazy and this file is in every game that uses the core, so it
 // imports the keyframe types only from there; the row layout (caps, codes, flag bits, quantising) is `capture/keyframeLayout.ts`
 // (ADR 0230), which the reader decodes with too.
-import type { KeyframeBus, KeyframeMetered, KeyframeVoice } from "../capture/format";
+import type { KeyframeBus, KeyframeMetered, KeyframeVoice } from "../capture/keyframeCodec";
 import type { BackendKeyframe } from "../backend";
 import {
   KEYFRAME_BUS_LANES, KEYFRAME_MAX_BUSES, KEYFRAME_MAX_METERED, KEYFRAME_MAX_VOICES, KEYFRAME_PITCH_ONE,
@@ -36,8 +36,8 @@ import { loudnessHub, type LoudnessHub } from "../mix/loudnessHub";
 import { LOUD_OUTPUT_TAP } from "../wire.generated";
 import type { ClipInfo } from "./clipRegistry";
 import { STOLEN_LISTED_FRAMES, type DebugSource } from "./debug";
-import { VoiceFlag, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
-import { reportedGain, reportedPitch } from "./voices";
+import { isPlaySent, VoiceFlag, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
+import { reportedGain, reportedPitch } from "./voiceViews";
 
 /** The NAMES tables a keyframe interns into (`capture/events.ts`: `clips`, `events` and `snapshots`). */
 export type KeyframeNameTable = "clips" | "snapshots" | "events";
@@ -156,7 +156,7 @@ export class KeyframeSource {
       const row = this.nextVoice();
       if (!row) continue; // past the cap: the rest are counted by the ring's GAP, not written
       const automated = host.automation?.voiceAutomation?.(i, auto) === true;
-      row.id = ((table.gen[i]! << 16) | i) >>> 0;
+      row.id = table.idAt(i);
       // ADR 0360 (G3): a generator voice is named by its generator (`*.generator.json`, or where it is embedded).
       const genPath = table.genKind[i] !== 0 ? table.genPath[i] : null;
       row.clip = genPath ? nameId("clips", genPath) : clip?.path ? nameId("clips", clip.path) : noName;
@@ -170,8 +170,7 @@ export class KeyframeSource {
       let playhead = 0;
       if ((flags & VoiceFlag.WANTS_PLAYHEAD) !== 0) playhead = table.playhead[i]!;
       else if (group !== 0 && host.playheads && rateNow) {
-        const s = table.state[i];
-        if (s === VoiceState.PLAYING || s === VoiceState.VIRTUAL || s === VoiceState.STOPPING || s === VoiceState.ENDING) {
+        if (isPlaySent(table.state[i]!)) {
           let pos = host.playheads.wrappedNow(i, rateNow.call(host.clockMap));
           const frames = clip?.frames ?? 0;
           if (frames > 0 && pos > frames) pos = frames;

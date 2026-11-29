@@ -4,7 +4,7 @@
 // `processAudio` run for one platform into the cache, with progress, answering its report).
 import { audioProjectText } from "../../editor/audioProjectFile";
 import type { EditorProject } from "../../editor/projects";
-import { joinPath } from "../../editor/projectPaths";
+import { projectAudioCache } from "../../editor/projectAudioCache";
 import { currentProject } from "../../editor/state";
 import { audioSection } from "../../engine/audio/audioSection";
 import { writeAudioPack } from "../../engine/audio/packaging/format";
@@ -12,7 +12,7 @@ import type { AudioProject } from "../../engine/audio/project/types";
 import { AUDIO_PROJECT_FILE } from "../../engine/audio/project/types";
 import { Assets } from "../../engine/scene/Assets";
 import type { ImportPlatform, ImportSettings } from "../../engine/scene/importSettings";
-import { NO_AUDIO_CACHE, processAudio, type AudioCacheStore, type AudioReport, type DecodeAudio } from "../../export/audio";
+import { processAudio, type AudioReport, type DecodeAudio } from "../../export/audio";
 import { createAudioDecoder, DECODER_WASM_URL } from "../../export/audioDecode";
 import type { AudioEncoder } from "../../export/audioEncoder";
 import { createBrowserAudioEncoder } from "../../export/audioEncoderBrowser";
@@ -40,22 +40,6 @@ let decode: DecodeAudio | null = null;
 /** Sources decoded as the export decodes them (WAV in TypeScript, the rest with the game's decoder). */
 export const studioDecode: DecodeAudio = (bytes, path) => (decode ??= createAudioDecoder(() => fetchBytes(DECODER_WASM_URL.href)))(bytes, path);
 
-/** The project's audio cache folder (paths relative to the project); none without a folder. */
-export function projectAudioCache(project: EditorProject): AudioCacheStore {
-  const fs = project.fileSystem, root = project.root;
-  if (!fs || !root) return NO_AUDIO_CACHE;
-  return {
-    read: (path) => fs.readBinary(joinPath(root, path)).catch(() => null),
-    write: async (path, bytes) => {
-      const dir = path.split("/").slice(0, -1);
-      for (let i = 1; i <= dir.length; i++) {
-        const at = joinPath(root, dir.slice(0, i).join("/"));
-        if (!(await fs.exists(at))) await fs.mkdir(at);
-      }
-      await fs.writeBinary(joinPath(root, path), bytes);
-    },
-  };
-}
 
 /** A project file's bytes: text the Studio holds, else the bytes behind its asset URL. */
 async function projectBytes(project: EditorProject, path: string): Promise<Uint8Array> {

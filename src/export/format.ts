@@ -3,29 +3,26 @@
 //
 //   index.html     the player page (player.html of the prebuilt player in dist/player/)
 //   assets/        the player's bundle
-//   myco.js        the engine as an ES module: the player and the compiled scripts both import it
+//   myco.js        the engine as an ES module: the player and the compiled scripts both import it (ENGINE_FILE)
 //   game.json      the manifest (GameManifest)
 //   project/       the project's files as they are (project.json, scenes, prefabs, images, audio…)
 //   code/          the project's scripts compiled to JavaScript (scripts/Foo.ts → code/scripts/Foo.js),
 //                  and a module per JSON file a script imports (data/x.json → code/data/x.json.js)
 //   serve.mjs      a tiny static server (`node serve.mjs`), since browsers won't load modules from file://
 //   README.txt     how to run it
+//
+// The code layout (CODE_DIR, ENGINE_FILE, modulePath) is the project code linker's, in projectCode/buildLayout.ts; the
+// media table's shape (`audio`) is the audio plugin's, in plugins/audio/runtime/media/manifest.ts (ADR 0507).
 
 import type { PluginEffectDecl } from "../engine/audio/effects/types";
-import type { LoadMode } from "../engine/audio/encoding/types";
-import type { PackCodec } from "../engine/audio/packaging/format";
-import type { ImportPlatform } from "../engine/scene/importSettings";
 import type { BuiltPlugin } from "../plugins/thirdParty";
+import type { AudioManifest } from "../plugins/audio/runtime/media/manifest";
 import type { DebugManifest } from "../engine/debugLink/config";
 
 /** The manifest's file name, at the build's root. */
 export const MANIFEST_FILE = "game.json";
 /** The folder the project's own files are copied into. */
 export const PROJECT_DIR = "project";
-/** The folder compiled scripts (and the JSON modules they import) go in. */
-export const CODE_DIR = "code";
-/** The engine module scripts import as `"myco"` (or `"tranquility"`), at the build's root. */
-export const ENGINE_FILE = "myco.js";
 /** The prebuilt player's page, written as the build's index.html. */
 export const PLAYER_PAGE = "player.html";
 /**
@@ -118,74 +115,4 @@ export interface AudioEffectsEntry {
   readonly memoryMB: number;
   /** The effects the module holds, as the manifest's `audio` section was parsed (`parsePluginAudio`). */
   readonly effects: readonly PluginEffectDecl[];
-}
-
-/** `game.json`'s `audio` (ADR 0351 §7). */
-export interface AudioManifest {
-  /** The platform the build's audio was converted for. */
-  readonly platform: ImportPlatform;
-  /** The build's packages (`audio/packages/<name>.mycopak`), in `audio.json`'s order. */
-  readonly packages: readonly AudioManifestPackage[];
-  /** Converted or packaged sounds by project path (references in scenes, playlists and scripts stay project paths). */
-  readonly media: Readonly<Record<string, AudioMediaEntry>>;
-}
-
-export interface AudioManifestPackage {
-  readonly name: string;
-  /** The package file (its base part when it has language parts), relative to the build's root. */
-  readonly url: string;
-  readonly bytes: number;
-  /** Loaded at engine start, before the first scene. */
-  readonly preload: boolean;
-  /**
-   * ADR 0354 §6: its language parts (`audio/packages/<name>.<code>.mycopak`), one per shipped language, when its contents
-   * reach localised files. Omitted for a package without any.
-   */
-  readonly languages?: Readonly<Record<string, { readonly url: string; readonly bytes: number }>>;
-}
-
-/**
- * One sound in the media table: in a package (`package`), or a loose file. `url` (relative to the build's root) is a
- * packaged `stream` sound's loose media (`audio/stream/<hash>.<ext>`); a converted loose file has none: it keeps its own
- * project path, which `Assets` serves.
- */
-export interface AudioMediaEntry {
-  /** The first package holding it (in `audio.json`'s order). */
-  readonly package?: string;
-  /** Every package holding it, when there are several (A3): its bytes are in each, and loading any one makes it playable. */
-  readonly packages?: readonly string[];
-  /**
-   * ADR 0354 §6: a localised file's language part, in its package(s): the first shipped language whose part holds it
-   * (its own language, or one that falls back to it). Omitted for a sound in a base part or loose.
-   */
-  readonly language?: string;
-  /** Every language part holding it, when there are several (`fr-CA`'s part may hold the `fr` file). */
-  readonly languages?: readonly string[];
-  readonly url?: string;
-  readonly codec: PackCodec;
-  readonly load: LoadMode;
-  readonly rate: number;
-  readonly channels: number;
-  /** Frames per channel it decodes to. */
-  readonly frames: number;
-}
-
-/**
- * Where a compiled script, or a JSON file's module, goes in the build. A Svelte rune module keeps its `.ts`
- * (`ui/hud.svelte.ts` → `code/ui/hud.svelte.ts.js`), so it never lands on a component beside it (`ui/hud.svelte`, ADR 0423).
- */
-export function modulePath(projectPath: string): string {
-  return `${CODE_DIR}/${projectPath.endsWith(".ts") && !projectPath.endsWith(".svelte.ts") ? projectPath.slice(0, -3) : projectPath}.js`;
-}
-
-
-/** A relative module specifier from build file `from` to build file `to` (both "/"-separated paths from the root). */
-export function relativeSpecifier(from: string, to: string): string {
-  const fromDirs = from.split("/").slice(0, -1);
-  const toParts = to.split("/");
-  let common = 0;
-  while (common < fromDirs.length && common < toParts.length - 1 && fromDirs[common] === toParts[common]) common++;
-  const up = fromDirs.length - common;
-  const rest = toParts.slice(common).map(encodeURIComponent).join("/"); // a specifier is a URL: "#" or "?" in a name would cut it short
-  return up === 0 ? `./${rest}` : `${"../".repeat(up)}${rest}`;
 }

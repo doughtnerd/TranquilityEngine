@@ -3,7 +3,7 @@
 // Inspector owns the sidecar, Apply and Revert.
 import { useEffect, useState } from "preact/hooks";
 import { DEFAULT_SLOT, loadMeshes, materialSlots } from "../../../engine/scene/models";
-import { extractModelMaterials } from "../../../editor/materialExtract";
+import { extractModelMaterials } from "./materialExtract";
 import { editor, type ImportSettingsViewProps } from "../../../editor/sdk";
 import type { ImportSettings } from "../../../engine/scene/importSettings";
 import type { LodSettings, OccluderSetting } from "../../../engine/scene/lod/types";
@@ -85,7 +85,7 @@ function ModelMaterialRows(props: { path: string; materials: Record<string, stri
     };
   }, [path, editor.project.version]);
   const extract = async () => {
-    if (!project) return;
+    if (!project || editor.project.refuseReadOnly(project, "extract materials")) return;
     setBusy(true);
     try {
       const result = await extractModelMaterials(project, path);

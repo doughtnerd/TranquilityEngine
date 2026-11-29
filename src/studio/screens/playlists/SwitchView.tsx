@@ -11,18 +11,19 @@ import type { ChangeHow, ChangeRule, Entry, PlaylistBody } from "../../../engine
 import type { PlaylistLint } from "../../../engine/audio/playlist/lint";
 import { isLabelled, type ParameterDef } from "../../../engine/audio/parameters";
 import { defaultEntryUse } from "../../../engine/audio/playlist/format";
-import { ContextMenu, type MenuEntry } from "../../../editor/ui/ContextMenu";
+import { ContextMenu, type MenuEntry } from "../../../editor/widgets/ContextMenu";
 import { NumberBox, SelectBox } from "../../../editor/ui/PanelFields";
 import { Icon } from "../../components/Icon";
 import { TypeBadge } from "../../components/TypeBadge";
 import { EntryList, type EntryListProps } from "./EntryList";
-import { dbText, pct } from "./entryRowModel";
+import { formatDb } from "../../../engine/audio/dbText";
+import { pct } from "./entryRowModel";
 import { CurveGlyph } from "./glyphs";
 import { MiniPopover } from "./MiniPopover";
 import { ChangeExtras, changeText, unitOf } from "./ModeToolbar";
 import { addRule, changeLength, removeRule, setLabelEntry, setLabelGain, setRule } from "./playlistEdits";
 import { entryName, playlistTitle } from "./playlistPaths";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 
 export interface SwitchViewProps extends EntryListProps {
   /** The parameter's test value (a label's index), when one is set. */
@@ -120,9 +121,9 @@ export function SwitchView(props: SwitchViewProps) {
                 </button>
               </span>
               <span role="cell" class="pl-cell">
-                <MiniPopover title={`${l} voice`} buttonClass={`pl-cvw${gain ? " set" : ""}${e && Object.values(e.curves).some((c) => c && !c.bypass) ? " shp" : ""}`} buttonLabel={`${l} voice: ${dbText(gain)}`}
-                  buttonTitle={`${l}: ${dbText(gain)}${e ? `, playing ${entryName(e, i!)}` : ""}. Click for its gain and the entry's curves.`}
-                  button={<><CurveGlyph /><span>{dbText(gain)}</span></>}>
+                <MiniPopover title={`${l} voice`} buttonClass={`pl-cvw${gain ? " set" : ""}${e && Object.values(e.curves).some((c) => c && !c.bypass) ? " shp" : ""}`} buttonLabel={`${l} voice: ${formatDb(gain, { trim: true })}`}
+                  buttonTitle={`${l}: ${formatDb(gain, { trim: true })}${e ? `, playing ${entryName(e, i!)}` : ""}. Click for its gain and the entry's curves.`}
+                  button={<><CurveGlyph /><span>{formatDb(gain, { trim: true })}</span></>}>
                   <div class="pl-pop-grid">
                     <span class="pl-faint">Gain</span>
                     <span class="pl-inline">

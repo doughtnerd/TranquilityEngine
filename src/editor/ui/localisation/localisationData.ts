@@ -9,11 +9,11 @@ import { stringTablePathOf, parseLineTable, isLineTablePath } from "../../../eng
 import { DEFAULT_CAPTIONS_TABLE, parseAudioLocalisation } from "../../../engine/audio/localisation/format";
 import type { LanguageSettings } from "../../../engine/localisation/languages";
 import { languageOf } from "../../../engine/localisation/languages";
-import { isRecord } from "../../../engine/localisation/lenient";
+import { isRecord } from "../../../engine/core/lenientRead";
 import { emptyStringTable, parseStringTable, stringsPathKind, type StringTable } from "../../../engine/localisation/strings/format";
 import { parseTranslation, type TranslationFile } from "../../../engine/localisation/strings/translation";
 import type { ExchangeProject, ExchangeTable } from "../../../engine/localisation/exchange/model";
-import type { StringsFile } from "./stringsKind";
+import type { StringsFile } from "../../stringsKind";
 
 const isStringsFile = (v: unknown): v is StringsFile => isRecord(v) && (v.kind === "table" || v.kind === "translation") && ("table" in v || "translation" in v);
 
@@ -45,6 +45,9 @@ export function exchangeProjectOf(languages: LanguageSettings, files: Iterable<r
   const list: ExchangeTable[] = [...tables].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)).map(([path, t]) => ({ path, table: t.table, translations: t.translations }));
   return { languages, tables: list };
 }
+
+/** Whether `path` is audio data that names string tables, the only files `studioOwnedTables` reads: a line table or `audio.json`. */
+export const namesStudioTables = (path: string): boolean => isLineTablePath(path) || path === "audio.json";
 
 /** The string tables audio data names (0357 §1, §4): each line table's string table and the captions table. */
 export function studioOwnedTables(files: Iterable<readonly [string, unknown]>): Set<string> {

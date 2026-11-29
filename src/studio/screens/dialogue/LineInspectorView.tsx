@@ -2,7 +2,7 @@
 // status, text, file, length, normalisation and lip-sync keys, an Audition button (the preview language's is also
 // Space on the screen) and "Open in Samples", and the subtitle strip; then notes, tags, subtitled, cooldown and once.
 // A view over props: edits are callbacks, each one undo step.
-import { Chip } from "../../../editor/ui/Chip";
+import { Chip } from "../../../editor/widgets/Chip";
 import { FieldRow, NumberBox } from "../../../editor/ui/PanelFields";
 import { LINE_LIMITS } from "../../../engine/audio/localisation/lines/format";
 import type { LineRow } from "../../../engine/audio/localisation/types";

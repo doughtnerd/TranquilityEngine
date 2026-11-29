@@ -29,9 +29,11 @@ import { Vector3, Vector4 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import { srgbToLinear } from "../../../core/colorSpace";
 import type { World } from "../../../core/World";
 import { Assets } from "../../../scene/Assets";
-import { readSkyAsset, worldSkyPath, type LiveSky } from "../../../sky/skyAsset";
+import { readSkyAsset, type LiveSky } from "../../../sky/skyAsset";
+import { worldSkyPath } from "../../worldSky";
 import type { SkySettings } from "../../../sky/skyFormat";
 import { SkyBakeScheduler, skyLight } from "../../../sky/skyMath";
 import { Environment, Fog } from "../../components";
@@ -40,6 +42,7 @@ import { Graphics } from "../../Graphics";
 import type { BabylonFeature } from "../feature";
 import type { LightingContributions } from "../lighting";
 import { packSkyUniforms, SKY_QUALITY, type SkyFrame } from "./skyUniforms";
+import { normalizeAssetPath } from "../../../scene/assetPath";
 
 /** Samples per texel when prefiltering a bake: a sky is smooth, so far fewer than a photo's 4096. */
 const PREFILTER_QUALITY = 256;
@@ -94,7 +97,7 @@ class SkyDrawable {
 
   /** A loaded image texture for an asset path, or null while loading / when missing. */
   texture(path: string): Texture | null {
-    const p = path.replace(/^asset:/, "");
+    const p = normalizeAssetPath(path);
     if (!p) return null;
     let t = this.textures.get(p);
     if (t === undefined) {
@@ -333,7 +336,7 @@ export class BabylonSky implements BabylonFeature {
     this.settings = settings;
     this.time = time;
     const fog = world._componentsOfType(Fog).find((f) => f.isActiveAndEnabled) ?? null;
-    const fogFrame = fog ? { color: srgbToLinear(fog.color.r, fog.color.g, fog.color.b), amount: fog.affectsSkybox ? Math.min(1, Math.max(0, fog.skyboxFog)) : 0 } : null;
+    const fogFrame = fog ? { color: [srgbToLinear(fog.color.r), srgbToLinear(fog.color.g), srgbToLinear(fog.color.b)] as [number, number, number], amount: fog.affectsSkybox ? Math.min(1, Math.max(0, fog.skyboxFog)) : 0 } : null;
 
     this.drawable ??= new SkyDrawable(this.scene);
     this.drawable.mesh.setEnabled(env.skybox);
@@ -448,10 +451,4 @@ export class BabylonSky implements BabylonFeature {
     for (const r of this.retiring) r.texture.dispose();
     this.retiring.length = 0;
   }
-}
-
-/** sRGB 0–1 to linear. */
-function srgbToLinear(r: number, g: number, b: number): [number, number, number] {
-  const f = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
-  return [f(r), f(g), f(b)];
 }

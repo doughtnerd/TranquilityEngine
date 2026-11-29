@@ -14,8 +14,11 @@
  * - Anything else (choices, booleans, strings, assets) is discrete: it jumps at the midpoint of the eased progress,
  *   except `display` to or from `none` (ADR 0432, as CSS animates it): the value that isn't `none` shows throughout.
  */
+import { linearToSrgb, srgbToLinear } from "../../core/colorSpace";
 import { Color } from "../../core/math";
 import { interpolateAffine, matrixText, parseMatrixText } from "../transform2d";
+import { parseDimension } from "../document/cssNumbers";
+import { tidy } from "../../core/tidy";
 
 /** What kind of value a field holds, for animating it. */
 export type AnimatedKind = "number" | "length" | "color" | "matrix" | "discrete";
@@ -54,14 +57,9 @@ export interface AnimatedPair {
   readonly discrete: boolean;
 }
 
-const srgbToLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4));
-const linearToSrgb = (c: number) => (c <= 0.0031308 ? c * 12.92 : 1.055 * Math.pow(Math.max(c, 0), 1 / 2.4) - 0.055);
 const clamp01 = (v: number) => (v < 0 ? 0 : v > 1 ? 1 : v);
 /** Lengths write back without float noise. */
-const tidy = (n: number) => {
-  const r = Math.round(n * 1e4) / 1e4;
-  return Object.is(r, -0) ? 0 : r;
-};
+const tidyLength = (n: number) => tidy(n, 4);
 
 /** A matrix field's value as a map (null: none or the identity); undefined when it isn't one. */
 function matrixOf(v: unknown): ReturnType<typeof parseMatrixText> | undefined {
@@ -82,8 +80,8 @@ function discrete(a: unknown, b: unknown, field = ""): AnimatedPair {
 /** A length's number and unit, or null for `auto`, `none` or anything else. */
 function lengthOf(v: unknown): { n: number; pct: boolean } | null {
   if (typeof v !== "string") return null;
-  const m = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)(%)?$/i.exec(v.trim());
-  return m ? { n: parseFloat(m[1]), pct: m[2] === "%" } : null;
+  const d = parseDimension(v);
+  return d && (d.unit === "" || d.unit === "%") ? { n: d.value, pct: d.unit === "%" } : null;
 }
 
 /**
@@ -104,7 +102,7 @@ export function animatedPair(field: string, kind: AnimatedKind, a: unknown, b: u
       const x = lengthOf(a), y = lengthOf(b);
       if (!x || !y || x.pct !== y.pct) return discrete(a, b);
       const pct = x.pct;
-      return { width: 1, from: [x.n], to: [y.n], discrete: false, decode: (f, at) => (pct ? `${tidy(f[at])}%` : String(tidy(f[at]))) };
+      return { width: 1, from: [x.n], to: [y.n], discrete: false, decode: (f, at) => (pct ? `${tidyLength(f[at])}%` : String(tidyLength(f[at]))) };
     }
     case "color": {
       const ca = a instanceof Color ? a : null, cb = b instanceof Color ? b : null;
@@ -117,7 +115,7 @@ export function animatedPair(field: string, kind: AnimatedKind, a: unknown, b: u
         from: lin(x),
         to: lin(y),
         discrete: false,
-        decode: (f, at) => new Color(clamp01(linearToSrgb(f[at])), clamp01(linearToSrgb(f[at + 1])), clamp01(linearToSrgb(f[at + 2])), clamp01(f[at + 3])),
+        decode: (f, at) => new Color(linearToSrgb(f[at]), linearToSrgb(f[at + 1]), linearToSrgb(f[at + 2]), clamp01(f[at + 3])),
       };
     }
     case "matrix": {

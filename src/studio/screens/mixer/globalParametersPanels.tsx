@@ -2,11 +2,11 @@
 // `audio.json`'s document on any other screen (the Playlists screen's catalog). A rename reaches the playlists and
 // events naming the parameter through the editor's project file module, as a bus rename does.
 import { audioProject } from "../../shell/audioProject";
-import type { PanelDock } from "../../../editor/sdk/contributions";
+import type { PanelDock } from "../../../editor/contributions";
 import { editProjectFiles } from "../../../editor/projectFileEdits";
 import { status } from "../../../editor/state";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { Panel } from "../../../editor/ui/panel/Panel";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { Panel } from "../../../editor/widgets/panel/Panel";
 import { AUDIO_PROJECT_FILE } from "../../../engine/audio/project/types";
 import type { StudioPanel } from "../../shell/studioPanels";
 import { parameterRenameEdit } from "./globalParameters";

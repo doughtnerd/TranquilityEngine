@@ -4,9 +4,10 @@
 // and the History panel follow it, and outside changes are followed. The kinds are registered by id with no file
 // endings, so the editor's own classification of these files is unchanged. Also `dialogueData`: the project as the
 // screen's pure models read it (lengths from the shared peaks, sidecar facts from the Samples screen's sidecar kind).
+import { formatJson } from "../../../engine/core/jsonText";
 import { openAssetDocument, readAsset, type AssetDocument } from "../../../editor/assetDocuments";
 import type { EditorProject } from "../../../editor/projects";
-import { assetKinds, type AssetFormat } from "../../../editor/sdk/contributions";
+import { assetKinds, type AssetFormat } from "../../../editor/contributions";
 import { emptyDialogue, formatDialogue, isDialoguePath, parseDialogue } from "../../../engine/audio/dialogue/format";
 import type { DialogueAsset } from "../../../engine/audio/dialogue/types";
 import { DEFAULT_CAPTIONS_TABLE, defaultAudioLocalisation } from "../../../engine/audio/localisation/format";
@@ -18,7 +19,7 @@ import { emptyStringTable, formatStringTable, parseStringTable, stringsPathKind,
 import { emptyTranslation, formatTranslation, parseTranslation, type TranslationFile } from "../../../engine/localisation/strings/translation";
 import { parseSubtitleSettings } from "../../../engine/localisation/subtitleSettings";
 import { sidecarPath, type ImportSettings } from "../../../engine/scene/importSettings";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import type { EditResult } from "../../../editor/editResult";
 import { applyEdit } from "../../../editor/sdk/editResult";
 import { openMixDocument } from "../mixer/mixerDocument";
 import { lengthOf, registerSampleKinds, SIDECAR_KIND } from "../samples/sampleSession";
@@ -70,7 +71,7 @@ export function registerDialogueKinds(): void {
   // project.json as a whole: the Studio writes only `languages` into it (and only without an editor lock, 0354 §1).
   register<Json>(PROJECT_FILE_KIND, "Project settings", {
     parse: (raw) => ({ value: raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Json) : {}, problems: [] }),
-    format: (v) => `${JSON.stringify(v, null, 2)}\n`, empty: () => ({}), writeDelay: 300,
+    format: (v) => formatJson(v), empty: () => ({}), writeDelay: 300,
   });
 }
 

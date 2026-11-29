@@ -6,11 +6,11 @@
 // scenes are in it and, on hover, a trash. Double-click renames. Folder edits change the scenes' `folder` fields; files
 // go through the asset operations.
 import { useRef, useState } from "preact/hooks";
-import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { Icon } from "../../components/Icon";
-import { MoveToDialog } from "../../../editor/ui/MoveToDialog";
-import { TreeView, renameRow, type TreeRow } from "../../../editor/ui/TreeView";
+import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
+import { TreeView, renameRow, type TreeRow } from "../../../editor/widgets/TreeView";
 import { NEW_SCENE_MENU, type NewSceneKind } from "./newScene";
 import { deleteSceneFolder, moveSceneFolder, newSceneFolder, normFolder, renameSceneFolder, sceneFolders, sceneMoveItem, sceneName, sceneTree, searchScenes, type FolderChange, type SceneEntry, type SceneNode } from "./sceneTree";
 

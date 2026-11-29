@@ -7,7 +7,7 @@ import type { Engine } from "../engine";
 import type { World } from "../engine/core/World";
 import { type EngineTiming, engineWorld, nodeCount, renderDiagnostics, type RenderStats } from "../engine/editor";
 import { FrameWindow, type FrameSummary } from "./frameWindow";
-import { playStatsCounters, playStatsTables, type PlayStatsRow } from "./sdk/contributions";
+import { playStatsCounters, playStatsTables, type PlayStatsRow } from "./contributions";
 
 /** One World's phase times (ms), averaged over the frames since the last read. */
 export interface PhaseTimes {
@@ -120,5 +120,3 @@ export function takeSnapshot(engine: Engine, collector: StatsCollector): StatsSn
   return { frame: collector.frames.summary(collector.now()), stepMs: step, heap: jsHeap(), worlds };
 }
 
-/** Bytes as MB with one decimal. */
-export const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

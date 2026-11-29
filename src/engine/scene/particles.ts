@@ -32,8 +32,10 @@
  * `{ "randomGradients": [g1, g2] }`.
  */
 
+import { parseHex } from "../core/colorSpace";
 import { evalCurve } from "../core/curve";
 import type { Gradient } from "../core/gradient";
+import { checkFormat } from "../core/formatHeader";
 
 export const PARTICLES_FORMAT = "myco.particles@1";
 export const PARTICLES_SUFFIX = ".particles.json";
@@ -346,18 +348,9 @@ export const BEHAVIOR_LABELS: Record<ParticleBehaviorType, string> = {
 
 // --- evaluation (editor previews, tests) --------------------------------------------------------
 
-/** `#rrggbb[aa]` as 0–1 sRGB components and alpha; bad input reads as opaque white. */
+/** A hex colour (ADR 0461) as 0–1 sRGB components and alpha; bad input reads as opaque white. */
 export function parseHexColor(hex: string): [number, number, number, number] {
-  const m = /^#?([0-9a-f]{6})([0-9a-f]{2})?$/i.exec(hex.trim());
-  if (!m) return [1, 1, 1, 1];
-  const n = parseInt(m[1], 16);
-  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255, m[2] ? parseInt(m[2], 16) / 255 : 1];
-}
-
-/** 0–1 sRGB components (and alpha, written when below 1) as `#rrggbb[aa]`. */
-export function hexColor(r: number, g: number, b: number, a = 1): string {
-  const h = (x: number) => Math.round(Math.min(1, Math.max(0, x)) * 255).toString(16).padStart(2, "0");
-  return `#${h(r)}${h(g)}${h(b)}${a < 1 ? h(a) : ""}`;
+  return parseHex(hex) ?? [1, 1, 1, 1];
 }
 
 /** A gradient's colour and alpha at `t`, as 0–1 sRGB components. */
@@ -633,9 +626,10 @@ function parseEmitter(raw: unknown, index: number, problems: Problems): Particle
  * Read a particle effect. Bad values read as their defaults and are listed in `problems`; a file
  * that isn't a particle effect at all throws.
  */
-export function parseParticleEffect(raw: unknown, where = "particle effect"): { effect: ParticleEffect; problems: string[] } {
-  if (!isObj(raw)) throw new Error(`${where} isn't a particle effect (expected a JSON object).`);
-  if (raw.format !== undefined && raw.format !== PARTICLES_FORMAT) throw new Error(`${where} has format "${String(raw.format)}"; expected "${PARTICLES_FORMAT}".`);
+export function parseParticleEffect(input: unknown, where = "particle effect"): { effect: ParticleEffect; problems: string[] } {
+  const header = checkFormat(input, PARTICLES_FORMAT, where);
+  if (!header.ok) throw new Error(header.message);
+  const raw = header.fields;
   const problems: string[] = [];
   const emitters: ParticleEmitterSettings[] = [];
   if (!Array.isArray(raw.emitters)) problems.push(`${where}: "emitters" should be a list.`);

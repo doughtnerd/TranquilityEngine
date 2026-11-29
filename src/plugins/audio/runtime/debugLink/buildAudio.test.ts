@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fnv1a } from "../capture/take";
+import { audioTextHash } from "../capture/take";
 import { buildAudioIndex, buildFileBytes, type BuildAudioHost } from "./buildAudio";
 
 const decode = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -9,7 +9,7 @@ function host(): BuildAudioHost & { read: string[] } {
   const json: Record<string, unknown> = { "project.json": { name: "Canyon" }, "audio.json": { buses: [] }, "sfx/click.playlist.json": { root: "x" } };
   return {
     read,
-    paths: () => ["project.json", "audio.json", "sfx/click.playlist.json", "sfx/click.wav", "music/theme.ogg", "music/long.ogg", "art/hero.png", "scripts/main.js"],
+    paths: () => ["project.json", "audio.json", "sfx/click.playlist.json", "sfx/click.wav", "sfx/pad.aiff", "music/theme.ogg", "music/long.ogg", "art/hero.png", "scripts/main.js"],
     json: (p) => json[p],
     projectBytes: async (p) => (read.push(`project:${p}`), new Uint8Array([1, 2])),
     buildBytes: async (p) => (read.push(`build:${p}`), new Uint8Array([3])),
@@ -28,10 +28,11 @@ describe("the build's audio for a tool (ADR 0410)", () => {
     expect(index.project).toBe("Canyon");
     expect(index.audioHash).toBe("0badf00d");
     expect(index.files).toEqual([
-      { kind: "project", path: "project.json", hash: fnv1a(JSON.stringify({ name: "Canyon" })) },
-      { kind: "project", path: "audio.json", hash: fnv1a(JSON.stringify({ buses: [] })) },
-      { kind: "project", path: "sfx/click.playlist.json", hash: fnv1a(JSON.stringify({ root: "x" })) },
+      { kind: "project", path: "project.json", hash: audioTextHash(JSON.stringify({ name: "Canyon" })) },
+      { kind: "project", path: "audio.json", hash: audioTextHash(JSON.stringify({ buses: [] })) },
+      { kind: "project", path: "sfx/click.playlist.json", hash: audioTextHash(JSON.stringify({ root: "x" })) },
       { kind: "project", path: "sfx/click.wav", hash: null }, // loose: no media entry
+      { kind: "project", path: "sfx/pad.aiff", hash: null }, // ADR 0479: every sound file the export ships
       // music/theme.ogg is in the Core package; music/long.ogg streams from its own build file
       { kind: "build", path: "audio/packages/Core.mycopak", hash: null },
       { kind: "build", path: "audio/stream/abc.ogg", hash: null },

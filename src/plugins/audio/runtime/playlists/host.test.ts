@@ -5,6 +5,7 @@
 // as one-sample playlists, and the refusal of the retired audio event format.
 import { describe, expect, it, vi } from "vitest";
 import { GameObject } from "../../../../myco";
+import { World } from "../../../../engine/core/World";
 import { mixer } from "../../../../engine/audio/mixer";
 import { parseAudioSettings } from "../../../../engine/audio/settings";
 import { Audio } from "../index";
@@ -12,7 +13,8 @@ import { AudioSource } from "../AudioSource";
 import { NULL_PROFILE_SINK } from "../mix/profileSink";
 import { taps } from "../mix/profileTaps";
 import { recordingSink } from "../mix/recordingSink";
-import { mulberry32, playlistHost, worldSeed } from "./host";
+import { mulberry32 } from "../../../../engine/core/random";
+import { playlistHost, worldSeed } from "./host";
 import { playlists } from "./playlistSystem";
 import { embed, eventKit, pl, pla, sample } from "./testKit";
 import { endAudioSession } from "../testing";
@@ -77,6 +79,22 @@ describe("instance groups (E3.10)", () => {
     expect(fake.voices.at(-2)!.volume).toBeCloseTo(0.2);
   });
 
+  it("ADR 0524: a stopped instance's handle sets no parameter, so it can't reach the newer instance that took its group", async () => {
+    await kit.boot({ [P]: speed() });
+    const old = Audio.play(P, { parameters: { Speed: 8 } });
+    const g = fake.plays[0]!.group;
+    for (let i = 1; i < 1024; i++) Audio.play(P); // every group used once
+    old.stop(0); // its group is free again
+    Audio.play(P, { parameters: { Speed: 2 } });
+    expect(fake.plays.at(-1)!.group).toBe(g);
+    frame();
+    expect(fake.voices.at(-1)!.volume).toBeCloseTo(0.2);
+    old.setParameter("Speed", 10); // the stale handle
+    frame();
+    expect(fake.voices.at(-1)!.volume).toBeCloseTo(0.2);
+    expect(old.getParameter("Speed")).toBe(8); // it reads the value it stopped with
+  });
+
   it("1,025 live instances still warn once", async () => {
     await kit.boot({ [P]: pla("clip", [sample("a.wav")]) });
     for (let i = 0; i < 1025; i++) Audio.play(P);
@@ -136,10 +154,22 @@ describe("a generator per World (0158 §6)", () => {
     playlistHost().keepWorlds(new Set());
     expect(picks("q.playlist.json", 0, 1)).toEqual(["b.wav"]); // key 0 kept its position
     expect(picks("q.playlist.json", 5, 1)).toEqual(["a.wav"]); // key 5 started over
-    playlistHost().noteWorld(6, {});
+    playlistHost().noteWorld(6, {} as never);
     picks("q.playlist.json", 6, 2);
-    playlistHost().noteWorld(6, {});
+    playlistHost().noteWorld(6, {} as never);
     expect(picks("q.playlist.json", 6, 1)).toEqual(["a.wav"]);
+  });
+
+  it("ADR 0462: worldOf names the World a key was noted for, not the active World; key 0 and an unnoted key give the active World", async () => {
+    await kit.boot(ROBIN());
+    const other = new World();
+    expect(World.active).not.toBe(other);
+    playlistHost().noteWorld(7, other);
+    expect(playlistHost().worldOf(7)).toBe(other);
+    expect(playlistHost().worldOf(0)).toBe(World.active);
+    expect(playlistHost().worldOf(8)).toBe(World.active);
+    playlistHost().forgetWorld(7);
+    expect(playlistHost().worldOf(7)).toBe(World.active);
   });
 });
 
@@ -225,5 +255,20 @@ describe("what Audio.play and AudioSource accept (ADR 0343)", () => {
     source.pitch = 1.5;
     kit.frame();
     for (const v of fake.voices) expect(v.pitch).toBeCloseTo(1.5, 6);
+  });
+
+  it("an AudioSource's pitch raised past the clamp and lowered again gives the tree's pitch back", async () => {
+    await kit.boot({ "up.playlist.json": pla("clip", [sample("a.wav", { pitch: 24 })]) });
+    const node = GameObject.create("src");
+    const source = node.addComponent(AudioSource);
+    source.clip = "up.playlist.json";
+    source.play();
+    expect(fake.voices[0]!.pitch).toBeCloseTo(4, 6);
+    source.pitch = 8; // 4 × 8 = 32, played at the 16× limit
+    kit.frame();
+    expect(fake.voices[0]!.pitch).toBeCloseTo(16, 6);
+    source.pitch = 1;
+    kit.frame();
+    expect(fake.voices[0]!.pitch).toBeCloseTo(4, 6);
   });
 });

@@ -4,11 +4,12 @@
 // L-Rc1a: fill each skipped case and un-skip it; add cases, never remove one.
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
+import { CaptureError, type CaptureErrorCode } from "./captureError";
+import { assembleCapture, type CaptureRecordInit } from "./assemble";
 import {
-  CAPTURE_FLAG_COMPRESSED, CAPTURE_MIXOP_CODES, CAPTURE_HEADER_BYTES, CAPTURE_MARKER_MAX_BYTES, CAPTURE_MAX_NAMES, CAPTURE_MAX_UNCOMPRESSED_BYTES,
-  CAPTURE_META_MAX_BYTES, CAPTURE_NAME_MAX_BYTES, CAPTURE_RECORD_HEAD_BYTES, CAPTURE_RECORD_MAX_BYTES, CaptureError,
-  DEFERRED_STAMP_BYTES, RECORD_FLAG_DEFERRED, RecordType, assembleCapture, encodeCaptureMeta, readCaptureHeader,
-  type CaptureErrorCode, type CaptureRecordInit,
+  CAPTURE_FLAG_COMPRESSED, CAPTURE_MIXOP_CODES, CAPTURE_HEADER_BYTES, CAPTURE_MARKER_MAX_BYTES, CAPTURE_MAX_NAMES,
+  CAPTURE_MAX_UNCOMPRESSED_BYTES, CAPTURE_META_MAX_BYTES, CAPTURE_NAME_MAX_BYTES, CAPTURE_RECORD_HEAD_BYTES,
+  CAPTURE_RECORD_MAX_BYTES, DEFERRED_STAMP_BYTES, RECORD_FLAG_DEFERRED, RecordType, encodeCaptureMeta, readCaptureHeader,
 } from "./format";
 import { RecordTable, decodeRecordAt, openCapture, type ReaderOptions } from "./reader";
 import { SAMPLE_HEADER, SAMPLE_META, sampleCapture, sampleRecords } from "./testSupport";

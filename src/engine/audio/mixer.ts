@@ -29,25 +29,32 @@
  * Until the core backend writes lanes itself (task Mx2), backends read `resolve`/`resolveAll`: one composed gain per
  * bus, re-sent on every frame a ramp moves.
  */
-import { evalCurve, type Curve, type CurveKey } from "../core/curve";
 import { defaultAudioSettings, MASTER, type AudioSettings, type BusEffect, type BusSettings } from "./settings";
 import { applyOpToSettings, diffOps, isProjectOp, opClass, opRefusal, type MixOp, type ApplyResult, type OpClass } from "./mixOps";
 import { applyOpToProject, projectOpRefusal, type ProjectMixOp } from "./projectOps";
-
-/** The blend's effect-parameter values: owner → effect id → param → { value, from }. */
-type EffectOverrides = ResolvedMix["effects"];
 import { liveRuleAnswer, unsupportedAnswer, type LiveCaps, type SentClass } from "./busCapability";
 import { LoudnessView, EMPTY_BUS_LOUDNESS, type BusLoudness, type LoudnessSource } from "./loudnessTypes";
 import { isLabelled, parameterDefault } from "./parameters";
-import { evalCurveBy, secondValueOf } from "./curveBy";
 import { engineSettingsOf, projectOfMix } from "./project/format";
 import { dbToGain, levelDbOf, MIN_DB } from "./project/gain";
 import { fromLegacySection, mergeLegacyIntoProject } from "./project/legacy";
-import { isCarrier, param as effectParam, toBusEffect } from "./project/legacyEffects";
-import { coreSectionOf, coreShown, sectionReturnsOf, sendLevelOf, vcaOffsetDb } from "./project/runtimeView";
+import { isCarrier, param as effectParam } from "./project/legacyEffects";
+import { coreSectionOf, sectionReturnsOf, sendLevelOf, vcaOffsetDb } from "./project/runtimeView";
 import { SnapshotPlayer } from "./project/snapshotPlayer";
 import { valueOf, type ResolvedMix } from "./project/snapshots";
 import type { AudioProject, Bus as ProjectBus, Return } from "./project/types";
+import { deepEqual } from "../core/deepEqual";
+import { rampAt, rampMoves, rebaseRamp, type Ramp, type RampLaw } from "./mixRamp";
+import { audibleUnderSolo, chainOf, type SoloTree } from "./soloRule";
+import { estimateEffectAutomation, type EffectAutomationEstimate } from "./effectAutomationEstimate";
+import { liveEffectsOf, liveSendsOf, NO_SENDS, type LiveBusSend } from "./liveBusChain";
+import { presenceDuckStep, presenceRules } from "./presenceDuck";
+
+export { rampAt, type Ramp, type RampLaw } from "./mixRamp";
+export type { LiveBusSend } from "./liveBusChain";
+
+/** The blend's effect-parameter values: owner → effect id → param → { value, from }. */
+type EffectOverrides = ResolvedMix["effects"];
 
 /** What a backend applies for one bus. */
 export interface ResolvedBus {
@@ -83,8 +90,6 @@ export const SNAPSHOT_EDIT_MS = 20;
 export const SNAPSHOT_SEGMENT_MS = 50;
 /** Seconds before a fade's break where the gain lane's ramp aims (the blend's value as the break is reached, not after it). */
 const BREAK_EPSILON = 1e-9;
-/** A presence duck this close to its goal (gain; about 1e-6 dB at full scale) is there. */
-const DUCK_SETTLE = 1e-7;
 
 /**
  * Lane ids: the wire's `LANE_*` constants (api-and-models §4.1), and `vca` (ADR 0344), a main-side lane the wire
@@ -92,39 +97,6 @@ const DUCK_SETTLE = 1e-7;
  */
 export const Lane = { authored: 0, runtime: 1, snapshot: 2, monitor: 3, dip: 4, duck: 5, automation: 6, vca: 7 } as const;
 export type LaneId = (typeof Lane)[keyof typeof Lane];
-
-/** How a ramp moves: linear in gain, or linear in dB (ADR 0344 snapshot fades; a ramp to or from 0 is linear). */
-export type RampLaw = "linear" | "db";
-
-/**
- * One lane's ramp on the heard clock: `from` at `start`, `to` at `start + seconds`, linear between (§3.1; in dB with law
- * `db`, when both ends are above 0). `seconds`
- * 0 is an asap write: main reads `to` at once and the lane writer ramps it over `BUS_MIN_RAMP_MS` (never an unramped
- * step). `seq` grows on every write, so a writer can tell which lanes moved since it last looked.
- */
-export interface Ramp {
-  from: number;
-  to: number;
-  /** Heard seconds (`Audio.time`'s base). */
-  start: number;
-  seconds: number;
-  law: RampLaw;
-  seq: number;
-}
-
-/** A ramp's value at heard time `now` (law `db` with both ends above 0: geometric, as the core's `Decibel` law). */
-export function rampAt(r: Ramp, now: number): number {
-  if (!(r.seconds > 0) || now >= r.start + r.seconds) return r.to;
-  if (now <= r.start) return r.from;
-  const u = (now - r.start) / r.seconds;
-  if (r.law === "db" && r.from > 0 && r.to > 0) return r.from * Math.pow(r.to / r.from, u);
-  return r.from + (r.to - r.from) * u;
-}
-
-/** Whether `r` changes value somewhere in (`a`, `b`]: a frame that spans any of it must re-send the mix. */
-function rampMoves(r: Ramp, a: number, b: number): boolean {
-  return r.from !== r.to && r.seconds > 0 && r.start < b && r.start + r.seconds > a;
-}
 
 /** The main-side lanes of one bus, for the lane writer (Mx2) and the editor's views. Read-only to them. */
 export interface BusLanes {
@@ -146,19 +118,6 @@ export interface BusLanes {
   /** The duck lane's value: STATUS's `busDuck` on the core backend (the duck source), main's presence computation on the Babylon fallback. */
   readonly duck: number;
 }
-
-/**
- * @internal ADR 0344 (ABI 4.7): one post-fader send of a bus as it runs now (`Mixer._busSends`): into bus `to` (a return),
- * at linear `level` (the authored send and its automation, 0..`MAX_SEND_LEVEL`), `muted` while the sending bus is muted
- * (the project, a script or a monitor control): the send goes silent and keeps its level.
- */
-export interface LiveBusSend {
-  readonly to: string;
-  readonly level: number;
-  readonly muted: boolean;
-}
-
-const NO_SENDS: readonly LiveBusSend[] = Object.freeze([]);
 
 interface BusState {
   /** The backends' view of the bus (`audioSettings`); a return's is a bus of the view too (its output as the parent). */
@@ -199,7 +158,6 @@ interface BusState {
 const OFF_HZ = 24000;
 /** The core's highest lane gain (`MAX_LANE_GAIN`). */
 const MAX_LANE_GAIN = 4;
-const FREQUENCY_PARAMS = new Set(["cutoff", "frequency", "freq", "lowFreq", "highFreq", "midFreq"]);
 
 /** The heard clock the mixer evaluates ramps on: seconds, `Audio.time`'s base. */
 export type MixerClock = () => number;
@@ -281,12 +239,6 @@ export class Bus {
   get loudness(): BusLoudness { return this.s?.loudness ?? EMPTY_BUS_LOUDNESS; }
 }
 
-/** A curve's value at `x`, interpolated in log scale (frequency parameters, ADR 0344). */
-function evalLogCurve(curve: Curve, x: number): number {
-  if (curve.some((k) => !(k[1] > 0))) return evalCurve(curve, x);
-  return Math.exp(evalCurve(curve.map((k) => [k[0], Math.log(k[1]), ...k.slice(2)] as unknown as CurveKey) as Curve, x));
-}
-
 export class Mixer {
   private buses = new Map<string, BusState>();
   private order: string[] = [];
@@ -304,7 +256,7 @@ export class Mixer {
    * Main's estimate of the effect-parameter values the core's automation sets (ABI 4.8: the core runs every automation
    * target), owner → effect id → param → value: what a snapshot override blends from.
    */
-  private autoFx = new Map<string, Map<string, Map<string, number>>>();
+  private autoFx: EffectAutomationEstimate = new Map();
   /** The live effects and sends need recomputing (a snapshot segment, an automation value, a mute). */
   private effectsDirty = true;
   /** While a project op runs, the old ops it sends don't lift into the project again. */
@@ -431,7 +383,7 @@ export class Mixer {
     // Re-anchor every running ramp so it keeps its remaining length on the new clock.
     const next = clock ? clock() : this.ownTime;
     const at = Number.isFinite(next) ? next : now;
-    for (const s of [...this.buses.values(), ...this.tombstones.values()]) for (const r of [s.fader, s.vca, s.authored, s.runtime, s.snapshot, s.lp, s.dip]) rebase(r, now, at);
+    for (const s of [...this.buses.values(), ...this.tombstones.values()]) for (const r of [s.fader, s.vca, s.authored, s.runtime, s.snapshot, s.lp, s.dip]) rebaseRamp(r, now, at);
     this.clock = clock;
     this.lastUpdate = at;
     if (!clock) this.ownTime = at;
@@ -664,7 +616,7 @@ export class Mixer {
     this.settings.buses.forEach((b, i) => {
       const pb = next.buses.find((x) => x.name === b.name);
       const sends = pb ? pb.sends.filter((x) => this.returnSet.has(x.to)).map((x) => ({ to: x.to, level: sendLevelOf(x.levelDb) })) : [];
-      if (JSON.stringify(sends) === JSON.stringify(b.sends ?? [])) return;
+      if (deepEqual(sends, b.sends ?? [])) return;
       const { sends: _drop, ...rest } = b;
       const nb: BusSettings = sends.length > 0 ? { ...rest, sends } : rest;
       (buses ??= [...this.settings.buses])[i] = nb;
@@ -774,7 +726,7 @@ export class Mixer {
       case Lane.vca: return rampAt(s.vca, now);
       case Lane.runtime: return s.mute ? 0 : rampAt(s.runtime, now);
       case Lane.snapshot: return rampAt(s.snapshot, now);
-      case Lane.monitor: return s.monitorMute || (this.anySolo() && !this.audibleUnderSolo(name)) ? 0 : 1;
+      case Lane.monitor: return s.monitorMute || !audibleUnderSolo(this.tree, name, this.soloedNames()) ? 0 : 1;
       case Lane.dip: return rampAt(s.dip, now);
       case Lane.duck: return this._duckOf(name, s);
       default: return s.autoGain * s.viewGain;
@@ -1039,25 +991,7 @@ export class Mixer {
    * override's starting point.
    */
   private evaluateAutomation(): void {
-    this.autoFx.clear();
-    for (const a of this.project.automation) {
-      if (a.bypass || !a.target.startsWith("fx:")) continue;
-      const def = this.project.parameters.find((p) => p.name === a.parameter);
-      if (!def) continue;
-      const x = this.paramValues[a.parameter] ?? parameterDefault(def);
-      const [, id, p] = a.target.split(":");
-      if (!id || !p) continue;
-      const e = this.ownerOf(a.on)?.effects.find((x2) => x2.id === id);
-      if (!e) continue;
-      const byId = this.autoFx.get(a.on) ?? new Map<string, Map<string, number>>();
-      const ps = byId.get(id) ?? new Map<string, number>();
-      const ev = FREQUENCY_PARAMS.has(p) ? evalLogCurve : evalCurve;
-      // ADR 0362 §5: a second parameter the lane also follows.
-      const second = a.by ? this.project.parameters.find((q) => q.name === a.by!.input) : undefined;
-      ps.set(p, a.by && second ? evalCurveBy(a.curve, a.by, x, secondValueOf(second, this.paramValues[second.name] ?? parameterDefault(second)), ev) : ev(a.curve, x));
-      byId.set(id, ps);
-      this.autoFx.set(a.on, byId);
-    }
+    this.autoFx = estimateEffectAutomation(this.project, this.paramValues);
   }
 
   // --- live effects and sends (ADR 0344) -----------------------------------------------------------------------------
@@ -1074,43 +1008,9 @@ export class Mixer {
     if (!this.effectsDirty) return;
     this.effectsDirty = false;
     for (const [name, s] of this.buses) {
-      s.sends = this.liveSends(name, s);
-      const pb = this.ownerOf(name);
-      const base = s.settings.effects;
-      if (!pb) { s.effects = base; continue; }
-      const shown = pb.effects.filter((e) => coreShown(this.project, name, e));
-      let k = 0;
-      let moved = false;
-      const out = base.map((e): BusEffect => {
-        if (e.type === "reverb") return e; // an old section's reverb send (the view never holds one)
-        const ne = shown[k++];
-        if (!ne) return e;
-        const over = this.overrides[name]?.[ne.id];
-        if (!over) return e;
-        const params = { ...ne.params };
-        for (const [p, v] of Object.entries(over)) params[p] = v.value;
-        // The authored shape stays (a legacy filter or compressor stays legacy while an override moves it).
-        const live: BusEffect = e.type === "fx" ? { ...e, params, held: Object.keys(over) } : toBusEffect({ ...ne, params }, []);
-        if (JSON.stringify(live) === JSON.stringify(e)) return e;
-        moved = true;
-        return live;
-      });
-      const prev = s.effects;
-      if (!moved) s.effects = base;
-      else if (prev.length === out.length && prev.every((e, i) => JSON.stringify(e) === JSON.stringify(out[i]))) s.effects = prev;
-      else s.effects = out;
+      s.sends = liveSendsOf(s.settings.sends, s.authoredMute || s.mute || s.monitorMute, s.sends);
+      s.effects = liveEffectsOf(this.project, this.ownerOf(name), s.settings.effects, this.overrides[name], s.effects);
     }
-  }
-
-  /** Bus `name`'s live sends (see `refreshEffects`); `s.sends` itself when nothing moved. */
-  private liveSends(name: string, s: BusState): readonly LiveBusSend[] {
-    const view = s.settings.sends;
-    if (!view || view.length === 0) return NO_SENDS;
-    const muted = s.authoredMute || s.mute || s.monitorMute;
-    // The view's level: a send's automation (`send:<return>`, dB added) runs in the core (ABI 4.8).
-    const out = view.map((v): LiveBusSend => ({ to: v.to, level: v.level, muted }));
-    const prev = s.sends;
-    return prev.length === out.length && prev.every((p, i) => p.to === out[i]!.to && p.level === out[i]!.level && p.muted === out[i]!.muted) ? prev : out;
   }
 
   /** @internal `Bus.volume` (`seconds` 0) and `Bus.fadeTo`: one ramp on the runtime lane, clamped to 0..2. */
@@ -1188,24 +1088,12 @@ export class Mixer {
    * (the longest of the rules it leaves) as it lifts, to a shallower rule's level or to none.
    */
   private presenceDuck(dt: number): void {
-    const rules = this.settings.ducking.filter((r) => (r as { mode?: string }).mode !== "level");
+    const rules = presenceRules(this.settings.ducking);
+    const playing = (trigger: string) => (this.buses.get(trigger)?.voices ?? 0) > 0;
     for (const [name, s] of this.buses) {
-      let goal = 1, time = 0.5;
-      for (const r of rules) {
-        if (r.target !== name || (this.buses.get(r.trigger)?.voices ?? 0) === 0) continue;
-        if (r.amount < goal) { goal = r.amount; time = r.attack; }
-      }
-      if (goal === 1) time = rules.filter((r) => r.target === name).reduce((m, r) => Math.max(m, r.release), 0);
-      else if (goal > s.duck) {
-        // Q20 (ADR 0386): the duck lifting to a shallower rule's level (a deeper trigger stopped) eases at the release of
-        // the deeper rules it leaves, as the core's per-rule followers do; attack is only for a deepening duck.
-        time = rules.filter((r) => r.target === name && r.amount < goal).reduce((m, r) => Math.max(m, r.release), 0);
-      }
-      if (s.duck !== goal) {
-        const step = time > 0 ? Math.min(1, dt / time) : 1;
-        const next = step >= 1 ? goal : s.duck + (goal - s.duck) * step;
-        // The ease only nears its goal, and rounding stalls it a few ulps short: snap once the rest is inaudible.
-        s.duck = Math.abs(goal - next) < DUCK_SETTLE ? goal : next;
+      const next = presenceDuckStep(rules, name, s.duck, playing, dt);
+      if (next !== s.duck) {
+        s.duck = next;
         this._dirty();
       }
     }
@@ -1218,22 +1106,15 @@ export class Mixer {
   }
 
   private stateOf(name: string): BusState | undefined { return this.buses.get(name); }
-  private anySolo(): boolean { for (const s of this.buses.values()) if (s.solo || s.monitorSolo) return true; return false; }
+  /** The bus tree the solo rule walks (a return's parent is its output). */
+  private readonly tree: SoloTree = { parentOf: (n) => this.buses.get(n)?.settings.parent, returns: { [Symbol.iterator]: () => this.returnSet.values() } };
   /** `name` and the buses above it to the root (a return's parent is its output). */
-  private chain(name: string): string[] {
+  private chain(name: string): string[] { return chainOf(this.tree, name); }
+  /** The soloed buses (script or monitor solo). */
+  private soloedNames(): string[] {
     const out: string[] = [];
-    for (let n: string | undefined = name; n !== undefined && out.length < 64; n = this.buses.get(n)?.settings.parent) out.push(n);
+    for (const [n, s] of this.buses) if (s.solo || s.monitorSolo) out.push(n);
     return out;
-  }
-  private soloed(n: string): boolean { const s = this.buses.get(n); return !!s && (s.solo || s.monitorSolo); }
-  /** Whether solo state (script or monitor) lets `name` through (it's soloed, under a soloed bus, on the way to one, or a return: ADR 0344 keeps returns audible). */
-  private audibleUnderSolo(name: string): boolean {
-    if (this.returnSet.has(name)) return true;
-    if (this.chain(name).some((n) => this.soloed(n))) return true;
-    for (const other of this.buses.keys()) if (this.soloed(other) && this.chain(other).includes(name)) return true;
-    // A return keeps its output chain audible.
-    for (const r of this.returnSet) if (this.chain(r).includes(name)) return true;
-    return false;
   }
 
   /** A bus's (or return's) resolved state, with its live effects. */
@@ -1242,9 +1123,10 @@ export class Mixer {
     if (!s) return null;
     this.refreshEffects();
     const now = this.time;
-    const solo = this.anySolo();
+    const solos = this.soloedNames();
+    const solo = solos.length > 0;
     const gainOf = (n: string, st: BusState) =>
-      st.authoredMute || st.mute || st.monitorMute || (solo && !this.audibleUnderSolo(n))
+      st.authoredMute || st.mute || st.monitorMute || (solo && !audibleUnderSolo(this.tree, n, solos))
         ? 0
         : rampAt(st.fader, now) * rampAt(st.vca, now) * rampAt(st.runtime, now) * rampAt(st.snapshot, now) * rampAt(st.dip, now) * this._duckOf(n, st) * st.autoGain;
     let effective = 1;
@@ -1256,14 +1138,6 @@ export class Mixer {
     };
   }
   resolveAll(): ResolvedBus[] { return this.order.map((n) => this.resolve(n)!); }
-}
-
-/** Move `r`'s anchor from clock reading `now` to `at` (a clock swap), keeping its value and remaining length. */
-function rebase(r: Ramp, now: number, at: number): void {
-  const remaining = r.seconds > 0 ? Math.max(0, r.start + r.seconds - now) : 0;
-  r.from = rampAt(r, now);
-  r.start = at;
-  r.seconds = remaining;
 }
 
 /** The one mixer: buses are a project setting, and the audio context is shared (ADR 0097). */

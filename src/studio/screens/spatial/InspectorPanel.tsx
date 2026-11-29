@@ -18,7 +18,7 @@ import { ROLLOFF_PRESETS } from "./attenuationModel";
 import type { AttenuationPreset } from "../../../engine/audio/attenuation/types";
 import { depthIn } from "./geometry";
 import { FIELDS, bottomValue, fieldValue, topValue, zoneState, type FieldId } from "./inspectorFields";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { editLabel } from "./pointerModel";
 import {
   activeListener, aKind, findObject, setBaseScene, moveObjectTo, patchAudioZone, patchEmitter, patchListener, patchObstacle, patchReverbZone, patchSound2d, positionOf, renameObject, setBox, setBoxHeights, setHeight, type EditResult, type SceneObject,
