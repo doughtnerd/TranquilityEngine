@@ -95,3 +95,6 @@ We will keep each view's name and props and move what isn't rendering into app m
 
 - `Hierarchy`'s and `Assets`' remaining fan-out is the editor's breadth (drag, visibility, prefabs, scripts); a
   further split would pass most of it back in.
+
+
+**As built (coordinator):** the split-out `ui/AssetFolderTree.tsx` reads `docVersion` and `scriptsVersion` itself. Its props (the panel view, the project, the folder showing) stay the same while the project's folder list changes in place, and Preact signals skip drawing a component whose props are unchanged, so a new folder didn't appear in the tree (`assetbrowser.spec.ts` "the right-click menu makes folders…").

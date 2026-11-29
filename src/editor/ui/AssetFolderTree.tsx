@@ -5,6 +5,7 @@ import { folderEntry } from "../assetEntry";
 import { isDropFolder, openFolderMenu, renameFolderRow, type AssetsView } from "../assetPanel";
 import { fileName, parentFolder } from "../projectPath";
 import type { EditorProject } from "../projects";
+import { docVersion, scriptsVersion } from "../state";
 import { setMember } from "../signalSets";
 import { TreeView, type TreeRow } from "../widgets/TreeView";
 
@@ -14,6 +15,10 @@ const FOLDER_TREE = "folders";
 /** The folder tree of `project` in the panel `view`; `current` is the folder showing (null while searching). */
 export function AssetFolderTree(props: { view: AssetsView; project: EditorProject; current: string | null }) {
   const { view, project, current } = props;
+  // The project object stays the same while its folder list changes, and a component whose props are unchanged isn't
+  // drawn again (Preact signals), so the tree follows the file list's versions itself, as the panel does.
+  docVersion.value;
+  scriptsVersion.value;
   return (
     <nav class="asset-tree">
       <TreeView tree={FOLDER_TREE} label="Folders" class="folder-tree" rows={[folderRow(view, project, "", project.name, current)]} indent={12} />
