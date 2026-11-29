@@ -6,8 +6,8 @@
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useMemo } from "preact/hooks";
 import { expect, userEvent, waitFor, within } from "storybook/test";
-import { UndoToasts } from "../../../editor/ui/UndoToast";
-import { createToastQueue } from "../../../editor/ui/undoToastModel";
+import { UndoToasts } from "../../../editor/widgets/UndoToast";
+import { createToastQueue } from "../../../editor/widgets/undoToastModel";
 import type { AudioProject } from "../../../engine/audio/project/types";
 import { BusesPanel } from "./BusesPanel";
 import { MixerInspector } from "./MixerInspector";

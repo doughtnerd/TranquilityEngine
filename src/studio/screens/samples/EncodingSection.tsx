@@ -5,8 +5,8 @@
 // holding it. A view over props (`encodingModel.ts` shapes them); the Inspector feeds it the open sample.
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { EncodingKey, EncodingSettings } from "../../../engine/audio/encoding/types";
-import { Chip } from "../../../editor/ui/Chip";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { Chip } from "../../../editor/widgets/Chip";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { formatBytes } from "../../../engine/core/byteSize";
 import { figureText } from "../../encoding/estimate";
 import { keyChoices, parseChoice, PLATFORM_LABELS, PLATFORM_OPTIONS, type EncodingRow, type PlatformReadout, type ProfileMatch } from "./encodingModel";

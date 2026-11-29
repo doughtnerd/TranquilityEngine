@@ -1,7 +1,7 @@
 // Ball joints (ADR 0375): elliptical swing limits and the target-rotation drive, through the engine on the Rapier backend.
 import { describe, expect, it } from "vitest";
 import { Assets, BallJoint, BoxCollider, Engine, GameObject, Quaternion, RigidBody, SceneManager } from "../../myco";
-import type { ComponentInit } from "../../engine/scene/GameObject";
+import type { ComponentInit } from "../../engine/core/GameObject";
 
 const project = { physics: { gravity: [0, -10] as [number, number], layers: ["Default"] } };
 

@@ -37,7 +37,7 @@
 // ADR 0162 (K4) appends, at the end of this file, the listener frame and voice view main's M3 passes share. That part
 // is not ported: it is Myco Engine's own code.
 
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import type { World } from "../../../../engine/core/World";
 import type { Vec3Like } from "../../../../engine/core/math";
 import { DEFAULT_SEND_CURVE, type SendCurve } from "../backend";
@@ -337,6 +337,22 @@ export const SpatialViewFlag = {
   /** It may send to zones (`reverbSend` > 0). */
   SENDS: 1 << 4,
 } as const;
+
+/**
+ * ADR 0508: one voice's `SpatialViewFlag` bits, the rule both backends' views share. `positioned`: it has a position
+ * (`VoiceFlag.SPATIAL` on the core); `ambisonic`: an ambisonic clip; `mixed`: heard this frame; `occlusion`: its
+ * occlusion switch; `sends`: it may send to zones. An ambisonic voice is never SPATIAL or OCCLUSION.
+ */
+export function spatialViewFlags(positioned: boolean, ambisonic: boolean, mixed: boolean, occlusion: boolean, sends: boolean): number {
+  const spatial = positioned && !ambisonic;
+  return (
+    (spatial ? SpatialViewFlag.SPATIAL : 0) |
+    (mixed ? SpatialViewFlag.MIXED : 0) |
+    (spatial && occlusion ? SpatialViewFlag.OCCLUSION : 0) |
+    (ambisonic ? SpatialViewFlag.AMBISONIC : 0) |
+    ((positioned || ambisonic) && sends ? SpatialViewFlag.SENDS : 0)
+  );
+}
 
 /**
  * @internal What main's backend-agnostic passes (Doppler, zones, occlusion) read of the voices, and how they hand back

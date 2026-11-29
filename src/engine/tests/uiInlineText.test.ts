@@ -11,6 +11,7 @@ import { UIPointer, pointerTargetAt } from "./uiPointer";
 import { World } from "../core/World";
 import { UICore } from "../ui/UICore";
 import { BabylonUI } from "../render/babylon/ui";
+import { uiDrawProvider } from "../ui/drawProvider";
 import { textRunOf } from "../ui/elementKinds";
 import type { UILaidOutElement } from "../ui/uiCoreTypes";
 import type { UIComponentType } from "../ui/components";
@@ -242,7 +243,7 @@ describe("Babylon UI: drawing inline boxes and atomic boxes (ADR 0432)", () => {
       return canvas;
     };
     const scene = new Scene(babylon);
-    const ui = new BabylonUI(scene, { texture: async () => new Texture("data:,", scene, { noMipmap: true }) });
+    const ui = new BabylonUI(scene, { fonts: uiDrawProvider, texture: async () => new Texture("data:,", scene, { noMipmap: true }) });
     const doc = buildUI(`<Canvas><p id="t">Go <span class="tag">now</span> <button id="b">OK</button></p></Canvas>`, {
       css: `.tag { padding: 0 4px; border: 2px solid #ff0000; background-color: #0000ff; }`,
     });

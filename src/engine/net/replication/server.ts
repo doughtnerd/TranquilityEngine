@@ -130,7 +130,7 @@ import type { Component } from "../../core/Component";
 import type { DataComponentDef } from "../../core/data";
 import { getComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import { SceneInstance, _instantiatedPrefabOf } from "../../scene/SceneLoader";
 import { BitWriterImpl } from "../bits";
 import { Replicated } from "../Replicated";

@@ -1,15 +1,15 @@
 import { isSceneFile } from "../projectPath";
 import type { ComponentChildren } from "preact";
-import { Panel } from "./panel/Panel";
+import { Panel } from "../widgets/panel/Panel";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useDraftText } from "./draftText";
+import { useDraftText } from "../widgets/draftText";
 import { ANTIALIAS_MODES, LIGHTS_2D_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES } from "../../engine/core/graphics";
 import { formatHex, parseHex } from "../../engine/core/colorSpace";
 import { defaultSettings, INPUT_JOIN_POLICIES } from "../../engine/core/settings";
 import { inputActionSets } from "../../engine/editor";
 import { allPluginManifests } from "../../plugins/thirdPartyEditor";
 import { RENAMED_PLUGINS } from "../../plugins/enabled";
-import { usePanelHistory } from "../activeHistory";
+import { usePanelHistory } from "../panelHistory";
 import { actionSetRow, codeActionSets, unlistedActionSets } from "../actionSetList";
 import { createAsset } from "../assetKindHost";
 import { projectSettingsCategory } from "../preferences";
@@ -54,11 +54,11 @@ import { currentProject, docVersion } from "../state";
 import { SortableList } from "./SortableList";
 import { PluginsSection } from "./PluginsSection";
 import { ProjectSectionToolbar } from "./ProjectSectionToolbar";
-import { lazyComponent, type LazyComponent } from "./lazy";
-import { NumberField, TextField } from "./settingsControls";
-import { NameList, ProblemList, Row } from "./settingsControls";
+import { lazyComponent, type LazyComponent } from "../widgets/lazy";
+import { NumberField, TextField } from "../widgets/settingsControls";
+import { NameList, ProblemList, Row } from "../widgets/settingsControls";
 import "./projectSettings.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /** The panel's state for the open project: its project section's session (ADR 0151), kept outside the component. */
 type PanelState = ProjectSectionSession<SettingsDraft, SettingsProblem>;

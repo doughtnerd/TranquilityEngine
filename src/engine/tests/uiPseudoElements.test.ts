@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Color, Engine } from "../index";
 import { World } from "../core/World";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { UIButton, UIInputField, UIPanel, UIProgress, UIRadio, UISelect, UISlider, UIText, UIToggle, UIMeter, type UIComponentType } from "../ui/components";
 import { textRunOf } from "../ui/elementKinds";
 import { parseStylesheet } from "../ui/document/stylesheet";

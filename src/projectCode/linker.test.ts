@@ -3,9 +3,9 @@
 // which plugin entries fail, or which assets the code names.
 import { beforeAll, describe, expect, it } from "vitest";
 import * as engine from "../myco";
-import { rewriteImports, typescript } from "../editor/moduleImports";
-import type { PackageSource } from "../editor/packages";
-import { nodePackageSource } from "../server/packages";
+import { rewriteImports, typescript } from "./moduleImports";
+import type { PackageSource } from "./packages";
+import { nodePackageSource } from "../node/packages";
 import { buildTarget } from "./buildTarget";
 import { compileScript, resolveScript } from "./compile";
 import { link, type LinkInput } from "./linker";

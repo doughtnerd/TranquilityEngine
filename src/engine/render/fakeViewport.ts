@@ -7,7 +7,7 @@
 import type { Component } from "../core/Component";
 import type { World } from "../core/World";
 import type { WarmContent } from "../scene/warmUp";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import type { ReflectionProbe, SpriteRenderer } from "./components";
 import {
   ViewportHandle,

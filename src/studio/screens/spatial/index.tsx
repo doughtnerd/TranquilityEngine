@@ -6,8 +6,8 @@
 import { effect } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { currentProject, docVersion, status } from "../../../editor/state";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { Panel } from "../../../editor/ui/panel/Panel";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { Panel } from "../../../editor/widgets/panel/Panel";
 import { applyAttenuationPreset } from "../../../engine/audio/attenuation/format";
 import { Icon } from "../../components/Icon";
 import { TransportButton } from "../../components/PlayerBar";

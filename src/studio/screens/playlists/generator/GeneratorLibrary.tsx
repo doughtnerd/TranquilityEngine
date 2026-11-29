@@ -3,7 +3,7 @@
 // the open playlist (a Clip plays it; a sequence gets a generator clip), and rows drag like samples. "New generator"
 // makes a file of a kind, or an embedded generator in the open playlist. A view over props.
 import { useState } from "preact/hooks";
-import { ContextMenu, type MenuEntry } from "../../../../editor/ui/ContextMenu";
+import { ContextMenu, type MenuEntry } from "../../../../editor/widgets/ContextMenu";
 import type { GeneratorKind } from "../../../../engine/audio/generators/types";
 import { generatorDragText, type GeneratorRow } from "./generatorEntries";
 import { KIND_CHOICES } from "./generatorKinds";

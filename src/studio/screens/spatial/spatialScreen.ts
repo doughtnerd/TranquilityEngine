@@ -14,7 +14,7 @@ import { createAsset } from "../../../editor/assetKindHost";
 import { duplicateAssets, renameAsset } from "../../../editor/assetOps";
 import { assetKinds } from "../../../editor/sdk/contributions";
 import { currentProject, docVersion, status } from "../../../editor/state";
-import { openCurveEditorDialog } from "../../../editor/ui/curves/openCurveEditorDialog";
+import { openCurveEditorDialog } from "../../../editor/widgets/curves/openCurveEditorDialog";
 import { ATTENUATION_FORMAT, type Attenuation, type AttenuationAsset } from "../../../engine/audio/attenuation/types";
 import type { AudioProject } from "../../../engine/audio/project/types";
 import type { PlaylistAsset } from "../../../engine/audio/playlist/types";

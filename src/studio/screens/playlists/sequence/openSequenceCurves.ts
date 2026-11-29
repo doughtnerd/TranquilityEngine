@@ -3,7 +3,7 @@
 // and by the Inspector's automation list.
 import { isLabelled, type ParameterDef } from "../../../../engine/audio/parameters";
 import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
-import { openCurveEditorDialog } from "../../../../editor/ui/curves/openCurveEditorDialog";
+import { openCurveEditorDialog } from "../../../../editor/widgets/curves/openCurveEditorDialog";
 import type { AutomationOwner } from "./automationEdits";
 import { applyCurveResult, curveSpec } from "./sequenceCurves";
 import type { SeqEdit } from "./sequenceModel";

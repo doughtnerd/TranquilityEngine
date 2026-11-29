@@ -34,9 +34,10 @@ import { foldCandidate, foldView, unfoldEdit } from "./narrowFold";
 import { DockHostContext, type DockHost } from "./dockHost";
 import { editorDockHost } from "./editorDockHost";
 import { PanelHeader } from "./PanelHeader";
-import { PanelInstanceContext, type PanelInstance } from "../ui/panel/Panel";
-import { usePopover } from "../ui/popover";
+import { PanelInstanceContext, type PanelInstance } from "../widgets/panel/Panel";
+import { usePopover } from "../widgets/popover";
 import { startPointerDrag } from "../pointerDrag";
+import "../widgets/contextMenu.css";
 
 /** Pointer travel on a dock's border before it resizes, so a double-click never nudges it. */
 const RESIZE_THRESHOLD = 3;

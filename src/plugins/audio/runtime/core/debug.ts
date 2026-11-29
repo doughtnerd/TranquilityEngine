@@ -2,6 +2,7 @@
 // `buildDebugInfo`, which reads the voice table, the status mirror, the mixer and the clip registry: nothing is
 // stored here, so every call is a fresh copy.
 import { buildMixDebug } from "../mix/mixDebug";
+import { writePassCounters } from "../passCounters";
 import type { AudioBackground, AudioDebugInfo, AudioMixDebug,AudioMemoryDebug, AudioM3Counters, AudioStatus, AudioVoiceM3Debug } from "../backend";
 import type { Mixer } from "../../../../engine/audio/mixer";
 import { MAX_BUSES } from "../../../../engine/audio/settings";
@@ -353,22 +354,7 @@ function m3Counters(backend: DebugSource): AudioM3Counters {
     // Kernels are always prepared by the decoder worker (`zones[].by`); the core's own path doesn't exist on main yet.
     out.irPrepInCore = 0;
   }
-  const o = backend.occlusion?.counters;
-  if (o) {
-    out.occlusionRays = o.occlusionRays;
-    out.occlusionUsedMs = o.occlusionUsedMs;
-    out.occlusionOverruns = o.occlusionOverruns;
-    out.occlusionSources = o.occlusionSources;
-    out.occlusionNoPhysics = o.occlusionNoPhysics;
-    out.oldestOcclusionAgeFrames = o.oldestOcclusionAgeFrames;
-  }
-  const d = backend.doppler?.counters;
-  if (d) {
-    out.dopplerClamps = d.dopplerClamps;
-    out.dopplerTeleports = d.dopplerTeleports;
-    out.dopplerGuardTrips = d.dopplerGuardTrips;
-  }
-  return out;
+  return writePassCounters(out, backend.occlusion?.counters, backend.doppler?.counters);
 }
 
 /** ADR 0162 §1.6 (D5): `zones[]` (while a zone slot is laid out), `occlusion` and `memory`. */

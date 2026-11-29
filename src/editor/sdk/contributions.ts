@@ -3,7 +3,7 @@
 // is a registry; plugins add to them through `EditorPluginContext` so their entries are removed when
 // the plugin is.
 import type { FunctionComponent } from "preact";
-import type { SettingsDraft } from "../projectSettingsModel";
+import type { ProjectSettingsDraft as SettingsDraft } from "../../engine/core/settings";
 import type { EditorProject } from "../projects";
 import type { ReadonlySignal } from "@preact/signals";
 import { createRegistry } from "./registry";
@@ -12,7 +12,7 @@ import type { World } from "../../engine/core/World";
 import type { EditorOverlay, EditorOverlayKind } from "../../engine/editor";
 import type { OpenScene } from "../state";
 import type { ComponentEntry, NodeEntry, NodePath, SceneDocument } from "../document";
-import type { GameObject } from "../../engine/scene/GameObject";
+import type { GameObject } from "../../engine/core/GameObject";
 import type { ComponentInfo } from "../../engine/editor";
 import type { ImportSettings, SpriteSlice } from "../../engine/scene/importSettings";
 import type { Pixels } from "../../engine/animation/sprites/islands";

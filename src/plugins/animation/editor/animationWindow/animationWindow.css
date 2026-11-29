@@ -1,5 +1,5 @@
 /* The Animation window (ADR 0373) and the Inspector's key buttons. Theme tokens only. The dope sheet's grid is the
-   shared one, styled by the curve editor's sheet (`src/editor/ui/curves/curveEditor.css`, `.ce-*`). */
+   shared one, styled by the curve editor's sheet (`src/editor/widgets/curves/curveEditor.css`, `.ce-*`). */
 
 .aw-body { padding: 0; }
 .aw-root { display: flex; flex-direction: column; min-height: 100%; outline: none; color: var(--text); }

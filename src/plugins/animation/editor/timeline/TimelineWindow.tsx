@@ -14,7 +14,7 @@ import { snapToFrame } from "../../../../engine/animation/compile/frames";
 import { Assets } from "../../../../engine/scene/Assets";
 import { parseAnimSource } from "../../../../engine/animation/animSource";
 import { parseTimeline } from "../../../../engine/animation/timeline";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { AssetPicker, DopeSheetGrid, editor, EmptyState, Panel, registerAssetDropTarget, type DopeRow, type DopeSelectMode, type EditResult, assetRefTarget, combineSelection } from "../../../../editor/sdk";
 import { propertyChoices, type NodeFields } from "../animationWindow/addTrackLogic";
 import { fieldPathValue, nodePathOf, parseFieldPath } from "../../../../engine/animation/bindingPath";

@@ -7,7 +7,7 @@
 import { activeHistory, redo, stepBack, stepForward, undo } from "../../editor/activeHistory";
 import { isEditable } from "../../editor/editable";
 import { shortcutFor, type Shortcut } from "../../editor/shortcutKeys";
-import { isMacPlatform } from "../../editor/ui/keyCombo";
+import { isMacPlatform } from "../../editor/widgets/keyCombo";
 import { panelScopesOf } from "./keymap";
 import { replayStore } from "./replay";
 import { SCREENS } from "./screens";

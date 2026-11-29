@@ -15,7 +15,7 @@
 // A missing target or component gives one warning per clip, action and target.
 import type { ControlAction } from "../../../../../engine/animation/tracks";
 import { Camera, ParticleSystem } from "../../../../../engine/render/components";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import { Animator } from "../../components/Animator";
 import type { AnimatorPlayOptions } from "../../types";
 import { setControlHandler, type AnimationControl, type AnimationControlHandler } from "../events/controls";

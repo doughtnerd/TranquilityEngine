@@ -4,7 +4,7 @@ import { errorStatus } from "../messages";
 import { readRenderTexture, writeRenderTexture } from "../renderTextureAssets";
 import { currentProject, docVersion, status } from "../state";
 import "./assetInspector.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 const clampSize = (v: number) => Math.min(4096, Math.max(1, Math.round(v)));
 

@@ -6,7 +6,7 @@ import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
 import { signal } from "@preact/signals";
 import type { AssetDocument } from "../../../editor/assetDocuments";
-import { HistoryPopover } from "../../../editor/ui/HistoryPopover";
+import { HistoryPopover } from "../../../editor/historyPopover";
 import { AddDialog } from "./AddDialog";
 import { PlaylistHistoryScope } from "./PlaylistHistoryScope";
 import { addItems } from "./addDialogModel";

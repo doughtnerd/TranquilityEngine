@@ -4,7 +4,7 @@
 // project; in the browser, while the start screen shows. A project opening also starts the engine's
 // chunks at once, so they load while its scripts compile instead of after.
 import { idlePrefetches } from "./sdk/contributions";
-import { whenIdle } from "./ui/lazy";
+import { whenIdle } from "./widgets/lazy";
 
 let engine: Promise<void> | null = null;
 

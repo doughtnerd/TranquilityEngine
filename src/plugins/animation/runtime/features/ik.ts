@@ -12,7 +12,7 @@
 // - `hint` (a pole for an elbow or a knee) goes to the slot named `<name>Pole` when the graph has one (the pole slot a
 //   two-bone IK node names); without one it is ignored, with one warning.
 import { Quaternion, Vector3 } from "../../../../engine/core/math";
-import { GameObject } from "../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../engine/core/GameObject";
 import type { Animator } from "../components/Animator";
 import type { AnimatorIKOptions, AnimatorIKTarget } from "../types";
 import { rigState, type GoalTarget } from "./ik/state";

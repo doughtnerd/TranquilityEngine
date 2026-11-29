@@ -11,9 +11,9 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { NO_FOLDERS_NOTE, canOpenFolders, projectFileSystem } from "../../projectFs";
 import { locationOf, recentProjects, type RecentProject, type RecentState } from "../../recentProjects";
 import { startActions } from "../../startActions";
-import { ContextMenu, type MenuEntry } from "../ContextMenu";
+import { ContextMenu, type MenuEntry } from "../../widgets/ContextMenu";
 import { openNewProjectDialog } from "../NewProjectDialog";
-import { UndoToasts, createToastQueue } from "../UndoToast";
+import { UndoToasts, createToastQueue } from "../../widgets/UndoToast";
 import { openedWhen, removeFromList, searchRows, splitLatest } from "./appProjectsLogic";
 
 /** Each recent project's state, checked when the tab shows (by entry id). */

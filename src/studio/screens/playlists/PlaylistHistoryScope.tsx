@@ -5,7 +5,7 @@
 // 0145); the scope draws no box of its own.
 import type { ComponentChildren } from "preact";
 import { useRef } from "preact/hooks";
-import { usePanelHistory, type UndoHistory } from "../../../editor/activeHistory";
+import { usePanelHistory, type UndoHistory } from "../../../editor/panelHistory";
 import type { AssetDocument } from "../../../editor/assetDocuments";
 
 const histories = new WeakMap<AssetDocument<unknown>, UndoHistory>();

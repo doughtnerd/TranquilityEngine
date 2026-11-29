@@ -6,8 +6,8 @@
 // over props.
 import type { PlaylistLint } from "../../../engine/audio/playlist/lint";
 import type { Entry, PlaylistBody } from "../../../engine/audio/playlist/types";
-import { HistoryPopover } from "../../../editor/ui/HistoryPopover";
-import { RenameField } from "../../../editor/ui/RenameField";
+import { HistoryPopover } from "../../../editor/historyPopover";
+import { RenameField } from "../../../editor/widgets/RenameField";
 import { useState } from "preact/hooks";
 import type { TimeFormat } from "../../components/timeRulerModel";
 import { Icon } from "../../components/Icon";

@@ -21,12 +21,12 @@ import { moveAssets, newFolder, renameAsset, whyNotValidName } from "../../../ed
 import { moveSourceVersions } from "./sampleVersions";
 import { currentProject, docVersion, status } from "../../../editor/state";
 import type { EditorProject } from "../../../editor/projects";
-import { Chip } from "../../../editor/ui/Chip";
-import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { MoveToDialog } from "../../../editor/ui/MoveToDialog";
-import { Panel } from "../../../editor/ui/panel/Panel";
-import { renameRow, TreeView, type TreeRow } from "../../../editor/ui/TreeView";
+import { Chip } from "../../../editor/widgets/Chip";
+import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
+import { Panel } from "../../../editor/widgets/panel/Panel";
+import { renameRow, TreeView, type TreeRow } from "../../../editor/widgets/TreeView";
 import { confirmInEditor } from "../../../editor/ui/ConfirmDialog";
 import { parseDerivedSample } from "../../../engine/audio/sample/format";
 import { Icon } from "../../components/Icon";

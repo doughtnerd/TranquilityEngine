@@ -24,7 +24,7 @@
 import type { World } from "../core/World";
 import { defineBuiltinSystem } from "../core/systems";
 import type { DataComponentDef } from "../core/data";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { ActionEvents, ActionPhase, EDGE_FLAGS, actionSets, type ActionEventPhase, type ActionInfo, type ActionSetDef } from "./actions";
 import type { InputContextSpec, MappingSpec, ModifierSpec } from "./contextTypes";
 import { DEFAULT_CONTEXT, InputContext, activeContexts, bindingsVersion, registeredContexts, resolveContext, sourcedContexts } from "./contexts";

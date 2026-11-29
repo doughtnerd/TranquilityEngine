@@ -6,7 +6,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { Assets, Audio, AudioPackageLoader, Engine, GameObject, SceneManager } from "../../../../myco";
 import { writeAudioPack } from "../../../../engine/audio/packaging/format";
-import type { AudioManifest } from "../../../../export/format";
+import type { AudioManifest } from "./manifest";
 import { setAudioBackend } from "../backend";
 import { endAudioSession, makeFakeBackend, type FakeVoice } from "../testing";
 import { taps } from "../mix/profileTaps";

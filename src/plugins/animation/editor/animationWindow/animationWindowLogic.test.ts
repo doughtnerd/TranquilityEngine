@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import "../../../../myco"; // registers the engine's components (Transform, Light, SpriteRenderer, the joints)
 import { emptyAnimSource, formatAnimSource, parseAnimSource, type AnimSource } from "../../../../engine/animation/animSource";
 import type { Track } from "../../../../engine/animation/tracks";
-import { createDraft, draftResult, withLane } from "../../../../editor/ui/curves/curveEditorModel";
+import { createDraft, draftResult, withLane } from "../../../../editor/widgets/curves/curveEditorModel";
 import { addKeyedTrack, addPropertyTrack, copyKeys, deleteKeys, keyField, keyState, moveKeys, pasteClipboard, readKeyClipboard, removeTrack, ripple, scaleSelectedKeys, unkeyField } from "./clipEditLogic";
 import { applyCurveLanes, curveLanes } from "./curveLanesLogic";
 import { fieldTrackShape, keyValueOf } from "./fieldTracksLogic";

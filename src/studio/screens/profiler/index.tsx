@@ -6,9 +6,9 @@
 import { HeatmapToggle, heatmapOn } from "../../components/heatmapToggle";
 import { effect, signal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
-import { Panel } from "../../../editor/ui/panel/Panel";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { Panel } from "../../../editor/widgets/panel/Panel";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { currentProject, docVersion } from "../../../editor/state";
 import type { StudioPanel } from "../../shell/studioPanels";
 import { audioHost, keymap, openRoute, setPlayerSlots, studioRouter } from "../../shell/studioServices";

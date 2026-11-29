@@ -6,9 +6,8 @@
  * Storage follows ADR 0012: entities are generational indices, hierarchy and transforms live in
  * typed arrays indexed by entity, components are indexed per entity and per type.
  */
-import { GameObject, type InstantiateOptions } from "../scene/GameObject";
-import { instantiatePrefab } from "../scene/SceneLoader";
-import { Transform } from "../scene/Transform";
+import { GameObject, type InstantiateOptions } from "./GameObject";
+import { Transform } from "./Transform";
 import { Component, GameBehavior, type FrameHook, type MessageHook, type MessageArgs, type NamedMessage, type PendingWait } from "./Component";
 import { DataStore, type BufferDef, type DataComponentDef } from "./data";
 import { Mat4 } from "./math";
@@ -16,13 +15,21 @@ import { QueryRows, type Rows } from "./rows";
 import { Scheduler, defineBuiltinSystem, type QueryTerm, type WorldNet } from "./systems";
 import { resolveSettings, type ProjectSettings, type ProjectSettingsInput } from "./settings";
 import type { RenderSurface } from "../render/RenderSurface";
-import type { NetworkTime } from "../net/time";
+import type { NetworkTime } from "./networkTime";
 import type { WorldTag } from "./worlds";
 import type { WorldOwner } from "./worldOwner";
-import { _disposeWorldServices, _interpolateWorldServices, _onComponentAttached, _worldServiceOf } from "./worldServices";
+import { _disposeWorldServices, _interpolateWorldServices, _onComponentAttached, _setWorldServiceLookup, _worldServiceOf } from "./worldServices";
 import { _running } from "./runningScript";
 
 export type WorldKind = "runtime" | "editor" | "server";
+
+/** Reads a prefab into a World (set by `scene/SceneLoader.ts`, which the core can't import; ADR 0503). */
+let prefabLoader: ((world: World, path: string, options: InstantiateOptions) => GameObject) | null = null;
+
+/** @internal The scene loader registers how `GameObject.instantiate(path)` reads a prefab. */
+export function _setPrefabLoader(load: (world: World, path: string, options: InstantiateOptions) => GameObject): void {
+  prefabLoader = load;
+}
 
 /** @internal What one `World.step` draws to and reports (ADR 0239). */
 export interface WorldFrame {
@@ -565,7 +572,8 @@ export class World {
 
   /** @internal Backs GameObject.instantiate. */
   _instantiatePrefab(path: string, options: InstantiateOptions): GameObject {
-    return instantiatePrefab(this, path, options);
+    if (!prefabLoader) throw new Error(`GameObject.instantiate("${path}"): no scene loader is loaded to read the prefab.`);
+    return prefabLoader(this, path, options);
   }
 
   /** @internal */
@@ -1276,3 +1284,6 @@ function safePredicate(w: PendingWait): boolean {
     return true;
   }
 }
+
+// `worldService(key)` (ADR 0135) finds the current World through this.
+_setWorldServiceLookup(() => World.active);

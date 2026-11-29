@@ -1,6 +1,6 @@
 /**
  * Pure helpers behind the particle value inputs and gradient editor (ADR 0057): values convert between a number's or colour's kinds without losing what they
- * show. The generic key helpers live in `src/editor/ui/curves/keyList.ts`. No DOM here, so they're tested headless.
+ * show. The generic key helpers live in `src/editor/widgets/curves/keyList.ts`. No DOM here, so they're tested headless.
  */
 import type { CurveEditKey as Key } from "../../../../editor/sdk";
 import { formatHex } from "../../../../engine/core/colorSpace";

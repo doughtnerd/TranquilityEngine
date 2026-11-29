@@ -25,7 +25,7 @@ import type { QuadBatch, QuadBatchHost } from "../../../../../engine/render/quad
 import type { SkinGeometry } from "../../../../../engine/render/skinning/skinData";
 import { PALETTE_FLOATS } from "../../../../../engine/render/skinning/skinKernel";
 import { JsSkinRuns, type SkinPalette, type SkinRun, type SkinRuns } from "../../../../../engine/render/skinning/skinRuns";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import { Skeleton2D } from "../../components/Skeleton2D";
 import { skinningMatrices, skinningVersion } from "../../skeletonInstances";
 import { sliceSkin, type SliceSkinSource } from "./skins";

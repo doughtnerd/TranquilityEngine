@@ -13,7 +13,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, AudioSource, Engine, GameObject, SceneManager } from "../../../../myco";
-import { readProject } from "../../../../server/project";
+import { readProject } from "../../../../node/projectFolder";
 import "../../../../../samples/sound-lab/scripts/behaviors/Door";
 import "../../../../../samples/sound-lab/scripts/behaviors/ListeningBench";
 import "../../../../../samples/sound-lab/scripts/behaviors/PassBy";

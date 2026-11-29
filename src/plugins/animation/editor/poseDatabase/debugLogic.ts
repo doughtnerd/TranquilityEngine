@@ -12,7 +12,7 @@
 //
 // Samples are in the character's frame (D60): `x` to its right, `z` ahead, metres; the character stands at its node's
 // position facing `yaw` radians about +Y (0 faces +Z). A pure library.
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import type { AnimatorMatchDebug } from "../../runtime/features/matching/debug";
 
 type V3 = [number, number, number];

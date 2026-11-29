@@ -4,7 +4,7 @@
 // off or on, Clear all automation (spec 2.6.3; pasting curves of another kind of target is refused).
 import { useState } from "preact/hooks";
 import type { EntryUse } from "../../../engine/audio/playlist/types";
-import { ContextMenu, SEPARATOR } from "../../../editor/ui/ContextMenu";
+import { ContextMenu, SEPARATOR } from "../../../editor/widgets/ContextMenu";
 import { copiedCurves, pasteRefusal } from "./curveClipboard";
 import { allBypassed, bypassAll, voiceSummary, type VoiceCurveMap } from "./entryRowModel";
 import { CurveGlyph } from "./glyphs";

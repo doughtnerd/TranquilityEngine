@@ -37,10 +37,10 @@ vi.mock("../render/babylon/BabylonSurface", async (importOriginal) => {
   return { ...original, BabylonSurface: FakeBabylonSurface };
 });
 
-const { Engine } = await import("../core/Engine");
+const { Engine } = await import("../boot/Engine");
 const { Input } = await import("../input/Input");
 
-type EngineInstance = import("../core/Engine").Engine;
+type EngineInstance = import("../boot/Engine").Engine;
 const engines: EngineInstance[] = [];
 afterEach(() => {
   for (const e of engines.splice(0)) e.dispose();

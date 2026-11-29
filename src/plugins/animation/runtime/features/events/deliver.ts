@@ -21,7 +21,7 @@
 import type { ControlAction } from "../../../../../engine/animation/tracks";
 import { CONTROL_ACTIONS } from "../../../../../engine/animation/tracks";
 import { NamedMessage } from "../../../../../engine/core/Component";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import { AnimationEvents, type AnimationEvent, type AnimationEventPhase } from "../../buffers";
 import { getRecord, recordOpcode } from "../../core/records";
 import type { AnimationFrame } from "../../stages/frame";

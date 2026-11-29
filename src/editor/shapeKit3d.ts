@@ -12,7 +12,7 @@
 //   into a patch.
 //
 // Pure functions over plain arrays (only `pose3DOf` reads a node), so entries are tested without a renderer.
-import type { GameObject } from "../engine/scene/GameObject";
+import type { GameObject } from "../engine/core/GameObject";
 import { scaledCenter, type ShapeSize3D, type V3 } from "../engine/physics/shape3d";
 
 export type { V3 };

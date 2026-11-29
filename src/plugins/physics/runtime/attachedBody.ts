@@ -1,5 +1,5 @@
 import type { Component } from "../../../engine/core/Component";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 
 /**
  * The body a collider or joint on `node` belongs to: the nearest active and enabled body of `type` on the node

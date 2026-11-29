@@ -10,7 +10,7 @@ import { formatBytes } from "../../engine/core/byteSize";
 import { StatsCollector, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
 import { persisted } from "../preferences";
 import { InputOverlay } from "./InputOverlay";
-import { usePopover } from "./popover";
+import { usePopover } from "../widgets/popover";
 import "./playstats.css";
 
 /** Whether the Stats overlay shows while playing, remembered per user. */

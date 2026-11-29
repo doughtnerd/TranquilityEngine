@@ -5,9 +5,9 @@
 // says why. A view: rows and edits come from `stringsModel.ts` through the panel.
 import { useState } from "preact/hooks";
 import type { EffectiveStatus } from "../../../engine/localisation/strings/translation";
-import { Chip, type ChipTone } from "../Chip";
-import { EmptyState } from "../EmptyState";
-import { useDraftText } from "../draftText";
+import { Chip, type ChipTone } from "../../widgets/Chip";
+import { EmptyState } from "../../widgets/EmptyState";
+import { useDraftText } from "../../widgets/draftText";
 import type { StringCell, StringRow, StringsFilterKind, StringsQuery } from "./stringsModel";
 import "./localisation.css";
 

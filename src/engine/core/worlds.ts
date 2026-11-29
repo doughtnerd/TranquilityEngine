@@ -51,7 +51,7 @@ export interface WorldConfig {
   scenes?: readonly string[];
   systems?: SystemSelection;
   /** Turn on the lobby service in this server World (ADR 0068): see `LobbyOptions` and the multiplayer guide. */
-  lobby?: import("../net/lobby/protocol").LobbyOptions;
+  lobby?: import("./lobbyOptions").LobbyOptions;
   /** How this World sends snapshots when it's a network server (ADR 0101). Ignored otherwise. */
   replication?: ReplicationSettings;
 }

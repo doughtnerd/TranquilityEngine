@@ -10,7 +10,7 @@ import { componentNotes } from "../sdk/contributions";
 import { recentComponents } from "../preferences";
 import { currentProject, status, type OpenScene } from "../state";
 import { ownerDocumentOf, viewportOf } from "../windows/dom";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 
 /**
  * The Inspector's Add Component button (ADR 0022): a menu of every component type in submenus

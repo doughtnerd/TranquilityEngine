@@ -10,7 +10,7 @@ import { _undefineSystem } from "../core/systems";
 import { Mat4, Quaternion, Vector3 } from "../core/math";
 import { _setReplacingRegistrations, _takeRecordedRegistrations, _unregisterComponent, getComponentClass, getComponentId, getFields, listComponentIds, type ComponentClass, type FieldOptions, type FieldType, type ScriptRegistrations } from "../core/registry";
 import { World } from "../core/World";
-import type { Engine, EngineTiming, WorldViewState } from "../core/Engine";
+import type { Engine, EngineTiming, WorldViewState } from "../boot/Engine";
 import type { WorldConfig } from "../core/worlds";
 import { Input } from "../input/Input";
 import { localPoseFromMatrix, matrixFrom, type LocalPose } from "../render/gizmoMath";
@@ -19,7 +19,7 @@ import type { RenderPolicyPort } from "../render/renderPolicy";
 import type { RenderDiagnostics } from "../render/RenderSurface";
 import { MeshRenderer } from "../render/components";
 import { meshesIfLoaded, type ModelMesh } from "../scene/models";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { SceneInstance, _instantiatedPrefabOf, applyTransform, assignField, instantiateFile, type InstantiateHooks, type SceneFile } from "../scene/SceneLoader";
 import { sceneNodeName } from "../scene/scenePath";
 import type { Schema } from "../core/data";
@@ -30,6 +30,8 @@ import { predictionStats, type PredictionStats } from "../net/prediction";
 import { serverReplication } from "../net/replication/server";
 import { netSession, type NetPeer, type NetTraffic } from "../net/session";
 import type { LinkConditions } from "../net/Transport";
+import { createThumbnailRenderer } from "../render/previewRouting";
+import type { SceneInstantiator, ThumbnailRendererApi } from "../render/previewTypes";
 
 export type { InstantiateHooks } from "../scene/SceneLoader";
 // The preview renderers run on Babylon.js (ADR 0075, 0081); see render/previewRouting.ts.
@@ -180,6 +182,17 @@ export function instantiateNodes(world: World, file: SceneFile, parent: GameObje
   return instantiateFile(world, file, parent, path, hooks);
 }
 
+/** Thumbnails' scene files (ADR 0505): instantiated as the editor does, problems ignored (a thumbnail shows what loads). */
+const thumbnailScenes: SceneInstantiator = {
+  document: (world, file, path) => instantiateDocument(world, file, path, { onProblem: () => undefined }),
+  nodes: (world, file, path) => void instantiateNodes(world, file, world.root, path, { onProblem: () => undefined }),
+};
+
+/** The editor's asset thumbnail renderer (ADR 0061), loaded the first time it's needed, its scenes instantiated as above. */
+function thumbnailRendererFor(size?: number): Promise<ThumbnailRendererApi> {
+  return createThumbnailRenderer(thumbnailScenes, size);
+}
+
 /** Destroy a node and its subtree right away (editor commands, between frames); inside a frame, at its end (ADR 0239). */
 export function destroyNow(node: GameObject): void {
   if (!node.isValid) return;
@@ -287,7 +300,7 @@ export function resumeEditorWorld(world: World): void {
 
 // --- Several Worlds in play mode (ADR 0032, 0034) -----------------------------------------------
 
-export type { WorldViewState } from "../core/Engine";
+export type { WorldViewState } from "../boot/Engine";
 
 /**
  * Draw the World named `worldName` to a surface of its own in `element` (a tile of the game
@@ -494,7 +507,7 @@ function installOverlays(world: World, map: Map<string, OverlayEntry>): void {
 
 // --- Play mode's Stats -------------------------------------------------------------------------
 
-export type { EngineTiming } from "../core/Engine";
+export type { EngineTiming } from "../boot/Engine";
 
 /** Report `engine`'s frame and per-World phase timings to `timing` from now on (null stops; then there's no cost). */
 export function setEngineTiming(engine: Engine, timing: EngineTiming | null): void {
@@ -879,4 +892,4 @@ export function liveLinks(engine: Engine): LiveLink[] {
 export type { PosedPreviewSpec, ThumbnailKind, ThumbnailPreview, ThumbnailRendererApi as ThumbnailRenderer } from "../render/previewTypes";
 
 /** The editor's asset thumbnail renderer (one offscreen GPU context), loaded the first time it's needed. */
-export { createThumbnailRenderer } from "../render/previewRouting";
+export { thumbnailRendererFor as createThumbnailRenderer };

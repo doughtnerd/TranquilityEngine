@@ -14,7 +14,7 @@
  */
 import type { ContributionPoint } from "../../runtimeContext";
 import type { Quaternion, Vector3 } from "../../../engine/core/math";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import type { Animator } from "./components/Animator";
 import { registerPhysicalClient } from "./features/physical";
 

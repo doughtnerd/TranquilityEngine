@@ -7,7 +7,7 @@
  */
 import type { World } from "../../../engine/core/World";
 import type { BuiltinSystem } from "../../../engine/core/systems";
-import { GameObject } from "../../../engine/scene/GameObject";
+import { GameObject } from "../../../engine/core/GameObject";
 import { MAX_TRAIL_POINTS, TrailRenderer } from "./TrailRenderer";
 
 const warned = new WeakSet<TrailRenderer>();

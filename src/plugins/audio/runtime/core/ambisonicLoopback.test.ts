@@ -19,7 +19,7 @@ import hash from "../wasm/hash.json";
 import { ambisonicImportGain, ambisonicStreamsByDefault } from "./clipRegistry";
 import { ListenerFrame } from "./spatial";
 import type { World } from "../../../../engine/core/World";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { loopbackAudio, closeLoopbackAudio } from "../testing";
 
 const RATE = 48_000;

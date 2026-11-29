@@ -2,7 +2,7 @@
 // (Sync / Async), its track; Direction, Enabled, Start, End, Length, Offset and Gain; its loops (Active icon, range,
 // Inherited / Override, then how it activates, exits and re-enters) and markers (kind, time, "off here"), "None" when it
 // has none; and the "follows" warning. Hidden while dragging, in razor mode, or with a menu open (the timeline decides).
-import { FloatingPortal } from "../../../../editor/ui/FloatingPortal";
+import { FloatingPortal } from "../../../../editor/widgets/FloatingPortal";
 import type { Clip, Track } from "../../../../engine/audio/playlist/types";
 import { seriesColourCss } from "../../../../engine/audio/markColour";
 import { Icon } from "../../../components/Icon";

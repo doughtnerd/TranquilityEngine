@@ -4,7 +4,7 @@ import type { LinkConfig, WorldTag } from "../../engine";
 import { listSystemCatalog, type SystemCatalogEntry } from "../../engine/core/systems";
 import { listTransports } from "../../engine/net/Transport";
 import { liveLinks, type LiveLink } from "../../engine/editor";
-import { usePanelHistory } from "../activeHistory";
+import { usePanelHistory } from "../panelHistory";
 import { playWorldSources } from "../netPlay";
 import { playing } from "../session";
 import type { ProjectSectionSession } from "../projectSection";
@@ -72,10 +72,10 @@ import {
 import { KEY_OWNER } from "../graph/keyOwner";
 import "../graph/graph.css";
 import "./worlds.css";
-import { usePanelState } from "./panel/Panel";
+import { usePanelState } from "../widgets/panel/Panel";
 import { ProjectSectionToolbar } from "./ProjectSectionToolbar";
-import { NumberField, TextField } from "./settingsControls";
-import { EmptyState } from "./EmptyState";
+import { NumberField, TextField } from "../widgets/settingsControls";
+import { EmptyState } from "../widgets/EmptyState";
 import { deepEqual } from "../../engine/core/deepEqual";
 
 /**

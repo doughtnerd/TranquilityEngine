@@ -1,7 +1,7 @@
 // Per-Animator rig state on the host (ADR 0370, 0372; T40t): IK goals set from code (`Animator.ik`), the character frame
 // the last evaluate used, last frame's grounder rays in world space, and what teleport detection compares against.
 import type { Quaternion } from "../../../../../engine/core/math";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import type { Animator } from "../../components/Animator";
 import { RIG_MAX_RAYS } from "../../wasm/wire/rig";
 import { CharacterFrame } from "./frame";

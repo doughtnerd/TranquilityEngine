@@ -3,7 +3,7 @@
 // (`ContextMenu`: the keys a menu has, Escape closes) with a ✓ on the current choice and each item's note at the right
 // (a parameter's type, "already"). Extra entries after a separator (+ New parameter…) run their own action.
 import { useRef, useState } from "preact/hooks";
-import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/ui/ContextMenu";
+import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/widgets/ContextMenu";
 import { Icon } from "../../components/Icon";
 
 export interface DropdownOption<T extends string> {

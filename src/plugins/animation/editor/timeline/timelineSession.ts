@@ -15,7 +15,7 @@ import { snapToFrame } from "../../../../engine/animation/compile/frames";
 import { parseTimeline, type Timeline } from "../../../../engine/animation/timeline";
 import type { Binding } from "../../../../engine/animation/tracks";
 import { Assets } from "../../../../engine/scene/Assets";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { applyEdit, applyToDocument, editor, openAssetDocument, type AssetDocument, type EditResult, type NodePath, type OpenScene, assetRefTarget } from "../../../../editor/sdk";
 import { TimelineDirector } from "../../runtime/components/TimelineDirector";
 import { restoreBindings } from "../animationWindow/animationSession";

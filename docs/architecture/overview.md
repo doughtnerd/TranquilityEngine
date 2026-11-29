@@ -61,8 +61,10 @@ Rules between layers:
 
 ```
 src/engine/
-  core/        World, Entity, component storage, Scheduler, type registry, user system API
-  scene/       GameObject (node), Transform, SceneInstance, SceneManager, scene/prefab loader, migrations
+  boot/        the composition root: Engine, project boot and context, World handles, view allocation (ADR 0503)
+  core/        World, Entity, component storage, GameObject (node), Transform, Scheduler, type registry, user system API,
+               pure libraries; imports other domains only through the edges coreImports.test.ts lists (ADR 0503)
+  scene/       SceneInstance, SceneManager, scene/prefab loader, migrations
   scripting/   GameBehavior, lifecycle system, waits, Time
   render/      Babylon.js renderer backend (render/babylon/), Camera, SpriteRenderer, MeshRenderer, Light, ParticleSystem (a renderer-neutral simulation), render sync
   ui/          UI components and the renderer-neutral UI core (Taffy layout, ADR 0434; input routing)

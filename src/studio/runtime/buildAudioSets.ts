@@ -13,11 +13,11 @@ import { editorSettings, isTakesFolder, joinPath, readOnlyProject, type EditorPr
 import { mountedAudioProject } from "../shell/audioProject";
 import { currentProject, status } from "../../editor/state";
 import type { AssetSource } from "../../engine/scene/Assets";
-import { acquireProjectContext, type ProjectContext } from "../../engine/core/projectContext";
+import { acquireProjectContext, type ProjectContext } from "../../engine/boot/projectContext";
 import { getFileSystem, isTauri, type FileSystem } from "../../engine/platform/FileSystem";
 import { extensionOf } from "../../engine/scene/projectFiles";
 import { mimeOf } from "../../engine/core/mimeTypes";
-import type { AudioManifest } from "../../export/format";
+import type { AudioManifest } from "../../plugins/audio/runtime/media/manifest";
 import { audioLinkClient } from "../../plugins/audio/editor/debugLink/audioLinkClient";
 import { installAudioMedia } from "../../plugins/audio/runtime/media/mediaTable";
 import type { BuildAudioFile, BuildAudioIndex } from "../../plugins/audio/runtime/debugLink/schema";

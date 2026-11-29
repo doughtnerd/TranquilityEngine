@@ -28,7 +28,7 @@ import type { AudioSettings } from "../../../../engine/audio/settings";
 import type { World } from "../../../../engine/core/World";
 import { _worldServiceOf, raycastInto, type WorldRayInto, type WorldRayQuery } from "../../../../engine/core/worldServices";
 import { filterOf, layerTable, type LayerTable } from "../../../../engine/physics/layers";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import {
   CUTOFF_OPEN_HZ,
   HitAccumulator,

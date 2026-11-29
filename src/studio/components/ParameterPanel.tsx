@@ -4,13 +4,13 @@
 // `onNewParameter`, "+ New parameter…" sits under the rows (and with the empty line), so a project with none isn't a dead
 // end (UI pass J4.1).
 import type { ParameterDef } from "../../engine/audio/parameters";
-import type { ValueReport } from "../../editor/ui/valueControls";
+import type { ValueReport } from "../../editor/widgets/valueControls";
 import { parameterRows } from "./parameterPanelModel";
 import { Icon } from "./Icon";
 import { ParameterRow } from "./ParameterRow";
 import "./audioParts.css";
 import "./newParameterDialog.css";
-import { EmptyState } from "../../editor/ui/EmptyState";
+import { EmptyState } from "../../editor/widgets/EmptyState";
 
 export interface ParameterPanelProps {
   readonly parameters: readonly ParameterDef[];

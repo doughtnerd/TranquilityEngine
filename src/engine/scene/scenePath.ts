@@ -36,3 +36,9 @@ export function sceneNodeName(path: string): string {
   const suffix = isScenePath(path) ? SCENE : isPrefabPath(path) ? PREFAB : lower.length > 5 && lower.endsWith(".json") ? ".json" : "";
   return name.slice(0, name.length - suffix.length);
 }
+
+/** The first scene to open in a project's files: `scenes/main.scene.json`, else the first scene file. */
+export function pickMainScene(files: readonly string[]): string | null {
+  if (files.includes("scenes/main.scene.json")) return "scenes/main.scene.json";
+  return files.find(isScenePath) ?? null;
+}

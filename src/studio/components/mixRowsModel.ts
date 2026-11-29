@@ -1,7 +1,7 @@
 // The mixer's send and ducking rows (ADR 0349 `SendRow`, `DuckRow`; ADR 0344 sends, ducking): what a collapsed row
 // says, which buses a ducking rule may be triggered by, and each row's edits as `{ next } | { refused }`, held to the
 // limits `audio.json`'s parse declares (`MIX_LIMITS`), so the owner applies them as undo steps.
-import type { MenuEntry } from "../../editor/ui/ContextMenu";
+import type { MenuEntry } from "../../editor/widgets/ContextMenu";
 import { MIX_LIMITS } from "../../engine/audio/project/format";
 import type { DuckingRule, Send } from "../../engine/audio/project/types";
 import type { EditResult } from "../../editor/sdk/editResult";

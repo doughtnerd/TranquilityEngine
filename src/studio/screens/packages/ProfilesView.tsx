@@ -3,7 +3,7 @@
 // leaves it to the next layer: a platform's own value falls back to the profile's, the profile's to the next profile or
 // the built-in default), and the folder rules in order (first match wins) with what each catches. A view over props.
 import { useState } from "preact/hooks";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { Icon } from "../../components/Icon";
 import type { EncodingConfig, EncodingKey, EncodingSettings } from "../../../engine/audio/encoding/types";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";

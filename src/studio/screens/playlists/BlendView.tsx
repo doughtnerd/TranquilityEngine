@@ -11,7 +11,7 @@ import { useId, useRef, useState } from "preact/hooks";
 import type { Adsr, BlendAxis, PlaylistBody } from "../../../engine/audio/playlist/types";
 import { adsrLevel, lerpAdsr } from "../../../engine/audio/playlist/envelope";
 import { NumberBox, SelectBox, Section } from "../../../editor/ui/PanelFields";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import type { BodyEdit } from "./EntryList";
 import { axisRange, denormalise, normalise } from "./blendPlacement";
 import {
@@ -24,7 +24,7 @@ import { FadeShapeSelect } from "../../components/FadeShapeSelect";
 import { FADE_SHAPE_OPTIONS, narrowWeightCurve, weightCurvePreset } from "../../components/fadeShapeModel";
 import { ADSR_LIMITS, setAdsr, setEntryUse, setEnvelopeMode, type EditContext } from "./playlistEdits";
 import { entryName } from "./playlistPaths";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { deepEqual } from "../../../engine/core/deepEqual";
 
 export interface BlendViewProps {

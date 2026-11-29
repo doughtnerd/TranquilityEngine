@@ -31,7 +31,7 @@ import { startPlay, type PlaySession } from "../playMode";
 import { editorSettings, joinPath, openFolderProject, readOnlyProject, useProjectAssets, type EditorProject } from "../projects";
 import { createSceneTabs } from "../sceneTabs";
 import { currentProject, openScene, playing, playState, sceneCamera, status } from "../state";
-import { PanelInstanceContext, type PanelInstance } from "../ui/panel/Panel";
+import { PanelInstanceContext, type PanelInstance } from "../widgets/panel/Panel";
 import { panelView } from "../ui/panels";
 import { registerBuiltinPanels } from "../ui/panels.builtin";
 

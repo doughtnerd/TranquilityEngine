@@ -4,7 +4,7 @@
 // core. Slot plays, `stop`, `layerWeight` and `state` on graph Animators come through `playback.ts` into the same
 // runtime. A request or travel with `at` (musical timing, T72) is held by `music.ts` until its music boundary, then
 // queued and sent in that frame (its open window, `within`, counts from then).
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { Animator } from "../components/Animator";
 import type { AnimatorJumpOptions, AnimatorParameterValue, AnimatorParams, AnimatorRequestOptions, AnimatorTravelOptions, AnimatorTravelResult } from "../types";
 import { flushGraphQueue, parameterIndex, queueJump, queueLink, queueRequest, queueTravel, setCompute, setParameter as setParam } from "./graph/runtime";

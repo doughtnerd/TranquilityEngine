@@ -6,10 +6,10 @@
 // Returns and VCAs, or the same buses as a console of vertical strips (colour top, kind, meter and fader, typed dB,
 // LUFS, voices, M S); and the live board of pinned buses. Every edit is one undo step of `audio.json`.
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { HistoryPopover } from "../../../editor/ui/HistoryPopover";
-import { InfoTip } from "../../../editor/ui/InfoTip";
-import { MoveToDialog } from "../../../editor/ui/MoveToDialog";
+import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { HistoryPopover } from "../../../editor/historyPopover";
+import { InfoTip } from "../../../editor/widgets/InfoTip";
+import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
 import { Fader } from "../../components/Fader";
 import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { Icon } from "../../components/Icon";

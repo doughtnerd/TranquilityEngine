@@ -2,7 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { Quaternion, Vector2, Vector3 } from "../../../../../engine/core/math";
 import type { World } from "../../../../../engine/core/World";
-import { GameObject } from "../../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../../engine/core/GameObject";
 import { decodeParameter, encodeParameter } from "./parameters";
 
 const f32 = (v: number) => new Uint32Array(new Float32Array([v]).buffer)[0]!;

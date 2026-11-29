@@ -4,7 +4,7 @@
 // and why nothing plays. The Playlists screen's player-bar effect calls this (it reads the
 // transport's signals, so the bar follows them).
 import { TransportButton, type PlayerBarSlots } from "../../../components/PlayerBar";
-import { SegmentedControl } from "../../../../editor/ui/SegmentedControl";
+import { SegmentedControl } from "../../../../editor/widgets/SegmentedControl";
 import { PLAY_MODES, playLabel, type PlayMode } from "./transportModel";
 import { Checkbox } from "../../../components/Checkbox";
 import { playlistBadge } from "../../../components/typeBadgeModel";

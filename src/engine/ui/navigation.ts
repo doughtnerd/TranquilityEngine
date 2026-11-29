@@ -19,7 +19,7 @@
 import { getDataComponentDef } from "../core/data";
 import { defineBuiltinSystem } from "../core/systems";
 import type { World } from "../core/World";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { actionView, button, defineActions, vec2 } from "../input/actions";
 import type { TriggerSpec } from "../input/contextTypes";
 import { addContextSource, defineInputContext } from "../input/contexts";

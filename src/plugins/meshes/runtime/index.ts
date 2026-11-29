@@ -1,5 +1,5 @@
 // The Meshes and models plugin's runtime half (ADR 0140): claims MeshRenderer and registers the meshes
-// render feature. The component class, the model loaders (`scene/models.ts`, ADR 0088) and the Babylon
+// render feature. The component class, the model loaders (`engine/models/`, ADR 0088, 0504) and the Babylon
 // adapter (`BabylonMeshes`) stay in core: the adapter must stay under `render/babylon/` (ADR 0075) and
 // reads the class, physics' MeshCollider and the editor's thumbnails read models, and core never imports
 // plugins (ADR 0135). `myco` exports its public parts (`./public.ts`).

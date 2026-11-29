@@ -22,7 +22,7 @@ import { GameBehavior } from "../../../engine/core/Component";
 import { AssetRef, component, field } from "../../../engine/core/registry";
 import { Locale } from "../../../engine/localisation/Locale";
 import { readingRule } from "../../../engine/localisation/subtitles";
-import { GameObject } from "../../../engine/scene/GameObject";
+import { GameObject } from "../../../engine/core/GameObject";
 import { Audio, type AudioCaptionEvent, type AudioLineEvent } from "../../audio/runtime";
 import { UIView } from "../../ui/runtime";
 import { characterFit, fontSizeFor, showSpeakerNames, SubtitleBoard, type BoardRow, type SpeakerNameMode } from "./board";

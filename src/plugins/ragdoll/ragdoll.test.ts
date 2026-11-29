@@ -6,7 +6,7 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Animator, Assets, BoxCollider, Engine, GameObject, Quaternion, RigidBody, SceneManager, Skeleton, Vector3 } from "../../myco";
 import type { World } from "../../engine/core/World";
-import type { ComponentInit } from "../../engine/scene/GameObject";
+import type { ComponentInit } from "../../engine/core/GameObject";
 import { Mat4 } from "../../engine/core/math";
 import { emptyAnimSource } from "../../engine/animation/animSource";
 import { compileRawClip } from "../../engine/animation/compile/rawClip";

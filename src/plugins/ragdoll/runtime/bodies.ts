@@ -18,7 +18,7 @@
 //   (`setPhysicalPose`); `blend` goes to the graph's blend parameter, 0 while not live.
 import { Quaternion, Vector3, type QuatLike, type Vec3Like } from "../../../engine/core/math";
 import type { World } from "../../../engine/core/World";
-import { GameObject } from "../../../engine/scene/GameObject";
+import { GameObject } from "../../../engine/core/GameObject";
 import { Animator, type AnimatorTravelResult, type PhysicalAnimationSource, type RagdollBodyPose, type RagdollBoneDescription, type RagdollDescription, type RagdollDrives, type RagdollRig } from "../../animation/runtime";
 import { BallJoint, BoxCollider, CapsuleCollider, RigidBody, SphereCollider, physics3DOf } from "../../physics/runtime";
 import { generateRagdollBones, restRotation } from "./generate";

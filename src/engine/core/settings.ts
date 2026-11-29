@@ -3,7 +3,7 @@ import { parseLighting2D, type Lighting2DSettings } from "../render/lights2D/set
 import { parseNavigationSettings, type NavigationSettings } from "../nav/settings";
 import { parseAudioSettings, type AudioSettings } from "../audio/settings";
 import type { BootstrapSetting } from "./worlds";
-import { lobbyOptionProblems } from "../net/lobby/protocol";
+import { lobbyOptionProblems } from "./lobbyOptions";
 import { bootstrapTopology } from "./bootstrapTopology";
 import { parseLanguages, type LanguageSettings } from "../localisation/languages";
 import { parseSubtitleSettings, type SubtitleProjectSettings } from "../localisation/subtitleSettings";

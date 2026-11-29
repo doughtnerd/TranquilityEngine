@@ -4,7 +4,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { TakeFrame } from "../../../engine/audio/take/types";
 import { Filmstrip, useFrameUrls } from "../../components/Filmstrip";
-import { FloatingPortal } from "../../../editor/ui/FloatingPortal";
+import { FloatingPortal } from "../../../editor/widgets/FloatingPortal";
 import { formatTime, type TimeAxis } from "../../components/timeAxis";
 
 export interface PictureLaneProps {

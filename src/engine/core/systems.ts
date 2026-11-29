@@ -1,8 +1,8 @@
 /**
  * User-defined systems, the system catalog and the per-World scheduler (ADR 0011, 0017, 0032).
  */
-import type { GameObject } from "../scene/GameObject";
-import type { Transform } from "../scene/Transform";
+import type { GameObject } from "./GameObject";
+import type { Transform } from "./Transform";
 import type { DataComponentDef } from "./data";
 import { NO_ROWS, type Rows } from "./rows";
 import type { TimeState, World } from "./World";

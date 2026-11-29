@@ -6,7 +6,7 @@
 import { effect, signal, type Signal } from "@preact/signals";
 import type { PanelCatalog } from "./catalog";
 import { activatePanel, addPanel, defaultLayout, parseLayout, type Layout, type PanelId } from "./model";
-import { forgetInstances } from "./instanceState";
+import { forgetInstances } from "../widgets/panel/instanceState";
 
 export interface LayoutStoreOptions {
   /** The browser storage key it is remembered under (`myco.editor.layout`, `myco.studio.layout.mixer`). */

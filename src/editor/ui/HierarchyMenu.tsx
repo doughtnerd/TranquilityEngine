@@ -14,7 +14,7 @@ import { openScene, selectedKeys, selection, type OpenScene } from "../state";
 import { whyNotEdit } from "../editGate";
 import { resolveUIViewElement, selectedUIViewRef, uiViewRefKey, viewsOn, type UIViewRef } from "../uiViews";
 import { createUIViewElement, deleteUIViewElement, duplicateUIViewElement, NEW_VIEW_ELEMENTS, whyNotEditViewElement, type UIViewAt } from "../uiViewEdits";
-import { renameRow } from "./TreeView";
+import { renameRow } from "../widgets/TreeView";
 import { PanelMenu } from "./PanelMenu";
 
 /** A menu item: a label, a shortcut, why it's unavailable, a submenu (the menu bar's shape). */

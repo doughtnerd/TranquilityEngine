@@ -2,8 +2,8 @@
 // doesn't ship on the chosen platform and its problems; New package; Rename (F2, double-click or the menu) and Delete;
 // a sound dragged from the screen's tables onto a package is added to it. A view over props.
 import { useState } from "preact/hooks";
-import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { EmptyState } from "../../../editor/ui/EmptyState";
+import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import { Icon } from "../../components/Icon";
 import type { PackageListRow } from "./packagesModel";

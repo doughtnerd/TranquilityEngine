@@ -7,7 +7,7 @@ import type { InputContextSpec, MappingSpec } from "../../../engine";
 import { inputContextProblems, type InputActionSetInfo } from "../../../engine/editor";
 import { actionChoices, actionRefFor, moveItem, problemsByMapping, replaceAt, resolveActionRef, unsuitedControls } from "../../inputContextModel";
 import type { ContextEntry, ContextUser } from "../../inputDialogModel";
-import { useDraftText } from "../draftText";
+import { useDraftText } from "../../widgets/draftText";
 import { ActionPicker } from "./ActionPicker";
 import type { PickerSet } from "./actionPickerModel";
 import { ControlSuggestions, MappingCard } from "./MappingRows";

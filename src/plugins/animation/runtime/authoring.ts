@@ -5,7 +5,7 @@
 import { fnv1aHex } from "../../../engine/core/hash";
 import { encodeSkeletonProfile, parseSkeletonProfile } from "../../../engine/animation/skeletonProfile";
 import { Quaternion } from "../../../engine/core/math";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { multiply34, toMat4 } from "./affine";
 import { readSkeletonInfo, type SkeletonInfo } from "./assetInfo";
 import type { AnimationCore } from "./core/AnimationCore";

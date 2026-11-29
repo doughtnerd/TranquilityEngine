@@ -6,7 +6,7 @@
 // Every picker is an in-app dropdown. It edits a draft; Done writes it as one undo step ("Edit trigger · <snapshot>").
 import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { KitDialog } from "../../../editor/ui/KitDialog";
+import { KitDialog } from "../../../editor/widgets/KitDialog";
 import { effectSpec } from "../../../engine/audio/effects/catalogue";
 import { isLabelled, parameterKind, parameterKindText, type ParameterDef } from "../../../engine/audio/parameters";
 import { MIX_LIMITS } from "../../../engine/audio/project/format";

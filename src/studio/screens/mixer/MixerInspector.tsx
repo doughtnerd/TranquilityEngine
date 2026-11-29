@@ -7,9 +7,9 @@
 // labelled "<what> · <bus>".
 import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { ContextMenu, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { InfoTip } from "../../../editor/ui/InfoTip";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { ContextMenu, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { InfoTip } from "../../../editor/widgets/InfoTip";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { Checkbox } from "../../components/Checkbox";
 import { ColourPicker } from "../../components/ColourPicker";

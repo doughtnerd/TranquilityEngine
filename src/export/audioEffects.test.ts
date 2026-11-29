@@ -14,7 +14,7 @@ import { setAudioBackend } from "../plugins/audio/runtime/backend";
 import { applyEffectPluginSet } from "../plugins/audio/runtime/effectPlugins/projectSet";
 import { makeFakeBackend } from "../plugins/audio/runtime/testing";
 import { registerBuildAudioEffects } from "../player/audioEffects";
-import { readProject } from "../server/project";
+import { readProject } from "../node/projectFolder";
 import { fileSystemFolder, writeWebBuild, type FileSource } from "./buildWriter";
 import type { GameManifest } from "./format";
 import { planWebBuild } from "./webBuild";

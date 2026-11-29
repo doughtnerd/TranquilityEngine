@@ -10,9 +10,9 @@ import { startPointerDrag } from "../pointerDrag";
 import { playing } from "../session";
 import { playState, status } from "../state";
 import { HierarchyMenu, hierarchyMenu } from "./HierarchyMenu";
-import { TreeView, renameRow, type TreeRow } from "./TreeView";
+import { TreeView, renameRow, type TreeRow } from "../widgets/TreeView";
 import "./playdebug.css";
-import { EmptyState } from "./EmptyState";
+import { EmptyState } from "../widgets/EmptyState";
 import { DragGhost } from "./AssetDragOverlay";
 
 /** The live tree refreshes this often (not every frame). */

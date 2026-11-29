@@ -4,9 +4,9 @@
 // (`kit.css`).
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import { InfoTip } from "./InfoTip";
+import { InfoTip } from "../widgets/InfoTip";
 import { numberBoxCommit, numberBoxStep, numberBoxText } from "./panelFieldsModel";
-import "./kit.css";
+import "../widgets/kit.css";
 
 export function FieldRow(props: { readonly label: string; readonly title?: string; readonly children: ComponentChildren; readonly unit?: string }) {
   return (

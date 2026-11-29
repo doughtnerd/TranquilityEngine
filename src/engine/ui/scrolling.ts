@@ -20,7 +20,7 @@
  */
 import { evalCurve } from "../core/curve";
 import type { World } from "../core/World";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { timingCurve } from "./animation/timingCurves";
 import type { UICanvas, UIComponentType } from "./components";
 import { uiInteractions } from "./interactions";

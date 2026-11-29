@@ -2,7 +2,7 @@
 // and a badge saying where its value comes from (opening that file in the Code panel at the line), a text box that
 // commits on Enter or blur, and Move to class. `UIViewElementInspector.tsx` puts them together for Svelte UI.
 import { useEffect, useRef, useState } from "preact/hooks";
-import { useDraftText } from "./draftText";
+import { useDraftText } from "../widgets/draftText";
 import { Color } from "../../engine";
 import { hexWithAlpha } from "../colorMath";
 import { openScript } from "../code/codeBuffers";

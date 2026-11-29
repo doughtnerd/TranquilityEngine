@@ -2,7 +2,7 @@
 // keys defined nowhere, unused keys, unkeyed text in Svelte UI (with Dismiss), keys in two tables and, once run, the
 // text fit check's overflows. Each row opens its file (at its line). A view: the report comes from `reportModel.ts`
 // through the panel.
-import { EmptyState } from "../EmptyState";
+import { EmptyState } from "../../widgets/EmptyState";
 import type { LocalisationReport } from "./reportModel";
 import "./localisation.css";
 

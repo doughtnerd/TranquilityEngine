@@ -9,7 +9,7 @@
  */
 import { Component } from "../core/Component";
 import { component, field } from "../core/registry";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import type { ReplicatedSettings, ReplicationMode } from "./replication";
 import { netSession } from "./session";
 // The replication systems and message kinds come with the component.

@@ -15,7 +15,7 @@ import { formatParam } from "./parameterRowModel";
 import { Icon } from "./Icon";
 import { ParameterRow } from "./ParameterRow";
 import "./audioParts.css";
-import { EmptyState } from "../../editor/ui/EmptyState";
+import { EmptyState } from "../../editor/widgets/EmptyState";
 
 export interface EffectCardProps {
   readonly effect: Effect;

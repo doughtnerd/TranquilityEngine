@@ -11,7 +11,7 @@ import type { Effect } from "../../../engine/audio/effects/types";
 import type { Entry, PlaylistBody, PlaybackRules } from "../../../engine/audio/playlist/types";
 import { ParameterCards } from "../../../editor/sdk/ParameterCard";
 import { FieldRow, NumberBox, SelectBox, Section } from "../../../editor/ui/PanelFields";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { Checkbox } from "../../components/Checkbox";
 import { EffectChain } from "../../components/EffectChain";
 import { Icon } from "../../components/Icon";

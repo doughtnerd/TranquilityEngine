@@ -19,7 +19,7 @@
 import type { World } from "../core/World";
 import { defineBuffer, defineComponent, i32 } from "../core/data";
 import { defineBuiltinSystem } from "../core/systems";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { PRESS_POINT, control, controlById, type DeviceFamily } from "./controls";
 import { DeviceEvents, DeviceKind, InputDevice, deviceNodes } from "./deviceEntities";
 import { devices } from "./devices";

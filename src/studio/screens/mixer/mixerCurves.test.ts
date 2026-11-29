@@ -1,8 +1,8 @@
 // The Mixer's automation in the shared curve editor, through its model: the dialog a bus or return opens (one lane per
 // automatable property, each driven by a game parameter; log for Hz) and its result written back as one edit.
 import { describe, expect, it } from "vitest";
-import { createDraft, draftResult, withLane, type CurveEditorResult } from "../../../editor/ui/curves/curveEditorModel";
-import { setBy, setByMode, writeLayer } from "../../../editor/ui/curves/andByModel";
+import { createDraft, draftResult, withLane, type CurveEditorResult } from "../../../editor/widgets/curves/curveEditorModel";
+import { setBy, setByMode, writeLayer } from "../../../editor/widgets/curves/andByModel";
 import { audioProjectToJson, parseAudioProject } from "../../../engine/audio/project/format";
 import type { AudioProject } from "../../../engine/audio/project/types";
 import { setParameterHistogramSource } from "../curveInputs";

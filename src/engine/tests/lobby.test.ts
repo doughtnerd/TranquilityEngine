@@ -4,7 +4,7 @@ import { Engine, Lobby, Match, defineSystem, type BootstrapConfig, type LobbyOpt
 import { World } from "../core/World";
 import { lobbyServerOf } from "../net/lobby/server";
 import { _matchOf } from "../net/lobby/match";
-import { lobbyOptionProblems, resolveLobbyOptions } from "../net/lobby/protocol";
+import { lobbyOptionProblems, resolveLobbyOptions } from "../core/lobbyOptions";
 import { validateBootstrap } from "../core/settings";
 import { netSession } from "../net/session";
 

@@ -1,0 +1,4 @@
+/* NumberField's number box and its hint (settingsControls.tsx); the Worlds panel uses the hint too. */
+.worlds-hint { color: var(--muted); font-size: var(--fs-xs); font-weight: normal; text-transform: none; letter-spacing: 0; }
+.worlds-number { display: inline-flex; align-items: center; gap: 4px; }
+.worlds-number input[type="text"] { width: 100px; }

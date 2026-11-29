@@ -7,9 +7,9 @@
 import { fnv1a } from "../engine/core/hash";
 import { mimeOf } from "../engine/core/mimeTypes";
 import { folderOf } from "./projectPath";
-import { isScenePath } from "../engine/scene/scenePath";
+import { pickMainScene } from "../engine/scene/scenePath";
 import { Assets, type AssetSource, type ProjectSettingsInput } from "../engine";
-import { acquireProjectContext, type ProjectContext } from "../engine/core/projectContext";
+import { acquireProjectContext, type ProjectContext } from "../engine/boot/projectContext";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { isSidecarPath, sidecarPath } from "../engine/scene/importSettings";
 import { isProjectFile, isProjectFileText, isTsxPath, loadProjectFiles, projectFileKind, skipsFolder, textFileValue } from "../engine/scene/projectFiles";
@@ -133,12 +133,6 @@ const blobUrl = (path: string, bytes: Uint8Array) =>
   URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeOf(path) ?? "application/octet-stream" }));
 
 const textBytes = (text: string) => new TextEncoder().encode(text).length;
-
-/** The first scene to open: `scenes/main.scene.json`, else the first scene file. */
-export function pickMainScene(files: readonly string[]): string | null {
-  if (files.includes("scenes/main.scene.json")) return "scenes/main.scene.json";
-  return files.find(isScenePath) ?? null;
-}
 
 class MapProject implements EditorProject {
   readonly mainScene: string | null;

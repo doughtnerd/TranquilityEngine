@@ -23,7 +23,7 @@ export default defineConfig({
     watch: { ignored: UNWATCHED },
     // Start-up (ADR 0082): transform the Projects window's and the editor's entries as the server
     // starts, before a window asks for them. Projects first: it is the window shown first.
-    warmup: { clientFiles: ["./src/editor/launcher/main.tsx", "./src/editor/main.tsx"] },
+    warmup: { clientFiles: ["./src/launcher/main.tsx", "./src/editor/main.tsx"] },
   },
   optimizeDeps: {
     // The dependency scanner compiles JSX itself and never sees the `preact/jsx-runtime` import that

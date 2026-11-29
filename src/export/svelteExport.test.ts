@@ -9,10 +9,10 @@ import { World } from "../engine/core/World";
 import { UIButton, UIText } from "../engine/ui/components";
 import { UIPointer } from "../engine/tests/uiPointer";
 import { UIView } from "../plugins/ui/runtime/UIView";
-import { typescript } from "../editor/moduleImports";
+import { typescript } from "../projectCode/moduleImports";
 import { collectUIRuntimeFiles, type UIRuntimeSource } from "../projectCode/uiBundle";
 import { UI_HOST_FILE } from "../projectCode/uiModules";
-import { nodeUIRuntimeSource } from "../server/packages";
+import { nodeUIRuntimeSource } from "../node/packages";
 import { uiHostEntry } from "../../vite.shared";
 import { planWebBuild, type BuildSource, type WebBuildPlan } from "./webBuild";
 

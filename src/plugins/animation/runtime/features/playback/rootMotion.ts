@@ -15,7 +15,7 @@
 import { getComponentClass } from "../../../../../engine/core/registry";
 import { Quaternion, Vector3 } from "../../../../../engine/core/math";
 import type { Component } from "../../../../../engine/core/Component";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import type { AnimatorRuntime } from "../instances";
 
 let physicsActive = false;

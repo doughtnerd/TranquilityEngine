@@ -86,7 +86,7 @@ const CORE_ASSET_KINDS: readonly AssetKindContribution[] = [
     preview: "audio",
     addToScene: { nodes: assetNode("engine.AudioSource", "clip") },
     importSettings: {
-      preview: () => import("./ui/AssetPreview").then((m) => m.AudioPreview),
+      preview: () => import("./assetPreview").then((m) => m.AudioPreview),
       view: () => import("./ui/AudioImportSettings").then((m) => m.AudioImportSettings),
     },
   },

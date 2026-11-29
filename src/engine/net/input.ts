@@ -65,7 +65,7 @@ import { _recordRegistration } from "../core/registry";
 import type { DataView, Schema } from "../core/data";
 import { _isReplacingRegistrations } from "../core/registry";
 import { defineBuiltinSystem } from "../core/systems";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { createBitReader, createBitWriter, recordCodec, type RecordCodec } from "./codec";
 import type { InputDef, InputOptions } from "./messages";
 import { checkMessageId, defineMessage, forgetMessage, inputKindName } from "./catalogue";

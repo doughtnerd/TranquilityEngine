@@ -7,7 +7,7 @@ import { attenuationDialog, attenuationFromResult, attenuationOwner, attenuation
 import { setSpatial } from "../playlists/playlistEdits";
 import { blankScene, copyScene, gameScene, gameScenePaths, sceneFromTake, takeClock } from "./newScene";
 import { deleteSceneFolder, moveSceneFolder, newSceneFolder, renameSceneFolder, sceneAfter, sceneFolders, sceneMoveItem, sceneName, sceneNote, sceneTree, searchScenes, whyNotRenameScene } from "./sceneTree";
-import { whyNotMoveTo } from "../../../editor/ui/moveToModel";
+import { whyNotMoveTo } from "../../../editor/widgets/moveToModel";
 import { FIXTURE_SCENE_FILES, fixtureScene, fixtureVoices } from "./spatialFixture";
 import { occlusionText, raysOf, voiceTable } from "./voicesTable";
 

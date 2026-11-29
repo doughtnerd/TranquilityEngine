@@ -9,9 +9,9 @@ import type { SettingsDraft } from "../../projectSettingsModel";
 import type { ProjectSettingsSectionProps } from "../../sdk/contributions";
 import { status } from "../../state";
 import { showPanel } from "../../layout/store";
-import { Chip } from "../Chip";
-import { ProblemList, TextField } from "../settingsControls";
-import { SegmentedControl } from "../SegmentedControl";
+import { Chip } from "../../widgets/Chip";
+import { ProblemList, TextField } from "../../widgets/settingsControls";
+import { SegmentedControl } from "../../widgets/SegmentedControl";
 import { refusalOf, type EditResult } from "../../sdk/editResult";
 import {
   addFont, addLanguage, codesOf, fontFiles, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,

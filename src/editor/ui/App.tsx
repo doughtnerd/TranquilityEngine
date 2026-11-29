@@ -9,7 +9,7 @@ import { AssetDragGhost } from "./AssetDragOverlay";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DebugLinkPrompt } from "../debugLink/AcceptPrompt";
 import { exportOpen, inputDialog, settingsOpen } from "./dialogState";
-import { lazyDialog } from "./lazy";
+import { lazyDialog } from "../widgets/lazy";
 import { addPanelRequest } from "../layout/store";
 import { manageLayoutsOpen, saveLayoutAsOpen } from "../layout/layoutDialogs";
 import { StatusBar } from "./StatusBar";

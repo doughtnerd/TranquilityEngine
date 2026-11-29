@@ -2,7 +2,7 @@ import { World } from "../core/World";
 import { Assets } from "./Assets";
 import { MATERIAL_MAPS, isMaterialPath } from "./material";
 import { isModelPath, loadModel } from "./models";
-import type { GameObject } from "./GameObject";
+import type { GameObject } from "../core/GameObject";
 import { splitSpriteRef } from "./importSettings";
 import { SceneInstance, collectAssetRefs, instantiateFile, loadSceneFile } from "./SceneLoader";
 import { warmSet, warmSetEmpty, type WarmSet } from "./warmUp";

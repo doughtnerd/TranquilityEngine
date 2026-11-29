@@ -2,7 +2,7 @@
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject, SceneManager, Tilemap, ShapeCollider2D } from "../../myco";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 import { Player } from "../../../samples/platformer/scripts/behaviors/Player";
 import "../../../samples/platformer/scripts/behaviors/CameraFollow";
 import { missingBlobMasks } from "../../plugins/tilemaps/runtime/autotile";

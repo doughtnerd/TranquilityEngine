@@ -3,7 +3,7 @@
 // page starts; screens and panels reach them here.
 import { computed, signal } from "@preact/signals";
 import { persisted } from "../../editor/preferences";
-import { createToastQueue } from "../../editor/ui/undoToastModel";
+import { createToastQueue } from "../../editor/widgets/undoToastModel";
 import type { PlayerBarSlots } from "../components/PlayerBar";
 import type { OffsetStore } from "../components/deviceOffsets";
 import type { StudioAudioHost, StudioAudioRuntime } from "../runtime/studioAudioHost";

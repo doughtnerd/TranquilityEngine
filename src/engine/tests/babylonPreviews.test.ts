@@ -13,6 +13,7 @@ import { Assets } from "../scene/Assets";
 import { lookAtRotation } from "../render/babylon/lookAt";
 import { ThumbnailRenderer } from "../render/babylon/previews/ThumbnailRenderer";
 import { ThumbnailScenes } from "../render/babylon/previews/thumbnailScenes";
+import { editorScenes } from "./sceneInstantiator";
 import { MaterialPreview } from "../render/previewRouting";
 
 /**
@@ -78,11 +79,11 @@ describe("Babylon preview renderers (ADR 0075 stage 7)", () => {
       },
     });
     vi.stubGlobal("document", { createElement: () => ({ width: 0, height: 0 }) }); // the renderer's offscreen canvas
-    renderer = await ThumbnailRenderer.create(64, { studio: false, readyTimeout: 20 });
+    renderer = await ThumbnailRenderer.create(64, { scenes: editorScenes, studio: false, readyTimeout: 20 });
     vi.unstubAllGlobals();
     engine = previewEngines.at(-1)!;
     scenesEngine = new NullEngine();
-    scenes = new ThumbnailScenes(scenesEngine, 64, { studio: false, readyTimeout: 20 });
+    scenes = new ThumbnailScenes(scenesEngine, 64, { scenes: editorScenes, studio: false, readyTimeout: 20 });
     warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
   });
 

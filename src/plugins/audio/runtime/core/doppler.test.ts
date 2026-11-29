@@ -1,7 +1,7 @@
 // ADR 0162 D3: the Doppler pass: the OpenAL factor, the velocity estimator, the teleport guard, the hidden-tab reset, one-shots.
 import { describe, expect, it } from "vitest";
 import type { World } from "../../../../engine/core/World";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { DEFAULT_SEND_CURVE } from "../backend";
 import { DopplerPass, dopplerFactor } from "./doppler";
 import { ListenerFrame, SendCurveTable, SpatialViewFlag, type SpatialVoiceView } from "./spatial";

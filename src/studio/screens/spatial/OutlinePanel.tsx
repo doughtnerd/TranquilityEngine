@@ -5,8 +5,8 @@
 // highlights its object on the plan.
 import { useState } from "preact/hooks";
 import type { AudioTestScene } from "../../../engine/audio/spatial/testSceneTypes";
-import { ContextMenu, SEPARATOR } from "../../../editor/ui/ContextMenu";
-import { RenameField } from "../../../editor/ui/RenameField";
+import { ContextMenu, SEPARATOR } from "../../../editor/widgets/ContextMenu";
+import { RenameField } from "../../../editor/widgets/RenameField";
 import { Icon } from "../../components/Icon";
 import { outlineGroups } from "./outline";
 import type { ObjectKind } from "./sceneEdits";

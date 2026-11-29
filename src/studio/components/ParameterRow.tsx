@@ -7,7 +7,7 @@
 // Values are reported as `onValue(value, drag)` (ADR 0282's rule, which `fieldDrag.ts` follows): `drag` true while the
 // slider or the label moves, then the last value with false on release; a typed value or a key step reports once with
 // false. The owner makes a drag one undo step (`doc.edit(next, drag ? { coalesce: true } : undefined)`).
-import type { ValueReport } from "../../editor/ui/valueControls";
+import type { ValueReport } from "../../editor/widgets/valueControls";
 import type { ParamSpec } from "./parameterRowModel";
 import { SliderField } from "./SliderField";
 import "./audioParts.css";

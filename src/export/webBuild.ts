@@ -9,8 +9,8 @@
 // build writes it as a file under `code/` (`projectCode/buildTarget.ts`).
 import { formatJson } from "../engine/core/jsonText";
 import type { ProjectSettingsInput } from "../engine";
-import { pickMainScene } from "../editor/projects";
-import type { PackageSource } from "../editor/packages";
+import { pickMainScene } from "../engine/scene/scenePath";
+import type { PackageSource } from "../projectCode/packages";
 import { isProjectFile, skipsFolder } from "../engine/scene/projectFiles";
 import { MIME_TYPES } from "../engine/core/mimeTypes";
 import { usedBuiltinUI } from "../projectCode/builtinUI";
@@ -25,7 +25,8 @@ import { planPluginCode, type BuiltPlugin } from "../plugins/thirdParty";
 import type { AudioReport } from "./audio";
 import { planAnimationNodes, type PlannedAnimationNodeModule } from "./animationNodes";
 import { planAudioEffects, type PlannedAudioEffect } from "./audioEffects";
-import { MANIFEST_FILE, MANIFEST_FORMAT, PROJECT_DIR, modulePath, type GameManifest } from "./format";
+import { MANIFEST_FILE, MANIFEST_FORMAT, PROJECT_DIR, type GameManifest } from "./format";
+import { modulePath } from "../projectCode/buildLayout";
 import { planLocalisation, type BuildLanguages } from "./strings";
 import { planLineIndex } from "./lines";
 import { LINE_INDEX_PATH } from "../engine/audio/localisation/lines/lineIndex";
@@ -300,7 +301,7 @@ export async function planWebBuild(source: BuildSource, options: BuildOptions = 
 
 /** Model files the build bakes (ADR 0090; the same extensions as `scene/models.ts`, which isn't imported here). */
 const MODEL_FILE = /\.(obj|fbx|gltf|glb)$/i;
-/** The suffix of a baked model beside its model file (`scene/bakedModel.ts`). */
+/** The suffix of a baked model beside its model file (`models/bakedModel.ts`). */
 const BAKED_SUFFIX = ".mycomesh";
 
 /** Baking one model: its baked file, and textures that couldn't be kept. */

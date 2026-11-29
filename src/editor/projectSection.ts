@@ -6,7 +6,7 @@
 // Panels are views over it: they read `open(project)`, show its `status`, `problems` and undo flags, and call `edit`,
 // `undo` and `redo`.
 import { signal, type ReadonlySignal } from "@preact/signals";
-import type { UndoHistory } from "./activeHistory";
+import type { UndoHistory } from "./panelHistory";
 import { errorStatus } from "./messages";
 import { PROJECT_FILE } from "./projectPaths";
 import type { EditorProject } from "./projects";

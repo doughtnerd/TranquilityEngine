@@ -1,14 +1,14 @@
 // The component kit's pure models (ADR 0349): context menu keys, toasts with an Undo, segmented control keys, the
 // Move to… rules, key combos, the shortcuts list and the History popover's words.
 import { describe, expect, it, vi } from "vitest";
-import { SEPARATOR, edgeIndex, hasCheckColumn, stepIndex, tidyEntries, typeaheadIndex, type MenuEntry } from "./contextMenuModel";
-import { historyPopoverText } from "./historyPopoverModel";
-import { formatCombo, formatKeys, isSingleKey, matchesCombo, parseCombo, type KeyEventLike } from "./keyCombo";
-import { allFolders, folderTree, isCurrentFolder, searchFolders, whyNotMoveTo } from "./moveToModel";
-import { segmentForKey } from "./segmentedModel";
+import { SEPARATOR, edgeIndex, hasCheckColumn, stepIndex, tidyEntries, typeaheadIndex, type MenuEntry } from "../widgets/contextMenuModel";
+import { historyPopoverText } from "../historyPopoverModel";
+import { formatCombo, formatKeys, isSingleKey, matchesCombo, parseCombo, type KeyEventLike } from "../widgets/keyCombo";
+import { allFolders, folderTree, isCurrentFolder, searchFolders, whyNotMoveTo } from "../widgets/moveToModel";
+import { segmentForKey } from "../widgets/segmentedModel";
 import { numberBoxCommit, numberBoxStep, numberBoxText } from "./panelFieldsModel";
-import { shownShortcuts } from "./shortcutListModel";
-import { INFO_TOAST_MS, UNDO_TOAST_MS, createToastQueue } from "./undoToastModel";
+import { shownShortcuts } from "../widgets/shortcutListModel";
+import { INFO_TOAST_MS, UNDO_TOAST_MS, createToastQueue } from "../widgets/undoToastModel";
 
 const item = (id: string, disabled = false): MenuEntry => ({ id, label: id, disabled, run() {} });
 

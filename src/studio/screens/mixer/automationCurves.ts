@@ -6,7 +6,7 @@
 // (one lane) or "Edit Music curves" (more). A lane may also follow a second global parameter ("And by", ADR 0362 §5;
 // Morph, Scale or per label: bus lanes aren't on time, so no Rate); Apply writes it as the lane's `by`.
 // Pure.
-import { withEnds, type CurveEditorResult, type CurveEditorSpec, type CurveLane } from "../../../editor/ui/curves/curveEditorModel";
+import { withEnds, type CurveEditorResult, type CurveEditorSpec, type CurveLane } from "../../../editor/widgets/curves/curveEditorModel";
 import { isLabelled } from "../../../engine/audio/parameters";
 import type { AudioProject, MixAutomation } from "../../../engine/audio/project/types";
 import type { Curve } from "../../../engine/core/curve";

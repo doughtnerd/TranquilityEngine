@@ -6,7 +6,7 @@
 // "Edit dirt_02 curves" (more). Each lane may also follow a second parameter ("And by", ADR 0362 §5): the dialog offers
 // the playlist's parameters as second inputs and Apply writes the lane's `by` (a lane with one is never "flat").
 // Pure.
-import { TIME_INPUT, withEnds, type CurveEditorResult, type CurveEditorSpec, type CurveInput as DialogInput, type CurveLane } from "../../../editor/ui/curves/curveEditorModel";
+import { TIME_INPUT, withEnds, type CurveEditorResult, type CurveEditorSpec, type CurveInput as DialogInput, type CurveLane } from "../../../editor/widgets/curves/curveEditorModel";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import { VOICE_CURVE_TARGETS } from "../../../engine/audio/playlist/format";
 import type { CurveInput, VoiceCurve, VoiceCurveTarget } from "../../../engine/audio/playlist/types";

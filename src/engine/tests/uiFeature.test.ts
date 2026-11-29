@@ -11,6 +11,8 @@ import { UIButton, UICanvas, type UILength } from "../ui/components";
 import { buildUI, byId, loadUITestSupport } from "./uiMarkup";
 import { BabylonUI } from "../render/babylon/ui";
 import { BabylonUIFeature, type BabylonUIHost } from "../render/babylon/uiFeature";
+import { uiDrawProvider } from "../ui/drawProvider";
+import type { UICore } from "../ui/UICore";
 import { _registeredRenderFeatures, ownerOf, specNeeded } from "../render/renderFeatures";
 import { DomInput } from "./domInput";
 
@@ -30,14 +32,15 @@ function fakeCanvas(width: number, height: number) {
 let engine: Engine;
 let babylon: NullEngine;
 let scene: Scene;
-let feature: BabylonUIFeature | null = null;
+let feature: BabylonUIFeature<UICore> | null = null;
 const state = { interactive: true, rect: null as null | { x: number; top: number; width: number; height: number } };
 let frameUI: (() => Layer | null) | null;
 let framePreview: (() => Layer | null) | null;
 
-function host(): BabylonUIHost {
+function host(): BabylonUIHost<UICore> {
   return {
     scene,
+    ui: uiDrawProvider,
     texture: async () => new Texture("data:,", scene, { noMipmap: true }),
     viewCamera: () => null,
     interactive: () => state.interactive,
@@ -72,7 +75,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function make(): Promise<BabylonUIFeature> {
+async function make(): Promise<BabylonUIFeature<UICore>> {
   feature = await BabylonUIFeature.create(host());
   await feature.core().ready;
   return feature;

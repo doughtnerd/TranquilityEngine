@@ -7,7 +7,7 @@
 import { LoudnessTargetsDialog } from "./LoudnessTargetsDialog";
 import { NO_TAKE_LOUDNESS, takeLoudnessStep, takeLoudnessText, type TakeLoudness } from "./loudnessTargetsModel";
 import { useEffect, useRef, useState } from "preact/hooks";
-import { InfoTip } from "../../../editor/ui/InfoTip";
+import { InfoTip } from "../../../editor/widgets/InfoTip";
 import { isLabelled, parameterKind } from "../../../engine/audio/parameters";
 import { Checkbox } from "../../components/Checkbox";
 import { formatDb } from "../../../engine/audio/dbText";

@@ -9,7 +9,7 @@ import { _setInputFacade, type GameBehavior } from "../core/Component";
 import type { DataComponentDef } from "../core/data";
 import { defineBuiltinSystem } from "../core/systems";
 import { Storage } from "../platform/Storage";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { ActionEvents, actionSets, type ActionEvent, type ActionEventPhase, type ActionInfo, type ActionSetDef } from "./actions";
 import type { DeviceFamily } from "./controls";
 import { DeviceKind, GamepadState, InputDevice, deviceNodes } from "./deviceEntities";

@@ -10,9 +10,9 @@ import type { LoudnessMeasure } from "../../../engine/audio/loudness/integrated"
 import type { SampleEdits, ValueSource } from "../../../engine/audio/sample/types";
 import type { DetectKind } from "../../../engine/audio/sample/detect/detect";
 import { meterParts } from "../../../engine/audio/meter";
-import { Chip } from "../../../editor/ui/Chip";
-import { ContextMenu, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { KitDialog } from "../../../editor/ui/KitDialog";
+import { Chip } from "../../../editor/widgets/Chip";
+import { ContextMenu, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { KitDialog } from "../../../editor/widgets/KitDialog";
 import { formatTime, TIME_FORMATS, type TimeContext, type TimeFormat } from "../../components/timeRulerModel";
 import { clipAfterGain, isNoteName, NORMALIZE_RANGES, normalizeGain, normalizeGainText, normalizeTargetText, setNormalize, setRoot, setTempo, type SampleEdit } from "./sampleEditing";
 import type { DetectOutcome } from "./sampleDetect";

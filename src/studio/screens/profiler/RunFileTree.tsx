@@ -7,10 +7,10 @@
 // a folder, or onto the "Top level" strip shown while dragging, to move it (touch has Move to… instead). A view over
 // props: the panels wire the actions (`runFileActions.ts`).
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/ui/ContextMenu";
-import { EmptyState } from "../../../editor/ui/EmptyState";
-import { MoveToDialog } from "../../../editor/ui/MoveToDialog";
-import { TreeView, renameRow, type TreeRow } from "../../../editor/ui/TreeView";
+import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/widgets/ContextMenu";
+import { EmptyState } from "../../../editor/widgets/EmptyState";
+import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
+import { TreeView, renameRow, type TreeRow } from "../../../editor/widgets/TreeView";
 import { Icon, type IconName } from "../../components/Icon";
 import "./runFileTree.css";
 import { captureTitle, captureTree, folderTrail, rowMeta, searchCaptures, treeFolders, type CaptureNode } from "./captureTree";

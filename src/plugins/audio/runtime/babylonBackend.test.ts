@@ -101,6 +101,21 @@ describe("BabylonBackend engine", () => {
     expect(backend.masterVolume).toBe(0.25);
   });
 
+  it("clamps master volume to 0..1 as the core does (ADR 0508: a non-finite volume is 1)", async () => {
+    const { backend } = rig();
+    backend.play(req());
+    await flush();
+    backend.masterVolume = 3;
+    expect(backend.masterVolume).toBe(1);
+    expect(engine().volume).toBe(1);
+    backend.masterVolume = -1;
+    expect(backend.masterVolume).toBe(0);
+    expect(engine().volume).toBe(0);
+    backend.masterVolume = Number.NaN;
+    expect(backend.masterVolume).toBe(1);
+    expect(engine().volume).toBe(1);
+  });
+
   it("takes the time from the context", async () => {
     const { backend, context } = rig();
     backend.play(req());
@@ -370,6 +385,26 @@ describe("BabylonBackend sounds", () => {
     expect(sound().volume).toBeCloseTo(1.6);
     v.setVolume(0.1);
     expect(sound().volume).toBeCloseTo(0.2);
+  });
+
+  it("reads fade and stop arguments by the handle's rules (ADR 0508: a non-finite fade target is ignored)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { backend } = rig();
+    const v = backend.play(req())!;
+    await flush();
+    v.fade(0.5, 0);
+    expect(sound().volume).toBeCloseTo(0.5);
+    v.fade(Number.NaN, 0);
+    expect(sound().volume).toBeCloseTo(0.5);
+    v.fade(0.25, Number.POSITIVE_INFINITY);
+    expect(sound().volume).toBeCloseTo(0.25);
+    // An endless stop fade is a stop now (the core's rule), not a ramp that never ends.
+    const rampsBefore = sound().ramps.length;
+    v.stop(Number.POSITIVE_INFINITY);
+    expect(sound().ramps.length).toBe(rampsBefore);
+    expect(sound().stops).toHaveLength(1);
+    expect(sound().disposed).toBe(true);
+    warn.mockRestore();
   });
 
   it("pauses and resumes", async () => {
@@ -960,6 +995,19 @@ describe("BabylonBackend audio.background (A3.4b)", () => {
     page.set(true);
     page.set(false);
     expect(engine().volume).toBe(0);
+  });
+
+  it("mute: an engine first made while the page is hidden starts silent (ADR 0508)", async () => {
+    const page = new Page();
+    const { backend } = rig({ visibility: page });
+    backend.setBackground("mute");
+    backend.masterVolume = 0.5;
+    page.set(true);
+    backend.play(req());
+    await flush();
+    expect(engine().volume).toBe(0);
+    page.set(false);
+    expect(engine().volume).toBe(0.5);
   });
 
   it("pause: mutes, then suspends the context it owns; resumes it when visible", async () => {

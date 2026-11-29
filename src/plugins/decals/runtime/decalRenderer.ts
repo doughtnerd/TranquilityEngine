@@ -15,7 +15,7 @@ import type { DecalBatch, DecalHost, DecalLook } from "../../../engine/render/de
 import type { QuadBatch, QuadBatchHost, QuadMask } from "../../../engine/render/quadBatches";
 import { spriteFrame, type SpriteFrame } from "../../../engine/render/spriteFrame";
 import { Assets } from "../../../engine/scene/Assets";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { splitSpriteRef } from "../../../engine/scene/importSettings";
 import { Decal2D, DecalProjector } from "./components";
 import { decalPoolOf, type PooledDecal } from "./Decals";

@@ -11,7 +11,7 @@
 // Every view loads the first time it shows (ADR 0083), the Scene view's too: its viewport and game view
 // are elements the session owns (`viewportElements`), so the engine starts without the panel.
 import { panels, type PanelContribution } from "../sdk/contributions";
-import { Panel } from "./panel/Panel";
+import { Panel } from "../widgets/panel/Panel";
 import { extensionsOf, lazyExtension, PanelExtensions } from "./panelExtensions";
 
 /** Every built-in panel, in the order they register (the Window menu's and the default layout's order). */

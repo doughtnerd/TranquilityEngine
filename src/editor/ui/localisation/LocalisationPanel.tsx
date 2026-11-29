@@ -26,7 +26,7 @@ import type { EditorProject } from "../../projects";
 import { currentProject, docVersion, openScene, status } from "../../state";
 import { loadSvelteParser, svelteParserLoaded } from "../../uiEdit/svelteText";
 import { fitTargets, unkeyedTextOf, type SizeOf } from "../../uiViewStrings";
-import { Panel, usePanelState } from "../panel/Panel";
+import { Panel, usePanelState } from "../../widgets/panel/Panel";
 import type { EditResult } from "../../sdk/editResult";
 import { exportFiles, importPreviewOf, importWrites } from "./exchangeModel";
 import { ExchangeView, type ExportChoice } from "./ExchangeView";
@@ -42,7 +42,7 @@ import {
 } from "./stringsModel";
 import { StringsView } from "./StringsView";
 import "./localisation.css";
-import { EmptyState } from "../EmptyState";
+import { EmptyState } from "../../widgets/EmptyState";
 
 type Tab = "strings" | "report" | "exchange";
 const TABS: readonly { id: Tab; label: string }[] = [
@@ -85,7 +85,7 @@ async function dismiss(project: EditorProject, id: string): Promise<void> {
 /** The fit check's measurer: the engine's canvas text measuring where there's a canvas, else the UI core's estimate. */
 async function engineMeasure(): Promise<FitMeasure> {
   try {
-    const m = await import("../../../engine/render/babylon/ui");
+    const m = await import("../../../engine/render/babylon/uiText");
     return m.measureText;
   } catch {
     return estimateText;

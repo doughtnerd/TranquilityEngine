@@ -2,8 +2,8 @@
 // memory bound against the budgets (a bar in `var(--danger)` past one: a tripwire, never a failure), the budgets
 // themselves, each package's size and memory, the sounds by size, warnings and problems, and Convert now: the export's
 // audio step for the platform into `.myco/cache/audio/`, with progress, after which the figures are exact. A view over props.
-import { Chip } from "../../../editor/ui/Chip";
-import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
+import { Chip } from "../../../editor/widgets/Chip";
+import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { Icon } from "../../components/Icon";
 import type { AudioBudget } from "../../../engine/audio/encoding/types";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";

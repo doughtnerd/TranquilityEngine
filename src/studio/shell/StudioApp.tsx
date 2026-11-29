@@ -4,15 +4,15 @@
 // slots, the Hear as control (ADR 0351 §6) and the game session (driving take replay, UI pass #1), the status bar, toasts and the shortcut list. A banner says why when the audio core can't run, and one over
 // the Playlists screen offers to migrate a read-only project's old audio events (ADR 0343).
 import { ConfirmDialog } from "../../editor/ui/ConfirmDialog";
-import { KeyboardShortcutsDialog } from "../../editor/ui/KeyboardShortcutsDialog";
-import { UndoToasts } from "../../editor/ui/UndoToast";
+import { KeyboardShortcutsDialog } from "../../editor/widgets/KeyboardShortcutsDialog";
+import { UndoToasts } from "../../editor/widgets/UndoToast";
 import { AboutDialog } from "../../editor/ui/AboutDialog";
 import { NewProjectDialog } from "../../editor/ui/NewProjectDialog";
 import { BiosonicProjectsScreen } from "../start/BiosonicProjectsScreen";
 import { StudioConnectDialog, StudioDebugLinkPrompt, openStudioConnect } from "../debugLink/StudioDebugLink";
 import { studioBuild, studioLink } from "../debugLink/studioLink";
 import type { RecentTake } from "../start/recentTakes";
-import { HistoryIcons, type HistoryIconSet } from "../../editor/ui/HistoryPopover";
+import { HistoryIcons, type HistoryIconSet } from "../../editor/historyPopover";
 import { currentProject } from "../../editor/state";
 import { useEffect, useRef } from "preact/hooks";
 import { Icon } from "../components/Icon";

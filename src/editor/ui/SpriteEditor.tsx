@@ -1,6 +1,6 @@
 import type { FunctionComponent } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { usePanelHistory, type UndoHistory } from "../activeHistory";
+import { usePanelHistory, type UndoHistory } from "../panelHistory";
 import { whyNotSliceName, type SpriteFill, type SpriteSlice } from "../../engine/scene/importSettings";
 import type { SliceSkin, SpriteFlipbook } from "../../engine/animation/sprites/sidecar";
 import { spriteEditorTools, type SpriteEditorChange, type SpriteEditorToolContribution, type SpriteEditorToolProps } from "../sdk/contributions";
@@ -36,7 +36,7 @@ import { PivotRow } from "./ImageImportSettings";
 import { confirmInEditor } from "./ConfirmDialog";
 import "./spriteEditor.css";
 import { eventWindow } from "../windows/dom";
-import { useDraftText } from "./draftText";
+import { useDraftText } from "../widgets/draftText";
 
 /** A slice being edited: `key` tells slices apart while names change; `original` is its name when editing began. */
 interface EditSlice {
