@@ -8,15 +8,18 @@
 // inflate keeps chunks and stops at `uncompressedBytes + 1`; strings and arrays are allocated only after the record's
 // own fields agree with its `len`. `ReaderOptions.onAllocate` reports each allocation the reader sizes, so tests prove
 // none passes the caps.
+import { CaptureError } from "./captureError";
+import { checkKeyframe, decodeKeyframe } from "./keyframeCodec";
+import { readCaptureKeyframe, type CaptureKeyframe } from "./keyframeByName";
+import type { CaptureSnapshot, CaptureSummary } from "./workerProtocol";
 import {
   CAPTURE_DISORDER_SECONDS, CAPTURE_FLAG_COMPRESSED, CAPTURE_FLAG_HAS_INDEX, CAPTURE_FLAG_MAIN_SIDE_ONLY, CAPTURE_FLAG_TRUNCATED,
-  CAPTURE_HEADER_BYTES, CAPTURE_MAX_NAMES, CAPTURE_MAX_UNCOMPRESSED_BYTES, CAPTURE_META_MAX_BYTES, CAPTURE_RECORD_HEAD_BYTES, CaptureError,
-  DEFERRED_STAMP_BYTES, NAME_TABLES, RECORD_FLAG_DEFERRED, RecordType, checkKeyframe, checkStatusPayload, decodeCaptureMeta,
-  decodeEpoch, decodeEvent, decodeGap, decodeIndex, decodeMarker, decodeMixOpRecord, decodeNames, readCaptureHeader,
-  readRecordHead, CAPTURE_KEYFRAME_INTERVAL_MS, decodeKeyframe, readCaptureKeyframe, type CaptureKeyframe,
-  type CaptureHeader, type CaptureMeta, type CaptureSnapshot, type CaptureSummary, type EpochPayload, type EventPayload,
-  type GapPayload, type IndexPayload, type MarkerPayload, type MixOpPayload, type NameTable,
-  type NamesPayload, type RecordHead, CAPTURE_FLAG_TAKE, TAKE_MAX_UNCOMPRESSED_BYTES, decodeRequestRecord, isTakeRecordType,
+  CAPTURE_HEADER_BYTES, CAPTURE_MAX_NAMES, CAPTURE_MAX_UNCOMPRESSED_BYTES, CAPTURE_META_MAX_BYTES, CAPTURE_RECORD_HEAD_BYTES,
+  DEFERRED_STAMP_BYTES, NAME_TABLES, RECORD_FLAG_DEFERRED, RecordType, checkStatusPayload, decodeCaptureMeta, decodeEpoch,
+  decodeEvent, decodeGap, decodeIndex, decodeMarker, decodeMixOpRecord, decodeNames, readCaptureHeader, readRecordHead,
+  CAPTURE_KEYFRAME_INTERVAL_MS, type CaptureHeader, type CaptureMeta, type EpochPayload, type EventPayload, type GapPayload,
+  type IndexPayload, type MarkerPayload, type MixOpPayload, type NameTable, type NamesPayload, type RecordHead, CAPTURE_FLAG_TAKE,
+  TAKE_MAX_UNCOMPRESSED_BYTES, decodeRequestRecord, isTakeRecordType,
 } from "./format";
 import { isTakeExtensionType, type TakeExtensionRecord } from "../../../../engine/audio/take/extensions";
 import type { TakeRecord } from "../../../../engine/audio/take/records";
@@ -27,12 +30,15 @@ import type { CaptureNameEntry, CaptureNameLog } from "./names";
 
 // The Profiler's vocabulary (ADR 0227): what the reader and its Worker answer is importable from here, so the editor's
 // views depend on the reader and never on the binary layout (`format.ts`, `wire.generated.ts`).
-export { CAPTURE_ERROR_CODES, CaptureError } from "./format";
+export { CAPTURE_ERROR_CODES, CaptureError } from "./captureError";
+export type { CaptureMusicState, CaptureVoiceState } from "./keyframeLayout";
+export type { CaptureErrorCode, CaptureErrorInfo } from "./captureError";
+export type { CaptureReplayOf } from "./format";
 export type {
-  CaptureErrorCode, CaptureErrorInfo, CaptureLoudnessColumns, CaptureLoudnessGap, CaptureLoudnessMark, CaptureLoudnessTarget, CaptureLoudnessValues,
   CaptureKeyframe, CaptureKeyframeBus, CaptureKeyframeEvent, CaptureKeyframeMetered, CaptureKeyframeMix, CaptureKeyframeMusic,
-  CaptureKeyframeVoice, CaptureLane, CaptureMusicState, CaptureVoiceState,
-} from "./format";
+  CaptureKeyframeVoice, CaptureLane,
+} from "./keyframeByName";
+export type { CaptureLoudnessColumns, CaptureLoudnessGap, CaptureLoudnessMark, CaptureLoudnessTarget, CaptureLoudnessValues } from "./workerProtocol";
 export type { CaptureEvent, CaptureEventCause, CaptureEventType } from "./events";
 export { CaptureNames, captureNames, type CaptureNameEntry, type CaptureNameLog } from "./names";
 export { reasonText, type CaptureReason, type CaptureVoiceReason } from "./reasons";

@@ -4,8 +4,7 @@
 // the timeline names things ("Skid · brake_skid", "Loop 2", "Engine volume curve"). Pure.
 import type { Automation, SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { clipLoops } from "./clipGeometry";
-import type { SourceOf } from "./sequenceModel";
-import { clipName } from "./TimelineClip";
+import { clipName, type SourceOf } from "./sequenceModel";
 import { loopName } from "./timelineOverlays";
 
 /** Parameter name → the uses, in timeline order. */

@@ -22,6 +22,7 @@ import type { UIImageFit } from "./draw/contract";
 import { _addMediaPlayer, _removeMediaPlayer, AudioSourceMedia, makeVideoSource, UIMediaPlayer, type UIMediaEvent, type UIMediaEventType, type UIMediaFields, type UIMediaSource } from "./media";
 // Keyboard and gamepad navigation (ADR 0340) comes with the components: `engine.UIActions`, the `ui` context and `engine.UINavigation`.
 import "./navigation";
+import { ALIGN_CONTENT, ALIGN_ITEMS, ALIGN_SELF, FLEX_DIRECTIONS, FLEX_WRAPS, JUSTIFY_CONTENT } from "./layoutKeywords";
 
 /** A length in UI pixels (a number or `"120"`), a percentage of the parent (`"50%"`), or `"auto"`. */
 export type UILength = number | string;
@@ -95,11 +96,6 @@ export type UIDirection = "ltr" | "rtl";
 const SNAP_ALIGN = ["none", "start", "end", "center"];
 
 const OVERFLOW = ["visible", "hidden", "auto", "scroll"];
-const FLEX_DIRECTIONS = ["row", "column", "row-reverse", "column-reverse"];
-const JUSTIFY = ["flex-start", "center", "flex-end", "space-between", "space-around", "space-evenly"];
-const ALIGN = ["flex-start", "center", "flex-end", "stretch", "baseline"];
-// 0422 wave 1: layout
-const ALIGN_CONTENT = ["flex-start", "center", "flex-end", "stretch", "space-between", "space-around", "space-evenly"];
 
 /** Releases what the render backend built for a removed UI component (its layout node and drawing). */
 abstract class UIComponent extends Component {
@@ -148,8 +144,8 @@ export class UICanvas extends UIComponent {
 abstract class UIElement extends UIComponent {
   /** How this element lays out its children. */
   @field(String, { choices: FLEX_DIRECTIONS }) flexDirection: UIFlexDirection = "row";
-  @field(String, { choices: JUSTIFY }) justifyContent: UIJustify = "flex-start";
-  @field(String, { choices: ALIGN }) alignItems: UIAlign = "stretch";
+  @field(String, { choices: JUSTIFY_CONTENT }) justifyContent: UIJustify = "flex-start";
+  @field(String, { choices: ALIGN_ITEMS }) alignItems: UIAlign = "stretch";
   /** Space between children. */
   @field(Number) gap = 0;
   /** Space inside the element, on every side. */
@@ -220,9 +216,9 @@ abstract class UIElement extends UIComponent {
   @field(String) maxWidth: UILength = "none";
   @field(String) maxHeight: UILength = "none";
   /** Whether children that don't fit on one line wrap onto more (`wrap-reverse`: new lines go before the first). */
-  @field(String, { choices: ["nowrap", "wrap", "wrap-reverse"] }) flexWrap: UIFlexWrap = "nowrap";
+  @field(String, { choices: FLEX_WRAPS }) flexWrap: UIFlexWrap = "nowrap";
   /** This element's alignment across its parent's direction; `auto` takes the parent's `alignItems`. */
-  @field(String, { choices: ["auto", ...ALIGN] }) alignSelf: UIAlignSelf = "auto";
+  @field(String, { choices: ALIGN_SELF }) alignSelf: UIAlignSelf = "auto";
   /** How wrapped lines share the space across the direction (only with `flexWrap`). */
   @field(String, { choices: ALIGN_CONTENT }) alignContent: UIAlignContent = "stretch";
   /**

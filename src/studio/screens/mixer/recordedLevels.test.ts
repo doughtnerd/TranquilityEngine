@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { CaptureKeyframeBus } from "../../../plugins/audio/runtime/capture/format";
+import type { CaptureKeyframeBus } from "../../../plugins/audio/runtime/capture/keyframeByName";
 import { recordedBusReading, type RecordedMoment } from "./recordedLevels";
 
 const lane = (value: number) => ({ value, target: value });

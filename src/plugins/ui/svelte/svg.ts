@@ -6,6 +6,7 @@
 import { UISvg } from "../../../engine/ui/components";
 import { applyAffine, invert, multiply } from "../../../engine/ui/transform2d";
 import { distanceToOutline, flattenPath, insideFill, parseSvgTransform, shapePath, SVG_GEOMETRY_TAGS, viewBoxMap } from "../../../engine/ui/svg/svgGeometry";
+import { inlineDeclarations } from "../../../engine/ui/document/inlineStyle";
 import { cssText } from "./hostAttributes";
 import { escapeAttr, escapeText, NAMESPACE_SVG } from "./htmlRules";
 import { svgRootOf, UIRenderElement, UIRenderFragment, UIRenderText, type UINode, type UIParent } from "./nodes";
@@ -70,10 +71,7 @@ interface SvgPaint {
 function svgProp(n: UIRenderElement, name: string): string | null {
   const style = n.getAttribute("style");
   if (style) {
-    for (const decl of style.split(";")) {
-      const i = decl.indexOf(":");
-      if (i > 0 && decl.slice(0, i).trim() === name) return decl.slice(i + 1).trim();
-    }
+    for (const decl of inlineDeclarations(style)) if (decl.name === name) return decl.value;
   }
   return n._svgAnim?.[name] ?? n.getAttribute(name);
 }

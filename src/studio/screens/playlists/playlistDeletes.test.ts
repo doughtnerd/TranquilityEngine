@@ -10,7 +10,8 @@ import { emptyPlaylist, formatPlaylist } from "../../../engine/audio/playlist/fo
 import type { PlaylistAsset } from "../../../engine/audio/playlist/types";
 import { registerStudioAssetKinds } from "../../../plugins/audio/editor/studioAssets";
 import { toasts } from "../../shell/studioServices";
-import { askDeleteFolder, confirmDelete, deleteFolderKeepingContents, deletingFolder, loadPlaylist } from "./playlistsScreen";
+import { askDeleteFolder, confirmDelete, deleteFolderKeepingContents, deletingFolder } from "./playlistFiles";
+import { loadPlaylist } from "./playlistsScreen";
 import { planDelete } from "./structureEdits";
 
 const plugin: EditorPlugin = { manifest: { name: "studio-playlist-deletes-test", version: "1.0.0" } as EditorPlugin["manifest"], activate: registerStudioAssetKinds };

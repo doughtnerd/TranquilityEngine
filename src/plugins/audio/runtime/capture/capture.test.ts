@@ -15,8 +15,10 @@ import { setAudioBackend } from "../backend";
 import { NULL_PROFILE_SINK } from "../mix/profileSink";
 import { makeFakeBackend, type FakeBackend } from "../testing";
 import { captureDebug, captureFileBytes, captureLiveHost, releaseCapture, setCaptureProject, setCaptureReplayOf, type CaptureLiveHost } from "./capture";
+import { assembleCapture } from "./assemble";
 import {
-  CAPTURE_FLAG_COMPRESSED, CAPTURE_FLAG_MAIN_SIDE_ONLY, CAPTURE_MARKER_MAX_BYTES, EpochReason, GapReason, MixOpOrigin, RecordType, assembleCapture, readCaptureHeader,
+  CAPTURE_FLAG_COMPRESSED, CAPTURE_FLAG_MAIN_SIDE_ONLY, CAPTURE_MARKER_MAX_BYTES, EpochReason, GapReason, MixOpOrigin, RecordType,
+  readCaptureHeader,
 } from "./format";
 import { withMixOpOrigin } from "./mixOpOrigin";
 import { CaptureNames } from "./names";

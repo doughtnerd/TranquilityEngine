@@ -1,15 +1,13 @@
 // The Languages tab's model (ADR 0354 §1, §2, §9): who may edit `project.json`'s `languages` (the editor owns the file;
 // the Studio edits the section only while no editor holds the project lock, else shows it read-only with "Edit in the
-// editor"), the section's edits — add and remove a language (a regional code pre-fills its parent as fallback), name,
-// ship, reference, default, fallback chains — and `audio.json`'s `localisation` settings (roots, loudness, duration
-// tolerance, what a missing line does), each refused or next (0313). And the per-user preview language. Pure.
+// editor"; the section's edits are the editor's own, `editor/ui/settings/languageEdits.ts`, so both apps keep one set of rules),
+// `audio.json`'s `localisation` settings (roots, loudness, duration tolerance, what a missing line does), each refused
+// or next (0313), and the per-user preview language. Pure.
 import { AUDIO_LOCALISATION_LIMITS, defaultAudioLocalisation } from "../../../engine/audio/localisation/format";
 import type { AudioLocalisation } from "../../../engine/audio/localisation/types";
 import type { AudioProject } from "../../../engine/audio/project/types";
-import {
-  canonicalLanguageCode, cleanFolder, LANGUAGE_LIMITS, languageDef, languageOf, type LanguageDef, type LanguageSettings,
-} from "../../../engine/localisation/languages";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import { cleanFolder, languageOf, type LanguageSettings } from "../../../engine/localisation/languages";
+import { refuse, type EditResult } from "../../../editor/sdk/editResult";
 
 // --- the lock rule -------------------------------------------------------------------------------------------------------
 
@@ -32,111 +30,6 @@ export function languagesAccess(f: AccessFacts): LanguagesAccess {
   if (f.editorLock === "unknown") return { editable: false, reason: "Checking whether the editor has this project open…", editInEditor: false };
   return { editable: true };
 }
-
-// --- language edits ------------------------------------------------------------------------------------------------------
-
-const refuse = (refused: string) => ({ refused });
-
-const replaceRow = (s: LanguageSettings, code: string, change: (l: LanguageDef) => LanguageDef): EditResult<LanguageSettings> => {
-  const def = languageOf(s, code);
-  if (!def) return refuse(`"${code}" isn't a project language`);
-  return { next: { ...s, list: s.list.map((l) => (l === def ? change(l) : l)) } };
-};
-
-/**
- * Add a language. The code must be a BCP 47 tag not listed yet (case doesn't make a new language: codes are folder
- * names); a regional code whose parent is listed (`fr-CA` with `fr`) falls back to it.
- */
-export function addLanguage(s: LanguageSettings, rawCode: string, name = ""): EditResult<LanguageSettings> {
-  const code = canonicalLanguageCode(rawCode.trim());
-  if (code === null) return refuse(`"${rawCode}" isn't a language tag such as "fr" or "pt-BR"`);
-  if (languageOf(s, code)) return refuse(`${code} is already a project language`);
-  if (s.list.length >= LANGUAGE_LIMITS.languages) return refuse(`a project has at most ${LANGUAGE_LIMITS.languages} languages`);
-  const def = languageDef(code, name.trim().slice(0, LANGUAGE_LIMITS.name) || displayName(code));
-  const parent = code.split("-").slice(0, -1).join("-");
-  if (parent && languageOf(s, parent)) def.fallback = [languageOf(s, parent)!.code];
-  return { next: { ...s, list: [...s.list, def] } };
-}
-
-/** A language's name in itself where the platform knows it ("Français (Canada)"), else the code. */
-export function displayName(code: string): string {
-  try {
-    const n = new Intl.DisplayNames([code], { type: "language" }).of(code);
-    return n ? n.charAt(0).toLocaleUpperCase(code) + n.slice(1) : code;
-  } catch {
-    return code;
-  }
-}
-
-/** Remove a language (not the reference or the default); fallbacks naming it lose it. */
-export function removeLanguage(s: LanguageSettings, code: string): EditResult<LanguageSettings> {
-  const def = languageOf(s, code);
-  if (!def) return refuse(`"${code}" isn't a project language`);
-  if (def.code === s.reference) return refuse(`${def.code} is the reference language: choose another first`);
-  if (def.code === s.default) return refuse(`${def.code} is the start language: choose another first`);
-  const list = s.list.filter((l) => l !== def).map((l) => (l.fallback.includes(def.code) ? { ...l, fallback: l.fallback.filter((c) => c !== def.code) } : l));
-  const fallback = s.fallback.filter((c) => c !== def.code);
-  return { next: { ...s, list, fallback: fallback.length ? fallback : [s.reference] } };
-}
-
-export function renameLanguage(s: LanguageSettings, code: string, name: string): EditResult<LanguageSettings> {
-  const n = name.trim();
-  if (n === "") return refuse("a language needs a name");
-  if (n.length > LANGUAGE_LIMITS.name) return refuse(`a name has at most ${LANGUAGE_LIMITS.name} characters`);
-  return replaceRow(s, code, (l) => ({ ...l, name: n }));
-}
-
-/** Ship a language or keep it out of exports (work in progress); the last shipped language stays shipped. */
-export function setShip(s: LanguageSettings, code: string, ship: boolean): EditResult<LanguageSettings> {
-  if (!ship && s.list.filter((l) => l.ship).length === 1 && languageOf(s, code)?.ship) return refuse("at least one language must ship");
-  return replaceRow(s, code, (l) => ({ ...l, ship }));
-}
-
-export function setReference(s: LanguageSettings, code: string): EditResult<LanguageSettings> {
-  const def = languageOf(s, code);
-  if (!def) return refuse(`"${code}" isn't a project language`);
-  // The project chain follows the reference when it was the default chain.
-  const fallback = s.fallback.length === 1 && s.fallback[0] === s.reference ? [def.code] : s.fallback;
-  return { next: { ...s, reference: def.code, fallback } };
-}
-
-export function setDefault(s: LanguageSettings, code: string): EditResult<LanguageSettings> {
-  const def = languageOf(s, code);
-  if (!def) return refuse(`"${code}" isn't a project language`);
-  return { next: { ...s, default: def.code } };
-}
-
-/** A fallback list from typed codes: listed, not `self`, each once. */
-function chainOf(s: LanguageSettings, codes: readonly string[], self: string | null): EditResult<string[]> {
-  const out: string[] = [];
-  for (const raw of codes) {
-    const def = languageOf(s, raw.trim());
-    if (!def) return refuse(`"${raw.trim()}" isn't a project language`);
-    if (def.code === self) return refuse("a language can't fall back to itself");
-    if (!out.includes(def.code)) out.push(def.code);
-  }
-  if (out.length > LANGUAGE_LIMITS.fallback) return refuse(`a chain has at most ${LANGUAGE_LIMITS.fallback} languages`);
-  return { next: out };
-}
-
-/** A language's own fallback list (tried before the project's). */
-export function setLanguageFallback(s: LanguageSettings, code: string, codes: readonly string[]): EditResult<LanguageSettings> {
-  const def = languageOf(s, code);
-  if (!def) return refuse(`"${code}" isn't a project language`);
-  const chain = chainOf(s, codes, def.code);
-  if ("refused" in chain) return chain;
-  return replaceRow(s, code, (l) => ({ ...l, fallback: chain.next }));
-}
-
-/** The chain every language ends with. */
-export function setProjectFallback(s: LanguageSettings, codes: readonly string[]): EditResult<LanguageSettings> {
-  const chain = chainOf(s, codes, null);
-  if ("refused" in chain) return chain;
-  return { next: { ...s, fallback: chain.next } };
-}
-
-/** Typed codes ("fr, en") as a list. */
-export const codesOf = (text: string): string[] => text.split(/[\s,]+/).filter(Boolean);
 
 // --- audio.json localisation ---------------------------------------------------------------------------------------------
 

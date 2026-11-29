@@ -1,7 +1,8 @@
 // ADR 0171/0172 (Pf1; api-and-models §7, architecture §4.3, §9): the profiler's series over real captures read through
 // `CaptureSource` (the Worker's handler run in process) with `capture/testSupport.ts` records. Pure: no clock, no DOM.
 import { describe, expect, it } from "vitest";
-import { RecordType, assembleCapture, encodeRecords, type CaptureRecordInit } from "../../runtime/capture/format";
+import { assembleCapture, encodeRecords, type CaptureRecordInit } from "../../runtime/capture/assemble";
+import { RecordType } from "../../runtime/capture/format";
 import type { StatusBlock } from "../../runtime/wire.generated";
 import { SAMPLE_HEADER, SAMPLE_META, SAMPLE_RATE, keyframeBytesPlaceholder, statusBytesWith } from "../../runtime/capture/testSupport";
 import { createCaptureWorkerHandler, type CaptureRequest, type CaptureResponse } from "../../runtime/capture/worker";

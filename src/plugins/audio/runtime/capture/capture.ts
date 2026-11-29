@@ -74,7 +74,7 @@ export interface AudioCapture {
   start(): Promise<void>;
   /** End the caller's hold. The ring keeps recording while the Profiler panel is open (one ring, shared). */
   stop(): void;
-  /** A timeline marker at the current frame, cut to `CAPTURE_MARK_BYTES` (120) UTF-8 bytes. No-op while no ring runs. */
+  /** A timeline marker at the current frame, cut to `CAPTURE_MARKER_MAX_BYTES` (120) UTF-8 bytes. No-op while no ring runs. */
   mark(text: string): void;
   /** Compress and save the take; resolves with the web file name or the app-data path. Rejects with "nothing recorded: call Audio.capture.start() first" when there is no take. */
   save(name?: string): Promise<string>;
@@ -131,7 +131,7 @@ export interface CaptureLiveRecording {
   /** The ring's 96 B header plus raw META with no records (`assembleCapture(header, meta, [])`). */
   head(): Uint8Array;
   /** `Recorder.startLive`: posts `open`, the take's sealed segments, then each segment as it seals. */
-  startLive(opts: { post(request: import("./format").CaptureWorkerRequest, transfer: Transferable[]): void; head: Uint8Array; id: number }): void;
+  startLive(opts: { post(request: import("./workerProtocol").CaptureWorkerRequest, transfer: Transferable[]): void; head: Uint8Array; id: number }): void;
   stopLive(): void;
   /** A segment the ring evicted before it was posted ended the feed. */
   readonly liveLost: boolean;

@@ -13,7 +13,8 @@
 // - A selection is a template location; an edit that moves the selected element selects it where it went.
 import type { UIHostElement } from "../engine/ui/host/UIHost";
 import { getFields, type FieldInfo } from "../engine/core/registry";
-import { camelCase, convertValue } from "../engine/ui/document/cascade";
+import { convertValue } from "../engine/ui/document/fieldValues";
+import { camelCase, kebabCase as kebab } from "../engine/ui/document/propertyNames";
 import { isStringKey } from "../engine/localisation/strings/format";
 import { WriteFiles, type FileWrite } from "./document";
 import { errorStatus } from "./messages";
@@ -21,7 +22,7 @@ import { status, type OpenScene } from "./state";
 import { beginEditStep, editableNow, whyNotEdit } from "./editGate";
 import { selectUIElement } from "./inspectorTarget";
 import type { UndoStep } from "./undoStep";
-import { cssValue, kebab } from "./uiFieldSources";
+import { cssValue } from "./uiFieldSources";
 import { localisableParts, type LocalisablePart } from "./uiEdit/svelteStrings";
 import {
   addNamedImport,

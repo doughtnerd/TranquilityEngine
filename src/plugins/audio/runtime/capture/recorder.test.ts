@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { CoreLink, type LinkPort } from "../core/context";
 import { Kind, type StatusBlock } from "../wire.generated";
-import { CAPTURE_RECORD_HEAD_BYTES, EpochReason, GapReason, RecordType, decodeEpoch, decodeGap, decodeKeyframe, encodeKeyframe, keyframeBytes, type GapPayload, type KeyframePayload, type MarkerPayload } from "./format";
+import { decodeKeyframe, encodeKeyframe, keyframeBytes, type KeyframePayload } from "./keyframeCodec";
+import { CAPTURE_RECORD_HEAD_BYTES, EpochReason, GapReason, RecordType, decodeEpoch, decodeGap, type GapPayload, type MarkerPayload } from "./format";
 import { decodeRecordAt, openLiveCapture, type CaptureContents } from "./reader";
 import { Recorder, createRecorder, type EpochContext, type RecorderOptions } from "./recorder";
 import { KEYFRAME_INDEX_SLOTS, RING_PRESET_BYTES, RecorderRing, ringBytesFor, type RingPreset } from "./ring";

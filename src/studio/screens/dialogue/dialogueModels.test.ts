@@ -16,8 +16,9 @@ import { csvRecords, formatCsv, parseCsv } from "./csv";
 import { findLine } from "./dialogueData";
 import { FIXTURE_LANGUAGES, fixtureData, fixtureStrings, fixtureTable, FR_PATH, INTRO_01_TEXT, STRINGS_PATH, TABLE_PATH } from "./dialogueFixture";
 import {
-  addLanguage, codesOf, languagesAccess, previewLanguageOf, removeLanguage, setLanguageFallback, setReference, setRoots, setShip, setTolerance,
-} from "./languagesModel";
+  addLanguage, codesOf, removeLanguage, setDefault, setLanguageFallback, setReference, setShip,
+} from "../../../editor/ui/settings/languageEdits";
+import { languagesAccess, previewLanguageOf, setRoots, setTolerance } from "./languagesModel";
 import {
   addLine, ALL_LINES, deleteLine, duplicateLine, filterFromId, filterId, filterOptions, filterRows, lineRows, renameLine, setCooldown, setNotes, setOnce, setSpeaker,
   setSubtitled, setTags, textEdit, usedKeys,
@@ -286,8 +287,18 @@ describe("languages", () => {
     expect(next(removeLanguage(s, "fr")).list.find((l) => l.code === "fr-CA")?.fallback).toEqual([]);
     expect(setLanguageFallback(s, "fr-CA", ["fr-CA"])).toEqual({ refused: "a language can't fall back to itself" });
     expect(next(setLanguageFallback(s, "de", codesOf("fr, en"))).list[3].fallback).toEqual(["fr", "en"]);
-    expect(next(setReference(s, "fr"))).toMatchObject({ reference: "fr", fallback: ["fr"] });
+    expect(next(setReference(s, "fr", 0))).toMatchObject({ reference: "fr", fallback: ["fr"] });
     expect(setShip(parseLanguages({ list: [{ code: "en" }, { code: "de", ship: false }] }).languages, "en", false)).toEqual({ refused: "at least one language must ship" });
+  });
+
+  it("keep the editor's rules: a shipped start language, one shipped language left, the reference fixed while tables use it", () => {
+    // The Studio's own copy of these edits had drifted from the editor's and allowed all four.
+    const s = parseLanguages({ list: [{ code: "en" }, { code: "fr" }, { code: "de", ship: false }], reference: "en", default: "fr" }).languages;
+    expect(setShip(s, "fr", false)).toEqual({ refused: "the start language must ship: choose another start language first" });
+    expect(setDefault(s, "de")).toEqual({ refused: "de doesn't ship, so it can't be the start language" });
+    expect(setReference(s, "fr", 2)).toMatchObject({ refused: expect.stringContaining("2 string tables are written in en") });
+    const oneShipped = parseLanguages({ list: [{ code: "en", ship: false }, { code: "fr" }], reference: "en", default: "en" }).languages;
+    expect(removeLanguage(oneShipped, "fr")).toEqual({ refused: "at least one language must ship" });
   });
 
   it("edit the localisation settings and resolve the preview language", () => {

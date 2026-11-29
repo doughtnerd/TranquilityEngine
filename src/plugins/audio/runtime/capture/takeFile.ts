@@ -8,7 +8,8 @@ import type { TakeExtensionRecord } from "../../../../engine/audio/take/extensio
 import { TakeAssembler } from "../../../../engine/audio/take/assembler";
 import type { Take } from "../../../../engine/audio/take/reader";
 import type { TakeRecord } from "../../../../engine/audio/take/records";
-import { CAPTURE_FLAG_TAKE, CaptureError, readCaptureHeader } from "./format";
+import { CaptureError } from "./captureError";
+import { CAPTURE_FLAG_TAKE, readCaptureHeader } from "./format";
 import { openCapture, type CaptureContents, type ReaderOptions } from "./reader";
 
 /** An opened take: the replay's view and the profile (the capture reader's contents of the same file). */

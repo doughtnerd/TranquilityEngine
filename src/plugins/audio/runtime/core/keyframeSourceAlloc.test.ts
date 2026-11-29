@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Mixer } from "../../../../engine/audio/mixer";
 import { defaultAudioSettings } from "../../../../engine/audio/settings";
-import { readCaptureKeyframe } from "../capture/format";
+import { readCaptureKeyframe } from "../capture/keyframeByName";
 import { NO_NAME } from "../capture/keyframeLayout";
 import { LOUD_OUTPUT_TAP } from "../wire.generated";
 import { KeyframeSource, type KeyframeHost, type KeyframeNameId } from "./keyframeSource";

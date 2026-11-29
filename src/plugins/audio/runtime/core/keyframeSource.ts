@@ -20,10 +20,10 @@
 // and the per-event voice counts are reused, and there are no per-keyframe Sets, closures or `?? []` fallbacks: the recorder
 // asks for allocation-free sources.
 //
-// **Chunk boundary.** The recorder chunk (`capture/format.ts`) is lazy and this file is in every game that uses the core, so it
+// **Chunk boundary.** The recorder chunk (`capture/keyframeCodec.ts`, `capture/format.ts`) is lazy and this file is in every game that uses the core, so it
 // imports the keyframe types only from there; the row layout (caps, codes, flag bits, quantising) is `capture/keyframeLayout.ts`
 // (ADR 0230), which the reader decodes with too.
-import type { KeyframeBus, KeyframeMetered, KeyframeVoice } from "../capture/format";
+import type { KeyframeBus, KeyframeMetered, KeyframeVoice } from "../capture/keyframeCodec";
 import type { BackendKeyframe } from "../backend";
 import {
   KEYFRAME_BUS_LANES, KEYFRAME_MAX_BUSES, KEYFRAME_MAX_METERED, KEYFRAME_MAX_VOICES, KEYFRAME_PITCH_ONE,

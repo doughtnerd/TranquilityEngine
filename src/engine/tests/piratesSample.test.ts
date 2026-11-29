@@ -172,7 +172,10 @@ describe("the King of Pirates sample", () => {
     const menu = engine._world("Menu")!;
     await stepUntil(engine, () => Lobby.state === "lobby", "the menu's lobby");
     // Practice, as the player would click it.
-    await click(menu, at(uiOf(menu._componentsOfType(Menu)[0]), "#practice").as(UIButton));
+    // The view mounts asynchronously (its component and the cascade load), and the lobby can open first under load.
+    const menuUI = uiOf(menu._componentsOfType(Menu)[0]);
+    await menuUI.ready;
+    await click(menu, at(menuUI, "#practice").as(UIButton));
     await stepUntil(engine, () => Lobby.state === "match", "the practice match");
     expect(Lobby.room).toMatchObject({ name: "Practice", public: false, settings: { arena: "bay", ships: "6", length: "300" } });
     const server = engine._world("Match 1")!, client = engine._world("Match 1 Client")!;
@@ -445,7 +448,10 @@ describe("the King of Pirates sample", () => {
     engines.push(engine);
     const menu = engine._world("Menu")!;
     await stepUntil(engine, () => Lobby.state === "lobby", "the menu's lobby");
-    await click(menu, at(uiOf(menu._componentsOfType(Menu)[0]), "#practice").as(UIButton));
+    // The view mounts asynchronously (its component and the cascade load), and the lobby can open first under load.
+    const menuUI = uiOf(menu._componentsOfType(Menu)[0]);
+    await menuUI.ready;
+    await click(menu, at(menuUI, "#practice").as(UIButton));
     await stepUntil(engine, () => Lobby.state === "match", "the practice match");
     const server = engine._world("Match 1")!, client = engine._world("Match 1 Client")!;
     await stepUntil(engine, () => shipsIn(server).some((s) => !s.data.bot) && client._componentsOfType(Hud).length > 0, "the player's ship and the HUD", 1200);

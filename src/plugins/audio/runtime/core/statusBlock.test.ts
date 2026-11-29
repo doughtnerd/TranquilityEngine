@@ -20,7 +20,8 @@ import {
   type StatusBlock,
   type StatusHeaderField,
 } from "../wire.generated";
-import { RecordType, assembleCapture } from "../capture/format";
+import { assembleCapture } from "../capture/assemble";
+import { RecordType } from "../capture/format";
 import { CaptureTimeIndex, STATUS_COLUMNS, openCapture, rangeCapture } from "../capture/reader";
 import { SAMPLE_HEADER, SAMPLE_META, SAMPLE_RATE, sampleRecords } from "../capture/testSupport";
 import { StatusMirror } from "./mirror";

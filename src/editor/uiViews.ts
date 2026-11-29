@@ -25,7 +25,8 @@ import { pathKey } from "./document";
 import { selectedUIElement } from "./state";
 import { editorTextFiles } from "./textFiles";
 import { elementAtLocation, lineColumnAt, loadSvelteParser, normalizeSelector, parseSvelte, styleDeclarations, svelteParserLoaded, SvelteEditError, type SvelteElement, type SvelteSource } from "./uiEdit/svelteText";
-import { formatValue, kebab, type FieldOrigin, type FieldSourceRow, type NodeLookup } from "./uiFieldSources";
+import { formatValue, type FieldOrigin, type FieldSourceRow, type NodeLookup } from "./uiFieldSources";
+import { kebabCase as kebab } from "../engine/ui/document/propertyNames";
 
 // --- Refs and keys ------------------------------------------------------------------------------
 

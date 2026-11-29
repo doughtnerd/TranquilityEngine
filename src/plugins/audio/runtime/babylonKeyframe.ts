@@ -4,7 +4,7 @@
 // the fallback's own, built fresh per call (a keyframe is once a second, and the fallback is best effort).
 import type { Mixer } from "../../../engine/audio/mixer";
 import type { BackendKeyframe } from "./backend";
-import type { KeyframeBus, KeyframeVoice } from "./capture/format";
+import type { KeyframeBus, KeyframeVoice } from "./capture/keyframeCodec";
 import { KEYFRAME_BUS_LANES, KEYFRAME_MAX_BUSES, KEYFRAME_MAX_VOICES, NO_NAME, keyframeAudibility, keyframePitch } from "./capture/keyframeLayout";
 import { writeKeyframeBusLanes } from "./mix/keyframeBus";
 

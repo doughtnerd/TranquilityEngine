@@ -10,11 +10,12 @@ import { mixer } from "../../../../engine/audio/mixer";
 import type { AudioHost } from "../core/context";
 import { makeFakeBackend, type FakeBackend } from "../testing";
 import { captureDebug, captureLiveHost, capturePlayStopped, releaseCapture } from "./capture";
-import { EventKind, RecordType, decodeKeyframe, type KeyframePayload } from "./format";
+import { decodeKeyframe, type KeyframePayload } from "./keyframeCodec";
+import { EventKind, RecordType } from "./format";
 import { decodeRecordAt, openCapture, openLiveCapture, type CaptureContents } from "./reader";
 import { defaultSaveEnv, type SaveEnv } from "./save";
 import { SAMPLE_HEADER, SAMPLE_META, statusBytes, type CaptureChunkControl } from "./testSupport";
-import { assembleCapture } from "./format";
+import { assembleCapture } from "./assemble";
 
 /** The recorder and save chunks are the real ones, wrapped: a 4 MiB ring, each save through the rig's fakes. */
 const chunk = vi.hoisted((): CaptureChunkControl => ({ options: {}, recorders: [], saveEnv: null }));

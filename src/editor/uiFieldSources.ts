@@ -46,9 +46,6 @@ export interface FieldSourceRow {
   readonly origin: FieldOrigin;
 }
 
-/** `backgroundColor` → `background-color`. */
-export const kebab = (field: string) => field.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
-
 const hex2 = (v: number) =>
   Math.round(Math.max(0, Math.min(1, v)) * 255)
     .toString(16)

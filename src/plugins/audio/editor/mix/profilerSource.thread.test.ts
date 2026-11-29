@@ -11,7 +11,8 @@ import { Worker } from "node:worker_threads";
 import { deflateRawSync } from "node:zlib";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CaptureSource, type CaptureWorkerLike } from "./profilerSource";
-import { CAPTURE_FLAG_COMPRESSED, CAPTURE_HEADER_BYTES, CaptureError } from "../../runtime/capture/format";
+import { CaptureError } from "../../runtime/capture/captureError";
+import { CAPTURE_FLAG_COMPRESSED, CAPTURE_HEADER_BYTES } from "../../runtime/capture/format";
 import { longCapture, sampleCapture } from "../../runtime/capture/testSupport";
 import type { CaptureResponse } from "../../runtime/capture/worker";
 

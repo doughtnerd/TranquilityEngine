@@ -2,7 +2,8 @@
  * World handles (ADR 0032): the only cross-World API. A handle controls a World's lifetime and
  * setup (scenes, systems, pausing) but never exposes its nodes, so Worlds stay isolated.
  */
-import { connectWorld, connectWorlds, listenWorld, netSession } from "../net/session";
+import { connectWorld, connectWorlds, listenWorld } from "../net/links";
+import { netSession } from "../net/session";
 import { SceneManager } from "../scene/SceneManager";
 import { World } from "../core/World";
 import type { WorldHandle, WorldTag } from "../core/worlds";

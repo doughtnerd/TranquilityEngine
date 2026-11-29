@@ -4,12 +4,13 @@ import { describe, expect, it } from "vitest";
 import { MIX_OP_NAMES, OP_CLASSES } from "../../../../engine/audio/mixOps";
 import { CORE_ABI_MAJOR } from "../worklet/coreDriver";
 import { CORE_ABI_VERSION, SCHEMA_HASH } from "../wire.generated";
+import { CaptureError, type CaptureErrorCode } from "./captureError";
+import { assembleCapture } from "./assemble";
 import {
-  assembleCapture, CAPTURE_ABI_VERSION, CAPTURE_FORMAT_MINOR, CAPTURE_HEADER_BYTES, CAPTURE_MIXOP_CLASSES, CAPTURE_MIXOP_CODES, CaptureError, RecordType,
-  cutUtf8, decodeCaptureMeta, decodeEpoch, decodeEvent, decodeGap, decodeIndex, decodeMarker, decodeMixOpRecord, decodeNames,
-  encodeCaptureMeta, encodeEpoch, encodeEvent, encodeGap, encodeIndex, encodeMarker, encodeMixOpRecord, encodeNames,
-  eventBytes, indexBytes, markerBytes, mixOpBytes, namesBytes, readCaptureHeader, readRecordHead, splitCaptureRecords, writeRecordHead,
-  type CaptureErrorCode,
+  CAPTURE_ABI_VERSION, CAPTURE_FORMAT_MINOR, CAPTURE_HEADER_BYTES, CAPTURE_MIXOP_CLASSES, CAPTURE_MIXOP_CODES, RecordType, cutUtf8,
+  decodeCaptureMeta, decodeEpoch, decodeEvent, decodeGap, decodeIndex, decodeMarker, decodeMixOpRecord, decodeNames,
+  encodeCaptureMeta, encodeEpoch, encodeEvent, encodeGap, encodeIndex, encodeMarker, encodeMixOpRecord, encodeNames, eventBytes,
+  indexBytes, markerBytes, mixOpBytes, namesBytes, readCaptureHeader, readRecordHead, splitCaptureRecords, writeRecordHead,
 } from "./format";
 import { SAMPLE_HEADER, SAMPLE_META, sampleCapture } from "./testSupport";
 

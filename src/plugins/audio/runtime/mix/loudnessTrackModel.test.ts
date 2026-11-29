@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { LOUD_FLAG_RESET, LOUD_OUTPUT_TAP, type StatusBlock } from "../wire.generated";
 import { LoudnessHub } from "./loudnessHub";
-import type { CaptureKeyframeMetered } from "../capture/format";
+import type { CaptureKeyframeMetered } from "../capture/keyframeByName";
 import { LoudnessStats, SUB_BLOCK_SECONDS, energyToLufs, linearToDb } from "./loudnessStats";
 import { LoudnessTrackModel, type LoudnessStatusInput } from "./loudnessTrackModel";
 

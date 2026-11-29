@@ -16,10 +16,11 @@
 // capture once (and a live view only what was appended) instead of sweeping it with seeks.
 // `frames` (ADR 0348) answers a take's pictures (its FRAME records, kept as the open reads them; a capture has none), so
 // the Profiler draws a take's Picture track; the other request records are passed over as before.
-import {
-  CaptureError, EpochReason, RecordType, decodeKeyframe, readKeyframeMetered,
-  type CaptureErrorInfo, type CaptureLoudnessColumns, type CaptureWorkerRequest, type CaptureWorkerResponse,
-} from "./format";
+import { CaptureError, type CaptureErrorInfo } from "./captureError";
+import { decodeKeyframe } from "./keyframeCodec";
+import { readKeyframeMetered } from "./keyframeByName";
+import type { CaptureLoudnessColumns, CaptureWorkerRequest, CaptureWorkerResponse } from "./workerProtocol";
+import { EpochReason, RecordType } from "./format";
 import { CaptureNames } from "./names";
 import { readCaptureEvent, type CaptureEventType } from "./events";
 import {

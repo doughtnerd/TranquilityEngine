@@ -86,12 +86,15 @@ export function inRect(x: number, y: number, r: UIRect | null): boolean {
   return !r || (x >= r.x && x <= r.x + r.width && y >= r.y && y <= r.y + r.height);
 }
 
+/** The Node fallback's width of a character, in em (no font to measure with). */
+export const ESTIMATED_CHAR_EM = 0.55;
+
 /**
  * The Node fallback: 0.55 em per character, greedy wrapping to `maxWidth` at spaces (`wrap: "word"`,
  * a longer word overflows) or at any character (`"anywhere"`); `"none"` breaks only at line breaks.
  */
 export function estimateText(req: TextMeasureRequest): { width: number; height: number } {
-  const charW = 0.55 * req.fontSize;
+  const charW = ESTIMATED_CHAR_EM * req.fontSize;
   const lineH = req.fontSize * req.lineHeight;
   const maxWidth = req.wrap === "none" ? Infinity : req.maxWidth;
   const anywhere = req.wrap === "anywhere";

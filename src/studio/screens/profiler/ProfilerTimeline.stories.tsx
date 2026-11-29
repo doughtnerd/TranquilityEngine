@@ -6,7 +6,7 @@ import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
 import { CaptureSource } from "../../../plugins/audio/editor/mix/profilerSource";
 import { QUANTA_PER_STATUS, QUANTUM_MS, records, type Fields } from "../../../plugins/audio/editor/mix/tracks/cpuCountersTestSupport";
-import { assembleCapture } from "../../../plugins/audio/runtime/capture/format";
+import { assembleCapture } from "../../../plugins/audio/runtime/capture/assemble";
 import { SAMPLE_HEADER, SAMPLE_META } from "../../../plugins/audio/runtime/capture/testSupport";
 import { fixtureCapture } from "./profilerFixture";
 import { ProfilerStore } from "./profilerStore";
