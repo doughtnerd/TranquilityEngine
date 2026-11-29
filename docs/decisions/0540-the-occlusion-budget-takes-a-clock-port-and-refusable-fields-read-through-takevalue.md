@@ -55,7 +55,7 @@ Three follow-ups from wave 13:
 - The live-tuning budget tests are deterministic (a frozen clock: no overrun, the 3.5 µs prior), and the overrun rule is
   now tested on a real World (a clock that advances 1 ms a read).
 - Refused text and number edits on the listed fields show the document's value again. Story plays in NodeCard
-  (out-of-range start, a malformed id) and PoseDatabaseEditor (a range ending before it starts, rate 0, a bad tag) fail
+  (out-of-range start, a malformed id) and PoseDatabaseEditor (rate 0, a bad tag) fail
   without the fix.
 - One statement of an entry's default use.
 
