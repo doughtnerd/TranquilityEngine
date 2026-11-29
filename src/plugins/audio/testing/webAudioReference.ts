@@ -15,6 +15,7 @@
  */
 import type { BusEffect } from "../../../engine/audio/settings";
 import type { Mixer, ResolvedBus } from "../../../engine/audio/mixer";
+import { mulberry32 } from "../../../engine/core/random";
 
 interface BusNodes {
   input: GainNode;
@@ -34,17 +35,14 @@ export const IMPULSE_SEED = 0x4d59434f;
 export function makeImpulse(ctx: BaseAudioContext, seconds = 1.8, decay = 3): AudioBuffer {
   const length = Math.max(1, Math.floor(ctx.sampleRate * seconds));
   const buf = ctx.createBuffer(2, length, ctx.sampleRate);
-  let s = IMPULSE_SEED | 0;
+  // mulberry32's draw is the core's `u / 2^32` exactly, so the samples match `ir.rs` bit for bit (ADR 0491).
+  const draw = mulberry32(IMPULSE_SEED);
   for (let c = 0; c < 2; c++) {
     const d = buf.getChannelData(c);
     for (let i = 0; i < length; i++) {
-      s = (s + 0x6d2b79f5) | 0;
-      let t = Math.imul(s ^ (s >>> 15), s | 1);
-      t = (t + Math.imul(t ^ (t >>> 7), t | 61)) ^ t;
-      const u = (t ^ (t >>> 14)) >>> 0;
       const e = 1 - i / length;
       // The cube as two multiplications (not `pow`), as the core does it; other exponents use `pow`.
-      const noise = (u / 4_294_967_296) * 2 - 1;
+      const noise = draw() * 2 - 1;
       d[i] = decay === 3 ? noise * e * e * e : noise * Math.pow(e, decay);
     }
   }

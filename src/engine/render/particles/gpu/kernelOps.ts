@@ -6,7 +6,7 @@
 // third output, ADR 0250) against its closure, as `kernelSteps.test.ts` does for the steps (ADR 0251).
 import { ATTR, LOCAL_WIDTH, widthOf, type KExpr, type KLocal, type KOp, type KStmt } from "../../../scene/particleKernel";
 import { srgbToLinear } from "../../../core/colorSpace";
-import { hsv, valueNoise } from "./kernelMath";
+import { hsv, valueNoise } from "../../../scene/particleMath";
 import type { StepFrame } from "./kernelSteps";
 
 export type OpExpr = Extract<KExpr, { k: "op" }>;

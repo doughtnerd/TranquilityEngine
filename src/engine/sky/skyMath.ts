@@ -12,7 +12,8 @@ export type Vec3 = [number, number, number];
 
 const RAD = Math.PI / 180;
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const smoothstep = (a: number, b: number, x: number) => {
+/** Hermite smoothstep of `x` from `a` to `b`, clamped to 0..1 (the sky shader's `smoothstep`). */
+export const smoothstep = (a: number, b: number, x: number): number => {
   const t = clamp((x - a) / (b - a), 0, 1);
   return t * t * (3 - 2 * t);
 };
@@ -140,6 +141,27 @@ export interface SkyLight {
   body: "sun" | "moon";
 }
 
+/** A direction's elevation above the horizon in degrees (-90..90): the sun's, from its unit direction. */
+export const sunElevation = (dir: readonly number[]): number => Math.asin(clamp(dir[1]!, -1, 1)) / RAD;
+
+/**
+ * How the atmosphere tints the sun at `elevation` degrees, each channel relative to the noon sun (1 at the zenith):
+ * the atmosphere's transmittance over the zenith's, or for gradient skies a warm tint near the horizon. `scale` is the
+ * sun's brightness against noon. The sky shader's sun disc and the scene light both take it.
+ */
+function sunThrough(sky: SkySettings, elevation: number): { tint: Vec3; scale: number } {
+  if (sky.mode === "atmosphere") {
+    const t = transmittance(elevation, sky.atmosphere.rayleigh, sky.atmosphere.mie);
+    const t0 = transmittance(90, sky.atmosphere.rayleigh, sky.atmosphere.mie);
+    return { tint: [t[0] / t0[0], t[1] / t0[1], t[2] / t0[2]], scale: (t[0] + t[1] + t[2]) / (t0[0] + t0[1] + t0[2]) };
+  }
+  const warm = 1 - smoothstep(0, 20, elevation);
+  return { tint: [1, 1 - 0.3 * warm, 1 - 0.6 * warm], scale: 0.4 + 0.6 * smoothstep(0, 30, elevation) };
+}
+
+/** The sun's tint at `elevation` degrees, each channel relative to the noon sun (see {@link sunThrough}). */
+export const sunTint = (sky: SkySettings, elevation: number): Vec3 => sunThrough(sky, elevation).tint;
+
 /**
  * The light the sky casts on the scene: the sun through the atmosphere, dimmed by cloud cover and
  * fading out at the horizon; the moon when it's brighter (at night). Gradient skies take the sun disc's
@@ -147,23 +169,14 @@ export interface SkyLight {
  */
 export function skyLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay): SkyLight {
   const { sun, moon } = bodyDirections(sky, timeOfDay);
-  const sunEl = Math.asin(clamp(sun[1], -1, 1)) / RAD;
-  const moonEl = Math.asin(clamp(moon[1], -1, 1)) / RAD;
+  const sunEl = sunElevation(sun);
+  const moonEl = sunElevation(moon);
   const cover = sky.clouds.reduce((m, c) => (c.enabled ? Math.max(m, c.coverage * (0.4 + 0.6 * c.density)) : m), 0);
   const cloudDim = 1 - 0.75 * cover;
   const disc = hexToLinear(sky.sunDisc.color);
-  let sunColor: Vec3;
-  let sunScale: number;
-  if (sky.mode === "atmosphere") {
-    const t = transmittance(sunEl, sky.atmosphere.rayleigh, sky.atmosphere.mie);
-    const t0 = transmittance(90, sky.atmosphere.rayleigh, sky.atmosphere.mie);
-    sunColor = [t[0] / t0[0], t[1] / t0[1], t[2] / t0[2]];
-    sunScale = (t[0] + t[1] + t[2]) / (t0[0] + t0[1] + t0[2]);
-  } else {
-    const warm = 1 - smoothstep(0, 20, sunEl);
-    sunColor = [1, 1 - 0.3 * warm, 1 - 0.6 * warm];
-    sunScale = 0.4 + 0.6 * smoothstep(0, 30, sunEl);
-  }
+  const through = sunThrough(sky, sunEl);
+  let sunColor = through.tint;
+  const sunScale = through.scale;
   const m = Math.max(sunColor[0], sunColor[1], sunColor[2], 1e-6);
   sunColor = [(sunColor[0] / m) * (0.5 + 0.5 * disc[0]), (sunColor[1] / m) * (0.5 + 0.5 * disc[1]), (sunColor[2] / m) * (0.5 + 0.5 * disc[2])];
   const sunIntensity = sky.lighting.sunIntensity * sunScale * smoothstep(-2, 3, sunEl) * cloudDim;

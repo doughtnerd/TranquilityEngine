@@ -68,11 +68,21 @@ export function splitTopLevel(value: string, sep: "," | " "): string[] {
 /** A shadow offset or corner radius in px; a bare number is px, as in the fields (ADR 0473). */
 const length = (token: string) => parsePx(token, { bareOk: true });
 
+/** How `parseShadow` reads a shadow: `box-shadow`'s way unless told otherwise. */
+export interface ShadowOptions {
+  /** A bare number is px, as in the fields (ADR 0473). False: CSS lengths only (a bare 0 still), as `drop-shadow()`. Default true. */
+  readonly bareLengths?: boolean;
+  /** A fourth length is CSS's spread (refused as unsupported). False where CSS has no spread (`drop-shadow()`). Default true. */
+  readonly allowSpread?: boolean;
+}
+
 /**
  * One shadow, `offset-x offset-y [blur] [colour]` (the colour first or last; black when left out), or `none`.
- * `inset`, a spread and several shadows aren't supported (ADR 0422).
+ * `inset`, a spread and several shadows aren't supported (ADR 0422). `filter`'s `drop-shadow()` reads it strictly
+ * (ADR 0494).
  */
-export function parseShadow(raw: string): PaintParse<UIShadowValue> {
+export function parseShadow(raw: string, options: ShadowOptions = {}): PaintParse<UIShadowValue> {
+  const bare = options.bareLengths ?? true;
   const v = raw.trim();
   if (v.toLowerCase() === "none") return ok({ offsetX: 0, offsetY: 0, blur: 0, color: null });
   if (splitTopLevel(v, ",").length > 1) return fail("takes one shadow; several shadows aren't supported.");
@@ -81,7 +91,8 @@ export function parseShadow(raw: string): PaintParse<UIShadowValue> {
   let colorLast = false; // the colour came after lengths: nothing may follow it
   for (const token of splitTopLevel(v, " ")) {
     if (token.toLowerCase() === "inset") return fail("inset shadows aren't supported.");
-    const n = length(token);
+    const n = bare ? length(token) : parsePx(token);
+    if (n === undefined && length(token) !== undefined) return fail(`"${token}" needs a unit (${token}px).`);
     if (n !== undefined) {
       if (colorLast) return fail("the colour goes before or after the lengths, not between them.");
       lengths.push(n);
@@ -93,7 +104,9 @@ export function parseShadow(raw: string): PaintParse<UIShadowValue> {
     colorLast = lengths.length > 0;
   }
   if (lengths.length < 2) return fail("needs an x and a y offset (offset-x offset-y blur colour).");
-  if (lengths.length > 3) return fail("a spread isn't supported; it takes offset-x offset-y blur colour.");
+  if (lengths.length > 3) {
+    return fail(options.allowSpread ?? true ? "a spread isn't supported; it takes offset-x offset-y blur colour." : "takes at most three lengths: offset-x offset-y blur.");
+  }
   const blur = lengths[2] ?? 0;
   if (blur < 0) return fail("the blur can't be negative.");
   return ok({ offsetX: lengths[0], offsetY: lengths[1], blur, color: color ?? new Color(0, 0, 0, 1) });

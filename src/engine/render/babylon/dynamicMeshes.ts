@@ -7,17 +7,15 @@
  * with the scene's other meshes. Knows nothing of lines or trails.
  */
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
-import type { Material } from "@babylonjs/core/Materials/material.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
-import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { DynamicGeometry, DynamicMesh, DynamicMeshHost } from "../dynamicMeshes";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
-import { pbr } from "./materials";
 import { MycoRibbonPlugin, RIBBON_EXTENT, RIBBON_TANGENT } from "./ribbonPlugin";
+import { SharedLooks, type SharedLook } from "./sharedLooks";
 
 /** What the dynamic meshes borrow from the renderer. */
 export interface BabylonDynamicMeshDeps {
@@ -26,21 +24,14 @@ export interface BabylonDynamicMeshDeps {
   warnOnce(key: string, message: string): void;
 }
 
-interface SharedLook {
-  material: Material | null;
-  /** The material asset copy's own disposal, or the built-in material's. */
-  dispose: (() => void) | null;
-  /** Whether its material (and texture) has loaded. */
-  ready: boolean;
-  users: number;
-}
-
 /** @internal */
 export class BabylonDynamicMeshes implements DynamicMeshHost {
-  private readonly looks = new Map<string, SharedLook>();
+  private readonly looks: SharedLooks;
   private readonly meshes = new Set<BabylonDynamicMesh>();
 
-  constructor(private readonly deps: BabylonDynamicMeshDeps) {}
+  constructor(private readonly deps: BabylonDynamicMeshDeps) {
+    this.looks = new SharedLooks(deps);
+  }
 
   createMesh(name: string): DynamicMesh {
     const m = new BabylonDynamicMesh(this, name);
@@ -63,73 +54,35 @@ export class BabylonDynamicMeshes implements DynamicMeshHost {
     return this.deps.scene;
   }
 
-  /** @internal The shared look for `key`, made (or retried, while its asset loads) now. */
+  /** @internal The shared look for `key`, made (or retried, while its asset loads) now: an asset's copy once the asset has loaded, else the built-in line material. */
   acquire(key: string, material: string, texture: string, ribbon: boolean): SharedLook {
-    let look = this.looks.get(key);
-    if (!look) {
-      look = { material: null, dispose: null, ready: false, users: 0 };
-      this.looks.set(key, look);
-    }
-    look.users++;
-    this.build(look, material, texture, ribbon);
-    return look;
+    const suffix = ribbon ? ":ribbon" : "";
+    return this.looks.acquire(key, {
+      asset: material,
+      texture,
+      name: material ? `line:${material}${suffix}` : `line:${texture || "plain"}${suffix}`,
+      missing: { key: `line-material|${material}`, message: `line material "${material}" couldn't be loaded; the line draws with the built-in line material.` },
+      adapt: (m) => {
+        if (ribbon) new MycoRibbonPlugin(m);
+        m.backFaceCulling = false; // a ribbon is seen from both sides
+      },
+      configure: (m) => {
+        m.unlit = true;
+        m.backFaceCulling = false;
+        m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
+        if (ribbon) new MycoRibbonPlugin(m);
+      },
+    });
   }
 
-  /** Build a look's material if it isn't yet: an asset's copy once the asset has loaded, else the built-in line material. */
-  build(look: SharedLook, material: string, texture: string, ribbon: boolean): void {
-    if (look.material) {
-      if (!look.ready) look.ready = look.material.isReady() !== false && this.textureReady(texture, material);
-      return;
-    }
-    if (material) {
-      const copy = this.deps.materials.copy(material, `line:${material}${ribbon ? ":ribbon" : ""}`);
-      if (!copy) {
-        if (!this.deps.materials.loading()) this.deps.warnOnce(`line-material|${material}`, `line material "${material}" couldn't be loaded; the line draws with the built-in line material.`);
-        return;
-      }
-      if (ribbon) new MycoRibbonPlugin(copy.material);
-      copy.material.backFaceCulling = false; // a ribbon is seen from both sides
-      look.material = copy.material;
-      look.dispose = () => copy.dispose();
-      look.ready = true;
-      return;
-    }
-    const m = pbr(`line:${texture || "plain"}${ribbon ? ":ribbon" : ""}`, this.deps.scene);
-    m.unlit = true;
-    m.backFaceCulling = false;
-    m.transparencyMode = PBRMaterial.PBRMATERIAL_ALPHABLEND;
-    m.useAlphaFromAlbedoTexture = true;
-    m.metallic = 0;
-    m.roughness = 1;
-    if (ribbon) new MycoRibbonPlugin(m);
-    look.material = m;
-    let gone = false;
-    look.dispose = () => {
-      gone = true;
-      m.dispose(false, false);
-    };
-    look.ready = !texture;
-    if (texture) {
-      const apply = (t: Texture | null): void => {
-        if (!t || gone) return;
-        t.hasAlpha = true;
-        m.albedoTexture = t;
-        look.ready = true;
-      };
-      apply(this.deps.materials.texture(texture, "color", apply));
-    }
-  }
-
-  private textureReady(texture: string, material: string): boolean {
-    return !!material || !texture || !!this.deps.materials.loadedTexture(texture);
+  /** @internal Retry a look whose asset was loading, or whose texture wasn't on yet. */
+  refresh(key: string): void {
+    this.looks.refresh(key);
   }
 
   /** @internal */
   release(key: string): void {
-    const look = this.looks.get(key);
-    if (!look || --look.users > 0) return;
-    look.dispose?.();
-    this.looks.delete(key);
+    this.looks.release(key);
   }
 
   /** @internal */
@@ -139,8 +92,7 @@ export class BabylonDynamicMeshes implements DynamicMeshHost {
 
   dispose(): void {
     for (const m of [...this.meshes]) m.dispose();
-    for (const look of this.looks.values()) look.dispose?.();
-    this.looks.clear();
+    this.looks.dispose();
   }
 }
 
@@ -231,7 +183,7 @@ class BabylonDynamicMesh implements DynamicMesh {
     if (this.disposed) return;
     if (material === this.material && texture === this.texture && this.look) {
       if (!this.look.ready || !this.look.material) {
-        this.owner.build(this.look, material, texture, this.ribbon);
+        this.owner.refresh(this.lookKey!);
         if (this.mesh && this.look.material && this.mesh.material !== this.look.material) this.mesh.material = this.look.material;
       }
       return;

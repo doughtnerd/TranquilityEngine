@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { applyBlipPreset } from "./blipPresets";
 import { defaultGeneratorParams, generatorParamIndex, generatorWireValues, GENERATOR_CATALOGUE } from "./catalogue";
 import { emptyGeneratorBody } from "./format";
-import { mulberry32 } from "./random";
+import { mulberry32 } from "../../core/random";
 import { generatorPatchText, resolveGenerator, VARY_SPAN, varyGeneratorParams } from "./resolve";
 import type { GeneratorBody } from "./types";
 

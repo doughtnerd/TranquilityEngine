@@ -36,7 +36,8 @@ import { generatorParamIndex } from "./catalogue";
 import { parseGenerator } from "./format";
 import { GENERATOR_RENDER_RATE, renderResolvedGenerator, type RenderedGenerator } from "./generatorRender";
 import type { GeneratedProvenance } from "./provenance";
-import { MAX_SEED, mulberry32 } from "./random";
+import { mulberry32 } from "../../core/random";
+import { MAX_SEED } from "./random";
 import { generatorPatchText, resolveGenerator, type ResolvedGenerator } from "./resolve";
 import { GENERATOR_SUFFIX, type GeneratorBody } from "./types";
 

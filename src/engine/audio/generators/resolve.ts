@@ -15,7 +15,8 @@
  * Pure; no plugin, no DOM.
  */
 import { clampGeneratorParam, generatorParamIndex, generatorSpec, generatorWireValues } from "./catalogue";
-import { seedFrom, type Draw } from "./random";
+import type { Draw } from "../../core/random";
+import { seedFrom } from "./random";
 import type { GeneratorBody, GeneratorKind } from "./types";
 
 /** How far `vary` 1 moves a parameter: 5 % of its range. */

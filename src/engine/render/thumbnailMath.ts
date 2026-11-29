@@ -26,8 +26,6 @@ export function frameView(bounds: Bounds, fov: number, direction: readonly numbe
   };
 }
 
-export { seededRandom } from "./particles/random";
-
 /**
  * An orbit around a point: yaw about +Y, pitch up from the horizon (radians), and a distance. Yaw 0 puts the camera
  * on +Z of the point (in front of a model, which faces +Z), and growing yaw takes it toward +X. Every preview's orbit
