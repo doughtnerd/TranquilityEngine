@@ -491,6 +491,11 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0506](decisions/0506-the-editors-reusable-widgets-are-a-component-library-the-sdk-and-the-ui-both-import.md) | The editor's reusable widgets are a component library that the SDK and the editor UI both import | Accepted |
 | [0507](decisions/0507-tools-at-the-top-of-src-depend-one-way.md) | Top-level apps and tools depend one way | Accepted |
 | [0508](decisions/0508-the-audio-backends-share-their-neutral-rules-and-the-core-backend-is-composed-from-focused-parts.md) | The audio backends share their backend-neutral rules, and the core backend is composed from focused parts | Accepted |
+| [0509](decisions/0509-the-core-depends-on-nothing-outside-the-core.md) | The core depends on nothing outside the core: domains register their settings sections and merge into core-owned ports | Accepted |
+| [0510](decisions/0510-the-plugin-sdk-is-a-one-way-facade.md) | The plugin SDK is a one-way facade: plugins reach the editor only through it, and the editor modules it wraps never import it | Accepted |
+| [0511](decisions/0511-engine-domains-import-each-other-one-way-and-none-imports-the-composition-root.md) | Engine domains import each other one way, and none imports the composition root | Accepted |
+| [0512](decisions/0512-the-svelte-renderer-is-split-into-focused-modules-behind-its-entry.md) | The Svelte renderer is split into focused modules behind its entry | Accepted |
+| [0513](decisions/0513-the-editors-app-modules-never-import-its-views.md) | The editor's app modules never import its views | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
