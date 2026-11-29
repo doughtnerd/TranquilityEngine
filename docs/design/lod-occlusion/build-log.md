@@ -136,3 +136,6 @@ Coordinator's log of merges, checks and findings. Newest last.
   views. `tests/e2e/occlusion.spec.ts`: 3 pass after one spec fix (a reload dropped the in-memory project). Found:
   occlusion runs only in Worlds with an `LODGroup`, because the visibility stage starts with the first one; a scene of
   plain MeshRenderers gets none. Raised with the owner.
+- **Owner decision (2026-11-29): occlusion requires an `LODGroup` for now.** The visibility stage keeps starting only
+  with the first `LODGroup`; a scene without one draws as before, with no occlusion. Starting the stage for occlusion
+  alone (which would move every eligible scene to the per-view draw path) is deferred.
