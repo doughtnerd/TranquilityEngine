@@ -496,6 +496,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0511](decisions/0511-engine-domains-import-each-other-one-way-and-none-imports-the-composition-root.md) | Engine domains import each other one way, and none imports the composition root | Accepted |
 | [0512](decisions/0512-the-svelte-renderer-is-split-into-focused-modules-behind-its-entry.md) | The Svelte renderer is split into focused modules behind its entry | Accepted |
 | [0513](decisions/0513-the-editors-app-modules-never-import-its-views.md) | The editor's app modules never import its views | Accepted |
+| [0514](decisions/0514-a-playlist-instance-is-composed-from-focused-parts.md) | A playlist instance is composed from focused parts | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
