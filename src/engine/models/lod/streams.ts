@@ -5,6 +5,7 @@
  * Welding and reordering permute the vertices, so every stream (positions, normals, UVs, second UVs, colours, tangents,
  * skin joints and weights, and each morph target's deltas) goes through the same remap, once.
  */
+import { FNV1A_OFFSET, fnv1aWord } from "../../core/hash";
 
 /** One morph target's deltas (any may be absent). */
 export interface MorphStreams {
@@ -103,9 +104,9 @@ export function weldRemap(streams: VertexStreams): { remap: Uint32Array; unique:
   const remap = new Uint32Array(count);
   let unique = 0;
   for (let i = 0; i < count; i++) {
-    let h = 2166136261;
+    let h = FNV1A_OFFSET;
     const o = i * stride;
-    for (let k = 0; k < stride; k++) h = Math.imul(h ^ w[o + k], 16777619);
+    for (let k = 0; k < stride; k++) h = fnv1aWord(h, w[o + k]);
     let slot = (h >>> 0) & (cap - 1);
     for (;;) {
       const t = table[slot];

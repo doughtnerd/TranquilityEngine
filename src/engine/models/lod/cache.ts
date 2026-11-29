@@ -13,6 +13,7 @@
 import type { LodSettings, OccluderSetting } from "../../scene/lod/types";
 import type { GeneratedLods, LodSource } from "./generate";
 import { streamArrays } from "./streams";
+import { FNV1A_OFFSET, fnv1aWord } from "../../core/hash";
 
 /** Generates a mesh's levels (`generate.ts`'s `generateLods`, inline or through a worker). */
 export type LodGenerator = (source: LodSource, settings: LodSettings, occluder: OccluderSetting) => Promise<GeneratedLods>;
@@ -50,7 +51,7 @@ export function memoryLodCache(): LodCache {
 
 /** Two 32-bit hashes (FNV-1a and a multiply-xorshift) over the bytes of `arrays`, as 16 hex digits. */
 function hashArrays(arrays: readonly ArrayBufferView[]): string {
-  let a = 2166136261;
+  let a = FNV1A_OFFSET;
   let b = 0x9e3779b9;
   for (const view of arrays) {
     const bytes = new Uint8Array(view.buffer, view.byteOffset, view.byteLength);
@@ -58,16 +59,16 @@ function hashArrays(arrays: readonly ArrayBufferView[]): string {
     const aligned = view.byteOffset % 4 === 0 ? new Uint32Array(view.buffer, view.byteOffset, words) : null;
     for (let i = 0; i < words; i++) {
       const w = aligned ? aligned[i] : bytes[i * 4] | (bytes[i * 4 + 1] << 8) | (bytes[i * 4 + 2] << 16) | (bytes[i * 4 + 3] << 24);
-      a = Math.imul(a ^ w, 16777619);
+      a = fnv1aWord(a, w);
       b = Math.imul(b ^ w, 0x85ebca6b);
       b ^= b >>> 13;
     }
     for (let i = words * 4; i < bytes.length; i++) {
-      a = Math.imul(a ^ bytes[i], 16777619);
+      a = fnv1aWord(a, bytes[i]);
       b = Math.imul(b ^ bytes[i], 0x85ebca6b);
     }
     // The length separates [x][yz] from [xy][z].
-    a = Math.imul(a ^ bytes.length, 16777619);
+    a = fnv1aWord(a, bytes.length);
     b = Math.imul(b ^ bytes.length, 0xc2b2ae35);
   }
   return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
