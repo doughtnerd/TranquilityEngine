@@ -12,7 +12,9 @@ import { createRouter, type HashLocation } from "../../shell/route";
 import { provideStudio, toasts } from "../../shell/studioServices";
 import type { StudioAudioRuntime } from "../../runtime/studioAudioHost";
 import { blankScene } from "./newScene";
-import { deleteScenes, loadScene, openPath, openScene, stopAudition } from "./spatialScreen";
+import { deleteScenes, openScene } from "./sceneFiles";
+import { stopAudition } from "./spatialAudition";
+import { loadScene, openPath } from "./spatialScreen";
 
 const PATH = "audio/scenes/canyon_run.audioscene.json";
 let project: EditorProject;
