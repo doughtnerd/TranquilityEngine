@@ -2,8 +2,9 @@
  * The game UI as a render feature of the Babylon backend (ADR 0069, 0076, 0130): `UICore` lays out and
  * routes, `ui.ts` draws it with Babylon GUI, and (editor) a second passive core and drawing lay the
  * screen UI out at the camera preview inset's size. The renderer loads this whole module lazily through
- * a `FeatureSlot` (games without UI never download Yoga or Babylon GUI), so it imports them statically.
- * The UI plugin registers it (`src/plugins/ui/runtime/`, ADR 0140).
+ * a `FeatureSlot` (games without UI never download Yoga or Babylon GUI). The UI plugin registers it
+ * (`src/plugins/ui/runtime/`, ADR 0140) and hands it the UI side of the draw contract (`host.ui`, ADR 0505):
+ * the feature makes its cores through it and draws them through `ui/draw/contract.ts` alone.
  */
 import type { Layer } from "@babylonjs/core/Layers/layer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
@@ -11,17 +12,22 @@ import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { Component } from "../../core/Component";
 import type { World } from "../../core/World";
 import type { WarmContent } from "../../scene/warmUp";
-import { isUIComponent } from "../../ui/components";
-import { loadBundledFont } from "../../ui/fonts";
-import { UICore } from "../../ui/UICore";
+import type { UICoreDriver, UIDrawProvider } from "../../ui/draw/contract";
 import type { Camera } from "../components";
 import { PICK_ORDER, type BabylonFeature, type DrawnDescription, type DrawnNode, type FeatureSyncContext } from "./feature";
-import { BabylonUI, CANVAS_PREFIX, measureRunWidth, measureText, worldCanvasWarm } from "./ui";
+import { BabylonUI } from "./ui";
+import { measureRunWidth, measureText } from "./uiText";
+import { CANVAS_PREFIX, worldCanvasWarm } from "./uiWorldCanvas";
 import type { WarmItem } from "./warmUp";
 
-/** What the UI feature takes from the renderer (ADR 0130). */
-export interface BabylonUIHost {
+/** A UI core as the feature drives it, its components opaque (core `Component`s). */
+type Driver = UICoreDriver<Component, Component>;
+
+/** What the UI feature takes from the renderer (ADR 0130), and from the UI side (`ui`, ADR 0505). */
+export interface BabylonUIHost<D extends Driver = Driver> {
   readonly scene: Scene;
+  /** The UI side of the draw contract: makes the layout and routing cores, reports font loading. */
+  readonly ui: UIDrawProvider<D>;
   /** A texture for a UI image's reference (the material library's). */
   texture(ref: string): Promise<Texture>;
   /** The main view camera (world-space canvases face it, UI picking uses it), or null. */
@@ -51,26 +57,26 @@ function frameHook(draw: BabylonUI): () => Layer | null {
 }
 
 /** @internal The game UI. */
-export class BabylonUIFeature implements BabylonFeature {
+export class BabylonUIFeature<D extends Driver = Driver> implements BabylonFeature {
   private readonly draw: BabylonUI;
-  private readonly mainCore: UICore;
-  private preview: { core: UICore; draw: BabylonUI } | null = null;
+  private readonly mainCore: D;
+  private preview: { core: D; draw: BabylonUI } | null = null;
   private disposed = false;
 
   /** Loads the bundled Inter first, so text isn't measured in a fallback font before the first layout. */
-  static async create(host: BabylonUIHost): Promise<BabylonUIFeature> {
-    await loadBundledFont();
+  static async create<D extends Driver>(host: BabylonUIHost<D>): Promise<BabylonUIFeature<D>> {
+    await host.ui.ready();
     return new BabylonUIFeature(host);
   }
 
-  /** Once the bundled font has loaded (`loadBundledFont`): the UI plugin's factory (ADR 0140). */
-  static fromHost(host: BabylonUIHost): BabylonUIFeature {
+  /** Once the bundled font has loaded (`host.ui.ready()`): the UI plugin's factory (ADR 0140). */
+  static fromHost<D extends Driver>(host: BabylonUIHost<D>): BabylonUIFeature<D> {
     return new BabylonUIFeature(host);
   }
 
-  private constructor(private readonly host: BabylonUIHost) {
-    this.draw = new BabylonUI(host.scene, { texture: (ref) => host.texture(ref) });
-    this.mainCore = new UICore({
+  private constructor(private readonly host: BabylonUIHost<D>) {
+    this.draw = new BabylonUI(host.scene, { texture: (ref) => host.texture(ref), fonts: host.ui });
+    this.mainCore = host.ui.createCore({
       interactive: host.interactive(),
       host: { viewCamera: () => host.viewCamera(), measureText, measureRunWidth },
     });
@@ -78,7 +84,7 @@ export class BabylonUIFeature implements BabylonFeature {
   }
 
   /** The layout and routing core (the surface's `uiState()` and the editor read it). */
-  core(): UICore {
+  core(): D {
     return this.mainCore;
   }
 
@@ -112,8 +118,8 @@ export class BabylonUIFeature implements BabylonFeature {
     if (!this.preview) {
       const host = this.host;
       this.preview = {
-        core: new UICore({ interactive: false, passive: true, host: { measureText, measureRunWidth } }),
-        draw: new BabylonUI(host.scene, { texture: (ref) => host.texture(ref), screenOnly: true }),
+        core: host.ui.createCore({ interactive: false, passive: true, host: { measureText, measureRunWidth } }),
+        draw: new BabylonUI(host.scene, { texture: (ref) => host.texture(ref), fonts: host.ui, screenOnly: true }),
       };
       host.setFramePreviewUI(frameHook(this.preview.draw));
     }
@@ -123,13 +129,12 @@ export class BabylonUIFeature implements BabylonFeature {
     draw.sync(world, core, {}, w, h, pixelRatio, { x: rect.x * cssW, y: rect.top * cssH });
   }
 
+  /** A removed component: the cores and drawings forget it (they ignore components that aren't UI). */
   release(c: Component): void {
-    if (isUIComponent(c)) {
-      this.mainCore.release(c);
-      this.draw.release(c);
-      this.preview?.core.release(c);
-      this.preview?.draw.release(c);
-    }
+    this.mainCore.release(c);
+    this.draw.release(c);
+    this.preview?.core.release(c);
+    this.preview?.draw.release(c);
   }
 
   /** ADR 0076: a world-space UI canvas's plane to warm, the GUI's material on a plane. */
@@ -138,7 +143,7 @@ export class BabylonUIFeature implements BabylonFeature {
   }
 
   /** ADR 0154: the renderer's UI core hook (the editor's UI queries). */
-  uiCore(): UICore {
+  uiCore(): D {
     return this.mainCore;
   }
 

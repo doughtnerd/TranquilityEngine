@@ -8,7 +8,7 @@
  * (on premultiplied colour, so edges don't darken); `drop-shadow` is the alpha blurred the same way, coloured, offset,
  * and drawn under the image.
  */
-import type { UIFilterStep } from "../ui/filters";
+import type { UIFilterStep } from "../ui/draw/contract";
 
 /** What `getImageData` returns, in the parts used. */
 export interface FilterImage {

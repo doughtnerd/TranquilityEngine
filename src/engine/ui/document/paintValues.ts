@@ -8,6 +8,10 @@
 import { Color } from "../../core/math";
 import { parseColor } from "./cssColor";
 import { parseAngle, parseNumber, parsePercent, parsePx } from "./cssNumbers";
+import type { UIBackgroundImage, UIColorStop, UICornerRadii } from "../draw/contract";
+
+export type { PaintBox, UIBackgroundImage, UIColorStop, UICornerRadii } from "../draw/contract";
+export { linearGradientLine, radialGradientCircle } from "../draw/gradients";
 
 /** One shadow: offsets and blur in UI pixels, and its colour (null: no shadow). */
 export interface UIShadowValue {
@@ -16,25 +20,6 @@ export interface UIShadowValue {
   readonly blur: number;
   readonly color: Color | null;
 }
-
-/** A gradient's colour stop: `offset` 0..1 along the gradient line (or out from the centre). */
-export interface UIColorStop {
-  readonly color: Color;
-  readonly offset: number;
-}
-
-/**
- * A parsed `backgroundImage`: nothing, a texture (`url()`), a linear gradient at a CSS angle (degrees clockwise
- * from "to top", so 180 runs top to bottom), or a radial gradient (a circle at the centre reaching the corners).
- */
-export type UIBackgroundImage =
-  | { readonly kind: "none" }
-  | { readonly kind: "url"; readonly path: string }
-  | { readonly kind: "linear-gradient"; readonly angle: number; readonly stops: readonly UIColorStop[] }
-  | { readonly kind: "radial-gradient"; readonly stops: readonly UIColorStop[] };
-
-/** Corner radii in CSS order: top-left, top-right, bottom-right, bottom-left. */
-export type UICornerRadii = readonly [number, number, number, number];
 
 /** A parse result: the value, or a message saying what's wrong with it. */
 export type PaintParse<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly problem: string };
@@ -126,7 +111,6 @@ export function parseCornerRadii(raw: string): PaintParse<UICornerRadii> {
 
 const SIDE_ANGLES: Readonly<Record<string, number>> = { top: 0, right: 90, bottom: 180, left: 270 };
 
-
 function colorStops(args: readonly string[]): PaintParse<UIColorStop[]> {
   if (args.length < 2) return fail("a gradient needs at least two colour stops.");
   const raw: { color: Color; offset: number | null }[] = [];
@@ -216,29 +200,3 @@ export function parseBackgroundImage(raw: string): PaintParse<UIBackgroundImage>
   return fail(`${name}() isn't supported; use url(), linear-gradient() or radial-gradient().`);
 }
 
-/** A box, in whatever pixels the gradient is drawn in. */
-export interface PaintBox {
-  readonly left: number;
-  readonly top: number;
-  readonly width: number;
-  readonly height: number;
-}
-
-/**
- * The line a CSS linear gradient at `angle` runs along in `box`: through the centre, long enough that the corners
- * get the first and last stop's colours (CSS Images 3 §3.1.1).
- */
-export function linearGradientLine(angleDeg: number, box: PaintBox): { x0: number; y0: number; x1: number; y1: number } {
-  const rad = (angleDeg * Math.PI) / 180;
-  const dx = Math.sin(rad);
-  const dy = -Math.cos(rad);
-  const half = (Math.abs(box.width * dx) + Math.abs(box.height * dy)) / 2;
-  const cx = box.left + box.width / 2;
-  const cy = box.top + box.height / 2;
-  return { x0: cx - dx * half, y0: cy - dy * half, x1: cx + dx * half, y1: cy + dy * half };
-}
-
-/** The circle a radial gradient fills `box` with: at its centre, reaching its farthest corner (`circle farthest-corner`). */
-export function radialGradientCircle(box: PaintBox): { cx: number; cy: number; r: number } {
-  return { cx: box.left + box.width / 2, cy: box.top + box.height / 2, r: Math.hypot(box.width, box.height) / 2 };
-}

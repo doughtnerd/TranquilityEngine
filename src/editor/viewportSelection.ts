@@ -10,7 +10,7 @@
 import { effect } from "@preact/signals";
 import type { Engine, GameObject } from "../engine";
 import { viewport, viewportCanvas } from "../engine/editor";
-import type { UIComponentType } from "../engine/ui/components";
+import { UICanvas, isUIComponent, type UIComponentType } from "../engine/ui/components";
 import { selectableOutlines } from "./viewportTools";
 import { pathKey } from "./document";
 import type { OrbitCamera } from "./OrbitCamera";
@@ -181,8 +181,9 @@ export function installViewportSelection(engine: Engine, camera: OrbitCamera): (
     const mode: SelectMode = selectModeFor(e);
     if (mode === "replace") {
       const sameSpot = lastClick !== null && Math.hypot(p.x - lastClick.x, p.y - lastClick.y) < CLICK_SLOP;
-      const { painted, bare } = partitionUIHits(viewport(world).pickUI(p.x, p.y));
-      const all = orderClickHits(uiHitKeys(painted, scene.sync, pickable), hits, uiHitKeys([...bare, ...viewport(world).pickUICanvases(p.x, p.y)], scene.sync, pickable)); // canvases last (ADR 0117)
+      const { painted, bare } = partitionUIHits(viewport(world).pickUI(p.x, p.y).filter(isUIComponent));
+      const canvases = viewport(world).pickUICanvases(p.x, p.y).filter((c): c is UICanvas => c instanceof UICanvas);
+      const all = orderClickHits(uiHitKeys(painted, scene.sync, pickable), hits, uiHitKeys([...bare, ...canvases], scene.sync, pickable)); // canvases last (ADR 0117)
       applyClickSelection(chooseSelection(all, selectedUIElement.peek() ?? selection.peek(), sameSpot));
     } else if (hits.length > 0) {
       select(combineSelection(selectedKeys.peek(), [hits[0]], mode));

@@ -30,6 +30,8 @@ import { backdropFilterFields, filterStepsOf, transformFilterSteps, type UIFilte
 import { INLINE_ASCENT, INLINE_DESCENT, caretAt, indexAt, inlineFont, layoutInline, selectionRects, type RunMeasure, type UIInlineLayout } from "./text/inlineLayout";
 import { UITextEntryBridge, type UITextEdit } from "./textEntry";
 import { domTextEntry } from "./domTextEntry";
+import type { UICoreDriver, UIElementPaint } from "./draw/contract";
+import { paintOf } from "./drawPaint";
 
 export { canvasScale, uiLength } from "./layout";
 
@@ -371,7 +373,7 @@ function handlerOf(e: Entry): Entry | null {
   return null;
 }
 
-export class UICore implements UICoreLike {
+export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanvas> {
   /** Resolves when the layout engine has loaded. */
   readonly ready: Promise<void>;
   layoutVersion = 0;
@@ -472,6 +474,11 @@ export class UICore implements UICoreLike {
     } finally {
       this.relayingOut = false;
     }
+  }
+
+  /** ADR 0505: what an element from the last sync looks like now, as a drawing backend draws it. */
+  paintOf(el: UILaidOutElement): UIElementPaint {
+    return paintOf(el);
   }
 
   /** The caret index in a focused input field's text, or null when it isn't the one being typed in. */

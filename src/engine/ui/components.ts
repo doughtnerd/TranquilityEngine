@@ -18,6 +18,7 @@ import { AssetRef, component, field } from "../core/registry";
 import { GameObject } from "../core/GameObject";
 import { uiInteractions } from "./interactions";
 import { resetFormEvent, submitForm } from "./formControls";
+import type { UIImageFit } from "./draw/contract";
 import { _addMediaPlayer, _removeMediaPlayer, AudioSourceMedia, makeVideoSource, UIMediaPlayer, type UIMediaEvent, type UIMediaEventType, type UIMediaFields, type UIMediaSource } from "./media";
 // Keyboard and gamepad navigation (ADR 0340) comes with the components: `engine.UIActions`, the `ui` context and `engine.UINavigation`.
 import "./navigation";
@@ -53,7 +54,8 @@ export type UIVerticalAlign = "baseline" | "sub" | "super" | "middle" | "top" | 
 export type UIWhiteSpaceCollapse = "collapse" | "preserve" | "preserve-breaks" | "break-spaces";
 /** ADR 0432: whether a text's lines wrap at its width (CSS `text-wrap-mode`). */
 export type UITextWrapMode = "wrap" | "nowrap";
-export type UIImageFit = "cover" | "contain" | "fill";
+/** How an image fills its box (`draw/contract.ts`). */
+export type { UIImageFit } from "./draw/contract";
 /**
  * How `navigate` leaves a focusable element (ADR 0340): `auto` takes its explicit neighbours, else the
  * spatial search; `explicit` only its neighbours; `none` neither.

@@ -50,7 +50,7 @@ import type { GameObject } from "../../core/GameObject";
 import type { Color } from "../../core/math";
 import type { GraphShared } from "./graphMaterial";
 import { Camera, Light, PostProcessing, ReflectionProbe } from "../components";
-import type { UICore } from "../../ui/UICore";
+import type { UIViewportQueries } from "../../ui/draw/contract";
 import { BabylonProbes } from "./probes";
 import { BabylonRenderTextures } from "./renderTextures";
 import type { DrawnMaterial, PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
@@ -476,7 +476,7 @@ export class BabylonRenderer {
   }
 
   /** @internal The editor: the UI core (layout and routing) a loaded feature runs (ADR 0154 `uiCore`), or null. */
-  uiState(): UICore | null {
+  uiState(): UIViewportQueries<Component, Component> | null {
     for (const slot of this.slots) {
       const core = slot.feature?.uiCore?.();
       if (core) return core;

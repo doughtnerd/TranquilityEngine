@@ -15,8 +15,11 @@ import { UIButton, UICanvas, UIImage, UIInputField, UIOption, UIPanel, UISelect,
 import type { UIComponentType } from "../ui/components";
 import { textRunOf, uiKindOf } from "../ui/elementKinds";
 import type { UICoreLike, UILaidOutCanvas, UILaidOutElement } from "../ui/uiCoreTypes";
-import { BabylonUI, measureText } from "../render/babylon/ui";
+import { BabylonUI } from "../render/babylon/ui";
+import { measureText } from "../render/babylon/uiText";
+import { uiDrawProvider } from "../ui/drawProvider";
 import { flipRows, redrawnPixels } from "../render/pixelRegions";
+import { paintOf } from "../ui/drawPaint";
 import { loadBundledFont } from "../ui/fonts";
 import { UIPointer } from "./uiPointer";
 import { buildUI, byId, loadUITestSupport, uiElement } from "./uiMarkup";
@@ -60,6 +63,7 @@ beforeEach(async () => {
   loaded.length = 0;
   drawnGradients.length = 0;
   ui = new BabylonUI(scene, {
+    fonts: uiDrawProvider,
     texture: async (ref) => {
       loaded.push(ref);
       return new Texture("data:,", scene, { noMipmap: true });
@@ -103,6 +107,8 @@ class FakeCore implements UICoreLike {
   sync(): void {}
   canvases() { return this.cs; }
   elements() { return this.es.map((e) => ({ ...e, text: textRunOf(e.comp) })); }
+  /** Each element's look as the core resolves it (ADR 0505). */
+  paintOf(el: UILaidOutElement) { return paintOf(el); }
   rectOf() { return null; }
   pickAll() { return []; }
   pickCanvases() { return []; }
@@ -670,7 +676,7 @@ describe("measureText", () => {
   /** The module freshly loaded, as a page loads it: it looks for a canvas on first use and keeps what it found. */
   const freshMeasure = async (): Promise<typeof measureText> => {
     vi.resetModules();
-    return (await import("../render/babylon/ui")).measureText;
+    return (await import("../render/babylon/uiText")).measureText;
   };
   const withCanvas = async (run: (measure: typeof measureText) => void) => {
     g.OffscreenCanvas = class {
@@ -752,7 +758,7 @@ describe("measureText", () => {
 
 describe("the editor's camera preview UI (ADR 0076)", () => {
   it("draws screen canvases at the inset's origin, and leaves world canvases to the main layer", () => {
-    const preview = new BabylonUI(scene, { texture: async () => new Texture("data:,", scene, { noMipmap: true }), screenOnly: true });
+    const preview = new BabylonUI(scene, { fonts: uiDrawProvider, texture: async () => new Texture("data:,", scene, { noMipmap: true }), screenOnly: true });
     try {
       const screenCanvas = node("S", null, UICanvas);
       const worldCanvas = node("W", null, UICanvas, { mode: "world" });
@@ -798,7 +804,7 @@ describe("uploading only the redrawn part of the screen UI (ADR 0075 notes)", ()
     (gpu as unknown as { createCanvas: typeof createCanvas }).createCanvas = createCanvas;
     Object.defineProperty(gpu, "isWebGPU", { value: true }); // the engine kind is all it checks
     const gpuScene = new Scene(gpu);
-    const gpuUI = new BabylonUI(gpuScene, { texture: () => Promise.reject(new Error("no textures")) });
+    const gpuUI = new BabylonUI(gpuScene, { fonts: uiDrawProvider, texture: () => Promise.reject(new Error("no textures")) });
     expect(contexts[0]).toEqual({ willReadFrequently: true }); // the first context decides
     expect(gpu.createCanvas).toBe(createCanvas); // put back
     gpuUI.dispose();
@@ -809,7 +815,7 @@ describe("uploading only the redrawn part of the screen UI (ADR 0075 notes)", ()
     const gl = new NullEngine();
     (gl as unknown as { createCanvas: typeof createCanvas }).createCanvas = createCanvas;
     const glScene = new Scene(gl);
-    const glUI = new BabylonUI(glScene, { texture: () => Promise.reject(new Error("no textures")) });
+    const glUI = new BabylonUI(glScene, { fonts: uiDrawProvider, texture: () => Promise.reject(new Error("no textures")) });
     expect(contexts.length).toBeGreaterThan(0);
     expect(contexts.every((c) => c === null)).toBe(true);
     glUI.dispose();
@@ -818,7 +824,7 @@ describe("uploading only the redrawn part of the screen UI (ADR 0075 notes)", ()
   });
 
   it("leaves Babylon's own update alone off WebGPU", () => {
-    const ui = new BabylonUI(scene, { texture: () => Promise.reject(new Error("no textures")) });
+    const ui = new BabylonUI(scene, { fonts: uiDrawProvider, texture: () => Promise.reject(new Error("no textures")) });
     expect(Object.prototype.hasOwnProperty.call(ui.screen, "update")).toBe(false);
     ui.dispose();
   });

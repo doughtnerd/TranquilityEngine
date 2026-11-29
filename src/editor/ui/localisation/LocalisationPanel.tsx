@@ -85,7 +85,7 @@ async function dismiss(project: EditorProject, id: string): Promise<void> {
 /** The fit check's measurer: the engine's canvas text measuring where there's a canvas, else the UI core's estimate. */
 async function engineMeasure(): Promise<FitMeasure> {
   try {
-    const m = await import("../../../engine/render/babylon/ui");
+    const m = await import("../../../engine/render/babylon/uiText");
     return m.measureText;
   } catch {
     return estimateText;
