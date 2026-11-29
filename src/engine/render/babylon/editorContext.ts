@@ -13,7 +13,7 @@ import type { UtilityLayerRenderer } from "@babylonjs/core/Rendering/utilityLaye
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { ProjectSettings } from "../../core/settings";
 import type { World } from "../../core/World";
-import type { Camera, ReflectionProbe } from "../components";
+import type { Camera, Light, ReflectionProbe } from "../components";
 import type { ViewportUI } from "../editorViewport";
 import type { DrawnCommon, DrawnQuads, DrawnShape } from "./feature";
 
@@ -62,6 +62,8 @@ export interface BabylonEditorRendererHooks {
   setClearColor(color: number): void;
   ui(): ViewportUI | null;
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer>;
+  /** The way a directional Light shines now, as the renderer lights with it (the sky may drive it); null before it's drawn. */
+  lightDirection(light: Light): readonly [number, number, number] | null;
 }
 
 /**

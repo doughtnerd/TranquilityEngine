@@ -137,10 +137,21 @@ function particleIconPixels(): Uint8Array {
   return paintIcon(dots.map(([x, y, r]) => ({ shape: circle(x, y, r), fill: PARTICLE_FILL })));
 }
 
+/** A directional light's arrow, as fractions of the view's height: its shaft, its head, the ring of rays and their length. */
+const ARROW = { length: 0.2, head: 0.035, ring: 0.045, ray: 0.12 };
+
+/** A unit vector at right angles to the unit vector (x, y, z). */
+function perpendicular(x: number, y: number, z: number): [number, number, number] {
+  const [a, b, c] = Math.abs(y) < 0.9 ? [z, 0, -x] : [0, -z, y];
+  const n = Math.hypot(a, b, c) || 1;
+  return [a / n, b / n, c / n];
+}
+
 // --- Light wireframes ------------------------------------------------------------------------
 
 /**
- * A light's wireframe in world space, given to `emit` segment by segment: a directional light's arrow,
+ * A light's wireframe in world space, given to `emit` segment by segment: a directional light's arrow
+ * (along `direction`, the way it shines, else its node's +Z; a constant size on screen, `size` being the view's height there),
  * a spot light's cone, a point light's range (when selected). `m` is the node's world matrix, 16
  * numbers column by column starting at `offset`.
  */
@@ -149,6 +160,8 @@ function emitLightSegments(
   m: ArrayLike<number>,
   offset: number,
   selected: boolean,
+  size: number,
+  direction: readonly [number, number, number] | null,
   emit: (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => void,
 ): void {
   const o = offset;
@@ -170,13 +183,22 @@ function emitLightSegments(
   };
   const spokes: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   if (l.type === "directional") {
-    // Four parallel rays around the node and an arrowhead on the middle one.
-    const tx = px + fx * 2, ty = py + fy * 2, tz = pz + fz * 2;
+    // The middle shaft with an arrowhead, and a ring of parallel rays around it, clear of the icon.
+    const [dx, dy, dz] = direction ?? [fx, fy, fz];
+    const u = perpendicular(dx, dy, dz);
+    const v = [dy * u[2] - dz * u[1], dz * u[0] - dx * u[2], dx * u[1] - dy * u[0]] as const;
+    const length = size * ARROW.length, head = size * ARROW.head, radius = size * ARROW.ring, ray = size * ARROW.ray;
+    const tx = px + dx * length, ty = py + dy * length, tz = pz + dz * length;
     emit(px, py, pz, tx, ty, tz);
-    for (const [dx, dy] of spokes) {
-      const ox = px + xx * dx * 0.3 + yx * dy * 0.3, oy = py + xy * dx * 0.3 + yy * dy * 0.3, oz = pz + xz * dx * 0.3 + yz * dy * 0.3;
-      emit(ox, oy, oz, ox + fx * 1.2, oy + fy * 1.2, oz + fz * 1.2);
-      emit(tx, ty, tz, tx - fx * 0.3 + xx * dx * 0.12 + yx * dy * 0.12, ty - fy * 0.3 + xy * dx * 0.12 + yy * dy * 0.12, tz - fz * 0.3 + xz * dx * 0.12 + yz * dy * 0.12);
+    for (const [a, b] of spokes) {
+      const hx = u[0] * a + v[0] * b, hy = u[1] * a + v[1] * b, hz = u[2] * a + v[2] * b;
+      emit(tx, ty, tz, tx - dx * head + hx * head * 0.4, ty - dy * head + hy * head * 0.4, tz - dz * head + hz * head * 0.4);
+    }
+    ring(px, py, pz, u[0], u[1], u[2], v[0], v[1], v[2], radius, 24);
+    for (let i = 0; i < 8; i++) {
+      const a = (i * Math.PI) / 4, c = Math.cos(a) * radius, s = Math.sin(a) * radius;
+      const ox = px + u[0] * c + v[0] * s, oy = py + u[1] * c + v[1] * s, oz = pz + u[2] * c + v[2] * s;
+      emit(ox, oy, oz, ox + dx * ray, oy + dy * ray, oz + dz * ray);
     }
   } else if (l.type === "spot") {
     const d = l.range > 0 ? l.range : 5;
@@ -196,6 +218,17 @@ function emitLightSegments(
 type IconComponent = Camera | Light | ParticleSystem;
 type Emit = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => void;
 
+/** How a wireframe is drawn now. */
+interface WireDraw {
+  readonly selected: boolean;
+  /** The game view's width over its height. */
+  readonly aspect: number;
+  /** The view's height at the component, world units: what a constant size on screen scales by. */
+  readonly size: number;
+  /** The way a directional light shines, as it's lit with (null: not known yet). */
+  lightDirection(l: Light): readonly [number, number, number] | null;
+}
+
 /** One kind of component with an icon (and maybe a wireframe). */
 interface IconKind<C extends IconComponent> {
   readonly type: abstract new () => C;
@@ -211,7 +244,7 @@ interface IconKind<C extends IconComponent> {
   /** A wireframe: its batch's mesh name and one component's segments (world matrix `m` at `o`). */
   readonly wires?: {
     readonly mesh: string;
-    emit(c: C, m: ArrayLike<number>, o: number, selected: boolean, aspect: number, emit: Emit): void;
+    emit(c: C, m: ArrayLike<number>, o: number, draw: WireDraw, emit: Emit): void;
   };
 }
 
@@ -228,7 +261,7 @@ const CAMERA_ICONS: IconKind<Camera> = {
   pixels: cameraIconPixels,
   wires: {
     mesh: "myco.editor.cameraWires",
-    emit(c, m, o, _selected, aspect, emit) {
+    emit(c, m, o, { aspect }, emit) {
       const local = frustumSegments({ projection: c.projection, orthographicSize: c.orthographicSize, fieldOfView: c.fieldOfView, aspect, near: c.near, far: c.far });
       for (let i = 0; i < local.length; i += 6) emit(...transformPoint(m, o, local[i], local[i + 1], local[i + 2]), ...transformPoint(m, o, local[i + 3], local[i + 4], local[i + 5]));
     },
@@ -243,7 +276,7 @@ const LIGHT_ICONS: IconKind<Light> = {
   look: (l) => l.type,
   materialName: (type) => `myco.editor.lightIcon.${type}`,
   pixels: lightIconPixels,
-  wires: { mesh: "myco.editor.lightWires", emit: (l, m, o, selected, _aspect, emit) => emitLightSegments(l, m, o, selected, emit) },
+  wires: { mesh: "myco.editor.lightWires", emit: (l, m, o, draw, emit) => emitLightSegments(l, m, o, draw.selected, draw.size, draw.lightDirection(l), emit) },
 };
 
 /** Particle systems have no mesh to click, so the icon is how they're picked. */
@@ -319,7 +352,8 @@ export class BabylonEditorIcons {
         const selected = this.style.isOutlined(c.node);
         const rgb = selected ? this.style.colors.outline : this.style.colors.cameraGizmo;
         const r = r8(rgb), g = g8(rgb), b = b8(rgb);
-        wireKind.emit(c, m, o, selected, aspect, (ax, ay, az, bx, by, bz) => wires.line(ax, ay, az, bx, by, bz, r, g, b, 0.85));
+        const draw: WireDraw = { selected, aspect, size: viewHeight(view, m[o + 12], m[o + 13], m[o + 14]), lightDirection: (l) => this.ctx.renderer.lightDirection(l) };
+        wireKind.emit(c, m, o, draw, (ax, ay, az, bx, by, bz) => wires.line(ax, ay, az, bx, by, bz, r, g, b, 0.85));
       }
     }
     wires?.end();
@@ -402,11 +436,17 @@ export class BabylonEditorIcons {
   }
 }
 
+/** The view's height in world units at a point: an orthographic camera's, or a perspective one's at that depth (without its field of view). */
+function viewHeight(v: View | null, x: number, y: number, z: number): number {
+  if (!v) return 10;
+  return v.ortho ? 2 * v.camera.orthographicSize : Math.max((x - v.px) * v.fx + (y - v.py) * v.fy + (z - v.pz) * v.fz, 1e-3);
+}
+
 /** Face an icon to the view, a constant size on screen (`size`, a fraction of the view's height). */
 function placeIcon(icon: Mesh, v: View | null, x: number, y: number, z: number, size: number): void {
   icon.position.set(x, y, z);
   if (!v) return;
-  const s = v.ortho ? size * 2 * v.camera.orthographicSize : size * Math.max((x - v.px) * v.fx + (y - v.py) * v.fy + (z - v.pz) * v.fz, 1e-3);
+  const s = size * viewHeight(v, x, y, z);
   icon.scaling.set(s, s, 1);
   icon.rotationQuaternion!.copyFrom(v.q);
 }

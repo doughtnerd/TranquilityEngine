@@ -23,13 +23,15 @@ export interface Measured {
 
 /**
  * Measure every `[data-owner]` (systems and nodes) in the viewport and their `[data-port]`
- * elements. `zoom` is the viewport's scale, so screen pixels become graph units.
+ * elements, in graph units (screen pixels over the scale they're drawn at).
  */
-export function measureCanvas(viewport: HTMLElement, zoom: number): Map<string, Measured> {
+export function measureCanvas(viewport: HTMLElement): Map<string, Measured> {
   const out = new Map<string, Measured>();
   const r2 = (n: number) => Math.round(n * 2) / 2;
   for (const owner of viewport.querySelectorAll<HTMLElement>("[data-owner]")) {
     const r = owner.getBoundingClientRect();
+    // The scale it's drawn at now: the canvas's own zoom may have changed since the last render.
+    const zoom = (owner.offsetWidth && r.width / owner.offsetWidth) || 1;
     const m: Measured = { w: r2(r.width / zoom), h: r2(r.height / zoom), inputs: [], outputs: [] };
     for (const port of owner.querySelectorAll<HTMLElement>("[data-port]")) {
       const p = port.getBoundingClientRect();

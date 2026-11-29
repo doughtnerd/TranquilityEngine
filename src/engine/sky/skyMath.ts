@@ -25,6 +25,12 @@ export function directionFromAngles(elevation: number, azimuth: number, northOff
   return [Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)];
 }
 
+/** The elevation and azimuth (degrees, 0–360) `directionFromAngles` makes the unit direction `d` from. */
+export function anglesFromDirection(d: readonly number[], northOffset = 0): { elevation: number; azimuth: number } {
+  const azimuth = Math.atan2(d[0]!, d[2]!) / RAD - northOffset;
+  return { elevation: sunElevation(d), azimuth: ((azimuth % 360) + 360) % 360 };
+}
+
 /** The sun's declination in degrees on a day of the year. */
 export function solarDeclination(dayOfYear: number): number {
   return -23.44 * Math.cos((2 * Math.PI * (dayOfYear + 10)) / 365);

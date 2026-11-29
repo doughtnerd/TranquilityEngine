@@ -10,6 +10,9 @@
  * sky.settings.clouds[0].coverage = 0.9;
  * ```
  *
+ * A directional Light flagged `sun` places the sky's sun by its rotation (ADR 0539), until `timeOfDay` or
+ * `daySpeed` is set here: then the clock does.
+ *
  * A World whose Environment has a sky but no Sky component draws the asset as saved.
  *
  * Part of the Sky plugin's runtime half (ADR 0135): registered for the plugin when it activates.
@@ -19,6 +22,7 @@ import { Vector3 } from "../../../engine/core/math";
 import { component, field } from "../../../engine/core/registry";
 import type { World } from "../../../engine/core/World";
 import { readSkyAsset } from "../../../engine/sky/skyAsset";
+import { skyPlacedBySun } from "../../../engine/render/sunLight";
 import { worldSkyPath } from "../../../engine/render/worldSky";
 import { cloneSky, type SkySettings } from "../../../engine/sky/skyFormat";
 import { bodyDirections, skyLight } from "../../../engine/sky/skyMath";
@@ -94,25 +98,35 @@ export class Sky extends Component {
 
   /** A unit vector towards the sun now. */
   get sunDirection(): Vector3 {
-    const d = bodyDirections(this.settings, this.currentTime).sun;
+    const d = bodyDirections(this.placed, this.currentTime).sun;
     return new Vector3(d[0], d[1], d[2]);
   }
 
   /** A unit vector towards the moon now. */
   get moonDirection(): Vector3 {
-    const d = bodyDirections(this.settings, this.currentTime).moon;
+    const d = bodyDirections(this.placed, this.currentTime).moon;
     return new Vector3(d[0], d[1], d[2]);
   }
 
   /** The light the sky casts now: the sun, or the moon at night, with its colour (linear) and intensity. */
   get light(): { body: "sun" | "moon"; direction: Vector3; color: [number, number, number]; intensity: number } {
-    const l = skyLight(this.settings, this.currentTime);
+    const l = skyLight(this.placed, this.currentTime);
     return { body: l.body, direction: new Vector3(l.direction[0], l.direction[1], l.direction[2]), color: l.color, intensity: l.intensity };
   }
 
   /** Rebake the sky's lighting cubemap on the next frame, whatever the rebake thresholds say. */
   rebake(): void {
     this._rebakes++;
+  }
+
+  /** @internal The clock places the sun: a time of day set here, or a day cycle running (ADR 0539). */
+  get _timed(): boolean {
+    return this.timeOfDay >= 0 || this.daySpeed !== 0;
+  }
+
+  /** The settings as drawn: the sun where a Light flagged sun puts it, unless the clock does. */
+  private get placed(): SkySettings {
+    return this._node ? skyPlacedBySun(this._world, this.settings, this._timed) : this.settings;
   }
 
   private baseHour(): number {
