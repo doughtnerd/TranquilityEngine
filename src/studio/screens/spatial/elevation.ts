@@ -136,3 +136,12 @@ export const shiftSpan = (low: number, high: number, bottom: number): [number, n
 
 /** Raising or lowering the listener: the step, metres. */
 export const LISTENER_STEP = 1;
+
+/** The height axis of a strip `height` px tall over `range` (metres), `pad` px in from each end: metres to px and back. */
+export function heightAxis(range: readonly [number, number], height: number, pad = 8): { y(m: number): number; m(y: number): number } {
+  const h = Math.max(1, height - pad * 2);
+  return {
+    y: (m: number) => pad + h - ((m - range[0]) / (range[1] - range[0])) * h,
+    m: (y: number) => range[0] + ((pad + h - y) / h) * (range[1] - range[0]),
+  };
+}
