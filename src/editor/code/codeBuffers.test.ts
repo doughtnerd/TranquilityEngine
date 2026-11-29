@@ -20,13 +20,13 @@ import {
   codeFiles,
   dirtyScripts,
   editBuffer,
-  openScript,
   openScripts,
   saveBuffer,
   showScript,
   unsavedWithin,
   whyBuffersCantFollow,
 } from "./codeBuffers";
+import { openScript } from "../openScript";
 
 useCoreAssetKinds(); // core asset kinds, as main.tsx registers them (ADR 0143)
 useBuiltinPanels(); // and the built-in panels, the Code panel among them (ADR 0182)
