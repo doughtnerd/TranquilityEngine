@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/ho
 import { usePanelHistory, type UndoHistory } from "../panelHistory";
 import { whyNotSliceName, type SpriteFill, type SpriteSlice } from "../../engine/scene/importSettings";
 import type { SliceSkin, SpriteFlipbook } from "../../engine/animation/sprites/sidecar";
-import { spriteEditorTools, type SpriteEditorChange, type SpriteEditorToolContribution, type SpriteEditorToolProps } from "../sdk/contributions";
+import { spriteEditorTools, type SpriteEditorChange, type SpriteEditorToolContribution, type SpriteEditorToolProps } from "../contributions";
 import { fileName } from "../projectPath";
 import { readImportSettings, spriteEditorImage, writeImportSettings } from "../assetImport";
 import { renameSliceReferences } from "../assetOps";

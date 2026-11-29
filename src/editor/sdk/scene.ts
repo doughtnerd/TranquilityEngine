@@ -19,7 +19,7 @@ import { insertNodes, whyNotInsert } from "../nodeInsertion";
 import { deleteNodes } from "../hierarchyEdit";
 import { writeRemoveNode } from "../overrideWriter";
 
-import type { NodeTemplate } from "./contributions";
+import type { NodeTemplate } from "../contributions";
 
 export type { OpenScene, UndoStep, ComponentPlace, DocumentComponent, LiveComponent, FieldDrag };
 

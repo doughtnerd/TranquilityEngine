@@ -1,6 +1,6 @@
 // First-party plugins' editor halves (ADR 0133). Editor code only: never imported by runtime code
 // (the player, the server, the engine). `main.tsx` activates this list before the layout loads.
-import type { EditorPlugin } from "../editor/sdk/plugins";
+import type { EditorPlugin } from "../editor/sdk";
 import { animationEditorPlugin } from "./animation/editor";
 import { audioEditorPlugin } from "./audio/editor";
 import { cameraShakeEditorPlugin } from "./camera-shake/editor";

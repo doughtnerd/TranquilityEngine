@@ -4,18 +4,18 @@
 // then first- and third-party once it has), when the project's `plugins` setting changes, on every
 // script reload, before Play, and when the project closes (third-party plugins go). Applying again is
 // cheap: unchanged halves stay. Editor code only.
-import { errorStatus } from "../editor/messages";
-import { parseLayout } from "../editor/layout/model";
-import { registeredPanels } from "../editor/layout/registeredPanels";
-import { layout } from "../editor/layout/store";
-import type { EditorPlugin } from "../editor/sdk/plugins";
-import { status } from "../editor/state";
-import { EDITOR_PLUGINS } from "./editor";
-import { editorActivator } from "./editorActivator";
-import { pluginNotices } from "./pluginNotices";
-import { createPluginSet, type ApplyResult, type PluginSetProblem, type SetPlugin } from "./pluginSet";
-import { RUNTIME_PLUGINS } from "./runtime";
-import { runtimeActivator, type RuntimePlugin } from "./runtimeContext";
+import { errorStatus } from "../messages";
+import { parseLayout } from "../layout/model";
+import { registeredPanels } from "../layout/registeredPanels";
+import { layout } from "../layout/store";
+import type { EditorPlugin } from "../sdk/plugins";
+import { status } from "../state";
+import { EDITOR_PLUGINS } from "../../plugins/editor";
+import { editorActivator } from "../../plugins/editorActivator";
+import { pluginNotices } from "../../plugins/pluginNotices";
+import { createPluginSet, type ApplyResult, type PluginSetProblem, type SetPlugin } from "../../plugins/pluginSet";
+import { RUNTIME_PLUGINS } from "../../plugins/runtime";
+import { runtimeActivator, type RuntimePlugin } from "../../plugins/runtimeContext";
 
 /** A plugin as the editor's set takes it. */
 export type EditorSetPlugin = SetPlugin<RuntimePlugin, EditorPlugin>;

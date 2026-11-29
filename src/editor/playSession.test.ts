@@ -11,7 +11,7 @@ import { inspectorTarget } from "./inspectorTarget";
 import { inspectedWorld, keepComponent } from "./runtimeInspect";
 import { replaceScripts } from "./scriptLoader";
 import { currentProject, openScene, playing, playState, sceneCamera, scriptProblems, status } from "./state";
-import { applyEditorPlugins } from "../plugins/editorPlugins";
+import { applyEditorPlugins } from "./plugins/editorPlugins";
 import { ROOT, demoFolder, type MemoryFileSystem } from "./testing";
 
 // The play session (ADR 0237) driven headless: what Play and Stop do, and the work deferred to Stop.

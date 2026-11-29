@@ -13,11 +13,11 @@ afterEach(() => {
 async function boot(saved: string | null = null) {
   const storage = new Map<string, string>(saved ? [[KEY, saved]] : []);
   vi.stubGlobal("localStorage", { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v) });
-  await import("../editor/corePanels");
+  await import("../corePanels");
   await import("./editorBoot");
-  const model = await import("../editor/layout/model");
-  const { layout } = await import("../editor/layout/store");
-  const { registeredPanels } = await import("../editor/layout/registeredPanels");
+  const model = await import("../layout/model");
+  const { layout } = await import("../layout/store");
+  const { registeredPanels } = await import("../layout/registeredPanels");
   const plugins = await import("./editorPlugins");
   return { storage, model, layout, registeredPanels, plugins };
 }
@@ -37,7 +37,7 @@ describe("applyProjectPlugins", () => {
 
   it("keeps a project's disabled plugin's panel in place and shows it again when another project enables it", async () => {
     const { model, layout, plugins, registeredPanels } = await boot();
-    const { FIRST_PARTY_MANIFESTS } = await import("./catalogue");
+    const { FIRST_PARTY_MANIFESTS } = await import("../../plugins/catalogue");
     const owner = FIRST_PARTY_MANIFESTS.find((m) => m.name === registeredPanels().get("shadergraph")?.owner?.plugin)!;
     const before = model.instancesOf(layout.value, "shadergraph");
     expect(before).toHaveLength(1);
@@ -54,8 +54,8 @@ describe("applyProjectPlugins", () => {
 
   it("leaves a saved layout applied during the session unmodified", async () => {
     const { model, layout, plugins, registeredPanels } = await boot();
-    const saved = await import("../editor/layout/saved");
-    const savedStore = await import("../editor/layout/savedStore");
+    const saved = await import("../layout/saved");
+    const savedStore = await import("../layout/savedStore");
     // The working layout becomes a saved layout's (as applying one from the Layout menu does)...
     const [inspector] = model.instancesOf(layout.value, "inspector");
     layout.value = model.closePanel(layout.value, inspector!, registeredPanels());

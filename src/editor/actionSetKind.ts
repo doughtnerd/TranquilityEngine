@@ -7,7 +7,7 @@
 import type { ActionSetFile } from "../engine/input/actionAssets";
 import { ACTION_SET_EXTENSION } from "../engine/input/actionAssets";
 import { actionSetFormat } from "./actionSetModel";
-import type { AssetKindContribution } from "./sdk/contributions";
+import type { AssetKindContribution } from "./contributions";
 import { openInputDialog } from "./ui/dialogState";
 
 /** A list of actions with a play arrow, stroked in a 24×24 box. */

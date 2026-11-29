@@ -9,7 +9,7 @@ import { inspectorTarget, selectAssets } from "../../editor/inspectorTarget";
 import { kindIcon, kindLabel, kindOpens, registeredKind, satisfiesFieldKind } from "../../editor/assetKindLookup";
 import { registeredPanels } from "../../editor/layout/registeredPanels";
 import { joinPath } from "../../editor/projects";
-import { assetKinds, panels } from "../../editor/sdk/contributions";
+import { assetKinds, panels } from "../../editor/contributions";
 import { editor } from "../../editor/sdk";
 import { kindCreators } from "../../editor/assetKindHost";
 import { isPluginActive } from "../../editor/sdk/plugins";

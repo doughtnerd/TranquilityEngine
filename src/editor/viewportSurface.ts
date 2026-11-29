@@ -2,7 +2,7 @@
 // outside the tool's install (the Inspector's Edit toggles, ADR 0266; the Tile Palette's brush buttons). The host
 // (viewportTools.ts) ends the mode on its own; see `ViewportToolContribution`.
 import { computed, type ReadonlySignal } from "@preact/signals";
-import { activateViewportTool, activeViewportTool, activeViewportToolMode, playState } from "../state";
+import { activateViewportTool, activeViewportTool, activeViewportToolMode, playState } from "./state";
 
 export interface ViewportSurface {
   /** The active viewport tool's id, or null while the transform tools have the scene view. Tracks. */

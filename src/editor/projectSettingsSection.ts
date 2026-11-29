@@ -7,7 +7,7 @@ import type { GraphicsSettings } from "../engine/core/graphics";
 import { errorStatus } from "./messages";
 import { createProjectSection, type ProjectSection } from "./projectSection";
 import { disabledPluginsOf, graphicsOf, settingsKeys, settingsProblems, sortingLayersOf, type SettingsDraft, type SettingsProblem } from "./projectSettingsModel";
-import { nameReferences, projectSettingsSections, type NamedList } from "./sdk/contributions";
+import { nameReferences, projectSettingsSections, type NamedList } from "./contributions";
 import { settingsNames, withReferences } from "./settingsNames";
 import { docVersion, status } from "./state";
 import type { ConfirmOptions } from "./ui/ConfirmDialog";

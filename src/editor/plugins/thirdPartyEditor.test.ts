@@ -4,18 +4,18 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, resolve, sep } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { getComponentClass } from "../engine/core/registry";
-import { assetKind } from "../editor/assetBrowser";
-import { jsonFiles, joinPath, openFolderProject } from "../editor/projects";
-import { planWebBuild } from "../export/webBuild";
-import { assetKinds, componentNotes } from "../editor/sdk/contributions";
-import { isPluginActive } from "../editor/sdk/plugins";
-import { MemoryFileSystem } from "../editor/testing";
-import { isRuntimePluginActive } from "./runtimeContext";
+import { getComponentClass } from "../../engine/core/registry";
+import { assetKind } from "../assetBrowser";
+import { jsonFiles, joinPath, openFolderProject } from "../projects";
+import { planWebBuild } from "../../export/webBuild";
+import { assetKinds, componentNotes } from "../contributions";
+import { isPluginActive } from "../sdk/plugins";
+import { MemoryFileSystem } from "../testing";
+import { isRuntimePluginActive } from "../../plugins/runtimeContext";
 import { allPluginManifests, loadProjectCode, projectPlugins, unloadThirdPartyPlugins } from "./thirdPartyEditor";
 import "./editorBoot";
 
-const FIXTURE = resolve(__dirname, "fixtures/spinner-project");
+const FIXTURE = resolve(__dirname, "../../plugins/fixtures/spinner-project");
 const ROOT = "C:\\Games\\spinner";
 
 async function fixtureFolder(): Promise<MemoryFileSystem> {

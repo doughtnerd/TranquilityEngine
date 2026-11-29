@@ -12,7 +12,7 @@ import { IMAGE_SUB_ASSETS } from "./imageSubAssets";
 import { actionSetKind } from "./actionSetKind";
 import { inputContextKind } from "./inputContextKind";
 import { wouldNest } from "./prefabs";
-import { assetKinds, type AssetKindContribution, type AssetSceneNodes } from "./sdk/contributions";
+import { assetKinds, type AssetKindContribution, type AssetSceneNodes } from "./contributions";
 import { STRINGS_ASSET_KIND } from "./ui/localisation/stringsKind";
 
 const CODE_ICON = "M9 8l-4 4 4 4M15 8l4 4-4 4M13 6l-2 12";

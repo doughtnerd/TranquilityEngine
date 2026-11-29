@@ -2,15 +2,13 @@
 // asset in a folder beside it, its embedded textures become image files, and the model's import
 // settings map each material's name to its new asset, so renderers draw the extracted assets and
 // they can be edited like any other material. The Meshes plugin's model import settings offer it.
-import { extensionOfMime } from "../engine/core/mimeTypes";
-import { Assets } from "../engine/scene/Assets";
-import { formatMaterial } from "../engine/scene/material";
-import { loadMeshes, materialSlots, DEFAULT_SLOT, type TextureInfo } from "../engine/scene/models";
-import { fileName, folderOf } from "./projectPath";
-import { readImportSettings, writeImportSettings } from "./assetImport";
-import type { EditorProject } from "./projects";
-import { readOnlyMessage } from "./readOnly";
+import { extensionOfMime } from "../../../engine/core/mimeTypes";
+import { Assets } from "../../../engine/scene/Assets";
+import { formatMaterial } from "../../../engine/scene/material";
+import { loadMeshes, materialSlots, DEFAULT_SLOT, type TextureInfo } from "../../../engine/scene/models";
+import { editor, type EditorProject } from "../../../editor/sdk";
 import { materialFromSurface } from "./surfaceMaterial";
+
 
 /** A file-system-safe name. */
 const safe = (name: string) => name.replace(/[\\/:*?"<>|#]/g, "_").trim() || "Material";
@@ -26,15 +24,15 @@ export interface ExtractResult {
 
 /**
  * Extract every material of the model at `modelPath` into `<folder>/<model> Materials/`, and point
- * the model's import settings at them (existing mappings are replaced). Throws for a read-only
- * project or a model that doesn't load.
+ * the model's import settings at them (existing mappings are replaced). Throws for a model that
+ * doesn't load, or when a write fails (a read-only project refuses its writes; callers refuse first,
+ * `editor.project.refuseReadOnly`).
  */
 export async function extractModelMaterials(project: EditorProject, modelPath: string): Promise<ExtractResult> {
-  if (!project.canSave) throw new Error(readOnlyMessage(project, "extract materials"));
   const slots = materialSlots(await loadMeshes(`asset:${modelPath}`)).filter((s) => s.surface !== DEFAULT_SLOT);
-  if (!slots.length) throw new Error(`${fileName(modelPath)} has no materials of its own.`);
-  const base = fileName(modelPath).replace(/\.[^.]+$/, "");
-  const folder = [folderOf(modelPath), `${base} Materials`].filter(Boolean).join("/");
+  if (!slots.length) throw new Error(`${editor.assets.fileName(modelPath)} has no materials of its own.`);
+  const base = editor.assets.fileName(modelPath).replace(/\.[^.]+$/, "");
+  const folder = [editor.assets.folderOf(modelPath), `${base} Materials`].filter(Boolean).join("/");
   if (!project.folders.includes(folder)) await project.createFolder(folder);
   // Each project file's URL, to recognise textures the model takes from the project.
   const byUrl = new Map<string, string>();
@@ -82,7 +80,7 @@ export async function extractModelMaterials(project: EditorProject, modelPath: s
     result.materials[slot.name] = `asset:${path}`;
     if (lost.length) result.lost.push(`${slot.name}: ${lost.join(", ")}`);
   }
-  const { settings } = readImportSettings(project, modelPath);
-  await writeImportSettings(project, modelPath, { ...settings, materials: { ...settings.materials, ...result.materials } });
+  const { settings } = editor.assets.importSettings(project, modelPath);
+  await editor.assets.writeImportSettings(project, modelPath, { ...settings, materials: { ...settings.materials, ...result.materials } });
   return result;
 }

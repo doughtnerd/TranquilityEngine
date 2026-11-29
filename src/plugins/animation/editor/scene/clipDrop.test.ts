@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Engine, GameObject, Input } from "../../../../myco";
 import { OrbitCamera } from "../../../../editor/OrbitCamera";
 import { editorSettings, useProjectAssets } from "../../../../editor/projects";
-import { nodeAssetDrops } from "../../../../editor/sdk/contributions";
+import { nodeAssetDrops } from "../../../../editor/contributions";
 import { openSceneFile } from "../../../../editor/sceneTabs";
 import { openScene, playState, sceneCamera, status, type OpenScene } from "../../../../editor/state";
 import { closeTestProject, inspectorSectionsFor, openTestProject } from "../../../../editor/testing";

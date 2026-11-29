@@ -23,7 +23,7 @@ import { STEP_SECONDS, createGameView, type GameView } from "./gameView";
 import { applyNetConditions, conditionsOff, createThinInput, playBootstrap, withConditions, type NetConditionValues, type NetPlayBootstrap, type NetPlayOptions, type ThinInput, type ThinInputMode } from "./netPlay";
 import type { EditorProject } from "./projects";
 import { loadedScriptModule } from "./scriptLoader";
-import { applyEditorPlugins } from "../plugins/editorPlugins";
+import { applyEditorPlugins } from "./plugins/editorPlugins";
 import type { OpenScene } from "./state";
 
 export interface PlaySession {

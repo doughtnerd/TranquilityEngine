@@ -12,7 +12,7 @@ import { acquireLock, type HeldLock } from "../../editor/projectLocks";
 import type { EditorProject, FileChanges } from "../../editor/projects";
 import { watchProject, type ProjectChanges, type ProjectWatch } from "../../editor/projectWatch";
 import { currentProject, docVersion } from "../../editor/state";
-import { affectsAudioEffects, applyProjectAudioEffects } from "../../plugins/projectAudioEffects";
+import { affectsAudioEffects, applyProjectAudioEffects } from "../../editor/plugins/projectAudioEffects";
 
 interface Watching {
   readonly project: EditorProject;

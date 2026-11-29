@@ -5,7 +5,7 @@ import { addEditorOverlay } from "../engine/editor";
 import { FakeRenderSurface } from "../engine/render/fakeViewport";
 import { FrameWindow } from "./frameWindow";
 import { StatsCollector, takeSnapshot } from "./playStats";
-import { playStatsTables } from "./sdk/contributions";
+import { playStatsTables } from "./contributions";
 import { cleanPlayGizmos, installPlayGizmos, outlineShown, playGizmos, updatePlayGizmos } from "./playGizmos";
 import type { PlaySession } from "./playMode";
 

@@ -18,7 +18,7 @@ import { moveAssetsTo, whyNotMovable, whyNotMoveTarget } from "./assetOps";
 import { select } from "./inspectorTarget";
 import { currentProject, openScene, playState, sceneCamera, status, viewMode } from "./state";
 import { whyNotEdit } from "./editGate";
-import { nodeAssetDrops } from "./sdk/contributions";
+import { nodeAssetDrops } from "./contributions";
 import { eventWindow } from "./windows/dom";
 import { startPointerDrag } from "./pointerDrag";
 

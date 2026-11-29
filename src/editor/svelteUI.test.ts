@@ -7,7 +7,7 @@ import { MemoryFileSystem } from "./memoryFs";
 import { joinPath, openFolderProject, useProjectAssets } from "./projects";
 import { currentProject, playState, scriptProblems, status } from "./state";
 import { saveCodeFile } from "./session";
-import { loadProjectCode } from "../plugins/thirdPartyEditor";
+import { loadProjectCode } from "./plugins/thirdPartyEditor";
 import { kindCreators } from "./assetKindHost";
 import { useCoreAssetKinds } from "./testing";
 import { useEditorPlugins } from "../plugins/testEditorPlugins";

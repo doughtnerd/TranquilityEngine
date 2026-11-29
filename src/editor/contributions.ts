@@ -3,23 +3,23 @@
 // is a registry; plugins add to them through `EditorPluginContext` so their entries are removed when
 // the plugin is.
 import type { FunctionComponent } from "preact";
-import type { ProjectSettingsDraft as SettingsDraft } from "../../engine/core/settings";
-import type { EditorProject } from "../projects";
+import type { ProjectSettingsDraft as SettingsDraft } from "../engine/core/settings";
+import type { EditorProject } from "./projects";
 import type { ReadonlySignal } from "@preact/signals";
-import { createRegistry } from "./registry";
-import type { Engine } from "../../engine";
-import type { World } from "../../engine/core/World";
-import type { EditorOverlay, EditorOverlayKind } from "../../engine/editor";
-import type { OpenScene } from "../state";
-import type { ComponentEntry, NodeEntry, NodePath, SceneDocument } from "../document";
-import type { GameObject } from "../../engine/core/GameObject";
-import type { ComponentInfo } from "../../engine/editor";
-import type { ImportSettings, SpriteSlice } from "../../engine/scene/importSettings";
-import type { Pixels } from "../../engine/animation/sprites/islands";
-import type { SliceSkin, SpriteFlipbook } from "../../engine/animation/sprites/sidecar";
-import { getComponentId, type ComponentClass, type FieldChoice } from "../../engine/core/registry";
-import type { Component } from "../../engine/core/Component";
-import type { Wire } from "../shapeKit3d";
+import { createRegistry } from "./contributionRegistry";
+import type { Engine } from "../engine";
+import type { World } from "../engine/core/World";
+import type { EditorOverlay, EditorOverlayKind } from "../engine/editor";
+import type { OpenScene } from "./state";
+import type { ComponentEntry, NodeEntry, NodePath, SceneDocument } from "./document";
+import type { GameObject } from "../engine/core/GameObject";
+import type { ComponentInfo } from "../engine/editor";
+import type { ImportSettings, SpriteSlice } from "../engine/scene/importSettings";
+import type { Pixels } from "../engine/animation/sprites/islands";
+import type { SliceSkin, SpriteFlipbook } from "../engine/animation/sprites/sidecar";
+import { getComponentId, type ComponentClass, type FieldChoice } from "../engine/core/registry";
+import type { Component } from "../engine/core/Component";
+import type { Wire } from "./shapeKit3d";
 
 /** A component loaded on first use (ADR 0083). */
 export type LoadComponent<P extends object> = () => Promise<FunctionComponent<P>>;

@@ -4,7 +4,7 @@
 // `layout/store.ts` (to show its panel) before this body runs, so the layout is read again after
 // activation. A plugin that throws is rolled back by the plugin set (ADR 0144) and reported; it must not
 // stop the editor, so the rest still start.
-import { reloadLayout } from "../editor/layout/store";
+import { reloadLayout } from "../layout/store";
 import { applyEditorPlugins, reportPluginProblems } from "./editorPlugins";
 
 // Every plugin on: the project isn't known yet. Opening a project applies its `plugins.disabled`

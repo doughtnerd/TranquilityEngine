@@ -3,9 +3,9 @@
 // index), the single-selection guard and the removal rule; entering and leaving go through `editor.viewport`.
 import type { VNode } from "preact";
 import { afterEach, describe, expect, it } from "vitest";
-import { componentHeaderActions, type ComponentEditMode, type ComponentHeaderActionContribution, type ComponentHeaderActionProps } from "./sdk/contributions";
+import { componentHeaderActions, type ComponentEditMode, type ComponentHeaderActionContribution, type ComponentHeaderActionProps } from "./contributions";
 import { activatePlugins, deactivatePlugin, type EditorPlugin } from "./sdk/plugins";
-import { viewport } from "./sdk/viewport";
+import { viewport } from "./viewportSurface";
 import { playState } from "./state";
 
 const TOOL = "t.handles";

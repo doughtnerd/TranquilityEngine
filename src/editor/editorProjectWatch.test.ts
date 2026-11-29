@@ -7,7 +7,7 @@ import { applyProjectChanges, startProjectWatch, stopProjectWatch } from "./edit
 import { MemoryFileSystem } from "./memoryFs";
 import { recordPendingMoves } from "./projectLocks";
 import { joinPath, openFolderProject, useProjectAssets, type EditorProject } from "./projects";
-import { assetKinds, type AssetKindContribution } from "./sdk/contributions";
+import { assetKinds, type AssetKindContribution } from "./contributions";
 import { currentProject, status } from "./state";
 import { ROOT, useCoreAssetKinds } from "./testing";
 

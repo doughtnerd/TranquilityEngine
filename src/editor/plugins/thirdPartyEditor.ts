@@ -5,20 +5,20 @@
 // modules to the editor's plugin set (ADR 0144), which re-activates the ones whose module changed, so
 // saving an editor-half file re-registers its contributions live. Editor code only.
 import { signal } from "@preact/signals";
-import * as editorSdk from "../editor/sdk";
-import { packageSourceFor } from "../editor/projectPackages";
-import { jsonFiles, uiFiles, type EditorProject } from "../editor/projects";
+import * as editorSdk from "../sdk";
+import { packageSourceFor } from "../projectPackages";
+import { jsonFiles, uiFiles, type EditorProject } from "../projects";
 
-import { loadedPluginModule, replaceScripts, type LoadResult, type ScriptProblem } from "../editor/scriptLoader";
-import type { EditorPlugin, EditorPluginContext } from "../editor/sdk/plugins";
-import { FIRST_PARTY_MANIFESTS } from "./catalogue";
+import { loadedPluginModule, replaceScripts, type LoadResult, type ScriptProblem } from "../scriptLoader";
+import type { EditorPlugin, EditorPluginContext } from "../sdk/plugins";
+import { FIRST_PARTY_MANIFESTS } from "../../plugins/catalogue";
 import { applyEditorPlugins, type EditorSetPlugin } from "./editorPlugins";
-import type { PluginManifest } from "./manifest";
-import type { PluginSetProblem } from "./pluginSet";
-import { builtinUIReady } from "./builtinUILoads";
-import { applyProjectAnimationNodes, clearProjectAnimationNodes } from "./projectAnimationNodes";
+import type { PluginManifest } from "../../plugins/manifest";
+import type { PluginSetProblem } from "../../plugins/pluginSet";
+import { builtinUIReady } from "../../plugins/builtinUILoads";
+import { applyProjectAnimationNodes, clearProjectAnimationNodes } from "../../plugins/projectAnimationNodes";
 import { applyProjectAudioEffects, clearProjectAudioEffects } from "./projectAudioEffects";
-import { activateOf, planPluginCode, toRuntimePlugin, type FoundPlugin, type PluginProblem, type ThirdPartyManifest } from "./thirdParty";
+import { activateOf, planPluginCode, toRuntimePlugin, type FoundPlugin, type PluginProblem, type ThirdPartyManifest } from "../../plugins/thirdParty";
 
 // What `import … from "myco/editor"` gives a plugin's editor half (the script loader's shim reads it).
 (globalThis as { __mycoEditor?: unknown }).__mycoEditor = editorSdk;

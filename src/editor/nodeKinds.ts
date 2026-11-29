@@ -4,7 +4,7 @@
 // in the scene.
 import { createAsset } from "./assetKindHost";
 import { registeredKind } from "./assetKindLookup";
-import { hierarchyCreateEntries, type HierarchyCreateContribution, type NodeTemplate } from "./sdk/contributions";
+import { hierarchyCreateEntries, type HierarchyCreateContribution, type NodeTemplate } from "./contributions";
 import { WATER_PRESET } from "../engine/render/water/gerstner";
 import { OTHER_CATEGORY } from "./menuCategories";
 

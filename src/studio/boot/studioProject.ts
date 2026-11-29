@@ -17,7 +17,7 @@ import { NO_FOLDERS_NOTE, projectFileSystem } from "../../editor/projectFs";
 import { projectOpening, type LocationOutcome, type OpenIntent, type OpenOutcome, type OpenResult, type ProjectSource } from "../../editor/projectOpening";
 import { editorSettings, openFolderProject, openTakesFolder, useProjectAssets } from "../../editor/projects";
 import { recentProjects, rememberProject } from "../../editor/recentProjects";
-import { applyProjectAudioEffects, clearProjectAudioEffects } from "../../plugins/projectAudioEffects";
+import { applyProjectAudioEffects, clearProjectAudioEffects } from "../../editor/plugins/projectAudioEffects";
 import { findSample, openSampleProject } from "../../editor/samples";
 import { currentProject, status } from "../../editor/state";
 import { requestScreen, type StudioOpenRequest } from "../../editor/studioAssets";

@@ -23,7 +23,7 @@
 // moved folder's path written bare (`enemies`, no `asset:` or `./`) is a name, id or tag and is left alone.
 import { assetRefTarget, sceneWithoutAsset, settingsWithoutAsset, withMovedAssets } from "./assetRefValues";
 import { assetKind, registeredKind } from "./assetKindLookup";
-import type { AssetReferences } from "./sdk/contributions";
+import type { AssetReferences } from "./contributions";
 import { editProjectFiles } from "./projectFileEdits";
 import { isWithin, type EditorProject } from "./projects";
 

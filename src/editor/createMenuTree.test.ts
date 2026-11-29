@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { nodeCreateTree } from "./createMenuTree";
 import type { MenuEntry } from "./menuBar";
-import { hierarchyCreateEntries, type HierarchyCreateContribution } from "./sdk/contributions";
+import { hierarchyCreateEntries, type HierarchyCreateContribution } from "./contributions";
 
 /** The tree as text: "-" a separator, "Category: a, b" a submenu. */
 const shape = (entries: readonly MenuEntry[]) => entries.map((e) => (e.separator ? "-" : e.submenu ? `${e.label}: ${e.submenu.map((i) => i.label).join(", ")}` : e.label));

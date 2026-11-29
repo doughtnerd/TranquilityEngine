@@ -8,7 +8,7 @@
 // load behind it; its buttons wait for the session if they are clicked first. Then the panels the
 // layout shows load (ADR 0083), and once idle the rest of the panels and the engine's chunks.
 import "./corePanels"; // first: the built-in panels (ADR 0182), before any plugin's and before the layout store loads
-import "../plugins/editorBoot"; // then the plugins' contributions, before the layout store loads (ADR 0133)
+import "./plugins/editorBoot"; // then the plugins' contributions, before the layout store loads (ADR 0133)
 import { registerCoreAssetKinds } from "./assetKinds.builtin";
 import { render } from "preact";
 import { isTauri } from "../engine/platform/FileSystem";

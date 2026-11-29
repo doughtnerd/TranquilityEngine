@@ -6,16 +6,16 @@
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { effectSpec } from "../engine/audio/effects/catalogue";
-import { offlineEffectHost } from "../engine/audio/sample/offlinePlugins";
-import { joinPath, openFolderProject } from "../editor/projects";
-import { MemoryFileSystem } from "../editor/testing";
-import { setAudioBackend } from "./audio/runtime/backend";
-import { makeFakeBackend, type FakeBackend } from "./audio/runtime/testing";
+import { effectSpec } from "../../engine/audio/effects/catalogue";
+import { offlineEffectHost } from "../../engine/audio/sample/offlinePlugins";
+import { joinPath, openFolderProject } from "../projects";
+import { MemoryFileSystem } from "../testing";
+import { setAudioBackend } from "../../plugins/audio/runtime/backend";
+import { makeFakeBackend, type FakeBackend } from "../../plugins/audio/runtime/testing";
 import { loadProjectCode, unloadThirdPartyPlugins } from "./thirdPartyEditor";
 import "./editorBoot";
 
-const SAMPLE = new URL("../../samples/fx-tremolo/", import.meta.url);
+const SAMPLE = new URL("../../../samples/fx-tremolo/", import.meta.url);
 const ROOT = "C:\\Games\\tremolo";
 const WASM = new Uint8Array(readFileSync(new URL("plugins/tremolo/dsp/tremolo.wasm", SAMPLE)));
 const sha256 = (b: Uint8Array) => createHash("sha256").update(b).digest("hex");

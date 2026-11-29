@@ -11,11 +11,11 @@ afterEach(() => {
 
 describe("editorBoot", () => {
   it("restores a saved layout's Shader Graph and Sky tabs", async () => {
-    await import("../editor/corePanels");
-    const { activatePanel, defaultLayout, instancesOf, movePanel } = await import("../editor/layout/model");
-    const { registeredPanels } = await import("../editor/layout/registeredPanels");
+    await import("../corePanels");
+    const { activatePanel, defaultLayout, instancesOf, movePanel } = await import("../layout/model");
+    const { registeredPanels } = await import("../layout/registeredPanels");
     const { applyEditorPlugins } = await import("./editorPlugins");
-    const { FIRST_PARTY_MANIFESTS } = await import("./catalogue");
+    const { FIRST_PARTY_MANIFESTS } = await import("../../plugins/catalogue");
     applyEditorPlugins(undefined);
     const start = defaultLayout(registeredPanels());
     const [shaderGraph] = instancesOf(start, "shadergraph");
@@ -26,10 +26,10 @@ describe("editorBoot", () => {
 
     const storage = new Map([[KEY, saved]]);
     vi.stubGlobal("localStorage", { getItem: (k: string) => storage.get(k) ?? null, setItem: (k: string, v: string) => void storage.set(k, v) });
-    await import("../editor/corePanels"); // as main.tsx boots: the built-in panels, then the plugins
+    await import("../corePanels"); // as main.tsx boots: the built-in panels, then the plugins
     await import("./editorBoot");
-    const { layout } = await import("../editor/layout/store");
-    const { openTypes } = await import("../editor/layout/model");
+    const { layout } = await import("../layout/store");
+    const { openTypes } = await import("../layout/model");
     const panels = openTypes(layout.value);
     expect(panels).toContain("shadergraph");
     expect(panels).toContain("sky");

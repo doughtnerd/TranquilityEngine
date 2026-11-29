@@ -9,7 +9,7 @@ import type { SceneFile } from "./document";
 import { editProjectFiles, projectFileUsers, type ProjectFileEdit } from "./projectFileEdits";
 import type { SettingsDraft } from "./projectSettingsModel";
 import type { EditorProject } from "./projects";
-import type { NamedList, NameField, NameReferences } from "./sdk/contributions";
+import type { NamedList, NameField, NameReferences } from "./contributions";
 import type { ConfirmOptions } from "./ui/ConfirmDialog";
 
 /** One entry of a named list renamed. */

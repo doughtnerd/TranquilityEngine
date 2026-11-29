@@ -15,7 +15,7 @@ import { copyNodes, subtreeRoots, whyNotCopyable, type NodeClipboard } from "./n
 import { kindTemplate, type NodeKind } from "./nodeKinds";
 import { wouldNest } from "./prefabs";
 import { findInner, instanceInnerNodes, parseKey } from "./nodeKey";
-import type { NodeTemplate } from "./sdk/contributions";
+import type { NodeTemplate } from "./contributions";
 import { whyNotEdit } from "./editGate";
 import type { OpenScene } from "./state";
 import { undoStep } from "./undoStep";

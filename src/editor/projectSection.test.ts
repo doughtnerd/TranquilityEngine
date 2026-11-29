@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { readOnlyProject, type EditorProject } from "./projects";
 import { checkSettingsSectionKeys, setValue, settingsKeys, type SettingsDraft } from "./projectSettingsModel";
 import { createProjectSettingsSection } from "./projectSettingsSection";
-import { projectSettingsSections } from "./sdk/contributions";
+import { projectSettingsSections } from "./contributions";
 import { closeTestProject, openTestProject } from "./testing";
 import { addWorld } from "./worldsConfig";
 import { createWorldsSection, editedWorlds, type WorldsDraft } from "./worldsSection";

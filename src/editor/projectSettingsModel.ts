@@ -4,7 +4,7 @@
 // `projectSettingsIssues`); the functions here only bind them to the registered settings sections.
 import { defaultSettings, projectSettingsIssues, projectSettingsKeys, sectionKeyConflict, type ProjectSettingsDraft, type ProjectSettingsInput, type SettingsIssue } from "../engine/core/settings";
 import { defaultTier, parseGraphics, PLATFORMS, type GraphicsSettings, type Platform, type PlatformDefaults, type QualityTier } from "../engine/core/graphics";
-import { projectSettingsSections } from "./sdk/contributions";
+import { projectSettingsSections } from "./contributions";
 import { withMember } from "./jsonMember";
 import { uniqueName } from "../engine/core/uniqueName";
 import { deepEqual } from "../engine/core/deepEqual";

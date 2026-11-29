@@ -4,12 +4,12 @@
 import type { PluginManifest } from "../../plugins/manifest";
 import { orderPlugins } from "../../plugins/order";
 import type { PluginsView } from "../../plugins/pluginSet";
-import { assetActions, assetKinds, componentHeaderActions, componentNotes, componentWireframes, fieldAdornments, fieldChoices, fieldWriteInterceptors, hierarchyCreateEntries, idlePrefetches, nameReferences, nodeAssetDrops, assetNodesAugments, importSettingsSections, spriteEditorTools, panelExtensions, panels, playStatsCounters, playStatsTables, playToolbarItems, projectSettingsSections, sceneOpenMigrations, sceneToolbarItems, skeletonBones, viewportTools } from "./contributions";
+import { assetActions, assetKinds, componentHeaderActions, componentNotes, componentWireframes, fieldAdornments, fieldChoices, fieldWriteInterceptors, hierarchyCreateEntries, idlePrefetches, nameReferences, nodeAssetDrops, assetNodesAugments, importSettingsSections, spriteEditorTools, panelExtensions, panels, playStatsCounters, playStatsTables, playToolbarItems, projectSettingsSections, sceneOpenMigrations, sceneToolbarItems, skeletonBones, viewportTools } from "../contributions";
 import { registerInspectorSection, type InspectorSectionOptions, type InspectorSectionProps } from "../inspectorSections";
 import { componentEditToggle } from "../componentEditToggle";
-import type { LoadComponent } from "./contributions";
+import type { LoadComponent } from "../contributions";
 import { checkSettingsSectionKeys } from "../projectSettingsModel";
-import type { ContributionOwner, Registry } from "./registry";
+import type { ContributionOwner, Registry } from "../contributionRegistry";
 
 /**
  * One contribution point (ADR 0284): what a plugin's `register…` call does, for `owner`. Returns the functions that
@@ -142,7 +142,7 @@ export function activatePlugin(plugin: EditorPlugin, plugins: PluginsView = { is
 /**
  * Activate editor halves in dependency order; already-active plugins are skipped. `provided` names
  * dependencies outside `plugins` that are already active. Low level: the editor makes plugins active
- * through its plugin set (`plugins/editorPlugins.ts`, ADR 0144), which drives `editorActivator`.
+ * through its plugin set (`editor/plugins/editorPlugins.ts`, ADR 0144), which drives `editorActivator`.
  */
 export function activatePlugins(plugins: readonly EditorPlugin[], options: { provided?: ReadonlySet<string> } = {}): void {
   for (const plugin of orderPlugins(plugins, options.provided)) activatePlugin(plugin);

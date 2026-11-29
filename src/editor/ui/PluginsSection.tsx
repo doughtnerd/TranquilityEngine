@@ -3,7 +3,7 @@
 // what's off is stored (`plugins.disabled`), so new plugins default on. Turning off a plugin that others
 // need asks first and turns them off too; turning one on turns on what it needs. The switch is
 // `switchPlugin` (pluginSwitch.ts); this view draws the list and the dialogs.
-import { allPluginManifests, projectPlugins } from "../../plugins/thirdPartyEditor";
+import { allPluginManifests, projectPlugins } from "../plugins/thirdPartyEditor";
 import { migrateDisabledPlugins, pluginDependencies, resolveEnabledPlugins } from "../../plugins/enabled";
 import { noticesOf, pluginNotices } from "../../plugins/pluginNotices";
 import { pluginTitle, type PluginManifest } from "../../plugins/manifest";

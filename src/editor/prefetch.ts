@@ -3,7 +3,7 @@
 // in the desktop app, while the hidden editor window waits for the Projects window to hand it a
 // project; in the browser, while the start screen shows. A project opening also starts the engine's
 // chunks at once, so they load while its scripts compile instead of after.
-import { idlePrefetches } from "./sdk/contributions";
+import { idlePrefetches } from "./contributions";
 import { whenIdle } from "./widgets/lazy";
 
 let engine: Promise<void> | null = null;

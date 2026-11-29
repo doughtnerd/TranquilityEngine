@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createProjectSettingsSection } from "../../../editor/projectSettingsSection";
-import { nameReferences } from "../../../editor/sdk/contributions";
+import { nameReferences } from "../../../editor/contributions";
 import { closeTestProject, openTestProject } from "../../../editor/testing";
 import { useEditorPlugins } from "../../testEditorPlugins";
 import { physicsEditorPlugin } from "../../physics/editor";

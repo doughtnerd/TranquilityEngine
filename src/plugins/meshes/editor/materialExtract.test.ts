@@ -1,13 +1,13 @@
 import { readFileSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
-import { Assets } from "../engine";
-import { colorHex, parseMaterial } from "../engine/scene/material";
-import { type SurfaceInfo } from "../engine/scene/models";
-import { readImportSettings } from "./assetImport";
+import { Assets } from "../../../engine";
+import { colorHex, parseMaterial } from "../../../engine/scene/material";
+import { type SurfaceInfo } from "../../../engine/scene/models";
+import { editor } from "../../../editor/sdk";
 import { extractModelMaterials } from "./materialExtract";
-import { joinPath, openFolderProject } from "./projects";
+import { joinPath, openFolderProject } from "../../../editor/projects";
 import { materialFromSurface } from "./surfaceMaterial";
-import { MemoryFileSystem, ROOT } from "./testing";
+import { MemoryFileSystem, ROOT } from "../../../editor/testing";
 
 const surface = (over: Partial<SurfaceInfo> = {}): SurfaceInfo => ({ name: "S", color: [1, 0.2158605, 0], opacity: 0.5, transparent: true, metalness: 0.4, roughness: 0.3, doubleSided: false, map: null, ...over });
 
@@ -57,10 +57,10 @@ describe("extracting a model's materials (ADR 0089)", () => {
   it("writes a material asset per material beside the model and maps them in its import settings", async () => {
     const fs = new MemoryFileSystem();
     fs.files.set(joinPath(ROOT, "project.json"), "{}");
-    fs.files.set(joinPath(ROOT, "models/lamp.glb"), new Uint8Array(readFileSync(new URL("../../samples/playground3d/models/lamp.glb", import.meta.url))));
+    fs.files.set(joinPath(ROOT, "models/lamp.glb"), new Uint8Array(readFileSync(new URL("../../../../samples/playground3d/models/lamp.glb", import.meta.url))));
     const project = await openFolderProject(fs, ROOT);
     Assets.clearSources();
-    Assets.addSource(Assets.fromObject({ "models/lamp.glb": `data:application/octet-stream;base64,${readFileSync(new URL("../../samples/playground3d/models/lamp.glb", import.meta.url)).toString("base64")}` }));
+    Assets.addSource(Assets.fromObject({ "models/lamp.glb": `data:application/octet-stream;base64,${readFileSync(new URL("../../../../samples/playground3d/models/lamp.glb", import.meta.url)).toString("base64")}` }));
     const result = await extractModelMaterials(project, "models/lamp.glb");
     expect(Object.keys(result.materials)).toEqual(["Stone", "Metal", "Bulb", "Glass"]);
     expect(result.materials.Metal).toBe("asset:models/lamp Materials/Metal.material.json");
@@ -69,6 +69,6 @@ describe("extracting a model's materials (ADR 0089)", () => {
     expect([metal.metalness, metal.roughness]).toEqual([1, 0.35]);
     const glass = parseMaterial(project.assets.get("models/lamp Materials/Glass.material.json")).settings;
     expect(glass.color.a).toBeCloseTo(0.3, 2);
-    expect(readImportSettings(project, "models/lamp.glb").settings.materials).toEqual(result.materials);
+    expect(editor.assets.importSettings(project, "models/lamp.glb").settings.materials).toEqual(result.materials);
   });
 });

@@ -6,7 +6,7 @@
 // Light on imports (no editor state), so `assetBrowser.ts` and `thumbnails/keys.ts` can both use it.
 import { isSidecarPath } from "../engine/scene/importSettings";
 import { studioScreenFor } from "./studioAssets";
-import { assetKinds, assetNodesAugments, importSettingsSections, type AssetKindContribution, type AssetSceneNodes, type ImportSettingsContribution, type ImportSettingsSectionContribution, type LoadComponent } from "./sdk/contributions";
+import { assetKinds, assetNodesAugments, importSettingsSections, type AssetKindContribution, type AssetSceneNodes, type ImportSettingsContribution, type ImportSettingsSectionContribution, type LoadComponent } from "./contributions";
 
 /** The kinds the editor shell registers (ADR 0143) and the ones this module answers itself. */
 export type CoreAssetKind = "scene" | "prefab" | "image" | "sprite" | "audio" | "rendertexture" | "json" | "script" | "javascript" | "typescript" | "text" | "xml" | "other";

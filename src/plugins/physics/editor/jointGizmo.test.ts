@@ -3,7 +3,7 @@ import { Engine, HingeJoint } from "../../../myco";
 import { AddComponent } from "../../../editor/document";
 import { jointTool } from "./jointGizmo";
 import type { EditorOverlay } from "../../../engine/editor";
-import { viewportTools } from "../../../editor/sdk/contributions";
+import { viewportTools } from "../../../editor/contributions";
 import { ARC_RADIUS, arcPoints, crossLines, jointWire, perpendicular, rotateAround, swingRimDirection, zigzag, type JointShape } from "./jointMath";
 import { openSceneFile } from "../../../editor/project";
 import { openScene, playState } from "../../../editor/state";

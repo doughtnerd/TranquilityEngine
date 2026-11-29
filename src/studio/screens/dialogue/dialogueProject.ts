@@ -7,7 +7,7 @@
 import { formatJson } from "../../../engine/core/jsonText";
 import { openAssetDocument, readAsset, type AssetDocument } from "../../../editor/assetDocuments";
 import type { EditorProject } from "../../../editor/projects";
-import { assetKinds, type AssetFormat } from "../../../editor/sdk/contributions";
+import { assetKinds, type AssetFormat } from "../../../editor/contributions";
 import { emptyDialogue, formatDialogue, isDialoguePath, parseDialogue } from "../../../engine/audio/dialogue/format";
 import type { DialogueAsset } from "../../../engine/audio/dialogue/types";
 import { DEFAULT_CAPTIONS_TABLE, defaultAudioLocalisation } from "../../../engine/audio/localisation/format";

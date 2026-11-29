@@ -2,7 +2,7 @@
 // same `ProjectSettingsSectionContribution` plugins use, as the built-in panels are (ADR 0182): they own `project.json`'s
 // `languages` and `subtitles` keys, which the engine reads itself (`RUNTIME_SETTINGS`), so they are Core, never off.
 // `corePanels.ts` registers them at start-up.
-import { projectSettingsSections, type ProjectSettingsSectionContribution } from "../../sdk/contributions";
+import { projectSettingsSections, type ProjectSettingsSectionContribution } from "../../contributions";
 import { languagesProblems } from "./languagesSettingsModel";
 import { subtitlesProblems } from "./subtitlesSettingsModel";
 

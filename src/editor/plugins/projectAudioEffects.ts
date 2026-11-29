@@ -4,13 +4,13 @@
 // the catalogue and its modules the core's chains and offline renders, or leave them when the plugin is turned off or
 // removed. The editor applies it on every project code load and reload (`thirdPartyEditor.ts`), the Studio when it opens
 // a project and when a plugin's files change (`studio/boot`). Editor code only.
-import type { EditorProject } from "../editor/projects";
-import { jsonFiles } from "../editor/projects";
-import { joinPath } from "../editor/projectPaths";
-import { packageSourceFor } from "../editor/projectPackages";
-import { applyEffectPluginSet, effectPluginSetOf, type ReadProjectBytes } from "./audio/runtime/effectPlugins/projectSet";
-import { effectPluginEnginesOf } from "./audio/runtime/effectPlugins/engineGate";
-import { planPluginCode, type FoundPlugin } from "./thirdParty";
+import type { EditorProject } from "../projects";
+import { jsonFiles } from "../projects";
+import { joinPath } from "../projectPaths";
+import { packageSourceFor } from "../projectPackages";
+import { applyEffectPluginSet, effectPluginSetOf, type ReadProjectBytes } from "../../plugins/audio/runtime/effectPlugins/projectSet";
+import { effectPluginEnginesOf } from "../../plugins/audio/runtime/effectPlugins/engineGate";
+import { planPluginCode, type FoundPlugin } from "../../plugins/thirdParty";
 
 /**
  * A project file's bytes: from its folder when it has one (an npm plugin's module in `node_modules/` included), else

@@ -4,7 +4,7 @@ import { OrbitCamera } from "./OrbitCamera";
 import { openSceneFile } from "./project";
 import type { SettingsDraft } from "./projectSettingsModel";
 import { editorSettings, useProjectAssets, type EditorProject } from "./projects";
-import type { NamedList } from "./sdk/contributions";
+import type { NamedList } from "./contributions";
 import { settingsNames, withReferences } from "./settingsNames";
 import { openScene, sceneCamera } from "./state";
 import { closeTestProject, openTestProject } from "./testing";

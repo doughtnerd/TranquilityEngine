@@ -9,7 +9,7 @@ import { UICore } from "../engine/ui/UICore";
 import type { UIHostElement } from "../engine/ui/host/UIHost";
 import { estimateText } from "../engine/ui/layout";
 import { UIView } from "../plugins/ui/runtime/UIView";
-import { loadProjectCode } from "../plugins/thirdPartyEditor";
+import { loadProjectCode } from "./plugins/thirdPartyEditor";
 import { useEditorPlugins } from "../plugins/testEditorPlugins";
 import { uiEditorPlugin } from "../plugins/ui/editor";
 import { MemoryFileSystem } from "./memoryFs";

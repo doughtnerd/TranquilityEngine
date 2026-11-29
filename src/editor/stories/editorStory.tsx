@@ -20,7 +20,7 @@
 import type { ComponentChildren } from "preact";
 import { useMemo } from "preact/hooks";
 import { Engine, GameObject } from "../../engine";
-import { applyEditorPlugins } from "../../plugins/editorPlugins";
+import { applyEditorPlugins } from "../plugins/editorPlugins";
 import { registerCoreAssetKinds } from "../assetKinds.builtin";
 import { showSceneSettings } from "../inspectorTarget";
 import { resetLayout } from "../layout/store";

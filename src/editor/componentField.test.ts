@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Engine, GameObject, Input } from "../myco";
 import { beginFieldDrag, storedFieldValue, writeComponentField } from "./componentField";
 import { OrbitCamera } from "./OrbitCamera";
-import { fieldWriteInterceptors, type InterceptedFieldWrite } from "./sdk/contributions";
+import { fieldWriteInterceptors, type InterceptedFieldWrite } from "./contributions";
 import { openSceneFile } from "./project";
 import { openScene, playState, sceneCamera, status } from "./state";
 import { DEMO_SCENE, demoAssets, demoSettings } from "./testing";

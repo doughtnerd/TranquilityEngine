@@ -12,7 +12,7 @@ import { whyNotDeletable } from "../../../editor/assetDelete";
 import { errorStatus } from "../../../editor/messages";
 import { createAsset } from "../../../editor/assetKindHost";
 import { duplicateAssets, renameAsset } from "../../../editor/assetOps";
-import { assetKinds } from "../../../editor/sdk/contributions";
+import { assetKinds } from "../../../editor/contributions";
 import { currentProject, docVersion, status } from "../../../editor/state";
 import { openCurveEditorDialog } from "../../../editor/widgets/curves/openCurveEditorDialog";
 import { ATTENUATION_FORMAT, type Attenuation, type AttenuationAsset } from "../../../engine/audio/attenuation/types";

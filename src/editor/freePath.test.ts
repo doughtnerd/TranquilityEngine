@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { numberedName, splitExtension } from "./freePath";
-import { assetKinds } from "./sdk/contributions";
+import { assetKinds } from "./contributions";
 import { useCoreAssetKinds } from "./testing";
 
 useCoreAssetKinds();

@@ -27,8 +27,8 @@ import { createPlaySession } from "./playSession";
 import { onUICodeWritten } from "./textFiles";
 import { saveOpenScene } from "./project";
 import { createSceneTabs } from "./sceneTabs";
-import { applyProjectPlugins } from "../plugins/editorPlugins";
-import { loadProjectCode, unloadThirdPartyPlugins } from "../plugins/thirdPartyEditor";
+import { applyProjectPlugins } from "./plugins/editorPlugins";
+import { loadProjectCode, unloadThirdPartyPlugins } from "./plugins/thirdPartyEditor";
 import { editorSettings, joinPath, openFolderProject, uiFiles, useProjectAssets, type EditorProject } from "./projects";
 import { isUISourcePath } from "../projectCode/uiModules";
 

@@ -6,7 +6,7 @@ import { useState } from "preact/hooks";
 import { fallbackChain, type LanguageSettings } from "../../../engine/localisation/languages";
 import { stringsPathKind } from "../../../engine/localisation/strings/format";
 import type { SettingsDraft } from "../../projectSettingsModel";
-import type { ProjectSettingsSectionProps } from "../../sdk/contributions";
+import type { ProjectSettingsSectionProps } from "../../contributions";
 import { status } from "../../state";
 import { showPanel } from "../../layout/store";
 import { Chip } from "../../widgets/Chip";

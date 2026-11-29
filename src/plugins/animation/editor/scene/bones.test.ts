@@ -8,7 +8,7 @@ import { Assets, Engine, GameObject, Input } from "../../../../myco";
 import { inspectorTarget, select, selectBone, showSceneSettings } from "../../../../editor/inspectorTarget";
 import { OrbitCamera } from "../../../../editor/OrbitCamera";
 import { editorSettings, useProjectAssets } from "../../../../editor/projects";
-import { skeletonBones, type SkeletonBoneRow } from "../../../../editor/sdk/contributions";
+import { skeletonBones, type SkeletonBoneRow } from "../../../../editor/contributions";
 import { openSceneFile } from "../../../../editor/sceneTabs";
 import { openScene, playState, sceneCamera, status, type OpenScene } from "../../../../editor/state";
 import { closeTestProject, openTestProject, sceneViewTools } from "../../../../editor/testing";

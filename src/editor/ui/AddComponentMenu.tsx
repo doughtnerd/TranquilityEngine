@@ -6,7 +6,7 @@ import { addComponentTo, componentCatalog, whyNotAddable } from "../componentEdi
 import { buildMenuTree, type MenuNode } from "../componentCategories";
 import type { NodePath } from "../document";
 import { newScript } from "../newScript";
-import { componentNotes } from "../sdk/contributions";
+import { componentNotes } from "../contributions";
 import { recentComponents } from "../preferences";
 import { currentProject, status, type OpenScene } from "../state";
 import { ownerDocumentOf, viewportOf } from "../windows/dom";
