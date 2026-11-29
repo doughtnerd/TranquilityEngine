@@ -57,6 +57,15 @@ describe("the Worlds graph's stored positions", () => {
     expect(renameNode(before, "world", "Missing", "C")).toBe(before);
   });
 
+  it("keep another World's position when a World is renamed onto its name, so renaming back restores both", () => {
+    const before = positions({ "world:A": [1, 2], "world:B": [3, 4] });
+    const clash = renameNode(before, "world", "A", "B");
+    expect(clash.get("world:B")).toEqual([3, 4]);
+    const back = renameNode(clash, "world", "B", "A");
+    expect(back.get("world:A")).toEqual([1, 2]);
+    expect(back.get("world:B")).toEqual([3, 4]);
+  });
+
   it("are kept in the project folder's .myco/worlds-graph.json", async () => {
     const fs = new MemoryFileSystem();
     const folder = { root: "C:\\proj", fileSystem: fs };

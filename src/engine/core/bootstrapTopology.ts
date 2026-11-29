@@ -72,6 +72,12 @@ const UNTAGGED_LOBBY = 'a World with a "lobby" config must be tagged "server": o
 /** True if a World or template config is tagged `server`. */
 export const isServerConfig = (w: { tags?: readonly string[] }): boolean => hasTag(w, "server");
 
+/**
+ * Whether a World or template config wants to draw (ADR 0034): its `renders`, else yes unless it's tagged `server`. Of
+ * the Worlds that want to, the first gets the Engine's main view (the editor tiles the others).
+ */
+export const wantsToRender = (w: { renders?: boolean; tags?: readonly string[] }): boolean => w.renders ?? !isServerConfig(w);
+
 /** Classify a declarative bootstrap; null for none, a code bootstrap (a script path) or a value that isn't a bootstrap config. */
 export function bootstrapTopology(setting: BootstrapSetting | undefined): BootstrapTopology | null {
   if (!isRecord(setting) || !Array.isArray(setting.worlds)) return null;
