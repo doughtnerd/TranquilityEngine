@@ -522,6 +522,12 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0537](decisions/0537-the-kernel-program-format-and-its-ksl-lowering-are-apart-from-the-compiler-and-the-dialect-glue.md) | The kernel program format and its KSL lowering are apart from the compiler and the dialect glue | Accepted |
 | [0538](decisions/0538-the-svelte-nodes-delegate-media-and-form-fields-and-the-sequence-inspector-is-one-view-per-selection.md) | The Svelte nodes delegate media and form fields, and the Sequence Inspector is one view per selection | Accepted |
 | [0539](decisions/0539-a-light-flagged-sun-places-the-skys-sun.md) | A directional Light flagged `sun` places the procedural sky's sun, unless a `Sky` component runs the clock (amends 0114, 0393) | Accepted |
+| [0540](decisions/0540-the-occlusion-budget-takes-a-clock-port-and-refusable-fields-read-through-takevalue.md) | The occlusion budget takes a clock port, and refusable text and number fields read through takeValue/takeNumber | Accepted |
+| [0541](decisions/0541-the-engines-editor-surface-is-one-interface-over-focused-parts.md) | The engine's editor surface is one interface over focused parts | Accepted |
+| [0542](decisions/0542-the-graph-runtime-and-input-evaluator-are-composed-from-focused-parts.md) | The graph runtime and the input evaluator are composed from focused parts | Accepted |
+| [0543](decisions/0543-the-assets-hierarchy-and-menu-bar-views-render-and-their-rules-live-in-app-modules.md) | The Assets, Hierarchy and menu bar views render, and their rules live in app modules | Accepted |
+| [0544](decisions/0544-components-are-numbered-by-exact-type-in-one-place.md) | Components are numbered by exact type in one place | Accepted |
+| [0545](decisions/0545-sky-turn-and-prefab-framing-get-one-owner-and-three-studio-views-separate-their-models.md) | The sky's turn and the scene view's framing get one owner each, and three Studio views separate their models | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
