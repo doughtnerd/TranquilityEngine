@@ -6,9 +6,9 @@
 // The session (session.ts) owns the project and play lifecycles and hands this module its seams:
 // the Editor World tabs build into, where histories are kept, and the confirm dialog.
 import { batch, type ReadonlySignal } from "@preact/signals";
-import { Assets, Camera, DEG2RAD, GameObject, type Engine } from "../engine";
+import { Assets, Camera, GameObject, type Engine } from "../engine";
 import type { World } from "../engine/core/World";
-import { worldBounds } from "../engine/editor";
+import { treeBounds } from "../engine/editor";
 import { isPrefabPath } from "../engine/scene/scenePath";
 import { CommandStack, SceneDocument, WorldSync, type SceneFile } from "./document";
 import { liveKeys } from "./nodeKey";
@@ -198,33 +198,16 @@ function frameSceneCamera(world: World): void {
   const camera = GameObject.findObjectsOfType(Camera).find((c) => world.inEditMode(c.node.entity));
   if (camera?.projection === "orthographic") {
     setViewMode("2d");
-    orbit.focus([0, 0, 0], (camera.orthographicSize * 1.15) / Math.tan((orbit.fieldOfView * DEG2RAD) / 2));
+    orbit.frameHeight([0, 0, 0], camera.orthographicSize);
   } else {
     orbit.focus([0, 0, 0]);
   }
 }
 
-/** Open a prefab focused on its nodes: the centre of the box around what they draw, far enough back to fit it. */
+/** Open a prefab focused on its nodes: the box around what they draw, fitted in the view. */
 function framePrefab(scene: OpenScene): void {
-  const orbit = sceneCamera.value;
   const root = scene.sync.sceneNode;
-  if (!orbit || !root) return;
-  const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
-  const visit = (node: GameObject) => {
-    if (node.transform) {
-      const b = worldBounds(node);
-      for (let i = 0; i < 3; i++) {
-        min[i] = Math.min(min[i], b.min[i]);
-        max[i] = Math.max(max[i], b.max[i]);
-      }
-    }
-    for (const child of node.children) visit(child);
-  };
-  for (const child of root.children) visit(child);
-  if (!Number.isFinite(min[0])) return orbit.focus([0, 0, 0]);
-  const centre = min.map((v, i) => (v + max[i]) / 2);
-  const radius = Math.hypot(max[0] - min[0], max[1] - min[1], max[2] - min[2]) / 2;
-  orbit.focus(centre, radius > 0 ? (radius * 1.15) / Math.sin((orbit.fieldOfView * DEG2RAD) / 2) : undefined);
+  if (root) sceneCamera.value?.frame(treeBounds(root.children));
 }
 
 export function createSceneTabs(seams: SceneTabSeams): SceneTabs {

@@ -63,7 +63,7 @@ export {
   type WorldBox,
 } from "./viewport";
 
-export { localPoseUnder, localPositionFor, meshLocalBounds, meshTriangleData, worldBounds, type LocalPose } from "./spatial";
+export { localPoseUnder, localPositionFor, meshLocalBounds, meshTriangleData, treeBounds, worldBounds, type LocalPose } from "./spatial";
 
 export {
   attachWorldView,

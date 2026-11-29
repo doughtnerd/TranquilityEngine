@@ -38,8 +38,9 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { SHADOW_MAP_SIZE } from "../../core/graphics";
 import type { World } from "../../core/World";
 import { Assets } from "../../scene/Assets";
-import { Environment, Light } from "../components";
+import { Light } from "../components";
 import { worldSun } from "../sunLight";
+import { worldEnvironment } from "../worldSky";
 import { Graphics } from "../Graphics";
 import type { ShadowRequest } from "./frameGraph";
 
@@ -587,7 +588,7 @@ export class BabylonLighting implements LightingContributions {
    * default rig's intensity (`DEFAULT_RIG.studio`) and there's no sky. `far` is the view camera's far plane, which the sky box fits inside.
    */
   private syncEnvironment(world: World, far: number): void {
-    const env = world._componentsOfType(Environment).find((e) => e.isActiveAndEnabled) ?? null;
+    const env = worldEnvironment(world);
     let path = env ? normalizeAssetPath(env.map) : "";
     const procedural = environmentKind(path) === "sky";
     if (procedural) path = ""; // drawn and baked by the sky (ADR 0112); its bake is contributed (`skyEnvironment`)

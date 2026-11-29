@@ -1,6 +1,6 @@
 // The view (pan and zoom) that shows a graph's nodes (ADR 0046): the nodes' bounds fitted in the pane, clear of the
 // cards that float over it. Pure: the canvas measures, this places.
-import type { View } from "./xyflow";
+import { ZOOM_RANGE, type View } from "./xyflow";
 
 /** A rectangle: a node's in graph units, or an overlay's in the pane's CSS pixels. */
 export interface FrameRect {
@@ -10,7 +10,7 @@ export interface FrameRect {
   height: number;
 }
 
-const MIN_ZOOM = 0.2;
+const MIN_ZOOM = ZOOM_RANGE.min;
 /** Space kept around the nodes, CSS pixels on each side. */
 const MARGIN = 40;
 /** The least free strip worth framing in; a narrower one leaves the nodes unreadable. */

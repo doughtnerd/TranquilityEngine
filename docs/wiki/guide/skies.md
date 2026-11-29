@@ -65,7 +65,7 @@ export class DayCycle extends GameBehavior {
 
 - `timeOfDay` (-1 follows the asset), `daySpeed`, `currentTime` (read-only).
 - `settings`: the sky's layers as plain data, changed freely; `resetSettings()` goes back to the asset.
-- `sunDirection`, `moonDirection`, `light` (`{ body, direction, color, intensity }`).
+- `sunDirection`, `moonDirection`, `light` (`{ body, direction, color, intensity }`), in world space: the Environment's rotation turns them with the sky.
 - `rebake()`: rebake the lighting on the next frame.
 
 ## Six-image cubemaps
