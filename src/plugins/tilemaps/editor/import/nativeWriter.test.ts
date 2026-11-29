@@ -5,6 +5,8 @@ import { Assets, Engine, FLIP_X, FLIP_Y, GameObject, MapObject, SceneManager, Ti
 import { parseImportSettings } from "../../../../engine/scene/importSettings";
 import type { NodeEntry, SceneFile } from "../../../../engine/scene/SceneLoader";
 import { parseTileset, type TilesetData } from "../../runtime/tileset";
+import { formatSceneJSON } from "../../../../editor/sdk";
+import { tilesetFormat } from "../tilesetFormat";
 import type { ImportTiledMap, ImportTileset } from "./model";
 import { intGridKey, writeLdtkProject, writeTiledMap, writeTiledTileset, type NativeImportOptions, type NativeImportResult } from "./nativeWriter";
 import { parseLdtkProject } from "./ldtk";
@@ -67,6 +69,13 @@ async function liveTilemap(res: NativeImportResult, node: NodeEntry): Promise<Ti
 // --- Tiled ---------------------------------------------------------------------------------------------------------
 
 describe("writeTiledMap: tilesets and sidecar slices", () => {
+  it("writes each file as its kind's own writer does: the prefab as the editor writes scenes, tilesets as the tileset format (ADR 0500)", async () => {
+    const res = writeTiledMap(await tiled("tiled/ortho.tmx"), OUT, none, uuids());
+    const prefabText = fileOf(res, "out/ortho.prefab.json");
+    expect(prefabText).toBe(formatSceneJSON(JSON.parse(prefabText)));
+    expect(fileOf(res, "out/terrain.tileset.json")).toBe(tilesetFormat.format(json<TilesetData>(res, "out/terrain.tileset.json")));
+  });
+
   it("writes each tileset with ids = index + 1, grid slices in the image's sidecar and whole images for collections", async () => {
     const res = writeTiledMap(await tiled("tiled/ortho.tmx"), OUT, none, uuids());
     expect(res.files.map((f) => f.path)).toEqual(["out/terrain.tileset.json", "out/props.tileset.json", "images/terrain.png.meta.json", "out/ortho.prefab.json"]);

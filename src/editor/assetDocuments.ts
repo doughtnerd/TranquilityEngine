@@ -9,6 +9,7 @@
 // saved with the scene's store and rules by assetHistory.ts: undoing then editing keeps the undone
 // branch, and reopening the project brings the history back. It follows renames and is deleted
 // with its file.
+import { formatJson } from "../engine/core/jsonText";
 import { fileName } from "./projectPath";
 import { computed, effect, signal, untracked, type ReadonlySignal } from "@preact/signals";
 import { deepEqual } from "../engine/core/deepEqual";
@@ -573,7 +574,7 @@ export function assetFileOwner(project: EditorProject, path: string): AssetFileO
       }
       const next = change(raw);
       if (next === null) return false;
-      await project.writeText(path, formattedLosslessly(format, next, path) ?? `${JSON.stringify(next, null, 2)}\n`);
+      await project.writeText(path, formattedLosslessly(format, next, path) ?? formatJson(next));
       return true;
     },
   };

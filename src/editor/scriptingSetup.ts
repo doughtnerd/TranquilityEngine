@@ -2,6 +2,7 @@
 // engine's declarations, so VS Code (or any TypeScript editor) types scripts the way the Code
 // panel does; the desktop editor watches `scripts/` and reloads what changes, whatever wrote it;
 // and a script can be opened in the system's code editor.
+import { formatJson } from "../engine/core/jsonText";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { hashText } from "./document/patch";
 import { joinPath } from "./projectPaths";
@@ -23,7 +24,7 @@ function projectTsconfig(): string {
     },
     include: ["scripts/**/*.ts", "plugins/**/*.ts"],
   };
-  return `${JSON.stringify(config, null, 2)}\n`;
+  return formatJson(config);
 }
 
 /**
@@ -48,7 +49,7 @@ export async function writeScriptingFiles(fs: FileSystem, root: string, declarat
       await fs.mkdir(file.slice(0, Math.max(file.lastIndexOf("/"), file.lastIndexOf("\\"))));
       await fs.writeText(file, text);
     }
-    await fs.writeText(joinPath(root, `${TYPES_DIR}/package.json`), `${JSON.stringify({ name: "myco", types: "index.d.ts" }, null, 2)}\n`);
+    await fs.writeText(joinPath(root, `${TYPES_DIR}/package.json`), formatJson({ name: "myco", types: "index.d.ts" }));
     await fs.writeText(stampPath, `${stamp}\n`);
     result.types = true;
   }

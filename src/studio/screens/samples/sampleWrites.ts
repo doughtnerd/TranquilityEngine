@@ -1,7 +1,7 @@
 // What the Samples screen writes besides the sidecar (ADR 0342): "Write to file…" (the WAV's chunks, a backup of the
 // file first in `.myco/sample-versions/<path>/v<n>.<ext>`, then every `file` snapshot refreshed as one step), and
 // derived samples (`*.sample.json`: forks that follow or pin, duplicates, snippets).
-import { defaultSampleEdits, derivedSampleToJson, forkSample, parseSampleEdits, sampleEditsToJson } from "../../../engine/audio/sample/format";
+import { defaultSampleEdits, forkSample, formatDerivedSample, parseSampleEdits, sampleEditsToJson } from "../../../engine/audio/sample/format";
 import { SAMPLE_FORMAT, type DerivedSampleAsset, type SampleEdits } from "../../../engine/audio/sample/types";
 import { readWavMetadata, writeWavMetadata } from "../../../engine/audio/sample/wavChunks";
 import { refreshFileSnapshots, wavEditFromSample } from "../../../engine/audio/sample/wavSample";
@@ -81,6 +81,6 @@ export function deriveSample(kind: DeriveKind, parent: string, source: string, e
 /** Write a derived sample at `path`. */
 export async function writeDerived(project: EditorProject, path: string, sample: DerivedSampleAsset): Promise<void> {
   if (folderOf(path) && !project.folders.includes(folderOf(path))) await project.createFolder(folderOf(path));
-  await project.writeFile(path, `${JSON.stringify(derivedSampleToJson(sample), null, 2)}\n`);
+  await project.writeFile(path, formatDerivedSample(sample));
   docVersion.value++;
 }

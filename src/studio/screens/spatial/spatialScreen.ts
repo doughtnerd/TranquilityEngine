@@ -5,6 +5,7 @@
 // and deleted through the engine's asset operations; the project settings shown here are edited on `audio.json`
 // through the Mixer's document; "Edit attenuation…" edits the playlist's attenuation on its owning document. The panels
 // read these signals and call these actions; the rules are the pure models beside this file.
+import { formatJson } from "../../../engine/core/jsonText";
 import { computed, effect, signal } from "@preact/signals";
 import { assetDocumentsDeleted, openAssetDocument, readAsset, type AssetDocument } from "../../../editor/assetDocuments";
 import { whyNotDeletable } from "../../../editor/assetDelete";
@@ -70,7 +71,7 @@ export function ensureSceneKind(): void {
         const read = parseAudioTestScene(raw, path);
         return { value: read.scene, problems: read.problems.map((message) => ({ message })) };
       },
-      format: (value: AudioTestScene) => `${JSON.stringify(audioTestSceneToJson(value), null, 2)}\n`,
+      format: (value: AudioTestScene) => formatJson(audioTestSceneToJson(value)),
       empty: emptyAudioTestScene,
       writeDelay: 200,
     },

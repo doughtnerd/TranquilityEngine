@@ -7,13 +7,14 @@
 // Moves: these are JSON files, so a move rewrites the paths in them through their owner, like every JSON file's
 // reference strings (ADR 0302, 0314 "JSON files stay with their owners"), and the readers below decide what a file
 // depends on and is used by. Parsers and reference lists are the engine's.
+import { formatJson } from "../../../engine/core/jsonText";
 import type { AssetFormat, AssetKindContribution, AssetReferences, EditorPluginContext } from "../../../editor/sdk";
 import { ATTENUATION_FORMAT, ATTENUATION_SUFFIX, type AttenuationAsset } from "../../../engine/audio/attenuation/types";
 import { attenuationAssetToJson, defaultAttenuation, parseAttenuationAsset } from "../../../engine/audio/attenuation/format";
 import { emptyPlaylist, formatPlaylist, parsePlaylist } from "../../../engine/audio/playlist/format";
 import { referencedPaths } from "../../../engine/audio/playlist/references";
 import { PLAYLIST_SUFFIX, type PlaylistAsset } from "../../../engine/audio/playlist/types";
-import { derivedSampleToJson, parseDerivedSample } from "../../../engine/audio/sample/format";
+import { formatDerivedSample, parseDerivedSample } from "../../../engine/audio/sample/format";
 import { SAMPLE_SUFFIX, type DerivedSampleAsset } from "../../../engine/audio/sample/types";
 import { emptyGenerator, formatGenerator, parseGenerator } from "../../../engine/audio/generators/format";
 import { GENERATOR_SUFFIX, type GeneratorAsset } from "../../../engine/audio/generators/types";
@@ -57,13 +58,13 @@ export const playlistReferenceReader: AssetReferences = {
   },
 };
 
-/** The derived sample format (ADR 0342): `parseDerivedSample`, `derivedSampleToJson`. A new one names no source. */
+/** The derived sample format (ADR 0342): `parseDerivedSample`, `formatDerivedSample`. A new one names no source. */
 export const derivedSampleFormat: AssetFormat<DerivedSampleAsset> = {
   parse: (raw, path) => {
     const read = parseDerivedSample(raw, path);
     return { value: read.sample, problems: toProblems(read.problems) };
   },
-  format: (value) => `${JSON.stringify(derivedSampleToJson(value), null, 2)}\n`,
+  format: formatDerivedSample,
   empty: () => parseDerivedSample({ format: "myco.sample@1" }).sample,
 };
 
@@ -84,7 +85,7 @@ export const attenuationFormat: AssetFormat<AttenuationAsset> = {
     const read = parseAttenuationAsset(raw, path);
     return { value: read.attenuation, problems: toProblems(read.problems) };
   },
-  format: (value) => `${JSON.stringify(attenuationAssetToJson(value), null, 2)}\n`,
+  format: (value) => formatJson(attenuationAssetToJson(value)),
   empty: () => ({ format: ATTENUATION_FORMAT, ...defaultAttenuation() }),
 };
 

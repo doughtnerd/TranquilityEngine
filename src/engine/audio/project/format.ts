@@ -553,7 +553,7 @@ function parseLoudness(raw: unknown, problems: string[]): AudioProject["loudness
 // --- write ------------------------------------------------------------------------------------------------------------
 
 /**
- * `project` as `audio.json`'s JSON value (`JSON.stringify(v, null, 2)` for the file). Engine settings at their default
+ * `project` as `audio.json`'s JSON value (the editor's `audioProjectText` writes the file). Engine settings at their default
  * are left out, and so are built-in occlusion materials left as they ship (the parse re-adds both); everything else is
  * written, so `parseAudioProject(audioProjectToJson(p)).project` equals `p`.
  */

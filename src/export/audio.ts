@@ -22,6 +22,7 @@
 // **Codec rules** beyond the settings: Opus takes mono and stereo only, so an ambisonic or multichannel file set to Opus
 // ships as Vorbis (D56); ADPCM has no loose container (D56, this module's choice): a loose sound set to ADPCM, or a
 // packaged `stream` one, ships as Vorbis with a note; inside a package ADPCM entries carry their facts in the TOC.
+import { formatJson } from "../engine/core/jsonText";
 import { shippedCodec } from "../engine/audio/encoding/defaults";
 import { sha256Hex } from "../engine/core/hash";
 import { defaultEncodingConfig, parseSidecarEncoding } from "../engine/audio/encoding/format";
@@ -694,6 +695,6 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
 
   const hasAudio = manifestPackages.length > 0 || Object.keys(media).length > 0;
   const manifest: GameManifest = hasAudio ? { ...build.manifest, audio: { platform: options.platform, packages: manifestPackages, media } } : build.manifest;
-  generated.set(MANIFEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
+  generated.set(MANIFEST_FILE, formatJson(manifest));
   return { plan: { ...build, manifest, generated, binaries, omit }, report };
 }

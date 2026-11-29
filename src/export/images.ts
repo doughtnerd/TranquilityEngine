@@ -2,6 +2,7 @@
 // platform, sets `maxSize` or a `compression` is shipped resized and/or re-encoded. The planner
 // here is pure; the codec comes in as an `ImageTranscoder` (sharp in Node: imagesNode.ts; the
 // browser's own in the editor: imagesBrowser.ts), and the files come in through callbacks.
+import { formatJson } from "../engine/core/jsonText";
 import { formatBytes } from "../engine/core/byteSize";
 import { IMPORT_FORMAT, SIDECAR_SUFFIX, parseImportSettings, resolveImportSettings, type ImportPlatform, type TextureCompression } from "../engine/scene/importSettings";
 import { copiedPath, type WebBuildPlan } from "./webBuild";
@@ -91,7 +92,7 @@ export async function processImages(plan: WebBuildPlan, options: ProcessImagesOp
       const resized = result.width !== result.sourceWidth || result.height !== result.sourceHeight;
       if (!resized && result.bytes.length >= original.length) continue; // no gain: keep the original
       binaries.set(copiedPath(path), result.bytes);
-      if (resized) generated.set(copiedPath(sidecar), `${JSON.stringify({ ...raw, format: raw.format ?? IMPORT_FORMAT, sourceSize: [result.sourceWidth, result.sourceHeight] }, null, 2)}\n`);
+      if (resized) generated.set(copiedPath(sidecar), formatJson({ ...raw, format: raw.format ?? IMPORT_FORMAT, sourceSize: [result.sourceWidth, result.sourceHeight] }));
       before += original.length;
       after += result.bytes.length;
       count++;

@@ -19,6 +19,7 @@
  * The code's contract (functions it defines, the structs it gets) is in
  * `render/shaderGraph/shaderAsset.ts`, which compiles a shader asset for the material plugin.
  */
+import { formatJson } from "../core/jsonText";
 import { GRAPH_PROPERTY_TYPES, parseGraphProperties, type GraphProperty } from "./shaderGraph";
 import { keywordsJSON, parseKeywords, type ShaderKeyword } from "./shaderKeywords";
 import { checkFormat } from "./formatHeader";
@@ -106,7 +107,7 @@ export function shaderAssetJSON(shader: ShaderAsset): Record<string, unknown> {
 
 /** Shader asset file text (two-space JSON). */
 export function formatShaderAsset(shader: ShaderAsset): string {
-  return `${JSON.stringify(shaderAssetJSON(shader), null, 2)}\n`;
+  return formatJson(shaderAssetJSON(shader));
 }
 
 /** The property types a shader asset may declare (as shader graphs). */
