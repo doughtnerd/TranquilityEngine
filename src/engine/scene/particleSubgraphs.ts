@@ -18,7 +18,7 @@ import { Assets } from "./Assets";
 import type { ContextKind, GraphBlock, GraphEdge, GraphInputValue, GraphNode, GraphProblem, ParticleGraph } from "./particleGraph";
 import { outputType, portRate, splitRef, whyNotConnect, type PortType, type Rate } from "./particleNodes";
 import { normalizeAssetPath } from "./assetPath";
-import { checkFormat } from "./formatHeader";
+import { checkFormat } from "../core/formatHeader";
 
 export const SUBGRAPH_FORMAT = "myco.particlesubgraph@1";
 export const BLOCK_FORMAT = "myco.particleblock@1";

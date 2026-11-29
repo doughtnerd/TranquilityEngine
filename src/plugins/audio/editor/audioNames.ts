@@ -3,7 +3,7 @@
 // Pure: the rename works on the file's JSON as written, changing only the layer names.
 import { AUDIO_PROJECT_FILE, AUDIO_PROJECT_FORMAT } from "../../../engine/audio/project/types";
 import type { NameReferencesContribution } from "../../../editor/sdk";
-import { checkFormat } from "../../../engine/scene/formatHeader";
+import { checkFormat } from "../../../engine/core/formatHeader";
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 

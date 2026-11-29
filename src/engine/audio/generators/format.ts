@@ -13,7 +13,7 @@
  * Pure; no plugin, no DOM.
  */
 import { formatJson } from "../../core/jsonText";
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { isBlipPreset } from "./blipPresets";
 import { choiceIndex, defaultGeneratorParams, generatorSpec, GENERATOR_CATALOGUE } from "./catalogue";

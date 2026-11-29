@@ -8,7 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import { registerImportSection } from "../../scene/importSettings";
 import { fnv1aUtf16, hex32 } from "../../core/hash";
 import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";

@@ -13,7 +13,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import type { Curve, CurveKey } from "../../core/curve";
 import { isRecord, LenientReader } from "../../core/lenientRead";
 import { curveToJson, audioCurve } from "../lenientRead";

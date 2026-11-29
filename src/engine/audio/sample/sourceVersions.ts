@@ -11,7 +11,7 @@
  *
  * The parse is lenient (nothing throws; bad entries are dropped). Pure; no plugin, no DOM.
  */
-import { checkFormat } from "../../scene/formatHeader";
+import { checkFormat } from "../../core/formatHeader";
 import { isFiniteNumber, isRecord } from "../../core/lenientRead";
 
 export const SOURCE_VERSIONS_FORMAT = "myco.sampleVersions@1";

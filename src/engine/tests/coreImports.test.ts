@@ -42,7 +42,7 @@ const OUTSIDE: Readonly<Record<string, readonly string[]>> = {
 /** The pure libraries: they import nothing but each other. */
 const LEAVES = [
   "LocalToWorld.ts", "byteSize.ts", "colorSpace.ts", "curve.ts", "deepEqual.ts", "gradient.ts", "graphics.ts", "hash.ts", "jsonText.ts",
-  "lenientRead.ts", "lobbyOptions.ts", "math.ts", "mimeTypes.ts", "naturalOrder.ts", "networkTime.ts", "projectPath.ts", "random.ts",
+  "formatHeader.ts", "lenientRead.ts", "lobbyOptions.ts", "math.ts", "mimeTypes.ts", "naturalOrder.ts", "networkTime.ts", "projectPath.ts", "random.ts",
   "rulerStep.ts", "snap.ts", "sortedSearch.ts", "tidy.ts", "timeText.ts", "timeWindow.ts", "uniqueName.ts", "uuid.ts",
 ];
 

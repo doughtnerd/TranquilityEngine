@@ -19,7 +19,7 @@
  * ports). Optional `groups` and `notes` only organise the editor's canvas.
  */
 import { keywordsJSON, parseKeywords, type ShaderKeyword } from "./shaderKeywords";
-import { checkFormat } from "./formatHeader";
+import { checkFormat } from "../core/formatHeader";
 
 export const SHADER_GRAPH_FORMAT = "myco.shadergraph@1";
 export const SHADER_GRAPH_SUFFIX = ".shadergraph.json";

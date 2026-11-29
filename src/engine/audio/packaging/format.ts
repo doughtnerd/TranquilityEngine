@@ -18,7 +18,7 @@
  * A `stream` sound's media ships loose (`audio/stream/<hash>.<ext>`); its entry holds only the prefetch head, with
  * `prefetch: { frames }`. Pure: bytes in, bytes out.
  */
-import { checkFormat } from "../../scene/formatHeader";
+import { checkFormat } from "../../core/formatHeader";
 import type { ImportPlatform } from "../../scene/importSettings";
 import { ENCODING_PLATFORMS } from "../encoding/defaults";
 import { LOAD_MODES, type LoadMode, type ShippedCodec } from "../encoding/types";

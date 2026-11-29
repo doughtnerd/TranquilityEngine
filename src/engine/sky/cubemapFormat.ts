@@ -11,7 +11,7 @@
  * east/west, up/down and north/south; +Z is forward, ADR 0164). Paths are project asset paths (an `asset:` prefix is allowed).
  */
 import { normalizeAssetPath } from "../scene/assetPath";
-import { checkFormat } from "../scene/formatHeader";
+import { checkFormat } from "../core/formatHeader";
 import { formatJson } from "../core/jsonText";
 
 export const CUBEMAP_FORMAT = "myco.cubemap@1";

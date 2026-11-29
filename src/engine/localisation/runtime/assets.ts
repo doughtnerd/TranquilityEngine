@@ -1,6 +1,6 @@
 /**
  * Localised textures and fonts at runtime (ADR 0356 §10, T5): keeps `Assets`' language (the asset roots and the current
- * language's fallback chain, `setAssetLanguage`) in step with `Locale`, and takes part in its atomic switch:
+ * language's fallback chain, through `setAssetVariantResolver`) in step with `Locale`, and takes part in its atomic switch:
  *
  * - **Preload** (a language participant): before a switch commits, the variants the new language resolves to for every
  *   localised reference loaded so far are fetched (bounded to 3 s, as fonts are), so swapping them doesn't wait on the
@@ -11,10 +11,10 @@
  *
  * A pseudo-language resolves as the reference language. Nothing here is public API.
  */
-import { Assets, fetchAssetBytes, localisedAssetRefs, setAssetLanguage } from "../../scene/Assets";
+import { Assets, fetchAssetBytes, localisedAssetRefs, setAssetVariantResolver } from "../../scene/Assets";
 import { fallbackChain, type LanguageSettings } from "../languages";
 import { isPseudoLanguage } from "../pseudo";
-import { variantPath } from "../variants";
+import { localisedParts, variantPath } from "../variants";
 import { registerLanguageParticipant } from "./participants";
 
 let settings: LanguageSettings | null = null;
@@ -39,7 +39,9 @@ export function localiseAssets(s: LanguageSettings, code: string): void {
   const before = previous ? new Map(refs.map((r) => [r, variantOf(r, previous, assetChain ?? [])])) : null;
   settings = s;
   assetChain = chainOf(s, code);
-  setAssetLanguage(s.assetRoots, assetChain);
+  const roots = [...s.assetRoots];
+  const chain = assetChain;
+  setAssetVariantResolver(roots.length ? (p, exists) => (localisedParts(p, roots) === null ? null : (variantPath(p, chain, roots, exists)?.path ?? p)) : null);
   if (!before) return;
   for (const r of refs) if (before.get(r) !== variantOf(r, s, assetChain)) Assets.notifyChanged(r);
 }

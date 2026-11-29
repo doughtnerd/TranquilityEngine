@@ -44,7 +44,7 @@ import {
   type ParticleEffect,
   type ParticleNumber,
 } from "./particles";
-import { checkFormat } from "./formatHeader";
+import { checkFormat } from "../core/formatHeader";
 import { formatJson } from "../core/jsonText";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
