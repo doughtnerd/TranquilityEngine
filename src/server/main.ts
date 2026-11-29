@@ -40,7 +40,7 @@
  * the engine's TypeScript as it loads.
  */
 import { DEFAULT_MAX_CONNECTIONS } from "../engine/net/session";
-import { parseCommandLine, readCommandLine, UsageError, type Command } from "./commandLine";
+import { parseCommandLine, readCommandLine, UsageError, type Command } from "../node/commandLine";
 import { DEFAULT_PORT, ServerError, startServer, type RunningServer, type ServerOptions } from "./run";
 
 export const USAGE = `Usage: myco-server <projectDir> [options]

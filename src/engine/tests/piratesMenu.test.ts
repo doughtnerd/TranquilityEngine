@@ -6,7 +6,7 @@ import { UIView } from "../../plugins/ui/runtime/UIView";
 import type { UIHostElement } from "../ui/host/UIHost";
 import { serveSampleUI } from "./sampleUI";
 import type { World } from "../core/World";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 import { UIPointer } from "./uiPointer";
 // The sample's scripts, registered as loading the project's scripts would (ADR 0031).
 import "../../../samples/pirates/scripts/data";

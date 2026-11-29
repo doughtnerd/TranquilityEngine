@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Audio, Engine, Locale } from "../../../../myco";
 import { writeAudioPack } from "../../../../engine/audio/packaging/format";
 import { parseLanguages } from "../../../../engine/localisation/languages";
-import type { AudioManifest } from "../../../../export/format";
+import type { AudioManifest } from "./manifest";
 import { setAudioBackend } from "../backend";
 import { endAudioSession, makeFakeBackend, type FakeVoice } from "../testing";
 import { installAudioMedia } from "./mediaTable";

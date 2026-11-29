@@ -1,7 +1,7 @@
 // npm packages of the open project (ADR 0125): read from the project folder's node_modules through
 // its FileSystem (Tauri's fs plugin, or the browser's File System Access handle, ADR 0038), and
 // bundled with esbuild's WebAssembly build, loaded the first time a project imports a package.
-import type { EsbuildApi, PackageSource } from "./packages";
+import type { EsbuildApi, PackageSource } from "../projectCode/packages";
 import type { UIRuntimeSource } from "../projectCode/uiBundle";
 import { joinPath, type EditorProject } from "./projects";
 

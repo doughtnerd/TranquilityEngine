@@ -4,11 +4,12 @@ import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { GAMEPAD_COMMANDS, GAMEPAD_DEPENDENCIES, desktopProjectFiles, slug } from "./desktop";
-import { modulePath, relativeSpecifier, type GameManifest } from "./format";
+import { modulePath, relativeSpecifier } from "../projectCode/buildLayout";
+import type { GameManifest } from "./format";
 import { exportProject } from "./node";
 import { USAGE, parseArgs } from "./main";
 import { ExportError, RENDEZVOUS_FILE, SERVE_SCRIPT, debugServeScript, isOutputInsideProject, planWebBuild, type BuildSource } from "./webBuild";
-import { typescript } from "../editor/moduleImports";
+import { typescript } from "../projectCode/moduleImports";
 
 const SAMPLES = join(__dirname, "..", "..", "samples");
 const SRC_TAURI = join(__dirname, "..", "..", "src-tauri");

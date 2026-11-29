@@ -62,6 +62,12 @@ export function isProjectFile(path: string): boolean {
   return /\.svelte\.ts$/i.test(path) || !/\.tsx?$/i.test(path);
 }
 
+/**
+ * Where scripts live in a project, and which files count: `.ts` files under `scripts/`, and under a
+ * project plugin's folder, `plugins/<folder>/` (ADR 0139: plugin halves compile like scripts).
+ */
+export const isScriptPath = (path: string): boolean => (path.startsWith("scripts/") || /^plugins\/[^/]+\/./.test(path)) && path.endsWith(".ts") && !path.endsWith(".d.ts");
+
 /** True for a `.tsx` path: TypeScript, or a Tiled XML tileset, which only its text tells apart (`isTiledTilesetText`). */
 export const isTsxPath = (path: string): boolean => /\.tsx$/i.test(path);
 

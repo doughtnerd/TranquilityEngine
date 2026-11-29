@@ -17,7 +17,7 @@ import { acquireProjectContext, type ProjectContext } from "../../engine/boot/pr
 import { getFileSystem, isTauri, type FileSystem } from "../../engine/platform/FileSystem";
 import { extensionOf } from "../../engine/scene/projectFiles";
 import { mimeOf } from "../../engine/core/mimeTypes";
-import type { AudioManifest } from "../../export/format";
+import type { AudioManifest } from "../../plugins/audio/runtime/media/manifest";
 import { audioLinkClient } from "../../plugins/audio/editor/debugLink/audioLinkClient";
 import { installAudioMedia } from "../../plugins/audio/runtime/media/mediaTable";
 import type { BuildAudioFile, BuildAudioIndex } from "../../plugins/audio/runtime/debugLink/schema";

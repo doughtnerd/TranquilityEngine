@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import tauriConfig from "../../../src-tauri/tauri.conf.json";
+import tauriConfig from "../../src-tauri/tauri.conf.json";
 
 describe("the editor window's start (ADR 0082)", () => {
   it("is not created by Tauri at start-up: the Projects window creates it", () => {

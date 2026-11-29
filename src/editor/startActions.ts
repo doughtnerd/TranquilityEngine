@@ -1,6 +1,6 @@
 // What the start screen's buttons do (ADR 0059, 0318). Both windows resolve what the user asked for through the
 // project-opening module (projectOpening.ts); in the editor window the project then opens there (session.ts), in the
-// desktop editor's Projects window it is handed to the editor window (launcher/actions.ts). Each shows the outcome
+// desktop editor's Projects window it is handed to the editor window (src/launcher/actions.ts). Each shows the outcome
 // in its status line before returning it. The start screen calls these rather than session.ts, so the Projects
 // window opens without loading the editor or the engine.
 import type { LocationOutcome, OpenIntent, OpenOutcome } from "./projectOpening";

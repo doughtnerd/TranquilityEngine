@@ -39,7 +39,8 @@ import { ENCODER_VERSION, type AudioEncoder, type EncodeRequest, type EncodedAud
 import { parseLineTable, isLineTablePath } from "../engine/audio/localisation/lines/format";
 import { fallbackChain } from "../engine/localisation/languages";
 import { localisedParts, variantPath } from "../engine/localisation/variants";
-import { MANIFEST_FILE, type AudioManifest, type AudioMediaEntry, type GameManifest } from "./format";
+import { MANIFEST_FILE, type GameManifest } from "./format";
+import type { AudioManifest, AudioMediaEntry } from "../plugins/audio/runtime/media/manifest";
 import { lineTableFiles } from "./lines";
 import { buildLanguages, localisedRoots, type BuildLanguages } from "./strings";
 import { copiedPath, type WebBuildPlan } from "./webBuild";

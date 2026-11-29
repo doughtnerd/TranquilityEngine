@@ -1,13 +1,13 @@
 // The Projects window's start screen (ADR 0059, 0318): the project-opening module resolves what the user asked for
 // here (a folder picked or confirmed, a sample copied, a project created), then the project is handed to the editor
 // window to open. Nothing here loads the engine.
-import type { FileSystem } from "../../engine/platform/FileSystem";
-import { projectOpening, type OpenOutcome } from "../projectOpening";
-import type { RecentProjects } from "../recentProjectList";
-import type { StartActions } from "../startActions";
-import { status } from "../state";
-import { StudioRefusal } from "../studioHandoff";
-import { EditorRefusal, type EditorLink } from "./handoff";
+import type { FileSystem } from "../engine/platform/FileSystem";
+import { projectOpening, type OpenOutcome } from "../editor/projectOpening";
+import type { RecentProjects } from "../editor/recentProjectList";
+import type { StartActions } from "../editor/startActions";
+import { status } from "../editor/state";
+import { StudioRefusal } from "../editor/studioHandoff";
+import { EditorRefusal, type EditorLink } from "../editor/launcher/handoff";
 
 export interface LauncherSeams {
   /** The window that opens the project: the editor's, or the Audio Studio's for Biosonic (ADR 0380); it says why when it couldn't. */

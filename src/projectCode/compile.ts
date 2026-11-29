@@ -1,6 +1,6 @@
 // Compiling one project script (ADR 0030) and resolving a relative import between scripts: the first
 // step of linking a project's code (ADR 0329), the same in every host.
-import { importSites, typescript, type ImportSite } from "../editor/moduleImports";
+import { importSites, typescript, type ImportSite } from "./moduleImports";
 import { compilerOptions, relativeImportCandidates, SCRIPT_EMIT } from "../scriptCompiler.mjs";
 
 /** The bare specifier scripts import the engine by. */

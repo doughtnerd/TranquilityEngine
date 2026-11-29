@@ -8,7 +8,7 @@ import { UIView } from "../../plugins/ui/runtime/UIView";
 import type { UIHostElement } from "../ui/host/UIHost";
 import { serveSampleUI } from "./sampleUI";
 import { World } from "../core/World";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 import { UIPointer } from "./uiPointer";
 import "../../server/websocketServer"; // the Node "websocket" transport, which can listen
 // The sample's scripts, registered as loading the project's scripts would (ADR 0031).

@@ -6,7 +6,7 @@
 import { bufferTexts, openScript } from "./code/codeBuffers";
 import { loadMonaco, loadedMonaco } from "./code/codeState";
 import type { ScriptDiagnostic } from "./code/monaco";
-import { packageTypes } from "./packages";
+import { packageTypes } from "../projectCode/packages";
 import { isUISourcePath } from "../projectCode/uiModules";
 import { checkScriptsBeforePlay } from "./preferences";
 import { packageSourceFor } from "./projectPackages";

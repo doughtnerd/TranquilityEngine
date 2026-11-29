@@ -4,32 +4,34 @@
 // once this window has painted and loads in the background (ADR 0082); a Biosonic project or take, and Connect to Game…, is handed to the
 // Studio's window. This window then hides until the editor closes its project or the Studio window closes. It loads
 // no engine code, so it shows at once. Outside the desktop app there's no second window, so it goes to the editor page.
+// The launcher is its own app beside the editor and the Studio (ADR 0507): it composes both apps' projects screens, so
+// it imports from each; neither imports it. The editor keeps its window's side of the hand-off (`editor/launcher/`).
 import type { Window } from "@tauri-apps/api/window";
 import { signal } from "@preact/signals";
 import { render } from "preact";
 import { useEffect } from "preact/hooks";
-import { isTauri } from "../../engine/platform/FileSystem";
-import { projectFileSystem } from "../projectFs";
-import { recentProjects } from "../recentProjects";
-import { setStartActions, type StartActions } from "../startActions";
-import { errorStatus } from "../messages";
-import { status } from "../state";
-import { installTheme } from "../theme";
-import "../ui/fonts";
-import { AboutDialog } from "../ui/AboutDialog";
-import { ConfirmDialog } from "../ui/ConfirmDialog";
-import { MycoProjectsScreen } from "../ui/appProjects/MycoProjectsScreen";
-import { NewProjectDialog } from "../ui/NewProjectDialog";
-import "../ui/editor.css";
-import { addTakes, isTakeFilePath } from "../../studio/takesFolder";
-import { BiosonicProjectsScreen, showRecordedTakes } from "../../studio/start/BiosonicProjectsScreen";
-import { takeOpenRequest, type RecentTake } from "../../studio/start/recentTakes";
+import { isTauri } from "../engine/platform/FileSystem";
+import { projectFileSystem } from "../editor/projectFs";
+import { recentProjects } from "../editor/recentProjects";
+import { setStartActions, type StartActions } from "../editor/startActions";
+import { errorStatus } from "../editor/messages";
+import { status } from "../editor/state";
+import { installTheme } from "../editor/theme";
+import "../editor/ui/fonts";
+import { AboutDialog } from "../editor/ui/AboutDialog";
+import { ConfirmDialog } from "../editor/ui/ConfirmDialog";
+import { MycoProjectsScreen } from "../editor/ui/appProjects/MycoProjectsScreen";
+import { NewProjectDialog } from "../editor/ui/NewProjectDialog";
+import "../editor/ui/editor.css";
+import { addTakes, isTakeFilePath } from "../studio/takesFolder";
+import { BiosonicProjectsScreen, showRecordedTakes } from "../studio/start/BiosonicProjectsScreen";
+import { takeOpenRequest, type RecentTake } from "../studio/start/recentTakes";
 import { launcherActions } from "./actions";
 import { startEditorWindow, startEditorWindowWhenIdle } from "./editorWindowStart";
 import { FoxfireScreen, type LauncherApp } from "./FoxfireScreen";
-import { linkToEditor, tauriBus, type EditorLink } from "./handoff";
+import { linkToEditor, tauriBus, type EditorLink } from "../editor/launcher/handoff";
 import "./launcher.css";
-import { openInStudioWindow, studioRequestFor } from "./studioWindow";
+import { openInStudioWindow, studioRequestFor } from "../editor/launcher/studioWindow";
 import { fitWindowToWorkArea } from "./windowSize";
 
 /** The design's window size (logical px), fitted to a smaller work area at start. */

@@ -4,7 +4,7 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import type { EsbuildApi, PackageSource } from "../editor/packages";
+import type { EsbuildApi, PackageSource } from "../projectCode/packages";
 import type { UIRuntimeSource } from "../projectCode/uiBundle";
 
 let esbuild: Promise<EsbuildApi> | null = null;

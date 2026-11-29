@@ -12,8 +12,8 @@ import type * as Esbuild from "esbuild-wasm";
 import { resolve as resolveExports } from "resolve.exports";
 import { importSites, typescript, type ImportSite } from "./moduleImports";
 import { PackageResolver, isNodeBuiltin, join, packageName, type PackageFiles, type PackageJson } from "./packageResolver";
-import { folderOf } from "./projectPath";
-import { isUIRuntimeSpecifier } from "../projectCode/uiModules";
+import { folderOf } from "../engine/core/projectPath";
+import { isUIRuntimeSpecifier } from "./uiModules";
 
 
 export type { PackageFiles } from "./packageResolver";

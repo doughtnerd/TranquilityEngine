@@ -3,7 +3,7 @@
 // so (`offlineRender`) and the build writer leaves the module out of the player's files otherwise.
 import { beforeAll, describe, expect, it } from "vitest";
 import { MemoryFileSystem } from "../editor/memoryFs";
-import { typescript } from "../editor/moduleImports";
+import { typescript } from "../projectCode/moduleImports";
 import { fileSystemFolder, writeWebBuild, type FileSource } from "./buildWriter";
 import { isOfflineRenderFile, planWebBuild, projectMayUseGenerators, type BuildSource } from "./webBuild";
 

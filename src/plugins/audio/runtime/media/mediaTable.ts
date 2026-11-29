@@ -7,7 +7,7 @@
  *
  * References stay project paths everywhere; only this table knows a sound's package or its loose streamed media.
  */
-import type { AudioManifest, AudioMediaEntry } from "../../../../export/format";
+import type { AudioManifest, AudioMediaEntry } from "./manifest";
 
 interface Installed {
   readonly audio: AudioManifest;
