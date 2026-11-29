@@ -1,9 +1,9 @@
-import { Component } from "../core/Component";
-import type { DataComponentDef, DataView, Schema } from "../core/data";
-import { Vector3, type Vec3Input } from "../core/math";
-import { getComponentId, getComponentOptions, type ComponentClass } from "../core/registry";
-import { World } from "../core/World";
-import { worldsMatch, type WorldTag } from "../core/worlds";
+import { Component } from "./Component";
+import type { DataComponentDef, DataView, Schema } from "./data";
+import { Vector3, type Vec3Input } from "./math";
+import { getComponentId, getComponentOptions, type ComponentClass } from "./registry";
+import { World } from "./World";
+import { worldsMatch, type WorldTag } from "./worlds";
 import type { Transform } from "./Transform";
 
 type ComponentType<T extends Component> = abstract new () => T;

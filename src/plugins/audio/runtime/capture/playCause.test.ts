@@ -9,7 +9,7 @@ import { NULL_PROFILE_SINK, type ProfileCause } from "../mix/profileSink";
 import { taps } from "../mix/profileTaps";
 import { recordingSink } from "../mix/recordingSink";
 import { GameBehavior } from "../../../../engine/core/Component";
-import { GameObject } from "../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../engine/core/GameObject";
 import { defineSystem, _undefineSystem } from "../../../../engine/core/systems";
 
 const kit = eventKit();

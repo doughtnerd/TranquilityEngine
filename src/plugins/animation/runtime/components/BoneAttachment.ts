@@ -6,7 +6,7 @@
 import { Component } from "../../../../engine/core/Component";
 import { Quaternion, Vector3 } from "../../../../engine/core/math";
 import { component, field } from "../../../../engine/core/registry";
-import { GameObject } from "../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../engine/core/GameObject";
 import { boneAttachmentHooks } from "../features/instances";
 import type { BoneAttachmentFollow } from "../types";
 

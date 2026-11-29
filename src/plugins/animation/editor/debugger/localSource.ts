@@ -3,7 +3,7 @@
 // the one the debugger shows), parameter edits through `Animator.set`, and the Hierarchy's live selection. The session
 // is given as functions (`LocalSession`), so a headless World serves as well as the editor's.
 import type { World } from "../../../../engine/core/World";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import type { Animator } from "../../runtime/components/Animator";
 import type { AnimatorDebugFrame, DebugParamValue } from "../../runtime/features/debug/frame";
 import { AnimatorRecorder } from "../../runtime/features/debug/animatorRecorder";

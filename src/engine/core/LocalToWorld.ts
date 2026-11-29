@@ -1,4 +1,4 @@
-import { Mat4, Quaternion, Vector3, type Vec3Input } from "../core/math";
+import { Mat4, Quaternion, Vector3, type Vec3Input } from "./math";
 
 const tmpP = [0, 0, 0];
 const tmpQ = [0, 0, 0, 1];

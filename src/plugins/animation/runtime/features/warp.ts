@@ -9,7 +9,7 @@
 // - `null` clears the window's target (`WARP_CLEAR`): the clip's own root motion plays.
 // - Targets set before the graph has loaded wait for it; a new instance (re-enable) gets the standing targets again.
 import { Quaternion, Vector3 } from "../../../../engine/core/math";
-import { GameObject } from "../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../engine/core/GameObject";
 import type { Animator } from "../components/Animator";
 import type { AnimatorWarpTarget } from "../types";
 import { warpState } from "./warp/state";

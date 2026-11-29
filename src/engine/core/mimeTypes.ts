@@ -1,13 +1,14 @@
 // The one table of file types by extension (ADR 0480): what the editor's object URLs, the glTF loader's textures, the
-// export's image encoder and a web build's `serve.mjs` call each file. Its audio rows cover every sound file extension
-// (`AUDIO_EXTENSIONS`, ADR 0479); the compiler refuses one without a row. An extension it doesn't list is the caller's
-// to default (`application/octet-stream` for bytes).
-import type { AUDIO_EXTENSIONS } from "../audio/audioFiles";
+// export's image encoder and a web build's `serve.mjs` call each file. Its audio rows cover every sound file extension:
+// `AUDIO_EXTENSIONS` (`audio/audioFiles.ts`, ADR 0479) is checked against `AUDIO_TYPES`, so the compiler refuses an
+// extension without a row. The table imports nothing (ADR 0503: a leaf of the core). An extension it doesn't list is
+// the caller's to default (`application/octet-stream` for bytes).
 
-const AUDIO_TYPES = {
+/** The audio rows, by sound file extension. */
+export const AUDIO_TYPES = {
   ".wav": "audio/wav", ".wave": "audio/wav", ".flac": "audio/flac", ".aif": "audio/aiff", ".aiff": "audio/aiff", ".aifc": "audio/aiff",
   ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".oga": "audio/ogg", ".opus": "audio/ogg", ".m4a": "audio/mp4", ".aac": "audio/aac",
-} as const satisfies Record<(typeof AUDIO_EXTENSIONS)[number], string>;
+} as const;
 
 /**
  * Types by extension (lower case, with the dot). The first extension of a type is the one `extensionOfMime` gives

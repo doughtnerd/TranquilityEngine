@@ -2,7 +2,7 @@
 // Pick from the scene's nodes under the director, or press "Use the selected node" (the selection stands in for a drop:
 // the hierarchy's node drag only drops inside the hierarchy). With no director (a timeline opened from a file) the path
 // is typed. A binding that doesn't resolve is flagged with why (`bindingProblem`).
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { editor } from "../../../../editor/sdk";
 import { nodePathOf } from "../../../../engine/animation/bindingPath";
 import { bindingProblem, nodeChoices } from "./timelineModelLogic";

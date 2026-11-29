@@ -2,7 +2,7 @@ import { physics3DOf } from "./systems3d";
 import { Component } from "../../../engine/core/Component";
 import { Vector3 } from "../../../engine/core/math";
 import { AssetRef, PlainObject, component, field } from "../../../engine/core/registry";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { AXIS_INDEX, type ShapeFields3D } from "../../../engine/physics/shape3d";
 import type { PhysicsMaterial } from "../../../engine/physics/types";
 import type { Dim3 } from "./backend";

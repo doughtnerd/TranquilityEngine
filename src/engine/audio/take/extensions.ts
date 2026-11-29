@@ -12,7 +12,7 @@
  * Pure registry: no plugin, no DOM. Like the debug link's topic registry, it holds loaders (`import()` functions), so a
  * game that never records a take loads none of a source's code.
  */
-import type { Engine } from "../../core/Engine";
+import type { Engine } from "../../boot/Engine";
 
 /** The first and last record type a plugin may write into a take. */
 export const TAKE_EXTENSION_FIRST = 0x40;

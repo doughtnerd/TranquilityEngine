@@ -14,7 +14,7 @@ import { nodePackageSource, nodeUIRuntimeSource } from "../server/packages";
 import { DEBUG_LISTENER_CRATES, DEBUG_MULTICAST_PLUGIN, DEFAULT_ICON_SVG, ICON_FILES, ICON_SOURCES, desktopProjectFiles, desktopReadme, type BuildSettings } from "./desktop";
 import { PLAYER_FILE_LIST } from "./format";
 import { buildSettingsProblems } from "../engine/core/buildSettings";
-import { acquireProjectContext } from "../engine/core/projectContext";
+import { acquireProjectContext } from "../engine/boot/projectContext";
 import { bakeModelFile } from "../engine/scene/models";
 import { NOTICES_FILE, writeWebBuild, type BuildFolder, type FileSource } from "./buildWriter";
 import type { AudioCacheStore } from "./audio";

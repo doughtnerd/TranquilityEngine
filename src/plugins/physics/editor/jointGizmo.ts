@@ -10,7 +10,7 @@ import { Quat, Vector3 } from "../../../engine/core/math";
 import { Joint, Joint2D } from "../runtime";
 import { fromXTo } from "../runtime/jointFrame";
 import type { EditorOverlay } from "../../../engine/editor";
-import { frame2DOf, frameDirection } from "../../../engine/scene/frame2d";
+import { frame2DOf, frameDirection } from "../../../engine/core/frame2d";
 import { jointWire, type JointShape, type V3 } from "./jointMath";
 import { type ViewportToolContribution, editor, shapeKit3d } from "../../../editor/sdk";
 

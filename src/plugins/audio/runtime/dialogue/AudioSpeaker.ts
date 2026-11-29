@@ -7,7 +7,7 @@
 import { Component } from "../../../../engine/core/Component";
 import { component, field } from "../../../../engine/core/registry";
 import { World } from "../../../../engine/core/World";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { listenerPoseIn } from "../AudioListener";
 import type { AudioLineHandle } from "../localisation/lines";
 // A cycle with `dialogueSystem.ts` (it places said lines with `nearestSpeaker`); each side uses the other only when called.

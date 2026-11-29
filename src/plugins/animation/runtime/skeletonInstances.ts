@@ -4,7 +4,7 @@
 // computes the matrices, servers included: the core has no switch to skip them yet, and BoneAttachments (hit volumes)
 // need the model-space pose there anyway; a server simply never reads them through this module.
 import type { World } from "../../../engine/core/World";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { posedMatrices } from "./features/bones";
 import { skeletonOnNode, type AnimatorRuntime } from "./features/instances";
 import { MATRIX_FLOATS } from "./wasm/wire/core";

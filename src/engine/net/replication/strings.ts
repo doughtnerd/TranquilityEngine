@@ -22,7 +22,7 @@
 import type { Component } from "../../core/Component";
 import { getComponentClass, getComponentId, getFields, type ComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import type { BitReader } from "../codec";
 import { MAX_STR_BYTES } from "../messages";
 import type { Replicated } from "../Replicated";

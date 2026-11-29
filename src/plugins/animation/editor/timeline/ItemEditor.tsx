@@ -5,7 +5,7 @@
 // in the status bar and leaves the item as it was (`timelineEditLogic.ts`).
 import { CONTROL_ACTIONS, type ControlAction } from "../../../../engine/animation/tracks";
 import type { Timeline } from "../../../../engine/animation/timeline";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { AssetPicker, type EditResult, assetRefTarget } from "../../../../editor/sdk";
 import { RowEditor, ROW_EDITOR_KINDS } from "../animationWindow/RowEditor";
 import { BindingPicker } from "./BindingPicker";

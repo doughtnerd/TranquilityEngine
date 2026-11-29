@@ -18,7 +18,7 @@
  *   `defaultChecked` and options' `selected` attributes).
  */
 import type { World } from "../core/World";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import {
   UIButton,
   UICanvas,

@@ -6,7 +6,7 @@
  * No physics engine types (ADR 0010).
  */
 import type { Component } from "../core/Component";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 
 /** How solid whole-cell shapes merge: into rectangles (solid) or outlines around each region (hollow). */
 export type ShapeMerge2D = "rectangles" | "outline";

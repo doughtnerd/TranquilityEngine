@@ -27,7 +27,7 @@ import type { Component } from "../../core/Component";
 import { getDataComponentDef, f32, i32, u8, type DataComponentDef, type ScalarType } from "../../core/data";
 import { getComponentClass, getComponentId, getFields, type ComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import { fieldSignature, recordCodec, type FieldEncoding, type RecordCodec } from "../codec";
 import type { Replicated } from "../Replicated";
 import { replicationOf } from "../replication";

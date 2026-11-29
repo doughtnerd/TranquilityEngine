@@ -4,7 +4,7 @@
  * only these, never "is this the editor". The game values are the default; the editor sets the rest
  * through its viewport handle (`editorViewport.ts`), which a game never creates.
  */
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import type { Camera } from "./components";
 import type { ParticlePreviewSettings } from "./RenderSurface";
 

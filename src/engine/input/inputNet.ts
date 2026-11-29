@@ -23,7 +23,7 @@ import { defineBuiltinSystem } from "../core/systems";
 import { _redefineInput, defineInput } from "../net/input";
 import type { InputDef } from "../net/messages";
 import { netSession } from "../net/session";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { ActionEvents, ActionPhase, EDGE_FLAGS, onActionSetDefined, type ActionEventPhase, type ActionSetDef } from "./actions";
 import { ControlledBy, InputPlayer, playerNodes } from "./players";
 

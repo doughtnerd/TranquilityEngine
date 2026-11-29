@@ -1,4 +1,4 @@
-import type { NetworkTime } from "../net/time";
+import type { NetworkTime } from "./networkTime";
 import { World } from "./World";
 
 /** Frame timing for the current World (ADR 0011, 0032): each World has its own clock. */

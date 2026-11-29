@@ -15,7 +15,7 @@
 import { Component } from "../core/Component";
 import { Color, Vector2 } from "../core/math";
 import { AssetRef, component, field } from "../core/registry";
-import { GameObject } from "../scene/GameObject";
+import { GameObject } from "../core/GameObject";
 import { uiInteractions } from "./interactions";
 import { resetFormEvent, submitForm } from "./formControls";
 import { _addMediaPlayer, _removeMediaPlayer, AudioSourceMedia, makeVideoSource, UIMediaPlayer, type UIMediaEvent, type UIMediaEventType, type UIMediaFields, type UIMediaSource } from "./media";

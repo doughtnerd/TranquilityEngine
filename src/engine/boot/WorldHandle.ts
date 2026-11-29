@@ -4,21 +4,10 @@
  */
 import { connectWorld, connectWorlds, listenWorld, netSession } from "../net/session";
 import { SceneManager } from "../scene/SceneManager";
-import { World } from "./World";
-import type { WorldHandle, WorldTag } from "./worlds";
-import type { WorldOwner } from "./worldOwner";
-import { _setWorldServiceLookup } from "./worldServices";
-
-/** Handles to their Worlds, for engine internals that take a handle (`Lobby.host`, ADR 0068). */
-const worldsByHandle = new WeakMap<WorldHandle, World>();
-
-/** @internal The World behind a handle made by an Engine, or null (a destroyed World's handle, or another object). */
-export function _worldOf(handle: WorldHandle): World | null {
-  return handle.alive ? (worldsByHandle.get(handle) ?? null) : null;
-}
-
-// `worldService(handle, key)` (ADR 0135) finds the World behind a handle, and the current World, through these.
-_setWorldServiceLookup(_worldOf, () => World.active);
+import { World } from "../core/World";
+import type { WorldHandle, WorldTag } from "../core/worlds";
+import type { WorldOwner } from "../core/worldOwner";
+import { _registerWorldHandle } from "../core/worldHandles";
 
 /** @internal One per World, made by its Engine. */
 export class WorldHandleImpl implements WorldHandle {
@@ -32,7 +21,7 @@ export class WorldHandleImpl implements WorldHandle {
   constructor(world: World, owner: WorldOwner) {
     this.#world = world;
     this.#owner = owner;
-    worldsByHandle.set(this, world);
+    _registerWorldHandle(this, world);
   }
 
   get name(): string {

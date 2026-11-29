@@ -20,7 +20,7 @@
 //   (Final IK). Without physics, or before the first evaluate, every hit is a miss.
 import { _worldRaycast, type WorldRayHit } from "../../../../../engine/core/worldServices";
 import { Mat4 } from "../../../../../engine/core/math";
-import { GameObject } from "../../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../../engine/core/GameObject";
 import type { AnimationFrame } from "../../stages/frame";
 import { HANDLE_INDEX_MASK } from "../../wasm/wire/core";
 import {

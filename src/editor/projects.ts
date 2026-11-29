@@ -9,7 +9,7 @@ import { mimeOf } from "../engine/core/mimeTypes";
 import { folderOf } from "./projectPath";
 import { isScenePath } from "../engine/scene/scenePath";
 import { Assets, type AssetSource, type ProjectSettingsInput } from "../engine";
-import { acquireProjectContext, type ProjectContext } from "../engine/core/projectContext";
+import { acquireProjectContext, type ProjectContext } from "../engine/boot/projectContext";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { isSidecarPath, sidecarPath } from "../engine/scene/importSettings";
 import { isProjectFile, isProjectFileText, isTsxPath, loadProjectFiles, projectFileKind, skipsFolder, textFileValue } from "../engine/scene/projectFiles";

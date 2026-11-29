@@ -35,7 +35,7 @@ import { Color } from "../../../engine/core/math";
 import { component, field, getComponentClass } from "../../../engine/core/registry";
 import { defineBuiltinSystem } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { actionSets } from "../../../engine/input/actions";
 import { DEFAULT_CONTEXT } from "../../../engine/input/contexts";
 import { control, type DeviceFamily } from "../../../engine/input/controls";

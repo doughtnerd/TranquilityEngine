@@ -7,7 +7,7 @@
 // What each body looks like and what a drag sets is `gizmoGeometry.ts`; this module is the loop over it: finding the
 // bodies' poses, drawing, picking, and writing the accepted `bones` list through the component field write (ADR 0257).
 import { signal } from "@preact/signals";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { viewport, type EditorOverlay } from "../../../../engine/editor";
 import { type ComponentEditMode, type ViewportToolContribution, editor, theme, viewportColors } from "../../../../editor/sdk";
 import { boneWorldMatrixOf } from "../../../animation/runtime";

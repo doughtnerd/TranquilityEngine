@@ -37,7 +37,7 @@
 // ADR 0162 (K4) appends, at the end of this file, the listener frame and voice view main's M3 passes share. That part
 // is not ported: it is Myco Engine's own code.
 
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import type { World } from "../../../../engine/core/World";
 import type { Vec3Like } from "../../../../engine/core/math";
 import { DEFAULT_SEND_CURVE, type SendCurve } from "../backend";

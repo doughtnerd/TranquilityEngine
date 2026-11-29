@@ -7,7 +7,7 @@
 import type { ReadonlySignal } from "@preact/signals";
 import { GameObject, type Engine } from "../../../engine";
 import { type EditorOverlay, viewport } from "../../../engine/editor";
-import { frame2DOf, frameToLocal, frameToWorld, type Frame2D } from "../../../engine/scene/frame2d";
+import { frame2DOf, frameToLocal, frameToWorld, type Frame2D } from "../../../engine/core/frame2d";
 import { casterOutline } from "../../../engine/render/lights2D/casterOutlines";
 import { Assets } from "../../../engine/scene/Assets";
 import { splitSpriteRef } from "../../../engine/scene/importSettings";

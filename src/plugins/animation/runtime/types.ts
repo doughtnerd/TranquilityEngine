@@ -5,8 +5,8 @@
 import type { Curve } from "../../../engine/core/curve";
 import type { Color, Quaternion, Vector2, Vector3 } from "../../../engine/core/math";
 import type { Component } from "../../../engine/core/Component";
-import type { GameObject } from "../../../engine/scene/GameObject";
-import type { Transform } from "../../../engine/scene/Transform";
+import type { GameObject } from "../../../engine/core/GameObject";
+import type { Transform } from "../../../engine/core/Transform";
 import type { AudioPlaylistHandle } from "../../audio/runtime";
 
 // ------------------------------------------------------------------------------------------------ field values

@@ -10,7 +10,7 @@ import { _undefineSystem } from "../core/systems";
 import { Mat4, Quaternion, Vector3 } from "../core/math";
 import { _setReplacingRegistrations, _takeRecordedRegistrations, _unregisterComponent, getComponentClass, getComponentId, getFields, listComponentIds, type ComponentClass, type FieldOptions, type FieldType, type ScriptRegistrations } from "../core/registry";
 import { World } from "../core/World";
-import type { Engine, EngineTiming, WorldViewState } from "../core/Engine";
+import type { Engine, EngineTiming, WorldViewState } from "../boot/Engine";
 import type { WorldConfig } from "../core/worlds";
 import { Input } from "../input/Input";
 import { localPoseFromMatrix, matrixFrom, type LocalPose } from "../render/gizmoMath";
@@ -19,7 +19,7 @@ import type { RenderPolicyPort } from "../render/renderPolicy";
 import type { RenderDiagnostics } from "../render/RenderSurface";
 import { MeshRenderer } from "../render/components";
 import { meshesIfLoaded, type ModelMesh } from "../scene/models";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { SceneInstance, _instantiatedPrefabOf, applyTransform, assignField, instantiateFile, type InstantiateHooks, type SceneFile } from "../scene/SceneLoader";
 import { sceneNodeName } from "../scene/scenePath";
 import type { Schema } from "../core/data";
@@ -287,7 +287,7 @@ export function resumeEditorWorld(world: World): void {
 
 // --- Several Worlds in play mode (ADR 0032, 0034) -----------------------------------------------
 
-export type { WorldViewState } from "../core/Engine";
+export type { WorldViewState } from "../boot/Engine";
 
 /**
  * Draw the World named `worldName` to a surface of its own in `element` (a tile of the game
@@ -494,7 +494,7 @@ function installOverlays(world: World, map: Map<string, OverlayEntry>): void {
 
 // --- Play mode's Stats -------------------------------------------------------------------------
 
-export type { EngineTiming } from "../core/Engine";
+export type { EngineTiming } from "../boot/Engine";
 
 /** Report `engine`'s frame and per-World phase timings to `timing` from now on (null stops; then there's no cost). */
 export function setEngineTiming(engine: Engine, timing: EngineTiming | null): void {

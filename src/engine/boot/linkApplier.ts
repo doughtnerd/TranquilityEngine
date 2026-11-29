@@ -1,6 +1,6 @@
 import { connectWorlds, netSession } from "../net/session";
-import type { World } from "./World";
-import type { LinkConfig } from "./worlds";
+import type { World } from "../core/World";
+import type { LinkConfig } from "../core/worlds";
 
 /** What the link applier needs from its Engine. */
 export interface LinkWorlds {

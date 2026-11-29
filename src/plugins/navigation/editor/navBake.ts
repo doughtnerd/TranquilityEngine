@@ -21,7 +21,7 @@ import {
   navInputSignature,
 } from "../../../engine/nav/geometry";
 import { parseNavigationSettings, type NavigationSettings } from "../../../engine/nav/settings";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import type { SceneFile } from "../../../engine/scene/SceneLoader";
 import { editorSettings } from "../../../editor/projects";
 import { assetPathOf, chunkIdOf, navAssetFor, navBakeRecord, navBakeSummary, navRecordPath, withBakeReference, type NavBakeRecord } from "./navBakeFiles";

@@ -19,7 +19,7 @@ import type { Component } from "../../core/Component";
 import type { World } from "../../core/World";
 import type { WarmContent } from "../../scene/warmUp";
 import type { Camera } from "../components";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import type { ProjectSettings } from "../../core/settings";
 import type { UICore } from "../../ui/UICore";
 import type { DrawnMaterial, PixelGrid, RenderDiagnostics } from "../RenderSurface";

@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameBehavior, GameObject, Input, SceneManager, Time, defineSystem, type WorldConfig } from "../index";
 import { _undefineSystem } from "../core/systems";
 import { World } from "../core/World";
-import { _worldOf } from "../core/WorldHandle";
+import { _worldOf } from "../core/worldHandles";
 import { DomInput } from "./domInput";
 
 // ADR 0032, T1: several Worlds per Engine, each with its own clock, stepped in one loop.

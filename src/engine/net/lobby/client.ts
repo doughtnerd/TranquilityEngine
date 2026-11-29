@@ -14,14 +14,15 @@
  * several pages, each importing the engine afresh).
  */
 import { World } from "../../core/World";
-import { _worldOf } from "../../core/WorldHandle";
+import { _worldOf } from "../../core/worldHandles";
 import type { WorldHandle } from "../../core/worlds";
 import { defineBuiltinSystem } from "../../core/systems";
 import { createBitWriter, type BitWriter } from "../codec";
 import { netSession } from "../session";
 import { _matchOf } from "./match";
 import { hostLobby, lobbyFromConfig, lobbyServerOf } from "./server";
-import { C2S, S2C, cleanName, readMap, readMatch, readView, writeMap, type LobbyMe, type LobbyOptions, type LobbyRoom, type LobbyRoomInfo, type LobbyState, type MatchTicket } from "./protocol";
+import { C2S, S2C, cleanName, readMap, readMatch, readView, writeMap, type LobbyMe, type LobbyRoom, type LobbyRoomInfo, type LobbyState, type MatchTicket } from "./protocol";
+import type { LobbyOptions } from "../../core/lobbyOptions";
 import { LOBBY_C2S, LOBBY_S2C } from "./wire";
 import type { WorldOwner } from "../../core/worldOwner";
 import { bootstrapTopology } from "../../core/bootstrapTopology";

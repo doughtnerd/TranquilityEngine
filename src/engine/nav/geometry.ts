@@ -25,7 +25,7 @@
 import type { World } from "../core/World";
 import { getComponentId } from "../core/registry";
 import type { Component } from "../core/Component";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { loadMeshes, meshesIfLoaded, meshTriangles } from "../scene/models";
 import { capsuleSize, sphereRadius } from "../physics/shape3d";
 import type { NavBakeChunk, NavBakeMesh } from "./bake";

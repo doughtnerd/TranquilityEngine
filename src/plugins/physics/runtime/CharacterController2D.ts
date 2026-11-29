@@ -1,7 +1,7 @@
 import { physics2DOf } from "./systems2d";
 import { Vector2, type Vec2Like } from "../../../engine/core/math";
 import { component, field } from "../../../engine/core/registry";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import type { ShapeFields2D } from "../../../engine/physics/shape2d";
 import type { CollisionFlags } from "../../../engine/physics/types";
 import { Collider2D } from "./Collider2D";

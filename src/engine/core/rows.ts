@@ -2,8 +2,8 @@
  * A system query's rows (ADR 0017, 0064): iterable row by row (views over the data), and as
  * typed-array columns indexed by the matching rows' `indices`, for hot loops.
  */
-import type { GameObject } from "../scene/GameObject";
-import type { Transform } from "../scene/Transform";
+import type { GameObject } from "./GameObject";
+import type { Transform } from "./Transform";
 import type { Columns, DataComponentDef, DataStore, Schema } from "./data";
 import type { Row } from "./systems";
 

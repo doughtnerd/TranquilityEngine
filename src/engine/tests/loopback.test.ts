@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createTransport, type LinkConditions, type Transport, type TransportConnection, type TransportEvent } from "../net/Transport";
 import "../net/transport/loopback"; // registers "loopback"
 import type { LoopbackOptions } from "../net/transport/loopback";
-import { Engine } from "../core/Engine";
+import { Engine } from "../boot/Engine";
 
 // ADR 0033, T7: the loopback transport, on a fake clock so delivery is deterministic.
 

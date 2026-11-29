@@ -13,7 +13,7 @@ import type { HrirLoader, MaglsLoader } from "./hrir";
 import type { ReplayBuilder } from "./replay";
 import { ListenerFrame } from "./spatial";
 import type { World } from "../../../../engine/core/World";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { CoreSession, PHASE_ORDER, type ParticipantName, type SessionParticipant, type SessionPhase } from "./session";
 
 const PHASES = Object.keys(PHASE_ORDER) as SessionPhase[];

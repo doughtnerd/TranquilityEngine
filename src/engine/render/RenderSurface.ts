@@ -10,7 +10,7 @@
 import type { WarmContent } from "../scene/warmUp";
 import type { Component } from "../core/Component";
 import type { World } from "../core/World";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import type { Camera } from "./components";
 import type { EditorViewport } from "./editorViewport";
 import type { PostEffects, ToneMappingName } from "./postEffects";

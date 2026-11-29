@@ -11,7 +11,7 @@ export * from "./engine/index";
 
 // A game built on the engine library has no host to activate plugins: Engine.create turns on every
 // first-party runtime half unless the player, server or editor already chose a set.
-import { Engine as _Engine } from "./engine/core/Engine";
+import { Engine as _Engine } from "./engine/boot/Engine";
 import { activateGamePlugins as _activate } from "./plugins/runtime";
 import { runtimePluginsChosen as _chosen } from "./plugins/runtimeContext";
 _Engine._defaultPlugins = () => {

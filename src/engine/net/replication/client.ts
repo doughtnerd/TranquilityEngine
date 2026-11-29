@@ -33,7 +33,7 @@ import type { Component } from "../../core/Component";
 import { getDataComponentDef } from "../../core/data";
 import { getComponentClass, getComponentId, getComponentOptions, type ComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
-import { _componentAllowedIn, type GameObject } from "../../scene/GameObject";
+import { _componentAllowedIn, type GameObject } from "../../core/GameObject";
 import { SceneInstance } from "../../scene/SceneLoader";
 import type { BitReader } from "../codec";
 import { Replicated } from "../Replicated";

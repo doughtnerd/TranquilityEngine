@@ -16,8 +16,8 @@ import type { AudioSettings } from "../audio/settings";
 import { Storage, type StorageBackend } from "../platform/Storage";
 import { Graphics } from "../render/Graphics";
 import { Assets, type AssetSource } from "../scene/Assets";
-import { notifyAudioConfigured } from "./audioConfigure";
-import type { GraphicsSettings } from "./graphics";
+import { notifyAudioConfigured } from "../audio/audioConfigure";
+import type { GraphicsSettings } from "../core/graphics";
 
 export interface ProjectContextParts {
   /** Asset sources, registered in front of the ones already there. */

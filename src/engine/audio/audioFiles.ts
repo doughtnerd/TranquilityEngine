@@ -6,9 +6,10 @@
 //
 // It imports no values but a suffix, so pure modules (encoding defaults, the export plan) use it without pulling in parsers.
 import { SAMPLE_SUFFIX } from "./sample/types";
+import type { AUDIO_TYPES } from "../core/mimeTypes";
 
-/** Sound file extensions, lower case with the dot. */
-export const AUDIO_EXTENSIONS = [".wav", ".wave", ".flac", ".aif", ".aiff", ".aifc", ".mp3", ".ogg", ".oga", ".opus", ".m4a", ".aac"] as const;
+/** Sound file extensions, lower case with the dot. Each has a row in the MIME table (the compiler refuses one without). */
+export const AUDIO_EXTENSIONS = [".wav", ".wave", ".flac", ".aif", ".aiff", ".aifc", ".mp3", ".ogg", ".oga", ".opus", ".m4a", ".aac"] as const satisfies readonly (keyof typeof AUDIO_TYPES)[];
 
 /** The lossless ones: `auto` encoding converts these to Vorbis and ships the rest as they are (ADR 0351). */
 const LOSSLESS_EXTENSIONS: readonly string[] = [".wav", ".wave", ".flac", ".aif", ".aiff", ".aifc"];

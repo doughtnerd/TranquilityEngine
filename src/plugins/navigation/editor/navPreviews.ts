@@ -18,7 +18,7 @@ import { collectNavGeometry, loadNavGeometryMeshes } from "../../../engine/nav/g
 import { bakeAgentGroups } from "../runtime/runtime";
 import { binColor, bakeVolumeGroups, classifySurfaceBins, debugBakeFlightLeaves, leavesInBox, surfaceBinLayout, type SurfaceBinLayout } from "../../../engine/nav/plan";
 import type { NavigationSettings } from "../../../engine/nav/settings";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { projectNavigation } from "./navBake";
 import { openSceneBakeBytes, openSceneBakeKey } from "./navGizmo";
 import { type ViewportToolContribution, editor, persisted, parseHex, theme } from "../../../editor/sdk";

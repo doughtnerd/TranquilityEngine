@@ -2,7 +2,7 @@ import { physics3DOf } from "./systems3d";
 import { Component } from "../../../engine/core/Component";
 import { Vector3 } from "../../../engine/core/math";
 import { PlainObject, component, field } from "../../../engine/core/registry";
-import { GameObject } from "../../../engine/scene/GameObject";
+import { GameObject } from "../../../engine/core/GameObject";
 import type { Dim3 } from "./backend";
 import type { JointState } from "./core/state";
 import { RigidBody } from "./RigidBody";
