@@ -20,7 +20,7 @@
  *
  * Pure: it takes the project's JSON texts and returns files to write. Internal: tooling, not the engine's public API.
  */
-import { isRecord, type JsonRecord } from "../lenientRead";
+import { isRecord, type JsonRecord } from "../../core/lenientRead";
 import { defaultSampleEdits, derivedSampleToJson, parseSampleEdits, sampleEditsFromSidecar, sampleEditsToJson } from "../sample/format";
 import { SAMPLE_FORMAT, SAMPLE_SUFFIX, type DerivedSampleAsset, type SampleEdits, type SampleLoop } from "../sample/types";
 import type { SampleLoopRequest } from "./audioEvent1";

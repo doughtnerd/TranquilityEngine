@@ -25,7 +25,8 @@
 import { colourNoteJson, readColourNote } from "../markColour";
 import { attenuationToJson, parseAttenuation } from "../attenuation/format";
 import { effectSpec, effectsToJson, parseEffects } from "../effects/catalogue";
-import { curveToJson, IdScope, isFiniteNumber, isRecord, LenientReader, CURVE_KEY_LIMIT, type JsonRecord } from "../lenientRead";
+import { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
+import { curveToJson, CURVE_KEY_LIMIT, audioCurve } from "../lenientRead";
 import type { EffectLevel } from "../effects/types";
 import { parseMeter } from "../meter";
 import { isLabelled, MAX_LOCAL_PARAMETERS, parseParameters, type ParameterDef } from "../parameters";
@@ -254,7 +255,7 @@ class PlaylistReader {
       if (region) out.region = region;
     }
     if (o.weightCurve !== undefined && o.weightCurve !== null) {
-      const c = r.curve(o.weightCurve, `${where}.weightCurve`);
+      const c = audioCurve(r, o.weightCurve, `${where}.weightCurve`);
       if (c && c.length > 0) out.weightCurve = c;
       else if (c) r.problem(`${where}.weightCurve`, "has no keys; dropped.");
     }
@@ -336,7 +337,7 @@ class PlaylistReader {
   voiceCurve(raw: unknown, where: string): VoiceCurve | null {
     const r = this.r;
     if (!isRecord(raw)) { r.problem(where, "a curve must be an object { input, curve }; dropped."); return null; }
-    const curve = r.curve(raw.curve, `${where}.curve`);
+    const curve = audioCurve(r, raw.curve, `${where}.curve`);
     if (!curve || curve.length === 0) { if (curve) r.problem(`${where}.curve`, "has no keys; dropped."); return null; }
     const out: VoiceCurve = { input: this.input(raw.input, `${where}.input`, "voiceTime"), curve, bypass: r.bool(raw.bypass, `${where}.bypass`, false) };
     const quantize = this.quantize(raw.quantize, `${where}.quantize`);
@@ -349,7 +350,7 @@ class PlaylistReader {
   /** ADR 0362 §5: a lane's second input; rate only on a lane keyed on time. */
   by(raw: unknown, where: string, input: CurveInput): CurveBy | undefined {
     const r = this.r;
-    return parseCurveBy(raw, where, { time: typeof input === "string" }, (c, w) => r.curve(c, w), (w, m) => r.problem(w, m));
+    return parseCurveBy(raw, where, { time: typeof input === "string" }, (c, w) => audioCurve(r, c, w), (w, m) => r.problem(w, m));
   }
 
   /** Automation lanes; `instance` (a playlist's own lanes) takes voice time or a parameter only. */
@@ -365,7 +366,7 @@ class PlaylistReader {
       if (!(target === "volume" || target === "pitch" || target === "pan" || target === "enabled" || (typeof target === "string" && (FX_TARGET.test(target) || isGenTarget(target))))) {
         return void r.problem(`${w}.target`, `must be volume, pitch, pan, enabled, fx:<effect id>:<parameter> or gen:<parameter>; dropped.`);
       }
-      const curve = r.curve(a.curve, `${w}.curve`);
+      const curve = audioCurve(r, a.curve, `${w}.curve`);
       if (!curve || curve.length === 0) return void r.problem(`${w}.curve`, "needs keys; dropped.");
       let input = this.input(a.input, `${w}.input`, defaultInput);
       if (instance && (input === "clipTime" || input === "sequenceTime")) {

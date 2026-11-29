@@ -8,7 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { IdScope, isRecord, LenientReader, type JsonRecord } from "../lenientRead";
+import { IdScope, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { occlusionCurvesToJson, parseOcclusionCurves } from "../occlusionCurves";
 import {
   AUDIO_SCENE_FORMAT,

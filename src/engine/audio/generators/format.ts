@@ -12,7 +12,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../lenientRead";
+import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { isBlipPreset } from "./blipPresets";
 import { choiceIndex, defaultGeneratorParams, generatorSpec, GENERATOR_CATALOGUE } from "./catalogue";
 import { MAX_SEED } from "./random";

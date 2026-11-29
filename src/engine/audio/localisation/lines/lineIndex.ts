@@ -13,7 +13,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { isRecord, LenientReader, type JsonRecord } from "../../lenientRead";
+import { isRecord, LenientReader, type JsonRecord } from "../../../core/lenientRead";
 import { DIALOGUE_SUFFIX } from "../../dialogue/types";
 import { LINES_SUFFIX } from "../types";
 

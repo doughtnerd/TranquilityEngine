@@ -27,7 +27,7 @@
 
 import { MUSIC_LIMITS, type MusicContainerNode, type SegmentNode } from "./musicFormat";
 import type { GridSpec } from "../../musicTypes";
-import { LenientReader } from "../../lenientRead";
+import { LenientReader } from "../../../core/lenientRead";
 
 // --- constants -----------------------------------------------------------------------------------------------------
 

@@ -4,7 +4,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { isRecord, LenientReader } from "../lenientRead";
+import { isRecord, LenientReader } from "../../core/lenientRead";
 import { FADE_SHAPES, type FadeShape, type LoopBehaviour } from "./types";
 import { isFadeShape } from "./fadeShapes";
 

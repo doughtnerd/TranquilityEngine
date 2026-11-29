@@ -1,6 +1,6 @@
 /**
  * What the animation text formats share (ADR 0371, 0372): the parse result, reference helpers, the JSON writer and the
- * lenient reading, which is the Audio Studio formats' (`audio/lenientRead.ts`: a bad value falls back to its default
+ * lenient reading, which is the engine's one reader (`core/lenientRead.ts`, ADR 0486: a bad value falls back to its default
  * with one problem line, nothing throws, ADR 0306).
  *
  * **References.** A field that names another asset holds a reference string as written: `asset:clips/run.anim.json`,
@@ -11,10 +11,10 @@
  *
  * Pure; no plugin, no DOM. Internal to the engine and the animation plugin: not public API.
  */
-import { isRecord, LenientReader, type JsonRecord } from "../audio/lenientRead";
+import { isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
 import { normalizeAssetPath } from "../scene/assetPath";
 
-export { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../audio/lenientRead";
+export { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
 
 /** @internal A format's parse: the canonical value and its problem lines (prefixed with the file's path when given). */
 export interface FormatParse<T> {

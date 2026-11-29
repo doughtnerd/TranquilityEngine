@@ -24,7 +24,7 @@
  * Pure; no plugin, no DOM.
  */
 import { shippedLanguages, type LanguageSettings } from "../languages";
-import { isRecord } from "../lenient";
+import { isRecord } from "../../core/lenientRead";
 import { parseStringTable, stringsPathKind } from "../strings/format";
 import { effectiveStatus, parseTranslation, type TranslationFile } from "../strings/translation";
 

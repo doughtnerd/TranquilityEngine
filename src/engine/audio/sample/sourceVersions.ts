@@ -11,7 +11,7 @@
  *
  * The parse is lenient (nothing throws; bad entries are dropped). Pure; no plugin, no DOM.
  */
-import { isFiniteNumber, isRecord } from "../lenientRead";
+import { isFiniteNumber, isRecord } from "../../core/lenientRead";
 
 export const SOURCE_VERSIONS_FORMAT = "myco.sampleVersions@1";
 /** The list's file name inside a sample's versions folder. */

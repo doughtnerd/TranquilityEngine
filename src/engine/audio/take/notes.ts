@@ -10,7 +10,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { IdScope, LenientReader, isRecord } from "../lenientRead";
+import { IdScope, LenientReader, isRecord } from "../../core/lenientRead";
 import { TAKE_NOTES_FORMAT, TAKE_NOTES_SUFFIX, TAKE_SUFFIX, type TakeNotes } from "./types";
 
 /** Limits of a notes file, declared once (ADR 0306). */

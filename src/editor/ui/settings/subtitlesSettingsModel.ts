@@ -9,7 +9,7 @@ import {
   type SubtitleProjectSettings, type SubtitleSettings, type SubtitleSpeaker,
 } from "../../../engine/localisation/subtitleSettings";
 import { isStringKey } from "../../../engine/localisation/strings/format";
-import { isRecord } from "../../../engine/localisation/lenient";
+import { isRecord } from "../../../engine/core/lenientRead";
 import type { SettingsDraft, SettingsProblem } from "../../projectSettingsModel";
 import { settingsSection } from "../../settingsSection";
 import { accept, mapEdit, refuse, type EditResult } from "../../sdk/editResult";

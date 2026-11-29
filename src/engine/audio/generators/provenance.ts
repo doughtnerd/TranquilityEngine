@@ -14,7 +14,7 @@
  * The parse is lenient: a block without a generator path is dropped with a problem; other bad values take their
  * defaults with a problem. Pure; no plugin, no DOM.
  */
-import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../lenientRead";
+import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { MAX_SEED } from "./random";
 
 export interface GeneratedProvenance {

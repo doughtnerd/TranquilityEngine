@@ -13,7 +13,8 @@ import { colourNoteJson, readColourNote } from "../markColour";
 import { deepEqual } from "../deepEqual";
 import { parseMeter } from "../meter";
 import { effectsToJson, parseEffects } from "../effects/catalogue";
-import { curveToJson, IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../lenientRead";
+import { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
+import { curveToJson, audioCurve } from "../lenientRead";
 import { loopBehaviourToJson, parseLoopBehaviour } from "../playlist/loopBehaviour";
 import { isLineKey } from "../localisation/lines/format";
 import { NOTE_NAME_PATTERN } from "./noteNames";
@@ -237,7 +238,7 @@ function parseSampleAutomation(raw: unknown, where: string, r: LenientReader): S
     if (out.length >= SAMPLE_LIMITS.automation) return void r.problem(w, `at most ${SAMPLE_LIMITS.automation} automation lanes; dropped.`);
     if (!isRecord(a)) return void r.problem(w, "automation must be an object; dropped.");
     if (typeof a.target !== "string" || !FX_TARGET.test(a.target)) return void r.problem(`${w}.target`, "must be fx:<effect id>:<parameter>; dropped.");
-    const curve = r.curve(a.curve, `${w}.curve`);
+    const curve = audioCurve(r, a.curve, `${w}.curve`);
     if (!curve || curve.length === 0) return void r.problem(`${w}.curve`, "needs keys; dropped.");
     if (a.input !== undefined && a.input !== "clipTime") r.problem(`${w}.input`, 'a sample\'s automation reads sample time; using "clipTime".');
     out.push({ id: ids.take(a.id, w, "a"), target: a.target as SampleAutomation["target"], input: "clipTime", curve, bypass: r.bool(a.bypass, `${w}.bypass`, false) });

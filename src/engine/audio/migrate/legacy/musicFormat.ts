@@ -29,7 +29,8 @@
 
 import type { Curve } from "../../../core/curve";
 import { normalizeAssetPath } from "../../../scene/assetPath";
-import { LenientReader } from "../../lenientRead";
+import { LenientReader } from "../../../core/lenientRead";
+import { audioCurve } from "../../lenientRead";
 import type { Automation, NodeBase } from "./eventFormat";
 import {
   checkMusicRules, admitLibrarySegments, parseStingers, parseTransitions, stingerToJson, transitionToJson,
@@ -253,7 +254,7 @@ const newMusicContext = (): MusicParseContext => ({ problems: [], ids: new Set()
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 
-// Numbers, pairs and curves read through the shared lenient reader (`lenientRead.ts`, ADR 0469), one rule for every format.
+// Numbers, pairs and curves read through the shared lenient reader (`core/lenientRead.ts`, ADR 0469, 0486), one rule for every format.
 const num = (raw: unknown, where: string, fallback: number, problems: string[], min = -Infinity, max = Infinity): number =>
   new LenientReader(problems).num(raw, where, fallback, min, max);
 
@@ -435,7 +436,7 @@ function parseAutomation(raw: unknown, where: string, problems: string[]): Music
     if (typeof a.target !== "string" || !(MUSIC_AUTOMATION_TARGETS as readonly string[]).includes(a.target)) {
       return void problems.push(`${w}: target must be one of ${MUSIC_AUTOMATION_TARGETS.join(", ")}; dropped.`);
     }
-    const curve = new LenientReader(problems).curve(a.curve, `${w}.curve`, { minKeys: 1 }); // capped at `CURVE_KEY_LIMIT`, the one declaration
+    const curve = audioCurve(new LenientReader(problems), a.curve, `${w}.curve`, { minKeys: 1 }); // capped at `CURVE_KEY_LIMIT`, the one declaration
     if (!curve) return void problems.push(`${w}: the curve has no keys; dropped.`);
     const binding: MusicAutomation = { parameter: a.parameter, target: a.target as MusicAutomationTarget, curve };
     if (a.quantize !== undefined) {

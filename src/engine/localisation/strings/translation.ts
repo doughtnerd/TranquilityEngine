@@ -8,7 +8,7 @@
  * Pure; no plugin, no DOM.
  */
 import { canonicalLanguageCode } from "../languages";
-import { isRecord, Reader, type JsonRecord } from "../lenient";
+import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { textHash } from "../textHash";
 import { isStringKey, messageText, STRINGS_LIMITS, stringsPathKind } from "./format";
 
@@ -50,7 +50,7 @@ export const emptyTranslation = (language: string): TranslationFile => ({ format
 export function parseTranslation(raw: unknown, path?: string): TranslationParse {
   const where = path ?? "translation";
   const problems: string[] = [];
-  const r = new Reader(problems);
+  const r = new LenientReader(problems);
   const named = path ? stringsPathKind(path) : null;
   const fileCode = named?.kind === "translation" ? canonicalLanguageCode(named.code) : null;
   const translation = emptyTranslation(fileCode ?? "en");

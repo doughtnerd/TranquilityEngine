@@ -12,7 +12,7 @@
  */
 import { canonicalLanguageCode, cleanFolder } from "../../../localisation/languages";
 import { isStringKey, STRINGS_SUFFIX } from "../../../localisation/strings/format";
-import { isRecord, LenientReader, type JsonRecord } from "../../lenientRead";
+import { isRecord, LenientReader, type JsonRecord } from "../../../core/lenientRead";
 import { LINES_FORMAT, LINES_SUFFIX, type LineRow, type LineTable, type LineTableParse } from "../types";
 
 /** Limits of a line table, declared once (ADR 0306, 0354 §5). */

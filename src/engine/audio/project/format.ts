@@ -13,7 +13,8 @@ import type { Curve, CurveKey } from "../../core/curve";
 import { effectsToJson, parseEffects as parseEffectChain } from "../effects/catalogue";
 import type { Effect } from "../effects/types";
 import { parseParameters } from "../parameters";
-import { LenientReader } from "../lenientRead";
+import { LenientReader } from "../../core/lenientRead";
+import { audioCurve } from "../lenientRead";
 import { curveByProblem, curveByToJson, parseCurveBy } from "../curveBy";
 import { BUILTIN_MATERIALS } from "../occlusionMaterials";
 import { sameMaterial } from "../audioSection";
@@ -83,7 +84,7 @@ const ranged = (raw: unknown, where: string, [min, max]: readonly [number, numbe
   new LenientReader(problems).num(raw, where, fallback, min, max, { whole, ranged: true });
 
 /** An automation curve: at least one key (else null, silently) and at most the core's `CURVE_KEY_LIMIT`. */
-const audioCurve = (raw: unknown, where: string, problems: string[]): Curve | null => new LenientReader(problems).curve(raw, where, { minKeys: 1 });
+const automationCurve = (raw: unknown, where: string, problems: string[]): Curve | null => audioCurve(new LenientReader(problems), raw, where, { minKeys: 1 });
 
 function bool(raw: unknown, where: string, fallback: boolean, problems: string[]): boolean {
   if (raw === undefined) return fallback;
@@ -383,12 +384,12 @@ function parseAutomation(raw: unknown, project: AudioProject, problems: string[]
       if (!id || !name || target.split(":").length !== 3) return void problems.push(`${where}: target "${target}" must be fx:<effect id>:<param>; dropped.`);
       if (!owner.effects.some((e) => e.id === id)) return void problems.push(`${where}: ${owner.name} has no effect "${id}"; dropped.`);
     } else if (target !== "volume") return void problems.push(`${where}: target must be "volume", "send:<return>" or "fx:<effect>:<param>"; dropped.`);
-    const curve = audioCurve(a.curve, `${where}.curve`, problems);
+    const curve = automationCurve(a.curve, `${where}.curve`, problems);
     if (!curve) return void problems.push(`${where}: the curve has no keys; dropped.`);
     const lane: MixAutomation = { on: owner.name, target: target as MixAutomation["target"], parameter: a.parameter, curve, bypass: bool(a.bypass, `${where}.bypass`, false, problems) };
     // ADR 0362 §5: a second global parameter; bus lanes are keyed on a parameter, so no rate.
     const problem = (w: string, m: string) => void problems.push(`${w}: ${m}`);
-    const by = parseCurveBy(a.by, `${where}.by`, { time: false }, (c, w) => audioCurve(c, w, problems), problem);
+    const by = parseCurveBy(a.by, `${where}.by`, { time: false }, (c, w) => automationCurve(c, w, problems), problem);
     if (by) {
       const why = by.input === a.parameter ? "the second input is the lane's own parameter; dropped" : curveByProblem(by, project.parameters.find((p) => p.name === by.input), { time: false });
       if (why) problem(`${where}.by`, why.endsWith("dropped") ? `${why}.` : `${why}; dropped.`);

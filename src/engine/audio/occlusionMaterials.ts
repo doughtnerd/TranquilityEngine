@@ -4,7 +4,7 @@
  * combine and cache steps (several hits on one ray: add dB, lowest cutoff, floor -60 dB) beside this parse.
  * Pure data and parsing: imports nothing from `settings.ts` (which imports this file).
  */
-import { LenientReader } from "./lenientRead";
+import { LenientReader } from "../core/lenientRead";
 
 /** One material: what a ray hit through an `AudioOccluder` of this material does to a sound. */
 export interface OccluderMaterial {

@@ -15,7 +15,7 @@
  * Pure; no plugin, no DOM.
  */
 import { isLineKey } from "../localisation/lines/format";
-import { isRecord, LenientReader, type JsonRecord } from "../lenientRead";
+import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { PICK_HISTORY } from "../playlist/picks";
 import {
   argumentName, DIALOGUE_FORMAT, DIALOGUE_SUFFIX, WILDCARD, type DialogueArgument, type DialogueAsset, type DialogueEvent, type DialogueLine,
