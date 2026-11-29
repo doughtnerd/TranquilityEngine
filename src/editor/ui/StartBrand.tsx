@@ -1,6 +1,6 @@
 import { art, PRODUCT_NAME, STUDIO_NAME, VERSION } from "../brand";
 import { useLightLogo } from "../theme";
-import { aboutOpen } from "./AboutDialog";
+import { aboutOpen } from "../dialogState";
 import "./brand.css";
 
 /** The start screen's header: the Myco Engine logo (its heading). */

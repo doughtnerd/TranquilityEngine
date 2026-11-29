@@ -1,19 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { canGoBack, canGoForward, clickSelection, folderPath, goBack, goForward, moveCursor, openFolder, resetAssetBrowser, selectedAssets } from "./assetSelection";
+import { canGoBack, canGoForward, folderPath, goBack, goForward, moveCursor, openFolder, resetAssetBrowser, selectedAssets } from "./assetSelection";
 import { selectAssets } from "./inspectorTarget";
 
 const items = ["a/", "b/", "x.png", "y.png", "z.png"];
-const none = { shift: false, toggle: false };
 
+// Clicks (one rule for every list with a Shift anchor) are selectMode.test.ts's.
 describe("selecting", () => {
-  it("clicks select one, Ctrl/Cmd toggles, Shift takes the range from the anchor", () => {
-    expect(clickSelection(items, ["x.png"], "x.png", "y.png", none)).toEqual({ selected: ["y.png"], anchor: "y.png" });
-    expect(clickSelection(items, ["x.png"], "x.png", "z.png", { shift: false, toggle: true }).selected).toEqual(["x.png", "z.png"]);
-    expect(clickSelection(items, ["x.png", "z.png"], "z.png", "x.png", { shift: false, toggle: true }).selected).toEqual(["z.png"]);
-    expect(clickSelection(items, ["b/"], "b/", "y.png", { shift: true, toggle: false })).toEqual({ selected: ["b/", "x.png", "y.png"], anchor: "b/" });
-    expect(clickSelection(items, ["z.png"], "b/", "a/", { shift: true, toggle: true }).selected).toEqual(["z.png", "a/", "b/"]);
-  });
-
   it("moves the cursor by arrow keys in a grid", () => {
     expect(moveCursor(items, null, "ArrowDown", 2)).toBe("a/");
     expect(moveCursor(items, "a/", "ArrowRight", 2)).toBe("b/");

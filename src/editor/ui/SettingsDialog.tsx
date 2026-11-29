@@ -1,5 +1,5 @@
 import { signal } from "@preact/signals";
-import { settingsOpen } from "../dialogState";
+import { aboutOpen, settingsOpen } from "../dialogState";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { PRODUCT_NAME } from "../brand";
 import { askBeforeClearingReferences, askBeforeDeletingAssets, checkScriptsBeforePlay, historyLocation, historyPruneDays, preloadCodeEditor, rotationAngles } from "../preferences";
@@ -35,7 +35,6 @@ import {
   uiFontSize,
   type FontChoice,
 } from "../theme";
-import { aboutOpen } from "./AboutDialog";
 import { DebugLinkSettings } from "../debugLink/DebugLinkSettings";
 import "./history.css";
 import "./brand.css";
