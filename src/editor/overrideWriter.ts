@@ -33,6 +33,7 @@ import {
   type SceneDocument,
 } from "./document";
 import { deepEqual } from "../engine/core/deepEqual";
+import { componentShortName as shortName } from "./componentNames";
 
 export type { OverrideProperty };
 
@@ -42,7 +43,6 @@ export type Origin = { kind: "file"; position: number } | { kind: "prefab" } | {
 /** Where a write of a property lands. */
 type Home = { kind: "entry"; position?: number } | { kind: "added"; at: number } | { kind: "override" };
 
-const shortName = (type: string) => type.replace(/^[^.]*\./, "");
 const targetKey = (target: readonly string[]) => (target.length > 0 ? { target: [...target] } : {});
 
 /** The node at `path` as the game makes it (the document's resolved view), with `overrides` in place of the instance's own when given. */

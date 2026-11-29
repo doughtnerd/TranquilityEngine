@@ -24,7 +24,8 @@ import { World } from "../core/World";
 import { Assets, Engine as MycoEngine, GameObject, Light2D, SceneManager } from "../../myco";
 import { ParticleSystem } from "../render/components";
 import { nullEngine } from "./pbrShaderSource";
-import { BabylonRenderer, loadPluginFeatures } from "../render/babylon/BabylonRenderer";
+import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
+import { loadPluginFeatures } from "../render/babylon/featureSet";
 import { drawPlace } from "../render/sortOrder";
 import { defaultEmitter, defaultRenderer, defaultShape, type ParticleEffect, type ParticleEmitterSettings, type ParticleRenderer, PARTICLES_FORMAT } from "../scene/particles";
 

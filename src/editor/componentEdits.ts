@@ -15,6 +15,7 @@ import { originOf, writeAddComponent, writeProperty, writeRemoveComponent } from
 import type { OpenScene } from "./state";
 import { editableNow } from "./editGate";
 import { undoStep } from "./undoStep";
+import { componentShortName as shortName } from "./componentNames";
 
 /** Components a node can have only one of. Colliders, audio sources and scripts can repeat. */
 const SINGLE = new Set(["engine.RigidBody2D", "engine.SpriteRenderer", "engine.Camera"]);
@@ -28,7 +29,6 @@ const VIEW_ONLY = new Set([
   "engine.UISvg", "engine.UIVideo", "engine.UIAudio",
 ]);
 
-const shortName = (type: string) => type.replace(/^[^.]*\./, "");
 
 /** Why `type` can't be added to `node`, or null if it can. */
 export function whyNotAddable(node: GameObject, type: string): string | null {
