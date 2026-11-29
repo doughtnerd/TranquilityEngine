@@ -221,6 +221,26 @@ describe("the mixer runs the audio.json model (ADR 0344)", () => {
     ]);
   });
 
+  it("an override blends from the automated value as the core sets it: a log-scale parameter (chorus rate) in log scale", () => {
+    const p = project({
+      buses: [{ name: "Master", parent: null }, { name: "Music", parent: "Master", effects: [{ id: "fx1", type: "chorus", params: { rate: 0.8 } }] }],
+      returns: [],
+      vcas: [],
+      automation: [{ on: "Music", target: "fx:fx1:rate", parameter: "threat", curve: [[0, 0.1], [1, 10]] }],
+      // The override is the value the core's automation sets at threat 0.5 (2^lerp(log2 0.1, log2 10) = 1 Hz).
+      snapshots: [{ name: "Steady", fadeInMs: 1000, fadeOutMs: 0, effects: { Music: { fx1: { rate: 1 } } } }],
+    });
+    const { m, run } = rig(p);
+    expect(m.audioSettings.automation).toEqual([expect.objectContaining({ bus: "Music", target: "fx", log: true })]);
+    m.setParameter("threat", 0.5);
+    m.startSnapshot("Steady");
+    const rate = () => (m._busEffects("Music")![0] as Extract<BusEffect, { type: "fx" }>).params.rate;
+    // Halfway through the fade the blend of the base (1 Hz) and the override (1 Hz) is 1 Hz; a linear estimate of the
+    // base (5.05 Hz) would put it near 3.
+    run(0.5);
+    expect(rate()).toBeCloseTo(1, 6);
+  });
+
   it("send automation runs in the core (ABI 4.8): the live send keeps its level and the view carries the automation", () => {
     const { m } = rig();
     m.setParameter("threat", 1);

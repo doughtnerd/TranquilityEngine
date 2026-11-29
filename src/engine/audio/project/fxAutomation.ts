@@ -7,7 +7,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import type { Curve, CurveKey } from "../../core/curve";
+import { evalCurve, type Curve, type CurveKey } from "../../core/curve";
 import { effectSpec, isEffectType } from "../effects/catalogue";
 
 /** The most parameters an effect carries on the core's wire (bus chains' `p[7]`; a submix has 8). */
@@ -40,6 +40,11 @@ export function log2Curve(curve: Curve): CurveKey[] {
     const at = (dy: number) => log2(k[1] + dy) - y;
     return [k[0], y, "bezier", { ...h, in: [h.in[0], at(h.in[1])], out: [h.out[0], at(h.out[1])] }];
   });
+}
+
+/** A log-scale parameter's automation `curve` at `x` as the core reads it: `log2Curve(curve)` at `x`, as 2^value. */
+export function evalLog2Curve(curve: Curve, x: number): number {
+  return Math.pow(2, evalCurve(log2Curve(curve), x));
 }
 
 /** `log2Curve`'s inverse: a log2 curve's values back as the parameter's (a Bézier key's handles re-measured likewise). */
