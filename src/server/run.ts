@@ -12,7 +12,8 @@ import type { World } from "../engine/core/World";
 import { launchGame, type LaunchedGame } from "../engine/launch";
 import { listenTarget, type ListenTarget } from "../engine/net/listenTarget";
 import { listenWorld, netSession, type NetPeer } from "../engine/net/session";
-import { loadProjectCode, readProject, scriptExports, ServerError, type ServerProject } from "./project";
+import type { ProjectFolder } from "../node/projectFolder";
+import { loadProjectCode, readServerProject, scriptExports, ServerError } from "./project";
 import { activateGamePlugins } from "../plugins/runtime";
 
 export { ServerError } from "./project";
@@ -55,7 +56,7 @@ export interface ServerListener {
 
 export interface RunningServer {
   readonly engine: Engine;
-  readonly project: ServerProject;
+  readonly project: ProjectFolder;
   readonly listeners: readonly ServerListener[];
   /** Engine steps per second. */
   readonly tickRate: number;
@@ -70,7 +71,7 @@ export interface RunningServer {
  */
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
   const log = options.log ?? ((line: string) => console.log(line));
-  const project = await readProject(options.projectDir);
+  const project = await readServerProject(options.projectDir);
   const { loaded, plugins: thirdParty } = await loadProjectCode(project); // scripts and third-party runtime halves (ADR 0139)
   log(`[server] Project "${project.settings.name ?? project.root}" (${project.root}): ${loaded.length} script${loaded.length === 1 ? "" : "s"} loaded.`);
 
@@ -178,7 +179,7 @@ interface ServerPlan {
  * runs against an Engine whose `createWorld` skips Worlds not tagged "server", returning an inert
  * handle whose `connect` records the link instead.
  */
-async function serverBootstrap(project: ServerProject): Promise<ServerPlan> {
+async function serverBootstrap(project: ProjectFolder): Promise<ServerPlan> {
   const setting = project.settings.bootstrap;
   if (setting === undefined) {
     throw new ServerError(

@@ -10,9 +10,9 @@
 // The linker decides what a problem is, in one list, for every host; the host decides what a problem
 // means (the editor shows it in the status line and loads the rest; a build and the server stop).
 import { projectScriptAssetRefs } from "../engine/scene/scriptAssetRefs";
-import { rewriteImports } from "../editor/moduleImports";
-import { bundlePackages, isPackageSpecifier, packagesKey, type PackageBundle, type PackageSource } from "../editor/packages";
-import { isScriptPath } from "../editor/projectPaths";
+import { rewriteImports } from "./moduleImports";
+import { bundlePackages, isPackageSpecifier, packagesKey, type PackageBundle, type PackageSource } from "./packages";
+import { isScriptPath } from "../engine/scene/projectFiles";
 import { compileScript, EDITOR_MODULE, isEngineModule, resolveScript, type CompiledScript, type ScriptProblem } from "./compile";
 import { compileUI } from "./compileUI";
 import { loadOrder } from "./loadOrder";

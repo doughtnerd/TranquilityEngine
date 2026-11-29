@@ -1,5 +1,5 @@
-// The exporter in Node (ADR 0041), for `npm run export`: reads a project folder with the dedicated
-// server's reader (src/server/project.ts), plans the web build (webBuild.ts), and writes it with
+// The exporter in Node (ADR 0041), for `npm run export`: reads a project folder with the
+// Node project reader (src/node/projectFolder.ts, shared with the dedicated server), plans the web build (webBuild.ts), and writes it with
 // the build writer (buildWriter.ts, ADR 0296) through Node's fs, with the prebuilt player from
 // dist/player/ (built first if it's missing). The desktop target wraps that web build in a
 // generated Tauri project (desktop.ts) and runs `tauri build` when Rust is installed.
@@ -9,8 +9,8 @@ import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { readProject, ServerError } from "../server/project";
-import { nodePackageSource, nodeUIRuntimeSource } from "../server/packages";
+import { ProjectFolderError, readProject } from "../node/projectFolder";
+import { nodePackageSource, nodeUIRuntimeSource } from "../node/packages";
 import { DEBUG_LISTENER_CRATES, DEBUG_MULTICAST_PLUGIN, DEFAULT_ICON_SVG, ICON_FILES, ICON_SOURCES, desktopProjectFiles, desktopReadme, type BuildSettings } from "./desktop";
 import { PLAYER_FILE_LIST } from "./format";
 import { buildSettingsProblems } from "../engine/core/buildSettings";
@@ -91,7 +91,7 @@ export interface ExportResult {
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
 const DEFAULT_PLAYER = join(REPO, "dist", "player");
 
-/** Export a project folder. Throws an `ExportError` (or `ServerError`, for a bad folder) with a message for the command line. */
+/** Export a project folder. Throws an `ExportError` (or `ProjectFolderError`, for a bad folder) with a message for the command line. */
 export async function exportProject(options: ExportOptions): Promise<ExportResult> {
   const log = options.log ?? (() => {});
   const target = options.target ?? "web";
@@ -302,4 +302,4 @@ function runCaptured(command: string, args: string[], cwd: string): Promise<{ co
   });
 }
 
-export { ExportError, ServerError };
+export { ExportError, ProjectFolderError };

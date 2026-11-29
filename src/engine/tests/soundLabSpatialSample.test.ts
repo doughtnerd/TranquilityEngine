@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, AudioOccluder, AudioReverbZone, Engine, GameObject, SceneManager } from "../../myco";
 import { parseAudioSettings } from "../audio/settings";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 // The sample's scripts, registered as loading the project's scripts would (ADR 0031).
 import { Door } from "../../../samples/sound-lab/scripts/behaviors/Door";
 import { PassBy } from "../../../samples/sound-lab/scripts/behaviors/PassBy";

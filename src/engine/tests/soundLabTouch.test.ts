@@ -7,7 +7,7 @@
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, SceneManager, UIView } from "../../myco";
-import { readProject } from "../../server/project";
+import { readProject } from "../../node/projectFolder";
 import.meta.glob("../../../samples/sound-lab/scripts/behaviors/*.ts", { eager: true });
 import { MusicLab } from "../../../samples/sound-lab/scripts/behaviors/MusicLab";
 import { setAudioBackend } from "../../plugins/audio/runtime/backend";

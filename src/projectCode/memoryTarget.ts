@@ -3,8 +3,8 @@
 // dedicated server. A module's imports point at the other modules' URLs (each imported before it), JSON
 // files become modules exporting their contents, and `"myco"` points at a shim module re-exporting the
 // host's engine. One instance per host holds what the last link loaded.
-import { rewriteImports } from "../editor/moduleImports";
-import { chunkOrder } from "../editor/packages";
+import { rewriteImports } from "./moduleImports";
+import { chunkOrder } from "./packages";
 import type { FoundPlugin } from "../plugins/thirdParty";
 import { EDITOR_MODULE, isEngineModule } from "./compile";
 import type { EmittedPackages, LinkTarget, TargetLink } from "./linker";
@@ -49,7 +49,7 @@ const loadUIRuntime = async (specifier: string): Promise<object> => (await impor
 
 
 /**
- * The module for `import … from "myco/editor"` in plugins' editor halves (ADR 0139). The editor sets
+ * The module plugins' editor halves import as `EDITOR_MODULE` (the editor SDK, ADR 0139). The editor sets
  * `globalThis.__mycoEditor` (`plugins/thirdPartyEditor.ts`); elsewhere the import fails with a message.
  */
 function editorShimUrl(): string {

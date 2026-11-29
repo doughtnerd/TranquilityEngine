@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { parseCommandLine, readCommandLine, UsageError, type Command } from "./commandLine";
-import { USAGE as SERVER_USAGE, main as serverMain, parseArgs as serverArgs } from "./main";
+import { USAGE as SERVER_USAGE, main as serverMain, parseArgs as serverArgs } from "../server/main";
 import { USAGE as EXPORT_USAGE, main as exportMain, parseArgs as exportArgs } from "../export/main";
 
 // The Node commands' argument parser (ADR 0297), and each command's argument handling through it.

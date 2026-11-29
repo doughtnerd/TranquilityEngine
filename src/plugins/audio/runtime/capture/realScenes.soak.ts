@@ -25,7 +25,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, SceneManager } from "../../../../myco";
 import { mixer } from "../../../../engine/audio/mixer";
 import { parseAudioSettings } from "../../../../engine/audio/settings";
-import { readProject } from "../../../../server/project";
+import { readProject } from "../../../../node/projectFolder";
 import { presetFromSettings } from "../core/context";
 import { fakeDecoder, type PlanarClip } from "../core/fakeDecoder";
 import { closeLoopbackAudio, loopbackAudio } from "../testing";

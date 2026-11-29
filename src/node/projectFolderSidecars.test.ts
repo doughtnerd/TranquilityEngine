@@ -1,4 +1,4 @@
-// The dedicated server's project reader and the samples manifest with import settings sidecars
+// The Node project reader and the samples manifest with import settings sidecars
 // beside assets (ADR 0040): sidecars are JSON assets like any other.
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -6,7 +6,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets } from "../engine";
 import { sampleManifest } from "../../vite.shared";
-import { readProject } from "./project";
+import { readProject } from "./projectFolder";
 
 const temps: string[] = [];
 afterEach(() => {

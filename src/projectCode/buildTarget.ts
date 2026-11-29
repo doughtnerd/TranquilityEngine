@@ -7,8 +7,8 @@
 // UI modules (ADR 0423: Svelte components, rune modules, the `.css` modules components import) are
 // bundled with the Svelte runtime and renderer they use into the game's own code when the link closes
 // (ADR 0425, `uiBundle.ts`), each still at its own `code/` address.
-import { ENGINE_FILE, modulePath, relativeSpecifier } from "../export/format";
-import { rewriteImports } from "../editor/moduleImports";
+import { ENGINE_FILE, modulePath, relativeSpecifier } from "./buildLayout";
+import { rewriteImports } from "./moduleImports";
 import { EDITOR_MODULE, isEngineModule } from "./compile";
 import type { LinkTarget, TargetLink } from "./linker";
 import { BUILD_FILE, bundleUI, type UIRuntimeSource } from "./uiBundle";

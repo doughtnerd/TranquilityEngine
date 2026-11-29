@@ -1,12 +1,12 @@
 // The Projects window's start actions (ADR 0059, 0318): what the user asked for is resolved here over a fake file
 // system, then handed to the editor window over the real hand-off; the outcome shows in this window's status line.
 import { afterEach, describe, expect, it } from "vitest";
-import { MemoryFileSystem } from "../memoryFs";
-import { NO_FOLDERS_NOTE } from "../projectFs";
-import { RecentProjects } from "../recentProjectList";
-import { status } from "../state";
+import { MemoryFileSystem } from "../editor/memoryFs";
+import { NO_FOLDERS_NOTE } from "../editor/projectFs";
+import { RecentProjects } from "../editor/recentProjectList";
+import { status } from "../editor/state";
 import { launcherActions } from "./actions";
-import { linkToEditor, serveProjectsWindow, type Bus, type OpenRequest } from "./handoff";
+import { linkToEditor, serveProjectsWindow, type Bus, type OpenRequest } from "../editor/launcher/handoff";
 
 /** One event bus both windows share, like Tauri's app-wide events. */
 function fakeBus(): Bus {

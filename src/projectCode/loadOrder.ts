@@ -1,6 +1,6 @@
 // The order a project's scripts link in (ADR 0030, 0329): each after the scripts it imports, with the
 // imports that can't be satisfied reported. A pure step of the linker, in its own module.
-import { isPackageSpecifier } from "../editor/packages";
+import { isPackageSpecifier } from "./packages";
 import { isEditorHalfPath } from "../plugins/thirdParty";
 import { EDITOR_MODULE, ENGINE_MODULE, isEngineModule, resolveScript, type CompiledScript, type ScriptProblem } from "./compile";
 import { isUIRuntimeSpecifier } from "./uiModules";

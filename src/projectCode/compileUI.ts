@@ -4,7 +4,7 @@
 // and the export (dev: false) emit the same code. CSS is parsed into the cascade's rule data now and written
 // into the module (games ship no CSS parser). `svelte/compiler` and the parser load on first use, so only
 // projects with Svelte UI pay for them, and they never reach a game build.
-import { importSites, typescript } from "../editor/moduleImports";
+import { importSites, typescript } from "./moduleImports";
 import { compilerOptions, SCRIPT_EMIT } from "../scriptCompiler.mjs";
 import type { CompiledScript, ScriptProblem } from "./compile";
 import { isRuneModulePath, isSvelteComponentPath } from "./uiModules";

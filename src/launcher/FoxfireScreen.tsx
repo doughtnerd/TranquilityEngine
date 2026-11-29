@@ -2,7 +2,7 @@
 // resources on the brand black, beside one card per application with Open. What's new, the resources and their links
 // are placeholders until there is a release feed.
 import type { ComponentChildren } from "preact";
-import { AUDIO_APP_NAME, launcherArt, PRODUCT_NAME, STUDIO_NAME, VERSION } from "../brand";
+import { AUDIO_APP_NAME, launcherArt, PRODUCT_NAME, STUDIO_NAME, VERSION } from "../editor/brand";
 import "./foxfire.css";
 
 export type LauncherApp = "myco" | "biosonic";

@@ -6,7 +6,7 @@
 // warm up with every scene load (ADR 0080).
 import * as engine from "../myco"; // the public module scripts import (ADR 0135)
 import { setScriptAssetRefs, unregisterScripts, withScriptRegistrations, type ScriptRegistrations } from "../engine/editor";
-import type { PackageSource } from "./packages";
+import type { PackageSource } from "../projectCode/packages";
 import { isScriptPath } from "./projectPaths";
 import type { FoundPlugin } from "../plugins/thirdParty";
 import type { ScriptProblem } from "../projectCode/compile";

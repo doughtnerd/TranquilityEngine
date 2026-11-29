@@ -3,8 +3,8 @@ import { getComponentClass } from "../engine";
 import { planWebBuild } from "../export/webBuild";
 import { PackageResolver, packageName } from "./packageResolver";
 import { bundlePackages, isPackageSpecifier, packageTypes, type PackageFiles, type PackageSource } from "./packages";
-import { loadScripts, replaceScripts } from "./scriptLoader";
-import { nodePackageSource } from "../server/packages";
+import { loadScripts, replaceScripts } from "../editor/scriptLoader";
+import { nodePackageSource } from "../node/packages";
 
 /** A project folder's files in memory. */
 const filesOf = (files: Record<string, string>): PackageFiles => ({ read: async (path) => files[path] ?? null });

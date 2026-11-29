@@ -24,7 +24,7 @@ import { collectNavGeometry, findNavChunks, loadNavGeometryMeshes, navBakeChunk,
 import { parseNavigationSettings } from "../engine/nav/settings";
 import type { SceneFile } from "../engine/scene/SceneLoader";
 import { assetPathOf, chunkIdOf, navAssetOf, navBakeRecord, navBakeSummary, navRecordPath, withBakeReference } from "../plugins/navigation/editor/navBakeFiles";
-import { readProject, ServerError } from "../server/project";
+import { ProjectFolderError, readProject } from "../node/projectFolder";
 
 export const USAGE = `Usage: npm run nav:bake -- <projectDir> [scene…]
 
@@ -60,7 +60,7 @@ async function bakeProject(projectDir: string, scenes: readonly string[] = [], l
   for (const p of settings.problems) log(`warning: ${p}`);
   const all = project.files.filter((f) => f.endsWith(".scene.json"));
   const missing = scenes.filter((s) => !all.includes(s));
-  if (missing.length) throw new ServerError(`No such scene in "${project.root}": ${missing.join(", ")}.`);
+  if (missing.length) throw new ProjectFolderError(`No such scene in "${project.root}": ${missing.join(", ")}.`);
   const result: NavBakeCliResult = { baked: [], failed: [] };
   Assets.clearSources();
   Assets.addSource(project.assets);
@@ -142,7 +142,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.log(`Baked ${result.baked.length} chunk${result.baked.length === 1 ? "" : "s"}${result.failed.length ? `; ${result.failed.length} failed` : ""}.`);
     return result.failed.length ? 1 : 0;
   } catch (err) {
-    if (err instanceof ServerError) {
+    if (err instanceof ProjectFolderError) {
       console.error(`nav:bake: ${err.message}`);
       return 1;
     }
