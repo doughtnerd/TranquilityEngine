@@ -12,6 +12,7 @@ const ENGINE_CATEGORIES = ["Rendering", "Physics 2D", "Physics 3D", "Navigation"
 /** The category of each Component the core registers (no plugin claims it), by type id. */
 const CORE: Readonly<Record<string, string>> = {
   "engine.Camera": "Rendering",
+  "engine.LODGroup": "Rendering", // ADR 0446
   "engine.Light": "Rendering",
   "engine.Fog": "Rendering",
   "engine.ReflectionProbe": "Rendering",

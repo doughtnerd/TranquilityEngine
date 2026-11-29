@@ -1,0 +1,579 @@
+// ADR 0542 §3: the mesh feature applies levels per view. Each view draws the drawable of the level its visibility
+// result gives (none when hidden or LOD-culled), casters follow the main view's caster levels, thin batches draw
+// through per-pass sources, level drawables are pooled and empty batches kept a while; without a visibility stage
+// nothing changes. On Babylon's NullEngine, with a model whose levels come from the real import pipeline.
+import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { InstancedMesh } from "@babylonjs/core/Meshes/instancedMesh.js";
+import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
+import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
+import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { _startWorldService } from "../../core/worldServices";
+import { Assets, Engine, GameObject, Graphics, Material, SceneManager } from "../../index";
+import { loadMeshes, type ModelMesh } from "../../scene/models";
+import { memoryLodCache, setLodHost } from "../../models/lod/cache";
+import { generateLods } from "../../models/lod/generate";
+import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
+import { Camera, LODGroup, MeshRenderer } from "../components";
+import { VISIBILITY_SERVICE_ID, type VisibilityService } from "../visibility/service";
+import { cameraView, makeView } from "../visibility/views";
+import type { VisibilityView } from "../visibility/types";
+import type { FeatureView } from "./feature";
+import { BabylonMaterialLibrary } from "./materialLibrary";
+import { BabylonMeshes, POOL_FRAMES } from "./meshes";
+import { BATCH_RETAIN_SECONDS, FREE_FRAMES } from "./meshBatches";
+import { LOD_FADE_ATTRIBUTE } from "./lodFade";
+import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
+import { SCENE_VISIBILITY_OFF, type SceneVisibilityTools } from "../renderPolicy";
+import { loadOcclusionCore } from "../visibility/occlusion/core";
+
+/** A bumpy sphere as an OBJ (latitude-longitude grid with normals and UVs). */
+function bumpyObj(rows = 16, columns = 24): string {
+  const lines = ["o Rock"];
+  for (let r = 0; r <= rows; r++) {
+    for (let c = 0; c <= columns; c++) {
+      const theta = (r / rows) * Math.PI, phi = (c / columns) * 2 * Math.PI;
+      const k = 1 + 0.08 * Math.sin(5 * theta) * Math.cos(3 * phi);
+      const x = Math.sin(theta) * Math.cos(phi), y = Math.cos(theta), z = Math.sin(theta) * Math.sin(phi);
+      lines.push(`v ${(x * k * 0.5).toFixed(5)} ${(y * k * 0.5).toFixed(5)} ${(z * k * 0.5).toFixed(5)}`, `vn ${x.toFixed(5)} ${y.toFixed(5)} ${z.toFixed(5)}`, `vt ${(c / columns).toFixed(5)} ${(1 - r / rows).toFixed(5)}`);
+    }
+  }
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < columns; c++) {
+      const i = r * (columns + 1) + c + 1;
+      const [a, b, d, e] = [i, i + 1, i + columns + 1, i + columns + 2];
+      const f = (...v: number[]) => `f ${v.map((x) => `${x}/${x}/${x}`).join(" ")}`;
+      if (r > 0) lines.push(f(a, d, b));
+      if (r < rows - 1) lines.push(f(b, d, e));
+    }
+  }
+  return `${lines.join("\n")}\n`;
+}
+
+const ROCK = "asset:models/rock.obj";
+const THIN = "asset:materials/thin.material.json";
+const OFF = "asset:materials/off.material.json";
+
+describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
+  let engine: Engine;
+  let nullEngine: NullEngine;
+  let scene: BabylonScene;
+  let lib: BabylonMaterialLibrary;
+  let feature: BabylonMeshes;
+  let rock: ModelMesh;
+  /**
+   * Editor picking: auto batches keep a Babylon instance per renderer (ADR 0108). Off (a game), they draw through
+   * per-pass thin buffers from the first frame levels apply (ADR 0544).
+   */
+  let picking = false;
+  /** The render policy's scene-view visibility tools the feature reads (ADR 0543 §6). */
+  let tools: SceneVisibilityTools = SCENE_VISIBILITY_OFF;
+
+  beforeEach(async () => {
+    setLodHost({ generate: generateLods, cache: memoryLodCache() });
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "s.json": { format: "myco.scene@1", nodes: [] },
+        "models/rock.obj": `data:text/plain;base64,${Buffer.from(bumpyObj()).toString("base64")}`,
+        "models/rock.obj.meta.json": { format: "myco.import@1", lod: DEFAULT_LOD_SETTINGS },
+        "materials/thin.material.json": { format: "myco.material@1", color: "#00ff00", instancing: "thin" },
+        "materials/off.material.json": { format: "myco.material@1", color: "#ff0000", instancing: "off" },
+      }),
+    );
+    engine = await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    [rock] = await loadMeshes(ROCK);
+    nullEngine = new NullEngine();
+    scene = new BabylonScene(nullEngine);
+    picking = false;
+    lib = new BabylonMaterialLibrary(scene, { editorPicking: () => picking });
+    tools = SCENE_VISIBILITY_OFF;
+    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, lookup: () => null }, sceneVisibility: () => tools });
+  });
+  afterEach(() => {
+    Material._resetShared();
+    feature.dispose();
+    lib.dispose();
+    scene.dispose();
+    nullEngine.dispose();
+    engine.dispose();
+    setLodHost(null);
+    Assets.clearSources();
+  });
+
+  /** A camera at the origin looking along +Z with a 90° field of view (h = size / (2·d)). */
+  const eye = (): Camera => {
+    const c = GameObject.create("eye").addComponent(Camera);
+    c.projection = "perspective";
+    c.fieldOfView = 90;
+    return c;
+  };
+  /** A group of size 1 with heights 0.5 / 0.2 / 0.05 at z (level 1 at z = 2, level 2 at z = 4, culled past 10). */
+  const group = (name: string, z: number, material?: string): { group: LODGroup; renderer: MeshRenderer } => {
+    const node = GameObject.create(name);
+    node.transform!.position.set(0, 0, z);
+    const g = node.addComponent(LODGroup);
+    g.levels = [0.5, 0.2, 0.05];
+    g.size = 1;
+    const renderer = GameObject.create(`${name}-mesh`, { parent: node }).addBehavior(MeshRenderer, { mesh: ROCK, ...(material ? { material } : {}) });
+    return { group: g, renderer };
+  };
+  const service = async () => (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
+  /** A view at z looking along +Z (as `eye`), 1080 pixels high. */
+  const viewAt = (key: string, z: number): VisibilityView =>
+    makeView({ key, kind: "camera", position: [0, 0, z], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion: false });
+  const featureView = (s: VisibilityService, view: VisibilityView): FeatureView => ({ camera: null, visibility: view, result: s.select(view) });
+  const frame = (dt = 1 / 60) => {
+    engine.step(dt);
+    feature.sync(engine.world);
+  };
+  /** What view i drew: each Babylon mesh's triangle count (an instance's is its source's). */
+  const drawnTriangles = (list: readonly AbstractMesh[]) => list.map((m) => ((m instanceof InstancedMesh ? m.sourceMesh : (m as Mesh)).getTotalIndices() / 3));
+  const listOf = (drawing: ReturnType<BabylonMeshes["prepareViews"]>, i: number) => {
+    const out: AbstractMesh[] = [];
+    drawing!.meshes(i, out);
+    return out;
+  };
+  const tris = (level: number) => rock.lods!.levels[level].triangles;
+
+  it("draws as always (LOD0, no per-view lists) without a visibility stage", () => {
+    eye();
+    const r = GameObject.create("plain").addBehavior(MeshRenderer, { mesh: ROCK });
+    r.node.transform!.position.set(0, 0, 4);
+    frame();
+    const view = viewAt("x/camera", 0);
+    expect(feature.prepareViews([{ camera: null, visibility: view, result: null }], null)).toBeNull();
+    const shape = [...feature.drawn()][0].shape;
+    expect(shape?.kind === "meshes" && drawnTriangles(shape.meshes)).toEqual([tris(0)]);
+    expect(feature.diagnostics()).toBeUndefined();
+  });
+
+  it("gives each view the drawable of the level its result chose, and nothing hidden or LOD-culled", async () => {
+    const camera = eye();
+    const { renderer } = group("rock", 4);
+    const s = await service();
+    frame();
+    const main = featureView(s, cameraView(camera, 1080, 1080));
+    const close = featureView(s, viewAt("close/camera", 3.5)); // d = 0.5: level 0
+    const behind = featureView(s, viewAt("back/camera", 8)); // the rock is behind it
+    const far = featureView(s, viewAt("far/camera", -20)); // d = 24: LOD-culled
+    expect(main.result).toBe(s.main);
+    const drawing = feature.prepareViews([main, close, behind, far], s.main)!;
+    expect(drawing).not.toBeNull();
+    expect(drawnTriangles(listOf(drawing, 0))).toEqual([tris(2)]);
+    expect(drawnTriangles(listOf(drawing, 1))).toEqual([tris(0)]);
+    expect(listOf(drawing, 2)).toEqual([]);
+    expect(listOf(drawing, 3)).toEqual([]);
+    // Every mesh it listed is its own (left out of the scene's list), enabled; the editor tools see the first view's.
+    for (const m of [...listOf(drawing, 0), ...listOf(drawing, 1)]) {
+      expect(drawing.owns(m)).toBe(true);
+      expect(m.isEnabled()).toBe(true);
+    }
+    const shown = [...feature.drawn()].find((d) => d.component === renderer)!.shape;
+    expect(shown?.kind === "meshes" && shown.meshes).toEqual(listOf(drawing, 0));
+    // Casters follow the main view's level; the casters hook reports them.
+    const casters: AbstractMesh[] = [];
+    feature.casters(casters);
+    expect(drawnTriangles(casters)).toEqual([tris(2)]);
+    expect(feature.diagnostics()).toEqual({ lod: { groups: 1, perLevel: [0, 0, 1], culled: 0, fading: 0 } });
+  });
+
+  it("casts a LOD-culled group's shadow at its coarsest level within the shadow distance, and none without castShadows", async () => {
+    const camera = eye();
+    const { renderer } = group("rock", 14); // h ≈ 0.036: culled, 14 m away
+    const s = await service();
+    frame();
+    const main = featureView(s, cameraView(camera, 1080, 1080));
+    const drawing = feature.prepareViews([main], s.main)!;
+    expect(listOf(drawing, 0)).toEqual([]);
+    const casters: AbstractMesh[] = [];
+    feature.casters(casters);
+    expect(drawnTriangles(casters)).toEqual([tris(2)]); // the group's last level (three heights)
+    renderer.castShadows = false;
+    frame();
+    feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main);
+    casters.length = 0;
+    feature.casters(casters);
+    expect(casters).toEqual([]);
+  });
+
+  it("keeps a level's drawable POOL_FRAMES frames after the views stop drawing it, its instance FREE_FRAMES more, and its empty batch a few seconds more", async () => {
+    picking = true; // the editor's per-instance path
+    const camera = eye();
+    const { group: g } = group("rock", 4);
+    g.fade = "none"; // hard switches: the pooling of the levels themselves (crossfades: below)
+    const s = await service();
+    const prepare = () => feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+    frame();
+    const [level2] = listOf(prepare(), 0) as InstancedMesh[];
+    const source2 = level2.sourceMesh;
+    g.node.transform!.position.set(0, 0, 2); // level 1 now
+    frame();
+    const [level1] = listOf(prepare(), 0) as InstancedMesh[];
+    expect(drawnTriangles([level1])).toEqual([tris(1)]);
+    expect(level2.isDisposed()).toBe(false); // pooled, disabled
+    expect(level2.isEnabled()).toBe(false);
+    // Back within the pool's frames: the same Babylon instance draws again.
+    g.node.transform!.position.set(0, 0, 4);
+    frame(0.5);
+    expect(listOf(prepare(), 0)).toEqual([level2]);
+    // Away for longer: the drawable goes back to its batch (by the next sweep, a few frames on), which keeps the instance
+    // FREE_FRAMES for another renderer to take, then disposes it; the empty batch stays a few seconds, then goes too.
+    g.node.transform!.position.set(0, 0, 2);
+    for (let i = 0; i < POOL_FRAMES + 10; i++) {
+      frame();
+      prepare();
+    }
+    expect(level2.isDisposed()).toBe(false);
+    expect(level2.isEnabled()).toBe(false);
+    for (let i = 0; i < FREE_FRAMES + 1; i++) {
+      frame();
+      prepare();
+    }
+    expect(level2.isDisposed()).toBe(true);
+    expect(source2.isDisposed()).toBe(false);
+    frame(BATCH_RETAIN_SECONDS + 0.1);
+    prepare();
+    expect(source2.isDisposed()).toBe(true);
+  });
+
+  it("hands a level's instance given back by one renderer to the next renderer switching to that level", async () => {
+    picking = true; // the editor's per-instance path
+    const camera = eye();
+    const a = group("a", 4); // level 2
+    const b = group("b", 2); // level 1
+    a.group.fade = b.group.fade = "none";
+    const s = await service();
+    const prepare = () => feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+    frame();
+    prepare();
+    const meshesOf = (r: MeshRenderer) => ([...feature.drawn()].find((d) => d.component === r)!.shape as unknown as { meshes: InstancedMesh[] }).meshes;
+    const [aLevel2] = meshesOf(a.renderer);
+    expect(drawnTriangles([aLevel2])).toEqual([tris(2)]);
+    a.group.node.transform!.position.set(0, 0, 2); // a: level 1; its level 2 instance goes back to the batch
+    for (let i = 0; i < POOL_FRAMES + 10; i++) {
+      frame();
+      prepare();
+    }
+    b.group.node.transform!.position.set(0, 0, 4); // b: level 2, taking a's old instance
+    frame();
+    prepare();
+    expect(meshesOf(b.renderer)).toEqual([aLevel2]);
+    expect(aLevel2.isEnabled()).toBe(true);
+    expect(aLevel2.isDisposed()).toBe(false);
+  });
+
+  it("keeps an off-screen renderer's drawable enabled and out of the view's list, so turning the camera doesn't remake it", async () => {
+    picking = true; // the editor's per-instance path
+    const camera = eye();
+    const { group: g, renderer } = group("rock", 4);
+    g.fade = "none";
+    renderer.castShadows = false; // not kept as a caster: only as off-screen
+    const s = await service();
+    const prepare = () => feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+    frame();
+    const [drawn] = listOf(prepare(), 0) as InstancedMesh[];
+    g.node.transform!.position.set(0, 0, -4); // behind the camera, as far: the same level
+    for (let i = 0; i < POOL_FRAMES + 10; i++) {
+      frame(0.1);
+      expect(listOf(prepare(), 0)).toEqual([]);
+    }
+    expect(drawn.isDisposed()).toBe(false);
+    expect(drawn.isEnabled()).toBe(true);
+  });
+
+  it("splits batches per level, every level's source on the model mesh's shared vertex buffers", async () => {
+    const camera = eye();
+    group("a", 4);
+    group("b", 2);
+    const s = await service();
+    frame();
+    const list = listOf(feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!, 0) as InstancedMesh[];
+    expect(drawnTriangles(list).sort((x, y) => x - y)).toEqual([tris(2), tris(1)].sort((x, y) => x - y));
+    const [a, b] = list.map((m) => m.sourceMesh);
+    expect(a).not.toBe(b);
+    expect(a.getVertexBuffer(VertexBuffer.PositionKind)).toBe(b.getVertexBuffer(VertexBuffer.PositionKind));
+    expect(a.getVertexBuffer(VertexBuffer.NormalKind)).toBe(b.getVertexBuffer(VertexBuffer.NormalKind));
+    expect(a.geometry).not.toBe(b.geometry);
+  });
+
+  it("draws thin batches through a source per view and one for the casters, each with only its instances", async () => {
+    const camera = eye();
+    group("a", 4, THIN);
+    group("b", 4.5, THIN);
+    group("c", 2, THIN);
+    const s = await service();
+    frame();
+    const main = featureView(s, cameraView(camera, 1080, 1080));
+    const close = featureView(s, viewAt("close/camera", 1)); // a and b at level 0 or 1, c too close to tell apart
+    const drawing = feature.prepareViews([main, close], s.main)!;
+    const counts = (list: readonly AbstractMesh[]) => list.map((m) => [(m as Mesh).getTotalIndices() / 3, (m as Mesh).thinInstanceCount]).sort((x, y) => x[0] - y[0]);
+    expect(counts(listOf(drawing, 0))).toEqual([[tris(2), 2], [tris(1), 1]].sort((x, y) => x[0] - y[0]));
+    for (const m of listOf(drawing, 0)) expect(drawing.owns(m)).toBe(true);
+    const mainSources = new Set(listOf(drawing, 0));
+    for (const m of listOf(drawing, 1)) expect(mainSources.has(m)).toBe(false); // the other view has sources of its own
+    const casters: AbstractMesh[] = [];
+    feature.casters(casters);
+    expect(counts(casters)).toEqual(counts(listOf(drawing, 0)));
+    for (const m of casters) expect(mainSources.has(m)).toBe(false);
+  });
+
+  describe("auto batches in a game draw through per-pass thin buffers (ADR 0544)", () => {
+    /** Each listed pass source's level (by triangles) and how many instances it draws, finest first. */
+    const passes = (list: readonly AbstractMesh[]) =>
+      list.map((m) => {
+        expect(m).not.toBeInstanceOf(InstancedMesh);
+        return [drawnTriangles([m])[0], (m as Mesh).thinInstanceCount] as const;
+      }).sort((a, b) => b[0] - a[0]);
+
+    it("has no Babylon object per renderer once levels apply, and a level switch makes none", async () => {
+      const camera = eye();
+      group("a", 4); // level 2
+      group("b", 4);
+      const c = group("c", 2); // level 1
+      c.group.fade = "none";
+      const s = await service();
+      const prepare = () => feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+      frame();
+      prepare(); // the first frame draws as before; from the next, levels apply
+      frame();
+      const drawing = prepare();
+      expect(passes(listOf(drawing, 0))).toEqual([
+        [tris(1), 1],
+        [tris(2), 2],
+      ]);
+      expect(scene.meshes.filter((m) => m instanceof InstancedMesh && !m.isDisposed())).toEqual([]);
+      const before = new Set(scene.meshes);
+      c.group.node.transform!.position.set(0, 0, 4); // c: level 2 too
+      frame();
+      expect(passes(listOf(prepare(), 0))).toEqual([[tris(2), 3]]);
+      expect(scene.meshes.filter((m) => !before.has(m))).toEqual([]);
+    });
+
+    it("casts per renderer: the casters pass leaves out renderers without castShadows", async () => {
+      const camera = eye();
+      group("a", 4);
+      const quiet = group("b", 4);
+      quiet.renderer.castShadows = false;
+      const s = await service();
+      const prepare = () => feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+      frame();
+      prepare();
+      frame();
+      expect(passes(listOf(prepare(), 0)).reduce((n, [, k]) => n + k, 0)).toBe(2);
+      const casters: AbstractMesh[] = [];
+      feature.casters(casters);
+      expect(passes(casters)).toEqual([[tris(2), 1]]);
+    });
+  });
+
+  describe("crossfades (ADR 0542 §4)", () => {
+    beforeEach(() => {
+      Graphics.quality = "High"; // lodCrossfade on
+    });
+    afterEach(() => {
+      Graphics.quality = Graphics.defaultQuality;
+    });
+    const fadeOf = (m: AbstractMesh) => (m as InstancedMesh).instancedBuffers?.[LOD_FADE_ATTRIBUTE] as number | undefined;
+    /** A view's instances, finest level first: [triangles, fade value (undefined: a steady batch)]. */
+    const fades = (list: readonly AbstractMesh[]) => list.map((m) => [drawnTriangles([m])[0], fadeOf(m)] as const).sort((a, b) => b[0] - a[0]);
+
+    it("draws both levels in reserved fade batches for fadeDuration, casters switching at the midpoint, then one steady level", async () => {
+      picking = true; // per-instance fade values (the thin path: below)
+      const camera = eye();
+      const { group: g } = group("rock", 4); // level 2
+      const s = await service();
+      const prepare = (...more: VisibilityView[]) => feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080)), ...more.map((v) => featureView(s, v))], s.main)!;
+      frame();
+      const [steady2] = listOf(prepare(), 0) as InstancedMesh[];
+      expect(fades([steady2])).toEqual([[tris(2), undefined]]);
+      const made = new Set(scene.meshes); // the fade batches are reserved by now
+      const casterTris = () => {
+        const out: AbstractMesh[] = [];
+        feature.casters(out);
+        return drawnTriangles(out);
+      };
+      // Level 1 now: a 0.3 s fade starts in the camera; a probe-like view that doesn't persist snaps.
+      g.node.transform!.position.set(0, 0, 2);
+      frame();
+      const snap = makeView({ key: "probe/0", kind: "probe", position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: false, occlusion: false });
+      let drawing = prepare(snap);
+      const start = listOf(drawing, 0) as InstancedMesh[];
+      const [inT, inF] = fades(start)[0], [outT, outF] = fades(start)[1];
+      expect([inT, outT]).toEqual([tris(1), tris(2)]);
+      expect(inF).toBeLessThan(0); // incoming, drawing nothing yet
+      expect(Object.is(inF, -0)).toBe(false);
+      expect(outF).toBeGreaterThanOrEqual(0);
+      for (const m of start) {
+        expect(made.has(m.sourceMesh)).toBe(true); // reserved before the fade
+        expect(m.sourceMesh).not.toBe(steady2.sourceMesh);
+        expect(m.isEnabled()).toBe(true);
+      }
+      expect(start).not.toContain(steady2); // the view draws no steady drawable meanwhile
+      expect(fades(listOf(drawing, 1))).toEqual([[tris(1), undefined]]);
+      expect(casterTris()).toEqual([tris(2)]);
+      const casting: AbstractMesh[] = [];
+      feature.casters(casting);
+      expect(casting).toEqual([steady2]); // casters draw steady batches
+      expect(feature.diagnostics()).toEqual({ lod: { groups: 1, perLevel: [0, 1], culled: 0, fading: 1 } });
+      // Past the midpoint (the engine's clock): the values follow, casters take the new level.
+      frame(0.2);
+      drawing = prepare();
+      const mid = fades(listOf(drawing, 0));
+      expect(mid.map((x) => x[0])).toEqual([tris(1), tris(2)]);
+      expect(mid[0][1]).toBeCloseTo(-0.2 / 0.3, 3);
+      expect(mid[1][1]).toBeCloseTo(0.2 / 0.3, 3);
+      expect(listOf(drawing, 0)).toEqual(expect.arrayContaining(start)); // the same fade drawables
+      expect(casterTris()).toEqual([tris(1)]);
+      // Done: one steady level, the fade drawables kept a while, disabled.
+      frame(0.2);
+      drawing = prepare();
+      expect(fades(listOf(drawing, 0))).toEqual([[tris(1), undefined]]);
+      for (const m of start) expect(m.isEnabled() || m.isDisposed()).toBe(false);
+      expect(feature.diagnostics()).toMatchObject({ lod: { fading: 0 } });
+    });
+
+    it("snaps with fade none, and shows the level showing more where the batch can't fade (instancing off)", async () => {
+      const camera = eye();
+      const { group: g } = group("rock", 4);
+      g.fade = "none";
+      const off = group("plain", 4, OFF);
+      const s = await service();
+      const prepare = () => feature.prepareViews([featureView(s, cameraView(camera, 1080, 1080))], s.main)!;
+      frame();
+      prepare();
+      g.node.transform!.position.set(0, 0, 2);
+      off.group.node.transform!.position.set(0, 0, 2);
+      frame();
+      const both = prepare();
+      expect(fades(listOf(both, 0))).toEqual([
+        [tris(1), undefined], // the rock snapped
+        [tris(2), undefined], // the plain one still shows level 2 (t < 0.5)
+      ]);
+      frame(0.2);
+      expect(drawnTriangles(listOf(prepare(), 0))).toEqual([tris(1), tris(1)]);
+    });
+  });
+});
+
+describe("the scene view's debug tints and occlusion diagnostics in the mesh feature (ADR 0542 §7, 0543 §6)", () => {
+  let engine: Engine;
+  let nullEngine: NullEngine;
+  let scene: BabylonScene;
+  let lib: BabylonMaterialLibrary;
+  let feature: BabylonMeshes;
+  let tools: SceneVisibilityTools = SCENE_VISIBILITY_OFF;
+  const LEVELS = [0x110000, 0x002200, 0x000033];
+  const OCCLUDED = 0xff0000;
+  const OCCLUDER = 0x0000ff;
+
+  beforeEach(async () => {
+    setLodHost({ generate: generateLods, cache: memoryLodCache() });
+    Assets.clearSources();
+    Assets.addSource(
+      Assets.fromObject({
+        "s.json": { format: "myco.scene@1", nodes: [] },
+        "models/rock.obj": `data:text/plain;base64,${Buffer.from(bumpyObj()).toString("base64")}`,
+        "models/rock.obj.meta.json": { format: "myco.import@1", lod: DEFAULT_LOD_SETTINGS },
+      }),
+    );
+    engine = await Engine.create({ headless: true });
+    await SceneManager.load("s.json");
+    await loadMeshes(ROCK);
+    nullEngine = new NullEngine();
+    scene = new BabylonScene(nullEngine);
+    lib = new BabylonMaterialLibrary(scene, { editorPicking: () => true });
+    tools = SCENE_VISIBILITY_OFF;
+    feature = new BabylonMeshes({ scene, materials: lib, probes: { any: false, lookup: () => null }, sceneVisibility: () => tools });
+    Graphics.quality = "High"; // a 256×128 occlusion buffer, one occlusion view
+  });
+  afterEach(() => {
+    Graphics.quality = Graphics.defaultQuality;
+    Material._resetShared();
+    feature.dispose();
+    lib.dispose();
+    scene.dispose();
+    nullEngine.dispose();
+    engine.dispose();
+    setLodHost(null);
+    Assets.clearSources();
+  });
+
+  const frame = () => {
+    engine.step(1 / 60);
+    feature.sync(engine.world);
+  };
+  /** A view at the origin looking along +Z (90°, 1080 pixels), of `kind`. */
+  const view = (key: string, kind: "camera" | "sceneView", occlusion = false): VisibilityView =>
+    makeView({ key, kind, position: [0, 0, 0], right: [1, 0, 0], up: [0, 1, 0], forward: [0, 0, 1], projection: "perspective", fovY: Math.PI / 2, orthoHalfHeight: 0, near: 0.1, far: 1000, widthPx: 1080, heightPx: 1080, persistent: true, occlusion });
+  const listOf = (drawing: ReturnType<BabylonMeshes["prepareViews"]>, i: number) => {
+    const out: AbstractMesh[] = [];
+    drawing!.meshes(i, out);
+    return out;
+  };
+  /** The tint each listed mesh draws with (0xRRGGBB of a debug material's diffuse colour), or null for its own material. */
+  const tints = (list: readonly AbstractMesh[]) =>
+    list.map((m) => {
+      const mat = (m instanceof InstancedMesh ? m.sourceMesh : m).material;
+      return mat instanceof StandardMaterial && mat.name.startsWith("myco-tint-") ? parseInt(mat.diffuseColor.toHexString().slice(1), 16) : null;
+    });
+
+  it("tints each renderer by its level in scene views only, and the validator draws what occlusion hid in its colour", async () => {
+    const node = GameObject.create("rock");
+    node.transform!.position.set(0, 0, 8);
+    const g = node.addComponent(LODGroup);
+    g.levels = [0.5, 0.2, 0.05];
+    g.size = 1; // at 8 m: level 2
+    GameObject.create("rock-mesh", { parent: node }).addBehavior(MeshRenderer, { mesh: ROCK });
+    const s = (await _startWorldService(engine.world, VISIBILITY_SERVICE_ID)) as VisibilityService;
+    const views = (occlusion: boolean): FeatureView[] =>
+      [view("orbit/sceneView", "sceneView", occlusion), view("cam/camera", "camera")].map((v) => ({ camera: null, visibility: v, result: s.select(v) }));
+    frame();
+    // Off: both views draw the rock's own material.
+    let drawing = feature.prepareViews(views(false), null);
+    expect([tints(listOf(drawing, 0)), tints(listOf(drawing, 1))]).toEqual([[null], [null]]);
+    // LOD levels: the scene view tints level 2 in the third colour; the game view doesn't change.
+    tools = { ...SCENE_VISIBILITY_OFF, debug: "lodLevels", colors: { levels: LEVELS, occluded: OCCLUDED, occluder: OCCLUDER } };
+    frame();
+    drawing = feature.prepareViews(views(false), null);
+    expect([tints(listOf(drawing, 0)), tints(listOf(drawing, 1))]).toEqual([[LEVELS[2]], [null]]);
+    const shown = [...feature.drawn()][0].shape;
+    expect(shown?.kind === "meshes" && shown.meshes).toEqual(listOf(drawing, 0)); // picking and outlines see the tint
+    // A wall between: the scene view with occlusion hides the rock; the validator draws it anyway, in red.
+    const wall = GameObject.create("wall").addComponent(MeshRenderer);
+    wall.node.transform!.scale.set(20, 20, 0.5);
+    wall.node.transform!.position.set(0, 0, 4);
+    tools = { ...SCENE_VISIBILITY_OFF, occlusion: true, colors: { levels: LEVELS, occluded: OCCLUDED, occluder: OCCLUDER } };
+    frame();
+    feature.prepareViews(views(true), null); // loads the occlusion core
+    await loadOcclusionCore(256, 128);
+    await Promise.resolve();
+    frame();
+    feature.prepareViews(views(true), null);
+    frame();
+    drawing = feature.prepareViews(views(true), null);
+    const rockOf = (list: readonly AbstractMesh[]) => list.filter((m) => !m.name.includes("wall"));
+    expect(rockOf(listOf(drawing, 0))).toEqual([]); // occluded
+    expect(rockOf(listOf(drawing, 1)).length).toBe(1); // the game view has no occlusion here
+    expect(feature.diagnostics()).toMatchObject({ occlusion: { views: 1, culled: 1 } });
+    expect((feature.diagnostics() as { occlusion: { triangles: number } }).occlusion.triangles).toBeGreaterThan(0);
+    tools = { ...tools, validator: true };
+    frame();
+    drawing = feature.prepareViews(views(true), null);
+    expect(tints(rockOf(listOf(drawing, 0)))).toEqual([OCCLUDED]);
+    expect(tints(rockOf(listOf(drawing, 1)))).toEqual([null]);
+    // The occlusion debug view tints the occluders of the run it shows (the scene view's): the wall, in the scene view only.
+    const wallOf = (list: readonly AbstractMesh[]) => list.filter((m) => m.name.includes("wall"));
+    expect(tints(wallOf(listOf(drawing, 0)))).toEqual([null]);
+    tools = { ...tools, validator: false, debug: "occlusion" };
+    s.setSceneViewTools({ freeze: false, capture: true });
+    frame();
+    feature.prepareViews(views(true), null); // captures the run
+    frame();
+    drawing = feature.prepareViews(views(true), null);
+    expect(tints(wallOf(listOf(drawing, 0)))).toEqual([OCCLUDER]);
+    expect(tints(wallOf(listOf(drawing, 1)))).toEqual([null]);
+  });
+});

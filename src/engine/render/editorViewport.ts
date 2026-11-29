@@ -17,10 +17,12 @@ import type { GameObject } from "../core/GameObject";
 import type { Component } from "../core/Component";
 import type { UIViewportQueries } from "../ui/draw/contract";
 import type { Camera, ReflectionProbe } from "./components";
-import { SpriteRenderer } from "./components";
+import { LODGroup, SpriteRenderer } from "./components";
 import type { LocalPose } from "./gizmoMath";
 import type { ParticlePreviewSettings } from "./RenderSurface";
-import { sameInset, type ParticlePreview, type PreviewInset, type RenderPolicyPort } from "./renderPolicy";
+import type { World } from "../core/World";
+import { visibilityService, type OcclusionDebug } from "./visibility/service";
+import { sameInset, SCENE_VISIBILITY_OFF, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
 
 /** @internal Editor gizmo settings (ADR 0022). */
 export interface GizmoOptions {
@@ -130,10 +132,27 @@ export interface EditorViewport {
   /** The scene view's particle preview (ADR 0057); unset fields keep their value. */
   setParticlePreview(preview: Partial<ParticlePreviewSettings>): void;
   restartParticlePreview(): void;
+  /**
+   * Preview one LOD level of `node`'s `LODGroup` in this scene view only (ADR 0542 §7): `level` is its index, -1 shows
+   * it culled, null stops. Not saved, and game views and `currentLevel` don't see it.
+   */
+  setLodPreview(node: GameObject | null, level?: number): void;
+  /**
+   * The scene view's visibility tools (ADR 0542 §7, 0543 §6): occlusion culling, freeze culling, the validator, the
+   * debug view and its tints. Unset fields keep their value; all are off until set.
+   */
+  setSceneVisibility(tools: Partial<SceneVisibilityTools>): void;
 
   // --- Queries (canvas CSS pixels, origin top-left) ------------------------------------------
   /** The grid as drawn, or null. */
   grid(): EditorGrid | null;
+  /** The scene camera's screen-relative height of `node`'s `LODGroup` (what its transition heights are compared with), or null before the scene view has drawn. */
+  lodScreenHeight(node: GameObject): number | null;
+  /**
+   * `world`'s last occlusion run for the debug view (ADR 0543 §6): the scene view's when it ran occlusion, else the main
+   * camera's. Null unless the debug view is "occlusion" and a view ran occlusion in its last frame.
+   */
+  occlusionDebug(world: World): OcclusionDebug | null;
   /** Nodes whose renderers or icons lie under a canvas point, topmost first. */
   pick(x: number, y: number): GameObject[];
   /** The ray under a canvas point through the view's camera. */
@@ -218,6 +237,10 @@ export class ViewportHandle implements EditorViewport {
   /** The camera preview the editor asked for, and what was last handed to the policy (ADR 0240). */
   private preview: { camera: Camera; frame: HTMLElement } | null = null;
   private previewShown: { camera: Camera; inset: PreviewInset } | null = null;
+  /** The node whose LOD level the scene view previews. */
+  private lodPreviewNode: GameObject | null = null;
+  /** The scene view's visibility tools as last handed to the policy. */
+  private sceneVisibility: SceneVisibilityTools = SCENE_VISIBILITY_OFF;
 
   /**
    * `policy` is the surface's render policy port. An eager handle (an editor World) sets the scene
@@ -343,7 +366,40 @@ export class ViewportHandle implements EditorViewport {
     if (this.previewing) this.policy.setPolicy({ particlePreview: this.particlePolicy() });
   }
 
+  setLodPreview(node: GameObject | null, level = 0): void {
+    const was = this.lodPreviewNode;
+    const group = node?.getBehavior(LODGroup) ?? null;
+    // The selection path reads the service; the policy entry says the same to the renderer (ADR 0129).
+    if (was && was !== node) visibilityService(was.world)?.setLodPreview(null);
+    this.lodPreviewNode = group ? node : null;
+    if (group) visibilityService(group.owner.world)?.setLodPreview(group, level);
+    else if (node) visibilityService(node.world)?.setLodPreview(null);
+    this.policy.setPolicy({ lodPreview: group && node ? { node, level } : null });
+  }
+
+  setSceneVisibility(tools: Partial<SceneVisibilityTools>): void {
+    const was = this.sceneVisibility;
+    const next: SceneVisibilityTools = {
+      occlusion: tools.occlusion ?? was.occlusion,
+      freeze: tools.freeze ?? was.freeze,
+      validator: tools.validator ?? was.validator,
+      debug: tools.debug ?? was.debug,
+      colors: tools.colors ? { levels: [...tools.colors.levels], occluded: tools.colors.occluded, occluder: tools.colors.occluder } : was.colors,
+    };
+    this.sceneVisibility = next;
+    this.policy.setPolicy({ sceneVisibility: next });
+  }
+
   // --- Queries -----------------------------------------------------------------------------------
+
+  occlusionDebug(world: World): OcclusionDebug | null {
+    return this.sceneVisibility.debug === "occlusion" ? (visibilityService(world)?.occlusionDebug() ?? null) : null;
+  }
+
+  lodScreenHeight(node: GameObject): number | null {
+    const group = node.isValid ? node.getBehavior(LODGroup) : null;
+    return group ? (visibilityService(node.world)?.sceneViewHeight(group) ?? null) : null;
+  }
 
   grid(): EditorGrid | null {
     const g = this.live()?.grid();

@@ -32,7 +32,7 @@ export { defineSystem, type Phase, type Row, type SystemContext, type SystemDef 
 export type { Rows } from "./core/rows";
 export { defineWorldService, worldService, type WorldServiceKey } from "./core/worldServices";
 export type { InputJoinPolicy, ProjectSettings, ProjectSettingsInput, ScaleMode } from "./core/settings";
-export type { AntialiasMode, GraphicsSettings, ParticleQuality, QualityTier, ShaderLevel, ShadowQuality } from "./core/graphics";
+export type { AntialiasMode, GraphicsSettings, OcclusionBufferQuality, ParticleQuality, QualityTier, ShaderLevel, ShadowQuality } from "./core/graphics";
 export { Graphics } from "./render/Graphics";
 
 export { GameObject, type InstantiateOptions } from "./core/GameObject";
@@ -47,7 +47,8 @@ export type { MaterialSettings, MaterialShader } from "./scene/material";
 
 // Render Components defined here but owned by a plugin (SpriteRenderer, ParticleSystem, WaterSurface…) are exported
 // by that plugin's `runtime/public.ts`, not here.
-export { Camera, Fog, Light, ReflectionProbe, type FogMode, type LightType, type MaterialPropertyValue, type ProbeRefresh, type Projection } from "./render/components";
+export { Camera, Fog, LODGroup, Light, ReflectionProbe, type FogMode, type LightType, type LodFade, type MaterialPropertyValue, type ProbeRefresh, type Projection } from "./render/components";
+export type { LodVisibility, OcclusionRole } from "./render/visibility/types";
 export { CameraViewOffset } from "./render/cameraViewOffset";
 export { Material, type MaterialValue } from "./render/Material";
 export type { WaterWave } from "./render/water/gerstner";

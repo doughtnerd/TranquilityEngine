@@ -1,0 +1,23 @@
+/* The LODGroup's LOD bar (ADR 0542 §7) and the model import panel's LOD rows. Theme tokens only (src/editor/theme.ts). */
+.lod-bar-section { margin: var(--sp-3) 0; font-size: var(--fs-md); }
+.lod-bar-head { display: flex; align-items: center; gap: var(--sp-3); margin-bottom: var(--sp-2); }
+.lod-bar-title { color: var(--muted); flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lod-bar-badge { background: var(--warning-soft); color: var(--warning); border: 1px solid var(--warning); border-radius: 3px; padding: 0 var(--sp-3); font-size: var(--fs-sm); white-space: nowrap; }
+.lod-bar { position: relative; height: calc(44px * var(--ui-scale)); background: var(--bg-sunken); border: 1px solid var(--border); border-radius: 3px; overflow: hidden; touch-action: none; }
+.lod-bar-segment { position: absolute; top: 0; bottom: 0; box-sizing: border-box; overflow: hidden; display: flex; flex-direction: column; justify-content: center; padding: 0 var(--sp-2); color: var(--bg); line-height: 1.25; white-space: nowrap; border-right: 1px solid var(--bg-sunken); }
+.lod-bar-segment.forced { box-shadow: inset 0 0 0 2px var(--text-strong); }
+.lod-bar-segment { cursor: pointer; }
+.lod-bar-segment:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; }
+.lod-bar-segment.previewed { box-shadow: inset 0 0 0 2px var(--accent); }
+.lod-bar-segment.forced.previewed { box-shadow: inset 0 0 0 2px var(--text-strong), inset 0 0 0 4px var(--accent); }
+.lod-bar-camera { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: var(--accent); pointer-events: none; z-index: 2; }
+.lod-bar-camera::before { content: ""; position: absolute; left: -3px; top: 0; border: 4px solid transparent; border-top-color: var(--accent); }
+.lod-bar-name { font-weight: 600; font-size: var(--fs-md); }
+.lod-bar-height, .lod-bar-tris { font-size: var(--fs-xs); opacity: 0.9; overflow: hidden; text-overflow: ellipsis; }
+.lod-bar-divider { position: absolute; top: 0; bottom: 0; width: 9px; margin-left: -4px; cursor: ew-resize; z-index: 1; }
+.lod-bar-divider::after { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 2px; background: var(--text-strong); opacity: 0.55; }
+.lod-bar-divider:hover::after, .lod-bar-divider.dragging::after, .lod-bar-divider:focus-visible::after { opacity: 1; background: var(--focus-ring); }
+.lod-bar-divider:focus-visible { outline: none; }
+.lod-bar[data-locked] .lod-bar-divider { cursor: default; pointer-events: none; }
+.lod-bar-axis { display: flex; justify-content: space-between; color: var(--faint); font-size: var(--fs-xs); margin-top: var(--sp-1); }
+

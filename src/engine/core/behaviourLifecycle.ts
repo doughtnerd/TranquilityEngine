@@ -17,6 +17,8 @@ export interface LifecycleHost {
   isNodeLive(e: number): boolean;
   /** Whether node `e` is in a subtree being edited (ADR 0026). */
   inEditMode(e: number): boolean;
+  /** A component became active or inactive (the World's `structureVersion` moves). */
+  activeChanged(): void;
   /** Each node's place in a depth-first walk of the tree (parents before children, siblings in order), up to date. */
   treeOrder(): Int32Array;
 }
@@ -68,6 +70,7 @@ export class BehaviourLifecycle {
     }
     const active = nodeActive && c._enabled;
     if (active === c._active) return;
+    this.host.activeChanged();
     if (active) {
       c._active = true;
       if (!this.host.inEditMode(e) || c._activatesInEditMode) c._onActivate();

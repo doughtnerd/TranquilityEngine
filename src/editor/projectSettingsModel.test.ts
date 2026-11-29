@@ -219,6 +219,24 @@ describe("the Project panel's settings", () => {
       expect(settingsProblems(d)).toEqual([]);
     });
 
+    it("sets the LOD and occlusion fields of a tier (ADR 0542 §5, 0543 §5)", () => {
+      let d = setTierValue(readDraft({}), 1, "lodBias", 1.25);
+      d = setTierValue(d, 1, "lodFirstLevel", 2);
+      d = setTierValue(d, 1, "lodCrossfade", false);
+      d = setTierValue(d, 1, "occlusionBuffer", "high");
+      d = setTierValue(d, 1, "occluderBudget", 50000);
+      d = setTierValue(d, 1, "occlusionViews", 3);
+      expect(graphicsOf(d).tiers[1]).toMatchObject({ lodBias: 1.25, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "high", occluderBudget: 50000, occlusionViews: 3 });
+      expect(settingsProblems(d)).toEqual([]);
+    });
+
+    it("reports a bad LOD or occlusion value", () => {
+      expect(settingsProblems(setTierValue(readDraft({}), 0, "lodBias", 0)).length).toBeGreaterThan(0);
+      expect(settingsProblems(setTierValue(readDraft({}), 0, "lodFirstLevel", 1.5)).length).toBeGreaterThan(0);
+      expect(settingsProblems(setTierValue(readDraft({}), 0, "occlusionBuffer", "huge")).length).toBeGreaterThan(0);
+      expect(settingsProblems(setTierValue(readDraft({}), 0, "occlusionViews", 99)).length).toBeGreaterThan(0);
+    });
+
     it("reorders tiers within bounds", () => {
       const d = moveTier(readDraft({}), 0, 1);
       expect(names(d)).toEqual(["Medium", "Low", "High", "Ultra"]);
@@ -232,7 +250,7 @@ describe("the Project panel's settings", () => {
       d = setTierValue(d, 0, "antialias", "msaa");
       d = setTierValue(d, 0, "anisotropy", 2);
       d = setTierValue(d, 0, "shaderLevel", "medium");
-      expect(graphicsOf(d).tiers[0]).toEqual({ name: "Low", renderScale: 0.5, antialias: "msaa", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 2, shaderLevel: "medium", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low" });
+      expect(graphicsOf(d).tiers[0]).toEqual({ name: "Low", renderScale: 0.5, antialias: "msaa", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 2, shaderLevel: "medium", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1 });
       expect(settingsProblems(d)).toEqual([]);
       expect(graphicsOf(setDefaultTier(d, "Low")).defaultTier).toBe("Low");
       expect(setDefaultTier(d, "Nope")).toBe(d);

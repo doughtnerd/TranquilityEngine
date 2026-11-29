@@ -15,7 +15,8 @@ import type { QuadBatch } from "../quadBatches";
 import type { DrawnMaterial, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { _registeredRenderFeatures, byPhase, ownerOf, specNeeded, type RenderFeatureRegistration, type RenderFeatureSpec, type SyncPhase } from "../renderFeatures";
 import type { EditorDrawn } from "./editorContext";
-import { describeDrawn, eagerFeature, lazyFeature, type BabylonFeatureFactory, type BabylonFeatureHost, type BabylonWarmFactory, type FeatureSlot, type FeatureSyncContext } from "./feature";
+import { describeDrawn, eagerFeature, lazyFeature, type BabylonFeatureFactory, type BabylonFeatureHost, type BabylonWarmFactory, type FeatureSlot, type FeatureSyncContext, type FeatureView, type ViewDrawing } from "./feature";
+import type { VisibilityResult } from "../visibility/types";
 import type { WarmItem } from "./warmUp";
 
 /** A plugin's render feature (ADR 0135): an eager one's factory is loaded before the renderer starts; a lazy one's on first need. */
@@ -103,9 +104,26 @@ export class RenderFeatureSet {
     return { items, later };
   }
 
-  /** Before a view draws with `camera` (the sky's box, ADR 0112). */
-  fit(camera: TargetCamera): void {
-    for (const slot of this.slots) slot.feature?.fit?.(camera);
+  /**
+   * Before a view draws with `camera` (the sky's box, ADR 0112). A feature that follows views by key gets `view`
+   * instead, when the frame has one for it (ADR 0542 §3 `fitView`).
+   */
+  fit(camera: TargetCamera, view?: FeatureView): void {
+    for (const slot of this.slots) {
+      const feature = slot.feature;
+      if (feature?.fitView && view) feature.fitView(view);
+      else feature?.fit?.(camera);
+    }
+  }
+
+  /** What each feature that chooses drawables per view draws in `views` this frame (ADR 0542 §3 `prepareViews`). */
+  prepareViews(views: readonly FeatureView[], casters: VisibilityResult | null): ViewDrawing[] {
+    const out: ViewDrawing[] = [];
+    for (const slot of this.slots) {
+      const d = slot.feature?.prepareViews?.(views, casters);
+      if (d) out.push(d);
+    }
+    return out;
   }
 
   /** Once a frame, before the frame graph runs (the sky's bake). */

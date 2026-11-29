@@ -49,6 +49,7 @@ import type { GraphShared } from "./graphMaterial";
 import { Camera, Light, ReflectionProbe } from "../components";
 import type { UIViewportQueries } from "../../ui/draw/contract";
 import { BabylonProbes } from "./probes";
+import { ViewVisibility } from "./viewVisibility";
 import { BabylonRenderTextures } from "./renderTextures";
 import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { Graphics } from "../Graphics";
@@ -72,6 +73,7 @@ import { PROBES_SPEC, ProbesFeature } from "./features";
 import { FOG_SPEC, FogFeature } from "./fog";
 import { unknownLayerMessage } from "../sortOrder";
 import { createEngine } from "./createEngine";
+import { DrawCounter } from "./drawCounter";
 import { PipelineReadiness } from "./pipelineReadiness";
 import type { WarmContent } from "../../scene/warmUp";
 import { BabylonCameras } from "./cameraRig";
@@ -139,11 +141,15 @@ export class BabylonRenderer {
   private lastPlan: PlannedView[] = [];
   private readonly frame: BabylonFrame;
   private readonly casters: AbstractMesh[] = [];
+  /** ADR 0542 §3: each view's visibility and drawables this frame (viewVisibility.ts). */
+  private readonly visibility: ViewVisibility;
   /** What the last frame's first camera ran (the post diagnostics). */
   private lastPost: { composed: boolean; toneMapping: ToneMappingName; effects: PostEffects | null; composedCameras: number } | null = null;
   private clearColor: Color4;
   private owner: World | null = null;
   private disposed = false;
+  /** The triangles every pass of the last frame drew (shadow passes and all views; `RenderStats.triangles`). */
+  private readonly draws = new DrawCounter();
   /** Editor helpers (stage 8), loaded on first use; an editor World loads them at once. */
   private tools: BabylonEditorViewport | null = null;
   private toolsLoading: Promise<BabylonEditorViewport | null> | null = null;
@@ -166,6 +172,7 @@ export class BabylonRenderer {
     /** Thumbnails (ADR 0153): not a World's surface; null for every other renderer. */
     private readonly thumbnail: ThumbnailPolicy | null = null,
   ) {
+    this.draws.attach(engine);
     const scene = new Scene(engine);
     scene.autoClear = true;
     this.clearColor = clearColorOf(settings.display.backgroundColor);
@@ -175,9 +182,10 @@ export class BabylonRenderer {
     this.lighting = new BabylonLighting(scene, thumbnail ? { studio: thumbnail.studio } : {});
     this.graphShared.mainLight = this.lighting.mainLight;
     this.frame = new BabylonFrame(scene);
-    this.frame.beforeView = (camera) => {
+    this.frame.beforeView = (camera, view) => {
       this.lighting.fit(camera);
-      this.features.fit(camera); // the sky's box (ADR 0112)
+      // ADR 0542 §3: a feature that follows views by key gets the view; the rest (the sky's box, ADR 0112) the camera.
+      this.features.fit(camera, this.visibility.of(view));
     };
     this.probes = new BabylonProbes(scene);
     this.renderTextures = new BabylonRenderTextures(scene);
@@ -212,6 +220,19 @@ export class BabylonRenderer {
       plugged,
       this.featureHost(), // the core services plugin features are built from (ADR 0135, 0154)
     );
+    this.visibility = new ViewVisibility({
+      engine,
+      scene,
+      frame: this.frame,
+      probes: this.probes,
+      features: this.features,
+      policy: () => this.policy,
+      refillCasters: () => {
+        this.casters.length = 0;
+        this.features.casters(this.casters); // ADR 0276 `casters`, after `prepareViews`
+        this.dynamicMeshes.casters(this.casters);
+      },
+    });
 
     // A shared thumbnail engine is never hooked (no async pipelines, no effect clock): thumbnails have no readiness.
     this.readiness = thumbnail
@@ -219,6 +240,7 @@ export class BabylonRenderer {
       : new PipelineReadiness(engine, scene, {
           materials: this.materials,
           probeVariants: (base) => this.probes.warmHits().map((hit) => this.materials.probeCopy(base, hit)),
+          levelsApplied: () => ViewVisibility.applies(this.owner),
           describe: (m) => this.features.describe(m),
         });
   }
@@ -461,6 +483,7 @@ export class BabylonRenderer {
     this.graphShared.resolution = [this.engine.getRenderWidth(), this.engine.getRenderHeight()];
     const engine = this.engine;
     engine.beginFrame();
+    this.draws.beginFrame();
     // ADR 0129: the frame plan decides the views; this only maps them to Babylon cameras and passes.
     const cc = this.clearColor;
     const skyFog = this.fog.skyFog();
@@ -475,11 +498,13 @@ export class BabylonRenderer {
     });
     this.lastPlan = plan;
     const views: CameraView[] = [];
+    const planned: PlannedView[] = [];
     let previewShown = false, composedCameras = 0;
     for (const v of plan) {
       const view = this.cameras.view(v);
       if (!view) continue;
       views.push(view);
+      planned.push(v);
       if (v.output.kind === "preview") previewShown = true;
       if (v.output.kind === "canvas" && view.effects) composedCameras++;
     }
@@ -487,7 +512,9 @@ export class BabylonRenderer {
     this.lastPost = first ? { composed: !!first.effects, toneMapping: first.toneMapping, effects: first.effects, composedCameras } : null;
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
-    if (views.length) this.probes.capture(views[0].camera); // before the frame graph runs
+    // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
+    const probeList = this.visibility.apply(world, planned, views);
+    if (views.length) this.probes.capture(views[0].camera, probeList); // before the frame graph runs
     const readiness = this.readiness;
     readiness?.beforeFrame(views[0]?.camera ?? null, this.casters);
     let held = false;
@@ -628,7 +655,7 @@ export class BabylonRenderer {
       renderTextures: this.renderTextures.state(),
       // Babylon counts the draw calls of the frame being drawn and resets at the next frame's start, so between frames this is the last frame's (0 on NullEngine).
       // Programs: the shader effects the engine has compiled and holds (on WebGPU, each makes its pipelines).
-      stats: { drawCalls: this.engine._drawCalls?.current ?? 0, triangles: 0, lines: 0, points: 0, geometries: this.scene.geometries.length, textures: this.scene.textures.length, programs: compiledEffects(this.engine) },
+      stats: { drawCalls: this.engine._drawCalls?.current ?? 0, triangles: this.draws.triangles, lines: 0, points: 0, geometries: this.scene.geometries.length, textures: this.scene.textures.length, programs: compiledEffects(this.engine) },
       cameras,
       drawn: [],
       features,

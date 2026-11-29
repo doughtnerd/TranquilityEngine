@@ -130,6 +130,12 @@ export function fnv1aUtf16(text: string, seed = FNV1A_OFFSET): number {
   return h >>> 0;
 }
 
+/**
+ * @internal One FNV-1a step over a whole 32-bit unit (a vertex attribute's bits, an index) instead of a byte: for hot
+ * loops over typed arrays, a quarter of `fnv1a`'s steps. Start from `FNV1A_OFFSET`; the result is signed (`>>> 0` it).
+ */
+export const fnv1aWord = (h: number, word: number): number => Math.imul(h ^ word, PRIME);
+
 /** @internal A 32-bit hash as eight hex digits (zero-padded). */
 export const hex32 = (h: number): string => (h >>> 0).toString(16).padStart(8, "0");
 

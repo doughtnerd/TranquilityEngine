@@ -210,6 +210,12 @@ export class World {
   /** @internal */ tWorld = new Float32Array(0);
   private worldDirty = new Uint8Array(0);
   /** @internal Incremented whenever a node's world transform may have changed. */ tVersion = new Uint32Array(0);
+  /**
+   * @internal Incremented whenever which components are live and active, or where nodes sit, may have changed: a
+   * component added, removed, replaced, enabled or disabled (its node too), a node reparented or destroyed. Services that
+   * index components by node (the visibility stage) rebuild only when it moves.
+   */
+  structureVersion = 0;
   private transformFacades: (Transform | undefined)[] = [];
   private readonly scratch = new Float32Array(16);
 
@@ -223,6 +229,7 @@ export class World {
   private readonly components = new ComponentIndex();
   private readonly lifecycle = new BehaviourLifecycle({
     isNodeLive: (e) => this.activeInHierarchy[e] === 1 && this.inWorld[e] === 1,
+    activeChanged: () => this.structureVersion++,
     inEditMode: (e) => this.inEditMode(e),
     treeOrder: () => this.treeOrder(),
   });
@@ -368,6 +375,7 @@ export class World {
   _setParent(e: number, parent: number, keepWorldTransform: boolean): boolean {
     for (let p = parent; p !== NONE; p = this.parentOf[p]) if (p === e) return false;
     if (this.parentOf[e] === parent) return true;
+    this.structureVersion++;
     if (keepWorldTransform && this.hasTransform[e]) {
       // Not `this.scratch`: computing the new parent's world matrix below uses it.
       const world = new Float32Array(16);
@@ -432,6 +440,7 @@ export class World {
   _addComponent<T extends Component>(e: number, type: new () => T, init?: Partial<T>): T {
     const c = new type();
     c._node = this.handle(e);
+    this.structureVersion++;
     this.components.add(e, c);
     this.lifecycle.track(c);
     if (init) Object.assign(c, init);
@@ -466,6 +475,7 @@ export class World {
       const queued = this.destroyQueue.indexOf(old);
       if (queued >= 0) this.destroyQueue[queued] = next;
     }
+    this.structureVersion++;
     // Then each replacement starts where its old instance was: onEnable, and start() if it hadn't run.
     for (const next of swap.replaced.values()) {
       next._onAttach();
@@ -880,6 +890,7 @@ export class World {
 
   private reallyRemoveComponent(c: Component): void {
     if (c._destroyed) return;
+    this.structureVersion++;
     this.lifecycle.removing(c);
     c._onDetach();
     c._destroyed = true;
@@ -887,6 +898,7 @@ export class World {
   }
 
   private reallyDestroyNode(e: number): void {
+    this.structureVersion++;
     // Until none are left: an onDisable/onDestroy may add a child or a component to the node going away.
     while (this.firstChild[e] !== NONE || this.components.of(e).length) {
       for (const child of this.childEntities(e)) this.reallyDestroyNode(child);
