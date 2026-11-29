@@ -94,14 +94,19 @@ When the user asks for an architecture round:
    test rules below, and the report format (branch and sha, what changed, bugs fixed with their tests, test
    counts, dropped parts and why, moved paths old → new, before/after metrics, and ready-to-paste rows for
    `docs/README.md`, `implementation-status.md` and `GLOSSARY.md`).
-4. **Agents** run `npm run typecheck` and `npx vitest related <changed files> --run` only — never the full suite,
-   never Playwright, one heavy command at a time, logs inside their worktree. Agents don't edit the three shared
+4. **Agents** run `npm run typecheck` and `npm run test:quick -- related <changed files> --run` only — never the full
+   suite, never Playwright, one heavy command at a time, logs inside their worktree. `test:quick` leaves out the slow
+   suites (audio goldens, loopbacks, soaks, whole-sample plays: `SLOW_TESTS` in `vitest.config.mts`); an agent runs
+   one of them only when its change is to that suite's own subject and nothing else can show it. Agents don't edit the three shared
    docs; the coordinator pastes their rows (avoids conflicts) and fixes doc paths for moved files.
-5. **Coordinator merges** each branch as it finishes, resolves conflicts, runs typecheck and `vitest related` on
-   the merged changes, then once at the end the affected e2e specs (audio e2e: only `audio-mix-smoke` and
+5. **Coordinator merges** each branch as it finishes, resolves conflicts, runs typecheck and `test:quick` related on
+   the merged changes, then once at the end, before the merge to master: `vitest related` with the slow suites
+   included only if the round touched what they cover (audio goldens and loopbacks: audio code), and the affected
+   e2e specs (audio e2e: only `audio-mix-smoke` and
    `studio`), plus the story tests of stories that import moved or changed components
    (`npx vitest run --config vitest.stories.config.mts <story files>`; `vitest related` doesn't cover them, and
-   they don't load from a worktree whose node_modules is a symlink). Frame-time tripwires (`ui-css` "frame time") are wall-clock checks: under parallel load they swing
+   they don't load from a worktree whose node_modules is a symlink). Slow e2e (`@slow`: exports, thumbnails, long
+   play sessions) likewise run once, at that point, and only when the round can affect them. Frame-time tripwires (`ui-css` "frame time") are wall-clock checks: under parallel load they swing
    several-fold, so judge a failure by rerunning it alone (`--workers 1`), and judge a suspected regression by
    counting work per frame headless at both commits (ADR 0522), not by e2e timings. Then a PR to master, merge, sync the working branch, and **republish the dependency map** with the
    new graph (`npm run deps -- graph`), adding any new contracts to `CONTRACTS`.

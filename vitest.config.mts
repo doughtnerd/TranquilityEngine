@@ -1,6 +1,17 @@
 import { defaultServerConditions } from "vite";
-import { defineConfig } from "vitest/config";
+import { configDefaults, defineConfig } from "vitest/config";
 import { MYCO_ALIASES, engineTypes, svelteUI, typescriptTranspile } from "./vite.shared.ts";
+
+// Slow suites: audio goldens, audio loopbacks, soaks and whole-sample plays. `MYCO_SKIP_SLOW=1` leaves them out, for the
+// checks run while work is in progress (agents, mid-round merges); they run once, before a merge to master, when the
+// change can affect them (.claude/skills/architecture/SKILL.md).
+const SLOW_TESTS = [
+  "src/plugins/audio/runtime/golden/**",
+  "src/**/*[Gg]olden*.test.ts",
+  "src/**/*Loopback*.test.ts",
+  "src/**/*.soak.*",
+  "src/engine/tests/piratesSample.test.ts",
+];
 
 export default defineConfig({
   plugins: [svelteUI(), typescriptTranspile(), engineTypes()],
@@ -14,6 +25,7 @@ export default defineConfig({
     environment: "node",
     // Headless unit tests only: stories (`*.stories.tsx`) run in a browser through vitest.stories.config.mts (ADR 0219).
     include: ["src/**/*.test.ts"],
+    exclude: [...configDefaults.exclude, ...(process.env.MYCO_SKIP_SLOW === "1" ? SLOW_TESTS : [])],
     // First-party runtime plugins active, as in the player (ADR 0135).
     setupFiles: ["./src/plugins/testSetup.ts"],
     // Svelte goes through Vite (not Node's resolver), so the condition above applies to it.
