@@ -174,6 +174,9 @@ test("Generate LODs in the import panel reports each level's triangles, and plac
   await expect(bar.getByText("Transition heights (automatic)")).toBeVisible();
   await expect(bar.getByLabel(/^LOD0,/)).toBeVisible();
   await expect(bar.getByRole("status")).toHaveCount(0); // not forced
+  // The import made an occluder stand-in (ADR 0460: hole trimming runs in the editor's import worker), so the
+  // renderer occludes: without it, a 20,000-triangle mesh would have no occluder geometry.
+  await expect(page.getByRole("note", { name: "Occlusion role: Occluder + occludee" })).toBeVisible({ timeout: 60_000 });
 
   // forceLevel pins the level: the field takes it, the LOD bar shows the badge, and -1 takes it away again.
   const force = card(page, "LODGroup").getByRole("textbox", { name: "forceLevel" });
