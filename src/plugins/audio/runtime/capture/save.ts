@@ -11,10 +11,9 @@
 // download, the compressor, the clock) is one `SaveEnv`, so every path runs against fakes.
 import { getFileSystem, isTauri } from "../../../../engine/platform/FileSystem";
 import { Storage } from "../../../../engine/platform/Storage";
+import { assembleCapture, assembleCaptureRecords } from "./assemble";
 import {
-  CAPTURE_FLAG_COMPRESSED, CAPTURE_FLAG_HAS_INDEX, CAPTURE_HEADER_BYTES, CAPTURE_RECORD_HEAD_BYTES, CAPTURE_TRIGGER_MAX_FILES,
-  RecordType, assembleCapture, encodeRecords, readCaptureHeader, writeCaptureHeader,
-  type CaptureHeaderInit, type CaptureMetaInit,
+  CAPTURE_FLAG_COMPRESSED, CAPTURE_HEADER_BYTES, CAPTURE_RECORD_HEAD_BYTES, CAPTURE_TRIGGER_MAX_FILES, type CaptureHeaderInit, type CaptureMetaInit,
 } from "./format";
 import type { RingSpan } from "./ring";
 
@@ -144,18 +143,6 @@ export function webSaveCount(): number {
 
 // --- the file -------------------------------------------------------------------------------------------------------
 
-/** The last record's epoch, seq and frame (the INDEX record follows it: seq one past, §5.3), by walking the heads; null for no records. */
-function lastRecord(bytes: Uint8Array): { epoch: number; seq: number; frame: number } | null {
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  let off = 0;
-  let last = -1;
-  while (off + CAPTURE_RECORD_HEAD_BYTES <= bytes.byteLength) {
-    last = off;
-    off += CAPTURE_RECORD_HEAD_BYTES + view.getUint32(off + 4, true);
-  }
-  return last < 0 ? null : { epoch: view.getUint16(last + 2, true), seq: view.getUint32(last + 8, true), frame: view.getFloat64(last + 12, true) };
-}
-
 /** A live view's head (R17): the 96 B header and raw META with no records (`openLiveCapture`'s input, `Recorder.startLive`'s `head`). */
 export function liveHead(header: CaptureHeaderInit, meta: CaptureMetaInit): Uint8Array {
   return assembleCapture(header, meta, []);
@@ -169,23 +156,7 @@ export function liveHead(header: CaptureHeaderInit, meta: CaptureMetaInit): Uint
 export function assembleTakeFile(take: SaveTake): Uint8Array {
   const span = take.requests ? mergeRequests(take.span, take.requests) : take.span;
   const init: CaptureHeaderInit = { ...take.header, sampleRate: span.sampleRate || take.header.sampleRate, firstFrame: span.firstFrame, ...(take.requests ? { take: true } : {}) };
-  const shell = assembleCapture(init, take.meta, []);
-  const header = readCaptureHeader(shell);
-  const last = lastRecord(span.bytes);
-  const index = encodeRecords([{
-    type: RecordType.INDEX, epoch: last?.epoch ?? 0, seq: (last?.seq ?? 0) + 1, frame: last?.frame ?? 0,
-    payload: { entries: span.keyframes, truncatedFromSeq: take.truncatedFromSeq },
-  }]);
-  const out = new Uint8Array(shell.byteLength + span.bytes.byteLength + index.byteLength);
-  out.set(shell, 0);
-  out.set(span.bytes, shell.byteLength);
-  out.set(index, shell.byteLength + span.bytes.byteLength);
-  const recordBytes = span.bytes.byteLength + index.byteLength;
-  writeCaptureHeader(new DataView(out.buffer), {
-    ...header, flags: header.flags | CAPTURE_FLAG_HAS_INDEX, recordBytes, uncompressedBytes: header.metaBytes + recordBytes,
-    recordCount: span.recordCount + 1, indexBytes: index.byteLength,
-  });
-  return out;
+  return assembleCaptureRecords(init, take.meta, span, { entries: span.keyframes, truncatedFromSeq: take.truncatedFromSeq });
 }
 
 /** deflate-raw through `CompressionStream` (byte-equal to zlib, §5.1); null when the runtime has none or the stream fails. */

@@ -17,7 +17,7 @@ import type { MusicEventHandle } from "../../../engine/core/musicEvents";
 import type { AudioLatency } from "../../../engine/audio/musicTypes";
 import type { AudioMarkerEvent, AudioMarkerType } from "../../../engine/core/audioMarkers";
 import type { ProfileSink } from "./mix/profileSink";
-import type { KeyframePayload } from "./capture/format";
+import type { KeyframePayload } from "./capture/keyframeCodec";
 import type { AudioDebugInfo, AudioMixCaps, AudioPluginDebug, MusicBackendDebug } from "./debugTypes";
 import type { GeneratorKind } from "../../../engine/audio/generators/types";
 import { PendingCoreBackend } from "./pendingBackend";

@@ -7,7 +7,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Lane } from "../../../../engine/audio/mixer";
 import { defaultAudioSettings, type AudioSettings } from "../../../../engine/audio/settings";
-import { readCaptureKeyframe } from "../capture/format";
+import { readCaptureKeyframe } from "../capture/keyframeByName";
 import { NO_NAME } from "../capture/keyframeLayout";
 import { loudnessHub } from "../mix/loudnessHub";
 import { LOUD_OUTPUT_TAP } from "../wire.generated";

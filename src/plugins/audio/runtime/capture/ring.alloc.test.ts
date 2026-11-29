@@ -2,7 +2,8 @@
 // structurally (the same buffer, view and segment tables by identity, no growth, over 10,000 STATUS records through
 // wraps and evictions), and every state eviction leaves decodes with Rc1's reader.
 import { describe, expect, it } from "vitest";
-import { KEYFRAME_VOICE_BYTES, RecordType } from "./format";
+import { KEYFRAME_VOICE_BYTES } from "./keyframeCodec";
+import { RecordType } from "./format";
 import { openLiveCapture } from "./reader";
 import { createRecorder, type EpochContext } from "./recorder";
 import { KEYFRAME_INDEX_SLOTS, RecorderRing } from "./ring";

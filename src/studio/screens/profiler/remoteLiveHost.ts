@@ -15,7 +15,7 @@ import type { ConnectedBuild } from "../../../editor/debugLink/editorLink";
 import { audioLinkClient, type AudioLinkClient, type CaptureFollowEnd } from "../../../plugins/audio/editor/debugLink/audioLinkClient";
 import { LiveFollow, type LiveFollowOptions, type LiveHost, type LiveRecording, type LiveScheduler } from "../../../plugins/audio/editor/mix/liveFollow";
 import type { ProfileSource } from "../../../plugins/audio/editor/mix/profilerSource";
-import type { CaptureWorkerRequest } from "../../../plugins/audio/runtime/capture/format";
+import type { CaptureWorkerRequest } from "../../../plugins/audio/runtime/capture/workerProtocol";
 import type { ProfilerStore } from "./profilerStore";
 
 /** The build a Profiler follows: its name and its link (`studioBuild`'s `ConnectedBuild`), and its audio link client if it has one. */

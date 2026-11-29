@@ -56,7 +56,7 @@ export interface ProfileSink {
   epoch(reason: ProfileEpochReason): void;
   /** §5.3 GAP: from now until the next block nothing was recorded (a trap, a stall, a hidden paused tab). */
   gap(reason: ProfileGapReason): void;
-  /** §5.3 MARKER: `text` cut to `CAPTURE_MARK_BYTES` by the recorder. */
+  /** §5.3 MARKER: `text` cut to `CAPTURE_MARKER_MAX_BYTES` by the recorder. */
   marker(text: string): void;
   /** ADR 0348: one playlist decision of instance `pick.instance` (the "Why it played" chain); optional, the recorder's. */
   pick?(pick: ProfilePick): void;

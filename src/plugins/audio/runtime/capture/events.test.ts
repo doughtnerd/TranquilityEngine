@@ -4,8 +4,11 @@
 // the payload and the NAMES writes are counted through spies on `format.ts`'s encoders).
 import { describe, expect, it, vi } from "vitest";
 import * as format from "./format";
-import { assembleCapture } from "./format";
-import { CAPTURE_MARKER_MAX_BYTES, CAPTURE_NAME_MAX_BYTES, EpochReason, EventKind, GapReason, RECORD_FLAG_DEFERRED, RecordType, type EventPayload, type NameTable } from "./format";
+import { assembleCapture } from "./assemble";
+import {
+  CAPTURE_MARKER_MAX_BYTES, CAPTURE_NAME_MAX_BYTES, EpochReason, EventKind, GapReason, RECORD_FLAG_DEFERRED, RecordType,
+  type EventPayload, type NameTable,
+} from "./format";
 import { EventSink, NO_NAME, createEventSink, type EventSinkOptions } from "./events";
 import type { ProfileEpochReason, ProfileGapReason } from "../mix/profileSink";
 import { decodeRecordAt, eventsCapture, openCapture, openLiveCapture, type CaptureContents, type DecodedRecord } from "./reader";

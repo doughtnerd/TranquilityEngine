@@ -9,7 +9,7 @@ import { signal } from "@preact/signals";
 import type { AudioCapture } from "../../../plugins/audio/runtime";
 import { LiveFollow, type LiveFollowOptions, type LiveHost } from "../../../plugins/audio/editor/mix/liveFollow";
 import type { ProfileSource } from "../../../plugins/audio/editor/mix/profilerSource";
-import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/format";
+import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/reader";
 import { nextCapturePath } from "./captureTree";
 import type { ProfilerStore } from "./profilerStore";
 

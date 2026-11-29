@@ -14,10 +14,10 @@
 //   the strings an instance's parameter values hash through.
 //
 // The capture's row layout (caps, state codes, quantising) is `capture/keyframeLayout.ts` (ADR 0230); this module imports
-// the keyframe types only from the lazy `capture/format.ts` chunk.
+// the keyframe types only from the lazy `capture/keyframeCodec.ts` chunk.
 import { FNV1A_OFFSET, fnv1aUtf16 } from "../../../engine/core/hash";
 import type { AudioBackend, AudioCaptureSource, AudioDebugInfo, MusicBackend, MusicBackendDebug, MusicDebugRow, MusicDebugTotals } from "./backend";
-import type { KeyframeEvent, KeyframeMusic, KeyframePayload } from "./capture/format";
+import type { KeyframeEvent, KeyframeMusic, KeyframePayload } from "./capture/keyframeCodec";
 import { KEYFRAME_MAX_EVENTS } from "./capture/keyframeLayout";
 import { playlistsIfStarted, type EventDebugRow, type PlaylistTotals } from "./playlists/playlistSystem";
 

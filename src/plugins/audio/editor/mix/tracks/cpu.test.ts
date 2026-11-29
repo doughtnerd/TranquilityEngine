@@ -5,7 +5,7 @@ import { CPU_WINDOW_QUANTA } from "../../../runtime/mix/cpuMeter";
 import { EMPTY_STATES } from "../emptyStates";
 import { cpuTracks } from "./cpu";
 import { QUANTA_PER_STATUS, QUANTUM_MS, context, inProcessWorker, open, records, timeOf, type Fields } from "./cpuCountersTestSupport";
-import { assembleCapture } from "../../../runtime/capture/format";
+import { assembleCapture } from "../../../runtime/capture/assemble";
 import { SAMPLE_HEADER, SAMPLE_META } from "../../../runtime/capture/testSupport";
 import { CaptureSource } from "../profilerSource";
 
