@@ -460,6 +460,27 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0475](decisions/0475-one-fnv-1a-hash.md) | One FNV-1a hash | Accepted |
 | [0476](decisions/0476-one-snap-to-step-rule.md) | One snap-to-step rule | Accepted |
 | [0477](decisions/0477-one-tile-animation-frame-rule.md) | One tile animation frame rule | Accepted |
+| [0478](decisions/0478-every-asset-format-header-goes-through-checkformat.md) | Every asset format header goes through checkFormat | Accepted |
+| [0479](decisions/0479-one-list-of-audio-file-extensions.md) | One list of audio file extensions | Accepted |
+| [0480](decisions/0480-one-mime-table.md) | One MIME table | Accepted |
+| [0481](decisions/0481-one-db-text-rule.md) | One dB text rule | Accepted |
+| [0482](decisions/0482-one-byte-size-text-rule.md) | One byte-size text rule | Accepted |
+| [0483](decisions/0483-one-structural-equality.md) | One structural equality | Accepted |
+| [0484](decisions/0484-one-rule-tidies-stored-numbers-and-quaternion-signs.md) | One rule tidies stored numbers and quaternion signs | Accepted |
+| [0485](decisions/0485-one-sha-256-and-one-hex-codec.md) | One SHA-256 and one bytes-to-hex codec | Accepted |
+| [0486](decisions/0486-one-lenient-reader.md) | One lenient reader | Accepted |
+| [0487](decisions/0487-one-time-text-rule.md) | One time-text rule | Accepted |
+| [0488](decisions/0488-one-time-window-view-model.md) | One time-window view model | Accepted |
+| [0489](decisions/0489-one-websocket-upgrade-plumbing.md) | One WebSocket upgrade plumbing for the Node servers | Accepted |
+| [0490](decisions/0490-tools-and-editor-use-the-engines-rules.md) | Tools and the editor use the engine's rules | Accepted |
+| [0491](decisions/0491-one-seeded-random-generator.md) | One seeded random generator | Accepted |
+| [0492](decisions/0492-one-shared-material-look-cache.md) | One shared material look cache | Accepted |
+| [0493](decisions/0493-sky-sun-elevation-and-tint-in-one-place.md) | Sky sun elevation and tint in one place | Accepted |
+| [0494](decisions/0494-css-drop-shadow-takes-css-lengths.md) | CSS drop-shadow() takes CSS lengths | Accepted |
+| [0495](decisions/0495-always-numbered-ids-and-free-sample-paths.md) | Always-numbered ids, free sample paths and one natural order | Accepted |
+| [0496](decisions/0496-stored-colours-through-one-codec.md) | Stored colours through one codec | Accepted |
+| [0497](decisions/0497-playlist-local-parameters-use-the-sdk-parameter-list.md) | Playlist local parameters use the SDK parameter list | Accepted |
+| [0498](decisions/0498-one-json-text-writer-for-saved-files.md) | One JSON text writer for saved files | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
