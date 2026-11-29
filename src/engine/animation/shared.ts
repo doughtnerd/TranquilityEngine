@@ -1,6 +1,6 @@
 /**
  * What the animation text formats share (ADR 0371, 0372): the parse result, reference helpers, the JSON writer and the
- * lenient reading, which is the Audio Studio formats' (`audio/lenientRead.ts`: a bad value falls back to its default
+ * lenient reading, which is the engine's one reader (`core/lenientRead.ts`, ADR 0486: a bad value falls back to its default
  * with one problem line, nothing throws, ADR 0306).
  *
  * **References.** A field that names another asset holds a reference string as written: `asset:clips/run.anim.json`,
@@ -11,10 +11,11 @@
  *
  * Pure; no plugin, no DOM. Internal to the engine and the animation plugin: not public API.
  */
-import { isRecord, LenientReader, type JsonRecord } from "../audio/lenientRead";
+import { formatProblem } from "../scene/formatHeader";
+import { isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
 import { normalizeAssetPath } from "../scene/assetPath";
 
-export { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../audio/lenientRead";
+export { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
 
 /** @internal A format's parse: the canonical value and its problem lines (prefixed with the file's path when given). */
 export interface FormatParse<T> {
@@ -34,9 +35,6 @@ export function referencePaths(refs: readonly (string | null | undefined)[]): st
   return [...new Set(refs.filter((r): r is string => typeof r === "string" && r !== "").map(referencePath).filter((p) => p !== ""))];
 }
 
-/** @internal A value as file text: two-space JSON and a final newline (every Myco JSON asset's layout). */
-export const jsonText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
-
 /**
  * @internal Checks the `format` member and the root object; returns the root to read (an empty object when it isn't one).
  * A wrong or missing `format` is a problem, but the rest is read anyway (as every engine format does).
@@ -46,7 +44,8 @@ export function readRoot(raw: unknown, format: string, what: string, problems: s
     problems.push(`${what} must be a JSON object; using an empty one.`);
     return {};
   }
-  if (raw.format !== format) problems.push(`format: expected "${format}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
+  const header = formatProblem(raw, format, "format");
+  if (header) problems.push(header);
   return raw;
 }
 

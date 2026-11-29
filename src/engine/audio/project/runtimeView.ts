@@ -33,6 +33,7 @@ import { dbToGain } from "./gain";
 import { fxParamSlot, log2Curve } from "./fxAutomation";
 import { isCarrier, isMappable, secondsOf, toBusEffect } from "./legacyEffects";
 import type { AudioProject, Bus, MixAutomation, Return, Send } from "./types";
+import { deepEqual } from "../../core/deepEqual";
 
 /** The sum of the VCA levels on `name`: each VCA that lists it, unless it also lists one of its ancestors (counted there). */
 export function vcaOffsetDb(project: Pick<AudioProject, "buses" | "vcas">, name: string): number {
@@ -252,7 +253,7 @@ function sectionOf(project: AudioProject, warnings: string[]): MixSection {
   }
 
   const t = project.loudness.targets;
-  const same = t.length === DEFAULT_LOUDNESS_TARGETS.length && t.every((x, i) => JSON.stringify(x) === JSON.stringify(DEFAULT_LOUDNESS_TARGETS[i]));
+  const same = t.length === DEFAULT_LOUDNESS_TARGETS.length && t.every((x, i) => deepEqual(x, DEFAULT_LOUDNESS_TARGETS[i]));
   if (!same) out.loudnessTargets = structuredClone(t) as LoudnessTarget[];
   if (!project.loudness.resetOnPlay) out.loudnessResetOnPlay = false;
   return out;

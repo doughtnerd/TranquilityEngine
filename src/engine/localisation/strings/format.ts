@@ -8,8 +8,9 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { canonicalLanguageCode } from "../languages";
-import { isFiniteNumber, isRecord, Reader, type JsonRecord } from "../lenient";
+import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { MESSAGE_LIMITS } from "../message/parse";
 
 export const STRINGS_FORMAT = "myco.strings@1";
@@ -96,7 +97,7 @@ export function translationPath(tablePath: string, code: string): string {
 export const emptyStringTable = (language = "en"): StringTable => ({ format: STRINGS_FORMAT, language, strings: [] });
 
 /** A message's text cut to the limit (with a problem). */
-export function messageText(raw: unknown, where: string, r: Reader): string | null {
+export function messageText(raw: unknown, where: string, r: LenientReader): string | null {
   if (typeof raw !== "string") return void r.problem(where, "must be a string; dropped."), null;
   if (raw.length > STRINGS_LIMITS.message) {
     r.problem(where, `at most ${STRINGS_LIMITS.message} characters; cut.`);
@@ -105,7 +106,7 @@ export function messageText(raw: unknown, where: string, r: Reader): string | nu
   return raw;
 }
 
-function parseEntry(raw: unknown, where: string, r: Reader): StringEntry | null {
+function parseEntry(raw: unknown, where: string, r: LenientReader): StringEntry | null {
   if (!isRecord(raw)) return void r.problem(where, "a string must be an object with a key and text; dropped."), null;
   if (!isStringKey(raw.key)) return void r.problem(`${where}.key`, `${JSON.stringify(raw.key)} isn't a key (letters, digits, _ . -, at most ${STRINGS_LIMITS.keyLength}); dropped.`), null;
   const text = raw.text === undefined ? "" : messageText(raw.text, `${where}.text`, r);
@@ -133,13 +134,14 @@ function parseEntry(raw: unknown, where: string, r: Reader): StringEntry | null 
 /** A string table, leniently. Repairs, each with a problem line: bad keys and repeated keys dropped, limits applied. */
 export function parseStringTable(raw: unknown, path = "strings"): StringTableParse {
   const problems: string[] = [];
-  const r = new Reader(problems);
+  const r = new LenientReader(problems);
   const table = emptyStringTable();
   if (!isRecord(raw)) {
     r.problem(path, "a string table must be an object; using an empty table.");
     return { table, problems };
   }
-  if (raw.format !== STRINGS_FORMAT) r.problem(`${path}.format`, `expected "${STRINGS_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${STRINGS_FORMAT}.`);
+  const header = formatProblem(raw, STRINGS_FORMAT, path);
+  if (header) problems.push(header);
   if (raw.language === undefined) r.problem(`${path}.language`, 'missing; using "en".');
   else {
     const code = typeof raw.language === "string" ? canonicalLanguageCode(raw.language) : null;

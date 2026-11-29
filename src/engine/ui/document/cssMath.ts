@@ -11,6 +11,7 @@
  * non-zero number on the right. `min()`, `max()` and `clamp()` compare values of one unit. Pure, no CSS parser.
  */
 import { NUMBER } from "./cssNumbers";
+import { tidy } from "../../core/tidy";
 
 /** A value as a sum of unit terms: `{ "": 2 }` is the number 2, `{ px: 10, "%": 50 }` is 50% + 10px. */
 type Terms = Map<string, number>;
@@ -251,10 +252,7 @@ function add(a: Terms, b: Terms, sign: number): Terms {
   return out;
 }
 
-const round = (n: number) => {
-  const r = Math.round(n * 1e6) / 1e6;
-  return Object.is(r, -0) ? 0 : r;
-};
+const round = (n: number) => tidy(n, 6);
 
 function format(t: Terms): string {
   const px = t.get("px");

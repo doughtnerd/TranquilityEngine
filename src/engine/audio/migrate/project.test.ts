@@ -82,6 +82,13 @@ describe("migrateProjectAudio", () => {
     expect(await findAudioEvents(project(), ROOT)).toEqual(["audio/music.audioevent.json", "audio/sfx/step.audioevent.json"]);
   });
 
+  it("skips the folders the engine never reads a project from: test and report output too (ADR 0490)", async () => {
+    const fs = project();
+    put(fs, "test-results/run/old.audioevent.json", event({ type: "clip", clip: "audio/step.wav" }));
+    put(fs, "playwright-report/data/old.audioevent.json", event({ type: "clip", clip: "audio/step.wav" }));
+    expect(await findAudioEvents(fs, ROOT)).toEqual(["audio/music.audioevent.json", "audio/sfx/step.audioevent.json"]);
+  });
+
   it("writes playlists with the samples' lengths, rewrites references, moves the old files and reports it all", async () => {
     const fs = project();
     const report = await migrateProjectAudio(fs, ROOT);

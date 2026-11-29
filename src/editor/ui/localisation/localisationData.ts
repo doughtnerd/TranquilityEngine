@@ -9,7 +9,7 @@ import { stringTablePathOf, parseLineTable, isLineTablePath } from "../../../eng
 import { DEFAULT_CAPTIONS_TABLE, parseAudioLocalisation } from "../../../engine/audio/localisation/format";
 import type { LanguageSettings } from "../../../engine/localisation/languages";
 import { languageOf } from "../../../engine/localisation/languages";
-import { isRecord } from "../../../engine/localisation/lenient";
+import { isRecord } from "../../../engine/core/lenientRead";
 import { emptyStringTable, parseStringTable, stringsPathKind, type StringTable } from "../../../engine/localisation/strings/format";
 import { parseTranslation, type TranslationFile } from "../../../engine/localisation/strings/translation";
 import type { ExchangeProject, ExchangeTable } from "../../../engine/localisation/exchange/model";

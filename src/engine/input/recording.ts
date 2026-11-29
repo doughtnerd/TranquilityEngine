@@ -17,6 +17,8 @@
  * docs/plans/2026-11-input-hardware-checklist.md ("Recording"). Nothing here is public API: the
  * editor reaches it through the editor SDK (`recordInput`).
  */
+import { bytesToHex, hexToBytes } from "../core/hash";
+import { checkFormat } from "../scene/formatHeader";
 import type { NativeGamepadEvent } from "./tauriGamepads";
 import type { HidCollectionInfo, HidDevice, HidInputReportEvent, HidReportInfo } from "./webHid/hidTypes";
 
@@ -98,21 +100,19 @@ export type WebPlatform = "windows" | "mac" | "linux" | "other";
 
 // --- bytes ---------------------------------------------------------------------------------------
 
-/** Bytes as lower-case hex. */
-export function toHex(bytes: ArrayLike<number>): string {
-  let s = "";
-  for (let i = 0; i < bytes.length; i++) s += (bytes[i] & 0xff).toString(16).padStart(2, "0");
-  return s;
-}
+const viewHex = (view: DataView) => bytesToHex(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
 
-/** Hex as bytes. */
-export function fromHex(hex: string): Uint8Array<ArrayBuffer> {
-  const out = new Uint8Array(hex.length >> 1);
-  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.slice(i * 2, i * 2 + 2), 16);
-  return out;
+/** The first HID report in `r` whose `data` isn't hex (the engine's codec refuses it), as where it is; null when all are. */
+function badReportData(r: InputRecording): string | null {
+  const bad = (data: unknown) => typeof data !== "string" || hexToBytes(data) === null;
+  for (let i = 0; i < r.hid.length; i++) {
+    const d = r.hid[i];
+    if (d?.features?.some((f) => bad(f.data))) return `HID device ${i}'s feature reports`;
+    if (d?.setup?.some((s) => s.t === "in" && bad(s.data))) return `HID device ${i}'s setup reports`;
+  }
+  const at = r.events.findIndex((e) => "hid" in e && bad(e.data));
+  return at < 0 ? null : `event ${at}`;
 }
-
-const viewHex = (view: DataView) => toHex(new Uint8Array(view.buffer, view.byteOffset, view.byteLength));
 
 // --- the registry the adapters tap ---------------------------------------------------------------
 
@@ -338,9 +338,12 @@ export function startInputRecording(): InputRecorder {
 
 /** Check that `json` is a recording this engine reads (format and version); throws with the reason if not. */
 export function parseInputRecording(json: unknown): InputRecording {
-  const r = json as Partial<InputRecording> | null;
-  if (!r || typeof r !== "object" || r.format !== RECORDING_FORMAT) throw new Error(`Not an input recording: expected "format": "${RECORDING_FORMAT}".`);
+  const header = checkFormat(json, RECORDING_FORMAT, "input recording");
+  if (!header.ok) throw new Error(header.message);
+  const r = header.fields as Partial<InputRecording>;
   if (r.version !== RECORDING_VERSION) throw new Error(`Input recording version ${String(r.version)} isn't supported (this engine reads version ${RECORDING_VERSION}).`);
   if (!Array.isArray(r.events) || !Array.isArray(r.hid)) throw new Error("The input recording has no events or hid list.");
+  const bad = badReportData(r as InputRecording);
+  if (bad !== null) throw new Error(`The input recording's ${bad} hold data that isn't hex.`);
   return r as InputRecording;
 }

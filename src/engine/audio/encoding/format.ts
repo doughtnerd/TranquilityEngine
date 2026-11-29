@@ -10,7 +10,7 @@
  * Pure; no plugin, no DOM.
  */
 import type { ImportPlatform } from "../../scene/importSettings";
-import { LenientReader } from "../lenientRead";
+import { LenientReader } from "../../core/lenientRead";
 import { ENCODING_LIMITS, ENCODING_PLATFORMS } from "./defaults";
 import {
   ENCODING_CODECS, ENCODING_KEYS, LOAD_MODES, SAMPLE_RATES,

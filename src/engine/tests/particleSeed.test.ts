@@ -1,7 +1,8 @@
 // ParticleSystem.seed (ADR 0057, 0251): the seeded generator, and kernel systems driven by it.
 import { describe, expect, it } from "vitest";
 import { JsRun, KernelEffect, type KernelHost } from "../render/particles/gpu/kernelEffect";
-import { randomForSeed, seededRandom } from "../render/particles/random";
+import { mulberry32 } from "../core/random";
+import { randomForSeed } from "../render/particles/random";
 import { compileParticleGraph } from "../scene/particleCompile";
 import { defaultBlock } from "../scene/particleBlocks";
 import type { GraphInputValue, ParticleGraph } from "../scene/particleGraph";
@@ -41,8 +42,8 @@ function play(seed: number): string[] {
 
 describe("seeded particle random", () => {
   it("repeats for the same seed and differs for another", () => {
-    expect(seededRandom(7)()).toBe(seededRandom(7)());
-    expect(seededRandom(7)()).not.toBe(seededRandom(8)());
+    expect(mulberry32(7)()).toBe(mulberry32(7)());
+    expect(mulberry32(7)()).not.toBe(mulberry32(8)());
     const a = play(7);
     expect(a.length).toBeGreaterThan(10);
     expect(play(7)).toEqual(a);
@@ -51,7 +52,7 @@ describe("seeded particle random", () => {
 
   it("randomForSeed: 0 is Math.random, anything else is seeded", () => {
     expect(randomForSeed(0)).toBe(Math.random);
-    expect(randomForSeed(3)()).toBe(seededRandom(3)());
+    expect(randomForSeed(3)()).toBe(mulberry32(3)());
     expect(play(0)).not.toEqual(play(0));
   });
 });

@@ -10,9 +10,10 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../../scene/formatHeader";
 import { canonicalLanguageCode, cleanFolder } from "../../../localisation/languages";
 import { isStringKey, STRINGS_SUFFIX } from "../../../localisation/strings/format";
-import { isRecord, LenientReader, type JsonRecord } from "../../lenientRead";
+import { isRecord, LenientReader, type JsonRecord } from "../../../core/lenientRead";
 import { LINES_FORMAT, LINES_SUFFIX, type LineRow, type LineTable, type LineTableParse } from "../types";
 
 /** Limits of a line table, declared once (ADR 0306, 0354 §5). */
@@ -107,7 +108,8 @@ export function parseLineTable(raw: unknown, path = "lines"): LineTableParse {
     r.problem(path, "a line table must be an object; using an empty table.");
     return { table, problems };
   }
-  if (raw.format !== LINES_FORMAT) r.problem(`${path}.format`, `expected "${LINES_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${LINES_FORMAT}.`);
+  const header = formatProblem(raw, LINES_FORMAT, path);
+  if (header) problems.push(header);
   const root = r.strOrNull(raw.root, `${path}.root`, null);
   if (root !== null) {
     const c = cleanFolder(root);

@@ -5,6 +5,7 @@
 // the track; dragging it vertically reorders the tracks (the timeline handles the press). Right-click for the menu.
 // A view over props.
 import type { Track } from "../../../../engine/audio/playlist/types";
+import { seriesColourCss } from "../../../../engine/audio/markColour";
 import { effectSpec } from "../../../../engine/audio/effects/catalogue";
 import { Icon } from "../../../components/Icon";
 import { NumberField } from "../../../components/NumberField";
@@ -30,7 +31,7 @@ export interface TrackHeaderProps {
 
 export function TrackHeader(props: TrackHeaderProps) {
   const { track: t, writable } = props;
-  const color = typeof t.color === "number" ? `var(--series-${t.color})` : t.color;
+  const color = seriesColourCss(t.color);
   const fx = t.effects.map((e) => effectSpec(e.type).label);
   return (
     <div

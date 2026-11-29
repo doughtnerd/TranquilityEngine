@@ -22,7 +22,7 @@ describe("parseAttenuationAsset", () => {
 
   it("flags a wrong format but reads on", () => {
     const { attenuation, problems } = parseAttenuationAsset({ ...ADR_EXAMPLE, format: "myco.attenuation@9" }, "a.attenuation.json");
-    expect(problems).toEqual(['a.attenuation.json: format: expected "myco.attenuation@1", found "myco.attenuation@9"; reading it anyway.']);
+    expect(problems).toEqual(['a.attenuation.json: unknown format "myco.attenuation@9"; expected "myco.attenuation@1". Reading it as "myco.attenuation@1".']);
     expect(attenuation.format).toBe(ATTENUATION_FORMAT);
     expect(attenuation.maxDistance).toBe(40);
   });

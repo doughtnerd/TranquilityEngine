@@ -3,11 +3,13 @@
 // its undo label ("Add Marker 3", "Move brake_lockup", "Trim", "Close gap · 0.40 s"), or why it was refused; the view
 // applies it as one step of the sidecar's asset document (ADR 0307, 0313). Times are source seconds (`sampleTime.ts`).
 // Pure.
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { DEFAULT_CROSSFADE_MS, DEFAULT_LOUDNESS_TARGET, DEFAULT_PEAK_TARGET, MARKER_DEFAULT_NAMES, SAMPLE_LIMITS } from "../../../engine/audio/sample/format";
 import { NOTE_NAME_PATTERN } from "../../../engine/audio/sample/noteNames";
 import type { LoopDirection, MarkerType, RangeLook, ReservedRange, SampleEdits, SampleLoop, SampleMarker, SampleNormalize } from "../../../engine/audio/sample/types";
 import { isMarkColour, MARK_NOTE_MAX } from "../../../engine/audio/markColour";
 import { isMeter } from "../../../engine/audio/meter";
+import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
 import { editedLength, inClosedGap, toSource, toView, trimOf } from "./sampleTime";
 
 export type SampleEdit = { readonly next: SampleEdits; readonly label: string } | { readonly refused: string };
@@ -47,8 +49,7 @@ const ARTICLE: Readonly<Record<MarkerType, string>> = { note: "a note", exit: "a
 
 /** A free id with `prefix` among `taken`. */
 export function freeId(prefix: string, taken: Iterable<string>): string {
-  const used = new Set(taken);
-  for (let i = 1; ; i++) if (!used.has(`${prefix}${i}`)) return `${prefix}${i}`;
+  return uniqueName(prefix, taken, NUMBERED);
 }
 
 export const isHold = (l: Pick<SampleLoop, "start" | "end">): boolean => l.end - l.start < HOLD_EPSILON;
@@ -326,7 +327,7 @@ export function normalizeTargetText(n: Pick<SampleNormalize, "mode" | "target">)
 
 /** A normalize gain: "+7.0 dB", "−3.5 dB". */
 export function normalizeGainText(gainDb: number): string {
-  return `${gainDb > 0 ? "+" : ""}${gainDb.toFixed(1).replace("-", "−")} dB`;
+  return formatDb(gainDb, NO_FLOOR);
 }
 
 /** Where the peak lands after the normalize gain, when that passes −0.1 dBFS (the clip warning), else null. */

@@ -51,6 +51,17 @@ describe("filter values (ADR 0430)", () => {
     expect(value(parseFilter("glow(2)"))).toMatch(/isn't a filter function/);
   });
 
+  it("reads drop-shadow() as CSS does: lengths with units (a bare 0), no spread (ADR 0494)", () => {
+    expect(value(parseFilter("drop-shadow(0 2px 3px #0008)"))).toMatchObject({ filterDropShadowOffsetX: 0, filterDropShadowOffsetY: 2, filterDropShadowBlur: 3 });
+    // A bare length is refused, as blur(4) is (ADR 0473); box-shadow keeps reading bare px.
+    expect(value(parseFilter("drop-shadow(2 2 4 red)"))).toBe('has a drop-shadow() that can\'t be read: "2" needs a unit (2px).');
+    expect(value(parseFilter("blur(4)"))).toMatch(/blur/);
+    // CSS's drop-shadow() has no spread, so four lengths is a syntax error, not an unsupported spread.
+    const four = value(parseFilter("drop-shadow(1px 1px 2px 3px red)"));
+    expect(four).toBe("has a drop-shadow() that can't be read: takes at most three lengths: offset-x offset-y blur.");
+    expect(value(parseFilter("drop-shadow(1px 1px -2px)"))).toBe("has a drop-shadow() that can't be read: the blur can't be negative.");
+  });
+
   it("writes steps in the fixed order as CSS text, and says how far they reach", () => {
     const steps = filterStepsOf({ filterSepia: 1, filterBlur: 2, filterDropShadowColor: new Color(0, 0, 0, 0.5), filterDropShadowOffsetX: 3, filterDropShadowBlur: 1 });
     expect(filterText(steps)).toBe("blur(2px) sepia(1) drop-shadow(3px 0px 1px rgba(0, 0, 0, 0.5))");

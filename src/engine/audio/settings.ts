@@ -26,7 +26,8 @@ import type { Curve } from "../core/curve";
 import type { CurveBy } from "./curveBy";
 import { detectPlatform, type PlatformEnv } from "../core/graphics";
 import { parseParameters, type ParameterDef } from "./parameters";
-import { LenientReader } from "./lenientRead";
+import { LenientReader } from "../core/lenientRead";
+import { audioCurve } from "./lenientRead";
 import { BUS_RULES, MAX_BUSES, MAX_CORE_BUS_EFFECTS, busRuleFindings, coreRuns, findingText, type CoreEffectType } from "./busCapability";
 import type { PluginEffectType } from "./effects/types";
 import { effectSpec, isPluginEffectType, parseEffect as parseCatalogueEffect } from "./effects/catalogue";
@@ -952,7 +953,7 @@ function parseEventKeys(input: Record<string, unknown>, settings: AudioSettings,
       const bus = settings.buses.find((b) => b.name === raw.bus)!;
       if (raw.target === "fx" && (!index(raw.effect) || !index(raw.param) || (raw.effect as number) >= bus.effects.length)) return void problems.push(`${where}: an fx automation needs effect (one of the bus's effects, by index) and param (an index); dropped.`);
       if (raw.target === "send" && (typeof raw.to !== "string" || !settings.buses.some((b) => b.name === raw.to))) return void problems.push(`${where}: a send automation's to must name a bus; dropped.`);
-      const curve = new LenientReader(problems).curve(raw.curve, `${where}.curve`, { minKeys: 1 });
+      const curve = audioCurve(new LenientReader(problems), raw.curve, `${where}.curve`, { minKeys: 1 });
       if (!curve) return void problems.push(`${where}: the curve has no keys; dropped.`);
       const extra = raw.target === "fx" ? { effect: raw.effect as number, param: raw.param as number, ...(raw.log === true ? { log: true } : {}) } : raw.target === "send" ? { to: raw.to as string } : {};
       settings.automation.push({ bus: raw.bus, parameter: raw.parameter, target: raw.target, ...extra, curve });

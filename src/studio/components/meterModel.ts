@@ -2,6 +2,7 @@
 // dB, so a meter beside a fader lines up with it), the colour zone of a level, the scale's marks, and the peak hold and
 // clip latch a meter keeps between readings (hold 1.5 s, then fall 20 dB/s; the clip light stays until it is clicked),
 // as console meters do. The meter only draws values it is given; it never reads audio.
+import { formatDb } from "../../engine/audio/dbText";
 import { FADER_MAX_DB, FADER_MIN_DB, dbToPosition } from "./faderModel";
 
 /** How long the peak hold line stays before it falls, ms. */
@@ -50,6 +51,6 @@ export const clearClip = (hold: MeterHold): MeterHold => (hold.clipped ? { ...ho
 
 /** A meter reading as text, for its tooltip and screen readers ("Peak −12.0 dBFS, RMS −18.3 dBFS"). */
 export function meterText(peakDb: number | null | undefined, rmsDb?: number | null): string {
-  const f = (db: number | null | undefined) => (db == null || !(db > FADER_MIN_DB) ? "silent" : `${db < 0 ? "−" : db > 0 ? "+" : ""}${Math.abs(db).toFixed(1)} dBFS`);
+  const f = (db: number | null | undefined) => (db == null || !(db > FADER_MIN_DB) ? "silent" : formatDb(db, { unit: "dBFS" }));
   return rmsDb === undefined ? `Peak ${f(peakDb)}` : `Peak ${f(peakDb)}, RMS ${f(rmsDb)}`;
 }

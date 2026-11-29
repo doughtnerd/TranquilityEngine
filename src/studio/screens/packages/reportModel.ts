@@ -8,7 +8,8 @@ import type { AudioBudget, EncodingConfig, LoadMode } from "../../../engine/audi
 import type { PackCodec } from "../../../engine/audio/packaging/format";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { AudioPlan, AudioReport } from "../../../export/audio";
-import { estimateShipped, formatBytes, runtimeMemory, type SourceFacts } from "../../encoding/estimate";
+import { formatBytes } from "../../../engine/core/byteSize";
+import { estimateShipped, runtimeMemory, type SourceFacts } from "../../encoding/estimate";
 
 const MB = 1024 * 1024;
 

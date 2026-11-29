@@ -38,7 +38,7 @@ import { captionPlaceholder } from "./captionEdit";
 import { addItems, addLabel, entriesFor } from "./addDialogModel";
 import { openCurveEditor, openWeightCurveEditor } from "./curveEditorAdapter";
 import { LibraryList } from "./LibraryList";
-import { isSamplePath } from "./libraryModel";
+import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { DeleteDialog, FolderDeleteDialog } from "./PlaylistDialogs";
 import { PlaylistHistoryScope } from "./PlaylistHistoryScope";
 import { PlaylistEditor } from "./PlaylistEditor";

@@ -18,7 +18,7 @@
 // - **Fonts**: each shipped language's `fonts` that the build ships, in `localisation.fonts`. String files and fonts
 //   ship loose, never in `.mycopak` packages.
 import { fallbackChain, intlTagOf, languageOf, parseLanguages, shippedLanguages, type LanguageSettings } from "../engine/localisation/languages";
-import { isRecord } from "../engine/localisation/lenient";
+import { isRecord } from "../engine/core/lenientRead";
 import { checkTranslation } from "../engine/localisation/message/check";
 import { buildStringsFile, formatBuildStrings, type BuildStringsSource } from "../engine/localisation/runtime/buildFile";
 import { ProjectStrings } from "../engine/localisation/runtime/strings";

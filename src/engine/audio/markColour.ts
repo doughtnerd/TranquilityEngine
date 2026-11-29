@@ -1,7 +1,11 @@
 /**
- * Internal (ADR 0362 item 4): the `colour` and `note` that sequence markers, a sample's reserved ranges (Trim, Pickup,
- * Tail) and the Studio's folders carry. A colour is a theme token name (`"warning"`, `"series-6"`: drawn as
- * `var(--warning)`, so it follows the editor's theme) or `#rrggbb`; a note is plain text.
+ * Internal (ADR 0362 item 4, ADR 0496): the audio formats' stored colours and the CSS they draw with, both ways.
+ *
+ * - A mark colour (the `colour` that sequence markers, a sample's reserved ranges (Trim, Pickup, Tail) and the Studio's
+ *   folders carry, with a `note` of plain text): a theme token name (`"warning"`, `"series-6"`: drawn as
+ *   `var(--warning)`, so it follows the editor's theme) or `#rrggbb`.
+ * - A series colour (the `color` of a sequence's tracks and a sample's note markers): a theme series index 1–8 (drawn
+ *   as `var(--series-<n>)`) or `#rrggbb`.
  *
  * Pure; no plugin, no DOM.
  */
@@ -25,6 +29,35 @@ export function markColourOf(css: string): string | null {
   const t = css.trim();
   const v = /^var\(--([a-z][a-z0-9-]{0,31})\)$/.exec(t);
   if (v) return v[1]!;
+  return HEX.test(t) ? t.toLowerCase() : null;
+}
+
+/** A series colour as stored: a theme series index 1–8 or `#rrggbb`. */
+export type SeriesColour = number | string;
+
+/** How many theme series colours there are (`--series-1`…`--series-8`). */
+export const SERIES_COUNT = 8;
+
+/** Whether `v` is a series colour a file keeps: a whole number 1–8 or `#rrggbb`. */
+export const isSeriesColour = (v: unknown): v is SeriesColour =>
+  (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= SERIES_COUNT) || (typeof v === "string" && HEX.test(v));
+
+/** The CSS a series colour draws with: `var(--series-<n>)` for an index, the hex itself (lower case) otherwise. */
+export function seriesColourCss(colour: SeriesColour): string {
+  return typeof colour === "number" ? `var(--series-${colour})` : colour.toLowerCase();
+}
+
+/**
+ * The series colour a CSS value (a colour picker's choice) stores as: `var(--series-3)` → 3, `#RRGGBB` → `"#rrggbb"`;
+ * anything else (`var(--series-9)`, `var(--danger)`, a name) null, so it is never stored.
+ */
+export function seriesColourOf(css: string): SeriesColour | null {
+  const t = css.trim();
+  const v = /^var\(--series-(\d+)\)$/.exec(t);
+  if (v) {
+    const n = Number(v[1]);
+    return isSeriesColour(n) ? n : null;
+  }
   return HEX.test(t) ? t.toLowerCase() : null;
 }
 

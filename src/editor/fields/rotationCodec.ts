@@ -3,6 +3,8 @@
 import { DEG2RAD, Quaternion } from "../../engine";
 import type { QuatLike } from "../../engine/core/math";
 import type { FieldCodec } from "./codec";
+import { canonicalQuat } from "../../engine/core/tidy";
+import { tidyNumber } from "../../engine/scene/sceneFileWalk";
 
 /** How a rotation field shows its value. */
 export type RotationView = "radians" | "degrees" | "quaternion";
@@ -13,11 +15,10 @@ const ROTATION_VIEWS: readonly RotationView[] = ["radians", "degrees", "quaterni
 /** The view after `view` in the toggle's cycle. */
 export const nextRotationView = (view: RotationView): RotationView => ROTATION_VIEWS[(ROTATION_VIEWS.indexOf(view) + 1) % ROTATION_VIEWS.length];
 
-/** A rotation in scene-file form: a unit quaternion `[x, y, z, w]` with w ≥ 0, 7 decimals, no -0. */
+/** A rotation in scene-file form: a unit quaternion `[x, y, z, w]`, 7 decimals, canonical sign (ADR 0484). */
 export function quaternionJSON(q: QuatLike): number[] {
   const l = Math.hypot(q.x, q.y, q.z, q.w) || 1;
-  const s = (q.w < 0 ? -1 : 1) / l;
-  return [q.x, q.y, q.z, q.w].map((n) => Math.round(n * s * 1e7) / 1e7 + 0);
+  return canonicalQuat([q.x, q.y, q.z, q.w].map((n) => tidyNumber(n / l)));
 }
 
 // The Euler angles (radians) last typed for each rotation, so the field shows a yaw of 200° after you

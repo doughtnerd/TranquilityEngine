@@ -7,6 +7,7 @@
  * Runs wherever the render does (the page, Node; a worker only if it loads plugins itself).
  */
 import type { PluginEffectDecl } from "../../../../engine/audio/effects/types";
+import { sha256Hex } from "../../../../engine/core/hash";
 import { setOfflineEffectHost, type OfflineEffectHost, type OfflineEffectIdentity, type OfflinePluginSession } from "../../../../engine/audio/sample/offlinePlugins";
 import { EffectGlue, type FxEffectEntry, type FxShellEvent } from "../worklet/effectGlue";
 import { glideModes } from "./host";
@@ -119,7 +120,7 @@ export async function offlineHostOf(files: readonly OfflineModuleFile[]): Promis
       problems.push(`The plugin ${f.plugin}'s module ${f.module} was refused (${result.problems.join("; ")}); its effects pass audio through in renders.`);
       continue;
     }
-    const hash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", f.bytes as Uint8Array<ArrayBuffer>)), (b) => b.toString(16).padStart(2, "0")).join("");
+    const hash = await sha256Hex(f.bytes);
     const list = byPlugin.get(f.plugin) ?? [];
     list.push({ plugin: f.plugin, version: f.version, module: f.module, hash, bytes: result.bytes, effects: f.effects });
     byPlugin.set(f.plugin, list);

@@ -26,7 +26,7 @@
  */
 import { curveKeyHandles, curveToJson, evalCurve, type Curve, type CurveKey } from "../core/curve";
 import { isLabelled, parameterRange, type ParameterDef } from "./parameters";
-import { isRecord, type JsonRecord } from "./lenientRead";
+import { isRecord, type JsonRecord } from "../core/lenientRead";
 
 export const CURVE_BY_MODES = ["morph", "scale", "rate", "labels"] as const;
 export type CurveByMode = (typeof CURVE_BY_MODES)[number];

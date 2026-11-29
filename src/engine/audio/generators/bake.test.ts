@@ -2,7 +2,7 @@
 // patch's SHA-256), renders variations and a Queue over them, points uses at the bake as one project edit (undone in one
 // step), and `isBakeStale` compares the sidecar's hash with the patch now. All through an in-memory project host.
 import { describe, expect, it } from "vitest";
-import { sha256Hex } from "../../localisation/textHash";
+import { sha256HexSync } from "../../core/hash";
 import { parseImportSettings } from "../../scene/importSettings";
 import { parsePlaylist } from "../playlist/format";
 import { decodeWavPcm } from "../sample/wavPcm";
@@ -12,7 +12,7 @@ import { defaultGeneratorParams } from "./catalogue";
 import { formatGenerator } from "./format";
 import { renderResolvedGenerator } from "./generatorRender";
 import { generatorPatchText, resolveGenerator } from "./resolve";
-import { mulberry32 } from "./random";
+import { mulberry32 } from "../../core/random";
 import type { GeneratorBody } from "./types";
 
 const GEN = "audio/ui/coin.generator.json";
@@ -74,7 +74,7 @@ describe("bakeGenerator", () => {
     const sidecar = sidecarOf(p, "audio/ui/coin.baked.wav");
     expect(sidecar.sample?.kind).toBe("oneshot");
     expect(sidecar.sample?.root?.note).toMatch(/^[A-G]/);
-    const hash = sha256Hex(new TextEncoder().encode(generatorPatchText(coin)));
+    const hash = sha256HexSync(new TextEncoder().encode(generatorPatchText(coin)));
     expect(sidecar.generated).toEqual({ generator: GEN, hash, seed: 1734, variation: 0 });
     expect(result.hash).toBe(hash);
   });

@@ -14,7 +14,7 @@ import { applyMerge, changedCount, detachAll, loopDiff, markerDiff, mergeRows, r
 import { allSamples, audioFolders, cleanFolderName, cleanPath, fileChip, folderChoices, libraryTree, metaLine, moveUpPlan, sampleName, searchSamples, shortLength, usesOf } from "./sampleLibrary";
 import { editedLength, inClosedGap, toSource, toView } from "./sampleTime";
 import {
-  colourCss, colourValue, fitToSource, landmarks, liveSelection, loopLabel, loopRegions, MARKER_PRESETS, markerColour, nextMarker, shortSeconds, musicalSpans, outlineGroups, packMarkerRows, parseSelection, parseSnapStep, regionAt, sampleWarnings, selectionKey, selectionSpan,
+  fitToSource, landmarks, liveSelection, loopLabel, loopRegions, MARKER_PRESETS, markerColour, nextMarker, shortSeconds, musicalSpans, outlineGroups, packMarkerRows, parseSelection, parseSnapStep, regionAt, sampleWarnings, selectionKey, selectionSpan,
   snapTime, snippetMenu, snippetUnder, trimHoldingMarkers,
 } from "./sampleView";
 import { nearestZeroCrossing, seamJump, seamStrip, seamWindow } from "./seam";
@@ -376,11 +376,7 @@ describe("timeline structure", () => {
 });
 
 describe("marker colours, ruler labels and loop labels", () => {
-  it("stores presets as theme series and custom colours as hex, and draws a note in its own colour", () => {
-    expect(colourValue("var(--series-3)")).toBe(3);
-    expect(colourValue("#6AA8FF")).toBe("#6aa8ff");
-    expect(colourValue("var(--accent)")).toBeNull();
-    expect(colourCss(6)).toBe("var(--series-6)");
+  it("draws a note in its own colour", () => {
     expect(markerColour({ type: "note", color: 2 })).toBe("var(--series-2)");
     expect(markerColour({ type: "note" })).toBe("var(--marker-note)");
     expect(markerColour({ type: "exit", color: 2 })).toBe("var(--marker-exit)");
@@ -389,6 +385,7 @@ describe("marker colours, ruler labels and loop labels", () => {
 
   it("labels ruler ticks in short seconds and loops with their direction, count and file mark", () => {
     expect([0, 0.3, 2.6, 12, 75, 90.5].map(shortSeconds)).toEqual(["0", "0.3 s", "2.6 s", "12 s", "1:15", "1:30.5"]);
+    expect(shortSeconds(61.96)).toBe("1:02"); // ADR 0487: not "1:01.10"
     const e = skid();
     expect(loopLabel(e, e.loops[0])).toBe("▪ ↻ Loop 1");
     expect(loopLabel(e, { ...e.loops[0], file: null, direction: "pingPong", count: 2 })).toBe("↔ Loop 1 ×2");
@@ -500,6 +497,9 @@ describe("library", () => {
     const music = { ...defaultSampleEdits("music"), tempo: { bpm: 120, meter: "4/4", map: [], source: "file" as const } };
     expect(metaLine("h.wav", music, 24, null)).toBe("Music · 12 bars");
     expect(shortLength(72)).toBe("1:12");
+    // Rounded once before the minute is decided (ADR 0487): never "1:60" or "60 s".
+    expect(shortLength(119.6)).toBe("2:00");
+    expect(shortLength(59.97)).toBe("1:00");
     expect(fileChip(skid())).toBe("2 cues · 1 loop");
     expect(fileChip(defaultSampleEdits())).toBeNull();
   });

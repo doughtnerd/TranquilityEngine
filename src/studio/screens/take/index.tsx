@@ -14,7 +14,7 @@ import { currentProject, docVersion } from "../../../editor/state";
 import { Icon } from "../../components/Icon";
 import { HeatmapToggle, heatmapOn } from "../../components/heatmapToggle";
 import { TransportButton } from "../../components/PlayerBar";
-import { formatClock } from "../../components/replayControlsModel";
+import { timecode } from "../../../engine/core/timeText";
 import { replayStore } from "../../shell/replay";
 import type { StudioPanel } from "../../shell/studioPanels";
 import { audioHost, keymap, openRoute, setPlayerSlots, studioRouter } from "../../shell/studioServices";
@@ -183,7 +183,7 @@ export function ReplayTransport(props: { readonly disabled?: boolean }) {
     <>
       <TransportButton icon="skipBack" label="Go to start" title="Go to start (Home)" disabled={off} onClick={goToStart} />
       <TransportButton icon={playing ? "pause" : "play"} label={playing ? "Pause" : "Replay"} title={off ? "Inactive while a recording runs" : playing ? "Pause (Space)" : "Replay the take against your current audio (Space)"} primary pressed={playing} disabled={off} onClick={() => r.toggle()} />
-      <TransportButton icon="loop" label="Loop" pressed={!!loop} title={loop ? `Looping ${formatClock(loop.from)}–${formatClock(loop.to)}: click to stop` : "Loop the selected region, or the whole take"} disabled={off} onClick={toggleLoop} />
+      <TransportButton icon="loop" label="Loop" pressed={!!loop} title={loop ? `Looping ${timecode(loop.from)}–${timecode(loop.to)}: click to stop` : "Loop the selected region, or the whole take"} disabled={off} onClick={toggleLoop} />
       <TransportButton icon="redo" label="Restart instances" title="Changed during Play: restart the playing copies with the new version" disabled={off || !playing} onClick={() => r.restartInstances()} />
     </>
   );
@@ -195,9 +195,9 @@ function TakeScrub() {
   const t = open.replay.time.value;
   return (
     <>
-      <span>{formatClock(t)}</span>
-      <input type="range" aria-label="Take position" aria-valuetext={`${formatClock(t)} of ${formatClock(open.take.duration)}`} min={0} max={Math.max(0.001, open.take.duration)} step={0.01} value={t} style={{ flex: 1 }} onInput={(e) => open.replay.seek(Number((e.currentTarget as HTMLInputElement).value))} />
-      <span>{formatClock(open.take.duration)}</span>
+      <span>{timecode(t)}</span>
+      <input type="range" aria-label="Take position" aria-valuetext={`${timecode(t)} of ${timecode(open.take.duration)}`} min={0} max={Math.max(0.001, open.take.duration)} step={0.01} value={t} style={{ flex: 1 }} onInput={(e) => open.replay.seek(Number((e.currentTarget as HTMLInputElement).value))} />
+      <span>{timecode(open.take.duration)}</span>
     </>
   );
 }

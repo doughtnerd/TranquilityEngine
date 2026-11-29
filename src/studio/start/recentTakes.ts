@@ -6,6 +6,7 @@ import { joinPath } from "../../editor/projectPaths";
 import { TAKE_NOTES_SUFFIX, TAKE_SUFFIX } from "../../engine/audio/take/types";
 import type { StudioOpenRequest } from "../../editor/studioAssets";
 import { splitPath } from "../takesFolder";
+import { clock } from "../../engine/core/timeText";
 
 /** What every listed take has: its name, length and date, and its file's absolute path. */
 interface TakeEntry {
@@ -200,9 +201,5 @@ export const readTakeSummary: TakeReader = async (bytes) => {
 /** "0:42", "1:16", "12:03", "1:02:03"; "—" for null. */
 export function formatTakeLength(seconds: number | null): string {
   if (seconds === null || !Number.isFinite(seconds) || seconds < 0) return "—";
-  const total = Math.round(seconds);
-  const h = Math.floor(total / 3600);
-  const m = Math.floor((total % 3600) / 60);
-  const ss = String(total % 60).padStart(2, "0");
-  return h > 0 ? `${h}:${String(m).padStart(2, "0")}:${ss}` : `${m}:${ss}`;
+  return clock(seconds, { hours: true });
 }

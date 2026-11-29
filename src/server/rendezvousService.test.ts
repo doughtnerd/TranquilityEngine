@@ -59,4 +59,12 @@ describe("the rendezvous service", () => {
     expect(running.url).toBe(`ws://127.0.0.1:${port}${RENDEZVOUS_PATH}`);
     await exchange(running, running.url!);
   });
+
+  it("answers at a path with a space, which clients send percent-encoded (ADR 0489)", async () => {
+    const running = await startRendezvous({ port: 0, host: "127.0.0.1" }, "/my rendezvous");
+    cleanup.push(running);
+    const url = `ws://127.0.0.1:${running.address!.port}/my%20rendezvous`;
+    await exchange(running, url);
+    expect(running.url).toBe(url);
+  });
 });

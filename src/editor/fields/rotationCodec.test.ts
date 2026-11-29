@@ -80,6 +80,11 @@ describe("rotation codecs", () => {
     expect(quaternionJSON(new Quaternion(0, 0, 0, 2))).toEqual([0, 0, 0, 1]);
   });
 
+  it("writes a half turn one way whichever sign it came with (ADR 0484)", () => {
+    expect(quaternionJSON(new Quaternion(0, 0, -1, 0))).toEqual([0, 0, 1, 0]);
+    expect(quaternionJSON(Quaternion.euler(0, 0, -Math.PI))).toEqual(quaternionJSON(Quaternion.euler(0, 0, Math.PI)));
+  });
+
   it("tells the same rotation apart from a different one", () => {
     const q = Quaternion.euler(0, 0, 0.5);
     expect(radians.same(q, new Quaternion(-q.x, -q.y, -q.z, -q.w))).toBe(true);

@@ -7,12 +7,16 @@ import { activeHistory } from "../../../editor/activeHistory";
 import type { MenuEntry } from "../../../editor/ui/ContextMenu";
 import { formatKeys, isMacPlatform } from "../../../editor/ui/keyCombo";
 import { Meter } from "../../components/Meter";
-import { formatDb, parseDb } from "../../components/faderModel";
+import { formatDb } from "../../../engine/audio/dbText";
+import { parseDb } from "../../components/faderModel";
 import { peakDb } from "./boardModel";
 import { openAutomationCurves } from "./curveEditor";
 import { sessionParametersHost } from "./globalParametersHost";
 import type { MixerSession } from "./mixerScreen";
 import { askNewGlobalParameter } from "./newGlobalParameter";
+
+/** The dB field shows the bare figure ("−6.0", "−∞"); the label says dB. */
+const BARE = { unit: "" } as const;
 
 /**
  * Open the curve editor on `name`'s automation (`only`: "volume", "send:<return>", "fx:<id>" is selected first); Apply is
@@ -28,11 +32,11 @@ export function automate(session: MixerSession, name: string, only?: string): vo
 
 /** A level typed as text ("−6", "-inf"); commits on Enter or blur, Escape puts it back. */
 export function DbField(props: { value: number; label: string; disabled?: boolean; title?: string; onCommit(db: number): void }) {
-  const [text, setText] = useState(formatDb(props.value));
-  useEffect(() => setText(formatDb(props.value)), [props.value]);
+  const [text, setText] = useState(formatDb(props.value, BARE));
+  useEffect(() => setText(formatDb(props.value, BARE)), [props.value]);
   const commit = () => {
     const db = parseDb(text);
-    if (db === null || db === props.value) setText(formatDb(props.value));
+    if (db === null || db === props.value) setText(formatDb(props.value, BARE));
     else props.onCommit(db);
   };
   return (
@@ -48,7 +52,7 @@ export function DbField(props: { value: number; label: string; disabled?: boolea
       onBlur={commit}
       onKeyDown={(e) => {
         if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-        else if (e.key === "Escape") { setText(formatDb(props.value)); (e.target as HTMLInputElement).blur(); }
+        else if (e.key === "Escape") { setText(formatDb(props.value, BARE)); (e.target as HTMLInputElement).blur(); }
       }}
     />
   );

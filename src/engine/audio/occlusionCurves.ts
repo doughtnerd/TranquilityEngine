@@ -20,7 +20,8 @@
  * Pure; no plugin, no DOM.
  */
 import { curveToJson, evalCurve, type Curve, type CurveKey } from "../core/curve";
-import { LenientReader } from "./lenientRead";
+import { LenientReader } from "../core/lenientRead";
+import { audioCurve } from "./lenientRead";
 
 /** The curves; each optional. */
 export interface OcclusionCurves {
@@ -98,7 +99,7 @@ export function parseOcclusionCurves(raw: unknown, key: string, problems: string
   for (const name of OCCLUSION_CURVES) {
     if (raw[name] === undefined) continue;
     const where = `${key}.${name}`;
-    const keys = r.curve(raw[name], where); // at most `CURVE_KEY_LIMIT` keys, the core's (ADR 0469)
+    const keys = audioCurve(r, raw[name], where); // at most `CURVE_KEY_LIMIT` keys, the core's (ADR 0469)
     if (!keys) continue;
     if (keys.length === 0) {
       problems.push(`${where}: a curve needs at least one key; ignored.`);

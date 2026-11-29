@@ -20,7 +20,8 @@
  * Pure; no plugin, no DOM. Internal: not public API.
  */
 import { parseTracks, readTiming, trackReferences, trackToJson, type Track } from "./tracks";
-import { compact, jsonText, LenientReader, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { compact, LenientReader, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { formatJson } from "../core/jsonText";
 
 /** @internal The format name. */
 export const TIMELINE_FORMAT = "myco.timeline@1";
@@ -62,7 +63,7 @@ export const timelineToJson = (t: Timeline): JsonRecord =>
   compact({ format: TIMELINE_FORMAT, name: t.name || undefined, rate: t.rate === 30 ? undefined : t.rate, duration: t.duration, loop: t.loop || undefined, tracks: t.tracks.map(trackToJson) });
 
 /** @internal A timeline's file text. */
-export const formatTimeline = (t: Timeline): string => jsonText(timelineToJson(t));
+export const formatTimeline = (t: Timeline): string => formatJson(timelineToJson(t));
 
 /** @internal The project files a timeline names (subclips, audio, asset keys), once each. */
 export const timelineReferences = (t: Timeline): string[] => referencePaths(trackReferences(t.tracks));

@@ -7,8 +7,9 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { canonicalLanguageCode } from "../languages";
-import { isRecord, Reader, type JsonRecord } from "../lenient";
+import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { textHash } from "../textHash";
 import { isStringKey, messageText, STRINGS_LIMITS, stringsPathKind } from "./format";
 
@@ -50,7 +51,7 @@ export const emptyTranslation = (language: string): TranslationFile => ({ format
 export function parseTranslation(raw: unknown, path?: string): TranslationParse {
   const where = path ?? "translation";
   const problems: string[] = [];
-  const r = new Reader(problems);
+  const r = new LenientReader(problems);
   const named = path ? stringsPathKind(path) : null;
   const fileCode = named?.kind === "translation" ? canonicalLanguageCode(named.code) : null;
   const translation = emptyTranslation(fileCode ?? "en");
@@ -58,7 +59,8 @@ export function parseTranslation(raw: unknown, path?: string): TranslationParse 
     r.problem(where, "a translation must be an object; using an empty one.");
     return { translation, problems };
   }
-  if (raw.format !== TRANSLATION_FORMAT) r.problem(`${where}.format`, `expected "${TRANSLATION_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${TRANSLATION_FORMAT}.`);
+  const header = formatProblem(raw, TRANSLATION_FORMAT, where);
+  if (header) problems.push(header);
   const code = typeof raw.language === "string" ? canonicalLanguageCode(raw.language) : null;
   if (code === null) r.problem(`${where}.language`, `${JSON.stringify(raw.language)} isn't a language tag; using "${translation.language}".`);
   else if (fileCode !== null && code !== fileCode) r.problem(`${where}.language`, `"${code}" differs from the file name's "${fileCode}"; using "${fileCode}".`);

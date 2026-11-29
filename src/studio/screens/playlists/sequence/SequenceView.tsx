@@ -50,7 +50,7 @@ import {
 } from "./sequenceState";
 import { clipName, keyboardMenu, TimelineClip } from "./TimelineClip";
 import { activeText, crossfadeZones, loopName, voicePosition } from "./timelineOverlays";
-import { clampTimeline, fitTimeline, followView, HEADER_WIDTH, pxToTime, rowAt, rulerMarks, scrollLimit, scrollTimeline, snapEdges, thumbOf, timeToPx, trackIndexAt, trackRows, viewFromThumb, zoomPercent, zoomTimeline, zoomToSpan } from "./timelineLayout";
+import { clampTimeline, fitTimeline, followView, HEADER_WIDTH, pxToTime, rowAt, rulerMarks, scrollLimit, snapEdges, thumbOf, timeToPx, trackIndexAt, trackRows, viewFromThumb, wheelTimeline, zoomPercent, zoomTimeline, zoomToSpan } from "./timelineLayout";
 import { SnapPopover, TempoPopover } from "./TimelinePopovers";
 import { TrackHeader } from "./TrackHeader";
 import "./sequence.css";
@@ -936,8 +936,8 @@ export function SequenceView(props: SequenceViewProps) {
       {transportMessage.value && <p class="sq-message" role="status">{transportMessage.value}</p>}
       <div class="sq-body" onDragOver={onDragOver} onDragLeave={(e) => e.currentTarget === e.target && (setGhost(null), setFillOver(false))} onDrop={onDrop}
         onWheel={(e) => {
-          if (e.ctrlKey || e.metaKey) { e.preventDefault(); seqView.value = zoomTimeline(view, Math.exp(-e.deltaY * 0.002), timeAt(e), limit); }
-          else if (e.shiftKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) { e.preventDefault(); seqView.value = scrollTimeline(view, dxToT(e.deltaX || e.deltaY), limit); }
+          const next = wheelTimeline(view, e, timeAt(e), width, limit);
+          if (next) { e.preventDefault(); seqView.value = next; }
         }}>
         <div class="sq-top">
           <div class="sq-top-head">

@@ -1,6 +1,6 @@
 // A fader's rules (ADR 0349 `Fader`, ADR 0344 "Gain"): levels in dB from −60 (silence) to +6 in 0.5 dB steps, drawn
 // linear in dB along the track as the prototype's mixer does (0 dB sits at 60/66 of the travel), the keys a slider
-// has, and how a level is written ("−∞" at the floor, a signed figure otherwise).
+// has, and how a typed level is read (a level is written by `engine/audio/dbText.ts`, ADR 0481).
 import { MIN_DB } from "../../engine/audio/project/gain";
 
 /** The fader's floor, silence (the mix's `MIN_DB`). */
@@ -63,14 +63,6 @@ export function faderKey(db: number, key: string, shift = false): number | null 
     default:
       return null;
   }
-}
-
-/** A level as the mixer writes it: "−∞" at or below the floor, else signed with one decimal ("+3.0", "−6.5", "0.0"). */
-export function formatDb(db: number): string {
-  if (!(db > FADER_MIN_DB)) return "−∞";
-  const r = Math.round(db * 10) / 10;
-  if (r === 0) return "0.0";
-  return `${r > 0 ? "+" : "−"}${Math.abs(r).toFixed(1)}`;
 }
 
 /** A typed level: a number (a leading "+", "−" or "-" allowed, "dB" ignored) or "-inf"/"−∞" for the floor; null otherwise. Snapped. */

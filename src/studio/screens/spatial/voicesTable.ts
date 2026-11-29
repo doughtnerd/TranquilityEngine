@@ -6,6 +6,7 @@
 // positioned sound, a moving emitter where it is now: solid when it is heard clear, dashed when something occludes it.
 //
 // Pure: no DOM, no signals.
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import type { BaseSoundRef, TestSceneMotionRow, TestSceneRendering, TestSceneVoiceRow } from "../../../plugins/audio/runtime/testScene/player";
 import type { BaseSceneImport, BaseSceneObject } from "../../../engine/audio/spatial/baseScene";
 import type { AudioTestScene, Vec3 } from "../../../engine/audio/spatial/testSceneTypes";
@@ -81,7 +82,7 @@ export function occlusionText(row: TestSceneVoiceRow, on = true): string {
   if (!o) return "—";
   if (o.gain >= CLEAR_GAIN) return "Clear";
   const db = dbOf(o.gain);
-  const parts = [Number.isFinite(db) ? `${db.toFixed(1).replace("-", "−")} dB` : "silent"];
+  const parts = [Number.isFinite(db) ? formatDb(db, NO_FLOOR) : "silent"];
   if (o.cutoffHz !== null && o.cutoffHz < 20000) parts.push(`low-pass ${hz(o.cutoffHz)}`);
   if (o.material) parts.push(o.material);
   return parts.join(" · ");

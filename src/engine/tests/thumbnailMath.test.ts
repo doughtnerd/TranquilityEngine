@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { draggedOrbit, frameView, MAX_PITCH, moveOrbit, orbitOf, orbitPosition, seededRandom, previewPixels, wheeledOrbit } from "../render/thumbnailMath";
+import { draggedOrbit, frameView, MAX_PITCH, moveOrbit, orbitOf, orbitPosition, previewPixels, wheeledOrbit } from "../render/thumbnailMath";
 
 describe("thumbnail framing (ADR 0061)", () => {
   it("looks at the bounds' centre from the given direction, far enough to fit them", () => {
@@ -23,16 +23,6 @@ describe("thumbnail framing (ADR 0061)", () => {
     expect(dist(big.position, big.target)).toBeCloseTo(dist(small.position, small.target) * 10, 5);
     const point = frameView({ min: [2, 2, 2], max: [2, 2, 2] }, 30, [0, 1, 0]);
     expect(Number.isFinite(point.position[1])).toBe(true);
-  });
-});
-
-describe("seeded random", () => {
-  it("repeats for a seed, differs between seeds, and stays in [0, 1)", () => {
-    const a = seededRandom(1), b = seededRandom(1), c = seededRandom(2);
-    const xs = Array.from({ length: 50 }, () => a());
-    expect(Array.from({ length: 50 }, () => b())).toEqual(xs);
-    expect(c()).not.toBe(xs[0]);
-    expect(xs.every((x) => x >= 0 && x < 1)).toBe(true);
   });
 });
 

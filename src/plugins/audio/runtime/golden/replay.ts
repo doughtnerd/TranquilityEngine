@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { hexToBytes } from "../../../../engine/core/hash";
 import { createLoopbackHost, LOOPBACK_PRESET, type LoopbackHost, type LoopbackStreamPort } from "../testing";
 import { Kind, STREAM_CHUNK_FIXED_END, writeBatchHeader, writeClipBegin, writeClipChunk, writeEnvelope, writeStreamChunk } from "../wire.generated";
 import type { CorePreset } from "../worklet/coreDriver";
@@ -258,8 +259,12 @@ export function presetOf(fixture: Pick<Fixture, "preset">): CorePreset {
   return { ...LOOPBACK_PRESET, ...fixture.preset };
 }
 
-/** Hex to bytes. */
-export const fromHex = (hex: string): Uint8Array => Uint8Array.from(hex.match(/../g) ?? [], (b) => parseInt(b, 16));
+/** A fixture's hex as bytes; a fixture holding something else is broken, and says so. */
+export function fromHex(hex: string): Uint8Array {
+  const bytes = hexToBytes(hex);
+  if (!bytes) throw new Error(`A golden fixture holds data that isn't hex: "${hex.slice(0, 40)}".`);
+  return bytes;
+}
 
 /** Concatenates rendered parts. */
 export function concat(parts: readonly Float32Array[]): Float32Array {

@@ -10,7 +10,7 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { InfoTip } from "../../../editor/ui/InfoTip";
 import { isLabelled, parameterKind } from "../../../engine/audio/parameters";
 import { Checkbox } from "../../components/Checkbox";
-import { formatDb } from "../../components/faderModel";
+import { formatDb } from "../../../engine/audio/dbText";
 import { GainLanes } from "../../components/GainLanes";
 import { Icon } from "../../components/Icon";
 import { ParameterRow } from "../../components/ParameterRow";
@@ -32,7 +32,7 @@ export function GainLanesPanel(props: { session: MixerSession }) {
   if (kindOf(p, name) === "vca") {
     return (
       <MixFrame session={session} label="Gain lanes">
-        <p class="mx-note">{name} is a VCA: it adds {formatDb(p.vcas.find((v) => v.name === name)!.volumeDb)} dB to its members. Select a bus to see its lanes.</p>
+        <p class="mx-note">{name} is a VCA: it adds {formatDb(p.vcas.find((v) => v.name === name)!.volumeDb)} to its members. Select a bus to see its lanes.</p>
       </MixFrame>
     );
   }

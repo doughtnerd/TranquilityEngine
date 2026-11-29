@@ -5,6 +5,7 @@
 // Bitrates are nominal: Vorbis by libvorbis's quality table (44.1 kHz stereo; mono ≈ 0.6 of it, lower rates in
 // proportion), Opus 16 + 112 × quality kb/s per stereo pair (§2), PCM 16-bit, ADPCM the core's block layout (1,024 frames
 // per channel in 516 bytes). A sound shipped as its source ships its own bytes.
+import { formatBytes } from "../../engine/core/byteSize";
 import type { LoadMode, ResolvedEncoding, ShippedCodec } from "../../engine/audio/encoding/types";
 import type { PackCodec } from "../../engine/audio/packaging/format";
 
@@ -94,14 +95,6 @@ export function estimateShipped(facts: SourceFacts, codec: ShippedCodec | "sourc
   }
   const prefetch = Math.round((settings.prefetchMs / 1000) * rate);
   return { codec: shipped, rate, channels, frames, bytes, memoryBytes: runtimeMemory(settings.load, shipped, frames, channels, bytes, prefetch), exact: shipped === "source" };
-}
-
-/** Bytes as "1.2 MB", "340 KB", "812 B". */
-export function formatBytes(bytes: number): string {
-  if (!Number.isFinite(bytes)) return "—";
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(bytes >= 100 * 1024 * 1024 ? 0 : 1)} MB`;
-  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
-  return `${Math.round(bytes)} B`;
 }
 
 /** A figure for display: exact, or marked "≈". */

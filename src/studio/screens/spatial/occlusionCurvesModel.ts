@@ -6,6 +6,7 @@
 //
 // Pure: no DOM, no signals.
 import type { CurveEditorResult, CurveEditorSpec, CurveLane } from "../../../editor/ui/curves/curveEditorModel";
+import { formatDb } from "../../../engine/audio/dbText";
 import { OCCLUSION_CURVE_LIMITS, occlusionCutoffHz, occlusionVolumeDb, type OcclusionCurves } from "../../../engine/audio/occlusionCurves";
 import type { OccluderMaterial } from "../../../engine/audio/occlusionMaterials";
 import type { AudioProject } from "../../../engine/audio/project/types";
@@ -57,7 +58,7 @@ export function occlusionFromResult(result: CurveEditorResult): OcclusionCurves 
 }
 
 const hzText = (hz: number) => (hz >= 20000 ? "no low-pass" : `low-pass ${hz >= 1000 ? `${(hz / 1000).toFixed(1)} kHz` : `${Math.round(hz)} Hz`}`);
-const dbText = (db: number) => `${db.toFixed(Number.isInteger(Math.round(db * 10) / 10) ? 0 : 1).replace("-", "−")} dB`;
+const dbText = (db: number) => formatDb(db, { trim: true });
 
 /**
  * "−9 dB · low-pass 1.2 kHz": what a fully blocked path sounds like. With curves, their values at Blocked 1 (a property

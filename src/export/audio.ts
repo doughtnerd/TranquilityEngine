@@ -23,12 +23,14 @@
 // ships as Vorbis (D56); ADPCM has no loose container (D56, this module's choice): a loose sound set to ADPCM, or a
 // packaged `stream` one, ships as Vorbis with a note; inside a package ADPCM entries carry their facts in the TOC.
 import { shippedCodec } from "../engine/audio/encoding/defaults";
+import { sha256Hex } from "../engine/core/hash";
 import { defaultEncodingConfig, parseSidecarEncoding } from "../engine/audio/encoding/format";
 import { originLabel, resolveEncoding, type EncodingFile, type EncodingSubject } from "../engine/audio/encoding/resolve";
 import { ENCODING_KEYS, type EncodingConfig, type EncodingKey, type EncodingResolution, type LoadMode, type ResolvedEncoding, type ShippedCodec } from "../engine/audio/encoding/types";
 import { PACK_EXTENSION, writeAudioPack, type PackCodec, type PackInput } from "../engine/audio/packaging/format";
 import { audioDependencies, packageContents, shipsOn, type PackageDef } from "../engine/audio/packaging/definitions";
 import { parseAudioProject } from "../engine/audio/project/format";
+import { isAudioPath } from "../engine/audio/audioFiles";
 import { AUDIO_PROJECT_FILE } from "../engine/audio/project/types";
 import { isDerivedSamplePath } from "../engine/audio/sample/format";
 import { parseImportSettings, sidecarPath, type ImportPlatform } from "../engine/scene/importSettings";
@@ -41,8 +43,6 @@ import { lineTableFiles } from "./lines";
 import { buildLanguages, localisedRoots, type BuildLanguages } from "./strings";
 import { copiedPath, type WebBuildPlan } from "./webBuild";
 
-/** Audio files a build converts, by extension (the decoder's formats). */
-export const AUDIO_FILE = /\.(wav|wave|flac|aif|aiff|aifc|mp3|ogg|oga|opus|m4a|aac)$/i;
 /** Where converted sounds are cached, relative to the project folder (ADR 0351 §5). */
 export const AUDIO_CACHE_DIR = ".myco/cache/audio";
 /** Where packages go in the build. */
@@ -157,7 +157,7 @@ function placeCodec(codec: ShippedCodec | "source", load: LoadMode, packaged: bo
 /** Plans the audio of a build (see the file header). Pure. */
 export function planAudio(input: AudioPlanInput): AudioPlan {
   const problems: string[] = [];
-  const audioFiles = input.files.filter((p) => AUDIO_FILE.test(p)).sort();
+  const audioFiles = input.files.filter(isAudioPath).sort();
   const packages: PlannedPackage[] = [];
   for (const def of input.packages) {
     if (!shipsOn(def, input.platform)) continue;
@@ -168,7 +168,7 @@ export function planAudio(input: AudioPlanInput): AudioPlan {
     ];
     problems.push(...lines);
     const loc = input.localisation;
-    const sounds = c.paths.filter((p) => AUDIO_FILE.test(p) && !(loc?.isLocalised(p) ?? false));
+    const sounds = c.paths.filter((p) => isAudioPath(p) && !(loc?.isLocalised(p) ?? false));
     let parts: Record<string, string[]> | null = null;
     if (loc) {
       // ADR 0354 §6: what the contents bring into each language (a variant through the chain, a line table's files),
@@ -186,7 +186,7 @@ export function planAudio(input: AudioPlanInput): AudioPlan {
         if (!touched) break;
         const queue = [...found];
         while (queue.length) for (const d of input.dependencies(queue.pop()!)) if (known.has(d) && !found.has(d)) (found.add(d), queue.push(d));
-        (parts ??= {})[code] = [...found].filter((p) => AUDIO_FILE.test(p)).sort();
+        (parts ??= {})[code] = [...found].filter(isAudioPath).sort();
       }
     }
     packages.push({ def, sounds, parts, problems: lines });
@@ -237,8 +237,6 @@ export interface AudioCacheStore {
 /** A store that keeps nothing (every lookup misses). */
 export const NO_AUDIO_CACHE: AudioCacheStore = { read: async () => null, write: async () => undefined };
 
-const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
-
 /**
  * The cache key of converting `input` (the source's or the render's bytes) with `settings` (the resolved settings and
  * what they ship as): SHA-256 of the encoder's version, the settings as canonical JSON and the bytes, 64 hex digits.
@@ -249,7 +247,7 @@ export async function audioCacheKey(input: Uint8Array, settings: ResolvedEncodin
   const all = new Uint8Array(head.length + input.length);
   all.set(head, 0);
   all.set(input, head.length);
-  return hex(await crypto.subtle.digest("SHA-256", all));
+  return sha256Hex(all);
 }
 
 /** A converted sound's facts, cached beside its bytes as `<key>.json`. */
@@ -425,7 +423,7 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
   const parsed = audioJson === undefined ? null : parseAudioProject(audioJson);
   const config = parsed?.project.encoding ?? defaultEncodingConfig();
   const packageDefs = parsed?.project.packages ?? [];
-  const audioFiles = files.filter((p) => AUDIO_FILE.test(p));
+  const audioFiles = files.filter(isAudioPath);
   if (audioFiles.length === 0 && packageDefs.length === 0) return { plan: build, report: null };
 
   // Every JSON a sidecar, playlist or derived sample might need, read up front so the planner stays synchronous: the
@@ -448,7 +446,7 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
   const owners = new Map<string, EncodingSubject & { ambisonic: boolean }>();
   const renderPath = (source: string, name: string) => (name.includes("/") ? name : `${source.slice(0, source.lastIndexOf("/") + 1)}${name}`);
   for (const p of files) {
-    if (AUDIO_FILE.test(p)) {
+    if (isAudioPath(p)) {
       const raw = json.get(sidecarPath(p));
       const name = isRecord(raw) && isRecord(raw.sample) && typeof raw.sample.source === "string" ? raw.sample.source : "";
       const f = facts(p);
@@ -460,10 +458,10 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
       const name = isRecord(raw.sample) && typeof raw.sample.source === "string" ? raw.sample.source : "";
       if (!name) continue;
       const own = parseSidecarEncoding(raw.encoding, `${p}: encoding`, []);
-      const sf = AUDIO_FILE.test(source) ? facts(source) : null;
+      const sf = isAudioPath(source) ? facts(source) : null;
       owners.set(renderPath(source || p, name), {
         path: p, encoding: own,
-        source: AUDIO_FILE.test(source) ? { path: source, encoding: sf?.encoding ?? null, legacyStream: sf?.legacyStream ?? false } : null,
+        source: isAudioPath(source) ? { path: source, encoding: sf?.encoding ?? null, legacyStream: sf?.legacyStream ?? false } : null,
         ambisonic: sf?.ambisonic ?? false,
       });
     }

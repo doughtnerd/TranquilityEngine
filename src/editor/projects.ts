@@ -5,6 +5,7 @@
 // A project's own scripts (`scripts/**/*.ts`, ADR 0030) are read here and loaded by the session
 // (scriptLoader.ts). No game code is compiled into the editor.
 import { fnv1a } from "../engine/core/hash";
+import { mimeOf } from "../engine/core/mimeTypes";
 import { folderOf } from "./projectPath";
 import { isScenePath } from "../engine/scene/scenePath";
 import { Assets, type AssetSource, type ProjectSettingsInput } from "../engine";
@@ -126,18 +127,10 @@ export function jsonFiles(project: EditorProject): Map<string, string> {
   return out;
 }
 
-const MIME: Record<string, string> = {
-  png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
-  mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", flac: "audio/flac", m4a: "audio/mp4",
-  obj: "model/obj", mtl: "model/mtl", fbx: "application/octet-stream", gltf: "model/gltf+json", glb: "model/gltf-binary", ktx2: "image/ktx2",
-  hdr: "application/octet-stream", exr: "application/octet-stream", cube: "text/plain", env: "application/octet-stream", dds: "application/octet-stream", bin: "application/octet-stream",
-  woff2: "font/woff2", woff: "font/woff", ttf: "font/ttf", otf: "font/otf",
-};
-
 
 /** An object URL serving a binary asset's bytes. */
 const blobUrl = (path: string, bytes: Uint8Array) =>
-  URL.createObjectURL(new Blob([bytes as BlobPart], { type: MIME[path.split(".").pop()!.toLowerCase()] ?? "application/octet-stream" }));
+  URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeOf(path) ?? "application/octet-stream" }));
 
 const textBytes = (text: string) => new TextEncoder().encode(text).length;
 

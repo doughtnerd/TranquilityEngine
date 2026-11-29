@@ -98,6 +98,26 @@ describe("decal volumes on Babylon (ADR 0395)", () => {
     });
   }
 
+  it("shares one material per look between batches and frees it with the last one (ADR 0492)", () => {
+    const scene = sceneOf();
+    const decals = new BabylonDecals({ scene, materials: new BabylonMaterialLibrary(scene), warnOnce: () => {} });
+    const look = { material: "", texture: "", blend: "multiply" } as const;
+    const a = decals.createBatch("a", look);
+    const b = decals.createBatch("b", look);
+    const other = decals.createBatch("c", { ...look, blend: "alpha" });
+    for (const batch of [a, b, other]) batch.setInstances(1, IDENTITY, new Float32Array([1, 1, 1, 1]), new Float32Array([1, 1, 0, 0]), new Float32Array([0.5, 0]));
+    const [ma, mb, mc] = ["decals:a", "decals:b", "decals:c"].map((n) => scene.meshes.find((x) => x.name === n)!.material!);
+    expect(ma).toBe(mb);
+    expect(ma).not.toBe(mc);
+    expect(ma!.name).toBe("decal:plain:multiply");
+    a.dispose();
+    expect(scene.materials).toContain(mb);
+    b.dispose();
+    expect(scene.materials).not.toContain(mb);
+    expect(scene.materials).toContain(mc);
+    decals.dispose();
+  });
+
   it("is ready with a camera and no scene depth yet, so it never holds a World's first frames (found in e2e)", () => {
     const scene = sceneOf();
     new FreeCamera("view", Vector3.Zero(), scene);

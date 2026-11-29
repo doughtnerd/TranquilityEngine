@@ -2,6 +2,7 @@
 // (`*.sample.json`) by folder, the search's flat list with paths, the meta line and the file chip of a row, deleting a
 // folder by moving what's in it up, and the playlists that use a sample ("Used by", the Delete prompt). Pure: the view
 // passes the project's paths and parsed files.
+import { naturalOrder } from "../../../engine/core/naturalOrder";
 import { isDerivedSamplePath } from "../../../engine/audio/sample/format";
 import { meterParts } from "../../../engine/audio/meter";
 import type { DerivedSampleAsset, SampleEdits, SampleKind } from "../../../engine/audio/sample/types";
@@ -9,16 +10,9 @@ import { parsePlaylist } from "../../../engine/audio/playlist/format";
 import { referencedPaths } from "../../../engine/audio/playlist/references";
 import { isSidecarPath } from "../../../engine/scene/importSettings";
 import { contentFolders } from "../../components/projectFolders";
-import { isAudioPath } from "./importPlan";
-
-/** True for a flattened render (`<stem>.flat<n>.wav`, ADR 0342 Flatten): a source version of its sample, not a sample. */
-export const isFlatRender = (path: string): boolean => /\.flat\d+\.wav$/i.test(path);
-
-/**
- * True for a file the Samples panel lists: an audio file or a derived sample. A flattened render isn't one: the version
- * menu lists it under its sample (E-06).
- */
-export const isSamplePath = (p: string): boolean => !isSidecarPath(p.toLowerCase()) && !isFlatRender(p) && (isAudioPath(p) || isDerivedSamplePath(p));
+// A file the Samples panel lists is a sample (`isSamplePath`, ADR 0479); a flattened render is listed under its sample (E-06).
+import { isSamplePath } from "../../../engine/audio/audioFiles";
+import { secondsText } from "../../../engine/core/timeText";
 
 /**
  * The folders the Samples tree and its folder pickers (Move to…, Import's Into folder, Fork's and Save snippet's
@@ -45,7 +39,6 @@ export interface LibraryFolder {
  * in), sorted by name; samples sorted naturally.
  */
 export function libraryTree(files: readonly string[], folders: readonly string[]): LibraryFolder {
-  const natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
   // By name without the extension, so a fork ("door_fork") sorts after what it came from ("door.wav").
   const stem = (p: string) => (isDerivedSamplePath(p) ? sampleName(p) : nameOf(p).replace(/\.[^.]+$/, ""));
   const samples = files.filter(isSamplePath);
@@ -60,8 +53,8 @@ export function libraryTree(files: readonly string[], folders: readonly string[]
   const make = (path: string): LibraryFolder => ({
     path,
     name: path === "" ? "" : nameOf(path),
-    folders: [...keep].filter((f) => folderOf(f) === path).sort(natural.compare).map(make),
-    samples: samples.filter((s) => folderOf(s) === path).sort((a, b) => natural.compare(stem(a), stem(b)) || natural.compare(nameOf(a), nameOf(b))),
+    folders: [...keep].filter((f) => folderOf(f) === path).sort(naturalOrder).map(make),
+    samples: samples.filter((s) => folderOf(s) === path).sort((a, b) => naturalOrder(stem(a), stem(b)) || naturalOrder(nameOf(a), nameOf(b))),
   });
   return make("");
 }
@@ -80,10 +73,9 @@ const KIND_NAMES: Readonly<Record<SampleKind, string>> = { oneshot: "One-shot", 
 
 /** Seconds as a short length: "340 ms", "2.6 s", "1:12". */
 export function shortLength(seconds: number): string {
-  if (seconds < 1) return `${Math.round(seconds * 1000)} ms`;
-  if (seconds < 60) return `${Math.round(seconds * 10) / 10} s`;
-  const m = Math.floor(seconds / 60);
-  return `${m}:${String(Math.round(seconds - m * 60)).padStart(2, "0")}`;
+  const ms = Math.round(Math.abs(seconds) * 1000);
+  if (ms < 1000) return `${seconds < 0 && ms > 0 ? "−" : ""}${ms} ms`;
+  return secondsText(seconds, { decimals: 1, trim: true });
 }
 
 /** A row's meta line: "One-shot · 0.34 s", "Music · 12 bars", "Snippet · 0.8 s", "Fork of brake_skid.wav". */

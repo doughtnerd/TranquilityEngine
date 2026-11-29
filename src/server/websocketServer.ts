@@ -25,7 +25,7 @@
  * The `webrtc` option: `false`, or `{ udpPort, publicIp, bindAddress, iceServers, maxDatagramBytes,
  * connectTimeoutMs }` (`NodeWebRtcOptions`).
  */
-import { createServer, type IncomingMessage, type Server } from "node:http";
+import type { IncomingMessage, Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import type { Duplex } from "node:stream";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
@@ -33,6 +33,7 @@ import { parseListenAddress } from "../engine/net/listenTarget";
 import { registerTransport } from "../engine/net/Transport";
 import { hostCandidateRewriter, type PeerConnectionConstructor } from "../engine/net/transport/datagramLane";
 import { frameBytesLimit, RTC_QUERY, rtcSetupParts, WebSocketTransport, type RtcSetup, type WebRtcOptions } from "../engine/net/transport/websocket";
+import { localWsUrl, refuseUpgrade, upgradeOnlyServer, upgradePath } from "./httpUpgrade";
 
 /** The Node server's `webrtc` transport option (ADR 0333), when it isn't `false`. */
 export interface NodeWebRtcOptions extends WebRtcOptions {
@@ -106,32 +107,8 @@ const servers = new Map<string, SharedServer>();
 
 const serverKey = (host: string | undefined, port: number) => `${host ?? "*"}:${port}`;
 
-/** The path part of an upgrade request's URL, without the query. */
-function requestPath(request: IncomingMessage): string {
-  const raw = request.url ?? "/";
-  const q = raw.indexOf("?");
-  const path = q >= 0 ? raw.slice(0, q) : raw;
-  try {
-    return decodeURIComponent(path) || "/";
-  } catch {
-    return path || "/";
-  }
-}
-
-function refuse(socket: Duplex, status: number, text: string): void {
-  try {
-    socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(text)}\r\n\r\n${text}`);
-  } catch {
-    // The socket is already gone.
-  }
-  socket.destroy();
-}
-
 function openServer(host: string | undefined, port: number): SharedServer {
-  const http = createServer((_request, response) => {
-    response.writeHead(426, { "Content-Type": "text/plain" }); // a plain HTTP request: this port only speaks WebSocket
-    response.end("Upgrade Required");
-  });
+  const http = upgradeOnlyServer();
   const shared: SharedServer = {
     http,
     keys: new Set([serverKey(host, port)]),
@@ -158,11 +135,11 @@ function openServer(host: string | undefined, port: number): SharedServer {
     },
   );
   http.on("upgrade", (request: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const path = requestPath(request);
+    const path = upgradePath(request);
     let target = shared.routes.get(path);
     // A listener at "/" alone on its port accepts every path (the behavior before ADR 0067).
     if (!target && shared.routes.size === 1) target = shared.routes.get("/");
-    if (!target) return refuse(socket, 404, "Not Found");
+    if (!target) return refuseUpgrade(socket, 404, "Not Found");
     target._upgrade(request, socket, head);
   });
   if (port !== 0) servers.set(serverKey(host, port), shared);
@@ -224,8 +201,7 @@ class NodeWebSocketTransport extends WebSocketTransport {
       throw new Error(`Can't listen on "${address}": ${(error as Error).message}`);
     }
     if (this.shared !== shared) return; // closed while binding
-    const local = info.address === "0.0.0.0" || info.address === "::" ? "localhost" : info.family === "IPv6" ? `[${info.address}]` : info.address;
-    this.bound = { host: info.address, port: info.port, path, url: `ws://${local}:${info.port}${path === "/" ? "" : encodeURI(path)}` };
+    this.bound = { host: info.address, port: info.port, path, url: localWsUrl(info, path) };
     wss.on("connection", (socket: WebSocket, request: IncomingMessage) =>
       this.accept(socket, `${request.socket.remoteAddress}:${request.socket.remotePort}`, wantsDatagramLane(request) ? this.rtcSetup("offer") : null),
     );
@@ -234,7 +210,7 @@ class NodeWebSocketTransport extends WebSocketTransport {
   /** @internal The shared server routed an upgrade request here. */
   _upgrade(request: IncomingMessage, socket: Duplex, head: Buffer): void {
     const wss = this.wss;
-    if (!wss || !this.bound) return refuse(socket, 503, "Service Unavailable");
+    if (!wss || !this.bound) return refuseUpgrade(socket, 503, "Service Unavailable");
     wss.handleUpgrade(request, socket, head, (ws) => wss.emit("connection", ws, request));
   }
 

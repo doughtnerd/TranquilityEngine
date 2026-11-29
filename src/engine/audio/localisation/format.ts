@@ -5,7 +5,7 @@
  * Pure; no plugin, no DOM.
  */
 import { cleanFolder } from "../../localisation/languages";
-import { LenientReader, type JsonRecord } from "../lenientRead";
+import { LenientReader, type JsonRecord } from "../../core/lenientRead";
 import type { AudioLocalisation } from "./types";
 
 /** Limits of the section, declared once (ADR 0306). */

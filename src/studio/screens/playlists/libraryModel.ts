@@ -1,16 +1,8 @@
 // The Playlists screen's Library (the prototype's library, PL:1353–1355, 1767–1781): the project's samples, which are
 // audio files and derived samples (`*.sample.json`, ADR 0342), grouped by folder and searched by path. Dragging one onto
 // the open playlist adds it as an entry. Pure.
+import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { sampleTitle } from "./playlistPaths";
-
-/** Audio files the engine plays (the audio asset kind's extensions). */
-export const AUDIO_EXTENSIONS = [".wav", ".ogg", ".mp3", ".flac", ".m4a"] as const;
-
-/** True for a sample: an audio file or a `*.sample.json`. */
-export function isSamplePath(path: string): boolean {
-  const lower = path.toLowerCase();
-  return lower.endsWith(".sample.json") || AUDIO_EXTENSIONS.some((x) => lower.endsWith(x));
-}
 
 export interface LibraryGroup {
   /** The folder ("" for the project root). */

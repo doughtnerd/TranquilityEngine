@@ -11,6 +11,7 @@ import type { ProjectSettingsInput } from "../engine";
 import { pickMainScene } from "../editor/projects";
 import type { PackageSource } from "../editor/packages";
 import { isProjectFile, skipsFolder } from "../engine/scene/projectFiles";
+import { MIME_TYPES } from "../engine/core/mimeTypes";
 import { usedBuiltinUI } from "../projectCode/builtinUI";
 import { isUISourcePath } from "../projectCode/uiModules";
 import { LEGACY_AUDIO_MESSAGE, hasLegacyAudio } from "../engine/audio/project/load";
@@ -27,7 +28,7 @@ import { MANIFEST_FILE, MANIFEST_FORMAT, PROJECT_DIR, modulePath, type GameManif
 import { planLocalisation, type BuildLanguages } from "./strings";
 import { planLineIndex } from "./lines";
 import { LINE_INDEX_PATH } from "../engine/audio/localisation/lines/lineIndex";
-import { DEFAULT_DEBUG_LINK, debugLinkAddress } from "../engine/debugLink/config";
+import { DEFAULT_DEBUG_LINK, debugLinkAddress, isDebugPort, MAX_DEBUG_PORT } from "../engine/debugLink/config";
 import { isGeneratorPath } from "../engine/audio/generators/format";
 import { isPlaylistPath } from "../engine/audio/playlist/format";
 
@@ -246,7 +247,7 @@ export async function planWebBuild(source: BuildSource, options: BuildOptions = 
   const listening = options.debugListen === true || options.debugLan === true || options.debugPort !== undefined || options.debugRendezvous !== undefined;
   if (options.debugLink !== undefined || listening) {
     debugLink = options.debugLink === undefined || options.debugLink === true ? DEFAULT_DEBUG_LINK : debugLinkAddress(options.debugLink);
-    if (options.debugPort !== undefined && !(Number.isInteger(options.debugPort) && options.debugPort >= 1 && options.debugPort <= 65526)) throw new ExportError(`The debug port ${options.debugPort} isn't a whole number from 1 to 65526.`);
+    if (options.debugPort !== undefined && !isDebugPort(options.debugPort)) throw new ExportError(`The debug port ${options.debugPort} isn't a whole number from 1 to ${MAX_DEBUG_PORT}.`);
     if (!debugLink) throw new ExportError(`The debug link address "${options.debugLink}" isn't a WebSocket address (ws://host:port, host:port or a port).`);
     if (options.debugRendezvous !== undefined && !isRendezvousUrl(options.debugRendezvous)) throw new ExportError(`The rendezvous address "${options.debugRendezvous}" isn't a ws:// or wss:// URL.`);
   }
@@ -395,14 +396,7 @@ import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
-const TYPES = {
-  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".mjs": "text/javascript; charset=utf-8",
-  ".json": "application/json", ".css": "text/css", ".wasm": "application/wasm", ".txt": "text/plain; charset=utf-8",
-  ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp", ".svg": "image/svg+xml", ".ico": "image/x-icon",
-  ".gltf": "model/gltf+json", ".glb": "model/gltf-binary", ".ktx2": "image/ktx2",
-  ".mp3": "audio/mpeg", ".ogg": "audio/ogg", ".wav": "audio/wav", ".flac": "audio/flac", ".m4a": "audio/mp4",
-  ".woff2": "font/woff2", ".woff": "font/woff", ".ttf": "font/ttf", ".otf": "font/otf",
-};
+const TYPES = ${JSON.stringify(MIME_TYPES)};
 const port = Number(process.argv[2] ?? process.env.PORT ?? 8080);
 
 const server = createServer(async (req, res) => {

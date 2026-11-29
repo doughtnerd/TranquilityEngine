@@ -4,6 +4,7 @@
 import type { LoopDirection, SampleEdits, SampleLoop, SampleMarker } from "../../../engine/audio/sample/types";
 import { sampleEditsFromWav } from "../../../engine/audio/sample/wavSample";
 import type { WavMetadata } from "../../../engine/audio/sample/wavChunks";
+import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
 import type { SampleEdit } from "./sampleEditing";
 
 const ok = (next: SampleEdits, label: string): SampleEdit => ({ next, label });
@@ -248,7 +249,9 @@ export function applyMerge(e: SampleEdits, rows: readonly MergeRow[], name: stri
   const ids = new Set(markers.map((m) => m.id));
   const loopIds = new Set(loops.map((l) => l.id));
   const fresh = (prefix: string, used: Set<string>) => {
-    for (let i = 1; ; i++) if (!used.has(`${prefix}${i}`)) return used.add(`${prefix}${i}`), `${prefix}${i}`;
+    const id = uniqueName(prefix, used, NUMBERED);
+    used.add(id);
+    return id;
   };
   for (const r of rows) {
     if (r.kind === "marker") {

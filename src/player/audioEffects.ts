@@ -4,6 +4,7 @@
 // module whose bytes don't match the hash the build recorded is refused (its effects pass through), as is an entry that
 // isn't shaped like one. The player imports this only when the build has entries.
 import type { PluginAudio, PluginEffectDecl } from "../engine/audio/effects/types";
+import { sha256Hex } from "../engine/core/hash";
 import type { AudioEffectsEntry } from "../export/format";
 import type { EffectPluginEngines } from "../plugins/audio/runtime/effectPlugins/engineGate";
 import type { EffectPluginPackage } from "../plugins/audio/runtime/effectPlugins/load";
@@ -32,10 +33,6 @@ function entriesOf(raw: unknown, problems: string[]): AudioEffectsEntry[] {
   return out;
 }
 
-async function sha256(bytes: Uint8Array): Promise<string> {
-  return Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", bytes as Uint8Array<ArrayBuffer>)), (b) => b.toString(16).padStart(2, "0")).join("");
-}
-
 /** The effect set of `raw` (`game.json`'s `audioEffects`): one package per plugin, its modules read through `read` and checked against their hash. */
 export function buildEffectSetOf(raw: unknown, read: ReadBuildFile, engines?: EffectPluginEngines, problems: string[] = []): EffectPluginPackage[] {
   const byPlugin = new Map<string, AudioEffectsEntry[]>();
@@ -59,7 +56,7 @@ export function buildEffectSetOf(raw: unknown, read: ReadBuildFile, engines?: Ef
       async read(path) {
         const bytes = await read(path);
         if (!bytes) return null;
-        if ((await sha256(bytes)) !== hashes.get(path)) {
+        if ((await sha256Hex(bytes)) !== hashes.get(path)) {
           console.warn(`[myco] audio: the plugin ${plugin}'s module ${path} isn't the file the build was made with (its hash differs); its effects pass audio through.`);
           return null;
         }

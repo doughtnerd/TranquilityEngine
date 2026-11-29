@@ -8,6 +8,7 @@
  * The caller says how to read and write the cache (`RenderStore`) and how to render (`renderSample` itself, or a worker
  * that runs it). Works in the browser and in Node (Web Crypto's SHA-256).
  */
+import { sha256Hex } from "../../core/hash";
 import { effectsToJson, isPluginEffectType } from "../effects/catalogue";
 import { curveToJson } from "../lenientRead";
 import { offlineEffectHost, type OfflineEffectHost } from "./offlinePlugins";
@@ -55,15 +56,13 @@ export function renderInputs(edits: SampleEdits, plugins: OfflineEffectHost | nu
   });
 }
 
-const hex = (bytes: ArrayBuffer) => Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, "0")).join("");
-
 /** The cache key of rendering `source` (the audio file's bytes) with `edits`: SHA-256, 64 hex digits. */
 export async function renderKey(source: Uint8Array, edits: SampleEdits, plugins: OfflineEffectHost | null = offlineEffectHost()): Promise<string> {
   const head = new TextEncoder().encode(`${renderInputs(edits, plugins)}\n`);
   const all = new Uint8Array(head.length + source.length);
   all.set(head, 0);
   all.set(source, head.length);
-  return hex(await crypto.subtle.digest("SHA-256", all));
+  return sha256Hex(all);
 }
 
 /** The cached render's path for `key`. */

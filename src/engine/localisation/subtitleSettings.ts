@@ -6,7 +6,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { isRecord, Reader, type JsonRecord } from "./lenient";
+import { isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
 
 /** Limits of the section, declared once (ADR 0306). */
 export const SUBTITLE_LIMITS = Object.freeze({
@@ -62,7 +62,7 @@ const HEX = /^#[0-9a-fA-F]{6}$/;
 
 /** Player settings over the defaults (`Subtitles.set` patches and stored values read through it too). */
 export function parseSubtitlePlayerSettings(raw: unknown, where: string, problems: string[], base: SubtitleSettings = defaultSubtitleSettings()): SubtitleSettings {
-  const r = new Reader(problems);
+  const r = new LenientReader(problems);
   const o = r.record(raw, where);
   if (!o) return { ...base };
   return {
@@ -77,7 +77,7 @@ export function parseSubtitlePlayerSettings(raw: unknown, where: string, problem
 /** `project.json`'s `subtitles` section, leniently. Absent: the defaults. */
 export function parseSubtitleSettings(raw: unknown, where = "subtitles"): { subtitles: SubtitleProjectSettings; problems: string[] } {
   const problems: string[] = [];
-  const r = new Reader(problems);
+  const r = new LenientReader(problems);
   const out = defaultSubtitleProjectSettings();
   if (raw === undefined || raw === null) return { subtitles: out, problems };
   if (!isRecord(raw)) {

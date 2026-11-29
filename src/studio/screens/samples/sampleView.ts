@@ -1,12 +1,14 @@
 // What the Samples timeline, Outline and readout derive from a sample block (the prototype's rules): the loop row's
 // regions (Pickup, Loop N, Link, Tail), the selection model, marker rows packed by label width, the warnings stack,
 // the Outline's groups, snapping and the region under the playhead. Times are source seconds. Pure.
-import { markColourCss } from "../../../engine/audio/markColour";
+import { naturalOrder } from "../../../engine/core/naturalOrder";
+import { markColourCss, seriesColourCss } from "../../../engine/audio/markColour";
 import type { ReservedRange } from "../../../engine/audio/sample/types";
 import type { SampleEdits, SampleLoop, SampleMarker } from "../../../engine/audio/sample/types";
 import { effectiveFormat, type TimeContext } from "../../components/timeRulerModel";
 import { closeGap, isHold, loopName, MARKER_TYPE_NAMES, refusalOf, snippets, tapeSnippet, type Snippet } from "./sampleEditing";
 import { trimOf } from "./sampleTime";
+import { secondsText } from "../../../engine/core/timeText";
 
 // --- selection -------------------------------------------------------------------------------------------------------
 
@@ -259,7 +261,6 @@ export interface OutlineGroup {
   readonly total: number;
 }
 
-const natural = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 /** Glyphs are left out when sorting names ("▪ Loop 2" before "Loop 10"). */
 const sortName = (s: string) => s.replace(/^[^\p{L}\p{N}]+/u, "");
 
@@ -296,9 +297,9 @@ export function outlineGroups(e: SampleEdits, sourceLength: number, query = ""):
     .map((g) => ({
       ...g,
       total: g.items.length,
-      items: g.items.filter((i) => q === "" || i.name.toLowerCase().includes(q)).sort((a, b) => (g.id === "loops" ? order(a) - order(b) : 0) || natural.compare(sortName(a.name), sortName(b.name))),
+      items: g.items.filter((i) => q === "" || i.name.toLowerCase().includes(q)).sort((a, b) => (g.id === "loops" ? order(a) - order(b) : 0) || naturalOrder(sortName(a.name), sortName(b.name))),
     }))
-    .sort((a, b) => natural.compare(a.title, b.title));
+    .sort((a, b) => naturalOrder(a.title, b.title));
 }
 
 const hasFixedNameType = (t: SampleMarker["type"]) => t === "exit" || t === "hit" || t === "entry";
@@ -350,19 +351,9 @@ export const MARKER_PRESETS: readonly { readonly name: string; readonly series: 
   { name: "Violet", series: 6 },
 ];
 
-/** A stored marker colour (a series index or "#rrggbb") as CSS. */
-export const colourCss = (c: number | string): string => (typeof c === "number" ? `var(--series-${c})` : c);
-
-/** A CSS colour from the picker back to what a marker stores: `var(--series-n)` → n, "#rrggbb" kept; null for anything else. */
-export function colourValue(css: string): number | string | null {
-  const series = /^var\(--series-([1-8])\)$/.exec(css.trim());
-  if (series) return Number(series[1]);
-  return /^#[0-9a-f]{6}$/i.test(css.trim()) ? css.trim().toLowerCase() : null;
-}
-
 /** A marker's colour as CSS: a note's own colour, else its type's token. */
 export function markerColour(m: Pick<SampleMarker, "type" | "color">): string {
-  return m.type === "note" && m.color !== undefined ? colourCss(m.color) : `var(${MARKER_TYPE_TOKENS[m.type]})`;
+  return m.type === "note" && m.color !== undefined ? seriesColourCss(m.color) : `var(${MARKER_TYPE_TOKENS[m.type]})`;
 }
 
 /** ADR 0362 item 4: a reserved range's colour as CSS (its own, else its theme token) and its note (absent: none). */
@@ -385,10 +376,7 @@ const MARKER_TYPE_TOKENS: Readonly<Record<SampleMarker["type"], string>> = { not
 /** A ruler label in short seconds (spec §3.14): "0", "0.3 s", "12 s"; m:ss from a minute. */
 export function shortSeconds(t: number): string {
   if (Math.abs(t) < 1e-9) return "0";
-  if (t < 60) return `${Math.round(t * 1000) / 1000} s`;
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  return `${m}:${String(Math.floor(s)).padStart(2, "0")}${s % 1 > 1e-6 ? `.${String(Math.round((s % 1) * 10))}` : ""}`;
+  return secondsText(t, { decimals: 3, trim: true, clock: { decimals: 1, trim: true } });
 }
 
 /** The glyph a loop's direction shows on the loop row: ↻ forward, ↔ ping-pong, ↺ backward. */

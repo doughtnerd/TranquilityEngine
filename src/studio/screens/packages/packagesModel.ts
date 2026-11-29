@@ -13,7 +13,7 @@ import { isDerivedSamplePath } from "../../../engine/audio/sample/format";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { ProjectFileEdit } from "../../../editor/projectFileEdits";
 import type { EditResult } from "../../../editor/sdk/editResult";
-import { AUDIO_FILE } from "../../../export/audio";
+import { isAudioPath } from "../../../engine/audio/audioFiles";
 import { isRecord, mapObjects } from "../../jsonObjects";
 
 /** What `audio.json` holds of packages. */
@@ -27,7 +27,7 @@ export type ContentKind = "sample" | "playlist" | "derived" | "other";
 export function contentKind(path: string): ContentKind {
   if (isPlaylistPath(path)) return "playlist";
   if (isDerivedSamplePath(path)) return "derived";
-  if (AUDIO_FILE.test(path)) return "sample";
+  if (isAudioPath(path)) return "sample";
   return "other";
 }
 

@@ -45,6 +45,7 @@ import {
   type ParticleNumber,
 } from "./particles";
 import { checkFormat } from "./formatHeader";
+import { formatJson } from "../core/jsonText";
 
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
@@ -811,6 +812,5 @@ function particleGraphJSON(graph: ParticleGraph): Record<string, unknown> {
 /** The graph as file text. */
 export function formatParticleGraph(graph: ParticleGraph): string {
   // Arrays of plain values (positions, vectors, curve keys) go on one line each, so files stay short and diff well.
-  const text = JSON.stringify(particleGraphJSON(graph), null, 2).replace(/\[(\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null)(?:,\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null))*\s*)\]/g, (_, items: string) => `[${items.trim().replace(/\n\s*/g, " ")}]`); // JSON strings never hold a raw newline
-  return `${text}\n`;
+  return formatJson(particleGraphJSON(graph), { inlineArrays: "scalars" });
 }

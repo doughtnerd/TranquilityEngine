@@ -5,6 +5,8 @@
  * don't pick up float32 noise.
  */
 import { Mat4, type QuatLike, type Vec3Like } from "../core/math";
+import { canonicalQuat, tidy } from "../core/tidy";
+import { tidyNumber } from "../scene/sceneFileWalk";
 
 /** @internal A Transform's local values in scene-file form: metres, a quaternion `[x, y, z, w]` (ADR 0163), scale factors. */
 export interface LocalPose {
@@ -20,17 +22,12 @@ const p = [0, 0, 0];
 const q = [0, 0, 0, 1];
 const s = [1, 1, 1];
 
-/** Round away float noise so files don't fill with 0.30000000000000004. */
-function clean(n: number): number {
-  const r = Math.round(n * 1e5) / 1e5;
-  return Object.is(r, -0) ? 0 : r;
-}
-
-/** Round a quaternion component (finer than `clean`: 1e-5 there is a 0.002-degree step). */
-function cleanUnit(n: number): number {
-  const r = Math.round(n * 1e7) / 1e7;
-  return Object.is(r, -0) ? 0 : r;
-}
+/**
+ * Positions and scales keep 5 decimals, not the file's 7 (ADR 0484): the poses come from the world's float32 matrices,
+ * whose noise shows in the 6th and 7th decimals of everyday values (float32 123.4 is 123.4000015).
+ */
+const POSE_DECIMALS = 5;
+const clean = (n: number): number => tidy(n, POSE_DECIMALS);
 
 /** @internal A matrix (16 floats, column-major) from `array` at `offset`, widened to double precision. */
 export function matrixFrom(array: ArrayLike<number>, offset = 0): Float64Array {
@@ -48,7 +45,7 @@ export function composeMatrix(position: Vec3Like, quaternion: QuatLike, scale: V
 
 /**
  * @internal Local pose of a node whose world matrix is `nodeWorld` (16 floats), given its parent's world
- * matrix (null for a node under the World root). The rotation is a quaternion with w ≥ 0.
+ * matrix (null for a node under the World root). The rotation is the canonical quaternion (`canonicalQuat`: w ≥ 0).
  */
 export function localPoseFromMatrix(parentWorld: ArrayLike<number> | null, nodeWorld: ArrayLike<number>): LocalPose {
   for (let i = 0; i < 16; i++) world[i] = nodeWorld[i];
@@ -58,10 +55,9 @@ export function localPoseFromMatrix(parentWorld: ArrayLike<number> | null, nodeW
     Mat4.multiply(local, 0, inverse, 0, world, 0);
   } else local.set(world);
   Mat4.decompose(local, 0, p, 0, q, 0, s, 0);
-  const sign = q[3] < 0 ? -1 : 1;
   return {
     position: [clean(p[0]), clean(p[1]), clean(p[2])],
-    rotation: [cleanUnit(q[0] * sign), cleanUnit(q[1] * sign), cleanUnit(q[2] * sign), cleanUnit(q[3] * sign)],
+    rotation: canonicalQuat(q.map(tidyNumber)), // a unit quaternion at the file's 7 decimals (1e-5 is a 0.002-degree step)
     scale: [clean(s[0]), clean(s[1]), clean(s[2])],
   };
 }

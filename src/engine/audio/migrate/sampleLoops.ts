@@ -20,7 +20,8 @@
  *
  * Pure: it takes the project's JSON texts and returns files to write. Internal: tooling, not the engine's public API.
  */
-import { isRecord, type JsonRecord } from "../lenientRead";
+import { isRecord, type JsonRecord } from "../../core/lenientRead";
+import { NUMBERED, uniqueName } from "../../core/uniqueName";
 import { defaultSampleEdits, derivedSampleToJson, parseSampleEdits, sampleEditsFromSidecar, sampleEditsToJson } from "../sample/format";
 import { SAMPLE_FORMAT, SAMPLE_SUFFIX, type DerivedSampleAsset, type SampleEdits, type SampleLoop } from "../sample/types";
 import type { SampleLoopRequest } from "./audioEvent1";
@@ -173,13 +174,9 @@ export class SampleLoopPlanner {
     const slash = audio.lastIndexOf("/");
     const dot = audio.lastIndexOf(".");
     const stem = dot > slash ? audio.slice(0, dot) : audio;
-    for (let n = 1; ; n++) {
-      const p = `${stem}.loop${n}${SAMPLE_SUFFIX}`;
-      if (!this.files.has(p) && !this.taken.has(p)) {
-        this.taken.add(p);
-        return p;
-      }
-    }
+    const p = uniqueName(`${stem}.loop`, (s) => this.files.has(s + SAMPLE_SUFFIX) || this.taken.has(s + SAMPLE_SUFFIX), NUMBERED) + SAMPLE_SUFFIX;
+    this.taken.add(p);
+    return p;
   }
 
   /** The files the placed loops need. */

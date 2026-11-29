@@ -35,6 +35,16 @@ export function formatHex(rgb: readonly number[], alpha = 1): string {
   return `#${byteHex(rgb[0] ?? 0)}${byteHex(rgb[1] ?? 0)}${byteHex(rgb[2] ?? 0)}${a === "ff" ? "" : a}`;
 }
 
+/**
+ * A typed or stored colour as lower-case `#rrggbb` when it is an opaque hex colour in any form `parseHex` reads
+ * (`"6AA8FF"`, `"#abc"`, `"#abcf"`, `"#6aa8ffff"`), else null (ADR 0496): for the colours kept without alpha (the
+ * Studio's picker and marks, speaker colours). A translucent colour is null rather than silently made opaque.
+ */
+export function opaqueHex(text: string): string | null {
+  const c = parseHex(text);
+  return c && c[3] === 1 ? formatHex(c) : null;
+}
+
 /** An sRGB-encoded component (0–1) as linear light (the IEC 61966-2-1 curve). */
 export function srgbToLinear(c: number): number {
   return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);

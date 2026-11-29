@@ -13,8 +13,10 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import type { Curve, CurveKey } from "../../core/curve";
-import { curveToJson, isRecord, LenientReader } from "../lenientRead";
+import { isRecord, LenientReader } from "../../core/lenientRead";
+import { curveToJson, audioCurve } from "../lenientRead";
 import { ATTENUATION_FORMAT, type Attenuation, type AttenuationAsset, type AttenuationCurves, type AttenuationPreset } from "./types";
 
 export const ATTENUATION_CURVES = ["volume", "lowpass", "reverbSend", "spread"] as const satisfies readonly (keyof AttenuationCurves)[];
@@ -70,7 +72,7 @@ export function parseAttenuation(raw: unknown, where: string, problems: string[]
         continue;
       }
       const key = name as (typeof ATTENUATION_CURVES)[number];
-      const curve = r.curve(value, `${where}.curves.${name}`);
+      const curve = audioCurve(r, value, `${where}.curves.${name}`);
       if (!curve || curve.length === 0) continue;
       const [lo, hi] = CURVE_RANGE[key];
       let clamped = false;
@@ -96,9 +98,8 @@ function withXY(k: CurveKey, x: number, y: number): CurveKey {
 /** `*.attenuation.json`, leniently. A wrong or missing `format` is a problem but the rest is still read. */
 export function parseAttenuationAsset(raw: unknown, path = "attenuation"): { attenuation: AttenuationAsset; problems: string[] } {
   const problems: string[] = [];
-  if (isRecord(raw) && raw.format !== ATTENUATION_FORMAT) {
-    problems.push(`${path}: format: expected "${ATTENUATION_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
-  }
+  const header = isRecord(raw) ? formatProblem(raw, ATTENUATION_FORMAT, path) : null;
+  if (header) problems.push(header);
   const body = parseAttenuation(raw, path, problems);
   return { attenuation: { format: ATTENUATION_FORMAT, ...body }, problems };
 }

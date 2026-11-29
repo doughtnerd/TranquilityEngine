@@ -19,6 +19,7 @@
 // must null against the reference (so native equals wasm, and both null). The replay's host, wire messages and digest are
 // `golden/replay.ts`'s.
 
+import { bytesToHex } from "../../../../engine/core/hash";
 import { createLoopbackHost, LOOPBACK_PRESET } from "../testing";
 import { Kind, readClipBegin, readClipChunk } from "../wire.generated";
 import { clipSampleBytes } from "../worklet/coreMemory";
@@ -165,7 +166,6 @@ export interface SeamFixture {
   readonly null: { readonly maxError: number; readonly exact: number };
 }
 
-const hexOf = (bytes: Uint8Array): string => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
 /**
  * Records what a core receives: call `onMessage(buffer, frame)` for every buffer handed to the shell (`CoreDriver.
@@ -181,7 +181,7 @@ export class SeamRecorder {
     const kind = peekKind(view);
     if (kind === Kind.BATCH) {
       const len = peekMessageBytes(view);
-      this.steps.push({ frame, batch: hexOf(new Uint8Array(buffer, 0, len)) });
+      this.steps.push({ frame, batch: bytesToHex(new Uint8Array(buffer, 0, len)) });
     } else if (kind === Kind.CLIP_BEGIN) {
       const b = readClipBegin(view, 0);
       const id = b.clipId;
@@ -207,7 +207,7 @@ export class SeamRecorder {
       const w = clipSampleBytes(begin.format);
       const runs: [string, number][] = [];
       for (let i = 0; i < data.length; i += w) {
-        const word = hexOf(data.subarray(i, i + w));
+        const word = bytesToHex(data.subarray(i, i + w));
         const last = runs[runs.length - 1];
         if (last && last[0] === word) last[1]++;
         else runs.push([word, 1]);

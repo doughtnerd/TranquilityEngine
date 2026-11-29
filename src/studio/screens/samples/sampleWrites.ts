@@ -5,6 +5,7 @@ import { defaultSampleEdits, derivedSampleToJson, forkSample, parseSampleEdits, 
 import { SAMPLE_FORMAT, type DerivedSampleAsset, type SampleEdits } from "../../../engine/audio/sample/types";
 import { readWavMetadata, writeWavMetadata } from "../../../engine/audio/sample/wavChunks";
 import { refreshFileSnapshots, wavEditFromSample } from "../../../engine/audio/sample/wavSample";
+import { freeFilePath } from "../../../editor/freePath";
 import { joinPath } from "../../../editor/projectPaths";
 import type { EditorProject } from "../../../editor/projects";
 import { docVersion } from "../../../editor/state";
@@ -55,11 +56,12 @@ export async function writeToFile(session: SampleSession): Promise<{ backup: str
   return { backup, cues: written.cues.length, regions: written.regions.length, loops: written.loops.length };
 }
 
-/** A free `*.sample.json` path in `folder` from a base name ("brake_skid_fork", then "brake_skid_fork 2"…). */
+/**
+ * A free `*.sample.json` path in `folder` from a base name ("brake_skid_fork", then "brake_skid_fork 2"…): taken by a
+ * file, script or folder in any letter case, as every free file path (ADR 0465, 0495).
+ */
 export function freeSamplePath(project: EditorProject, folder: string, base: string): string {
-  const taken = (p: string) => project.files.includes(p) || project.folders.includes(p);
-  const at = (n: number) => `${folder ? `${folder}/` : ""}${base}${n > 1 ? ` ${n}` : ""}.sample.json`;
-  for (let n = 1; ; n++) if (!taken(at(n))) return at(n);
+  return freeFilePath(project, folder, base, ".sample.json");
 }
 
 /** A sample's base name without its extension ("brake_skid" for `brake_skid.wav` and `brake_skid.sample.json`). */

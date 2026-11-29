@@ -21,6 +21,7 @@
  * `audio` section, so the runtime checks those when it plays the event.
  */
 
+import { formatProblem } from "../../../scene/formatHeader";
 import type { Curve } from "../../../core/curve";
 import {
   finishMusicContainer, isMusicContainer, isMusicNodeType, MUSIC_ID_PATTERN, MUSIC_NODE_TYPES, musicChildrenList, musicClips,
@@ -35,7 +36,8 @@ export { AUDIO_EVENT_FORMAT, AUDIO_EVENT_SUFFIX, isAudioEventPath } from "../../
 
 import { isLabelled, MAX_LOCAL_PARAMETERS, MAX_PARAMETERS, parseParameters, type ParameterDef } from "../../parameters";
 export { isLabelled, MAX_LOCAL_PARAMETERS, MAX_PARAMETERS, parameterDefault, parameterRange, parseParameters, type LabelledParameter, type NumericParameter, type ParameterDef } from "../../parameters";
-import { LenientReader } from "../../lenientRead";
+import { LenientReader } from "../../../core/lenientRead";
+import { audioCurve } from "../../lenientRead";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 
 // --- automation -----------------------------------------------------------------------------------------------------
@@ -271,7 +273,7 @@ const finite = (v: unknown): v is number => typeof v === "number" && Number.isFi
 const LEGACY_WHOLE = { whole: "quietly" } as const;
 const LEGACY_PAIR = { clamps: "pair" } as const;
 
-/** The shared lenient reader (`lenientRead.ts`, ADR 0469) plus this format's node budget and automation lanes. */
+/** The shared lenient reader (`core/lenientRead.ts`, ADR 0469, 0486) plus this format's node budget and automation lanes. */
 class Reader extends LenientReader {
   nodes = 0;
 
@@ -283,7 +285,7 @@ class Reader extends LenientReader {
       const w = `${where}[${i}]`;
       if (!isRecord(a) || typeof a.parameter !== "string" || a.parameter === "") return void this.problems.push(`${w}: parameter must name a parameter; dropped.`);
       if (typeof a.target !== "string" || !(EVENT_TARGETS as readonly string[]).includes(a.target)) return void this.problems.push(`${w}: target must be one of ${EVENT_TARGETS.join(", ")}; dropped.`);
-      const curve = this.curve(a.curve, `${w}.curve`, { minKeys: 1 });
+      const curve = audioCurve(this, a.curve, `${w}.curve`, { minKeys: 1 });
       if (!curve) return void this.problems.push(`${w}: the curve has no keys; dropped.`);
       out.push({ parameter: a.parameter, target: a.target as EventTarget, curve });
     });
@@ -478,7 +480,8 @@ export function parseAudioEvent(raw: unknown): { value: AudioEventAsset; problem
   const problems: string[] = [];
   const value = emptyAudioEvent();
   if (!isRecord(raw)) return { value, problems: ["an audio event must be a JSON object."] };
-  if (raw.format !== AUDIO_EVENT_FORMAT) problems.push(`format: expected "${AUDIO_EVENT_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
+  const header = formatProblem(raw, AUDIO_EVENT_FORMAT, "format");
+  if (header) problems.push(header);
   const r = new Reader(problems);
   value.bus = r.str(raw.bus, "bus", "");
   value.volume = r.num(raw.volume, "volume", 1, 0, 4);
@@ -497,7 +500,7 @@ export function parseAudioEvent(raw: unknown): { value: AudioEventAsset; problem
       if (raw.spatial.occlusion !== undefined) spatial.occlusion = r.bool(raw.spatial.occlusion, "spatial.occlusion", true);
       if (raw.spatial.dopplerLevel !== undefined) spatial.dopplerLevel = r.num(raw.spatial.dopplerLevel, "spatial.dopplerLevel", 0, 0, 5);
       if (raw.spatial.reverbSendCurve !== undefined) {
-        const curve = r.curve(raw.spatial.reverbSendCurve, "spatial.reverbSendCurve", { minKeys: 1 });
+        const curve = audioCurve(r, raw.spatial.reverbSendCurve, "spatial.reverbSendCurve", { minKeys: 1 });
         if (curve) spatial.reverbSendCurve = curve;
         else if (Array.isArray(raw.spatial.reverbSendCurve)) problems.push("spatial.reverbSendCurve: the curve has no keys; using the default.");
       }

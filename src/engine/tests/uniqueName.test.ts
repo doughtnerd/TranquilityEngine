@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { BRACKETED, DASHED, HYPHENATED, JOINED, SPACED, UNDERSCORED, uniqueName } from "../core/uniqueName";
+import { BRACKETED, DASHED, HYPHENATED, JOINED, NUMBERED, SPACED, UNDERSCORED, uniqueName } from "../core/uniqueName";
 
 describe("uniqueName", () => {
   it("keeps a free base", () => {
@@ -34,6 +34,12 @@ describe("uniqueName", () => {
     expect(uniqueName("run", ["run", "run_2"], UNDERSCORED)).toBe("run_3");
     expect(uniqueName("run_2", ["run_2"], UNDERSCORED)).toBe("run_2_2");
     expect(uniqueName("enemy-2", ["enemy-2"], HYPHENATED)).toBe("enemy-2-2");
+  });
+
+  it("always numbers from 1 with NUMBERED, even when the base is free", () => {
+    expect(uniqueName("fx", [], NUMBERED)).toBe("fx1");
+    expect(uniqueName("fx", ["fx1", "fx3"], NUMBERED)).toBe("fx2");
+    expect(uniqueName("c", (n) => n === "c1", NUMBERED)).toBe("c2");
   });
 
   it("takes any numbering", () => {

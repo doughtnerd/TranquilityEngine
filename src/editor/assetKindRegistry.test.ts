@@ -112,6 +112,10 @@ describe("core kinds", () => {
     for (const k of ["folder", "sprite", "other"]) expect(kindIcon(k)).toMatch(/^M/);
   });
 
+  it("gives every sound file the audio kind (ADR 0479)", () => {
+    for (const p of ["a.wav", "a.wave", "a.flac", "a.aif", "a.aiff", "a.aifc", "a.mp3", "a.ogg", "a.oga", "a.opus", "a.M4A", "a.aac"]) expect(assetKind(`sounds/${p}`)).toBe("audio");
+  });
+
   it("a slice opens and adds as its image does", () => {
     expect(kindOpens("images/sheet.png#walk_0")).toBe(true);
     expect(canAddToScene("images/sheet.png#walk_0")).toBe(true);

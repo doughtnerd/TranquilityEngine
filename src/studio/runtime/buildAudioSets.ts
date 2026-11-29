@@ -16,6 +16,7 @@ import type { AssetSource } from "../../engine/scene/Assets";
 import { acquireProjectContext, type ProjectContext } from "../../engine/core/projectContext";
 import { getFileSystem, isTauri, type FileSystem } from "../../engine/platform/FileSystem";
 import { extensionOf } from "../../engine/scene/projectFiles";
+import { mimeOf } from "../../engine/core/mimeTypes";
 import type { AudioManifest } from "../../export/format";
 import { audioLinkClient } from "../../plugins/audio/editor/debugLink/audioLinkClient";
 import { installAudioMedia } from "../../plugins/audio/runtime/media/mediaTable";
@@ -164,8 +165,6 @@ let mountRun = 0;
 /** The set mounted for the open take (its folder name), or null. */
 export const mountedBuildAudio = signal<string | null>(null);
 
-const SOUND_TYPES: Readonly<Record<string, string>> = { wav: "audio/wav", ogg: "audio/ogg", oga: "audio/ogg", opus: "audio/ogg", mp3: "audio/mpeg", flac: "audio/flac", m4a: "audio/mp4", aac: "audio/aac", webm: "audio/webm" };
-
 /**
  * Mount the build audio set for a take with `meta` in the open takes folder, if it has one; release any other. Resolves
  * with the set's name, or null when there is none (the replay is then silent).
@@ -198,7 +197,7 @@ export async function mountBuildAudioFor(meta: { readonly project: string; reado
         continue;
       }
       const bytes = await fs.readBinary(at);
-      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: SOUND_TYPES[extensionOf(f.path)] ?? "application/octet-stream" }));
+      const url = URL.createObjectURL(new Blob([bytes as BlobPart], { type: mimeOf(f.path) ?? "application/octet-stream" }));
       urls.push(url);
       if (f.kind === "project") values.set(f.path, url);
       else buildUrls.set(f.path, url);

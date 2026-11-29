@@ -1,6 +1,7 @@
 // Which project files the Audio Studio opens, and on which of its screens (ADR 0341, 0349). The one
 // list the editor's Open in Audio Studio action and the Studio's handoff read; add a format here when
 // the Studio learns it. Pure: no DOM, no signals, so the Studio imports it as well as the editor.
+import { AUDIO_EXTENSIONS } from "../engine/audio/audioFiles";
 
 /** The Studio's screens (ADR 0349): Author (Samples, Playlists), Mix (Mixer, Spatial), Run (Take, Profiler). */
 export type StudioScreen = "samples" | "playlists" | "mixer" | "spatial" | "take" | "profiler";
@@ -28,7 +29,7 @@ const STUDIO_FILES: readonly StudioFile[] = [
   { path: "audio.json", screen: "mixer" },
   // ADR 0409: one recording type; the Take screen opens it, and one without take data offers the Profiler.
   { suffix: ".sporesample", screen: "take" },
-  ...[".mp3", ".ogg", ".wav", ".flac", ".m4a"].map((suffix) => ({ suffix, screen: "samples" as const })),
+  ...AUDIO_EXTENSIONS.map((suffix) => ({ suffix, screen: "samples" as const })),
 ];
 
 /** The Studio screen that opens the project file at `path` (project-relative, "/"-separated), or null when the Studio doesn't open it. */

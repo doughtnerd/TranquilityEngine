@@ -3,49 +3,23 @@
 // (`peaksMip.ts`: the level whose bins are about a pixel wide). Pure: no DOM, no canvas.
 import { binAt, binSpan, pickLevel, type PeakMips } from "../../plugins/audio/editor/music/peaksMip";
 import type { TimeSpan } from "./timeRulerModel";
+import { PAGE_FOLLOW, timeToPx, timelineModel } from "./timelineView";
 
 export type { PeakMips } from "../../plugins/audio/editor/music/peaksMip";
 
 /** The narrowest view, seconds (the prototype's). */
 export const MIN_VIEW_SECONDS = 0.005;
 
-export const timeToX = (t: number, view: TimeSpan, width: number): number => ((t - view.start) / (view.end - view.start)) * width;
-export const xToTime = (x: number, view: TimeSpan, width: number): number => view.start + (x / Math.max(1, width)) * (view.end - view.start);
-
-/** `view` kept inside `[0, length]` and at least `MIN_VIEW_SECONDS` wide (a span wider than the sample is the sample). */
-export function clampView(view: TimeSpan, length: number): TimeSpan {
-  const len = Math.max(MIN_VIEW_SECONDS, length);
-  let span = Math.min(len, Math.max(MIN_VIEW_SECONDS, view.end - view.start));
-  if (!Number.isFinite(span)) span = len;
-  let start = Math.min(Math.max(0, view.start), len - span);
-  if (!Number.isFinite(start)) start = 0;
-  return { start, end: start + span };
-}
-
-/** Zoom by `factor` (>1 zooms in) keeping `anchor` (seconds) under the same pixel. */
-export function zoomAt(view: TimeSpan, factor: number, anchor: number, length: number): TimeSpan {
-  const span = (view.end - view.start) / factor;
-  const frac = (anchor - view.start) / (view.end - view.start);
-  return clampView({ start: anchor - frac * span, end: anchor - frac * span + span }, length);
-}
-
-/** Scroll by `seconds` (negative: earlier). */
-export const scrollBy = (view: TimeSpan, seconds: number, length: number): TimeSpan => clampView({ start: view.start + seconds, end: view.end + seconds }, length);
+/** The waveform's view rules: a 5 ms narrowest view, paging when the playhead leaves it (ADR 0488). */
+export const sampleTimeline = timelineModel({ minSpan: MIN_VIEW_SECONDS, follow: PAGE_FOLLOW });
 
 /** The whole sample. */
-export const fitView = (length: number): TimeSpan => clampView({ start: 0, end: length }, length);
+export const fitView = (length: number): TimeSpan => sampleTimeline.clamp({ start: 0, end: length }, length);
 
 /** A span shown with a 5 % margin each side (Zoom to selection, Z). */
 export function zoomTo(span: TimeSpan, length: number): TimeSpan {
   const w = Math.max(MIN_VIEW_SECONDS, span.end - span.start);
-  return clampView({ start: span.start - w * 0.05, end: span.end + w * 0.05 }, length);
-}
-
-/** The view moved so `t` shows (page-follow: when it leaves the view, the next page starts at it). */
-export function followTime(view: TimeSpan, t: number, length: number): TimeSpan {
-  if (t >= view.start && t <= view.end) return view;
-  const span = view.end - view.start;
-  return clampView({ start: t, end: t + span }, length);
+  return sampleTimeline.clamp({ start: span.start - w * 0.05, end: span.end + w * 0.05 }, length);
 }
 
 /** One column per pixel: the lowest and highest value (−1..1) under it, all channels merged; NaN where no audio. */
@@ -122,7 +96,7 @@ export interface WaveBand {
 /** The pixel extent of a band in the view, or null when it's off screen. A zero-length band (a hold point) is 2 px. */
 export function bandRect(band: WaveBand, view: TimeSpan, width: number): { x: number; w: number } | null {
   if (band.end < view.start || band.start > view.end) return null;
-  const x0 = Math.max(0, timeToX(band.start, view, width));
-  const x1 = Math.min(width, timeToX(band.end, view, width));
+  const x0 = Math.max(0, timeToPx(band.start, view, width));
+  const x1 = Math.min(width, timeToPx(band.end, view, width));
   return { x: x0, w: Math.max(2, x1 - x0) };
 }

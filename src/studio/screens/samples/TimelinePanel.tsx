@@ -6,6 +6,7 @@
 // baked effects drawn into it, the playing band, snippets, cut lines with Tape, Close gap), dotted guides from every
 // marker and loop edge, the zoom group with the range scrollbar, the readout strip and the warnings. Everything is
 // drawn in timeline time (closed gaps removed, `sampleTime.ts`); edits store source time. Drags are one coalesced step.
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { Fragment, type ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
 import type { ReservedRange, SampleEdits, SampleLoop, SampleMarker } from "../../../engine/audio/sample/types";
@@ -23,7 +24,8 @@ import { Icon } from "../../components/Icon";
 import { TimeRuler } from "../../components/TimeRuler";
 import { formatTime, type TimeContext } from "../../components/timeRulerModel";
 import { Waveform } from "../../components/Waveform";
-import { clampView, fitView, timeToX, waveColumns, xToTime, type WaveBand } from "../../components/waveformModel";
+import { fitView, sampleTimeline, type WaveBand, waveColumns } from "../../components/waveformModel";
+import { pxToTime, timeToPx } from "../../components/timelineView";
 import { useElementWidth } from "../../components/useElementWidth";
 import * as act from "./sampleActions";
 import {
@@ -78,7 +80,7 @@ function drag(e: PointerEvent, lane: HTMLElement, view: { start: number; end: nu
     // The pointer is already gone (a synthetic or ended press): the window listeners still follow it.
   }
   const r = lane.getBoundingClientRect();
-  const at = (ev: PointerEvent) => xToTime(ev.clientX - r.left, view, r.width);
+  const at = (ev: PointerEvent) => pxToTime(ev.clientX - r.left, view, r.width);
   const onMove = (ev: PointerEvent) => ev.pointerId === e.pointerId && move(at(ev), false);
   const onUp = (ev: PointerEvent) => {
     if (ev.pointerId !== e.pointerId) return;
@@ -167,13 +169,13 @@ function Timeline(props: { session: SampleSession }) {
   }
   const ro = session.readOnly;
   const len = editedLength(length, e.closedGaps);
-  const view = clampView(viewSpan.value ?? fitView(len), len);
+  const view = sampleTimeline.clamp(viewSpan.value ?? fitView(len), len);
   const sel = liveSelection(selection.value, e, length);
   const rate = sourceMips?.rate ?? 48000;
   const ctx: TimeContext = { rate, bpm: e.tempo?.bpm, meter: e.tempo?.meter };
   const fmt = timeFormat.value;
   const v = (t: number) => viewTime(e, t);
-  const x = (t: number) => timeToX(v(t), view, width);
+  const x = (t: number) => timeToPx(v(t), view, width);
   const pcm = e.snapToZero ? pcmNow(project, source) : null;
   /** A pointer's timeline time to a snapped source time. */
   const toSrc = (vt: number, zero = false) => {
@@ -419,7 +421,7 @@ function Timeline(props: { session: SampleSession }) {
     const startDrag = (ev: PointerEvent, part: "body" | "start" | "end") => {
       select({ kind: "marker", id: m.id });
       if (ro) return;
-      const offset = xToTime(ev.clientX - lanes.current!.getBoundingClientRect().left, view, width) - v(part === "end" ? m.end! : m.at);
+      const offset = pxToTime(ev.clientX - lanes.current!.getBoundingClientRect().left, view, width) - v(part === "end" ? m.end! : m.at);
       drag(ev, lanes.current!, view, (vt, done) => {
         const t = toSrc(vt - offset);
         const now = session.edits.peek();
@@ -490,7 +492,7 @@ function Timeline(props: { session: SampleSession }) {
       select(r.selection);
       if (r.kind !== "loop" || !r.loop || ro) return;
       const l = r.loop;
-      const g = xToTime(ev.clientX - lanes.current!.getBoundingClientRect().left, view, width) - v(l.start);
+      const g = pxToTime(ev.clientX - lanes.current!.getBoundingClientRect().left, view, width) - v(l.start);
       drag(ev, lanes.current!, view, (vt) => {
         const now = session.edits.peek();
         const cur = now.loops.find((y) => y.id === l.id);
@@ -536,7 +538,7 @@ function Timeline(props: { session: SampleSession }) {
         onDblClick={(ev) => {
           if (r.kind === "loop") return;
           const lr = lanes.current!.getBoundingClientRect();
-          act.addLoopHere(toSrc(xToTime(ev.clientX - lr.left, view, width)));
+          act.addLoopHere(toSrc(pxToTime(ev.clientX - lr.left, view, width)));
         }}
         onContextMenu={(ev) => {
           ev.preventDefault();
@@ -588,7 +590,7 @@ function Timeline(props: { session: SampleSession }) {
         const w = el.getBoundingClientRect().width;
         const near = Math.min(edgePx(ev, 8), w / 3);
         const edge = lx < near ? "start" : lx > w - near ? "end" : "body";
-        const grab = xToTime(ev.clientX - lanes.current!.getBoundingClientRect().left, view, width) - v(ta);
+        const grab = pxToTime(ev.clientX - lanes.current!.getBoundingClientRect().left, view, width) - v(ta);
         drag(ev, lanes.current!, view, (vt) => {
           const now = session.edits.peek();
           const [a, b] = trimOf(now, length);
@@ -679,7 +681,7 @@ function Timeline(props: { session: SampleSession }) {
           </Fragment>
         );
       })}
-      {razorOn.value && hoverTime.value !== null && <div class="smp-rzg" style={{ left: `${timeToX(hoverTime.value, view, width)}px` }} aria-hidden="true" />}
+      {razorOn.value && hoverTime.value !== null && <div class="smp-rzg" style={{ left: `${timeToPx(hoverTime.value, view, width)}px` }} aria-hidden="true" />}
       <FxChips chips={fxChips} />
     </>
   );
@@ -718,7 +720,7 @@ function Timeline(props: { session: SampleSession }) {
     if (playT < ta || playT > tb) return "silent";
     const c = waveColumns(shown, { start: v(playT) - 0.01, end: v(playT) + 0.01 }, 1);
     const a = Math.max(Math.abs(c.min[0] ?? 0), Math.abs(c.max[0] ?? 0));
-    return Number.isFinite(a) && a > 0.0001 ? `${(20 * Math.log10(a)).toFixed(1).replace("-", "−")} dB` : "silent";
+    return Number.isFinite(a) && a > 0.0001 ? formatDb(20 * Math.log10(a), NO_FLOOR) : "silent";
   })();
   const playScope = mine ? `${mine.plan.held && !mine.released ? "holding" : "playing"} · ${mine.plan.scope}` : scope ? `${sel.kind === "sample" ? "Trim" : (sel.kind[0].toUpperCase() + sel.kind.slice(1))} · ${formatTime(v(scope.start), fmt, ctx)} – ${formatTime(v(scope.end), fmt, ctx)}` : "—";
   const readItem = (icon: SampleIconName, name: string, value: ComponentChildren) => (
@@ -774,7 +776,7 @@ function Timeline(props: { session: SampleSession }) {
                 onDblClick={(ev) => {
                   if (ro || (ev.target as HTMLElement).closest(".smp-mp, .smp-mr")) return;
                   const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-                  const res = addMarker(e, toSrc(xToTime(ev.clientX - r.left, view, r.width)), length);
+                  const res = addMarker(e, toSrc(pxToTime(ev.clientX - r.left, view, r.width)), length);
                   if (commit(res) && "next" in res) select({ kind: "marker", id: res.next.markers.find((m) => !e.markers.some((y) => y.id === m.id))!.id });
                 }}
                 onPointerMove={(ev) => {
@@ -801,7 +803,7 @@ function Timeline(props: { session: SampleSession }) {
               <div class="smp-mrow" aria-label="Loops" onDblClick={(ev) => {
                 if (e.loops.length || ro || (ev.target as HTMLElement).closest(".smp-mr")) return;
                 const r = (ev.currentTarget as HTMLElement).getBoundingClientRect();
-                act.addLoopHere(toSrc(xToTime(ev.clientX - r.left, view, r.width)));
+                act.addLoopHere(toSrc(pxToTime(ev.clientX - r.left, view, r.width)));
               }}>
                 {loopRow}
                 {e.loops.length === 0 && <span class="smp-row-hint">No loops (optional) · double-click to add one</span>}
@@ -829,7 +831,7 @@ function Timeline(props: { session: SampleSession }) {
               onContextMenu={(ev) => {
                 if (e.cuts.length === 0 || razorOn.value) return;
                 const r = lanes.current!.getBoundingClientRect();
-                const s = snippetUnder(e, length, sourceTime(e, xToTime(ev.clientX - r.left, view, r.width)));
+                const s = snippetUnder(e, length, sourceTime(e, pxToTime(ev.clientX - r.left, view, r.width)));
                 if (!s) return;
                 ev.preventDefault();
                 select({ kind: "snippet", index: s.index });
@@ -907,7 +909,7 @@ function RangeBar(props: { view: { start: number; end: number }; length: number;
   const { view, length } = props;
   const pct = (t: number) => `${(t / length) * 100}%`;
   const span = view.end - view.start;
-  const scrollTo = (start: number) => props.onView(clampView({ start, end: start + span }, length));
+  const scrollTo = (start: number) => props.onView(sampleTimeline.clamp({ start, end: start + span }, length));
   const onKeyDown = (ev: KeyboardEvent) => {
     const to = ({ ArrowLeft: view.start - span / 10, ArrowRight: view.start + span / 10, PageUp: view.start - span, PageDown: view.start + span, Home: 0, End: length - span } as Record<string, number>)[ev.key];
     if (to === undefined) return;
@@ -919,11 +921,11 @@ function RangeBar(props: { view: { start: number; end: number }; length: number;
   const dragPart = (part: "body" | "start" | "end") => (ev: PointerEvent) => {
     ev.stopPropagation();
     const r = ref.current!.getBoundingClientRect();
-    const grab = xToTime(ev.clientX - r.left, full, r.width) - view.start;
+    const grab = pxToTime(ev.clientX - r.left, full, r.width) - view.start;
     drag(ev, ref.current!, full, (t) => {
-      if (part === "body") props.onView(clampView({ start: t - grab, end: t - grab + span }, length));
-      else if (part === "start") props.onView(clampView({ start: Math.min(t, view.end - 0.005), end: view.end }, length));
-      else props.onView(clampView({ start: view.start, end: Math.max(t, view.start + 0.005) }, length));
+      if (part === "body") props.onView(sampleTimeline.clamp({ start: t - grab, end: t - grab + span }, length));
+      else if (part === "start") props.onView(sampleTimeline.clamp({ start: Math.min(t, view.end - sampleTimeline.minSpan), end: view.end }, length));
+      else props.onView(sampleTimeline.clamp({ start: view.start, end: Math.max(t, view.start + sampleTimeline.minSpan) }, length));
     });
   };
   return (
@@ -934,7 +936,7 @@ function RangeBar(props: { view: { start: number; end: number }; length: number;
       onPointerDown={(ev) => {
         if (ev.button !== 0) return;
         const r = ref.current!.getBoundingClientRect();
-        scrollTo(xToTime(ev.clientX - r.left, full, r.width) - span / 2);
+        scrollTo(pxToTime(ev.clientX - r.left, full, r.width) - span / 2);
       }}
       onDblClick={() => props.onView(fitView(length))}
     >

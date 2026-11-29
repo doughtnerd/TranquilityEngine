@@ -14,6 +14,7 @@
  * or the selection redraws from the cache. Colours come only from theme tokens, read once per theme change.
  */
 
+import { clock } from "../../../../engine/core/timeText";
 import { theme, type ThemeTokens } from "../../../../editor/sdk";
 import {
   clampViewport,
@@ -627,9 +628,8 @@ export class TimelineCanvas {
 
 function formatTime(t: number, step: number): string {
   if (step >= 1) {
-    const m = Math.floor(t / 60);
-    const s = Math.round(t - m * 60);
-    return m > 0 ? `${m}:${String(s).padStart(2, "0")}` : `${s}s`;
+    const s = Math.round(t);
+    return Math.abs(s) >= 60 ? clock(s) : `${s}s`;
   }
   return `${(t * 1000).toFixed(step < 0.01 ? 1 : 0)}ms`;
 }

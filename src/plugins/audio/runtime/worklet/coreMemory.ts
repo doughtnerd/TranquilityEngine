@@ -5,6 +5,7 @@
 // `MEMORY_INITIAL_PAGES` pages that never grows: no region size is mirrored here. (`zoneKernelBlobBytes` sizes a wire blob
 // main builds, from the schema's generated constants; `clipChunkBytes` sizes a CLIP_CHUNK's payload.) Since ABI 6.0 the
 // core also imports `myco_ext`, the plugin effect glue (ADR 0352): every instance, the throwaway one included, binds it.
+import { bytesToHex } from "../../../../engine/core/hash";
 import type { CoreExports, CorePreset } from "./coreDriver";
 import { EffectGlue, type MycoExtImports } from "./effectGlue";
 import {
@@ -44,12 +45,6 @@ export interface CoreExpectations {
 /** @internal The schema hash and ABI major this build speaks. */
 export const EXPECTED: CoreExpectations = { schemaHash: SCHEMA_HASH, abiMajor: CORE_ABI_MAJOR };
 
-function hex(bytes: Uint8Array): string {
-  let s = "";
-  for (const b of bytes) s += b.toString(16).padStart(2, "0");
-  return s;
-}
-
 /**
  * @internal Instantiates `module` over `memory`, binding `ext` as its `myco_ext` import (ADR 0352: the plugin effect glue
  * the core calls inside its chains), and checks its ABI major, then its schema hash (both static, so before anything reads
@@ -64,7 +59,7 @@ export function openCore(module: WebAssembly.Module, memory: WebAssembly.Memory,
   }
   const abi = exports.myco_audio_abi_version();
   if (abi >> 8 !== expected.abiMajor) throw new CoreLoadError(`audio core: ABI ${abi >> 8}.${abi & 0xff} where ${expected.abiMajor}.x was expected`);
-  const schema = hex(new Uint8Array(memory.buffer, exports.myco_audio_schema_hash(), 16));
+  const schema = bytesToHex(new Uint8Array(memory.buffer, exports.myco_audio_schema_hash(), 16));
   if (schema !== expected.schemaHash) throw new CoreLoadError(`audio core: wire schema ${schema} where ${expected.schemaHash} was expected`);
   return exports;
 }

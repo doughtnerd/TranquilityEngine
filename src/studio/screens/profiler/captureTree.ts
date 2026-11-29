@@ -4,6 +4,9 @@
 // `recordings/`. Pure.
 
 import { contentFolders } from "../../components/projectFolders";
+import { naturalOrder } from "../../../engine/core/naturalOrder";
+import { secondsText } from "../../../engine/core/timeText";
+import { uniqueName, type Numbering } from "../../../engine/core/uniqueName";
 
 /** ADR 0409: the one recording file type, for takes and captures alike (the header's take flag tells them apart). */
 export const RECORDING_SUFFIX = ".sporesample";
@@ -71,11 +74,11 @@ export function captureTree(files: readonly string[], folders: readonly string[]
   for (const folder of folders) dirOf(folder);
   for (const path of files) if (isCapturePath(path)) dirOf(folderOf(path)).files.push(path);
   const build = (d: Dir, prefix: string): CaptureNode[] => [
-    ...[...d.dirs.entries()].sort(([a], [b]) => a.localeCompare(b)).map(([name, sub]): CaptureNode => {
+    ...[...d.dirs.entries()].sort(([a], [b]) => naturalOrder(a, b)).map(([name, sub]): CaptureNode => {
       const path = prefix ? `${prefix}/${name}` : name;
       return { kind: "folder", path, name, children: build(sub, path) };
     }),
-    ...d.files.sort((a, b) => nameOf(a).localeCompare(nameOf(b))).map((path): CaptureNode => ({ kind: "file", path, name: nameOf(path), take: isTakePath(path) })),
+    ...d.files.sort((a, b) => naturalOrder(nameOf(a), nameOf(b))).map((path): CaptureNode => ({ kind: "file", path, name: nameOf(path), take: isTakePath(path) })),
   ];
   return build(root, "");
 }
@@ -83,7 +86,7 @@ export function captureTree(files: readonly string[], folders: readonly string[]
 /** The capture files whose path contains every word of `query` (case-insensitive), by path. */
 export function searchCaptures(files: readonly string[], query: string): string[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return files.filter((p) => isCapturePath(p) && words.every((w) => p.toLowerCase().includes(w))).sort((a, b) => a.localeCompare(b));
+  return files.filter((p) => isCapturePath(p) && words.every((w) => p.toLowerCase().includes(w))).sort(naturalOrder);
 }
 
 /** Every folder path of the tree (to open them all at the start). */
@@ -139,9 +142,7 @@ export const folderTrail = (path: string): string => folderOf(path).split("/").f
 /** A duration as the trees show it: "32.0 s" under a minute, else "1:05". */
 export function durationText(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "";
-  if (seconds < 60) return `${seconds.toFixed(1)} s`;
-  const whole = Math.round(seconds);
-  return `${Math.floor(whole / 60)}:${String(whole % 60).padStart(2, "0")}`;
+  return secondsText(seconds, { decimals: 1 });
 }
 
 /** A tree row's meta: its duration, and while searching its folders first ("HoverBike › Canyon · 41.0 s"). */
@@ -149,13 +150,13 @@ export function rowMeta(path: string, duration: number | null, searching: boolea
   return [searching ? folderTrail(path) || "Top level" : "", duration === null ? "" : durationText(duration)].filter(Boolean).join(" · ");
 }
 
-/** The first free `recordings/<stem>_NN.sporesample` (01, 02…) in `files`. */
+/** `capture_01`, `capture_02`…: a capture's file name, always numbered (ADR 0495). */
+const TWO_DIGITS: Numbering = { format: (stem, n) => `${stem}_${String(n).padStart(2, "0")}`, first: 1, always: true };
+
+/** The first free `recordings/<stem>_NN.sporesample` (01, 02…) in `files`, in any letter case. */
 export function nextCapturePath(files: readonly string[], stem = "capture", folder = CAPTURES_FOLDER): string {
   const taken = new Set(files.map((f) => f.toLowerCase()));
-  for (let n = 1; ; n++) {
-    const path = `${folder}/${stem}_${String(n).padStart(2, "0")}.sporesample`;
-    if (!taken.has(path.toLowerCase())) return path;
-  }
+  return `${uniqueName(`${folder}/${stem}`, (p) => taken.has(`${p}.sporesample`.toLowerCase()), TWO_DIGITS)}.sporesample`;
 }
 
 /** Why `name` can't be imported into the captures folder (a take goes to the Take screen's Takes), or null. */

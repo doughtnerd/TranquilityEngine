@@ -3,15 +3,13 @@
 // bytes, as the build has them. A replay in the Studio then plays what the game plays, with no project.
 //
 // Loaded only through the audio topic (`topic.ts`), so release exports hold none of it.
+import { isAudioPath } from "../../../../engine/audio/audioFiles";
 import { Assets, fetchAssetBytes } from "../../../../engine/scene/Assets";
 import { extensionOf } from "../../../../engine/scene/projectFiles";
 import { captureProject } from "../capture/capture";
 import { audioTextHash, currentAudioHash } from "../capture/take";
 import { buildUrl, installedAudio, mediaEntry } from "../media/mediaTable";
 import type { BuildAudioFile, BuildAudioIndex, BuildFileParams } from "./schema";
-
-/** The extensions of sound files a build may serve loose (converted sounds keep their project path). */
-const SOUND_EXTENSIONS: ReadonlySet<string> = new Set(["wav", "ogg", "oga", "opus", "mp3", "flac", "m4a", "aac", "webm", "caf"]);
 
 /** What a build reads its audio through; the real one is the engine's `Assets`, media table and `fetch`. */
 export interface BuildAudioHost {
@@ -58,7 +56,8 @@ export function buildAudioIndex(host: BuildAudioHost = runningBuildAudio): Build
     if (ext === "json") {
       const value = host.json(path);
       if (value !== undefined) files.push({ kind: "project", path, hash: audioTextHash(jsonText(value)) });
-    } else if (SOUND_EXTENSIONS.has(ext)) {
+    } else if (isAudioPath(path)) {
+      // a sound file (converted sounds keep their project path)
       const entry = manifest?.media?.[path] ?? mediaEntry(path);
       if (entry?.url) builds.add(entry.url); // a packaged stream sound: its media ships loose at a build path
       else if (!(entry?.package || entry?.packages?.length)) files.push({ kind: "project", path, hash: null }); // loose at its own path

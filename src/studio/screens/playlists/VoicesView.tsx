@@ -8,7 +8,8 @@
 import type { PlaylistType } from "../../../engine/audio/playlist/types";
 import { Icon, type IconName } from "../../components/Icon";
 import { TypeBadge } from "../../components/TypeBadge";
-import { dbText, secondsText } from "./entryRowModel";
+import { formatDb } from "../../../engine/audio/dbText";
+import { secondsText } from "./entryRowModel";
 import type { PreviewCard } from "./liveModel";
 import { sampleTitle } from "./playlistPaths";
 import { aliveAt, REFUSAL_TEXT, type LogRow, type VoiceStatus } from "./voiceLog";
@@ -47,7 +48,8 @@ export interface PlaysNowProps {
   readonly blocked?: string;
 }
 
-const db = (v: number) => (v <= -119 ? "−∞ dB" : dbText(v));
+/** A voice's live gain or a card's summed gain; the voice log writes silence as −120 dB. */
+const db = (v: number) => formatDb(v, { trim: true, floor: -120 });
 
 export function PlaysNowView(props: PlaysNowProps) {
   return (

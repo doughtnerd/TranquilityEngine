@@ -5,7 +5,7 @@ import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useState } from "preact/hooks";
 import { expect, userEvent, within } from "storybook/test";
 import { Fader } from "./Fader";
-import { formatDb } from "./faderModel";
+import { formatDb } from "../../engine/audio/dbText";
 import { Meter } from "./Meter";
 
 function Demo(props: { orientation?: "horizontal" | "vertical"; start?: number; ghost?: number; base?: number; disabled?: boolean; meter?: boolean }) {
@@ -18,8 +18,8 @@ function Demo(props: { orientation?: "horizontal" | "vertical"; start?: number; 
         orientation={props.orientation}
         value={db}
         ghostDb={props.ghost != null ? db + props.ghost : null}
-        ghostTitle={props.ghost != null ? `With VCAs: ${formatDb(db + props.ghost)} dB` : undefined}
-        ghosts={props.base != null ? [{ kind: "base", db: props.base, title: `Base level: ${formatDb(props.base)} dB` }] : undefined}
+        ghostTitle={props.ghost != null ? `With VCAs: ${formatDb(db + props.ghost)}` : undefined}
+        ghosts={props.base != null ? [{ kind: "base", db: props.base, title: `Base level: ${formatDb(props.base)}` }] : undefined}
         disabled={props.disabled}
         title={props.disabled ? "Automated by threat" : undefined}
         onValue={(v, drag) => {
@@ -29,7 +29,7 @@ function Demo(props: { orientation?: "horizontal" | "vertical"; start?: number; 
       >
         {props.meter && <Meter label="SFX meter" orientation={props.orientation === "vertical" ? "vertical" : "horizontal"} peakDb={db - 4} rmsDb={db - 10} now={0} />}
       </Fader>
-      <span data-testid="readout">{formatDb(db)} dB</span>
+      <span data-testid="readout">{formatDb(db)}</span>
       <span data-testid="steps">{drags} steps</span>
     </div>
   );

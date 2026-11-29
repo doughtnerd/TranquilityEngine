@@ -1,4 +1,4 @@
-import { sha256Hex } from "../localisation/textHash";
+import { sha256HexSync } from "../core/hash";
 import type { FileSystem } from "./FileSystem";
 import type { StorageNamespace } from "./Storage";
 import type { RecordStore, StoredRecord } from "./storageScope";
@@ -37,7 +37,7 @@ const utf8 = new TextEncoder();
 const fromUtf8 = new TextDecoder("utf-8", { fatal: true });
 
 /** The 32 hex digits of a key's SHA-256 a shortened name ends with. */
-const keyHash = (key: string): string => sha256Hex(utf8.encode(key)).slice(0, 32);
+const keyHash = (key: string): string => sha256HexSync(utf8.encode(key)).slice(0, 32);
 
 /**
  * A key's file name without its extension (ADR 0384), and whether it was shortened (ADR 0387): an encoding longer

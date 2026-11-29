@@ -18,6 +18,7 @@
  * A `stream` sound's media ships loose (`audio/stream/<hash>.<ext>`); its entry holds only the prefetch head, with
  * `prefetch: { frames }`. Pure: bytes in, bytes out.
  */
+import { checkFormat } from "../../scene/formatHeader";
 import type { ImportPlatform } from "../../scene/importSettings";
 import { ENCODING_PLATFORMS } from "../encoding/defaults";
 import { LOAD_MODES, type LoadMode, type ShippedCodec } from "../encoding/types";
@@ -107,9 +108,6 @@ export interface AudioPack {
   data(path: string): Uint8Array | null;
 }
 
-/** `PACK_FORMAT`'s version number. */
-const PACK_FORMAT_VERSION = 1;
-
 /** ADR 0386: a package from a newer build is refused as newer, naming both versions, never as damaged. */
 const newerPack = (theirs: string, mine: string): string => `incompatible version: file is ${theirs}, this build reads ${mine}: update Myco to open it`;
 
@@ -124,15 +122,15 @@ export function readAudioPack(bytes: Uint8Array): { pack: AudioPack } | { error:
   if (magic !== PACK_MAGIC) return { error: "not a .mycopak file (no MYCOPAK1 header)" };
   const tocBytes = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(PACK_MAGIC.length, true);
   if (HEADER_BYTES + tocBytes > bytes.length) return { error: `the table of contents runs past the end (${tocBytes} bytes)` };
-  let raw: unknown;
+  let json: unknown;
   try {
-    raw = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(HEADER_BYTES, HEADER_BYTES + tocBytes)));
+    json = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(HEADER_BYTES, HEADER_BYTES + tocBytes)));
   } catch {
     return { error: "the table of contents isn't UTF-8 JSON" };
   }
-  const formatVersion = isRecord(raw) && typeof raw.format === "string" ? /^myco\.audiopack@([1-9][0-9]*)$/.exec(raw.format) : null;
-  if (formatVersion && Number(formatVersion[1]) > PACK_FORMAT_VERSION) return { error: newerPack(formatVersion[0], PACK_FORMAT) };
-  if (!isRecord(raw) || raw.format !== PACK_FORMAT) return { error: `the table of contents isn't ${PACK_FORMAT}` };
+  const header = checkFormat(json, PACK_FORMAT, "table of contents");
+  if (!header.ok) return { error: header.newer ? newerPack(header.newer, PACK_FORMAT) : header.message };
+  const raw = header.fields;
   if (typeof raw.name !== "string" || !(ENCODING_PLATFORMS as readonly unknown[]).includes(raw.platform) || !Array.isArray(raw.entries)) return { error: "the table of contents lacks a name, a platform or entries" };
   const entries: PackEntry[] = [];
   const byPath = new Map<string, PackEntry>();

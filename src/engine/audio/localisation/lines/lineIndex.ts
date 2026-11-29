@@ -13,7 +13,8 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { isRecord, LenientReader, type JsonRecord } from "../../lenientRead";
+import { formatProblem } from "../../../scene/formatHeader";
+import { isRecord, LenientReader, type JsonRecord } from "../../../core/lenientRead";
 import { DIALOGUE_SUFFIX } from "../../dialogue/types";
 import { LINES_SUFFIX } from "../types";
 
@@ -50,7 +51,8 @@ export function parseLineIndex(raw: unknown, where = LINE_INDEX_PATH): { index: 
     r.problem(where, "the line index must be an object; no lines or dialogue events.");
     return { index: emptyLineIndex(), problems };
   }
-  if (raw.format !== LINE_INDEX_FORMAT) r.problem(`${where}.format`, `expected "${LINE_INDEX_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${LINE_INDEX_FORMAT}.`);
+  const header = formatProblem(raw, LINE_INDEX_FORMAT, where);
+  if (header) problems.push(header);
   return {
     index: {
       tables: paths(raw.tables, `${where}.tables`, LINES_SUFFIX, LINE_INDEX_LIMITS.tables, r),

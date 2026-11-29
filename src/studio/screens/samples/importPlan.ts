@@ -120,9 +120,6 @@ export const destinationFolder = (into: string, rel: string, keep: boolean): str
 /** The project path a picked file would have (before " (1)" numbering of a taken name). */
 export const destinationPath = (into: string, rel: string, keep: boolean): string => join(destinationFolder(into, rel, keep), nameOf(rel));
 
-/** Audio files the Samples screen imports (the core audio kind's endings). */
-export const AUDIO_EXTENSIONS = [".wav", ".mp3", ".ogg", ".flac", ".m4a"] as const;
-export const isAudioPath = (p: string): boolean => AUDIO_EXTENSIONS.some((x) => p.toLowerCase().endsWith(x));
 export const isWavPath = (p: string): boolean => /\.wave?$/i.test(p);
 
 /** "Imported 3 samples into Audio › Footsteps". */

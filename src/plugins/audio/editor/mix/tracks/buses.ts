@@ -15,7 +15,8 @@
 // bus by its old name before the rename, a tombstone by its last name until its slot is recycled. Pure TypeScript, no DOM.
 import { lastAtOrBefore } from "../../../../../engine/core/sortedSearch";
 import { captureNames } from "../../../runtime/capture/reader";
-import { formatDb, gainToDb, meterFill } from "../../dbScale";
+import { NO_FLOOR, formatDb } from "../../../../../engine/audio/dbText";
+import { gainToDb, meterFill } from "../../dbScale";
 import { busFactors, type BusFactors } from "../busFactorsModel";
 import type { LineSeries, TrackData } from "../drawTimeline";
 import type { ProfileSource } from "../profilerSource";
@@ -146,7 +147,7 @@ export function busLevelTooltip(samples: readonly BusSample[], t: number, nameOf
   const s = sampleAtOrBefore(samples, t);
   if (!s || !s.peaks) return null;
   const peaks = s.peaks;
-  const rows = slots.map((slot) => `${nameOf(slot, s.time)}: peak ${formatDb(gainToDb(peakOf(peaks[slot])))}`);
+  const rows = slots.map((slot) => `${nameOf(slot, s.time)}: peak ${formatDb(gainToDb(peakOf(peaks[slot])), NO_FLOOR)}`);
   return rows.length ? rows.join("\n") : null;
 }
 
@@ -186,8 +187,8 @@ export function busGainData(lines: readonly BusGainLine[]): TrackData | undefine
 function busFactorsText(name: string, f: BusFactors): string {
   const head = f.tombstone ? `${name} (removed)` : name;
   if (f.nonUnity.length === 0) return `${head}: product 1.000 (0.0 dB), every lane at unity`;
-  const lanes = f.factors.filter((x) => !x.unity).map((x) => `${x.lane} ${formatDb(x.db)}`).join(" x ");
-  return `${head}: product ${f.product.toFixed(3)} (${formatDb(f.productDb)}) = ${lanes}`;
+  const lanes = f.factors.filter((x) => !x.unity).map((x) => `${x.lane} ${formatDb(x.db, NO_FLOOR)}`).join(" x ");
+  return `${head}: product ${f.product.toFixed(3)} (${formatDb(f.productDb, NO_FLOOR)}) = ${lanes}`;
 }
 
 /** The hover text at `t`: every bus of the keyframe in force, one per line; `null` before the first keyframe. */

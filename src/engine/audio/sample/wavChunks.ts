@@ -18,6 +18,8 @@
  * Pure; no plugin, no DOM.
  */
 
+import { bytesToHex } from "../../core/hash";
+
 // --- types -----------------------------------------------------------------------------------------------------------
 
 /** One chunk of a RIFF/WAVE file. */
@@ -361,8 +363,7 @@ export function readBextChunk(body: Uint8Array): WavBext | null {
     const raw = i16At(body, at);
     return raw === LOUDNESS_UNUSED ? null : raw / 100;
   };
-  let umid = "";
-  for (let i = 348; i < 412; i++) umid += body[i].toString(16).padStart(2, "0");
+  let umid = bytesToHex(body.subarray(348, 412));
   if (/^0+$/.test(umid)) umid = "";
   return {
     description: fixedText(body, 0, 256),

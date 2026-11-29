@@ -37,7 +37,7 @@ describe("timelines (myco.timeline@1)", () => {
   it("fall back on bad values with one problem each", () => {
     expect(parseTimeline({ format: "myco.timeline@1", duration: "long" }).problems).toEqual(["duration: must be a number; using 1."]);
     expect(parseTimeline({ format: "myco.timeline@1", rate: 0 }).problems).toEqual(["rate: 0 is outside 1..240; using 1."]);
-    expect(parseTimeline({ duration: 1 }).problems).toEqual(['format: expected "myco.timeline@1"; reading it anyway.']);
+    expect(parseTimeline({ duration: 1 }).problems).toEqual(['format: missing "format"; expected "myco.timeline@1". Reading it as "myco.timeline@1".']);
   });
 
   it("name the clips, timelines and audio they play", () => {
