@@ -62,6 +62,14 @@ describe("layout files (ADR 0174)", () => {
     expect(parseLayoutFile(badHead)!.head).toBe(1);
   });
 
+  it("reads a layout file by its header only (ADR 0502): the former name's spelling counts, another format or none is discarded", () => {
+    const f = newLayoutFile("Custom", defaultLayout(catalog), 5);
+    expect(parseLayoutFile({ ...f, format: "tranquility.layout@1" })).toEqual(f);
+    expect(parseLayoutFile({ ...f, format: "myco.worldsGraph@1" })).toBeNull();
+    const { format: _, ...headless } = f;
+    expect(parseLayoutFile(headless)).toBeNull();
+  });
+
   it("lists a layout in both places once, with the newer copy", () => {
     const a = defaultLayout(catalog);
     const old: LayoutFile = newLayoutFile("Old name", a, 1);

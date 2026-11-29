@@ -24,6 +24,8 @@ interface HeaderPolicy {
 
 /** Report a missing or wrong header, then read the file anyway (ADR 0478). */
 const LENIENT: HeaderPolicy = { missing: "warn", wrong: "read" };
+/** Refuse a missing or wrong header (also what a format missing from the table gets). */
+const STRICT: HeaderPolicy = { missing: "reject", wrong: "reject" };
 
 /**
  * Each format's tolerance. A format not listed rejects both a missing and a wrong header.
@@ -31,7 +33,9 @@ const LENIENT: HeaderPolicy = { missing: "warn", wrong: "read" };
  * reads as the format; a sky with another format's header is read anyway (it is only ever opened
  * as a sky). Cubemaps (often hand-written) and sample source versions read a header-less file but
  * refuse another format's. Audio, localisation and animation data, and take notes, are lenient:
- * a missing or wrong header is reported and the file is read anyway.
+ * a missing or wrong header is reported and the file is read anyway. The editor's machine caches
+ * (ADR 0502: history slots and history files, audio peaks, saved layouts, the worlds graph's
+ * positions) are strict: a cache without its own header is discarded, never read as another format.
  */
 const POLICIES: Readonly<Record<string, HeaderPolicy>> = {
   "myco.material@1": { missing: "reject", wrong: "reject" },
@@ -66,8 +70,12 @@ const POLICIES: Readonly<Record<string, HeaderPolicy>> = {
   "myco.animgraph-source@1": LENIENT,
   "myco.skelprofile@1": LENIENT,
   "myco.posedb-source@1": LENIENT,
+  "myco.history-slot@1": STRICT,
+  "myco.history@1": STRICT,
+  "myco.peaks@1": STRICT,
+  "myco.layout@1": STRICT,
+  "myco.worldsGraph@1": STRICT,
 };
-const STRICT: HeaderPolicy = { missing: "reject", wrong: "reject" };
 
 const CURRENT_PREFIX = "myco.";
 const LEGACY_PREFIX = "tranquility.";

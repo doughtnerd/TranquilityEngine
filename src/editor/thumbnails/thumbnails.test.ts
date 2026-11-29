@@ -461,4 +461,11 @@ describe("audio summaries", () => {
     expect(decodeSummary(encodeSummary(s))).toEqual(s);
     expect(decodeSummary(enc("nope"))).toBeNull();
   });
+
+  it("reads a peaks cache by its header only (ADR 0502): the former name's spelling counts, another format or none is discarded", () => {
+    const s = { peaks: [0.5], duration: 1, channels: 2, sampleRate: 44100 };
+    expect(decodeSummary(enc(JSON.stringify({ format: "tranquility.peaks@1", ...s })))).toEqual(s);
+    expect(decodeSummary(enc(JSON.stringify({ format: "myco.layout@1", ...s })))).toBeNull();
+    expect(decodeSummary(enc(JSON.stringify(s)))).toBeNull();
+  });
 });

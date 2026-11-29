@@ -1,7 +1,8 @@
 // The Input dialog's file steps (ADR 0433), through the dialog's history: making, naming and deleting a set or
 // context is one step with its project.json list entry, and Undo (the toast's, or the dialog's) restores both.
 import { describe, expect, it } from "vitest";
-import { deleteFileEdits, freeFilePath, makeFileEdits, moveFileEdits, type DialogFiles } from "./inputDialogFiles";
+import { freeFilePathAmong } from "./freePath";
+import { deleteFileEdits, makeFileEdits, moveFileEdits, type DialogFiles } from "./inputDialogFiles";
 import { InputDialogHistory } from "./inputDialogHistory";
 
 const PROJECT = '{\n  "name": "Game",\n  "input": { "actionSets": ["input/player.actions.json"] }\n}\n';
@@ -25,8 +26,13 @@ function project(files: Record<string, string>) {
 
 describe("the Input dialog's file steps", () => {
   it("picks a free path among the files, those being made included", () => {
-    expect(freeFilePath(["input/new.actions.json", "input/new 2.actions.json"], "input", "new", ".actions.json")).toBe("input/new 3.actions.json");
-    expect(freeFilePath([], "", "New Input Context", ".input.json")).toBe("New Input Context.input.json");
+    expect(freeFilePathAmong(["input/new.actions.json", "input/new 2.actions.json"], "input", "new", ".actions.json")).toBe("input/new 3.actions.json");
+    expect(freeFilePathAmong([], "", "New Input Context", ".input.json")).toBe("New Input Context.input.json");
+  });
+
+  it("counts a file taken in any letter case, as macOS and Windows do (ADR 0465, 0502)", () => {
+    expect(freeFilePathAmong(["input/Brake.input.json"], "input", "brake", ".input.json")).toBe("input/brake 2.input.json");
+    expect(freeFilePathAmong(["input/brake.input.json", "input/Brake 2.input.json"], "input", "Brake", ".input.json")).toBe("input/Brake 3.input.json");
   });
 
   it("makes a set file and lists it in one step; undo removes both", async () => {
@@ -77,5 +83,14 @@ describe("the Input dialog's file steps", () => {
   it("keeps the file where it is when the name's path is taken, writing the new text", () => {
     const p = project({ "input/a.input.json": "A", "input/b.input.json": "B" });
     expect(moveFileEdits(p.view, "input/a.input.json", "input/b.input.json", "A2")).toEqual([{ path: "input/a.input.json", before: "A", after: "A2" }]);
+  });
+
+  it("counts the name's path taken in any letter case, yet moves a file whose name only changes case (ADR 0502)", () => {
+    const p = project({ "input/a.input.json": "A", "input/Brake.input.json": "B" });
+    expect(moveFileEdits(p.view, "input/a.input.json", "input/brake.input.json", "A2")).toEqual([{ path: "input/a.input.json", before: "A", after: "A2" }]);
+    expect(moveFileEdits(p.view, "input/Brake.input.json", "input/brake.input.json", "B2")).toEqual([
+      { path: "input/Brake.input.json", before: "B", after: null },
+      { path: "input/brake.input.json", before: null, after: "B2" },
+    ]);
   });
 });

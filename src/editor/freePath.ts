@@ -35,14 +35,18 @@ export function numberedName(name: string, n: number): string {
 export const taken = (project: EditorProject, path: string) => project.files.includes(path) || project.scripts.has(path) || project.folders.includes(path);
 
 /**
- * True if a file or folder is at `path` in any letter case (ADR 0465): where a new file may go, as
- * Windows and macOS see it (`Enemy.png` there means `enemy.png` can't be written beside it).
+ * "Is a path among `paths` in any letter case?" (ADR 0465): where a new file may go, as Windows and
+ * macOS see it (`Enemy.png` there means `enemy.png` can't be written beside it). The paths are read
+ * once; ask the returned test as often as needed.
  */
-function takenInAnyCase(project: EditorProject, path: string): boolean {
-  const lower = path.toLowerCase();
-  const same = (p: string) => p.toLowerCase() === lower;
-  return taken(project, path) || project.files.some(same) || project.folders.some(same) || [...project.scripts.keys()].some(same);
+export function takenInAnyCase(paths: Iterable<string>): (path: string) => boolean {
+  const lower = new Set<string>();
+  for (const p of paths) lower.add(p.toLowerCase());
+  return (path) => lower.has(path.toLowerCase());
 }
+
+/** Every file, script and folder path in `project`. */
+const projectPaths = (project: EditorProject): Iterable<string> => [...project.files, ...project.folders, ...project.scripts.keys()];
 
 /** "<base> copy", "<base> copy 2"…: Duplicate's numbering. */
 const COPIED: Numbering = { format: (stem, n) => (n === 1 ? `${stem} copy` : `${stem} copy ${n}`), first: 1 };
@@ -53,7 +57,16 @@ const COPIED: Numbering = { format: (stem, n) => (n === 1 ? `${stem} copy` : `${
  * any letter case (ADR 0465).
  */
 export function freeFilePath(project: EditorProject, folder: string, stem: string, ext: string, numbering: Numbering = SPACED): string {
-  return join(folder, uniqueName(stem, (s) => takenInAnyCase(project, join(folder, `${s}${ext}`)), numbering) + ext);
+  return freeFilePathAmong(projectPaths(project), folder, stem, ext, numbering);
+}
+
+/**
+ * {@link freeFilePath} among `paths` rather than a project's: for a caller whose view of the files
+ * differs from the project's (the Input dialog lists the files its pending edits make, ADR 0502).
+ */
+export function freeFilePathAmong(paths: Iterable<string>, folder: string, stem: string, ext: string, numbering: Numbering = SPACED): string {
+  const isTaken = takenInAnyCase(paths);
+  return join(folder, uniqueName(stem, (s) => isTaken(join(folder, `${s}${ext}`)), numbering) + ext);
 }
 
 /**
