@@ -55,7 +55,7 @@ export const parameterDefault = (p: ParameterDef): number => (isLabelled(p) ? Ma
  * A test value as the runtime takes it: a labelled parameter's label (the value is the label's index; out of range or
  * absent, its default label), a numeric parameter's number (absent: its default).
  */
-export const parameterValue = (p: ParameterDef, value: number | undefined): number | string =>
+export const parameterGameValue = (p: ParameterDef, value: number | undefined): number | string =>
   isLabelled(p) ? (value === undefined ? p.default : (p.labels[Math.round(value)] ?? p.default)) : (value ?? p.default);
 
 /** At most this many parameters globally (the core's global slots). */

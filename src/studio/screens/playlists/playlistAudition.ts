@@ -4,7 +4,7 @@
 // sequence's own transport plays).
 import { effect, signal } from "@preact/signals";
 import { status } from "../../../editor/state";
-import { isLabelled, parameterValue, type ParameterDef } from "../../../engine/audio/parameters";
+import { isLabelled, parameterGameValue, type ParameterDef } from "../../../engine/audio/parameters";
 import type { PlaylistAsset } from "../../../engine/audio/playlist/types";
 import { matchChangeRule } from "../../../engine/audio/playlist/switchRules";
 import type { AudioEventHandle } from "../../../plugins/audio/runtime";
@@ -63,7 +63,7 @@ function parameterOptions(defs: readonly ParameterDef[]): Record<string, number 
   for (const d of defs) {
     const v = testValues.peek()[d.name];
     if (v === undefined) continue;
-    out[d.name] = parameterValue(d, v);
+    out[d.name] = parameterGameValue(d, v);
   }
   return out;
 }
@@ -145,7 +145,7 @@ export function setTestValue(name: string, value: number | null): void {
   testValues.value = next;
   const def = allParameters.peek().find((d) => d.name === name);
   if (!def) return;
-  const v = parameterValue(def, value ?? undefined);
+  const v = parameterGameValue(def, value ?? undefined);
   if (localParameters.peek().some((l) => l.name === name)) {
     for (const h of handles) h.setParameter(name, v);
   } else audioHost().audio.setParameter(name, v);
@@ -158,8 +158,8 @@ function noteSwitchChange(name: string, value: number | null): void {
   if (!s || s.parameter !== name || !auditioning.peek()) return;
   const def = allParameters.peek().find((d) => d.name === name);
   if (!def || !isLabelled(def)) return;
-  const from = parameterValue(def, testValues.peek()[name]) as string;
-  const to = parameterValue(def, value ?? undefined) as string;
+  const from = parameterGameValue(def, testValues.peek()[name]) as string;
+  const to = parameterGameValue(def, value ?? undefined) as string;
   if (from === to) return;
   const rule = matchChangeRule(s.rules, from, to);
   lastChange.value = { playlist: openName.peek(), from, to, rule: rule ? s.rules.indexOf(rule) : -1, change: rule ?? s.onChange };

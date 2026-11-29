@@ -14,16 +14,13 @@
 // The Automate (A) buttons open the curve editor on a click and the automate menu on a right-click; with Write armed a
 // slider moved while playing writes its curve. A view over props and the shared selection.
 import type { ComponentChildren } from "preact";
-import { signal } from "@preact/signals";
 import { useState } from "preact/hooks";
 import { effectSpec, effectTypesAt } from "../../../../engine/audio/effects/catalogue";
 import type { EffectType } from "../../../../engine/audio/effects/types";
 import type { ParameterDef } from "../../../../engine/audio/parameters";
-import { isLabelled, parameterDefault, parameterRange } from "../../../../engine/audio/parameters";
+import { isLabelled, parameterRange } from "../../../../engine/audio/parameters";
 import type { PlaylistLint } from "../../../../engine/audio/playlist/lint";
 import type { Automation, LoopBehaviour, PlaylistBody, SequenceSettings } from "../../../../engine/audio/playlist/types";
-import { evalCurve } from "../../../../engine/core/curve";
-import { evalCurveBy, secondValueOf } from "../../../../engine/audio/curveBy";
 import { SegmentedControl } from "../../../../editor/widgets/SegmentedControl";
 import { FieldRow, SelectBox, Section } from "../../../../editor/ui/PanelFields";
 import { accept, type EditResult } from "../../../../editor/sdk/editResult";
@@ -44,13 +41,16 @@ import { markColourCss, markColourOf, seriesColourCss, seriesColourOf } from "..
 import { markerTypeCss } from "./markerLook";
 import { FadeShapeSelect } from "../../../components/FadeShapeSelect";
 import { openSequenceCurves } from "./openSequenceCurves";
-import { keepTaps, METERS, tapTempo } from "./sequenceGrid";
+import { METERS, timeContextOf } from "./sequenceGrid";
+import { liveAutomationValue } from "./automationLive";
+import { sequenceRunner } from "./sequenceRunner";
+import { savedColours } from "../../samples/samplesState";
 import { activeIcon, SeqIcon } from "./sequenceIcons";
 import { makeAsync, moveEffectToTrack, setClip, setClipEffects, setMeter, setSequenceLength, setTempo, setTrack, setTrackEffects, sharedClipEffect } from "./sequenceEdits";
-import { clipLength, findClip, onSequence, sequenceLength, type BodyEdit, type SeqEdit, type SourceOf } from "./sequenceModel";
+import { clipLength, findClip, sequenceLength, type BodyEdit, type SeqEdit, type SourceOf } from "./sequenceModel";
 import { clickClip } from "./sequenceSelection";
 import { seqPlayhead, seqSelection, seqShownCurve, seqTimeFormat, touchWrite } from "./sequenceState";
-import { clipName } from "./TimelineClip";
+import { clipName } from "./sequenceModel";
 import { TimecodeField } from "./TimecodeField";
 import { loopName } from "./timelineOverlays";
 import "./sequence.css";
@@ -104,27 +104,6 @@ const MARKER_COLOURS: readonly ColourPreset[] = [
 /** Spec B.2: a clip's Add effect list is the sequencer's minus Delay and Reverb, with the Amp envelope first. */
 const CLIP_EFFECT_TYPES: readonly EffectType[] = ["envelope", ...effectTypesAt("instance").filter((t) => t !== "delay" && t !== "reverb" && t !== "envelope")];
 
-/** Saved custom colours, shared by the Studio's colour pickers in this browser. */
-const SAVED_KEY = "myco.studio.savedColours";
-const savedColours = signal<string[]>((() => {
-  try {
-    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(SAVED_KEY) : null;
-    const list = raw ? (JSON.parse(raw) as unknown) : [];
-    return Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
-  } catch {
-    return [];
-  }
-})());
-function saveColours(list: string[]): void {
-  savedColours.value = list;
-  try {
-    localStorage.setItem(SAVED_KEY, JSON.stringify(list));
-  } catch {
-    // Private windows: the palette lasts for the session.
-  }
-}
-
-
 function Header(props: { readonly color?: string; readonly kind: string; readonly title: string }) {
   return (
     <div class="sq-tb">
@@ -174,21 +153,13 @@ export function SequenceInspector(props: SequenceInspectorProps) {
   const { writable } = props;
   const values = props.parameterValues ?? {};
   const playhead = seqPlayhead.value;
-  const timeCtx = { rate: 48000, bpm: s.tempo?.bpm ?? null, meter: s.tempo?.meter ?? null };
+  const timeCtx = timeContextOf(s.tempo);
   const format: TimeFormat = effectiveFormat(seqTimeFormat.value, timeCtx);
   const [taps, setTaps] = useState<number[]>([]);
 
-  function run<X>(label: string, edit: (q: SequenceSettings) => EditResult<X>, pick: (x: X) => SequenceSettings): void {
-    if (!writable) return;
-    const r = edit(s);
-    if ("refused" in r) return props.onNotify(`Can't ${label.charAt(0).toLowerCase()}${label.slice(1)}: ${r.refused}.`);
-    if (pick(r.next) === s) return;
-    props.onEdit(label, onSequence((q) => {
-      const r2 = edit(q);
-      return "refused" in r2 ? r2 : accept(pick(r2.next));
-    }));
-  }
-  const runSeq = (label: string, edit: SeqEdit) => run(label, edit, (x) => x);
+  const runner = sequenceRunner(s, writable, props.onEdit, props.onNotify);
+  const { run } = runner;
+  const runSeq = (label: string, edit: SeqEdit): void => void runner.runSeq(label, edit);
   const invalid = () => props.onNotify("Not a valid timecode");
   const tc = (label: string, value: number, onValue: (v: number) => void, title?: string) => (
     <TimecodeField label={label} value={value} format={format} context={timeCtx} disabled={!writable} title={title} onValue={onValue} onInvalid={invalid} />
@@ -199,18 +170,9 @@ export function SequenceInspector(props: SequenceInspectorProps) {
 
   /** The lanes of a property (a base target, or every lane of an effect `fx:<id>:`). */
   const lanesFor = (list: readonly Automation[], target: string) => list.filter((a) => (target.endsWith(":") ? a.target.startsWith(target) : a.target === target));
-  /** A live value: the curve at the playhead (time) or at the parameter's test value. */
-  const testValue = (name: string): number => {
-    const v = values[name];
-    const def = props.parameters.find((p) => p.name === name);
-    return typeof v === "number" ? v : def ? parameterDefault(def) : 0;
-  };
-  const liveValue = (a: Automation, origin = 0) => {
-    const x = isTimeInput(a.input) ? Math.max(0, playhead - origin) : testValue((a.input as { parameter: string }).parameter);
-    // ADR 0362 §5: a lane that follows a second parameter, at its test value (as the runtime plays it).
-    const second = a.by ? props.parameters.find((p) => p.name === a.by!.input) : undefined;
-    return a.by && second ? evalCurveBy(a.curve, a.by, x, secondValueOf(second, testValue(second.name))) : evalCurve(a.curve, x);
-  };
+  /** A live value: the curve at the playhead (time) or at the parameter's test value (ADR 0362 §5: and by its second one). */
+  const live = { playhead, values, parameters: props.parameters };
+  const liveValue = (a: Automation, origin = 0) => liveAutomationValue(a, live, origin);
 
   const aButton = (owner: AutomationOwner, list: readonly Automation[], target: string, name: string, ownerName: string, length: number) => {
     const lanes = lanesFor(list, target);
@@ -240,7 +202,7 @@ export function SequenceInspector(props: SequenceInspectorProps) {
           onValue={(v, drag) => {
             const w = touchWrite(key, v / k, drag);
             if (w === null) return;
-            if (w !== "plain") return run(`Write ${o.label} automation`, (q) => writeAutomation(q, o.owner, o.target, w), (x) => x.seq);
+            if (w !== "plain") return void run(`Write ${o.label} automation`, (q) => writeAutomation(q, o.owner, o.target, w), (x) => x.seq);
             if (!drag) o.set(o.label, v);
           }} />
         {aButton(o.owner, o.list, o.target, o.label, o.ownerName, o.length)}
@@ -464,7 +426,7 @@ export function SequenceInspector(props: SequenceInspectorProps) {
                 onChange={(css) => {
                   const color = seriesColourOf(css);
                   if (color !== null) set("Track colour", { color });
-                }} onSavedChange={saveColours} />
+                }} onSavedChange={(list) => (savedColours.value = list)} />
             </Fld>
             {autoSlider({ owner, list: t.automation, target: "volume", label: "Volume", ownerName: t.name, length, value: t.volume, min: -60, max: 12, step: 0.5, unit: "dB", set: (l, v) => set("Track volume", { volume: v }) })}
             {autoSlider({ owner, list: t.automation, target: "pan", label: "Pan", ownerName: t.name, length, value: Math.round(t.pan * 100), min: -100, max: 100, step: 1, unit: "%", scale: 100, set: (l, v) => set("Track pan", { pan: v / 100 }) })}
@@ -552,7 +514,7 @@ export function SequenceInspector(props: SequenceInspectorProps) {
             </Fld>
             <Fld label="Colour" title="The flag's colour on the timeline (the first swatch: its type's colour)">
               <ColourPicker label="Marker colour" value={m.colour ? markColourCss(m.colour) : markerTypeCss(m.type)} presets={[{ name: "Its type's colour", color: markerTypeCss(m.type) }, ...MARKER_COLOURS]} saved={savedColours.value} disabled={!writable}
-                onChange={(css) => runSeq("Marker colour", (q) => setMarkerColour(q, m.id, css === markerTypeCss(m.type) ? null : markColourOf(css)))} onSavedChange={saveColours} />
+                onChange={(css) => runSeq("Marker colour", (q) => setMarkerColour(q, m.id, css === markerTypeCss(m.type) ? null : markColourOf(css)))} onSavedChange={(list) => (savedColours.value = list)} />
             </Fld>
             <Fld label="Note" title="A note for the team; the runtime ignores it">
               <textarea class="sq-note" aria-label="Marker note" rows={3} placeholder="Add a note" value={m.note ?? ""} disabled={!writable}
@@ -571,13 +533,7 @@ export function SequenceInspector(props: SequenceInspectorProps) {
 
   // --- the sequence ---
   const length = sequenceLength(s, props.sourceOf);
-  const tap = () => {
-    const next = keepTaps(taps, performance.now());
-    setTaps(next);
-    const bpm = tapTempo(next);
-    if (bpm !== null) runSeq("Tap tempo", (q) => setTempo(q, bpm));
-    else props.onNotify("Tap again on the next beat");
-  };
+  const tap = () => setTaps(runner.tap(taps, performance.now()));
   return (
     <div class="sq-inspector">
       <Header color="var(--accent)" kind="Sequence" title={props.title} />

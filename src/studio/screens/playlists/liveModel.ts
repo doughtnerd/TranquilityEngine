@@ -4,7 +4,7 @@
 // and the preview of the next trigger at the test values (what a Switch label picks, a Blend's weights, a Queue's
 // pick of N). Pure: the caller reads the playlists (`load`) and the runtime's voices.
 import type { ParameterDef } from "../../../engine/audio/parameters";
-import { isLabelled, parameterValue } from "../../../engine/audio/parameters";
+import { isLabelled, parameterGameValue } from "../../../engine/audio/parameters";
 import type { Entry, PlaylistBody, PlaylistType } from "../../../engine/audio/playlist/types";
 import { liveWeights } from "./blendViewModel";
 import { entryName, sampleTitle } from "./playlistPaths";
@@ -96,7 +96,7 @@ export function switchLabel(body: PlaylistBody, defs: readonly ParameterDef[], v
   if (!s) return null;
   const def = defs.find((p) => p.name === s.parameter);
   if (!def || !isLabelled(def)) return null;
-  return parameterValue(def, values[s.parameter]) as string;
+  return parameterGameValue(def, values[s.parameter]) as string;
 }
 
 const PICK_WORD = { random: "Random pick", shuffle: "Shuffle", roundRobin: "Round robin" } as const;
