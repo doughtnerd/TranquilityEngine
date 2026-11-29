@@ -1,20 +1,27 @@
-// Deleting a take or a capture (spec §4.5.2 "Delete … Undo"; the prototype's toast "Deleted canyon_run_02" with Undo):
-// its files (a take and its notes) go from the project folder into the project's trash, `.myco/trash/<n>/<path>`, the
-// hidden folder the Samples screen's delete uses (owner decision 2), so the project no longer lists them; the toast's
-// Undo moves them back. The project reads the paths again (`rereadFiles`), so it drops them and, on Undo, serves them
-// again. The trash keeps the newest deletions (the same count as samples); older ones go when another is made.
-import { assetDocumentsDeleted } from "../../../editor/assetDocuments";
-import { openScenePaths, whyNotDeletableAsset } from "../../../editor/assetDelete";
-import { joinPath } from "../../../editor/projectPaths";
-import type { EditorProject } from "../../../editor/projects";
-import { docVersion } from "../../../editor/state";
-import { TRASH_FOLDER, TRASH_KEPT } from "../samples/sampleTrash";
+// The project's trash (owner decision 2, 2026-11-23): a Studio delete moves files from the project folder into
+// `.myco/trash/<n>/<path>` (a hidden, per-machine folder, so the project no longer lists them), and the toast's Undo
+// moves them back. The Samples screen (a sample and its sidecar) and the profiler's runs (a take or capture and its
+// notes) delete through it. It acts on the disk through the project's own file system; the project then reads the
+// paths again (`rereadFiles`), so it drops them and, on Undo, serves them again, and `Assets.onChanged` listeners hear
+// both. Nothing that refers to the files is rewritten, so Undo leaves the project as it was; open documents of the
+// files are dropped, as the editor's delete does. The trash keeps the newest `TRASH_KEPT` deletions; older ones go when
+// another is made.
+import { assetDocumentsDeleted } from "../editor/assetDocuments";
+import { openScenePaths, whyNotDeletableAsset } from "../editor/assetDelete";
+import { joinPath } from "../editor/projectPaths";
+import type { EditorProject } from "../editor/projects";
+import { docVersion } from "../editor/state";
+
+/** The project's trash, under its per-machine folder. */
+export const TRASH_FOLDER = ".myco/trash";
+/** How many deletions the trash keeps. */
+export const TRASH_KEPT = 20;
 
 /** A deletion: where each file went. */
 export interface TrashedFiles {
   /** This deletion's folder in the trash (project-relative). */
   readonly folder: string;
-  /** Each file and where it is in the trash, project-relative. */
+  /** Each file and where it is in the trash, project-relative; the first is the one the user deleted. */
   readonly files: readonly { readonly path: string; readonly trashed: string }[];
 }
 
@@ -25,9 +32,22 @@ function disk(project: EditorProject): { fs: NonNullable<EditorProject["fileSyst
   return project.canSave && project.fileSystem && project.root ? { fs: project.fileSystem, root: project.root } : null;
 }
 
-/** Move `paths` (the first is the one the user deleted) into the trash; the project stops listing them. */
-export async function trashFiles(project: EditorProject, paths: readonly string[]): Promise<{ trashed: TrashedFiles } | { refused: string }> {
-  const why = paths.map((p) => whyNotDeletableAsset(project, p, openScenePaths())).find((w) => w !== null);
+/** Why `paths` can't be deleted now (read-only, playing, gone, no project folder), or null. */
+export function whyNotTrashable(project: EditorProject, paths: readonly string[]): string | null {
+  const scenes = openScenePaths();
+  const why = paths.map((p) => whyNotDeletableAsset(project, p, scenes)).find((w) => w !== null);
+  if (why) return why;
+  if (!disk(project)) return "only a project folder has a trash";
+  return null;
+}
+
+/**
+ * Move `paths` (the first is the one the user deleted) into the trash; the project stops listing them. `beforeReread`
+ * runs once the files have moved and their documents are dropped, before the project reads the paths again (a screen
+ * forgets what it held of them).
+ */
+export async function trashFiles(project: EditorProject, paths: readonly string[], beforeReread?: () => void): Promise<{ trashed: TrashedFiles } | { refused: string }> {
+  const why = whyNotTrashable(project, paths);
   const d = disk(project);
   if (why || !d) return { refused: why ?? "only a project folder has a trash" };
   const { fs, root } = d;
@@ -43,6 +63,7 @@ export async function trashFiles(project: EditorProject, paths: readonly string[
     await fs.rename(joinPath(root, f.path), joinPath(root, f.trashed));
   }
   await assetDocumentsDeleted(paths);
+  beforeReread?.();
   await project.rereadFiles(paths);
   docVersion.value++;
   return { trashed: { folder, files } };

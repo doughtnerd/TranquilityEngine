@@ -7,7 +7,7 @@ import { currentProject } from "../../../editor/state";
 import { MemoryFileSystem, ROOT } from "../../../editor/testing";
 import { captureTree, durationText, isCaptureFile, isTakePath, rowMeta, runMoveFolders, runTreeFolders, whyNotCaptureFile } from "./captureTree";
 import { moveIntoPlan, movedTo } from "./runFileActions";
-import { restoreFiles, trashFiles } from "./runFileTrash";
+import { restoreFiles, trashFiles } from "../../projectTrash";
 import { takeDeletion } from "../take/takeFiles";
 
 describe("the trees' folders", () => {
