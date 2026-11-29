@@ -7,7 +7,8 @@ import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
 import { Icon } from "../../components/Icon";
 import type { AudioBudget } from "../../../engine/audio/encoding/types";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
-import { figureText, formatBytes } from "../../encoding/estimate";
+import { formatBytes } from "../../../engine/core/byteSize";
+import { figureText } from "../../encoding/estimate";
 import { PLATFORM_LABELS, PLATFORM_OPTIONS } from "../samples/encodingModel";
 import { budgetBar, type PlatformReport } from "./reportModel";
 

@@ -5,6 +5,7 @@
 // the built-ins back); the default material can't be removed.
 //
 // Pure: no DOM, no signals.
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { MIX_LIMITS } from "../../../engine/audio/project/format";
 import type { AudioProject } from "../../../engine/audio/project/types";
 import { BUILTIN_MATERIALS, MATERIAL_LIMITS, MAX_MATERIALS, type OccluderMaterial } from "../../../engine/audio/occlusionMaterials";
@@ -91,8 +92,8 @@ export function setDefaultMaterial(p: AudioProject, name: string): EditResult<Au
   return { next: withMaterials(p, p.settings.occlusion.materials, name) };
 }
 
-/** "−30 dB · low-pass 800 Hz": a material in a line. */
+/** "−30 dB · low-pass 800 Hz": a material in a line (its per-hit level is heard down to −80 dB, so no −60 floor). */
 export function materialText(m: OccluderMaterial): string {
   const lp = m.cutoffHz >= 20000 ? "no low-pass" : `low-pass ${m.cutoffHz >= 1000 ? `${(m.cutoffHz / 1000).toFixed(1)} kHz` : `${m.cutoffHz} Hz`}`;
-  return `${m.transmissionDb.toFixed(0).replace("-", "−")} dB · ${lp}`;
+  return `${formatDb(m.transmissionDb, { ...NO_FLOOR, decimals: 0 })} · ${lp}`;
 }

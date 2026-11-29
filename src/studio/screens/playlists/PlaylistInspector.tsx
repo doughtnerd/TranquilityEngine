@@ -22,7 +22,8 @@ import { chainNote } from "./chainCost";
 import { setCaption } from "./captionEdit";
 import { automatedNow } from "./effectAutomation";
 import type { BodyEdit } from "./EntryList";
-import { dbText, entryMeta, voiceSummary } from "./entryRowModel";
+import { formatDb } from "../../../engine/audio/dbText";
+import { entryMeta, voiceSummary } from "./entryRowModel";
 import { AT_ZERO_GLYPHS, CurveGlyph, IconSegments } from "./glyphs";
 import { hoistEffect, hoistText, sharedClipEffects } from "./hoistModel";
 import { typeSummary, type VoiceCard } from "./liveModel";
@@ -354,7 +355,7 @@ export function PlaylistInspector(props: PlaylistInspectorProps) {
 /** An entry's curves in words ("None", "Gain, Pitch", with "off" for bypassed ones). */
 function curvesText(e: Entry): string {
   const list = Object.entries(e.curves).filter(([, c]) => c);
-  if (list.length === 0) return `None${e.volume ? ` · ${dbText(e.volume)}` : ""}`;
+  if (list.length === 0) return `None${e.volume ? ` · ${formatDb(e.volume, { trim: true })}` : ""}`;
   return list.map(([k, c]) => `${k.charAt(0).toUpperCase()}${k.slice(1)}${c!.bypass ? " (off)" : ""}`).join(", ");
 }
 

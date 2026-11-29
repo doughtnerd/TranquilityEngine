@@ -13,6 +13,7 @@
  */
 import type { SceneFile } from "./SceneLoader";
 import { isNumberTuple, mapSceneFile, tidyNumber } from "./sceneFileWalk";
+import { canonicalQuat } from "../core/tidy";
 
 const TRANSFORM = "engine.Transform";
 
@@ -23,7 +24,7 @@ function mirrorVector(value: unknown): unknown {
 
 /** A rotation mirrored: quaternion `(x, y, z, w)` → `(-x, -y, z, w)`. Other forms (hand-written Euler) unchanged. */
 function mirrorRotation(value: unknown): unknown {
-  return isNumberTuple(value, 4) ? [tidyNumber(-value[0]), tidyNumber(-value[1]), value[2], value[3]] : value;
+  return isNumberTuple(value, 4) ? canonicalQuat([tidyNumber(-value[0]), tidyNumber(-value[1]), value[2], value[3]]) : value;
 }
 
 /** A signed angle about the vertical axis (degrees or radians): a mirror reverses its turn, so it's negated. */

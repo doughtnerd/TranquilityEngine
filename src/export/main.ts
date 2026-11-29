@@ -20,7 +20,7 @@
  */
 import { parseCommandLine, readCommandLine, UsageError, type Command } from "../server/commandLine";
 import { ExportError, ServerError, exportProject, type ExportOptions, type ExportTarget } from "./node";
-import { debugLinkAddress } from "../engine/debugLink/config";
+import { debugLinkAddress, isDebugPort, MAX_DEBUG_PORT } from "../engine/debugLink/config";
 
 export const USAGE = `Usage: npm run export -- <projectDir> [options]
 
@@ -110,7 +110,7 @@ const EXPORT_COMMAND: Command<ExportOptions> = {
       takes: "a port",
       set: (o, v) => {
         const port = /^\d+$/.test(v) ? Number(v) : NaN;
-        if (!(port >= 1 && port <= 65526)) throw new UsageError(`--debug-port is a whole number from 1 to 65526 (got ${JSON.stringify(v)}).`);
+        if (!isDebugPort(port)) throw new UsageError(`--debug-port is a whole number from 1 to ${MAX_DEBUG_PORT} (got ${JSON.stringify(v)}).`);
         o.debugPort = port;
       },
     },

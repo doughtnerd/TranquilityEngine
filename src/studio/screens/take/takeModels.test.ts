@@ -5,7 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { TAKE_NOTES_LIMITS } from "../../../engine/audio/take/notes";
 import { Take } from "../../../engine/audio/take/reader";
-import { formatClock } from "../../components/replayControlsModel";
+import { timecode } from "../../../engine/core/timeText";
 import { addMarker, addRegion, deleteNote, editNote, moveNote, noteColourCss, setRegionSpan } from "./notesEdits";
 import { FIXTURE_DURATION, FIXTURE_NOTES, SURFACE_LABELS, fixtureTake } from "./takeFixture";
 import { NO_TAKES, TAKES_FOLDER, takeDeletion, takeEmptyCopy, takeFiles, takeMoves, takeTree, whyNotTakeFile } from "./takeFiles";
@@ -295,10 +295,10 @@ describe("the take at the playhead (ADR 0408)", () => {
 
 describe("the replay clock", () => {
   it("writes take time as timecode, mm:ss.mmm (spec §3.14)", () => {
-    expect(formatClock(0)).toBe("00:00.000");
-    expect(formatClock(20.48)).toBe("00:20.480");
-    expect(formatClock(59.9996)).toBe("01:00.000");
-    expect(formatClock(65.25)).toBe("01:05.250");
-    expect(formatClock(-3)).toBe("00:00.000");
+    expect(timecode(0)).toBe("00:00.000");
+    expect(timecode(20.48)).toBe("00:20.480");
+    expect(timecode(59.9996)).toBe("01:00.000");
+    expect(timecode(65.25)).toBe("01:05.250");
+    expect(timecode(-3)).toBe("−00:03.000");
   });
 });

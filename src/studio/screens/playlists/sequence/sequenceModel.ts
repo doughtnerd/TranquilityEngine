@@ -5,6 +5,7 @@
 // body (the Playlists screen's `onEdit` takes body edits). Pure.
 import type { Clip, LoopBehaviour, PlaylistBody, SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
 import { accept, refuse, type EditResult } from "../../../../editor/sdk/editResult";
+import { NUMBERED, uniqueName } from "../../../../engine/core/uniqueName";
 
 /** An edit of the `sequence` block. */
 export type SeqEdit = (s: SequenceSettings) => EditResult<SequenceSettings>;
@@ -124,8 +125,7 @@ export const allClips = (s: SequenceSettings): ClipAt[] => s.tracks.flatMap((tra
 
 /** `prefix` + the smallest number not taken ("c4"). */
 export function nextId(prefix: string, taken: Iterable<string>): string {
-  const used = new Set(taken);
-  for (let n = 1; ; n++) if (!used.has(`${prefix}${n}`)) return `${prefix}${n}`;
+  return uniqueName(prefix, taken, NUMBERED);
 }
 
 /** `count` fresh ids at once (each distinct from the others). */

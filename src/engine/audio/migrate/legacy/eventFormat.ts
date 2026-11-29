@@ -21,6 +21,7 @@
  * `audio` section, so the runtime checks those when it plays the event.
  */
 
+import { formatProblem } from "../../../scene/formatHeader";
 import type { Curve } from "../../../core/curve";
 import {
   finishMusicContainer, isMusicContainer, isMusicNodeType, MUSIC_ID_PATTERN, MUSIC_NODE_TYPES, musicChildrenList, musicClips,
@@ -479,7 +480,8 @@ export function parseAudioEvent(raw: unknown): { value: AudioEventAsset; problem
   const problems: string[] = [];
   const value = emptyAudioEvent();
   if (!isRecord(raw)) return { value, problems: ["an audio event must be a JSON object."] };
-  if (raw.format !== AUDIO_EVENT_FORMAT) problems.push(`format: expected "${AUDIO_EVENT_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
+  const header = formatProblem(raw, AUDIO_EVENT_FORMAT, "format");
+  if (header) problems.push(header);
   const r = new Reader(problems);
   value.bus = r.str(raw.bus, "bus", "");
   value.volume = r.num(raw.volume, "volume", 1, 0, 4);

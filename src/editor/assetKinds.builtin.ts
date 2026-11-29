@@ -5,6 +5,7 @@
 // at boot; tests that resolve kinds call `useCoreAssetKinds()` (`testing/coreAssetKinds.ts`).
 // Views load on first use (ADR 0083); scene switching and creating files load with the session.
 // Scenes and render textures declare their New… entries here, as plugins' kinds do (ADR 0149).
+import { AUDIO_EXTENSIONS } from "../engine/audio/audioFiles";
 import { openSpriteEditor } from "./assetImport";
 import type { SceneDocument } from "./document";
 import { IMAGE_SUB_ASSETS } from "./imageSubAssets";
@@ -78,7 +79,7 @@ const CORE_ASSET_KINDS: readonly AssetKindContribution[] = [
   },
   {
     id: "audio",
-    extensions: [".mp3", ".ogg", ".wav", ".flac", ".m4a"],
+    extensions: AUDIO_EXTENSIONS,
     label: "Audio",
     icon: "M9 17V6l10-2v11M9 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0zM19 15a2.5 2.5 0 1 1-5 0 2.5 2.5 0 0 1 5 0z",
     referencedAs: ["audio"],

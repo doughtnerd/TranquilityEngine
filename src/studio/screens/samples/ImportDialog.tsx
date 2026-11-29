@@ -4,6 +4,7 @@
 // copies the files with the editor's import rules (`importFiles`: never overwrites, a taken name gets " (1)") and
 // writes each sidecar's `sample` block from its chunks, less the kinds turned off.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { AUDIO_EXTENSIONS, isAudioPath } from "../../../engine/audio/audioFiles";
 import { isTauri } from "../../../engine/platform/FileSystem";
 import { readWavMetadata } from "../../../engine/audio/sample/wavChunks";
 import { defaultImportSettings, formatImportSettings, isSidecarPath, sidecarPath } from "../../../engine/scene/importSettings";
@@ -18,7 +19,7 @@ import { Checkbox } from "../../components/Checkbox";
 import { Icon } from "../../components/Icon";
 import { FolderCombo } from "./FolderCombo";
 import type { SampleDetection } from "../../../engine/audio/sample/detect/detect";
-import { destinationFolder, detectionFor, importedMessage, isAudioPath, isWavPath, kindOn, kindsFound, METADATA_KINDS, sampleBlockFor, type KindToggles, type MetadataKind, type PickedFile } from "./importPlan";
+import { destinationFolder, detectionFor, importedMessage, isWavPath, kindOn, kindsFound, METADATA_KINDS, sampleBlockFor, type KindToggles, type MetadataKind, type PickedFile } from "./importPlan";
 import { detectInBackground } from "./sampleDetect";
 import { allSamples, audioFolders, libraryTree } from "./sampleLibrary";
 import { decodeAudio } from "./sampleSession";
@@ -229,7 +230,7 @@ export function ImportDialog(props: { dropped?: readonly IncomingFile[]; into?: 
           <button class="primary" autoFocus onClick={() => filesInput.current?.click()}>Choose files…</button>
           <button onClick={() => void pickFolder()}>Choose a folder…</button>
         </div>
-        <input ref={filesInput} type="file" multiple accept=".wav,.wave,.ogg,.mp3,.flac,.m4a,audio/*" hidden onChange={(e) => void take(fromInput((e.currentTarget as HTMLInputElement).files))} />
+        <input ref={filesInput} type="file" multiple accept={`${AUDIO_EXTENSIONS.join(",")},audio/*`} hidden onChange={(e) => void take(fromInput((e.currentTarget as HTMLInputElement).files))} />
         <input ref={folderInput} type="file" hidden {...({ webkitdirectory: "" } as Record<string, string>)} onChange={(e) => void take(fromInput((e.currentTarget as HTMLInputElement).files))} />
       </KitDialog>
     );

@@ -1,8 +1,9 @@
 // Where a build's debug link connects (ADR 0376): `game.json`'s `debug: { link: "ws://host:port" }`, written by an
 // export with debugging on (`npm run export -- --debug-link`, the editor's Export), and a launch override (a desktop
 // build's `--debug-link <address>` flag, a web build's `?debug-link=` query). Read leniently: a bad value falls back to the
-// default address with one problem line, never a throw (0306). No other module of the link is imported here, so the
-// exporter can validate an address without loading the link.
+// default address with one problem line, never a throw (0306). Only the pairing code's constants (no imports of their
+// own) are imported here, so the exporter can validate an address and a port without loading the link.
+import { PAIR_PORT_OFFSETS } from "./pairing/code";
 
 /** The port the editor listens on by default. */
 export const DEFAULT_DEBUG_LINK_PORT = 7790;
@@ -10,6 +11,14 @@ export const DEFAULT_DEBUG_LINK_PORT = 7790;
 export const DEBUG_LINK_PATH = "/myco-debug";
 /** Where a build connects when nothing says otherwise: the editor on the same machine. */
 export const DEFAULT_DEBUG_LINK = `ws://localhost:${DEFAULT_DEBUG_LINK_PORT}${DEBUG_LINK_PATH}`;
+/**
+ * The highest `debug.port` (ADR 0490): a listening build tries the port and the next `PAIR_PORT_OFFSETS - 1`, and the
+ * last of those must still be a port (65535).
+ */
+export const MAX_DEBUG_PORT = 65535 - (PAIR_PORT_OFFSETS - 1);
+
+/** True for a port a listening build may start from: a whole number from 1 to `MAX_DEBUG_PORT`. */
+export const isDebugPort = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= MAX_DEBUG_PORT;
 
 /** `game.json`'s `debug` section. */
 export interface DebugManifest {
@@ -34,7 +43,7 @@ export interface DebugManifest {
   readonly lan?: boolean;
   /**
    * `debug.port`: the first port a listening build tries; when it's taken it tries the next nine (7790..7799 by default,
-   * so the editor, the Studio and a game share a machine). A whole number 1..65526. Omitted: `DEFAULT_DEBUG_LINK_PORT`.
+   * so the editor, the Studio and a game share a machine). A whole number 1..`MAX_DEBUG_PORT` (65526). Omitted: `DEFAULT_DEBUG_LINK_PORT`.
    */
   readonly port?: number;
   /**
@@ -129,12 +138,12 @@ function readBoolean(d: Record<string, unknown>, key: "listen" | "lan", problems
   return undefined;
 }
 
-/** A whole number from 1 to 65526; anything else is ignored with a problem line. Omitted: undefined. */
+/** A whole number from 1 to `MAX_DEBUG_PORT`; anything else is ignored with a problem line. Omitted: undefined. */
 function readPort(d: Record<string, unknown>, problems: string[]): number | undefined {
   const v = d.port;
   if (v === undefined) return undefined;
-  if (typeof v === "number" && Number.isInteger(v) && v >= 1 && v <= 65526) return v;
-  problems.push("game.json's debug.port should be a whole number from 1 to 65526; ignored.");
+  if (isDebugPort(v)) return v;
+  problems.push(`game.json's debug.port should be a whole number from 1 to ${MAX_DEBUG_PORT}; ignored.`);
   return undefined;
 }
 

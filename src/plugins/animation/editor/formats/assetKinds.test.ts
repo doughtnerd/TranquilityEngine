@@ -100,7 +100,7 @@ describe("the animation asset kinds", () => {
       expect(f.parse(JSON.parse(f.format(f.empty())), "x").problems, id).toEqual([]);
       expect(registeredKind(id)!.create, id).toMatchObject({ what: expect.any(String) });
     }
-    expect(registeredKind("animclip")!.format!.parse({ duration: 1 }, "a.anim.json").problems).toEqual([{ message: 'a.anim.json: format: expected "myco.anim-source@1"; reading it anyway.' }]);
+    expect(registeredKind("animclip")!.format!.parse({ duration: 1 }, "a.anim.json").problems).toEqual([{ message: 'a.anim.json: format: missing "format"; expected "myco.anim-source@1". Reading it as "myco.anim-source@1".' }]);
   });
 
   it("say what their files name", () => {

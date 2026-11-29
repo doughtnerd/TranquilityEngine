@@ -249,7 +249,7 @@ describe("input recording (recording.ts)", () => {
   });
 
   it("refuses a file that isn't a recording, or a later version", () => {
-    expect(() => parseInputRecording({ format: "something" })).toThrow(/Not an input recording/);
+    expect(() => parseInputRecording({ format: "something" })).toThrow('input recording: unknown format "something"; expected "myco-input-recording".');
     expect(() => parseInputRecording({ format: "myco-input-recording", version: 2, events: [], hid: [] })).toThrow(/version 2/);
   });
 

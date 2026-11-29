@@ -107,6 +107,8 @@ describe("Project Settings > Subtitles", () => {
     expect(subtitlesSettings.read(d).speakers).toEqual({ Ava: { name: "speaker.ava", color: "#ffcc00" } });
     expect(refused(setSpeakerName(d, "Ava", "not a key!"))).toMatch(/isn't a string key/);
     expect(refused(setSpeakerColor(d, "Ava", "yellow"))).toMatch(/isn't a colour/);
+    expect(refused(setSpeakerColor(d, "Ava", "#ffcc0080"))).toMatch(/isn't a colour/); // stored colours have no alpha
+    expect(subtitlesSettings.read(next(setSpeakerColor(d, "Ava", "#fc0"))).speakers.Ava!.color).toBe("#ffcc00");
     expect(refused(addSpeaker(d, "Ava"))).toBe("Ava is listed already");
     expect(subtitlesSettings.read(next(setSpeakerColor(next(setSpeakerName(d, "Ava", "")), "Ava", null))).speakers).toEqual({ Ava: {} });
     const files: [string, unknown][] = [["audio/vo/ch1.lines.json", { lines: [{ key: "a", speaker: "Ava" }, { key: "b", speaker: "Bo" }, { key: "c" }] }], ["x.json", {}]];

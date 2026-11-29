@@ -74,6 +74,7 @@
  * Pure; no plugin, no DOM. Internal: not public API.
  */
 import { compact, IdScope, isFiniteNumber, isRecord, jsonText, LenientReader, limited, readRef, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { deepEqual } from "../core/deepEqual";
 
 /** @internal The format name. */
 export const ANIM_GRAPH_FORMAT = "myco.animgraph-source@1";
@@ -555,7 +556,6 @@ export function parseAnimGraph(raw: unknown, path?: string): FormatParse<AnimGra
 
 // --- write -------------------------------------------------------------------------------------------------------------
 
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function conditionToJson(c: Condition): JsonRecord {
   if ("all" in c) return { all: c.all.map(conditionToJson) };
@@ -606,7 +606,7 @@ export function animGraphToJson(g: AnimGraph): JsonRecord {
     skeleton: g.skeleton ?? undefined,
     output: g.output ?? undefined,
     parameters: g.parameters.map((p) => compact({
-      name: p.name, type: p.type, default: sameJson(p.default, defaultParamValue(p.type)) ? undefined : Array.isArray(p.default) ? [...p.default] : p.default,
+      name: p.name, type: p.type, default: deepEqual(p.default, defaultParamValue(p.type)) ? undefined : Array.isArray(p.default) ? [...p.default] : p.default,
       replicate: p.replicate || undefined, predicted: p.predicted || undefined, computed: p.computed || undefined,
     })),
     nodes: g.nodes.map(nodeToJson),

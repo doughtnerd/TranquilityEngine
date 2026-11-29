@@ -8,6 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { isMarkColour } from "../markColour";
 import type { Curve, CurveKey } from "../../core/curve";
 import { effectsToJson, parseEffects as parseEffectChain } from "../effects/catalogue";
@@ -34,6 +35,8 @@ import {
   AUDIO_PROJECT_FORMAT, type AudioEngineSettings, type AudioProject, type AudioProjectParse, type Bus, type ConditionOp,
   type DuckingRule, type MixAutomation, type Return, type Send, type Snapshot, type SnapshotCondition, type SnapshotStart, type Vca,
 } from "./types";
+import { deepEqual } from "../../core/deepEqual";
+import { NUMBERED, uniqueName } from "../../core/uniqueName";
 
 /** Moved to the runtime's views (`runtimeView.ts`); re-exported for the Studio's mix edits. */
 export { reverbSendOf, vcaOffsetDb } from "./runtimeView";
@@ -182,10 +185,7 @@ function parseDialogueSettings(raw: unknown, problems: string[]): AudioEngineSet
 
 /** The first `fxN` not in `taken`. */
 export function freeEffectId(taken: ReadonlySet<string> | readonly string[]): string {
-  const has = (id: string) => (Array.isArray(taken) ? (taken as readonly string[]).includes(id) : (taken as ReadonlySet<string>).has(id));
-  let n = 1;
-  while (has(`fx${n}`)) n++;
-  return `fx${n}`;
+  return uniqueName("fx", taken, NUMBERED);
 }
 
 /** A bus's or return's insert chain: the catalogue's parse at the bus level (ADR 0345), at most `effectsPerOwner`. */
@@ -200,7 +200,8 @@ export function parseAudioProject(raw: unknown, options: AudioParseOptions = {})
   const warnings: string[] = [];
   if (raw === undefined) return { project: defaultAudioProject(), problems, warnings };
   if (!isRecord(raw)) return { project: defaultAudioProject(), problems: ["audio.json must hold an object; using the default mix."], warnings };
-  if (raw.format !== AUDIO_PROJECT_FORMAT) problems.push(`format: expected "${AUDIO_PROJECT_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${AUDIO_PROJECT_FORMAT}.`);
+  const header = formatProblem(raw, AUDIO_PROJECT_FORMAT, "audio.json");
+  if (header) problems.push(header);
   const project = defaultAudioProject();
   project.settings = parseEngineSettings(raw.settings, options, problems);
   project.parameters = parseParameters(raw.parameters, "parameters", problems);
@@ -602,7 +603,7 @@ function settingsToJson(s: AudioEngineSettings): Record<string, unknown> {
   for (const [k, v] of Object.entries(pruned)) {
     if (v === undefined) continue;
     const d = k === "occlusion" ? defaultPruned : defaults[k];
-    if (JSON.stringify(v) !== JSON.stringify(d)) out[k] = structuredClone(v);
+    if (!deepEqual(v, d)) out[k] = structuredClone(v);
   }
   return out;
 }

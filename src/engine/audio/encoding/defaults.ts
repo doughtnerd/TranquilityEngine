@@ -2,6 +2,7 @@
  * Internal (ADR 0351 §2, A1): the engine's built-in encoding defaults per platform, the limits of the encoding numbers
  * (declared once, here; the parse applies them, ADR 0306) and the source-type rule `codec: "auto"` follows.
  */
+import { isLosslessAudio } from "../audioFiles";
 import type { ImportPlatform } from "../../scene/importSettings";
 import type { ResolvedEncoding, ShippedCodec, EncodingCodec } from "./types";
 
@@ -35,15 +36,11 @@ export function builtinEncoding(platform: ImportPlatform): ResolvedEncoding {
   return { codec: "auto", quality: QUALITY[platform], sampleRate: "source", channels: "source", load: "decode", prefetchMs: 0 };
 }
 
-/** Lossless source formats, by extension: `auto` converts them to Vorbis. */
-const LOSSLESS = new Set(["wav", "wave", "flac", "aif", "aiff", "aifc"]);
-
 /**
  * What a file with the resolved `codec` ships as: a shipped codec, or `"source"` (copied unchanged). `auto` converts
  * lossless sources (WAV, FLAC, AIFF, by extension) to Vorbis and ships anything else (MP3, Ogg, M4A…) as it is.
  */
 export function shippedCodec(codec: EncodingCodec, path: string): ShippedCodec | "source" {
   if (codec !== "auto") return codec;
-  const ext = /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "";
-  return LOSSLESS.has(ext) ? "vorbis" : "source";
+  return isLosslessAudio(path) ? "vorbis" : "source";
 }

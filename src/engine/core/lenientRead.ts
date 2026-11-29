@@ -8,6 +8,7 @@
  * Pure; no plugin, no DOM. Internal: not public API.
  */
 import { parseCurve, type Curve } from "./curve";
+import { NUMBERED, uniqueName } from "./uniqueName";
 
 export type JsonRecord = Record<string, unknown>;
 
@@ -222,9 +223,7 @@ export class IdScope {
   }
 
   fresh(prefix: string): string {
-    let n = 1;
-    while (this.used.has(`${prefix}${n}`)) n++;
-    const id = `${prefix}${n}`;
+    const id = uniqueName(prefix, this.used, NUMBERED);
     this.used.add(id);
     return id;
   }

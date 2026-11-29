@@ -14,6 +14,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { isLineKey } from "../localisation/lines/format";
 import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { PICK_HISTORY } from "../playlist/picks";
@@ -172,7 +173,8 @@ export function parseDialogue(raw: unknown, path = "dialogue"): DialogueParse {
     r.problem(path, "a dialogue file must be an object; using an empty one.");
     return { dialogue, problems };
   }
-  if (raw.format !== DIALOGUE_FORMAT) r.problem(`${path}.format`, `expected "${DIALOGUE_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${DIALOGUE_FORMAT}.`);
+  const header = formatProblem(raw, DIALOGUE_FORMAT, path);
+  if (header) problems.push(header);
   const names = new Set<string>();
   r.list(raw.events, `${path}.events`).forEach((e, i) => {
     const w = `${path}.events[${i}]`;

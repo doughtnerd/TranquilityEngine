@@ -3,7 +3,7 @@
 // edit applies through the sample's session as one step.
 import { studioHearAs } from "../../encoding/studioEncoding";
 import { toasts, audioHost } from "../../shell/studioServices";
-import { fitView, followTime, zoomAt, zoomTo } from "../../components/waveformModel";
+import { fitView, sampleTimeline, zoomTo } from "../../components/waveformModel";
 import { addLoop, addMarker, closeGap, deleteMarker, removeLoop, setTrim, snip, toggleSnippet, viewTime } from "./sampleEditing";
 import { editedLength, trimOf } from "./sampleTime";
 import { landmarks, liveSelection, selectionSpan, SAMPLE_SELECTED, type SampleSelection } from "./sampleView";
@@ -97,7 +97,7 @@ export function zoom(factor: number): boolean {
   const len = editedLength(c.length, c.e.closedGaps);
   const v = viewNow(len);
   const t = viewTime(c.e, playheadTime.peek());
-  viewSpan.value = zoomAt(v, factor, t >= v.start && t <= v.end ? t : (v.start + v.end) / 2, len);
+  viewSpan.value = sampleTimeline.zoom(v, factor, t >= v.start && t <= v.end ? t : (v.start + v.end) / 2, len);
   return true;
 }
 
@@ -123,7 +123,7 @@ export function movePlayhead(to: number, follow = true): void {
   const t = Math.max(0, Math.min(c.length, to));
   playheadTime.value = t;
   const len = editedLength(c.length, c.e.closedGaps);
-  if (follow && viewSpan.peek()) viewSpan.value = followTime(viewNow(len), viewTime(c.e, t), len);
+  if (follow && viewSpan.peek()) viewSpan.value = sampleTimeline.follow(viewNow(len), viewTime(c.e, t), len);
 }
 
 /** ← → by one snap step (Shift ×10, Alt 1 ms). */

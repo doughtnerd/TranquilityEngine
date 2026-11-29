@@ -120,5 +120,3 @@ export function takeSnapshot(engine: Engine, collector: StatsCollector): StatsSn
   return { frame: collector.frames.summary(collector.now()), stepMs: step, heap: jsHeap(), worlds };
 }
 
-/** Bytes as MB with one decimal. */
-export const megabytes = (bytes: number) => `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

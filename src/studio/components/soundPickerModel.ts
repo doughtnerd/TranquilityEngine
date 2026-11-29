@@ -1,6 +1,8 @@
 // The sound picker's list (ADR 0349 `SoundPicker`): the project's playlists and samples, searched by name and folder,
 // in two sections (Playlists, then Samples), each sorted by path, and the keyboard's walk through the flat list of
 // what is shown. The picker returns a project path; the owner wraps a sample in a Clip where it must (ADR 0343).
+import { withoutAudioExtension } from "../../engine/audio/audioFiles";
+import { PLAYLIST_SUFFIX } from "../../engine/audio/playlist/types";
 import type { BadgeCode } from "./typeBadgeModel";
 
 /** One sound the picker can offer. */
@@ -21,15 +23,12 @@ export interface SoundSection {
   readonly items: readonly SoundItem[];
 }
 
-const SUFFIXES = [".playlist.json", ".wav", ".ogg", ".mp3", ".flac", ".m4a", ".aac", ".webm", ".opus"];
 
 /** A sound's display name: `name`, else its file name without the playlist suffix or audio extension. */
 export function soundName(item: SoundItem): string {
   if (item.name) return item.name;
   const file = item.path.slice(item.path.lastIndexOf("/") + 1);
-  const lower = file.toLowerCase();
-  const suffix = SUFFIXES.find((s) => lower.endsWith(s));
-  return suffix ? file.slice(0, file.length - suffix.length) : file;
+  return file.toLowerCase().endsWith(PLAYLIST_SUFFIX) ? file.slice(0, -PLAYLIST_SUFFIX.length) : withoutAudioExtension(file);
 }
 
 /** The folder a sound is in ("" at the project root). */

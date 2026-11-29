@@ -13,6 +13,7 @@
 import { splitTopLevel, type PaintParse } from "./paintValues";
 import { matrixText, multiply, type UIAffine } from "../transform2d";
 import { parseAngle, parseNumber, parsePercent, parsePx } from "./cssNumbers";
+import { tidy } from "../../core/tidy";
 
 /** The transform fields a value sets, as the fields store them (lengths as `"12"` or `"50%"`). */
 export interface UITransformValue {
@@ -47,10 +48,7 @@ const parseTransformAngle = (raw: string) => parseAngle(raw, { bareDegrees: true
 const lenText = (l: Len) => (l.pct ? `${round(l.n)}%` : String(round(l.n)));
 
 /** Rounds away floating-point noise (a half turn's sine) so folded values read as written. */
-const round = (n: number) => {
-  const r = Math.round(n * 1e9) / 1e9;
-  return Object.is(r, -0) ? 0 : r;
-};
+const round = (n: number) => tidy(n, 9);
 
 /** A scale factor: a number, or a percentage (`150%` is 1.5). */
 function parseFactor(raw: string): number | undefined {

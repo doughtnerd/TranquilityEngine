@@ -5,7 +5,7 @@
 // (`SessionTransport`), as in the prototype.
 import { useEffect, useState } from "preact/hooks";
 import { LiveLabel, RecordSession, TransportButton, type PlayerBarSlots } from "../components/PlayerBar";
-import { formatClock } from "../components/replayControlsModel";
+import { timecode } from "../../engine/core/timeText";
 import { buildSession } from "../runtime/buildSession";
 import { replayStore } from "./replay";
 import { studioRouter } from "./studioServices";
@@ -88,8 +88,8 @@ function SessionScrub() {
   return (
     <>
       <LiveLabel live={store.playing.value} />
-      <input type="range" aria-label="Replay position" aria-valuetext={formatClock(t)} min={0} max={Math.max(0.001, duration)} step={0.01} value={t} disabled={!open} onInput={(e) => store.seek(Number((e.currentTarget as HTMLInputElement).value))} />
-      <span>{formatClock(t)}</span>
+      <input type="range" aria-label="Replay position" aria-valuetext={timecode(t)} min={0} max={Math.max(0.001, duration)} step={0.01} value={t} disabled={!open} onInput={(e) => store.seek(Number((e.currentTarget as HTMLInputElement).value))} />
+      <span>{timecode(t)}</span>
     </>
   );
 }

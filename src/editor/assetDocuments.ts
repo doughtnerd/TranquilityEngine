@@ -11,7 +11,7 @@
 // with its file.
 import { fileName } from "./projectPath";
 import { computed, effect, signal, untracked, type ReadonlySignal } from "@preact/signals";
-import { deepEqual } from "../engine/audio/deepEqual";
+import { deepEqual } from "../engine/core/deepEqual";
 import { deleteAssetHistories, moveAssetHistories, persistHistory, type HistoryOutcome, type PersistedHistory } from "./historyPersistence";
 import type { HistoryState } from "./document/HistoryTree";
 import { TextHistory } from "./document/TextHistory"; // by leaf path: the barrel pulls in the scene loader (ADR 0341)

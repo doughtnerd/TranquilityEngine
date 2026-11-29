@@ -7,6 +7,7 @@
 // Mute and a fader at the floor (−60 dB) silence a bus and everything under it. Solo is exclusive: with a bus soloed,
 // every bus is silenced on its monitor lane except Master, the returns, the soloed bus and its ancestors and descendants.
 // Lanes owned by the runtime (runtime, dip, duck, automation; monitor while comparing) come in as `live` values.
+import { NO_FLOOR, formatDb } from "../../engine/audio/dbText";
 import { MIN_DB } from "../../engine/audio/project/gain";
 import type { Bus, Return, Snapshot, Vca } from "../../engine/audio/project/types";
 
@@ -162,27 +163,21 @@ export function laneBar(db: number): { readonly fill: number; readonly cut: bool
   return { fill: Math.min(1, Math.abs(db) / 40), cut: db < 0 };
 }
 
-/** A lane's value as text: "neutral", "−∞", or a signed dB figure. */
+/** A lane's value as text: "neutral", "−∞ dB", or a signed dB figure. Lanes, parents and totals are sums of levels, so no −60 floor (ADR 0481). */
 export function laneText(lane: Pick<GainLane, "db" | "neutral">): string {
   if (lane.neutral) return "neutral";
-  return dbText(lane.db);
-}
-
-/** A dB figure: "−∞" for silence, signed with one decimal otherwise ("+2.0 dB", "−16.0 dB"). */
-export function dbText(db: number): string {
-  if (db === -Infinity) return "−∞";
-  const r = Math.round(db * 10) / 10;
-  return `${r > 0 ? "+" : r < 0 ? "−" : ""}${Math.abs(r).toFixed(1)} dB`;
+  return formatDb(lane.db, NO_FLOOR);
 }
 
 /** A linear gain as text ("× 0.158"). */
 export const gainText = (gain: number): string => `× ${gain === 0 ? "0" : gain.toFixed(3)}`;
 
-/** What you hear, as the total reads it: "−10.0 dB · 0.32×", or "−∞ (monitor)" when a solo silences it. */
+/** What you hear, as the total reads it: "−10.0 dB · 0.32×", or "−∞ dB (monitor)" when a solo silences it. */
 export function totalText(b: Pick<GainBreakdown, "totalDb" | "gain" | "lanes">): string {
-  if (b.totalDb === -Infinity) return b.lanes.some((l) => l.key === "monitor" && l.db === -Infinity) ? "−∞ (monitor)" : "−∞";
-  return `${dbText(b.totalDb)} · ${b.gain.toFixed(2)}×`;
+  const db = formatDb(b.totalDb, NO_FLOOR);
+  if (b.totalDb === -Infinity) return b.lanes.some((l) => l.key === "monitor" && l.db === -Infinity) ? `${db} (monitor)` : db;
+  return `${db} · ${b.gain.toFixed(2)}×`;
 }
 
 /** The levels above as a chain ("SFX −2.0 · Master 0.0"), nearest first. */
-export const parentsText = (b: Pick<GainBreakdown, "parents">): string => b.parents.map((p) => `${p.name} ${p.db === -Infinity ? "−∞" : `${p.db < 0 ? "−" : p.db > 0 ? "+" : ""}${Math.abs(Math.round(p.db * 10) / 10).toFixed(1)}`}`).join(" · ");
+export const parentsText = (b: Pick<GainBreakdown, "parents">): string => b.parents.map((p) => `${p.name} ${formatDb(p.db, { ...NO_FLOOR, unit: "" })}`).join(" · ");

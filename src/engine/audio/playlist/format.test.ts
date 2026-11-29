@@ -68,7 +68,7 @@ describe("parsePlaylist: defaults and the canonical form", () => {
   });
 
   it("is lenient about the format and the root", () => {
-    expect(parsePlaylist({ type: "layer", entries: [] }, "a.playlist.json").problems).toEqual(['a.playlist.json: format: expected "myco.playlist@1"; reading it anyway.']);
+    expect(parsePlaylist({ type: "layer", entries: [] }, "a.playlist.json").problems).toEqual(['a.playlist.json: format: missing "format"; expected "myco.playlist@1". Reading it as "myco.playlist@1".']);
     const bad = parsePlaylist([1, 2]);
     expect(bad.playlist).toEqual(emptyPlaylist("queue"));
     expect(bad.problems).toEqual(["a playlist must be a JSON object; using an empty Queue."]);

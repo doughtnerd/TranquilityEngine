@@ -15,4 +15,16 @@ describe("deepEqual", () => {
     expect(deepEqual([1], { 0: 1 })).toBe(false);
     expect(deepEqual(null, {})).toBe(false);
   });
+
+  it("keeps apart what JSON text would merge: NaN and null, undefined and null in a list", () => {
+    expect(deepEqual(NaN, null)).toBe(false);
+    expect(deepEqual({ v: [NaN] }, { v: [null] })).toBe(false);
+    expect(deepEqual([undefined], [null])).toBe(false);
+    expect(deepEqual(0, -0)).toBe(true);
+  });
+
+  it("reads only own keys", () => {
+    expect(deepEqual({ toString: 1 }, {})).toBe(false);
+    expect(deepEqual({}, { toString: 1 })).toBe(false);
+  });
 });

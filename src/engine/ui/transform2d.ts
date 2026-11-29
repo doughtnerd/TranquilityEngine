@@ -14,6 +14,7 @@
  */
 import type { UIRect } from "./layout";
 import { parsePercent } from "./document/cssNumbers";
+import { tidy } from "../core/tidy";
 
 /**
  * A 2D affine map `[a, b, c, d, e, f]`, as Canvas2D's `setTransform` takes it: `x' = a·x + c·y + e`, `y' = b·x + d·y + f`.
@@ -104,11 +105,7 @@ export function parseMatrixText(text: string | null | undefined): UIAffine | nul
 /** A map as the matrix field stores it: `matrix(a, b, c, d, e, f)`, rounded past float noise; "" for the identity. */
 export function matrixText(m: UIAffine | null): string {
   if (!m || isIdentity(m)) return "";
-  const r = (v: number) => {
-    const x = Math.round(v * 1e6) / 1e6;
-    return Object.is(x, -0) ? 0 : x;
-  };
-  return `matrix(${m.map(r).join(", ")})`;
+  return `matrix(${m.map((v) => tidy(v, 6)).join(", ")})`;
 }
 
 /** True when the fields move, turn, scale or skew the element (its own part isn't the identity). */

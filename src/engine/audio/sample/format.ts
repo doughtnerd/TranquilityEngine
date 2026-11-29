@@ -8,9 +8,10 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { fnv1aUtf16, hex32 } from "../../core/hash";
-import { colourNoteJson, readColourNote } from "../markColour";
-import { deepEqual } from "../deepEqual";
+import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
+import { deepEqual } from "../../core/deepEqual";
 import { parseMeter } from "../meter";
 import { effectsToJson, parseEffects } from "../effects/catalogue";
 import { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
@@ -66,7 +67,6 @@ export const DEFAULT_PEAK_TARGET = -1;
 /** The name a marker type gets when none is given (exit, hit and entry have fixed names in the Studio). */
 export const MARKER_DEFAULT_NAMES: Record<MarkerType, string> = { note: "Marker", exit: "Exit", hit: "Hit point", cue: "cue", entry: "Entry" };
 
-const HEX_COLOUR = /^#[0-9a-fA-F]{6}$/;
 
 /** True for a derived-sample asset path. */
 export const isDerivedSamplePath = (path: string): boolean => path.toLowerCase().endsWith(SAMPLE_SUFFIX);
@@ -167,7 +167,7 @@ function parseMarker(raw: unknown, where: string, r: LenientReader, ids: IdScope
   }
   if (raw.color !== undefined) {
     if (type !== "note") r.problem(`${where}.color`, "only a note has a colour; dropped.");
-    else if ((Number.isInteger(raw.color) && (raw.color as number) >= 1 && (raw.color as number) <= 8) || (typeof raw.color === "string" && HEX_COLOUR.test(raw.color))) marker.color = raw.color as number | string;
+    else if (isSeriesColour(raw.color)) marker.color = raw.color;
     else r.problem(`${where}.color`, "must be a series index 1..8 or #rrggbb; dropped.");
   }
   const note = r.optStr(raw.note, `${where}.note`);
@@ -521,7 +521,10 @@ export function parseDerivedSample(raw: unknown, path = "sample"): { sample: Der
   const r = new LenientReader(problems);
   const o: JsonRecord = isRecord(raw) ? raw : {};
   if (!isRecord(raw)) r.problem(path, "a derived sample must be a JSON object.");
-  else if (raw.format !== SAMPLE_FORMAT) r.problem(path, `format: expected "${SAMPLE_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
+  else {
+    const header = formatProblem(raw, SAMPLE_FORMAT, path);
+    if (header) problems.push(header);
+  }
   const source = r.str(o.source, `${path}.source`, "");
   if (source === "") r.problem(`${path}.source`, "names no audio file; it plays nothing.");
   let range: [number, number] | null = null;

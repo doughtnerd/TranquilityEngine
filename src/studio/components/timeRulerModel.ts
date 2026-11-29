@@ -5,6 +5,8 @@
 // A beat lasts 60 / bpm seconds and a bar holds the meter's numerator beats (BPM counts the meter's beats, as the
 // prototype's bars:beats display does); bars and beats count from 1, ticks from 0.
 import { meterParts } from "../../engine/audio/meter";
+import { parseClock, timecode } from "../../engine/core/timeText";
+import { pickStep, SAMPLE_STEPS } from "./rulerStep";
 
 export type TimeFormat = "timecode" | "samples" | "bars";
 
@@ -45,25 +47,22 @@ export const effectiveFormat = (format: TimeFormat, ctx: TimeContext): TimeForma
 
 const pad = (n: number, width: number) => String(n).padStart(width, "0");
 
-/** `t` seconds in `format`: `01:02.345` (spec §3.14: two-digit minutes), `49 152`, `3:2:480`. Negative times get a minus sign. */
+/** `t` seconds in `format`: `01:02.345` (spec §3.14: two-digit minutes), `49 152`, `3:2:480`. Negative times get a "−" (ADR 0487). */
 export function formatTime(t: number, format: TimeFormat, ctx: TimeContext): string {
   const f = effectiveFormat(format, ctx);
-  const sign = t < 0 ? "-" : "";
+  if (f === "timecode") return timecode(t);
   const a = Math.abs(t);
-  if (f === "samples") return sign + Math.round(a * ctx.rate).toLocaleString("en-US").replace(/,/g, " ");
-  if (f === "bars") {
-    const beat = 60 / ctx.bpm!;
-    const totalTicks = Math.round((a / beat) * TICKS_PER_BEAT);
-    const perBar = beatsPerBar(ctx) * TICKS_PER_BEAT;
-    const bar = Math.floor(totalTicks / perBar);
-    const inBar = totalTicks - bar * perBar;
-    const b = Math.floor(inBar / TICKS_PER_BEAT);
-    return `${sign}${bar + 1}:${b + 1}:${pad(inBar - b * TICKS_PER_BEAT, 3)}`;
+  if (f === "samples") {
+    const n = Math.round(a * ctx.rate);
+    return (t < 0 && n > 0 ? "−" : "") + n.toLocaleString("en-US").replace(/,/g, " ");
   }
-  const ms = Math.round(a * 1000);
-  const m = Math.floor(ms / 60000);
-  const s = Math.floor((ms % 60000) / 1000);
-  return `${sign}${pad(m, 2)}:${pad(s, 2)}.${pad(ms % 1000, 3)}`;
+  const beat = 60 / ctx.bpm!;
+  const totalTicks = Math.round((a / beat) * TICKS_PER_BEAT);
+  const perBar = beatsPerBar(ctx) * TICKS_PER_BEAT;
+  const bar = Math.floor(totalTicks / perBar);
+  const inBar = totalTicks - bar * perBar;
+  const b = Math.floor(inBar / TICKS_PER_BEAT);
+  return `${t < 0 && totalTicks > 0 ? "−" : ""}${bar + 1}:${b + 1}:${pad(inBar - b * TICKS_PER_BEAT, 3)}`;
 }
 
 /**
@@ -80,8 +79,8 @@ export function parseTime(text: string, format: TimeFormat, ctx: TimeContext): n
     if (bar < 1 || beat < 1 || beat > beatsPerBar(ctx) || tick >= TICKS_PER_BEAT) return null;
     return (((bar - 1) * beatsPerBar(ctx) + (beat - 1) + tick / TICKS_PER_BEAT) * 60) / ctx.bpm;
   }
-  m = /^(\d+):(\d+(?:\.\d*)?)$/.exec(s);
-  if (m) return Number(m[1]) * 60 + Number(m[2]);
+  const asClock = parseClock(s);
+  if (asClock !== null) return asClock;
   m = /^(\d+(?:\.\d*)?)ms$/.exec(s);
   if (m) return Number(m[1]) / 1000;
   m = /^(\d*\.?\d+)s?$/.exec(s);
@@ -93,13 +92,12 @@ export function parseTime(text: string, format: TimeFormat, ctx: TimeContext): n
 }
 
 const NICE_SECONDS = [0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
-const NICE_SAMPLES = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000, 50000, 100000, 200000, 500000, 1000000];
 
 /** The ticks for `span` drawn `width` px wide: labelled ones at least `minLabelPx` apart, with 4 or 5 minor between. */
 export function rulerTicks(span: TimeSpan, width: number, format: TimeFormat, ctx: TimeContext, minLabelPx = 70): RulerTick[] {
   const len = span.end - span.start;
   if (!(len > 0) || width <= 0) return [];
-  const pxPerSecond = width / len;
+  const maxLabels = width / minLabelPx;
   const f = effectiveFormat(format, ctx);
   let major: number;
   let minorPerMajor: number;
@@ -108,14 +106,13 @@ export function rulerTicks(span: TimeSpan, width: number, format: TimeFormat, ct
     const bar = beat * beatsPerBar(ctx);
     // Beats subdivided by halves, then beats, then bars and multiples of bars.
     const steps = [beat / 8, beat / 4, beat / 2, beat, bar, bar * 2, bar * 4, bar * 8, bar * 16, bar * 32, bar * 64];
-    major = steps.find((st) => st * pxPerSecond >= minLabelPx) ?? steps[steps.length - 1];
+    major = pickStep(steps, len, maxLabels);
     minorPerMajor = major === bar ? beatsPerBar(ctx) : 4;
   } else if (f === "samples") {
-    const steps = NICE_SAMPLES.map((n) => n / ctx.rate);
-    major = steps.find((st) => st * pxPerSecond >= minLabelPx) ?? steps[steps.length - 1];
+    major = pickStep(SAMPLE_STEPS, len * ctx.rate, maxLabels) / ctx.rate;
     minorPerMajor = 5;
   } else {
-    major = NICE_SECONDS.find((st) => st * pxPerSecond >= minLabelPx) ?? NICE_SECONDS[NICE_SECONDS.length - 1];
+    major = pickStep(NICE_SECONDS, len, maxLabels);
     minorPerMajor = String(major).includes("2") ? 4 : 5;
   }
   const minor = major / minorPerMajor;

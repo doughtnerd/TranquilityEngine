@@ -13,6 +13,7 @@
  */
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { skipsFolder } from "../engine/scene/projectFiles";
 import { isSceneOrPrefabPath, rewriteProjectFiles } from "./rewrite";
 
 export const USAGE = `Usage: npm run rewrite -- <projectDir> [options]
@@ -47,15 +48,13 @@ export function parseArgs(argv: readonly string[]): RewriteArgs | "help" {
   return args;
 }
 
-const SKIP = new Set(["node_modules", ".git", ".myco", "dist", "target"]);
-
-/** Project-relative (forward-slash) paths of every scene and prefab file under `root`. */
+/** Project-relative (forward-slash) paths of every scene and prefab file under `root`, in the folders the engine reads (`skipsFolder`). */
 export async function findSceneFiles(root: string, dir = ""): Promise<string[]> {
   const out: string[] = [];
   for (const e of await readdir(join(root, dir), { withFileTypes: true })) {
     const rel = dir ? `${dir}/${e.name}` : e.name;
     if (e.isDirectory()) {
-      if (!SKIP.has(e.name)) out.push(...(await findSceneFiles(root, rel)));
+      if (!skipsFolder(e.name)) out.push(...(await findSceneFiles(root, rel)));
     } else if (isSceneOrPrefabPath(e.name)) out.push(rel);
   }
   return out;

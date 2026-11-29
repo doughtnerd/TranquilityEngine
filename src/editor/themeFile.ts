@@ -4,6 +4,7 @@
 // kind, so a hand-written file with just a name and two colours still loads. Pure functions, no
 // DOM; `projectTheme.ts` and the Settings dialog do the file and storage work.
 import { BASE_KEYS, luminance, parseHex, PRESETS, mergeBase, type ThemeBase, type ThemeKind, type ThemePreset } from "./theme";
+import { toHex } from "./colorMath";
 
 const THEME_FORMAT = "myco.theme";
 const THEME_VERSION = 1;
@@ -37,7 +38,7 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 
 const hexOf = (v: unknown): string | null => {
   const c = typeof v === "string" ? parseHex(v) : null;
-  return c ? `#${c.map((x) => x.toString(16).padStart(2, "0")).join("")}` : null;
+  return c ? toHex(c) : null;
 };
 
 /** A name as stored: trimmed, single-line, at most 60 characters. */

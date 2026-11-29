@@ -4,7 +4,7 @@
 import { useRef } from "preact/hooks";
 import { useElementWidth } from "./useElementWidth";
 import { formatTime, rulerTicks, type TimeContext, type TimeFormat, type TimeSpan } from "./timeRulerModel";
-import { timeToX, xToTime } from "./waveformModel";
+import { pxToTime, timeToPx } from "./timelineView";
 import "./timelineComponents.css";
 
 export interface TimeRulerProps {
@@ -28,7 +28,7 @@ export function TimeRuler(props: TimeRulerProps) {
   const ticks = rulerTicks(view, width, format, context);
   const at = (e: PointerEvent) => {
     const r = ref.current!.getBoundingClientRect();
-    return Math.max(0, xToTime(e.clientX - r.left, view, r.width));
+    return Math.max(0, pxToTime(e.clientX - r.left, view, r.width));
   };
   const pos = props.position ?? view.start;
   return (
@@ -55,7 +55,7 @@ export function TimeRuler(props: TimeRulerProps) {
       }}
     >
       {ticks.map((t) => (
-        <div key={t.t} class={`tl-tick${t.major ? " major" : ""}`} style={{ left: `${timeToX(t.t, view, width)}px` }}>
+        <div key={t.t} class={`tl-tick${t.major ? " major" : ""}`} style={{ left: `${timeToPx(t.t, view, width)}px` }}>
           {t.label && <span class="tl-tick-label">{props.labelOf ? props.labelOf(t.t) : t.label}</span>}
         </div>
       ))}

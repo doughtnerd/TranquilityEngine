@@ -7,6 +7,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { canonicalLanguageCode } from "../languages";
 import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { textHash } from "../textHash";
@@ -58,7 +59,8 @@ export function parseTranslation(raw: unknown, path?: string): TranslationParse 
     r.problem(where, "a translation must be an object; using an empty one.");
     return { translation, problems };
   }
-  if (raw.format !== TRANSLATION_FORMAT) r.problem(`${where}.format`, `expected "${TRANSLATION_FORMAT}", found ${JSON.stringify(raw.format)}; read as ${TRANSLATION_FORMAT}.`);
+  const header = formatProblem(raw, TRANSLATION_FORMAT, where);
+  if (header) problems.push(header);
   const code = typeof raw.language === "string" ? canonicalLanguageCode(raw.language) : null;
   if (code === null) r.problem(`${where}.language`, `${JSON.stringify(raw.language)} isn't a language tag; using "${translation.language}".`);
   else if (fileCode !== null && code !== fileCode) r.problem(`${where}.language`, `"${code}" differs from the file name's "${fileCode}"; using "${fileCode}".`);

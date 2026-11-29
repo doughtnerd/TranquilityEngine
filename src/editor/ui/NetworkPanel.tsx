@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { Panel } from "./panel/Panel";
 import { netWorldInfo } from "../../engine/editor";
-import { CONDITION_LIMITS, MAX_CLIENTS, MAX_THIN_CLIENTS, NO_CONDITIONS, NetStatsSampler, TRAFFIC_CATEGORIES, clampConditions, clientLayout, formatBytes, ghostTypeLabel, hostLayout, type NetConditionValues, type PeerStats, type WorldStats } from "../netPlay";
+import { formatBytes } from "../../engine/core/byteSize";
+import { CONDITION_LIMITS, MAX_CLIENTS, MAX_THIN_CLIENTS, NO_CONDITIONS, NetStatsSampler, TRAFFIC_CATEGORIES, clampConditions, clientLayout, ghostTypeLabel, hostLayout, type NetConditionValues, type PeerStats, type WorldStats } from "../netPlay";
 import { netConditionsSetting, netPlaySetup } from "../preferences";
 import { playing, togglePlaying } from "../session";
 import { currentProject, openScene, playState } from "../state";

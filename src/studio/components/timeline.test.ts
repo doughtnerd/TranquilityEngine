@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 import { buildMips } from "../../plugins/audio/editor/music/peaksMip";
 import { playheadAt, runSeconds } from "./playheadModel";
 import { formatTime, parseTime, rulerTicks, TICKS_PER_BEAT } from "./timeRulerModel";
-import { bandRect, clampView, fitView, followTime, MIN_VIEW_SECONDS, timeToX, waveColumns, xToTime, zoomAt, zoomTo } from "./waveformModel";
+import { bandRect, fitView, MIN_VIEW_SECONDS, sampleTimeline, waveColumns, zoomTo } from "./waveformModel";
+import { pxToTime, timeToPx } from "./timelineView";
 
 const ctx = { rate: 48000, bpm: 120, meter: "4/4" };
 
@@ -16,7 +17,7 @@ describe("time displays", () => {
     expect(formatTime(0, "bars", ctx)).toBe("1:1:000");
     expect(formatTime(2.25, "bars", ctx)).toBe("2:1:480");
     expect(TICKS_PER_BEAT).toBe(960);
-    expect(formatTime(-0.5, "timecode", ctx)).toBe("-00:00.500");
+    expect(formatTime(-0.5, "timecode", ctx)).toBe("−00:00.500");
   });
 
   it("falls back to timecode for bars without a tempo", () => {
@@ -60,24 +61,24 @@ describe("ruler ticks", () => {
 describe("waveform view", () => {
   it("maps time and pixels both ways", () => {
     const v = { start: 1, end: 3 };
-    expect(timeToX(2, v, 200)).toBe(100);
-    expect(xToTime(50, v, 200)).toBe(1.5);
+    expect(timeToPx(2, v, 200)).toBe(100);
+    expect(pxToTime(50, v, 200)).toBe(1.5);
   });
 
   it("zooms at a point keeping it under the pointer, never below 5 ms and inside the sample", () => {
-    const v = zoomAt({ start: 0, end: 2 }, 2, 1, 2);
+    const v = sampleTimeline.zoom({ start: 0, end: 2 }, 2, 1, 2);
     expect(v).toEqual({ start: 0.5, end: 1.5 });
-    const tiny = zoomAt({ start: 0, end: 0.01 }, 100, 0.005, 2);
+    const tiny = sampleTimeline.zoom({ start: 0, end: 0.01 }, 100, 0.005, 2);
     expect(tiny.end - tiny.start).toBeCloseTo(MIN_VIEW_SECONDS, 9);
-    expect(clampView({ start: -1, end: 5 }, 2)).toEqual({ start: 0, end: 2 });
-    expect(clampView({ start: 1.8, end: 2.3 }, 2).start).toBeCloseTo(1.5, 9);
+    expect(sampleTimeline.clamp({ start: -1, end: 5 }, 2)).toEqual({ start: 0, end: 2 });
+    expect(sampleTimeline.clamp({ start: 1.8, end: 2.3 }, 2).start).toBeCloseTo(1.5, 9);
     expect(fitView(3)).toEqual({ start: 0, end: 3 });
     expect(zoomTo({ start: 1, end: 2 }, 10)).toEqual({ start: 0.95, end: 2.05 });
   });
 
   it("follows the playhead a page at a time", () => {
-    expect(followTime({ start: 0, end: 1 }, 0.5, 4)).toEqual({ start: 0, end: 1 });
-    expect(followTime({ start: 0, end: 1 }, 1.2, 4)).toEqual({ start: 1.2, end: 2.2 });
+    expect(sampleTimeline.follow({ start: 0, end: 1 }, 0.5, 4)).toEqual({ start: 0, end: 1 });
+    expect(sampleTimeline.follow({ start: 0, end: 1 }, 1.2, 4)).toEqual({ start: 1.2, end: 2.2 });
   });
 
   it("draws one column per pixel from the peaks, merging channels", () => {

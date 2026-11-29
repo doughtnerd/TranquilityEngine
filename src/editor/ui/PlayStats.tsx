@@ -6,7 +6,8 @@ import { useEffect, useRef, useState } from "preact/hooks";
 import { setEngineTiming } from "../../engine/editor";
 import { PLAY_GIZMO_KINDS, cleanPlayGizmos, playGizmos, updatePlayGizmos } from "../playGizmos";
 import type { PlaySession } from "../playMode";
-import { StatsCollector, megabytes, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
+import { formatBytes } from "../../engine/core/byteSize";
+import { StatsCollector, takeSnapshot, type StatsSnapshot, type WorldStats } from "../playStats";
 import { persisted } from "../preferences";
 import { InputOverlay } from "./InputOverlay";
 import { usePopover } from "./popover";
@@ -132,7 +133,7 @@ function PlayStatsOverlay(props: { session: PlaySession }) {
           </tr>
           <tr>
             <th>JS heap</th>
-            <td colSpan={2} data-stat="heap">{snapshot?.heap ? `${megabytes(snapshot.heap.used)} / ${megabytes(snapshot.heap.limit)}` : "n/a"}</td>
+            <td colSpan={2} data-stat="heap">{snapshot?.heap ? `${formatBytes(snapshot.heap.used)} / ${formatBytes(snapshot.heap.limit)}` : "n/a"}</td>
           </tr>
         </tbody>
         {snapshot?.worlds.map((w) => <WorldRows key={w.name} w={w} ms={ms} />)}

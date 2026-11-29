@@ -10,7 +10,9 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatProblem } from "../../scene/formatHeader";
 import { IdScope, LenientReader, isRecord } from "../../core/lenientRead";
+import { NUMBERED, uniqueName } from "../../core/uniqueName";
 import { TAKE_NOTES_FORMAT, TAKE_NOTES_SUFFIX, TAKE_SUFFIX, type TakeNotes } from "./types";
 
 /** Limits of a notes file, declared once (ADR 0306). */
@@ -55,7 +57,8 @@ export function parseTakeNotes(raw: unknown, where = "notes"): { value: TakeNote
     r.problem(where, "must be an object; using empty notes.");
     return { value: emptyTakeNotes(), problems };
   }
-  if (raw.format !== TAKE_NOTES_FORMAT) r.problem(`${where}.format`, `must be "${TAKE_NOTES_FORMAT}"; read as it.`);
+  const header = formatProblem(raw, TAKE_NOTES_FORMAT, where);
+  if (header) problems.push(header);
   const ids = new IdScope(r);
   const id = (v: unknown, at: string, prefix: string) => ids.take(typeof v === "string" ? v.slice(0, TAKE_NOTES_LIMITS.id) : v, `${at}.id`, prefix);
   const text = (v: unknown, at: string): string => {
@@ -108,8 +111,5 @@ export function formatTakeNotes(notes: TakeNotes): string {
 
 /** An id unused by any marker or region of `notes`, `prefix1`, `prefix2`, … */
 export function freeNoteId(notes: TakeNotes, prefix: "m" | "r"): string {
-  const used = new Set([...notes.markers.map((m) => m.id), ...notes.regions.map((g) => g.id)]);
-  let n = 1;
-  while (used.has(`${prefix}${n}`)) n++;
-  return `${prefix}${n}`;
+  return uniqueName(prefix, [...notes.markers.map((m) => m.id), ...notes.regions.map((g) => g.id)], NUMBERED);
 }

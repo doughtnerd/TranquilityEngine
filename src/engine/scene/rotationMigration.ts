@@ -14,6 +14,7 @@
 import { DEG2RAD, Quaternion } from "../core/math";
 import type { SceneFile } from "./SceneLoader";
 import { isNumberTuple, mapSceneFile, tidyNumber } from "./sceneFileWalk";
+import { canonicalQuat } from "../core/tidy";
 
 const TRANSFORM = "engine.Transform";
 
@@ -23,8 +24,7 @@ function rotationToQuaternion(value: unknown): unknown {
   if (typeof value === "number") q = Quaternion.rotateZ(value * DEG2RAD);
   else if (isNumberTuple(value, 3)) q = Quaternion.euler(value[0] * DEG2RAD, value[1] * DEG2RAD, value[2] * DEG2RAD, "ZYX");
   else return value;
-  if (q.w < 0) q.set(-q.x, -q.y, -q.z, -q.w); // the same rotation; keep w ≥ 0 so files read alike
-  return q.toArray().map(tidyNumber);
+  return canonicalQuat(q.toArray().map(tidyNumber)); // q or -q, the same rotation: the canonical one so files read alike
 }
 
 /** The migration itself (registered by `SceneLoader` from version 2). */

@@ -3,7 +3,7 @@
 // keyframe in force (`busFactors`, the editor profiler's model), with the reasons it is not at its authored level in
 // words ("ducked", "dip", "snapshot", "muted", "script", "automation", "monitor"). Pure.
 import { busFactors, type BusFactors, type FactorLane } from "../../../plugins/audio/editor/mix/busFactorsModel";
-import { formatDb } from "../../../plugins/audio/editor/dbScale";
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import type { CaptureKeyframe, CaptureNames } from "../../../plugins/audio/runtime/capture/reader";
 
 /** The word for a lane that moves a bus off its authored level. */
@@ -48,7 +48,7 @@ export const reasonsText = (r: BusReadout): string => (r.muted ? "muted" : [...n
 
 /** The breakdown the bus track floats at the cursor: `Music −16.0 dB / authored −10.0 / duck −6.0`. */
 export function breakdownText(r: BusReadout): string {
-  const parts = [`${r.name} ${formatDb(r.db)}`, `authored ${formatDb(r.authoredDb).replace(" dB", "")}`];
-  for (const l of r.lanes) parts.push(`${l.lane} ${formatDb(l.db).replace(" dB", "")}`);
+  const parts = [`${r.name} ${formatDb(r.db, NO_FLOOR)}`, `authored ${formatDb(r.authoredDb, { ...NO_FLOOR, unit: "" })}`];
+  for (const l of r.lanes) parts.push(`${l.lane} ${formatDb(l.db, { ...NO_FLOOR, unit: "" })}`);
   return parts.join(" / ");
 }

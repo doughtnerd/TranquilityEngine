@@ -28,6 +28,7 @@
 import { MUSIC_LIMITS, type MusicContainerNode, type SegmentNode } from "./musicFormat";
 import type { GridSpec } from "../../musicTypes";
 import { LenientReader } from "../../../core/lenientRead";
+import { deepEqual } from "../../../core/deepEqual";
 
 // --- constants -----------------------------------------------------------------------------------------------------
 
@@ -124,7 +125,6 @@ export const DEFAULT_TRANSITION_RULE: Readonly<TransitionRule> = {
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
 const nonEmpty = (v: unknown): v is string => typeof v === "string" && v !== "";
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 /** A list cut at `max` entries with one problem; a non-list is a problem and gives none. */
 function cappedList(raw: unknown, where: string, max: number, problems: string[]): unknown[] {
@@ -496,10 +496,10 @@ export function transitionToJson(rule: TransitionRule): Record<string, unknown> 
   const out: Record<string, unknown> = {};
   if (rule.from !== RULE_WILDCARD) out.from = rule.from;
   if (rule.to !== RULE_WILDCARD) out.to = rule.to;
-  if (!sameJson(rule.exit, d.exit)) out.exit = rule.exit;
-  if (!sameJson(rule.enter, d.enter)) out.enter = rule.enter;
-  if (!sameJson(rule.fadeOut, d.fadeOut)) out.fadeOut = fadeToJson(rule.fadeOut);
-  if (!sameJson(rule.fadeIn, d.fadeIn)) out.fadeIn = fadeToJson(rule.fadeIn);
+  if (!deepEqual(rule.exit, d.exit)) out.exit = rule.exit;
+  if (!deepEqual(rule.enter, d.enter)) out.enter = rule.enter;
+  if (!deepEqual(rule.fadeOut, d.fadeOut)) out.fadeOut = fadeToJson(rule.fadeOut);
+  if (!deepEqual(rule.fadeIn, d.fadeIn)) out.fadeIn = fadeToJson(rule.fadeIn);
   if (rule.bridge) {
     out.bridge = {
       segment: rule.bridge.segment,

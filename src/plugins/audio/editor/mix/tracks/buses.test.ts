@@ -109,11 +109,11 @@ describe("the bus level lanes", () => {
     const { source, level } = await open();
     const early = level.tooltipAt!(1.2)!.split("\n");
     expect(early).toEqual([
-      "Master: peak -6.0 dB", `Music: peak ${(20 * Math.log10(blockAt(1) / BLOCKS > 0.1 ? blockAt(1) / BLOCKS : 0.1)).toFixed(1)} dB`,
-      "SFX: peak -inf dB", "Ambience: peak -14.0 dB",
+      "Master: peak −6.0 dB", `Music: peak ${(20 * Math.log10(blockAt(1) / BLOCKS > 0.1 ? blockAt(1) / BLOCKS : 0.1)).toFixed(1).replace("-", "−")} dB`,
+      "SFX: peak −∞ dB", "Ambience: peak −14.0 dB",
     ]);
     const late = level.tooltipAt!(3.2)!.split("\n");
-    expect(late[3]).toBe("Ambience: peak -inf dB");
+    expect(late[3]).toBe("Ambience: peak −∞ dB");
     expect(level.tooltipAt!(0.1)).toBeNull();
     source.close();
   });
@@ -142,10 +142,10 @@ describe("the bus gain factors", () => {
     const { source, gain } = await open();
     const rows = gain.tooltipAt!(3.2)!.split("\n");
     expect(rows[0]).toBe("Master: product 1.000 (0.0 dB), every lane at unity");
-    expect(rows[1]).toBe("Music: product 0.400 (-8.0 dB) = authored -6.0 dB x duck -1.9 dB");
+    expect(rows[1]).toBe("Music: product 0.400 (−8.0 dB) = authored −6.0 dB x duck −1.9 dB");
     expect(rows[2]).toBe("SFX: product 1.000 (0.0 dB), every lane at unity");
-    expect(rows[3]).toBe("Ambience (removed): product 0.000 (-inf dB) = dip -inf dB");
-    expect(gain.tooltipAt!(1.2)!.split("\n")[1]).toBe("Music: product 0.500 (-6.0 dB) = authored -6.0 dB");
+    expect(rows[3]).toBe("Ambience (removed): product 0.000 (−∞ dB) = dip −∞ dB");
+    expect(gain.tooltipAt!(1.2)!.split("\n")[1]).toBe("Music: product 0.500 (−6.0 dB) = authored −6.0 dB");
     expect(gain.tooltipAt!(0.1)).toBeNull();
     source.close();
   });
@@ -166,7 +166,7 @@ describe("naming (ADR 0260: the capture's name of the slot at the instant)", () 
 
   it("an unnamed slot reads as \"bus\" and its number", async () => {
     const { source, level } = await open({ 0: "Master", 1: "Music", 2: "SFX" });
-    expect(level.tooltipAt!(1.2)!.split("\n")[3]).toBe("bus 3: peak -14.0 dB");
+    expect(level.tooltipAt!(1.2)!.split("\n")[3]).toBe("bus 3: peak −14.0 dB");
     source.close();
   });
 });

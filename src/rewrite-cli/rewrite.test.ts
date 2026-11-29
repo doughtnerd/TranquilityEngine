@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { registerSceneMigration, type SceneFile } from "../engine/scene/SceneLoader";
-import { parseArgs } from "./main";
+import { findSceneFiles, parseArgs } from "./main";
 import { rewriteProjectFiles } from "./rewrite";
 
 // A fixture "version 0" format: nodes used `label` instead of `name`.
@@ -90,6 +90,16 @@ describe("rewrite CLI", () => {
     expect(parseArgs(["p", "--check", "--dry-run"])).toEqual({ projectDir: "p", check: true, dryRun: true });
     expect(() => parseArgs([])).toThrow();
     expect(() => parseArgs(["p", "--nope"])).toThrow();
+  });
+
+  it("walks only the folders the engine reads a project from (ADR 0490)", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "myco-rewrite-"));
+    dirs.push(dir);
+    for (const folder of ["scenes", ".backup", "test-results", "playwright-report", "node_modules", "dist"]) {
+      mkdirSync(join(dir, folder));
+      writeFileSync(join(dir, folder, "a.scene.json"), "{}");
+    }
+    expect(await findSceneFiles(dir)).toEqual(["scenes/a.scene.json"]);
   });
 
   it("--check exits 1 without writing; a real run rewrites, then --check passes", () => {

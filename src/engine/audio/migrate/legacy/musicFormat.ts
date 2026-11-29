@@ -98,6 +98,7 @@ export const MUSIC_ERROR_PREFIX = "error: ";
 
 /** A tempo marker and the default map now live with the grid maths (`musicGrid.ts`). */
 import { DEFAULT_TEMPO, type TempoMarker } from "../../musicGrid";
+import { deepEqual } from "../../../core/deepEqual";
 export { DEFAULT_TEMPO, type TempoMarker };
 
 /** A named point in the segment. `at` is `"bar:beat:tick"`, `"start"` or `"end"` (canonical text). */
@@ -675,8 +676,6 @@ export function musicClips(node: MusicNode): string[] {
 
 // --- the writer -----------------------------------------------------------------------------------------------------
 
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-
 function trackToJson(t: MusicTrack): Record<string, unknown> {
   const out: Record<string, unknown> = { name: t.name, clip: t.clip };
   if (t.alternatives.length > 0) out.alternatives = t.alternatives;
@@ -716,7 +715,7 @@ export function musicNodeToJson(node: MusicNode): Record<string, unknown> {
     return out;
   }
   if (node.gridOffset !== 0) out.gridOffset = node.gridOffset;
-  if (!sameJson(node.tempo, DEFAULT_TEMPO)) out.tempo = node.tempo;
+  if (!deepEqual(node.tempo, DEFAULT_TEMPO)) out.tempo = node.tempo;
   if (node.cues.length > 0) out.cues = node.cues;
   if (node.entry !== undefined) out.entry = node.entry;
   if (node.exit !== undefined) out.exit = node.exit;

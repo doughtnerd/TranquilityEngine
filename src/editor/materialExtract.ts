@@ -2,6 +2,7 @@
 // asset in a folder beside it, its embedded textures become image files, and the model's import
 // settings map each material's name to its new asset, so renderers draw the extracted assets and
 // they can be edited like any other material. The Meshes plugin's model import settings offer it.
+import { extensionOfMime } from "../engine/core/mimeTypes";
 import { Assets } from "../engine/scene/Assets";
 import { formatMaterial } from "../engine/scene/material";
 import { loadMeshes, materialSlots, DEFAULT_SLOT, type TextureInfo } from "../engine/scene/models";
@@ -10,8 +11,6 @@ import { readImportSettings, writeImportSettings } from "./assetImport";
 import type { EditorProject } from "./projects";
 import { readOnlyMessage } from "./readOnly";
 import { materialFromSurface } from "./surfaceMaterial";
-
-const EXTENSIONS: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg", "image/webp": "webp", "image/ktx2": "ktx2", "image/avif": "avif", "image/gif": "gif" };
 
 /** A file-system-safe name. */
 const safe = (name: string) => name.replace(/[\\/:*?"<>|#]/g, "_").trim() || "Material";
@@ -65,7 +64,7 @@ export async function extractModelMaterials(project: EditorProject, modelPath: s
       const done = written.get(src);
       if (done) return `asset:${done}`;
       if (!info.bytes && !/^(data|blob):/.test(src)) return "";
-      const ext = EXTENSIONS[info.mimeType ?? ""] ?? "png";
+      const ext = (info.mimeType?.startsWith("image/") ? extensionOfMime(info.mimeType) : undefined) ?? "png";
       const path = `${folder}/${name} ${role}.${ext}`;
       written.set(src, path);
       pending.push(

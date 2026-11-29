@@ -22,7 +22,8 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { colourNoteJson, readColourNote } from "../markColour";
+import { formatProblem } from "../../scene/formatHeader";
+import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
 import { attenuationToJson, parseAttenuation } from "../attenuation/format";
 import { effectSpec, effectsToJson, parseEffects } from "../effects/catalogue";
 import { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
@@ -45,6 +46,7 @@ import { isLineKey } from "../localisation/lines/format";
 import { isEventName } from "../dialogue/format";
 import { generatorBodyToJson, parseGeneratorBody } from "../generators/format";
 import type { GeneratorBody } from "../generators/types";
+import { deepEqual } from "../../core/deepEqual";
 
 /** Voice-level types a sequence clip's chain runs although the instance level doesn't list them (ADR 0345, 0362). */
 const CLIP_VOICE_TYPES = ["gain", "envelope"] as const;
@@ -82,7 +84,6 @@ export const CHANGE_WHEN: readonly ChangeWhen[] = ["now", "beat", "bar", "exit",
 export const TIME_INPUTS = ["voiceTime", "clipTime", "sequenceTime"] as const;
 
 const WHEN_FULL = ["stealOldest", "stealQuietest", "stealFarthest", "refuse"] as const;
-const HEX_COLOUR = /^#[0-9a-fA-F]{6}$/;
 const FX_TARGET = /^fx:[^:]+:[^:]+$/;
 /** ADR 0360 §4: a generator parameter target, `gen:<param>`. */
 export const GEN_TARGET = /^gen:[A-Za-z][A-Za-z0-9]*$/;
@@ -618,7 +619,7 @@ class PlaylistReader {
       const kind = r.pick(raw.kind, `${w}.kind`, ["audio", "playlist"] as const, "audio");
       let color: number | string = 1;
       if (raw.color !== undefined) {
-        if ((Number.isInteger(raw.color) && (raw.color as number) >= 1 && (raw.color as number) <= 8) || (typeof raw.color === "string" && HEX_COLOUR.test(raw.color))) color = raw.color as number | string;
+        if (isSeriesColour(raw.color)) color = raw.color;
         else r.problem(`${w}.color`, "must be a series index 1..8 or #rrggbb; using 1.");
       }
       const track: Track = {
@@ -747,9 +748,8 @@ export function parsePlaylistBody(raw: unknown, where: string, problems: string[
  */
 export function parsePlaylist(raw: unknown, path?: string): PlaylistParse {
   const problems: string[] = [];
-  if (isRecord(raw) && raw.format !== PLAYLIST_FORMAT) {
-    problems.push(`format: expected "${PLAYLIST_FORMAT}"${raw.format === undefined ? "" : `, found ${JSON.stringify(raw.format)}`}; reading it anyway.`);
-  }
+  const header = isRecord(raw) ? formatProblem(raw, PLAYLIST_FORMAT, "format") : null;
+  if (header) problems.push(header);
   let body: PlaylistBody;
   if (!isRecord(raw)) {
     problems.push("a playlist must be a JSON object; using an empty Queue.");
@@ -759,8 +759,6 @@ export function parsePlaylist(raw: unknown, path?: string): PlaylistParse {
 }
 
 // --- write -----------------------------------------------------------------------------------------------------------
-
-const sameJson = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
 function inputToJson(input: CurveInput): unknown {
   return typeof input === "string" ? input : { parameter: input.parameter };
@@ -936,7 +934,7 @@ export function playlistBodyToJson(b: PlaylistBody): JsonRecord {
     if (v === null) return;
     const json = write(v as NonNullable<PlaylistBody[K]>);
     // The type's own block is left out when it is all defaults (the parse fills it back).
-    if (key in own && sameJson(json, write(own[key] as NonNullable<PlaylistBody[K]>))) return;
+    if (key in own && deepEqual(json, write(own[key] as NonNullable<PlaylistBody[K]>))) return;
     out[key] = json;
   };
   block("queue", (q) => ({

@@ -225,6 +225,21 @@ describe("coreSectionOf (the backends' view, ADR 0344)", () => {
   });
 });
 
+describe("defaults compare by value, not key order (ADR 0483)", () => {
+  it("leaves out engine settings equal to the defaults with their keys in another order", () => {
+    const project = defaultAudioProject();
+    const { interruptFadeMs, maxVoices } = project.settings.dialogue;
+    project.settings = { ...project.settings, dialogue: { interruptFadeMs, maxVoices } };
+    expect((audioProjectToJson(project).settings as Record<string, unknown>).dialogue).toBeUndefined();
+  });
+
+  it("gives no loudness targets when they equal the defaults with their keys in another order", () => {
+    const project = defaultAudioProject();
+    project.loudness.targets = project.loudness.targets.map(({ truePeak, tolerance, integrated, name }) => ({ truePeak, tolerance, integrated, name }));
+    expect(coreSectionOf(project).loudnessTargets).toBeUndefined();
+  });
+});
+
 describe("coreSectionOf: the old section shape's mapping", () => {
   const { project } = parseAudioProject(FULL);
 

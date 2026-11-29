@@ -11,6 +11,7 @@ import type { Effect } from "../../../engine/audio/effects/types";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import type { Automation, CurveInput } from "../../../engine/audio/playlist/types";
 import { evalCurve } from "../../../engine/core/curve";
+import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
 import { evalCurveBy, secondValueOf } from "../../../engine/audio/curveBy";
 import { curveByOf, curvesLabel, laneByOf, parameterInputId, parameterInputs, parameterOfInput, secondInputsOf } from "../curveInputs";
 
@@ -77,7 +78,7 @@ const flatAt = (c: readonly (readonly [number, number, ...unknown[]])[], y: numb
 
 /** A fresh lane id not in `automation`. */
 function freeId(automation: readonly Automation[]): string {
-  for (let n = 1; ; n++) if (!automation.some((a) => a.id === `a${n}`)) return `a${n}`;
+  return uniqueName("a", automation.map((a) => a.id), NUMBERED);
 }
 
 /** The playlist's automation after the dialog's `result`, and the undo label; null when nothing changed. */
