@@ -34,6 +34,7 @@ import type { World } from "../../../core/World";
 import { Assets } from "../../../scene/Assets";
 import { readSkyAsset, type LiveSky } from "../../../sky/skyAsset";
 import { worldSkyPath } from "../../worldSky";
+import { skyPlacedBySun } from "../../sunLight";
 import type { SkySettings } from "../../../sky/skyFormat";
 import { SkyBakeScheduler, skyLight } from "../../../sky/skyMath";
 import { Environment, Fog } from "../../components";
@@ -42,6 +43,7 @@ import { Graphics } from "../../Graphics";
 import type { BabylonFeature } from "../feature";
 import type { LightingContributions } from "../lighting";
 import { packSkyUniforms, SKY_QUALITY, type SkyFrame } from "./skyUniforms";
+import "../prefilterGuard";
 import { normalizeAssetPath } from "../../../scene/assetPath";
 
 /** Samples per texel when prefiltering a bake: a sky is smooth, so far fewer than a photo's 4096. */
@@ -236,7 +238,9 @@ class SkyBaker {
     }
     renderer.restoreStates();
     engine.unBindFramebuffer(rt);
-    engine.restoreDefaultFramebuffer();
+    // Unbind only: a bake can run between frames (a preview's), where WebGPU would open a pass on the canvas whose
+    // texture has expired by the next submit, and the whole submit, the bake's draws included, would be refused.
+    engine.restoreDefaultFramebuffer(true);
 
     const texture = new BaseTexture(this.scene, rt.texture);
     texture.name = "myco.skyBake";
@@ -331,7 +335,8 @@ export class BabylonSky implements BabylonFeature {
     }
     const env = world._componentsOfType(Environment).find((e) => e.isActiveAndEnabled)!;
     const sky = this.liveSky(world);
-    const settings = sky ? sky.settings : readSkyAsset(this.path);
+    // A Light flagged sun places the sun, unless the sky runs its own clock (ADR 0539).
+    const settings = skyPlacedBySun(world, sky ? sky.settings : readSkyAsset(this.path), sky?._timed ?? false);
     const time = sky ? sky.currentTime : settings.sun.timeOfDay;
     this.settings = settings;
     this.time = time;

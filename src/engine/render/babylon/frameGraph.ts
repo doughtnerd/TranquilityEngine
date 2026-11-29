@@ -59,6 +59,7 @@ import { AO_SETTINGS, type PostEffects, type ToneMappingName } from "../postEffe
 import { planCameraPasses, type CameraPassPlan } from "../passPlan";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS, TONE_MAPPING_CODE } from "./finishShader";
 import { reclusterForNextCamera } from "./lighting";
+import "./cascadesGuard";
 import { cascadeCasterList, type CustomRenderList } from "./shadowCulling";
 import type { RenderTarget } from "./renderTextures";
 import { BabylonLuts } from "./lutTextures";

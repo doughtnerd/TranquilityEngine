@@ -63,7 +63,7 @@ describe("the editor viewport's Babylon adapter (ADR 0128)", () => {
     hooks = {
       setClearColor: vi.fn(),
       ui: vi.fn(() => null),
-      bakeReflectionProbe: vi.fn(async () => new Uint8Array([1, 2]).buffer),
+      lightDirection: vi.fn(() => null), bakeReflectionProbe: vi.fn(async () => new Uint8Array([1, 2]).buffer),
     };
     const cam = GameObject.create("cam");
     cam.transform!.position.set(0, 0, -10); // looking along +Z (ADR 0164)

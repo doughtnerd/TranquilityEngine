@@ -28,6 +28,9 @@ describe("Babylon editor viewport drawing (ADR 0075 stage 8, 0128)", () => {
   let vp: BabylonEditorViewport;
   let world: World;
 
+  /** The way the renderer lights with a directional light, when the sky drives it. */
+  let shining: [number, number, number] | null = null;
+
   const make = (editor: boolean) => {
     const ctx = {
       scene,
@@ -39,7 +42,7 @@ describe("Babylon editor viewport drawing (ADR 0075 stage 8, 0128)", () => {
       viewCameras: () => cameras,
       babylonCamera: () => null,
       drawn: () => drawn,
-      renderer: { setClearColor() {}, ui: () => null, bakeReflectionProbe: async () => new ArrayBuffer(0) },
+      renderer: { setClearColor() {}, ui: () => null, bakeReflectionProbe: async () => new ArrayBuffer(0), lightDirection: () => shining },
     } as unknown as BabylonEditorContext;
     vp = new BabylonEditorViewport(ctx);
   };
@@ -54,6 +57,7 @@ describe("Babylon editor viewport drawing (ADR 0075 stage 8, 0128)", () => {
     scene = new Scene(babylon);
     layer = new UtilityLayerRenderer(scene);
     drawn = [];
+    shining = null;
     const node = GameObject.create("view");
     node.transform!.position.set(0, 0, -10); // looking along +Z (ADR 0164)
     view = node.addBehavior(Camera, { projection: "orthographic", orthographicSize: 5 });
@@ -311,24 +315,36 @@ describe("Babylon editor viewport drawing (ADR 0075 stage 8, 0128)", () => {
     point.addBehavior(Light, { type: "point", range: 3 });
     editNode("amb", [0, 2, 0]).addBehavior(Light, { type: "ambient" });
     step();
-    // Directional: 1 + 4 * 2 = 9. Spot: 4 + 32 = 36. Point (unselected) and ambient: none.
-    expect(lightWires().length).toBe(9 + 36);
+    // Directional: the shaft, its head's 4, the ring's 24 and 8 rays = 37. Spot: 4 + 32 = 36. Point (unselected) and ambient: none.
+    expect(lightWires().length).toBe(37 + 36);
     expect(vp.lightIcons()).toHaveLength(4);
     vp.setSelection([point], true);
     step();
-    expect(lightWires().length).toBe(9 + 36 + 96);
+    expect(lightWires().length).toBe(37 + 36 + 96);
     point.setActive(false);
     step();
     expect(vp.lightIcons()).toHaveLength(3);
-    expect(lightWires().length).toBe(9 + 36);
+    expect(lightWires().length).toBe(37 + 36);
   });
 
   it("draws a directional light's rays along its +Z axis (ADR 0164)", () => {
     editNode("sun", [1, 2, 3]).addBehavior(Light, { type: "directional" });
     step();
-    const segs = lightWires();
-    expect(segs).toHaveLength(9);
-    expect(segs[0]).toEqual([[1, 2, 3], [1, 2, 5]].map((p) => p.map((v) => expect.closeTo(v, 5)))); // the main ray, 2 m long
+    const [shaft, ...rest] = lightWires();
+    expect(shaft[0]).toEqual([1, 2, 3].map((v) => expect.closeTo(v, 5)));
+    const length = shaft[1][2] - 3;
+    expect(length).toBeGreaterThan(0);
+    expect(shaft[1]).toEqual([1, 2, 3 + length].map((v) => expect.closeTo(v, 5)));
+    expect(rest.filter(([a, b]) => b[2] - a[2] > 1e-3)).toHaveLength(8); // the parallel rays
+  });
+
+  it("draws a directional light's arrow the way the sky has it shine", () => {
+    shining = [0, -1, 0];
+    editNode("sun", [1, 2, 3]).addBehavior(Light, { type: "directional" });
+    step();
+    const [[from, to]] = lightWires();
+    expect(to[1]).toBeLessThan(from[1]);
+    expect([to[0], to[2]]).toEqual([from[0], from[2]].map((v) => expect.closeTo(v, 5)));
   });
 
   it("draws a spot light's cone out to its range", () => {

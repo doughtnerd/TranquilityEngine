@@ -4,6 +4,7 @@
 // graph.css.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { combineSelection, selectModeFor } from "../selectMode";
+import { frameView } from "./frameView";
 import { NO_DRAG, NO_PAN, NO_WHEEL, createNodeDrag, createPane, toGraph, type CanvasNode, type DraftWire, type Pane, type Point, type View } from "./xyflow";
 
 /** A CSS length (Preact 11 doesn't add `px` to numbers). */
@@ -39,6 +40,8 @@ export function useGraphCanvas(o: GraphCanvasOptions) {
   /** The last pointer position over the canvas (CSS pixels in the pane), where pastes land. */
   const pointer = useRef<Point | null>(null);
   const latest = useRef(o);
+  /** Not shown before this session: still to be framed (`views` alone can't say, moving the pane writes it). */
+  const opening = useRef(!views.has(o.viewKey));
   latest.current = o;
 
   const setView = (v: View) => {
@@ -47,18 +50,18 @@ export function useGraphCanvas(o: GraphCanvasOptions) {
     setViewState(v);
   };
 
+  /** Show every node (or `nodes`); false when it can't yet (no nodes, or the pane has no size). */
   const frameAll = (nodes: readonly CanvasNode[] = latest.current.nodes) => {
     const el = pane.current;
-    if (!el || nodes.length === 0) return;
-    const x0 = Math.min(...nodes.map((n) => n.x)), y0 = Math.min(...nodes.map((n) => n.y));
-    const x1 = Math.max(...nodes.map((n) => n.x + n.width)), y1 = Math.max(...nodes.map((n) => n.y + n.height));
-    const w = el.clientWidth, h = el.clientHeight;
-    const zoom = Math.min(1, (w - 80) / Math.max(1, x1 - x0), (h - 80) / Math.max(1, y1 - y0));
-    const v = { zoom: Math.max(0.2, zoom), x: 0, y: 0 };
-    v.x = w / 2 - ((x0 + x1) / 2) * v.zoom;
-    v.y = h / 2 - ((y0 + y1) / 2) * v.zoom;
+    if (!el) return false;
+    // Clear of the cards floating over the pane (the preview, the minimap).
+    const at = el.getBoundingClientRect();
+    const overlays = [...el.querySelectorAll(".sg-previewcard, .sg-minimap")].map((o) => o.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+    const v = frameView(nodes, { width: el.clientWidth, height: el.clientHeight }, overlays.map((r) => ({ x: r.left - at.left, y: r.top - at.top, width: r.width, height: r.height })));
+    if (!v) return false;
     paneApi.current?.setView(v);
     setView(v);
+    return true;
   };
 
   useLayoutEffect(() => {
@@ -71,7 +74,6 @@ export function useGraphCanvas(o: GraphCanvasOptions) {
         latest.current.onContextMenu(e, { x: e.clientX - r.left, y: e.clientY - r.top });
       },
     });
-    if (!views.has(o.viewKey)) frameAll();
     const resize = new ResizeObserver(() => setPaneSize({ w: el.clientWidth, h: el.clientHeight }));
     resize.observe(el);
     return () => {
@@ -79,6 +81,11 @@ export function useGraphCanvas(o: GraphCanvasOptions) {
       paneApi.current?.destroy();
     };
   }, []);
+
+  // A graph opened for the first time this session opens on its nodes, as soon as it has some and the pane a size.
+  useLayoutEffect(() => {
+    if (opening.current && frameAll()) opening.current = false;
+  });
 
   return {
     pane,
