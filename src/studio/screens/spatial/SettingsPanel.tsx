@@ -7,6 +7,7 @@
 import type { AudioProject } from "../../../engine/audio/project/types";
 import { MATERIAL_LIMITS } from "../../../engine/audio/occlusionMaterials";
 import { FieldRow, NumberBox, Section } from "../../../editor/ui/PanelFields";
+import { takeValue } from "../../../editor/widgets/controlledInput";
 import { Icon } from "../../components/Icon";
 import { FIELDS } from "./inspectorFields";
 import { addMaterial, dopplerPercent, editMaterial, isBuiltinMaterial, materialText, removeMaterial, setBedBeyond, setDefaultMaterial, setDopplerPercent, setHrtfVoices } from "./settingsEdits";
@@ -110,7 +111,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 <td>
                   {isBuiltinMaterial(m.name) ? <span title="Built in: change it, but it keeps its name">{m.name}</span> : (
                     <input class="sp-mat-name" aria-label="Material name" value={m.name} disabled={ro}
-                      onChange={(e) => { const v = (e.currentTarget as HTMLInputElement).value; if (!onEdit("Rename material", (p) => editMaterial(p, m.name, { name: v }))) (e.currentTarget as HTMLInputElement).value = m.name; }} />
+                      onChange={(e) => { const v = takeValue(e, m.name); onEdit("Rename material", (p) => editMaterial(p, m.name, { name: v })); }} />
                   )}
                 </td>
                 <td><NumberBox label={`${m.name} loss`} value={m.transmissionDb} min={MATERIAL_LIMITS.transmissionDb[0]} max={MATERIAL_LIMITS.transmissionDb[1]} step={1} digits={0} disabled={ro} onValue={(v) => onEdit("Edit material", (p) => editMaterial(p, m.name, { transmissionDb: v }))} /></td>

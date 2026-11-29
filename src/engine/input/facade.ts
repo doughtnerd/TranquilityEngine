@@ -10,11 +10,12 @@ import type { DataComponentDef } from "../core/data";
 import { defineBuiltinSystem } from "../core/systems";
 import { Storage } from "../platform/Storage";
 import type { GameObject } from "../core/GameObject";
-import { ActionEvents, actionSets, type ActionEvent, type ActionEventPhase, type ActionInfo, type ActionSetDef } from "./actions";
+import { ActionEvents, ActionPhase, actionSets, type ActionEvent, type ActionEventPhase, type ActionInfo, type ActionSetDef } from "./actions";
 import type { DeviceFamily } from "./controls";
 import { DeviceKind, GamepadState, InputDevice, deviceNodes } from "./deviceEntities";
 import { devices } from "./devices";
-import { knownContexts, resolveAction } from "./evaluate";
+import { resolveAction } from "./actionNames";
+import { knownContexts } from "./bindingTable";
 import { ControlledBy, InputPlayer, createPlayer, familyName, playerNode, playerNodes, removePlayer } from "./players";
 import { clearBindings, profileData, profileOf, readProfile, type InputAccessibility } from "./profiles";
 import { promptFor, type InputPrompt } from "./prompts";
@@ -110,31 +111,31 @@ export class PlayerInput {
   }
 
   held(action: string): boolean {
-    return (this.flags(action) & 1) !== 0;
+    return (this.flags(action) & ActionPhase.held) !== 0;
   }
   pressed(action: string): boolean {
-    return (this.flags(action) & 2) !== 0;
+    return (this.flags(action) & ActionPhase.pressed) !== 0;
   }
   released(action: string): boolean {
-    return (this.flags(action) & 4) !== 0;
+    return (this.flags(action) & ActionPhase.released) !== 0;
   }
   started(action: string): boolean {
-    return (this.flags(action) & 8) !== 0;
+    return (this.flags(action) & ActionPhase.started) !== 0;
   }
   ongoing(action: string): boolean {
-    return (this.flags(action) & 16) !== 0;
+    return (this.flags(action) & ActionPhase.ongoing) !== 0;
   }
   triggered(action: string): boolean {
-    return (this.flags(action) & 32) !== 0;
+    return (this.flags(action) & ActionPhase.triggered) !== 0;
   }
   performed(action: string): boolean {
-    return (this.flags(action) & 64) !== 0;
+    return (this.flags(action) & ActionPhase.performed) !== 0;
   }
   completed(action: string): boolean {
-    return (this.flags(action) & 128) !== 0;
+    return (this.flags(action) & ActionPhase.completed) !== 0;
   }
   canceled(action: string): boolean {
-    return (this.flags(action) & 256) !== 0;
+    return (this.flags(action) & ActionPhase.canceled) !== 0;
   }
 
   /**

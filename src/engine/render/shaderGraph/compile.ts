@@ -14,7 +14,9 @@ import { Assets, normalizeAssetPath } from "../../scene/Assets";
 import { projectFileKind } from "../../scene/projectFiles";
 import { keywordConstant, keywordConstantsWgsl, type ShaderKeyword } from "../../scene/shaderKeywords";
 import { OUTPUT_NODE_TYPE, portRef, splitPortRef, type GraphNode, type GraphPropertyType, type GraphValue, type InputValue, type ShaderGraph } from "../../scene/shaderGraph";
-import { HELPER_DEPS, HELPERS_WGSL, OUTPUT_INPUTS, PORT_SIZE, canConnectTypes, nodeDef, nodePorts, resolveSubGraph, type Builtin, type EmitContext, type HelperName, type PortDef, type ShaderStage, type ValueType } from "./nodes";
+import { OUTPUT_INPUTS, PORT_SIZE, canConnectTypes, nodeDef, nodePorts, type Builtin, type EmitContext, type PortDef, type ShaderStage, type ValueType } from "./nodes";
+import { HELPER_DEPS, HELPERS_WGSL, type HelperName } from "./wgslHelpers";
+import { resolveSubGraph } from "./subGraphs";
 import { BUILTINS_WGSL, FACE_NORMAL_WGSL, SHARED_UNIFORM_EXPR, sampleWgsl, textureDeclarationsWgsl, usedVaryings, varyingDeclarationsWgsl, varyingsWgsl, wgslType } from "./wgsl";
 import { deepEqual } from "../../core/deepEqual";
 

@@ -25,6 +25,30 @@ export const folderOf = (p: string): string => (p.includes("/") ? p.slice(0, p.l
 export const nameOf = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 /** A sample as the tree names it: its file name, a derived sample's without `.sample.json` ("brake_skid_fork"). */
 export const sampleName = (p: string): string => nameOf(p).replace(/\.sample\.json$/i, "");
+/** A folder as a breadcrumb ("sfx › cars"); `top` names the top level. */
+export const folderCrumbs = (folder: string, top = "Top level"): string => (folder ? folder.split("/").join(" › ") : top);
+
+/** The extension a rename keeps: `.sample.json` for a derived sample, else the file's last one ("" without one). */
+const keptExtension = (name: string): string => name.match(/(\.sample\.json|\.[^.]+)$/i)?.[0] ?? "";
+
+/** How much of a sample's file name a rename selects at first: all of it but the extension it keeps. */
+export const renameSelection = (path: string): number => nameOf(path).length - keptExtension(nameOf(path)).length;
+
+/**
+ * Where renaming the sample at `path` to the typed `name` puts it, keeping its extension when the name leaves it off;
+ * null when that's its name already.
+ */
+export function renamedSample(path: string, name: string): { name: string; to: string } | null {
+  const ext = keptExtension(nameOf(path));
+  const next = name.toLowerCase().endsWith(ext.toLowerCase()) ? name : `${name}${ext}`;
+  return next === nameOf(path) ? null : { name: next, to: join(folderOf(path), next) };
+}
+
+/** The folder dropping the dragged `path` (a sample or folder) on the folder `target` moves it into; null where it can't go or wouldn't move. */
+export function dropFolderFor(path: string, target: string | null): string | null {
+  if (target === null || target === path || target.startsWith(`${path}/`) || folderOf(path) === target) return null;
+  return target;
+}
 const join = (a: string, b: string) => (a ? `${a}/${b}` : b);
 
 export interface LibraryFolder {
@@ -156,7 +180,6 @@ export function usesOf(sample: string, files: readonly string[], read: (path: st
   return out;
 }
 
-const folderCrumbs = (path: string) => (path ? path.split("/").join(" › ") : "Top level");
 
 /** A typed folder path cleaned: trimmed parts, no empty ones, "›" read as "/". */
 export const cleanPath = (text: string): string => text.replace(/\s*›\s*/g, "/").split("/").map((p) => p.trim()).filter(Boolean).join("/");

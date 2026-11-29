@@ -2,7 +2,7 @@
 // parameter card): the SDK's `ParameterCards` over the graph's list (`parameterLogic.ts`), with the graph's own fields in
 // each card — its type, a typed default and the replicate / predicted / computed flags — and where it is used.
 import { GRAPH_PARAM_TYPES, type AnimGraph, type GraphParamType, type GraphParameter } from "../../../../engine/animation/animGraph";
-import { ParameterCards, type EditResult, takeChecked, takeValue } from "../../../../editor/sdk";
+import { ParameterCards, type EditResult, takeChecked, takeNumber, takeValue } from "../../../../editor/sdk";
 import { graphParameters, parameterOf, parameterUses, setParameterDefault, setParameterFlag, setParameterType } from "./parameterLogic";
 import type { PlacedProblem } from "./problemLogic";
 
@@ -17,17 +17,17 @@ function DefaultField(props: { p: GraphParameter; disabled: boolean; set(v: Grap
   const { p } = props;
   const label = `${p.name} default`;
   if (p.type === "bool") return <input type="checkbox" aria-label={label} checked={p.default === true} disabled={props.disabled} onChange={(e) => props.set(takeChecked(e))} />;
-  if (p.type === "node") return <input type="text" aria-label={label} value={typeof p.default === "string" ? p.default : ""} placeholder="none" disabled={props.disabled} onChange={(e) => props.set((e.currentTarget as HTMLInputElement).value.trim() || null)} />;
+  if (p.type === "node") return <input type="text" aria-label={label} value={typeof p.default === "string" ? p.default : ""} placeholder="none" disabled={props.disabled} onChange={(e) => props.set(takeValue(e, typeof p.default === "string" ? p.default : "").trim() || null)} />;
   if (p.type === "float" || p.type === "int") {
     return <input type="number" step={p.type === "int" ? "1" : "any"} aria-label={label} value={p.default as number} disabled={props.disabled}
-      onChange={(e) => { const n = (e.currentTarget as HTMLInputElement).valueAsNumber; if (Number.isFinite(n)) props.set(n); }} />;
+      onChange={(e) => { const n = takeNumber(e, p.default as number); if (Number.isFinite(n)) props.set(n); }} />;
   }
   const v = p.default as readonly number[];
   return (
     <span class="ag-vec">
       {v.map((c, k) => (
         <input key={k} type="number" step="any" aria-label={`${label} ${"xyzw"[k]}`} value={c} disabled={props.disabled}
-          onChange={(e) => { const n = (e.currentTarget as HTMLInputElement).valueAsNumber; if (Number.isFinite(n)) props.set(v.map((x, j) => (j === k ? n : x))); }} />
+          onChange={(e) => { const n = takeNumber(e, c); if (Number.isFinite(n)) props.set(v.map((x, j) => (j === k ? n : x))); }} />
       ))}
     </span>
   );

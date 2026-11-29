@@ -77,6 +77,39 @@ const HERO = {
   layers: [{ name: "Arms", root: "weapon", mask: "asset:upper", weight: 1 }],
 };
 
+/** A machine nested in a state: Base runs Ground (whose root is the machine "legs": Stand, Walk) and Air. */
+const NESTED = {
+  format: "myco.animgraph-source@1",
+  output: "body",
+  parameters: [
+    { name: "air", type: "bool" },
+    { name: "moving", type: "bool" },
+  ],
+  nodes: [
+    clip("idle", "idle"),
+    clip("walk", "walk"),
+    clip("run", "run"),
+    {
+      id: "legs",
+      family: "logic",
+      kind: "stateMachine",
+      machine: { entry: "Stand", states: [{ name: "Stand", root: "idle", transitions: [{ to: "Walk", if: { param: "moving", op: "==", value: true }, how: "cut" }] }, { name: "Walk", root: "walk" }] },
+    },
+    {
+      id: "body",
+      family: "logic",
+      kind: "stateMachine",
+      machine: {
+        entry: "Ground",
+        states: [
+          { name: "Ground", root: "legs", transitions: [{ to: "Air", if: { param: "air", op: "==", value: true }, how: "cut" }] },
+          { name: "Air", root: "run", transitions: [{ to: "Ground", if: { param: "air", op: "==", value: false }, how: "cut" }] },
+        ],
+      },
+    },
+  ],
+};
+
 /** A 2D blend space alone at the output. */
 const BLEND = {
   format: "myco.animgraph-source@1",
@@ -205,6 +238,7 @@ beforeAll(async () => {
       "masks/upper.mask.json": UPPER,
       "hero.animgraph.json": HERO,
       "blend.animgraph.json": BLEND,
+      "nested.animgraph.json": NESTED,
       "run.animgraph.json": single("run"),
       "idle.animgraph.json": single("idle"),
       "graphs/sword.animgraph.json": single("walk"),
@@ -348,6 +382,28 @@ describe("the state machine from code", () => {
     expect(after.time).toBeGreaterThan(0.2);
     expect(after.normalizedTime).toBeGreaterThan(0);
     expect(anim.state("NoSuchLayer").name).toBe("");
+    destroyAll();
+  });
+
+  it("reports a nested machine's state only while the state it's nested in is active", async () => {
+    const { node, anim } = makeHero("Nested", { graph: "nested.animgraph.json" });
+    await ready(node);
+    await vi.waitFor(() => {
+      engine.step(0);
+      expect(anim.state("legs").name).toBe("Stand");
+    });
+    anim.set("moving", true);
+    steps(2);
+    expect(anim.state("legs").name).toBe("Walk");
+    anim.set("air", true);
+    steps(2);
+    expect(anim.state().name).toBe("Air");
+    // Ground was left: "legs" doesn't run, so it has no state (it read Walk, its clock running on).
+    expect(anim.state("legs")).toMatchObject({ name: "", weight: 0 });
+    anim.set("air", false);
+    steps(2);
+    expect(anim.state().name).toBe("Ground");
+    expect(anim.state("legs").name).not.toBe("");
     destroyAll();
   });
 

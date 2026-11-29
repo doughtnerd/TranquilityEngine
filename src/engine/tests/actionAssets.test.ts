@@ -102,6 +102,28 @@ describe("project boot (input.actionSets and the default context file)", () => {
     expect(p0.value("walk")).toBe(1);
   });
 
+  it("keeps evaluating a set's actions after its file changes (the redefined set is the one written)", async () => {
+    const changed = { ...files, "input/player.actions.json": { id: "test.actionAssets.Player", actions: [{ name: "kick", type: "button" }, { name: "walk", type: "vec2" }, { name: "duck", type: "button" }] } };
+    engine = await Engine.create({ headless: true, assets: Assets.fromObject(files), project: { input: { actionSets: ["input/player.actions.json"] } } });
+    engine.step(DT);
+    Input.inject.keyDown("k");
+    engine.step(DT);
+    expect(InputPlayers.get(0)!.held("kick")).toBe(true);
+    Input.inject.keyUp("k");
+    engine.step(DT);
+    // The editor saves the file: the set is defined again (a new data component), with walk now a vec2.
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject(changed));
+    Assets.notifyChanged("input/player.actions.json");
+    engine.step(DT);
+    Input.inject.keyDown("k");
+    Input.inject.keyDown("l");
+    engine.step(DT);
+    const p0 = InputPlayers.get(0)!;
+    expect(p0.performed("kick")).toBe(true);
+    expect(p0.vector2("walk").x).toBe(1);
+  });
+
   it("warns about a listed file that's missing or broken, and boots anyway", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     engine = await Engine.create({

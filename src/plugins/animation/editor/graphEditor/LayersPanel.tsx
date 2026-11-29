@@ -3,7 +3,7 @@
 // float parameter that may drive it. Every edit is refused-or-next (a duplicate name, a non-float weight parameter), one
 // undo step.
 import { LAYER_MODES, type AnimGraph, type LayerMode } from "../../../../engine/animation/animGraph";
-import { AssetPicker, TextField, editor, type EditResult, assetRefTarget, takeValue } from "../../../../editor/sdk";
+import { AssetPicker, TextField, editor, type EditResult, assetRefTarget, takeNumber, takeValue } from "../../../../editor/sdk";
 import { addLayer, moveLayer, nodeTitle, removeLayer, setLayer } from "./graphEditLogic";
 import type { PlacedProblem } from "./problemLogic";
 
@@ -49,11 +49,11 @@ export function LayersPanel(props: LayersPanelProps) {
               </label>
               <label class="ag-field"><span>Weight</span>
                 <input type="number" step="0.05" min={0} max={1} aria-label={`Layer ${l.name} weight`} value={l.weight} disabled={readOnly}
-                  onChange={(e) => apply(setLayer(graph, l.name, { weight: (e.currentTarget as HTMLInputElement).valueAsNumber }), `Set layer ${l.name} weight`)} />
+                  onChange={(e) => apply(setLayer(graph, l.name, { weight: takeNumber(e, l.weight) }), `Set layer ${l.name} weight`)} />
               </label>
               <label class="ag-field"><span>Weight parameter</span>
                 <select aria-label={`Layer ${l.name} weight parameter`} value={l.weightParameter ?? ""} disabled={readOnly}
-                  onChange={(e) => apply(setLayer(graph, l.name, { weightParameter: (e.currentTarget as HTMLSelectElement).value || null }), `Set layer ${l.name} weight parameter`)}>
+                  onChange={(e) => apply(setLayer(graph, l.name, { weightParameter: takeValue(e, l.weightParameter ?? "") || null }), `Set layer ${l.name} weight parameter`)}>
                   <option value="">None</option>
                   {floats.map((p) => <option key={p.name} value={p.name}>{p.name}</option>)}
                 </select>

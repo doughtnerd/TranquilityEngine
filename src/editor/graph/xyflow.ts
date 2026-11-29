@@ -31,6 +31,9 @@ export const NO_DRAG = "nodrag";
 export const NO_PAN = "nopan";
 export const NO_WHEEL = "nowheel";
 
+/** How far the pane zooms out and in (its scale). */
+export const ZOOM_RANGE = { min: 0.2, max: 2.5 } as const;
+
 export interface View {
   x: number;
   y: number;
@@ -124,8 +127,8 @@ export interface Pane {
 export function createPane(dom: HTMLElement, o: PaneOptions): Pane {
   const pz: PanZoomInstance = XYPanZoom({
     domNode: dom,
-    minZoom: 0.2,
-    maxZoom: 2.5,
+    minZoom: ZOOM_RANGE.min,
+    maxZoom: ZOOM_RANGE.max,
     viewport: o.view,
     translateExtent: [
       [-Infinity, -Infinity],

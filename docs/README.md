@@ -529,6 +529,12 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0544](decisions/0544-auto-instanced-meshes-draw-through-per-pass-thin-buffers-while-levels-are-applied.md) | Auto-instanced meshes draw through per-pass thin buffers while levels are applied | Accepted |
 | [0545](decisions/0545-the-engine-owns-an-ecs-driven-render-scene-and-babylon-becomes-the-gpu-layer.md) | The engine owns an ECS-driven render scene, and Babylon becomes the GPU layer it draws through (direction, in stages) | Accepted |
 | [0546](decisions/0546-engine-meshes-and-native-cores-share-one-triangle-winding.md) | Engine meshes and native cores share one triangle winding (`scene/winding.ts`) | Accepted |
+| [0547](decisions/0547-the-occlusion-budget-takes-a-clock-port-and-refusable-fields-read-through-takevalue.md) | The occlusion budget takes a clock port, and refusable text and number fields read through takeValue/takeNumber | Accepted |
+| [0548](decisions/0548-the-engines-editor-surface-is-one-interface-over-focused-parts.md) | The engine's editor surface is one interface over focused parts | Accepted |
+| [0549](decisions/0549-the-graph-runtime-and-input-evaluator-are-composed-from-focused-parts.md) | The graph runtime and the input evaluator are composed from focused parts | Accepted |
+| [0550](decisions/0550-the-assets-hierarchy-and-menu-bar-views-render-and-their-rules-live-in-app-modules.md) | The Assets, Hierarchy and menu bar views render, and their rules live in app modules | Accepted |
+| [0551](decisions/0551-components-are-numbered-by-exact-type-in-one-place.md) | Components are numbered by exact type in one place | Accepted |
+| [0552](decisions/0552-sky-turn-and-prefab-framing-get-one-owner-and-three-studio-views-separate-their-models.md) | The sky's turn and the scene view's framing get one owner each, and three Studio views separate their models | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

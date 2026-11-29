@@ -10,7 +10,7 @@
 // ADR 0295); this module is the loop over it, with the 3D shape kit's axis drag turning pointer moves into patches.
 import type { ReadonlySignal } from "@preact/signals";
 import { GameObject, type Engine } from "../../../engine";
-import { type EditorOverlay, viewport } from "../../../engine/editor";
+import { componentAt, type EditorOverlay, viewport } from "../../../engine/editor";
 import { AudioReverbZone } from "../runtime";
 import { readZone, zoneShapeFor } from "./zoneShapes";
 import { type ComponentEditMode, type ViewportDrag, type ViewportToolContext, type ViewportToolContribution, editor, type OpenScene, shapeKit3d, theme, viewportColors } from "../../../editor/sdk";
@@ -36,7 +36,7 @@ function editedZone(): { node: GameObject; zone: AudioReverbZone; editing: Editi
   const editing = editingZone.value;
   const node = editor.scene.selection.node();
   if (!editing || !node?.transform || editor.scene.selection.active !== editing.key) return null;
-  const zone = node.getBehaviors(AudioReverbZone)[editing.index];
+  const zone = componentAt(node, AudioReverbZone, editing.index);
   return zone ? { node, zone, editing } : null;
 }
 

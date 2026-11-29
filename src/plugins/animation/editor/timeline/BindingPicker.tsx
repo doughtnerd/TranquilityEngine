@@ -3,7 +3,7 @@
 // the hierarchy's node drag only drops inside the hierarchy). With no director (a timeline opened from a file) the path
 // is typed. A binding that doesn't resolve is flagged with why (`bindingProblem`).
 import type { GameObject } from "../../../../engine/core/GameObject";
-import { editor } from "../../../../editor/sdk";
+import { editor, takeValue } from "../../../../editor/sdk";
 import { nodePathOf } from "../../../../engine/animation/bindingPath";
 import { bindingProblem, nodeChoices } from "./timelineModelLogic";
 
@@ -32,7 +32,7 @@ export function BindingPicker(props: BindingPickerProps) {
   return (
     <span class="tw-binding">
       {root ? (
-        <select aria-label={props.label} class={problem ? "tw-bad" : ""} value={path} title={problem ?? (path || root.name)} onChange={(e) => props.onPick((e.currentTarget as HTMLSelectElement).value)}>
+        <select aria-label={props.label} class={problem ? "tw-bad" : ""} value={path} title={problem ?? (path || root.name)} onChange={(e) => props.onPick(takeValue(e, path))}>
           {!known && <option value={path}>{path} (missing)</option>}
           {choices.map((c) => (
             <option key={c.path} value={c.path}>
@@ -41,7 +41,7 @@ export function BindingPicker(props: BindingPickerProps) {
           ))}
         </select>
       ) : (
-        <input type="text" aria-label={props.label} value={path} spellcheck={false} placeholder="node path" onChange={(e) => props.onPick((e.currentTarget as HTMLInputElement).value.trim())} />
+        <input type="text" aria-label={props.label} value={path} spellcheck={false} placeholder="node path" onChange={(e) => props.onPick(takeValue(e, path).trim())} />
       )}
       {root && (
         <button type="button" class="tw-use" aria-label={`Use the selected node for ${props.label}`} title="Bind to the node selected in the hierarchy" onClick={useSelection}>

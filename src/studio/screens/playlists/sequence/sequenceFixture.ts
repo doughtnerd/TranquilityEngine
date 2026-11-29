@@ -2,7 +2,7 @@
 // overridden to run while `brake > 0.1` and re-enter, a volume envelope, a hold point at 1.6 s that jumps on release),
 // two overlapping sync music clips (the "follows" lint), a playlist track, markers of each type; and what each sample
 // tells the timeline (length, loops, markers, tempo). Data only.
-import { emptyPlaylistBody } from "../../../../engine/audio/playlist/format";
+import { defaultEntryUse, emptyPlaylistBody } from "../../../../engine/audio/playlist/format";
 import type { Clip, PlaylistBody, SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
 import type { SourceFacts, SourceOf } from "./sequenceModel";
 
@@ -72,6 +72,6 @@ export const fixtureSource: SourceOf = (c) => {
 /** Playlist files the fixture project has (for the tree drop's cycle check): stingers links back to the sequence's file in `loop.playlist.json`. */
 export const FIXTURE_PLAYLISTS: Readonly<Record<string, PlaylistBody>> = {
   "audio/stingers.playlist.json": emptyPlaylistBody("queue"),
-  "audio/loop.playlist.json": { ...emptyPlaylistBody("queue"), entries: [{ kind: "linked", playlist: FIXTURE_SELF, volume: 0, pitch: 0, weight: 1, atZeroWeight: "stop", curves: {} }] },
+  "audio/loop.playlist.json": { ...emptyPlaylistBody("queue"), entries: [{ kind: "linked", playlist: FIXTURE_SELF, ...defaultEntryUse() }] },
 };
 export const loadFixturePlaylist = (path: string): PlaylistBody | null => FIXTURE_PLAYLISTS[path] ?? null;

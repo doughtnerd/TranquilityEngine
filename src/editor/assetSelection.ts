@@ -5,7 +5,7 @@
 // (`selectAssets`), which keeps the Assets panel's selection apart from the scene's (ADR 0242).
 import { computed, signal } from "@preact/signals";
 import { entryFolder } from "./assetEntry";
-import { combineSelection } from "./selectMode";
+import { clickSelection } from "./selectMode";
 
 /**
  * One Assets panel's browsing (ADR 0174): the folder it shows, its Back/Forward history and its
@@ -118,32 +118,8 @@ export function setPanelSelection(entries: readonly string[], focus: string | nu
   assetAnchor.value = anchor;
 }
 
-export interface Modifiers {
-  shift: boolean;
-  /** Ctrl, or Cmd on macOS. */
-  toggle: boolean;
-}
-
-/** The entries from `a` to `b` in `items`, inclusive (either order). */
-function range(items: readonly string[], a: string, b: string): string[] {
-  const i = items.indexOf(a), j = items.indexOf(b);
-  if (i < 0 || j < 0) return [b];
-  return items.slice(Math.min(i, j), Math.max(i, j) + 1);
-}
-
-/**
- * The selection after clicking `entry` among `items` (in display order): a plain click selects
- * it alone; Ctrl/Cmd toggles it; Shift selects the range from the anchor (with Ctrl/Cmd, adding
- * the range to the selection).
- */
-export function clickSelection(items: readonly string[], selected: readonly string[], anchor: string | null, entry: string, mods: Modifiers): { selected: string[]; anchor: string } {
-  if (mods.shift && anchor && items.includes(anchor)) {
-    const span = range(items, anchor, entry);
-    return { selected: mods.toggle ? combineSelection(selected, span, "add") : span, anchor };
-  }
-  if (mods.toggle) return { selected: combineSelection(selected, [entry], "toggle"), anchor: entry };
-  return { selected: [entry], anchor: entry };
-}
+/** The selected entries among `listed` (the entries a panel shows), in selection order. */
+export const listedSelection = (listed: readonly string[]): string[] => selectedAssets.value.filter((e) => listed.includes(e));
 
 /**
  * Where an arrow key (or Home/End) moves the cursor among `items` laid out `columns` wide (1 in

@@ -9,7 +9,8 @@ import { highlightLive, inspectWorld, inspectedWorld, liveRows, liveSelection, t
 import { startPointerDrag } from "../pointerDrag";
 import { playing } from "../session";
 import { playState, status } from "../state";
-import { HierarchyMenu, hierarchyMenu } from "./HierarchyMenu";
+import { HierarchyMenu } from "./HierarchyMenu";
+import { hierarchyMenu } from "../hierarchyMenus";
 import { TreeView, renameRow, type TreeRow } from "../widgets/TreeView";
 import "./playdebug.css";
 import { EmptyState } from "../widgets/EmptyState";

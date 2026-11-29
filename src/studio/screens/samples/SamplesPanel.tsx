@@ -6,108 +6,31 @@
 // New folder), Collapse all, and with no samples the prototype's centred card over the dock ("No samples yet", Import
 // samples…). Rename and move are the engine's asset operations, so
 // references (playlists, scenes) follow and the file on disk is what changes; deleting a sample moves its file to the
-// project's trash, with Undo on the toast (`sampleTrash.ts`).
-import { openMixDocument } from "../mixer/mixerDocument";
-import { applyEdit } from "../../../editor/sdk/editResult";
-import { FOLDER_COLOURS, folderColour, folderColourCss, moveFolderColours, setFolderColour } from "./folderColours";
+// project's trash, with Undo on the toast (`sampleTrash.ts`). The actions are `libraryActions.ts` and the tree's rules
+// `sampleLibrary.ts` (ADR 0552); this view renders the tree, its menus and drags, and calls them.
+import { FOLDER_COLOURS, folderColour, folderColourCss } from "./folderColours";
 import { useRef, useState } from "preact/hooks";
 import { createPortal } from "preact";
-import { signal } from "@preact/signals";
-import { isDerivedSamplePath, sampleEditsFromSidecar } from "../../../engine/audio/sample/format";
-import { parseImportSettings, sidecarPath } from "../../../engine/scene/importSettings";
-import { restoreSample, trashSample } from "./sampleTrash";
 import { folderEntry } from "../../../editor/assetEntry";
-import { moveAssets, newFolder, renameAsset, whyNotValidName } from "../../../editor/assetOps";
-import { moveSourceVersions } from "./sampleVersions";
+import { newFolder, whyNotValidName } from "../../../editor/assetOps";
 import { currentProject, docVersion, status } from "../../../editor/state";
-import type { EditorProject } from "../../../editor/projects";
 import { Chip } from "../../../editor/widgets/Chip";
 import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../editor/widgets/ContextMenu";
 import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
 import { Panel } from "../../../editor/widgets/panel/Panel";
 import { renameRow, TreeView, type TreeRow } from "../../../editor/widgets/TreeView";
-import { confirmInEditor } from "../../../editor/confirm";
-import { parseDerivedSample } from "../../../engine/audio/sample/format";
+import { filesOfDrop } from "../../../editor/assetImportFiles";
+import { openMixDocument } from "../mixer/mixerDocument";
 import { Icon } from "../../components/Icon";
 import { toasts } from "../../shell/studioServices";
-import { allSamples, audioFolders, cleanFolderName, fileChip, folderOf, libraryTree, metaLine, moveUpPlan, nameOf, sampleName, searchSamples, usesOf, type LibraryFolder } from "./sampleLibrary";
-import { lengthOf, peaksOf, sampleSession } from "./sampleSession";
-import { filesOfDrop } from "../../../editor/assetImportFiles";
-import { deriveSample, freeSamplePath, stemOf, writeDerived } from "./sampleWrites";
+import { copiedSample, copySample, deleteFolder, deleteSample, duplicateInto, editFolderColour, moveInto, renameSample, sampleMeta } from "./libraryActions";
+import { MiniWave } from "./MiniWave";
+import { allSamples, audioFolders, cleanFolderName, dropFolderFor, folderCrumbs, folderOf, libraryTree, nameOf, renamedSample, renameSelection, sampleName, searchSamples, type LibraryFolder } from "./sampleLibrary";
 import { SampleIcon } from "./sampleIcons";
 import { dialog, openSample, openSamplePath } from "./samplesState";
-import { envelopeRuns, waveColumns } from "../../components/waveformModel";
 
 const TREE = "studio-samples";
-
-function editsOf(project: EditorProject, path: string) {
-  if (isDerivedSamplePath(path)) return { edits: null, derived: parseDerivedSample(project.assets.get(path), path).sample };
-  const meta = sidecarPath(path);
-  if (!project.files.includes(meta)) return { edits: null, derived: null };
-  try {
-    const s = parseImportSettings(project.assets.get(meta), meta).settings;
-    return { edits: s.sample || s.loopStart !== null ? sampleEditsFromSidecar(s) : null, derived: null };
-  } catch {
-    return { edits: null, derived: null };
-  }
-}
-
-/** The row's 46×20 thumbnail: the sample's filled envelope (the prototype's), once its peaks are read. */
-function MiniWave(props: { project: EditorProject; path: string }) {
-  const src = isDerivedSamplePath(props.path) ? (parseDerivedSample(props.project.assets.get(props.path), props.path).sample.source || null) : props.path;
-  const mips = src ? peaksOf(props.project, src) : null;
-  if (!mips) return <span class="smp-thumb" aria-hidden="true" />;
-  const runs = envelopeRuns(waveColumns(mips, { start: 0, end: mips.frames / mips.rate }, 46));
-  const d = runs.map((r) => {
-    const top = r.amps.map((a, i) => `${r.x + i},${(10 - Math.max(0.4, a * 9)).toFixed(1)}`);
-    const bottom = r.amps.map((a, i) => `${r.x + i},${(10 + Math.max(0.4, a * 9)).toFixed(1)}`).reverse();
-    return `M${[...top, ...bottom].join("L")}Z`;
-  }).join("");
-  return (
-    <svg class="smp-thumb" viewBox="0 0 46 20" aria-hidden="true" preserveAspectRatio="none">
-      <path d={d} />
-    </svg>
-  );
-}
-
-/** The sample copied with Ctrl+C or the menu's Copy (Paste here makes a duplicate of it). */
-const copied = signal<string | null>(null);
-
-/** The engine's asset moves, then the moved samples' source versions with them (ADR 0342, per machine). */
-async function moveSamples(moves: readonly (readonly [string, string])[], verb?: string): Promise<boolean> {
-  const ok = await moveAssets(moves, verb);
-  const project = currentProject.peek();
-  if (ok && project) await moveSourceVersions(project, moves);
-  if (ok) followFolderColours(moves);
-  return ok;
-}
-
-/** ADR 0362 item 4: a renamed or moved folder keeps its colour (and its subfolders theirs) in the project's settings. */
-function followFolderColours(moves: readonly (readonly [string, string])[]): void {
-  const doc = openMixDocument(currentProject.peek());
-  if (!doc || doc.readOnly) return;
-  const before = doc.value.peek();
-  const next = moves.reduce((p, [from, to]) => moveFolderColours(p, from, to), before);
-  if (next !== before) doc.edit(next, { label: "Folder colour" });
-}
-
-/** ADR 0362 item 4: set or clear a folder's colour, one step of `audio.json`'s history. */
-function editFolderColour(folder: string, colour: string | null): void {
-  const doc = openMixDocument(currentProject.peek());
-  if (!doc) return;
-  const before = doc.value.peek();
-  applyEdit(setFolderColour(before, folder, colour), colour === null ? "Clear folder colour" : "Folder colour", (next, label) => doc.edit(next, { label }), before);
-}
-
-/** The engine's rename of `entry` (a file, or a folder entry) to `name`; `from` → `to` are the project paths it changes. */
-async function renameSample(entry: string, name: string, from: string, to: string): Promise<boolean> {
-  const ok = await renameAsset(entry, name);
-  const project = currentProject.peek();
-  if (ok && project) await moveSourceVersions(project, [[from, to]]);
-  if (ok) followFolderColours([[from, to]]);
-  return ok;
-}
 
 export function SamplesPanel() {
   docVersion.value; // follow writes and moves
@@ -130,49 +53,6 @@ export function SamplesPanel() {
   const open = openSamplePath.value;
   const readOnly = !project.canSave;
 
-  const meta = (path: string) => {
-    const { edits, derived } = editsOf(project, path);
-    return { line: metaLine(path, edits, derived ? null : lengthOf(project, path), derived), chip: fileChip(edits) };
-  };
-
-  const deleteSample = async (path: string) => {
-    // Owner decision 2: no question first; the file goes to the project's trash and the toast's Undo brings it back.
-    const uses = usesOf(path, project.files, (p) => project.assets.get(p));
-    const r = await trashSample(project, path).catch((err: unknown) => ({ refused: err instanceof Error ? err.message : String(err) }));
-    if ("refused" in r) {
-      status.value = { kind: "info", text: `Can't delete ${nameOf(path)}: ${r.refused}.` };
-      return;
-    }
-    if (open === path) openSample(null);
-    toasts.show({
-      text: `Deleted ${nameOf(path)}${uses.length ? ` · ${uses.length} use${uses.length === 1 ? "" : "s"} left without audio until it's back` : ""}`,
-      undo: () =>
-        void restoreSample(project, r.trashed).then((back) => {
-          if ("refused" in back) status.value = { kind: "info", text: `Can't bring ${nameOf(path)} back: ${back.refused}.` };
-          else if (open === path) openSample(path);
-        }),
-    });
-  };
-
-  const deleteFolder = async (folder: string) => {
-    const plan = moveUpPlan(folder, project.files, project.folders);
-    const up = folderOf(folder) || project.name;
-    const ok = await confirmInEditor({
-      title: `Delete folder ${nameOf(folder)}?`,
-      message: plan.length ? `Its ${plan.length} item${plan.length === 1 ? "" : "s"} move up to ${up}; nothing is removed from the project.` : "It's empty.",
-      confirmLabel: "Delete folder",
-    });
-    if (!ok.ok) return;
-    if (plan.length && !(await moveSamples(plan, "Moved"))) return;
-    try {
-      await project.deleteFolder(folder);
-      docVersion.value++;
-      toasts.show({ text: `Deleted folder ${nameOf(folder)}` });
-    } catch (err) {
-      status.value = { kind: "error", text: `Couldn't delete ${folder}: ${err instanceof Error ? err.message : String(err)}` };
-    }
-  };
-
   const addFolder = async (parent: string) => {
     const path = await newFolder(parent);
     if (path) {
@@ -181,22 +61,6 @@ export function SamplesPanel() {
     }
   };
 
-  /** A duplicate of `path` in `folder`: a new sample with the same edits; no audio is copied (Paste here, Duplicate). */
-  const duplicateInto = async (path: string, folder: string) => {
-    const session = sampleSession(project, path);
-    const to = freeSamplePath(project, folder, `${stemOf(path)}_copy`);
-    try {
-      await writeDerived(project, to, deriveSample("duplicate", path, session.source.peek(), session.edits.peek()));
-      toasts.show({ text: `Duplicated ${nameOf(path)} as ${nameOf(to)}${folder !== folderOf(path) ? ` in ${folder ? folder.split("/").join(" › ") : "the top level"}` : ""}` });
-      openSample(to);
-    } catch (err) {
-      status.value = { kind: "error", text: `Couldn't duplicate ${nameOf(path)}: ${err instanceof Error ? err.message : String(err)}` };
-    }
-  };
-  const copy = (path: string) => {
-    copied.value = path;
-    toasts.show({ text: `Copied ${nameOf(path)} · Paste here (Ctrl+V) makes a duplicate` });
-  };
   const sampleMenu = (path: string, x: number, y: number) =>
     setMenu({
       x, y, label: `${nameOf(path)} menu`,
@@ -204,17 +68,17 @@ export function SamplesPanel() {
         { kind: "group", label: sampleName(path) },
         { id: "rename", label: "Rename", hint: "F2", disabled: readOnly, title: "Renames the file; references follow", run: () => renameRow(TREE, `s:${path}`) },
         { id: "settings", label: "Import settings…", title: "Its Load and encoding settings, in the Inspector", run: () => openSample(path) },
-        { id: "disk", label: "Show on disk", title: "Where the file is in the project folder", run: () => toasts.show({ text: `On disk: ${project.root ? `${project.root}/` : ""}${isDerivedSamplePath(path) ? path : path}` }) },
+        { id: "disk", label: "Show on disk", title: "Where the file is in the project folder", run: () => toasts.show({ text: `On disk: ${project.root ? `${project.root}/` : ""}${path}` }) },
         SEPARATOR,
-        { id: "copy", label: "Copy", hint: "Ctrl+C", run: () => copy(path) },
-        { id: "paste", label: "Paste here", hint: "Ctrl+V", disabled: readOnly || !copied.value, title: copied.value ? `A duplicate of ${nameOf(copied.value)} in this folder` : "Copy a sample first", run: () => copied.value && void duplicateInto(copied.value, folderOf(path)) },
-        { id: "duplicate", label: "Duplicate", hint: "Ctrl+D", disabled: readOnly, title: "A new sample with the same edits; no audio is copied", run: () => void duplicateInto(path, folderOf(path)) },
+        { id: "copy", label: "Copy", hint: "Ctrl+C", run: () => copySample(path) },
+        { id: "paste", label: "Paste here", hint: "Ctrl+V", disabled: readOnly || !copiedSample.value, title: copiedSample.value ? `A duplicate of ${nameOf(copiedSample.value)} in this folder` : "Copy a sample first", run: () => copiedSample.value && void duplicateInto(project, copiedSample.value, folderOf(path)) },
+        { id: "duplicate", label: "Duplicate", hint: "Ctrl+D", disabled: readOnly, title: "A new sample with the same edits; no audio is copied", run: () => void duplicateInto(project, path, folderOf(path)) },
         { id: "fork", label: "Fork as new sample…", hint: "Ctrl+Shift+S", disabled: readOnly, run: () => (openSample(path), (dialog.value = { kind: "fork", mode: "fork" })) },
         SEPARATOR,
         { id: "move", label: "Move to…", disabled: readOnly, run: () => setMoving([path]) },
-        folderOf(path) !== "" && { id: "top", label: "Move to top level", disabled: readOnly, run: () => void moveSamples([[path, nameOf(path)]]).then((ok) => ok && open === path && openSample(nameOf(path))) },
+        folderOf(path) !== "" && { id: "top", label: "Move to top level", disabled: readOnly, run: () => void moveInto([path], "") },
         SEPARATOR,
-        { id: "delete", label: "Delete", hint: "Del", danger: true, disabled: readOnly, title: "Moves it to the project's trash; Undo brings it back", run: () => void deleteSample(path) },
+        { id: "delete", label: "Delete", hint: "Del", danger: true, disabled: readOnly, title: "Moves it to the project's trash; Undo brings it back", run: () => void deleteSample(project, path) },
       ]),
     });
 
@@ -225,7 +89,7 @@ export function SamplesPanel() {
         { kind: "group", label: nameOf(folder) },
         { id: "rename", label: "Rename", hint: "F2", disabled: readOnly, run: () => renameRow(TREE, `f:${folder}`) },
         { id: "new", label: "New folder inside", disabled: readOnly, run: () => void addFolder(folder) },
-        { id: "paste", label: "Paste here", hint: "Ctrl+V", disabled: readOnly || !copied.value, title: copied.value ? `A duplicate of ${nameOf(copied.value)} in this folder` : "Copy a sample first", run: () => copied.value && void duplicateInto(copied.value, folder) },
+        { id: "paste", label: "Paste here", hint: "Ctrl+V", disabled: readOnly || !copiedSample.value, title: copiedSample.value ? `A duplicate of ${nameOf(copiedSample.value)} in this folder` : "Copy a sample first", run: () => copiedSample.value && void duplicateInto(project, copiedSample.value, folder) },
         { id: "move", label: "Move to…", disabled: readOnly, run: () => setMoving([folder]) },
         {
           id: "colour", label: "Colour", disabled: readOnly || !mixDoc, run: () => {},
@@ -234,9 +98,9 @@ export function SamplesPanel() {
             ...FOLDER_COLOURS.map((c) => ({ id: `colour-${c.colour}`, label: c.name, checked: folderColour(mixValue, folder) === c.colour, run: () => editFolderColour(folder, c.colour) })),
           ],
         },
-        folderOf(folder) !== "" && { id: "top", label: "Move to top level", disabled: readOnly, run: () => void moveSamples([[folder, nameOf(folder)]]) },
+        folderOf(folder) !== "" && { id: "top", label: "Move to top level", disabled: readOnly, run: () => void moveInto([folder], "") },
         SEPARATOR,
-        { id: "delete", label: "Delete folder", hint: "Del", danger: true, disabled: readOnly, run: () => void deleteFolder(folder) },
+        { id: "delete", label: "Delete folder", hint: "Del", danger: true, disabled: readOnly, run: () => void deleteFolder(project, folder) },
       ]),
     });
 
@@ -251,8 +115,7 @@ export function SamplesPanel() {
       started = true;
       setDragging(path);
       const el = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-drop-folder]");
-      target = el ? el.dataset.dropFolder! : null;
-      if (target !== null && (target === path || target.startsWith(`${path}/`) || folderOf(path) === target)) target = null;
+      target = dropFolderFor(path, el ? el.dataset.dropFolder! : null);
       setDropOn(target);
     };
     const onUp = (ev: PointerEvent) => {
@@ -263,13 +126,8 @@ export function SamplesPanel() {
       setDropOn(null);
       // A touch that turned into a scroll is cancelled and moves nothing (the row's menu has Move to… for touch).
       if (ev.type === "pointerup" && started && target !== null) {
-        const to = target ? `${target}/${nameOf(path)}` : nameOf(path);
-        void moveSamples([[path, to]]).then((ok) => {
-          if (ok) {
-            toasts.show({ text: `${nameOf(path)} → ${target ? target.split("/").join(" › ") : "top level"}` });
-            if (open === path) openSample(to);
-          }
-        });
+        const into = target;
+        void moveInto([path], into).then((ok) => ok && toasts.show({ text: `${nameOf(path)} → ${folderCrumbs(into, "top level")}` }));
       }
     };
     window.addEventListener("pointermove", onMove);
@@ -278,7 +136,7 @@ export function SamplesPanel() {
   };
 
   const sampleRow = (path: string, withPath = false): TreeRow => {
-    const m = meta(path);
+    const m = sampleMeta(project, path);
     return {
       key: `s:${path}`,
       label: sampleName(path),
@@ -291,7 +149,7 @@ export function SamplesPanel() {
       icon: <MiniWave project={project} path={path} />,
       trailing: (
         <span class="smp-row-meta">
-          <span class="smp-muted smp-ellipsis">{withPath ? `${folderOf(path) ? folderOf(path).split("/").join(" › ") : "Top level"} · ${m.line}` : m.line}</span>
+          <span class="smp-muted smp-ellipsis">{withPath ? `${folderCrumbs(folderOf(path))} · ${m.line}` : m.line}</span>
           {m.chip && <Chip tone="success" title={`Read from the WAV: ${m.chip}. The file isn't changed unless you use Write to file`}>cues</Chip>}
         </span>
       ),
@@ -308,18 +166,16 @@ export function SamplesPanel() {
         : {
             value: nameOf(path),
             label: "Sample name",
-            selectTo: nameOf(path).length - (nameOf(path).toLowerCase().endsWith(".sample.json") ? 12 : (nameOf(path).match(/\.[^.]+$/)?.[0].length ?? 0)),
+            selectTo: renameSelection(path),
             commit: (name) => {
-              const keepExt = nameOf(path).match(/(\.sample\.json|\.[^.]+)$/i)?.[0] ?? "";
-              const next = name.toLowerCase().endsWith(keepExt.toLowerCase()) ? name : `${name}${keepExt}`;
-              if (next === nameOf(path)) return;
-              const bad = whyNotValidName(next);
+              const next = renamedSample(path, name);
+              if (!next) return;
+              const bad = whyNotValidName(next.name);
               if (bad) return void (status.value = { kind: "info", text: `Can't rename: ${bad}.` });
-              const to = folderOf(path) ? `${folderOf(path)}/${next}` : next;
-              void renameSample(path, next, path, to).then((ok) => ok && open === path && openSample(to));
+              void renameSample(path, next.name, path, next.to);
             },
           },
-      remove: readOnly ? undefined : () => void deleteSample(path),
+      remove: readOnly ? undefined : () => void deleteSample(project, path),
       drag: startDrag(path),
     };
   };
@@ -339,7 +195,7 @@ export function SamplesPanel() {
         <span class="smp-fcount">{allSamples(f).length}</span>
         {!readOnly && (
           <button type="button" class="smp-fdel" aria-label={`Delete folder ${f.name}`} title="Delete folder (what's inside moves up a level)"
-            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => (e.stopPropagation(), void deleteFolder(f.path))}>
+            onPointerDown={(e) => e.stopPropagation()} onClick={(e) => (e.stopPropagation(), void deleteFolder(project, f.path))}>
             <SampleIcon name="trash" size={11} />
           </button>
         )}
@@ -362,7 +218,7 @@ export function SamplesPanel() {
             if (clean && clean !== f.name) void renameSample(folderEntry(f.path), clean, f.path, folderOf(f.path) ? `${folderOf(f.path)}/${clean}` : clean);
           },
         },
-    remove: readOnly ? undefined : () => void deleteFolder(f.path),
+    remove: readOnly ? undefined : () => void deleteFolder(project, f.path),
     drag: startDrag(f.path),
   });
 
@@ -375,9 +231,9 @@ export function SamplesPanel() {
     const sample = row.dataset.sample ?? null;
     const folder = sample ? folderOf(sample) : row.dataset.dropFolder ?? "";
     const mod = e.ctrlKey || e.metaKey;
-    if (mod && !e.shiftKey && e.key.toLowerCase() === "c" && sample) copy(sample);
-    else if (mod && !e.shiftKey && e.key.toLowerCase() === "v" && copied.value && !readOnly) void duplicateInto(copied.value, folder);
-    else if (mod && !e.shiftKey && e.key.toLowerCase() === "d" && sample && !readOnly) void duplicateInto(sample, folder);
+    if (mod && !e.shiftKey && e.key.toLowerCase() === "c" && sample) copySample(sample);
+    else if (mod && !e.shiftKey && e.key.toLowerCase() === "v" && copiedSample.value && !readOnly) void duplicateInto(project, copiedSample.value, folder);
+    else if (mod && !e.shiftKey && e.key.toLowerCase() === "d" && sample && !readOnly) void duplicateInto(project, sample, folder);
     else if ((e.key === "F10" && e.shiftKey) || e.key === "ContextMenu") {
       const r = row.getBoundingClientRect();
       if (sample) sampleMenu(sample, r.left + 24, r.bottom);
@@ -458,9 +314,7 @@ export function SamplesPanel() {
           onMove={(folder) => {
             const items = moving;
             setMoving(null);
-            void moveSamples(items.map((p) => [p, folder ? `${folder}/${nameOf(p)}` : nameOf(p)] as const)).then((ok) => {
-              if (ok && open && items.includes(open)) openSample(folder ? `${folder}/${nameOf(open)}` : nameOf(open));
-            });
+            void moveInto(items, folder);
           }}
         />
       )}

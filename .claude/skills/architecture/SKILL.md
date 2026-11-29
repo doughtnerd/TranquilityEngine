@@ -49,6 +49,11 @@ keep its interface stable (move internals, not callers' names) and make what it 
 **No cycles.** Two folders that import each other are one module in disguise. Break the cycle by moving the shared
 piece down (into the more stable side, or a small new module both import), or by turning one direction into a port.
 
+**Splitting a view into components** (Preact with signals): a component whose props are unchanged isn't drawn
+again, and the project object and its lists change in place, so a child that reads project state (files, folders,
+nodes) must read the version signal that announces the change itself (`docVersion`, `scriptsVersion`…), as its
+parent did; otherwise it goes stale (ADR 0550's folder tree did). Check each split-out component for this.
+
 **Tests through the real interface** (CLAUDE.md): no test-only exports, members, flags or hooks. A pure helper that
 tests want goes in its own library module that the real code imports.
 

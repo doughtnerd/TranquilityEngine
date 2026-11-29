@@ -4,7 +4,7 @@
 // (`blendSpaceLogic.ts`). Below, the samples as rows with their coordinates, and a row to add one from another node.
 import { useRef, useState } from "preact/hooks";
 import type { AnimGraph, GraphNode } from "../../../../engine/animation/animGraph";
-import type { EditResult } from "../../../../editor/sdk";
+import { type EditResult, takeNumber, takeValue } from "../../../../editor/sdk";
 import type { Point2 } from "./blendSpaceGeometry";
 import { addSample, blendSamples, blendTriangulation, moveSample, plotBounds, previewWeights, removeSample } from "./blendSpaceLogic";
 import { blendDims, nodeTitle, reaches } from "./graphEditLogic";
@@ -96,8 +96,8 @@ export function BlendSpaceEditor(props: BlendSpaceEditorProps) {
           {samples.map((s, i) => (
             <tr key={i} data-sample-row={i}>
               <td>{s.label}</td>
-              <td><input type="number" step="any" aria-label={`${s.label} x`} value={s.x} disabled={readOnly} onChange={(e) => apply(moveSample(graph, node.id, i, (e.currentTarget as HTMLInputElement).valueAsNumber, s.y), `Move sample ${s.label}`)} /></td>
-              {dims === 2 && <td><input type="number" step="any" aria-label={`${s.label} y`} value={s.y} disabled={readOnly} onChange={(e) => apply(moveSample(graph, node.id, i, s.x, (e.currentTarget as HTMLInputElement).valueAsNumber), `Move sample ${s.label}`)} /></td>}
+              <td><input type="number" step="any" aria-label={`${s.label} x`} value={s.x} disabled={readOnly} onChange={(e) => apply(moveSample(graph, node.id, i, takeNumber(e, s.x), s.y), `Move sample ${s.label}`)} /></td>
+              {dims === 2 && <td><input type="number" step="any" aria-label={`${s.label} y`} value={s.y} disabled={readOnly} onChange={(e) => apply(moveSample(graph, node.id, i, s.x, takeNumber(e, s.y)), `Move sample ${s.label}`)} /></td>}
               <td><span class="ag-weight" aria-label={`${s.label} weight`}><span class="ag-weight-bar" style={{ width: `${Math.round(weights[i]! * 100)}%` }} />{weights[i]!.toFixed(2)}</span></td>
               <td><button class="icon" aria-label={`Remove sample ${s.label}`} disabled={readOnly} onClick={() => apply(removeSample(graph, node.id, i), `Remove sample ${s.label}`)}>×</button></td>
             </tr>
@@ -107,7 +107,7 @@ export function BlendSpaceEditor(props: BlendSpaceEditorProps) {
       <label class="ag-add-row">
         <span>Add a sample at the preview point:</span>
         <select aria-label={`Add a sample to ${label}`} value="" disabled={readOnly || candidates.length === 0} onChange={(e) => {
-          const id = (e.currentTarget as HTMLSelectElement).value;
+          const id = takeValue(e, "");
           if (id) apply(addSample(graph, node.id, id, preview[0], preview[1]), `Add sample to ${label}`);
         }}>
           <option value="">…</option>

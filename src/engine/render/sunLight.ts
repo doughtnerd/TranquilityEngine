@@ -3,9 +3,10 @@
  * the `Sky` component ask the same questions here.
  */
 import type { World } from "../core/World";
-import { anglesFromDirection, type Vec3 } from "../sky/skyMath";
+import { anglesFromDirection, turnSky, type Vec3 } from "../sky/skyMath";
 import type { SkySettings } from "../sky/skyFormat";
-import { Environment, Light } from "./components";
+import { Light } from "./components";
+import { worldEnvironment } from "./worldSky";
 
 /**
  * How bright a Light looks, to pick the sun (ADR 0393): intensity × the luminance (Rec. 709) of its colour
@@ -52,8 +53,16 @@ export function skyPlacedBySun(world: World, settings: SkySettings, timed: boole
   if (timed) return settings;
   const { light, flagged } = worldSun(world);
   if (!light || !flagged) return settings;
-  // The Environment turns the whole sky, and `northOffset` its bodies: the sun lands on the light's own direction.
-  const turn = world._componentsOfType(Environment).find((e) => e.isActiveAndEnabled)?.rotation ?? 0;
-  const { elevation, azimuth } = anglesFromDirection(towardLight(world, light), settings.sun.northOffset + turn);
+  // Placed in the World's frame (the Environment turns the whole sky): the sun lands on the light's own direction.
+  const { elevation, azimuth } = anglesFromDirection(towardLight(world, light), skyInWorld(world, settings).sun.northOffset);
   return { ...settings, sun: { ...settings.sun, placement: "manual", elevation, azimuth } };
+}
+
+/**
+ * @internal A sky's settings in the World's frame: the Environment's `rotation` turns the dome, so it turns the sun and
+ * moon with it (ADR 0112). The sky's light and the `Sky` component's directions are in this frame; the dome is drawn
+ * from the settings unturned, rotated as a whole.
+ */
+export function skyInWorld(world: World, settings: SkySettings): SkySettings {
+  return turnSky(settings, worldEnvironment(world)?.rotation ?? 0);
 }

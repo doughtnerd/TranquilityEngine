@@ -16,6 +16,9 @@ class Probe extends GameBehavior {
   update() { calls.push("update"); }
 }
 
+@behavior("test.editor.Boss")
+class Boss extends Probe {}
+
 const Spin = defineComponent("test.editor.Spin", { rate: f32 });
 let systemRows = 0;
 defineSystem({ name: "test.editor.CountSpin", phase: "update", query: [Spin], run(rows) { for (const _ of rows) systemRows++; } });
@@ -99,6 +102,19 @@ describe("editor engine access (ADR 0026)", () => {
     expect(b.getBehavior(Probe)!.target).toBe(thing);
     expect(writeField(b, "test.editor.Probe", 0, "nope", 1)).toBe(false);
     expect(writeField(b, "engine.Camera", 0, "fieldOfView", 1)).toBe(false);
+  });
+
+  it("writes to the component listComponents numbered, not to a subclass of its type before it", () => {
+    const node = GameObject.create("Pair", { parent: engine.world.root });
+    const boss = node.addBehavior(Boss);
+    const probe = node.addBehavior(Probe);
+    const row = listComponents(node).find((c) => c.type === "test.editor.Probe")!;
+    expect(row.index).toBe(0);
+    expect(row.component).toBe(probe);
+    expect(writeField(node, "test.editor.Probe", row.index, "speed", 9)).toBe(true);
+    expect(probe.speed).toBe(9);
+    expect(boss.speed).toBe(1);
+    expect(writeField(node, "test.editor.Probe", 1, "speed", 3)).toBe(false);
   });
 
   it("replaces a plain-object field's whole value rather than merging into the old one", () => {

@@ -9,6 +9,7 @@
 import { computed } from "@preact/signals";
 import type { World } from "../../engine/core/World";
 import type { GameObject } from "../../engine/core/GameObject";
+import { liveWorlds } from "../../engine/editor";
 import { beginFieldDrag, writeComponentField, type ComponentPlace, type DocumentComponent, type FieldDrag, type LiveComponent } from "../componentField";
 import type { NodePath } from "../document";
 import { beginEditStep, editStep, whyNotEdit } from "../editGate";
@@ -154,7 +155,7 @@ const NO_WORLDS: readonly World[] = Object.freeze([]);
 const playWorlds = computed<readonly World[]>(() => {
   const session = playing.value;
   if (!session) return NO_WORLDS;
-  return Object.freeze(session.engine.worlds().flatMap((h) => session.engine._world(h.name) ?? []));
+  return Object.freeze(liveWorlds(session.engine));
 });
 
 export const scene: SceneSurface = {

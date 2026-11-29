@@ -80,6 +80,7 @@ export const RangesAndTags: Story = {
     fireEvent.change(tags, { target: { value: "bad$tag" } });
     await new Promise((r) => setTimeout(r, 150));
     expect((await saved()).sources?.[0]?.ranges?.[2]?.tags).toEqual(["no", "good"]);
+    expect((tags as HTMLInputElement).value).toBe("no good"); // the refused text doesn't stay (ADR 0547)
     await userEvent.click(c.getByRole("button", { name: "Remove range 3 of walk.anim.json" }));
     await waitFor(async () => expect((await saved()).sources?.[0]?.ranges).toHaveLength(2));
   },
@@ -92,6 +93,13 @@ export const RefusedRange: Story = {
     fireEvent.change(c.getByLabelText("To of range 1 of walk.anim.json"), { target: { value: "-1" } });
     await new Promise((r) => setTimeout(r, 150));
     expect((await saved()).sources?.[0]?.ranges?.[0]).toMatchObject({ from: 0, to: 2 });
+    // The field shows the file's value again (ADR 0534, 0547): a refusal re-renders nothing.
+    expect((c.getByLabelText("To of range 1 of walk.anim.json") as HTMLInputElement).value).toBe("2");
+    const rate = c.getByLabelText("Rate") as HTMLInputElement;
+    const was = rate.value;
+    fireEvent.change(rate, { target: { value: "0" } }); // under 1 Hz: refused
+    await new Promise((r) => setTimeout(r, 150));
+    expect(rate.value).toBe(was);
   },
 };
 

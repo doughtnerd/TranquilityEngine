@@ -5,7 +5,7 @@
 // Every edit is a refused-or-next result of `poseDbLogic.ts` applied to the source's asset document: one labelled undo
 // step each, with Undo and Redo in the frame's head (ADR 0265).
 import { useState } from "preact/hooks";
-import { AssetDocumentFrame, AssetPicker, applyToDocument, editor, openAssetDocument, refuse, type AssetDocument, type EditorProject, type EditResult, EmptyState, assetRefTarget, takeChecked, takeValue } from "../../../../editor/sdk";
+import { AssetDocumentFrame, AssetPicker, applyToDocument, editor, openAssetDocument, refuse, type AssetDocument, type EditorProject, type EditResult, EmptyState, assetRefTarget, takeChecked, takeNumber, takeValue } from "../../../../editor/sdk";
 import { NORMALISATIONS, type PoseDatabaseSource, type PoseRange } from "../../../../engine/animation/poseDatabase";
 import { BakeCard } from "./BakeCard";
 import { RangeStrip } from "./RangeStrip";
@@ -66,7 +66,7 @@ function SourceCard({ db, doc, apply, inherited }: CardProps & { inherited: stri
       </div>
       <label class="import-row" title="Frames baked per second of clip">
         <span>Rate (Hz)</span>
-        <input type="number" aria-label="Rate" min={1} max={240} step={1} disabled={!!readOnly} value={db.rate} onChange={(e) => apply(setRate(db, input(e).valueAsNumber), "Set the rate")} />
+        <input type="number" aria-label="Rate" min={1} max={240} step={1} disabled={!!readOnly} value={db.rate} onChange={(e) => apply(setRate(db, takeNumber(e, db.rate)), "Set the rate")} />
       </label>
       <label class="import-row" title="How feature dimensions are scaled so they weigh alike: by one deviation per feature, per dimension, or not at all">
         <span>Normalisation</span>
@@ -175,10 +175,10 @@ function RangeRow(props: { g: PoseRange; k: number; i: number; name: string; db:
   return (
     <tr class={props.selected ? "selected" : undefined} onFocusCapture={props.onSelect}>
       <td>
-        <input type="number" aria-label={`From of ${label}`} step={0.01} min={0} disabled={readOnly} value={timeText(g.from)} onChange={(e) => apply(setRange(db, i, k, input(e).valueAsNumber, g.to), `Change ${label}`)} />
+        <input type="number" aria-label={`From of ${label}`} step={0.01} min={0} disabled={readOnly} value={timeText(g.from)} onChange={(e) => apply(setRange(db, i, k, takeNumber(e, timeText(g.from)), g.to), `Change ${label}`)} />
       </td>
       <td>
-        <input type="number" aria-label={`To of ${label}`} step={0.01} min={0} disabled={readOnly} value={timeText(g.to)} onChange={(e) => apply(setRange(db, i, k, g.from, input(e).valueAsNumber), `Change ${label}`)} />
+        <input type="number" aria-label={`To of ${label}`} step={0.01} min={0} disabled={readOnly} value={timeText(g.to)} onChange={(e) => apply(setRange(db, i, k, g.from, takeNumber(e, timeText(g.to))), `Change ${label}`)} />
       </td>
       <td>
         <input
@@ -188,7 +188,7 @@ function RangeRow(props: { g: PoseRange; k: number; i: number; name: string; db:
           disabled={readOnly}
           value={g.tags.join(" ")}
           onChange={(e) => {
-            const { tags, bad } = parseTagList(input(e).value);
+            const { tags, bad } = parseTagList(takeValue(e, g.tags.join(" ")));
             apply(bad.length ? refuse(`"${bad[0]}" isn't a tag name: use letters, digits, _ . -`) : setRangeTags(db, i, k, tags), `Set the tags of ${label}`);
           }}
         />
@@ -243,7 +243,7 @@ function FeaturesCard({ db, doc, apply, bones }: CardProps & { bones: readonly s
                 <input type="checkbox" aria-label={`Velocity of ${f.bone}`} disabled={readOnly} checked={f.velocity} onChange={(e) => apply(setBoneFeature(db, f.bone, { velocity: takeChecked(e) }), `Set the velocity of ${f.bone}`)} />
               </td>
               <td>
-                <input type="number" aria-label={`Weight of ${f.bone}`} min={0} step={0.1} disabled={readOnly} value={f.weight} onChange={(e) => apply(setBoneFeature(db, f.bone, { weight: input(e).valueAsNumber }), `Set the weight of ${f.bone}`)} />
+                <input type="number" aria-label={`Weight of ${f.bone}`} min={0} step={0.1} disabled={readOnly} value={f.weight} onChange={(e) => apply(setBoneFeature(db, f.bone, { weight: takeNumber(e, f.weight) }), `Set the weight of ${f.bone}`)} />
               </td>
               <td>
                 <button aria-label={`Remove ${f.bone}`} title="Remove this feature" disabled={readOnly} onClick={() => apply(removeBoneFeature(db, f.bone), `Remove ${f.bone}`)}>
@@ -283,11 +283,11 @@ function FeaturesCard({ db, doc, apply, bones }: CardProps & { bones: readonly s
       </label>
       <label class="import-row">
         <span>Position weight</span>
-        <input type="number" aria-label="Trajectory position weight" min={0} step={0.1} disabled={readOnly} value={t.position} onChange={(e) => apply(setTrajectoryWeights(db, { position: input(e).valueAsNumber }), "Set the trajectory position weight")} />
+        <input type="number" aria-label="Trajectory position weight" min={0} step={0.1} disabled={readOnly} value={t.position} onChange={(e) => apply(setTrajectoryWeights(db, { position: takeNumber(e, t.position) }), "Set the trajectory position weight")} />
       </label>
       <label class="import-row">
         <span>Direction weight</span>
-        <input type="number" aria-label="Trajectory direction weight" min={0} step={0.1} disabled={readOnly} value={t.direction} onChange={(e) => apply(setTrajectoryWeights(db, { direction: input(e).valueAsNumber }), "Set the trajectory direction weight")} />
+        <input type="number" aria-label="Trajectory direction weight" min={0} step={0.1} disabled={readOnly} value={t.direction} onChange={(e) => apply(setTrajectoryWeights(db, { direction: takeNumber(e, t.direction) }), "Set the trajectory direction weight")} />
       </label>
       <h4 class="posedb-heading">Custom</h4>
       {db.schema.custom.length > 0 && (
@@ -305,10 +305,10 @@ function FeaturesCard({ db, doc, apply, bones }: CardProps & { bones: readonly s
               <tr key={c.name}>
                 <th scope="row">{c.name}</th>
                 <td>
-                  <input type="number" aria-label={`Dimensions of ${c.name}`} min={1} max={16} step={1} disabled={readOnly} value={c.dims} onChange={(e) => apply(setCustomFeature(db, c.name, { dims: input(e).valueAsNumber }), `Set the dimensions of ${c.name}`)} />
+                  <input type="number" aria-label={`Dimensions of ${c.name}`} min={1} max={16} step={1} disabled={readOnly} value={c.dims} onChange={(e) => apply(setCustomFeature(db, c.name, { dims: takeNumber(e, c.dims) }), `Set the dimensions of ${c.name}`)} />
                 </td>
                 <td>
-                  <input type="number" aria-label={`Weight of ${c.name}`} min={0} step={0.1} disabled={readOnly} value={c.weight} onChange={(e) => apply(setCustomFeature(db, c.name, { weight: input(e).valueAsNumber }), `Set the weight of ${c.name}`)} />
+                  <input type="number" aria-label={`Weight of ${c.name}`} min={0} step={0.1} disabled={readOnly} value={c.weight} onChange={(e) => apply(setCustomFeature(db, c.name, { weight: takeNumber(e, c.weight) }), `Set the weight of ${c.name}`)} />
                 </td>
                 <td>
                   <button aria-label={`Remove ${c.name}`} title="Remove this feature" disabled={readOnly} onClick={() => apply(removeCustomFeature(db, c.name), `Remove ${c.name}`)}>

@@ -19,8 +19,8 @@ export interface HistoryInfo {
   canRedo: boolean;
 }
 
-/** Why each of Edit's clipboard items can't act on the Assets panel's selection, or null when it can. */
-export interface AssetClipboardReasons {
+/** Why each of Edit's clipboard items can't act on its selection (nodes or assets), or null when it can. */
+export interface ClipboardReasons {
   cut: string | null;
   copy: string | null;
   paste: string | null;
@@ -34,8 +34,6 @@ export interface MenuState {
   scene: { path: string; dirty: boolean } | null;
   /** The active history Undo and Redo act on (ADR 0145): the focused editor's, else the scene's; null with neither. */
   history: HistoryInfo | null;
-  /** Why the open scene can't be edited now (the edit gate, ADR 0247: no scene, play mode), or null. */
-  sceneEditBlocked: string | null;
   canOpenFolders: boolean;
   isDesktop: boolean;
   /** Recent projects other than the open one, newest first. */
@@ -43,18 +41,14 @@ export interface MenuState {
   /** Every panel type the editor can show (ADR 0182), for Window's items. */
   panels: PanelCatalog;
   visiblePanels: ReadonlySet<PanelId>;
-  /** Why pasting isn't possible now, or null. */
-  pasteBlocked: string | null;
-  /** The selection includes nodes inside a prefab instance, which are edited in the prefab. */
-  selectionInPrefab: boolean;
-  /** Any node is selected. */
-  hasSelection: boolean;
+  /** Why each of Edit's clipboard items can't act on the selected nodes (the node commands' rule, `whyNotNodeCommand`). */
+  nodes: ClipboardReasons;
   /**
    * What Edit's clipboard items act on: the Assets panel's files when it had the focus before the
    * menu opened (as Ctrl+C/X/V/D/Delete do there), with why each command can't act on its selection
    * (the Assets command module's rule, ADR 0241); null: the Hierarchy's nodes.
    */
-  assets: AssetClipboardReasons | null;
+  assets: ClipboardReasons | null;
   /** The Hierarchy's Create items for the open scene (parent and position logic included). */
   createItems: readonly MenuEntry[];
   /** The Layouts menu's state (ADR 0174). */
@@ -153,8 +147,6 @@ function fileMenu(s: MenuState, a: MenuActions): Menu {
   return { id: "file", label: "File", items };
 }
 
-const NOTHING_SELECTED = "nothing selected";
-
 function editMenu(s: MenuState, a: MenuActions): Menu {
   const items: MenuEntry[] = [
     { label: undoLabel(s.history), shortcut: "Ctrl+Z", disabled: !s.history ? NO_SCENE : s.history.canUndo ? null : "nothing to undo", run: a.undo },
@@ -169,27 +161,15 @@ function editMenu(s: MenuState, a: MenuActions): Menu {
 
 /** Cut, Copy, Paste, Duplicate and Delete, for the Hierarchy's nodes or the Assets panel's files. */
 function clipboardItems(s: MenuState, a: MenuActions): MenuEntry[] {
-  if (s.assets) {
-    const why = s.assets;
-    const keys: [string, string, string | null, () => void][] = [
-      ["Cut", "Ctrl+X", why.cut, a.cut],
-      ["Copy", "Ctrl+C", why.copy, a.copy],
-      ["Paste", "Ctrl+V", why.paste, a.paste],
-      ["Duplicate", "Ctrl+D", why.duplicate, a.duplicate],
-      ["Delete", "Del", why.delete, a.remove],
-    ];
-    return keys.map(([label, shortcut, disabled, run]) => ({ label, shortcut, disabled, run, title: `${label} the selected assets` }));
-  }
-  const editing = s.sceneEditBlocked;
-  const selected = s.hasSelection ? null : NOTHING_SELECTED;
-  const inner = s.selectionInPrefab ? "nodes inside a prefab are edited in the prefab" : null;
-  return [
-    { label: "Cut", shortcut: "Ctrl+X", disabled: editing ?? selected ?? inner, run: a.cut },
-    { label: "Copy", shortcut: "Ctrl+C", disabled: (!s.scene ? NO_SCENE : null) ?? selected ?? inner, run: a.copy },
-    { label: "Paste", shortcut: "Ctrl+V", disabled: editing ?? s.pasteBlocked, run: a.paste },
-    { label: "Duplicate", shortcut: "Ctrl+D", disabled: editing ?? selected ?? inner, run: a.duplicate },
-    { label: "Delete", shortcut: "Del", disabled: editing ?? selected ?? (s.selectionInPrefab ? "nodes inside a prefab are removed in the prefab" : null), run: a.remove },
+  const why = s.assets ?? s.nodes;
+  const keys: [string, string, string | null, () => void][] = [
+    ["Cut", "Ctrl+X", why.cut, a.cut],
+    ["Copy", "Ctrl+C", why.copy, a.copy],
+    ["Paste", "Ctrl+V", why.paste, a.paste],
+    ["Duplicate", "Ctrl+D", why.duplicate, a.duplicate],
+    ["Delete", "Del", why.delete, a.remove],
   ];
+  return keys.map(([label, shortcut, disabled, run]) => ({ label, shortcut, disabled, run, ...(s.assets ? { title: `${label} the selected assets` } : {}) }));
 }
 
 function createMenu(s: MenuState): Menu {

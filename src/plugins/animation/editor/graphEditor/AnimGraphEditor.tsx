@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { AnimGraph } from "../../../../engine/animation/animGraph";
 import { compileAnimGraph } from "../../../../engine/animation/graphCompile";
-import { AssetDocumentFrame, AssetPicker, TextField, applyToDocument, openAssetDocument, type EditResult, type EditorProject } from "../../../../editor/sdk";
+import { AssetDocumentFrame, AssetPicker, TextField, applyToDocument, openAssetDocument, type EditResult, type EditorProject, takeChecked, takeValue } from "../../../../editor/sdk";
 import { BlendSpaceEditor } from "./BlendSpaceEditor";
 import { ChooserTable } from "./ChooserTable";
 import { GraphParameters } from "./GraphParameters";
@@ -177,7 +177,7 @@ export function AnimGraphEditor(props: { project: EditorProject; path: string })
                       </label>
                       <label class="ag-field"><span>Plays</span>
                         <select aria-label={`State ${selectedState.name} root`} value={selectedState.root ?? ""} disabled={readOnly}
-                          onChange={(e) => apply(setStateRoot(graph, shownView.machine, selectedState.name, (e.currentTarget as HTMLSelectElement).value || null), `Change what ${selectedState.name} plays`)}>
+                          onChange={(e) => apply(setStateRoot(graph, shownView.machine, selectedState.name, takeValue(e, selectedState.root ?? "") || null), `Change what ${selectedState.name} plays`)}>
                           <option value="">Nothing yet</option>
                           {graph.nodes.filter((n) => n.id !== shownView.machine).map((n) => <option key={n.id} value={n.id}>{nodeTitle(n)}</option>)}
                         </select>
@@ -188,7 +188,7 @@ export function AnimGraphEditor(props: { project: EditorProject; path: string })
                       </label>
                       <label class="ag-field ag-flag"><span>Exit state</span>
                         <input type="checkbox" aria-label={`${selectedState.name} is an exit state`} checked={selectedState.exit} disabled={readOnly}
-                          onChange={(e) => apply(setExit(graph, shownView.machine, selectedState.name, (e.currentTarget as HTMLInputElement).checked), `${(e.currentTarget as HTMLInputElement).checked ? "Make" : "Unmake"} ${selectedState.name} an exit state`)} />
+                          onChange={(e) => { const on = takeChecked(e); apply(setExit(graph, shownView.machine, selectedState.name, on), `${on ? "Make" : "Unmake"} ${selectedState.name} an exit state`); }} />
                       </label>
                     </div>
                     {(problems.byState.get(`${shownView.machine}/${selectedState.name}`) ?? []).filter((p) => !p.place.transition).map((p, k) => <p key={k} class={`ag-problem ${p.severity}`}>{p.message}</p>)}
