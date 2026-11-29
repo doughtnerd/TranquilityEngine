@@ -1,6 +1,6 @@
 // ADR 0461: the one colour codec — hex text and the sRGB transfer function.
 import { describe, expect, it } from "vitest";
-import { formatHex, linearToSrgb, opaqueHex, parseHex, srgbToLinear } from "./colorSpace";
+import { formatCssPercent, formatHex, linearToSrgb, opaqueHex, parseHex, srgbToLinear } from "./colorSpace";
 
 describe("the colour codec (ADR 0461)", () => {
   it("reads every hex form the same, any case, # optional, and nothing else", () => {
@@ -36,5 +36,10 @@ describe("the colour codec (ADR 0461)", () => {
     expect(linearToSrgb(-0.5)).toBe(0); // the model importer's copy gave NaN
     expect(linearToSrgb(4)).toBeCloseTo(1, 12); // the glTF light copy gave 1.85
     expect(linearToSrgb(Number.NaN)).toBe(0);
+  });
+
+  it("writes CSS rgba() with percentage channels, exact rather than rounded to bytes (ADR 0534)", () => {
+    expect(formatCssPercent([1, 0.5, 0], 0.25)).toBe("rgba(100%, 50%, 0%, 0.25)");
+    expect(formatCssPercent([0.25, 0.75, 1])).toBe("rgba(25%, 75%, 100%, 1)");
   });
 });
