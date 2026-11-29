@@ -346,7 +346,10 @@ export class UIControlMapper extends Component {
     let result: RebindResult | null = null;
     for (const r of RebindResults.read()) if (r.player === w.player && r.action === w.action) result = r;
     if (!result) {
-      if (!w.player.isValid || input?.player !== w.player) this.waiting = null;
+      if (!w.player.isValid || input?.player !== w.player) {
+        this.waiting = null;
+        this.setStatus(this.text.canceled);
+      }
       return false;
     }
     this.waiting = null;
