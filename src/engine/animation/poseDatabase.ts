@@ -31,8 +31,9 @@
  * Pure; no plugin, no DOM. Internal: not public API.
  */
 import { TRACK_LIMITS } from "./tracks";
-import { compact, isRecord, jsonText, LenientReader, limited, readRef, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { compact, isRecord, LenientReader, limited, readRef, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
 import { deepEqual } from "../core/deepEqual";
+import { formatJson } from "../core/jsonText";
 
 /** @internal The format name. */
 export const POSE_DATABASE_FORMAT = "myco.posedb-source@1";
@@ -217,7 +218,7 @@ export function poseDatabaseToJson(db: PoseDatabaseSource): JsonRecord {
 }
 
 /** @internal A pose database source's file text. */
-export const formatPoseDatabase = (db: PoseDatabaseSource): string => jsonText(poseDatabaseToJson(db));
+export const formatPoseDatabase = (db: PoseDatabaseSource): string => formatJson(poseDatabaseToJson(db));
 
 /** @internal The project files a pose database names (its skeleton's file and its clips), once each. */
 export const poseDatabaseReferences = (db: PoseDatabaseSource): string[] => referencePaths([db.skeleton, ...db.sources.map((s) => s.clip)]);

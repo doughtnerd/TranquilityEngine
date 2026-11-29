@@ -73,8 +73,9 @@
  *
  * Pure; no plugin, no DOM. Internal: not public API.
  */
-import { compact, IdScope, isFiniteNumber, isRecord, jsonText, LenientReader, limited, readRef, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { compact, IdScope, isFiniteNumber, isRecord, LenientReader, limited, readRef, readRoot, referencePaths, withPath, type FormatParse, type JsonRecord } from "./shared";
 import { deepEqual } from "../core/deepEqual";
+import { formatJson } from "../core/jsonText";
 
 /** @internal The format name. */
 export const ANIM_GRAPH_FORMAT = "myco.animgraph-source@1";
@@ -615,7 +616,7 @@ export function animGraphToJson(g: AnimGraph): JsonRecord {
 }
 
 /** @internal A graph's file text. */
-export const formatAnimGraph = (g: AnimGraph): string => jsonText(animGraphToJson(g));
+export const formatAnimGraph = (g: AnimGraph): string => formatJson(animGraphToJson(g));
 
 /** @internal The asset references a graph holds, as written: its skeleton, node parameters starting with `asset:`, linked graphs' defaults and layers' masks. */
 export function animGraphReferenceStrings(g: AnimGraph): string[] {

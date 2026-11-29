@@ -35,9 +35,6 @@ export function referencePaths(refs: readonly (string | null | undefined)[]): st
   return [...new Set(refs.filter((r): r is string => typeof r === "string" && r !== "").map(referencePath).filter((p) => p !== ""))];
 }
 
-/** @internal A value as file text: two-space JSON and a final newline (every Myco JSON asset's layout). */
-export const jsonText = (value: unknown): string => `${JSON.stringify(value, null, 2)}\n`;
-
 /**
  * @internal Checks the `format` member and the root object; returns the root to read (an empty object when it isn't one).
  * A wrong or missing `format` is a problem, but the rest is read anyway (as every engine format does).

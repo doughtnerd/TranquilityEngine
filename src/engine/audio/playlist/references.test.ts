@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { QUEUE, SEQUENCE, SWITCH } from "./__fixtures__/playlists";
 import { parsePlaylist } from "./format";
 import {
-  playlistLocalParameterNames, playlistParameterReferences, playlistReferences, referencedPaths, renamePlaylistParameter, rewritePlaylistReferences, wouldContain,
+  playlistLocalParameterNames, playlistParameterReferences, playlistReferences, referencedPaths, removePlaylistParameter, renamePlaylistParameter, rewritePlaylistReferences, wouldContain,
 } from "./references";
 import type { PlaylistBody } from "./types";
 
@@ -166,6 +166,24 @@ describe("playlist parameter references", () => {
     const next = renamePlaylistParameter(json, "gear", "cog", "local");
     expect(playlistParameterReferences(next).filter((r) => r.name === "cog").map((r) => r.use)).toEqual(["definition", "curve", "binding"]);
     expect(renamePlaylistParameter(json, "speed", "pace", "local")).toBe(json);
+  });
+
+  it("removes a local parameter with what reads it: lanes and curves go, Switch and Blend axes unbind, loop bindings go", () => {
+    const locals = { ...json, parameters: [...json.parameters, { name: "speed", min: 0, max: 1, default: 0 }, { name: "surface", labels: ["a"], default: "a" }] };
+    const speed = removePlaylistParameter(locals, "speed");
+    expect(speed.parameters.map((p) => p.name)).toEqual(["gear", "surface"]);
+    expect(speed.automation.map((a) => a.id)).toEqual(["t"]);
+    expect(speed.switch.onChange.transition.embedded.blend.axes).toEqual([{ parameter: "" }, { voiceTime: 2 }]);
+    expect(playlistParameterReferences(speed).some((r) => r.name === "speed")).toBe(false);
+    expect(speed.stingers).toBe(locals.stingers);
+    const gear = removePlaylistParameter(locals, "gear");
+    expect(gear.entries[0]).toEqual({ sample: "a.wav", curves: { pitch: { input: "clipTime" } } });
+    expect(playlistParameterReferences(gear).some((r) => r.name === "gear")).toBe(false);
+    const surface = removePlaylistParameter(locals, "surface");
+    expect(surface.switch.parameter).toBe("");
+    expect(playlistParameterReferences(surface).some((r) => r.name === "surface")).toBe(false);
+    // Not one of its own: nothing changes.
+    expect(removePlaylistParameter(json, "speed")).toBe(json);
   });
 
   it("renames in a parsed playlist, sharing what it doesn't touch", () => {

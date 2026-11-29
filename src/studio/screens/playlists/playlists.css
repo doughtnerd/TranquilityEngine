@@ -397,8 +397,6 @@
 .pl-curves li.off { opacity: 0.55; }
 .pl-curves svg { width: 40px; height: 14px; flex: none; }
 .pl-curves polyline { fill: none; stroke: var(--accent); stroke-width: 1.2; }
-.pl-params { display: flex; flex-direction: column; gap: 4px; padding: 0 8px; }
-.pl-param { display: grid; grid-template-columns: minmax(70px, 1fr) max-content 2fr 24px; gap: 4px; align-items: center; }
 .pl-used { margin: 0; padding: 0 8px 0 24px; }
 .pl-linked-row { display: flex; align-items: center; gap: 8px; }
 .kit-section-body > .pl-small { align-self: flex-start; margin: 4px 8px; }
@@ -470,8 +468,6 @@
   .pl-srow > .pl-wb, .pl-srow > .pl-entry-actions { display: none; }
   .pl-rrow { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pl-kv { grid-template-columns: minmax(0, 1fr); gap: 2px; }
-  .pl-param { grid-template-columns: minmax(0, 1fr) max-content; }
-  .pl-param > .pl-inline { grid-column: 1 / -1; }
   .pl-chd { width: 80px; }
 }
 

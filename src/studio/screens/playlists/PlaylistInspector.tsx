@@ -7,10 +7,9 @@
 // ADR 0162), Caption, local parameters, Used by and Linked copies. A view over props: edits are labelled body edits.
 import type { ComponentChildren } from "preact";
 import { useEffect, useState } from "preact/hooks";
-import type { ParameterDef } from "../../../engine/audio/parameters";
-import { isLabelled } from "../../../engine/audio/parameters";
 import type { Effect } from "../../../engine/audio/effects/types";
 import type { Entry, PlaylistBody, PlaybackRules } from "../../../engine/audio/playlist/types";
+import { ParameterCards } from "../../../editor/sdk/ParameterCard";
 import { FieldRow, NumberBox, SelectBox, Section } from "../../../editor/ui/PanelFields";
 import { SegmentedControl } from "../../../editor/ui/SegmentedControl";
 import { Checkbox } from "../../components/Checkbox";
@@ -29,7 +28,7 @@ import { hoistEffect, hoistText, sharedClipEffects } from "./hoistModel";
 import { typeSummary, type VoiceCard } from "./liveModel";
 import { axisRange } from "./blendPlacement";
 import { editAt, entryName, playlistTitle, sampleTitle } from "./playlistPaths";
-import { setEffects, setEntryUse, setLevels, setOutput, setParameters, setPlayback, setSpatial, USE_LIMITS, type EditContext } from "./playlistEdits";
+import { setEffects, setEntryUse, setLevels, setOutput, localParameterList, setPlayback, setSpatial, USE_LIMITS, type EditContext } from "./playlistEdits";
 
 /**
  * The Output select's options: Inherit (naming the bus it inherits), then every bus by its routing path, in tree order
@@ -323,7 +322,15 @@ export function PlaylistInspector(props: PlaylistInspectorProps) {
         <CaptionSection body={body} keys={props.captionKeys} table={props.captionTable ?? "the captions table"} writable={writable} onEdit={onEdit} onCreate={props.onCreateCaptionKey} />
       )}
       <Section title="Local parameters" open={body.parameters.length > 0} hint="Parameters of this playlist's instances (the game sets them per sound); global ones live in audio.json.">
-        <LocalParameters list={body.parameters} writable={writable} onChange={(next, label) => onEdit(label, (b) => setParameters(b, next))} />
+        <ParameterCards
+          list={localParameterList}
+          holder={body}
+          readOnly={!writable}
+          hint="Set per sound by the game"
+          empty="No local parameters. Add one each sound sets for itself (an engine's speed, a footstep's surface)."
+          removeTitle={(p) => `Remove ${p.name}: a Switch or Blend axis reading it is left without a parameter; curves, automation and loop bindings on it go (Undo brings them back).`}
+          apply={(result, label) => onEdit(label, () => result)}
+        />
       </Section>
       <Section title="Used by">
         {props.usedBy.length === 0 ? (
@@ -367,40 +374,3 @@ function miniCurve(curve: readonly (readonly [number, number, ...unknown[]])[]):
   return curve.map((k) => `${(((k[0] - x0) / (x1 - x0 || 1)) * 40).toFixed(1)},${(13 - ((k[1] - y0) / (y1 - y0 || 1)) * 12).toFixed(1)}`).join(" ");
 }
 
-/** A compact list of local parameters: name, kind, range or labels, default; add and remove. */
-export function LocalParameters(props: { readonly list: readonly ParameterDef[]; readonly writable: boolean; onChange(next: ParameterDef[], label: string): void }) {
-  const { list, writable } = props;
-  const set = (k: number, p: ParameterDef) => props.onChange(list.map((x, i) => (i === k ? p : x)), "Change setting");
-  const freeName = () => {
-    for (let n = 1; ; n++) if (!list.some((p) => p.name === `param${n}`)) return `param${n}`;
-  };
-  return (
-    <div class="pl-params">
-      {list.map((p, k) => (
-        <div key={k} class="pl-param">
-          <input class="pl-text" aria-label="Parameter name" value={p.name} disabled={!writable} onChange={(e) => set(k, { ...p, name: (e.currentTarget as HTMLInputElement).value.trim() })} />
-          <SelectBox label={`${p.name} kind`} value={isLabelled(p) ? "labels" : "number"} disabled={!writable}
-            options={[{ value: "number", label: "Number" }, { value: "labels", label: "Labels" }]}
-            onValue={(v) => set(k, v === "labels" ? { name: p.name, labels: ["a", "b"], default: "a" } : { name: p.name, min: 0, max: 1, default: 0, seekSpeed: 0 })} />
-          {isLabelled(p) ? (
-            <input class="pl-text" aria-label={`${p.name} labels`} title="Labels, comma-separated; the first is the default" value={p.labels.join(", ")} disabled={!writable}
-              onChange={(e) => {
-                const labels = (e.currentTarget as HTMLInputElement).value.split(",").map((s) => s.trim()).filter(Boolean);
-                if (labels.length) set(k, { ...p, labels, default: labels.includes(p.default) ? p.default : labels[0]! });
-              }} />
-          ) : (
-            <span class="pl-inline">
-              <NumberBox class="pl-n56" label={`${p.name} min`} value={p.min} digits={3} disabled={!writable} onValue={(v) => set(k, { ...p, min: Math.min(v, p.max), default: Math.max(Math.min(v, p.max), p.default) })} />
-              <span class="pl-faint">to</span>
-              <NumberBox class="pl-n56" label={`${p.name} max`} value={p.max} digits={3} disabled={!writable} onValue={(v) => set(k, { ...p, max: Math.max(v, p.min), default: Math.min(Math.max(v, p.min), p.default) })} />
-              <span class="pl-faint">default</span>
-              <NumberBox class="pl-n56" label={`${p.name} default`} value={p.default} min={p.min} max={p.max} digits={3} disabled={!writable} onValue={(v) => set(k, { ...p, default: v })} />
-            </span>
-          )}
-          <button type="button" class="pl-ib" aria-label={`Remove ${p.name}`} title="Remove parameter" disabled={!writable} onClick={() => props.onChange(list.filter((_, i) => i !== k), "Change setting")}><Icon name="trash" size={12} /></button>
-        </div>
-      ))}
-      <button type="button" class="pl-small" disabled={!writable} onClick={() => props.onChange([...list, { name: freeName(), min: 0, max: 1, default: 0, seekSpeed: 0 }], "Change setting")}><Icon name="plus" size={12} /> Parameter</button>
-    </div>
-  );
-}

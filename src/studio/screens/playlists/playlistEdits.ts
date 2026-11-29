@@ -4,13 +4,14 @@
 // entries. Values are clamped to the ranges the prototype's fields allow. Pure.
 import { snapTo } from "../../../engine/core/snap";
 import { defaultEntryUse, emptyPlaylistBody, PLAYLIST_LIMITS } from "../../../engine/audio/playlist/format";
-import { renamePlaylistParameter } from "../../../engine/audio/playlist/references";
+import { removePlaylistParameter, renamePlaylistParameter } from "../../../engine/audio/playlist/references";
 import type {
   Adsr, BlendAxis, BlendSettings, ChangeHow, ChangeRule, Entry, EntryUse, PlaybackRules, PlaylistBody, PlaylistSpatial, QueueSettings, SampleEntry, SwitchSettings,
 } from "../../../engine/audio/playlist/types";
 import { isLabelled, type ParameterDef } from "../../../engine/audio/parameters";
 import type { Effect } from "../../../engine/audio/effects/types";
 import { accept, refuse, type EditResult } from "../../../editor/sdk/editResult";
+import { parameterList, type ParameterList } from "../../../editor/sdk/parameterList";
 import { axisRange, place1D, place2D } from "./blendPlacement";
 
 /** What the edits need to know beyond the body: the parameters it can use (global and local). */
@@ -393,14 +394,15 @@ export function setSpatial(b: PlaylistBody, patch: Partial<PlaylistSpatial> | nu
   return accept({ ...b, spatial: next });
 }
 
-/** Replace the local parameters (the panel's edits produce the list; at most the core's slots). */
-export function setParameters(b: PlaylistBody, parameters: ParameterDef[]): EditResult<PlaylistBody> {
-  if (parameters.length > PLAYLIST_LIMITS.parameters) return refuse(`a playlist has at most ${PLAYLIST_LIMITS.parameters} local parameters`);
-  const names = parameters.map((p) => p.name);
-  if (names.some((n) => n.trim() === "")) return refuse("a parameter needs a name");
-  if (new Set(names).size !== names.length) return refuse("two parameters can't share a name");
-  // A rename (one name changed, nothing added or removed) renames what reads it too, in this one edit (the engine's walk).
-  const changed = parameters.length === b.parameters.length ? parameters.flatMap((p, i) => (p.name !== b.parameters[i]!.name ? [i] : [])) : [];
-  const renamed = changed.length === 1 ? renamePlaylistParameter(b, b.parameters[changed[0]!]!.name, parameters[changed[0]!]!.name, "local") : b;
-  return accept({ ...renamed, parameters });
-}
+/**
+ * The playlist's local parameter list (ADR 0304's list, ADR 0497): the same add, rename, kind, range and label edits as
+ * the global ones, at most the core's slots. A rename renames what reads it too, in the one edit (the engine's walk); a
+ * remove drops or unbinds what read it (`removePlaylistParameter`).
+ */
+export const localParameterList: ParameterList<PlaylistBody> = parameterList<PlaylistBody>({
+  read: (b) => b.parameters,
+  write: (b, parameters) => ({ ...b, parameters }),
+  limit: PLAYLIST_LIMITS.parameters,
+  rename: (b, from, to) => renamePlaylistParameter(b, from, to, "local"),
+  remove: (b, name) => removePlaylistParameter(b, name),
+});
