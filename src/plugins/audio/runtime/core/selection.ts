@@ -536,7 +536,7 @@ export class Selection {
 
   /** Slot `i`'s current id (`VoiceTable.idOf`, private there). */
   private idOf(i: number): number {
-    return ((this.table.gen[i]! << 16) | i) >>> 0;
+    return this.table.idAt(i);
   }
 
   /** Rc3 (§5.6 `voiceVirtual`): why selection leaves slot `i` virtual, at audibility `a`. A forced reason wins; else the cap or silence. */

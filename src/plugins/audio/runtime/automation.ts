@@ -15,6 +15,7 @@ import { mixer } from "../../../engine/audio/mixer";
 import type { AudioVoice } from "./backend";
 import type { FadeShape } from "../../../engine/audio/playlist/types";
 import { warnOnce } from "./core/handle";
+import { seekToward } from "./paramSeek";
 
 /**
  * What a curve drives. The numbers are the core's `target` values. `Highpass` (a cut-off floor in Hz, the highest curve
@@ -188,12 +189,12 @@ export class ParamState {
     this.seek = seekPerSecond;
     if (!(seekPerSecond > 0)) this.value = target;
   }
-  /** Move toward the target by `seek × dt`, never past it. Returns whether the value changed. */
+  /** Move toward the target by `seek × dt`, never past it (`seekToward`; no time moves nothing). Returns whether the value changed. */
   advance(dt: number): boolean {
     if (this.value === this.target) return false;
-    const step = this.seek * dt;
-    if (!(step > 0) || Math.abs(this.target - this.value) <= step) this.value = this.target;
-    else this.value += this.target > this.value ? step : -step;
+    const next = seekToward(this.value, this.target, this.seek, dt);
+    if (next === this.value) return false;
+    this.value = next;
     return true;
   }
 }

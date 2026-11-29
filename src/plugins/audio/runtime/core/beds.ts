@@ -18,6 +18,7 @@ import type { AudioBedDebug } from "../backend";
 import { ASAP, BED_HOST_NONE, BED_SLOT_NONE, BUS_LP_OFF_HZ, LP_TOP, MAX_BEDS, writeBedConfig } from "../wire.generated";
 import type { CommandWriter } from "./commandWriter";
 import type { ReplayBuilder } from "./replay";
+import { bedConfigBytes } from "./recordBytes";
 
 /** @internal The bed planner's counters for `Audio.debug()` (C24). */
 export interface BedCounters {
@@ -148,8 +149,6 @@ export function resolveBeds(input: BedResolveInput): BedResolution {
   }
   return res;
 }
-
-const pad4 = (n: number): number => (n + 3) & ~3;
 
 /** @internal The bus → bed-slot map and each slot's host (constructed by the core backend). */
 export class BedPlanner {
@@ -300,7 +299,7 @@ export class BedPlanner {
     const n = this.busCount;
     const bedSlot = this.bedSlot.subarray(0, n);
     const hostBus = this.hostBus.subarray(0, this.slotCount);
-    b.record(20 + pad4(n) + pad4(2 * this.slotCount), (view, off) => writeBedConfig(view, off, { voiceId: 0, frameOffset: ASAP, bedSlot, hostBus }));
+    b.record(bedConfigBytes(n, this.slotCount), (view, off) => writeBedConfig(view, off, { voiceId: 0, frameOffset: ASAP, bedSlot, hostBus }));
   }
 
   /**

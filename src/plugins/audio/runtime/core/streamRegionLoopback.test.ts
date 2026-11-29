@@ -12,7 +12,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeWav, signal } from "../decoder/testWav";
 import { closeLoopbackAudio } from "../testing";
 import { RATE, rig } from "../../testing/streamRig";
-import { CoreAutomation, type CoreAutomationDeps, type LoopRecord } from "./coreAutomation";
+import { CoreAutomation, type CoreAutomationDeps } from "./coreAutomation";
+import type { LoopRecord } from "./loopRegions";
 import { VoiceFlag, VoiceState, VoiceTable } from "./voiceTable";
 import type { AudioVoice } from "../backend";
 

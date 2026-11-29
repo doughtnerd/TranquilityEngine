@@ -2,7 +2,7 @@
 // (§3.1), keyframes on rendered frames (R13), EPOCH/GAP/MARKER (§5.4, §3.5), eviction by whole segments with the
 // truncation flag (§3.6), WRAP stripped from the hand-offs, and every span Rc1's reader opens.
 import { describe, expect, it } from "vitest";
-import { CoreLink, type LinkPort } from "../core/context";
+import { CoreLink, type LinkPort } from "../core/coreLink";
 import { Kind, type StatusBlock } from "../wire.generated";
 import { decodeKeyframe, encodeKeyframe, keyframeBytes, type KeyframePayload } from "./keyframeCodec";
 import { CAPTURE_RECORD_HEAD_BYTES, EpochReason, GapReason, RecordType, decodeEpoch, decodeGap, type GapPayload, type MarkerPayload } from "./format";

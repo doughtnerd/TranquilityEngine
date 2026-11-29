@@ -28,7 +28,6 @@ import {
 import { createBatchPool, type BufferPool } from "./bufferPool";
 import {
   AUTOMATION_GLOBAL,
-  CORE_CURVE_KEYS,
   GEN_MASK_ALL,
   generatorTarget,
   CommandWriter,
@@ -36,6 +35,7 @@ import {
   type BatchPort,
   type PlayArgs,
 } from "./commandWriter";
+import { CORE_CURVE_KEYS } from "./curvesRecord";
 import { VoiceState, VoiceTable } from "./voiceTable";
 
 /** The writer's staging area: four full batches. */

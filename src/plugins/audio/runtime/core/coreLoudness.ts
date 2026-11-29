@@ -19,9 +19,10 @@ import { ASAP, MAX_LOUDNESS_BUSES, writeLoudConfig } from "../wire.generated";
 import { loudnessHub, type LoudnessBusInfo } from "../mix/loudnessHub";
 import type { BusIndex } from "./busIndex";
 import type { CommandWriter } from "./commandWriter";
-import type { CoreLink } from "./context";
+import type { CoreLink } from "./coreLink";
 import type { ReplayBuilder } from "./replay";
 import type { SessionParticipant } from "./session";
+import { loudConfigBytes } from "./recordBytes";
 
 /** What the wiring needs of the core backend. */
 export interface CoreLoudnessHost {
@@ -80,7 +81,7 @@ export class CoreLoudness implements SessionParticipant {
   replayHeader(out: ReplayBuilder): void {
     const meters = this.slots().map((slot) => ({ slot, reserved: 0 }));
     const tpGateDbfs = this.hub.tpGateDbfs;
-    out.record(20 + 4 * meters.length, (view, off) => writeLoudConfig(view, off, { voiceId: 0, frameOffset: ASAP, tpGateDbfs, meters }));
+    out.record(loudConfigBytes(meters.length), (view, off) => writeLoudConfig(view, off, { voiceId: 0, frameOffset: ASAP, tpGateDbfs, meters }));
   }
 
   /** The session's `dispose`: the listeners go, and the hub's mixer source and gate sink when this still owns them. */

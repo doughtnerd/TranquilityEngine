@@ -29,8 +29,8 @@ import { pannerName, PannerKind, type PannerPick } from "./pannerPick";
 import { LowpassBy, type VoiceFx } from "./voiceFx";
 import type { ZoneManager } from "./zones";
 import type { PlayheadTracker } from "./replay";
-import { VoiceFlag, VoiceFlag2, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
-import { reportedGain, reportedPitch } from "./voices";
+import { isPlaySent, VoiceFlag, VoiceFlag2, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
+import { reportedGain, reportedPitch } from "./voiceViews";
 
 export type { AudioDebugInfo };
 
@@ -144,8 +144,7 @@ function playheadSeconds(backend: DebugSource, i: number, clip: ClipInfo | null)
   if ((table.flags[i]! & VoiceFlag.WANTS_PLAYHEAD) !== 0) return table.playhead[i]! / rate;
   const tracker = backend.playheads;
   const now = backend.clockMap?.framesNow;
-  const s = table.state[i];
-  const sent = s === VoiceState.PLAYING || s === VoiceState.VIRTUAL || s === VoiceState.STOPPING || s === VoiceState.ENDING;
+  const sent = isPlaySent(table.state[i]!);
   if (table.group[i]! === 0 || !tracker || !now || !sent) return null;
   let pos = tracker.wrappedNow(i, now.call(backend.clockMap));
   const frames = clip?.frames ?? 0;
@@ -206,7 +205,7 @@ export function buildDebugInfo(backend: DebugSource): AudioDebugInfo {
     // ADR 0360 (G3): a generator voice is named by its generator and shows its kind.
     const genKind = table.genKind[i]!;
     voices.push({
-      id: ((table.gen[i]! << 16) | i) >>> 0,
+      id: table.idAt(i),
       clip: genKind !== 0 ? (table.genPath[i] ?? "") : (clip?.path ?? ""),
       ...(genKind !== 0 ? { generator: GENERATOR_KINDS[genKind - 1] } : {}),
       bus: busNames[table.bus[i]!] ?? "",
