@@ -2,7 +2,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets } from "../index";
 import { compileShaderGraph, type CompiledShaderGraph } from "../render/shaderGraph/compile";
-import { HELPERS_WGSL, NODES, nodePorts } from "../render/shaderGraph/nodes";
+import { NODES, nodePorts } from "../render/shaderGraph/nodes";
+import { HELPERS_WGSL } from "../render/shaderGraph/wgslHelpers";
 import { defaultShaderGraph, parseShaderGraph, type GraphNode, type ShaderGraph } from "../scene/shaderGraph";
 
 // The WGSL output of the shader graph compiler (ADR 0075; its only output since ADR 0081), written for

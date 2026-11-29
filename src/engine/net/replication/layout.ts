@@ -28,6 +28,7 @@ import { getDataComponentDef, f32, i32, u8, type DataComponentDef, type ScalarTy
 import { getComponentClass, getComponentId, getFields, type ComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
 import type { GameObject } from "../../core/GameObject";
+import { componentAt, numberComponents } from "../../core/componentNumbering";
 import { fieldSignature, recordCodec, type FieldEncoding, type RecordCodec } from "../codec";
 import type { Replicated } from "../Replicated";
 import { replicationOf } from "../replication";
@@ -233,11 +234,8 @@ export function specOf(world: World, node: GameObject, rep: Replicated): LayoutS
     .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
     .map((def) => ({ id: def.id, fields: dataShapes(def) }));
   const behaviors: { id: string; index: number; fields: FieldShape[] }[] = [];
-  const seen = new Map<ComponentClass, number>();
-  for (const c of world._componentsOf(node.entity)) {
+  for (const { component: c, index } of numberComponents(world._componentsOf(node.entity))) {
     const type = c.constructor as ComponentClass;
-    const index = seen.get(type) ?? 0;
-    seen.set(type, index + 1);
     if (c === (rep as Component)) continue;
     const id = getComponentId(type);
     if (!id || behaviorFields(type).length === 0) continue;
@@ -265,7 +263,7 @@ export function readState(layout: Layout, node: GameObject, rep: Replicated): Gh
       const view = node.getData(part.def) as Record<string, number> | null;
       for (const f of part.fields) out[at++] = view ? view[f] : 0;
     } else {
-      const c = node.getBehaviors(part.type as abstract new () => Component)[part.index] as unknown as Record<string, unknown> | undefined;
+      const c = componentAt(node, part.type as abstract new () => Component, part.index) as unknown as Record<string, unknown> | undefined;
       for (const f of part.fields) {
         const v = c?.[f.name];
         out[at++] = f.boolean ? (v ? 1 : 0) : typeof v === "number" && Number.isFinite(v) ? v : 0;
@@ -299,7 +297,7 @@ export function bind(layout: Layout, node: GameObject, rep: Replicated): Binding
     }
     if (part.kind === "ignored") return null;
     if (part.kind === "data") return (node.getData(part.def) ?? node.addData(part.def)) as Record<string, unknown>;
-    return (node.getBehaviors(part.type as abstract new () => Component)[part.index] as unknown as Record<string, unknown>) ?? null;
+    return (componentAt(node, part.type as abstract new () => Component, part.index) as unknown as Record<string, unknown> | undefined) ?? null;
   });
   return { node, rep, targets };
 }

@@ -36,6 +36,9 @@ export {
   type NodeInfo,
 } from "./sceneNodes";
 
+/** Component #n of exactly a type on a node, numbered as `listComponents` numbers it (ADR 0544). */
+export { componentAt } from "../core/componentNumbering";
+
 export { componentCatalog, isDataComponent, isEditableComponent, type ComponentTypeInfo } from "./componentCatalog";
 
 export {

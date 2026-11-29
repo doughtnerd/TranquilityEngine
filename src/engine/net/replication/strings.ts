@@ -23,6 +23,7 @@ import type { Component } from "../../core/Component";
 import { getComponentClass, getComponentId, getFields, type ComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
 import type { GameObject } from "../../core/GameObject";
+import { componentAt, numberComponents } from "../../core/componentNumbering";
 import type { BitReader } from "../codec";
 import { MAX_STR_BYTES } from "../messages";
 import type { Replicated } from "../Replicated";
@@ -62,11 +63,8 @@ interface Entry {
 function readStrings(node: GameObject, rep: Replicated): Map<Key, Entry> {
   const out = new Map<Key, Entry>();
   if (!node.isValid) return out;
-  const seen = new Map<ComponentClass, number>();
-  for (const c of node.world._componentsOf(node.entity)) {
+  for (const { component: c, index } of numberComponents(node.world._componentsOf(node.entity))) {
     const type = c.constructor as ComponentClass;
-    const index = seen.get(type) ?? 0;
-    seen.set(type, index + 1);
     if (c === (rep as Component)) continue;
     const fields = stringFields(type);
     if (fields.length === 0) continue;
@@ -193,7 +191,7 @@ export class ClientStrings {
       for (const e of this.values.get(id)?.values() ?? []) {
         const type = getComponentClass(e.component);
         if (!type) continue;
-        const target = node.getBehaviors(type as abstract new () => Component)[e.index] as unknown as Record<string, unknown> | undefined;
+        const target = componentAt(node, type as abstract new () => Component, e.index) as unknown as Record<string, unknown> | undefined;
         if (target && stringFields(type).includes(e.field)) target[e.field] = e.value;
       }
     }
