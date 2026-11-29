@@ -8,7 +8,7 @@
  * Pure; no plugin, no DOM.
  */
 import { formatJson } from "../../core/jsonText";
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import { canonicalLanguageCode } from "../languages";
 import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { textHash } from "../textHash";

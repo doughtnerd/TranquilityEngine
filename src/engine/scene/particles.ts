@@ -35,7 +35,7 @@
 import { parseHex } from "../core/colorSpace";
 import { evalCurve } from "../core/curve";
 import type { Gradient } from "../core/gradient";
-import { checkFormat } from "./formatHeader";
+import { checkFormat } from "../core/formatHeader";
 
 export const PARTICLES_FORMAT = "myco.particles@1";
 export const PARTICLES_SUFFIX = ".particles.json";

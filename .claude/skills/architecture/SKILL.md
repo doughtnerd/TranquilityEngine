@@ -37,7 +37,9 @@ keep its interface stable (move internals, not callers' names) and make what it 
 
 **Direction rules** (each enforced by a guard test; extend the guard when you add a rule):
 - `engine/core` depends outward only through listed edges (ADR 0503) — `engine/tests/coreImports.test.ts`.
-- The composition root is `engine/boot/`; nothing in core imports it.
+- The composition root is `engine/boot/`; no engine domain imports it but the apps over the Engine (`engine/editor`,
+  `engine/debugLink`), and the former cycles sky→render, scene→localisation, plugins→projectCode stay gone (0511) —
+  `engine/tests/domainImports.test.ts`.
 - The scene depends on neither animation nor audio (0504); three.js only in `engine/models/` — `threeImports.test.ts`.
 - The UI backend draws through `engine/ui/draw/` and reads no UI component (0505).
 - Editor widgets read no app state (0506) — `editor/widgets/widgetImports.test.ts`.

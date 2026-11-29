@@ -22,7 +22,7 @@
  */
 
 import { formatJson } from "../../../core/jsonText";
-import { formatProblem } from "../../../scene/formatHeader";
+import { formatProblem } from "../../../core/formatHeader";
 import type { Curve } from "../../../core/curve";
 import {
   finishMusicContainer, isMusicContainer, isMusicNodeType, MUSIC_ID_PATTERN, MUSIC_NODE_TYPES, musicChildrenList, musicClips,

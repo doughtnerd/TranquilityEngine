@@ -8,7 +8,7 @@ import { folderOf } from "./projectPath";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { hashText, type HistoryFile } from "./document";
 import { joinPath } from "./projects";
-import { checkFormat } from "../engine/scene/formatHeader";
+import { checkFormat } from "../engine/core/formatHeader";
 
 const SLOT_FORMAT = "myco.history-slot@1";
 

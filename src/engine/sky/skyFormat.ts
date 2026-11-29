@@ -9,7 +9,7 @@
  */
 
 import { parseHex, srgbToLinear } from "../core/colorSpace";
-import { checkFormat } from "../scene/formatHeader";
+import { checkFormat } from "../core/formatHeader";
 import { formatJson } from "../core/jsonText";
 
 export const SKY_FORMAT = "myco.sky@1";
