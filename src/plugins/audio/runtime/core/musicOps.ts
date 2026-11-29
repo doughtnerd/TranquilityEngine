@@ -66,7 +66,7 @@ import type { WorkletChannel } from "./workletChannel";
 import type { WarnOnce } from "./codecs";
 import type { SendGate } from "./session";
 import type { ClipInfo, ClipRegistry } from "./clipRegistry";
-import type { CorePlayRequest, CoreVoice } from "./coreBackend";
+import type { CorePlayRequest, CoreVoice } from "./coreVoice";
 import { dryGainBeforeStem, effectiveDryGain } from "./voices";
 import { packGate, packShape, SET_PARAMS_MASK_GAIN, SET_PARAMS_MASK_LP_HZ, StreamEvent } from "../wire.generated";
 import { hintFromName, MUSIC_ENCODED_BUDGET_MIB, type MusicReply, type PrimeGroupMember } from "../decoder/protocol";

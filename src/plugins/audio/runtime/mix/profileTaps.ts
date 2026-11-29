@@ -39,20 +39,32 @@ export function mixerTapFor(sink: ProfileSink, sampleRate: () => number, busRef:
   };
 }
 
-/** What `wireProfileTaps` reaches: the backend's table, the page's mixer, and the names, bus refs and rate only the backend knows. */
-export interface ProfileWiring {
-  readonly table: VoiceTable;
+/** What `wirePageTaps` reaches: the page's mixer, and the bus refs and rate only the backend knows. */
+export interface PageTapWiring {
   readonly mixer: Mixer;
-  readonly names: ProfileNames;
   readonly sampleRate: () => number;
   /** A bus name's `busRef` (`gen << 8 | slot`; the slot table's `busRef(slot)` of the name's slot). */
   readonly busRef: (bus: string) => number;
 }
 
-/** Points every tap at `sink` (null: the null object everywhere, the mixer's tap removed). */
-export function wireProfileTaps(sink: ProfileSink | null, w: ProfileWiring): void {
+/** What `wireProfileTaps` reaches: the page's taps and the backend's voice table, with the names only the backend knows. */
+export interface ProfileWiring extends PageTapWiring {
+  readonly table: VoiceTable;
+  readonly names: ProfileNames;
+}
+
+/**
+ * The page-wide taps (ADR 0508: both backends): the mixer's tap and `taps.sink` point at `sink` (null: the null object, the
+ * mixer's tap removed). The Babylon fallback has no voice table; its voices report to the sink themselves.
+ */
+export function wirePageTaps(sink: ProfileSink | null, w: PageTapWiring): void {
   const s = sink ?? NULL_PROFILE_SINK;
-  w.table.setProfile(sink, sink ? w.names : null);
   w.mixer._setTap(sink ? mixerTapFor(s, w.sampleRate, w.busRef) : null);
   taps.sink = s;
+}
+
+/** Points every tap at `sink`, the voice table's too (null: the null object everywhere, the mixer's tap removed). */
+export function wireProfileTaps(sink: ProfileSink | null, w: ProfileWiring): void {
+  w.table.setProfile(sink, sink ? w.names : null);
+  wirePageTaps(sink, w);
 }

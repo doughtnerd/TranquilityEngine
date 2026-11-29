@@ -17,6 +17,7 @@ import type { DeviceSnapshot } from "./deviceChange";
 import type { RecorderTap } from "../backend";
 import { busRemap } from "./busRemap";
 import { peekKind, peekMessageBytes } from "../wireEnvelope";
+import { contextSinkId } from "../contextSink";
 
 /** @internal §2.1's states as `Audio.status` reports them. */
 export type HostStatus = "locked" | "running" | "failed";
@@ -762,8 +763,8 @@ export class AudioHost {
 
   /** What the classifier (`deviceChange.ts`) reads of the context now. */
   snapshot(): DeviceSnapshot {
-    const c = this.context as AudioContext & { sinkId?: unknown };
-    return { state: c.state, rate: c.sampleRate, sink: typeof c.sinkId === "string" ? c.sinkId : "" };
+    const c = this.context;
+    return { state: c.state, rate: c.sampleRate, sink: contextSinkId(c) };
   }
 
   /**

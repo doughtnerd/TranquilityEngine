@@ -339,6 +339,22 @@ export const SpatialViewFlag = {
 } as const;
 
 /**
+ * ADR 0508: one voice's `SpatialViewFlag` bits, the rule both backends' views share. `positioned`: it has a position
+ * (`VoiceFlag.SPATIAL` on the core); `ambisonic`: an ambisonic clip; `mixed`: heard this frame; `occlusion`: its
+ * occlusion switch; `sends`: it may send to zones. An ambisonic voice is never SPATIAL or OCCLUSION.
+ */
+export function spatialViewFlags(positioned: boolean, ambisonic: boolean, mixed: boolean, occlusion: boolean, sends: boolean): number {
+  const spatial = positioned && !ambisonic;
+  return (
+    (spatial ? SpatialViewFlag.SPATIAL : 0) |
+    (mixed ? SpatialViewFlag.MIXED : 0) |
+    (spatial && occlusion ? SpatialViewFlag.OCCLUSION : 0) |
+    (ambisonic ? SpatialViewFlag.AMBISONIC : 0) |
+    ((positioned || ambisonic) && sends ? SpatialViewFlag.SENDS : 0)
+  );
+}
+
+/**
  * @internal What main's backend-agnostic passes (Doppler, zones, occlusion) read of the voices, and how they hand back
  * their results. Arrays are indexed by slot, `capacity` long; only the `count` slots in `slots` are live this frame
  * (refreshed by `SpatialPassHost.collectSpatialVoices` before the passes run). A slot whose `gen` changed holds a new
