@@ -11,7 +11,7 @@
 // Worlds created while playing are picked up by a light poll.
 import { effect, type ReadonlySignal } from "@preact/signals";
 import type { World } from "../engine/core/World";
-import { type EditorOverlayKind, setEditorOverlayFilter, viewport } from "../engine/editor";
+import { type EditorOverlayKind, liveWorlds, setEditorOverlayFilter, viewport } from "../engine/editor";
 import type { PlaySession } from "./playMode";
 import { persisted } from "./preferences";
 
@@ -72,9 +72,8 @@ export function installPlayGizmos(playing: ReadonlySignal<PlaySession | null>): 
   let timer: ReturnType<typeof setInterval> | null = null;
   const apply = (session: PlaySession) => {
     const s = cleanPlayGizmos(playGizmos.peek());
-    for (const h of session.engine.worlds()) {
-      const world = session.engine._world(h.name);
-      if (!world || applied.get(world) === playGizmos.peek()) continue;
+    for (const world of liveWorlds(session.engine)) {
+      if (applied.get(world) === playGizmos.peek()) continue;
       applied.set(world, playGizmos.peek());
       setEditorOverlayFilter(world, (kind) => overlayKindShown(s, kind));
       viewport(world).setSelectionShown(outlineShown(s));
