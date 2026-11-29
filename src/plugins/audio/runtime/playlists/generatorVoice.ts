@@ -14,7 +14,7 @@
 import type { Curve, CurveKey } from "../../../../engine/core/curve";
 import { generatorParamIndex, generatorSpec, generatorWireValues } from "../../../../engine/audio/generators/catalogue";
 import { resolveGenerator } from "../../../../engine/audio/generators/resolve";
-import type { Draw } from "../../../../engine/audio/generators/random";
+import type { Draw } from "../../../../engine/core/random";
 import type { GeneratorBody, GeneratorKind } from "../../../../engine/audio/generators/types";
 import { log2Curve } from "../../../../engine/audio/project/fxAutomation";
 import { MAX_BINDINGS, TimeParam, timeParam, type AutoTarget, type Binding, type ParamRef } from "../automation";

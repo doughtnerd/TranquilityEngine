@@ -22,7 +22,7 @@ import { aimCamera, ensureCanvasSize, readGraph, readMaterial, renderFrame, uses
 import { PreviewStage } from "./previewStage";
 import { ThumbnailScenes, type ThumbnailOptions, type ThumbnailScene } from "./thumbnailScenes";
 
-export { frameView, seededRandom } from "../../thumbnailMath";
+export { frameView } from "../../thumbnailMath";
 export type { ThumbnailKind, ThumbnailPreview } from "../../previewTypes";
 export type { ThumbnailOptions } from "./thumbnailScenes";
 

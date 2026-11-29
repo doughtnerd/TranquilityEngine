@@ -73,6 +73,7 @@ import { modelAnimationToJson, parseModelAnimation, type ModelAnimationSettings 
 import { flipbooksToJson, parseFlipbooks, parseSliceSkin, sliceSkinToJson, type SliceSkin, type SpriteFlipbook } from "../animation/sprites/sidecar";
 import { normalizeAssetPath } from "./assetPath";
 import { checkFormat } from "./formatHeader";
+import { formatJson } from "../core/jsonText";
 
 export const IMPORT_FORMAT = "myco.import@1";
 export const SIDECAR_SUFFIX = ".meta.json";
@@ -592,7 +593,7 @@ function importSettingsJSON(settings: ImportSettings): Record<string, unknown> {
 export function formatImportSettings(settings: ImportSettings): string {
   const json = importSettingsJSON(settings);
   const { sprites, flipbooks, ...rest } = json;
-  let text = JSON.stringify(rest, null, 2).replace(/\[\s+([-\d.e+,\s]+?)\s+\]/g, (_, inner: string) => `[${inner.split(/,\s*/).join(", ")}]`);
+  let text = formatJson(rest, { inlineArrays: "numbers" }).slice(0, -1);
   // One object per line: `"key": value` pairs, number lists spaced.
   const inline = (o: Record<string, unknown>) => `{ ${Object.entries(o).map(([k, v]) => `${JSON.stringify(k)}: ${Array.isArray(v) && v.every((x) => typeof x === "number") ? `[${v.join(", ")}]` : JSON.stringify(v)}`).join(", ")} }`;
   if (Array.isArray(sprites)) {

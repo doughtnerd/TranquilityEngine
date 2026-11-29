@@ -75,8 +75,9 @@ export function parseFilter(raw: string): PaintParse<UIFilterFields> {
     } else if (name === "drop-shadow") {
       if (twice) return fail("has several drop-shadow()s; one is supported.");
       if (splitTopLevel(arg, " ").length < 2) return fail("has a drop-shadow() without an x and a y offset.");
-      const s = parseShadow(arg);
-      if (!s.ok) return fail(`has a drop-shadow() that ${s.problem.replace(/^takes/, "takes")}`);
+      // CSS's drop-shadow(): lengths with units (a bare 0) and no spread, unlike box-shadow's reader (ADR 0494).
+      const s = parseShadow(arg, { bareLengths: false, allowSpread: false });
+      if (!s.ok) return fail(`has a drop-shadow() that can't be read: ${s.problem}`);
       out.filterDropShadowColor = s.value.color ?? new Color(0, 0, 0, 1);
       out.filterDropShadowOffsetX = s.value.offsetX;
       out.filterDropShadowOffsetY = s.value.offsetY;

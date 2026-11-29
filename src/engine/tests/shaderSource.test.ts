@@ -4,7 +4,8 @@
 import { describe, expect, it } from "vitest";
 import { shaderSource } from "../render/shaderSource/shaderSource";
 import { srgbToLinear } from "../core/colorSpace";
-import { hsv, krand, noise3, particleSeed, valueNoise, KERNEL_MATH_SHADER } from "../render/particles/gpu/kernelMath";
+import { krand, noise3, particleSeed, KERNEL_MATH_SHADER } from "../render/particles/gpu/kernelMath";
+import { hsv, valueNoise } from "../scene/particleMath";
 
 describe("the shader source language (KSL)", () => {
   const src = shaderSource(/* KSL */ `

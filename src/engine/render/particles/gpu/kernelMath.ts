@@ -1,6 +1,7 @@
 // Internal (ADR 0094, 0250): the integer hashes and noise every kernel executor shares, in TypeScript
 // (the JavaScript executor) and in KSL (`KERNEL_MATH_KSL`, the shaders' prelude, with u32 arithmetic),
-// so the three executors draw the same random numbers.
+// so the three executors draw the same random numbers. The Noise and HSV nodes' TypeScript (`valueNoise`, `hsv`) is
+// in `scene/particleMath.ts`, shared with the graph evaluator; their KSL is here.
 import { shaderSource } from "../../shaderSource/shaderSource";
 
 /** PCG hash of a u32. */
@@ -44,42 +45,6 @@ export function noise3(x: number, y: number, z: number): number {
     mix(mix(lattice(ix, iy, iz + 1), lattice(ix + 1, iy, iz + 1), fx), mix(lattice(ix, iy + 1, iz + 1), lattice(ix + 1, iy + 1, iz + 1), fx), fy),
     fz,
   );
-}
-
-/** The Noise node's hash (`particleNodes.ts`), in -1..1. */
-function hash1(n: number, seed: number): number {
-  let x = (Math.imul(n | 0, 374761393) + Math.imul(seed | 0, 668265263)) | 0;
-  x = Math.imul(x ^ (x >>> 13), 1274126177);
-  x ^= x >>> 16;
-  return ((x >>> 0) / 4294967295) * 2 - 1;
-}
-
-/** The Noise node's smooth 1D value noise. */
-export function valueNoise(x: number, seed: number): number {
-  const i = Math.floor(x);
-  const f = x - i;
-  const u = f * f * (3 - 2 * f);
-  const a = hash1(i, seed);
-  return a + (hash1(i + 1, seed) - a) * u;
-}
-
-/** HSV (hue wraps) to RGBA. */
-export function hsv(h: number, s: number, v: number, a: number): [number, number, number, number] {
-  const hh = (((h % 1) + 1) % 1) * 6;
-  const i = Math.floor(hh);
-  const f = hh - i;
-  const p = v * (1 - s);
-  const q = v * (1 - s * f);
-  const t = v * (1 - s * (1 - f));
-  const rgb = [
-    [v, t, p],
-    [q, v, p],
-    [p, v, t],
-    [p, q, v],
-    [t, p, v],
-    [v, p, q],
-  ][i % 6];
-  return [rgb[0], rgb[1], rgb[2], a];
 }
 
 /**

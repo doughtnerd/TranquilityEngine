@@ -12,6 +12,7 @@
  */
 import { normalizeAssetPath } from "../scene/assetPath";
 import { checkFormat } from "../scene/formatHeader";
+import { formatJson } from "../core/jsonText";
 
 export const CUBEMAP_FORMAT = "myco.cubemap@1";
 
@@ -40,5 +41,5 @@ export function parseCubemap(raw: unknown, path = "cubemap"): CubemapFaces {
 
 /** The file text for a cubemap asset. */
 export function formatCubemap(faces: CubemapFaces): string {
-  return `${JSON.stringify({ format: CUBEMAP_FORMAT, ...faces }, null, 2)}\n`;
+  return formatJson({ format: CUBEMAP_FORMAT, ...faces });
 }

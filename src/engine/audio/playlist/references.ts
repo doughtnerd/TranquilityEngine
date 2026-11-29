@@ -251,6 +251,47 @@ export function renamePlaylistParameter<T>(json: T, from: string, to: string, sc
   return out as T;
 }
 
+/** `value` without the member or list item `key` of the container at `path` (`value` itself when it isn't there). */
+function removeAt(value: unknown, path: readonly PlaylistReferenceStep[], key: PlaylistReferenceStep): unknown {
+  return updateAt(value, path, 0, (c) => {
+    if (Array.isArray(c) && typeof key === "number" && key < c.length) return c.filter((_, i) => i !== key);
+    if (isRecord(c) && typeof key === "string" && key in c) {
+      const { [key]: _, ...rest } = c;
+      return rest;
+    }
+    return c;
+  });
+}
+
+/**
+ * `json` (a parsed playlist or its file JSON) without its own local parameter `name` (the root's list), and without what
+ * read it, as a global parameter's remove drops the automation that reads it (ADR 0497): a Switch's parameter and a
+ * Blend axis become unbound (`""`, the `unboundParameter` lint), a voice curve or automation lane keyed on it goes, a
+ * second input (`by`) on it goes, a loop's binding on it goes (the `unboundLoop` lint). When an embedded playlist still
+ * defines `name`, the references read that one (the runtime's rule) and stay. Copies only what changes.
+ */
+export function removePlaylistParameter<T>(json: T, name: string): T {
+  if (!isRecord(json) || name === "") return json;
+  const params = list(own(json, "parameters"));
+  if (!params.some((p) => isRecord(p) && own(p, "name") === name)) return json;
+  let out: unknown = { ...json, parameters: params.filter((p) => !(isRecord(p) && own(p, "name") === name)) };
+  if (playlistLocalParameterNames(out).has(name)) return out as T;
+  // Last first: a dropped lane shifts only the lanes after it, already handled.
+  for (const ref of playlistParameterReferences(out).reverse()) {
+    if (ref.name !== name) continue;
+    const w = ref.where;
+    if (ref.use === "switch") out = updateAt(out, w, 0, () => "");
+    else if (ref.use === "axis") out = updateAt(out, w, 0, (v) => (v === name ? (w.at(-1) === "parameter" ? "" : { parameter: "" }) : v));
+    else if (ref.use === "binding") out = removeAt(out, w.slice(0, w.lastIndexOf("binding")), "binding");
+    else if (ref.use === "curve" || ref.use === "automation") {
+      const at = w.lastIndexOf(ref.use === "curve" ? "curves" : "automation");
+      // `[…, curves|automation, key, "by", "input"]` drops the second input; else the curve or lane itself.
+      out = w[at + 2] === "by" ? removeAt(out, w.slice(0, at + 2), "by") : removeAt(out, w.slice(0, at + 1), w[at + 1]!);
+    }
+  }
+  return out as T;
+}
+
 /**
  * True when adding `candidate` to the playlist at `target` would make `target` contain itself: `candidate` is `target`,
  * or `candidate` (a path, or a body about to be embedded) links, through any chain of linked playlists, to `target`.

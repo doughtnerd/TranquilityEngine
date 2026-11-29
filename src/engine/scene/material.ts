@@ -43,6 +43,7 @@ import { isShaderAssetPath } from "./shaderAsset";
 import { isShaderGraphPath, type GraphValue } from "./shaderGraph";
 import { parseKeywordValues, type KeywordValue } from "./shaderKeywords";
 import { checkFormat } from "./formatHeader";
+import { formatJson } from "../core/jsonText";
 
 export const MATERIAL_FORMAT = "myco.material@1";
 export const MATERIAL_SUFFIX = ".material.json";
@@ -379,6 +380,5 @@ function materialJSON(settings: MaterialSettings): Record<string, unknown> {
 
 /** Material file text: two-space JSON with number lists on one line. */
 export function formatMaterial(settings: MaterialSettings): string {
-  const text = JSON.stringify(materialJSON(settings), null, 2).replace(/\[\s+([-\d.e+,\s]+?)\s+\]/g, (_, inner: string) => `[${inner.split(/,\s*/).join(", ")}]`);
-  return `${text}\n`;
+  return formatJson(materialJSON(settings), { inlineArrays: "numbers" });
 }

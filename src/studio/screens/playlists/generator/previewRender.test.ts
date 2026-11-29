@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { applyBlipPreset } from "../../../../engine/audio/generators/blipPresets";
 import { emptyGeneratorBody } from "../../../../engine/audio/generators/format";
 import { GENERATOR_RENDER_RATE, renderGenerator } from "../../../../engine/audio/generators/generatorRender";
-import { mulberry32 } from "../../../../engine/audio/generators/random";
+import { mulberry32 } from "../../../../engine/core/random";
 import { applySynthPreset } from "../../../../engine/audio/generators/synthPresets";
 import { pictureOf, requestPreview } from "./previewClient";
 import { generatorSoundSeconds, renderGeneratorPreview } from "./previewRender";

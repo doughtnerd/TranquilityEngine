@@ -29,7 +29,8 @@
  *
  * Pure; no plugin, no DOM. Internal: not public API.
  */
-import { compact, isFiniteNumber, isRecord, jsonText, LenientReader, limited, readRoot, utf8Length, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { compact, isFiniteNumber, isRecord, LenientReader, limited, readRoot, utf8Length, withPath, type FormatParse, type JsonRecord } from "./shared";
+import { formatJson } from "../core/jsonText";
 
 /** @internal The format name. */
 export const SKELETON_PROFILE_FORMAT = "myco.skelprofile@1";
@@ -206,7 +207,7 @@ export const skeletonProfileToJson = (p: SkeletonProfile): JsonRecord =>
   });
 
 /** @internal A profile's file text. */
-export const formatSkeletonProfile = (p: SkeletonProfile): string => jsonText(skeletonProfileToJson(p));
+export const formatSkeletonProfile = (p: SkeletonProfile): string => formatJson(skeletonProfileToJson(p));
 
 // --- the core's encoding ----------------------------------------------------------------------------------------------
 
