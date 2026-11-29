@@ -5,7 +5,7 @@ import { buildMips } from "../../plugins/audio/editor/music/peaksMip";
 import { playheadAt, runSeconds } from "./playheadModel";
 import { formatTime, parseTime, rulerTicks, TICKS_PER_BEAT } from "./timeRulerModel";
 import { bandRect, fitView, MIN_VIEW_SECONDS, sampleTimeline, waveColumns, zoomTo } from "./waveformModel";
-import { pxToTime, timeToPx } from "./timelineView";
+import { pxToTime, timeToPx } from "../../engine/core/timeWindow";
 
 const ctx = { rate: 48000, bpm: 120, meter: "4/4" };
 

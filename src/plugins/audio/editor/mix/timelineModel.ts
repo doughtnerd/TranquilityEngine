@@ -1,9 +1,11 @@
 /**
  * The profiler timeline's pure model (ADR 0171 section 7): the viewport (zoom, pan, clamp,
  * follow-live), min/max downsampling into pixel buckets that never drops a tick, and the
- * track list. No DOM, no canvas.
+ * track list. No DOM, no canvas. The window arithmetic is the shared time window's (ADR 0501,
+ * `engine/core/timeWindow.ts`); `followLive` is this view's own state on top of it.
  */
 import { firstAtOrAfter } from "../../../../engine/core/sortedSearch";
+import { PAGE_FOLLOW, timelineModel } from "../../../../engine/core/timeWindow";
 
 /** A view onto capture time, in seconds. `followLive` pins `end` to the capture's duration as it grows. */
 export interface Viewport {
@@ -12,57 +14,36 @@ export interface Viewport {
   readonly followLive: boolean;
 }
 
-/** The narrowest span the viewport allows (seconds). */
-const MIN_SPAN_S = 0.005;
+/** The mix timeline's window: 5 ms at the narrowest. It never follows a playhead (`followLive` pins the end instead). */
+const mixWindow = timelineModel({ minSpan: 0.005, follow: PAGE_FOLLOW });
+
+/** `w` with `v`'s followLive, pinned to the live end when it is set. */
+function withFollow(w: { start: number; end: number }, followLive: boolean, duration: number): Viewport {
+  const { start, end } = followLive ? mixWindow.pinEnd(w, duration) : w;
+  return { start, end, followLive };
+}
 
 /**
- * Clamp into [0, duration], span in [MIN_SPAN_S, max(duration, MIN_SPAN_S)]; followLive keeps end = duration.
- * When the duration is below MIN_SPAN_S the window starts at 0 and is MIN_SPAN_S wide (end > duration).
+ * Clamp into [0, duration], span in [5 ms, max(duration, 5 ms)]; followLive keeps end = duration.
+ * When the duration is below 5 ms the window starts at 0 and is 5 ms wide (end > duration).
  */
 export function clampViewport(v: Viewport, duration: number): Viewport {
-  const d = Number.isFinite(duration) && duration > 0 ? duration : 0;
-  const maxSpan = Math.max(d, MIN_SPAN_S);
-  let span = v.end - v.start;
-  if (!Number.isFinite(span)) span = maxSpan;
-  span = Math.min(Math.max(span, MIN_SPAN_S), maxSpan);
-  const maxStart = Math.max(0, d - span);
-  let start: number;
-  if (v.followLive) start = maxStart;
-  else {
-    start = Number.isFinite(v.start) ? v.start : 0;
-    start = Math.min(Math.max(start, 0), maxStart);
-  }
-  return { start, end: start + span, followLive: v.followLive };
+  return withFollow(mixWindow.clamp(v, duration), v.followLive, duration);
 }
 
 /** Zoom by `factor` (> 1 zooms in) around `anchor` (seconds, kept at the same screen position), then clamp. */
 export function zoomViewport(v: Viewport, factor: number, anchor: number, duration: number): Viewport {
-  if (!(factor > 0) || !Number.isFinite(factor)) return clampViewport(v, duration);
-  const d = Number.isFinite(duration) && duration > 0 ? duration : 0;
-  const span = v.end - v.start;
-  const next = Math.min(Math.max(span / factor, MIN_SPAN_S), Math.max(d, MIN_SPAN_S));
-  const frac = span > 0 ? (anchor - v.start) / span : 0;
-  const start = anchor - frac * next;
-  return clampViewport({ start, end: start + next, followLive: v.followLive }, duration);
+  return withFollow(mixWindow.zoom(v, factor, anchor, duration), v.followLive, duration);
 }
 
 /** Pan by `delta` seconds, then clamp; panning back from the live edge clears followLive, reaching it again doesn't set it. */
 export function panViewport(v: Viewport, delta: number, duration: number): Viewport {
-  const followLive = v.followLive && !(delta < 0);
-  return clampViewport({ start: v.start + delta, end: v.end + delta, followLive }, duration);
+  return withFollow(mixWindow.scroll(v, delta, duration), v.followLive && !(delta < 0), duration);
 }
 
 /** Follow live: keep the span, end = duration, followLive true. */
 export function followLiveViewport(v: Viewport, duration: number): Viewport {
-  return clampViewport({ start: v.start, end: v.end, followLive: true }, duration);
-}
-
-export function timeToX(v: Viewport, t: number, width: number): number {
-  return ((t - v.start) / (v.end - v.start)) * width;
-}
-
-export function xToTime(v: Viewport, x: number, width: number): number {
-  return v.start + (x / width) * (v.end - v.start);
+  return withFollow(v, true, duration);
 }
 
 /** Min/max per pixel bucket; `filled[i]` is 0 where no sample falls in bucket i. Reuses `out` when its length matches. */

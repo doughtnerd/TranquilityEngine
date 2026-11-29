@@ -12,7 +12,7 @@ import { Icon } from "./Icon";
 import { useElementSize } from "./useElementSize";
 import type { TimeSpan } from "./timeRulerModel";
 import { bandRect, envelopeRuns, type PeakMips, sampleTimeline, type WaveBand, waveColumns } from "./waveformModel";
-import { pxToTime } from "./timelineView";
+import { pxToTime } from "../../engine/core/timeWindow";
 import "./audioParts.css";
 import "./timelineComponents.css";
 
