@@ -48,6 +48,18 @@ export const SNAP_MENU: readonly { readonly mode: SnapMode; readonly label: stri
 
 export const METERS = ["2/4", "3/4", "4/4", "5/4", "6/8", "7/8"] as const;
 
+/** The tempos a sequence takes, in BPM. */
+export const MIN_BPM = 20;
+export const MAX_BPM = 400;
+
+/** A tempo field's text: empty is no tempo, a number of BPM in range is that tempo, anything else null (not a tempo). */
+export function typedTempo(text: string): { readonly bpm: number | null } | null {
+  const raw = text.trim();
+  if (raw === "") return { bpm: null };
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= MIN_BPM && v <= MAX_BPM ? { bpm: v } : null;
+}
+
 /** Seconds per beat: 60 / bpm, or 0.5 s without a tempo (the prototype's). */
 export const beatSeconds = (tempo: SequenceSettings["tempo"]): number => (tempo && tempo.bpm > 0 ? 60 / tempo.bpm : 0.5);
 

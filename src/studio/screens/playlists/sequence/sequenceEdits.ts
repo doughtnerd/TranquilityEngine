@@ -14,6 +14,8 @@ import {
   type SourceFacts, type SourceOf,
 } from "./sequenceModel";
 
+import { MAX_BPM, MIN_BPM } from "./sequenceGrid";
+
 type R = EditResult<SequenceSettings>;
 
 // --- tracks ----------------------------------------------------------------------------------------------------------
@@ -389,7 +391,7 @@ export function setSequenceLength(s: SequenceSettings, length: number): R {
 export function setTempo(s: SequenceSettings, bpm: number | null): R {
   if (bpm === null) return accept({ ...s, tempo: null });
   if (!Number.isFinite(bpm)) return refuse("type a number of beats per minute");
-  const b = Math.round(Math.max(20, Math.min(400, bpm)) * 1000) / 1000;
+  const b = Math.round(Math.max(MIN_BPM, Math.min(MAX_BPM, bpm)) * 1000) / 1000;
   return accept({ ...s, tempo: { bpm: b, meter: s.tempo?.meter ?? "4/4" } });
 }
 

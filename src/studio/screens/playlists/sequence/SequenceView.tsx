@@ -23,23 +23,21 @@ import { useElementWidth } from "../../../components/useElementWidth";
 import type { Pcm } from "../../samples/seam";
 import { sampleFromDrag } from "../libraryModel";
 import type { AdsrHandle } from "./adsrModel";
-import { addPoint, addVolumeEnvelope, deletePoints, isTimeInput, parameterLaneRange, removeAutomation, setDrivenBy, targetSpec, writeAutomation, type AutomationOwner } from "./automationEdits";
+import { isTimeInput, parameterLaneRange, shownCurve as shownCurveOf, targetSpec, type AutomationOwner } from "./automationEdits";
 import { liveAutomationValue, type LiveInputs } from "./automationLive";
 import { AutomationLaneRow } from "./AutomationLaneRow";
 import { clipFollows, clipPlan, loopBand } from "./clipGeometry";
 import { ClipHoverCard } from "./ClipHoverCard";
 import { yToValue } from "./CurveOverlay";
-import { addLoop, renameMarker } from "./loopMarkerEdits";
 import { beginDrag } from "./pointerDrag";
 import { openSequenceCurves } from "./openSequenceCurves";
 import { sequenceReadout } from "./readoutModel";
 import { clipMenu as clipMenuOf, laneMenu as laneMenuOf, loopMenu as loopMenuOf, markerMenu as markerMenuOf, pointMenu as pointMenuOf, sequenceCommands, sequenceKey, trackMenu as trackMenuOf, type SequenceCommandContext, type SequenceMenu } from "./sequenceCommands";
-import { moveTrack, setMeter, setSequenceLength, setTempo, setTrack } from "./sequenceEdits";
-import { adsrDrag, clipDrag, dropHint, endDrag, loopDrag, markerDrag, playlistDrop, pointDrag, razorSplit, sampleDrop, type Gesture } from "./sequenceGestures";
-import { nudgeStep, snapSpan, snapTime, timeContextOf } from "./sequenceGrid";
-import { allClips, clipLength, clipName, findClip, sequenceLength, type BodyEdit, type SourceOf } from "./sequenceModel";
+import { adsrDrag, clipDrag, dropHint, endDrag, loopDrag, loopRowDrag, markerDrag, playlistDrop, pointDrag, razorSplit, sampleDrop, volumeDrag, type Gesture } from "./sequenceGestures";
+import { snapSpan, snapTime, timeContextOf } from "./sequenceGrid";
+import { clipLength, clipName, findClip, sequenceLength, type BodyEdit, type SourceOf } from "./sequenceModel";
 import { sequenceRunner } from "./sequenceRunner";
-import { clickClip, clickPoint, EMPTY_SELECTION, marqueeSelect, pressClip, selectLoop, selectMarker, selectTrack, type SeqSelection } from "./sequenceSelection";
+import { clickClip, clickPoint, EMPTY_SELECTION, marqueeSelect, pressClip, selectionSpan, selectLoop, selectMarker, selectTrack, type SeqSelection } from "./sequenceSelection";
 import { bindSequence, playback, seqAudioView, seqOpenLanes, seqPlayhead, seqRazor, seqSelection, seqShownCurve, seqSnap, seqTimeFormat, seqTransport, seqView, seqWrite, seqWriting, touchWrite, transportMessage } from "./sequenceState";
 import { SequenceRuler, SequenceToolbar, TimeDisplay } from "./SequenceToolbar";
 import { TimelineClip } from "./TimelineClip";
@@ -160,7 +158,7 @@ export function SequenceView(props: SequenceViewProps) {
   // --- applying edits --------------------------------------------------------------------------------------------
 
   const runner = sequenceRunner(docSeq, writable, props.onEdit, props.onNotify);
-  const { run, runSeq, runWith } = runner;
+  const { run, runSeq } = runner;
   const select = (next: SeqSelection) => (seqSelection.value = next);
   const openCurves = (owner: AutomationOwner, curveLength: number, title: string, lane?: string) =>
     openSequenceCurves({
@@ -252,12 +250,7 @@ export function SequenceView(props: SequenceViewProps) {
   /** The curve a clip shows: the chosen one, else its first time curve. */
   const shownCurve = (clipId: string) => {
     const f = findClip(s, clipId);
-    if (!f) return null;
-    const id = seqShownCurve.value[clipId];
-    const a = f.clip.automation.find((x) => x.id === id && isTimeInput(x.input)) ?? f.clip.automation.find((x) => isTimeInput(x.input));
-    if (!a) return null;
-    const spec = targetSpec(a.target, f.clip.effects);
-    return spec ? { automation: a, spec } : null;
+    return f ? shownCurveOf(f.clip, seqShownCurve.value[clipId]) : null;
   };
 
   const dblClickClip = (e: MouseEvent, clipId: string) => {
@@ -269,13 +262,8 @@ export function SequenceView(props: SequenceViewProps) {
     const len = clipLength(f.clip, sourceOf(f.clip));
     const x = Math.max(0, Math.min(len, ((e.clientX - box.left) / Math.max(1, box.width)) * len));
     const shown = shownCurve(clipId);
-    if (shown) {
-      const y = yToValue(e.clientY - box.top, shown.spec, box.height);
-      runWith("Add automation point", (q) => addPoint(q, { clip: clipId }, shown.automation.id, x, y), (r) => select(clickPoint(EMPTY_SELECTION, { clip: clipId }, shown.automation.id, r.index)));
-    } else {
-      const y = yToValue(e.clientY - box.top, targetSpec("volume", [])!, box.height);
-      runWith("Add volume envelope", (q) => addVolumeEnvelope(q, clipId, x, y, len), (r) => (seqShownCurve.value = { ...seqShownCurve.peek(), [clipId]: r.id }));
-    }
+    if (shown) cmd.addPointAt({ clip: clipId }, shown.automation.id, x, yToValue(e.clientY - box.top, shown.spec, box.height));
+    else cmd.addEnvelope(clipId, x, yToValue(e.clientY - box.top, targetSpec("volume", [])!, box.height), len);
   };
 
   /** An ADSR handle on a clip: drag sets the Amp envelope's stages, one step on release. */
@@ -300,7 +288,7 @@ export function SequenceView(props: SequenceViewProps) {
     dragGesture(e, (dx, dy, ev) => d.gesture(xScale ? k[0] + xScale(dx) : ev.altKey ? k[0] + dxToT(dx) : snapAt(d.origin + k[0] + dxToT(dx), ev) - d.origin, dy));
   };
 
-  const pointMenu = (e: MouseEvent, owner: AutomationOwner, automation: string, index: number, title: string, curveLength: number) => openMenu(pointer(e), pointMenuOf(ctx, owner, automation, index, title, curveLength));
+  const pointMenu = (e: MouseEvent, owner: AutomationOwner, automation: string, index: number, title: string, curveLength: number) => openMenu(pointer(e), pointMenuOf(ctx, cmd, owner, automation, index, title, curveLength));
   const clipMenu = (e: MouseEvent, clipId: string) => openMenu(pointer(e), clipMenuOf(ctx, cmd, clipId, snapAt(timeAt(e), e)));
 
   function clearHover() {
@@ -352,7 +340,7 @@ export function SequenceView(props: SequenceViewProps) {
     const box = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const range = parameterLaneRange(a.input, a.curve, props.parameters);
     const x = range ? range.min + ((e.clientX - box.left) / Math.max(1, box.width)) * (range.max - range.min) : snapAt(timeAt(e), e);
-    runWith("Add automation point", (q) => addPoint(q, { track: trackId }, automation, x, yToValue(e.clientY - box.top, spec, box.height)), (r) => select(clickPoint(EMPTY_SELECTION, { track: trackId }, automation, r.index)));
+    cmd.addPointAt({ track: trackId }, automation, x, yToValue(e.clientY - box.top, spec, box.height));
   };
 
   // --- Loops row, Markers row, end handle ----------------------------------------------------------------------------
@@ -364,12 +352,12 @@ export function SequenceView(props: SequenceViewProps) {
     drag(e, {
       move: (_dx, _dy, ev) => {
         b = snapAt(timeAt(ev), ev);
-        const r = addLoop(docSeq, a, b);
-        if ("next" in r) setDraft({ seq: r.next.seq });
+        const r = loopRowDrag(a, b).edit(docSeq);
+        if ("next" in r) setDraft({ seq: r.next });
       },
       up: (dragged) => {
         setDraft(null);
-        if (dragged && Math.abs(b - a) > 1e-6) runWith("Add loop", (q) => addLoop(q, a, b), (r) => select(selectLoop(sel, r.id)));
+        if (dragged && Math.abs(b - a) > 1e-6) cmd.addLoopSpan(a, b);
       },
     });
   };
@@ -424,7 +412,7 @@ export function SequenceView(props: SequenceViewProps) {
       },
       up: (dragged) => {
         setReorder(null);
-        if (dragged && to !== ti) runSeq("Reorder tracks", (q) => moveTrack(q, t.id, to));
+        if (dragged && to !== ti) cmd.reorderTrack(t.id, to);
       },
     });
   };
@@ -434,16 +422,17 @@ export function SequenceView(props: SequenceViewProps) {
     const w = touchWrite(`${trackId}:volume`, value, dragging_);
     if (w === null) return;
     if (w !== "plain") {
-      runWith("Write Volume automation", (q) => writeAutomation(q, { track: trackId }, "volume", w), () => (seqOpenLanes.value = new Set([...seqOpenLanes.peek(), trackId])));
+      if (cmd.writeCurve({ track: trackId }, "volume", "Volume", w)) cmd.openLanes(trackId);
       return;
     }
+    const g = volumeDrag(trackId, value);
     if (dragging_) {
-      const r = setTrack(docSeq, trackId, { volume: value });
+      const r = g.edit(docSeq);
       if ("next" in r) setDraft({ seq: r.next });
       return;
     }
     setDraft(null);
-    runSeq("Track volume", (q) => setTrack(q, trackId, { volume: value }));
+    runSeq(g.label, g.edit);
   };
 
   // --- drops: Library samples (HTML drag) and Playlists tree rows (pointer drag) -----------------------------------
@@ -522,11 +511,8 @@ export function SequenceView(props: SequenceViewProps) {
   const zoom = (factor: number) => (seqView.value = zoomTimeline(view, factor, playing || (playhead >= view.start && playhead <= view.end) ? playhead : (view.start + view.end) / 2, limit));
   const fit = () => (seqView.value = null);
   const zoomSel = () => {
-    const picked = allClips(s).filter((c) => sel.clips.includes(c.clip.id));
-    const loop = sel.loop ? s.loops.find((l) => l.id === sel.loop) : undefined;
-    if (loop && loop.end > loop.start) return (seqView.value = zoomToSpan(loop.start, loop.end, limit));
-    if (!picked.length) return fit();
-    seqView.value = zoomToSpan(Math.min(...picked.map((p) => p.clip.at)), Math.max(...picked.map((p) => p.clip.at + clipLength(p.clip, sourceOf(p.clip)))), limit);
+    const picked = selectionSpan(s, sel, sourceOf);
+    seqView.value = picked ? zoomToSpan(picked.start, picked.end, limit) : null;
   };
   const tap = () => setTaps(runner.tap(taps, performance.now()));
 
@@ -566,9 +552,9 @@ export function SequenceView(props: SequenceViewProps) {
         onAddTrack={cmd.addTrackOf}
         onAddLoop={() => cmd.addLoopAtPlayhead(false)}
         onAddHold={() => cmd.addLoopAtPlayhead(true)}
-        onTempo={(bpm) => runSeq(bpm === null ? "No tempo" : "Tempo", (q) => setTempo(q, bpm))}
+        onTempo={cmd.tempo}
         onTap={tap}
-        onMeter={(m) => runSeq("Meter", (q) => setMeter(q, m))}
+        onMeter={cmd.meter}
       />
       {transportMessage.value && <p class="sq-message" role="status">{transportMessage.value}</p>}
       <div class="sq-body" onDragOver={onDragOver} onDragLeave={(e) => e.currentTarget === e.target && (setGhost(null), setFillOver(false))} onDrop={onDrop}
@@ -585,7 +571,7 @@ export function SequenceView(props: SequenceViewProps) {
           <div class="sq-top-lanes" ref={lanesRef}>
             <MarkersRow s={s} sel={sel} writable={writable} toPx={toPx} visible={visible} fmt={fmt} length={length} renaming={renamingMarker}
               onAdd={(e) => cmd.addMarkerAt(snapAt(timeAt(e), e))} onPress={pressMarker} onMenu={markerMenu} onSelect={(id) => select(selectMarker(sel, id))}
-              onRenamed={(id, name) => { setRenamingMarker(null); if (name !== null) runSeq("Rename marker", (q) => renameMarker(q, id, name)); }} />
+              onRenamed={(id, name) => { setRenamingMarker(null); if (name !== null) cmd.renameMarkerTo(id, name); }} />
             <LoopsRow s={s} sel={sel} writable={writable} toPx={toPx} visible={visible} fmt={fmt}
               onPressRow={pressLoopsRow} onAddHold={(e) => cmd.addHoldAt(snapAt(timeAt(e), e))} onPress={pressLoop} onMenu={loopMenu} onSelect={(id) => select(selectLoop(sel, id))} />
             <SequenceRuler view={view} width={width} format={format} timeCtx={timeCtx} length={length} onScrub={(t) => !playback.peek() && (seqPlayhead.value = Math.max(0, t))} />
@@ -597,8 +583,7 @@ export function SequenceView(props: SequenceViewProps) {
                   if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
                   e.preventDefault();
                   e.stopPropagation();
-                  const d = nudgeStep(snap, s.tempo) * (e.shiftKey ? 10 : 1) * (e.key === "ArrowLeft" ? -1 : 1);
-                  runSeq("Sequence length", (q) => setSequenceLength(q, Math.max(0.1, length + d)));
+                  cmd.nudgeEnd(e.key === "ArrowLeft" ? -1 : 1, e.shiftKey);
                 }} />
             )}
             {playhead >= view.start && playhead <= view.end && (
@@ -636,13 +621,8 @@ export function SequenceView(props: SequenceViewProps) {
                     volumeNow={vol ? { value: liveAutomationValue(vol, live), by: isTimeInput(vol.input) ? "the timeline" : (vol.input as { parameter: string }).parameter } : null}
                     onPress={(e) => pressHeader(e, r.ti)}
                     onMenu={(e) => trackMenu(e, t.id)}
-                    onToggle={(field) => runSeq(field === "enabled" ? (t.enabled ? "Disable track" : "Enable track") : field === "mute" ? (t.mute ? "Unmute" : "Mute") : t.solo ? "Unsolo" : "Solo", (q) => setTrack(q, t.id, { [field]: !t[field] }))}
-                    onToggleLanes={() => {
-                      const next = new Set(seqOpenLanes.peek());
-                      if (next.has(t.id)) next.delete(t.id);
-                      else next.add(t.id);
-                      seqOpenLanes.value = next;
-                    }}
+                    onToggle={(field) => cmd.toggleTrack(t.id, field)}
+                    onToggleLanes={() => cmd.toggleLanes(t.id)}
                     onVolume={(v, d) => onVolume(t.id, v, d)}
                     onDelete={() => cmd.deleteTrack(t.id)}
                   />
@@ -684,7 +664,7 @@ export function SequenceView(props: SequenceViewProps) {
                           onMenu={(e) => clipMenu(e, c.id)}
                           onHover={(e) => hoverClip(e, c.id)}
                           onPointPress={(i, e) => shown && pressPoint(e, { clip: c.id }, shown.automation.id, i, r.h - 6)}
-                          onPointDoubleClick={(i) => shown && runSeq("Delete automation point", (q) => deletePoints(q, { clip: c.id }, shown.automation.id, [i]))}
+                          onPointDoubleClick={(i) => shown && cmd.removePoints({ clip: c.id }, shown.automation.id, [i])}
                           onPointMenu={(i, e) => shown && pointMenu(e, { clip: c.id }, shown.automation.id, i, clipName(c), len)}
                           onAdsrPress={(h, e, box) => pressAdsr(e, c.id, h, box)}
                           onKeySelect={(add) => select(clickClip(sel, c.id, t.id, { ctrl: add }))}
@@ -704,11 +684,11 @@ export function SequenceView(props: SequenceViewProps) {
                   <AutomationLaneRow key={lane.automation} track={t} automation={t.automation.find((x) => x.id === lane.automation)!} height={lane.h} width={width} toX={toPx} fromX={toT}
                     inputs={live} length={length} writable={writable} selected={shownTrackLane(t.id, lane.automation)}
                     onEditCurve={() => openCurves({ track: t.id }, length, t.name, t.automation.find((x) => x.id === lane.automation)!.target)}
-                    onDelete={() => runSeq("Delete automation", (q) => removeAutomation(q, { track: t.id }, lane.automation))}
-                    onDrivenBy={(label, input, min, max) => runSeq(label, (q) => setDrivenBy(q, { track: t.id }, lane.automation, input, min, max))}
+                    onDelete={() => cmd.removeLane({ track: t.id }, lane.automation)}
+                    onDrivenBy={(label, input, min, max) => cmd.drivenBy({ track: t.id }, lane.automation, label, input, min, max)}
                     onAddPoint={(e) => dblClickLane(e, t.id, lane.automation)}
                     onPointPress={(i, e, xScale) => pressPoint(e, { track: t.id }, lane.automation, i, lane.h, xScale)}
-                    onPointDoubleClick={(i) => runSeq("Delete automation point", (q) => deletePoints(q, { track: t.id }, lane.automation, [i]))}
+                    onPointDoubleClick={(i) => cmd.removePoints({ track: t.id }, lane.automation, [i])}
                     onPointMenu={(i, e) => pointMenu(e, { track: t.id }, lane.automation, i, t.name, length)} />
                 ))}
               </div>
