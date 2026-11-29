@@ -126,11 +126,6 @@ function unitsFor(field: string, units: UIElementUnits | null): UIRelativeUnits 
   return field === "fontSize" ? { em: units.parentEm, rem: units.rem, viewport: units.viewport } : units;
 }
 
-/** ADR 0432: a value with an element's relative lengths in px (`em` inside `font-size` is its parent's), or undefined when a viewport length can't resolve. */
-export function withElementUnits(value: string, field: string, units: UIElementUnits | null): string | undefined {
-  return resolveRelativeUnits(value, unitsFor(field, units));
-}
-
 /**
  * A declared value with variables substituted, relative lengths in px (against `units`) and math functions worked out,
  * or why it can't be (the message quotes the value, for `where: message` warnings).
