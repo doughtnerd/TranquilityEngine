@@ -119,3 +119,18 @@ it("no module outside hash.ts digests SHA-256 itself (ADR 0485)", () => {
     .filter((f) => /digest\(\s*"SHA-256"|0x428a2f98/i.test(readFileSync(join(SRC, f), "utf8")));
   expect(copies).toEqual([]);
 });
+
+describe("in the audio worklet", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.resetModules();
+  });
+
+  // The worklet's core loader imports `bytesToHex`; an AudioWorkletGlobalScope has no TextEncoder.
+  it("loads and converts bytes where TextEncoder doesn't exist", async () => {
+    vi.stubGlobal("TextEncoder", undefined);
+    vi.resetModules();
+    const hash = await import("./hash");
+    expect(hash.bytesToHex(new Uint8Array([0, 171, 255]))).toBe("00abff");
+  });
+});

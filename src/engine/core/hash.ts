@@ -5,7 +5,10 @@
  * and byte-hex conversion in `src/` is one of these. Generic and pure. Internal: not public API.
  */
 
-const enc = new TextEncoder();
+// Made on first use, not at load: the audio worklet imports this module (`bytesToHex`), and an
+// AudioWorkletGlobalScope has no TextEncoder, so a module-level one would stop the core from loading.
+let encoder: TextEncoder | undefined;
+const utf8 = (text: string): Uint8Array => (encoder ??= new TextEncoder()).encode(text);
 
 // --- bytes <-> hex -----------------------------------------------------------------------------
 
@@ -86,7 +89,7 @@ export async function sha256Hex(bytes: Uint8Array): Promise<string> {
  * u32), so `["ab", "c"]` and `["a", "bc"]` differ. Through `sha256Hex`, so it runs in pages, workers and Node alike.
  */
 export async function contentHash(parts: readonly (Uint8Array | string)[], hexChars = 20): Promise<string> {
-  const bytes = parts.map((p) => (typeof p === "string" ? enc.encode(p) : p));
+  const bytes = parts.map((p) => (typeof p === "string" ? utf8(p) : p));
   let total = 0;
   for (const p of bytes) total += 4 + p.length;
   const buf = new Uint8Array(total);
@@ -109,7 +112,7 @@ const PRIME = 0x01000193;
  * its result to hash more data after it) or starts a differently seeded one.
  */
 export function fnv1a(data: Uint8Array | string, seed = FNV1A_OFFSET): number {
-  const bytes = typeof data === "string" ? enc.encode(data) : data;
+  const bytes = typeof data === "string" ? utf8(data) : data;
   let h = seed >>> 0;
   for (let i = 0; i < bytes.length; i++) h = Math.imul(h ^ bytes[i]!, PRIME);
   return h >>> 0;
