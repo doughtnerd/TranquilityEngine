@@ -6,6 +6,7 @@
 import { setUIDefaults } from "../../../engine/ui/formControls";
 import type { UITag } from "../../../engine/ui/document/types";
 import { collapse } from "./htmlRules";
+import { writeFieldState, writeFieldValue } from "./formFields";
 import { UIRenderElement, UIRenderText, type UINode } from "./nodes";
 
 /** The default properties Svelte hands a renderer as attributes, by lower-case name. */
@@ -40,12 +41,12 @@ export function setDefault(el: UIRenderElement, key: "defaultValue" | "defaultCh
     const textAreaContent = el._uiTag === "TextArea" && el._children.some((c) => c instanceof UIRenderText && c.data !== "");
     const changed = el._templateDefault.value || textAreaContent || el._dirty.value || (el._defaults.value !== undefined && el.value !== el._defaults.value);
     el._defaults.value = text;
-    if (!changed) el._writeValue(text);
+    if (!changed) writeFieldValue(el, text);
   } else {
     const on = value === "" || (!!value && value !== "false");
     const changed = el._templateDefault.checked || el._dirty.checked || (el._defaults.checked !== undefined && el.checked !== el._defaults.checked);
     el._defaults.checked = on;
-    if (!changed) el._writeState("checked", on);
+    if (!changed) writeFieldState(el, "checked", on);
   }
   pushDefaults(el);
 }
@@ -55,7 +56,7 @@ export function textAreaContentChanged(el: UIRenderElement): void {
   const text = el._children.map((c) => (c instanceof UIRenderText ? c.data : "")).join("");
   const changed = el._dirty.value || (el._defaults.value !== undefined && el.value !== el._defaults.value);
   el._defaults.value = text;
-  if (!changed) el._writeValue(text);
+  if (!changed) writeFieldValue(el, text);
   pushDefaults(el);
 }
 
@@ -63,8 +64,8 @@ export function textAreaContentChanged(el: UIRenderElement): void {
 export function optionDefaultChanged(option: UIRenderElement): void {
   const on = option.hasAttribute("selected");
   if (!option._dirty.selected && option.selected !== on) {
-    if (on) option._writeState("selected", true);
-    else if (option.selected) option._writeState("selected", false);
+    if (on) writeFieldState(option, "selected", true);
+    else if (option.selected) writeFieldState(option, "selected", false);
   }
   askForReset(selectAround(option));
   pushDefaults(option);
@@ -104,11 +105,11 @@ function applySelectDefault(select: UIRenderElement, preserve: boolean): void {
   }
   if (!preserve) return;
   if (was) {
-    for (const o of options) if (o.selected !== was.has(o)) o._writeState("selected", was.has(o));
+    for (const o of options) if (o.selected !== was.has(o)) writeFieldState(o, "selected", was.has(o));
   } else if (select.selectedIndex !== index) {
     const keep = options[index];
-    if (keep) keep._writeState("selected", true);
-    else for (const o of options) if (o.selected) o._writeState("selected", false);
+    if (keep) writeFieldState(keep, "selected", true);
+    else for (const o of options) if (o.selected) writeFieldState(o, "selected", false);
   }
 }
 
@@ -120,8 +121,11 @@ function askForReset(select: UIRenderElement | null): void {
   if (!select || select.hasAttribute("multiple")) return;
   const options = select.options;
   const chosen = options.filter((o) => o.selected);
-  if (chosen.length > 1) for (const o of chosen.slice(0, -1)) o._writeState("selected", false);
-  else if (chosen.length === 0) options.find((o) => !o.hasAttribute("disabled"))?._writeState("selected", true);
+  if (chosen.length > 1) for (const o of chosen.slice(0, -1)) writeFieldState(o, "selected", false);
+  else if (chosen.length === 0) {
+    const first = options.find((o) => !o.hasAttribute("disabled"));
+    if (first) writeFieldState(first, "selected", true);
+  }
 }
 
 /**

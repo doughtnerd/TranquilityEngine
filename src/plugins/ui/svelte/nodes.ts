@@ -2,15 +2,13 @@
  * The Svelte renderer's node tree (ADR 0423): the nodes Svelte creates (elements, text, comments, fragments), with the
  * Element subset actions, attachments and `bind:this` use (attributes, classes, style, dataset, events, selectors,
  * HTML, scrolling, focus, geometry, SVG lengths, media, form fields), and the tree queries the rest of the renderer
- * shares (the view a node is in, its `<svg>`, text runs, hosted siblings).
+ * shares (the view a node is in, its `<svg>`, text runs, hosted siblings). Its media members delegate to `media.ts` and
+ * its form-field members to `formFields.ts` (ADR 0538), which own how that state lives across the hosted element.
  *
  * A node changes through Svelte's renderer operations, as Svelte's own changes do: its Element methods go through the
  * `NodeHost` the renderer gives (`useNodeHost`), so this module doesn't depend on the renderer.
  */
-import { stepDecimals } from "../../../engine/core/snap";
 import { SVG_CONTENT_TAGS, uiTagOfHtml } from "../../../engine/ui/host/htmlTags";
-import { UIForm, UIOption, UIRadio } from "../../../engine/ui/components";
-import { checkRadio, chooseOption, selectOf } from "../../../engine/ui/formControls";
 import { pathLength, pointAtLength, shapePath, SVG_GEOMETRY_TAGS } from "../../../engine/ui/svg/svgGeometry";
 import { matchesUISelector, type UIHostElement, type UIHostEvent, type UIHostEventType, type UIHostTree } from "../../../engine/ui/host/UIHost";
 import type { UIListener } from "../../../engine/ui/events";
@@ -18,8 +16,9 @@ import type { UIMediaEvent } from "../../../engine/ui/media";
 import type { StyleTarget, UITag } from "../../../engine/ui/document/types";
 import { datasetProxy, RenderClassList, RenderStyle, styleProxy } from "./attributeViews";
 import { runListeners, setEventField, type Handler, type Propagating } from "./domEvents";
-import { collapse, escapeAttr, escapeText, FOCUSABLE_TAGS, HEAD_TAGS, INPUT_TYPES, NAMESPACE_HTML, NAMESPACE_MATHML, NAMESPACE_SVG, VOID } from "./htmlRules";
-import { mediaOf, setMediaField } from "./media";
+import { escapeAttr, escapeText, FOCUSABLE_TAGS, HEAD_TAGS, INPUT_TYPES, NAMESPACE_HTML, NAMESPACE_MATHML, NAMESPACE_SVG, VOID } from "./htmlRules";
+import { fieldState, fieldValue, formOf, hostedForm, selectOptions, stepField, writeFieldState, writeFieldValue } from "./formFields";
+import { mediaField, mediaOf, mediaPaused, mediaTime, pauseMedia, playMedia, seekMedia, setMediaField } from "./media";
 import { warnOnce } from "./warn";
 
 /** `addEventListener`'s options. */
@@ -644,25 +643,19 @@ export class UIRenderElement extends UINodeBase {
     return SVG_GEOMETRY_TAGS.has(tag) ? pointAtLength(shapePath(tag, (n) => this.getAttribute(n)), Number(distance) || 0) : { x: 0, y: 0 };
   }
 
-  // --- Media (ADR 0430): `<video>` and `<audio>`, through their hosted `UIVideo`/`UIAudio` --------------------
+  // --- Media (ADR 0430): `<video>` and `<audio>`, through their hosted `UIVideo`/`UIAudio` (`media.ts`) ------------
 
   /** Start playing (resolves at once; a browser that refuses to play warns). */
   play(): Promise<void> {
-    const m = mediaOf(this);
-    if (m) return m.play();
-    this._pendingMedia.set("paused", false);
-    return Promise.resolve();
+    return playMedia(this);
   }
 
   pause(): void {
-    const m = mediaOf(this);
-    if (m) m.pause();
-    else this._pendingMedia.set("paused", true);
+    pauseMedia(this);
   }
 
   get paused(): boolean {
-    const m = mediaOf(this);
-    return m ? m.paused : this._pendingMedia.get("paused") !== false;
+    return mediaPaused(this);
   }
 
   get ended(): boolean {
@@ -671,13 +664,11 @@ export class UIRenderElement extends UINodeBase {
 
   /** Seconds played; set it to seek. */
   get currentTime(): number {
-    return mediaOf(this)?.currentTime ?? Number(this._pendingMedia.get("currentTime") ?? 0);
+    return mediaTime(this);
   }
 
   set currentTime(seconds: number) {
-    const m = mediaOf(this);
-    if (m) m.currentTime = Number(seconds) || 0;
-    else this._pendingMedia.set("currentTime", Number(seconds) || 0);
+    seekMedia(this, seconds);
   }
 
   /** Seconds; NaN until known. */
@@ -686,7 +677,7 @@ export class UIRenderElement extends UINodeBase {
   }
 
   get volume(): number {
-    return mediaOf(this)?.volume ?? Number(this._pendingMedia.get("volume") ?? 1);
+    return mediaField(this, "volume");
   }
 
   set volume(v: number) {
@@ -694,7 +685,7 @@ export class UIRenderElement extends UINodeBase {
   }
 
   get muted(): boolean {
-    return mediaOf(this)?.muted ?? this._pendingMedia.get("muted") === true;
+    return mediaField(this, "muted");
   }
 
   set muted(v: boolean) {
@@ -702,7 +693,7 @@ export class UIRenderElement extends UINodeBase {
   }
 
   get playbackRate(): number {
-    return mediaOf(this)?.playbackRate ?? Number(this._pendingMedia.get("playbackRate") ?? 1);
+    return mediaField(this, "playbackRate");
   }
 
   set playbackRate(v: number) {
@@ -714,8 +705,7 @@ export class UIRenderElement extends UINodeBase {
   }
 
   set loop(v: boolean) {
-    if (v) this.setAttribute("loop", "");
-    else this.removeAttribute("loop");
+    this.reflectFlag("loop", v);
   }
 
   get readyState(): number {
@@ -734,36 +724,22 @@ export class UIRenderElement extends UINodeBase {
     return mediaOf(this)?.media?.videoHeight ?? 0;
   }
 
+  /** A media element's `srcObject` (a `MediaStream` on the web), kept as given; the UI's media plays `src`. */
+  srcObject: unknown = null;
+
+  // --- Form fields (ADR 0428): through the hosted control, kept on the node while there's none (`formFields.ts`) ---
+
   /**
    * Input fields: their text (what the player typed). ADR 0428: a select's chosen value, a slider's number, a checkbox's
    * or radio's `value` ("on" without one), an option's (its text without one). Setting it isn't a player change.
    */
   get value(): string {
-    // An option's `value` attribute, else its text (HTML's); a select's chosen option's value ("" with none chosen).
-    if (this._uiTag === "Option") return this.getAttribute("value") ?? collapse(this.textContent);
-    if (this._uiTag === "Select") return this.options.find((o) => o.selected)?.value ?? "";
-    if ((this._uiTag === "Toggle" || this._uiTag === "Radio") && !this._hosted) return this.getAttribute("value") ?? "on";
-    return this._hosted?.value ?? this._pendingValue ?? this.getAttribute("value") ?? "";
+    return fieldValue(this);
   }
 
   set value(value: string) {
     this._dirty.value = true;
-    this._writeValue(value);
-  }
-
-  /** @internal Write the current value without marking it dirty (a default reaching a field nobody changed). */
-  _writeValue(value: unknown): void {
-    const v = value === null || value === undefined ? "" : String(value);
-    if (this._uiTag === "Select") {
-      // The DOM's select: the first option with that value is chosen at once and every other one isn't (none: none is).
-      const options = this.options;
-      const match = options.find((o) => o.value === v);
-      for (const o of options) if (o !== match && o.selected) o.selected = false;
-      if (match) match.selected = true;
-      return;
-    }
-    if (this._hosted) this._hosted.value = v;
-    else this._pendingValue = v;
+    writeFieldValue(this, value);
   }
 
   /** ADR 0428: a slider's or number field's value as a number (NaN when it isn't one). */
@@ -778,43 +754,22 @@ export class UIRenderElement extends UINodeBase {
 
   /** A number field's or slider's `stepUp(n)`: its value `n` steps up, on its step from `min` and within `min`..`max` (no events, as on the web). */
   stepUp(n = 1): void {
-    this.stepBy(Number(n));
+    stepField(this, Number(n));
   }
 
   /** `stepDown(n)`: `n` steps down. */
   stepDown(n = 1): void {
-    this.stepBy(-Number(n));
-  }
-
-  private stepBy(n: number): void {
-    const type = this.type;
-    const stepText = this.getAttribute("step");
-    if ((type !== "number" && type !== "range") || stepText?.toLowerCase() === "any") throw new Error(`InvalidStateError: stepUp() and stepDown() apply to number and range inputs with a step (this is type="${type}"${stepText ? ` step="${stepText}"` : ""})`);
-    const step = parseFloat(stepText ?? "") > 0 ? parseFloat(stepText!) : 1;
-    const range = type === "range";
-    const min = parseFloat(this.getAttribute("min") ?? "");
-    const max = parseFloat(this.getAttribute("max") ?? "");
-    const lo = Number.isFinite(min) ? min : range ? 0 : -Infinity;
-    const hi = Number.isFinite(max) ? max : range ? 100 : Infinity;
-    const base = Number.isFinite(min) ? min : 0;
-    const current = Number.isFinite(this.valueAsNumber) ? this.valueAsNumber : 0;
-    // HTML: a value off the step moves only to the nearest step that way; one on a step moves n steps.
-    const k = (current - base) / step;
-    const onStep = Math.abs(k - Math.round(k)) < 1e-9;
-    let next = onStep ? current + n * step : base + (n > 0 ? Math.ceil(k) : Math.floor(k)) * step;
-    if (next > hi) next = base + Math.floor((hi - base) / step) * step;
-    if (next < lo) next = base + Math.ceil((lo - base) / step) * step;
-    this.value = String(Number(next.toFixed(Math.min(100, Math.max(stepDecimals(step), stepDecimals(base))))));
+    stepField(this, -Number(n));
   }
 
   /** ADR 0428: a checkbox's or radio's state (a radio checked unchecks its group). Setting it isn't a player change. */
   get checked(): boolean {
-    return this.state("checked");
+    return fieldState(this, "checked");
   }
 
   set checked(on: boolean) {
     this._dirty.checked = true;
-    this.setState("checked", !!on);
+    writeFieldState(this, "checked", !!on);
   }
 
   /** HTML's `defaultValue`: a field's value its form's reset puts back (its template `value`); setting it moves the value while nobody has changed it. */
@@ -841,49 +796,32 @@ export class UIRenderElement extends UINodeBase {
   }
 
   set defaultSelected(on: boolean) {
-    if (on) host.setAttribute(this, "selected", "");
-    else host.removeAttribute(this, "selected");
+    this.reflectFlag("selected", on);
   }
 
   /** ADR 0428: a checkbox shown as neither (a dash) until the player toggles it. */
   get indeterminate(): boolean {
-    return this.state("indeterminate");
+    return fieldState(this, "indeterminate");
   }
 
   set indeterminate(on: boolean) {
-    this.setState("indeterminate", !!on);
+    writeFieldState(this, "indeterminate", !!on);
   }
 
   /** ADR 0428: an option chosen in its select. */
   get selected(): boolean {
-    return this.state("selected");
+    return fieldState(this, "selected");
   }
 
   set selected(on: boolean) {
     this._dirty.selected = true;
-    this.setState("selected", !!on);
-  }
-
-  /** @internal Set the checked or selected state without marking it dirty (an attribute reaching a control nobody changed). */
-  _writeState(name: "checked" | "indeterminate" | "selected", on: boolean): void {
-    this.setState(name, on);
+    writeFieldState(this, "selected", !!on);
   }
 
   /** ADR 0428: a select's options (as nodes), and the index of its chosen one (-1: none). */
   get options(): UIRenderElement[] {
-    const out: UIRenderElement[] = [];
-    const walk = (el: UIRenderElement) => {
-      for (const c of el.children) {
-        if (c._uiTag === "Option") out.push(c);
-        else if (c._uiTag !== "Select") walk(c);
-      }
-    };
-    walk(this);
-    return out;
+    return selectOptions(this);
   }
-
-  /** A media element's `srcObject` (a `MediaStream` on the web), kept as given; the UI's media plays `src`. */
-  srcObject: unknown = null;
 
   /** A select's chosen options. */
   get selectedOptions(): UIRenderElement[] {
@@ -902,14 +840,12 @@ export class UIRenderElement extends UINodeBase {
 
   /** ADR 0428: the form a control is in (null outside forms). */
   get form(): UIRenderElement | null {
-    for (let n = this._parent; n instanceof UIRenderElement && !n._tree; n = n._parent) if (n._uiTag === "Form") return n;
-    return null;
+    return formOf(this);
   }
 
   /** ADR 0428, forms: send `submit` as a submit button does (`requestSubmit`; `submit` sends none, as on the web). */
   requestSubmit(): void {
-    const c = this._hosted?.component;
-    if (c instanceof UIForm) c.requestSubmit();
+    hostedForm(this)?.requestSubmit();
   }
 
   submit(): void {
@@ -918,29 +854,7 @@ export class UIRenderElement extends UINodeBase {
 
   /** ADR 0428, forms: send `reset`, then (unless prevented) put the controls back as they were made. */
   reset(): void {
-    const c = this._hosted?.component;
-    if (c instanceof UIForm) c.reset();
-  }
-
-  /** The hosted control's `checked`, `indeterminate` or `selected`, else what was set before it was made, else the attribute. */
-  private state(name: "checked" | "indeterminate" | "selected"): boolean {
-    const c = this._hosted?.component as unknown as Record<string, unknown> | undefined;
-    if (c && typeof c[name] === "boolean") return c[name] as boolean;
-    return this._pendingState[name] ?? this.hasAttribute(name);
-  }
-
-  private setState(name: "checked" | "indeterminate" | "selected", on: boolean): void {
-    const c = this._hosted?.component;
-    if (!c) {
-      this._pendingState[name] = on;
-      return;
-    }
-    if (name === "checked" && c instanceof UIRadio && on) checkRadio(c);
-    else if (name === "selected" && c instanceof UIOption && on) {
-      const select = selectOf(c);
-      if (select && !select.multiple) chooseOption(select, c);
-      else c.selected = true;
-    } else if (name in c) (c as unknown as Record<string, boolean>)[name] = on;
+    hostedForm(this)?.reset();
   }
 }
 
