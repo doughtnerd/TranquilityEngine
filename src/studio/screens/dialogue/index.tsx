@@ -20,6 +20,7 @@ import type { LineTable } from "../../../engine/audio/localisation/types";
 import { measureLoudness } from "../../../engine/audio/loudness/integrated";
 import { AUDIO_PROJECT_FILE, type AudioProject } from "../../../engine/audio/project/types";
 import { fallbackChain, languagesToJson, type LanguageSettings } from "../../../engine/localisation/languages";
+import { stringsPathKind } from "../../../engine/localisation/strings/format";
 import { isTauri } from "../../../engine/platform/FileSystem";
 import { applyEdit, type EditResult } from "../../../editor/sdk/editResult";
 import type { StudioPanel } from "../../shell/studioPanels";
@@ -313,6 +314,7 @@ function LanguagesTab(s: Screen) {
           localisation={s.data.localisation}
           audioReadOnly={s.mixDoc.readOnly}
           preview={s.preview}
+          stringTables={s.project.files.filter((f) => stringsPathKind(f)?.kind === "table").length}
           unnormalised={Object.fromEntries(s.data.languages.list.map((l) => [l.code, unnormalised(s.data, l.code).length]))}
           duckOffer={duckOffer(s.audio, s.data)}
           onLanguages={(label, edit) => {
