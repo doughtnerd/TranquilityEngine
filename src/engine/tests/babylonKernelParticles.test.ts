@@ -166,6 +166,29 @@ describe("kernel particle systems in the World player (ADR 0094)", () => {
     expect(depthMaps()).toHaveLength(0);
   });
 
+  it("uploads the JavaScript executor's state once a frame however many steps ran, and not while nothing lives", () => {
+    const uploads = vi.spyOn(engine, "updateRawTexture");
+    const p = make();
+    // A looping system with prewarm steps its whole 2 s loop in its first frame (60 steps): its spawn frame
+    // uploaded the four state textures after each of them (a fog cloud's release in the pirates sample).
+    const g = graph("cpu");
+    Object.assign(g.systems[0].spawn.settings, { looping: true, duration: 2, prewarm: true });
+    const c = fakeSystem(g);
+    frames(p, c, 1);
+    expect(c.particleCount).toBeGreaterThan(50);
+    const first = uploads.mock.calls.length;
+    expect(first).toBeLessThan(15); // made and filled once (four planes and the curves), not 4 × 60
+    frames(p, c, 3);
+    expect(uploads.mock.calls.length - first).toBe(12); // four planes a frame
+    // An emitter with nothing alive (a ship's bow spray while it sails slowly) uploads nothing more.
+    const idle = fakeSystem(graph("cpu"), { node: { name: "Idle" }, emissionScale: 0 } as Partial<ParticleSystem>);
+    frames(p, idle, 2);
+    const before = uploads.mock.calls.length;
+    frames(p, idle, 10);
+    expect(uploads.mock.calls.length).toBe(before);
+    expect(idle.particleCount).toBe(0);
+  });
+
   it("disposes kernel draws with the system", () => {
     const p = make();
     const c = fakeSystem(graph("gpu"));

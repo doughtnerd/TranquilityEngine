@@ -188,7 +188,7 @@
         ]
       },
       "output": {
-        "type": "billboard",
+        "type": "quad",
         "settings": {
           "material": "",
           "texture": "asset:textures/smoke.png",

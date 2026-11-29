@@ -60,6 +60,9 @@ import type { ProbeHit } from "./probes";
 import { WARM_PREFIX } from "./warmUp";
 import { normalizeAssetPath } from "../../scene/assetPath";
 
+/** No slot overrides: `applySlotOverrides` with it gives a copy its base's values. */
+const NO_OVERRIDES: ReadonlyMap<string, MaterialPropertyValue> = new Map();
+
 /** An unshared material and how to free it. */
 export interface OwnedMaterial {
   material: BabylonMaterial;
@@ -170,6 +173,8 @@ export class BabylonMaterialLibrary {
   private readonly modelMaterials = new WeakMap<object, BabylonMaterial>();
   private readonly slotMultis = new WeakMap<object, Map<string, MultiMaterial>>();
   private readonly probeCopies = new WeakMap<BabylonMaterial, Map<string, PBRMaterial>>();
+  /** Each probe copy's base stamp when it last took its base's values: a copy of a copy changed in place (a renderer's overrides) follows it. */
+  private readonly probeSynced = new WeakMap<PBRMaterial, number>();
   /**
    * The blended probe copies a sync made (keyed by weight, so a mesh crossing a blend zone makes one per
    * step), each with whether a renderer drew it this sync: {@link endSync} frees the rest. Copies asked for
@@ -352,6 +357,7 @@ export class BabylonMaterialLibrary {
       e.graph.setKeywords(baseGraph.keywords);
     } else if (e.material instanceof PBRMaterial && base instanceof PBRMaterial) {
       applySlotOverrides(e.material, base, values);
+      this.bump(e.material); // its probe copies follow
       if (!hasLiveTextureTransform(base) && [...values.keys()].some((k) => k.startsWith("textureTransform."))) {
         this.warn({ key: `slotTransform|${base.name}`, message: `"${r.node.name}" animates the texture transform of slot ${slot}, but its material keeps none live (only a glTF material whose transform an animation drives does); the animation is ignored.` });
       }
@@ -397,6 +403,16 @@ export class BabylonMaterialLibrary {
     } else if (this.syncedBlends.has(m)) {
       if (this.syncing) this.syncedBlends.set(m, true);
       else this.syncedBlends.delete(m); // the warm-up's too now: kept
+    }
+    // The base changed in place since the copy was taken (a renderer's or slot's overrides set again, a script
+    // Material's values): the copy takes its values again, as the base took them from its own asset.
+    const stamp = this.stamps.get(base) ?? 0;
+    if (this.probeSynced.get(m) !== stamp) {
+      if (this.probeSynced.has(m)) {
+        applySlotOverrides(m, base, NO_OVERRIDES);
+        if (m.albedoTexture !== base.albedoTexture) m.albedoTexture = base.albedoTexture; // a `texture` value
+      }
+      this.probeSynced.set(m, stamp);
     }
     m.environmentIntensity = hit.intensity;
     if (b) {
@@ -843,6 +859,7 @@ export class BabylonMaterialLibrary {
         const m = entry.material as PBRMaterial;
         applyBuiltinOverrides(m, base, values);
         this.overrideTexture(m, base, values);
+        this.bump(m); // its probe copies follow (a splash fading inside a probe's box)
       }
     }
     return entry.material;

@@ -6,6 +6,7 @@
 import { KERNEL_FLOATS, U } from "../../../scene/particleKernelProgram";
 import type { GpuBuffer, GpuDevice } from "../../gpuKernels/webgpu";
 import { BUFFER } from "../../gpuKernels/webgpu";
+import { acquireProgram, type SharedProgram } from "../../gpuKernels/webgl2";
 import { bitonicStages } from "./bitonic";
 
 /** Sorted pairs a draw reads: the padded count, and its layout as a texture (width × height). */
@@ -258,25 +259,6 @@ void main() {
 }
 `;
 
-function program(gl: WebGL2RenderingContext, fs: string): { p: WebGLProgram; error: string | null } {
-  const make = (type: number, src: string) => {
-    const s = gl.createShader(type)!;
-    gl.shaderSource(s, src);
-    gl.compileShader(s);
-    return s;
-  };
-  const vs = make(gl.VERTEX_SHADER, SORT_VERTEX);
-  const f = make(gl.FRAGMENT_SHADER, fs);
-  const p = gl.createProgram()!;
-  gl.attachShader(p, vs);
-  gl.attachShader(p, f);
-  gl.linkProgram(p);
-  const error = gl.getProgramParameter(p, gl.LINK_STATUS) ? null : `${gl.getShaderInfoLog(f) ?? ""}${gl.getProgramInfoLog(p) ?? ""}`;
-  gl.deleteShader(vs);
-  gl.deleteShader(f);
-  return { p, error };
-}
-
 /** Sorts one system's particles with WebGL2 full-screen passes over two RG32F textures (ping-pong). */
 export class WebGl2Sorter {
   readonly layout: SortLayout;
@@ -285,6 +267,7 @@ export class WebGl2Sorter {
   current: WebGLTexture;
   readonly errors: string[] = [];
   private readonly fbos: [WebGLFramebuffer, WebGLFramebuffer];
+  private readonly programs: [SharedProgram, SharedProgram];
   private readonly keys: WebGLProgram;
   private readonly stepProgram: WebGLProgram;
   private readonly stages: [number, number][];
@@ -316,23 +299,24 @@ export class WebGl2Sorter {
     this.textures = [a[0], b[0]];
     this.fbos = [a[1], b[1]];
     this.current = a[0];
-    const k = program(gl, GLSL_KEYS);
-    const s = program(gl, GLSL_STEP);
-    for (const e of [k.error, s.error]) if (e) this.errors.push(e);
-    this.keys = k.p;
-    this.stepProgram = s.p;
+    // Shared with every sorter on the context: compiling and linking blocks the frame.
+    this.programs = [acquireProgram(gl, SORT_VERTEX, GLSL_KEYS), acquireProgram(gl, SORT_VERTEX, GLSL_STEP)];
+    for (const p of this.programs) this.errors.push(...p.errors);
+    const [k, s] = this.programs.map((p) => p.program);
+    this.keys = k;
+    this.stepProgram = s;
     this.vao = gl.createVertexArray()!;
     this.u = {
-      ks0: gl.getUniformLocation(k.p, "ks0"),
-      ks1: gl.getUniformLocation(k.p, "ks1"),
-      kw: gl.getUniformLocation(k.p, "kw"),
-      ksw: gl.getUniformLocation(k.p, "sw"),
-      row: gl.getUniformLocation(k.p, "row"),
-      sizes: gl.getUniformLocation(k.p, "sizes"),
-      pairs: gl.getUniformLocation(s.p, "pairs"),
-      sw: gl.getUniformLocation(s.p, "sw"),
-      k: gl.getUniformLocation(s.p, "k"),
-      j: gl.getUniformLocation(s.p, "j"),
+      ks0: gl.getUniformLocation(k, "ks0"),
+      ks1: gl.getUniformLocation(k, "ks1"),
+      kw: gl.getUniformLocation(k, "kw"),
+      ksw: gl.getUniformLocation(k, "sw"),
+      row: gl.getUniformLocation(k, "row"),
+      sizes: gl.getUniformLocation(k, "sizes"),
+      pairs: gl.getUniformLocation(s, "pairs"),
+      sw: gl.getUniformLocation(s, "sw"),
+      k: gl.getUniformLocation(s, "k"),
+      j: gl.getUniformLocation(s, "j"),
     };
   }
 
@@ -398,8 +382,7 @@ export class WebGl2Sorter {
     const gl = this.gl;
     for (const t of this.textures) gl.deleteTexture(t);
     for (const f of this.fbos) gl.deleteFramebuffer(f);
-    gl.deleteProgram(this.keys);
-    gl.deleteProgram(this.stepProgram);
+    for (const p of this.programs) p.release();
     gl.deleteVertexArray(this.vao);
   }
 }

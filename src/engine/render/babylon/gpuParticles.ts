@@ -524,6 +524,7 @@ class JsBabylonRun implements BabylonRun {
   private uniformTexture: RawTexture | null = null;
   textures(sorted: boolean, trail: boolean): KernelTextures | null {
     this.makePlanes();
+    this.upload();
     const u = this.run.js.uniforms;
     if (!this.uniformTexture) this.uniformTexture = RawTexture.CreateRGBATexture(new Float32Array(u), Math.max(1, u.length / 4), 1, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
     else this.uniformTexture.update(new Float32Array(u));
@@ -554,9 +555,27 @@ class JsBabylonRun implements BabylonRun {
   step(u: Float32Array, lut: Float32Array | null, parent: KernelRun | null): void {
     this.run.step(u, lut, parent instanceof JsBabylonRun ? parent.run : null);
     if (lut) this.lutDirty = true;
-    const s = this.run.js.state;
+    // Uploaded when a draw binds it (`upload`), once however many steps ran: a prewarm steps a whole
+    // loop in one frame, and uploading after each step made a fog cloud's spawn frame hundreds of uploads.
+    this.stale = true;
+  }
+  /** Steps since the last upload: the state the draws read is behind the simulation's. */
+  private stale = false;
+  /** The last upload held no live particle: while none lives, there is nothing new to upload or sort (an idle emitter). */
+  private uploadedEmpty = false;
+  private sortedEmpty = false;
+  /** The latest state into what the draws read (the storage buffers, or the plane textures), if it stepped since. */
+  private upload(): void {
+    if (!this.stale) return;
+    this.stale = false;
+    const empty = this.run.alive === 0;
+    if (empty && this.uploadedEmpty) {
+      this.uniforms = Array.from(this.run.js.uniforms);
+      return; // the draws already read a state with nothing alive (the LUT goes up with the next live one)
+    }
+    this.uploadedEmpty = empty;
     if (this.buffers) {
-      this.buffers.ks.update(s);
+      this.buffers.ks.update(this.run.js.state);
       this.buffers.ku.update(this.run.js.uniforms);
       if (this.lutDirty) this.buffers.kl.update(this.run.js.lut);
     }
@@ -567,6 +586,7 @@ class JsBabylonRun implements BabylonRun {
     this.lutDirty = false;
   }
   bind(mat: ShaderMaterial): void {
+    this.upload();
     if (this.buffers) {
       mat.setStorageBuffer("ks", this.buffers.ks);
       mat.setStorageBuffer("ku", this.buffers.ku);
@@ -580,6 +600,10 @@ class JsBabylonRun implements BabylonRun {
   }
   sort(row: readonly number[]): void {
     const layout = sortLayout(this.kernel.capacity);
+    // Nothing alive: any order draws nothing, so the pairs sorted while it was last empty still do.
+    const empty = this.run.alive === 0;
+    if (empty && this.sortedEmpty && this.sortPairs) return;
+    this.sortedEmpty = empty;
     this.sortPairs ??= new Float32Array(layout.n * 2);
     sortPairsJs(this.run.js.state, this.kernel.capacity, row, this.sortPairs, layout);
     if (this.webgpu) {
@@ -642,6 +666,7 @@ class JsBabylonRun implements BabylonRun {
   }
   clear(): void {
     this.run.clear();
+    this.stale = true;
   }
   dispose(): void {
     this.histBuffer?.dispose();
