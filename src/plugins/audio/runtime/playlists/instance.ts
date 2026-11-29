@@ -30,7 +30,7 @@ import { dbToGain, semitonesToRatio } from "../../../../engine/audio/decibels";
 import type { Attenuation as CurveAttenuation } from "../../../../engine/audio/attenuation/types";
 import { GameBehavior, type Component } from "../../../../engine/core/Component";
 import type { GameObject } from "../../../../engine/core/GameObject";
-import type { MusicEventHandle } from "../../../../engine/audio/musicTypes";
+import type { MusicEventHandle } from "../../../../engine/core/musicEvents";
 import { listenerPoseIn } from "../AudioListener";
 import { CURVE_DRIVEN_ATTENUATION, evalAttenuation, FLAT_SEND_CURVE, LOWPASS_OFF_HZ, type AttenuationAt, type AttenuationCurveSet } from "../core/spatial";
 import { isLabelled, parameterDefault, type ParameterDef } from "../../../../engine/audio/parameters";

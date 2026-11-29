@@ -7,6 +7,7 @@ import { BootstrapError, bootstrapLinks, resolveBootstrap, templateConfig, type 
 import type { AudioSettings } from "../audio/settings";
 import { onAudioConfigured } from "../audio/audioConfigure";
 import { resolveSettings, validateBootstrap, type ProjectSettings, type ProjectSettingsInput } from "../core/settings";
+import "../settingsSections"; // every built-in domain's project.json section (ADR 0509)
 import type { AutoQuality } from "../render/autoQuality";
 import { LinkApplier, type LinkedWorldAction } from "./linkApplier";
 import { bootProject } from "./projectBoot";

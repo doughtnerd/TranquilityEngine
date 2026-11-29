@@ -7,6 +7,7 @@
  * Pure; no plugin, no DOM.
  */
 import { isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
+import { registerSettingsSection } from "../core/settings";
 
 /** Limits of the section, declared once (ADR 0306). */
 export const SUBTITLE_LIMITS = Object.freeze({
@@ -117,3 +118,20 @@ export function subtitleSettingsToJson(s: SubtitleProjectSettings): JsonRecord {
   if (Object.keys(s.speakers).length) out.speakers = Object.fromEntries(Object.entries(s.speakers).map(([id, sp]) => [id, { ...sp }]));
   return out;
 }
+
+declare module "../core/settings" {
+  interface ProjectSettings {
+    /** Subtitles (ADR 0357 §5): player defaults, reading speed, speakers. Omitted: the defaults (`localisation/subtitleSettings.ts`). */
+    subtitles: SubtitleProjectSettings;
+  }
+}
+
+// The `subtitles` runtime section (ADR 0272, 0509), edited by the built-in Subtitles settings section.
+registerSettingsSection({
+  key: "subtitles",
+  owner: "section",
+  parse: (written) => {
+    const { subtitles, problems } = parseSubtitleSettings(written);
+    return { value: subtitles, problems };
+  },
+});

@@ -26,7 +26,7 @@
  */
 
 import { MUSIC_LIMITS, type MusicContainerNode, type SegmentNode } from "./musicFormat";
-import type { GridSpec } from "../../musicTypes";
+import type { GridSpec } from "../../../core/musicEvents";
 import { LenientReader } from "../../../core/lenientRead";
 import { deepEqual } from "../../../core/deepEqual";
 
@@ -44,7 +44,7 @@ export type IfTooLate = (typeof IF_TOO_LATE)[number];
 export const MAX_CONCURRENT_STINGERS = 4;
 /** The fade of a stolen stinger, seconds (5 ms, §2.5). */
 export const STINGER_STEAL_FADE_SECONDS = 0.005;
-/** A grid spec's `every` count, `n` 2..64 (`GridSpec`, `musicTypes.ts`). */
+/** A grid spec's `every` count, `n` 2..64 (`GridSpec`, `core/musicEvents.ts`). */
 export const GRID_EVERY_MIN = 2;
 export const GRID_EVERY_MAX = 64;
 /** Sanity bounds of a fade, in its own unit (not in the spec): amount 0..64 beats or 0..60 s; offset the same, signed. */

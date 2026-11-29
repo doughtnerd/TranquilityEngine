@@ -27,6 +27,7 @@ import type { CurveBy } from "./curveBy";
 import { detectPlatform, type PlatformEnv } from "../core/graphics";
 import { parseParameters, type ParameterDef } from "./parameters";
 import { LenientReader } from "../core/lenientRead";
+import { registerSettingsSection } from "../core/settings";
 import { audioCurve } from "./lenientRead";
 import { BUS_RULES, MAX_BUSES, MAX_CORE_BUS_EFFECTS, busRuleFindings, coreRuns, findingText, type CoreEffectType } from "./busCapability";
 import type { PluginEffectType } from "./effects/types";
@@ -962,3 +963,25 @@ function parseEventKeys(input: Record<string, unknown>, settings: AudioSettings,
   const seed = wholeNumber(input.seed, "audio.seed", 0, 0xffffffff, problems);
   if (seed !== undefined) settings.seed = seed;
 }
+
+declare module "../core/settings" {
+  interface ProjectSettings {
+    /** Audio mixer buses, snapshots, ducking and the backend (ADR 0097, 0098): `audio.json`'s runtime view (ADR 0344), never a `project.json` section. Omitted: Master with Music, SFX, UI and Voice. */
+    audio: AudioSettings;
+  }
+  interface ProjectSettingsInputForms {
+    /** The runtime's audio settings: `audio.json`'s runtime view, which hosts set with `projectWithAudio` (ADR 0344; a `project.json` `audio` section is refused there). Read leniently by `parseAudioSettings`; bad entries are reported, not fatal. */
+    audio: Record<string, unknown>;
+  }
+}
+
+// The runtime's `audio` settings (ADR 0272, 0509). No settings section may own the `project.json` key.
+registerSettingsSection({
+  key: "audio",
+  owner: "reserved",
+  reservedBecause: "the project's audio is audio.json's (ADR 0344).",
+  parse: (written) => {
+    const { settings, problems, warnings } = parseAudioSettings(written);
+    return { value: settings, problems, warnings };
+  },
+});
