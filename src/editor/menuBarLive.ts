@@ -1,4 +1,4 @@
-// The menu bar's live side (ADR 0543): reads the editor's state into a `MenuState` and wires the `MenuActions` to the
+// The menu bar's live side (ADR 0550): reads the editor's state into a `MenuState` and wires the `MenuActions` to the
 // editor's commands; `menuBar.ts` turns them into the menus and `ui/MenuBar.tsx` draws them. Edit's clipboard items use
 // the commands' own rules: the node commands' (`whyNotNodeCommand`) or, when the Assets panel had the focus, the
 // Assets commands' (ADR 0241), the same ones the keyboard shortcuts and the panels' menus apply.

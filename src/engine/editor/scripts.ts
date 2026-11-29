@@ -1,5 +1,5 @@
 /**
- * Loading, unloading and hot-swapping a project's scripts in the editor (ADR 0030, 0080, 0125, 0541): what a load
+ * Loading, unloading and hot-swapping a project's scripts in the editor (ADR 0030, 0080, 0125, 0548): what a load
  * registered, forgetting it again, and moving a running Engine's components to the reloaded classes.
  */
 import type { Component } from "../core/Component";

@@ -1,4 +1,4 @@
-// A graph instance's state machines as the host follows them (ADR 0372, 0542): each machine's current and previous
+// A graph instance's state machines as the host follows them (ADR 0372, 0549): each machine's current and previous
 // state with host-clock seconds in each, from the core's state-entered records. Top machines start in their entry
 // state (the core doesn't report it; the first `flushStarted` does); entering a state restarts the machines nested in
 // it at their entry (D50) and stops those nested in the state left. `stateInfo` is `Animator.state()`.

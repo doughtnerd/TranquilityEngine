@@ -1,4 +1,4 @@
-// One Hierarchy panel's view state and its rules (ADR 0174, 0543): which rows are open, the search, how a click or
+// One Hierarchy panel's view state and its rules (ADR 0174, 0550): which rows are open, the search, how a click or
 // arrow key changes the selection, which rows open because the selection is inside them, and where a drag would drop.
 // `ui/Hierarchy.tsx` turns the open scene into the tree view's rows with these.
 import { computed, signal } from "@preact/signals";

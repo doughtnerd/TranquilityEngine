@@ -1,5 +1,5 @@
 /**
- * One action's phases, frame to frame (ADR 0336, 0337, 0542): its mappings' combined value and trigger state go
+ * One action's phases, frame to frame (ADR 0336, 0337, 0549): its mappings' combined value and trigger state go
  * through the action-level modifiers and the player's accessibility settings (sensitivity, Y inversion, hold to
  * toggle, repeat), then become the frame's phase flags. Knows nothing about devices, players or the ECS.
  */

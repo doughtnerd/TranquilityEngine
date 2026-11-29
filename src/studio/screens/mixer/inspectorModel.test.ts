@@ -3,7 +3,7 @@ import type { AudioProject } from "../../../engine/audio/project/types";
 import { addSendTitle, fedBy, levelDrive, overrideLines, vcasOf } from "./inspectorModel";
 import { mixerFixture } from "./mixerFixture";
 
-describe("the Mixer Inspector's readouts (ADR 0545)", () => {
+describe("the Mixer Inspector's readouts (ADR 0552)", () => {
   it("says which parameters drive a level, with their test values now, and the level they reach, within the fader's range", () => {
     const p = mixerFixture();
     expect(levelDrive(p, "Music", { threat: 1 }, -10)).toEqual({ automated: true, drivers: "threat (now 1)", reaches: "−13.0 dB" });

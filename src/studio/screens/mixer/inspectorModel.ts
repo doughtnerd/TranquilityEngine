@@ -1,4 +1,4 @@
-// What the Mixer's Inspector says (ADR 0344, 0545): the readouts its fields show, worked out from the project here and
+// What the Mixer's Inspector says (ADR 0344, 0552): the readouts its fields show, worked out from the project here and
 // tested directly; `MixerInspector.tsx` and its sections render them.
 import { formatDb } from "../../../engine/audio/dbText";
 import { effectSpec } from "../../../engine/audio/effects/catalogue";

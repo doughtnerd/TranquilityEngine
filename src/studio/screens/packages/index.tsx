@@ -3,7 +3,7 @@
 // a step of `audio.json`'s document history (`applyEdit` over `openMixDocument`); the panels carry `data-asset-document`
 // so Ctrl+Z and the History panel act on it. A package rename also rewrites `AudioPackageLoader` fields in scenes and
 // prefabs, and a profile rename the sidecars choosing it, through the editor's project file edits. The model and the
-// actions that reach past `audio.json` are `packagesScreen.ts` (ADR 0545); these panels render it.
+// actions that reach past `audio.json` are `packagesScreen.ts` (ADR 0552); these panels render it.
 import type { ComponentChildren } from "preact";
 import { status } from "../../../editor/state";
 import { EmptyState } from "../../../editor/widgets/EmptyState";

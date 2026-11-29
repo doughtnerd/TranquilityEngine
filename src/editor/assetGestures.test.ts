@@ -1,4 +1,4 @@
-// The Assets panel's gestures and in-place renames (ADR 0543), through the functions its view calls.
+// The Assets panel's gestures and in-place renames (ADR 0550), through the functions its view calls.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { assetListKey, boxSelect, clickAsset, pressAsset } from "./assetGestures";
 import { renameFolderRow, renameTile } from "./assetPanel";

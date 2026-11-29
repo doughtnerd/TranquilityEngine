@@ -1,4 +1,4 @@
-// The Hierarchy panel (ADR 0026, 0543): the open scene's header, search and node tree, or a running World's live tree.
+// The Hierarchy panel (ADR 0026, 0550): the open scene's header, search and node tree, or a running World's live tree.
 // Its view state and rules are hierarchyView.ts's, its menus hierarchyMenus.ts's; the tree's rows come from the
 // adapters beside it (scene nodes, bones, UI view elements).
 import type { Signal } from "@preact/signals";

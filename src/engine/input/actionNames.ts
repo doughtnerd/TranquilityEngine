@@ -1,5 +1,5 @@
 /**
- * How mappings, triggers and accessibility settings name actions (ADR 0336, 0542): `"set.Id:action"`, or a bare name
+ * How mappings, triggers and accessibility settings name actions (ADR 0336, 0549): `"set.Id:action"`, or a bare name
  * that means the first set, in definition order, with an action of that name. The evaluator, rebinding, prompts and
  * the scripting face all resolve names here.
  */

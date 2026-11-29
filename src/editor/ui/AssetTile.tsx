@@ -1,4 +1,4 @@
-// One entry of the Assets panel's grid or list (ADR 0543): its thumbnail (a slice's part of its image), name or rename
+// One entry of the Assets panel's grid or list (ADR 0550): its thumbnail (a slice's part of its image), name or rename
 // field, kind and size, the slices toggle and the "+" that adds it to the scene. Presses, clicks and the menu go
 // through assetGestures.ts and assetPanel.ts.
 import { useEffect, useRef, useState } from "preact/hooks";

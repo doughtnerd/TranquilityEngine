@@ -1,5 +1,5 @@
 /**
- * @internal How a node's components are numbered by type (ADR 0544): component #n of a type is the nth component on
+ * @internal How a node's components are numbered by type (ADR 0551): component #n of a type is the nth component on
  * the node, in its order, whose class is exactly that type, not a subclass. `getBehaviors(T)[n]` is not the same:
  * it also matches subclasses, so a Boss extends Enemy before an Enemy would be Enemy #0 there. The editor (listing,
  * field writes, component gizmos) and replication (layouts, strings, enabled state, a ghost's components) number

@@ -1,5 +1,5 @@
 // The Hierarchy's open menu (ADR 0022, 0383), drawn as the shared context menu (`PanelMenu`). What the menus hold is
-// `hierarchyMenus.ts` (ADR 0543).
+// `hierarchyMenus.ts` (ADR 0550).
 import { hierarchyMenu } from "../hierarchyMenus";
 import { PanelMenu } from "./PanelMenu";
 

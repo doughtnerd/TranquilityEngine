@@ -1,4 +1,4 @@
-// How the Animator API names a graph's layers and machines (ADR 0372, 0542): 0, undefined and "Base" the base layer,
+// How the Animator API names a graph's layers and machines (ADR 0372, 0549): 0, undefined and "Base" the base layer,
 // n ≥ 1 layer n − 1 of the compiled graph, otherwise a layer's name or a machine node's id.
 import type { AnimatorLayer } from "../../types";
 import type { GraphMeta } from "./asset";

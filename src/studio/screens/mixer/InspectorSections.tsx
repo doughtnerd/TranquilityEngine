@@ -1,4 +1,4 @@
-// The Mixer Inspector's sections (ADR 0344, 0545): a bus's or return's effects (with a snapshot's overrides), sends,
+// The Mixer Inspector's sections (ADR 0344, 0552): a bus's or return's effects (with a snapshot's overrides), sends,
 // ducking rules and the playlists routed through it, each with its header and add button.
 import { useRef, useState } from "preact/hooks";
 import { ContextMenu, type MenuEntry } from "../../../editor/widgets/ContextMenu";

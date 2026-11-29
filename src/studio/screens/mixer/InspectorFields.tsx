@@ -1,4 +1,4 @@
-// The Mixer Inspector's fields (ADR 0344, 0545): name, level (with the automated value it reaches and Automate), mute,
+// The Mixer Inspector's fields (ADR 0344, 0552): name, level (with the automated value it reaches and Automate), mute,
 // voice limit, bed and colour. Each reads the session and commits one undo step of `audio.json`.
 import type { JSX } from "preact";
 import { useEffect, useState } from "preact/hooks";

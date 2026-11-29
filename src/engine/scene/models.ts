@@ -22,6 +22,7 @@ import { Assets, normalizeAssetPath, sidecarValue } from "./Assets";
 import { BUILTIN_MESHES, builtinMeshData, type BuiltinMesh } from "./builtinMeshes";
 import { Mat4 } from "../core/math";
 import { splitSpriteRef, type ImportSettings } from "./importSettings";
+import type { ModelLods } from "./lod/types";
 
 /** @internal True for a model file the engine imports. */
 export const isModelPath = (path: string): boolean => MODEL_EXTENSIONS.test(splitSpriteRef(path).path);
@@ -44,7 +45,7 @@ export interface MeshData {
   readonly uvs2?: Float32Array | null;
   /** r, g, b, a per vertex (linear), when the mesh's material uses vertex colours; null for none. */
   readonly colors?: Float32Array | null;
-  /** Three per triangle; front faces wind so their right-hand normal points inward, as Babylon's left-handed default (ADR 0164). */
+  /** Three per triangle, in the engine's winding (`winding.ts`, ADR 0546): a front face's right-hand normal points inward. */
   readonly indices: Uint32Array;
   /** Index ranges drawn with each surface (`surfaces[materialIndex]`); empty: one surface for all. */
   readonly groups: readonly { start: number; count: number; materialIndex: number }[];
@@ -219,6 +220,8 @@ export interface ModelMesh {
   readonly hidden?: true;
   /** x, y, z, w per vertex (the file's tangents, baked like the normals); absent or null: none. */
   readonly tangents?: Float32Array | null;
+  /** Generated levels, occluder stand-in and bounds (ADR 0542); absent: none generated. */
+  readonly lods?: ModelLods;
 }
 
 /**
@@ -342,6 +345,34 @@ export function loadModel(ref: string): Promise<ModelData> {
  * has no such mesh (warned once).
  */
 export function meshesIfLoaded(ref: string): readonly ModelMesh[] | null {
+  if (lookupDepth > 0) {
+    // In a lookup pass (`beginMeshLookups`): each reference resolves once for the whole pass.
+    let found = lookups.get(ref);
+    if (found === undefined) lookups.set(ref, (found = resolveMeshes(ref)));
+    return found;
+  }
+  return resolveMeshes(ref);
+}
+
+/** Open `beginMeshLookups` calls, and what each reference resolved to since the outermost one. */
+let lookupDepth = 0;
+const lookups = new Map<string, readonly ModelMesh[] | null>();
+
+/**
+ * @internal Start a pass over many renderers (a renderer's sync, the visibility stage's gather): until the matching
+ * `endMeshLookups`, `meshesIfLoaded` resolves each reference once and answers the same for the rest of the pass,
+ * instead of reading the asset sources again for each of thousands of renderers. Passes nest.
+ */
+export function beginMeshLookups(): void {
+  lookupDepth++;
+}
+
+/** @internal End a pass `beginMeshLookups` started; the outermost forgets what it resolved. */
+export function endMeshLookups(): void {
+  if (lookupDepth > 0 && --lookupDepth === 0) lookups.clear();
+}
+
+function resolveMeshes(ref: string): readonly ModelMesh[] | null {
   if (!ref) return [];
   if (ref.startsWith(BUILTIN_PREFIX)) return builtinMeshes(ref);
   const { path, slice } = splitSpriteRef(normalizeAssetPath(ref));

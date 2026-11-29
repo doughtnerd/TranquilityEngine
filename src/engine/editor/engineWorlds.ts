@@ -1,5 +1,5 @@
 /**
- * Play mode's hold on a running Engine (ADR 0032, 0034, 0541): its live Worlds, their views and input focus,
+ * Play mode's hold on a running Engine (ADR 0032, 0034, 0548): its live Worlds, their views and input focus,
  * stepping and redrawing them, and the timing and shader-variant reports the Stats panel and the log show.
  */
 import type { World } from "../core/World";

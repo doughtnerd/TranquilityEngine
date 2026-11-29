@@ -1,5 +1,5 @@
 // The editor's menu bar (File, Edit, Create, Window, Layouts, Help). The items are data (menuBar.ts) read from the
-// editor's live state (menuBarLive.ts, ADR 0543); this draws them with the `.context-menu` look and owns the focus and
+// editor's live state (menuBarLive.ts, ADR 0550); this draws them with the `.context-menu` look and owns the focus and
 // keys of a menu bar.
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";

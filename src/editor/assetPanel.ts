@@ -1,4 +1,4 @@
-// The Assets panel's view state and what its view asks for beyond its commands (ADR 0543): each copy's browsing and
+// The Assets panel's view state and what its view asks for beyond its commands (ADR 0550): each copy's browsing and
 // layout, which copy was used last, which folder a drag would drop into, the right-click menu's layout, renaming in
 // place and the tile's "+". What each command does and when is assetActions.ts's (ADR 0241); the gestures'
 // selection rules are assetGestures.ts's; `ui/Assets.tsx` renders the panel.

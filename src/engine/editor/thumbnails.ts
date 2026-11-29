@@ -1,5 +1,5 @@
 /**
- * The editor's asset previews (ADR 0061, 0505, 0541): the thumbnail renderer, whose scene files are instantiated as
+ * The editor's asset previews (ADR 0061, 0505, 0548): the thumbnail renderer, whose scene files are instantiated as
  * the editor instantiates documents, and the live preview renderers (Babylon.js, ADR 0075, 0081; see
  * render/previewRouting.ts).
  */

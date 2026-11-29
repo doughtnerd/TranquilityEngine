@@ -1,4 +1,4 @@
-// The Assets panel (ADR 0022, 0543): the shell (the folder tree, the path bar, the actions bar) and the grid or list
+// The Assets panel (ADR 0022, 0550): the shell (the folder tree, the path bar, the actions bar) and the grid or list
 // with box selection and its keys. Its view state, menus and renames are assetPanel.ts's, its gestures' rules
 // assetGestures.ts's, its commands assetActions.ts's; a tile is AssetTile.tsx and the folder tree AssetFolderTree.tsx.
 import { useEffect, useRef } from "preact/hooks";

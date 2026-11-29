@@ -346,7 +346,7 @@ describe("a Light flagged sun places the sky's sun (ADR 0539)", () => {
     close(w.sky.sunDirection.toArray(), w.assetSun);
   });
 
-  it("is in the World's frame, turned with the Environment's rotation as the renderer lights with it (ADR 0545)", () => {
+  it("is in the World's frame, turned with the Environment's rotation as the renderer lights with it (ADR 0552)", () => {
     // Flagged: the Environment's rotation doesn't move it off the light (ADR 0539).
     let w = setUp({}, { sun: true }, 40);
     close(w.sky.sunDirection.toArray(), toward(w.node));

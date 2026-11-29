@@ -3,7 +3,7 @@
  * not part of the engine library's type declarations: game code must never import this. The
  * scene editor (`src/editor/`) imports it by path.
  *
- * This file is the folder's one interface; each part owns one job behind it (ADR 0541):
+ * This file is the folder's one interface; each part owns one job behind it (ADR 0548):
  * - `sceneNodes`: listing nodes and components, instantiating documents, structural edits, field writes.
  * - `componentCatalog`: the component types the editor offers to add.
  * - `viewport`: the World's viewport handle, renderer diagnostics, input focus, editor overlays.
@@ -36,7 +36,7 @@ export {
   type NodeInfo,
 } from "./sceneNodes";
 
-/** Component #n of exactly a type on a node, numbered as `listComponents` numbers it (ADR 0544). */
+/** Component #n of exactly a type on a node, numbered as `listComponents` numbers it (ADR 0551). */
 export { componentAt } from "../core/componentNumbering";
 
 export { componentCatalog, isDataComponent, isEditableComponent, type ComponentTypeInfo } from "./componentCatalog";

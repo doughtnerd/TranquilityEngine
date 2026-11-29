@@ -1,5 +1,5 @@
 /**
- * A player's binding table (ADR 0336, 0337, 0542): its active contexts, compiled with the player's profile (removals,
+ * A player's binding table (ADR 0336, 0337, 0549): its active contexts, compiled with the player's profile (removals,
  * additions, overrides), highest priority first, with action-level modifiers and the order actions are evaluated in
  * (an action after every action its mappings' triggers read). Prompts, rebinding and the editor's input tools read the
  * same compiled mappings the evaluator runs.

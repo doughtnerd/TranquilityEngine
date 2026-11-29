@@ -1,5 +1,5 @@
 /**
- * The editor's handle on a World's view (ADR 0022, 0128, 0541): the viewport, the renderer's diagnostics, giving
+ * The editor's handle on a World's view (ADR 0022, 0128, 0548): the viewport, the renderer's diagnostics, giving
  * input back to the World's canvas, and the editor overlays drawn on top, filtered by kind.
  */
 import { World } from "../core/World";

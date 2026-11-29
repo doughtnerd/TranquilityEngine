@@ -74,7 +74,7 @@ function rig() {
   const occluder = wall.addBehavior(AudioOccluder, { material: "glass" });
   engine.step(1 / 60); // the collider joins the physics World
   const view = new View();
-  // ADR 0540: the budget's clock is driven here, not measured: each read advances it by `stepMs` (0: a frozen clock,
+  // ADR 0547: the budget's clock is driven here, not measured: each read advances it by `stepMs` (0: a frozen clock,
   // so no pass overruns and the ray cost stays at its 3.5 µs prior, whatever the machine's load).
   const clock: OcclusionClock & { t: number; stepMs: number } = { t: 0, stepMs: 0, resolutionMs: 0.001, now: () => (clock.t += clock.stepMs) };
   const pass = new OcclusionPass(4, engineOcclusionEnvironment(clock));

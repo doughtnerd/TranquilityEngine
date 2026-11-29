@@ -2,7 +2,7 @@
 // empty space, and a UI view element's menu. What they create is the Create tree (`createMenuTree.ts`: Empty and
 // Camera, then a submenu per category), the same one the menu bar's Create menu draws; when the clipboard items are
 // available is the node commands' rule (`whyNotNodeCommand`), the one the Edit menu shows. `ui/HierarchyMenu.tsx`
-// draws the open menu as the shared context menu (ADR 0543).
+// draws the open menu as the shared context menu (ADR 0550).
 import { signal } from "@preact/signals";
 import { openPrefabFrom } from "./prefabTabs";
 import { deleteSelected } from "./deleteSelection";

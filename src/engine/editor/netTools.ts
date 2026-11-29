@@ -1,5 +1,5 @@
 /**
- * The Network and Worlds panels' view of a running Engine's networking (ADR 0033 §9, 0062, 0541): every networked
+ * The Network and Worlds panels' view of a running Engine's networking (ADR 0033 §9, 0062, 0548): every networked
  * World's connections and counters, simulated link conditions, input streams and thin clients' synthetic input, and
  * the live client-to-server links between the Engine's own Worlds.
  */

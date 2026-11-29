@@ -1,4 +1,4 @@
-// How the Assets panel's gestures change its selection and run its commands (ADR 0543): a press and a click on a
+// How the Assets panel's gestures change its selection and run its commands (ADR 0550): a press and a click on a
 // tile, a box dragged on empty space, and the list's keys. The selection rules are the editor's (`clickSelection`,
 // `combineSelection`, `arrowSelection`); the commands are assetActions.ts's (ADR 0241). `ui/Assets.tsx` reads the
 // DOM (which tiles a box covers, how many columns the grid has) and calls these.

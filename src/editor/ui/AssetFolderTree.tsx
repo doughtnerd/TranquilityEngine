@@ -1,4 +1,4 @@
-// The Assets panel's folder tree (the tree view's folder adapter, ADR 0278, 0543): the project's folders, the one
+// The Assets panel's folder tree (the tree view's folder adapter, ADR 0278, 0550): the project's folders, the one
 // showing selected and the ones holding it open.
 import { runAsset, whyNotAsset, type AssetTarget } from "../assetActions";
 import { folderEntry } from "../assetEntry";

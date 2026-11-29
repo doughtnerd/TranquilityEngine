@@ -7,7 +7,7 @@
 // samples…). Rename and move are the engine's asset operations, so
 // references (playlists, scenes) follow and the file on disk is what changes; deleting a sample moves its file to the
 // project's trash, with Undo on the toast (`sampleTrash.ts`). The actions are `libraryActions.ts` and the tree's rules
-// `sampleLibrary.ts` (ADR 0545); this view renders the tree, its menus and drags, and calls them.
+// `sampleLibrary.ts` (ADR 0552); this view renders the tree, its menus and drags, and calls them.
 import { FOLDER_COLOURS, folderColour, folderColourCss } from "./folderColours";
 import { useRef, useState } from "preact/hooks";
 import { createPortal } from "preact";

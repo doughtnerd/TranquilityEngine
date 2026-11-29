@@ -1,4 +1,4 @@
-// The Samples panel's moves and renames (ADR 0342, 0545), driven through its actions over an in-memory project folder
+// The Samples panel's moves and renames (ADR 0342, 0552), driven through its actions over an in-memory project folder
 // and the Studio's router, as the panel calls them.
 import { beforeEach, describe, expect, it } from "vitest";
 import { folderEntry } from "../../../editor/assetEntry";
@@ -26,7 +26,7 @@ beforeEach(async () => {
   currentProject.value = project;
 });
 
-describe("the Samples panel's moves (ADR 0545)", () => {
+describe("the Samples panel's moves (ADR 0552)", () => {
   it("keeps the open sample open when it moves", async () => {
     openSample("sfx/horn.wav");
     expect(await moveInto(["sfx/horn.wav"], "")).toBe(true);

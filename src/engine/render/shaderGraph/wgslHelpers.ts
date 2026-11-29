@@ -1,5 +1,5 @@
 /**
- * The shader graph's WGSL helper library (ADR 0047, 0544): the functions a node's WGSL may call, by name. A node asks
+ * The shader graph's WGSL helper library (ADR 0047, 0551): the functions a node's WGSL may call, by name. A node asks
  * for one through `EmitContext.helper`; the compiler adds it, with the helpers it needs first, to the stage's
  * declarations. The node library (`nodes.ts`) names helpers; this module holds their text.
  */

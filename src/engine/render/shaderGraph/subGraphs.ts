@@ -1,5 +1,5 @@
 /**
- * Reading a shader sub-graph file (ADR 0048, 0544) through `Assets`, parsed once per version of the file. The node
+ * Reading a shader sub-graph file (ADR 0048, 0551) through `Assets`, parsed once per version of the file. The node
  * library's Sub Graph node and the compiler both read sub-graphs here.
  */
 import { Assets, normalizeAssetPath } from "../../scene/Assets";

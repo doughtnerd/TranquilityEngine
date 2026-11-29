@@ -5,7 +5,7 @@
 // and members. While a snapshot is edited, the level and effect parameters write that snapshot (its overrides are
 // listed with Clear). Explanations live in ⓘ tips (spec §1.3). Every change is one undo step of `audio.json`,
 // labelled "<what> · <bus>".
-// The fields are `InspectorFields.tsx`, the sections `InspectorSections.tsx`, their readouts `inspectorModel.ts` (ADR 0545).
+// The fields are `InspectorFields.tsx`, the sections `InspectorSections.tsx`, their readouts `inspectorModel.ts` (ADR 0552).
 import { InfoTip } from "../../../editor/widgets/InfoTip";
 import { Checkbox } from "../../components/Checkbox";
 import { Icon } from "../../components/Icon";

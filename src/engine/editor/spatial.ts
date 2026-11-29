@@ -1,5 +1,5 @@
 /**
- * Where a node is and what it covers, for editor tools (ADR 0541): local poses under a new parent, local positions
+ * Where a node is and what it covers, for editor tools (ADR 0548): local poses under a new parent, local positions
  * for world points, and the boxes and triangles of what's drawn for a node.
  */
 import { Mat4 } from "../core/math";

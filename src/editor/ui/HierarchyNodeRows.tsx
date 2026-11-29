@@ -1,4 +1,4 @@
-// The Hierarchy's scene node rows (ADR 0278, 0543): the tree view's adapter for the open scene's nodes, prefab
+// The Hierarchy's scene node rows (ADR 0278, 0550): the tree view's adapter for the open scene's nodes, prefab
 // instances' inner nodes included (their edits are overrides), with each row's badge and editor-only hide and lock
 // toggles. A node's bone rows and UI view element rows go under its children (HierarchyBoneRows.tsx,
 // HierarchyElementRows.tsx).

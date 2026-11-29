@@ -1,4 +1,4 @@
-/** The component types the editor offers to add to a node (ADR 0022, 0541). */
+/** The component types the editor offers to add to a node (ADR 0022, 0548). */
 import { getDataComponentDef, listDataComponentIds } from "../core/data";
 import { listComponentIds } from "../core/registry";
 

@@ -1,5 +1,5 @@
 /**
- * Reading controls for one player (ADR 0336, 0337, 0542): the devices paired with the player, what a control reads
+ * Reading controls for one player (ADR 0336, 0337, 0549): the devices paired with the player, what a control reads
  * on them now (+Y up for sticks, the d-pad, deltas, scroll and pen tilt), and what a compiled mapping's source reads
  * (a D-pad's vector, an Axis's -1..1, a chord's control while its modifiers are held), skipping consumed controls.
  * Each read also says which device family gave its value (prompts follow the last one a player used).

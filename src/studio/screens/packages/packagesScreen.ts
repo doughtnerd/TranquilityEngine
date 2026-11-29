@@ -1,4 +1,4 @@
-// The Packages screen's model (ADR 0351 §6, 0545): what every panel reads (the project, `audio.json`'s document and
+// The Packages screen's model (ADR 0351 §6, 0552): what every panel reads (the project, `audio.json`'s document and
 // value, the plan source and dependencies), which report a platform shows, and the actions that reach past
 // `audio.json` (renames that rewrite scenes, prefabs and sidecars; Convert now). The panels in `index.tsx` render
 // this and call these.

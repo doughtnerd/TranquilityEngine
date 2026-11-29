@@ -7,6 +7,8 @@ import { splitSpriteRef, type ImportSettings } from "../scene/importSettings";
 import type { ModelData } from "../scene/models";
 import { fileName, folderOf, resolveRelative } from "../core/projectPath";
 import { finishAnimation } from "./animation";
+import { cachedLods, lodHost, memoryLodCache, type LodHost } from "./lod/cache";
+import { lodSourceOf, meshWithLods } from "./lod/meshLods";
 import { bakeMeshes } from "./bake";
 import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
 import { texturePaths } from "./surfaces";
@@ -141,7 +143,7 @@ async function materialLibraryRoot(text: string, loading: LoadingManager): Promi
 }
 
 /** A model file's data: its baked copy when `useBaked` and one matches `settings`, else the file itself, baked with them. */
-export async function parseModel(path: string, url: string, settings: ImportSettings, useBaked = true): Promise<ModelData> {
+export async function parseModel(path: string, url: string, settings: ImportSettings, useBaked = true, lods: LodHost | null = lodHost()): Promise<ModelData> {
   // A game build's baked copy (ADR 0090), when it was baked with these import settings.
   if (useBaked && Assets.has(path + BAKED_SUFFIX)) {
     try {
@@ -162,7 +164,7 @@ export async function parseModel(path: string, url: string, settings: ImportSett
     if (gltf.ignored.length) warnOnce(`${path}: not imported yet: ${gltf.ignored.join(", ")}.`);
     const data = bakeMeshes(gltf.root, settings, { flipV: true, gltf: gltf.animation, warn: (m) => warnOnce(`${path}: ${m}`) });
     if (!data.meshes.length) warnOnce(`${path} has no meshes.`);
-    return finishAnimation(path, data, settings);
+    return withLods(path, await finishAnimation(path, data, settings), settings, lods);
   }
   const loading = manager(path);
   let root: Object3D;
@@ -194,18 +196,57 @@ export async function parseModel(path: string, url: string, settings: ImportSett
   await loading.settled();
   const data = bakeMeshes(root, settings, { warn: (m) => warnOnce(`${path}: ${m}`) });
   if (!data.meshes.length) warnOnce(`${path} has no meshes.`);
-  return finishAnimation(path, data, settings);
+  return withLods(path, await finishAnimation(path, data, settings), settings, lods);
+}
+
+/**
+ * `data` with each mesh's LOD levels (ADR 0542 §1) when its sidecar asks for them (`lod`), generated through `host`
+ * (cached). Without a host (a game: levels come only from its baked file) the model loads without levels and says so
+ * once. A mesh whose generation fails keeps its own data, with a warning.
+ */
+async function withLods(path: string, data: ModelData, settings: ImportSettings, host: LodHost | null): Promise<ModelData> {
+  const lod = settings.lod;
+  if (!lod) return data;
+  if (!host) {
+    warnOnce(`${path} asks for LOD levels, which only the editor generates and game builds bake; it loads without them.`);
+    return data;
+  }
+  const meshes = await Promise.all(
+    data.meshes.map(async (mesh) => {
+      if (mesh.data.indices.length < 3) return mesh;
+      try {
+        return meshWithLods(mesh, await cachedLods(host, lodSourceOf(mesh), lod, settings.occluder), lod.pixelError);
+      } catch (err) {
+        warnOnce(`${path}: couldn't generate LOD levels for ${mesh.name} (${(err as Error)?.message ?? err}); it draws at full detail.`);
+        return mesh;
+      }
+    }),
+  );
+  return { ...data, meshes };
+}
+
+/** The bake's own LOD host when the editor installed none (the export CLI): generation inline, cached for the session. */
+let inlineLodHost: LodHost | null = null;
+async function bakeLodHost(): Promise<LodHost> {
+  const installed = lodHost();
+  if (installed) return installed;
+  if (!inlineLodHost) {
+    const { generateLods } = await import("./lod/generate");
+    inlineLodHost = { generate: generateLods, cache: memoryLodCache() };
+  }
+  return inlineLodHost;
 }
 
 /**
  * @internal A model file baked for a game build (ADR 0090): loaded from the file itself (never an
  * earlier baked copy) with its import settings, then encoded. `dropped` lists textures that
- * couldn't be kept (neither a project file nor stored in the model).
+ * couldn't be kept (neither a project file nor stored in the model). Its LOD levels (ADR 0542) are
+ * generated here when its sidecar asks for them, so the game only reads them.
  */
 export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; dropped: string[] }> {
   const path = splitSpriteRef(normalizeAssetPath(ref)).path;
   const settings = Assets.importSettings(path);
-  const data = await parseModel(path, Assets.url(path), settings, false);
+  const data = await parseModel(path, Assets.url(path), settings, false, settings.lod ? await bakeLodHost() : null);
   try {
     return encodeBakedModel(data, settings);
   } finally {

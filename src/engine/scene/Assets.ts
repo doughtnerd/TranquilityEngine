@@ -46,9 +46,11 @@ let platformOverride: ImportPlatform | null = null;
  * Under Tauri: "android" on Tauri mobile's Android webview (its user agent names Android, ADR 0351 §1), else "desktop";
  * in a browser: "web".
  */
+let detected: ImportPlatform | null = null;
 const detectPlatform = (): ImportPlatform => {
-  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return "web";
-  return typeof navigator !== "undefined" && /\bAndroid\b/i.test(navigator.userAgent ?? "") ? "android" : "desktop";
+  if (detected) return detected;
+  if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return "web"; // not kept: a test may stub the window later
+  return (detected = typeof navigator !== "undefined" && /\bAndroid\b/i.test(navigator.userAgent ?? "") ? "android" : "desktop");
 };
 
 /**

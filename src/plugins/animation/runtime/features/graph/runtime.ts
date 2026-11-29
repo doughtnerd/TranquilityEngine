@@ -15,7 +15,7 @@
 //   arrived), slot plays finished, interrupted or stopped (their promises), and the core's refusals of graph commands
 //   (`CHANGE_REFUSED` with the index the command named: an unreachable travel, a refused slot play or link).
 //
-// Its parts (ADR 0542): `parameterBlock.ts` (parameter values and their flush into the blackboard), `machineClocks.ts`
+// Its parts (ADR 0549): `parameterBlock.ts` (parameter values and their flush into the blackboard), `machineClocks.ts`
 // (which state each machine is in, the `AnimatorStateChanges` records and `state()`), `slotSections.ts` (the part of
 // a clip a slot play plays) and `graphNames.ts` (layer and machine names). This file keeps the instance's lifecycle,
 // the API's queue and its translation into commands, and the routing of the core's records.

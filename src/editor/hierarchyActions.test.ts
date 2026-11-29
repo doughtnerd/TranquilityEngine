@@ -1,4 +1,4 @@
-// The node commands' availability (ADR 0543): one rule, the commands' own, read by the Edit menu and the Hierarchy's
+// The node commands' availability (ADR 0550): one rule, the commands' own, read by the Edit menu and the Hierarchy's
 // menu alike; and the Hierarchy's row clicks (the one list click rule).
 import { beforeEach, describe, expect, it } from "vitest";
 import { Engine, GameObject, Input } from "../engine";

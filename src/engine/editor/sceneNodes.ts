@@ -1,5 +1,5 @@
 /**
- * The editor's view of a World's nodes and their components (ADR 0026, 0541): listing them, instantiating
+ * The editor's view of a World's nodes and their components (ADR 0026, 0548): listing them, instantiating
  * scene documents in edit mode, and the structural edits and field writes editor commands make.
  */
 import type { Component } from "../core/Component";

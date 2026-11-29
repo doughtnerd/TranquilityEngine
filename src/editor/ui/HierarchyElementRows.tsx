@@ -1,4 +1,4 @@
-// The Hierarchy's UI element rows (ADR 0423 wave C, 0543): the tree view's adapter for the elements a node's UIViews
+// The Hierarchy's UI element rows (ADR 0423 wave C, 0550): the tree view's adapter for the elements a node's UIViews
 // rendered from their Svelte components, and the label that follows one being dragged.
 import { deleteSelected } from "../deleteSelection";
 import { HIERARCHY_TREE, openUIViewElementMenu, uiTreeKey } from "../hierarchyMenus";

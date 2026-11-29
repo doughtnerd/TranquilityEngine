@@ -1,4 +1,4 @@
-// A graph instance's parameter values on the host (ADR 0372, 0542): typed writes by name or index (encoded four words a
+// A graph instance's parameter values on the host (ADR 0372, 0549): typed writes by name or index (encoded four words a
 // parameter, `parameters.ts`), which are dirty, which were ever written (the rest hold the graph's defaults in the
 // core), and the flush into the core: the instance's blackboard row for parameters 0–63, `SET_PARAM` commands after.
 import type { CommandWriter } from "../../core/commands";

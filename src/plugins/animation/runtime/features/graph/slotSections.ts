@@ -1,4 +1,4 @@
-// Which part of its clip a slot play plays (ADR 0372, 0542): the whole clip from a normalized start, clip seconds, or
+// Which part of its clip a slot play plays (ADR 0372, 0549): the whole clip from a normalized start, clip seconds, or
 // a cue's section (`clipCues.ts`), its start moved on by a late start (a replicated or re-simulated play, T33).
 import type { ClipEntry } from "../instances";
 import { readClipCues, sectionRange } from "./clipCues";

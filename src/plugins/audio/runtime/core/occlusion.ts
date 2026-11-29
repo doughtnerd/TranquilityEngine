@@ -126,7 +126,7 @@ export interface OcclusionEnvironment {
 }
 
 /**
- * ADR 0540: the pass's time source (R12). The ray-cost EMA and the overrun rule time the casts and the whole pass with
+ * ADR 0547: the pass's time source (R12). The ray-cost EMA and the overrun rule time the casts and the whole pass with
  * it. The runtime's is `performanceOcclusionClock()`; a host with its own frame clock, or a test, passes another.
  */
 export interface OcclusionClock {

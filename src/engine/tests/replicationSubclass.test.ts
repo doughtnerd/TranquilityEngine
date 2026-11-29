@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameBehavior, GameObject, Replicated, behavior, field, type BootstrapConfig, type LinkConfig } from "../index";
 import { World } from "../core/World";
 
-// ADR 0544: a replicated node whose components include a subclass before its base class
+// ADR 0551: a replicated node whose components include a subclass before its base class
 // (a Boss extends Enemy before an Enemy). Server and client number "the nth component of exactly
 // type T" the same way, so each component's replicated values, strings and enabled state reach
 // the matching component on the ghost, and the ghost keeps the server's components.
@@ -67,7 +67,7 @@ function ghostOf(client: World, node: GameObject): GameObject | null {
   return null;
 }
 
-describe("replicating a subclass beside its base class (ADR 0544)", () => {
+describe("replicating a subclass beside its base class (ADR 0551)", () => {
   it("each component's values, strings and enabled state reach the matching ghost component", async () => {
     const engine = await Engine.create({ headless: true, bootstrap: bootstrap() });
     engines.push(engine);

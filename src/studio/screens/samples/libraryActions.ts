@@ -1,4 +1,4 @@
-// The Samples panel's actions (ADR 0342, 0362, 0545): moving and renaming samples and folders (the engine's asset
+// The Samples panel's actions (ADR 0342, 0362, 0552): moving and renaming samples and folders (the engine's asset
 // operations, then the samples' source versions and folder colours with them, and the open sample followed to its new
 // path), deleting a sample to the project's trash with Undo, deleting a folder by moving what's in it up, copying and
 // duplicating, and a row's meta line. `SamplesPanel.tsx` renders the tree and calls these.

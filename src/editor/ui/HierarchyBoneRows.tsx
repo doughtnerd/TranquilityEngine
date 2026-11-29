@@ -1,4 +1,4 @@
-// The Hierarchy's bone rows (ADR 0373, 0543): the tree view's adapter for the bones plugins list from a node's
+// The Hierarchy's bone rows (ADR 0373, 0550): the tree view's adapter for the bones plugins list from a node's
 // skeleton asset (`registerSkeletonBones`). Read-only: selecting one shows its pose in the Inspector.
 import { pathKey } from "../document";
 import { skeletonBones, type SkeletonBoneRow, type SkeletonBonesContribution } from "../contributions";
