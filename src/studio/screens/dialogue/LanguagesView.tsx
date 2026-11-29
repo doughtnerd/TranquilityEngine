@@ -8,11 +8,11 @@ import { FieldRow, NumberBox, SelectBox } from "../../../editor/ui/PanelFields";
 import type { AudioLocalisation } from "../../../engine/audio/localisation/types";
 import type { AudioProject } from "../../../engine/audio/project/types";
 import { fallbackChain, type LanguageSettings } from "../../../engine/localisation/languages";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import type { EditResult } from "../../../editor/editResult";
 import { Icon } from "../../components/Icon";
 import {
   addLanguage, codesOf, removeLanguage, renameLanguage, setDefault, setLanguageFallback, setProjectFallback, setReference, setShip,
-} from "../../../editor/ui/settings/languageEdits";
+} from "../../../editor/languageEdits";
 import { setLoudness, setMissing, setRoots, setTolerance, type LanguagesAccess } from "./languagesModel";
 import { InlineText } from "./LinesView";
 

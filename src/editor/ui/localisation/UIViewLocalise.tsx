@@ -17,7 +17,7 @@ import { extractToTable, keyMatches, keyPreview, suggestKey, suggestTable, unlin
 import { LocaliseControl } from "./LocaliseControl";
 import { projectStrings } from "./projectStrings";
 import { refreshStudioLock, studioLock } from "./studioLock";
-import { STRINGS_KIND, stringsFormat, type StringsFile } from "./stringsKind";
+import { STRINGS_KIND, stringsFormat, type StringsFile } from "../../stringsKind";
 
 const FIELD_LABEL: Readonly<Record<string, string>> = { text: "Text", placeholder: "Placeholder", title: "Title", alt: "Alt text", "aria-label": "ARIA label", label: "Label", value: "Label (value)" };
 

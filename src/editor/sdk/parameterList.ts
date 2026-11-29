@@ -5,7 +5,7 @@
 // (an event's references; the settings' bus automation). Every edit is a refused-or-next result (ADR 0307).
 import { isLabelled, parameterDefault, parameterRange, type LabelledParameter, type NumericParameter, type ParameterDef } from "../../engine/audio/parameters";
 import { uniqueName } from "../../engine/core/uniqueName";
-import { accept, refuse, type EditResult } from "./editResult";
+import { accept, refuse, type EditResult } from "../editResult";
 import { deepEqual } from "../../engine/core/deepEqual";
 
 export type ParameterKind = "numeric" | "labelled";

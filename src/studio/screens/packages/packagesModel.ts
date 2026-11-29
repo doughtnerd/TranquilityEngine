@@ -12,7 +12,7 @@ import { AUDIO_PROJECT_FILE, type AudioProject } from "../../../engine/audio/pro
 import { isDerivedSamplePath } from "../../../engine/audio/sample/format";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { ProjectFileEdit } from "../../../editor/projectFileEdits";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import type { EditResult } from "../../../editor/editResult";
 import { isAudioPath } from "../../../engine/audio/audioFiles";
 import { isRecord, mapObjects } from "../../jsonObjects";
 import { deepEqual } from "../../../engine/core/deepEqual";

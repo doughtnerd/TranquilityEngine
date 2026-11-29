@@ -3,7 +3,7 @@
 import { signal } from "@preact/signals";
 import { Quaternion } from "../../engine";
 import { NumberInput } from "../widgets/NumberInput";
-import { nextRotationView, rotationAxes, rotationCodec, withRotationAxis, type RotationView } from "./rotationCodec";
+import { nextRotationView, rotationAxes, rotationCodec, withRotationAxis, type RotationView } from "../fields/rotationCodec";
 import "./rotation-field.css";
 
 /** Views a row was switched to with its toggle, by row key; kept while the editor runs. */

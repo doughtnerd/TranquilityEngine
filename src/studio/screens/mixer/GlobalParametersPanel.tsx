@@ -6,7 +6,7 @@
 // The Mixer shows it beside its test values; the Playlists screen offers it in its panel catalog.
 import type { ReadonlySignal } from "@preact/signals";
 import type { AudioProject } from "../../../engine/audio/project/types";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import type { EditResult } from "../../../editor/editResult";
 import { ParameterCards } from "../../../editor/sdk/ParameterCard";
 import { globalParameterList, parameterUsesInMix, renamedParameter } from "./globalParameters";
 

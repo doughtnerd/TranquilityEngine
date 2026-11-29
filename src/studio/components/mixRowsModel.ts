@@ -4,7 +4,7 @@
 import type { MenuEntry } from "../../editor/widgets/ContextMenu";
 import { MIX_LIMITS } from "../../engine/audio/project/format";
 import type { DuckingRule, Send } from "../../engine/audio/project/types";
-import type { EditResult } from "../../editor/sdk/editResult";
+import type { EditResult } from "../../editor/editResult";
 import { formatDb } from "../../engine/audio/dbText";
 import { FADER_MAX_DB, FADER_MIN_DB, snapFaderDb } from "./faderModel";
 

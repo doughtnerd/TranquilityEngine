@@ -8,7 +8,7 @@ import { compareBestMatch } from "../../../../engine/audio/dialogue/decide";
 import {
   argumentName, WILDCARD, type DialogueArgument, type DialogueAsset, type DialogueEvent, type DialogueLine, type DialoguePath,
 } from "../../../../engine/audio/dialogue/types";
-import type { EditResult } from "../../../../editor/sdk/editResult";
+import type { EditResult } from "../../../../editor/editResult";
 import { UNDERSCORED, uniqueName, type Numbering } from "../../../../engine/core/uniqueName";
 
 /** A dialogue file and where it is. */

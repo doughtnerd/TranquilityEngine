@@ -7,7 +7,7 @@ import { allowedAt, clampEffectParam, defaultEffect, effectParamSpec, effectSpec
 import type { Effect, EffectLevel, EffectType } from "../../engine/audio/effects/types";
 import { formatBytes } from "../../engine/core/byteSize";
 import { NUMBERED, uniqueName } from "../../engine/core/uniqueName";
-import type { EditResult } from "../../editor/sdk/editResult";
+import type { EditResult } from "../../editor/editResult";
 import type { AudioPluginDebug, AudioPluginFaultReason } from "../../plugins/audio/runtime/debugTypes";
 import { formatParam } from "./parameterRowModel";
 

@@ -22,7 +22,8 @@ import { AUDIO_PROJECT_FILE, type AudioProject } from "../../../engine/audio/pro
 import { fallbackChain, languagesToJson, type LanguageSettings } from "../../../engine/localisation/languages";
 import { stringsPathKind } from "../../../engine/localisation/strings/format";
 import { isTauri } from "../../../engine/platform/FileSystem";
-import { applyEdit, type EditResult } from "../../../editor/sdk/editResult";
+import { applyEdit } from "../../../editor/sdk/editResult";
+import { type EditResult } from "../../../editor/editResult";
 import type { StudioPanel } from "../../shell/studioPanels";
 import { audioHost, openRoute } from "../../shell/studioServices";
 import { openMixDocument } from "../mixer/mixerDocument";

@@ -12,10 +12,10 @@
 import {
   languagesToJson, parseLanguages, type LanguageSettings, type TextDirection, type VoiceMode,
 } from "../../../engine/localisation/languages";
-import * as edits from "./languageEdits";
+import * as edits from "../../languageEdits";
 import type { SettingsDraft, SettingsProblem } from "../../projectSettingsModel";
 import { settingsSection } from "../../settingsSection";
-import { mapEdit, type EditResult } from "../../sdk/editResult";
+import { mapEdit, type EditResult } from "../../editResult";
 
 /** The `languages` key of the draft: read leniently (English only when absent), written minimal. */
 export const languagesSettings = settingsSection<LanguageSettings>({
