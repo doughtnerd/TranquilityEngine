@@ -16,7 +16,7 @@ import { selectAssets } from "./inspectorTarget";
 import { categorise, OTHER_CATEGORY, type CategorisedEntry } from "./menuCategories";
 import { newScript } from "./newScript";
 import type { EditorProject } from "./projects";
-import { assetActions, type AssetActionTarget } from "./sdk/contributions";
+import { assetActions, type AssetActionTarget } from "./contributions";
 import { currentProject, status } from "./state";
 import { whyNotEdit } from "./editGate";
 

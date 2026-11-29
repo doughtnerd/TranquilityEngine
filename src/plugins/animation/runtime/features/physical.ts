@@ -22,7 +22,6 @@ import { STATUS_OK } from "../wasm/wire/core";
 import {
   BODY_IN,
   BODY_SIMULATED,
-  BONE_BODY,
   DRIVE_BODY,
   DRIVE_OUT,
   DRIVE_ROOT,
@@ -30,8 +29,6 @@ import {
   FACING_DOWN,
   FACING_UP,
   NONE,
-  RAGDOLL_BONE,
-  RAGDOLL_INFO,
   ROW_CONTROL,
   ROW_DRIVES,
   ROW_FACING,
@@ -50,11 +47,10 @@ import type {
 import { animatorRuntime } from "./instances";
 import { loadSkeletonBytes } from "./clipSources";
 import { graphMeta } from "./graph/runtime";
+import { decodeRagdollDescription, encodeRagdollDescription } from "./physical/description";
 
 /** Physics rows the page's core keeps (ragdolls attached at once over every World). */
 const PHYSICS_ROWS = 64;
-
-const FRONT_AXES = ["+x", "-x", "+y", "-y", "+z", "-z"] as const;
 
 /** Cores whose rows are sized. */
 const configured = new WeakSet<AnimationCore>();
@@ -77,58 +73,6 @@ function warnOnce(key: string, message: string): void {
   if (warned.has(key)) return;
   warned.add(key);
   console.warn(message);
-}
-
-/** A description as the wire's `RAGDOLL_INFO` + `RAGDOLL_BONE` records. */
-function encodeDescription(d: RagdollDescription): Uint8Array {
-  const n = d.bones.length;
-  const bytes = new Uint8Array(RAGDOLL_INFO.stride + n * RAGDOLL_BONE.stride);
-  const view = new DataView(bytes.buffer);
-  putRecord(view, 0, RAGDOLL_INFO, { boneCount: n, pelvis: d.pelvis === undefined || d.pelvis < 0 ? NONE : d.pelvis, front: Math.max(0, FRONT_AXES.indexOf(d.front)) });
-  d.bones.forEach((b, i) => {
-    const f = b.jointFrame;
-    putRecord(view, RAGDOLL_INFO.stride + i * RAGDOLL_BONE.stride, RAGDOLL_BONE, {
-      flags: b.body ? BONE_BODY : 0,
-      frameX: f.x,
-      frameY: f.y,
-      frameZ: f.z,
-      frameW: f.w,
-      swingY: b.swing.y,
-      swingZ: b.swing.z,
-      twistMin: b.twist.min,
-      twistMax: b.twist.max,
-      stiffness: b.stiffness,
-      damping: b.damping,
-      maxForce: b.maxForce,
-      strength: b.strength,
-      pin: b.pin,
-    });
-  });
-  return bytes;
-}
-
-/** The wire's description records as a description, or null when they don't parse. */
-function decodeDescription(bytes: Uint8Array): RagdollDescription | null {
-  if (bytes.length < RAGDOLL_INFO.stride) return null;
-  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  const info = getRecord(view, 0, RAGDOLL_INFO);
-  if (bytes.length !== RAGDOLL_INFO.stride + info.boneCount * RAGDOLL_BONE.stride) return null;
-  const bones = [];
-  for (let i = 0; i < info.boneCount; i++) {
-    const b = getRecord(view, RAGDOLL_INFO.stride + i * RAGDOLL_BONE.stride, RAGDOLL_BONE);
-    bones.push({
-      body: (b.flags & BONE_BODY) !== 0,
-      jointFrame: new Quaternion(b.frameX, b.frameY, b.frameZ, b.frameW),
-      swing: { y: b.swingY, z: b.swingZ },
-      twist: { min: b.twistMin, max: b.twistMax },
-      stiffness: b.stiffness,
-      damping: b.damping,
-      maxForce: b.maxForce,
-      strength: b.strength,
-      pin: b.pin,
-    });
-  }
-  return { bones, pelvis: info.pelvis === NONE ? undefined : info.pelvis, front: FRONT_AXES[info.front] ?? "+z" };
 }
 
 /** The Base machine's state `name` (the get-up states), or `NONE`. */
@@ -209,7 +153,7 @@ const source: PhysicalAnimationSource = {
       warnOnce(`build:${s.path}`, `[myco] ${animator.node.name}: the animation core couldn't build a ragdoll for "${s.path}" (status ${ns.core.lastStatus()}).`);
       return null;
     }
-    return decodeDescription(out);
+    return decodeRagdollDescription(out);
   },
 
   attach(animator: Animator, ragdoll: RagdollDescription): boolean {
@@ -227,7 +171,7 @@ const source: PhysicalAnimationSource = {
       if (core.physicsConfigure(PHYSICS_ROWS) !== STATUS_OK) return false;
       configured.add(core);
     }
-    const bytes = encodeDescription(ragdoll);
+    const bytes = encodeRagdollDescription(ragdoll);
     const handle = ns.acquire(`ragdoll\u0000${s.path}\u0000${bytes.length}:${fnv1aHex(bytes)}`, "ragdoll", () => ({ kind: "ragdoll", skeleton: s.handle, bytes }));
     if (!handle) {
       warnOnce(`refused:${animator.node.name}:${fnv1aHex(bytes)}`, `[myco] ${animator.node.name}: the animation core refused its ragdoll (status ${core.lastStatus()}): every body bone needs finite limits in range, non-negative drives and a pin in [0, 1].`);

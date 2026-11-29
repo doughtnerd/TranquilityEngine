@@ -8,7 +8,7 @@ import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { InfoTip } from "../../../editor/widgets/InfoTip";
 import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { gainToDb } from "../../../plugins/audio/editor/dbScale";
-import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/format";
+import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/reader";
 import type { ScreenId } from "../../shell/screens";
 import { CURSOR_KEYS_HINT } from "./cursorKeys";
 import { breakdownText, reasonsText, type BusReadout } from "./cursorReadout";

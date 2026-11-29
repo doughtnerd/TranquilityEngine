@@ -50,7 +50,7 @@ import { joinPath, type EditorProject } from "../projects";
 import { currentProject, docVersion, openScene, sceneCamera, scriptsVersion, selection, status } from "../state";
 import { TileThumbnail } from "../assetPreview";
 import { PanelMenu } from "./PanelMenu";
-import type { MenuEntry } from "../menuBar";
+import type { MenuEntry } from "../menuEntry";
 import { RenameField } from "../widgets/RenameField";
 import { TreeView, type TreeRow } from "../widgets/TreeView";
 import { studioAssetItems } from "../studioLaunch";

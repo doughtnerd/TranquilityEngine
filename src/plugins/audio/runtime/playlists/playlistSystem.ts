@@ -12,7 +12,6 @@ import { gateTrigger, STEAL_FADE_SECONDS, type GateCandidate } from "../../../..
 import { newPickState, type PickState } from "../../../../engine/audio/playlist/picks";
 import { isLabelled, type ParameterDef } from "../../../../engine/audio/parameters";
 import type { Vec3Like } from "../../../../engine/core/math";
-import { listenerPoseIn } from "../AudioListener";
 import { audioEventRefusal, isAudioEventPath } from "../../../../engine/audio/retiredAudioEvent";
 import { isPlaylistPath } from "../../../../engine/audio/playlist/format";
 import { isGeneratorPath } from "../../../../engine/audio/generators/format";
@@ -21,7 +20,9 @@ import { taps } from "../mix/profileTaps";
 import { NULL_PROFILE_SINK } from "../mix/profileSink";
 import { playCause } from "./cause";
 import { generatorPlaylist, loadPlaylist, samplePlaylist } from "./loader";
-import { PlaylistInstance, type InstanceSystem, type PlaylistOptions, type StingerOutcome } from "./instance";
+import { PlaylistInstance, type InstanceSystem, type PlaylistOptions } from "./instance";
+import type { StingerOutcome } from "./instanceStingers";
+import { listenerPosition } from "./instanceSpatial";
 import { musicRowOf } from "./musicRows";
 import type { PlaylistAsset } from "../../../../engine/audio/playlist/types";
 import { watchCaption } from "../localisation/captions";
@@ -365,12 +366,6 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     }
     this.holding.length = w;
   }
-}
-
-/** The listener's position in the World of key `world` (ADR 0462), or null. */
-function listenerPosition(world: number): Vec3Like | null {
-  const w = playlistHost().worldOf(world);
-  return w ? listenerPoseIn(w)?.position ?? null : null;
 }
 
 /** Distance from `p` to the listener; 0 for a flat instance or with no listener. */

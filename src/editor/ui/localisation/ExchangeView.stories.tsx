@@ -5,8 +5,8 @@ import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useState } from "preact/hooks";
 import { expect, userEvent, within } from "storybook/test";
 import type { ImportPreview } from "../../../engine/localisation/exchange/importPreview";
-import { exportFiles, importPreviewOf } from "./exchangeModel";
-import { ExchangeView, type ExportChoice } from "./ExchangeView";
+import { exportFiles, importPreviewOf, type ExportChoice } from "./exchangeModel";
+import { ExchangeView } from "./ExchangeView";
 import { fixtureProject } from "./localisationFixture";
 
 const meta: Meta = { title: "Editor/Localisation/Exchange" };

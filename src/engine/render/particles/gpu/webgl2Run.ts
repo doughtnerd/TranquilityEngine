@@ -3,7 +3,7 @@
 // one fragment per particle slot, writing the four state vec4s to four RGBA32F render targets; two sets
 // of textures swap every frame. Renderer-neutral: it takes a raw WebGL2 context. The caller restores
 // its own GL state after `step` (the Babylon backend calls `engine.wipeCaches(true)`).
-import { KERNEL_FLOATS, LUT_SAMPLES, U, type KernelSystem } from "../../../scene/particleKernel";
+import { KERNEL_FLOATS, LUT_SAMPLES, U, type KernelSystem } from "../../../scene/particleKernelProgram";
 import { GRID_WIDTH, PingPong, gridLayout } from "../../gpuKernels/layout";
 import { GlKernel, clearFloatTargets, createFloatTargets, deleteFloatTargets, floatTexture, readFloatTarget, supportsFloatTargets, writeFloatTexture, type FloatTargets } from "../../gpuKernels/webgl2";
 import type { KernelRun } from "./kernelEffect";

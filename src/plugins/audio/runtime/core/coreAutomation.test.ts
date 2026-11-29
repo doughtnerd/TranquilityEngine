@@ -6,9 +6,11 @@ import type { Curve } from "../../../../engine/core/curve";
 import { AutoTarget, MAX_BUS_BINDINGS, TimeParam, timeParam, type Binding } from "../automation";
 import { AUTO_TARGET_FX, AUTO_TARGET_LOG, AUTO_TARGET_PARAM_SHIFT, AUTO_TARGET_SEND, AUTO_TARGET_SLOT_SHIFT, Kind, Op, readEnvelope, readRecordHead } from "../wire.generated";
 import type { AudioVoice } from "../backend";
-import { CommandWriter, CORE_CURVE_KEYS, AUTOMATION_GLOBAL, AUTOMATION_TIME } from "./commandWriter";
+import { CommandWriter, AUTOMATION_GLOBAL, AUTOMATION_TIME } from "./commandWriter";
+import { CORE_CURVE_KEYS } from "./curvesRecord";
 import { BufferPool } from "./bufferPool";
-import { CoreAutomation, wrapPosition, type CoreAutomationDeps } from "./coreAutomation";
+import { CoreAutomation, type CoreAutomationDeps } from "./coreAutomation";
+import { wrapPosition } from "./loopRegions";
 import { ReplayBuilder } from "./replay";
 import { Selection } from "./selection";
 import { VoiceFlag, VoiceState, VoiceTable } from "./voiceTable";
@@ -388,6 +390,21 @@ describe("CoreAutomation: bulk uploads and the mirror's replay", () => {
     expect(tail).toEqual([Op.PARAM, Op.PARAM, Op.BUS_AUTOMATE, Op.AUTOMATE, Op.SET_LOOP]);
     // Every curve comes before the first binding.
     expect(ops.lastIndexOf(Op.CURVES)).toBeLessThan(ops.indexOf(Op.PARAM));
+    expect(auto.counts.pending).toBe(0);
+  });
+
+  it("counts a bus binding's resync at BUS_AUTOMATE's size (8 B a binding), so one that fits the frame's budget goes (ADR 0525)", () => {
+    const { auto, calls } = rig();
+    // 26 full curves (1,816 B each with the record) and one of 62 keys (1,760 B) leave 176 B of the 48 KB budget: room
+    // for a 16-binding BUS_AUTOMATE (144 B), not for the 208 B it was counted as at AUTOMATE's 12 B a binding.
+    for (let id = 0; id < 26; id++) auto.defineCurve(id, fullCurve(id));
+    auto.defineCurve(26, Array.from({ length: 62 }, (_, k) => [k, k / 100] as const));
+    auto.bindBus("SFX", [vol(0, 0, true)]);
+    calls.length = 0;
+    auto.afterReset();
+    auto.beginFrame();
+    expect(calls.filter((c) => c[0] === "curves")).toHaveLength(27);
+    expect(calls.filter((c) => c[0] === "busAutomate")).toEqual([["busAutomate", 1, [{ param: AUTOMATION_GLOBAL | 0, curve: 0, target: AutoTarget.Volume }]]]);
     expect(auto.counts.pending).toBe(0);
   });
 });

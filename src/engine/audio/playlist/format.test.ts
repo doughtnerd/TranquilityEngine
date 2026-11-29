@@ -388,3 +388,29 @@ describe("second-input curves (ADR 0362 §5)", () => {
     expect(problems.join("\n")).toMatch(/curves\.gain\.by\.mode.*keyed on time/);
   });
 });
+
+describe("local parameters through write and parse", () => {
+  it("keep a true / false or text parameter's type (it was dropped, so a text parameter's empty label was lost and its default changed)", () => {
+    const raw = {
+      format: "myco.playlist@1", type: "queue",
+      parameters: [
+        { name: "Speed", min: 0, max: 10, default: 2, seekSpeed: 1 },
+        { name: "Area", labels: ["in", "out"], default: "out" },
+        { name: "Wet", type: "bool", default: true },
+        { name: "Who", type: "text", labels: ["", "Ana"], default: "" },
+      ],
+    };
+    const first = parsePlaylist(raw);
+    expect(first.problems).toEqual([]);
+    const json = playlistToJson(first.playlist);
+    expect(json.parameters).toEqual([
+      { name: "Speed", min: 0, max: 10, default: 2, seekSpeed: 1 },
+      { name: "Area", labels: ["in", "out"], default: "out" },
+      { name: "Wet", labels: ["false", "true"], default: "true", type: "bool" },
+      { name: "Who", labels: ["", "Ana"], default: "", type: "text" },
+    ]);
+    const again = parsePlaylist(json);
+    expect(again.problems).toEqual([]);
+    expect(again.playlist).toEqual(first.playlist);
+  });
+});

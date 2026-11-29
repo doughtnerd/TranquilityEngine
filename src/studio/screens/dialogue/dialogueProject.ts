@@ -7,7 +7,7 @@
 import { formatJson } from "../../../engine/core/jsonText";
 import { openAssetDocument, readAsset, type AssetDocument } from "../../../editor/assetDocuments";
 import type { EditorProject } from "../../../editor/projects";
-import { assetKinds, type AssetFormat } from "../../../editor/sdk/contributions";
+import { assetKinds, type AssetFormat } from "../../../editor/contributions";
 import { emptyDialogue, formatDialogue, isDialoguePath, parseDialogue } from "../../../engine/audio/dialogue/format";
 import type { DialogueAsset } from "../../../engine/audio/dialogue/types";
 import { DEFAULT_CAPTIONS_TABLE, defaultAudioLocalisation } from "../../../engine/audio/localisation/format";
@@ -19,7 +19,7 @@ import { emptyStringTable, formatStringTable, parseStringTable, stringsPathKind,
 import { emptyTranslation, formatTranslation, parseTranslation, type TranslationFile } from "../../../engine/localisation/strings/translation";
 import { parseSubtitleSettings } from "../../../engine/localisation/subtitleSettings";
 import { sidecarPath, type ImportSettings } from "../../../engine/scene/importSettings";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import type { EditResult } from "../../../editor/editResult";
 import { applyEdit } from "../../../editor/sdk/editResult";
 import { openMixDocument } from "../mixer/mixerDocument";
 import { lengthOf, registerSampleKinds, SIDECAR_KIND } from "../samples/sampleSession";

@@ -22,7 +22,7 @@
 import { bytesToHex } from "../../../../engine/core/hash";
 import { createLoopbackHost, LOOPBACK_PRESET } from "../testing";
 import { Kind, readClipBegin, readClipChunk } from "../wire.generated";
-import { clipSampleBytes } from "../worklet/coreMemory";
+import { clipSampleBytes } from "../core/clipBytes";
 import { peekKind, peekMessageBytes } from "../wireEnvelope";
 import { concat, fromHex, LoopbackWire, type Replay } from "./replay";
 

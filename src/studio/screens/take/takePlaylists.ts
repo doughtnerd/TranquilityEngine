@@ -4,7 +4,7 @@
 // pitch, low-pass on engine"), and the property cards: each property's authored value beside its live value, the
 // game's values at the playhead put through the playlist's own curves (instance automation, entries' voice curves),
 // with the mapping ("← Speed · −3 to +7 st · ease-in"). Pure.
-import { EFFECT_CATALOGUE, isBuiltinEffectType } from "../../../engine/audio/effects/catalogue";
+import { effectSpec } from "../../../engine/audio/effects/catalogue";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import type { CurveInput, Entry, PlaylistBody, VoiceCurveTarget } from "../../../engine/audio/playlist/types";
 import { evalCurve, type Curve } from "../../../engine/core/curve";
@@ -75,7 +75,7 @@ function targetWord(target: string, body: PlaylistBody): string {
   if (target.startsWith("fx:")) {
     const [, id, param] = target.split(":");
     const fx = body.effects.find((f) => f.id === id);
-    const spec = fx && isBuiltinEffectType(fx.type) ? EFFECT_CATALOGUE[fx.type] : null;
+    const spec = fx ? effectSpec(fx.type) : null;
     return `${spec?.label.toLowerCase() ?? fx?.type ?? "effect"} ${spec?.params.find((p) => p.name === param)?.label.toLowerCase() ?? param}`;
   }
   if (target.startsWith("gen:")) return target.slice(4);
@@ -229,7 +229,7 @@ export function propertyCards(body: PlaylistBody, valueOf: (parameter: string) =
     if (a.target.startsWith("fx:")) {
       const [, id, param] = a.target.split(":");
       const fx = body.effects.find((f) => f.id === id);
-      const spec = fx && isBuiltinEffectType(fx.type) ? EFFECT_CATALOGUE[fx.type] : null;
+      const spec = fx ? effectSpec(fx.type) : null;
       const ps = spec?.params.find((p) => p.name === param);
       const authored = fx?.params[param!] ?? ps?.default ?? 0;
       const label = `${spec?.label ?? fx?.type ?? "Effect"} ${ps?.label.toLowerCase() ?? param}`;

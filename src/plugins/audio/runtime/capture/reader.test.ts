@@ -3,10 +3,9 @@
 // structural corruption. The full fuzz and bombs are format.fuzz.test.ts (L-Rc1a).
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
-import {
-  CAPTURE_FLAG_COMPRESSED, CAPTURE_HEADER_BYTES, CAPTURE_RECORD_HEAD_BYTES, CaptureError, RecordType, assembleCapture,
-  encodeRecords, readCaptureHeader, type CaptureErrorCode,
-} from "./format";
+import { CaptureError, type CaptureErrorCode } from "./captureError";
+import { assembleCapture, encodeRecords } from "./assemble";
+import { CAPTURE_FLAG_COMPRESSED, CAPTURE_HEADER_BYTES, CAPTURE_RECORD_HEAD_BYTES, RecordType, readCaptureHeader } from "./format";
 import { RecordTable, decodeRecordAt, openCapture, openLiveCapture, recordSeconds, type ReaderOptions } from "./reader";
 import { SAMPLE_HEADER, SAMPLE_META, sampleCapture, sampleRecords, statusBytes } from "./testSupport";
 

@@ -70,7 +70,7 @@
  * registers its codec with `registerImportSection`. A section whose kind hasn't registered is kept as written.
  */
 import { normalizeAssetPath } from "./assetPath";
-import { checkFormat } from "./formatHeader";
+import { checkFormat } from "../core/formatHeader";
 import { deepEqual } from "../core/deepEqual";
 import { formatJson } from "../core/jsonText";
 

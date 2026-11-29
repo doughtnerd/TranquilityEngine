@@ -16,7 +16,7 @@ import { openPrefabFrom } from "../prefabTabs";
 import { ancestorKeys, rangeBetween } from "../selectionModel";
 import { combineSelection } from "../selectMode";
 import { inspectorTarget, select, selectBone, selectUIElement, showSceneSettings } from "../inspectorTarget";
-import { skeletonBones, type SkeletonBoneRow, type SkeletonBonesContribution } from "../sdk/contributions";
+import { skeletonBones, type SkeletonBoneRow, type SkeletonBonesContribution } from "../contributions";
 import { docVersion, isSelected, openScene, selectedKeys, selectedUIElement, type OpenScene } from "../state";
 import { HIERARCHY_TREE, HierarchyMenu, openCreateMenu, openHierarchyMenu, openUIViewElementMenu, uiTreeKey } from "./HierarchyMenu";
 import { resolveUIViewElement, selectedUIViewRef, uiViewVersion, viewRowAncestry, viewRows, watchUIViews, whyViewOnly, type UIViewRow, type UIViewRows } from "../uiViews";

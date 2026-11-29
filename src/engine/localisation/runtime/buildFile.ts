@@ -11,7 +11,7 @@
  * The reader here is what the player loads with (`BuildStrings`); the writer and `game.json`'s `localisation` section
  * are what the export (0356 T8) writes. Parsed leniently (never throws). Pure; no plugin, no DOM.
  */
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import { canonicalLanguageCode, defaultDirection, fallbackChain, languageOf, type LanguageSettings, type TextDirection } from "../languages";
 import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { parseMessage } from "../message/parse";

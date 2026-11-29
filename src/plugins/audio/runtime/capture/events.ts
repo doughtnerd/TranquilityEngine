@@ -30,15 +30,18 @@
 // `CaptureEvent` by name (`NO_NAME` as null, `busRef` as slot and generation, the parameter's f32 bits as a number, the
 // reason code as the sink's word, `reasons.ts`), so the arg layouts above are known here and nowhere else. The reader hands
 // the Profiler only typed events.
+import { utf8PrefixString } from "../../../../engine/core/byteCursor";
 import type {
   ProfileCause, ProfileEpochReason, ProfileGapReason, ProfileLoudnessControl, ProfileLoudnessState, ProfilePackageEvent, ProfilePick, ProfilePluginFault, ProfileQueuedReason, ProfileRealReason,
   ProfileRefusedReason, ProfileSink, ProfileStealReason, ProfileStopReason, ProfileVirtualReason,
 } from "../mix/profileSink";
 import { encodeMixOp } from "../../../../engine/audio/mixOpCodec";
 import { OP_CLASS_CODES, type MixOp, type OpClass } from "../../../../engine/audio/mixOps";
+import { NO_NAME } from "./keyframeLayout";
 import {
-  CAPTURE_MAX_NAMES, CAPTURE_NAME_MAX_BYTES, EpochReason, EventKind, GapReason, NAME_TABLES, NO_NAME, RECORD_FLAG_DEFERRED, RecordType,
-  MixOpOrigin, cutUtf8, encodeEvent, encodeMixOpRecord, encodeNames, eventBytes, mixOpBytes, namesBytes, type EventPayload, type NameTable,
+  CAPTURE_MAX_NAMES, CAPTURE_NAME_MAX_BYTES, EpochReason, EventKind, GapReason, NAME_TABLES, RECORD_FLAG_DEFERRED, RecordType,
+  MixOpOrigin, encodeEvent, encodeMixOpRecord, encodeNames, eventBytes, mixOpBytes, namesBytes, type EventPayload,
+  type NameTable,
 } from "./format";
 import type { EpochPayload } from "./format";
 import type { RecorderRing } from "./ring";
@@ -63,7 +66,7 @@ export interface EventSinkRecorder {
   marker(text: string, frame: number): void;
 }
 
-/** The id an absent name or instance carries (`null` instance, `null` bus or `from`, a name the ring couldn't take); `format.ts` declares it, beside the KEYFRAME rows that use it too. */
+/** The id an absent name or instance carries (`null` instance, `null` bus or `from`, a name the ring couldn't take); `keyframeLayout.ts` declares it, beside the KEYFRAME rows that use it too. */
 export { NO_NAME };
 
 /** ADR 0348: a pick's `type` arg, the playlist type's index here. */
@@ -81,7 +84,8 @@ const PLUGIN_FAULT_OF: readonly (ProfilePluginFault | null)[] = [null, "trap", "
 /** busRamp `lane` arg: the lane's index in the KEYFRAME bus row's lane order; `NO_NAME` for a lane this build doesn't know. */
 export const BUS_RAMP_LANES: Readonly<Record<string, number>> = { authored: 0, runtime: 1, snapshot: 2, monitor: 3, dip: 4, duck: 5, automation: 6 };
 
-const TABLE: Readonly<Record<NameTable, number>> = { clips: 0, buses: 1, events: 2, parameters: 3, snapshots: 4, targets: 5 };
+/** Each name table's NAMES `table` code: its index in `NAME_TABLES`. */
+const TABLE = Object.fromEntries(NAME_TABLES.map((t, i) => [t, i])) as Readonly<Record<NameTable, number>>;
 const T_CLIP = TABLE.clips, T_BUS = TABLE.buses, T_EVENT = TABLE.events, T_PARAM = TABLE.parameters, T_SNAPSHOT = TABLE.snapshots;
 
 /** Options of `createEventSink`. */
@@ -155,7 +159,7 @@ export class EventSink implements ProfileSink {
     if (known !== undefined) return known;
     const id = this.nextId[table]!;
     if (id >= CAPTURE_MAX_NAMES) return NO_NAME;
-    const text = cutUtf8(name, CAPTURE_NAME_MAX_BYTES);
+    const text = utf8PrefixString(name, CAPTURE_NAME_MAX_BYTES);
     const p = { table, id, name: text };
     const off = this.recorder.record(RecordType.NAMES, this.recorder.newestStatusFrame, namesBytes(p));
     if (off < 0) return NO_NAME;
@@ -182,7 +186,7 @@ export class EventSink implements ProfileSink {
   busName(slot: number, name: string): void {
     const map = this.ids[T_BUS]!;
     if (map.get(name) === slot) return;
-    const p = { table: T_BUS, id: slot, name: cutUtf8(name, CAPTURE_NAME_MAX_BYTES) };
+    const p = { table: T_BUS, id: slot, name: utf8PrefixString(name, CAPTURE_NAME_MAX_BYTES) };
     const off = this.recorder.record(RecordType.NAMES, this.recorder.newestStatusFrame, namesBytes(p));
     if (off < 0) return;
     encodeNames(this.recorder.ring.view, off, p);

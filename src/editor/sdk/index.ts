@@ -1,7 +1,7 @@
 // The editor SDK (ADR 0133): what `myco/editor` resolves to for plugin editor halves.
 // Experimental until v1.
-export * from "./registry";
-export * from "./contributions";
+export * from "../contributionRegistry";
+export * from "../contributions";
 export * from "./plugins";
 export { openAssetDocument, type AssetDocument, type AssetRead, type EditOptions } from "../assetDocuments";
 export type { InspectorSectionProps, InspectorSectionOptions } from "../inspectorSections";
@@ -14,9 +14,9 @@ export { providePanelHistory, usePanelHistory, type HistoryTree, type UndoHistor
 // `editor.scene`, `editor.viewport` (ADR 0231) and `editor.showPanel`, over the shell's state, which plugins never import.
 export { editor, type EditorSurface } from "./editor";
 export type { ProjectSurface, ProjectSettingsSurface, AssetsSurface, CreateFileOptions, CreateAssetOptions, SectionChange, AssetImportSettings, AssetKind, EditorProject } from "./project";
-export type { MessagesSurface, MessageAction } from "./messages";
+export type { MessagesSurface, MessageAction } from "../messageSurface";
 export type { SceneSurface, SelectionSurface, SelectedBone, PlayState, OpenScene, UndoStep, ComponentPlace, DocumentComponent, LiveComponent, FieldDrag } from "./scene";
-export type { ViewportSurface } from "./viewport";
+export type { ViewportSurface } from "../viewportSurface";
 // Reading scene documents (ADR 0026): node paths and entries. Fields are written with `editor.scene.writeField` (ADR 0257).
 export { pathKey, type ComponentEntry, type NodePath, type NodeEntry, type SceneDocument } from "../document";
 // Writing a scene or prefab file a plugin makes (an import's prefab) as the editor saves scenes, so its first save in the
@@ -35,6 +35,9 @@ export { assetNodesFor, type PosedPreview } from "../posedPreview";
 export { AssetDocumentFrame, type AssetDocumentFrameProps } from "../assetDocumentFrame";
 export { NameList, NumberField, ProblemList, Row, TextField } from "../widgets/settingsControls";
 export { useDraftText, type DraftText, type DraftInputProps } from "../widgets/draftText";
+// ADR 0534: a controlled checkbox's or select's change through an edit that may refuse it; the control shows the
+// document's value again when it is refused.
+export { takeChecked, takeValue } from "../widgets/controlledInput";
 // ADR 0346: the one shared curve editor (a dialog over lanes, curves in units) and the inline curve field that opens
 // it (particles, audio, the Studio); ADR 0158 §7's generic key-list helpers (curves, gradients).
 export { CurveEditorDialog, type CurveEditorDialogProps } from "../widgets/curves/CurveEditorDialog";
@@ -103,6 +106,7 @@ export * as shapeKit3d from "../shapeKit3d";
 // Point editing for polygons (ADR 0439): handles, hit tests and what a press does, shared by outline and collision editors.
 export { hitHandle, insidePolygon, pointHandles, pointIndex, pressPoints, type PointPress, type V2 } from "../polygonEdit";
 // One refused-or-next result and the one place it is applied (ADR 0307, 0313); one parameter list and its cards (ADR 0304).
-export { accept, refuse, refusalOf, mapEdit, placeEdit, applyEdit, applyToDocument, applyToSettings, type EditResult } from "./editResult";
+export { accept, refuse, refusalOf, mapEdit, placeEdit, type EditResult } from "../editResult";
+export { applyEdit, applyToDocument, applyToSettings } from "./editResult";
 export { parameterList, type ParameterHolder, type ParameterKind, type ParameterList, type ParameterRangePatch } from "./parameterList";
 export { ParameterCards } from "./ParameterCard";

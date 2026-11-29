@@ -451,6 +451,18 @@ describe("compile problems", () => {
     expect(d.layers).toEqual([[d.strings.indexOf("L"), 1, NONE, 0, f32(1), NONE]]);
   });
 
+  it("gives a layer node the compiled index of the layer it names, after a dropped layer (ADR 0532)", () => {
+    const layer = (name: string, root: string) => ({ name, root, mask: null, mode: "override" as const, weight: 1, weightParameter: null });
+    const out = compileAnimGraph(graphOf([
+      node("mix", "layer", { inputs: ["a", "b"], params: { layer: "B" } }), node("a", "clipPlayer"), node("b", "clipPlayer"), node("old", "layer", { inputs: ["a", "b"], params: { layer: "A" } }),
+    ], "mix", { layers: [layer("A", "missing"), layer("B", "old")] }));
+    expect(out.layers).toEqual(["B"]);
+    expect(out.problems.map((p) => p.path)).toEqual(["nodes[3].params.layer", "layers[0].root"]);
+    const d = decode(out.bytes!);
+    expect(d.nodes[out.nodes.indexOf("mix")].words[0]).toBe(0); // "B" is layer 0: "A" didn't compile
+    expect(d.nodes[out.nodes.indexOf("old")].words[0]).toBe(NONE);
+  });
+
   it("warns when layers outnumber the core's runtime layer weights", () => {
     const layers = ["A", "B", "C", "D", "E"].map((name) => ({ name, root: "b", mask: null, mode: "override" as const, weight: 1, weightParameter: null }));
     const out = compileAnimGraph(graphOf(base(), "a", { layers }));

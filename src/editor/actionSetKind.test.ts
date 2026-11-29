@@ -8,8 +8,8 @@ import { assetKind } from "./assetKindLookup";
 import { readAsset } from "./assetDocuments";
 import { editor } from "./sdk";
 import { closeTestProject, openTestProject, useCoreAssetKinds } from "./testing";
-import { inputDialog } from "./ui/dialogState";
-import { inputDialogRename } from "./ui/input/inputDialogIntent";
+import { inputDialog } from "./dialogState";
+import { inputDialogRename } from "./inputDialogIntent";
 
 useCoreAssetKinds();
 

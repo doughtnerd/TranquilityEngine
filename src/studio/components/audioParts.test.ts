@@ -455,6 +455,15 @@ describe("gain lanes", () => {
     expect(parentsText({ parents: [{ name: "SFX", db: -2 }, { name: "Master", db: 0 }] })).toBe("SFX −2.0 · Master 0.0");
   });
 
+  it("keeps a return's way out heard under solo, as the runtime mixer does", () => {
+    // Reverb comes out through Dialogue: soloing Vehicles leaves Reverb heard, so Dialogue (its output) stays heard too.
+    const solo: GainInputs = { ...mix, returns: [{ name: "Reverb", output: "Dialogue", volumeDb: -3, mute: false }], solo: "Vehicles" };
+    expect(audibleUnderSolo(solo, "Dialogue", "Vehicles")).toBe(true);
+    expect(gainBreakdown(solo, "Dialogue")!.lanes.find((l) => l.key === "monitor")!.db).toBe(0);
+    expect(gainBreakdown(solo, "Reverb")!.totalDb).toBe(-3);
+    expect(audibleUnderSolo(solo, "Music", "Vehicles")).toBe(false);
+  });
+
   it("writes lanes and bars", () => {
     expect(laneBar(-20)).toEqual({ fill: 0.5, cut: true });
     expect(laneBar(-Infinity)).toEqual({ fill: 1, cut: true });

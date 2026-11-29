@@ -36,6 +36,15 @@ export function formatHex(rgb: readonly number[], alpha = 1): string {
 }
 
 /**
+ * 0–1 components (the first three of `rgb`) and `alpha` as CSS `rgba()` with percentage channels, unrounded and
+ * unclamped, so the text is exact for any value (a colour field's two-decimal channels stay as they are, where
+ * `Color.toCss` rounds to bytes). For colours handed to the DOM as written (ADR 0534).
+ */
+export function formatCssPercent(rgb: readonly number[], alpha = 1): string {
+  return `rgba(${(rgb[0] ?? 0) * 100}%, ${(rgb[1] ?? 0) * 100}%, ${(rgb[2] ?? 0) * 100}%, ${alpha})`;
+}
+
+/**
  * A typed or stored colour as lower-case `#rrggbb` when it is an opaque hex colour in any form `parseHex` reads
  * (`"6AA8FF"`, `"#abc"`, `"#abcf"`, `"#6aa8ffff"`), else null (ADR 0496): for the colours kept without alpha (the
  * Studio's picker and marks, speaker colours). A translucent colour is null rather than silently made opaque.

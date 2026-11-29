@@ -86,7 +86,7 @@ describe("plugin import direction", () => {
       }
     }
     // myco.ts: the default activation for games built on the engine library (ADR 0135).
-    expect(importers.sort()).toEqual(["myco.ts", "player/main.ts", "plugins/editorPlugins.ts", "plugins/testPlugins.ts", "server/run.ts"]);
+    expect(importers.sort()).toEqual(["editor/plugins/editorPlugins.ts", "myco.ts", "player/main.ts", "plugins/testPlugins.ts", "server/run.ts"]);
   });
 
   it("lets a plugin reach another only through its public module (ADR 0133): `plugins/<other>/runtime`", () => {
@@ -106,20 +106,21 @@ describe("plugin import direction", () => {
     expect(bad).toEqual([]);
   });
 
-  it("keeps the editor core free of plugins' code: it reaches them through contribution points (ADR 0146; only main.tsx loads them, through editorBoot.ts)", () => {
-    // The plugin host modules directly under src/plugins/ (manifests, ordering, enabling, the runtime list, third-party
-    // loading) are the plugin system itself, which the shell drives; every file in a plugin's folder is off limits.
-    const HOST = new Set(["manifest", "order", "enabled", "runtime", "runtimeContext", "thirdParty", "thirdPartyEditor", "pluginSet", "editorPlugins", "editorActivator", "pluginNotices", "semver"]);
+  it("keeps the editor core free of plugins' code: it reaches them through contribution points (ADR 0146; only the editor's plugin modules compose them, ADR 0510)", () => {
+    // The plugin system modules directly under src/plugins/ (manifests, ordering, enabling, the runtime list, third-party
+    // plans) are what the shell drives; every file in a plugin's folder is off limits. The editor's plugin modules
+    // (src/editor/plugins/: boot, the editor's plugin set, third-party loading, project audio effects) compose the
+    // plugins, so they may import them.
+    const HOST = new Set(["manifest", "order", "enabled", "runtime", "runtimeContext", "thirdParty", "pluginSet", "editorActivator", "pluginNotices", "semver"]);
     const bad: string[] = [];
     for (const f of files(join(SRC, "editor"))) {
-      if (/\.test\.tsx?$/.test(f)) continue;
+      if (/\.test\.tsx?$/.test(f) || /^editor\/plugins\//.test(rel(f))) continue;
       for (const { spec } of specifiers(f)) {
         const target = resolved(f, spec);
         const r = target.startsWith("/") ? rel(target) : target;
         if (!r.startsWith("plugins/")) continue;
         const host = /^plugins\/([^/]+?)(\.ts)?$/.exec(r)?.[1];
         if (host && HOST.has(host)) continue;
-        if (host === "editorBoot" && rel(f) === "editor/main.tsx") continue;
         bad.push(`${rel(f)} imports ${spec}`);
       }
     }
@@ -127,7 +128,7 @@ describe("plugin import direction", () => {
   });
 });
 
-describe("plugin editor halves reach the editor through its SDK (ADR 0147)", () => {
+describe("plugins reach the editor through its SDK (ADR 0147, 0510)", () => {
   /**
    * The internal tier (ADR 0133): shell modules first-party editor halves may still import, as
    * `<file under src/plugins/> -> <module under src/editor/>`. Nothing may be added; an entry is
@@ -136,9 +137,6 @@ describe("plugin editor halves reach the editor through its SDK (ADR 0147)", () 
   const INTERNAL = new Set([
     // Baking builds a hidden editor World from the project's settings (ADR 0065): same reason.
     "plugins/navigation/editor/navBake.ts -> editor/projects",
-    // Extract Materials (ADR 0089) writes material assets and the model's sidecar through the shell's import
-    // settings writer, which the SDK doesn't offer; the model import settings moved here with ADR 0143.
-    "plugins/meshes/editor/ModelImportSettings.tsx -> editor/materialExtract",
     // Shared stylesheets (class names, no code): the asset Inspector's (a NavGroup section's rows; asset document
     // editors get it with the SDK's AssetDocumentFrame, ADR 0265), the bake sections' and the graph view's.
     "plugins/navigation/editor/NavGroupSection.tsx -> editor/ui/assetInspector.css",
@@ -149,7 +147,10 @@ describe("plugin editor halves reach the editor through its SDK (ADR 0147)", () 
     "plugins/animation/editor/graphEditor/AnimGraphEditor.tsx -> editor/graph/graph.css",
   ]);
   const editorHalves = files(join(SRC, "plugins")).filter((f) => /^plugins\/[^/]+\/editor\//.test(rel(f)) && !/\.(test|stories)\.tsx?$/.test(f));
-  const shellImports = editorHalves.flatMap((f) =>
+  // Every plugin source file (ADR 0510): the editor halves and the plugin system modules under src/plugins/ (the
+  // editor's own plugin modules live in src/editor/plugins/). Tests and stories may drive the editor app itself.
+  const pluginSources = files(join(SRC, "plugins")).filter((f) => !/\.(test|stories)\.tsx?$/.test(f));
+  const shellImports = pluginSources.flatMap((f) =>
     specifiers(f)
       .map(({ spec }) => resolved(f, spec))
       .filter((t) => t.startsWith("/") && /^editor\//.test(rel(t)))
@@ -161,7 +162,7 @@ describe("plugin editor halves reach the editor through its SDK (ADR 0147)", () 
     expect(shellImports.some((i) => i.module === "editor/sdk")).toBe(true);
   });
 
-  it("imports src/editor only through `editor/sdk` (what `myco/editor` resolves to), apart from the internal tier", () => {
+  it("imports src/editor only through `editor/sdk`'s index (what `myco/editor` resolves to), apart from the internal tier", () => {
     const bad = shellImports.filter((i) => !/^editor\/sdk(\/index)?$/.test(i.module) && !INTERNAL.has(`${i.file} -> ${i.module}`)).map((i) => `${i.file} -> ${i.module}`);
     expect(bad).toEqual([]);
   });
@@ -184,7 +185,7 @@ describe("plugin editor halves reach the editor through its SDK (ADR 0147)", () 
         if (next && /\.tsx?$/.test(next)) queue.push(next);
       }
     }
-    expect([...seen].map(rel).filter((r) => /^plugins\//.test(r) && !/^plugins\/(manifest|order)\.ts$/.test(r))).toEqual([]);
+    expect([...seen].map(rel).filter((r) => (/^plugins\//.test(r) && !/^plugins\/(manifest|order)\.ts$/.test(r)) || /^editor\/plugins\//.test(r))).toEqual([]);
   });
 
   it("keeps the internal tier's list current: an entry goes once its import does", () => {

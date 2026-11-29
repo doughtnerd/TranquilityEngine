@@ -9,7 +9,7 @@
 // injectable scheduler. Segments are never throttled; they go to the Worker the moment the recorder posts them.
 // The recorder's live-ring messages (`CaptureWorkerRequest`) are forwarded to the Worker unread: capture plumbing, so the
 // one import from the wire module.
-import type { CaptureWorkerRequest } from "../../runtime/capture/format";
+import type { CaptureWorkerRequest } from "../../runtime/capture/workerProtocol";
 import { CaptureError } from "../../runtime/capture/reader";
 import { CaptureSource, type CaptureSourceOptions, type ProfileSource } from "./profilerSource";
 

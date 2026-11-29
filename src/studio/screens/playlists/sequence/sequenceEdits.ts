@@ -6,13 +6,15 @@ import { wouldContain } from "../../../../engine/audio/playlist/references";
 import { withoutAudioExtension } from "../../../../engine/audio/audioFiles";
 import type { Automation, Clip, PlaylistBody, SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
 import { isMeter } from "../../../../engine/audio/meter";
-import { accept, refuse, type EditResult } from "../../../../editor/sdk/editResult";
+import { accept, refuse, type EditResult } from "../../../../editor/editResult";
 import { clipPlan, clipToSource } from "./clipGeometry";
 import { cutCurve } from "./curveCut";
 import {
   allClips, clipIds, clipLength, findClip, fitsTrack, kindRefusal, mapClips, mapTrack, MIN_CLIP_LENGTH, nextId, nextIds, PLAYLIST_CLIP_LENGTH, tidy, trackIndex,
   type SourceFacts, type SourceOf,
 } from "./sequenceModel";
+
+import { MAX_BPM, MIN_BPM } from "./sequenceGrid";
 
 type R = EditResult<SequenceSettings>;
 
@@ -389,7 +391,7 @@ export function setSequenceLength(s: SequenceSettings, length: number): R {
 export function setTempo(s: SequenceSettings, bpm: number | null): R {
   if (bpm === null) return accept({ ...s, tempo: null });
   if (!Number.isFinite(bpm)) return refuse("type a number of beats per minute");
-  const b = Math.round(Math.max(20, Math.min(400, bpm)) * 1000) / 1000;
+  const b = Math.round(Math.max(MIN_BPM, Math.min(MAX_BPM, bpm)) * 1000) / 1000;
   return accept({ ...s, tempo: { bpm: b, meter: s.tempo?.meter ?? "4/4" } });
 }
 

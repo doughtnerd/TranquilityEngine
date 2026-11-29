@@ -6,7 +6,7 @@
 // newest block. Times are the same seconds on both sides (a replay capture starts with its replay at 0, `profileReplay`),
 // each clamped to its own length. Pure over signals: the page links the real stores (`profilerScreen.ts`), tests fakes.
 import { effect, type ReadonlySignal } from "@preact/signals";
-import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/format";
+import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/reader";
 import { isTakePath } from "./captureTree";
 
 /** What the link reads of the Profiler's open capture (`ProfilerStore.state`'s open form). */

@@ -1,6 +1,6 @@
 // The Takes and Captures trees' file actions (spec §2.16 and §4.5.2; the prototype's takes and captures file systems,
 // S6): import into the selected folder, duplicate, move (files and folders, by Move to…, Move to top level or a drag),
-// rename a folder, a new folder, delete a file through the project's trash with Undo on the toast (`runFileTrash.ts`),
+// rename a folder, a new folder, delete a file through the project's trash with Undo on the toast (`../../projectTrash.ts`),
 // and delete a folder, whose contents move up a level (nothing is removed, so no question is asked). Each screen says
 // what is special about its files (`RunFileKind`: a take's notes go with it; the open file follows a move and closes on a
 // delete). Moves and renames are the Studio's asset moves (references follow, ADR 0341); copies are the engine's.
@@ -11,7 +11,7 @@ import { moveStudioAssets, renameStudioAsset } from "../../boot/studioAssetMoves
 import { toasts } from "../../shell/studioServices";
 import { moveUpPlan } from "../samples/sampleLibrary";
 import { captureTitle } from "./captureTree";
-import { restoreFiles, trashFiles } from "./runFileTrash";
+import { restoreFiles, trashFiles } from "../../projectTrash";
 
 /** What one screen's files need beyond the common actions. */
 export interface RunFileKind {

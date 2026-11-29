@@ -59,7 +59,6 @@ import {
   writeEnvelope,
   writeFade,
   writeGen,
-  GEN_FIXED_END,
   GEN_PARAMS_MAX,
   writeMaster,
   writePlay,
@@ -68,15 +67,22 @@ import {
   writeSetPaused,
   writeStop,
   type BusConfigBuses,
-  BUS_CONFIG_BUSES_EFFECTS_FIXED_END,
+  MASTER_FIXED_END,
+  RESET_FIXED_END,
+  FADE_FIXED_END,
+  SET_PAUSED_FIXED_END,
+  PLAY_FIXED_END,
+  SET_PARAMS_FIXED_END,
+  STOP_FIXED_END,
 } from "../wire.generated";
 import type { ClipInfo, ClipRegistry } from "./clipRegistry";
 import type { ClockMap } from "./clock";
 import type { StatusMirror } from "./mirror";
 import { MAX_STAMPED, StampedKind, STAMPED_FLAG_STOP_AT_END, VoiceFlag, VoiceFlag2, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
 import type { FramesEnvelope } from "./commandWriter";
-import { effectiveDryGain, effectivePitch } from "./voices";
-import { wrapPosition } from "./coreAutomation";
+import { effectiveDryGain, effectivePitch } from "./voiceViews";
+import { wrapPosition } from "./loopRegions";
+import { busConfigBytes, genBytes } from "./recordBytes";
 
 
 /** @internal §3.6: one-shots shorter than this (seconds)... */
@@ -325,14 +331,12 @@ export interface ReplayAutomation {
 
 /** @internal BUS_CONFIG with `buses` (root first), asap: the header's record after RESET (the bus index's `replayHeader`). */
 export function replayBusConfig(b: ReplayBuilder, buses: BusConfigBuses[]): void {
-  let size = 16;
-  for (const bus of buses) size += 4 + BUS_CONFIG_BUSES_EFFECTS_FIXED_END * bus.effects.length;
-  b.record(size, (view, off) => writeBusConfig(view, off, { voiceId: 0, frameOffset: ASAP, buses }));
+  b.record(busConfigBytes(buses), (view, off) => writeBusConfig(view, off, { voiceId: 0, frameOffset: ASAP, buses }));
 }
 
 /** @internal MASTER at `volume`, muted (main's mute or the hidden-page policy) or not, asap, no ramp (§4.2: MASTER keeps its record here). */
 export function replayMaster(b: ReplayBuilder, volume: number, muted: boolean): void {
-  b.record(24, (view, off) => writeMaster(view, off, { voiceId: 0, frameOffset: ASAP, volume, muted: muted ? 1 : 0, rampFrames: 0 }));
+  b.record(MASTER_FIXED_END, (view, off) => writeMaster(view, off, { voiceId: 0, frameOffset: ASAP, volume, muted: muted ? 1 : 0, rampFrames: 0 }));
 }
 
 /** @internal Counts for `Audio.debug()` and the tests. */
@@ -388,7 +392,7 @@ export class Replayer {
       dispose: () => this.drop(),
     });
     session.join("reset", {
-      replayHeader: (b) => b.record(16, (view, off) => writeReset(view, off, { voiceId: 0, frameOffset: ASAP, keepClips: 0 })),
+      replayHeader: (b) => b.record(RESET_FIXED_END, (view, off) => writeReset(view, off, { voiceId: 0, frameOffset: ASAP, keepClips: 0 })),
     });
     session.join("voiceState", { replayVoice: (b, v) => this.replayVoiceState(b, v) });
   }
@@ -534,9 +538,9 @@ export class Replayer {
     const t = this.src.table;
     const { id, i } = v;
     const fade = t.fadeGain[i]!;
-    if (fade !== 1) b.record(28, (view, off) => writeFade(view, off, { voiceId: id, frameOffset: ASAP, target: fade, frames: 0, flags: 0 }));
+    if (fade !== 1) b.record(FADE_FIXED_END, (view, off) => writeFade(view, off, { voiceId: id, frameOffset: ASAP, target: fade, frames: 0, flags: 0 }));
     if (t.stampedCount[i]! > 0) this.replayStamped(b, id, i, v.frame, v.rate);
-    if ((t.flags[i]! & VoiceFlag.PAUSED) !== 0) b.record(16, (view, off) => writeSetPaused(view, off, { voiceId: id, frameOffset: ASAP, paused: 1 }));
+    if ((t.flags[i]! & VoiceFlag.PAUSED) !== 0) b.record(SET_PAUSED_FIXED_END, (view, off) => writeSetPaused(view, off, { voiceId: id, frameOffset: ASAP, paused: 1 }));
   }
 
   /**
@@ -600,7 +604,7 @@ export class Replayer {
       // ADR 0362: a reversed voice stays reversed (its playhead and regions count from the clip's end, as before).
       const reverse = (t.flags2[i]! & VoiceFlag2.REVERSE) !== 0 && (flags & VoiceFlag.STREAM) === 0 ? PLAY_FLAGS_REVERSE : 0;
       const playFlags = (s === VoiceState.PLAYING ? PLAY_FLAGS_MIXED : 0) | (loop ? PLAY_FLAGS_LOOP : 0) | (spatial ? PLAY_FLAGS_SPATIAL : 0) | panner | reverse;
-      b.record(56, (view, off) =>
+      b.record(PLAY_FIXED_END, (view, off) =>
         writePlay(view, off, {
           voiceId: id,
           frameOffset: 0,
@@ -625,7 +629,7 @@ export class Replayer {
         const n = Math.min(genParams.length, GEN_PARAMS_MAX);
         const mask = n >= 32 ? 0xffffffff : 2 ** n - 1;
         const seed = t.genSeed[i]! || 1;
-        b.record(GEN_FIXED_END + 4 * n, (view, off) => writeGen(view, off, { voiceId: id, frameOffset: 0, mask, seed, rampFrames: 0, values: genParams.subarray(0, n) }));
+        b.record(genBytes(n), (view, off) => writeGen(view, off, { voiceId: id, frameOffset: 0, mask, seed, rampFrames: 0, values: genParams.subarray(0, n) }));
       }
       // ADR 0362: its Amp envelope, from where it has got to, right behind its PLAY.
       const amp = this.src.ampEnvelope?.(i, frame) ?? null;
@@ -703,11 +707,11 @@ export class Replayer {
   /** A ramp of length 0 to `value` on the ramp `kind` ramps (the `fade` ramp, or the gain for a gain ramp), asap. */
   private writeSetTo(b: ReplayBuilder, id: number, kind: number, value: number): void {
     if (kind === StampedKind.GAIN) {
-      b.record(60, (view, off) =>
+      b.record(SET_PARAMS_FIXED_END, (view, off) =>
         writeSetParams(view, off, { voiceId: id, frameOffset: ASAP, mask: SET_PARAMS_MASK_GAIN, gain: value, pitch: 1, dirX: 0, dirY: 0, dirZ: 0, lpHz: 0, score: 0, bus: 0, rampFrames: 0, flags: 0, shape: 0 }),
       );
     } else {
-      b.record(28, (view, off) => writeFade(view, off, { voiceId: id, frameOffset: ASAP, target: value, frames: 0, flags: 0, shape: 0 }));
+      b.record(FADE_FIXED_END, (view, off) => writeFade(view, off, { voiceId: id, frameOffset: ASAP, target: value, frames: 0, flags: 0, shape: 0 }));
     }
   }
 
@@ -715,17 +719,17 @@ export class Replayer {
   private writeRamp(b: ReplayBuilder, id: number, kind: number, stops: boolean, offset: number, to: number, frames: number, shape: number): void {
     const frameOffset = offset > 0 ? offset : ASAP;
     if (kind === StampedKind.STOP) {
-      b.record(24, (view, off) => writeStop(view, off, { voiceId: id, frameOffset, fadeFrames: frames, reason: 0, shape }));
+      b.record(STOP_FIXED_END, (view, off) => writeStop(view, off, { voiceId: id, frameOffset, fadeFrames: frames, reason: 0, shape }));
     } else if (kind === StampedKind.GAIN) {
-      b.record(60, (view, off) =>
+      b.record(SET_PARAMS_FIXED_END, (view, off) =>
         writeSetParams(view, off, { voiceId: id, frameOffset, mask: SET_PARAMS_MASK_GAIN, gain: to, pitch: 1, dirX: 0, dirY: 0, dirZ: 0, lpHz: 0, score: 0, bus: 0, rampFrames: frames, flags: 0, shape }),
       );
     } else {
-      b.record(28, (view, off) => writeFade(view, off, { voiceId: id, frameOffset, target: to, frames, flags: stops ? FADE_FLAGS_STOP_AT_END : 0, shape }));
+      b.record(FADE_FIXED_END, (view, off) => writeFade(view, off, { voiceId: id, frameOffset, target: to, frames, flags: stops ? FADE_FLAGS_STOP_AT_END : 0, shape }));
     }
   }
 
   private idOf(i: number): number {
-    return ((this.src.table.gen[i]! << 16) | i) >>> 0;
+    return this.src.table.idAt(i);
   }
 }

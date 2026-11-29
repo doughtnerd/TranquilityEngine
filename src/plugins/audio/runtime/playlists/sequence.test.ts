@@ -305,6 +305,29 @@ describe("Sequence: sync clips", () => {
     expect(seeks().at(-1)).toBe(2);
   });
 
+  // ADR 0535: a sync clip's loop exit crossfaded equal power whatever its shape (the sample loop's shapes and the clip's
+  // override of them were dropped).
+  const crossfadeExit = async (loop: Record<string, unknown>, override?: Record<string, unknown>) => {
+    await kit.boot({
+      ...assets({ active: "held", exit: "crossfade", exitFadeMs: 100, ...loop }),
+      "s.playlist.json": seq({ length: 0, tracks: [track([{ id: "c1", sample: "a.wav", at: 0, length: 6, sync: true, ...(override ? { loops: { l1: override } } : {}) }])] }),
+    });
+    fake.durations.set("a.wav", 4);
+    const h = Audio.play("s.playlist.json");
+    at(1.0);
+    h.release(); // held → inactive, exit crossfade: the playhead crossfades to the tail
+    at(1.1);
+    return lastFade(0);
+  };
+
+  it("a sync clip's crossfade exit takes its loop's exit shape (ADR 0535)", async () => {
+    expect(await crossfadeExit({ exitShape: "linear" })).toMatchObject({ to: 0, seconds: 0.1, law: "linear" });
+  });
+
+  it("a sync clip's crossfade exit takes the clip's override of its loop's exit shape (ADR 0535)", async () => {
+    expect(await crossfadeExit({}, { exitShape: "sCurve" })).toMatchObject({ to: 0, seconds: 0.1, law: "sCurve" });
+  });
+
   it("where sync loops overlap the higher track drives and the other follows, with one warning", async () => {
     await kit.boot({
       "a.wav.meta.json": meta({ loops: [{ id: "l1", start: 1, end: 2, active: "always" }] }),

@@ -1,12 +1,7 @@
 import { parseGraphics, type GraphicsSettings } from "./graphics";
-import { parseLighting2D, type Lighting2DSettings } from "../render/lights2D/settings";
-import { parseNavigationSettings, type NavigationSettings } from "../nav/settings";
-import { parseAudioSettings, type AudioSettings } from "../audio/settings";
 import type { BootstrapSetting } from "./worlds";
 import { lobbyOptionProblems } from "./lobbyOptions";
 import { bootstrapTopology } from "./bootstrapTopology";
-import { parseLanguages, type LanguageSettings } from "../localisation/languages";
-import { parseSubtitleSettings, type SubtitleProjectSettings } from "../localisation/subtitleSettings";
 import { buildSettingsProblems, type BuildSettings } from "./buildSettings";
 
 /** How the game canvas scales to its container (see `ProjectSettings.display.scaleMode`). */
@@ -15,8 +10,15 @@ export type InputJoinPolicy = "single" | "onePerDevice" | "pressToJoin" | "manua
 export const INPUT_JOIN_POLICIES: readonly InputJoinPolicy[] = ["single", "onePerDevice", "pressToJoin", "manual"];
 export const SCALE_MODES: readonly ScaleMode[] = ["fit", "stretch", "pixel-perfect"];
 
-/** Project settings, normally loaded from the game's `project.json`. */
-export interface ProjectSettings {
+/**
+ * Project settings, normally loaded from the game's `project.json`: the core's sections (`CoreProjectSettings`) and
+ * those other domains declare (ADR 0509). A domain adds its section by merging its key into this interface and
+ * registering its parse with `registerSettingsSection` (2D lighting, navigation, audio, languages, subtitles).
+ */
+export interface ProjectSettings extends CoreProjectSettings {}
+
+/** The sections the core declares and parses itself (ADR 0272, 0509). */
+export interface CoreProjectSettings {
   name: string;
   display: {
     /** Reference resolution. The canvas keeps this aspect ratio and scales to fit its container. */
@@ -71,12 +73,6 @@ export interface ProjectSettings {
   };
   /** Graphics quality tiers (ADR 0050). Omitted: Low, Medium, High and Ultra, defaulting to High. */
   graphics: GraphicsSettings;
-  /** 2D lighting (ADR 0399): the light blend styles. Omitted: one, Multiply. */
-  lighting2D: Lighting2DSettings;
-  /** Built-in navigation (ADR 0065): agent types, areas, voxel sizes, runtime budgets. Omitted: one person-sized walker. */
-  navigation: NavigationSettings;
-  /** Audio mixer buses, snapshots, ducking and the backend (ADR 0097, 0098): `audio.json`'s runtime view (ADR 0344), never a `project.json` section. Omitted: Master with Music, SFX, UI and Voice. */
-  audio: AudioSettings;
   /**
    * Input players (ADR 0337): how players join, and how many local players there can be. `single` (default):
    * player 0 owns every device; `onePerDevice`: the keyboard and pointer are one player, each gamepad another;
@@ -97,13 +93,6 @@ export interface ProjectSettings {
    * A plugin is also off when one it depends on is. Names are read by the hosts (`resolveEnabledPlugins`).
    */
   plugins?: PluginSettings;
-  /**
-   * The game's languages for text and audio (ADR 0354 §1, 0356 §3, 0357 §2): codes, reference, default, fallbacks,
-   * shipping, fonts, direction, voice. Omitted: English only (`localisation/languages.ts`).
-   */
-  languages: LanguageSettings;
-  /** Subtitles (ADR 0357 §5): player defaults, reading speed, speakers. Omitted: the defaults (`localisation/subtitleSettings.ts`). */
-  subtitles: SubtitleProjectSettings;
 }
 
 /** `project.json`'s `plugins` section. */
@@ -141,16 +130,19 @@ export function pluginSettingsProblems(input: unknown, known?: readonly string[]
   return { problems, warnings };
 }
 
+/**
+ * How a domain's section is written to `resolveSettings` when that isn't its value's partial (ADR 0509): the domain
+ * merges its key here (audio's `audio`, a JSON record read leniently).
+ */
+export interface ProjectSettingsInputForms {}
+
 export type ProjectSettingsInput = {
-  [K in Exclude<keyof ProjectSettings, "audio">]?: ProjectSettings[K] extends object[] | string[]
+  [K in Exclude<keyof ProjectSettings, keyof ProjectSettingsInputForms>]?: ProjectSettings[K] extends object[] | string[]
     ? ProjectSettings[K]
     : ProjectSettings[K] extends object
       ? Partial<ProjectSettings[K]>
       : ProjectSettings[K];
-} & {
-  /** The runtime's audio settings: `audio.json`'s runtime view, which hosts set with `projectWithAudio` (ADR 0344; a `project.json` `audio` section is refused there). Read leniently by `parseAudioSettings`; bad entries are reported, not fatal. */
-  audio?: Record<string, unknown>;
-};
+} & { [K in keyof ProjectSettingsInputForms]?: ProjectSettingsInputForms[K] };
 
 // --- Runtime sections (ADR 0272) ------------------------------------------------------------------
 
@@ -163,8 +155,12 @@ export interface SettingsIssue {
   readonly message: string;
 }
 
-/** The project.json keys the engine reads itself, each declared once in `RUNTIME_SETTINGS`. `bootstrap` isn't one: it's checked against the system catalog when the bootstrap runs (`validateBootstrap`). */
+/** The project.json keys the engine reads, each declared once: the core's in `RUNTIME_SETTINGS`, the rest by `registerSettingsSection`. `bootstrap` isn't one: it's checked against the system catalog when the bootstrap runs (`validateBootstrap`). */
 export type RuntimeSettingsKey = Exclude<keyof ProjectSettings, "bootstrap">;
+/** The runtime keys the core declares itself. */
+export type CoreSettingsKey = Exclude<keyof CoreProjectSettings, "bootstrap">;
+/** The runtime keys other domains declare (ADR 0509). */
+export type DomainSettingsKey = Exclude<RuntimeSettingsKey, CoreSettingsKey>;
 
 /**
  * One runtime `project.json` section (ADR 0272): its key, its default, and a lenient parse. `parse(written)` never
@@ -365,12 +361,12 @@ function declare<K extends RuntimeSettingsKey>(key: K, parse: (written: unknown)
 }
 
 /**
- * Every runtime `project.json` section, declared once (ADR 0272): `resolveSettings`, the Engine's start-up warnings
- * (`settingsIssues`) and the editor's Project panel and settings sections all go through these. The sections whose
- * editor half is a plugin (physics, navigation, audio) are declared here too: the engine reads them, and the engine
- * core doesn't know plugins (ADR 0010).
+ * The core's runtime `project.json` sections, declared once (ADR 0272): `resolveSettings`, the Engine's start-up
+ * warnings (`settingsIssues`) and the editor's Project panel and settings sections all go through these and the
+ * registered ones (`runtimeSettingsSections`). Physics is declared here, though its editor half is a plugin: the
+ * engine reads it, and the engine core doesn't know plugins (ADR 0010).
  */
-export const RUNTIME_SETTINGS: { readonly [K in RuntimeSettingsKey]: RuntimeSettingsSection<K> } = {
+export const RUNTIME_SETTINGS: { readonly [K in CoreSettingsKey]: RuntimeSettingsSection<K> } = {
   name: declare("name", parseName),
   display: declare("display", parseDisplay),
   time: declare("time", parseTime),
@@ -380,53 +376,87 @@ export const RUNTIME_SETTINGS: { readonly [K in RuntimeSettingsKey]: RuntimeSett
     const { graphics, problems } = parseGraphics(w);
     return { value: graphics, problems: asIssues("graphics", problems), warnings: [] };
   }),
-  lighting2D: declare("lighting2D", (w) => {
-    const { settings, problems } = parseLighting2D(w);
-    return { value: settings, problems: asIssues("lighting2D", problems), warnings: [] };
-  }),
-  navigation: declare("navigation", (w) => {
-    const { settings, problems } = parseNavigationSettings(w);
-    return { value: settings, problems: asIssues("navigation", problems), warnings: [] };
-  }),
-  audio: declare("audio", (w) => {
-    const { settings, problems, warnings } = parseAudioSettings(w);
-    return { value: settings, problems: asIssues("audio", problems), warnings: asIssues("audio", warnings) };
-  }),
   input: declare("input", parseInput),
   autoload: declare("autoload", parseAutoload),
   plugins: declare("plugins", parsePlugins),
-  languages: declare("languages", (w) => {
-    const { languages, problems } = parseLanguages(w);
-    return { value: languages, problems: asIssues("languages", problems), warnings: [] };
-  }),
-  subtitles: declare("subtitles", (w) => {
-    const { subtitles, problems } = parseSubtitleSettings(w);
-    return { value: subtitles, problems: asIssues("subtitles", problems), warnings: [] };
-  }),
 };
 
-const SECTIONS = Object.values(RUNTIME_SETTINGS) as RuntimeSettingsSection[];
+const CORE_SECTIONS = Object.values(RUNTIME_SETTINGS) as RuntimeSettingsSection[];
 
-/** Settings `resolveSettings` made: resolving one again gives it back as it is (an Engine's Worlds take the Engine's). */
-const resolved = new WeakSet<object>();
+/**
+ * A runtime section another domain declares (ADR 0509): its key (merged into `ProjectSettings` by the domain), who
+ * owns the key in `project.json` (ADR 0446), and a lenient parse whose problems and warnings are sentences about the
+ * section (reported under its key). `parse(undefined)` is the default.
+ */
+export interface SettingsSectionRegistration<K extends DomainSettingsKey = DomainSettingsKey> {
+  readonly key: K;
+  /** `"section"`: a settings section (ADR 0151) edits it; `"reserved"`: none may, and `reservedBecause` ends the refusal. */
+  readonly owner: "section" | "reserved";
+  readonly reservedBecause?: string;
+  parse(written: unknown): { value: ProjectSettings[K]; problems: readonly string[]; warnings?: readonly string[] };
+}
 
-/** The settings of a project with no `project.json` values: every section's default. */
+interface RegisteredSection extends RuntimeSettingsSection {
+  readonly owner: "section" | "reserved";
+  readonly reservedBecause?: string;
+}
+
+/** The registered sections, by key, in the order they first registered. */
+const registered = new Map<string, RegisteredSection>();
+
+/**
+ * Declare a domain's runtime section (ADR 0509), from the domain's own module. Registering a key again replaces its
+ * section (a module reloaded). Returns the section, for the domain's editor half to check drafts with. Until a key's
+ * section registers, `resolveSettings` keeps what's written under it as it is.
+ */
+export function registerSettingsSection<K extends DomainSettingsKey>(registration: SettingsSectionRegistration<K>): RuntimeSettingsSection<K> {
+  const { key, owner, reservedBecause } = registration;
+  if (Object.hasOwn(RUNTIME_SETTINGS, key) || Object.hasOwn(OWNERS, key)) throw new Error(`The settings section "${key}" is the core's; another domain can't register it.`);
+  const parse = (written: unknown): Parsed<K> => {
+    const { value, problems, warnings = [] } = registration.parse(written);
+    return { value, problems: asIssues(key, problems), warnings: asIssues(key, warnings) };
+  };
+  const section = { key, default: parse(undefined).value, parse, owner, ...(reservedBecause !== undefined ? { reservedBecause } : {}) };
+  registered.set(key, section as unknown as RegisteredSection);
+  (defaultSettings as unknown as Record<string, unknown>)[key] = section.default;
+  return section;
+}
+
+/** Every runtime section: the core's (`RUNTIME_SETTINGS`), then the registered ones in the order they registered. */
+export function runtimeSettingsSections(): readonly RuntimeSettingsSection[] {
+  return [...CORE_SECTIONS, ...registered.values()];
+}
+
+/** Settings `resolveSettings` made, with how many registered sections they were resolved with: resolving one again gives it back as it is (an Engine's Worlds take the Engine's), parsing only the sections registered since. */
+const resolved = new WeakMap<object, number>();
+
+/** The settings of a project with no `project.json` values: every section's default (a section registered later adds its own). */
 export const defaultSettings: ProjectSettings = resolveSettings({});
 
 /**
  * `project.json`'s values with the defaults for what's left out and for what's wrong (`settingsIssues` says what).
+ * A key no section reads (a plugin's own, or a domain's whose section hasn't registered) is kept as written.
  * Settings it returned come back unchanged, without parsing them again.
  */
 export function resolveSettings(input: ProjectSettingsInput | ProjectSettings = {}): ProjectSettings {
-  if (resolved.has(input)) return input as ProjectSettings;
-  const out: Record<string, unknown> = {};
   const written = input as Record<string, unknown>;
-  for (const section of SECTIONS) {
+  const seen = resolved.get(input);
+  if (seen !== undefined) {
+    // Resolved before some sections registered: those parse what was kept for them, in place.
+    if (seen < registered.size) {
+      for (const section of [...registered.values()].slice(seen)) written[section.key] = section.parse(written[section.key]).value;
+      resolved.set(input, registered.size);
+    }
+    return input as ProjectSettings;
+  }
+  const out: Record<string, unknown> = {};
+  const sections = runtimeSettingsSections();
+  for (const section of sections) {
     const value = section.parse(written[section.key]).value;
     if (value !== undefined) out[section.key] = value;
   }
-  if (input.bootstrap !== undefined) out.bootstrap = input.bootstrap; // checked by validateBootstrap when the bootstrap runs
-  resolved.add(out);
+  for (const key of Object.keys(written)) if (!sections.some((s) => s.key === key) && written[key] !== undefined) out[key] = written[key];
+  resolved.set(out, registered.size);
   return out as unknown as ProjectSettings;
 }
 
@@ -435,7 +465,7 @@ export function settingsIssues(input: ProjectSettingsInput | Record<string, unkn
   const problems: SettingsIssue[] = [];
   const warnings: SettingsIssue[] = [];
   const written = input as Record<string, unknown>;
-  for (const section of SECTIONS) {
+  for (const section of runtimeSettingsSections()) {
     const parsed = section.parse(written[section.key]);
     problems.push(...parsed.problems);
     warnings.push(...parsed.warnings);
@@ -470,24 +500,20 @@ const OWNERS = {
   plugins: "runtime",
   build: "editor",
   physics: "section",
-  lighting2D: "section",
-  navigation: "section",
-  languages: "section",
-  subtitles: "section",
   bootstrap: "reserved",
-  audio: "reserved",
-} as const satisfies { readonly [K in RuntimeSettingsKey | "build" | "bootstrap"]: ProjectKeyOwner };
+} as const satisfies { readonly [K in CoreSettingsKey | "build" | "bootstrap"]: ProjectKeyOwner };
 
-/** Why a reserved key isn't any settings section's, to end a refusal. */
+/** Why a reserved core key isn't any settings section's, to end a refusal. */
 const RESERVED_BECAUSE: Readonly<Record<string, string>> = {
   bootstrap: "the editor owns that project.json key.",
-  audio: "the project's audio is audio.json's (ADR 0344).",
 };
 
 type KnownKey = keyof typeof OWNERS;
 type OwnedBy<O extends ProjectKeyOwner> = { [K in KnownKey]: (typeof OWNERS)[K] extends O ? K : never }[KnownKey];
 const isKnownKey = (key: string): key is KnownKey => Object.hasOwn(OWNERS, key);
-const isRuntimeKey = (key: string): key is RuntimeSettingsKey => Object.hasOwn(RUNTIME_SETTINGS, key);
+/** The runtime section that reads `key`, the core's or a registered one. */
+const runtimeSection = (key: string): RuntimeSettingsSection | undefined =>
+  Object.hasOwn(RUNTIME_SETTINGS, key) ? (RUNTIME_SETTINGS as unknown as Record<string, RuntimeSettingsSection>)[key] : registered.get(key);
 
 /** The keys the Project panel's own categories edit: the runtime ones, then `build`. A function, so the player (which never asks) tree-shakes it away. */
 const coreKeys = (): KnownKey[] => (Object.keys(OWNERS) as KnownKey[]).filter((k) => OWNERS[k] === "runtime" || OWNERS[k] === "editor");
@@ -503,15 +529,15 @@ export interface SettingsSectionKeys {
 /** A value as the Project panel's draft holds it: a section's fields each optional, its unknown fields kept. */
 type Written<T> = T extends readonly unknown[] ? T : T extends object ? Partial<T> & Record<string, unknown> : T;
 
-/** The runtime keys whose parse reads nested lists of records leniently (problems under the key): the draft holds them as plain records, as written. */
-type LenientKey = "graphics" | "lighting2D" | "navigation" | "languages" | "subtitles";
+/** The core keys whose parse reads nested lists of records leniently (problems under the key): the draft holds them as plain records, as written, as it does every registered domain's section. */
+type LenientKey = "graphics";
 
 /**
  * The `project.json` keys the Project panel edits, as written and being edited (ADR 0038, 0151, 0446): the runtime keys
  * typed field by field from the engine's settings (the lenient ones as plain records), the build keys, and any key a
  * settings section owns. Values may be wrong; `projectSettingsIssues` says what is.
  */
-export type ProjectSettingsDraft = { [K in Exclude<OwnedBy<"runtime" | "section">, LenientKey | "plugins">]?: Written<ProjectSettings[K]> } & { [K in LenientKey]?: Record<string, unknown> } & {
+export type ProjectSettingsDraft = { [K in Exclude<OwnedBy<"runtime" | "section">, LenientKey | "plugins">]?: Written<ProjectSettings[K]> } & { [K in LenientKey | DomainSettingsKey]?: Record<string, unknown> } & {
   /** Per-project plugin enabling (ADR 0133): only the plugins that are off. */
   plugins?: Written<PluginSettings>;
   /** Game export settings (ADR 0041), read by the exporter; other keys in it are kept. */
@@ -523,6 +549,8 @@ export type ProjectSettingsDraft = { [K in Exclude<OwnedBy<"runtime" | "section"
 /** Who owns `key` (ADR 0446), given the registered settings sections: undefined for a key nothing owns (`project.json` keeps it untouched). */
 function projectKeyOwner(key: string, sections: readonly SettingsSectionKeys[] = []): ProjectKeyOwner | undefined {
   if (isKnownKey(key)) return OWNERS[key];
+  const domain = registered.get(key);
+  if (domain) return domain.owner;
   return sections.some((s) => s.keys.includes(key)) ? "section" : undefined;
 }
 
@@ -538,7 +566,7 @@ export function sectionKeyConflict(section: SettingsSectionKeys, sections: reado
   for (const key of section.keys) {
     const owner = projectKeyOwner(key);
     if (owner === "runtime" || owner === "editor") return `Project settings section "${section.id}" can't own "${key}": the editor owns that project.json key.`;
-    if (owner === "reserved") return `Project settings section "${section.id}" can't own "${key}": ${RESERVED_BECAUSE[key]}`;
+    if (owner === "reserved") return `Project settings section "${section.id}" can't own "${key}": ${RESERVED_BECAUSE[key] ?? registered.get(key)?.reservedBecause ?? "no settings section may own it."}`;
     const other = sections.find((s) => s.id !== section.id && s.keys.includes(key));
     if (other) return `Project settings section "${section.id}" can't own "${key}": section "${other.id}" owns it.`;
   }
@@ -567,8 +595,8 @@ export function projectSettingsIssues(draft: ProjectSettingsDraft, check: Projec
   const warnings: SettingsIssue[] = [];
   for (const key of projectSettingsKeys(sections)) {
     if (key === "build") problems.push(...buildSettingsProblems(draft.build, files));
-    else if (isRuntimeKey(key)) {
-      const parsed = RUNTIME_SETTINGS[key].parse(draft[key]);
+    else if (runtimeSection(key)) {
+      const parsed = runtimeSection(key)!.parse(draft[key]);
       problems.push(...parsed.problems);
       warnings.push(...parsed.warnings);
     }

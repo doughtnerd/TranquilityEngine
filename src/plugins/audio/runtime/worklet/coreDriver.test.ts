@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { CoreLink, type LinkPort } from "../core/context";
+import { CoreLink, type LinkPort } from "../core/coreLink";
 import {
   CLIP_BEGIN_FIXED_END,
   CLIP_CHUNK_FIXED_END,
@@ -25,7 +25,8 @@ import {
   type StatusBlock,
 } from "../wire.generated";
 import { CLIP_BYTES_PER_QUANTUM, CoreDriver, CORE_ABI_MAJOR, instantiateCore, type CoreExports, type CoreInstance, type CorePreset } from "./coreDriver";
-import { askCoreMemory, clipChunkBytes, clipSampleBytes, MEMORY_INITIAL_PAGES, openCore, zoneKernelBlobBytes } from "./coreMemory";
+import { askCoreMemory, MEMORY_INITIAL_PAGES, openCore, zoneKernelBlobBytes } from "./coreMemory";
+import { clipChunkBytes, clipSampleBytes } from "../core/clipBytes";
 import { EffectGlue } from "./effectGlue";
 import { UnderrunProbe } from "./underrunProbe";
 

@@ -9,7 +9,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { ActionSetFile } from "../../../engine/input/actionAssets";
 import type { InputContextSpec } from "../../../engine";
 import { fileJson, storyProject, withEditor, type EditorStoryParameters } from "../../stories/editorStory";
-import { inputDialog } from "../dialogState";
+import { inputDialog } from "../../dialogState";
 import { InputDialog } from "./InputDialog";
 
 const SET = "input/player.actions.json";

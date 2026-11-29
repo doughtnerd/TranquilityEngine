@@ -17,10 +17,9 @@
 // - Ordering: the frame calls `moveSpatial` (after the clock's frame start and the stems' resolve), `select`, and at
 //   commit `resendStaleStems` (before the BATCH flush). A rebuild calls `beginRecovery` (the pending stamped frames
 //   change meaning) and the replay reads the effective views; `recoveryFailed` and `dispose` end every voice or queue.
-// - The effective views (`effectiveDryGain`, `dryGainBeforeStem`, `effectivePitch`, `reportedGain`, `reportedPitch`)
-//   are the only definitions of those quantities: the replay, `Audio.debug()`, the capture's keyframes and musicOps read
-//   them. Selection's audibility (`selection.ts`) is a different quantity (`audibility0 × occGain`, with the fade,
-//   automation, stem audible level, bus and priority) and stays selection's.
+// - The effective views (`effectiveDryGain`, `dryGainBeforeStem`, `effectivePitch`, `reportedGain`, `reportedPitch`) are
+//   `voiceViews.ts` (ADR 0525): the only definitions of those quantities, which this module sends and the replay,
+//   `Audio.debug()`, the capture's keyframes and musicOps read.
 // - The hot paths (start, a setter, a frame with nothing moving) allocate nothing beyond the voice object the backend
 //   makes per start (`eventBench`'s start+stop heap gate).
 import type { Vec3Like } from "../../../../engine/core/math";
@@ -32,10 +31,11 @@ import { GEN_MASK_ALL } from "./commandWriter";
 import { AMP_ENV_KEY_OFF_NONE, BUS_LP_OFF_HZ, ClipFormat, GEN_CLIP_ID_FIRST, PLAY_FLAGS_AMBISONIC, PLAY_FLAGS_LOOP, PLAY_FLAGS_MIXED, PLAY_FLAGS_REVERSE, PLAY_FLAGS_SPATIAL, PLAY_FLAGS_STREAM, PLAY_FLAGS_WANTS_PLAYHEAD, SET_PARAMS_MASK_BUS, SET_PARAMS_MASK_DIR, SET_PARAMS_MASK_GAIN, SET_PARAMS_MASK_PITCH } from "../wire.generated";
 import type { ClockMap } from "./clock";
 import type { CommandWriter, FramesEnvelope, PlayArgs } from "./commandWriter";
-import { ambisonicImportGain, type ClipInfo, type ClipRegistry } from "./clipRegistry";
+import { ambisonicImportGain } from "./ambisonicClips";
+import type { ClipInfo, ClipRegistry } from "./clipRegistry";
 import { aacRefusal, unsupportedFormat, type WarnOnce } from "./codecs";
 import type { CoreAutomation } from "./coreAutomation";
-import { wrapPosition } from "./coreAutomation";
+import { wrapPosition } from "./loopRegions";
 import type { CorePlayRequest } from "./coreVoice";
 import type { SendGate } from "./session";
 import type { DopplerPass } from "./doppler";
@@ -43,75 +43,28 @@ import type { CoreMusicOps } from "./musicOps";
 import { pannerName, type PannerPick } from "./pannerPick";
 import type { Presence } from "./presence";
 import type { PlayheadTracker } from "./replay";
-import { generatorVoiceCost, ListenerBasis, type Selection, type SelectionSink } from "./selection";
-import { DistanceEffect, type SendCurveTable } from "./spatial";
+import { generatorVoiceCost, type Selection, type SelectionSink } from "./selection";
+import { ListenerSpace } from "./listenerSpace";
+import { StemResends } from "./stemResends";
+import { PauseFlips } from "./pauseFlips";
+import type { SendCurveTable } from "./spatial";
 import { STREAM_ERROR_FADE_SECONDS, type StreamManager } from "./streams";
 import type { StructuralDip } from "./structuralDip";
 import { UnlockQueue } from "./unlockQueue";
-import { MAX_STEM_PENDING, VoiceFlag, VoiceFlag2, VoiceReason, VoiceRolloff, VoiceState, type VoiceTable } from "./voiceTable";
+import { isOnCore, isRunningOnCore, VoiceFlag, VoiceFlag2, VoiceReason, VoiceRolloff, VoiceState, type VoiceTable } from "./voiceTable";
 import { LowpassBy, type VoiceFx } from "./voiceFx";
+import { clampVoicePitch, effectiveDryGain, effectivePitch } from "./voiceViews";
 import { MAX_GROUPS } from "../automation";
 import { NULL_PROFILE_SINK, type ProfileSink } from "../mix/profileSink";
 
 const DIR_EPSILON = 0.005;
 const GAIN_EPSILON = 0.001;
-const MAX_PITCH = 16;
-const MIN_PITCH = 0.0625;
-const ROLLOFF_NAMES = ["linear", "inverse", "exponential"] as const;
 /** Architecture §4.7: promote and demote fade 5 ms; a voice stolen while on the core fades out as long. */
 const STEAL_FADE_SECONDS = 0.005;
 /** The core's promote, demote and pause fade (`MIX_FADE_SECONDS` in `voices.rs`): a mixed voice fades out this long before it holds. */
 const MIX_FADE_SECONDS = 0.005;
-/** `flipTo`: the stamped change a slot's mirror takes at `flipAt` (ADR 0362 §1). */
-const FLIP_NONE = 0;
-const FLIP_PAUSE = 1;
-const FLIP_RESUME = 2;
 
 const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
-const idAt = (t: VoiceTable, i: number): number => ((t.gen[i]! << 16) | i) >>> 0;
-
-// --- The effective views: the one definition of each quantity (read by the replay, debug, keyframes, musicOps) ---
-
-/**
- * Slot `i`'s dry gain without a music stem's level: volume × distance gain (`gain`) × occlusion (`occGain`, 1 open).
- * A stem's in-voice gain ramp multiplies this (`musicOps.paramsShaped`, the F-9b re-sends), so its level is never
- * applied twice.
- */
-export function dryGainBeforeStem(t: VoiceTable, i: number): number {
-  return t.gain[i]! * t.occGain[i]!;
-}
-
-/**
- * The dry gain the core gets for slot `i`: `dryGainBeforeStem` × a music stem's level (F-9b: `stemDry`, 1 for other
- * voices). Every dry-gain write (PLAY, SET_MIXED's promote, a volume set, occlusion, a spatial move, the rebuild's
- * replay) sends this, so none resets the stem's in-voice ramp to the plain dry gain. (The branch keeps an ordinary
- * voice's start as it was: a third multiply there costs eventBench's start+stop about 32 B of heap.)
- */
-export function effectiveDryGain(t: VoiceTable, i: number): number {
-  const dry = t.gain[i]! * t.occGain[i]!;
-  const stem = t.stemDry[i]!;
-  return stem === 1 ? dry : dry * stem;
-}
-
-/** The pitch the core gets for slot `i`: its pitch times its Doppler factor, clamped (exactly the pitch at factor 1). */
-export function effectivePitch(t: VoiceTable, i: number): number {
-  const f = t.dopplerFactor[i]!;
-  return f === 1 ? t.pitch[i]! : clamp(t.pitch[i]! * f, MIN_PITCH, MAX_PITCH);
-}
-
-/**
- * The gain `Audio.debug()` and the capture's keyframes report for slot `i`: volume × distance gain × the automation's
- * gain (`autoGain`: main's estimate of the core's smoothed parameter, 1 without one) × a music stem's audible level
- * (`stemGain`, as its audibility has it). Occlusion is reported in its own column.
- */
-export function reportedGain(t: VoiceTable, i: number, autoGain: number): number {
-  return t.gain[i]! * autoGain * t.stemGain[i]!;
-}
-
-/** The pitch `Audio.debug()` and the capture's keyframes report for slot `i`: its pitch × the automation's (1 without one). */
-export function reportedPitch(t: VoiceTable, i: number, autoPitch: number): number {
-  return t.pitch[i]! * autoPitch;
-}
 
 /** What `CoreVoices` needs of the backend: its per-concern parts, and closures for what the backend decides. */
 export interface CoreVoicesHost {
@@ -178,13 +131,6 @@ export class CoreVoices {
   private readonly gainApplied: Float32Array;
   private spatialVoices = 0;
   private readonly spatialDirty: Uint8Array;
-  /**
-   * F-12: per slot, pending stem changes the core holds with an old dry gain (sent before a later dry write, further out
-   * than its lookahead): those stamped after `stemStaleAfter` and not after `stemStaleTo` (0: none) go again, with the
-   * dry gain as it is then, once each comes within a lookahead (`resendStaleStems`).
-   */
-  private readonly stemStaleAfter: Float64Array;
-  private readonly stemStaleTo: Float64Array;
   /** `PlayRequest.offset` per slot, seconds into the source, until the voice's PLAY carries it (0: the start). */
   private readonly startOffset: Float64Array;
   /** W12: per slot, the stream frame a stream voice opens at (`CorePlayRequest.streamStartFrame`: after a head clip), else 0. */
@@ -193,51 +139,40 @@ export class CoreVoices {
   private readonly envelopes: (VoiceEnvelope | null)[] = [];
   /** ADR 0362: per slot, the context frame its PLAY went out for (its envelope's offset counts from there). */
   private readonly envelopeFrom: Float64Array;
-  private stemStaleCount = 0;
   /**
    * F-24: per slot, the id of the voice whose PLAY went out flat (non-spatial, not ambisonic), else 0. The core reads
    * `spatial` from PLAY only, so such a voice stays flat: a position given afterwards is refused (`setPosition`).
    */
   private readonly flatPlayId: Uint32Array;
   private listenerDirty = true;
-  private readonly listenerPos: [number, number, number] = [0, 0, 0];
-  private readonly listenerFwd: [number, number, number] = [0, 0, 1];
-  private readonly listenerUp: [number, number, number] = [0, 1, 0];
-  private readonly distance = new DistanceEffect();
-  private readonly basis = new ListenerBasis();
+  /** The listener pose and each spatial voice's distance gain and direction against it. */
+  private readonly space = new ListenerSpace();
   private readonly playArgs: PlayArgs = { voiceId: 0, clip: 0, bus: 0, flags: 0, group: 0, gain: 1, pitch: 1, dirX: 0, dirY: 0, dirZ: -1, lpHz: BUS_LP_OFF_HZ, score: 0, startOffsetFrames: 0 };
   private lastBusName: string | null = null;
   private lastBusIndex = 0;
-  /**
-   * ADR 0362 §1: per slot, a stamped pause or resume (`flipTo`) the core applies at a frame, and the context frame the
-   * mirror takes it at (`flipAt`: where the voice holds, or where it continues). Until then the mirror keeps the old
-   * state: main must not force the voice virtual before the core holds it, nor promote it before the core resumes it
-   * (the core drops a promote while paused). `flips` counts the slots with one.
-   */
-  private readonly flipTo: Uint8Array;
-  private readonly flipAt: Float64Array;
-  private flips = 0;
-  /**
-   * ADR 0362 §1: per slot, the frame a pause's hold begins on the core (NaN: not held). The core keeps the voice's
-   * records stamped from then on until it resumes and lands them as many frames later as it was held; the resume moves
-   * the voice's stamped log (`VoiceTable.shiftStamped`) the same way, so a REPLAY puts them where the core has them.
-   */
-  private readonly holdFrom: Float64Array;
+  /** ADR 0362 §1: stamped pauses and resumes the mirror takes when they land, and where held voices' holds began. */
+  private readonly flips: PauseFlips;
+  /** `flips.land`'s callback (made once: the frame allocates nothing). */
+  private readonly landFlip = (i: number, paused: boolean, frame: number): void => {
+    const t = this.t;
+    t.flags[i] = paused ? t.flags[i]! | VoiceFlag.PAUSED : t.flags[i]! & ~VoiceFlag.PAUSED;
+    if (!this.onCore(i)) return;
+    this.host.playheads.retime(i, frame);
+    this.host.writer.setPaused(t.idAt(i), paused);
+  };
+  /** F-9b, F-12: a music stem's level re-sends around the dry-gain writes. */
+  private readonly stems: StemResends;
 
   constructor(private readonly host: CoreVoicesHost) {
     const t = (this.t = host.table);
+    this.stems = new StemResends(host);
     this.spatialDirty = new Uint8Array(t.capacity);
-    this.stemStaleAfter = new Float64Array(t.capacity);
-    this.stemStaleTo = new Float64Array(t.capacity);
     this.startOffset = new Float64Array(t.capacity);
     this.streamStart = new Uint32Array(t.capacity);
     this.envelopeFrom = new Float64Array(t.capacity);
     this.flatPlayId = new Uint32Array(t.capacity);
-    this.flipTo = new Uint8Array(t.capacity);
-    this.flipAt = new Float64Array(t.capacity);
-    this.holdFrom = new Float64Array(t.capacity).fill(Number.NaN);
+    this.flips = new PauseFlips(t);
     this.gainApplied = new Float32Array(t.capacity).fill(1);
-    this.basis.set(this.listenerPos, this.listenerFwd, this.listenerUp);
     this.lockedQueue = new UnlockQueue<number>({
       onDrop: (id) => {
         if (t.isLive(id) && t.state[id & 0xffff] === VoiceState.LOCKED) t.free(id, VoiceReason.NONE);
@@ -255,11 +190,6 @@ export class CoreVoices {
   /** The dry gain the core gets for slot `i` (`effectiveDryGain`). */
   private dryGain(i: number): number {
     return effectiveDryGain(this.t, i);
-  }
-
-  /** Slot `i`'s dry gain without its stem level (`dryGainBeforeStem`). */
-  private dryGainBeforeStem(i: number): number {
-    return dryGainBeforeStem(this.t, i);
   }
 
   /** The pitch the core gets for slot `i` (`effectivePitch`). */
@@ -311,7 +241,7 @@ export class CoreVoices {
     this.owners[i] = req.owner ?? null;
     t.volume[i] = req.volume !== undefined && Number.isFinite(req.volume) ? Math.max(0, req.volume) : 1;
     this.gainApplied[i] = req.ambisonic === true && !stream ? ambisonicImportGain(req.path) : 1;
-    t.pitch[i] = req.pitch !== undefined && Number.isFinite(req.pitch) ? clamp(req.pitch, MIN_PITCH, MAX_PITCH) : 1;
+    t.pitch[i] = req.pitch !== undefined && Number.isFinite(req.pitch) ? clampVoicePitch(req.pitch) : 1;
     t.flags[i] = (req.loop ? VoiceFlag.LOOP : 0) | (req.oneShot ? VoiceFlag.ONE_SHOT : 0) | (stream ? VoiceFlag.STREAM | VoiceFlag.WANTS_PLAYHEAD : 0);
     this.startOffset[i] = !gen && req.offset !== undefined && Number.isFinite(req.offset) && req.offset > 0 ? req.offset : 0;
     if (gen) {
@@ -708,7 +638,7 @@ export class CoreVoices {
   setPitch(id: number, rate: number): void {
     const i = this.slot(id);
     if (i < 0 || !Number.isFinite(rate)) return;
-    this.t.pitch[i] = clamp(rate, MIN_PITCH, MAX_PITCH);
+    this.t.pitch[i] = clampVoicePitch(rate);
     if (this.onCore(i)) this.host.playheads.retime(i, this.host.clockMap.framesNow());
     if (this.onCore(i)) this.host.writer.setParams(id, SET_PARAMS_MASK_PITCH, 0, this.sentPitch(i), 0, 0, 0, 0, this.host.clockMap.rampFrames());
   }
@@ -792,7 +722,7 @@ export class CoreVoices {
     const t = this.t;
     const host = this.host;
     const clock = host.clockMap;
-    this.dropFlip(i);
+    this.flips.drop(i);
     // A stamped start still ahead: its PLAY may be in this frame's batch, which goes in frame order, so nothing for the
     // voice is stamped before it (it would reach the core before the voice exists there). As `setBus` does.
     const playAt = this.onCore(i) ? clock.stampFor(host.playheads.anchorFrame[i]!) : undefined;
@@ -805,28 +735,16 @@ export class CoreVoices {
       host.playheads.retime(i, now);
       host.writer.setPaused(id, paused, playAt);
       const at = Math.max(now, playAt ?? 0);
-      this.heldFrom(i, paused, paused && t.state[i] === VoiceState.PLAYING ? at + fade : at);
+      this.flips.heldFrom(i, paused, paused && t.state[i] === VoiceState.PLAYING ? at + fade : at);
       return;
     }
     let frame = hold;
     if (paused && t.state[i] === VoiceState.PLAYING) frame = clock.stampFor(hold - fade) ?? hold;
     if (playAt !== undefined && playAt > frame) frame = playAt;
     host.writer.setPaused(id, paused, frame);
-    this.flipTo[i] = paused ? FLIP_PAUSE : FLIP_RESUME;
-    this.flipAt[i] = Math.max(hold, frame);
-    this.flips++;
-    this.heldFrom(i, paused, this.flipAt[i]!);
-  }
-
-  /** A pause's hold begins at `frame` on the core, or a resume continues there: the stamped log follows the core. */
-  private heldFrom(i: number, paused: boolean, frame: number): void {
-    if (paused) {
-      if (Number.isNaN(this.holdFrom[i]!)) this.holdFrom[i] = frame;
-      return;
-    }
-    const from = this.holdFrom[i]!;
-    this.holdFrom[i] = Number.NaN;
-    if (!Number.isNaN(from)) this.t.shiftStamped(i, from, frame - from);
+    const lands = Math.max(hold, frame);
+    this.flips.schedule(i, paused, lands);
+    this.flips.heldFrom(i, paused, lands);
   }
 
   /**
@@ -835,25 +753,7 @@ export class CoreVoices {
    * again as soon as possible, a no-op for the core unless a rebuild dropped the stamped one meanwhile.
    */
   private landFlips(): void {
-    const now = this.host.clockMap.framesNow();
-    const t = this.t;
-    for (let i = 0; i < this.flipTo.length && this.flips > 0; i++) {
-      const to = this.flipTo[i]!;
-      if (to === FLIP_NONE || this.flipAt[i]! > now) continue;
-      const paused = to === FLIP_PAUSE;
-      const frame = this.flipAt[i]!;
-      this.dropFlip(i);
-      t.flags[i] = paused ? t.flags[i]! | VoiceFlag.PAUSED : t.flags[i]! & ~VoiceFlag.PAUSED;
-      if (!this.onCore(i)) continue;
-      this.host.playheads.retime(i, frame);
-      this.host.writer.setPaused(idAt(t, i), paused);
-    }
-  }
-
-  private dropFlip(i: number): void {
-    if (this.flipTo[i] === FLIP_NONE) return;
-    this.flipTo[i] = FLIP_NONE;
-    this.flips--;
+    this.flips.land(this.host.clockMap.framesNow(), this.landFlip);
   }
 
   /**
@@ -916,7 +816,7 @@ export class CoreVoices {
     const old = t.occGain[i]!;
     t.occGain[i] = clamp(gain, 0, 1);
     this.host.voiceFx.setLowpass(i, LowpassBy.OCCLUSION, lpHz);
-    if (Math.abs(t.occGain[i]! - old) > GAIN_EPSILON) this.sendGain(idAt(t, i), i);
+    if (Math.abs(t.occGain[i]! - old) > GAIN_EPSILON) this.sendGain(t.idAt(i), i);
   }
 
   /** K0 `AudioVoice.setDopplerRate` (the spatial view's `setDopplerRate` comes to `setDopplerRateAt`). */
@@ -934,7 +834,7 @@ export class CoreVoices {
     if (!this.onCore(i)) return;
     const clockMap = this.host.clockMap;
     this.host.playheads.retime(i, clockMap.framesNow());
-    this.host.writer.setParams(idAt(t, i), SET_PARAMS_MASK_PITCH, 0, this.sentPitch(i), 0, 0, 0, 0, clockMap.rampFrames());
+    this.host.writer.setParams(t.idAt(i), SET_PARAMS_MASK_PITCH, 0, this.sentPitch(i), 0, 0, 0, 0, clockMap.rampFrames());
   }
 
   /** K0 `AudioVoice.setVelocity`: the source's velocity from physics (Doppler, D3). */
@@ -996,33 +896,12 @@ export class CoreVoices {
 
   /** The listener pose the distance gains and directions are computed from; a change re-derives every spatial voice next frame. */
   setListener(pose: ListenerPose): void {
-    const p = pose.position;
-    const f = pose.forward;
-    const u = pose.up;
-    const pos = this.listenerPos;
-    const fwd = this.listenerFwd;
-    const up = this.listenerUp;
-    if (pos[0] !== p.x || pos[1] !== p.y || pos[2] !== p.z || fwd[0] !== f.x || fwd[1] !== f.y || fwd[2] !== f.z || up[0] !== u.x || up[1] !== u.y || up[2] !== u.z) {
-      pos[0] = p.x;
-      pos[1] = p.y;
-      pos[2] = p.z;
-      fwd[0] = f.x;
-      fwd[1] = f.y;
-      fwd[2] = f.z;
-      up[0] = u.x;
-      up[1] = u.y;
-      up[2] = u.z;
-      this.listenerDirty = true;
-      this.basis.set(pos, fwd, up);
-    }
+    if (this.space.setPose(pose)) this.listenerDirty = true;
   }
 
   /** ADR 0347: slot `i`'s distance from the listener, world units (0 for a voice that isn't positioned). */
   distanceOf(i: number): number {
-    const t = this.t;
-    if ((t.flags[i]! & VoiceFlag.SPATIAL) === 0) return 0;
-    const p = this.listenerPos;
-    return Math.hypot(t.posX[i]! - p[0], t.posY[i]! - p[1], t.posZ[i]! - p[2]);
+    return this.space.distanceOf(this.t, i);
   }
 
   /** Spatial voices whose source or the listener moved: new gain and direction when they changed beyond epsilon. */
@@ -1048,9 +927,9 @@ export class CoreVoices {
       const z = t.dirZ[i]!;
       this.refreshGain(i);
       if (Math.abs(t.gain[i]! - g) > GAIN_EPSILON || Math.abs(t.dirX[i]! - x) > DIR_EPSILON || Math.abs(t.dirY[i]! - y) > DIR_EPSILON || Math.abs(t.dirZ[i]! - z) > DIR_EPSILON) {
-        const id = idAt(t, i);
+        const id = t.idAt(i);
         this.host.writer.setParams(id, SET_PARAMS_MASK_GAIN | SET_PARAMS_MASK_DIR, this.dryGain(i), 0, t.dirX[i]!, t.dirY[i]!, t.dirZ[i]!, 0, ramp);
-        if (t.stemCount[i] !== 0) this.resendStemLevels(id, i);
+        if (t.stemCount[i] !== 0) this.stems.afterDryWrite(id, i);
       } else {
         t.gain[i] = g;
         t.dirX[i] = x;
@@ -1062,7 +941,7 @@ export class CoreVoices {
 
   /** A3.1: the frame's selection over every logical voice, at the current mixed cap. */
   select(): void {
-    if (this.flips > 0) this.landFlips();
+    if (this.flips.pending) this.landFlips();
     if (this.t.liveCount === 0) return;
     this.host.selection.run(this.host.mixedCap(), this.selectionSink);
   }
@@ -1073,18 +952,7 @@ export class CoreVoices {
   private refreshGain(i: number): void {
     const t = this.t;
     let gain = t.volume[i]!;
-    if ((t.flags[i]! & VoiceFlag.SPATIAL) !== 0) {
-      const basis = this.basis;
-      basis.locate(t.posX[i]!, t.posY[i]!, t.posZ[i]!);
-      const d = this.distance;
-      d.model = ROLLOFF_NAMES[t.rolloff[i]!] ?? "inverse";
-      d.refDistance = t.minDist[i]!;
-      d.maxDistance = t.maxDist[i]!;
-      gain *= Math.max(0, d.gain(basis.distance));
-      t.dirX[i] = basis.dirX;
-      t.dirY[i] = basis.dirY;
-      t.dirZ[i] = basis.dirZ;
-    }
+    if ((t.flags[i]! & VoiceFlag.SPATIAL) !== 0) gain *= this.space.locate(t, i);
     t.gain[i] = gain;
     this.host.selection.audibilityOf(i);
   }
@@ -1094,16 +962,16 @@ export class CoreVoices {
     // Only a mixed voice is heard; a virtual one gets its gain with SET_MIXED when it is promoted (A3.1).
     if (t.state[i] !== VoiceState.PLAYING) return;
     this.host.writer.setParams(id, SET_PARAMS_MASK_GAIN | SET_PARAMS_MASK_DIR, this.dryGain(i), 0, t.dirX[i]!, t.dirY[i]!, t.dirZ[i]!, 0, this.host.clockMap.rampFrames());
-    if (t.stemCount[i] !== 0) this.resendStemLevels(id, i);
+    if (t.stemCount[i] !== 0) this.stems.afterDryWrite(id, i);
   }
 
   /** SET_MIXED for slot `i` (selection's change); a promote carries the voice's current gain, direction and `lpHz`. */
   private sendMixed(i: number, mixed: boolean): void {
     const t = this.t;
-    const id = idAt(t, i);
+    const id = t.idAt(i);
     if (mixed) this.spatialDirty[i] = 0;
     this.host.writer.setMixed(id, mixed, this.dryGain(i), t.dirX[i]!, t.dirY[i]!, t.dirZ[i]!, t.lpHz[i]!);
-    if (mixed && t.stemCount[i] !== 0) this.resendStemLevels(id, i);
+    if (mixed && t.stemCount[i] !== 0) this.stems.afterDryWrite(id, i);
     // ADR 0162 (C20): a promote re-sends the voice's send, high-pass, yaw and aux targets with its SET_MIXED.
     if (mixed) this.host.voiceFx.onPromote(i);
     else this.host.voiceFx.onDemote(i);
@@ -1111,89 +979,26 @@ export class CoreVoices {
 
   /** A3.3: selection re-sends slot `i`'s score (its audibility moved), the core's key for its own lowest-score demote. */
   private sendScore(i: number, score: number): void {
-    this.host.writer.setScore(idAt(this.t, i), score);
+    this.host.writer.setScore(this.t.idAt(i), score);
   }
 
   /** Selection (or the ambisonic cap) stole slot `i`: free it as STOLEN; `onFree` stops it on the core. */
   private stealSlot(i: number): void {
     const t = this.t;
     t.stolenCount++;
-    t.free(idAt(t, i), VoiceReason.STOLEN);
+    t.free(t.idAt(i), VoiceReason.STOLEN);
   }
 
-  // --- F-9b, F-12: a music stem's re-sends ---
-
-  /**
-   * F-9b: after a dry-gain write to slot `i` (which carries `stemDry`, the level before its pending changes), the stem's
-   * pending level changes due within a lookahead go again, stamped, behind it. The core still holds the originals, which
-   * land after the write; but one due that close may land before the write arrives (main's `framesNow` is an estimate),
-   * and the write would then put the old level back. A re-sent change whose frame has passed applies at once. Changes
-   * further out need nothing. Each multiplies the dry gain without the stem level, like `musicOps.paramsShaped`.
-   */
-  private resendStemLevels(id: number, i: number): void {
-    const t = this.t;
-    const n = t.stemCount[i]!;
-    if (n === 0) return;
-    const clockMap = this.host.clockMap;
-    const until = clockMap.framesNow() + clockMap.lookaheadFrames();
-    const dry = this.dryGainBeforeStem(i);
-    const base = i * MAX_STEM_PENDING;
-    for (let k = 0; k < n; k++) {
-      const e = base + k;
-      if (t.stemAt[e]! > until) break;
-      this.host.writer.setParams(id, SET_PARAMS_MASK_GAIN, t.stemNext[e]! * dry, 0, 0, 0, 0, 0, t.stemRamp[e]!, 0, t.stemShape[e]!, t.stemAt[e]!);
-    }
-    // F-12: the changes further out still carry the old dry gain on the core; each goes again once within a lookahead.
-    const last = t.stemAt[base + n - 1]!;
-    if (last > until) {
-      if (this.stemStaleTo[i] === 0) this.stemStaleCount++;
-      this.stemStaleAfter[i] = until;
-      this.stemStaleTo[i] = Math.max(this.stemStaleTo[i]!, last);
-    }
-  }
-
-  /**
-   * F-12: once a frame, the stale stem changes (see `stemStaleTo`) now within a lookahead go again, stamped as before,
-   * carrying the dry gain as it is now, so a volume or occlusion change made after the original send wins when the
-   * stamp lands. Each goes once; a virtual voice sends none (its promote's SET_MIXED carries the level that landed).
-   */
+  /** F-12, at commit (before the BATCH flush): stale stem changes now within a lookahead go again (`StemResends.resendStale`). */
   resendStaleStems(): void {
-    if (this.stemStaleCount === 0) return;
-    const t = this.t;
-    const host = this.host;
-    if (host.holdStemResends()) return;
-    const until = host.clockMap.framesNow() + host.clockMap.lookaheadFrames();
-    for (let i = 0; i < t.capacity; i++) {
-      const to = this.stemStaleTo[i]!;
-      if (to === 0) continue;
-      const n = t.stemCount[i]!;
-      if (t.state[i] === VoiceState.PLAYING && n > 0) {
-        const after = this.stemStaleAfter[i]!;
-        const id = idAt(t, i);
-        const dry = this.dryGainBeforeStem(i);
-        const base = i * MAX_STEM_PENDING;
-        for (let k = 0; k < n; k++) {
-          const e = base + k;
-          const at = t.stemAt[e]!;
-          if (at > until || at > to) break;
-          if (at <= after) continue;
-          host.writer.setParams(id, SET_PARAMS_MASK_GAIN, t.stemNext[e]! * dry, 0, 0, 0, 0, 0, t.stemRamp[e]!, 0, t.stemShape[e]!, at);
-        }
-      }
-      if (until >= to || n === 0 || t.state[i] === VoiceState.FREE) {
-        this.stemStaleTo[i] = 0;
-        this.stemStaleCount--;
-      } else this.stemStaleAfter[i] = until;
-    }
+    this.stems.resendStale();
   }
 
   // --- Lifecycle hooks (the backend's lifecycle calls them) ---
 
   /** A hard rebuild began: F-12's stale stem changes are forgotten (the replay sends every voice's gain again, and the pending frames change meaning). */
   beginRecovery(): void {
-    if (this.stemStaleCount === 0) return;
-    this.stemStaleTo.fill(0);
-    this.stemStaleCount = 0;
+    this.stems.forgetStale();
   }
 
   /** Recovery gave up (the host is Failed and silent for the session): the queue empties and every voice ends with reason "failed". */
@@ -1201,7 +1006,7 @@ export class CoreVoices {
     this.lockedQueue.clear();
     const t = this.t;
     for (let i = 0; i < t.capacity; i++) {
-      if (t.state[i] !== VoiceState.FREE) t.free(idAt(t, i), VoiceReason.FAILED);
+      if (t.state[i] !== VoiceState.FREE) t.free(t.idAt(i), VoiceReason.FAILED);
     }
   }
 
@@ -1226,8 +1031,7 @@ export class CoreVoices {
     // Freed while still on the core (a steal: allocation's, or selection's past a bus's `maxVoices`): stop it there,
     // or it would sound on until a PLAY reuses the slot (the new voice may be waiting for its clip). The state is
     // still the old one here; natural ends (ENDING) are already gone from the core.
-    const s = t.state[i]!;
-    if (s === VoiceState.PLAYING || s === VoiceState.VIRTUAL || s === VoiceState.STOPPING) host.writer.stop(id, STEAL_FADE_SECONDS);
+    if (isRunningOnCore(t.state[i]!)) host.writer.stop(id, STEAL_FADE_SECONDS);
     // B3: a stream voice's stream closes on the worker (the worklet frees its ring); a clip voice drops its reference.
     // ADR 0166 (Q2): a music member's stream is musicOps's to close (P1).
     const member = host.musicOps.ownsVoice(id);
@@ -1235,8 +1039,7 @@ export class CoreVoices {
     if ((t.flags[i]! & VoiceFlag.STREAM) !== 0) {
       if (!member) host.streams.close(t.clip[i]!);
     } else if (t.genKind[i] === 0) host.clips.release(t.clip[i]!); // ADR 0360: a generator holds no clip
-    this.dropFlip(i);
-    this.holdFrom[i] = Number.NaN;
+    this.flips.forget(i);
     host.panners.forget(i);
     host.automation.forget(i);
     // ADR 0162 (K4): the M3 per-slot state goes with the voice.
@@ -1258,8 +1061,7 @@ export class CoreVoices {
   }
 
   private onCore(i: number): boolean {
-    const s = this.t.state[i]!;
-    return s === VoiceState.PLAYING || s === VoiceState.VIRTUAL;
+    return isOnCore(this.t.state[i]!);
   }
 
   private busIndex(name: string): number {

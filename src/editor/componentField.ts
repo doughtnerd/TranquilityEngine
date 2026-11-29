@@ -16,9 +16,10 @@ import { SetField, type NodePath } from "./document";
 import { editableNow, whyNotEdit } from "./editGate";
 import { fieldKind, type NodeIds } from "./fields/kinds";
 import type { OpenScene } from "./state";
-import { fieldWriteInterceptors } from "./sdk/contributions";
+import { fieldWriteInterceptors } from "./contributions";
 import { beginUndoStep, onGestureClosed, openGesture } from "./undoStep";
 import { deepEqual } from "../engine/core/deepEqual";
+import { componentShortName as title } from "./componentNames";
 
 // Field write interceptors hear when the undo step their taken writes were part of closes (ADR 0373).
 onGestureClosed((gesture, cancelled) => {
@@ -61,7 +62,6 @@ export interface FieldDrag {
 
 const isLive = (place: ComponentPlace): place is LiveComponent => "node" in place;
 const sceneTarget = (place: DocumentComponent) => ({ kind: "scene", scene: place.scene }) as const;
-const title = (type: string) => type.replace(/^[^.]*\./, "");
 
 /** A live node's key in reference values: its entity (a destroyed node gets a key no node has). */
 const liveKey: NodeIds = (n) => (n.isValid ? String(n.entity) : "destroyed");

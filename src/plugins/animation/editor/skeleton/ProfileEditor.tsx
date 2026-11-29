@@ -4,7 +4,7 @@
 // profile parse's rules) applied to the profile's asset document: one labelled undo step each, with Undo and Redo in the
 // frame's head (ADR 0265).
 import { useState } from "preact/hooks";
-import { AssetDocumentFrame, applyToDocument, editor, openAssetDocument, type AssetDocument, type EditResult, EmptyState } from "../../../../editor/sdk";
+import { AssetDocumentFrame, applyToDocument, editor, openAssetDocument, takeChecked, takeValue, type AssetDocument, type EditResult, EmptyState } from "../../../../editor/sdk";
 import { CHAIN_KINDS, FLIPS, type ChainKind, type Flip, type JointRange, type SkeletonProfile } from "../../../../engine/animation/skeletonProfile";
 import { addChain, addRole, moveChainRole, removeChain, removeRole, renameChain, renameProfile, renameRole, setChainIk, setChainKind, setChainRoles, setFlip, setMirror, setRange, setRequired, setRootRole } from "./chainLogic";
 import "./skeleton.css";
@@ -12,7 +12,6 @@ import { uniqueName } from "../../../../engine/core/uniqueName";
 
 const FREE: JointRange = { swingY: 180, swingZ: 180, twistMin: -180, twistMax: 180 };
 const input = (e: Event) => e.currentTarget as HTMLInputElement;
-const select = (e: Event) => e.currentTarget as HTMLSelectElement;
 
 /** The selected skeleton profile (see the file comment). */
 export function ProfileEditor(props: { path: string }) {
@@ -29,12 +28,12 @@ export function ProfileEditor(props: { path: string }) {
         <h3>Profile</h3>
         <label class="import-row">
           <span>Name</span>
-          <input type="text" aria-label="Profile name" disabled={readOnly} value={p.name} onChange={(e) => apply(renameProfile(p, input(e).value), "Rename the profile")} />
+          <input type="text" aria-label="Profile name" disabled={readOnly} value={p.name} onChange={(e) => apply(renameProfile(p, takeValue(e, p.name)), "Rename the profile")} />
         </label>
         {(["root", "hips"] as const).map((which) => (
           <label class="import-row" key={which} title={which === "root" ? "The role root motion follows" : "The role the retarget scales from (not the same role as root)"}>
             <span>{which === "root" ? "Root role" : "Hips role"}</span>
-            <select aria-label={which === "root" ? "Root role" : "Hips role"} disabled={readOnly} value={p[which] ?? ""} onChange={(e) => apply(setRootRole(p, which, select(e).value || null), `Set the ${which} role`)}>
+            <select aria-label={which === "root" ? "Root role" : "Hips role"} disabled={readOnly} value={p[which] ?? ""} onChange={(e) => apply(setRootRole(p, which, takeValue(e, p[which] ?? "") || null), `Set the ${which} role`)}>
               <option value="">(none)</option>
               {p.roles.map((r) => (
                 <option key={r.name} value={r.name}>
@@ -82,10 +81,10 @@ function RolesCard({ p, doc, apply }: CardProps) {
           {p.roles.map((r) => (
             <tr key={r.name}>
               <td>
-                <input type="text" aria-label={`Name of ${r.name}`} disabled={readOnly} value={r.name} onChange={(e) => apply(renameRole(p, r.name, input(e).value), `Rename ${r.name}`)} />
+                <input type="text" aria-label={`Name of ${r.name}`} disabled={readOnly} value={r.name} onChange={(e) => apply(renameRole(p, r.name, takeValue(e, r.name)), `Rename ${r.name}`)} />
               </td>
               <td>
-                <select aria-label={`Mirror of ${r.name}`} disabled={readOnly} value={r.mirror === r.name ? "" : r.mirror} onChange={(e) => apply(setMirror(p, r.name, select(e).value || null), `Set the mirror of ${r.name}`)}>
+                <select aria-label={`Mirror of ${r.name}`} disabled={readOnly} value={r.mirror === r.name ? "" : r.mirror} onChange={(e) => apply(setMirror(p, r.name, takeValue(e, r.mirror === r.name ? "" : (r.mirror ?? "")) || null), `Set the mirror of ${r.name}`)}>
                   <option value="">(centre)</option>
                   {p.roles.filter((o) => o.name !== r.name).map((o) => (
                     <option key={o.name} value={o.name}>
@@ -95,7 +94,7 @@ function RolesCard({ p, doc, apply }: CardProps) {
                 </select>
               </td>
               <td>
-                <select aria-label={`Flip of ${r.name}`} disabled={readOnly} value={r.flip} onChange={(e) => apply(setFlip(p, r.name, select(e).value as Flip), `Set the flip of ${r.name}`)}>
+                <select aria-label={`Flip of ${r.name}`} disabled={readOnly} value={r.flip} onChange={(e) => apply(setFlip(p, r.name, takeValue(e, r.flip) as Flip), `Set the flip of ${r.name}`)}>
                   {FLIPS.map((f) => (
                     <option key={f} value={f}>
                       {f === "auto" ? "auto (from the rest pose)" : f}
@@ -104,7 +103,7 @@ function RolesCard({ p, doc, apply }: CardProps) {
                 </select>
               </td>
               <td>
-                <input type="checkbox" aria-label={`${r.name} is required`} disabled={readOnly} checked={r.required} onChange={(e) => apply(setRequired(p, r.name, input(e).checked), `Set ${r.name} ${input(e).checked ? "required" : "optional"}`)} />
+                <input type="checkbox" aria-label={`${r.name} is required`} disabled={readOnly} checked={r.required} onChange={(e) => { const on = takeChecked(e); apply(setRequired(p, r.name, on), `Set ${r.name} ${on ? "required" : "optional"}`); }} />
               </td>
               <td>
                 <RangeCells role={r.name} range={r.range} disabled={readOnly} onChange={(range) => apply(setRange(p, r.name, range), `Set the joint range of ${r.name}`)} />
@@ -152,7 +151,7 @@ function RangeCells(props: { role: string; range: JointRange | null; disabled: b
   );
   return (
     <div class="profile-range">
-      <input type="checkbox" aria-label={`${props.role} has a joint range`} disabled={props.disabled} checked={range !== null} onChange={(e) => props.onChange(input(e).checked ? FREE : null)} />
+      <input type="checkbox" aria-label={`${props.role} has a joint range`} disabled={props.disabled} checked={range !== null} onChange={(e) => props.onChange(takeChecked(e) ? FREE : null)} />
       {range && (
         <>
           {field("swingY", "Swing Y")}
@@ -175,8 +174,8 @@ function ChainsCard({ p, doc, apply }: CardProps) {
       {p.chains.map((c) => (
         <div class="profile-chain" key={c.name} aria-label={`Chain ${c.name}`}>
           <div class="profile-chain-head">
-            <input type="text" aria-label={`Name of chain ${c.name}`} disabled={readOnly} value={c.name} onChange={(e) => apply(renameChain(p, c.name, input(e).value), `Rename chain ${c.name}`)} />
-            <select aria-label={`Kind of ${c.name}`} disabled={readOnly} value={c.kind} onChange={(e) => apply(setChainKind(p, c.name, select(e).value as ChainKind), `Set the kind of ${c.name}`)}>
+            <input type="text" aria-label={`Name of chain ${c.name}`} disabled={readOnly} value={c.name} onChange={(e) => apply(renameChain(p, c.name, takeValue(e, c.name)), `Rename chain ${c.name}`)} />
+            <select aria-label={`Kind of ${c.name}`} disabled={readOnly} value={c.kind} onChange={(e) => apply(setChainKind(p, c.name, takeValue(e, c.kind) as ChainKind), `Set the kind of ${c.name}`)}>
               {CHAIN_KINDS.map((k) => (
                 <option key={k} value={k}>
                   {k}
@@ -184,7 +183,7 @@ function ChainsCard({ p, doc, apply }: CardProps) {
               ))}
             </select>
             <label title="Solve this chain with two-bone IK (needs three roles)">
-              <input type="checkbox" aria-label={`IK on ${c.name}`} disabled={readOnly} checked={c.ik} onChange={(e) => apply(setChainIk(p, c.name, input(e).checked), `Turn IK ${input(e).checked ? "on" : "off"} for ${c.name}`)} /> IK
+              <input type="checkbox" aria-label={`IK on ${c.name}`} disabled={readOnly} checked={c.ik} onChange={(e) => { const on = takeChecked(e); apply(setChainIk(p, c.name, on), `Turn IK ${on ? "on" : "off"} for ${c.name}`); }} /> IK
             </label>
             <button aria-label={`Remove chain ${c.name}`} title={`Remove ${c.name}`} disabled={readOnly} onClick={() => apply(removeChain(p, c.name), `Remove chain ${c.name}`)}>
               ✕
@@ -210,7 +209,7 @@ function ChainsCard({ p, doc, apply }: CardProps) {
               disabled={readOnly || p.roles.every((r) => c.roles.includes(r.name))}
               value=""
               onChange={(e) => {
-                const role = select(e).value;
+                const role = takeValue(e, "");
                 if (role) apply(setChainRoles(p, c.name, [...c.roles, role]), `Add ${role} to ${c.name}`);
               }}
             >

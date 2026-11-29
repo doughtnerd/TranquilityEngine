@@ -12,7 +12,7 @@ import { SAMPLE_FORMAT, type DerivedSampleAsset, type SampleEdits } from "../../
 import { readWavMetadata, type WavMetadata } from "../../../engine/audio/sample/wavChunks";
 import { defaultImportSettings, formatImportSettings, parseImportSettings, sidecarPath, type ImportSettings } from "../../../engine/scene/importSettings";
 import { openAssetDocument, readAsset, type AssetDocument } from "../../../editor/assetDocuments";
-import { assetKinds } from "../../../editor/sdk/contributions";
+import { assetKinds } from "../../../editor/contributions";
 import type { EditorProject } from "../../../editor/projects";
 import { status } from "../../../editor/state";
 import { peaksFor } from "../../../plugins/audio/editor/music/peaksHost";

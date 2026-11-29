@@ -2,7 +2,8 @@
 // start, NAMES records from their instants) and through a real file's summary.
 import { describe, expect, it } from "vitest";
 import { LOUD_OUTPUT_TAP } from "../wire.generated";
-import { RecordType, assembleCapture } from "./format";
+import { assembleCapture } from "./assemble";
+import { RecordType } from "./format";
 import { CaptureNames, captureNames, OUTPUT_NAME, type CaptureNameLog } from "./names";
 import { CaptureTimeIndex, openCapture, summarizeCapture } from "./reader";
 import { SAMPLE_HEADER, SAMPLE_META, sampleRecords } from "./testSupport";

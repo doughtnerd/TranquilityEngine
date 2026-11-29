@@ -1,6 +1,7 @@
 // @internal Tests only (Pf3b): captures of STATUS records with chosen fields, opened through the capture Worker's handler
 // run in process, as `profilerSource.test.ts` does, and the `TrackContext` a track factory takes.
-import { RecordType, assembleCapture, type CaptureRecordInit } from "../../../runtime/capture/format";
+import { assembleCapture, type CaptureRecordInit } from "../../../runtime/capture/assemble";
+import { RecordType } from "../../../runtime/capture/format";
 import type { StatusBlock } from "../../../runtime/wire.generated";
 import { SAMPLE_HEADER, SAMPLE_META, SAMPLE_RATE, keyframeBytesPlaceholder, statusBytesWith } from "../../../runtime/capture/testSupport";
 import { createCaptureWorkerHandler, type CaptureRequest, type CaptureResponse } from "../../../runtime/capture/worker";

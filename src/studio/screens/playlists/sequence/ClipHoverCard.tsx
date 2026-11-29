@@ -7,9 +7,8 @@ import type { Clip, Track } from "../../../../engine/audio/playlist/types";
 import { seriesColourCss } from "../../../../engine/audio/markColour";
 import { Icon } from "../../../components/Icon";
 import { clipLoops } from "./clipGeometry";
-import { clipLength, type SourceFacts } from "./sequenceModel";
+import { clipLength, clipName, type SourceFacts } from "./sequenceModel";
 import { activeIcon, SeqIcon } from "./sequenceIcons";
-import { clipName } from "./TimelineClip";
 import { activeText } from "./timelineOverlays";
 
 export interface ClipHoverCardProps {

@@ -7,6 +7,9 @@
  * Babylon objects, which are kept flat (no parenting) with frozen world matrices. The scene is in
  * Babylon's default left-handed mode, +Y up, +Z forward, like the engine (ADR 0164).
  *
+ * The Babylon cameras (pose, projection, the frame plan's cameras and views) are `cameraRig.ts`; the render features,
+ * as one set the renderer asks things of, are `featureSet.ts` (ADR 0533).
+ *
  * Lights, shadows and the environment (stage 2) are in `lighting.ts`; the frame graph that draws each
  * frame, with post-processing (stage 3), is in `frameGraph.ts`.
  *
@@ -29,13 +32,10 @@
  * editor, over its overlay).
  */
 import "./register";
-import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
-import { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
+import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
 import type { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture.js";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color.js";
-import { Matrix, Quaternion, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
-import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { UtilityLayerRenderer } from "@babylonjs/core/Rendering/utilityLayerRenderer.js";
@@ -45,17 +45,14 @@ import { parseHex } from "../../core/colorSpace";
 import type { Component } from "../../core/Component";
 import type { ProjectSettings } from "../../core/settings";
 import type { World } from "../../core/World";
-import { CameraViewOffset } from "../cameraViewOffset";
-import type { GameObject } from "../../core/GameObject";
-import type { Color } from "../../core/math";
 import type { GraphShared } from "./graphMaterial";
-import { Camera, Light, PostProcessing, ReflectionProbe } from "../components";
+import { Camera, Light, ReflectionProbe } from "../components";
 import type { UIViewportQueries } from "../../ui/draw/contract";
 import { BabylonProbes } from "./probes";
 import { BabylonRenderTextures } from "./renderTextures";
-import type { DrawnMaterial, PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
+import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { Graphics } from "../Graphics";
-import { canvasCameras, planFrame, type FrameCamera, type PlannedView, type Rgb, type ViewRect } from "../framePlan";
+import { planFrame, type PlannedView } from "../framePlan";
 import { GAME_POLICY, type PreviewInset, type RenderPolicy } from "../renderPolicy";
 import type { PostEffects, ToneMappingName } from "../postEffects";
 import { BabylonFrame, type CameraView } from "./frameGraph";
@@ -66,67 +63,24 @@ import { authoredSize } from "../../scene/importSettings";
 import { Assets } from "../../scene/Assets";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMaterials2D } from "./materials2D";
-import { describeDrawn, eagerFeature, lazyFeature, type BabylonFeatureFactory, type BabylonFeatureHost, type BabylonWarmFactory, type FeatureSlot, type FeatureSyncContext } from "./feature";
-import { _registeredRenderFeatures, byPhase, ownerOf, specNeeded, SYNC_PHASES, type RenderFeatureRegistration, type RenderFeatureSpec, type SyncPhase } from "../renderFeatures";
+import { eagerFeature, type BabylonFeatureHost, type FeatureSyncContext } from "./feature";
+import { SYNC_PHASES, type SyncPhase } from "../renderFeatures";
 import { BabylonQuadBatches } from "./quadBatches";
 import { BabylonDecals } from "./decals";
 import { BabylonDynamicMeshes } from "./dynamicMeshes";
 import { PROBES_SPEC, ProbesFeature } from "./features";
 import { FOG_SPEC, FogFeature } from "./fog";
 import { unknownLayerMessage } from "../sortOrder";
-import { snapToGrid } from "../pixelPerfect";
 import { createEngine } from "./createEngine";
 import { PipelineReadiness } from "./pipelineReadiness";
-import type { WarmItem } from "./warmUp";
 import type { WarmContent } from "../../scene/warmUp";
-
-interface CameraEntry {
-  camera: TargetCamera;
-  /** Its rectangle on the canvas, fractions from the bottom-left (ADR 0056). */
-  rect: { x: number; y: number; width: number; height: number };
-}
-
-
-const tmpMatrix = new Matrix();
-const tmpScale = new Vector3();
-const tmpQuat = new Quaternion();
-const tmpPos = new Vector3();
-const offsetPos = new Vector3();
-const offsetQuat = new Quaternion();
-
-/**
- * Add the camera's `CameraViewOffset` (ADR 0436), if it has one, to its pose: the position in the camera's own space,
- * the rotation (degrees: yaw Y, pitch X, roll Z) after the camera's. Only the drawn view moves.
- */
-function applyViewOffset(world: World, e: number, rotation: Quaternion, position: Vector3): void {
-  const store = world._dataStore(CameraViewOffset);
-  if (!store.present[e]) return;
-  const a = store.arrays;
-  const deg = Math.PI / 180;
-  offsetPos.set(a.px![e]!, a.py![e]!, a.pz![e]!).applyRotationQuaternionInPlace(rotation);
-  position.addInPlace(offsetPos);
-  Quaternion.RotationYawPitchRollToRef(a.ry![e]! * deg, a.rx![e]! * deg, a.rz![e]! * deg, offsetQuat);
-  rotation.multiplyInPlace(offsetQuat);
-}
-
-
-/** The whole camera texture (each camera renders into a texture its rectangle's size, frameGraph.ts). */
-const FULL_VIEW: ViewRect = Object.freeze({ x: 0, y: 0, width: 1, height: 1 });
+import { BabylonCameras } from "./cameraRig";
+import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 
 /** How many shader effects `engine` has compiled and holds (Babylon keeps them by key). */
 function compiledEffects(engine: AbstractEngine): number {
   const effects = (engine as unknown as { _compiledEffects?: Record<string, unknown> })._compiledEffects;
   return effects ? Object.keys(effects).length : 0;
-}
-
-function color4(c: Rgb): Color4 {
-  return new Color4(c[0], c[1], c[2], 1);
-}
-
-/** An engine colour as the frame plan's sRGB triple (as `clearColorOf` reads its hex: 8 bits a channel). */
-function rgbOf(c: Color): Rgb {
-  const q = (n: number) => Math.round(Math.min(1, Math.max(0, n)) * 255) / 255;
-  return [q(c.r), q(c.g), q(c.b)];
 }
 
 /** A hex colour string (ADR 0461; alpha ignored, anything else black) or 0xRRGGBB number as a Babylon colour (gamma space, for clearing). */
@@ -147,7 +101,8 @@ export class BabylonRenderer {
   private readonly decals: BabylonDecals;
   /** Dynamic meshes for plugin features (the Lines plugin's 3D lines and trails, ADR 0396). */
   private readonly dynamicMeshes: BabylonDynamicMeshes;
-  private readonly cameras = new Map<Camera, CameraEntry>();
+  /** The World's cameras as Babylon cameras (cameraRig.ts). */
+  private readonly cameras: BabylonCameras;
   /** Materials and textures (ADR 0127): every material and texture the scene draws is built and cached there. */
   private readonly materials: BabylonMaterialLibrary;
   /** 2D materials (ADR 0418): sprites', quad batches' and 2D particles' materials, lit by the 2D lighting rig or not. */
@@ -167,15 +122,10 @@ export class BabylonRenderer {
   /** Render texture assets cameras draw into (ADR 0109). */
   private readonly renderTextures: BabylonRenderTextures;
   /**
-   * Every render feature, in registration order (ADR 0130): the built-ins (the lighting rig and probes),
-   * then plugins' (ADR 0135, 0140) in their registration order. The renderer asks them things through
-   * their optional hooks (ADR 0154); only the sprite and mesh features' content APIs are read by name (ADR 0140).
+   * Every render feature (ADR 0130, featureSet.ts): the built-ins (the fog and probes), then plugins' (ADR 0135, 0140).
+   * The renderer asks them things through the set (ADR 0154), naming none.
    */
-  private readonly slots: FeatureSlot[];
-  /** Their specs, in the same order (for `ownerOf`). */
-  private readonly specs: RenderFeatureSpec[];
-  /** The slots of each sync phase, in run order (`byPhase`). */
-  private readonly phases = new Map<SyncPhase, FeatureSlot[]>();
+  private readonly features: RenderFeatureSet;
   /** What the renderer worked out for the features this sync. */
   private readonly syncCtx: FeatureSyncContext = { view: null, viewCamera: null, ready: false, probeMeshes: [] };
   /** Meshes drawn with a probe's map last frame (the probes' diagnostics). */
@@ -227,10 +177,11 @@ export class BabylonRenderer {
     this.frame = new BabylonFrame(scene);
     this.frame.beforeView = (camera) => {
       this.lighting.fit(camera);
-      for (const slot of this.slots) slot.feature?.fit?.(camera); // the sky's box (ADR 0112)
+      this.features.fit(camera); // the sky's box (ADR 0112)
     };
     this.probes = new BabylonProbes(scene);
     this.renderTextures = new BabylonRenderTextures(scene);
+    this.cameras = new BabylonCameras({ scene, renderTextures: this.renderTextures, pixelGrid: () => this.pixelGrid() });
     this.materials = new BabylonMaterialLibrary(scene, {
       shared: this.graphShared,
       renderTexture: (path) => this.renderTextures.texture(path),
@@ -256,19 +207,11 @@ export class BabylonRenderer {
     // Order inside a phase is registration order adjusted by the specs' `after` constraints (ADR 0130,
     // 0135, 0140): sprites, tilemaps, then meshes. The `lighting` phase's features (the fog, the Sky
     // plugin's sky) only contribute to the lighting rig, in any order; it resolves after the phase (ADR 0252).
-    const host = this.featureHost(); // the core services plugin features are built from (ADR 0135, 0154)
-    this.slots = [
-      eagerFeature(FOG_SPEC, this.fog),
-      eagerFeature(PROBES_SPEC, new ProbesFeature(this.probes, { reflecting: () => this.reflecting })),
-    ];
-    for (const p of plugged) this.slots.push(...pluginSlot(p, host));
-    this.specs = this.slots.map((f) => f.spec);
-    for (const i of byPhase(this.specs)) {
-      const slot = this.slots[i];
-      const list = this.phases.get(slot.spec.phase) ?? [];
-      list.push(slot);
-      this.phases.set(slot.spec.phase, list);
-    }
+    this.features = new RenderFeatureSet(
+      [eagerFeature(FOG_SPEC, this.fog), eagerFeature(PROBES_SPEC, new ProbesFeature(this.probes, { reflecting: () => this.reflecting }))],
+      plugged,
+      this.featureHost(), // the core services plugin features are built from (ADR 0135, 0154)
+    );
 
     // A shared thumbnail engine is never hooked (no async pipelines, no effect clock): thumbnails have no readiness.
     this.readiness = thumbnail
@@ -276,7 +219,7 @@ export class BabylonRenderer {
       : new PipelineReadiness(engine, scene, {
           materials: this.materials,
           probeVariants: (base) => this.probes.warmHits().map((hit) => this.materials.probeCopy(base, hit)),
-          describe: (m) => describeDrawn(this.slots.map((s) => s.feature), m),
+          describe: (m) => this.features.describe(m),
         });
   }
 
@@ -288,16 +231,9 @@ export class BabylonRenderer {
    * first scene, loaded before the engine starts): they're drawn over the first frames instead.
    */
   warmUp(set: WarmContent): Promise<void> {
-    const items: WarmItem[] = [...set.meshes];
-    const later: Promise<readonly WarmItem[] | null>[] = [];
-    // Each feature builds its own warm items (ADR 0130); a lazy one that hasn't loaded is loaded for the
-    // content its spec `warms` (or its registration's lighter `loadWarm`), then asked (ADR 0154).
-    for (const slot of this.slots) {
-      const feature = slot.feature;
-      if (feature) items.push(...(feature.warm?.(set) ?? []));
-      else if (slot.spec.warms?.(set)) later.push(slot.warmSource().then((w) => (w?.warm && !this.disposed ? w.warm(set) : null)));
-    }
-    return this.readiness?.warm(items, later) ?? Promise.resolve(); // a thumbnail renderer draws nothing hidden
+    // Each feature builds its own warm items (ADR 0130); a lazy one that hasn't loaded is loaded first (ADR 0154).
+    const { items, later } = this.features.warm(set, () => !this.disposed);
+    return this.readiness?.warm([...set.meshes, ...items], later) ?? Promise.resolve(); // a thumbnail renderer draws nothing hidden
   }
 
   /** Editor play mode: log shader variants compiled after loading, naming their node and prefab (ADR 0080, 0154 `describe`). */
@@ -346,8 +282,8 @@ export class BabylonRenderer {
         return self.policy.sceneView;
       },
       world: () => this.owner,
-      viewCameras: () => (this.owner ? this.viewCameras(this.owner) : []),
-      babylonCamera: (c) => this.cameras.get(c)?.camera ?? null,
+      viewCameras: () => (this.owner ? this.cameras.viewCameras(this.owner) : []),
+      babylonCamera: (c) => this.cameras.babylon(c),
       drawn: () => this.drawn(),
       renderer: {
         setClearColor: (color) => this.setClearColor(color),
@@ -412,7 +348,6 @@ export class BabylonRenderer {
 
   // --- Textures ---------------------------------------------------------------------------------
 
-  /** Load textures ahead of time so sprites don't pop in. */
   /** A loaded texture asset's authored size in pixels (ADR 0119), or null while it isn't loaded. */
   textureSize(path: string): readonly [number, number] | null {
     const t = this.materials.loadedTexture(path);
@@ -421,6 +356,7 @@ export class BabylonRenderer {
     return authoredSize(Assets.importSettings(path), base.width, base.height);
   }
 
+  /** Load textures ahead of time so sprites don't pop in. */
   async preloadTextures(paths: string[], onProgress?: (p: number) => void): Promise<void> {
     let done = 0;
     await Promise.all(
@@ -446,7 +382,7 @@ export class BabylonRenderer {
     this.lights2D.enabled = this.policy.lighting2D !== false;
     this.lights2D.sync(world, LIGHTS_2D_QUALITY[Graphics.tier.lights2D] ?? LIGHTS_2D_QUALITY.high);
     for (const phase of SYNC_PHASES) {
-      for (const slot of this.phases.get(phase) ?? []) slot.ensure(world)?.sync(world, ctx);
+      this.features.syncPhase(phase, world, ctx);
       this.afterPhase(phase, world, ctx);
     }
     this.tools?.sync(world);
@@ -455,15 +391,15 @@ export class BabylonRenderer {
   /** The renderer's own steps between feature phases (ADR 0130 `SYNC_PHASES`). */
   private afterPhase(phase: SyncPhase, world: World, ctx: FeatureSyncContext): void {
     if (phase === "content") {
-      for (const c of world._componentsOfType(Camera)) this.syncCamera(world, c);
-      const view = this.viewCameras(world)[0] ?? null;
+      this.cameras.syncAll(world);
+      const view = this.cameras.viewCameras(world)[0] ?? null;
       ctx.view = view;
-      ctx.viewCamera = view ? this.cameras.get(view)!.camera : null;
+      ctx.viewCamera = view ? this.cameras.babylon(view) : null;
       this.casters.length = 0;
-      for (const slot of this.slots) slot.feature?.casters?.(this.casters); // ADR 0276: only the meshes feature casts
+      this.features.casters(this.casters); // ADR 0276: only the meshes feature casts
       this.dynamicMeshes.casters(this.casters); // lines and trails with castShadows (ADR 0396): the host owns their meshes
     } else if (phase === "effects") {
-      ctx.ready = this.contentLoaded = !this.materials.loading() && this.slots.every((slot) => slot.feature?.loaded?.() ?? true);
+      ctx.ready = this.contentLoaded = !this.materials.loading() && this.features.loaded();
       this.probeMeshes.length = 0;
       for (const m of this.scene.meshes) if ((m.layerMask & EDITOR_LAYER_MASK) === 0) this.probeMeshes.push(m);
       ctx.probeMeshes = this.probeMeshes;
@@ -477,37 +413,12 @@ export class BabylonRenderer {
 
   /** @internal The editor: the UI core (layout and routing) a loaded feature runs (ADR 0154 `uiCore`), or null. */
   uiState(): UIViewportQueries<Component, Component> | null {
-    for (const slot of this.slots) {
-      const core = slot.feature?.uiCore?.();
-      if (core) return core;
-    }
-    return null;
+    return this.features.uiCore();
   }
 
-  /**
-   * ADR 0276: what every loaded feature drew now, with quad batches (a tile layer's) resolved to the meshes
-   * that draw them, so the editor tools and thumbnails read meshes, quads and canvas rectangles alone. Batches
-   * are grouped by the place each reports (ADR 0445): one drawing per place, picked at it, so a tile row drawn
-   * over a sprite in a y-sorted layer picks over it too.
-   */
-  private *drawn(): Iterable<EditorDrawn> {
-    for (const slot of this.slots) {
-      for (const d of slot.feature?.drawn?.() ?? []) {
-        if (d.shape?.kind !== "quads") {
-          yield d as EditorDrawn;
-          continue;
-        }
-        const byPlace = new Map<number, AbstractMesh[]>();
-        for (const b of d.shape.batches) {
-          const mesh = this.quads.meshOf(b);
-          if (!mesh) continue;
-          const meshes = byPlace.get(b.place);
-          if (meshes) meshes.push(mesh);
-          else byPlace.set(b.place, [mesh]);
-        }
-        for (const [order, meshes] of byPlace) yield { ...d, shape: { kind: "meshes", meshes }, order };
-      }
-    }
+  /** ADR 0276: what every loaded feature drew now, quad batches resolved to the meshes that draw them (featureSet.ts). */
+  private drawn(): Iterable<EditorDrawn> {
+    return this.features.drawn((b) => this.quads.meshOf(b));
   }
 
   /** The core services plugin render features are built from (ADR 0135, 0154): nothing here is one feature's. */
@@ -528,7 +439,7 @@ export class BabylonRenderer {
       settings: this.settings,
       policy: () => this.policy,
       world: () => this.owner,
-      viewCamera: () => (this.owner ? (this.viewCameras(this.owner)[0] ?? null) : null),
+      viewCamera: () => (this.owner ? (this.cameras.viewCameras(this.owner)[0] ?? null) : null),
       previewRect: () => this.previewRect(),
       pixelGrid: () => this.pixelGrid(),
       setScreenLayer: (draw) => (this.frame.ui = draw),
@@ -550,7 +461,7 @@ export class BabylonRenderer {
     const cc = this.clearColor;
     const skyFog = this.fog.skyFog();
     const plan = planFrame({
-      cameras: this.frameCameras(world),
+      cameras: this.cameras.frameCameras(world),
       clearColor: [cc.r, cc.g, cc.b],
       skyFog: skyFog ? { color: [skyFog.color.r, skyFog.color.g, skyFog.color.b], amount: skyFog.amount } : null,
       tier: Graphics.tier,
@@ -562,7 +473,7 @@ export class BabylonRenderer {
     const views: CameraView[] = [];
     let previewShown = false, composedCameras = 0;
     for (const v of plan) {
-      const view = this.cameraView(v);
+      const view = this.cameras.view(v);
       if (!view) continue;
       views.push(view);
       if (v.output.kind === "preview") previewShown = true;
@@ -571,7 +482,7 @@ export class BabylonRenderer {
     const first = plan[0]?.output.kind === "canvas" ? views[0] : undefined;
     this.lastPost = first ? { composed: !!first.effects, toneMapping: first.toneMapping, effects: first.effects, composedCameras } : null;
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
-    for (const slot of this.slots) slot.feature?.beforeFrame?.(); // the sky's bake: before the frame graph runs, like probe captures
+    this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     if (views.length) this.probes.capture(views[0].camera); // before the frame graph runs
     const readiness = this.readiness;
     readiness?.beforeFrame(views[0]?.camera ?? null, this.casters);
@@ -583,78 +494,12 @@ export class BabylonRenderer {
       };
       // A World's first frames (ADR 0120): held on the clear colour while a draw is missing or content loads.
       // A layout change rebuilds the graph instead of running it: that frame shows the clear colour and doesn't count.
-      held = readiness ? readiness.drawFrame(this.frame.ready, draw, () => this.contentLoaded && !this.slots.some((f) => f.loading && f.spec.holdsFirstFrame)) : (draw(), false);
+      held = readiness ? readiness.drawFrame(this.frame.ready, draw, () => this.contentLoaded && !this.features.holdingFirstFrame()) : (draw(), false);
       if (held) engine.restoreDefaultFramebuffer();
     }
     if (!views.length || !this.frame.ready || held) engine.clear(this.clearColor, true, true, true);
     engine.endFrame();
     if (views.length && this.frame.ready) readiness?.afterFrame();
-  }
-
-  /** A planned view as a frame-graph camera view (ADR 0129), or null when its render texture isn't ready. */
-  private cameraView(v: PlannedView): CameraView | null {
-    const entry = this.cameras.get(v.camera);
-    if (!entry) return null;
-    const camera = entry.camera;
-    camera.layerMask = v.editorContent ? 0xffffffff : 0x0fffffff; // editor-only meshes (the grid) carry EDITOR_LAYER_MASK
-    const out = v.output;
-    let viewport = FULL_VIEW;
-    let target: CameraView["target"];
-    if (out.kind === "canvas") viewport = out.rect;
-    else if (out.kind === "texture") {
-      const t = this.renderTextures.target(out.texture);
-      if (!t) return null;
-      target = t;
-    } else {
-      viewport = out.rect;
-      // The inset's aspect and size until the next sync recomputes the camera's own: a pixel-perfect camera
-      // zooms by a whole number of the inset's device pixels (ADR 0108, 0154), as it would drawing a view that size.
-      if (v.camera.projection === "orthographic") {
-        const grid = this.pixelGrid();
-        const s = v.camera._effectiveOrthographicSize(Math.round(out.rect.height * grid.height * grid.pixelRatio));
-        camera.orthoLeft = -s * out.aspect;
-        camera.orthoRight = s * out.aspect;
-        camera.orthoTop = s;
-        camera.orthoBottom = -s;
-      }
-    }
-    return {
-      camera,
-      viewport,
-      clear: v.clear ? color4(v.clear) : null,
-      backdrop: v.backdrop ? color4(v.backdrop) : undefined,
-      effects: v.post.composer,
-      toneMapping: v.post.toneMapping,
-      exposure: v.post.exposure,
-      ui: v.ui === "screen",
-      previewUI: v.ui === "preview",
-      overlay: v.overlay,
-      target,
-    };
-  }
-
-  /**
-   * The frame plan's cameras (ADR 0129): every enabled, synced camera, in component order. Without
-   * `full`, backgrounds and post settings are left out (enough to pick the canvas cameras).
-   */
-  private frameCameras(world: World, full = true): FrameCamera[] {
-    const out: FrameCamera[] = [];
-    for (const c of world._componentsOfType(Camera)) {
-      const entry = c.isActiveAndEnabled ? this.cameras.get(c) : undefined;
-      if (!entry) continue;
-      const bg = full ? c.backgroundColor : null;
-      const p = full ? c.node.getComponent(PostProcessing) : null;
-      out.push({
-        camera: c,
-        depth: c.depth,
-        rect: entry.rect,
-        target: c.targetTexture,
-        background: bg ? rgbOf(bg) : null,
-        post: p?.isActiveAndEnabled ? p : null, // the live component is its PostSettings (read, not kept, by the plan)
-        editMode: world.inEditMode(c.node.entity),
-      });
-    }
-    return out;
   }
 
   /** Editor (ADR 0110): a probe's current capture as a prefiltered `.env` file. */
@@ -664,14 +509,9 @@ export class BabylonRenderer {
 
   /** A destroyed Component's drawing goes (ADR 0130: to the feature that owns it). */
   release(c: Component): void {
-    if (c instanceof Camera) {
-      this.cameras.get(c)?.camera.dispose();
-      this.cameras.delete(c);
-      return;
-    }
+    if (c instanceof Camera) return this.cameras.release(c);
     if (c instanceof Light) return this.lighting.release(c);
-    const i = ownerOf(this.specs, c);
-    if (i >= 0) this.slots[i].feature?.release?.(c);
+    this.features.release(c);
   }
 
   releaseWorld(): void {
@@ -686,7 +526,7 @@ export class BabylonRenderer {
     this.tools?.dispose();
     this.frame.overlay = null;
     this.overlayLayer?.dispose();
-    for (let i = this.slots.length - 1; i >= 0; i--) this.slots[i].dispose(); // reverse registration order (ADR 0130)
+    this.features.dispose(); // reverse registration order (ADR 0130)
     this.lighting.dispose(); // after the features that contributed to it (the sky owns its bake)
     this.quads.dispose(); // after the features that drew with them
     this.materials2D.dispose(); // after everything that drew with them
@@ -705,59 +545,6 @@ export class BabylonRenderer {
   private claim(world: World): void {
     this.owner ??= world;
     if (this.owner !== world) throw new Error(`This render surface draws World "${this.owner.name}"; World "${world.name}" needs its own (ADR 0032).`);
-  }
-
-  /** Enabled cameras that draw on the canvas, in depth order (the editor's scene camera in edit mode, ADR 0026), as the frame plan picks them. */
-  private viewCameras(world: World): Camera[] {
-    return canvasCameras(this.frameCameras(world, false)).map((f) => f.camera);
-  }
-
-  // --- Cameras ----------------------------------------------------------------------------------
-
-  private syncCamera(world: World, c: Camera): void {
-    let entry = this.cameras.get(c);
-    if (!entry) {
-      const camera = new TargetCamera(`camera:${c.node.name}`, Vector3.Zero(), this.scene, false);
-      camera.rotationQuaternion = new Quaternion();
-      entry = { camera, rect: { x: 0, y: 0, width: 1, height: 1 } };
-      this.cameras.set(c, entry);
-    }
-    const { camera } = entry;
-    const clamp = (n: number) => Math.min(1, Math.max(0, n));
-    const x = clamp(c.viewportPosition.x), y = clamp(c.viewportPosition.y);
-    const w = Math.max(0.001, Math.min(clamp(c.viewportSize.x), 1 - x)), h = Math.max(0.001, Math.min(clamp(c.viewportSize.y), 1 - y));
-    // Each camera renders into its own texture the size of its rectangle (frameGraph.ts), so its own viewport is the whole texture.
-    camera.viewport = new Viewport(0, 0, 1, 1);
-    entry.rect = { x, y, width: w, height: h };
-    const target = c.targetTexture ? this.renderTextures.target(c.targetTexture) : null;
-    // A render texture's own shape (ADR 0109), else the camera's rectangle on the view's pixel grid, as its maths reads it (ADR 0154).
-    const aspect = target ? target.width / target.height : c.aspect;
-    if (c.projection === "orthographic") {
-      camera.mode = BabylonCamera.ORTHOGRAPHIC_CAMERA;
-      const s = c._effectiveOrthographicSize(); // a pixel-perfect camera's whole-number zoom (ADR 0108)
-      camera.orthoLeft = -s * aspect;
-      camera.orthoRight = s * aspect;
-      camera.orthoTop = s;
-      camera.orthoBottom = -s;
-    } else {
-      camera.mode = BabylonCamera.PERSPECTIVE_CAMERA;
-      camera.fov = (c.fieldOfView * Math.PI) / 180; // vertical, like the engine's
-      camera.fovMode = BabylonCamera.FOVMODE_VERTICAL_FIXED;
-    }
-    camera.minZ = c.near;
-    camera.maxZ = c.far;
-    const e = c.node.entity;
-    Matrix.FromArrayToRef(world.worldMatrix(e) as unknown as ArrayLike<number> as number[], e * 16, tmpMatrix);
-    tmpMatrix.decompose(tmpScale, tmpQuat, tmpPos);
-    applyViewOffset(world, e, tmpQuat, tmpPos); // camera shake and other view-only offsets (ADR 0436), before snapping
-    const snap = c._pixelSnap();
-    if (snap) {
-      // On the view's device-pixel grid (half a pixel off for an odd number of pixels, so pixel centres line up).
-      tmpPos.x = snapToGrid(tmpPos.x, snap.unit) + snap.offsetX;
-      tmpPos.y = snapToGrid(tmpPos.y, snap.unit) + snap.offsetY;
-    }
-    camera.position.copyFrom(tmpPos);
-    camera.rotationQuaternion!.copyFrom(tmpQuat);
   }
 
   // --- Thumbnails (ADR 0153) -------------------------------------------------------------------
@@ -779,7 +566,7 @@ export class BabylonRenderer {
    * feature still loading hasn't).
    */
   contentReady(): boolean {
-    return this.contentLoaded && this.lighting.settled() && this.slots.every((slot) => !slot.loading && (slot.feature?.settled?.() ?? true));
+    return this.contentLoaded && this.lighting.settled() && this.features.settled();
   }
 
   /** @internal Thumbnails: the main view after the last sync (the first canvas camera, ADR 0129) and its Babylon camera, or null. */
@@ -808,7 +595,7 @@ export class BabylonRenderer {
    */
   beforeStill(camera: TargetCamera | null): void {
     if (camera) this.frame.beforeView?.(camera);
-    for (const slot of this.slots) slot.feature?.beforeFrame?.();
+    this.features.beforeFrame();
   }
 
   // --- Diagnostics (ADR 0128) ------------------------------------------------------------------
@@ -842,21 +629,7 @@ export class BabylonRenderer {
       drawn: [],
       features,
     };
-    for (const slot of this.slots) {
-      const feature = slot.feature;
-      if (!feature) continue;
-      // ADR 0276: each node a feature drew, once, with the materials it drew it with.
-      const nodes = new Map<GameObject, DrawnMaterial[]>();
-      for (const d of feature.drawn?.() ?? []) {
-        const list = nodes.get(d.component.node) ?? [];
-        if (d.materials) list.push(...d.materials);
-        nodes.set(d.component.node, list);
-      }
-      for (const [node, materials] of nodes) out.drawn.push({ node, feature: slot.spec.name, materials });
-      Object.assign(out, feature.state?.()); // a built-in feature's core part (ADR 0130)
-      const own = feature.diagnostics?.(); // any feature's own part, by its name (ADR 0154)
-      if (own !== undefined) features[slot.spec.name] = own;
-    }
+    this.features.diagnose(out, features);
     return out;
   }
 
@@ -871,45 +644,4 @@ export class BabylonRenderer {
 export interface ThumbnailPolicy {
   /** The studio room every thumbnail shares (made once by the thumbnail renderer), or null for none. */
   readonly studio: HDRCubeTexture | null;
-}
-
-/** A plugin's render feature (ADR 0135): an eager one's factory is loaded before the renderer starts; a lazy one's on first need. */
-export interface PluginFeature {
-  readonly registration: RenderFeatureRegistration;
-  readonly factory: BabylonFeatureFactory | null;
-}
-
-/**
- * @internal Load the factories of the registered eager features; one that fails to load is logged and left
- * out (`create` and `forThumbnail` take them). With `world` (thumbnails, ADR 0153), the lazy features that
- * World needs are loaded now too, so they start with the renderer, and the ones it doesn't are left out.
- */
-export async function loadPluginFeatures(world?: World): Promise<PluginFeature[]> {
-  const loaded = await Promise.all(
-    _registeredRenderFeatures().map(async (registration): Promise<PluginFeature | null> => {
-      if (registration.spec.lazy && world && !specNeeded(registration.spec, world)) return null;
-      if (registration.spec.lazy && !world) return { registration, factory: null };
-      try {
-        return { registration, factory: (await registration.load()) as BabylonFeatureFactory };
-      } catch (err) {
-        console.error(`[myco] the render feature "${registration.spec.name}" couldn't load:`, err);
-        return null;
-      }
-    }),
-  );
-  return loaded.filter((p): p is PluginFeature => p !== null);
-}
-
-function pluginSlot(p: PluginFeature, host: BabylonFeatureHost): FeatureSlot[] {
-  const { spec, load, loadWarm } = p.registration;
-  if (!p.factory) {
-    const warm = loadWarm && ((cancelled: () => boolean) => loadWarm().then((f) => (cancelled() ? null : (f as BabylonWarmFactory)(host))));
-    return [lazyFeature(spec, (cancelled) => load().then((f) => (cancelled() ? null : (f as BabylonFeatureFactory)(host))), warm)];
-  }
-  try {
-    return [eagerFeature(spec, p.factory(host))];
-  } catch (err) {
-    console.error(`[myco] the render feature "${spec.name}" couldn't start:`, err);
-    return [];
-  }
 }

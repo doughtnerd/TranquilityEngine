@@ -1,7 +1,8 @@
 // ADR 0171/0172 (Pf8; api-and-models §7, §5): the words for every CaptureError code. A message test per code in `CAPTURE_ERROR_CODES`; the version codes are read from the real reader so
 // both versions are asserted on what the reader writes. No assertion reads a wall clock.
 import { describe, expect, it } from "vitest";
-import { CAPTURE_ERROR_CODES, CaptureError, readCaptureHeader } from "../../runtime/capture/format";
+import { CAPTURE_ERROR_CODES, CaptureError } from "../../runtime/capture/captureError";
+import { readCaptureHeader } from "../../runtime/capture/format";
 import { sampleCapture } from "../../runtime/capture/testSupport";
 import { captureErrorMessage } from "./openSaveFlow";
 

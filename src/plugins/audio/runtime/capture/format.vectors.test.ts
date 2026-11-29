@@ -6,28 +6,11 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { encodeMixOp } from "../../../../engine/audio/mixOpCodec";
 import { CORE_ABI_VERSION, MAGIC, SCHEMA_HASH, STATUS_BUFFER_BYTES, STATUS_HEADER_BYTES } from "../wire.generated";
+import { assembleCapture, encodeRecord, recordPayloadBytes, type CaptureRecordInit } from "./assemble";
 import {
-  CAPTURE_ABI_VERSION,
-  CAPTURE_FLAG_COMPRESSED,
-  CAPTURE_FORMAT_MINOR,
-  CAPTURE_FLAG_HAS_INDEX,
-  CAPTURE_RECORD_HEAD_BYTES,
-  DEFERRED_STAMP_BYTES,
-  RECORD_FLAG_DEFERRED,
-  RecordType,
-  assembleCapture,
-  checkStatusPayload,
-  decodeEpoch,
-  decodeEvent,
-  decodeGap,
-  decodeIndex,
-  decodeMarker,
-  decodeMixOpRecord,
-  decodeNames,
-  encodeRecord,
-  readRecordHead,
-  recordPayloadBytes,
-  type CaptureRecordInit,
+  CAPTURE_ABI_VERSION, CAPTURE_FLAG_COMPRESSED, CAPTURE_FORMAT_MINOR, CAPTURE_FLAG_HAS_INDEX, CAPTURE_RECORD_HEAD_BYTES,
+  DEFERRED_STAMP_BYTES, RECORD_FLAG_DEFERRED, RecordType, checkStatusPayload, decodeEpoch, decodeEvent, decodeGap, decodeIndex,
+  decodeMarker, decodeMixOpRecord, decodeNames, readRecordHead,
 } from "./format";
 import { decodeRecordAt, openCapture } from "./reader";
 import { SAMPLE_HEADER, SAMPLE_META, sampleRecords } from "./testSupport";

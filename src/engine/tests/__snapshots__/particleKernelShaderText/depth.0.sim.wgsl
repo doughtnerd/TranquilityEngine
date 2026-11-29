@@ -419,6 +419,7 @@ fn k_run(spawnHere: f32) {
     a2 = vec4f(0.0, 0.0, 0.0, 0.0);
     a3 = vec4f(0.0, 0.0, 0.0, k_seed(k_sidx, ku[1].w, ku[11].y));
     k_t = 0.0;
+    k_speedMod = 1.0;
     k_init();
     return;
   }

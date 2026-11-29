@@ -8,7 +8,7 @@ import { AboutDialog, aboutOpen } from "./AboutDialog";
 import { AssetDragGhost } from "./AssetDragOverlay";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { DebugLinkPrompt } from "../debugLink/AcceptPrompt";
-import { exportOpen, inputDialog, settingsOpen } from "./dialogState";
+import { exportOpen, inputDialog, settingsOpen } from "../dialogState";
 import { lazyDialog } from "../widgets/lazy";
 import { addPanelRequest } from "../layout/store";
 import { manageLayoutsOpen, saveLayoutAsOpen } from "../layout/layoutDialogs";

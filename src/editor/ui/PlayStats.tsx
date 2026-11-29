@@ -1,6 +1,6 @@
 // The play bar's own tools (Gizmos toggle with its kinds menu, Stats toggle) and the Stats overlay
 // in the game view's corner. Mounted into the game view's play bar and overlay layer for each play
-// session (`mountPlayTools`, from session.ts), with the Input debugger's input overlay (`InputOverlay.tsx`) beside Stats.
+// session (`mountPlayTools`, handed to the session by main.tsx), with the Input debugger's input overlay (`InputOverlay.tsx`) beside Stats.
 import { render } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { setEngineTiming } from "../../engine/editor";

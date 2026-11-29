@@ -55,7 +55,6 @@ import {
   AUTO_TARGET_PARAM_SHIFT,
   AUTO_TARGET_SEND,
   AUTO_TARGET_SLOT_SHIFT,
-  AUTOMATE_BINDINGS_FIXED_END,
   CURVES_FIXED_END,
   PARAM_FIXED_END,
   SET_LOOP_FIXED_END,
@@ -63,99 +62,35 @@ import {
   SET_LOOP_FLAGS_LOOPING,
   writeAutomate,
   writeBusAutomate,
-  writeCurves,
   writeParam,
   writeSetLoop,
   writeTime,
   writeLoops,
   writeRoute,
   ROUTE_FIXED_END,
-  LOOPS_LOOPS_FIXED_END,
-  LOOP_ACTIVE_SHIFT,
-  LOOP_BELOW,
-  LOOP_EXIT_SHIFT,
-  LOOP_REENTER,
-  LOOP_SEAM_SHAPE_SHIFT,
-  LOOP_EXIT_SHAPE_SHIFT,
-  FADE_SHAPE_EQUAL_POWER,
-  FADE_SHAPE_LINEAR,
-  FADE_SHAPE_S_CURVE,
-  FADE_SHAPE_INV_S_CURVE,
-  FADE_SHAPE_LOG1,
-  FADE_SHAPE_LOG2,
-  FADE_SHAPE_LOG3,
-  FADE_SHAPE_EXP1,
-  FADE_SHAPE_EXP2,
-  FADE_SHAPE_EXP3,
   TIME_SEQUENCE,
   type LoopsLoops,
-  type AutomateBindings,
-  type CurvesCurves,
 } from "../wire.generated";
 import type { AudioVoice, PlayRequest } from "../backend";
-import type { FadeShape } from "../../../../engine/audio/playlist/types";
 import { AutoTarget, evaluateInto, MAX_BINDINGS, MAX_BUS_BINDINGS, MAX_CURVES, MAX_GLOBAL_SLOTS, MAX_GROUPS, MAX_LOCAL_SLOTS, MAX_VOICE_LOOPS, type AutomationSink, type AutoResult, type Binding, type VoiceLoop } from "../automation";
 import { evalCurve } from "../../../../engine/core/curve";
 import { onLoopPoints } from "../loopPoints";
+import { seekToward } from "../paramSeek";
 import type { ClipInfo } from "./clipRegistry";
 import type { ClockMap } from "./clock";
-import { AUTOMATION_GLOBAL, AUTOMATION_TIME, CORE_CURVE_KEYS, curveBytes, CURVES_RECORD_BUDGET, wireCurveKey, type AutomationBinding, type BusAutomationBinding, type CommandWriter } from "./commandWriter";
+import { AUTOMATION_GLOBAL, AUTOMATION_TIME, type AutomationBinding, type BusAutomationBinding, type CommandWriter } from "./commandWriter";
+import { curveBytes, curvesRunBytes, curvesRunEnd, writeCurvesRun } from "./curvesRecord";
+import { automateBytes, busAutomateBytes, loopsBytes } from "./recordBytes";
 import type { PlayheadTracker, ReplayBuilder } from "./replay";
 import type { SendGate } from "./session";
-import { warnOnce } from "./handle";
-import { VoiceFlag, VoiceFlag2, VoiceState, type VoiceTable } from "./voiceTable";
+import { programFrames, regionFrames, streamLoopRecord, wrapPosition, type LoopFrames, type LoopRecord } from "./loopRegions";
+import { isRunningOnCore, VoiceFlag, VoiceFlag2, type VoiceTable } from "./voiceTable";
 
 
 /** Most bytes of resync (curves, parameters, bus bindings) written per frame outside what a binding needs at once. */
 const RESYNC_BYTES_PER_FRAME = 48 * 1024;
 /** Every parameter slot, laid out as the core's table: the globals, then each group's locals. */
 const PARAM_SLOTS = MAX_GLOBAL_SLOTS + MAX_GROUPS * MAX_LOCAL_SLOTS;
-const bindingBytes = (n: number): number => 16 + AUTOMATE_BINDINGS_FIXED_END * n;
-
-/** A loop region in seconds (`end` 0 = the clip's end); `looping` false is a release. */
-export interface LoopRecord {
-  readonly start: number;
-  readonly end: number;
-  readonly looping: boolean;
-  /**
-   * ADR 0342 (loops on stream voices): a stream voice's loop program beyond the region, seconds. `crossfade` the seam's
-   * crossfade (0 none) in `shape` (`FADE_SHAPE_*`, equal power by default), `count` the passes in all (0 endless; then
-   * the stream plays on), `held` whether a key-off (`looping: false`) ends it, `then` the program's later loops in
-   * order, each looped once the stream reaches it. Absent: an endless region with no crossfade (ADR 0158 §4).
-   */
-  readonly crossfade?: number;
-  readonly shape?: number;
-  readonly count?: number;
-  readonly held?: boolean;
-  readonly then?: readonly StreamLoopPart[];
-}
-
-/** @internal ADR 0342: one later loop of a stream voice's program (`LoopRecord.then`), seconds. */
-export interface StreamLoopPart {
-  readonly start: number;
-  readonly end: number;
-  readonly crossfade: number;
-  readonly shape: number;
-  readonly count: number;
-  readonly held: boolean;
-}
-
-/**
- * The region-aware wrap (C6, for E4.4: seek, `reopenStreams`, `PlayheadTracker`): where an unwrapped playhead `pos`
- * (frames from the start, never wrapped) is in a clip of `length` frames looping `loopStart..loopEnd` (`loopEnd` 0 or
- * past the clip = its end; an empty region loops the whole clip, as the core does). Before `loopEnd` it is `pos`.
- */
-export function wrapPosition(pos: number, loopStart: number, loopEnd: number, length: number): number {
-  if (!(length > 0) || !(pos >= 0)) return pos > 0 ? pos : 0;
-  let start = loopStart;
-  let end = loopEnd > 0 && loopEnd < length ? loopEnd : length;
-  if (!(start >= 0 && start < end)) {
-    start = 0;
-    end = length;
-  }
-  if (pos < end) return pos;
-  return start + ((pos - start) % (end - start));
-}
 
 /** What the sink drives and reads of the core backend (`CoreBackend` passes these). */
 export interface CoreAutomationDeps {
@@ -568,7 +503,7 @@ export class CoreAutomation implements AutomationSink {
       this.sendParamKey(k);
     }
     for (const bus of this.dirtyBuses) {
-      if (this.budget < bindingBytes(MAX_BUS_BINDINGS)) return;
+      if (this.budget < busAutomateBytes(MAX_BUS_BINDINGS)) return;
       this.sendBus(bus);
     }
   }
@@ -645,26 +580,24 @@ export class CoreAutomation implements AutomationSink {
       const { value, rate } = this.clockNow(g);
       b.record(TIME_FIXED_END, (view, off) => writeTime(view, off, { voiceId: 0, frameOffset: ASAP, group: g, which: TIME_SEQUENCE, value, rate }));
     }
+    // Runs of consecutive ids, each split into records of at most 32 KB as the writer splits an upload (`curvesRunEnd`).
     const ids = [...this.curves.keys()].sort((x, y) => x - y);
     let k = 0;
     while (k < ids.length) {
       const first = ids[k]!;
-      const run: CurvesCurves[] = [];
-      let bytes = CURVES_FIXED_END;
-      while (k < ids.length && ids[k] === first + run.length) {
-        const c = this.curves.get(ids[k]!)!;
-        const size = curveBytes(c);
-        if (run.length > 0 && bytes + size > CURVES_RECORD_BUDGET) break;
-        run.push(wireCurve(c));
-        bytes += size;
-        k++;
+      const run: Curve[] = [];
+      while (k < ids.length && ids[k] === first + run.length) run.push(this.curves.get(ids[k++]!)!);
+      for (let from = 0; from < run.length; ) {
+        const end = curvesRunEnd(run, from);
+        const at = from;
+        b.record(curvesRunBytes(run, at, end), (view, off) => writeCurvesRun(view, off, first + at, run, at, end));
+        from = end;
       }
-      b.record(bytes, (view, off) => writeCurves(view, off, { voiceId: 0, frameOffset: ASAP, firstCurve: first, curves: run }));
     }
     for (let p = 0; p < PARAM_SLOTS; p++) {
       if (!this.paramSet[p]) continue;
-      const group = p < MAX_GLOBAL_SLOTS ? 0 : 1 + Math.floor((p - MAX_GLOBAL_SLOTS) / MAX_LOCAL_SLOTS);
-      const slot = p < MAX_GLOBAL_SLOTS ? p : (p - MAX_GLOBAL_SLOTS) % MAX_LOCAL_SLOTS;
+      const group = paramGroup(p);
+      const slot = paramSlot(p);
       const value = this.paramValue[p]!;
       b.record(PARAM_FIXED_END, (view, off) => writeParam(view, off, { voiceId: 0, frameOffset: ASAP, group, slot, value, seekPerSecond: 0 }));
     }
@@ -673,7 +606,7 @@ export class CoreAutomation implements AutomationSink {
       const index = this.deps.busIndex(bus);
       if (index < 0) continue;
       const wire = this.busWire(bus);
-      b.record(bindingBytes(wire.length), (view, off) => writeBusAutomate(view, off, { voiceId: index, frameOffset: ASAP, bindings: wire }));
+      b.record(busAutomateBytes(wire.length), (view, off) => writeBusAutomate(view, off, { voiceId: index, frameOffset: ASAP, bindings: wire }));
       this.busSentTo.set(bus, index);
       this.busSentKey.set(bus, wireKey(wire));
     }
@@ -691,10 +624,10 @@ export class CoreAutomation implements AutomationSink {
     this.playBatches[i] = Number.NaN;
     if (e.n > 0) {
       const wire = e.wire;
-      b.record(bindingBytes(wire.length), (view, off) => writeAutomate(view, off, { voiceId: id, frameOffset: ASAP, bindings: wire }));
+      b.record(automateBytes(wire.length), (view, off) => writeAutomate(view, off, { voiceId: id, frameOffset: ASAP, bindings: wire }));
     }
     const items = e.program ? this.programItems(i, e.program) : null;
-    if (items) b.record(16 + LOOPS_LOOPS_FIXED_END * items.length, (view, off) => writeLoops(view, off, { voiceId: id, frameOffset: ASAP, loops: items }));
+    if (items) b.record(loopsBytes(items.length), (view, off) => writeLoops(view, off, { voiceId: id, frameOffset: ASAP, loops: items }));
     const frames = this.loopFrames(i, e);
     if (frames) b.record(SET_LOOP_FIXED_END, (view, off) => writeSetLoop(view, off, { voiceId: id, frameOffset: ASAP, loopStartFrame: frames.start, loopEndFrame: frames.end, flags: frames.looping ? SET_LOOP_FLAGS_LOOPING : 0 }));
   }
@@ -703,7 +636,7 @@ export class CoreAutomation implements AutomationSink {
    * Slot `i`'s loop region in clip frames (`end` 0 = the clip's end), or null when it has none (or its clip's rate isn't
    * known): the replay wraps the voice's playhead with it (`wrapPosition`) and drops a released voice past its end.
    */
-  loopOf(i: number): { start: number; end: number; looping: boolean } | null {
+  loopOf(i: number): LoopFrames | null {
     const e = this.voices[i];
     if (!e || e.id !== this.idOf(i)) return null;
     return this.loopFrames(i, e);
@@ -738,7 +671,7 @@ export class CoreAutomation implements AutomationSink {
   // --- Internals --------------------------------------------------------------------------------------------------
 
   private idOf(i: number): number {
-    return ((this.deps.table.gen[i]! << 16) | i) >>> 0;
+    return this.deps.table.idAt(i);
   }
 
   /** The table slot of `voice` by its id (C6: a `PendingVoice` forwards its core voice's id), or -1. */
@@ -788,8 +721,7 @@ export class CoreAutomation implements AutomationSink {
   }
 
   private onCore(i: number): boolean {
-    const s = this.deps.table.state[i]!;
-    return (s === VoiceState.PLAYING || s === VoiceState.VIRTUAL || s === VoiceState.STOPPING) && this.deps.session.mayQueue;
+    return isRunningOnCore(this.deps.table.state[i]!) && this.deps.session.mayQueue;
   }
 
   private index(i: number, group: number, global: boolean, local: boolean): void {
@@ -894,16 +826,13 @@ export class CoreAutomation implements AutomationSink {
     this.fading.delete(k);
   }
 
-  /** The core's smoothed value of parameter `k` now: linear from where its seek started at the seek speed. */
+  /** The core's smoothed value of parameter `k` now: from where its seek started, at the seek speed (`seekToward`). */
   private smoothed(k: number): number {
     const target = this.paramValue[k]!;
     const seek = this.paramSeek[k]!;
     if (!(seek > 0)) return target;
     const rate = this.deps.clockMap.sampleRate ?? 48000;
-    const dt = Math.max(0, this.deps.clockMap.framesNow() - this.paramAt[k]!) / rate;
-    const from = this.paramFrom[k]!;
-    const step = seek * dt;
-    return Math.abs(target - from) <= step ? target : from + Math.sign(target - from) * step;
+    return seekToward(this.paramFrom[k]!, target, seek, (this.deps.clockMap.framesNow() - this.paramAt[k]!) / rate);
   }
 
   /** Once per frame while a seek runs: its readers' audibility follows the fade, and drops to the target when it ends. */
@@ -911,7 +840,7 @@ export class CoreAutomation implements AutomationSink {
     for (const k of [...this.fading]) {
       const done = this.smoothed(k) === this.paramValue[k]!;
       if (done) this.fading.delete(k);
-      const group = k < MAX_GLOBAL_SLOTS ? 0 : 1 + Math.floor((k - MAX_GLOBAL_SLOTS) / MAX_LOCAL_SLOTS);
+      const group = paramGroup(k);
       this.reevaluateReaders(group);
     }
     this.publishBuses();
@@ -1060,54 +989,13 @@ export class CoreAutomation implements AutomationSink {
   /** A program in the clip's frames, as LOOPS carries it; null while the clip's rate isn't known. */
   private programItems(i: number, program: readonly VoiceLoop[]): LoopsLoops[] | null {
     const rate = this.deps.clipInfo(i)?.sampleRate ?? 0;
-    if (!(rate > 0)) return null;
-    const frames = (s: number): number => Math.max(0, Math.round((Number.isFinite(s) ? s : 0) * rate));
-    const n = this.reversedFrames(i);
-    if (n !== null) {
-      if (!(n > 0)) return null;
-      // ADR 0362: a reversed voice's regions mirror into positions from the clip's end (sorted by start again); each
-      // loop's direction is the same in those positions, so a forward loop runs backwards in the clip.
-      const items = this.forwardItems(program, frames);
-      for (const it of items) [it.startFrame, it.endFrame] = [Math.max(0, n - it.endFrame), Math.max(0, n - it.startFrame)];
-      return items.reverse();
-    }
-    return this.forwardItems(program, frames);
+    return rate > 0 ? programFrames(program, rate, this.reversedFrames(i)) : null;
   }
 
-  private forwardItems(program: readonly VoiceLoop[], frames: (s: number) => number): LoopsLoops[] {
-    return program.map((l) => {
-      const dir = l.direction === "pingPong" ? 1 : l.direction === "backward" ? 2 : 0;
-      const active = l.active === "held" ? 1 : l.active === "parameter" ? 2 : 0;
-      const exit = l.exit === "jump" ? 1 : l.exit === "crossfade" ? 2 : 0;
-      const p = l.param;
-      return {
-        startFrame: frames(l.start),
-        endFrame: frames(Math.max(l.start, l.end)),
-        crossfadeFrames: frames(l.crossfade),
-        exitFadeFrames: frames(l.exitFade),
-        count: Math.min(0xffff, Math.max(0, Math.round(l.count) || 0)),
-        flags: dir | (active << LOOP_ACTIVE_SHIFT) | (exit << LOOP_EXIT_SHIFT) | (l.reentry === "reenter" ? LOOP_REENTER : 0) | (l.op === "<" ? LOOP_BELOW : 0),
-        param: p && p.time === undefined ? (p.global ? AUTOMATION_GLOBAL | p.slot : p.slot) : 0,
-        shapes: (loopShape(l.crossfadeShape) << LOOP_SEAM_SHAPE_SHIFT) | (loopShape(l.exitShape) << LOOP_EXIT_SHAPE_SHIFT),
-        threshold: Number.isFinite(l.threshold) ? l.threshold! : 0,
-      };
-    });
-  }
-
-  private loopFrames(i: number, e: VoiceEntry): { start: number; end: number; looping: boolean } | null {
+  private loopFrames(i: number, e: VoiceEntry): LoopFrames | null {
     if (!e.loop) return null;
-    const info = this.deps.clipInfo(i);
-    const rate = info?.sampleRate ?? 0;
-    if (!(rate > 0)) return null;
-    const start = Math.round(e.loop.start * rate);
-    const n = this.reversedFrames(i);
-    if (n !== null) {
-      // ADR 0362: in a reversed voice's positions (from the clip's end) the region is mirrored.
-      if (!(n > 0)) return null;
-      const end = e.loop.end > 0 ? Math.min(n, Math.round(e.loop.end * rate)) : n;
-      return { start: Math.max(0, n - end), end: Math.max(0, n - start), looping: e.loop.looping };
-    }
-    return { start, end: e.loop.end > 0 ? Math.round(e.loop.end * rate) : 0, looping: e.loop.looping };
+    const rate = this.deps.clipInfo(i)?.sampleRate ?? 0;
+    return rate > 0 ? regionFrames(e.loop, rate, this.reversedFrames(i)) : null;
   }
 
   /** Group `g`'s sequence clock extrapolated to now (`frame` may still be ahead: then its anchor value). */
@@ -1140,8 +1028,8 @@ export class CoreAutomation implements AutomationSink {
   private sendParamKey(k: number): void {
     this.dirtyParams.delete(k);
     if (!this.paramSet[k]) return;
-    const group = k < MAX_GLOBAL_SLOTS ? 0 : 1 + Math.floor((k - MAX_GLOBAL_SLOTS) / MAX_LOCAL_SLOTS);
-    const slot = k < MAX_GLOBAL_SLOTS ? k : (k - MAX_GLOBAL_SLOTS) % MAX_LOCAL_SLOTS;
+    const group = paramGroup(k);
+    const slot = paramSlot(k);
     // A resync jumps to the target (the core's smoothing state is gone).
     this.deps.writer.param(group, slot, this.paramValue[k]!, 0);
     this.jumped(k);
@@ -1161,7 +1049,7 @@ export class CoreAutomation implements AutomationSink {
     }
     this.sendNeeds(0, wire);
     this.deps.writer.busAutomate(index, wire);
-    this.budget -= bindingBytes(wire.length);
+    this.budget -= busAutomateBytes(wire.length);
     this.stats.busAutomates++;
     this.busSentKey.set(bus, wireKey(wire));
     if (wire.length > 0) this.busSentTo.set(bus, index);
@@ -1175,6 +1063,16 @@ function paramKey(group: number, slot: number): number {
   if (group === 0) return slot < MAX_GLOBAL_SLOTS ? slot : -1;
   if (group < 1 || group > MAX_GROUPS || slot >= MAX_LOCAL_SLOTS) return -1;
   return MAX_GLOBAL_SLOTS + (group - 1) * MAX_LOCAL_SLOTS + slot;
+}
+
+/** The group (0: global) of the core's parameter index `k` (`paramKey`'s inverse). */
+function paramGroup(k: number): number {
+  return k < MAX_GLOBAL_SLOTS ? 0 : 1 + Math.floor((k - MAX_GLOBAL_SLOTS) / MAX_LOCAL_SLOTS);
+}
+
+/** The slot in its group of the core's parameter index `k` (`paramKey`'s inverse). */
+function paramSlot(k: number): number {
+  return k < MAX_GLOBAL_SLOTS ? k : (k - MAX_GLOBAL_SLOTS) % MAX_LOCAL_SLOTS;
 }
 
 /** The x of `curve`'s loudest key (ADR 0346: selection's view of a time-bound volume curve); 0 for an empty one. */
@@ -1191,37 +1089,3 @@ const BUS_TARGETS: ReadonlySet<AutoTarget> = new Set([AutoTarget.Volume, AutoTar
 
 /** A comparable form of bindings as written. */
 const wireKey = (wire: readonly BusAutomationBinding[]): string => wire.map((b) => `${b.param}:${b.curve}:${b.target}`).join(",");
-/** ADR 0350 (ABI 4.9): a fade shape's LOOPS `shapes` nibble (absent: equal power, the core's default). */
-const LOOP_SHAPES: Readonly<Record<FadeShape, number>> = {
-  equalPower: FADE_SHAPE_EQUAL_POWER, linear: FADE_SHAPE_LINEAR, sCurve: FADE_SHAPE_S_CURVE, invSCurve: FADE_SHAPE_INV_S_CURVE,
-  log1: FADE_SHAPE_LOG1, log2: FADE_SHAPE_LOG2, log3: FADE_SHAPE_LOG3, exp1: FADE_SHAPE_EXP1, exp2: FADE_SHAPE_EXP2, exp3: FADE_SHAPE_EXP3,
-};
-/**
- * @internal ADR 0342: a voice loop program as a stream voice plays it (`LoopRecord` with `then`): its regions (hold points
- * and empty regions left out) forward, in order of start. A stream is read forward by the decoder worker, so ping-pong
- * and backward loops play forward (warned once); a parameter activation reads as always (the worker can't follow a
- * parameter; FMOD and Wwise streams loop forward between points too). Null without a region.
- */
-export function streamLoopRecord(loops: readonly VoiceLoop[]): LoopRecord | null {
-  const parts = loops.filter((l) => l.end > l.start).slice().sort((a, b) => a.start - b.start);
-  if (parts.length === 0) return null;
-  if (parts.some((l) => l.direction !== "forward")) warnOnce("stream:loopDirection", "[myco] a streamed sample's ping-pong or backward loop plays forward (streams are read forward); decode the sample (import setting stream off) to play it as authored.");
-  const part = (l: VoiceLoop): StreamLoopPart => ({ start: l.start, end: l.end, crossfade: Math.max(0, Number.isFinite(l.crossfade) ? l.crossfade : 0), shape: loopShape(l.crossfadeShape), count: Math.max(0, Math.round(l.count) || 0), held: l.active === "held" });
-  const [first, ...rest] = parts.map(part);
-  return { start: first!.start, end: first!.end, looping: true, crossfade: first!.crossfade, shape: first!.shape, count: first!.count, held: first!.held, then: rest };
-}
-
-function loopShape(shape: FadeShape | undefined): number {
-  return shape === undefined ? FADE_SHAPE_EQUAL_POWER : (LOOP_SHAPES[shape] ?? FADE_SHAPE_EQUAL_POWER);
-}
-
-function toWire(b: Binding): AutomateBindings {
-  return { param: b.param.global ? AUTOMATION_GLOBAL | b.param.slot : b.param.slot, curve: b.curve, target: b.target, offset: 0 };
-}
-
-function wireCurve(c: Curve): CurvesCurves {
-  const n = Math.min(c.length, CORE_CURVE_KEYS);
-  const keys = new Array(n);
-  for (let k = 0; k < n; k++) keys[k] = wireCurveKey(c[k]!);
-  return { reserved: 0, keys };
-}

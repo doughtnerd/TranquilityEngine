@@ -3,7 +3,7 @@
 // The Inspector asks here which contribution applies, loads its choices, and lists them.
 import type { FieldChoice } from "../engine/core/registry";
 import type { ComponentInfo } from "../engine/editor";
-import { fieldChoices, type FieldChoicesContribution } from "./sdk/contributions";
+import { fieldChoices, type FieldChoicesContribution } from "./contributions";
 
 /** The contribution that supplies the choices of `field` on Component `type`, if one is registered. */
 export function fieldChoicesFor(type: string, field: string): FieldChoicesContribution | undefined {

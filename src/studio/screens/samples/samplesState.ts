@@ -58,6 +58,17 @@ export const seamRepeat = persisted<boolean>("myco.studio.samples.seamRepeat", t
 export const waveViews = persisted<{ readonly wave: boolean; readonly spectrogram: boolean }>("myco.studio.samples.views", { wave: true, spectrogram: false });
 /** Colours saved from the custom colour picker (§3.12), offered in every marker's colour row. */
 export const savedColours = persisted<string[]>("myco.studio.samples.savedColours", ["#6aa8ff", "#e8907a"]);
+// The Sequence Inspector kept its own list under this key until it shared this one (ADR 0517): fold it in once.
+try {
+  const former = JSON.parse(globalThis.localStorage?.getItem("myco.studio.savedColours") ?? "null") as unknown;
+  if (Array.isArray(former)) {
+    const kept = former.filter((c): c is string => typeof c === "string");
+    savedColours.value = [...new Set([...savedColours.value, ...kept])];
+    globalThis.localStorage?.removeItem("myco.studio.savedColours");
+  }
+} catch {
+  // unreadable: nothing to carry over
+}
 
 /**
  * Per page: A/B (spec §4.1.5, §2.11): hear and show the source with every edit bypassed; the effect whose step the

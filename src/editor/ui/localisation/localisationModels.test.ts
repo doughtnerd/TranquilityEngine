@@ -12,13 +12,13 @@ import { loadSvelteParser, parseSvelte } from "../../uiEdit/svelteText";
 import { parseLanguages } from "../../../engine/localisation/languages";
 import { effectiveStatus } from "../../../engine/localisation/strings/translation";
 import { textHash } from "../../../engine/localisation/textHash";
-import type { EditResult } from "../../sdk/editResult";
+import type { EditResult } from "../../editResult";
 import { exportFiles, formatOfFile, importPreviewOf, importWrites, previewSummary } from "./exchangeModel";
 import { exchangeProjectOf, studioOwnedTables, tableAccess } from "./localisationData";
 import { extractToTable, keyMatches, keyPreview, suggestKey, suggestTable, unlinkText } from "./localiseKeys";
 import { localisationReport } from "./reportModel";
-import { fitCheck, type FitTarget } from "./textFit";
-import { stringsFormat } from "./stringsKind";
+import { fitCheck, type FitTarget } from "../../textFit";
+import { stringsFormat } from "../../stringsKind";
 import {
   addKey, ALL_STRINGS, copyKeyName, deleteKey, duplicateKey, filterRows, renameKey, setMaxLength, setNotes, setReferenceText, setReviewed, setTranslation, stringRows,
 } from "./stringsModel";

@@ -1,7 +1,8 @@
 // ADR 0126: trails on kernel outputs (compiler, the JavaScript executor's history, the draw shaders).
 import { describe, expect, it } from "vitest";
 import { compileParticleGraph } from "../scene/particleCompile";
-import { compileParticleKernels, KERNEL_FLOATS, LUT_SAMPLES } from "../scene/particleKernel";
+import { compileParticleKernels } from "../scene/particleKernel";
+import { KERNEL_FLOATS, LUT_SAMPLES } from "../scene/particleKernelProgram";
 import { defaultBlock } from "../scene/particleBlocks";
 import type { ContextKind, GraphInputValue, ParticleGraph, ParticleGraphSystem } from "../scene/particleGraph";
 import { newGraphId, systemTemplate } from "../scene/particleGraphFormat";

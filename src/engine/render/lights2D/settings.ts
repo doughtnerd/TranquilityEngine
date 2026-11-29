@@ -1,7 +1,7 @@
 /**
  * 2D lighting project settings (ADR 0399): `project.json`'s `lighting2D` section, the light blend styles. A top-level
  * section, so the Lights 2D plugin's Project settings category owns it (ADR 0151); the engine reads it (the lit 2D
- * material and the light pass), so it's declared in core with the other runtime sections (ADR 0272).
+ * material and the light pass), so this module registers it as a runtime section (ADR 0272, 0509).
  *
  * ```jsonc
  * "lighting2D": {
@@ -16,6 +16,7 @@
  * For a lit fragment of albedo `a`: `colour = a·Σ(L·m·multiply) + Σ(L·m·add)`, over the styles in use, where `L` is the
  * style's light and `m` the mask map's channel (1 for `"none"`).
  */
+import { registerSettingsSection } from "../../core/settings";
 
 /** Which mask map channel scales a blend style's light (`"none"`: 1). */
 export type BlendStyleMask = "none" | "r" | "g" | "b" | "a";
@@ -114,3 +115,20 @@ export function blendStyleIndex(settings: Lighting2DSettings, name: string): num
 export function masksOverlap(lightMask: readonly string[], casterMask: readonly string[]): boolean {
   return lightMask.length === 0 || casterMask.length === 0 || casterMask.some((l) => lightMask.includes(l));
 }
+
+declare module "../../core/settings" {
+  interface ProjectSettings {
+    /** 2D lighting (ADR 0399): the light blend styles. Omitted: one, Multiply. */
+    lighting2D: Lighting2DSettings;
+  }
+}
+
+/** The `lighting2D` runtime section (ADR 0272, 0509): what the Engine and the Lights 2D plugin's settings category check it with. */
+export const LIGHTING_2D_SECTION = registerSettingsSection({
+  key: "lighting2D",
+  owner: "section",
+  parse: (written) => {
+    const { settings, problems } = parseLighting2D(written);
+    return { value: settings, problems };
+  },
+});

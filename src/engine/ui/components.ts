@@ -19,9 +19,10 @@ import { GameObject } from "../core/GameObject";
 import { uiInteractions } from "./interactions";
 import { resetFormEvent, submitForm } from "./formControls";
 import type { UIImageFit } from "./draw/contract";
-import { _addMediaPlayer, _removeMediaPlayer, AudioSourceMedia, makeVideoSource, UIMediaPlayer, type UIMediaEvent, type UIMediaEventType, type UIMediaFields, type UIMediaSource } from "./media";
+import { AudioSourceMedia, makeVideoSource, UIMediaPlayer, type UIMediaEvent, type UIMediaEventType, type UIMediaFields, type UIMediaSource } from "./media";
 // Keyboard and gamepad navigation (ADR 0340) comes with the components: `engine.UIActions`, the `ui` context and `engine.UINavigation`.
 import "./navigation";
+import { ALIGN_CONTENT, ALIGN_ITEMS, ALIGN_SELF, FLEX_DIRECTIONS, FLEX_WRAPS, JUSTIFY_CONTENT } from "./layoutKeywords";
 
 /** A length in UI pixels (a number or `"120"`), a percentage of the parent (`"50%"`), or `"auto"`. */
 export type UILength = number | string;
@@ -95,11 +96,6 @@ export type UIDirection = "ltr" | "rtl";
 const SNAP_ALIGN = ["none", "start", "end", "center"];
 
 const OVERFLOW = ["visible", "hidden", "auto", "scroll"];
-const FLEX_DIRECTIONS = ["row", "column", "row-reverse", "column-reverse"];
-const JUSTIFY = ["flex-start", "center", "flex-end", "space-between", "space-around", "space-evenly"];
-const ALIGN = ["flex-start", "center", "flex-end", "stretch", "baseline"];
-// 0422 wave 1: layout
-const ALIGN_CONTENT = ["flex-start", "center", "flex-end", "stretch", "space-between", "space-around", "space-evenly"];
 
 /** Releases what the render backend built for a removed UI component (its layout node and drawing). */
 abstract class UIComponent extends Component {
@@ -148,8 +144,8 @@ export class UICanvas extends UIComponent {
 abstract class UIElement extends UIComponent {
   /** How this element lays out its children. */
   @field(String, { choices: FLEX_DIRECTIONS }) flexDirection: UIFlexDirection = "row";
-  @field(String, { choices: JUSTIFY }) justifyContent: UIJustify = "flex-start";
-  @field(String, { choices: ALIGN }) alignItems: UIAlign = "stretch";
+  @field(String, { choices: JUSTIFY_CONTENT }) justifyContent: UIJustify = "flex-start";
+  @field(String, { choices: ALIGN_ITEMS }) alignItems: UIAlign = "stretch";
   /** Space between children. */
   @field(Number) gap = 0;
   /** Space inside the element, on every side. */
@@ -220,9 +216,9 @@ abstract class UIElement extends UIComponent {
   @field(String) maxWidth: UILength = "none";
   @field(String) maxHeight: UILength = "none";
   /** Whether children that don't fit on one line wrap onto more (`wrap-reverse`: new lines go before the first). */
-  @field(String, { choices: ["nowrap", "wrap", "wrap-reverse"] }) flexWrap: UIFlexWrap = "nowrap";
+  @field(String, { choices: FLEX_WRAPS }) flexWrap: UIFlexWrap = "nowrap";
   /** This element's alignment across its parent's direction; `auto` takes the parent's `alignItems`. */
-  @field(String, { choices: ["auto", ...ALIGN] }) alignSelf: UIAlignSelf = "auto";
+  @field(String, { choices: ALIGN_SELF }) alignSelf: UIAlignSelf = "auto";
   /** How wrapped lines share the space across the direction (only with `flexWrap`). */
   @field(String, { choices: ALIGN_CONTENT }) alignContent: UIAlignContent = "stretch";
   /**
@@ -545,13 +541,12 @@ export class UISvg extends UIImage {
   }
 }
 
-/** The media API `UIVideo` and `UIAudio` share (ADR 0430, `media.ts`). */
+/**
+ * The media API `UIVideo` and `UIAudio` share (ADR 0430): each forwards it to its `UIMediaPlayer` (`media.ts`), which
+ * owns the playback state and the element's life with its World.
+ */
 interface UIMediaElement {
   readonly _player: UIMediaPlayer;
-}
-
-function mediaPlay(c: UIMediaElement): Promise<void> {
-  return c._player.play();
 }
 
 /**
@@ -587,7 +582,7 @@ export class UIVideo extends UIImage implements UIMediaElement, UIMediaFields {
   }
 
   play(): Promise<void> {
-    return mediaPlay(this);
+    return this._player.play();
   }
 
   pause(): void {
@@ -595,26 +590,25 @@ export class UIVideo extends UIImage implements UIMediaElement, UIMediaFields {
   }
 
   get paused(): boolean {
-    return this._player.current?.paused ?? true;
+    return this._player.paused;
   }
 
   get ended(): boolean {
-    return this._player.current?.ended ?? false;
+    return this._player.ended;
   }
 
   /** Seconds; set it to seek. */
   get currentTime(): number {
-    return this._player.current?.currentTime ?? 0;
+    return this._player.currentTime;
   }
 
   set currentTime(seconds: number) {
-    const m = this._player.media;
-    if (m) m.currentTime = seconds;
+    this._player.currentTime = seconds;
   }
 
   /** Seconds; NaN until known. */
   get duration(): number {
-    return this._player.current?.duration ?? NaN;
+    return this._player.duration;
   }
 
   /** Listen to a media event (`play`, `pause`, `ended`, `timeupdate`, `volumechange`, `durationchange`…). */
@@ -628,18 +622,16 @@ export class UIVideo extends UIImage implements UIMediaElement, UIMediaFields {
 
   override _onActivate(): void {
     super._onActivate();
-    _addMediaPlayer(this._world, this._player);
+    this._player.activate();
   }
 
   override _onDeactivate(): void {
-    _removeMediaPlayer(this._world, this._player);
-    this._player.stop();
+    this._player.deactivate();
     super._onDeactivate();
   }
 
   override _onDetach(): void {
-    _removeMediaPlayer(this._world, this._player);
-    this._player.dispose();
+    this._player.release();
     super._onDetach();
   }
 }
@@ -678,7 +670,7 @@ export class UIAudio extends UIPanel implements UIMediaElement, UIMediaFields {
   }
 
   play(): Promise<void> {
-    return mediaPlay(this);
+    return this._player.play();
   }
 
   pause(): void {
@@ -686,24 +678,23 @@ export class UIAudio extends UIPanel implements UIMediaElement, UIMediaFields {
   }
 
   get paused(): boolean {
-    return this._player.current?.paused ?? true;
+    return this._player.paused;
   }
 
   get ended(): boolean {
-    return this._player.current?.ended ?? false;
+    return this._player.ended;
   }
 
   get currentTime(): number {
-    return this._player.current?.currentTime ?? 0;
+    return this._player.currentTime;
   }
 
   set currentTime(seconds: number) {
-    const m = this._player.media;
-    if (m) m.currentTime = seconds;
+    this._player.currentTime = seconds;
   }
 
   get duration(): number {
-    return this._player.current?.duration ?? NaN;
+    return this._player.duration;
   }
 
   on(type: UIMediaEventType, listener: (e: UIMediaEvent) => void): void {
@@ -716,18 +707,16 @@ export class UIAudio extends UIPanel implements UIMediaElement, UIMediaFields {
 
   override _onActivate(): void {
     super._onActivate();
-    _addMediaPlayer(this._world, this._player);
+    this._player.activate();
   }
 
   override _onDeactivate(): void {
-    _removeMediaPlayer(this._world, this._player);
-    this._player.stop();
+    this._player.deactivate();
     super._onDeactivate();
   }
 
   override _onDetach(): void {
-    _removeMediaPlayer(this._world, this._player);
-    this._player.dispose();
+    this._player.release();
     super._onDetach();
   }
 }

@@ -89,3 +89,14 @@ export function timingKey(tf: UITimingFunction, reversed: boolean): string {
       return `p${dir}:${tf.points.map((p) => p.join(" ")).join(",")}`;
   }
 }
+
+/** Engine curves of timing functions (pure data), made once per distinct function and direction and shared. */
+const curves = new Map<string, Curve | null>();
+
+/** `timingCurve(tf, reversed)`, cached by `timingKey`: what the UI animator evaluates and hands the tween backend. */
+export function cachedTimingCurve(tf: UITimingFunction, reversed: boolean): Curve | null {
+  const key = timingKey(tf, reversed);
+  let c = curves.get(key);
+  if (c === undefined) curves.set(key, (c = timingCurve(tf, reversed)));
+  return c;
+}

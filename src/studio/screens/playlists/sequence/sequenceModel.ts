@@ -4,8 +4,9 @@
 // clip"), finding clips and tracks, fresh ids, and lifting an edit of the `sequence` block into an edit of the playlist
 // body (the Playlists screen's `onEdit` takes body edits). Pure.
 import type { Clip, LoopBehaviour, PlaylistBody, SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
-import { accept, refuse, type EditResult } from "../../../../editor/sdk/editResult";
+import { accept, refuse, type EditResult } from "../../../../editor/editResult";
 import { NUMBERED, uniqueName } from "../../../../engine/core/uniqueName";
+import { playlistTitle, sampleTitle } from "../playlistPaths";
 
 /** An edit of the `sequence` block. */
 export type SeqEdit = (s: SequenceSettings) => EditResult<SequenceSettings>;
@@ -42,6 +43,9 @@ export interface SourceFacts {
 
 /** What the timeline asks about a clip's source. Null: unknown. */
 export type SourceOf = (clip: Clip) => SourceFacts | null;
+
+/** A clip's name: its sample's or linked playlist's, else "Embedded playlist". */
+export const clipName = (c: Clip): string => (c.sample !== undefined ? sampleTitle(c.sample) : typeof c.playlist === "string" ? playlistTitle(c.playlist) : "Embedded playlist");
 
 /** The shortest clip (prototype trim minimum). */
 export const MIN_CLIP_LENGTH = 0.02;

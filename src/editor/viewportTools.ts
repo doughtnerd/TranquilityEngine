@@ -16,8 +16,8 @@ import { addEditorOverlay, removeEditorOverlay, viewportCanvas, type EditorOverl
 import { isEditable } from "./editable";
 import { errorStatus } from "./messages";
 import { cleanSnap, snapActive, snapSettings } from "./sceneTools";
-import { viewportTools, type SelectableOutline, type ViewportCancel, type ViewportDrag, type ViewportPointer, type ViewportToolContext, type ViewportToolContribution } from "./sdk/contributions";
-import { viewport } from "./sdk/viewport";
+import { viewportTools, type SelectableOutline, type ViewportCancel, type ViewportDrag, type ViewportPointer, type ViewportToolContext, type ViewportToolContribution } from "./contributions";
+import { viewport } from "./viewportSurface";
 import { activateViewportTool, activeViewportTool, activeViewportToolMode, openScene, playState, selection, status } from "./state";
 import { beginEditStep } from "./editGate";
 

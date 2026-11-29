@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Engine } from "../index";
 import { World } from "../core/World";
-import { RUNTIME_SETTINGS, defaultSettings, resolveSettings, settingsIssues, type ProjectSettingsInput } from "../core/settings";
+import { RUNTIME_SETTINGS, defaultSettings, registerSettingsSection, resolveSettings, runtimeSettingsSections, sectionKeyConflict, settingsIssues, type ProjectSettingsInput } from "../core/settings";
+import { LIGHTING_2D_SECTION } from "../render/lights2D/settings";
 
 // ADR 0272: each runtime project.json section declared once: key, default, and a parse giving the value and its problems.
+// ADR 0509: the core declares its own; other domains register theirs (the Vitest setup, like every Engine, loads them).
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -11,8 +13,11 @@ const fields = (input: Record<string, unknown>) => settingsIssues(input).problem
 
 describe("runtime settings sections", () => {
   it("declare every key the engine reads, with a default that is what an absent section parses to", () => {
-    expect(Object.keys(RUNTIME_SETTINGS)).toEqual(["name", "display", "time", "physics", "render", "graphics", "lighting2D", "navigation", "audio", "input", "autoload", "plugins", "languages", "subtitles"]);
-    for (const section of Object.values(RUNTIME_SETTINGS)) {
+    expect(Object.keys(RUNTIME_SETTINGS)).toEqual(["name", "display", "time", "physics", "render", "graphics", "input", "autoload", "plugins"]);
+    const keys = runtimeSettingsSections().map((s) => s.key);
+    expect(keys.slice(0, 9)).toEqual(Object.keys(RUNTIME_SETTINGS));
+    expect([...keys.slice(9)].sort()).toEqual(["audio", "languages", "lighting2D", "navigation", "subtitles"]);
+    for (const section of runtimeSettingsSections()) {
       expect(section.parse(undefined)).toEqual({ value: section.default, problems: [], warnings: [] });
     }
     expect(defaultSettings).toEqual(resolveSettings({}));
@@ -63,10 +68,58 @@ describe("runtime settings sections", () => {
 
   it("report the lenient sections' problems under their key, and warnings apart", () => {
     expect(RUNTIME_SETTINGS.graphics.parse({ tiers: 5 }).problems.every((p) => p.field === "graphics")).toBe(true);
-    expect(RUNTIME_SETTINGS.navigation.parse(5).problems.length).toBeGreaterThan(0);
+    expect(runtimeSettingsSections().find((s) => s.key === "navigation")!.parse(5).problems.map((p) => p.field)).toEqual(["navigation"]);
+    expect(LIGHTING_2D_SECTION.parse(5).problems.map((p) => p.field)).toEqual(["lighting2D"]);
     expect(RUNTIME_SETTINGS.render.parse({ sortingLayers: ["Back"] }).warnings.map((w) => w.field)).toEqual(["render.sortingLayers"]);
     expect(RUNTIME_SETTINGS.plugins.parse({ disabled: 3 }).value).toEqual({ disabled: 3 });
     expect(RUNTIME_SETTINGS.plugins.parse({ disabled: 3 }).problems.map((p) => p.field)).toEqual(["plugins"]);
+  });
+});
+
+describe("sections other domains register (ADR 0509)", () => {
+  it("parse their key as the domain defines it, defaults included", () => {
+    expect(defaultSettings.lighting2D.blendStyles.map((s) => s.name)).toEqual(["Multiply"]);
+    expect(defaultSettings.languages.list.map((l) => l.code)).toEqual(["en"]);
+    expect(defaultSettings.audio.buses[0]!.name).toBe("Master");
+    const settings = resolveSettings({ lighting2D: { blendStyles: [{ name: "Rim", mask: "r", multiply: 0, add: 1 }] } } as unknown as ProjectSettingsInput);
+    expect(settings.lighting2D.blendStyles.map((s) => s.name)).toEqual(["Rim"]);
+    expect(settings.navigation).toEqual(defaultSettings.navigation);
+  });
+
+  it("keep a key no section reads as it is written", () => {
+    const acme = { speed: 3, list: [1, 2] };
+    const settings = resolveSettings({ acme, build: { out: "dist" } } as unknown as ProjectSettingsInput) as unknown as Record<string, unknown>;
+    expect(settings.acme).toEqual(acme);
+    expect(settings.build).toEqual({ out: "dist" });
+    expect(resolveSettings(settings as never)).toBe(settings); // resolved settings come back as they are
+  });
+});
+
+declare module "../core/settings" {
+  interface ProjectSettings {
+    /** A section this test registers late, as a domain loaded after the settings were resolved would. */
+    lateSection?: { level: number };
+  }
+}
+
+describe("a section registered after settings were resolved (ADR 0509)", () => {
+  it("is kept as written until then, then parsed in place; its key's owner and default follow", () => {
+    const settings = resolveSettings({ lateSection: { level: "high" } } as unknown as ProjectSettingsInput);
+    expect(settings.lateSection).toEqual({ level: "high" }); // no section reads it yet: kept as written
+    expect(sectionKeyConflict({ id: "x", keys: ["lateSection"] })).toBeUndefined();
+    const section = registerSettingsSection({
+      key: "lateSection",
+      owner: "reserved",
+      reservedBecause: "the test owns it.",
+      parse: (w) => (w === undefined ? { value: { level: 1 }, problems: [] } : typeof (w as { level?: unknown }).level === "number" ? { value: w as { level: number }, problems: [] } : { value: { level: 1 }, problems: ["level must be a number."] }),
+    });
+    expect(section.parse({ level: "x" }).problems).toEqual([{ field: "lateSection", message: "level must be a number." }]);
+    expect(resolveSettings(settings)).toBe(settings);
+    expect(settings.lateSection).toEqual({ level: 1 });
+    expect(defaultSettings.lateSection).toEqual({ level: 1 });
+    expect(settingsIssues({ lateSection: { level: "x" } } as unknown as ProjectSettingsInput).problems.map((p) => p.field)).toEqual(["lateSection"]);
+    expect(sectionKeyConflict({ id: "x", keys: ["lateSection"] })).toBe('Project settings section "x" can\'t own "lateSection": the test owns it.');
+    expect(() => registerSettingsSection({ key: "display" as never, owner: "section", parse: () => ({ value: undefined as never, problems: [] }) })).toThrow(/core's/);
   });
 });
 

@@ -352,15 +352,3 @@ export async function applyOverridesTo(open: OpenScene, project: EditorProject, 
   for (const id of instances) total += await applyOverrides(open, project, id);
   return total;
 }
-
-
-/**
- * True if instancing `file` inside the document at `into` would contain itself: the same file,
- * or a file whose instances (at any depth) include `into`.
- */
-export function wouldNest(file: string, into: string, seen: ReadonlySet<string> = new Set()): boolean {
-  if (file === into) return true;
-  if (seen.has(file) || !Assets.has(file)) return false;
-  const next = new Set(seen).add(file);
-  return Assets.json<SceneFile>(file).nodes.some((n) => n.prefab !== undefined && wouldNest(n.prefab, into, next));
-}

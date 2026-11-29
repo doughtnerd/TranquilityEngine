@@ -8,7 +8,7 @@ import { parameterRange, type ParameterDef } from "../../../../engine/audio/para
 import type { Effect } from "../../../../engine/audio/effects/types";
 import { evalCurve, type CurveInterp, type CurveKey } from "../../../../engine/core/curve";
 import type { Automation, Clip, CurveInput, SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
-import { accept, refuse, type EditResult } from "../../../../editor/sdk/editResult";
+import { accept, refuse, type EditResult } from "../../../../editor/editResult";
 import { findClip, mapClips, mapTrack, nextId, tidy, trackIndex } from "./sequenceModel";
 
 type R = EditResult<SequenceSettings>;
@@ -101,6 +101,13 @@ function mapAutomation(s: SequenceSettings, o: AutomationOwner, id: string, fn: 
 }
 
 export const isTimeInput = (input: CurveInput): boolean => typeof input === "string";
+
+/** The curve a clip shows over itself: its time curve `chosen` (the Inspector's eye), else its first time curve; null with none. */
+export function shownCurve(clip: Clip, chosen: string | undefined): { readonly automation: Automation; readonly spec: TargetSpec } | null {
+  const a = clip.automation.find((x) => x.id === chosen && isTimeInput(x.input)) ?? clip.automation.find((x) => isTimeInput(x.input));
+  const spec = a ? targetSpec(a.target, clip.effects) : null;
+  return a && spec ? { automation: a, spec } : null;
+}
 
 /**
  * The x range a parameter-driven lane draws its curve over (proto §2.7.3: the parameter's range, its min and max named

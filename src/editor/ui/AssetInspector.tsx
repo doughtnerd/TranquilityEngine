@@ -2,7 +2,7 @@ import { useMemo, useState } from "preact/hooks";
 import type { ImportSettings } from "../../engine/scene/importSettings";
 import { fileName } from "../projectPath";
 import { assetKind, kindImportSections, kindImportSettings, kindInspector, kindLabel } from "../assetKindLookup";
-import type { ImportSettingsContribution, ImportSettingsSectionContribution, ImportSettingsViewProps, LoadComponent } from "../sdk/contributions";
+import type { ImportSettingsContribution, ImportSettingsSectionContribution, ImportSettingsViewProps, LoadComponent } from "../contributions";
 import { lazyComponent, type LazyComponent } from "../widgets/lazy";
 import { readImportSettings, sameSettings, writeImportSettings } from "../assetImport";
 import { errorStatus } from "../messages";

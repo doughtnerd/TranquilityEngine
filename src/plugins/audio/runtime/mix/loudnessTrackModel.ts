@@ -29,7 +29,7 @@
 // Marks warn and nothing more: this module holds no setter on the mixer, the buses or the target (a target is read, never
 // written), and `targetMarks` returns data.
 import { lastAtOrBefore } from "../../../../engine/core/sortedSearch";
-import type { CaptureKeyframeMetered } from "../capture/format";
+import type { CaptureKeyframeMetered } from "../capture/keyframeByName";
 import { LOUD_FLAG_NEW_BLOCKS_MASK, LOUD_FLAG_RESET, LOUD_OUTPUT_TAP } from "../wire.generated";
 import { LoudnessFeedControl, LoudnessStats, SUB_BLOCK_SECONDS, linearToDb, type LoudnessStatsResetWhat } from "./loudnessStats";
 

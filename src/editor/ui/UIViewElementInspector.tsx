@@ -1,6 +1,6 @@
 import { fileName } from "../projectPath";
 import { currentProject, openScene, playState } from "../state";
-import { openScript } from "../code/codeBuffers";
+import { openScript } from "../openScript";
 import { editorTextFiles } from "../textFiles";
 import { attributeText, type FieldSourceRow } from "../uiFieldSources";
 import { resolveUIViewElement, selectedUIViewRef, uiViewVersion, viewElementSource, viewFieldSources, whyViewOnly, writtenClasses } from "../uiViews";

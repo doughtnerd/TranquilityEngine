@@ -18,7 +18,7 @@
  * editor reaches it through the editor SDK (`recordInput`).
  */
 import { bytesToHex, hexToBytes } from "../core/hash";
-import { checkFormat } from "../scene/formatHeader";
+import { checkFormat } from "../core/formatHeader";
 import type { NativeGamepadEvent } from "./tauriGamepads";
 import type { HidCollectionInfo, HidDevice, HidInputReportEvent, HidReportInfo } from "./webHid/hidTypes";
 

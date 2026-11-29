@@ -1,11 +1,10 @@
 /// <reference path="./svelte-modules.d.ts" />
 // The UI runtime modules (ADR 0423) as a host that links project code in memory (the editor, the dedicated
-// server) provides them: each specifier compiled UI code may import (`projectCode/uiModules.ts`) loads the
+// server) provides them: each specifier compiled UI code may import (`UI_RUNTIME_SPECIFIERS` in
+// `projectCode/uiModules.ts`, which depends on this module and not the other way, ADR 0511) loads the
 // engine's own copy, so components share one Svelte instance with the renderer `UIView` mounts through. Each
 // loads on demand, as its import would: the flag modules set their flag only when some component imports them.
 // A game build bundles the same modules into its own code instead, tree-shaken (ADR 0425, projectCode/uiBundle.ts).
-import { UI_RUNTIME_SPECIFIERS } from "../../../projectCode/uiModules";
-
 type Loader = () => Promise<object>;
 
 const LOADERS: Readonly<Record<string, Loader>> = {
@@ -28,9 +27,7 @@ const LOADERS: Readonly<Record<string, Loader>> = {
   "myco/ui-html": () => import("./htmlInline"),
 };
 
-for (const s of UI_RUNTIME_SPECIFIERS) if (!LOADERS[s]) throw new Error(`No loader for the UI runtime module "${s}".`);
-
-/** Load the UI runtime module `specifier` (one of `UI_RUNTIME_SPECIFIERS`): its module namespace. */
+/** Load the UI runtime module `specifier` (one of `UI_RUNTIME_SPECIFIERS`): its module namespace; rejects for any other. */
 export function loadUIRuntimeModule(specifier: string): Promise<object> {
   const load = LOADERS[specifier];
   if (!load) return Promise.reject(new Error(`"${specifier}" isn't a UI runtime module.`));

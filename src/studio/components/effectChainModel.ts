@@ -7,7 +7,7 @@ import { allowedAt, clampEffectParam, defaultEffect, effectParamSpec, effectSpec
 import type { Effect, EffectLevel, EffectType } from "../../engine/audio/effects/types";
 import { formatBytes } from "../../engine/core/byteSize";
 import { NUMBERED, uniqueName } from "../../engine/core/uniqueName";
-import type { EditResult } from "../../editor/sdk/editResult";
+import type { EditResult } from "../../editor/editResult";
 import type { AudioPluginDebug, AudioPluginFaultReason } from "../../plugins/audio/runtime/debugTypes";
 import { formatParam } from "./parameterRowModel";
 
@@ -185,7 +185,7 @@ export interface PluginHealthView {
   readonly load: number | null;
   readonly faults: string;
   readonly memory: string;
-  /** The row as one line: "Live · 41 of 300 instructions per frame · 64 KB · no faults". */
+  /** The row as one line: "Live · 41 of 300 instructions per frame · 64.0 KB · no faults". */
   readonly text: string;
   /** True when Reset plugin does something: faults to clear, or the effect is off after them. */
   readonly resettable: boolean;

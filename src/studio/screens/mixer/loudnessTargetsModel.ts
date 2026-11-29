@@ -7,7 +7,7 @@ import type { AudioProject } from "../../../engine/audio/project/types";
 import { DEFAULT_LOUDNESS_TARGETS, LOUDNESS_TARGET_LIMITS, MAX_LOUDNESS_TARGETS, MAX_TARGET_NAME, type LoudnessTarget } from "../../../engine/audio/settings";
 import { clock as timeClock } from "../../../engine/core/timeText";
 import { uniqueName } from "../../../engine/core/uniqueName";
-import type { EditResult } from "../../../editor/sdk/editResult";
+import type { EditResult } from "../../../editor/editResult";
 
 const clamp = (v: number, [lo, hi]: readonly [number, number]) => Math.min(hi, Math.max(lo, v));
 const withTargets = (p: AudioProject, targets: LoudnessTarget[]): AudioProject => ({ ...p, loudness: { ...p.loudness, targets } });

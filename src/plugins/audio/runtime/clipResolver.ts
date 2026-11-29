@@ -27,7 +27,7 @@
 import { dbToGain } from "../../../engine/audio/decibels";
 import { mixer } from "../../../engine/audio/mixer";
 import { Assets } from "../../../engine/scene/Assets";
-import { ambisonicImportGain, ambisonicStreamsByDefault } from "./core/clipRegistry";
+import { ambisonicImportGain, ambisonicStreamsByDefault } from "./core/ambisonicClips";
 import { warnOnce } from "./core/handle";
 import { audioBackend, hasAudioBackend, type AudioClipCache, type PlayRequest } from "./backend";
 import { mediaSource } from "./media/packages";

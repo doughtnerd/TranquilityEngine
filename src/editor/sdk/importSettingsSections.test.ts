@@ -3,7 +3,7 @@
 // `kindImportSections` returns, after the kind's own, in registration order; deactivating the plugin removes them.
 import { afterEach, describe, expect, it } from "vitest";
 import { kindImportSections } from "../assetKindLookup";
-import { importSettingsSections } from "./contributions";
+import { importSettingsSections } from "../contributions";
 import { activatePlugins, deactivatePlugin, type EditorPlugin } from "./plugins";
 
 const view = async () => () => null;

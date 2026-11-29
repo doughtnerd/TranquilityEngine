@@ -2,7 +2,9 @@
 // STATUS blocks carry bus peaks and whose keyframes carry bus rows (a duck on Music from the third keyframe; a bus,
 // slot 3 "Ambience", tombstoned from the third keyframe and, in one capture, recycled as "Recycled" by a NAMES record).
 import { describe, expect, it } from "vitest";
-import { RecordType, assembleCapture, type CaptureRecordInit, type KeyframeBus } from "../../../runtime/capture/format";
+import type { KeyframeBus } from "../../../runtime/capture/keyframeCodec";
+import { assembleCapture, type CaptureRecordInit } from "../../../runtime/capture/assemble";
+import { RecordType } from "../../../runtime/capture/format";
 import { SAMPLE_HEADER, SAMPLE_META, SAMPLE_RATE, statusBytesWith } from "../../../runtime/capture/testSupport";
 import { CaptureSource } from "../profilerSource";
 import { captureNames } from "../../../runtime/capture/reader";

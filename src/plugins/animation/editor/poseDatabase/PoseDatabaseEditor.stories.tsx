@@ -75,10 +75,11 @@ export const RangesAndTags: Story = {
     const tags = c.getByLabelText("Tags of range 3 of walk.anim.json");
     fireEvent.change(tags, { target: { value: "turn, loop turn" } });
     await waitFor(async () => expect((await saved()).sources?.[0]?.ranges?.[2]?.tags).toEqual(["turn", "loop"]));
-    fireEvent.change(tags, { target: { value: "no good" } });
+    fireEvent.change(tags, { target: { value: "no good" } }); // two tag names
+    await waitFor(async () => expect((await saved()).sources?.[0]?.ranges?.[2]?.tags).toEqual(["no", "good"]));
     fireEvent.change(tags, { target: { value: "bad$tag" } });
     await new Promise((r) => setTimeout(r, 150));
-    expect((await saved()).sources?.[0]?.ranges?.[2]?.tags).toEqual(["turn", "loop"]);
+    expect((await saved()).sources?.[0]?.ranges?.[2]?.tags).toEqual(["no", "good"]);
     await userEvent.click(c.getByRole("button", { name: "Remove range 3 of walk.anim.json" }));
     await waitFor(async () => expect((await saved()).sources?.[0]?.ranges).toHaveLength(2));
   },
@@ -126,6 +127,10 @@ export const BoneFeatures: Story = {
     await waitFor(async () => expect((await saved()).schema?.bones?.map((b) => b.bone)).toEqual(["LeftFoot", "RightFoot", "Hips", "LeftHand"]));
     await userEvent.click(c.getByLabelText("Velocity of LeftHand"));
     await waitFor(async () => expect((await saved()).schema?.bones?.[3]).toMatchObject({ bone: "LeftHand", velocity: false }));
+    // Its position too would leave it nothing: refused, and the box stays ticked (ADR 0534).
+    await userEvent.click(c.getByLabelText("Position of LeftHand"));
+    expect((c.getByLabelText("Position of LeftHand") as HTMLInputElement).checked).toBe(true);
+    expect((await saved()).schema?.bones?.[3]?.position).not.toBe(false);
     fireEvent.change(c.getByLabelText("Weight of LeftHand"), { target: { value: "2.5" } });
     await waitFor(async () => expect((await saved()).schema?.bones?.[3]?.weight).toBe(2.5));
     await userEvent.click(c.getByRole("button", { name: "Remove Hips" }));

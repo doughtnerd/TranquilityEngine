@@ -3,7 +3,7 @@
 // operators its type takes and a typed value. Used by the transition list and the chooser table. Each edit is
 // `conditionLogic.ts`'s refused-or-next result, handed to `apply` (one undo step, or the refusal reported).
 import type { AnimGraph, CmpOp, Condition } from "../../../../engine/animation/animGraph";
-import { mapEdit, type EditResult } from "../../../../editor/sdk";
+import { mapEdit, type EditResult, takeValue } from "../../../../editor/sdk";
 import {
   addRow, booleanValue, conditionRows, conditionText, isGroup, operatorsFor, removeRow, requestLive, rowSubject, rowsCondition, setJoin, setRequestLive, setRowOp, setRowSubject, setRowValue, subjectChoices,
   type ConditionJoin, type ConditionRows as Rows, type RowSubject,
@@ -37,7 +37,7 @@ export function ConditionRows(props: ConditionRowsProps) {
     <div class="ag-conditions" role="group" aria-label={`Conditions of ${label}`}>
       <div class="ag-conditions-head">
         <span>When</span>
-        <select aria-label={`Join of ${label}`} value={rows.join} disabled={readOnly || rows.rows.length < 2} onChange={(e) => apply(setJoin(rows, (e.currentTarget as HTMLSelectElement).value as ConditionJoin), "Change condition join")}>
+        <select aria-label={`Join of ${label}`} value={rows.join} disabled={readOnly || rows.rows.length < 2} onChange={(e) => apply(setJoin(rows, takeValue(e, rows.join) as ConditionJoin), "Change condition join")}>
           <option value="all">all of these hold</option>
           <option value="any">any of these holds</option>
         </select>
@@ -76,7 +76,7 @@ export function ConditionRows(props: ConditionRowsProps) {
               />
             )}
             {subject.kind !== "request" && (
-              <select aria-label={`Condition ${n} operator of ${label}`} value={r.op} disabled={readOnly} onChange={(e) => apply(setRowOp(graph, rows, i, (e.currentTarget as HTMLSelectElement).value as CmpOp), "Change condition operator")}>
+              <select aria-label={`Condition ${n} operator of ${label}`} value={r.op} disabled={readOnly} onChange={(e) => apply(setRowOp(graph, rows, i, takeValue(e, r.op) as CmpOp), "Change condition operator")}>
                 {ops.map((o) => <option key={o} value={o}>{o}</option>)}
               </select>
             )}
@@ -86,7 +86,7 @@ export function ConditionRows(props: ConditionRowsProps) {
                 value={subject.kind === "request" ? String(requestLive(row)) : String(r.value)}
                 disabled={readOnly}
                 onChange={(e) => {
-                  const v = (e.currentTarget as HTMLSelectElement).value === "true";
+                  const v = takeValue(e, subject.kind === "request" ? String(requestLive(row)) : String(r.value)) === "true";
                   if (subject.kind === "request") apply(setRequestLive(rows, i, v), "Change condition value");
                   else apply(setRowValue(graph, rows, i, v), "Change condition value");
                 }}

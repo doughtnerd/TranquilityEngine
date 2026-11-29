@@ -3,7 +3,7 @@
 // JavaScript (the shader source module's third output, ADR 0250) next to its JavaScript on random
 // particles and uniforms, and they must agree.
 import { describe, expect, it } from "vitest";
-import { HEADER_VEC4, KERNEL_FLOATS, LOCAL_WIDTH, U, type KLocal } from "../scene/particleKernel";
+import { HEADER_VEC4, KERNEL_FLOATS, LOCAL_WIDTH, U, type KLocal } from "../scene/particleKernelProgram";
 import { KERNEL_MATH_SHADER } from "../render/particles/gpu/kernelMath";
 import { KERNEL_GLOBALS_KSL, KERNEL_HELPERS_KSL, KERNEL_STEPS, shapeKsl, SHAPE_MODES, type BuiltinStmt, type StepFrame } from "../render/particles/gpu/kernelSteps";
 import { shaderSource } from "../render/shaderSource/shaderSource";

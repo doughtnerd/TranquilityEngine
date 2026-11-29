@@ -5,7 +5,7 @@
 // transitions may interrupt it. Every edit is `machineLogic.ts`'s refused-or-next result, applied as one undo step.
 import { useState } from "preact/hooks";
 import { FADE_SHAPES, TRANSITION_HOWS, type AnimGraph, type FadeShape, type TransitionHow, type TransitionWhen } from "../../../../engine/animation/animGraph";
-import type { EditResult } from "../../../../editor/sdk";
+import { type EditResult, takeChecked, takeValue } from "../../../../editor/sdk";
 import { conditionText } from "./conditionLogic";
 import { ConditionRows } from "./ConditionRows";
 import { nodeById, nodeTitle } from "./graphEditLogic";
@@ -104,7 +104,7 @@ export function TransitionList(props: TransitionListProps) {
           value=""
           disabled={readOnly || otherStates.length === 0}
           onChange={(e) => {
-            const to = (e.currentTarget as HTMLSelectElement).value;
+            const to = takeValue(e, "");
             if (to) apply(addTransition(graph, machine, from, to), `Add transition ${owner} → ${to}`);
           }}
         >
@@ -136,7 +136,7 @@ function TransitionDetails(props: TransitionListProps & { index: number; label: 
       />
       <div class="ag-fields">
         <label class="ag-field"><span>To</span>
-          <select aria-label={`Target of ${label}`} value={t.to} disabled={readOnly} onChange={(e) => set({ to: (e.currentTarget as HTMLSelectElement).value }, "Change target")}>
+          <select aria-label={`Target of ${label}`} value={t.to} disabled={readOnly} onChange={(e) => set({ to: takeValue(e, t.to) }, "Change target")}>
             {props.states.map((s) => <option key={s} value={s}>{s}</option>)}
           </select>
         </label>
@@ -149,7 +149,7 @@ function TransitionDetails(props: TransitionListProps & { index: number; label: 
             value={kind}
             disabled={readOnly}
             onChange={(e) => {
-              const k = (e.currentTarget as HTMLSelectElement).value;
+              const k = takeValue(e, kind);
               set({ when: k === "time" ? 1 : k === "marker" ? "marker:Exit" : (k as "now" | "exit") }, "Change when");
             }}
           >
@@ -170,13 +170,13 @@ function TransitionDetails(props: TransitionListProps & { index: number; label: 
           </label>
         )}
         <label class="ag-field"><span>How</span>
-          <select aria-label={`How of ${label}`} value={t.how} disabled={readOnly} onChange={(e) => set({ how: (e.currentTarget as HTMLSelectElement).value as TransitionHow }, "Change blend")}>
+          <select aria-label={`How of ${label}`} value={t.how} disabled={readOnly} onChange={(e) => set({ how: takeValue(e, t.how) as TransitionHow }, "Change blend")}>
             {TRANSITION_HOWS.map((h) => <option key={h} value={h}>{HOW_LABELS[h]}</option>)}
           </select>
         </label>
         {t.how === "bridge" || t.bridge ? (
           <label class="ag-field"><span>Bridge</span>
-            <select aria-label={`Bridge of ${label}`} value={t.bridge ?? ""} disabled={readOnly} onChange={(e) => set({ bridge: (e.currentTarget as HTMLSelectElement).value || null }, "Change bridge")}>
+            <select aria-label={`Bridge of ${label}`} value={t.bridge ?? ""} disabled={readOnly} onChange={(e) => set({ bridge: takeValue(e, t.bridge ?? "") || null }, "Change bridge")}>
               <option value="">…</option>
               {graph.nodes.filter((n) => n.id !== machine).map((n) => <option key={n.id} value={n.id}>{nodeTitle(n)}</option>)}
             </select>
@@ -189,7 +189,7 @@ function TransitionDetails(props: TransitionListProps & { index: number; label: 
         )}
         {t.how !== "cut" && (
           <label class="ag-field ag-field-shape"><span>Fade shape</span>
-            <select aria-label={`Fade shape of ${label}`} value={t.shape} disabled={readOnly} onChange={(e) => set({ shape: (e.currentTarget as HTMLSelectElement).value as FadeShape }, "Change fade shape")}>
+            <select aria-label={`Fade shape of ${label}`} value={t.shape} disabled={readOnly} onChange={(e) => set({ shape: takeValue(e, t.shape) as FadeShape }, "Change fade shape")}>
               {FADE_SHAPES.map((s) => <option key={s} value={s}>{FADE_SHAPE_LABELS[s]}</option>)}
             </select>
             <FadeShapePreview shape={t.shape} />
@@ -203,7 +203,7 @@ function TransitionDetails(props: TransitionListProps & { index: number; label: 
             value={typeof t.interrupt === "string" ? t.interrupt : "list"}
             disabled={readOnly}
             onChange={(e) => {
-              const v = (e.currentTarget as HTMLSelectElement).value;
+              const v = takeValue(e, typeof t.interrupt === "string" ? t.interrupt : "list");
               set({ interrupt: v === "list" ? (choices[0] ? [choices[0].id] : []) : (v as "never" | "any") }, "Change interruption");
             }}
           >
@@ -223,7 +223,7 @@ function TransitionDetails(props: TransitionListProps & { index: number; label: 
                     aria-label={`Interrupted by ${c.id} (${label})`}
                     checked={list.includes(c.id)}
                     disabled={readOnly}
-                    onChange={(e) => set({ interrupt: (e.currentTarget as HTMLInputElement).checked ? [...list, c.id] : list.filter((x) => x !== c.id) }, "Change interruption")}
+                    onChange={(e) => set({ interrupt: takeChecked(e) ? [...list, c.id] : list.filter((x) => x !== c.id) }, "Change interruption")}
                   />
                   {c.label}
                 </label>

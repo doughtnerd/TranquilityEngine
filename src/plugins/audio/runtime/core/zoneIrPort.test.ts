@@ -15,7 +15,7 @@ import { ClipEvent, ZONE_KERNEL_ID_FIRST } from "../wire.generated";
 import { zoneKernelBlobBytes } from "../worklet/coreMemory";
 import type { ZoneIrService } from "../backend";
 import { closeLoopbackAudio } from "../testing";
-import type { CoreLink } from "./context";
+import type { CoreLink } from "./coreLink";
 
 afterEach(closeLoopbackAudio);
 

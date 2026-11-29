@@ -4,20 +4,21 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Engine, GameObject, Input } from "../engine";
 import { deleteAssets } from "./assetDelete";
 import { moveAssets, renameAsset, whyNotMovable } from "./assetOps";
-import { bufferText, closeAllScripts, dirtyScripts, editBuffer, openScript, openScripts, saveBuffer } from "./code/codeBuffers";
+import { bufferText, closeAllScripts, dirtyScripts, editBuffer, openScripts, saveBuffer } from "./code/codeBuffers";
+import { openScript } from "./openScript";
 import { confirmDiscard } from "./dialogs";
 import { OrbitCamera } from "./OrbitCamera";
 import { askBeforeDeletingAssets } from "./preferences";
 import { openSceneFile } from "./project";
 import { editorSettings, joinPath, openFolderProject, useProjectAssets, type EditorProject } from "./projects";
 import { replaceScripts } from "./scriptLoader";
-import { saveCodeFile } from "./session";
+import { saveCodeFile } from "./codeFiles";
 import { currentProject, sceneCamera, status } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder, useCoreAssetKinds } from "./testing";
-import type { ConfirmOptions } from "./ui/ConfirmDialog";
+import type { ConfirmOptions } from "./confirm";
 
 const asked: ConfirmOptions[] = [];
-vi.mock("./ui/ConfirmDialog", () => ({
+vi.mock("./confirm", () => ({
   confirmInEditor: (options: ConfirmOptions) => {
     asked.push(options);
     return Promise.resolve({ ok: true, option: false });

@@ -2,7 +2,9 @@
 // `voiceTableModel.test.ts`. Voices start, stop, are stolen and go virtual and real; a KEYFRAME (Rc1b's codec, built with
 // `format.ts`'s encoders) opens each epoch and then every ~1 s. The truth is kept by a plain replay of the same operations,
 // written independently of the model under test.
-import { EventKind, RecordType, assembleCapture, type CaptureRecordInit, type KeyframeVoice } from "../../runtime/capture/format";
+import type { KeyframeVoice } from "../../runtime/capture/keyframeCodec";
+import { assembleCapture, type CaptureRecordInit } from "../../runtime/capture/assemble";
+import { EventKind, RecordType } from "../../runtime/capture/format";
 import { CaptureSource, type CaptureWorkerLike } from "./profilerSource";
 import { createCaptureWorkerHandler, type CaptureRequest, type CaptureResponse } from "../../runtime/capture/worker";
 import { SAMPLE_HEADER, SAMPLE_META, SAMPLE_RATE, statusBytesWith } from "../../runtime/capture/testSupport";

@@ -170,6 +170,16 @@ describe("UIView: Svelte transitions (the patch's animate hook)", () => {
     expect(warn.mock.calls.some((c) => String(c[0]).includes("can't animate filter"))).toBe(false);
   });
 
+  it("works out math functions and variables in a transition's keyframes, as a stylesheet's (ADR 0522)", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const math = await transitions("math");
+    math.show(true);
+    const both = frames(7, () => [field(math.v, "#box", "opacity"), field(math.v, "#box", "width")]);
+    // opacity: calc(t * var(--peak)) with --peak 0.5 from its inline style; width: min(t * 200px, 100px).
+    expect(both).toEqual([[0, "0"], [0.083, "33.333333"], [0.167, "66.666667"], [0.25, "100"], [0.333, "100"], [0.417, "100"], [0.5, "100"]]);
+    expect(warn.mock.calls.filter((c) => String(c[0]).includes("can't animate"))).toEqual([]);
+  });
+
   it("draws a path in through its stroke dashes (ADR 0430), written into its <svg>'s document each frame", async () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const draw = await transitions("draw");

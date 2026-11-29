@@ -10,7 +10,8 @@ import { skinnedGltf } from "../../../../engine/tests/fixtures/gltf/skinnedGltf"
 
 const HERO = "models/hero.gltf";
 const ROBOT = "models/robot.gltf";
-const files = { [HERO]: skinnedGltf(), [ROBOT]: skinnedGltf(), "rigs/biped.skelprofile.json": { format: "myco.skelprofile@1", name: "Biped", roles: [{ name: "Hips", required: true }, { name: "Head" }], chains: [] } };
+const gltf = () => new TextEncoder().encode(skinnedGltf()); // a .gltf loads as bytes (an object URL), as from disk
+const files = { [HERO]: gltf(), [ROBOT]: gltf(), "rigs/biped.skelprofile.json": { format: "myco.skelprofile@1", name: "Biped", roles: [{ name: "Hips", required: true }, { name: "Head" }], chains: [] } };
 
 const meta = {
   title: "Animation/Bone map",
@@ -65,7 +66,10 @@ export const Revert: Story = {
   },
 };
 
-/** The retarget card: with no source the bake says what to choose; a source model offers its clips. */
+/**
+ * The retarget card: with no source the bake says what to choose; a source model offers its clips, and the bake names the
+ * required roles the source's map leaves without a bone (the importer's guess is sure only of the hips on this limbless rig).
+ */
 export const Retarget: Story = {
   play: async ({ canvasElement }) => {
     const c = await open(canvasElement);
@@ -75,6 +79,6 @@ export const Retarget: Story = {
     await userEvent.selectOptions(c.getByLabelText("Source model"), ROBOT);
     const clips = await c.findByLabelText("Source clip");
     await waitFor(() => expect(within(clips).getByRole("option", { name: "Walk" })).toBeTruthy());
-    await waitFor(() => expect(bake.getAttribute("title")).toMatch(/bone map is empty/));
+    await waitFor(() => expect(bake.getAttribute("title")).toMatch(/the source has no bone for the required roles .*LeftHand/));
   },
 };

@@ -359,6 +359,11 @@ export const InputPlayers = {
   },
 };
 
+declare module "../core/Component" {
+  /** A behavior's `input` is its player's `PlayerInput` (ADR 0509: the core names no input type). */
+  interface BehaviorInput extends PlayerInput {}
+}
+
 _setInputFacade((b) => inputOf(b._world, b.owner, b));
 
 /** How many of this frame's `ActionEvents` each World has dispatched (dispatch runs in the input phase and in fixed steps). */

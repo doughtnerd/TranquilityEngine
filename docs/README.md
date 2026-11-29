@@ -491,6 +491,36 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0506](decisions/0506-the-editors-reusable-widgets-are-a-component-library-the-sdk-and-the-ui-both-import.md) | The editor's reusable widgets are a component library that the SDK and the editor UI both import | Accepted |
 | [0507](decisions/0507-tools-at-the-top-of-src-depend-one-way.md) | Top-level apps and tools depend one way | Accepted |
 | [0508](decisions/0508-the-audio-backends-share-their-neutral-rules-and-the-core-backend-is-composed-from-focused-parts.md) | The audio backends share their backend-neutral rules, and the core backend is composed from focused parts | Accepted |
+| [0509](decisions/0509-the-core-depends-on-nothing-outside-the-core.md) | The core depends on nothing outside the core: domains register their settings sections and merge into core-owned ports | Accepted |
+| [0510](decisions/0510-the-plugin-sdk-is-a-one-way-facade.md) | The plugin SDK is a one-way facade: plugins reach the editor only through it, and the editor modules it wraps never import it | Accepted |
+| [0511](decisions/0511-engine-domains-import-each-other-one-way-and-none-imports-the-composition-root.md) | Engine domains import each other one way, and none imports the composition root | Accepted |
+| [0512](decisions/0512-the-svelte-renderer-is-split-into-focused-modules-behind-its-entry.md) | The Svelte renderer is split into focused modules behind its entry | Accepted |
+| [0513](decisions/0513-the-editors-app-modules-never-import-its-views.md) | The editor's app modules never import its views | Accepted |
+| [0514](decisions/0514-a-playlist-instance-is-composed-from-focused-parts.md) | A playlist instance is composed from focused parts | Accepted |
+| [0515](decisions/0515-the-ui-core-is-composed-from-focused-parts-behind-its-class.md) | The UI core is composed from focused parts behind its class | Accepted |
+| [0516](decisions/0516-the-capture-format-is-split-into-focused-modules.md) | The capture format is split into focused modules | Accepted |
+| [0517](decisions/0517-the-playlists-screen-separates-its-models-from-its-views.md) | The Playlists screen separates its models from its views | Accepted |
+| [0518](decisions/0518-the-net-session-is-composed-from-focused-parts.md) | The net session is composed from focused parts | Accepted |
+| [0519](decisions/0519-the-ui-host-is-composed-from-focused-parts-behind-its-entry.md) | The UI host is composed from focused parts behind its entry | Accepted |
+| [0520](decisions/0520-the-ui-cascade-is-composed-from-focused-parts.md) | The UI cascade is composed from focused parts | Accepted |
+| [0521](decisions/0521-copied-rules-get-one-owner-module.md) | Copied rules get one owner module | Accepted |
+| [0522](decisions/0522-the-ui-host-skips-unchanged-attribute-writes-and-plays-keyframes-through-the-declared-value-pipeline.md) | The UI host skips unchanged attribute writes and plays keyframes through the declared-value pipeline | Accepted |
+| [0523](decisions/0523-edit-results-sit-below-the-sdk-and-models-leave-ui.md) | Edit results sit below the SDK, and models leave ui/ | Accepted |
+| [0524](decisions/0524-stale-playlist-handles-and-the-capture-leftovers.md) | A stopped playlist instance takes no parameter, and the capture's leftover copies get their owners | Accepted |
+| [0525](decisions/0525-the-core-voice-automation-and-command-files-keep-one-copy-of-each-rule.md) | The core voice, automation and command files keep one copy of each rule, and lift out their side jobs | Accepted |
+| [0526](decisions/0526-the-biggest-views-separate-their-models-from-their-views.md) | The biggest views separate their models from their views | Accepted |
+| [0527](decisions/0527-the-ui-animator-and-babylon-ui-backend-are-composed-from-focused-parts.md) | The UI animator and the Babylon UI backend are composed from focused parts | Accepted |
+| [0528](decisions/0528-the-world-is-composed-from-focused-parts-behind-its-class.md) | The World is composed from focused parts behind its class | Accepted |
+| [0529](decisions/0529-the-mixer-lifts-out-its-pure-rules-and-the-backend-seam-is-apart-from-the-selector.md) | The mixer lifts out its pure rules, and the backend seam is apart from the selector | Accepted |
+| [0530](decisions/0530-the-dialogue-take-and-sample-screens-separate-their-models-from-their-views.md) | The Dialogue, Take and Sample screens separate their models from their views | Accepted |
+| [0531](decisions/0531-the-control-mapper-and-device-snapshot-are-composed-from-focused-parts.md) | The control mapper and the device snapshot are composed from focused parts | Accepted |
+| [0532](decisions/0532-the-replication-server-and-graph-compiler-are-composed-from-focused-parts.md) | The replication server and the graph compiler are composed from focused parts | Accepted |
+| [0533](decisions/0533-the-babylon-renderer-and-the-high-fan-out-editor-views-are-composed-from-focused-parts.md) | The Babylon renderer and the high fan-out editor views are composed from focused parts | Accepted |
+| [0534](decisions/0534-refused-edits-put-controlled-controls-back-and-the-code-buffers-leave-the-layout.md) | Refused edits put controlled controls back, and the Code panel's buffers leave the panel layout | Accepted |
+| [0535](decisions/0535-the-audio-package-sequence-and-clip-registry-runtimes-are-composed-from-focused-parts.md) | The audio package, sequence and clip registry runtimes are composed from focused parts | Accepted |
+| [0536](decisions/0536-the-audio-settings-and-playlist-formats-are-composed-from-focused-parts.md) | The audio settings and playlist formats are composed from focused parts | Accepted |
+| [0537](decisions/0537-the-kernel-program-format-and-its-ksl-lowering-are-apart-from-the-compiler-and-the-dialect-glue.md) | The kernel program format and its KSL lowering are apart from the compiler and the dialect glue | Accepted |
+| [0538](decisions/0538-the-svelte-nodes-delegate-media-and-form-fields-and-the-sequence-inspector-is-one-view-per-selection.md) | The Svelte nodes delegate media and form fields, and the Sequence Inspector is one view per selection | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

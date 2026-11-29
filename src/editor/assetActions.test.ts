@@ -21,7 +21,7 @@ import { askBeforeDeletingAssets } from "./preferences";
 import { openSceneFile } from "./project";
 import { editorSettings, joinPath, openFolderProject, useProjectAssets, type EditorProject } from "./projects";
 import { replaceScripts } from "./scriptLoader";
-import { assetActions, assetKinds } from "./sdk/contributions";
+import { assetActions, assetKinds } from "./contributions";
 import { currentProject, openScene, openScenes, playState, sceneCamera, status, type OpenScene } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder, useCoreAssetKinds } from "./testing";
 

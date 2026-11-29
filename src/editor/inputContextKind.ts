@@ -5,8 +5,8 @@
 // other core kinds, so this module and its format stay light (no editor SDK, no engine index).
 import type { InputContextSpec } from "../engine";
 import { inputContextFormat } from "./inputContextModel";
-import type { AssetKindContribution } from "./sdk/contributions";
-import { openInputDialog } from "./ui/dialogState";
+import type { AssetKindContribution } from "./contributions";
+import { openInputDialog } from "./dialogState";
 
 /** A gamepad's cross and buttons, stroked in a 24×24 box. */
 const INPUT_ICON = "M6 8h12a4 4 0 0 1 4 4v1a4 4 0 0 1-7 2.6L14 15h-4l-1 .6A4 4 0 0 1 2 13v-1a4 4 0 0 1 4-4zM7 10.5v3M5.5 12h3M16 11h.01M18 13h.01";

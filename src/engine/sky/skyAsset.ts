@@ -1,19 +1,10 @@
 /**
- * The World's sky asset (ADR 0112): which `*.sky.json` its Environment uses, and that asset's settings.
- * Core, because the renderer's sky and the Sky plugin's `Sky` component (ADR 0135) both read them.
+ * A sky asset's settings (ADR 0112), read by the renderer's sky and the Sky plugin's `Sky` component (ADR 0135).
+ * Which asset the World uses is `worldSkyPath` in `engine/render/worldSky.ts`: render owns the Environment, and
+ * `engine/sky` doesn't import render (ADR 0511).
  */
-import type { World } from "../core/World";
 import { Assets } from "../scene/Assets";
-import { Environment } from "../render/components";
-import { defaultSky, isSkyPath, parseSky, type SkySettings } from "./skyFormat";
-import { normalizeAssetPath } from "../scene/assetPath";
-
-/** @internal The sky asset path of the World's first active Environment, or "" when it has no sky. */
-export function worldSkyPath(world: World): string {
-  const env = world._componentsOfType(Environment).find((e) => e.isActiveAndEnabled);
-  const path = env ? normalizeAssetPath(env.map) : "";
-  return isSkyPath(path) ? path : "";
-}
+import { defaultSky, parseSky, type SkySettings } from "./skyFormat";
 
 /** A sky asset's settings as saved, parsed once per JSON object (`Assets.json` caches it); defaults if missing. */
 const parsed = new WeakMap<object, SkySettings>();

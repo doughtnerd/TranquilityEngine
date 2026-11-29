@@ -7,7 +7,8 @@
 import { deflateRawSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { readStatus } from "../wire.generated";
-import { CAPTURE_FLAG_COMPRESSED, CAPTURE_HEADER_BYTES, RecordType, assembleCapture, encodeRecords, readCaptureHeader } from "./format";
+import { assembleCapture, encodeRecords } from "./assemble";
+import { CAPTURE_FLAG_COMPRESSED, CAPTURE_HEADER_BYTES, RecordType, readCaptureHeader } from "./format";
 import {
   CaptureTimeIndex, decodeRecordAt, openCapture, rangeCapture, recordSeconds, seekCapture, type CaptureContents,
 } from "./reader";

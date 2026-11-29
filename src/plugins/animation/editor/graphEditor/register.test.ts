@@ -2,7 +2,7 @@
 // Inspector summary, the panel and the rig gizmo tool are registered, and an edit through the file's asset document is
 // one labelled undo step that the file gets.
 import { afterEach, describe, expect, it } from "vitest";
-import { assetKinds, panels, viewportTools } from "../../../../editor/sdk/contributions";
+import { assetKinds, panels, viewportTools } from "../../../../editor/contributions";
 import { applyToDocument, editor, openAssetDocument } from "../../../../editor/sdk";
 import { closeTestProject, openTestProject } from "../../../../editor/testing";
 import { emptyAnimGraph, formatAnimGraph, parseAnimGraph, type AnimGraph } from "../../../../engine/animation/animGraph";

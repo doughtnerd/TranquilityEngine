@@ -4,9 +4,11 @@ import { createRenderSurface } from "../render/createRenderSurface";
 import type { AssetSource } from "../scene/Assets";
 import { SceneManager } from "../scene/SceneManager";
 import { BootstrapError, bootstrapLinks, resolveBootstrap, templateConfig, type ResolveBootstrapOptions } from "../core/bootstrap";
+import { wantsToRender } from "../core/bootstrapTopology";
 import type { AudioSettings } from "../audio/settings";
 import { onAudioConfigured } from "../audio/audioConfigure";
 import { resolveSettings, validateBootstrap, type ProjectSettings, type ProjectSettingsInput } from "../core/settings";
+import "../settingsSections"; // every built-in domain's project.json section (ADR 0509)
 import type { AutoQuality } from "../render/autoQuality";
 import { LinkApplier, type LinkedWorldAction } from "./linkApplier";
 import { bootProject } from "./projectBoot";
@@ -244,7 +246,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
     const first = !this.defaultWorld;
     if (first) this.defaultWorld = world;
     // A server World doesn't want the view unless it asks; any other World does unless it says no.
-    this.views.add(world, { renders: c.renders ?? !tags.includes("server"), input: c.input });
+    this.views.add(world, { renders: wantsToRender({ renders: c.renders, tags }), input: c.input });
 
     // Autoloads are game-wide nodes (a GameManager, say): they go in the default World only. With a first scene they
     // start with it, after its preparation (its services, the audio's preload packages: a music prefab's sounds in a

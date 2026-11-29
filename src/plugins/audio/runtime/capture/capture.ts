@@ -30,7 +30,8 @@ import { audioBackend, onMixOpSent } from "../backend";
 import { mixer } from "../../../../engine/audio/mixer";
 import { loudnessTarget } from "../mix/loudnessHub";
 import type { EpochContext } from "./events";
-import type { CaptureHeaderInit, CaptureMetaInit, CaptureReplayOf, NameTable } from "./format";
+import type { CaptureHeaderInit, CaptureMetaInit, CaptureReplayOf } from "./format";
+import { NAME_TABLES, type NameTable } from "./nameTables";
 import { NO_NAME } from "./keyframeLayout";
 import { KeyframeRows } from "../audioRows";
 import type { RingSpan } from "./ring";
@@ -74,7 +75,7 @@ export interface AudioCapture {
   start(): Promise<void>;
   /** End the caller's hold. The ring keeps recording while the Profiler panel is open (one ring, shared). */
   stop(): void;
-  /** A timeline marker at the current frame, cut to `CAPTURE_MARK_BYTES` (120) UTF-8 bytes. No-op while no ring runs. */
+  /** A timeline marker at the current frame, cut to `CAPTURE_MARKER_MAX_BYTES` (120) UTF-8 bytes. No-op while no ring runs. */
   mark(text: string): void;
   /** Compress and save the take; resolves with the web file name or the app-data path. Rejects with "nothing recorded: call Audio.capture.start() first" when there is no take. */
   save(name?: string): Promise<string>;
@@ -131,7 +132,7 @@ export interface CaptureLiveRecording {
   /** The ring's 96 B header plus raw META with no records (`assembleCapture(header, meta, [])`). */
   head(): Uint8Array;
   /** `Recorder.startLive`: posts `open`, the take's sealed segments, then each segment as it seals. */
-  startLive(opts: { post(request: import("./format").CaptureWorkerRequest, transfer: Transferable[]): void; head: Uint8Array; id: number }): void;
+  startLive(opts: { post(request: import("./workerProtocol").CaptureWorkerRequest, transfer: Transferable[]): void; head: Uint8Array; id: number }): void;
   stopLive(): void;
   /** A segment the ring evicted before it was posted ended the feed. */
   readonly liveLost: boolean;
@@ -152,9 +153,6 @@ interface FrozenTake {
   meta: CaptureMetaInit;
   startDateMs: number;
 }
-
-/** `NAME_TABLES` of `format.ts`, in its order (index = the table's number in a NAMES record and in `EventSink.interned`). */
-const TABLES: readonly NameTable[] = ["clips", "buses", "events", "parameters", "snapshots", "targets"];
 
 /** The `[id, name]` pairs of a META names table given as a `Map` or an object. */
 function namesOf(table: CaptureMetaInit["names"][NameTable]): [number, string][] {
@@ -391,7 +389,7 @@ class Capture implements AudioCapture {
     const sink = events.createEventSink(rec, { epochContext: () => this.epochContext(backend) });
     this.wireKeyframes(rec, sink, backend);
     const meta = this.buildMeta(backend, rec.ring.capacity);
-    for (const table of TABLES) for (const [id, name] of namesOf(meta.names[table])) sink.seed(table, id, name);
+    for (const table of NAME_TABLES) for (const [id, name] of namesOf(meta.names[table])) sink.seed(table, id, name);
     this.epochFrame = this.frameOf(backend);
     try {
       sink.epoch("start"); // begins the recording: EPOCH start, then a KEYFRAME
@@ -646,7 +644,7 @@ class Capture implements AudioCapture {
     const sink = this.sink;
     if (!sink) return meta;
     const names: CaptureMetaInit["names"] = { ...meta.names };
-    TABLES.forEach((table, t) => {
+    NAME_TABLES.forEach((table, t) => {
       const merged: Record<number, string> = {};
       for (const [name, id] of sink.interned[t]!) merged[id] = name;
       for (const [id, name] of namesOf(meta.names[table])) merged[id] = name;

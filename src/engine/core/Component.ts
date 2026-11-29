@@ -1,16 +1,21 @@
 import type { GameObject, InstantiateOptions } from "./GameObject";
 import type { Transform } from "./Transform";
-import type { AudioMarkerEvent } from "../audio/markerTypes";
-import type { MusicEvent } from "../audio/musicTypes";
+import type { AudioMarkerEvent } from "./audioMarkers";
+import type { MusicEvent } from "./musicEvents";
 import type { TimeState, World } from "./World";
 import type { WorldHandle } from "./worlds";
-import type { PlayerInput } from "../input/facade";
+
+/**
+ * A behavior's `input` (ADR 0336, 0337, 0509). The core names no input type: the input domain declares what this is by
+ * merging into it (`input/facade.ts`: a `PlayerInput`) and registers how one is made with `_setInputFacade`.
+ */
+export interface BehaviorInput {}
 
 /** Builds a behavior's `input` (set by `input/facade.ts`, which core can't import). */
-let inputFacade: ((behavior: GameBehavior) => PlayerInput) | null = null;
+let inputFacade: ((behavior: GameBehavior) => BehaviorInput) | null = null;
 
 /** @internal The input module registers how a behavior's `input` is made. */
-export function _setInputFacade(make: (behavior: GameBehavior) => PlayerInput): void {
+export function _setInputFacade(make: (behavior: GameBehavior) => BehaviorInput): void {
   inputFacade = make;
 }
 
@@ -270,7 +275,7 @@ export abstract class GameBehavior extends Component {
    * (the nearest node up with `ControlledBy` or an action set), else player 0's.
    * `this.input.vector2("move")`, `this.input.performed("jump")`, `this.input.on("heavy", "performed", fn)`.
    */
-  get input(): PlayerInput {
+  get input(): BehaviorInput {
     if (!inputFacade) throw new Error("input: the input module isn't loaded.");
     return inputFacade(this);
   }

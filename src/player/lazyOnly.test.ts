@@ -31,7 +31,7 @@ describe("the player build's lazy-only check", () => {
   it("passes when the codec is reached only by import()", () => {
     const bundle = bundleOf([
       entry(["assets/core.js"], ["assets/rec.js"]),
-      { fileName: "assets/core.js", moduleIds: [`${CAPTURE}/capture.ts`, `${CAPTURE}/keyframeLayout.ts`, `${ROOT}/plugins/audio/runtime/mix/keyframeBus.ts`] },
+      { fileName: "assets/core.js", moduleIds: [`${CAPTURE}/capture.ts`, `${CAPTURE}/keyframeLayout.ts`, `${CAPTURE}/nameTables.ts`, `${ROOT}/plugins/audio/runtime/mix/keyframeBus.ts`] },
       { fileName: "assets/rec.js", moduleIds: [`${CAPTURE}/recorder.ts`, `${CAPTURE}/format.ts`, `${CAPTURE}/ring.ts`] },
     ]);
     expect(check(bundle)).toBeNull();

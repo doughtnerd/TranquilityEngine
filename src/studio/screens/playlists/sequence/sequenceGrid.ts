@@ -5,9 +5,17 @@
 import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { meterParts } from "../../../../engine/audio/meter";
 import { tidy } from "./sequenceModel";
+import type { TimeContext } from "../../../components/timeRulerModel";
 
 /** The rate of the samples display and the samples grid (the core's rate). */
 export const GRID_RATE = 48000;
+
+/** The time display's context for a sequence: the grid's rate and its tempo (bars need one). */
+export interface SequenceTimeContext extends TimeContext {
+  readonly bpm: number | null;
+  readonly meter: string | null;
+}
+export const timeContextOf = (tempo: SequenceSettings["tempo"]): SequenceTimeContext => ({ rate: GRID_RATE, bpm: tempo?.bpm ?? null, meter: tempo?.meter ?? null });
 
 export type SnapMode = "off" | "quarter" | "beat" | "bar" | "10ms" | "100ms" | "1s" | "100smp" | "1000smp" | "10000smp" | "custom";
 
@@ -39,6 +47,18 @@ export const SNAP_MENU: readonly { readonly mode: SnapMode; readonly label: stri
 ];
 
 export const METERS = ["2/4", "3/4", "4/4", "5/4", "6/8", "7/8"] as const;
+
+/** The tempos a sequence takes, in BPM. */
+export const MIN_BPM = 20;
+export const MAX_BPM = 400;
+
+/** A tempo field's text: empty is no tempo, a number of BPM in range is that tempo, anything else null (not a tempo). */
+export function typedTempo(text: string): { readonly bpm: number | null } | null {
+  const raw = text.trim();
+  if (raw === "") return { bpm: null };
+  const v = Number(raw);
+  return Number.isFinite(v) && v >= MIN_BPM && v <= MAX_BPM ? { bpm: v } : null;
+}
 
 /** Seconds per beat: 60 / bpm, or 0.5 s without a tempo (the prototype's). */
 export const beatSeconds = (tempo: SequenceSettings["tempo"]): number => (tempo && tempo.bpm > 0 ? 60 / tempo.bpm : 0.5);

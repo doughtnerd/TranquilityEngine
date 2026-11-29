@@ -13,7 +13,6 @@
  */
 import { projectFileKind } from "./projectFiles";
 import { normalizeAssetPath } from "./assetPath";
-import { localisedParts, variantPath } from "../localisation/variants";
 import { defaultImportSettings, importSectionsVersion, parseImportSettings, resolveImportSettings, sidecarPath, splitSpriteRef, type ImportPlatform, type ImportSettings } from "./importSettings";
 
 export interface AssetSource {
@@ -69,19 +68,26 @@ export function sidecarValue(path: string): object | undefined {
 /**
  * Localised textures and fonts (ADR 0356 §10): under a `languages.assetRoots` folder the first folder is a language
  * code, a reference names the reference language's file, and `Assets.url` serves the variant the current language's
- * fallback chain finds (`variantPath`). The localisation runtime sets the roots and the chain on every language change
- * (`setAssetLanguage`); references resolved so far are remembered so a switch can preload and announce theirs.
+ * fallback chain finds. The scene doesn't know the folder rule: the localisation runtime installs a resolver
+ * (`setAssetVariantResolver`, ADR 0511) on every language change; references resolved so far are remembered so a
+ * switch can preload and announce theirs.
  */
 const LOCALISED_FILE = /\.(png|jpe?g|webp|gif|avif|bmp|tga|ktx2|svg|ttf|otf|woff2?)$/i;
-let assetLanguage: { roots: readonly string[]; chain: readonly string[] } | null = null;
+
+/**
+ * @internal The file a texture or font reference loads in the current language, given what exists: null when the
+ * reference isn't localised (outside every asset root); the reference itself when no language of the chain has it.
+ */
+export type AssetVariantResolver = (path: string, exists: (path: string) => boolean) => string | null;
+let variantResolver: AssetVariantResolver | null = null;
 const localisedRefs = new Set<string>();
 
 /**
- * @internal The localisation runtime (ADR 0356 §10): the asset roots and the current language's fallback chain textures
- * and fonts resolve through (empty roots: nothing is localised).
+ * @internal The localisation runtime (ADR 0356 §10, 0511): how textures and fonts resolve in the current language
+ * (null: nothing is localised).
  */
-export function setAssetLanguage(roots: readonly string[], chain: readonly string[]): void {
-  assetLanguage = roots.length ? { roots: [...roots], chain: [...chain] } : null;
+export function setAssetVariantResolver(resolve: AssetVariantResolver | null): void {
+  variantResolver = resolve;
 }
 
 /** @internal The localised texture and font references `Assets.url` has resolved (for a language switch's preload). */
@@ -91,9 +97,11 @@ export function localisedAssetRefs(): readonly string[] {
 
 /** The file a texture or font reference loads in the current language (the reference itself outside the asset roots). */
 function localisedPath(p: string): string {
-  if (!assetLanguage || !LOCALISED_FILE.test(p) || localisedParts(p, assetLanguage.roots) === null) return p;
+  if (!variantResolver || !LOCALISED_FILE.test(p)) return p;
+  const variant = variantResolver(p, (c) => sources.some((s) => s.has(c)));
+  if (variant === null) return p;
   localisedRefs.add(p);
-  return variantPath(p, assetLanguage.chain, assetLanguage.roots, (c) => sources.some((s) => s.has(c)))?.path ?? p;
+  return variant;
 }
 
 /** Listeners of `Assets.onChanged`. */

@@ -1,5 +1,5 @@
 // ADR 0171 amended by 0172 (M5a, task Pf8; api-and-models §7, §5): the words for every capture refusal.
-// `captureErrorMessage` has one headline per `CaptureError` code in `capture/format.ts` (a `Record` over `CaptureErrorCode`,
+// `captureErrorMessage` has one headline per `CaptureError` code in `capture/captureError.ts` (a `Record` over `CaptureErrorCode`,
 // so a new code is a type error here until it has a message), and it appends the reader's own detail, which for
 // `newerFormat`, `olderFormat` and `wireMismatch` names both versions. The Audio Studio's Profiler and Take screens show
 // them. Pure.

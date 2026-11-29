@@ -6,18 +6,19 @@ import { useState } from "preact/hooks";
 import { fallbackChain, type LanguageSettings } from "../../../engine/localisation/languages";
 import { stringsPathKind } from "../../../engine/localisation/strings/format";
 import type { SettingsDraft } from "../../projectSettingsModel";
-import type { ProjectSettingsSectionProps } from "../../sdk/contributions";
+import type { ProjectSettingsSectionProps } from "../../contributions";
 import { status } from "../../state";
 import { showPanel } from "../../layout/store";
 import { Chip } from "../../widgets/Chip";
 import { ProblemList, TextField } from "../../widgets/settingsControls";
 import { SegmentedControl } from "../../widgets/SegmentedControl";
-import { refusalOf, type EditResult } from "../../sdk/editResult";
+import { refusalOf, type EditResult } from "../../editResult";
 import {
-  addFont, addLanguage, codesOf, fontFiles, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,
+  addFont, addLanguage, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,
   setDirection, setLanguageCode, setLanguageFallback, setLanguageVoice, setProjectFallback, setReference, setRemember, setShip,
   setUseSystemLanguage, setVoiceMode,
 } from "./languagesSettingsModel";
+import { codesOf, fontFiles } from "../../languageEdits";
 import "./settingsSections.css";
 
 /** What the section needs: the Project panel's section props, minus what it doesn't read. */

@@ -50,7 +50,8 @@ import {
   writeStreamClose,
   writeStreamCredit,
 } from "../wire.generated";
-import { askCoreMemory, clipChunkBytes, CoreLoadError, EXPECTED, initRecord, initRefusal, MEMORY_INITIAL_PAGES, openCore, writeInitRecord, type CoreExpectations } from "./coreMemory";
+import { askCoreMemory, CoreLoadError, EXPECTED, initRecord, initRefusal, MEMORY_INITIAL_PAGES, openCore, writeInitRecord, type CoreExpectations } from "./coreMemory";
+import { clipChunkBytes } from "../core/clipBytes";
 import { UnderrunProbe } from "./underrunProbe";
 import { EffectGlue, type FxControlMessage, type FxShellEvent } from "./effectGlue";
 import { peekKind } from "../wireEnvelope";

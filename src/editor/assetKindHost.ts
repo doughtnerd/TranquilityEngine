@@ -13,8 +13,8 @@ import type { EditorProject } from "./projects";
 import { readOnlyMessage } from "./readOnly";
 import { isUISourcePath } from "../projectCode/uiModules";
 
-import { assetKinds } from "./sdk/contributions";
-import { messages } from "./sdk/messages";
+import { assetKinds } from "./contributions";
+import { messages } from "./messageSurface";
 import { currentProject, docVersion } from "./state";
 
 /** True (after an info message naming `what`, plural) when the project is read-only (a sample). */
@@ -141,7 +141,7 @@ export function openAsset(path: string): boolean {
     return true;
   }
   if (kind !== "sprite" && opensInCodePanel(kind)) {
-    void import("./code/codeBuffers").then((m) => m.openScript(file));
+    void import("./openScript").then((m) => m.openScript(file));
     return true;
   }
   // ADR 0341: the Studio's files (playlists, samples, legacy audio events, ...) open there.

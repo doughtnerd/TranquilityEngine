@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { searchEntries } from "../editor/assetBrowser";
 import { assetKind, canAddToScene, hasSlices, kindOpens, sceneNodesAt } from "../editor/assetKindLookup";
 import { kindCreators } from "../editor/assetKindHost";
-import { assetKinds, type AssetKindContribution } from "../editor/sdk/contributions";
+import { assetKinds, type AssetKindContribution } from "../editor/contributions";
 import { useCoreAssetKinds } from "../editor/testing";
 import { materialsEditorPlugin } from "./materials/editor";
 import { useEditorPlugins } from "./testEditorPlugins";

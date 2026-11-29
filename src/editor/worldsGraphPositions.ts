@@ -8,7 +8,7 @@
 // a malformed entry is skipped; reads never throw.
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { joinPath } from "./projectPaths";
-import { checkFormat } from "../engine/scene/formatHeader";
+import { checkFormat } from "../engine/core/formatHeader";
 
 export const WORLDS_GRAPH_PATH = ".myco/worlds-graph.json";
 export const WORLDS_GRAPH_FORMAT = "myco.worldsGraph@1";
@@ -59,11 +59,15 @@ export function placeNodes(positions: NodePositions, moved: Iterable<readonly [s
   return out;
 }
 
-/** `positions` with a renamed node's entry moved to its new name (unchanged when it had none). */
+/**
+ * `positions` with a renamed node's entry moved to its new name; unchanged when it had none, or when another node already
+ * has a position under the new name (a rename onto another World's name, an invalid draft, keeps both positions, so
+ * renaming it back puts each World where it was).
+ */
 export function renameNode(positions: NodePositions, kind: WorldNodeKind, from: string, to: string): NodePositions {
   const old = positionKey(kind, from), next = positionKey(kind, to);
   const at = positions.get(old);
-  if (!at || old === next) return positions;
+  if (!at || old === next || positions.has(next)) return positions;
   const out = new Map(positions);
   out.delete(old);
   out.set(next, at);

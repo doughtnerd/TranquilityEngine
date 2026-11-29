@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it } from "vitest";
 import "../../server/websocketServer"; // registers the Node "websocket" transport, which can listen
 import { Assets, Connection, ConnectionState, Engine, GameObject, defineRpc, defineSystem, i32, type BootstrapConfig } from "../index";
 import { World } from "../core/World";
-import { connectWorld, listenWorld, netSession } from "../net/session";
+import { connectWorld, listenWorld } from "../net/links";
+import { netSession } from "../net/session";
 import { Replicated } from "../net/Replicated";
 import { serverReplication } from "../net/replication/server";
 

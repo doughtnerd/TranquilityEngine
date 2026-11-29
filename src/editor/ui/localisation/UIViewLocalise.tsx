@@ -7,17 +7,14 @@
 // Restored for Svelte UI from UI documents' `UIFieldLocalise.tsx` (retired with them by ADR 0423 wave D).
 import { useEffect } from "preact/hooks";
 import { formatStringTable } from "../../../engine/localisation/strings/format";
-import { readAsset } from "../../assetDocuments";
 import { playLanguageOf, previewLanguage } from "../../playLanguage";
 import { currentProject, docVersion, openScene, status } from "../../state";
 import type { UIViewRef } from "../../uiViews";
 import { extractUIViewText, localiseUIViewText, uiViewElementTexts, unlinkUIViewText, whyNotEditViewElement } from "../../uiViewEdits";
-import { studioOwnedTables, tableAccess } from "./localisationData";
 import { extractToTable, keyMatches, keyPreview, suggestKey, suggestTable, unlinkText } from "./localiseKeys";
 import { LocaliseControl } from "./LocaliseControl";
-import { projectStrings } from "./projectStrings";
-import { refreshStudioLock, studioLock } from "./studioLock";
-import { STRINGS_KIND, stringsFormat, type StringsFile } from "./stringsKind";
+import { projectStrings, stringsFileJson, tableAccessOf } from "./projectStrings";
+import { refreshStudioLock } from "./studioLock";
 
 const FIELD_LABEL: Readonly<Record<string, string>> = { text: "Text", placeholder: "Placeholder", title: "Title", alt: "Alt text", "aria-label": "ARIA label", label: "Label", value: "Label (value)" };
 
@@ -34,13 +31,12 @@ export function UIViewLocalise(props: { uiRef: UIViewRef; id: string | null; tag
   const data = projectStrings(project);
   const language = playLanguageOf(previewLanguage.value, data.languages);
   const disabled = whyNotEditViewElement(scene, uiRef);
-  const owned = studioOwnedTables(project.files.filter((f) => f.endsWith(".lines.json") || f === "audio.json").map((f) => [f, project.assets.get(f)] as const));
-  const accessOf = (table: string) => tableAccess({ canSave: project.canSave, studioOwned: owned.has(table), studioLock: studioLock.value });
+  const accessOf = tableAccessOf(project);
   const writable = data.tables.filter((t) => accessOf(t.path).editable);
   const extract = (field: string, literal: string, table: string, key: string) => {
     const access = accessOf(table);
     if (!access.editable) return void (status.value = { kind: "info", text: `Can't extract to ${table}: ${access.reason}` });
-    const json = project.files.includes(table) ? JSON.parse(stringsFormat.format(readAsset<StringsFile>(project, table, STRINGS_KIND).value)) : undefined;
+    const json = project.files.includes(table) ? stringsFileJson(project, table) : undefined;
     const r = extractToTable(data, table, json, key, literal);
     if ("refused" in r) return void (status.value = { kind: "info", text: `Can't extract the text: ${r.refused}.` });
     extractUIViewText(uiRef, field, key.trim(), table, formatStringTable(r.next));

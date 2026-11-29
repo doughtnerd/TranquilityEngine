@@ -7,7 +7,7 @@ import type { InputContextSpec, MappingSpec, ModifierSpec, TriggerSpec, TriggerT
 import type { ActionKind } from "../engine/input/actions";
 import { MAPPING_FIELDS, controlPaths, shapeFields, type MappingShape } from "../engine/input/mappingShape";
 import { inputControlInfo, inputControlPaths, type InputActionSetInfo } from "../engine/editor";
-import type { AssetFormat, AssetProblem } from "./sdk/contributions";
+import type { AssetFormat, AssetProblem } from "./contributions";
 
 // --- the format ----------------------------------------------------------------------------------
 

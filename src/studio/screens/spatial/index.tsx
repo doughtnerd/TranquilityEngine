@@ -1,6 +1,6 @@
 // The Spatial screen's panels (ADR 0347, 0341 "The shell", 0349; the prototype's layout, B.4): Scenes and Outline on the
 // left, the Scene view in the middle (fixed), the Inspector and Scene settings on the right, Voices at the bottom, and
-// History on demand. The panels read the screen's state (`spatialScreen.ts`) and call its actions; the Scene panel also
+// History on demand. The panels read the screen's state (`spatialScreen.ts`) and call its actions (`sceneFiles.ts`, `spatialAudition.ts`, `soundActions.ts`); the Scene panel also
 // owns what the screen does while it shows: following the route, the Scene view's keys, Space to play, and the player
 // bar's slots (Play scene / Stop, "plays the scene from the active listener").
 import { effect } from "@preact/signals";
@@ -29,11 +29,11 @@ import { audioProject } from "../../shell/audioProject";
 import { SettingsPanel } from "./SettingsPanel";
 import { materialText } from "./settingsEdits";
 import { AttenuationChoiceDialog, GameSceneDialog, TakeDialog } from "./SpatialDialogs";
-import {
-  applyFolderChanges, applyRolloff, attenuationChoice, audition, auditionStatus, chooseAttenuation, copySelection, deleteScenes, deleteSelected, duplicateScene, duplicateSelection, editAttenuation, editMix, editOcclusionCurves, editScene, endDrag, makeSpatial, occlusionOnFor,
-  ensureSceneKind, escapeKey, extraFolders, fit, followRoute, hover, listenHere, mix, mixDoc, materials, mute, newDialog, newFromGameScene, newFromTake, newScene, openDoc, openPath, openPlaylist, openScene, openTake, ownerOf, pasteClipboard,
-  baseImport, placeAt, playAllFrom, playing, playScene, readOnly, renameScene, renaming, scene, sceneEntries, selected, sideView, silenced, slab, solo, soundItems, stopAudition, togglePlay, tools, busNames, view, viewportSize, voices, motion,
-} from "./spatialScreen";
+import { applyFolderChanges, deleteScenes, duplicateScene, followRoute, newFromGameScene, newFromTake, newScene, openScene, openTake, renameScene } from "./sceneFiles";
+import { ensureSceneKind } from "./sceneKind";
+import { applyRolloff, chooseAttenuation, editAttenuation, editOcclusionCurves, makeSpatial, occlusionOnFor, openPlaylist, ownerOf, soundItems } from "./soundActions";
+import { auditionStatus, listenHere, mute, playAllFrom, playScene, silenced, solo, stopAudition, togglePlay } from "./spatialAudition";
+import { attenuationChoice, audition, baseImport, busNames, copySelection, deleteSelected, duplicateSelection, editMix, editScene, endDrag, escapeKey, extraFolders, fit, hover, materials, mix, mixDoc, motion, newDialog, openDoc, openPath, pasteClipboard, placeAt, playing, readOnly, renaming, scene, sceneEntries, selected, sideView, slab, tools, view, viewportSize, voices } from "./spatialScreen";
 import { sceneName } from "./sceneTree";
 import { viewKey } from "./viewTransform";
 import { voiceTable } from "./voicesTable";

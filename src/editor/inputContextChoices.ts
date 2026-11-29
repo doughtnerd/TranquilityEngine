@@ -3,7 +3,7 @@
 // Inspector sections (`ui/inspectorSections.builtin.ts`).
 import { inputContextNames } from "../engine/editor";
 import { INPUT_CONTEXT_EXTENSION } from "./inputContextKind";
-import type { FieldChoicesContribution } from "./sdk/contributions";
+import type { FieldChoicesContribution } from "./contributions";
 import { currentProject, docVersion } from "./state";
 
 /** The project's context files, then the contexts registered in code (the default context is always on, so it isn't offered). */

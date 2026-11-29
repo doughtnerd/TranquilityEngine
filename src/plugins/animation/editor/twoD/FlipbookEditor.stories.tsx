@@ -112,7 +112,7 @@ export const PreviewPlays: Story = {
     await userEvent.click(preview.getByRole("button", { name: "Pause" }));
     expect(preview.getByRole("button", { name: "Play" })).toBeTruthy();
     const scrub = preview.getByLabelText("Preview time") as HTMLInputElement;
-    scrub.value = "0.25";
+    scrub.value = "0.2"; // a step of the slider (one frame, 0.1 s): a value between steps snaps to one
     scrub.dispatchEvent(new Event("input", { bubbles: true }));
     await waitFor(() => expect(preview.getByRole("img").getAttribute("aria-label")).toBe("Showing walk_2"));
   },

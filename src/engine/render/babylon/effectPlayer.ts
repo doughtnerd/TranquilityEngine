@@ -21,7 +21,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { loadMeshes, meshesIfLoaded, type ModelMesh } from "../../scene/models";
 import type { ParticleProgram } from "../../scene/particleCompile";
 import { compileParticleEffect } from "../../scene/particleEffect";
-import { chooseBackend, type KernelExecutor, type KernelProgram } from "../../scene/particleKernel";
+import { chooseBackend, type KernelExecutor, type KernelProgram } from "../../scene/particleKernelProgram";
 import { projectAssets } from "../../scene/particleSubgraphs";
 import { KernelEffect } from "../particles/gpu/kernelEffect";
 import type { ParticleRaycast } from "../particles/gpu/kernelSteps";

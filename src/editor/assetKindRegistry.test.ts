@@ -19,7 +19,7 @@ import {
 import { openAsset } from "./assetKindHost";
 import { inspectorTarget, selectAssets } from "./inspectorTarget";
 import { SceneDocument } from "./document";
-import { assetKinds, type AssetKindContribution } from "./sdk/contributions";
+import { assetKinds, type AssetKindContribution } from "./contributions";
 import { useCoreAssetKinds } from "./testing";
 
 useCoreAssetKinds(); // core asset kinds, as main.tsx registers them (ADR 0143)
@@ -123,8 +123,8 @@ describe("core kinds", () => {
   });
 
   it("code kinds open in the Code panel", async () => {
-    const codeBuffers = await import("./code/codeBuffers");
-    const open = vi.spyOn(codeBuffers, "openScript").mockImplementation(() => {});
+    const openScriptModule = await import("./openScript");
+    const open = vi.spyOn(openScriptModule, "openScript").mockImplementation(() => {});
     try {
       expect(openAsset("tools/build.mjs")).toBe(true);
       await vi.waitFor(() => expect(open).toHaveBeenCalledWith("tools/build.mjs"));

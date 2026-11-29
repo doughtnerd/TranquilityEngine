@@ -5,7 +5,8 @@
 // in a whole capture). Time is the audio clock's (frames), never a wall clock.
 import { describe, expect, it } from "vitest";
 import { LOUD_OUTPUT_TAP } from "../../runtime/wire.generated";
-import { CaptureError, RecordType } from "../../runtime/capture/format";
+import { CaptureError } from "../../runtime/capture/captureError";
+import { RecordType } from "../../runtime/capture/format";
 import { createCaptureWorkerHandler, type CaptureRequest, type CaptureResponse } from "../../runtime/capture/worker";
 import { LoudnessSource } from "./loudnessSource";
 import { MUSIC_SLOT, buildScene, type Scene } from "./loudnessSceneSupport";
@@ -228,7 +229,7 @@ describe("target marks come from the Worker's model and change nothing", () => {
 describe("the live view extends the series as segments arrive", () => {
   it("a model built after two segments is extended by the third, and equals the file's", async () => {
     const scene = buildScene();
-    const { encodeRecords, assembleCapture } = await import("../../runtime/capture/format");
+    const { encodeRecords, assembleCapture } = await import("../../runtime/capture/assemble");
     const { SAMPLE_HEADER, SAMPLE_META } = await import("../../runtime/capture/testSupport");
     const meta = { ...SAMPLE_META, names: { ...SAMPLE_META.names, parameters: { 7: "Music", 8: "Master" } } };
     const head = assembleCapture(SAMPLE_HEADER, meta, []);

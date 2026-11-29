@@ -13,11 +13,12 @@ import { openAssetDocument, readAsset, type AssetDocument } from "../../../edito
 import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import type { PlaylistAsset } from "../../../engine/audio/playlist/types";
 import type { ParameterDef } from "../../../engine/audio/parameters";
-import { assetKinds } from "../../../editor/sdk/contributions";
+import { assetKinds } from "../../../editor/contributions";
 import { currentProject, docVersion, status } from "../../../editor/state";
 import { studioScreenFor } from "../../../editor/studioAssets";
 import { captureErrorMessage } from "../../../plugins/audio/editor/mix/openSaveFlow";
-import { CAPTURE_FLAG_TAKE, CaptureError, readCaptureHeader } from "../../../plugins/audio/runtime/capture/format";
+import { CaptureError } from "../../../plugins/audio/runtime/capture/captureError";
+import { CAPTURE_FLAG_TAKE, readCaptureHeader } from "../../../plugins/audio/runtime/capture/format";
 import { isTakesFolder } from "../../../editor/projects";
 import { mountBuildAudioFor, unmountBuildAudio } from "../../runtime/buildAudioSets";
 import { openTakeFile } from "../../../plugins/audio/runtime/capture/takeFile";

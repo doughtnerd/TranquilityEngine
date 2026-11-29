@@ -2,13 +2,13 @@
 // it in the Code panel, and (from Add Component) add the new component to the selected nodes.
 import { errorStatus } from "./messages";
 import type { GameObject } from "../engine";
-import { openScript } from "./code/codeBuffers";
+import { openScript } from "./openScript";
 import { addComponentTo } from "./componentEdits";
 import type { NodePath } from "./document";
-import { saveScript } from "./session";
+import { saveScript } from "./codeFiles";
 import { currentProject, openScene, scriptProblems, status } from "./state";
 import { scriptId, scriptTemplate, type ScriptKind } from "./scriptTemplates";
-import { askNewScript } from "./ui/NewScriptDialog";
+import { askNewScript } from "./newScriptRequest";
 
 /** Where a new script goes: the folder showing in the Assets panel when it's under `scripts/`, else `scripts/`. */
 export const scriptFolderFor = (assetFolder: string) => (assetFolder === "scripts" || assetFolder.startsWith("scripts/") ? assetFolder : "scripts");

@@ -1,7 +1,7 @@
 // @internal Tests only (Pf3d): a scene recorded through the real `EventSink` into a recorder ring and opened as a live capture
 // through the in-process Worker handler (as `voiceRoundTrip.test.ts` does), with a STATUS feed the script advances. An event
 // is stamped at the newest STATUS frame, so `advance` is what places events on the axis.
-import { assembleCapture } from "../../../runtime/capture/format";
+import { assembleCapture } from "../../../runtime/capture/assemble";
 import { createEventSink, type EventSink } from "../../../runtime/capture/events";
 // The recorder is loaded with `import()` (as `capture.ts` does): no source but `capture.ts` imports it statically (`capture.test.ts`).
 type RecorderModule = typeof import("../../../runtime/capture/recorder");

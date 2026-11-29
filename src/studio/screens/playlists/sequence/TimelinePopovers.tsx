@@ -8,7 +8,7 @@ import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { FloatingPortal } from "../../../../editor/widgets/FloatingPortal";
 import { usePopover } from "../../../../editor/widgets/popover";
 import { Checkbox } from "../../../components/Checkbox";
-import { customUnit, METERS, snapPresets, type SnapSetting } from "./sequenceGrid";
+import { customUnit, METERS, snapPresets, typedTempo, type SnapSetting } from "./sequenceGrid";
 
 function Pop(props: { readonly anchor: Element; readonly label: string; readonly class?: string; onClose(): void; readonly children: ComponentChildren }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -49,10 +49,8 @@ export function TempoPopover(props: TempoPopoverProps) {
             if (e.key === "Escape") (e.currentTarget as HTMLInputElement).value = String(t?.bpm ?? "");
           }}
           onChange={(e) => {
-            const raw = (e.currentTarget as HTMLInputElement).value.trim();
-            if (raw === "") return t && props.onTempo(null);
-            const v = Number(raw);
-            if (Number.isFinite(v) && v >= 20 && v <= 400) props.onTempo(v);
+            const typed = typedTempo((e.currentTarget as HTMLInputElement).value);
+            if (typed && (typed.bpm !== null || t)) props.onTempo(typed.bpm);
           }} />
         <span class="sq-unit">BPM</span>
         <button type="button" class="sq-btn" disabled={!props.writable} title="Tap on the beat two or more times; averages the last 8 taps, a pause over 2.5 s starts a new count" onClick={props.onTap}>

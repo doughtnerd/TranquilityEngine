@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { assetKinds, componentHeaderActions, componentNotes, panels, projectSettingsSections, viewportTools } from "./contributions";
-import { createRegistry } from "./registry";
+import { assetKinds, componentHeaderActions, componentNotes, panels, projectSettingsSections, viewportTools } from "../contributions";
+import { createRegistry } from "../contributionRegistry";
 import { activatePlugins, deactivatePlugin, isPluginActive, orderPlugins, type EditorPlugin, type PluginManifest } from "./plugins";
 
 const view = async () => () => null;

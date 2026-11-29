@@ -46,6 +46,8 @@
     "test:e2e:webkit": "playwright test --project=webkit --project=webkit-slow",
     "test:e2e:all": "playwright test",
     "test:e2e:install": "playwright install chromium webkit",
+    "deps": "node tools/depmap/deps.mjs",
+    "test:quick": "MYCO_SKIP_SLOW=1 vitest",
     "typecheck": "npm run check:filenames && tsc --noEmit && tsc -p tsconfig.node.json",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",

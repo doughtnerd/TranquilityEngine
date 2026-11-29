@@ -2,10 +2,10 @@
 // project, asset paths, the status bar, the open scene and the scene view's tools, over the shell's
 // state (state.ts), which plugins never import. Its getters track like the signals they read.
 import { showPanel } from "../layout/store";
-import { messages, type MessagesSurface } from "./messages";
+import { messages, type MessagesSurface } from "../messageSurface";
 import { assets, project, type AssetsSurface, type ProjectSurface } from "./project";
 import { scene, type SceneSurface } from "./scene";
-import { viewport, type ViewportSurface } from "./viewport";
+import { viewport, type ViewportSurface } from "../viewportSurface";
 import type { StudioScreen } from "../studioAssets";
 
 export interface EditorSurface {

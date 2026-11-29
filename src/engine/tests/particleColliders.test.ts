@@ -3,7 +3,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { JsKernel } from "../render/particles/gpu/kernelJs";
 import type { ParticleRaycast } from "../render/particles/gpu/kernelSteps";
-import { chooseBackend, compileParticleKernels, KERNEL_FLOATS, U } from "../scene/particleKernel";
+import { compileParticleKernels } from "../scene/particleKernel";
+import { chooseBackend, KERNEL_FLOATS, U } from "../scene/particleKernelProgram";
 import { defaultBlock } from "../scene/particleBlocks";
 import type { GraphInputValue, ParticleGraph } from "../scene/particleGraph";
 import { newGraphId, systemTemplate } from "../scene/particleGraphFormat";

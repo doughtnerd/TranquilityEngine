@@ -21,6 +21,7 @@ import { isLabelled, parameterDefault, parameterRange, type ParameterDef } from 
 import { audioBackend, onMixOpSent, type AudioBackend } from "../backend";
 import { warnOnce } from "../core/handle";
 import { clipDuration } from "../clipResolver";
+import { parameterNumber } from "./parameterValue";
 import { taps } from "../mix/profileTaps";
 import { NULL_PROFILE_SINK } from "../mix/profileSink";
 import { onAudioSessionReleased } from "../audioSession";
@@ -105,7 +106,7 @@ export class PlaylistHost {
     this.refresh();
     const g = this.globals.get(name);
     if (!g) { warnOnce(`event:global:${name}`, `Audio.setParameter: no global audio parameter "${name}" (Audio Studio > Parameters).`); return; }
-    const v = toNumber(g.def, value, `Audio.setParameter("${name}")`);
+    const v = parameterNumber(g.def, value, `Audio.setParameter("${name}")`, "event");
     if (v === null || v === g.value) return;
     g.value = v;
     if (taps.sink !== NULL_PROFILE_SINK) noteParameter(name, g.def, v);
@@ -406,23 +407,6 @@ function noteParameter(name: string, def: ParameterDef, v: number): void {
   const sink = taps.sink;
   sink.parameter(name, v, null);
   if (isLabelled(def)) sink.stateChange(name, def.labels[v] ?? String(v));
-}
-
-/** A parameter value as a number in its range (a label's index); null with a warning when it can't be. */
-function toNumber(def: ParameterDef, value: number | string, where: string): number | null {
-  if (isLabelled(def)) {
-    const i = typeof value === "string" ? def.labels.indexOf(value) : Number.isInteger(value) ? value : -1;
-    if (i < 0 || i >= def.labels.length) {
-      warnOnce(`event:label:${def.name}:${String(value)}`, `${where}: "${String(value)}" is not one of ${def.labels.join(", ")}.`);
-      return null;
-    }
-    return i;
-  }
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    warnOnce(`event:nan:${def.name}`, `${where}: must be a finite number.`);
-    return null;
-  }
-  return Math.min(def.max, Math.max(def.min, value));
 }
 
 let host: PlaylistHost | null = null;

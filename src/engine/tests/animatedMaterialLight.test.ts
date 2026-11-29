@@ -10,7 +10,8 @@ import type { PointLight } from "@babylonjs/core/Lights/pointLight.js";
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, Light, MeshRenderer, TimelineDirector } from "../../myco";
-import { BabylonRenderer, loadPluginFeatures } from "../render/babylon/BabylonRenderer";
+import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
+import { loadPluginFeatures } from "../render/babylon/featureSet";
 import { loadMeshes } from "../scene/models";
 
 const lamp = `data:application/octet-stream;base64,${readFileSync(new URL("../../../samples/playground3d/models/lamp.glb", import.meta.url)).toString("base64")}`;

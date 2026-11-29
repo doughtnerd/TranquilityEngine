@@ -17,11 +17,13 @@
 // argument removes it (a one-line change in `core/context.ts` and the `RecorderTap` type, the coordinator's). A keyframe
 // (once a second) is built straight into the ring through Rc1b's `encodeKeyframe` from the `KeyframeSource`'s payload;
 // the source must not allocate either.
+import { utf8PrefixString } from "../../../../engine/core/byteCursor";
 import type { RecorderTap } from "../backend";
+import { encodeKeyframe, keyframeBytes, type KeyframePayload } from "./keyframeCodec";
+import type { CaptureWorkerRequest } from "./workerProtocol";
 import {
   CAPTURE_KEYFRAME_INTERVAL_MS, CAPTURE_RECORD_MAX_BYTES, EPOCH_BYTES, GAP_BYTES, GapReason, RecordType, encodeEpoch, encodeGap,
-  encodeKeyframe, encodeMarker, keyframeBytes, markerBytes, cutUtf8, CAPTURE_MARKER_MAX_BYTES,
-  type CaptureWorkerRequest, type EpochPayload, type KeyframePayload,
+  encodeMarker, markerBytes, CAPTURE_MARKER_MAX_BYTES, type EpochPayload,
 } from "./format";
 import { RecorderRing, ringBytesFor, type RingPreset, type RingSpan } from "./ring";
 import { STATUS_BUFFER_BYTES, STATUS_HEADER_COLUMNS } from "../wire.generated";
@@ -29,7 +31,7 @@ import { STATUS_BUFFER_BYTES, STATUS_HEADER_COLUMNS } from "../wire.generated";
 export { KEYFRAME_INDEX_SLOTS, RING_PRESET_BYTES, ringBytesFor, type RingPreset, type RingSpan } from "./ring";
 
 /**
- * The keyframe codec (contract H3). The default is `format.ts`'s `keyframeBytes` and `encodeKeyframe`, which Rc1b fills
+ * The keyframe codec (contract H3). The default is `keyframeCodec.ts`'s `keyframeBytes` and `encodeKeyframe`, which Rc1b fills
  * in W5; until then they throw, so tests pass a placeholder (`capture/testSupport.ts` `keyframeCodecForTests`).
  */
 export interface KeyframeCodec {
@@ -274,7 +276,7 @@ export class Recorder {
 
   /** A MARKER at `frame` (owner joins, Compare swaps, `Audio.capture.mark`), cut to 120 UTF-8 bytes. Allocates its text. */
   marker(text: string, frame: number): void {
-    const p = { perfMs: this.now(), text: cutUtf8(text, CAPTURE_MARKER_MAX_BYTES) };
+    const p = { perfMs: this.now(), text: utf8PrefixString(text, CAPTURE_MARKER_MAX_BYTES) };
     const off = this.ring.record(RecordType.MARKER, 0, this.epochNumber, frame, markerBytes(p));
     if (off >= 0) encodeMarker(this.ring.view, off, p);
   }

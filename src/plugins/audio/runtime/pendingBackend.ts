@@ -2,7 +2,7 @@
 // core is still loading. A third adapter of the `AudioBackend` seam (ADR 0098, 0179): the required members only, no
 // capabilities. Split out of `backend.ts` by ADR 0179 so that file reads as the seam.
 import type { Vec3Like } from "../../../engine/core/math";
-import type { Attenuation, AudioBackend, AudioBackground, AudioDebugInfo, AudioReason, AudioStatus, AudioVoice, ListenerPose, PlayRequest, ShapedFade, ShapedParams, VoiceSpatialOptions } from "./backend";
+import type { Attenuation, AudioBackend, AudioBackground, AudioDebugInfo, AudioReason, AudioStatus, AudioVoice, ListenerPose, PlayRequest, ShapedFade, ShapedParams, VoiceSpatialOptions } from "./backendSeam";
 import { zeroCounters } from "./debugTypes";
 
 /** D5, as the core's locked queue: at most this many one-shots wait, and none older than `ONE_SHOT_WINDOW_MS`. */

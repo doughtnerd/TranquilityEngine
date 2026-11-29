@@ -10,7 +10,7 @@ import { OrbitCamera } from "./OrbitCamera";
 import { openSceneFile } from "./project";
 import { editorSettings, joinPath, useProjectAssets, type EditorProject } from "./projects";
 import { activatePlugins, deactivatePlugin } from "./sdk/plugins";
-import { assetKinds, type AssetKindContribution } from "./sdk/contributions";
+import { assetKinds, type AssetKindContribution } from "./contributions";
 import { openAssetDocument, type AssetDocument } from "./assetDocuments";
 import { deleteAssets } from "./assetDelete";
 import { moveAssets } from "./assetOps";

@@ -94,5 +94,17 @@ export function pruneSelection(s: SequenceSettings, sel: SeqSelection): SeqSelec
   return same(next, sel) ? sel : next;
 }
 
+/**
+ * What Z zooms to: the selected loop (not a hold point), else the selected clips from the first's start to the last's
+ * end. Null with neither.
+ */
+export function selectionSpan(s: SequenceSettings, sel: SeqSelection, sourceOf: SourceOf): { readonly start: number; readonly end: number } | null {
+  const loop = sel.loop ? s.loops.find((l) => l.id === sel.loop) : undefined;
+  if (loop && loop.end > loop.start) return { start: loop.start, end: loop.end };
+  const picked = allClips(s).filter((c) => sel.clips.includes(c.clip.id));
+  if (!picked.length) return null;
+  return { start: Math.min(...picked.map((p) => p.clip.at)), end: Math.max(...picked.map((p) => p.clip.at + clipLength(p.clip, sourceOf(p.clip)))) };
+}
+
 const same = (a: SeqSelection, b: SeqSelection) =>
   a.focus === b.focus && a.track === b.track && a.loop === b.loop && a.marker === b.marker && a.points === b.points && a.clips.length === b.clips.length && a.clips.every((c, i) => c === b.clips[i]);

@@ -10,7 +10,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import { IdScope, LenientReader, isRecord } from "../../core/lenientRead";
 import { NUMBERED, uniqueName } from "../../core/uniqueName";
 import { TAKE_NOTES_FORMAT, TAKE_NOTES_SUFFIX, TAKE_SUFFIX, type TakeNotes } from "./types";

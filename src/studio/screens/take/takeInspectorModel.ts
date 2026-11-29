@@ -6,8 +6,12 @@
 // pass the readings in.
 import { gainToDb } from "../../../engine/audio/decibels";
 import type { Take } from "../../../engine/audio/take/reader";
+import type { TakeMeta } from "../../../engine/audio/take/types";
 import { formatDb } from "../../../engine/audio/dbText";
-import type { TakeInstance } from "./takeTimeline";
+import { effectSpec } from "../../../engine/audio/effects/catalogue";
+import type { Effect } from "../../../engine/audio/effects/types";
+import { dbToGain } from "../../../engine/audio/project/gain";
+import { laneValueAt, parameterText, type TakeInstance, type TakeTimeline } from "./takeTimeline";
 
 /** An instance's parameters at take time `t`: those it started with, then its PARAM records up to `t`. */
 export function instanceParametersAt(take: Take, instance: TakeInstance, t: number): Record<string, number> {
@@ -172,4 +176,62 @@ export function playheadSummary(
   const startedMs = Date.parse(meta.started);
   const wallClock = Number.isFinite(startedMs) && startedMs > 0 ? new Date(startedMs + t * 1000) : null;
   return { playing, started, total, lastMark, nextMark, wallClock };
+}
+
+/**
+ * The game's value of each parameter at `t` for an instance (null: the playhead with nothing selected): its own
+ * parameters first, then the take's globals.
+ */
+export function valuesAt(take: Take, timeline: TakeTimeline, t: number, instance: TakeInstance | null): (name: string) => number | null {
+  const own = instance ? instanceParametersAt(take, instance, t) : {};
+  return (name) => {
+    if (name in own) return own[name]!;
+    const lane = timeline.parameters.find((p) => p.path === null && p.name === name);
+    return lane ? laneValueAt(lane, t) : null;
+  };
+}
+
+/** The take's global parameters at `t`, as the playhead view lists them. */
+export const globalValuesAt = (timeline: TakeTimeline, t: number): { name: string; text: string }[] =>
+  timeline.parameters.filter((p) => p.path === null).map((p) => ({ name: p.name, text: parameterText(p, t) }));
+
+/** Where the take was recorded: the project, engine and device its META names. */
+export const recordedOn = (meta: Pick<TakeMeta, "project" | "engine" | "device">): Pick<TakeMeta, "project" | "engine" | "device"> =>
+  ({ project: meta.project, engine: meta.engine, device: meta.device });
+
+/** A bus's effects as the Mixer card's FX line: "Low-pass · Comp" (the ones on; a plugin effect by its label). */
+export const effectsLine = (effects: readonly Effect[]): string =>
+  effects.filter((e) => e.on).map((e) => effectSpec(e.type).label).join(" · ");
+
+/** A bus as the runtime reports it: its authored level (linear) and its gains now. */
+export interface LiveBus {
+  readonly name: string;
+  readonly authored: number;
+  readonly gains: BusGains;
+}
+
+/**
+ * The Mixer strip's sources: the runtime's buses while it runs (else `audio.json`'s), each with its authored level (the
+ * runtime's, else `audio.json`'s, else unity), its live gains and what the take recorded at the playhead (`recorded`,
+ * asked only when `atPlayhead`).
+ */
+export function stripSources(
+  running: boolean,
+  live: readonly LiveBus[],
+  authored: readonly { readonly name: string; readonly volumeDb: number }[],
+  atPlayhead: boolean,
+  recorded: (name: string) => { readonly volume: number; readonly duckGain: number; readonly peak: number } | null,
+): StripSource[] {
+  const names = running ? live.map((b) => b.name) : authored.map((b) => b.name);
+  return names.map((name) => {
+    const now = live.find((b) => b.name === name);
+    const db = authored.find((b) => b.name === name)?.volumeDb;
+    const then = atPlayhead ? recorded(name) : null;
+    return {
+      name,
+      authored: now?.authored ?? (db === undefined ? 1 : dbToGain(db)),
+      live: now?.gains ?? null,
+      recorded: then ? { runtime: then.volume, duck: then.duckGain, peak: then.peak } : null,
+    };
+  });
 }

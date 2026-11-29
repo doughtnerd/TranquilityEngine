@@ -3,8 +3,8 @@
 // panel registry, so its rules are tested with any catalog. The editor builds its catalog from the
 // panel registry (`registeredPanels.ts`), where the built-in panels (`panels.builtin.ts`) and plugins'
 // panels are registered the same way.
-import type { PanelContribution, PanelDock } from "../sdk/contributions";
-import type { ContributionOwner } from "../sdk/registry";
+import type { PanelContribution, PanelDock } from "../contributions";
+import type { ContributionOwner } from "../contributionRegistry";
 
 /** A panel type: a built-in panel's id ("scene", "hierarchy", …) or the id of a panel a plugin registered (ADR 0133). */
 export type PanelId = string;
