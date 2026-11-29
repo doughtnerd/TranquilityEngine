@@ -36,22 +36,21 @@
  *   until it's stopped, no CSS events. Its hooks run after the frame's values are written: `onFrame` while it runs,
  *   `onEnd` once at its end. One played in those hooks (the next keyframes, after a delay's) starts in that frame.
  *
+ * The timing model (iterations, segments, values at a time) is `keyframeTimeline.ts`'s; the tween backend is reached
+ * through `segmentTweens.ts` (ADR 0527).
+ *
  * Internal: the owners call it; games see only the CSS.
  */
-import { evalCurve, type Curve } from "../../core/curve";
-import { Color, Vector2 } from "../../core/math";
 import type { FieldInfo } from "../../core/registry";
 import { defineBuiltinSystem } from "../../core/systems";
 import type { World } from "../../core/World";
-import { openTweenBackend, type TweenBackend } from "../../tween/backend";
-import { CurveCache } from "../../tween/curveCache";
-import { PASS_NORMAL } from "../../tween/wasm/wire/core";
-import { EASE_LINEAR, KIND_VALUE, OP_KILL, OP_PAUSE, OP_RESUME, TIME_UNSCALED } from "../../tween/wasm/wire/tween";
 import type { UIAnimationSpec, UITimingFunction, UITransitionSpec } from "../document/animationValues";
 import type { UIComponentType } from "../components";
 import { kebabCase } from "../document/propertyNames";
-import { animatedKind, animatedPair, type AnimatedKind, type AnimatedPair } from "./animatedValues";
-import { timingCurve, timingKey } from "./timingCurves";
+import { cloneValue as clone, sameValue as same } from "../document/valueIdentity";
+import { animatedKind, animatedPair, type AnimatedKind } from "./animatedValues";
+import { easedProgress, endOf, segmentAt, startValue, valueAtTime, type RunTiming, type TimelineStop, type TimelineTrack } from "./keyframeTimeline";
+import { UISegmentTweens, type TweenSlot } from "./segmentTweens";
 
 // --- What owners hand over -------------------------------------------------------------------------
 
@@ -116,29 +115,15 @@ export interface UIResolvedAnimation {
 
 // --- Runs --------------------------------------------------------------------------------------------
 
-interface Stop {
-  readonly offset: number;
-  readonly value: unknown;
-  readonly timing: UITimingFunction;
-}
+type Stop = TimelineStop;
 
-interface Track {
-  readonly field: string;
-  readonly kind: AnimatedKind;
-  readonly stops: readonly Stop[];
+interface Track extends TimelineTrack, TweenSlot {
   /** The current segment's id (iteration × stops + index), or -1. */
   seg: number;
   /** How the current segment runs: a tween on the backend, or evaluated here. */
   mode: "none" | "tween" | "js";
-  handle: number;
-  /** The curve its tween eases through (a reference held in the animator's curve cache), or 0. */
-  curve: number;
-  column: number;
   segStart: number;
   segEnd: number;
-  pair: AnimatedPair | null;
-  /** The value the backend output for it this frame, or undefined. */
-  out: unknown;
   /** A script wrote the field: the track no longer writes it. */
   overridden: boolean;
   /** The restyle wrote the field: write it again even if the value didn't change. */
@@ -166,17 +151,12 @@ export interface UIPlayback {
 const LINEAR_TIMING: UITimingFunction = { kind: "linear" };
 const NO_FIELDS: ReadonlySet<string> = new Set();
 
-interface Run {
+interface Run extends RunTiming {
   readonly kind: "transition" | "animation";
   /** The animation's name, or the transitioned property (kebab-case). */
   readonly name: string;
   readonly tracks: Track[];
-  readonly duration: number;
-  readonly delay: number;
-  readonly iterations: number;
-  readonly direction: UIAnimationSpec["direction"];
   readonly fill: UIAnimationSpec["fill"];
-  readonly timing: UITimingFunction;
   paused: boolean;
   /** Seconds since it started (its delay included), unscaled. */
   time: number;
@@ -220,139 +200,12 @@ interface QueuedEvent {
   readonly event: UIAnimationEvent;
 }
 
-function clone(value: unknown): unknown {
-  if (value instanceof Color) return new Color(value.r, value.g, value.b, value.a);
-  if (value instanceof Vector2) return new Vector2(value.x, value.y);
-  return value;
-}
-
-function same(a: unknown, b: unknown): boolean {
-  if (a instanceof Color && b instanceof Color) return a.r === b.r && a.g === b.g && a.b === b.b && a.a === b.a;
-  if (a instanceof Vector2 && b instanceof Vector2) return a.x === b.x && a.y === b.y;
-  return a === b;
-}
-
-
-/** Engine curves of timing functions (pure data), shared by every animator. */
-const curves = new Map<string, Curve | null>();
-function curveOf(tf: UITimingFunction, reversed: boolean): Curve | null {
-  const key = timingKey(tf, reversed);
-  let c = curves.get(key);
-  if (c === undefined) curves.set(key, (c = timingCurve(tf, reversed)));
-  return c;
-}
-
-const isBackward = (direction: Run["direction"], iteration: number) =>
-  direction === "reverse" || (direction === "alternate" && iteration % 2 === 1) || (direction === "alternate-reverse" && iteration % 2 === 0);
-
-/** When a run's active phase ends, in its local time (after its delay). */
-const endOf = (run: Run) => (run.duration > 0 ? run.iterations * run.duration : 0);
-
-/** A segment of a track at a local time: where it starts and ends, what it eases between and how. */
-interface Segment {
-  readonly id: number;
-  readonly start: number;
-  readonly end: number;
-  /** Its end was cut short by the run's end (a fractional iteration count). */
-  readonly clipped: boolean;
-  readonly from: unknown;
-  readonly to: unknown;
-  readonly timing: UITimingFunction;
-  readonly reversed: boolean;
-}
-
-/** The index of the segment holding keyframe position `q` (forward: [o_i, o_i+1); backward: (o_i, o_i+1]). */
-function segmentIndex(stops: readonly Stop[], q: number, backward: boolean): number {
-  const last = stops.length - 2;
-  if (!backward) {
-    let i = 0;
-    while (i < last && stops[i + 1].offset <= q) i++;
-    return i;
-  }
-  let i = 0;
-  while (i < last && stops[i + 1].offset < q) i++;
-  return i;
-}
-
-/** The iteration and progress through it (0–1) at local time `t` (0 ≤ t ≤ the end). */
-function iterationAt(run: Run, t: number): { k: number; p: number } {
-  const n = run.iterations;
-  if (run.duration <= 0) {
-    if (n <= 0) return { k: 0, p: 0 };
-    const k = Math.ceil(n) - 1;
-    return { k, p: n - k };
-  }
-  let k = Math.floor(t / run.duration);
-  if (k >= n) k = Math.ceil(n) - 1; // exactly at the end of a whole iteration count
-  if (k < 0) k = 0;
-  return { k, p: Math.min(1, t / run.duration - k) };
-}
-
-function segmentAt(run: Run, track: Track, t: number): Segment {
-  const { k, p } = iterationAt(run, t);
-  const backward = isBackward(run.direction, k);
-  const stops = track.stops;
-  const i = segmentIndex(stops, backward ? 1 - p : p, backward);
-  const a = stops[i], b = stops[i + 1];
-  const D = run.duration;
-  const start = backward ? (k + 1 - b.offset) * D : (k + a.offset) * D;
-  const fullEnd = backward ? (k + 1 - a.offset) * D : (k + b.offset) * D;
-  const end = Math.min(fullEnd, endOf(run));
-  return {
-    id: k * stops.length + i,
-    start,
-    end,
-    clipped: end < fullEnd,
-    from: backward ? b.value : a.value,
-    to: backward ? a.value : b.value,
-    timing: a.timing,
-    reversed: backward,
-  };
-}
-
-/** A track's value at iteration `k`, progress `p`, evaluated here (exact at keyframes). */
-function valueAt(run: Run, track: Track, k: number, p: number, others: (field: string) => unknown): unknown {
-  const backward = isBackward(run.direction, k);
-  const q = backward ? 1 - p : p;
-  const stops = track.stops;
-  const i = segmentIndex(stops, q, false);
-  const a = stops[i], b = stops[i + 1];
-  const span = b.offset - a.offset;
-  if (span <= 0) return q >= b.offset ? b.value : a.value;
-  const u = Math.min(1, Math.max(0, (q - a.offset) / span));
-  const curve = curveOf(a.timing, false);
-  const e = curve ? evalCurve(curve, u) : u;
-  if (track.kind !== "discrete") {
-    if (e === 0) return a.value;
-    if (e === 1) return b.value;
-  }
-  const pair = animatedPair(track.field, track.kind, a.value, b.value, others);
-  const f = pair.from.map((x, j) => x * (1 - e) + pair.to[j] * e);
-  return pair.decode(f, 0);
-}
-
-/** ADR 0432: a transition's eased progress now (its timing function's output; 0 in its delay), for reversing shortening. */
-function easedProgress(run: Run): number {
-  const local = run.time - run.delay;
-  if (local <= 0) return 0;
-  const p = run.duration > 0 ? Math.min(1, local / run.duration) : 1;
-  const curve = curveOf(run.timing, false);
-  return curve ? evalCurve(curve, p) : p;
-}
-
-/** The value a track shows at local time `t` of its active phase, evaluated here. */
-function valueAtTime(run: Run, track: Track, t: number, others: (field: string) => unknown): unknown {
-  const { k, p } = iterationAt(run, Math.min(t, endOf(run)));
-  return valueAt(run, track, k, p, others);
-}
-
-/** What a track shows before its run starts (fill backwards): its first keyframe in the first iteration's direction. */
-function startValue(run: Run, track: Track): unknown {
-  return isBackward(run.direction, 0) ? track.stops[track.stops.length - 1].value : track.stops[0].value;
-}
-
 function newTrack(field: string, kind: AnimatedKind, stops: readonly Stop[]): Track {
   return { field, kind, stops, seg: -1, mode: "none", handle: 0, curve: 0, column: 0, segStart: 0, segEnd: 0, pair: null, out: undefined, overridden: false, dirty: false, held: undefined };
+}
+
+function newState(el: UIStyledElement): ElementState {
+  return { owner: el.owner, element: el.element, comp: el.comp, fields: el.fields, transitions: new Map(), animations: [], base: new Map(), written: new Map(), virtual: el.virtual ?? NO_FIELDS, values: new Map() };
 }
 
 // --- The animator ------------------------------------------------------------------------------------
@@ -399,15 +252,10 @@ export function uiAnimationOwnerGone(world: World, owner: object): void {
 
 /** @internal */
 export class UIAnimator {
-  private backend: TweenBackend | null = null;
-  /** The backend's curves the tweens ease through, each held while a tween uses it. */
-  private curves: CurveCache | null = null;
-  private opening: Promise<void> | null = null;
-  private disposed = false;
+  /** The segments running on the tween backend. */
+  private readonly tweens = new UISegmentTweens();
   private readonly elements = new Map<UIComponentType, ElementState>();
   private readonly owners = new Set<object>();
-  private readonly byColumn = new Map<number, Track>();
-  private nextColumn = 1;
   private events: QueuedEvent[] = [];
   /** Played animations' hooks due after this frame's values: frames, then ends. */
   private framed: UIPlayHooks[] = [];
@@ -419,17 +267,7 @@ export class UIAnimator {
 
   /** Opens the backend (once). */
   open(): Promise<void> {
-    this.opening ??= openTweenBackend().then(
-      (b) => {
-        if (this.disposed) b?.dispose();
-        else if (b) {
-          this.backend = b;
-          this.curves = new CurveCache(b);
-        }
-      },
-      (err: unknown) => console.error("[myco] couldn't open the tween backend for UI animation:", err),
-    );
-    return this.opening;
+    return this.tweens.open();
   }
 
   has(comp: UIComponentType): boolean {
@@ -463,11 +301,7 @@ export class UIAnimator {
     for (const [comp, s] of this.elements) if (s.owner === owner) this.drop(comp, s);
     this.events = this.events.filter((e) => e.owner !== owner);
     if (this.owners.size === 0) {
-      this.disposed = true;
-      this.curves?.releaseAll();
-      this.curves = null;
-      this.backend?.dispose();
-      this.backend = null;
+      this.tweens.dispose();
       animators.delete(this.world);
     }
   }
@@ -479,7 +313,7 @@ export class UIAnimator {
     let s = this.elements.get(el.comp);
     if (!s) {
       if (!el.animate || (!transitions?.length && !animations?.length)) return;
-      s = { owner: el.owner, element: el.element, comp: el.comp, fields: el.fields, transitions: new Map(), animations: [], base: new Map(), written: new Map(), virtual: el.virtual ?? NO_FIELDS, values: new Map() };
+      s = newState(el);
       this.elements.set(el.comp, s);
     }
     this.owners.add(el.owner);
@@ -530,7 +364,7 @@ export class UIAnimator {
           }
           if (same(running.reversingStart ?? running.tracks[0].stops[0].value, w.after)) {
             const old = running.shortening ?? 1;
-            shortening = Math.min(1, Math.abs(easedProgress(running) * old + 1 - old));
+            shortening = Math.min(1, Math.abs(easedProgress(running, running.time) * old + 1 - old));
             reversingStart = to;
           }
           this.stopTransition(s, w.field, running, false);
@@ -603,7 +437,6 @@ export class UIAnimator {
     const spec = a.spec;
     const declared = a.tracks();
     if (!declared) return null;
-    const comp = s.comp as unknown as Record<string, unknown>;
     const tracks: Track[] = [];
     for (const [field, stops] of declared) {
       const info = s.fields.get(field);
@@ -646,12 +479,11 @@ export class UIAnimator {
     if (!el.animate || !el.comp.node.isValid || el.comp._destroyed) return endedPlayback(duration, hooks);
     let s = this.elements.get(el.comp);
     if (!s) {
-      s = { owner: el.owner, element: el.element, comp: el.comp, fields: el.fields, transitions: new Map(), animations: [], base: new Map(), written: new Map(), virtual: el.virtual ?? NO_FIELDS, values: new Map() };
+      s = newState(el);
       this.elements.set(el.comp, s);
     }
     this.owners.add(el.owner);
     const state = s;
-    const comp = s.comp as unknown as Record<string, unknown>;
     const list: Track[] = [];
     for (const [field, declared] of tracks) {
       const info = s.fields.get(field);
@@ -744,12 +576,8 @@ export class UIAnimator {
   }
 
   private release(t: Track): void {
-    if (t.mode === "tween" && t.handle && this.backend) this.backend.control(t.handle, OP_KILL);
-    if (t.column) this.byColumn.delete(t.column);
-    this.dropCurve(t);
+    this.tweens.stop(t);
     t.mode = "none";
-    t.handle = 0;
-    t.column = 0;
     t.seg = -1;
   }
 
@@ -796,21 +624,6 @@ export class UIAnimator {
     this.events.push({ owner: s.owner, element: s.element, event });
   }
 
-  /**
-   * The tween easing of a timing function in a direction: linear, or a reference to its loaded curve (linear when it
-   * can't load; tried again next time). A curve reference is the tween's track's to give back (`dropCurve`).
-   */
-  private ease(tf: UITimingFunction, reversed: boolean): number {
-    const curve = curveOf(tf, reversed);
-    return curve ? this.curves!.acquire(curve, timingKey(tf, reversed)) : EASE_LINEAR;
-  }
-
-  /** Gives back the curve reference a track's tween held. */
-  private dropCurve(t: Track): void {
-    if (t.curve) this.curves?.release(t.curve);
-    t.curve = 0;
-  }
-
   // --- The frame -----------------------------------------------------------------------------------
 
   /** @internal `engine.UIAnimation`: advance, tween, write back. */
@@ -818,7 +631,7 @@ export class UIAnimator {
     if (this.elements.size === 0) return;
     const world = this.world;
     const dt = world.time.unscaledDeltaTime;
-    const backend = this.backend;
+    const tweening = this.tweens.live;
     let tweens = 0;
 
     // Before the backend's update: drop what's gone, notice scripts' writes, advance runs, create the tweens due.
@@ -829,18 +642,11 @@ export class UIAnimator {
         return;
       }
       s.written.forEach((value, field) => this.noticeScript(s, field, value));
-      for (const run of s.animations) tweens += this.advance(s, run, dt, backend);
-      s.transitions.forEach((run) => (tweens += this.advance(s, run, dt, backend)));
+      for (const run of s.animations) tweens += this.advance(s, run, dt, tweening);
+      s.transitions.forEach((run) => (tweens += this.advance(s, run, dt, tweening)));
     });
 
-    if (backend && tweens > 0) {
-      backend.update(PASS_NORMAL, world.time.deltaTime, dt);
-      const rows = backend.rows();
-      for (let i = 0; i < rows.count; i++) {
-        const track = this.byColumn.get(rows.columns[i]);
-        if (track && track.mode === "tween" && track.column === rows.columns[i] && track.pair) track.out = track.pair.decode(rows.values, i * 4);
-      }
-    }
+    if (tweening && tweens > 0) this.tweens.update(world.time.deltaTime, dt);
 
     // After it: write values, decide ends, queue events.
     // (Deleting from a Map while iterating it is safe; the animations array is replaced, never spliced, as runs end.)
@@ -888,7 +694,7 @@ export class UIAnimator {
   }
 
   /** Moves a run's clock and creates the tweens due before the update. Returns how many tracks run on tweens. */
-  private advance(s: ElementState, run: Run, dt: number, backend: TweenBackend | null): number {
+  private advance(s: ElementState, run: Run, dt: number, tweening: boolean): number {
     if (run.held) return 0;
     let prev: number;
     if (run.fresh) {
@@ -902,7 +708,7 @@ export class UIAnimator {
     const local = run.time - run.delay, localPrev = prev - run.delay;
     const end = endOf(run);
     if (run.paused !== run.tweensPaused) {
-      for (const t of run.tracks) if (t.mode === "tween" && backend) backend.control(t.handle, run.paused ? OP_PAUSE : OP_RESUME);
+      for (const t of run.tracks) if (t.mode === "tween") this.tweens.pause(t, run.paused);
       run.tweensPaused = run.paused;
     }
     for (const t of run.tracks) t.out = undefined;
@@ -919,45 +725,15 @@ export class UIAnimator {
       const seg = segmentAt(run, t, at);
       if (seg.id !== t.seg) {
         if (t.mode === "tween" && t.segEnd > at) this.release(t); // left before its end (a jump)
-        else {
-          if (t.column) this.byColumn.delete(t.column);
-          this.dropCurve(t);
-        }
+        else this.tweens.forget(t);
         t.seg = seg.id;
         t.segStart = seg.start;
         t.segEnd = seg.end;
         t.pair = animatedPair(t.field, t.kind, seg.from, seg.to, (f) => comp[f]);
-        t.handle = 0;
-        t.column = 0;
         t.mode = "js";
         // A segment starting this frame runs on the backend, its start placed by the delay; one entered part-way here.
-        if (backend && !run.paused && !seg.clipped && seg.start >= localPrev - 1e-9 && seg.end > seg.start) {
-          const column = this.nextColumn;
-          this.nextColumn = this.nextColumn >= 0xfffffff0 ? 1 : this.nextColumn + 1;
-          const p = t.pair;
-          const ease = this.ease(seg.timing, seg.reversed);
-          const handle = backend.create({
-            hostId: column,
-            column,
-            valueKind: KIND_VALUE,
-            width: p.width,
-            ease,
-            flags: 0,
-            timeMode: TIME_UNSCALED,
-            loops: 1,
-            duration: seg.end - seg.start,
-            delay: Math.max(0, seg.start - localPrev),
-            speed: 1,
-            from0: p.from[0], from1: p.from[1] ?? 0, from2: p.from[2] ?? 0, from3: p.from[3] ?? 0,
-            to0: p.to[0], to1: p.to[1] ?? 0, to2: p.to[2] ?? 0, to3: p.to[3] ?? 0,
-          });
-          if (handle) {
-            t.mode = "tween";
-            t.handle = handle;
-            t.curve = ease;
-            t.column = column;
-            this.byColumn.set(column, t);
-          } else if (ease !== EASE_LINEAR) this.curves!.release(ease);
+        if (tweening && !run.paused && !seg.clipped && seg.start >= localPrev - 1e-9 && seg.end > seg.start) {
+          if (this.tweens.start(t, seg.timing, seg.reversed, seg.end - seg.start, Math.max(0, seg.start - localPrev))) t.mode = "tween";
         }
       }
       if (t.mode === "tween") live++;

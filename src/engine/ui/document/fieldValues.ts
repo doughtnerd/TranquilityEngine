@@ -1,8 +1,7 @@
 /**
  * Converting a declared value to a UI component field's type (ADR 0077, 0422, 0466; split out of the cascade by ADR
  * 0520): numbers in UI pixels, colours, vectors, asset references resolved against the document, lengths, choices, and
- * the paint and transform fields checked and normalised as they're set. Also a component's fields by name and the copy
- * each element gets of a mutable value.
+ * the paint and transform fields checked and normalised as they're set. Also a component's fields by name.
  */
 import { Color, Vector2 } from "../../core/math";
 import { AssetRef, getFields, type FieldInfo } from "../../core/registry";
@@ -180,11 +179,4 @@ export function fieldsOf(component: abstract new (...args: never[]) => object): 
     fieldMaps.set(component, map);
   }
   return map;
-}
-
-/** Colors and vectors are mutable: each element gets its own copy. */
-export function cloneValue(value: unknown): unknown {
-  if (value instanceof Color) return new Color(value.r, value.g, value.b, value.a);
-  if (value instanceof Vector2) return new Vector2(value.x, value.y);
-  return value;
 }

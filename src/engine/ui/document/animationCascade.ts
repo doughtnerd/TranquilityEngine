@@ -21,7 +21,8 @@ import {
   type UITransitionLonghands,
 } from "./animationValues";
 import { isVariable, prepareElementValue, substituteVars, unitsOf } from "./declaredValue";
-import { cloneValue, fieldsOf } from "./fieldValues";
+import { fieldsOf } from "./fieldValues";
+import { cloneValue } from "./valueIdentity";
 import { kebabCase, propertyField } from "./propertyNames";
 import { declaredFields, isKnownProperty, longhandsOf } from "./shorthands";
 import type { ResolvedValue, UIStylesheet, ValueSource } from "./types";
