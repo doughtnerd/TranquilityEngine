@@ -5,9 +5,15 @@
  * connection, to its server. A World can't be both yet (a relay).
  *
  * The session owns its transports (created with `createWorldTransport`, so they close with the
- * World), the handshake, tick sync and message routing. Game code never sees it: connections are
- * nodes with a `net.Connection` data component (`connection.ts`), RPCs are buffer rows
- * (`rpc.ts`), and ticks are `world.time.network`.
+ * World), its connections, the handshake, tick sync and message routing. Game code never sees it:
+ * connections are nodes with a `net.Connection` data component (`connection.ts`), RPCs are buffer
+ * rows (`rpc.ts`), and ticks are `world.time.network`.
+ *
+ * Its parts (ADR 0518), each behind a small interface the session passes what it needs:
+ * `peer.ts` (one connection: numbering, RTT, traffic counters), `frames.ts` (the header and the
+ * session's own message bodies), `handshake.ts` (the hello and the refusal rule), `clientClock.ts`
+ * (a client's server-tick estimate and `time.network` timeline), `inbox.ts` (received messages and
+ * RPC rows until read). `links.ts` joins Worlds through their sessions.
  *
  * ## Wire format
  *
@@ -106,42 +112,42 @@
 import { World } from "../core/World";
 import { defineBuiltinSystem, type PredictedRun, type WorldNet } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
-import { describeKind, handshakeSet, kindName, type HandshakeSet, type RpcEntry } from "./catalogue";
-import { createBitReader, createBitWriter, type BitReader, type BitWriter } from "./codec";
+import { handshakeSet, kindName, type RpcEntry } from "./catalogue";
+import { createBitReader, type BitWriter } from "./codec";
+import { ClientClock, type MutableNetworkTime } from "./clientClock";
 import { Connection, ConnectionState } from "./connection";
-import { createWorldTransport, transportCanListen, type Channel, type Transport, type TransportConnection, type TransportEvent } from "./Transport";
+import {
+  FIRST_REGISTERED,
+  MSG_HELLO,
+  MSG_PING,
+  MSG_PONG,
+  MSG_RPC,
+  MSG_WELCOME,
+  decodeFrame,
+  decodePing,
+  decodePong,
+  decodeRpc,
+  decodeWelcome,
+  encodeFrame,
+  encodePing,
+  encodePong,
+  encodeRpc,
+  encodeWelcome,
+  toBytes,
+} from "./frames";
+import { decodeHello, encodeHello, helloRefusal } from "./handshake";
+import { MessageInbox, RpcInbox, type NetMessage } from "./inbox";
+import { NetPeer, type Outgoing } from "./peer";
+import { createWorldTransport, type Channel, type Transport, type TransportConnection, type TransportEvent } from "./Transport";
 import { listenTarget, type ListenTarget } from "./listenTarget";
 import { Replicated } from "./Replicated";
-import type { NetworkTime } from "../core/networkTime";
 // The built-in transports register themselves; links and `WorldHandle.connect` find them by name.
 import "./transport/loopback";
 import "./transport/websocket";
 
-/**
- * Bumped whenever the wire format or handshake changes; both ends must match. (2: field shapes in
- * replication spawns. 3: a join ticket at the end of `hello`, `str` RPC fields and replicated
- * string behavior fields, ADR 0067/0068. 4: a string table, active flags and parents in
- * replication, ADR 0100. 5: relevancy leaves, relayouts, sibling order and disabled components,
- * ADR 0121. 6: ghost spawns, despawns, leaves, relayouts and structure changes in a reliable
- * lifecycle message, snapshots carry states only, ADR 0402. 7: acks name late snapshot parts of
- * older ticks, which the client reads, ADR 0405.)
- */
-const NET_PROTOCOL_VERSION = 7;
-
-/** How often a client pings its server, for RTT and the server-tick estimate. */
-export const PING_INTERVAL_MS = 100;
-
-/** The most a message's header (its kind and tick, as varuints: up to 3 and 5 bytes) takes. */
-const MAX_HEADER_BYTES = 8;
-
-/** The interpolation buffer when a link doesn't set `interpolationMs`. */
-export const DEFAULT_INTERPOLATION_MS = 100;
-
-/** T12: how many ticks ahead of the server inputs aim to arrive, when a link doesn't set `commandSlack`. */
-export const DEFAULT_COMMAND_SLACK_TICKS = 2;
-
-/** Undrained messages kept per kind per World; older ones are dropped. */
-export const MAX_QUEUED = 1024;
+export { NetPeer, type NetTraffic } from "./peer";
+export { MAX_QUEUED, type NetMessage } from "./inbox";
+export { DEFAULT_COMMAND_SLACK_TICKS, DEFAULT_INTERPOLATION_MS, PING_INTERVAL_MS } from "./clientClock";
 
 /** A connection that hasn't finished its handshake this long after opening is closed (link option `handshakeTimeoutMs`). */
 export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5000;
@@ -154,135 +160,8 @@ export const DEFAULT_IDLE_TIMEOUT_MS = 15_000;
 /** Connections a server accepts at once, counting ones still in their handshake (listen option `maxConnections`). */
 export const DEFAULT_MAX_CONNECTIONS = 64;
 
-const MSG_HELLO = 0;
-const MSG_WELCOME = 1;
-const MSG_PING = 2;
-const MSG_PONG = 3;
-const MSG_RPC = 4;
-/** Registered message kinds are numbered from here on the wire. */
-const FIRST_REGISTERED = 8;
-
-/** Smoothing for RTT and the clock offset (exponential moving averages). */
-const RTT_SMOOTHING = 0.125;
-const OFFSET_SMOOTHING = 0.1;
-/** A clock-offset sample this many ticks off the estimate replaces it instead of nudging it. */
-const OFFSET_SNAP_TICKS = 4;
-
-// --- sessions -----------------------------------------------------------------------------------
-
-/** A received message of a registered kind. */
-export interface NetMessage {
-  readonly peer: NetPeer;
-  /** The connection node it came over. */
-  readonly node: GameObject;
-  /** The sender's tick when it queued the message (see the header above). */
-  readonly tick: number;
-  readonly channel: Channel;
-  /** The body. */
-  readonly data: Uint8Array;
-  /** A reader over the body. */
-  reader(): BitReader;
-}
-
 /** Who a message goes to. */
 export type NetTarget = NetPeer | GameObject | readonly (NetPeer | GameObject)[] | "all" | "server";
-
-/** @internal A received RPC, kept until both fixedUpdate and update readers have had it. */
-interface RpcRowEntry {
-  readonly row: Readonly<Record<string, unknown>>;
-  /** The frame it arrived in: update and lateUpdate readers see it then. */
-  readonly frame: number;
-  /** The fixed step fixedUpdate readers see it in: the one it arrived at, or the next. */
-  readonly step: number;
-}
-
-/** A message waiting to be sent (until the end of the frame, or until the handshake completes). */
-interface Outgoing {
-  readonly channel: Channel;
-  /** A registered kind's local id, or the RPC it carries. */
-  readonly kind: number | RpcEntry;
-  readonly tick: number;
-  readonly body: Uint8Array;
-}
-
-/** @internal One connection of a session: the transport connection, its node and its numbering. */
-export class NetPeer {
-  /** The id the server assigned (0 on a client until the handshake completes). */
-  id = 0;
-  /** `handshake` until accepted; `closed` once the transport closed. */
-  state: "handshake" | "open" | "closed" = "handshake";
-  /** Its `net.Connection` node; null on a server until the handshake is accepted. */
-  node: GameObject | null = null;
-  /** Smoothed RTT in ms: measured on a client, reported by the client on a server. */
-  rtt = 0;
-  /** Queued for sending, in order. */
-  readonly outbox: Outgoing[] = [];
-  /** When the connection started (the session's clock, ms), for the handshake timeout. */
-  openedAt = 0;
-  /** When anything last arrived on it, for the idle timeout. */
-  heardAt = 0;
-  /**
-   * The join ticket the client's `hello` carried ("" for none; ADR 0068: a match World admits
-   * only connections with a ticket it issued). On a client, the ticket it sends.
-   */
-  ticket = "";
-  private ackedTick = 0;
-  /** RPC wire numbers by id, and RPCs by wire number. Filled when the handshake completes. */
-  rpcOut = new Map<string, number>();
-  rpcIn: RpcEntry[] = [];
-  /** Registered kinds: local id → wire number, and wire number - FIRST_REGISTERED → local id. */
-  kindOut = new Map<number, number>();
-  kindIn: number[] = [];
-  // T15 tools: traffic counters (additive; the editor's Network panel reads them). Whole session
-  // messages, header included, as handed to and received from the transport.
-  /** @internal What this end sent on the connection: totals and per message kind. */
-  readonly sent: NetTraffic = newTraffic();
-  /** @internal What arrived on the connection: totals and per message kind. */
-  readonly received: NetTraffic = newTraffic();
-  /** Server (ADR 0121, 0311): the interest groups this connection is in and its viewpoint, as `Interest` sets them. */
-  readonly interest: { readonly groups: Set<string>; viewer: GameObject | null } = { groups: new Set(), viewer: null };
-  /** Server (ADR 0311): the ghost ids in this connection's snapshots, as server replication reports them. */
-  relevantGhosts: { has(ghostId: number): boolean } = new Set<number>();
-
-  constructor(
-    readonly link: TransportConnection,
-    readonly transport: Transport,
-  ) {}
-
-  /** The newest tick the other end has acknowledged (replication, T11). Writing it updates the node's `Connection`. */
-  get lastAckedTick(): number {
-    return this.ackedTick;
-  }
-
-  set lastAckedTick(tick: number) {
-    this.ackedTick = tick;
-    const data = this.node?.isValid ? this.node.getData(Connection) : null;
-    if (data) data.lastAckedTick = tick;
-  }
-
-  /**
-   * While the transport sends unreliable messages as lossy datagrams (ADR 0333): the largest
-   * message body that still fits one, after the session's header (kind and tick, as varuints).
-   */
-  get datagramBodyBytes(): number | undefined {
-    const max = this.link.maxDatagramBytes;
-    return max === undefined ? undefined : max - MAX_HEADER_BYTES;
-  }
-
-  /** Client: the catalogue as its hello listed it, which it numbers with once welcomed. */
-  hello: HandshakeSet | null = null;
-
-  /** Number RPCs and message kinds the same way on both ends: as the handshake listed them, sorted by name. */
-  number(set: HandshakeSet): void {
-    this.rpcIn = [...set.rpcs];
-    this.rpcOut = new Map(set.rpcs.map((r, i) => [r.id, i]));
-    this.kindIn = [...set.kinds];
-    this.kindOut = new Map(set.kinds.map((local, i) => [local, FIRST_REGISTERED + i]));
-  }
-}
-
-/** A mutable `NetworkTime`, the object on `world.time.network`. */
-type MutableNetworkTime = { -readonly [K in keyof NetworkTime]: NetworkTime[K] };
 
 /** A listening transport of a server session. */
 interface Listener {
@@ -316,14 +195,6 @@ export class NetSession implements WorldNet {
   readonly time: MutableNetworkTime;
   /** Recently closed connections and why (newest last, at most 16), for logs and tools. */
   readonly closed: { id: number; reason: string }[] = [];
-  /** Client: the newest server tick received in any message. -1 before the first. */
-  newestServerTick = -1;
-  /** Client: the server's tick right now, as estimated (fractional). */
-  estimatedServerTick = 0;
-  /** Client: the interpolation buffer in ms. */
-  interpolationMs = DEFAULT_INTERPOLATION_MS;
-  /** Client (T12): extra ticks `serverTick` runs ahead, so inputs arrive before their tick. See the top of this file. */
-  commandSlack = DEFAULT_COMMAND_SLACK_TICKS;
   handshakeTimeoutMs = DEFAULT_HANDSHAKE_TIMEOUT_MS;
   idleTimeoutMs = DEFAULT_IDLE_TIMEOUT_MS;
   /** Server: connections accepted at once. */
@@ -339,20 +210,13 @@ export class NetSession implements WorldNet {
   private readonly peers = new Map<TransportConnection, NetPeer>();
   private readonly listeners = new Map<string, Listener>();
   private nextConnectionId = 1;
-  private readonly queues = new Map<number, NetMessage[]>();
-  private readonly rows = new Map<string, RpcRowEntry[]>();
+  private readonly messages = new MessageInbox();
+  private readonly rpcs: RpcInbox;
+  /** Client: the server-tick estimate and `time.network`'s client timeline. */
+  private readonly clock: ClientClock;
   /** Which readers `readRpc` serves: fixedUpdate's (during fixed steps) or update's. */
   private phase: "fixed" | "frame" = "frame";
   private closedForGood = false;
-
-  // Client time sync.
-  private synced = false;
-  /** Server tick position minus client tick position. */
-  private offset = 0;
-  private helloSentAt = 0;
-  private nextPingAt = 0;
-  private pingSequence = 0;
-  private readonly pings = new Map<number, number>();
 
   // Client timeline (ADR 0311): what prediction reports.
   private predictedPass: PredictedRun = NO_PREDICTED_PASS;
@@ -361,6 +225,8 @@ export class NetSession implements WorldNet {
   constructor(readonly world: World) {
     this.tickRate = 1 / world.time.fixedDeltaTime;
     this.time = { tick: 0, serverTick: 0, interpolationTick: 0, interpolationFraction: 0, rtt: 0, tickRate: this.tickRate };
+    this.clock = new ClientClock(this.time, this.tickMs);
+    this.rpcs = new RpcInbox(world.time);
   }
 
   get isServer(): boolean {
@@ -374,6 +240,26 @@ export class NetSession implements WorldNet {
   /** Milliseconds per tick. */
   get tickMs(): number {
     return 1000 / this.tickRate;
+  }
+
+  /** Client: the newest server tick received in any message. -1 before the first. */
+  get newestServerTick(): number {
+    return this.clock.newestServerTick;
+  }
+
+  /** Client: the server's tick right now, as estimated (fractional). */
+  get estimatedServerTick(): number {
+    return this.clock.estimatedServerTick;
+  }
+
+  /** Client: the interpolation buffer in ms. */
+  get interpolationMs(): number {
+    return this.clock.interpolationMs;
+  }
+
+  /** Client (T12): extra ticks `serverTick` runs ahead, so inputs arrive before their tick. See the top of this file. */
+  get commandSlack(): number {
+    return this.clock.commandSlack;
   }
 
   /** Connections whose handshake is complete. */
@@ -553,8 +439,8 @@ export class NetSession implements WorldNet {
     this.claim("client", true);
     const transport = createWorldTransport(this.world, transportName, options);
     this.claim("client");
-    if (typeof options.interpolationMs === "number" && options.interpolationMs >= 0) this.interpolationMs = options.interpolationMs;
-    if (typeof options.commandSlack === "number" && options.commandSlack >= 0) this.commandSlack = options.commandSlack; // T12
+    if (typeof options.interpolationMs === "number" && options.interpolationMs >= 0) this.clock.interpolationMs = options.interpolationMs;
+    if (typeof options.commandSlack === "number" && options.commandSlack >= 0) this.clock.commandSlack = options.commandSlack; // T12
     this.applyOptions(options);
     this.transports.push(transport);
     const link = transport.connect(address);
@@ -563,29 +449,13 @@ export class NetSession implements WorldNet {
     peer.openedAt = peer.heardAt = this.nowMs();
     peer.node = this.createNode("Connection (server)", 0, ConnectionState.connecting);
     this.peers.set(link, peer);
-    this.resetTimeline(); // a new server (perhaps restarted, at tick 0): start its timeline afresh
+    this.clock.reset(); // a new server (perhaps restarted, at tick 0): start its timeline afresh
   }
 
   /** Timeouts from link or listen options. */
   private applyOptions(options: Record<string, unknown>): void {
     if (typeof options.handshakeTimeoutMs === "number" && options.handshakeTimeoutMs > 0) this.handshakeTimeoutMs = options.handshakeTimeoutMs;
     if (typeof options.idleTimeoutMs === "number" && options.idleTimeoutMs > 0) this.idleTimeoutMs = options.idleTimeoutMs;
-  }
-
-  /**
-   * Client: forget the server's timeline. serverTick and interpolationTick never go back while
-   * connected; across connections they must, or a client reconnecting to a restarted server would
-   * tag inputs far ahead (the server drops them) and hold every ghost at its last state.
-   */
-  private resetTimeline(): void {
-    this.synced = false;
-    this.offset = 0;
-    this.estimatedServerTick = 0;
-    this.newestServerTick = -1;
-    this.pings.clear();
-    const t = this.time;
-    t.serverTick = t.interpolationTick = 0;
-    t.interpolationFraction = 0;
   }
 
   /** Close every connection and transport; the World is going. */
@@ -656,7 +526,7 @@ export class NetSession implements WorldNet {
             console.error(`[myco] RPC "${m.kind.id}" was defined after World "${this.world.name}" connected; it can't be sent on that connection.`);
             continue;
           }
-          body = concat(varuints(index), m.body);
+          body = encodeRpc(index, m.body);
         }
         if (!this.transmit(peer, m.channel, kind, m.tick, body)) break;
       }
@@ -667,9 +537,9 @@ export class NetSession implements WorldNet {
   private transmit(peer: NetPeer, channel: Channel, kind: number, tick: number, body: Uint8Array): boolean {
     if (peer.link.state === "closed") return false;
     try {
-      const data = concat(varuints(kind, Math.max(0, Math.floor(tick))), body);
+      const data = encodeFrame(kind, tick, body);
       peer.link.send(channel, data);
-      count(peer.sent, wireKindName(peer, kind), data.byteLength); // T15 tools
+      peer.countSent(kind, data.byteLength); // T15 tools
       return true;
     } catch {
       return false; // closed under us; its close event follows
@@ -680,18 +550,12 @@ export class NetSession implements WorldNet {
 
   /** @internal Drain a registered kind's queue. */
   drain(kind: number): NetMessage[] {
-    const queue = this.queues.get(kind);
-    if (!queue || queue.length === 0) return [];
-    this.queues.set(kind, []);
-    return queue;
+    return this.messages.drain(kind);
   }
 
   /** @internal RPC rows for the current reader: this fixed step's in fixedUpdate, this frame's otherwise. */
   readRpc(id: string): Readonly<Record<string, unknown>>[] {
-    const list = this.rows.get(id);
-    if (!list || list.length === 0) return [];
-    const t = this.world.time;
-    return this.phase === "fixed" ? list.filter((r) => r.step === t.fixedStepCount).map((r) => r.row) : list.filter((r) => r.frame === t.frameCount).map((r) => r.row);
+    return this.rpcs.read(id, this.phase === "fixed");
   }
 
   /**
@@ -702,7 +566,12 @@ export class NetSession implements WorldNet {
     if (fixed) this.tick++;
     this.phase = fixed ? "fixed" : "frame";
     this.flush();
-    this.pruneRows();
+    this.rpcs.prune();
+    // A connection whose node was destroyed is closed before anything more is read from it: a
+    // server kicks a client this way, and nothing that client sent may arrive after the kick.
+    for (const peer of [...this.peers.values()]) {
+      if (peer.state === "open" && peer.node && !peer.node.isValid) this.drop(peer, "The connection node was destroyed.");
+    }
     for (const transport of [...this.transports]) {
       let events: TransportEvent[];
       try {
@@ -713,11 +582,10 @@ export class NetSession implements WorldNet {
       }
       for (const event of events) this.handle(transport, event);
     }
-    // A server kicks a client by destroying its connection node; quiet and stalled connections time out.
+    // Quiet and stalled connections time out.
     const now = this.nowMs();
     for (const peer of [...this.peers.values()]) {
-      if (peer.state === "open" && peer.node && !peer.node.isValid) peer.link.close("The connection node was destroyed.");
-      else if (peer.state === "handshake" && now - peer.openedAt > this.handshakeTimeoutMs) this.drop(peer, `The handshake didn't finish within ${this.handshakeTimeoutMs} ms.`);
+      if (peer.state === "handshake" && now - peer.openedAt > this.handshakeTimeoutMs) this.drop(peer, `The handshake didn't finish within ${this.handshakeTimeoutMs} ms.`);
       else if (peer.state === "open" && now - peer.heardAt > this.idleTimeoutMs) this.drop(peer, `Nothing arrived for ${this.idleTimeoutMs} ms; the connection is lost.`);
     }
     this.updateTime(fixed);
@@ -726,7 +594,11 @@ export class NetSession implements WorldNet {
   /** @internal End of frame (`engine.NetSend`): pings, then everything queued. */
   endFrame(): void {
     const peer = this.serverPeer;
-    if (peer && peer.state === "open" && this.nowMs() >= this.nextPingAt) this.ping(peer);
+    const now = this.nowMs();
+    if (peer && peer.state === "open" && this.clock.pingDue(now)) {
+      const { seq, rtt } = this.clock.ping(now);
+      this.transmit(peer, "unreliable", MSG_PING, this.time.serverTick, encodePing(seq, rtt));
+    }
     this.flush();
   }
 
@@ -757,46 +629,47 @@ export class NetSession implements WorldNet {
     try {
       this.route(peer, event.channel, event.data);
     } catch (err) {
-      const reason = `protocol error: ${(err as Error).message}`;
-      link.close(reason);
-      this.removePeer(peer, reason, true);
+      this.drop(peer, `protocol error: ${(err as Error).message}`);
     }
   }
 
   private route(peer: NetPeer, channel: Channel, data: Uint8Array): void {
-    const [[kind, tick], at] = readVaruints(data, 2, "message header");
-    const body = data.subarray(at);
-    count(peer.received, wireKindName(peer, kind), data.byteLength); // T15 tools
-    if (this.role === "client" && peer.state === "open") this.newestServerTick = Math.max(this.newestServerTick, tick);
+    const { kind, tick, body } = decodeFrame(data);
+    peer.countReceived(kind, data.byteLength); // T15 tools
+    if (this.role === "client" && peer.state === "open") this.clock.heard(tick);
 
     if (peer.state === "handshake") {
-      if (this.role === "server" && kind === MSG_HELLO) return this.accept(peer, createBitReader(body));
-      if (this.role === "client" && kind === MSG_WELCOME) return this.welcomed(peer, tick, createBitReader(body));
+      if (this.role === "server" && kind === MSG_HELLO) return this.accept(peer, body);
+      if (this.role === "client" && kind === MSG_WELCOME) return this.welcomed(peer, tick, body);
       // The server sends unreliably (snapshots) once it has accepted, so those can overtake a
       // delayed or retransmitted welcome: drop them, as if lost.
       if (this.role === "client" && channel === "unreliable") return;
       throw new Error(`message ${kind} before the handshake completed`);
     }
     switch (kind) {
-      case MSG_PING:
-        return this.pong(peer, createBitReader(body));
-      case MSG_PONG:
-        return this.ponged(createBitReader(body));
+      case MSG_PING: {
+        // Server: answer at once with its tick position; note the client's RTT.
+        const { seq, rtt } = decodePing(body);
+        peer.rtt = rtt;
+        this.transmit(peer, "unreliable", MSG_PONG, this.tick, encodePong(seq, this.position(this.phase === "fixed")));
+        return;
+      }
+      case MSG_PONG: {
+        const { seq, serverPosition } = decodePong(body);
+        if (this.clock.ponged(this.nowMs(), seq, serverPosition, this.position(this.phase === "fixed"))) peer.rtt = this.time.rtt;
+        return;
+      }
       case MSG_RPC: {
-        const [[index], start] = readVaruints(body, 1, "RPC number");
+        const { index, values } = decodeRpc(body);
         const entry = peer.rpcIn[index];
         if (!entry) throw new Error(`unknown RPC number ${index}`);
-        const values = entry.decode(body.subarray(start));
-        this.pushRow(entry.id, { ...values, connection: peer.node });
+        this.rpcs.push(entry.id, { ...entry.decode(values), connection: peer.node }, this.phase === "fixed");
         return;
       }
       default: {
         const local = peer.kindIn[kind - FIRST_REGISTERED];
         if (local === undefined) throw new Error(`unknown message kind ${kind}`);
-        let queue = this.queues.get(local);
-        if (!queue) this.queues.set(local, (queue = []));
-        if (queue.length >= MAX_QUEUED) queue.shift();
-        queue.push({ peer, node: peer.node!, tick, channel, data: body, reader: () => createBitReader(body) });
+        this.messages.push(local, { peer, node: peer.node!, tick, channel, data: body, reader: () => createBitReader(body) });
       }
     }
   }
@@ -804,45 +677,17 @@ export class NetSession implements WorldNet {
   // --- handshake --------------------------------------------------------------------------------
 
   private sendHello(peer: NetPeer): void {
-    const w = createBitWriter();
-    w.writeVarUint(NET_PROTOCOL_VERSION);
-    w.writeFloat32(this.tickRate);
-    w.writeString(this.world.name);
     const set = (peer.hello = handshakeSet());
-    w.writeVarUint(set.rpcDescriptors.length);
-    for (const d of set.rpcDescriptors) w.writeString(d);
-    w.writeVarUint(set.kindNames.length);
-    for (const k of set.kindNames) w.writeString(k);
-    w.writeString(peer.ticket); // ADR 0068: a match World's join ticket ("" for none)
-    this.helloSentAt = this.nowMs();
-    this.transmit(peer, "reliable", MSG_HELLO, 0, w.finish());
+    this.clock.helloSent(this.nowMs());
+    this.transmit(peer, "reliable", MSG_HELLO, 0, encodeHello(this.world.name, this.tickRate, set, peer.ticket));
   }
 
   /** Server: check a client's hello; accept it or close with the reason. */
-  private accept(peer: NetPeer, r: BitReader): void {
-    const version = r.readVarUint();
-    const tickRate = r.readFloat32();
-    const client = r.readString();
-    const theirRpcs = readStrings(r);
-    const theirKinds = readStrings(r);
-    // The ticket is optional on the wire: a hello written without one ends here.
-    peer.ticket = r.remaining >= 8 ? r.readString() : "";
-    const who = `World "${client}"`;
+  private accept(peer: NetPeer, body: Uint8Array): void {
+    const hello = decodeHello(body);
+    peer.ticket = hello.ticket;
     const set = handshakeSet();
-    let reason = "";
-    if (version !== NET_PROTOCOL_VERSION) {
-      reason = `Protocol version mismatch: ${who} speaks netcode version ${version}, the server World "${this.world.name}" version ${NET_PROTOCOL_VERSION}.`;
-    } else if (Math.abs(tickRate - this.tickRate) > this.tickRate * 1e-4) {
-      reason = `Tick rate mismatch: ${who} runs at ${round(tickRate)} ticks per second, the server World "${this.world.name}" at ${round(this.tickRate)}. Linked Worlds must use the same tick rate.`;
-    } else {
-      // Input streams carry their schema in their kind's name: a difference there is the game's
-      // definitions, like an RPC's, not the engine's.
-      const family = (names: readonly string[], f: "input" | "engine") => names.map(describeKind).filter((d) => d.family === f).map((d) => d.descriptor);
-      reason =
-        setMismatch("RPC", theirRpcs, set.rpcDescriptors) ||
-        setMismatch("input", family(theirKinds, "input"), family(set.kindNames, "input")) ||
-        setMismatch("message kind", family(theirKinds, "engine"), family(set.kindNames, "engine"), " (the client and server run different engine versions)");
-    }
+    let reason = helloRefusal(hello, this.world.name, this.tickRate, set);
     if (!reason && this.admit) {
       try {
         reason = this.admit(peer.ticket, peer) ?? "";
@@ -850,89 +695,24 @@ export class NetSession implements WorldNet {
         reason = `The server World "${this.world.name}" couldn't check the join ticket: ${(err as Error).message}`;
       }
     }
-    if (reason) {
-      peer.link.close(reason);
-      this.removePeer(peer, reason, true);
-      return;
-    }
-    peer.id = this.nextConnectionId++;
-    peer.state = "open";
+    if (reason) return this.drop(peer, reason);
+    peer.opened(this.nextConnectionId++, ConnectionState.open);
     peer.number(set);
     peer.node = this.createNode(`Connection ${peer.id}`, peer.id, ConnectionState.open);
-    const w = createBitWriter();
-    w.writeVarUint(peer.id);
-    writePosition(w, this.position(this.phase === "fixed"));
-    this.transmit(peer, "reliable", MSG_WELCOME, this.tick, w.finish());
+    this.transmit(peer, "reliable", MSG_WELCOME, this.tick, encodeWelcome(peer.id, this.position(this.phase === "fixed")));
   }
 
   /** Client: the server accepted. */
-  private welcomed(peer: NetPeer, tick: number, r: BitReader): void {
-    peer.id = r.readVarUint();
-    const serverPosition = readPosition(r);
-    peer.state = "open";
+  private welcomed(peer: NetPeer, tick: number, body: Uint8Array): void {
+    const { id, serverPosition } = decodeWelcome(body);
+    peer.opened(id, ConnectionState.open);
     peer.number(peer.hello ?? handshakeSet());
-    const data = peer.node?.isValid ? peer.node.getData(Connection) : null;
-    if (data) {
-      data.id = peer.id;
-      data.state = ConnectionState.open;
-    }
     if (peer.node?.isValid) peer.node.name = `Connection ${peer.id} (server)`;
-    this.newestServerTick = Math.max(this.newestServerTick, tick);
-    this.sample(this.nowMs() - this.helloSentAt, serverPosition);
-    this.nextPingAt = this.nowMs(); // first ping at the end of this frame
+    this.clock.welcomed(this.nowMs(), tick, serverPosition, this.position(this.phase === "fixed"));
+    peer.rtt = this.time.rtt;
   }
 
-  // --- ping and tick sync -----------------------------------------------------------------------
-
-  private ping(peer: NetPeer): void {
-    const now = this.nowMs();
-    const seq = this.pingSequence++;
-    this.pings.set(seq, now);
-    // Forget pings whose pongs were lost.
-    for (const [s, at] of this.pings) if (now - at > 10_000) this.pings.delete(s);
-    const w = createBitWriter();
-    w.writeVarUint(seq);
-    w.writeVarUint(Math.round(this.time.rtt));
-    this.transmit(peer, "unreliable", MSG_PING, this.time.serverTick, w.finish());
-    this.nextPingAt = now + PING_INTERVAL_MS;
-  }
-
-  /** Server: answer a ping at once with its tick position; note the client's RTT. */
-  private pong(peer: NetPeer, r: BitReader): void {
-    const seq = r.readVarUint();
-    peer.rtt = r.readVarUint();
-    const data = peer.node?.isValid ? peer.node.getData(Connection) : null;
-    if (data) data.rtt = peer.rtt;
-    const w = createBitWriter();
-    w.writeVarUint(seq);
-    writePosition(w, this.position(this.phase === "fixed"));
-    this.transmit(peer, "unreliable", MSG_PONG, this.tick, w.finish());
-  }
-
-  private ponged(r: BitReader): void {
-    const seq = r.readVarUint();
-    const serverPosition = readPosition(r);
-    const sentAt = this.pings.get(seq);
-    if (sentAt === undefined) return;
-    this.pings.delete(seq);
-    this.sample(this.nowMs() - sentAt, serverPosition);
-  }
-
-  /** Client: one round trip measured, and where the server was when it answered. */
-  private sample(rtt: number, serverPosition: number): void {
-    const peer = this.serverPeer;
-    this.time.rtt = this.synced ? this.time.rtt + (rtt - this.time.rtt) * RTT_SMOOTHING : rtt;
-    if (peer) {
-      peer.rtt = this.time.rtt;
-      const data = peer.node?.isValid ? peer.node.getData(Connection) : null;
-      if (data) data.rtt = this.time.rtt;
-    }
-    // The server answered about RTT/2 ago, so it's that much further on now.
-    const offset = serverPosition + rtt / 2 / this.tickMs - this.position(this.phase === "fixed");
-    if (!this.synced || Math.abs(offset - this.offset) > OFFSET_SNAP_TICKS) this.offset = offset;
-    else this.offset += (offset - this.offset) * OFFSET_SMOOTHING;
-    this.synced = true;
-  }
+  // --- ticks ------------------------------------------------------------------------------------
 
   /**
    * This World's position on its tick timeline right now, in ticks: at the start of a fixed step,
@@ -951,22 +731,11 @@ export class NetSession implements WorldNet {
       time.interpolationFraction = 0;
       return;
     }
-    if (!this.synced) return;
     // Fixed steps use the step's own position, so serverTick advances by one per step.
-    const position = fixed ? this.tick : this.position(false);
-    this.estimatedServerTick = position + this.offset;
-    const halfRtt = time.rtt / 2 / this.tickMs;
-    // T12: plus the command slack, so inputs tagged with serverTick reach the server ahead of it.
-    time.serverTick = Math.max(time.serverTick, Math.floor(this.estimatedServerTick + halfRtt + this.commandSlack));
-    const interpolation = Math.max(0, this.estimatedServerTick - halfRtt - this.interpolationMs / this.tickMs);
-    const whole = Math.floor(interpolation);
-    if (whole > time.interpolationTick || (whole === time.interpolationTick && interpolation - whole > time.interpolationFraction)) {
-      time.interpolationTick = whole;
-      time.interpolationFraction = interpolation - whole;
-    }
+    this.clock.update(fixed ? this.tick : this.position(false));
   }
 
-  // --- nodes, rows and bookkeeping --------------------------------------------------------------
+  // --- nodes and bookkeeping --------------------------------------------------------------------
 
   private createNode(name: string, id: number, state: number): GameObject {
     const world = this.world;
@@ -988,33 +757,17 @@ export class NetSession implements WorldNet {
     }
     this.closed.push({ id: peer.id, reason });
     if (this.closed.length > 16) this.closed.shift();
-    if (this.role === "client") this.resetTimeline();
+    if (this.role === "client") this.clock.reset();
     if (log && (this.role === "client" || !wasOpen)) {
       const what = this.role === "client" ? "its connection to the server" : `a connection from ${peer.link.remote}`;
       console.warn(`[myco] World "${this.world.name}" ${wasOpen ? "lost" : "couldn't open"} ${what}: ${reason}`);
     }
   }
 
-  /** Close a connection from this end, with a reason both ends see. */
+  /** Close a connection from this end, with a reason both ends see, and forget it at once. */
   private drop(peer: NetPeer, reason: string): void {
     if (peer.link.state !== "closed") peer.link.close(reason);
     this.removePeer(peer, reason, true);
-  }
-
-  private pushRow(id: string, row: Readonly<Record<string, unknown>>): void {
-    const t = this.world.time;
-    let list = this.rows.get(id);
-    if (!list) this.rows.set(id, (list = []));
-    list.push({ row, frame: t.frameCount, step: this.phase === "fixed" ? t.fixedStepCount : t.fixedStepCount + 1 });
-  }
-
-  /** Forget rows both kinds of reader have had: from an earlier frame, and an earlier fixed step. */
-  private pruneRows(): void {
-    const t = this.world.time;
-    for (const [id, list] of this.rows) {
-      if (list.length === 0) continue;
-      this.rows.set(id, list.filter((r) => r.frame >= t.frameCount || r.step >= t.fixedStepCount));
-    }
   }
 
   private dropTransport(transport: Transport): void {
@@ -1051,63 +804,6 @@ export function ensureSession(world: World): NetSession {
   return session;
 }
 
-/**
- * @internal Join `client` to `server` over a transport: the server listens (once per transport
- * and address) and the client connects. Throws at once for what can be checked at once (roles,
- * a missing port); the promise rejects if listening fails. For loopback, the client is connecting
- * when this returns.
- */
-export function connectWorlds(client: World, server: World, transportName: string, options: Record<string, unknown> = {}): Promise<void> {
-  if (client === server) throw new Error(`Can't connect World "${client.name}" to itself.`);
-  const clientSession = netSession(client);
-  if (clientSession?.isServer) throw new Error(`World "${client.name}" is already a network server; a World can't be both a server and a client yet.`);
-  if (clientSession?.serverPeer) throw new Error(`World "${client.name}" is already connected to a server; a client World has one connection.`);
-  if (netSession(server)?.isClient) throw new Error(`World "${server.name}" is already a network client; a World can't be both a server and a client yet.`);
-  // ADR 0102: both Worlds are in this process, and this transport can't listen here (the browser
-  // WebSocket transport): connect them over loopback, which is what the link would mean in a page.
-  if (!transportCanListen(transportName)) {
-    const { address: _a, port: _p, host: _h, url: _u, ...rest } = options;
-    console.info(
-      `[myco] Worlds "${client.name}" → "${server.name}": "${transportName}" can't listen here (a browser page can't open a server socket), ` +
-        `so these two Worlds of one page connect over "loopback" instead. A dedicated server (npm run server) still listens over "${transportName}".`,
-    );
-    transportName = "loopback";
-    options = rest;
-  }
-  const listener = ensureSession(server).listen(transportName, options);
-  if (listener.address !== null) {
-    ensureSession(client).connect(transportName, listener.address, options);
-    return Promise.resolve();
-  }
-  return listener.ready.then((address) => {
-    // Either World may have been destroyed while the server started listening.
-    if (isDestroyed(client) || isDestroyed(server)) return;
-    ensureSession(client).connect(transportName, address, options);
-  });
-}
-
-/**
- * @internal Server only: listen over a transport without a client World in this Engine (a
- * dedicated server, or clients in another Engine). Resolves with the address clients in this
- * process can connect to.
- */
-export function listenWorld(server: World, transportName: string, options: Record<string, unknown> = {}): Promise<string> {
-  const listener = ensureSession(server).listen(transportName, options);
-  return listener.address !== null ? Promise.resolve(listener.address) : listener.ready;
-}
-
-/** @internal Client only: connect to a server by address (`options.url`, else `options.address`), with no server World in this Engine. */
-export function connectWorld(client: World, transportName: string, options: Record<string, unknown>): void {
-  const address = typeof options.url === "string" ? options.url : typeof options.address === "string" ? options.address : undefined;
-  if (address === undefined) throw new Error(`Connecting World "${client.name}" over "${transportName}" needs options.url or options.address.`);
-  ensureSession(client).connect(transportName, address, options);
-}
-
-/** A World its owner dropped (destroyed, ADR 0281). A World no owner has (made directly, in a test) counts as alive. */
-function isDestroyed(world: World): boolean {
-  return world._owner !== null && world._owner._handleOf(world) === null;
-}
-
 /** Loopback prefixes for Worlds no owner has (made directly, in tests); an owned World's comes from its owner (`_loopbackPrefix`). */
 const ownerlessPrefixes = new WeakMap<World, string>();
 let nextOwnerless = 1;
@@ -1130,117 +826,6 @@ function worldListenTarget(world: World, transportName: string, options: Record<
   });
   if (!target) throw new Error(`World "${world.name}" can't listen over "${transportName}" without an address: give the link options.port or options.address.`);
   return target;
-}
-
-// --- encoding helpers ---------------------------------------------------------------------------
-
-function toBytes(body: Uint8Array | ((writer: BitWriter) => void)): Uint8Array {
-  if (body instanceof Uint8Array) return body.slice();
-  const w = createBitWriter();
-  body(w);
-  return w.finish();
-}
-
-/** Varuints as whole bytes (LEB128: written from the start of a fresh writer, each 8-bit group is one byte). */
-function varuints(...values: number[]): Uint8Array {
-  const w = createBitWriter();
-  for (const v of values) w.writeVarUint(v);
-  return w.finish();
-}
-
-/** Read `count` varuints at the start of `data` (`what`, for the error): the values and the byte offset after them. */
-function readVaruints(data: Uint8Array, count: number, what: string): [number[], number] {
-  const r = createBitReader(data);
-  const values: number[] = [];
-  try {
-    for (let i = 0; i < count; i++) values.push(r.readVarUint());
-  } catch (err) {
-    throw new RangeError(`malformed ${what}: ${(err as Error).message}`);
-  }
-  return [values, data.length - r.remaining / 8]; // whole bytes read: `remaining` counts bits
-}
-
-function concat(...parts: Uint8Array[]): Uint8Array {
-  const out = new Uint8Array(parts.reduce((n, p) => n + p.byteLength, 0));
-  let at = 0;
-  for (const p of parts) {
-    out.set(p, at);
-    at += p.byteLength;
-  }
-  return out;
-}
-
-/** A tick position: whole ticks as a varuint, the fraction in 8 bits. */
-function writePosition(w: BitWriter, position: number): void {
-  const p = Math.max(0, position);
-  const whole = Math.floor(p);
-  w.writeVarUint(whole);
-  w.writeBits(Math.min(255, Math.round((p - whole) * 256)), 8);
-}
-
-function readPosition(r: BitReader): number {
-  return r.readVarUint() + r.readBits(8) / 256;
-}
-
-function readStrings(r: BitReader): string[] {
-  const n = r.readVarUint();
-  if (n > 100_000) throw new RangeError("too many strings");
-  const out: string[] = [];
-  for (let i = 0; i < n; i++) out.push(r.readString());
-  return out;
-}
-
-/** "" if the client's and server's lists hold the same things; otherwise what differs, as a reason. */
-function setMismatch(what: string, client: readonly string[], server: readonly string[], hint = ""): string {
-  const name = (descriptor: string) => descriptor.replace(/\(.*$/, "");
-  const serverByName = new Map(server.map((d) => [name(d), d]));
-  const clientByName = new Map(client.map((d) => [name(d), d]));
-  const problems: string[] = [];
-  const onlyClient = [...clientByName.keys()].filter((n) => !serverByName.has(n));
-  const onlyServer = [...serverByName.keys()].filter((n) => !clientByName.has(n));
-  if (onlyClient.length) problems.push(`only the client defines ${onlyClient.map((n) => `"${n}"`).join(", ")}`);
-  if (onlyServer.length) problems.push(`only the server defines ${onlyServer.map((n) => `"${n}"`).join(", ")}`);
-  for (const [n, d] of clientByName) {
-    const s = serverByName.get(n);
-    if (s !== undefined && s !== d) problems.push(`"${n}" differs (client ${d}, server ${s})`);
-  }
-  return problems.length ? `${what[0].toUpperCase()}${what.slice(1)} mismatch: ${problems.join("; ")}${hint}. Both ends must define the same ${what}s.` : "";
-}
-
-function round(n: number): number {
-  return Math.round(n * 1000) / 1000;
-}
-
-// --- T15 tools: traffic counters (additive) ------------------------------------------------------
-
-/** @internal Bytes and messages one way on a connection, in total and per message kind (by name). */
-export interface NetTraffic {
-  bytes: number;
-  messages: number;
-  /** By kind: `net.hello`, `net.welcome`, `net.ping`, `net.pong`, `net.rpc`, or a registered kind's name (`net.snapshot`, `net.input:…`). */
-  readonly byKind: Map<string, { bytes: number; messages: number }>;
-}
-
-function newTraffic(): NetTraffic {
-  return { bytes: 0, messages: 0, byKind: new Map() };
-}
-
-function count(traffic: NetTraffic, kind: string, bytes: number): void {
-  traffic.bytes += bytes;
-  traffic.messages++;
-  let entry = traffic.byKind.get(kind);
-  if (!entry) traffic.byKind.set(kind, (entry = { bytes: 0, messages: 0 }));
-  entry.bytes += bytes;
-  entry.messages++;
-}
-
-const BUILTIN_KIND_NAMES = ["net.hello", "net.welcome", "net.ping", "net.pong", "net.rpc"];
-
-/** The name of a wire kind number on `peer` (registered kinds are numbered per connection). */
-function wireKindName(peer: NetPeer, kind: number): string {
-  if (kind < FIRST_REGISTERED) return BUILTIN_KIND_NAMES[kind] ?? `net.unknown(${kind})`;
-  const local = peer.kindIn[kind - FIRST_REGISTERED];
-  return (local === undefined ? undefined : kindName(local)) ?? `net.unknown(${kind})`;
 }
 
 // --- built-in systems ---------------------------------------------------------------------------
