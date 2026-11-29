@@ -31,6 +31,11 @@ export function anglesFromDirection(d: readonly number[], northOffset = 0): { el
   return { elevation: sunElevation(d), azimuth: ((azimuth % 360) + 360) % 360 };
 }
 
+/** `sky` turned `degrees` clockwise about the vertical, sun, moon and stars together (added to its north offset). */
+export function turnSky(sky: SkySettings, degrees: number): SkySettings {
+  return degrees ? { ...sky, sun: { ...sky.sun, northOffset: sky.sun.northOffset + degrees } } : sky;
+}
+
 /** The sun's declination in degrees on a day of the year. */
 export function solarDeclination(dayOfYear: number): number {
   return -23.44 * Math.cos((2 * Math.PI * (dayOfYear + 10)) / 365);

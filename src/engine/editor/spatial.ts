@@ -112,3 +112,17 @@ export function worldBounds(node: GameObject): Box {
     : [Mat4.transformPoint(m, mo, 0, 0, 0)];
   return boxAround(corners);
 }
+
+/** The world-space box around `worldBounds` of `roots` and every node under them that has a Transform; null if none has. */
+export function treeBounds(roots: Iterable<GameObject>): Box | null {
+  const corners: (readonly number[])[] = [];
+  const visit = (node: GameObject): void => {
+    if (node.transform) {
+      const b = worldBounds(node);
+      corners.push(b.min, b.max);
+    }
+    for (const child of node.children) visit(child);
+  };
+  for (const root of roots) visit(root);
+  return corners.length ? boxAround(corners) : null;
+}
