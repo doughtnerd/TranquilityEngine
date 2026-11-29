@@ -19,7 +19,7 @@ import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { ModelMesh } from "../../scene/models";
-import type { KernelSystem } from "../../scene/particleKernel";
+import type { KernelSystem } from "../../scene/particleKernelProgram";
 import { outputSorts } from "../../scene/particleGraph";
 import { DRAW_MODE, materialTrails, materialVertexCode } from "../particles/gpu/kernelShader";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";

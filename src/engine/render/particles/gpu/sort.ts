@@ -3,7 +3,7 @@
 // bitonic network sorts them ascending, so instance i of a sorted draw shows the i-th farthest particle.
 // The same network runs as WebGPU compute dispatches, WebGL2 full-screen passes, or a JavaScript sort.
 // Renderer-neutral: raw GPUDevice / WebGL2 contexts, like the executors.
-import { KERNEL_FLOATS, U } from "../../../scene/particleKernel";
+import { KERNEL_FLOATS, U } from "../../../scene/particleKernelProgram";
 import type { GpuBuffer, GpuDevice } from "../../gpuKernels/webgpu";
 import { BUFFER } from "../../gpuKernels/webgpu";
 import { bitonicStages } from "./bitonic";

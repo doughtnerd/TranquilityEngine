@@ -1,10 +1,10 @@
 // Internal (ADR 0094, 0251): the kernel steps catalogue. Each built-in step (`KBuiltin`) is written here
-// once per language, side by side: its KSL (`render/shaderSource`, compiled to WGSL and GLSL by
+// once per language, side by side: its KSL (`render/shaderSource`, lowered into a kernel by `kernelKsl.ts` and compiled to WGSL and GLSL by
 // `kernelShader.ts`) and its JavaScript (run by `kernelJs.ts`'s executor). `kernelSteps.test.ts` runs every
 // step's KSL as JavaScript (the shader source module's third output) against its JavaScript on random
 // particles, so the two can't drift. (The KSL's JavaScript output runs about 25× slower than the hand-written
 // step, which is why the executor keeps its own.)
-import { LUT_SAMPLES, U, type KLocal, type KStmt } from "../../../scene/particleKernel";
+import { LUT_SAMPLES, U, type KLocal, type KStmt } from "../../../scene/particleKernelProgram";
 import { fl } from "../../shaderSource/shaderSource";
 import { krand, noise3 } from "./kernelMath";
 

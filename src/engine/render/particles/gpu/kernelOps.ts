@@ -1,10 +1,10 @@
 // Internal (ADR 0325): the kernel operator catalogue. Each expression operator (`KOp`) and the `set`
-// statement are written here once per language, side by side: the KSL a stage emits (`kernelShader.ts`,
+// statement are written here once per language, side by side: the KSL a stage emits (`kernelKsl.ts`,
 // compiled to WGSL and GLSL) and the JavaScript closure the JavaScript executor runs (`kernelJs.ts`). Both
 // executors read one width-fit rule (`fitSource`) for a value of one width used at another.
 // `kernelOps.test.ts` runs every operator's and every set's KSL as JavaScript (the shader source module's
 // third output, ADR 0250) against its closure, as `kernelSteps.test.ts` does for the steps (ADR 0251).
-import { ATTR, LOCAL_WIDTH, widthOf, type KExpr, type KLocal, type KOp, type KStmt } from "../../../scene/particleKernel";
+import { ATTR, LOCAL_WIDTH, widthOf, type KExpr, type KLocal, type KOp, type KStmt } from "../../../scene/particleKernelProgram";
 import { srgbToLinear } from "../../../core/colorSpace";
 import { hsv, valueNoise } from "../../../scene/particleMath";
 import type { StepFrame } from "./kernelSteps";

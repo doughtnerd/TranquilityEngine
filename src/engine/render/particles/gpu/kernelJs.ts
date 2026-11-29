@@ -2,18 +2,7 @@
 // particle state with closures (no `eval`, so it works under a strict CSP). It is the reference the
 // WebGPU and WebGL2 executors are tested against, and the fallback when neither is available. Its steps are
 // `kernelSteps.ts`'s (ADR 0251) and its operators and set statement `kernelOps.ts`'s (ADR 0325), each beside its KSL.
-import {
-  ATTR,
-  KERNEL_FLOATS,
-  LOCAL_WIDTH,
-  LUT_SAMPLES,
-  U,
-  widthOf,
-  type KExpr,
-  type KLocal,
-  type KStmt,
-  type KernelSystem,
-} from "../../../scene/particleKernel";
+import { ATTR, KERNEL_FLOATS, LOCAL_WIDTH, LUT_SAMPLES, U, widthOf, type KExpr, type KLocal, type KStmt, type KernelSystem } from "../../../scene/particleKernelProgram";
 import { krand, particleSeed } from "./kernelMath";
 import { KERNEL_OPS, setJs, type ValueFn } from "./kernelOps";
 import { KERNEL_STEPS, type ParticleRaycast, type StepFrame } from "./kernelSteps";
@@ -122,6 +111,7 @@ export class JsKernel {
         s[o + 15] = particleSeed(idx, frame, seed);
         f.parent = ev && parent ? parent.parentMotion(Math.floor(idx / Math.max(1, u[U.misc * 4 + 2])), u) : null;
         f.loc.t[0] = 0;
+        f.loc.speedMod[0] = 1; // a newborn's speed is its velocity's length
         for (const run of this.init) run();
         if (s[o + 7] > 0) alive++;
         continue;
@@ -201,6 +191,7 @@ export class JsKernel {
       s[o + 15] = particleSeed(t, frame, seed);
       f.parent = null;
       f.loc.t[0] = 0;
+      f.loc.speedMod[0] = 1;
       for (const run of this.init) run();
       if (s[o + 7] > 0) alive++;
       else s[o + 7] = -1e-20; // born without a lifetime: freed by the next step, as on the GPU

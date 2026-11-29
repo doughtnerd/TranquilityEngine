@@ -399,6 +399,7 @@ void k_run(float spawnHere) {
     a2 = vec4(0.0, 0.0, 0.0, 0.0);
     a3 = vec4(0.0, 0.0, 0.0, k_seed(k_sidx, ku[1].w, ku[11].y));
     k_t = 0.0;
+    k_speedMod = 1.0;
     k_init();
     return;
   }
