@@ -1,17 +1,17 @@
-# 0537. Occlusion culling v1 is a CPU software depth buffer in a Rust wasm SIMD core
+# 0543. Occlusion culling v1 is a CPU software depth buffer in a Rust wasm SIMD core
 
 - **Status:** Accepted (owner, 2026-11-28, after the RFC round)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0010, 0050, 0055, 0056, 0108, 0128, 0129, 0130, 0169, 0274, 0276, 0326, 0370, 0432, 0536
+- **Related:** 0010, 0050, 0055, 0056, 0108, 0128, 0129, 0130, 0169, 0274, 0276, 0326, 0370, 0432, 0542
 
 ## Glossary
 
 - **Occlusion culling:** not drawing objects that are hidden behind other objects, even though they are inside the camera's view.
 - **Occluder:** an object that hides things (a building, a wall, a hill). **Occludee:** an object tested for being hidden (a car, a prop, a house behind the hill). An object can be both.
 - **Software occlusion buffer:** a small depth image (here 256×128 pixels) that the CPU draws the occluders into each frame. Each occludee's bounding box is then tested against it: if every pixel the box covers holds something nearer, the occludee is hidden.
-- **Occluder stand-in (proxy):** a very coarse version of an occluder, from 0536's simplifier, drawn into the buffer instead of the real mesh.
+- **Occluder stand-in (proxy):** a very coarse version of an occluder, from 0542's simplifier, drawn into the buffer instead of the real mesh.
 - **Conservative:** the buffer may keep something that is hidden (a lost cull, which costs only time), but must never hide something that is visible (a *false occlusion*, which is a visible bug).
 - **SIMD (simd128):** WebAssembly instructions that work on 4 numbers at once; the animation core (0370) already requires them.
 - **Hi-Z:** the GPU way to do this later: a mip chain of the real depth buffer, tested by a compute shader.
@@ -19,12 +19,12 @@
 
 ## Context
 
-**What exists.** Myco has no occlusion culling. Babylon culls by frustum only (`render/babylon/frameGraph.ts:596`). The engine keeps no renderer bounds of its own; 0536 adds them (`render/lod/bounds.ts`).
+**What exists.** Myco has no occlusion culling. Babylon culls by frustum only (`render/babylon/frameGraph.ts:596`). The engine keeps no renderer bounds of its own; 0542 adds them (`render/lod/bounds.ts`).
 
 **What the owner chose (2026-11-28).** A CPU software occlusion buffer for v1:
 - coarse occluders rasterised into a low-resolution depth buffer, with bounds tested against it;
 - in Rust compiled to wasm with SIMD, like the animation core (`native/anim/`), as a new crate or workspace, never `native/nav/` (frozen);
-- occluders from 0536's generated levels or simple stand-ins, plus a per-renderer occluder/occludee flag.
+- occluders from 0542's generated levels or simple stand-ins, plus a per-renderer occluder/occludee flag.
 
 GPU Hi-Z belongs to the high-end pipeline (O24), and baked PVS is a later option.
 
@@ -51,7 +51,7 @@ GPU Hi-Z belongs to the high-end pipeline (O24), and baked PVS is a later option
   - **Forest:** with the same safe settings, the buffer culls only 28 % of what the reference culls (9,641 of 34,909). Thin trunks are poor occluders, and making them safe removes most culls.
 - **Two cameras** cost twice as much. A shadow cascade used as an occlusion camera culled 49 % of tested occludees in the city and 0.05 % in the forest, and is unproven for shadow correctness [U].
 - **Temporal reuse:** reusing last frame's buffer is nearly free. It caused 0 false occlusions at a 1-frame delay and 7 per 15k at 4 frames, for a slow camera; fast rotation is untested [U]. The spike's reprojection halved the culls and isn't worth it.
-- **Benchmark scenes** (`spikes/render-bench/`; Myco projects, 1280×720, High tier; method and caveats in 0536's Context). A pixel-exact oracle that hides objects with no visible pixels, measured from eye level:
+- **Benchmark scenes** (`spikes/render-bench/`; Myco projects, 1280×720, High tier; method and caveats in 0542's Context). A pixel-exact oracle that hides objects with no visible pixels, measured from eye level:
   - **How much is hidden:** the forest hides 93.8 % of the 7,558 objects in view, and the city 97.3 % of 4,115. Along a moving path: forest 72–98 %, median 89 %; city 93–100 %.
   - **Savings:** drawn triangles −90 % (forest) and −96 % (city); JS CPU −38 % and −44 %; and in the city, together with the LOD oracle, −99 % triangles.
   - **Nothing visible is lost:** 0 silhouette pixels differ.
@@ -61,7 +61,7 @@ GPU Hi-Z belongs to the high-end pipeline (O24), and baked PVS is a later option
 
 ### 0. Sequencing and the go/no-go gate
 
-Occlusion is built after 0536's LOD, and its engine integration goes ahead only if the after-LOD numbers justify it.
+Occlusion is built after 0542's LOD, and its engine integration goes ahead only if the after-LOD numbers justify it.
 - The Rust crate (§1) is built in parallel with LOD.
 - Before integration, the promoted benchmark runs the city with LOD on, against an oracle that hides objects from the main view only and keeps their shadow casters.
 - **Gate:** the oracle must save at least twice the measured occlusion cost (about 1.2 ms) in JS CPU, or show a GPU triangle saving worth that cost on the Android floor.
@@ -83,7 +83,7 @@ The spike's −38/−44 % savings were measured against a baseline without LOD a
 
 ### 2. Who owns it: the engine's visibility stage
 
-- **Owner.** Occlusion is part of 0536's engine-owned visibility stage (`render/visibility/`, core). That stage also owns bounds, frustum and LOD selection. The Meshes feature and the animation plugin's skinned feature read its per-view results, so occlusion hides skinned meshes without core importing a plugin (0135, 0140).
+- **Owner.** Occlusion is part of 0542's engine-owned visibility stage (`render/visibility/`, core). That stage also owns bounds, frustum and LOD selection. The Meshes feature and the animation plugin's skinned feature read its per-view results, so occlusion hides skinned meshes without core importing a plugin (0135, 0140).
 - **Loading.** The wasm core loads lazily the first time a view with occlusion on is drawn, so games that never use it don't download it. Loading never holds the first frame: the view draws unculled until the core is ready (0120).
 - **Without SIMD** (or if loading fails), occlusion stays off with one warning, as in the animation core. There is no scalar fallback build: the Chrome 113 floor (0169) and current WebKit support SIMD.
 - **The TS side** (`occlusion/core.ts`) owns the wasm memory views. Each frame, per view, it writes the occluder list and occludee bounds into wasm memory, then reads back one visibility bit per occludee.
@@ -100,19 +100,19 @@ The spike's −38/−44 % savings were measured against a baseline without LOD a
   | `"none"` | no | no: always drawn |
 
   - **Scripts can change it every frame,** for example a door that occludes when closed and doesn't when open.
-  - **Skinned meshes are occludees only:** their bounds lag a frame and are dilated (0536 §3).
+  - **Skinned meshes are occludees only:** their bounds lag a frame and are dilated (0542 §3).
 - **Width test, per frame, in screen space.** An occluder takes part only while its projected minimum width is at least 2 buffer pixels.
   - Walls, floors and terrain pass, because they are wide in two directions.
   - Poles, trunks and fences fail at a distance, which is what the forest measurement calls for.
   - This replaces a world-space "solid" rule, which would have excluded walls.
-- **Occluder geometry** comes from the sidecar's `occluder` setting, beside 0536's `lod`. It applies whether or not the model has levels:
+- **Occluder geometry** comes from the sidecar's `occluder` setting, beside 0542's `lod`. It applies whether or not the model has levels:
   - `"auto"` (default): the coarsest generated level when the model has levels; otherwise a `simplifySloppy` stand-in at about 5 % of the triangles, but only if the first wave's adversarial gate passes for sloppy stand-ins (below). If it doesn't, models without levels get no stand-in.
   - `"lod"`: the coarsest generated level only.
   - `"none"`.
 
-  A mesh with at most 512 triangles (built-in cubes and planes, simple walls) occludes with itself. The stand-in is baked into `.mycomesh` (0536's `occluder` range, positions only). The editor warns when `"occluder"` is set on a renderer with no geometry to occlude with.
+  A mesh with at most 512 triangles (built-in cubes and planes, simple walls) occludes with itself. The stand-in is baked into `.mycomesh` (0542's `occluder` range, positions only). The editor warns when `"occluder"` is set on a renderer with no geometry to occlude with.
 - **Keeping simplified occluders conservative.** A simplified occluder can poke past the real surface sideways or in depth, and a sloppy one can close a doorway. These rules apply:
-  - Every stand-in's error is a sampled two-way Hausdorff distance measured at import (0536 §1), never meshoptimizer's estimate.
+  - Every stand-in's error is a sampled two-way Hausdorff distance measured at import (0542 §1), never meshoptimizer's estimate.
   - Its depth is pushed back by that error.
   - The coverage shrink is the larger of 0.25 pixels and the error's projected size in buffer pixels, so a stand-in that bulges sideways can't claim pixels the real surface doesn't cover.
   - Occluders whose bounds are within the near distance of the camera (the camera inside or beside one) are skipped.
@@ -136,7 +136,7 @@ The spike's −38/−44 % savings were measured against a baseline without LOD a
   - **Shrink at silhouettes only:** the coverage shrink applies at silhouette edges only, by max(0.5 pixel, the projected error).
   - **Depth push:** each triangle's depth is pushed back by its error.
 - **The safety gate is a tolerance.** On `spikes/occlusion-safety/`'s adversarial scenes, kept as the regression scenes, no false occlusion may be 16 pixels or larger at 1080p.
-- **Groups test once.** An `LODGroup` (0536) is tested once with its group bounds. If it is hidden, LOD selection skips it.
+- **Groups test once.** An `LODGroup` (0542) is tested once with its group bounds. If it is hidden, LOD selection skips it.
 
 ### 4. Per frame, per view
 
@@ -152,7 +152,7 @@ The spike's −38/−44 % savings were measured against a baseline without LOD a
   3. Clear and rasterise.
   4. Build the coarse level.
   5. Test in-frustum occludees with a 1-pixel dilation and the coverage shrink above.
-  6. Hand the hidden set to the visibility stage, which leaves those objects out of that view's object list. Thin batches also leave them out of that view's matrix buffer (0536 §3).
+  6. Hand the hidden set to the visibility stage, which leaves those objects out of that view's object list. Thin batches also leave them out of that view's matrix buffer (0542 §3).
 - **Back-off.** When a view's culled share stays under 10 % for 60 frames, its occlusion pauses for 60 frames, then retries for one. A forest then stops paying about 2.9 ms a view for little gain. A paused view draws everything, which is always correct.
 - **Same-frame buffer.** v1 rasterises this frame's buffer before the view draws: about 1.2 ms (p99 1.3 ms) in Chromium wasm for a city view (spike), with no latency artefacts. Reusing last frame's buffer is a later optimisation (Open questions).
 - **On the main thread** in v1. A worker needs shared memory, and with it COOP/COEP headers (Open questions).
@@ -168,7 +168,7 @@ Automatic quality (0322) steps whole tiers, so it moves these too.
 
 ### 6. Editor and diagnostics
 
-- **An occlusion debug view** in the scene view's View menu (shared with 0536's LOD colouring):
+- **An occlusion debug view** in the scene view's View menu (shared with 0542's LOD colouring):
   - the chosen camera's buffer drawn as a grey depth image in a corner of the scene view;
   - culled renderers' bounds drawn as red boxes through the editor overlay (`EditorOverlay` lines, `render/editorViewport.ts:51`);
   - occluders tinted;
@@ -190,7 +190,7 @@ This is a constraint on the design, not a plan (open question O24):
 
 ## RFC round (2026-11-28)
 
-Five reviewers all approved with changes. Every point and its resolution is in `docs/rfc/0536-0537/README.md`. The changes to this record:
+Five reviewers all approved with changes. Every point and its resolution is in `docs/rfc/0542-0543/README.md`. The changes to this record:
 - **A go/no-go gate** after LOD, measured with LOD on and shadow casters kept (§0).
 - **Ownership** moves from the Meshes plugin to the engine's visibility stage, so skinned meshes can be culled (§2).
 - **Wall-friendly width test.** A per-frame screen-space width test replaces the "solid" rule, which excluded walls.
@@ -231,7 +231,7 @@ The owner accepted the direction, then answered:
   - city (auto) main-view triangles ≤ 40 % of the LOD-on figure;
   - city JS CPU, occlusion cost included, at least 10 % below the LOD-on figure;
   - zero false occlusions against the full-resolution reference, adversarial scenes included.
-- **No authoring:** the default `"auto"` makes opaque, wide models occluders from the stand-ins 0536 already generates.
+- **No authoring:** the default `"auto"` makes opaque, wide models occluders from the stand-ins 0542 already generates.
 - **Conservative by construction,** and checked by a gate rather than assumed.
 
 **Negative / costs**

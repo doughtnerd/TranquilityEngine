@@ -1,5 +1,5 @@
 /**
- * The renderer's per-view visibility (ADR 0536 §3, 0537): each frame, its views as the visibility stage sees them
+ * The renderer's per-view visibility (ADR 0542 §3, 0543): each frame, its views as the visibility stage sees them
  * (a `ViewKey` from the camera's node and output kind, the frustum and device-pixel height) and, while the World runs
  * the stage, each one's selection, plus one per probe capture. The features that choose drawables per view
  * (`prepareViews`) then give each view its object list, the shadow casters and the cascades' expander; without any,
@@ -33,7 +33,7 @@ export interface ViewVisibilityHost {
   refillCasters(): void;
 }
 
-/** @internal One renderer's per-view visibility (ADR 0536 §3). */
+/** @internal One renderer's per-view visibility (ADR 0542 §3). */
 export class ViewVisibility {
   /** This frame's views with their visibility, by the frame-graph view they belong to (`fitView`). */
   private readonly views = new Map<CameraView, FeatureView>();
@@ -67,7 +67,7 @@ export class ViewVisibility {
     frame.cascades = null;
     for (const v of views) v.objects = undefined;
     const service = visibilityService(world);
-    // The scene view's tools (ADR 0537 §6): freeze culling, and the occlusion debug view's capture.
+    // The scene view's tools (ADR 0543 §6): freeze culling, and the occlusion debug view's capture.
     const tools = policy.sceneVisibility;
     service?.setSceneViewTools({ freeze: policy.sceneView && tools.freeze, capture: policy.sceneView && tools.debug === "occlusion" });
     const select = (view: FeatureView["visibility"]): VisibilityResult | null => (service ? service.select(view) : null);
@@ -77,7 +77,7 @@ export class ViewVisibility {
       const kind: ViewKind = out.kind === "texture" ? "texture" : out.kind === "preview" ? "preview" : policy.sceneView && p.editorContent ? "sceneView" : "camera";
       const width = v.target ? v.target.width : Math.max(1, Math.round(v.viewport.width * engine.getRenderWidth()));
       const height = v.target ? v.target.height : Math.max(1, Math.round(v.viewport.height * engine.getRenderHeight()));
-      // The scene view runs occlusion only while its View menu's toggle is on (ADR 0537 §4).
+      // The scene view runs occlusion only while its View menu's toggle is on (ADR 0543 §4).
       const visibility = visibilityViewOf(p.camera, width, height, kind === "sceneView" ? { kind, occlusion: tools.occlusion && p.camera.projection === "perspective" } : { kind });
       return { camera: v.camera, visibility, result: select(visibility) };
     });

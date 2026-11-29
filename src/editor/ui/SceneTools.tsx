@@ -252,7 +252,7 @@ const DEBUG_MODES: { mode: VisibilityDebugMode; label: string; title: string }[]
 ];
 
 /**
- * The View popover (ADR 0537 §4, §6, 0536 §7): occlusion culling for the scene view (off by default, so editing shows
+ * The View popover (ADR 0543 §4, §6, 0542 §7): occlusion culling for the scene view (off by default, so editing shows
  * everything), freeze culling, the validator, and the visibility debug view.
  */
 function ViewMenu() {
@@ -281,7 +281,7 @@ function ViewMenu() {
   );
 }
 
-/** The occlusion debug view's inset (ADR 0537 §6): the buffer as a grey depth image and the readout, in a corner of the scene view. */
+/** The occlusion debug view's inset (ADR 0543 §6): the buffer as a grey depth image and the readout, in a corner of the scene view. */
 const LazyDebugInset = lazyComponent(() => import("./VisibilityDebugInset").then((m) => m.VisibilityDebugInset), null);
 
 /** The occlusion debug inset while the View menu's debug view is "Occlusion" (its code loads the first time). */

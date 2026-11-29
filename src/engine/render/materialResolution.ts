@@ -217,8 +217,8 @@ export function resolveMaterial(path: string, opts: { shaderLevel: ShaderLevel; 
 
 /**
  * A material's `instancing` (ADR 0108) as drawn. With editor picking, thin batches draw as instances, so each object
- * can be picked. Without it, while levels are applied per view (ADR 0536 §3), auto batches draw thin: through per-pass
- * buffers, with no Babylon object per renderer (ADR 0538).
+ * can be picked. Without it, while levels are applied per view (ADR 0542 §3), auto batches draw thin: through per-pass
+ * buffers, with no Babylon object per renderer (ADR 0544).
  */
 export function instancingFor(mode: MaterialInstancing | undefined, editorPicking: boolean, levelsApplied = false): MaterialInstancing {
   const m = mode || "auto";

@@ -1,8 +1,8 @@
-What I read: ADR 0536 and 0537 (with glossaries), `docs/design/lod-occlusion/goal.md`, CLAUDE.md, and the existing code (`render/components.ts`, `plugins/meshes/editor/ModelImportSettings.tsx`, `Animator.ts`, `GameObject.ts`). The records are not in this worktree (master 6a0740ca); I read them from `claude/lod-occlusion-design` at 76649d0b.
+What I read: ADR 0542 and 0543 (with glossaries), `docs/design/lod-occlusion/goal.md`, CLAUDE.md, and the existing code (`render/components.ts`, `plugins/meshes/editor/ModelImportSettings.tsx`, `Animator.ts`, `GameObject.ts`). The records are not in this worktree (master 6a0740ca); I read them from `claude/lod-occlusion-design` at 76649d0b.
 
 **Verdicts**
-- **0536: approve with changes.** The model is clear. The import/LODGroup contract has two contradictions and a naming trap (Issues 1, 2, 3).
-- **0537: approve with changes.** The occluder rules contradict 0536 on the stand-in (Issue 1). Everything else is readable.
+- **0542: approve with changes.** The model is clear. The import/LODGroup contract has two contradictions and a naming trap (Issues 1, 2, 3).
+- **0543: approve with changes.** The occluder rules contradict 0542 on the stand-in (Issue 1). Everything else is readable.
 
 **Top 3 concerns**
 1. Objects disappear with no visible reason: the default last transition culls below 1% of screen height, and `"auto"` occlusion hides objects silently.
@@ -11,17 +11,17 @@ What I read: ADR 0536 and 0537 (with glossaries), `docs/design/lod-occlusion/goa
 
 ## Issues
 
-1. **blocking. The meaning of `lod.occluder: "auto"` contradicts itself.** 0536 §1 says `"auto"` is "a sloppy stand-in" and `"lod"` is "the coarsest level". 0537 §3 says `"auto"` is "the coarsest generated level, or a `simplifySloppy` stand-in at about 5 % … when the model has no levels". Someone implementing the sidecar cannot tell which geometry occludes. Change: pick one definition and put it in 0536's JSON comment and 0537 §3 verbatim.
+1. **blocking. The meaning of `lod.occluder: "auto"` contradicts itself.** 0542 §1 says `"auto"` is "a sloppy stand-in" and `"lod"` is "the coarsest level". 0543 §3 says `"auto"` is "the coarsest generated level, or a `simplifySloppy` stand-in at about 5 % … when the model has no levels". Someone implementing the sidecar cannot tell which geometry occludes. Change: pick one definition and put it in 0542's JSON comment and 0543 §3 verbatim.
 
-2. **major. Stand-in generation is undefined for models with `lod: null`.** 0536 says `lod` null means no levels and no pipeline. The `occluder` key lives inside `lod`, and step 4 runs only in the levels pipeline. 0537 still says an `"auto"` stand-in is built "when the model has no levels". A 1,500-triangle house (under the 2,000 default) gets neither a level nor a stand-in. Change: state whether `null` models get a stand-in, and move `occluder` out of `lod` if they do.
+2. **major. Stand-in generation is undefined for models with `lod: null`.** 0542 says `lod` null means no levels and no pipeline. The `occluder` key lives inside `lod`, and step 4 runs only in the levels pipeline. 0543 still says an `"auto"` stand-in is built "when the model has no levels". A 1,500-triangle house (under the 2,000 default) gets neither a level nor a stand-in. Change: state whether `null` models get a stand-in, and move `occluder` out of `lod` if they do.
 
-3. **major. `lodMaxLevel` reads backwards.** 0536 §5 calls it the "finest level a tier may draw: Low 1, others 0". The name says "max", and the value gives Low no LOD0 at all while other tiers may draw only LOD0, so no tier ever draws a coarse level. Change: rename to `lodMinLevel`, or define it as the coarsest allowed level and recheck the values.
+3. **major. `lodMaxLevel` reads backwards.** 0542 §5 calls it the "finest level a tier may draw: Low 1, others 0". The name says "max", and the value gives Low no LOD0 at all while other tiers may draw only LOD0, so no tier ever draws a coarse level. Change: rename to `lodMinLevel`, or define it as the coarsest allowed level and recheck the values.
 
-4. **major. `LODGroup.levels` has no default for meshes with no levels.** 0536 §2 says "from import". A builtin cube, or any model under 2,000 triangles, has no import levels. "I added an LODGroup and nothing changes" is the likely result. Change: define `levels: []` as "draw level 0, never cull", and have the inspector say "no levels: drawing LOD0 only".
+4. **major. `LODGroup.levels` has no default for meshes with no levels.** 0542 §2 says "from import". A builtin cube, or any model under 2,000 triangles, has no import levels. "I added an LODGroup and nothing changes" is the likely result. Change: define `levels: []` as "draw level 0, never cull", and have the inspector say "no levels: drawing LOD0 only".
 
 5. **major. Distant objects vanish by default.** The last transition defaults to 0.01, so anything under 1% of screen height is culled, with no distance check. A scene-view zoom-out makes props disappear. Change: default `levels` on editor-placed props to a final 0 (never cull), or show a "culled by LOD" state on the renderer.
 
-6. **major. `currentLevel === -1` does not say why.** 0536 §2 says it is "-1 when culled". Culled by LOD, outside the frustum, or hidden by occlusion (0537) look identical. Change: a `cullReason` enum, or a field separate from `currentLevel`.
+6. **major. `currentLevel === -1` does not say why.** 0542 §2 says it is "-1 when culled". Culled by LOD, outside the frustum, or hidden by occlusion (0543) look identical. Change: a `cullReason` enum, or a field separate from `currentLevel`.
 
 7. **major. A saved `forceLevel` silently overrides LOD.** It is a scene field, and "debugging" is the only documented use. Change: the inspector shows a warning badge whenever it is not -1.
 
@@ -29,7 +29,7 @@ What I read: ADR 0536 and 0537 (with glossaries), `docs/design/lod-occlusion/goa
 
 9. **minor. Scene view has LOD on but occlusion off.** The editor view can cull distant props that the game would still draw. Change: note this in the Editor section and in the View-menu tooltip.
 
-10. **minor. Quality-tier and Animator side effects are not surfaced.** Adding an `LODGroup` silently sets `lodMetric` to `"lodGroup"` on Animators (0536 §6), and auto-quality changes LOD bias. Change: list each side effect in the inspector's change log or a toast.
+10. **minor. Quality-tier and Animator side effects are not surfaced.** Adding an `LODGroup` silently sets `lodMetric` to `"lodGroup"` on Animators (0542 §6), and auto-quality changes LOD bias. Change: list each side effect in the inspector's change log or a toast.
 
 ## What was unclear
 
@@ -37,7 +37,7 @@ What I read: ADR 0536 and 0537 (with glossaries), `docs/design/lod-occlusion/goa
 - **Transition height / h:** "screen-relative height" needs one example: "a 1 m rock 20 m away on a 1080p screen is about h = 0.05."
 - **Batch / thin batch / auto batch:** defined, but "culled as a whole" needs "one box test for all instances."
 - **Frame plan (0129), probe capture, shadow cascade, render-texture camera, tier:** used without definition.
-- **Conservative (0537):** "may keep something hidden, never hides something visible." Good; add a concrete example.
+- **Conservative (0543):** "may keep something hidden, never hides something visible." Good; add a concrete example.
 - **Dilation / coverage shrink:** no plain meaning. I'd want "make the test box a pixel bigger, and count a pixel covered only if most of it is inside."
 - **Hi-Z, PVS, guard band, SIMD, wasm:** Hi-Z and PVS are defined; "guard band" and "SIMD" are not, for a non-graphics engineer.
 
@@ -68,7 +68,7 @@ I'd need, for every renderer in the inspector: the group's level, h against its 
 - a warning when a group has no levels;
 - a badge when `forceLevel` is set;
 - sidecar state: `lod: null`, `levels: N`, or stale bake;
-- a list of skipped occluders with their reason (0537's "skipped" rule is silent);
+- a list of skipped occluders with their reason (0543's "skipped" rule is silent);
 - `RenderStats.triangles` non-zero (it is 0 today, `BabylonRenderer.ts:826`);
 - a one-time console warning when SIMD is missing and occlusion turns off;
 - an "LOD-culled ghosts" toggle in the scene view.
@@ -80,5 +80,5 @@ I'd need, for every renderer in the inspector: the group's level, h against its 
 3. What does an empty `levels` mean (Issue 4)?
 4. Is `lodMaxLevel` the finest or coarsest allowed level (Issue 3)?
 5. Do models imported before this feature get levels? Is there a re-import button, or do they stay flat?
-6. Does occlusion cost zero when a view has no occluders, or always about 1.2 ms (0537 Consequences)? That matters for default-on.
+6. Does occlusion cost zero when a view has no occluders, or always about 1.2 ms (0543 Consequences)? That matters for default-on.
 7. Are shadow pops at the fade midpoint visible enough to need a note in the crossfade docs?

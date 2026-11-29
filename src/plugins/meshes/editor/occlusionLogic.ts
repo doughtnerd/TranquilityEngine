@@ -1,4 +1,4 @@
-// The Meshes plugin's occlusion read-outs (ADR 0537 §6), without the DOM: the words beside `MeshRenderer.occlusion` in
+// The Meshes plugin's occlusion read-outs (ADR 0543 §6), without the DOM: the words beside `MeshRenderer.occlusion` in
 // the Inspector for its effective role, and the Play Stats panel's Occlusion table from the render diagnostics.
 import type { PlayStatsRow } from "../../../editor/sdk";
 import { getComponentClass } from "../../../engine/core/registry";
@@ -29,7 +29,7 @@ export function occlusionRoleText(role: EffectiveOcclusionRole): { label: string
   return { label: "Occludee only", title: `Hidden when something covers it, but it hides nothing: ${WHY[role.reason]}.` };
 }
 
-/** The meshes feature's occlusion diagnostics (ADR 0537 §6): views it ran for this frame, and their totals. */
+/** The meshes feature's occlusion diagnostics (ADR 0543 §6): views it ran for this frame, and their totals. */
 export interface OcclusionDiagnostics {
   readonly views: number;
   readonly occluders: number;

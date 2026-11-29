@@ -1,10 +1,10 @@
-# 0540. Engine meshes and native cores share one triangle winding
+# 0546. Engine meshes and native cores share one triangle winding
 
 - **Status:** Accepted (owner, 2026-11-28)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0065, 0164, 0537
+- **Related:** 0065, 0164, 0543
 
 ## Context
 
@@ -13,7 +13,7 @@ draws it as its default front face in the engine's left-handed space (0164). A f
 `(b - a) × (c - a)` points inward.
 
 The two Rust cores that read engine triangles used the opposite winding internally and flipped at their boundary:
-- **The occlusion core (0537)** kept triangles whose right-hand normal faced the eye. Its TypeScript side swapped two
+- **The occlusion core (0543)** kept triangles whose right-hand normal faced the eye. Its TypeScript side swapped two
   corners of every triangle and reordered the edge-neighbour table to match. This was found while wiring it in, as a
   core that rasterised nothing.
 - **Navigation (0065)** treats the walkable side as facing along `(b - a) × (c - a)`, and `src/engine/nav/geometry.ts`

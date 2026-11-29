@@ -1,4 +1,4 @@
-// ADR 0536 §1: the sidecar's `lod` and `occluder`, model loading with and without a generation host (the editor and a
+// ADR 0542 §1: the sidecar's `lod` and `occluder`, model loading with and without a generation host (the editor and a
 // game), and `.mycomesh` version 5, driven through the sidecar parser, `loadMeshes`, `bakeModelFile` and
 // `decodeBakedModel`.
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -11,7 +11,7 @@ import { DEFAULT_LOD_SETTINGS } from "../../scene/lod/types";
 import { memoryLodCache, setLodHost } from "./cache";
 import { generateLods } from "./generate";
 
-describe("the sidecar's lod and occluder (ADR 0536 §1, 0537 §3)", () => {
+describe("the sidecar's lod and occluder (ADR 0542 §1, 0543 §3)", () => {
   it("defaults to no levels and an automatic occluder, and an old sidecar writes back unchanged", () => {
     expect(defaultImportSettings().lod).toBeNull();
     expect(defaultImportSettings().occluder).toBe("auto");

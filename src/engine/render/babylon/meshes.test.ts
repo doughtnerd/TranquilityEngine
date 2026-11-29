@@ -1,4 +1,4 @@
-// ADR 0536 §3: the mesh feature applies levels per view. Each view draws the drawable of the level its visibility
+// ADR 0542 §3: the mesh feature applies levels per view. Each view draws the drawable of the level its visibility
 // result gives (none when hidden or LOD-culled), casters follow the main view's caster levels, thin batches draw
 // through per-pass sources, level drawables are pooled and empty batches kept a while; without a visibility stage
 // nothing changes. On Babylon's NullEngine, with a model whose levels come from the real import pipeline.
@@ -55,7 +55,7 @@ const ROCK = "asset:models/rock.obj";
 const THIN = "asset:materials/thin.material.json";
 const OFF = "asset:materials/off.material.json";
 
-describe("levels per view in the mesh feature (ADR 0536 §3)", () => {
+describe("levels per view in the mesh feature (ADR 0542 §3)", () => {
   let engine: Engine;
   let nullEngine: NullEngine;
   let scene: BabylonScene;
@@ -64,10 +64,10 @@ describe("levels per view in the mesh feature (ADR 0536 §3)", () => {
   let rock: ModelMesh;
   /**
    * Editor picking: auto batches keep a Babylon instance per renderer (ADR 0108). Off (a game), they draw through
-   * per-pass thin buffers from the first frame levels apply (ADR 0538).
+   * per-pass thin buffers from the first frame levels apply (ADR 0544).
    */
   let picking = false;
-  /** The render policy's scene-view visibility tools the feature reads (ADR 0537 §6). */
+  /** The render policy's scene-view visibility tools the feature reads (ADR 0543 §6). */
   let tools: SceneVisibilityTools = SCENE_VISIBILITY_OFF;
 
   beforeEach(async () => {
@@ -320,7 +320,7 @@ describe("levels per view in the mesh feature (ADR 0536 §3)", () => {
     for (const m of casters) expect(mainSources.has(m)).toBe(false);
   });
 
-  describe("auto batches in a game draw through per-pass thin buffers (ADR 0538)", () => {
+  describe("auto batches in a game draw through per-pass thin buffers (ADR 0544)", () => {
     /** Each listed pass source's level (by triangles) and how many instances it draws, finest first. */
     const passes = (list: readonly AbstractMesh[]) =>
       list.map((m) => {
@@ -369,7 +369,7 @@ describe("levels per view in the mesh feature (ADR 0536 §3)", () => {
     });
   });
 
-  describe("crossfades (ADR 0536 §4)", () => {
+  describe("crossfades (ADR 0542 §4)", () => {
     beforeEach(() => {
       Graphics.quality = "High"; // lodCrossfade on
     });
@@ -458,7 +458,7 @@ describe("levels per view in the mesh feature (ADR 0536 §3)", () => {
   });
 });
 
-describe("the scene view's debug tints and occlusion diagnostics in the mesh feature (ADR 0536 §7, 0537 §6)", () => {
+describe("the scene view's debug tints and occlusion diagnostics in the mesh feature (ADR 0542 §7, 0543 §6)", () => {
   let engine: Engine;
   let nullEngine: NullEngine;
   let scene: BabylonScene;

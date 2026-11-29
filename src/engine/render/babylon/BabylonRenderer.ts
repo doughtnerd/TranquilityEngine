@@ -141,7 +141,7 @@ export class BabylonRenderer {
   private lastPlan: PlannedView[] = [];
   private readonly frame: BabylonFrame;
   private readonly casters: AbstractMesh[] = [];
-  /** ADR 0536 §3: each view's visibility and drawables this frame (viewVisibility.ts). */
+  /** ADR 0542 §3: each view's visibility and drawables this frame (viewVisibility.ts). */
   private readonly visibility: ViewVisibility;
   /** What the last frame's first camera ran (the post diagnostics). */
   private lastPost: { composed: boolean; toneMapping: ToneMappingName; effects: PostEffects | null; composedCameras: number } | null = null;
@@ -184,7 +184,7 @@ export class BabylonRenderer {
     this.frame = new BabylonFrame(scene);
     this.frame.beforeView = (camera, view) => {
       this.lighting.fit(camera);
-      // ADR 0536 §3: a feature that follows views by key gets the view; the rest (the sky's box, ADR 0112) the camera.
+      // ADR 0542 §3: a feature that follows views by key gets the view; the rest (the sky's box, ADR 0112) the camera.
       this.features.fit(camera, this.visibility.of(view));
     };
     this.probes = new BabylonProbes(scene);
@@ -508,7 +508,7 @@ export class BabylonRenderer {
     this.lastPost = first ? { composed: !!first.effects, toneMapping: first.toneMapping, effects: first.effects, composedCameras } : null;
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
-    // ADR 0536 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
+    // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.
     const probeList = this.visibility.apply(world, planned, views);
     if (views.length) this.probes.capture(views[0].camera, probeList); // before the frame graph runs
     const readiness = this.readiness;

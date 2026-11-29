@@ -50,7 +50,7 @@ describe("viewport handle render policy (ADR 0129)", () => {
     expect(handle.lodScreenHeight(node)).toBeNull(); // the scene view hasn't drawn
   });
 
-  it("setSceneVisibility hands the scene view's visibility tools to the policy, unset fields keeping their value (ADR 0537 §6)", () => {
+  it("setSceneVisibility hands the scene view's visibility tools to the policy, unset fields keeping their value (ADR 0543 §6)", () => {
     const { port, handle } = setup(true);
     expect(port.policy.sceneVisibility).toMatchObject({ occlusion: false, freeze: false, validator: false, debug: "none" }); // all off by default
     handle.setSceneVisibility({ occlusion: true, colors: { levels: [1, 2], occluded: 3, occluder: 4 } });

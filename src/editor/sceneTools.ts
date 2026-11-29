@@ -60,11 +60,11 @@ export const cameraPreviewEnabled = persisted("myco.editor.cameraPreview", true)
 /** Light 2D draws by their 2D lights in the scene view (ADR 0399); off draws them unlit, like Unity's scene lighting toggle. */
 export const lighting2DShown = persisted("myco.editor.lighting2D", true);
 
-/** The scene view's visibility debug view (ADR 0536 §7, 0537 §6): none, renderers tinted by LOD level, or the occlusion buffer. */
+/** The scene view's visibility debug view (ADR 0542 §7, 0543 §6): none, renderers tinted by LOD level, or the occlusion buffer. */
 export type VisibilityDebugMode = "none" | "lodLevels" | "occlusion";
 
 /**
- * The scene view's View menu (ADR 0537 §4, §6): occlusion culling for the scene view (off by default, so editing shows
+ * The scene view's View menu (ADR 0543 §4, §6): occlusion culling for the scene view (off by default, so editing shows
  * everything), freeze culling, the validator, and the visibility debug view. Per-user, remembered like the others.
  */
 export const sceneOcclusion = persisted("myco.editor.sceneOcclusion", false);

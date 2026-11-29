@@ -1,5 +1,5 @@
 /**
- * The visibility stage's World service (ADR 0536 §3, 0135): once per frame, after transform propagation, it finds each
+ * The visibility stage's World service (ADR 0542 §3, 0135): once per frame, after transform propagation, it finds each
  * `LODGroup`'s members, brings bounds up to date and runs selection for the main camera (the enabled `Camera` with the
  * lowest depth, as `Camera.main` and the animation core's views). That result feeds `LODGroup.currentLevel` and
  * `visibility` with no renderer, so a headless or server World behaves the same. The renderer reads it for its main
@@ -8,9 +8,9 @@
  * **Slots.** Every enabled member (a `MeshRenderer`, or a plugin's registered member type) has a renderer slot, stable
  * while it stays enabled; `slotOf` gives it, and each `VisibilityResult`'s arrays are indexed by it. A member outside
  * any group draws LOD0 and is hidden only when off-screen. A member's level byte is its group's level: each of its
- * meshes draws min(level, its last level) (ADR 0536 §2).
+ * meshes draws min(level, its last level) (ADR 0542 §2).
  *
- * **Crossfades (ADR 0536 §4).** Persistent views fade a group with `fade: "crossfade"` between levels over its
+ * **Crossfades (ADR 0542 §4).** Persistent views fade a group with `fade: "crossfade"` between levels over its
  * `fadeDuration`, on the World's real time (a 60th of a second per gather where it stands still, as in an edit-mode
  * World). During a fade a result's `levels` holds the incoming level and `fade` its value (`fadeIn`), and `fadeLevels`
  * gives the outgoing one, which draws with `outgoingOf(fade)`.
@@ -36,7 +36,7 @@ import { occluderGeometry, opaqueMaterial, worldOccluder, type OccluderGeometry,
 import { effectiveOcclusionRole, type EffectiveOcclusionRole } from "./occlusion/role";
 
 /**
- * One view's last occlusion run for the editor's debug view (ADR 0537 §6): its statistics, the core's buffer and the
+ * One view's last occlusion run for the editor's debug view (ADR 0543 §6): its statistics, the core's buffer and the
  * culled groups' world boxes. Engine types only.
  */
 export interface OcclusionDebug {
@@ -51,7 +51,7 @@ export interface OcclusionDebug {
   readonly occluders: readonly number[];
 }
 
-/** The scene view's debugging tools (ADR 0537 §6), as the renderer hands them over each frame. */
+/** The scene view's debugging tools (ADR 0543 §6), as the renderer hands them over each frame. */
 export interface SceneViewTools {
   /** Keep the scene view's last visibility set (levels and hidden bits) while its camera moves. */
   readonly freeze: boolean;
@@ -77,10 +77,10 @@ interface MemberEntry {
   /** That node's `tVersion` and the meshes its bounds were last brought up to date for (-1, undefined: never). */
   tv: number;
   meshes: readonly ModelMesh[] | null | undefined;
-  /** Its occluder triangles in world space (ADR 0537), for the `tVersion` and meshes they were made at. */
+  /** Its occluder triangles in world space (ADR 0543), for the `tVersion` and meshes they were made at. */
   occluder: { tv: number; meshes: readonly ModelMesh[]; world: WorldOccluder } | null;
   /**
-   * What it could occlude with (ADR 0537 §3), for the meshes, material path and material file value it was worked out
+   * What it could occlude with (ADR 0543 §3), for the meshes, material path and material file value it was worked out
    * for: its meshes' occluder geometry, their triangles, and whether the material is opaque.
    */
   occluderInfo: { meshes: readonly ModelMesh[]; path: string; raw: unknown; geometries: OccluderGeometry[]; triangles: number; opaque: boolean } | null;
@@ -112,7 +112,7 @@ interface ViewEntry {
   stats: VisibilityStats;
   /** The gather generation it was last selected with. */
   generation: number;
-  /** Occlusion's back-off (ADR 0537 §4): frames in a row that culled under 10 %, and frames left paused. */
+  /** Occlusion's back-off (ADR 0543 §4): frames in a row that culled under 10 %, and frames left paused. */
   lowFrames: number;
   pausedFrames: number;
 }
@@ -157,7 +157,7 @@ export class VisibilityService {
   private generation = 0;
   private mainEntry: ViewEntry | null = null;
   private readonly removeHook: () => void;
-  /** The occlusion core once loaded (ADR 0537 §2): loading starts the first time a view asks for it. */
+  /** The occlusion core once loaded (ADR 0543 §2): loading starts the first time a view asks for it. */
   private occlusionCore: WasmOcclusionCore | null = null;
   private occlusionLoad: Promise<unknown> | null = null;
   /** Views occlusion ran for in the gather generation `occlusionGeneration` (the tier's `occlusionViews`). */
@@ -169,7 +169,7 @@ export class VisibilityService {
   private candidateOrder: number[] = [];
   /** Scratch for one view's occluders and occludees, grown as needed. */
   private occ = { triangles: new Float32Array(0), errors: new Float32Array(0), neighbors: new Uint32Array(0), boxes: new Float32Array(0), hidden: new Uint8Array(0), groups: [] as number[] };
-  /** The editor's level preview (ADR 0536 §7): applied to scene views only. */
+  /** The editor's level preview (ADR 0542 §7): applied to scene views only. */
   private lodPreview: { group: LODGroup; level: number } | null = null;
   /** The scene view's tools (`setSceneViewTools`). */
   private tools: SceneViewTools = { freeze: false, capture: false };
@@ -271,7 +271,7 @@ export class VisibilityService {
   }
 
   /**
-   * Preview `level` (-1: culled) of `group` in the editor's scene view (ADR 0536 §7), or null to stop. Only views of
+   * Preview `level` (-1: culled) of `group` in the editor's scene view (ADR 0542 §7), or null to stop. Only views of
    * kind `"sceneView"` honour it: game views, the simulation's main view and `currentLevel` are unchanged.
    */
   setLodPreview(group: LODGroup | null, level = 0): void {
@@ -296,7 +296,7 @@ export class VisibilityService {
   }
 
   /**
-   * The scene view's debugging tools (ADR 0537 §6): freezing keeps its last visibility set, levels and hidden bits,
+   * The scene view's debugging tools (ADR 0543 §6): freezing keeps its last visibility set, levels and hidden bits,
    * while the camera moves (views of other kinds select as usual); capturing keeps each occlusion run for
    * `occlusionDebug`. The renderer hands them over from its render policy each frame.
    */
@@ -307,7 +307,7 @@ export class VisibilityService {
   }
 
   /**
-   * The last occlusion run of the view the debug view shows (ADR 0537 §6): the scene view's when it ran occlusion,
+   * The last occlusion run of the view the debug view shows (ADR 0543 §6): the scene view's when it ran occlusion,
    * else the main camera's, else any view's; null when none ran or capturing is off.
    */
   occlusionDebug(): OcclusionDebug | null {
@@ -322,7 +322,7 @@ export class VisibilityService {
   }
 
   /**
-   * What a member's `occlusion` does now (ADR 0537 §3, §6; the Inspector shows it): occluder and occludee, or occludee
+   * What a member's `occlusion` does now (ADR 0543 §3, §6; the Inspector shows it): occluder and occludee, or occludee
    * only and why. The width test uses the last view occlusion ran for; before any, it passes.
    */
   occlusionRoleOf(member: LodMember): EffectiveOcclusionRole {
@@ -586,7 +586,7 @@ export class VisibilityService {
     let v = this.views.get(view.key);
     if (view.kind === "sceneView") {
       this.sceneWantsOcclusion = view.occlusion;
-      // Frozen (ADR 0537 §6): the last set again, levels and hidden bits, wherever the camera is now.
+      // Frozen (ADR 0543 §6): the last set again, levels and hidden bits, wherever the camera is now.
       if (this.tools.freeze && v && v.groupOut.levels.length >= groups && v.result.levels.length >= slots) {
         v.generation = this.generation;
         return v;
@@ -643,7 +643,7 @@ export class VisibilityService {
     return v;
   }
 
-  // --- occlusion (ADR 0537) ----------------------------------------------------------------------------------
+  // --- occlusion (ADR 0543) ----------------------------------------------------------------------------------
 
   /**
    * Occlusion for one view after selection: marks groups the buffer proves hidden with 2 in `groupOut.hidden` (1 is
@@ -657,7 +657,7 @@ export class VisibilityService {
       this.occlusionGeneration = this.generation;
       this.occlusionViewsRun = 0;
     }
-    // The scene view, while its toggle is on, keeps one of the tier's views for itself (ADR 0537 §4): an editor World's
+    // The scene view, while its toggle is on, keeps one of the tier's views for itself (ADR 0543 §4): an editor World's
     // main camera, selected first each frame, would otherwise take the only one.
     const limit = view.kind !== "sceneView" && this.sceneWantsOcclusion ? tier.occlusionViews - 1 : tier.occlusionViews;
     if (this.occlusionViewsRun >= limit) return null;
@@ -812,7 +812,7 @@ export class VisibilityService {
   }
 }
 
-/** Frames of low culling before occlusion pauses, and frames it pauses for (ADR 0537 §4). */
+/** Frames of low culling before occlusion pauses, and frames it pauses for (ADR 0543 §4). */
 const BACKOFF_FRAMES = 60;
 
 type OccluderInfo = NonNullable<MemberEntry["occluderInfo"]>;
@@ -831,7 +831,7 @@ function materialOf(r: MeshRenderer): { path: string; raw: unknown } {
   return { path, raw };
 }
 
-/** What a renderer drawing `meshes` could occlude with (ADR 0537 §3): its meshes' occluder geometry, their triangles, and whether its material is opaque. */
+/** What a renderer drawing `meshes` could occlude with (ADR 0543 §3): its meshes' occluder geometry, their triangles, and whether its material is opaque. */
 function occluderFacts(r: MeshRenderer, meshes: readonly ModelMesh[]): OccluderInfo {
   const { path, raw } = materialOf(r);
   const geometries: OccluderGeometry[] = [];
@@ -846,7 +846,7 @@ function occluderFacts(r: MeshRenderer, meshes: readonly ModelMesh[]): OccluderI
   return { meshes, path, raw, geometries, triangles, opaque: opaqueMaterial(path, meshes) };
 }
 
-/** A renderer's narrowest world-box side on screen, in pixels of a buffer `height` high (the width test, ADR 0537 §3). */
+/** A renderer's narrowest world-box side on screen, in pixels of a buffer `height` high (the width test, ADR 0543 §3). */
 function occluderWidthPx(b: RendererBounds, view: VisibilityView, height: number): number {
   const s = b.sphere, w = b.world;
   const d = Math.max(Math.hypot(s[0] - view.position[0], s[1] - view.position[1], s[2] - view.position[2]) - s[3], view.near);
@@ -879,13 +879,13 @@ export function visibilityService(world: World): VisibilityService | null {
 }
 
 /**
- * @internal What a member's `occlusion` does now (ADR 0537 §6, the Inspector): the stage's answer while its World runs
+ * @internal What a member's `occlusion` does now (ADR 0543 §6, the Inspector): the stage's answer while its World runs
  * one, else the same rule without the width test (nothing has been drawn with occlusion to measure it by).
  */
 export function occlusionRoleOf(member: LodMember & { readonly node: { readonly isValid: boolean; readonly world: World } }): EffectiveOcclusionRole {
   const service = member.node.isValid ? visibilityService(member.node.world) : null;
   if (service) return service.occlusionRoleOf(member);
-  // Skinned meshes (and any member type but MeshRenderer) are occludees only (ADR 0537 §3).
+  // Skinned meshes (and any member type but MeshRenderer) are occludees only (ADR 0543 §3).
   if (!(member instanceof MeshRenderer)) return effectiveOcclusionRole(member.occlusion, { skinned: true, geometry: false, opaque: false, widthPx: null });
   const renderer = member;
   const meshes = renderer.lodMeshes();

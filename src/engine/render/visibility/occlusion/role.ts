@@ -1,11 +1,11 @@
 /**
- * A renderer's effective occlusion role (ADR 0537 §3, §6): what its `occlusion` value does this frame, and why an
+ * A renderer's effective occlusion role (ADR 0543 §3, §6): what its `occlusion` value does this frame, and why an
  * `"auto"` or `"occluder"` renderer only gets tested. One rule shared by the visibility stage (which picks the frame's
  * occluders with it) and the editor's Inspector (which shows it beside the field). Pure: no engine state. Not public API.
  */
 import type { OcclusionRole } from "../types";
 
-/** Fewest buffer pixels an `"auto"` occluder's narrowest side must cover on screen (the width test, ADR 0537 §3). */
+/** Fewest buffer pixels an `"auto"` occluder's narrowest side must cover on screen (the width test, ADR 0543 §3). */
 export const MIN_OCCLUDER_PIXELS = 2;
 
 /**
@@ -24,7 +24,7 @@ export interface EffectiveOcclusionRole {
 
 /** What the rule needs to know about a renderer. */
 export interface OcclusionRoleFacts {
-  /** A skinned renderer: an occludee only (its bounds lag a frame, ADR 0537 §3). */
+  /** A skinned renderer: an occludee only (its bounds lag a frame, ADR 0543 §3). */
   readonly skinned?: boolean;
   /** It has occluder geometry (a stand-in, or a mesh of at most 512 triangles). */
   readonly geometry: boolean;

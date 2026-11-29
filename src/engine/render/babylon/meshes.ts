@@ -3,23 +3,23 @@
  * World's MeshRenderers into Babylon meshes, batched for GPU instancing. It takes what it shares with
  * the renderer (the material library, the probe lookup, the reflection counter) as `BabylonMeshHost`.
  *
- * **Levels per view (ADR 0536 §3).** While the World runs the visibility stage (it has an `LODGroup`), the renderer
+ * **Levels per view (ADR 0542 §3).** While the World runs the visibility stage (it has an `LODGroup`), the renderer
  * calls `prepareViews` each frame with every view's visibility result, and each view draws exactly the drawables
  * chosen for it: per renderer mesh, the drawable of the level its result gives (none when hidden or LOD-culled),
  * acquired on first use. A level's derived `ModelMesh` is its batch key, so batches split per level; thin batches
- * draw through per-pass sources (`meshBatches.ts`), and so do auto batches outside the editor's picking (ADR 0538:
+ * draw through per-pass sources (`meshBatches.ts`), and so do auto batches outside the editor's picking (ADR 0544:
  * no Babylon object per renderer). The pooling of per-renderer instances below serves the editor. Shadow casters follow the main view's `casterLevels`. A drawable
  * is kept while a view drew it (or, off-screen, would draw it) in the last `POOL_FRAMES` frames, and batches left
  * empty a few seconds more, so a moving camera doesn't make and dispose Babylon meshes on every switch. Without the visibility stage (or before
  * its first frame, or in a thumbnail, which only syncs) every renderer draws LOD0 as it always did.
  *
- * **Crossfades (ADR 0536 §4).** While a view's result fades a renderer (its `fade` value isn't 0), the view draws both
+ * **Crossfades (ADR 0542 §4).** While a view's result fades a renderer (its `fade` value isn't 0), the view draws both
  * levels in fade batches (`DrawKey.fade`): the incoming level with the result's value, the outgoing one with its
  * complement. Fade drawables are kept per view, as each instance carries that view's value, and pooled like levels.
  * A renderer whose material can't fade (or that draws `off`) shows whichever level shows more instead. Renderers in a
  * crossfading group reserve their fade batches ahead of the first fade, so it doesn't make Babylon meshes.
  *
- * **The scene view's debug tints (ADR 0536 §7, 0537 §6).** In a view of kind `"sceneView"`, the render policy's
+ * **The scene view's debug tints (ADR 0542 §7, 0543 §6).** In a view of kind `"sceneView"`, the render policy's
  * `sceneVisibility` can draw each renderer in a flat tint batch instead of its own: by its LOD level ("LOD levels"), or,
  * with the validator, what occlusion hid, depth-tested in the validator's colour, so a false occlusion shows. Tint
  * drawables are kept per colour and level and pooled like levels. Game views never see them.
@@ -61,11 +61,11 @@ export interface BabylonMeshHost {
   readonly probes: { readonly any: boolean; lookup(x: number, y: number, z: number): ProbeHit | null };
   /** A mesh drew with a probe's reflection this frame (the renderer counts them for diagnostics). Optional. */
   reflected?(): void;
-  /** The scene view's visibility tools from the render policy (ADR 0537 §6); absent: none. */
+  /** The scene view's visibility tools from the render policy (ADR 0543 §6); absent: none. */
   sceneVisibility?(): SceneVisibilityTools;
 }
 
-/** The diagnostics' occlusion part (ADR 0537 §6): views it ran for this frame, and their totals. */
+/** The diagnostics' occlusion part (ADR 0543 §6): views it ran for this frame, and their totals. */
 interface OcclusionTotals {
   views: number;
   occluders: number;
@@ -75,7 +75,7 @@ interface OcclusionTotals {
   ms: number;
 }
 
-/** Seconds a level's drawable is kept after the last view drew it (ADR 0536 §3). */
+/** Seconds a level's drawable is kept after the last view drew it (ADR 0542 §3). */
 /**
  * Frames a drawable no view drew is kept before it's given back (to its batch, which hands the instance to the next
  * renderer switching into it, `FREE_FRAMES`). Counted in frames, not seconds: a disabled Babylon instance still costs
@@ -102,9 +102,9 @@ interface MeshEntry {
   meshes: AbstractMesh[];
   /** The drawables `meshes` and the materials report come from. */
   shown: Drawable[];
-  /** Per model mesh, its drawables by level (ADR 0108, 0536). */
+  /** Per model mesh, its drawables by level (ADR 0108, 0542). */
   levels: (LevelDrawable | undefined)[][];
-  /** Per view key, per model mesh, its fade drawables by level (ADR 0536 §4). */
+  /** Per view key, per model mesh, its fade drawables by level (ADR 0542 §4). */
   fades: Map<string, (LevelDrawable | undefined)[][]>;
   /** Its scene-view tint drawables (`"i:level:colour"` → drawable), for the debug tints. */
   tints: Map<string, LevelDrawable>;
@@ -131,13 +131,13 @@ function drawnMaterial(m: BabylonMaterial): DrawnMaterial {
   return { unlit: !!(lit.unlit ?? lit.disableLighting), clearcoat: 0, transmission: 0 };
 }
 
-/** The level a model mesh draws for a group level: min(level, its last), 0 without levels (ADR 0536 §2). */
+/** The level a model mesh draws for a group level: min(level, its last), 0 without levels (ADR 0542 §2). */
 function meshLevel(src: ModelMesh, level: number): number {
   const n = src.lods?.levels.length ?? 1;
   return level < n ? level : n - 1;
 }
 
-/** Whether a renderer mesh's batch can crossfade: an instanced batch (auto or thin) of a material the fade plugin takes (ADR 0536 §4). */
+/** Whether a renderer mesh's batch can crossfade: an instanced batch (auto or thin) of a material the fade plugin takes (ADR 0542 §4). */
 function fadeable(key: DrawKey | undefined): boolean {
   return !!key && key.mode !== "off" && canFade(key.material);
 }
@@ -149,12 +149,12 @@ function* allDrawables(e: MeshEntry): Iterable<LevelDrawable> {
   yield* e.tints.values();
 }
 
-/** The tint for a group level: its colour, the last one past the list (ADR 0536 §7). */
+/** The tint for a group level: its colour, the last one past the list (ADR 0542 §7). */
 function levelTint(colors: readonly number[], level: number): number {
   return colors.length ? colors[Math.min(level, colors.length - 1)] : 0xffffff;
 }
 
-/** @internal Draws every MeshRenderer, batched for GPU instancing (ADR 0108), with levels chosen per view (ADR 0536). */
+/** @internal Draws every MeshRenderer, batched for GPU instancing (ADR 0108), with levels chosen per view (ADR 0542). */
 export class BabylonMeshes implements BabylonFeature {
   private readonly meshRenderers = new Map<MeshRenderer, MeshEntry>();
   /** MeshRenderer meshes batched for GPU instancing (ADR 0108). */
@@ -217,7 +217,7 @@ export class BabylonMeshes implements BabylonFeature {
   }
 
   /**
-   * ADR 0536 §3: each view's drawables from its visibility result, the casters from `casters`' `casterLevels`. Null
+   * ADR 0542 §3: each view's drawables from its visibility result, the casters from `casters`' `casterLevels`. Null
    * (every view lists the scene's meshes, LOD0 as always) when the World runs no visibility stage.
    */
   prepareViews(views: readonly FeatureView[], casters: VisibilityResult | null): ViewDrawing | null {
@@ -239,9 +239,9 @@ export class BabylonMeshes implements BabylonFeature {
       return ld.d;
     };
     const use = (r: MeshRenderer, e: MeshEntry, i: number, level: number): Drawable => touch(this.levelDrawable(r, e, i, meshLevel(e.sources![i], level)));
-    // Each view's outgoing levels during fades (ADR 0536 §4).
+    // Each view's outgoing levels during fades (ADR 0542 §4).
     const fadeFrom = views.map((v) => (v.result ? service.fadeLevels(v.result) : null));
-    // The scene view's debug tints (ADR 0536 §7, 0537 §6): only views of kind "sceneView" use them.
+    // The scene view's debug tints (ADR 0542 §7, 0543 §6): only views of kind "sceneView" use them.
     const tools = this.host.sceneVisibility?.() ?? null;
     const tinting = tools && (tools.debug !== "none" || tools.validator) ? views.map((v) => v.visibility.kind === "sceneView") : null;
     // The occlusion debug view tints the renderers whose triangles went into the buffer it shows.
@@ -261,7 +261,7 @@ export class BabylonMeshes implements BabylonFeature {
         let level = 0, from = LOD_CULLED, f = 0;
         const tint = tinting?.[k] ? tools : null;
         if (result && slot >= 0 && slot < result.levels.length) {
-          // Validator (ADR 0537 §6): what occlusion hid (2) draws anyway, in its colour.
+          // Validator (ADR 0543 §6): what occlusion hid (2) draws anyway, in its colour.
           if (tint?.validator && result.hidden[slot] === 2 && result.levels[slot] !== LOD_CULLED) {
             this.drawTinted(r, e, result.levels[slot], tint.colors.occluded, true, pass, lists[k], k === 0, frame);
             continue;
@@ -284,12 +284,12 @@ export class BabylonMeshes implements BabylonFeature {
         }
         if (f === 0 && level === LOD_CULLED) continue;
         if (tint?.debug === "lodLevels" && level !== LOD_CULLED) {
-          // LOD levels (ADR 0536 §7): its (incoming) level whole, in that level's tint.
+          // LOD levels (ADR 0542 §7): its (incoming) level whole, in that level's tint.
           this.drawTinted(r, e, level, levelTint(tint.colors.levels, level), false, pass, lists[k], k === 0, frame);
           continue;
         }
         if (tint?.debug === "occlusion" && occluding?.has(slot) && level !== LOD_CULLED) {
-          // Occlusion (ADR 0537 §6): an occluder of the run the debug view shows, in the occluder tint.
+          // Occlusion (ADR 0543 §6): an occluder of the run the debug view shows, in the occluder tint.
           this.drawTinted(r, e, level, tint.colors.occluder, false, pass, lists[k], k === 0, frame);
           continue;
         }
@@ -339,7 +339,7 @@ export class BabylonMeshes implements BabylonFeature {
     this.batches.passMeshes(CASTERS_PASS, casterMeshes);
     const first = views[0]?.visibility.key;
     this.stats = first !== undefined ? service.stats(first) : null;
-    // Occlusion over every view that ran it this frame (ADR 0537 §6).
+    // Occlusion over every view that ran it this frame (ADR 0543 §6).
     let occ: OcclusionTotals | null = null;
     for (const v of views) {
       const o = v.result ? service.stats(v.visibility.key)?.occlusion : null;
@@ -432,7 +432,7 @@ export class BabylonMeshes implements BabylonFeature {
 
   /**
    * ADR 0276: appends the meshes that cast shadows: enabled renderers' with castShadows, and thin batches' sources;
-   * with levels per view, the casters `prepareViews` chose (ADR 0536 §3).
+   * with levels per view, the casters `prepareViews` chose (ADR 0542 §3).
    */
   casters(out: AbstractMesh[]): void {
     if (this.perView) {
@@ -450,7 +450,7 @@ export class BabylonMeshes implements BabylonFeature {
   }
 
   /**
-   * ADR 0154, 0536 §3, 0537 §6: the main view's level statistics while levels are applied per view, and occlusion's
+   * ADR 0154, 0542 §3, 0543 §6: the main view's level statistics while levels are applied per view, and occlusion's
    * totals over the views it ran for this frame (`views`: how many); else nothing.
    */
   diagnostics(): unknown {
@@ -716,7 +716,7 @@ export class BabylonMeshes implements BabylonFeature {
 
   /**
    * How a renderer's meshes batch (ADR 0108): its slot 0 material asset's `instancing`; auto draws thin while levels
-   * are applied per view, outside the editor's picking (ADR 0538).
+   * are applied per view, outside the editor's picking (ADR 0544).
    */
   private instancingFor(r: MeshRenderer): MaterialInstancing {
     return this.host.materials.instancing(r.materials[0] || r.material, this.perView);

@@ -108,7 +108,7 @@ export interface ThemeTokens {
   "series-6": string;
   "series-7": string;
   "series-8": string;
-  // LOD bar colours (ADR 0536 §7): one per level, then the culled segment; legible on the panels like the series.
+  // LOD bar colours (ADR 0542 §7): one per level, then the culled segment; legible on the panels like the series.
   lod0: string;
   lod1: string;
   lod2: string;
@@ -478,7 +478,7 @@ export function viewportColors(t: ThemeTokens): { background: number; grid: numb
 }
 
 /**
- * The scene view's visibility debug colours (ADR 0536 §7, 0537 §6) as 0xRRGGBB numbers: the LOD level tints (the
+ * The scene view's visibility debug colours (ADR 0542 §7, 0543 §6) as 0xRRGGBB numbers: the LOD level tints (the
  * `--lod0..7` tokens), the culled colour (`--lod-culled`), and the occlusion debug's red (`--danger`: the validator's
  * colour and the culled boxes).
  */

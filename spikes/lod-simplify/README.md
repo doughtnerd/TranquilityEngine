@@ -492,7 +492,7 @@ For `e` relative to meshopt's `getScale` (max bbox extent), first multiply by `m
 | 0.20% | 2.16 | 0.463 | 0.926 |
 | 0.50% | 5.4 | 0.185 | 0.37 |
 | 1.00% | 10.8 | 0.0926 | 0.185 |
-| 2.00% | 21.6 | 0.0540 | 0.0926 |
+| 2.00% | 21.6 | 0.0546 | 0.0926 |
 | 5.00% | 54 | 0.0185 | 0.037 |
 
 Transition heights derived from the **measured max Hausdorff** (diagonal fraction) of each attr-chain level, 1 px / 2 px tolerance (`1` = visually lossless at any size, error below 0.1 px):

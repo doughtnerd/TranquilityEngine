@@ -1,4 +1,4 @@
-// The effective occlusion role (ADR 0537 §3, §6): every `occlusion` value, and each reason an occluder only gets tested.
+// The effective occlusion role (ADR 0543 §3, §6): every `occlusion` value, and each reason an occluder only gets tested.
 import { describe, expect, it } from "vitest";
 import { effectiveOcclusionRole, MIN_OCCLUDER_PIXELS, type OcclusionRoleFacts } from "./role";
 

@@ -1,5 +1,5 @@
 /**
- * Where LOD generation runs and how its results are kept (ADR 0536 §1, "Cost, caching and the main thread"). Internal:
+ * Where LOD generation runs and how its results are kept (ADR 0542 §1, "Cost, caching and the main thread"). Internal:
  * not public API.
  *
  * The editor installs a host (`setLodHost`): a generator (the worker, `workerGenerator.ts`) and a cache. Model loading
@@ -77,7 +77,7 @@ function hashArrays(arrays: readonly ArrayBufferView[]): string {
 /**
  * What the generator makes, beyond its input: bumped whenever the same input would give other output, so entries made by
  * an older generator (memory or `.myco/lod/` files) are never hit. 2: hole-trimmed stand-ins with per-triangle errors
- * and neighbours (ADR 0537 §3).
+ * and neighbours (ADR 0543 §3).
  */
 const GENERATOR_VERSION = 3; // 2: trimmed stand-ins; 3: lighter normals under Permissive
 

@@ -40,7 +40,7 @@ import type { CascadeExpander } from "./shadowCulling";
 import type { VisibilityResult, VisibilityView } from "../visibility/types";
 
 /**
- * @internal A view the frame draws (ADR 0536 §3): a planned camera view (ADR 0129) or a probe capture, with its
+ * @internal A view the frame draws (ADR 0542 §3): a planned camera view (ADR 0129) or a probe capture, with its
  * visibility-stage view (its `ViewKey`, frustum and pixel height) and that view's selection.
  */
 export interface FeatureView {
@@ -51,7 +51,7 @@ export interface FeatureView {
   readonly result: VisibilityResult | null;
 }
 
-/** @internal What a feature draws in each view this frame (ADR 0536 §3 `prepareViews`). */
+/** @internal What a feature draws in each view this frame (ADR 0542 §3 `prepareViews`). */
 export interface ViewDrawing {
   /** Whether a scene mesh is one it places in views itself: left out of every view's list unless `meshes` adds it. */
   owns(mesh: AbstractMesh): boolean;
@@ -200,10 +200,10 @@ export interface BabylonFeature {
   uiCore?(): UIViewportQueries<Component, Component> | null;
   /** Before each view is drawn: follow its camera (the sky's box around it). A feature with `fitView` gets that instead. */
   fit?(camera: TargetCamera): void;
-  /** ADR 0536 §3: before each view is drawn, follow it (`fit` with the view's key and visibility). */
+  /** ADR 0542 §3: before each view is drawn, follow it (`fit` with the view's key and visibility). */
   fitView?(view: FeatureView): void;
   /**
-   * ADR 0536 §3: once a frame, before the probes capture and the frame graph runs, choose what it draws in each view
+   * ADR 0542 §3: once a frame, before the probes capture and the frame graph runs, choose what it draws in each view
    * from the views' visibility results (levels, hidden) and its shadow casters from `casters` (the main view's result,
    * its `casterLevels`). Null when it draws as it always did (no visibility stage), so every view lists the scene's
    * meshes. Its `casters` hook reports the casters chosen here.

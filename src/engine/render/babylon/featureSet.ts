@@ -106,7 +106,7 @@ export class RenderFeatureSet {
 
   /**
    * Before a view draws with `camera` (the sky's box, ADR 0112). A feature that follows views by key gets `view`
-   * instead, when the frame has one for it (ADR 0536 §3 `fitView`).
+   * instead, when the frame has one for it (ADR 0542 §3 `fitView`).
    */
   fit(camera: TargetCamera, view?: FeatureView): void {
     for (const slot of this.slots) {
@@ -116,7 +116,7 @@ export class RenderFeatureSet {
     }
   }
 
-  /** What each feature that chooses drawables per view draws in `views` this frame (ADR 0536 §3 `prepareViews`). */
+  /** What each feature that chooses drawables per view draws in `views` this frame (ADR 0542 §3 `prepareViews`). */
   prepareViews(views: readonly FeatureView[], casters: VisibilityResult | null): ViewDrawing[] {
     const out: ViewDrawing[] = [];
     for (const slot of this.slots) {

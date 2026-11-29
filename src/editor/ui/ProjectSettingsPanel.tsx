@@ -756,7 +756,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">2D lights</span>
               {choice(i, "lights2D", "2D lights", LIGHTS_2D_QUALITIES)}
             </label>
-            <label title="Scales the screen height LOD groups are chosen by: below 1 drops detail sooner (ADR 0536)">
+            <label title="Scales the screen height LOD groups are chosen by: below 1 drops detail sooner (ADR 0542)">
               <span class="tier-label">LOD bias</span>
               {tierNumber(i, "lodBias", "LOD bias", 0.1, 5, 0.1)}
             </label>
@@ -768,7 +768,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">LOD crossfade</span>
               {toggle(i, "lodCrossfade", "LOD crossfade")}
             </label>
-            <label title="The occlusion culling depth buffer's size (ADR 0537)">
+            <label title="The occlusion culling depth buffer's size (ADR 0543)">
               <span class="tier-label">Occlusion buffer</span>
               {choice(i, "occlusionBuffer", "occlusion buffer", OCCLUSION_BUFFER_QUALITIES)}
             </label>

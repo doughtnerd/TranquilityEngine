@@ -45,7 +45,7 @@ export interface MeshData {
   readonly uvs2?: Float32Array | null;
   /** r, g, b, a per vertex (linear), when the mesh's material uses vertex colours; null for none. */
   readonly colors?: Float32Array | null;
-  /** Three per triangle, in the engine's winding (`winding.ts`, ADR 0540): a front face's right-hand normal points inward. */
+  /** Three per triangle, in the engine's winding (`winding.ts`, ADR 0546): a front face's right-hand normal points inward. */
   readonly indices: Uint32Array;
   /** Index ranges drawn with each surface (`surfaces[materialIndex]`); empty: one surface for all. */
   readonly groups: readonly { start: number; count: number; materialIndex: number }[];
@@ -220,7 +220,7 @@ export interface ModelMesh {
   readonly hidden?: true;
   /** x, y, z, w per vertex (the file's tangents, baked like the normals); absent or null: none. */
   readonly tangents?: Float32Array | null;
-  /** Generated levels, occluder stand-in and bounds (ADR 0536); absent: none generated. */
+  /** Generated levels, occluder stand-in and bounds (ADR 0542); absent: none generated. */
   readonly lods?: ModelLods;
 }
 

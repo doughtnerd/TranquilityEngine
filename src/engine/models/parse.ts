@@ -200,7 +200,7 @@ export async function parseModel(path: string, url: string, settings: ImportSett
 }
 
 /**
- * `data` with each mesh's LOD levels (ADR 0536 §1) when its sidecar asks for them (`lod`), generated through `host`
+ * `data` with each mesh's LOD levels (ADR 0542 §1) when its sidecar asks for them (`lod`), generated through `host`
  * (cached). Without a host (a game: levels come only from its baked file) the model loads without levels and says so
  * once. A mesh whose generation fails keeps its own data, with a warning.
  */
@@ -240,7 +240,7 @@ async function bakeLodHost(): Promise<LodHost> {
 /**
  * @internal A model file baked for a game build (ADR 0090): loaded from the file itself (never an
  * earlier baked copy) with its import settings, then encoded. `dropped` lists textures that
- * couldn't be kept (neither a project file nor stored in the model). Its LOD levels (ADR 0536) are
+ * couldn't be kept (neither a project file nor stored in the model). Its LOD levels (ADR 0542) are
  * generated here when its sidecar asks for them, so the game only reads them.
  */
 export async function bakeModelFile(ref: string): Promise<{ bytes: Uint8Array; dropped: string[] }> {

@@ -1,7 +1,7 @@
 import { expect, openEditor, play, test, type Page, type ProjectFiles } from "./fixtures";
 import { inLiveWorld } from "./liveWorld";
 
-// Occlusion culling in the editor (ADR 0537): a wall in front of an object hides it from the game camera (its
+// Occlusion culling in the editor (ADR 0543): a wall in front of an object hides it from the game camera (its
 // `LODGroup.visibility` reads "occluded" through the public `myco` API, and the Stats readout's triangles drop by its
 // mesh), the scene view's View menu turns occlusion on for the scene view, and the occlusion debug view shows its
 // readout. Everything goes through the editor's UI, the Stats readout and the public `myco` API; never the renderer's
