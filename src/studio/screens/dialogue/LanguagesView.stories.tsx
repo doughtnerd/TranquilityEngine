@@ -25,6 +25,7 @@ function Demo(props: { editorLock: "held" | "none" }) {
         access={languagesAccess({ canSave: true, editorLock: props.editorLock })}
         localisation={audio.localisation!}
         preview={preview}
+        stringTables={0}
         unnormalised={Object.fromEntries(languages.list.map((l) => [l.code, unnormalised(data, l.code).length]))}
         duckOffer={duckOffer(audio, data)}
         onLanguages={(label, edit) => {

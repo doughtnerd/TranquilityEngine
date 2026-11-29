@@ -11,9 +11,9 @@ import { fallbackChain, type LanguageSettings } from "../../../engine/localisati
 import type { EditResult } from "../../../editor/sdk/editResult";
 import { Icon } from "../../components/Icon";
 import {
-  addLanguage, codesOf, removeLanguage, renameLanguage, setDefault, setLanguageFallback, setLoudness, setMissing, setProjectFallback, setReference, setRoots, setShip, setTolerance,
-  type LanguagesAccess,
-} from "./languagesModel";
+  addLanguage, codesOf, removeLanguage, renameLanguage, setDefault, setLanguageFallback, setProjectFallback, setReference, setShip,
+} from "../../../editor/languageEdits";
+import { setLoudness, setMissing, setRoots, setTolerance, type LanguagesAccess } from "./languagesModel";
 import { InlineText } from "./LinesView";
 
 export interface LanguagesViewProps {
@@ -23,6 +23,8 @@ export interface LanguagesViewProps {
   /** `audio.json` can't be edited (a read-only project). */
   readonly audioReadOnly?: boolean;
   readonly preview: string;
+  /** How many string tables the project has: their text is written in the reference language, which then can't change. */
+  readonly stringTables: number;
   /** Per language, how many recorded files aren't normalised to the setting. */
   readonly unnormalised: Readonly<Record<string, number>>;
   /** The bus "Duck Music under Voice" would use, or null when there's nothing to offer. */
@@ -62,7 +64,7 @@ export function LanguagesView(props: LanguagesViewProps) {
                 <td><input type="checkbox" aria-label={`Ship ${l.code}`} checked={l.ship} disabled={ro} onChange={(e) => lang(`${(e.currentTarget as HTMLInputElement).checked ? "Ship" : "Don't ship"} ${l.code}`, (x) => setShip(x, l.code, (e.currentTarget as HTMLInputElement).checked))} /></td>
                 <td><InlineText value={l.fallback.join(", ")} label={`Fallback of ${l.code}`} placeholder="none" disabled={ro} onCommit={(v) => lang(`Fallback of ${l.code}`, (x) => setLanguageFallback(x, l.code, codesOf(v)))} /></td>
                 <td class="dl-muted dl-opt" title="The language, its own fallback, then the project's chain">{fallbackChain(s, l.code).join(" → ")}</td>
-                <td><input type="radio" name="dl-reference" aria-label={`Reference ${l.code}`} checked={s.reference === l.code} disabled={ro} onChange={() => lang(`Reference language ${l.code}`, (x) => setReference(x, l.code))} /></td>
+                <td><input type="radio" name="dl-reference" aria-label={`Reference ${l.code}`} checked={s.reference === l.code} disabled={ro} onChange={() => lang(`Reference language ${l.code}`, (x) => setReference(x, l.code, props.stringTables))} /></td>
                 <td><input type="radio" name="dl-default" aria-label={`Start in ${l.code}`} checked={s.default === l.code} disabled={ro} onChange={() => lang(`Start language ${l.code}`, (x) => setDefault(x, l.code))} /></td>
                 <td class="dl-actions">
                   <button class="smp-link" onClick={() => props.onPreview(l.code)} disabled={l.code === props.preview} title={l.code === props.preview ? "Already the preview language" : "Hear and read the Studio in this language (per user)"}><Icon name="headphones" /> Preview</button>

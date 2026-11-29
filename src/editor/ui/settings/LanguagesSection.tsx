@@ -14,10 +14,11 @@ import { ProblemList, TextField } from "../../widgets/settingsControls";
 import { SegmentedControl } from "../../widgets/SegmentedControl";
 import { refusalOf, type EditResult } from "../../sdk/editResult";
 import {
-  addFont, addLanguage, codesOf, fontFiles, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,
+  addFont, addLanguage, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,
   setDirection, setLanguageCode, setLanguageFallback, setLanguageVoice, setProjectFallback, setReference, setRemember, setShip,
   setUseSystemLanguage, setVoiceMode,
 } from "./languagesSettingsModel";
+import { codesOf, fontFiles } from "../../languageEdits";
 import "./settingsSections.css";
 
 /** What the section needs: the Project panel's section props, minus what it doesn't read. */

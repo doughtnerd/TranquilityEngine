@@ -5,10 +5,11 @@ import { parseLanguages } from "../../../engine/localisation/languages";
 import type { SettingsDraft } from "../../projectSettingsModel";
 import type { EditResult } from "../../sdk/editResult";
 import {
-  addFont, addLanguage, codesOf, languagesProblems, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,
+  addFont, addLanguage, languagesProblems, languagesSettings, moveLanguage, removeFont, removeLanguage, renameLanguage, setDefault,
   setDirection, setLanguageCode, setLanguageFallback, setLanguageVoice, setProjectFallback, setReference, setRemember, setShip,
   setUseSystemLanguage, setVoiceMode,
 } from "./languagesSettingsModel";
+import { codesOf } from "../../languageEdits";
 import {
   addSpeaker, removeSpeaker, setMinDisplay, setReadingSpeed, setSpeakerColor, setSpeakerName, setSubtitleDefault, subtitlesProblems, subtitlesSettings, unlistedSpeakers,
 } from "./subtitlesSettingsModel";
