@@ -2,54 +2,29 @@
 // A1.3a fills every body; A1.4's coreBackend codes against this interface in the same wave. Don't change these
 // signatures without the coordinator. H2 later loads the HRIR through it under the reserved ids 0xFFFF0000..0xFFFF00FF
 // (so A3.4a's rebuild re-sends it with every other clip).
+//
+// ADR 0535: the registry keeps the slot table, each clip's lifecycle and its decode; its parts are handed what they need:
+// `clipWire.ts` writes the three clip records, `clipUploader.ts` paces the copies, `reservedClips.ts` holds the HRIR and
+// MagLS blobs, `ambisonicClips.ts` decides what a decoded multichannel clip may be, and `clipBytes.ts` sizes a clip in
+// the arena (the same rule the worklet shell sizes its chunks by). The value types live in `clipTypes.ts`, re-exported here.
 
-import { ADPCM_BLOCK_FRAMES, ADPCM_CHANNEL_BYTES, ClipEvent, ClipFormat, CLIP_BEGIN_FIXED_END, CLIP_CHUNK_FIXED_END, CLIP_UNLOAD_FIXED_END, Kind, MAGLS_CLIP_ID, writeClipBegin, writeClipChunk, writeClipUnload, writeEnvelope } from "../wire.generated";
-import { CLIP_BYTES_PER_QUANTUM, createChunkPacer, planChunks } from "./chunker";
+import { ClipEvent, ClipFormat } from "../wire.generated";
+import { CLIP_INDEX_LIMIT, makeClipId } from "./clipIds";
 import { createEncodedCache } from "./encodedCache";
 import { createDecoderClient, DecodeFailedError, type DecoderClient } from "../decoder/decoderClient";
 import { hintFromName, type PackRef } from "../decoder/protocol";
 import { Assets } from "../../../../engine/scene/Assets";
-import type { AmbisonicImport } from "../../../../engine/scene/importSettings";
 import { setFileLoopFrames, setFileLoopPoints } from "../loopPoints";
 import { aacRefusal, createWarnOnce, unsupportedFormat, type WarnOnce } from "./codecs";
-import { i16ToF32 } from "./pcm";
-import { CLIP_INDEX_LIMIT, makeClipId } from "./clipIds";
 import { clipPackRef } from "./packMedia";
-import { normalizeAssetPath } from "../../../../engine/scene/assetPath";
+import { clipChunkBytes } from "./clipBytes";
+import { createClipWire } from "./clipWire";
+import { ClipUploader } from "./clipUploader";
+import { ReservedClips } from "./reservedClips";
+import { admitAmbisonic } from "./ambisonicClips";
+import type { ClipFailure, ClipInfo, ClipResidentListener, ClipState, ReservedClipData } from "./clipTypes";
 
-/** A clip's lifecycle (`copying -> ready` on the core's `resident` clip event, wire §4.3). */
-export type ClipState = "idle" | "fetching" | "decoding" | "copying" | "ready" | "failed" | "unloading";
-
-/**
- * Why a clip failed, for warnings and `Audio.debug()`. `streamInstead` (ADR 0162 §2.4, B5) is not a failure of the file:
- * a long ambisonic clip was not decoded into memory; the backend restarts the voices waiting on it as stream voices.
- * `refusedSpan` (C14, R4c): a span clip whose range is not a valid frame range or is longer than `MAX_SPAN_SECONDS`.
- */
-export type ClipFailure = "fetch" | "decode" | "refusedCeiling" | "refusedGrow" | "streamInstead" | "refusedSpan";
-
-/** What the registry knows about one clip. */
-export interface ClipInfo {
-  /** The slot id sent to the core: index in the low bits, an 8-bit generation in the high bits (rejects stale chunks). */
-  readonly id: number;
-  /** The asset path the clip is keyed by (no `asset:` prefix). */
-  readonly path: string;
-  readonly state: ClipState;
-  /** Live voices + pending plays + holding Worlds. */
-  readonly refs: number;
-  /** From decode; 0 until then. */
-  readonly frames: number;
-  readonly channels: number;
-  readonly sampleRate: number;
-  /** Wire `ClipFormat`: 0 f32, 1 i16, 2 HRIR, 4 MagLS filters (ADR 0162), 6 IMA ADPCM held compressed (ADR 0351 A4). */
-  readonly format: number;
-  /** Bytes in the core's arena, for the `clipMemoryMB` ceiling. */
-  readonly bytes: number;
-  /** Set when `state` is "failed". */
-  readonly failure: ClipFailure | null;
-}
-
-/** Called once when a clip becomes resident (ready) or fails. */
-export type ClipResidentListener = (info: ClipInfo) => void;
+export type { ClipFailure, ClipInfo, ClipResidentListener, ClipState, ReservedClipData } from "./clipTypes";
 
 /** The main-thread clip registry (one per host). */
 export interface ClipRegistry {
@@ -130,22 +105,8 @@ export interface ClipRegistry {
   updateReserved?(id: number, next: Promise<ReservedClipData>): void;
 }
 
-/** What `acquireReserved` takes. */
-export interface ReservedClipData {
-  /** The finished blob: format 2, an even length; format 4, a multiple of 4. */
-  readonly bytes: ArrayBuffer;
-  /** The rate the blob's responses are at (the context rate). */
-  readonly sampleRate: number;
-  /** 2 (HRIR, reserved ids 0xFFFF0000..0xFFFF00FF) or 4 (MagLS filters, `MAGLS_CLIP_ID`). */
-  readonly format: 2 | 4;
-}
-
 /** C14: the longest span clip, in seconds of the file's own rate. */
 const MAX_SPAN_SECONDS = 30;
-
-/** The reserved HRIR clip id range (api-and-models 4.1). */
-const RESERVED_CLIP_FIRST = 0xffff0000;
-export const RESERVED_CLIP_LAST = 0xffff00ff;
 
 /**
  * What the registry needs from its host. Every field is optional so `createClipRegistry()` still compiles in A1.4's
@@ -197,59 +158,6 @@ export interface ClipRegistryDeps {
   packRef?: (path: string) => PackRef | null;
 }
 
-/** ADR 0351 A4: the bytes of a format 6 clip of `frames` frames of `channels` (whole blocks). */
-const adpcmBytes = (frames: number, channels: number): number => Math.ceil(frames / ADPCM_BLOCK_FRAMES) * channels * ADPCM_CHANNEL_BYTES;
-
-/** ADR 0162 §2.4 (B2): the import gain a FuMa clip's decode reported, by clip path (absent: 1). */
-const importGains = new Map<string, number>();
-
-/**
- * ADR 0162 §2.4 (B2): the factor the decoder scaled a FuMa clip down by to keep it int16 (√2 for orders 1-3), which
- * multiplies the clip's import volume; 1 for every other clip and before its decode reports.
- * @internal
- */
-export function ambisonicImportGain(path: string): number {
-  return importGains.get(normalizeAssetPath(path)) ?? 1;
-}
-
-/** ADR 0162 §2.4: an ambisonic clip longer than this many seconds streams unless its sidecar says `stream` (a 3rd-order minute is ≈ 92 MB). */
-export const AMBISONIC_STREAM_OVER_SECONDS = 5;
-
-/** Ambisonic clips the registry found longer than `AMBISONIC_STREAM_OVER_SECONDS`, by `gainKey`. */
-const longAmbisonic = new Set<string>();
-
-/**
- * ADR 0162 §2.4 (B5): whether `path` is a clip the registry learned to be a long ambisonic one (so its plays are stream
- * voices). False until a first play has been decoded far enough to read the file's length; that first play is
- * restarted as a stream by the backend (`ClipFailure` "streamInstead"), so no play runs from memory.
- * @internal
- */
-export function ambisonicStreamsByDefault(path: string): boolean {
-  return longAmbisonic.has(normalizeAssetPath(path));
-}
-
-/**
- * ADR 0162 §2.4: whether a decoded clip of `channels` channels is playable given its sidecar's `ambisonic` block. A clip
- * over 2 channels must be ambisonic (4, 9 or 16 channels: order 1, 2 or 3); a given `order` must agree with the
- * channel count; orders 2 and 3 are WAV only (FLAC stops at 8 channels and there is no Opus decoder). `error` is the
- * load failure's detail. 1-2 channel clips aren't checked here (a sidecar on one is ignored by the caller).
- * @internal
- */
-export function checkAmbisonic(path: string, channels: number, ambisonic: AmbisonicImport | null): { readonly order: 1 | 2 | 3 } | { readonly error: string } {
-  if (!ambisonic) return { error: `${channels}-channel audio needs an ambisonic import setting (ADR 0162); multichannel mixes aren't supported` };
-  const inferred = channels === 4 ? 1 : channels === 9 ? 2 : channels === 16 ? 3 : null;
-  if (ambisonic.order !== null) {
-    const needs = (ambisonic.order + 1) ** 2;
-    if (channels !== needs) return { error: `ambisonic order ${ambisonic.order} needs ${needs} channels, but the file has ${channels}` };
-  } else if (inferred === null) {
-    return { error: `${channels}-channel audio isn't ambisonic: first, second and third order need 4, 9 or 16 channels` };
-  }
-  const order = (ambisonic.order ?? inferred) as 1 | 2 | 3;
-  const hint = hintFromName(path);
-  if (order >= 2 && hint !== 1 && hint !== 0) return { error: `ambisonic order ${order} (${channels} channels) needs a WAV file; other formats stop at 8 channels` };
-  return { order };
-}
-
 const DEFAULT_CEILING_BYTES = 128 << 20;
 
 interface Slot {
@@ -280,38 +188,8 @@ interface Slot {
   loads: number;
   /** Freed: async work for this slot stops. */
   dead: boolean;
-  /** Interleaved int16 awaiting its paced chunks, by the frame offset of each chunk (format 6: whole ADPCM blocks, as int16 words). */
-  parts: Map<number, Int16Array> | null;
   /** The worker decode in flight; aborted when the load goes stale (unload, a resend) or the clip fails. */
   abort: AbortController | null;
-  readonly listeners: Set<ClipResidentListener>;
-}
-
-/** Bytes per wire word of a reserved blob: int16 for format 2 (HRIR), f32 for format 4 (MagLS). */
-const reservedWordBytes = (format: number): number => (format === ClipFormat.MagLS ? 4 : 2);
-
-/** Throws unless `data` is a valid reserved blob for `id` (format 2 in the HRIR range, format 4 at `MAGLS_CLIP_ID`). */
-function checkReserved(id: number, data: ReservedClipData): void {
-  const hrir = Number.isInteger(id) && id >= RESERVED_CLIP_FIRST && id <= RESERVED_CLIP_LAST;
-  if (!hrir && id !== MAGLS_CLIP_ID) throw new Error(`audio: ${id} is not a reserved clip id`);
-  const format = hrir ? ClipFormat.HRIR : ClipFormat.MagLS;
-  if (data.format !== format || data.bytes.byteLength === 0 || data.bytes.byteLength % reservedWordBytes(format) !== 0) {
-    throw new Error(hrir ? "audio: a reserved clip needs an even-length format 2 blob" : "audio: the MagLS clip needs a format 4 blob whose length is a multiple of 4");
-  }
-}
-
-/** A reserved (HRIR or MagLS) clip: its blob stays here for paced sending and for a rebuild's re-send. */
-interface ReservedSlot {
-  readonly id: number;
-  state: ClipState;
-  data: ReservedClipData;
-  samples: number;
-  /** True while CLIP_BEGIN has gone out and no CLIP_UNLOAD has. */
-  begun: boolean;
-  /** Bumped by each `updateReserved`: only the newest pending blob lands. */
-  updates: number;
-  /** An `updateReserved` blob is pending: `data` is stale and is not sent again. */
-  held: boolean;
   readonly listeners: Set<ClipResidentListener>;
 }
 
@@ -330,7 +208,6 @@ const defaultNextFrame = (cb: () => void): void => {
  */
 export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
   const format = deps.clipFormat ?? ClipFormat.I16;
-  const bytesPerSample = format === ClipFormat.F32 ? 4 : 2;
   const ceiling = deps.ceilingBytes ?? DEFAULT_CEILING_BYTES;
   const warn = deps.warn ?? ((m: string) => console.warn(m));
   const warnOnce = deps.warnOnce ?? createWarnOnce(warn);
@@ -339,9 +216,10 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
   const packRef = deps.packRef ?? clipPackRef;
   const nextFrame = deps.nextFrame ?? defaultNextFrame;
   const nextQuantum = deps.nextQuantum ?? ((cb: () => void) => void setTimeout(cb, 0));
-  const send = deps.send ?? (() => {});
   let ownSeq = 0;
-  const nextSeq = deps.nextSeq ?? (() => ownSeq++);
+  const wire = createClipWire(deps.send ?? (() => {}), deps.nextSeq ?? (() => ownSeq++));
+  const uploader = new ClipUploader({ wire, pcmFormat: format, nextQuantum });
+  const reserved = new ReservedClips({ wire, uploader, warn });
   const fetchBytes =
     deps.fetchBytes ??
     (async (path: string) => {
@@ -352,15 +230,12 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
   let ownWorker: Pick<DecoderClient, "decodeClip"> | undefined;
   const worker = (): Pick<DecoderClient, "decodeClip"> => deps.decodeWorker ?? (ownWorker ??= createDecoderClient());
   const cache = createEncodedCache(deps.encodedCapBytes);
-  const pacer = createChunkPacer();
 
   const byPath = new Map<string, Slot>();
   const byId = new Map<number, Slot>();
-  const reserved = new Map<number, ReservedSlot>();
   const freeIndices: number[] = [];
   const generations: number[] = [];
   let nextIndex = 0;
-  let pumping = false;
 
   const idOf = (slot: Slot): number => makeClipId(slot.index, slot.generation);
   const infoOf = (slot: Slot): ClipInfo => ({
@@ -375,15 +250,6 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
     bytes: slot.bytes,
     failure: slot.failure,
   });
-
-  const post = (bytes: number, write: (view: DataView) => void): void => {
-    const buffer = new ArrayBuffer(bytes);
-    write(new DataView(buffer));
-    send(buffer);
-  };
-  const envelope = (view: DataView, kind: number, total: number): void => {
-    writeEnvelope(view, 0, { kind, seq: nextSeq() >>> 0, bodyBytes: total - 16 });
-  };
 
   const notify = (slot: Slot): void => {
     const info = infoOf(slot);
@@ -404,9 +270,8 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
     slot.state = "failed";
     slot.failure = failure;
     if (!slot.span && (failure === "decode" || failure === "fetch" || failure === "streamInstead")) setFileLoopPoints(slot.path, null); // nothing will ever report: resolve waiters
-    slot.parts = null;
     slot.abort?.abort();
-    pacer.cancel(idOf(slot));
+    uploader.cancel(idOf(slot));
     if (failure === "streamInstead") {
       // Not a failure of the file (B5): the voices waiting on it restart as streams; the stream's own open reports the length (loop points).
     } else if (codecWarning) warnOnce(slot.path, codecWarning);
@@ -414,86 +279,10 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
     notify(slot);
   };
 
-  const beginReserved = (res: ReservedSlot): void => {
-    res.begun = true;
-    post(CLIP_BEGIN_FIXED_END, (view) => {
-      envelope(view, Kind.CLIP_BEGIN, CLIP_BEGIN_FIXED_END);
-      writeClipBegin(view, 0, { clipId: res.id, frames: res.samples, channels: 1, sampleRate: res.data.sampleRate, format: res.data.format });
-    });
-    const word = reservedWordBytes(res.data.format);
-    pacer.enqueue(res.id, planChunks(res.samples, 1, word), 1, word);
-    schedulePump();
-  };
-
-  const reservedInfo = (res: ReservedSlot): ClipInfo => ({
-    id: res.id,
-    path: "",
-    state: res.state,
-    refs: 1,
-    frames: res.samples,
-    channels: 1,
-    sampleRate: res.data.sampleRate,
-    format: res.data.format,
-    bytes: 0,
-    failure: null,
-  });
-
   const loadedBytes = (): number => {
     let total = 0;
     for (const slot of byId.values()) if (slot.state === "copying" || slot.state === "ready") total += slot.bytes;
     return total;
-  };
-
-  const pump = (): void => {
-    pumping = false;
-    const chunks = pacer.take(CLIP_BYTES_PER_QUANTUM);
-    for (const chunk of chunks) {
-      const res = reserved.get(chunk.clipId);
-      if (res) {
-        // Raw words of the blob (channels 1; int16 for format 2, f32 for format 4), padded to 4 bytes on the wire.
-        const total = CLIP_CHUNK_FIXED_END + ((chunk.bytes + 3) & ~3);
-        post(total, (view) => {
-          envelope(view, Kind.CLIP_CHUNK, total);
-          writeClipChunk(view, 0, { clipId: chunk.clipId, frameOffset: chunk.frameOffset, frames: chunk.frames, reserved: 0 });
-          new Uint8Array(view.buffer, CLIP_CHUNK_FIXED_END, chunk.bytes).set(new Uint8Array(res.data.bytes, chunk.frameOffset * reservedWordBytes(res.data.format), chunk.bytes));
-        });
-        continue;
-      }
-      const slot = byId.get(chunk.clipId);
-      if (!slot || slot.dead) continue;
-      if (slot.format === ClipFormat.AdpcmIma) {
-        // ADR 0351 A4: whole IMA ADPCM blocks, unchanged (an even byte count; padded to 4 on the wire).
-        const blocks = slot.parts?.get(chunk.frameOffset);
-        if (!blocks) continue;
-        slot.parts!.delete(chunk.frameOffset);
-        const total = CLIP_CHUNK_FIXED_END + ((blocks.byteLength + 3) & ~3);
-        post(total, (view) => {
-          envelope(view, Kind.CLIP_CHUNK, total);
-          writeClipChunk(view, 0, { clipId: chunk.clipId, frameOffset: chunk.frameOffset, frames: chunk.frames, reserved: 0 });
-          new Uint8Array(view.buffer, CLIP_CHUNK_FIXED_END, blocks.byteLength).set(new Uint8Array(blocks.buffer, blocks.byteOffset, blocks.byteLength));
-        });
-        continue;
-      }
-      const samples = chunk.frames * slot.channels;
-      // Word aligned (api-and-models 4.1): an odd int16 sample count is padded with two zero bytes.
-      const total = CLIP_CHUNK_FIXED_END + ((chunk.bytes + 3) & ~3);
-      // The worker's interleaved int16, already cut at the chunk boundaries `enqueuePiece` planned.
-      const data = slot.parts?.get(chunk.frameOffset);
-      if (!data) continue;
-      slot.parts!.delete(chunk.frameOffset);
-      post(total, (view) => {
-        envelope(view, Kind.CLIP_CHUNK, total);
-        writeClipChunk(view, 0, { clipId: chunk.clipId, frameOffset: chunk.frameOffset, frames: chunk.frames, reserved: 0 });
-        if (format === ClipFormat.F32) i16ToF32(data, new Float32Array(view.buffer, CLIP_CHUNK_FIXED_END, samples));
-        else new Int16Array(view.buffer, CLIP_CHUNK_FIXED_END, samples).set(data);
-      });
-    }
-    if (pacer.pending > 0) schedulePump();
-  };
-  const schedulePump = (): void => {
-    if (pumping) return;
-    pumping = true;
-    nextQuantum(pump);
   };
 
   /** What a load hands `beginCopy`: the worker's interleaved int16 pieces in order. */
@@ -514,7 +303,7 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
     slot.channels = channels;
     slot.sampleRate = sampleRate;
     slot.format = clipFormat;
-    slot.bytes = clipFormat === ClipFormat.AdpcmIma ? adpcmBytes(frames, channels) : frames * channels * bytesPerSample;
+    slot.bytes = clipChunkBytes(clipFormat, channels, frames);
     if (frames === 0 || channels === 0) {
       fail(slot, "decode", "empty clip");
       return false;
@@ -525,60 +314,24 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
     }
     slot.state = "copying";
     slot.begun = true;
-    post(CLIP_BEGIN_FIXED_END, (view) => {
-      envelope(view, Kind.CLIP_BEGIN, CLIP_BEGIN_FIXED_END);
-      writeClipBegin(view, 0, { clipId: idOf(slot), frames, channels, sampleRate, format: clipFormat });
-    });
+    wire.begin(idOf(slot), { frames, channels, sampleRate, format: clipFormat });
     return true;
   };
 
-  /**
-   * ADR 0351 A4: queues whole IMA ADPCM blocks (`words`, int16 words, starting at frame `offset`, a block start) as paced
-   * chunks of a format 6 clip: whole blocks within the per-quantum copy budget, the last chunk ending at the clip's frames.
-   * Returns the frames the blocks cover.
-   */
-  const enqueueAdpcm = (slot: Slot, words: Int16Array, offset: number): number => {
-    const blockWords = (slot.channels * ADPCM_CHANNEL_BYTES) / 2;
-    const blocks = Math.floor(words.length / blockWords);
-    const perChunk = Math.max(1, Math.floor(CLIP_BYTES_PER_QUANTUM / (blockWords * 2)));
-    const parts = (slot.parts ??= new Map());
-    const plan: { frameOffset: number; frames: number }[] = [];
-    for (let b = 0; b < blocks; b += perChunk) {
-      const n = Math.min(perChunk, blocks - b);
-      const frameOffset = offset + b * ADPCM_BLOCK_FRAMES;
-      const frames = Math.min(n * ADPCM_BLOCK_FRAMES, slot.frames - frameOffset);
-      if (frames <= 0) break;
-      plan.push({ frameOffset, frames });
-      parts.set(frameOffset, words.subarray(b * blockWords, (b + n) * blockWords));
-    }
-    // The pacer budgets by bytes per frame: a block's bytes over its frames.
-    pacer.enqueue(idOf(slot), plan, slot.channels, ADPCM_CHANNEL_BYTES / ADPCM_BLOCK_FRAMES);
-    schedulePump();
-    return Math.min(blocks * ADPCM_BLOCK_FRAMES, Math.max(0, slot.frames - offset));
-  };
+  /** Format 6 blocks of `slot` from frame `offset` as paced chunks; the frames they cover. */
+  const enqueueAdpcm = (slot: Slot, words: Int16Array, offset: number): number => uploader.enqueueAdpcm(idOf(slot), slot.channels, words, offset, slot.frames);
 
   /** Takes back a CLIP_BEGIN whose decode failed or must start over: the core drops the partial clip. */
   const retract = (slot: Slot): void => {
     if (!slot.begun) return;
     const id = idOf(slot);
-    pacer.cancel(id);
-    slot.parts = null;
+    uploader.cancel(id);
     slot.begun = false;
-    post(CLIP_UNLOAD_FIXED_END, (view) => {
-      envelope(view, Kind.CLIP_UNLOAD, CLIP_UNLOAD_FIXED_END);
-      writeClipUnload(view, 0, { clipId: id });
-    });
+    wire.unload(id);
   };
 
   /** Queues one decoded piece (interleaved int16 starting at frame `offset`) as paced chunks of the clip. */
-  const enqueuePiece = (slot: Slot, pcm: Int16Array, offset: number): void => {
-    const channels = slot.channels;
-    const parts = (slot.parts ??= new Map());
-    const plan = planChunks(pcm.length / channels, channels, bytesPerSample).map((c) => ({ frameOffset: offset + c.frameOffset, frames: c.frames }));
-    for (const c of plan) parts.set(c.frameOffset, pcm.subarray((c.frameOffset - offset) * channels, (c.frameOffset - offset + c.frames) * channels));
-    pacer.enqueue(idOf(slot), plan, channels, bytesPerSample);
-    schedulePump();
-  };
+  const enqueuePiece = (slot: Slot, pcm: Int16Array, offset: number): void => uploader.enqueuePcm(idOf(slot), slot.channels, pcm, offset);
 
   /**
    * The worker path. `early`: when the container states the clip's length, CLIP_BEGIN goes out at once and each chunk
@@ -629,22 +382,14 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
             fail(slot, "refusedSpan", `a span clip is at most ${MAX_SPAN_SECONDS} s`);
             return;
           }
-          if (info.channels > 2) {
-            const checked = checkAmbisonic(slot.path, info.channels, ambisonic);
-            if ("error" in checked) {
-              fail(slot, "decode", checked.error); // nothing was begun yet; fail() also aborts this decode
-              return;
-            }
-            // B5 (§2.4): a clip over 5 s that the sidecar doesn't ask to stream isn't decoded into memory: the backend restarts its voices as streams.
-            if (!span && info.frames > 0 && info.rate > 0 && info.frames / info.rate > AMBISONIC_STREAM_OVER_SECONDS) {
-              longAmbisonic.add(normalizeAssetPath(slot.path));
-              fail(slot, "streamInstead", "longer than 5 s; streamed instead");
-              return;
-            }
-            // B2: fold the FuMa headroom scale back into the clip's volume (ambisonicImportGain).
-            if (info.importGain !== undefined) importGains.set(normalizeAssetPath(slot.path), info.importGain);
-            else importGains.delete(normalizeAssetPath(slot.path));
-          } else if (ambisonic) warnOnce(`${slot.path}#ambisonic`, `audio: "${slot.path}" has an ambisonic import setting but ${info.channels} channel${info.channels === 1 ? "" : "s"}; ignored (ADR 0162)`);
+          // ADR 0162 §2.4: a multichannel clip must be ambisonic; B5, a long one streams instead (nothing was begun yet:
+          // fail() also aborts this decode); B2, its FuMa import gain is noted.
+          const verdict = admitAmbisonic(slot.path, info, ambisonic, !span);
+          if (verdict && "fail" in verdict) {
+            fail(slot, verdict.fail, verdict.detail);
+            return;
+          }
+          if (verdict) warnOnce(`${slot.path}#ambisonic`, verdict.warn);
           if (span || !early || stale() || !info.lengthKnown || info.frames <= 0) return;
           if (startClip(slot, info.frames, info.channels, info.rate)) streamedFrames = info.frames;
           else controller.abort(); // failed past the ceiling
@@ -747,7 +492,6 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
     }
     if (!startClip(slot, loaded.frames, loaded.channels, loaded.sampleRate)) return;
     let offset = 0;
-
     for (const piece of loaded.pieces) {
       enqueuePiece(slot, piece, offset);
       offset += piece.length / loaded.channels;
@@ -778,7 +522,6 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
       unloadScheduled: false,
       loads: 0,
       dead: false,
-      parts: null,
       abort: null,
       listeners: new Set(),
     };
@@ -795,15 +538,9 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
     }
     const id = idOf(slot);
     slot.dead = true;
-    slot.parts = null;
     slot.abort?.abort(); // a worker decode in flight stops at its next chunk
-    pacer.cancel(id);
-    if (slot.begun) {
-      post(CLIP_UNLOAD_FIXED_END, (view) => {
-        envelope(view, Kind.CLIP_UNLOAD, CLIP_UNLOAD_FIXED_END);
-        writeClipUnload(view, 0, { clipId: id });
-      });
-    }
+    uploader.cancel(id);
+    if (slot.begun) wire.unload(id);
     // The encoded bytes stay while another clip of the same file (a sibling span) is still loaded.
     let sibling = false;
     for (const other of byId.values()) if (other !== slot && other.path === slot.path) sibling = true;
@@ -866,52 +603,34 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
       }
     },
     release(id) {
-      const res = reserved.get(id);
-      if (res) {
-        reserved.delete(id);
-        pacer.cancel(id);
-        if (res.begun) {
-          post(CLIP_UNLOAD_FIXED_END, (view) => {
-            envelope(view, Kind.CLIP_UNLOAD, CLIP_UNLOAD_FIXED_END);
-            writeClipUnload(view, 0, { clipId: id });
-          });
-        }
-        return;
-      }
+      if (reserved.release(id)) return;
       const slot = byId.get(id);
       if (!slot || slot.refs === 0) return;
       slot.refs--;
       maybeUnload(slot);
     },
     state(id) {
-      const res = reserved.get(id);
-      if (res) return res.state;
+      const res = reserved.state(id);
+      if (res) return res;
       const slot = byId.get(id);
       // As `infoOf(slot).state`, without the object (the play path asks per voice, M2 F1).
       return slot ? (slot.unloadScheduled ? "unloading" : slot.state) : "idle";
     },
     sampleRate(id) {
-      const res = reserved.get(id);
-      if (res) return reservedInfo(res).sampleRate;
+      const res = reserved.info(id);
+      if (res) return res.sampleRate;
       const slot = byId.get(id);
       return slot ? slot.sampleRate : null;
     },
     info(id) {
-      const res = reserved.get(id);
-      if (res) return reservedInfo(res);
+      const res = reserved.info(id);
+      if (res) return res;
       const slot = byId.get(id);
       return slot ? infoOf(slot) : null;
     },
     onResident(id, listener) {
-      const res = reserved.get(id);
-      if (res) {
-        if (res.state === "ready") {
-          listener(reservedInfo(res));
-          return () => {};
-        }
-        res.listeners.add(listener);
-        return () => void res.listeners.delete(listener);
-      }
+      const off = reserved.onResident(id, listener);
+      if (off) return off;
       const slot = byId.get(id);
       if (!slot) return () => {};
       if (slot.state === "ready" || slot.state === "failed") {
@@ -927,26 +646,7 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
       }
     },
     applyClipEvent(id, code) {
-      const res = reserved.get(id);
-      if (res) {
-        if ((code === ClipEvent.HrtfReady || code === ClipEvent.Resident) && res.state === "copying") {
-          res.state = "ready";
-          const info = reservedInfo(res);
-          const listeners = [...res.listeners];
-          res.listeners.clear();
-          for (const l of listeners) {
-            try {
-              l(info);
-            } catch (err) {
-              console.error("[myco] clip listener failed:", err);
-            }
-          }
-        } else if (code === ClipEvent.RefusedCeiling || code === ClipEvent.RefusedGrow) {
-          res.state = "failed";
-          warn("audio: the HRIR table was refused by the core");
-        }
-        return;
-      }
+      if (reserved.applyClipEvent(id, code)) return;
       const slot = byId.get(id);
       if (!slot || slot.dead) return;
       if (code === ClipEvent.Resident) {
@@ -956,53 +656,14 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
       } else if (code === ClipEvent.RefusedCeiling) fail(slot, "refusedCeiling", "the core refused it: over the clip memory ceiling");
       else if (code === ClipEvent.RefusedGrow) fail(slot, "refusedGrow", "the core could not grow its clip memory");
     },
-    acquireReserved(id, data) {
-      checkReserved(id, data);
-      if (reserved.has(id)) return;
-      const res: ReservedSlot = { id, state: "copying", data, samples: data.bytes.byteLength / reservedWordBytes(data.format), begun: false, updates: 0, held: false, listeners: new Set() };
-      reserved.set(id, res);
-      beginReserved(res);
+    acquireReserved(id, data: ReservedClipData) {
+      reserved.acquire(id, data);
     },
     updateReserved(id, next) {
-      const res = reserved.get(id);
-      if (!res) return;
-      const token = ++res.updates;
-      res.held = true;
-      pacer.cancel(id);
-      const current = () => reserved.get(id) === res && res.updates === token;
-      next.then(
-        (data) => {
-          if (!current()) return;
-          res.held = false;
-          try {
-            checkReserved(id, data);
-          } catch {
-            res.state = "failed";
-            return;
-          }
-          res.data = data;
-          res.samples = data.bytes.byteLength / reservedWordBytes(data.format);
-          // The resend came while it was pending (the core has nothing for it): send it now. Otherwise the resend will.
-          if (!res.begun) {
-            res.state = "copying";
-            beginReserved(res);
-          }
-        },
-        () => {
-          if (!current()) return;
-          res.held = false;
-          res.state = "failed";
-        },
-      );
+      reserved.update(id, next);
     },
     resend(order) {
-      for (const res of reserved.values()) {
-        if (!res.begun || res.state === "failed") continue;
-        pacer.cancel(res.id);
-        res.state = "copying";
-        if (res.held) res.begun = false; // stale: the new core gets the pending blob when it lands
-        else beginReserved(res);
-      }
+      reserved.resend();
       const slots: Slot[] = [];
       const seen = new Set<Slot>();
       const add = (slot: Slot | undefined): void => {
@@ -1013,8 +674,7 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
       for (const id of order) add(byId.get(id));
       for (const slot of byId.values()) add(slot);
       const jobs = slots.map((slot) => {
-        pacer.cancel(idOf(slot));
-        slot.parts = null;
+        uploader.cancel(idOf(slot));
         slot.abort?.abort(); // an upload still decoding on the worker starts over
         slot.begun = false;
         const token = ++slot.loads;
@@ -1030,7 +690,7 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
     },
     residentIds() {
       const ids: number[] = [];
-      for (const res of reserved.values()) if (res.state === "ready") ids.push(res.id);
+      reserved.readyIds(ids);
       for (const slot of byId.values()) if (slot.state === "ready") ids.push(idOf(slot));
       return ids;
     },

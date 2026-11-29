@@ -185,7 +185,7 @@ export function ParticleGraphEditor(props: { project: EditorProject; path: strin
   const remeasure = () => {
     const vp = viewport.current;
     if (!vp) return;
-    const m = measureCanvas(vp, canvas.viewRef.current.zoom);
+    const m = measureCanvas(vp);
     if (sameMeasure(m, measuredRef.current)) return;
     measuredRef.current = m;
     setMeasured(m);
@@ -202,9 +202,8 @@ export function ParticleGraphEditor(props: { project: EditorProject; path: strin
   // The first view of an effect this session fits it as measured.
   useEffect(() => {
     if (framed.has(path) || measured.size === 0) return;
-    framed.add(path);
-    frameAll();
-  }, [measured]);
+    if (frameAll()) framed.add(path);
+  }, [measured, paneSize]);
 
   // --- editing ---------------------------------------------------------------------------------------
 

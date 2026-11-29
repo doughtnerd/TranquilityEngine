@@ -67,8 +67,11 @@ function StateView(props: { id: string; label: string; at: Point; kind: "state" 
   );
 }
 
-/** The arrow and priority label of one transition, between two boxes' centres (offset sideways when both ways are wired). */
-function Arrow(props: { a: Point; b: Point; offset: number; label: string; selected: boolean; problem: "error" | "warning" | null; onClick(): void; self: boolean; live?: LiveTransition; fading?: boolean }) {
+/**
+ * The arrow and priority label of one transition, between two boxes' centres (offset sideways when both ways are wired).
+ * Priorities count within each state, so the badge's accessible name also says where it goes: `name` ("Idle → Move").
+ */
+function Arrow(props: { a: Point; b: Point; offset: number; label: string; name: string;selected: boolean; problem: "error" | "warning" | null; onClick(): void; self: boolean; live?: LiveTransition; fading?: boolean }) {
   const { a, b } = props;
   const liveClass = `${props.live ? ` live-${props.live.blocker}` : ""}${props.fading ? " live-fading" : ""}`;
   const why = props.live ? <title>{`Transition ${props.label}: ${props.live.why}`}</title> : props.fading ? <title>{`Transition ${props.label} is in progress.`}</title> : null;
@@ -78,7 +81,7 @@ function Arrow(props: { a: Point; b: Point; offset: number; label: string; selec
       <g class={`ag-arrow${props.selected ? " selected" : ""}${liveClass}`}>
         {why}
         <path class="ag-arrow-line" d={`M ${x - 20} ${y} C ${x - 30} ${y - 40}, ${x + 30} ${y - 40}, ${x + 20} ${y}`} markerEnd="url(#ag-arrowhead)" />
-        <g class={`ag-priority-badge${props.problem ? ` ${props.problem}` : ""}`} onClick={props.onClick} role="button" aria-label={`Transition ${props.label}`}>
+        <g class={`ag-priority-badge${props.problem ? ` ${props.problem}` : ""}`} onClick={props.onClick} role="button" aria-label={`Transition ${props.label}: ${props.name}`}>
           <circle cx={x} cy={y - 30} r={9} /><text x={x} y={y - 26}>{props.label}</text>
         </g>
       </g>
@@ -97,7 +100,7 @@ function Arrow(props: { a: Point; b: Point; offset: number; label: string; selec
     <g class={`ag-arrow${props.selected ? " selected" : ""}${liveClass}`}>
       {why}
       <line class="ag-arrow-line" x1={p0.x} y1={p0.y} x2={end.x} y2={end.y} markerEnd="url(#ag-arrowhead)" />
-      <g class={`ag-priority-badge${props.problem ? ` ${props.problem}` : ""}`} onClick={props.onClick} role="button" aria-label={`Transition ${props.label}`}>
+      <g class={`ag-priority-badge${props.problem ? ` ${props.problem}` : ""}`} onClick={props.onClick} role="button" aria-label={`Transition ${props.label}: ${props.name}`}>
         <circle cx={mid.x} cy={mid.y} r={9} /><text x={mid.x} y={mid.y + 4}>{props.label}</text>
       </g>
     </g>
@@ -246,7 +249,7 @@ export function MachineCanvas(props: MachineCanvasProps) {
             const ps = props.problems.byTransition.get(transitionKey(machine, a.ref));
             const selected = props.transition?.from === a.ref.from && props.transition?.index === a.ref.index;
             const fading = liveMachine?.active?.from === a.ref.from && liveMachine?.active?.index === a.ref.index;
-            return <Arrow key={`${key}#${a.ref.index}#${a.ref.from ?? "@"}`} a={pa} b={pb} offset={offset} self={a.from === a.to} label={priorityLabel(a.ref)} selected={selected} problem={worst(ps)}
+            return <Arrow key={`${key}#${a.ref.index}#${a.ref.from ?? "@"}`} a={pa} b={pb} offset={offset} self={a.from === a.to} label={priorityLabel(a.ref)} name={`${a.ref.from ?? "Any State"} → ${a.to}`} selected={selected} problem={worst(ps)}
               live={overlay?.transitions.get(transitionKey(machine, a.ref))} fading={fading}
               onClick={() => { props.onTransition(a.ref); props.onSelection(a.ref.from ? new Set([a.ref.from]) : new Set()); }} />;
           })}

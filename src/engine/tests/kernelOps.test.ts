@@ -4,7 +4,7 @@
 // random arguments of every width, and they must agree. A KSL that doesn't type check (a `.xyz` on a vec2)
 // fails here too.
 import { describe, expect, it } from "vitest";
-import { ATTR, KERNEL_FLOATS, LOCAL_WIDTH, resultWidth, type AttrName, type KExpr, type KLocal, type KOp } from "../scene/particleKernel";
+import { ATTR, KERNEL_FLOATS, LOCAL_WIDTH, resultWidth, type AttrName, type KExpr, type KLocal, type KOp } from "../scene/particleKernelProgram";
 import { KERNEL_MATH_SHADER } from "../render/particles/gpu/kernelMath";
 import { fitKsl, KERNEL_OPS, KERNEL_OPS_KSL, setJs, setKsl, VEC, type OpExpr, type SetStmt, type ValueFn } from "../render/particles/gpu/kernelOps";
 import { KERNEL_GLOBALS_KSL, type StepFrame } from "../render/particles/gpu/kernelSteps";

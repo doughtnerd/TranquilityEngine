@@ -1,4 +1,5 @@
 import { HDRFiltering } from "@babylonjs/core/Materials/Textures/Filtering/hdrFiltering.js";
+import { CubeMapToSphericalPolynomialTools } from "@babylonjs/core/Misc/HighDynamicRange/cubemapToSphericalPolynomial.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 
 /**
@@ -21,4 +22,28 @@ if (!(original as { guarded?: boolean }).guarded) {
   };
   (guarded as { guarded?: boolean }).guarded = true;
   HDRFiltering.prototype.prefilter = guarded;
+}
+
+/**
+ * A cube's diffuse light is the same story: Babylon reads the faces back and stores the result on
+ * `texture._texture` from a floating promise, which throws ("setting '_sphericalPolynomial'") when the cube was
+ * disposed meanwhile (a sky preview made again while its bake is read back). Nobody wants that result: leave the
+ * promise pending, for the collector.
+ */
+const convert = CubeMapToSphericalPolynomialTools.ConvertCubeMapTextureToSphericalPolynomial;
+if (!(convert as { guarded?: boolean }).guarded) {
+  const guarded = function (texture: BaseTexture): ReturnType<typeof convert> {
+    const read = convert.call(CubeMapToSphericalPolynomialTools, texture);
+    return (
+      read &&
+      new Promise((resolve, reject) => {
+        read.then(
+          (p) => texture.getInternalTexture() && resolve(p),
+          (err: unknown) => texture.getInternalTexture() && reject(err),
+        );
+      })
+    );
+  };
+  (guarded as { guarded?: boolean }).guarded = true;
+  CubeMapToSphericalPolynomialTools.ConvertCubeMapTextureToSphericalPolynomial = guarded;
 }

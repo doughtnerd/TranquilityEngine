@@ -11,7 +11,8 @@
  */
 import { blockDef } from "./particleBlocks";
 import type { GraphBlock, GraphInputValue, GraphProblem, ParticleGraph, ParticleGraphSystem, SimulationChoice } from "./particleGraph";
-import { compileParticleKernels, type KernelProgram } from "./particleKernel";
+import { compileParticleKernels } from "./particleKernel";
+import { type KernelProgram } from "./particleKernelProgram";
 import { compileUniform, nodeDef, portRate, type EvalContext, type NodeValue } from "./particleNodes";
 import { type ParticleBurst, type ParticleEmission, type ParticleNumber } from "./particles";
 

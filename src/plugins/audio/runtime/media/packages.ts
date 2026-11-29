@@ -1,64 +1,64 @@
 /**
  * Audio packages at runtime (ADR 0351 §7, §9; A5): `Audio.package(name)` handles, reference-counted loads and unloads, the
- * clips they hold (reference-counted across packages), the strict rule, preload packages and the `PKG` capture events.
+ * strict rule, preload packages and the `PKG` capture events. ADR 0535 composes it from focused parts:
  *
- * **Where packages come from.** In a build, the media table (`mediaTable.ts`): each package's `.mycopak` URL and size,
- * and which sounds each holds. Without one (editor Play, the dev server) `audio.json`'s `packages` over the project's
- * sources: a package holds the files its includes name (a path, or a glob matched against the sound's own path) and the
- * dependencies of its exact includes (`packageContents`, `audioDependencies`); loading it makes its sounds playable from
- * their project files, so a missing load shows before export (ADR 0351 §7 "The editor's Play ... enforce the same rule").
+ * - `packageDefinitions.ts` — which packages there are and what each holds (a build's media table, or `audio.json` over
+ *   the sources by the export's own `packageContents` rule), their language part units.
+ * - `packageClips.ts` — the clips loaded packages hold (reference-counted across packages), their voices, the unload's
+ *   stop and `finish`, and when a decoder package may leave the decoder.
+ * - `packageFetch.ts` — a package file fetched with progress.
+ *
+ * This module keeps each unit's lifecycle (references, loads, failures, release), the language switch, the handles,
+ * the Worlds' references and the play rules (`mediaRefusal`, `mediaSource`, `mediaPlay`).
  *
  * **Loading** (W12). A build's package is fetched with progress and its TOC read (`readAudioPack`). On a backend with
  * packages (`AudioBackend.packs`: the core) the bytes go to its decoder worker (`loadPack`, with the package URL to fetch
  * again if the worker restarts), and the runtime answers which loaded package holds a path (`core/packMedia.ts`), so the
- * clip registry and the stream manager read entries from the worker, never fetching. Every `decode` entry and every
- * ADPCM `compressed` one is then committed to the clip arena (`holdClip`), and the package is `loaded` once all of them
- * are resident: `progress` follows the fetch, then the commits, and `memoryBytes` is the arena those clips take plus the
- * `compressed` Vorbis/Opus bytes the worker holds. A `stream` entry's media stays loose (its `url`); its prefetch head
- * (16-bit PCM in the package) is committed as a span clip, so a play starts on it at once and hands over to the stream
- * ring (the core's head hand-over). Over a backend without packages (the Babylon fallback) each entry's bytes become an
- * in-memory URL the backend loads the clip from, and `memoryBytes` is the TOC's estimate.
+ * clip registry and the stream manager read entries from the worker, never fetching. Every entry living in the clip arena
+ * (`inClipArena`) is then committed to it (`holdClip`), and the package is `loaded` once all of them are resident:
+ * `progress` follows the fetch, then the commits, and `memoryBytes` is the arena those clips take plus the `compressed`
+ * Vorbis/Opus bytes the worker holds. A `stream` entry's media stays loose (its `url`); its prefetch head (16-bit PCM in
+ * the package) is committed as a span clip, so a play starts on it at once and hands over to the stream ring (the core's
+ * head hand-over). Over a backend without packages (the Babylon fallback) each entry's bytes become an in-memory URL the
+ * backend loads the clip from, and `memoryBytes` is the TOC's estimate (`packEntryMemoryBytes`). Over the sources a
+ * package holds its sounds' project files: loading it makes them playable, so a missing load shows before export.
  *
  * **Ownership.** Every reference has an owner and a World: a script's `load()` is owned by the World it runs in (the
  * active one), an `AudioPackageLoader` by itself, a scene's preparation and the preload packages by its World. A World
  * torn down (Play stop, `destroyWorld`) drops the references it owned; the audio session's release (ADR 0218) drops all.
  *
  * **Unloading** the last reference stops the voices of every clip no other loaded package holds with a 50 ms fade
- * (`finish: true` lets them end first) and frees the clip (its arena hold, or its in-memory URL). The package leaves the
- * decoder worker (`releasePack`) once its finishing voices have ended (at once otherwise: a fading voice plays from the
- * arena or from its stream's own copy).
+ * (`finish: true` lets them end first) and frees the clip. The package leaves the decoder worker (`releasePack`) once its
+ * finishing voices have ended (at once otherwise: a fading voice plays from the arena or from its stream's own copy).
  *
  * **Language parts** (ADR 0354 §6, L3). A build's package whose contents reach localised files has a base part (its
  * `url`) and one part per shipped language (`languages`, `<name>.<code>.mycopak`); the media table gives each localised
- * sound its `language` part(s). Internally each part is a unit of its own (`<name>|<code>`: `|` can't be in a package
- * name) with its own load, clips and decoder package, held by the package while it has references. `load()` loads the
- * base and the part of the package language (its chain's first language with a part), and the handle's state, progress,
- * `bytes` and `memoryBytes` cover both. The package language is the voice language a text language follows (0357 §2)
- * until the audio language switch sets it with `switchPackageLanguage`, which loads every loaded package's new part,
- * then unloads the old ones. Strict packaging applies per part: a localised sound whose part isn't loaded is refused
- * with `notLoaded`.
+ * sound its `language` part(s). Internally each part is a unit of its own (`partKey`) with its own load, clips and decoder
+ * package, held by the package while it has references. `load()` loads the base and the part of the package language
+ * (its chain's first language with a part), and the handle's state, progress, `bytes` and `memoryBytes` cover both. The
+ * package language is the voice language a text language follows (0357 §2) until the audio language switch sets it with
+ * `switchPackageLanguage`, which loads every loaded package's new part, then unloads the old ones. Strict packaging
+ * applies per part: a localised sound whose part isn't loaded is refused with `notLoaded`.
  */
 import { World } from "../../../../engine/core/World";
 import { isPlaylistPath, parsePlaylistBody } from "../../../../engine/audio/playlist/format";
 import { referencedPaths } from "../../../../engine/audio/playlist/references";
-import { defaultEncodingConfig } from "../../../../engine/audio/encoding/format";
 import { resolveEncoding } from "../../../../engine/audio/encoding/resolve";
 import type { EncodingConfig, LoadMode } from "../../../../engine/audio/encoding/types";
 import { readAudioPack, type PackEntry } from "../../../../engine/audio/packaging/format";
-import { audioDependencies, defaultPackagingOptions, shipsOn, type PackageDef, type PackagingOptions } from "../../../../engine/audio/packaging/definitions";
-import { compileGlob, hasWildcard } from "../../../../engine/audio/encoding/pathGlob";
-import { parseAudioProject } from "../../../../engine/audio/project/format";
-import { AUDIO_PROJECT_FILE } from "../../../../engine/audio/project/types";
-import { Assets, fetchAssetBytes } from "../../../../engine/scene/Assets";
+import { packEntryMemoryBytes } from "../../../../engine/audio/packaging/memory";
+import { Assets } from "../../../../engine/scene/Assets";
 import { audioBackend, hasAudioBackend, isPendingCoreBackend, onAudioBackendAttached, type AudioBackend, type AudioPacks, type AudioVoice, type PackClipHold, type PlayRequest } from "../backend";
-import { setPackedSounds, streamsFromPack, type PackedSound } from "../core/packMedia";
+import { inClipArena, setPackedSounds, streamsFromPack } from "../core/packMedia";
 import { warnOnce } from "../core/handle";
 import { onAudioSessionReleased } from "../audioSession";
 import { taps } from "../mix/profileTaps";
 import { NULL_PROFILE_SINK, type ProfilePackageEvent } from "../mix/profileSink";
-import { buildUrl, entryPackages, installedAudio, mediaEntry } from "./mediaTable";
-import { fallbackChain } from "../../../../engine/localisation/languages";
-import { audioLanguage, projectLanguages } from "../localisation/languageState";
+import { buildUrl, installedAudio, mediaEntry } from "./mediaTable";
+import { audioLanguage } from "../localisation/languageState";
+import { definitions, forgetDefinitions, holdersOf, isPartKey, packageOfUnit, partCodeFor, partKey, unitInMessage, unitLabel, type Definition } from "./packageDefinitions";
+import { objectUrlOf, PackageClips, releaseDecoderPack, revokeUrl, type DecoderPack } from "./packageClips";
+import { fetchPackage, ownBuffer } from "./packageFetch";
 
 /** ADR 0351 §9: a package of sounds a game loads and unloads (`Audio.package(name)`). */
 export interface AudioPackage {
@@ -91,137 +91,63 @@ export interface AudioPackageDebug {
   readonly preload: boolean;
 }
 
-/** The fade a package unload stops its voices with, seconds (ADR 0351 §9). */
-export const PACKAGE_UNLOAD_FADE = 0.05;
+// --- state ------------------------------------------------------------------------------------------------------------
 
-// --- definitions ------------------------------------------------------------------------------------------------------
+interface Ref {
+  readonly owner: object;
+  readonly world: World | null;
+}
 
-interface Definition {
+/** One unit's lifecycle: a package's base, or one of its language parts. */
+interface Pkg {
   readonly name: string;
-  readonly preload: boolean;
-  /** A build's package file URL; null over the sources. */
-  readonly url: string | null;
-  readonly bytes: number;
-  /** Over the sources: whether the package holds the sound at `path`. A build answers from its media table. */
-  holds(path: string): boolean;
-  /** ADR 0354 §6: a build package's language parts (code → file), or null without. */
-  readonly parts: Readonly<Record<string, { readonly url: string; readonly bytes: number }>> | null;
+  state: AudioPackage["state"];
+  progress: number;
+  /** Over a backend without packages: the TOC's estimate (a package in the decoder sums its clips, `memoryOf`). */
+  memoryBytes: number;
+  refs: Ref[];
+  loading: Promise<void> | null;
+  /** Bumped by every unload and failure, so a load that finishes afterwards is dropped. */
+  generation: number;
+  /** The sounds it holds while loaded. */
+  paths: string[];
+  /** W12: its decoder package while it is held there. */
+  pack: DecoderPack | null;
 }
 
-interface Definitions {
-  readonly list: readonly Definition[];
-  readonly byName: ReadonlyMap<string, Definition>;
-  /** Every loadable unit by key: each package's base (its name) and its language parts (`partKey`). */
-  readonly units: ReadonlyMap<string, Definition>;
-  readonly packaging: PackagingOptions;
-  readonly config: EncodingConfig;
-  /** From a build's media table (packaged bytes in `.mycopak` files), or over the sources. */
-  readonly built: boolean;
-}
-
-/** `audio.json` as the runtime reads it (the same object until the file changes). */
-let parsedFrom: { raw: unknown; platform: string; installed: unknown; defs: Definitions } | null = null;
-
-function audioJson(): unknown {
-  try {
-    return Assets.has(AUDIO_PROJECT_FILE) ? Assets.get(AUDIO_PROJECT_FILE) : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** Over the sources: what `def` holds, without a file list (see the header). */
-function sourceHolds(def: PackageDef): (path: string) => boolean {
-  const deps = audioDependencies((p) => {
+const pkgs = new Map<string, Pkg>();
+const clips = new PackageClips({
+  invalidateCached(path) {
+    if (!hasAudioBackend()) return;
     try {
-      return Assets.has(p) ? Assets.get(p) : undefined;
+      audioBackend().clipCache?.invalidateClip(path);
     } catch {
-      return undefined;
+      // a backend going away
     }
-  });
-  const exact = def.include.filter((i) => !hasWildcard(i)).map((i) => i.replace(/^\/+/, ""));
-  const globs = def.include.filter(hasWildcard).map(compileGlob);
-  let closure: Set<string> | null = null;
-  return (path) => {
-    if (!closure) {
-      // The exact includes and their dependencies, transitively (as `packageContents`, over what `Assets` has).
-      const found = new Set(exact.filter((p) => Assets.has(p)));
-      const queue = [...found];
-      while (queue.length) for (const d of deps(queue.pop()!)) if (!found.has(d) && Assets.has(d)) (found.add(d), queue.push(d));
-      closure = found;
-    }
-    return closure.has(path) || globs.some((g) => g.matches(path));
-  };
+  },
+});
+/** W12: the decoder ids handed out (one per load, never reused in a session). */
+let nextPackId = 0;
+
+function pkgOf(name: string): Pkg {
+  let p = pkgs.get(name);
+  if (!p) pkgs.set(name, (p = { name, state: "unloaded", progress: 0, memoryBytes: 0, refs: [], loading: null, generation: 0, paths: [], pack: null }));
+  return p;
 }
 
-function definitions(): Definitions {
-  const raw = audioJson();
-  const installed = installedAudio();
-  const platform = Assets.platform;
-  if (parsedFrom && parsedFrom.raw === raw && parsedFrom.platform === platform && parsedFrom.installed === installed) return parsedFrom.defs;
-  const project = raw === undefined ? null : parseAudioProject(raw).project;
-  const packaging = project?.packaging ?? defaultPackagingOptions();
-  const config = project?.encoding ?? defaultEncodingConfig();
-  let list: Definition[];
-  if (installed) {
-    const media = installed.audio.media;
-    const holders = new Map<string, Set<string>>();
-    for (const [path, entry] of Object.entries(media)) for (const name of entryPackages(entry)) (holders.get(name) ?? holders.set(name, new Set()).get(name)!).add(path);
-    list = installed.audio.packages.map((p) => ({ name: p.name, preload: p.preload, url: p.url, bytes: p.bytes, holds: (path: string) => holders.get(p.name)?.has(path) ?? false, parts: p.languages && Object.keys(p.languages).length ? p.languages : null }));
-  } else {
-    list = (project?.packages ?? []).filter((d) => shipsOn(d, platform)).map((d) => ({ name: d.name, preload: d.preload, url: null, bytes: 0, holds: sourceHolds(d), parts: null }));
-  }
-  const units = new Map<string, Definition>(list.map((d) => [d.name, d]));
-  for (const d of list) {
-    for (const [code, part] of Object.entries(d.parts ?? {})) units.set(partKey(d.name, code), { name: partKey(d.name, code), preload: false, url: part.url, bytes: part.bytes, holds: () => false, parts: null });
-  }
-  const defs: Definitions = { list, byName: new Map(list.map((d) => [d.name, d])), units, packaging, config, built: installed !== null };
-  parsedFrom = { raw, platform, installed, defs };
-  return defs;
+/** The memory package `p` holds while loaded: its clips' arena bytes and the compressed bytes the decoder holds for it. */
+function memoryOf(p: Pkg): number {
+  if (p.state !== "loaded") return 0;
+  return p.pack === null ? p.memoryBytes : clips.memoryOf(p.paths);
 }
 
-/**
- * The units holding the sound at project path `path` (a build's media table, or the definitions over the sources): its
- * packages, or for a localised sound their language parts (`partKey`) that hold it.
- */
-function holdersOf(path: string): readonly string[] {
-  const defs = definitions();
-  if (defs.built) {
-    const entry = mediaEntry(path);
-    if (!entry) return [];
-    const names = entryPackages(entry);
-    const languages = entry.languages ?? (entry.language ? [entry.language] : []);
-    return languages.length ? names.flatMap((n) => languages.map((c) => partKey(n, c))) : names;
-  }
-  return defs.list.filter((d) => d.holds(path)).map((d) => d.name);
-}
+/** The packed sound at a path for the core (`packMedia.ts`): the first holding package still in the decoder. */
+setPackedSounds((path) => clips.packedSound(path, (name, id) => pkgs.get(name)?.pack?.id === id));
 
 // --- language parts (ADR 0354 §6) ---------------------------------------------------------------------------------------
 
-/** A language part's unit key: `|` can't be in a package name (`whyNotPackageName`). */
-function partKey(name: string, code: string): string {
-  return `${name}|${code}`;
-}
-
-/** The package a unit key belongs to. */
-const packageOfUnit = (key: string): string => key.split("|")[0]!;
-
-/** A unit as messages and capture events name it: the package, or its part's file stem (`Dialogue.fr`). */
-const unitLabel = (key: string): string => key.replace("|", ".");
-
 /** The language `switchPackageLanguage` last committed; null: follow `Audio.language`. */
 let packageLanguage: string | null = null;
-
-/** The part of `def` the language `code` loads: its chain's first language with a part, else the first part; null without parts. */
-function partCodeFor(def: Definition, code: string): string | null {
-  if (!def.parts) return null;
-  const codes = Object.keys(def.parts);
-  for (const c of fallbackChain(projectLanguages(), code)) {
-    const hit = codes.find((x) => x.toLowerCase() === c.toLowerCase());
-    if (hit) return hit;
-  }
-  return codes[0] ?? null;
-}
 
 /** The part of `def` loaded now (the package language's), or null without parts. */
 function currentPartCode(def: Definition): string | null {
@@ -249,7 +175,7 @@ const PART_OWNER = {};
 /** Lets go of every part of package `name` but `keep` (`finish`: their voices end first). */
 function releaseParts(name: string, keep: string | null, finish: boolean): void {
   for (const p of [...pkgs.values()]) {
-    if (!p.name.startsWith(`${name}|`) || p.name === keep) continue;
+    if (!isPartKey(p.name) || packageOfUnit(p.name) !== name || p.name === keep) continue;
     if (p.refs.length > 0 || p.state !== "unloaded") release(p, finish);
   }
 }
@@ -297,103 +223,14 @@ export function committedPackageLanguage(): string | null {
   return packageLanguage;
 }
 
-// --- state ------------------------------------------------------------------------------------------------------------
-
-interface Ref {
-  readonly owner: object;
-  readonly world: World | null;
-}
-
-interface Clip {
-  /** Loaded packages holding it. */
-  readonly holders: Set<string>;
-  /** Its bytes as an in-memory URL (a build's entry over a backend without packages), or null. */
-  url: string | null;
-  /** A `stream` entry: its loose media's URL. */
-  streamUrl: string | null;
-  load: LoadMode;
-  /** W12: its TOC record, when a package in the backend's decoder holds it (null otherwise). */
-  entry: PackEntry | null;
-  /** W12: each holding package's decoder id (`AudioPacks.loadPack`). */
-  readonly packs: Map<string, number>;
-  /** W12: its arena hold (a `decode` or ADPCM `compressed` entry, a `stream` entry's head), or null. */
-  hold: PackClipHold | null;
-}
-
-interface Pkg {
-  readonly name: string;
-  state: AudioPackage["state"];
-  progress: number;
-  /** Over a backend without packages: the TOC's estimate (a package in the decoder sums its clips, `memoryOf`). */
-  memoryBytes: number;
-  refs: Ref[];
-  loading: Promise<void> | null;
-  /** Bumped by every unload and failure, so a load that finishes afterwards is dropped. */
-  generation: number;
-  /** The sounds it holds while loaded. */
-  paths: string[];
-  /** W12: its id in the backend's decoder while it is held there, and that backend's packages. */
-  packId: number | null;
-  packHost: AudioPacks | null;
-}
-
-const pkgs = new Map<string, Pkg>();
-const clips = new Map<string, Clip>();
-/** Voices playing each packaged sound, for an unload's stop. */
-const voices = new Map<string, Set<AudioVoice>>();
-/** Clips whose last package went with `finish: true`: freed once their voices end. */
-const finishing = new Set<string>();
-let finishTimer: ReturnType<typeof setTimeout> | null = null;
-/** W12: decoder packages released by an unload with `finish: true`, let go once none of `paths` is finishing. */
-const packReleases: { readonly host: AudioPacks; readonly pack: number; readonly paths: readonly string[] }[] = [];
-/** W12: the decoder ids handed out (one per load, never reused in a session). */
-let nextPackId = 0;
-
-function pkgOf(name: string): Pkg {
-  let p = pkgs.get(name);
-  if (!p) pkgs.set(name, (p = { name, state: "unloaded", progress: 0, memoryBytes: 0, refs: [], loading: null, generation: 0, paths: [], packId: null, packHost: null }));
-  return p;
-}
-
-/** Whether a loaded entry lives in the clip arena: `decode`, ADPCM `compressed`, and a `stream` sound's prefetch head. */
-function arenaResident(e: PackEntry): boolean {
-  if (e.load === "stream") return (e.prefetch?.frames ?? 0) > 0;
-  return e.load === "decode" || e.codec === "adpcm" || e.codec === "pcm";
-}
-
-/** The memory package `p` holds while loaded: its clips' arena bytes and the compressed bytes the decoder holds for it. */
-function memoryOf(p: Pkg): number {
-  if (p.state !== "loaded") return 0;
-  if (p.packId === null) return p.memoryBytes;
-  let total = 0;
-  for (const path of p.paths) {
-    const c = clips.get(path);
-    if (!c?.entry) continue;
-    if (c.hold) total += c.hold.bytes;
-    else if (streamsFromPack({ load: c.entry.load, codec: c.entry.codec })) total += c.entry.bytes;
-  }
-  return total;
-}
-
-/** The packed sound at `path` for the core (`packMedia.ts`): the first holding package still in the decoder. */
-function packedSoundOf(path: string): PackedSound | null {
-  const c = clips.get(path);
-  if (!c?.entry) return null;
-  for (const [name, id] of c.packs) {
-    if (pkgs.get(name)?.packId !== id) continue;
-    const e = c.entry;
-    return { pack: id, load: e.load, codec: e.codec, headFrames: e.prefetch?.frames ?? 0, url: c.streamUrl };
-  }
-  return null;
-}
-setPackedSounds(packedSoundOf);
+// --- the backend's decoder ----------------------------------------------------------------------------------------------
 
 /** W12: the installed backend's packages, once the core has loaded (null for a backend without them, or none). */
 const attachWaiters: ((b: AudioBackend) => void)[] = [];
 onAudioBackendAttached((b) => {
   for (const w of attachWaiters.splice(0)) w(b);
 });
-/** At once when a backend is installed (so a load's fetch starts in the same turn), else once the core has loaded. */
+
 /** Whether the backend is the pending stand-in of a core still loading (what `packHostFor` would wait on). */
 function corePending(): boolean {
   try {
@@ -403,6 +240,7 @@ function corePending(): boolean {
   }
 }
 
+/** At once when a backend is installed (so a load's fetch starts in the same turn), else once the core has loaded. */
 function packHostFor(): AudioPacks | null | Promise<AudioPacks | null> {
   let b: AudioBackend;
   try {
@@ -420,139 +258,7 @@ function emit(name: string, event: ProfilePackageEvent, bytes: number, memoryByt
   if (sink !== NULL_PROFILE_SINK) sink.audioPackage?.(unitLabel(name), event, bytes, memoryBytes);
 }
 
-/** The runtime memory of a package entry (ADR 0351 §3; `load: "compressed"` counts its bytes, as A4 will hold them). */
-function entryMemory(e: PackEntry): number {
-  if (e.prefetch) return e.prefetch.frames * e.channels * 2;
-  if (e.load === "compressed" && e.codec !== "pcm" && e.codec !== "source") return e.bytes;
-  return e.frames * e.channels * 2;
-}
-
-/** Fetches a package file, reporting progress against its expected size. */
-async function fetchPackage(url: string, expected: number, progress: (p: number) => void): Promise<Uint8Array> {
-  if (typeof fetch !== "function" || url.startsWith("file:")) return fetchAssetBytes(url);
-  const res = await fetch(url);
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
-  const total = Number(res.headers?.get?.("content-length")) || expected;
-  if (!res.body || total <= 0) return new Uint8Array(await res.arrayBuffer());
-  const reader = res.body.getReader();
-  const parts: Uint8Array[] = [];
-  let got = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    parts.push(value);
-    got += value.length;
-    progress(Math.min(0.99, got / total));
-  }
-  const out = new Uint8Array(got);
-  let at = 0;
-  for (const p of parts) (out.set(p, at), (at += p.length));
-  return out;
-}
-
-function makeUrl(bytes: Uint8Array): string | null {
-  try {
-    return URL.createObjectURL(new Blob([bytes.slice()]));
-  } catch {
-    return null;
-  }
-}
-
-function revoke(url: string | null): void {
-  if (url) {
-    try {
-      URL.revokeObjectURL(url);
-    } catch {
-      // nothing held
-    }
-  }
-}
-
-/** Takes the clip at `path` into package `name` (with its decoder package id and TOC record when it is in the decoder). */
-function holdClip(name: string, path: string, data: { url: string | null; streamUrl: string | null; load: LoadMode; entry?: PackEntry; packId?: number }): Clip {
-  finishing.delete(path);
-  const c = clips.get(path);
-  if (c) {
-    c.holders.add(name);
-    if (!c.url && data.url) c.url = data.url;
-    else revoke(data.url === c.url ? null : data.url);
-    if (data.packId !== undefined) c.packs.set(name, data.packId);
-    if (!c.entry && data.entry) c.entry = data.entry;
-    if (!c.streamUrl && data.streamUrl) c.streamUrl = data.streamUrl;
-    return c;
-  }
-  const made: Clip = { holders: new Set([name]), url: data.url, streamUrl: data.streamUrl, load: data.load, entry: data.entry ?? null, packs: new Map(data.packId !== undefined ? [[name, data.packId]] : []), hold: null };
-  clips.set(path, made);
-  return made;
-}
-
-/** The live voices of `path` (pruned). */
-function liveVoices(path: string): AudioVoice[] {
-  const set = voices.get(path);
-  if (!set) return [];
-  for (const v of set) {
-    let alive = false;
-    try {
-      alive = v.alive ?? v.playing;
-    } catch {
-      alive = false;
-    }
-    if (!alive) set.delete(v);
-  }
-  if (set.size === 0) voices.delete(path);
-  return set ? [...set] : [];
-}
-
-function freeClip(path: string): void {
-  const c = clips.get(path);
-  clips.delete(path);
-  finishing.delete(path);
-  voices.delete(path);
-  revoke(c?.url ?? null);
-  if (c?.hold) {
-    // W12: the arena hold goes; the clip unloads one frame after its last voice let go too.
-    c.hold.release();
-    c.hold = null;
-    return;
-  }
-  if (hasAudioBackend()) {
-    try {
-      audioBackend().clipCache?.invalidateClip(path);
-    } catch {
-      // a backend going away
-    }
-  }
-}
-
-/** W12: lets go of the decoder packages whose finishing sounds have all ended. */
-function settlePackReleases(): void {
-  for (let i = packReleases.length - 1; i >= 0; i--) {
-    const r = packReleases[i]!;
-    if (r.paths.some((p) => finishing.has(p))) continue;
-    packReleases.splice(i, 1);
-    releasePackSafely(r.host, r.pack);
-  }
-}
-
-function releasePackSafely(host: AudioPacks, pack: number): void {
-  try {
-    host.releasePack(pack);
-  } catch {
-    // a decoder going away
-  }
-}
-
-/** Frees the finishing clips whose voices have ended; polls while some remain. */
-function sweepFinishing(): void {
-  for (const path of [...finishing]) if (liveVoices(path).length === 0) freeClip(path);
-  settlePackReleases();
-  if (finishing.size > 0 && finishTimer === null) {
-    finishTimer = setTimeout(() => {
-      finishTimer = null;
-      sweepFinishing();
-    }, 250);
-  }
-}
+// --- a unit's lifecycle -------------------------------------------------------------------------------------------------
 
 /** Lets go of package `p`'s clips and state (its last reference went, or its load failed). */
 function release(p: Pkg, finish: boolean): void {
@@ -565,46 +271,19 @@ function release(p: Pkg, finish: boolean): void {
   p.memoryBytes = 0;
   p.loading = null;
   p.refs = [];
-  const packId = p.packId;
-  const packHost = p.packHost;
-  p.packId = null;
-  p.packHost = null;
-  for (const path of p.paths) {
-    const c = clips.get(path);
-    if (!c) continue;
-    c.holders.delete(p.name);
-    c.packs.delete(p.name);
-    if (c.holders.size > 0) continue;
-    const live = liveVoices(path);
-    if (finish && live.length > 0) {
-      finishing.add(path);
-      continue;
-    }
-    for (const v of live) {
-      try {
-        v.stop(PACKAGE_UNLOAD_FADE);
-      } catch {
-        // a voice already gone
-      }
-    }
-    freeClip(path);
-  }
-  // W12: the package leaves the decoder once its finishing voices have ended (at once without any).
-  if (packHost && packId !== null) packReleases.push({ host: packHost, pack: packId, paths: p.paths.filter((path) => finishing.has(path)) });
+  const pack = p.pack;
+  p.pack = null;
+  const paths = p.paths;
   p.paths = [];
+  // W12: the package leaves the decoder once its finishing voices have ended (at once without any).
+  clips.letGo(p.name, paths, finish, pack);
   if (was === "loaded" || was === "loading") emit(p.name, "unload", bytes, held);
   // ADR 0354 §6: a package's language parts go with it.
-  if (!p.name.includes("|")) releaseParts(p.name, null, finish);
-  sweepFinishing();
+  if (!isPartKey(p.name)) releaseParts(p.name, null, finish);
 }
 
 /** The share of a package load's `progress` its fetch takes (the arena commits take the rest). */
 const FETCH_SHARE = 0.8;
-
-/** A package's bytes as an ArrayBuffer of their own (transferred to the decoder). */
-function ownBuffer(bytes: Uint8Array): ArrayBuffer {
-  return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.slice().buffer as ArrayBuffer);
-}
 
 /**
  * W12: package `p`'s bytes into the backend's decoder (`host`), its entries registered for the core (`packMedia.ts`),
@@ -613,16 +292,15 @@ function ownBuffer(bytes: Uint8Array): ArrayBuffer {
  */
 async function loadIntoDecoder(p: Pkg, generation: number, host: AudioPacks, entries: readonly PackEntry[], bytes: Uint8Array, refetch: () => Promise<Uint8Array>): Promise<void> {
   const packId = ++nextPackId;
-  p.packId = packId;
-  p.packHost = host;
+  p.pack = { host, id: packId };
   await host.loadPack(packId, ownBuffer(bytes), () => refetch().then(ownBuffer));
   if (p.generation !== generation) return;
   const holds: PackClipHold[] = [];
   for (const e of entries) {
     const media = mediaEntry(e.path);
     const streamUrl = e.load === "stream" && media?.url ? buildUrl(media.url) : null;
-    const c = holdClip(p.name, e.path, { url: null, streamUrl, load: e.load, entry: e, packId });
-    if (!c.hold && arenaResident(e)) {
+    const c = clips.hold(p.name, e.path, { url: null, streamUrl, load: e.load, entry: e, packId });
+    if (!c.hold && inClipArena(e)) {
       try {
         c.hold = host.holdClip(e.path, e.load === "stream" ? e.prefetch!.frames : undefined);
       } catch {
@@ -677,21 +355,21 @@ function startLoad(p: Pkg, def: Definition): Promise<void> {
         return;
       }
       for (const e of read.pack.toc.entries) {
-        memory += entryMemory(e);
+        memory += packEntryMemoryBytes(e);
         const media = mediaEntry(e.path);
         const streamUrl = e.prefetch && media?.url ? buildUrl(media.url) : null;
-        held.push({ path: e.path, url: e.prefetch ? null : makeUrl(read.pack.data(e.path)!), streamUrl, load: e.load });
+        held.push({ path: e.path, url: e.prefetch ? null : objectUrlOf(read.pack.data(e.path)!), streamUrl, load: e.load });
       }
     }
     if (p.generation !== generation) {
-      for (const h of held) revoke(h.url);
+      for (const h of held) revokeUrl(h.url);
       return;
     }
     if (def.url === null) {
       // Over the sources: the sounds it holds that the runtime has seen are known lazily (`holds`); nothing to fetch.
       p.paths = [];
     } else {
-      for (const h of held) holdClip(p.name, h.path, h);
+      for (const h of held) clips.hold(p.name, h.path, h);
       p.paths = held.map((h) => h.path);
     }
     p.memoryBytes = memory;
@@ -703,7 +381,7 @@ function startLoad(p: Pkg, def: Definition): Promise<void> {
   p.loading = run().catch((err: unknown) => {
     if (p.generation !== generation) return;
     const why = err instanceof Error ? err.message : String(err);
-    const label = p.name.includes("|") ? `Audio.package("${packageOfUnit(p.name)}")'s ${p.name.slice(p.name.indexOf("|") + 1)} part` : `Audio.package("${p.name}")`;
+    const label = isPartKey(p.name) ? `Audio.package("${packageOfUnit(p.name)}")'s ${p.name.slice(p.name.indexOf("|") + 1)} part` : `Audio.package("${p.name}")`;
     warnOnce(`package:failed:${p.name}:${why}`, `${label} failed to load (${why}).`);
     emit(p.name, "failed", def.bytes);
     p.generation++;
@@ -712,9 +390,8 @@ function startLoad(p: Pkg, def: Definition): Promise<void> {
     p.loading = null;
     p.refs = [];
     // W12: a decoder load that failed holds nothing more (its entries were never registered).
-    if (p.packHost && p.packId !== null) releasePackSafely(p.packHost, p.packId);
-    p.packId = null;
-    p.packHost = null;
+    if (p.pack) releaseDecoderPack(p.pack);
+    p.pack = null;
     throw new Error(`${label} failed to load: ${why}`);
   });
   return p.loading;
@@ -895,8 +572,8 @@ export function releaseWorldPackages(world: World): void {
 
 // --- the strict rule, the media a play loads, voices -------------------------------------------------------------------
 
-/** Whether some loaded package holds `path`. Over the sources a loaded package holds what its definition says. */
-function loadedHolder(path: string, holders: readonly string[]): string | null {
+/** The first of `holders` (units) that is loaded, or null. */
+function loadedHolder(holders: readonly string[]): string | null {
   for (const h of holders) if (pkgs.get(h)?.state === "loaded") return h;
   return null;
 }
@@ -917,9 +594,9 @@ export function mediaRefusal(path: string): "notLoaded" | "failed" | null {
     }
   }
   const holders = holdersOf(path);
-  if (holders.length === 0 || loadedHolder(path, holders)) return null;
+  if (holders.length === 0 || loadedHolder(holders)) return null;
   const defs = definitions();
-  const names = holders.map((h) => (h.includes("|") ? `"${packageOfUnit(h)}" (its ${h.slice(h.indexOf("|") + 1)} part)` : `"${h}"`)).join(" or ");
+  const names = holders.map(unitInMessage).join(" or ");
   const firstPackage = packageOfUnit(holders[0]);
   if (defs.packaging.strict) {
     warnOnce(`media:notLoaded:${path}`, `audio: "${path}" is in package ${names}, which isn't loaded; it won't play. Load it first (Audio.package(${JSON.stringify(firstPackage)}).load(), or an AudioPackageLoader).`);
@@ -941,7 +618,7 @@ export function playlistRefusal(path: string, fileOf: (sample: string) => string
   if (!isPlaylistPath(path) || !Assets.has(path)) return null;
   if (!definitions().built) {
     const holders = holdersOf(path);
-    if (holders.length > 0 && !loadedHolder(path, holders)) return mediaRefusal(path);
+    if (holders.length > 0 && !loadedHolder(holders)) return mediaRefusal(path);
   }
   let named: string[];
   try {
@@ -999,48 +676,29 @@ export function mediaSource(path: string, settingsPath: string): { url: string |
 export function mediaPlay(req: PlayRequest): AudioVoice | null {
   if (mediaRefusal(req.path) !== null) return null;
   const voice = audioBackend().play(req);
-  if (voice && clips.has(req.path)) {
-    let set = voices.get(req.path);
-    if (!set) voices.set(req.path, (set = new Set()));
-    set.add(voice);
-  } else if (voice && !definitions().built && holdersOf(req.path).length > 0) {
+  if (voice && clips.has(req.path)) clips.trackVoice(req.path, voice);
+  else if (voice && !definitions().built && holdersOf(req.path).length > 0) {
     // Over the sources a loaded package's sounds are known as they play.
-    const holders = holdersOf(req.path).filter((h) => pkgs.get(h)?.state === "loaded");
-    for (const h of holders) {
-      const p = pkgs.get(h)!;
+    for (const h of holdersOf(req.path)) {
+      const p = pkgs.get(h);
+      if (p?.state !== "loaded") continue;
       if (!p.paths.includes(req.path)) p.paths.push(req.path);
-      holdClip(h, req.path, { url: null, streamUrl: null, load: "decode" });
+      clips.hold(h, req.path, { url: null, streamUrl: null, load: "decode" });
     }
-    let set = voices.get(req.path);
-    if (!set) voices.set(req.path, (set = new Set()));
-    set.add(voice);
+    clips.trackVoice(req.path, voice);
   }
   return voice;
 }
 
 /** The audio session's release (ADR 0218): every package unloaded, every clip and reference dropped. */
 function reset(): void {
-  for (const c of clips.values()) {
-    revoke(c.url);
-    try {
-      c.hold?.release();
-    } catch {
-      // its backend went with the session
-    }
-  }
-  clips.clear();
-  voices.clear();
-  finishing.clear();
-  if (finishTimer !== null) clearTimeout(finishTimer);
-  finishTimer = null;
-  // W12: the decoder worker is the page's and outlives the session: it lets go of every package.
-  for (const r of packReleases.splice(0)) releasePackSafely(r.host, r.pack);
+  clips.reset();
   for (const p of pkgs.values()) {
     p.generation++;
-    if (p.packHost && p.packId !== null) releasePackSafely(p.packHost, p.packId);
+    if (p.pack) releaseDecoderPack(p.pack);
   }
   pkgs.clear();
-  parsedFrom = null;
+  forgetDefinitions();
   packageLanguage = null;
   switchSerial++;
 }

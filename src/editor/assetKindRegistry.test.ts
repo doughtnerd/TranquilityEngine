@@ -123,8 +123,8 @@ describe("core kinds", () => {
   });
 
   it("code kinds open in the Code panel", async () => {
-    const codeBuffers = await import("./code/codeBuffers");
-    const open = vi.spyOn(codeBuffers, "openScript").mockImplementation(() => {});
+    const openScriptModule = await import("./openScript");
+    const open = vi.spyOn(openScriptModule, "openScript").mockImplementation(() => {});
     try {
       expect(openAsset("tools/build.mjs")).toBe(true);
       await vi.waitFor(() => expect(open).toHaveBeenCalledWith("tools/build.mjs"));

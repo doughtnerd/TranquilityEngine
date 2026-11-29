@@ -41,5 +41,7 @@ export function readSkyAsset(path: string): SkySettings {
 export interface LiveSky {
   readonly settings: SkySettings;
   readonly currentTime: number;
+  /** It sets the time of day or runs a day cycle: the clock places the sun, not a flagged sun Light (ADR 0539). */
+  readonly _timed: boolean;
   readonly _rebakes: number;
 }

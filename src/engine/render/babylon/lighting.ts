@@ -39,6 +39,7 @@ import { SHADOW_MAP_SIZE } from "../../core/graphics";
 import type { World } from "../../core/World";
 import { Assets } from "../../scene/Assets";
 import { Environment, Light } from "../components";
+import { worldSun } from "../sunLight";
 import { Graphics } from "../Graphics";
 import type { ShadowRequest } from "./frameGraph";
 
@@ -109,15 +110,6 @@ const MIN_STAGE_VARIABLES = 16;
  */
 function lightRange(range: number): number {
   return range > 0 ? range : Number.MAX_VALUE;
-}
-
-/**
- * How bright a Light looks, to pick the sun (ADR 0393): intensity × the luminance (Rec. 709) of its colour
- * in linear space, converted as `syncLight` converts it (Babylon's `toLinearSpace`, gamma 2.2).
- */
-function brightness(l: Light): number {
-  const { r, g, b } = l.color;
-  return Math.max(0, l.intensity) * (0.2126 * r ** 2.2 + 0.7152 * g ** 2.2 + 0.0722 * b ** 2.2);
 }
 
 let clustering = true;
@@ -376,20 +368,19 @@ export class BabylonLighting implements LightingContributions {
    * Several flagged: the brightest of them, with a warning once. Ties go to the first.
    */
   private sunLight(world: World): Light | null {
-    let flagged: Light | null = null;
-    let flaggedCount = 0;
-    let brightest: Light | null = null;
-    for (const l of world._componentsOfType(Light)) {
-      if (l.type !== "directional" || !l.isActiveAndEnabled) continue;
-      if (!brightest || brightness(l) > brightness(brightest)) brightest = l;
-      if (!l.sun) continue;
-      flaggedCount++;
-      if (!flagged || brightness(l) > brightness(flagged)) flagged = l;
+    const { light, flagged } = worldSun(world);
+    if (light && flagged > 1) {
+      this.warnOnce("sun|several", `${flagged} directional lights are flagged sun; using the brightest, "${light.node.name}". Flag only one.`);
     }
-    if (flagged && flaggedCount > 1) {
-      this.warnOnce("sun|several", `${flaggedCount} directional lights are flagged sun; using the brightest, "${flagged.node.name}". Flag only one.`);
-    }
-    return flagged ?? brightest;
+    return light;
+  }
+
+  /** @internal The editor: the way a directional Light shines now, the sky's when the sky drives it; null for other Lights and ones off. */
+  lightDirection(l: Light): readonly [number, number, number] | null {
+    const light = this.lights.get(l)?.light;
+    if (!(light instanceof DirectionalLight) || !l.isActiveAndEnabled) return null;
+    const { x, y, z } = light.direction, n = Math.hypot(x, y, z) || 1;
+    return [x / n, y / n, z / n];
   }
 
   private applySun(light: BabylonLight): void {

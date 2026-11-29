@@ -18,6 +18,7 @@
  * Paging measures text with a character estimate at the display's width and font size (`characterFit`): the UI core's
  * text measuring isn't public API.
  */
+import { formatCssPercent } from "../../../engine/core/colorSpace";
 import { GameBehavior } from "../../../engine/core/Component";
 import { AssetRef, component, field } from "../../../engine/core/registry";
 import { Locale } from "../../../engine/localisation/Locale";
@@ -177,7 +178,7 @@ export class SubtitleDisplay extends GameBehavior {
       const look = r.kind === "speech" && r.speaker !== null ? Subtitles.speaker(r.speaker) : null;
       const speaker = names && look ? formatName(look.name) : "";
       const c = speaker ? look!.color : null;
-      return { id: r.id, kind: r.kind, speaker, text: r.text, opacity: r.opacity, color: c ? `rgba(${c.r * 100}%, ${c.g * 100}%, ${c.b * 100}%, ${c.a})` : null };
+      return { id: r.id, kind: r.kind, speaker, text: r.text, opacity: r.opacity, color: c ? formatCssPercent([c.r, c.g, c.b], c.a) : null };
     });
     const props = { rows: out, position: this.position, margin: clamp(this.margin, 0, 50), maxWidth: clamp(this.maxWidth, 10, 100), fontSize, background };
     const json = JSON.stringify(props);

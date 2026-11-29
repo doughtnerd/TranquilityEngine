@@ -10,6 +10,7 @@ export const CONTRACTS = [
   "engine/ui/draw/", // ADR 0505: what the UI core gives a drawing backend
   "editor/sdk/", // the plugin SDK (myco/editor): plugins are meant to depend on it
   "myco.ts", // the public engine API
+  "engine/scene/particleKernelProgram.ts", // ADR 0537: the kernel program format the render executors run
 ];
 export const inContract = (rel) => CONTRACTS.some((c) => rel === c || (c.endsWith("/") && rel.startsWith(c)));
 export function buildGraph(ROOT = ".") {

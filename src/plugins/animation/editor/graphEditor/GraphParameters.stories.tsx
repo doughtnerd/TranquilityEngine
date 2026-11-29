@@ -42,3 +42,21 @@ export const Parameters: Story = {
     errors.mockRestore();
   },
 };
+
+/** A refused edit leaves its control showing the graph's value (ADR 0534): Preact re-renders nothing for it. */
+export const RefusedEdits: Story = {
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement);
+    const errors = spyOn(editor.messages, "error");
+    // speed isn't replicated, so it can't be predicted.
+    await userEvent.click(c.getByLabelText("speed predicted"));
+    expect(errors.mock.calls.at(-1)?.[0]).toBe("Can't set speed predicted: only a replicated parameter is predicted; replicate it first");
+    expect(shown.parameters[0]!.predicted).toBe(false);
+    expect((c.getByLabelText("speed predicted") as HTMLInputElement).checked).toBe(false);
+    // The blend space's x takes a number, so speed can't become a bool.
+    await userEvent.selectOptions(c.getByLabelText("speed type"), "bool");
+    expect(shown.parameters[0]!.type).toBe("float");
+    expect((c.getByLabelText("speed type") as HTMLSelectElement).value).toBe("float");
+    errors.mockRestore();
+  },
+};

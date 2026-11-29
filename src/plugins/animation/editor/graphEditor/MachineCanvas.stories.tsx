@@ -50,7 +50,8 @@ export const Machine: Story = {
     const c = within(canvasElement);
     expect(canvasElement.querySelectorAll(".ag-state-state")).toHaveLength(3);
     expect(c.getAllByRole("button", { name: /^Transition / }).map((b) => b.textContent)).toEqual(["A1", "1", "2", "1"]);
-    await userEvent.click(c.getAllByRole("button", { name: "Transition 2" })[0]!);
+    expect(new Set(c.getAllByRole("button", { name: /^Transition / }).map((b) => b.getAttribute("aria-label"))).size).toBe(4); // each name is distinct
+    await userEvent.click(c.getByRole("button", { name: "Transition 2: Idle → Run" }));
     expect(c.getByLabelText("Open transition").textContent).toBe("Idle/1");
   },
 };

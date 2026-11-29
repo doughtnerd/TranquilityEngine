@@ -1,7 +1,12 @@
 // ADR 0075 stage 6: reflection probes on the Babylon backend, headless on Babylon's NullEngine.
+import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
+import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { Vector3 as BabylonVector3 } from "@babylonjs/core/Maths/math.vector.js";
+import "@babylonjs/core/Materials/standardMaterial.js";
+import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
 import { Assets, Engine, GameObject, Graphics, ReflectionProbe, SceneManager, Vector3 } from "../index";
 import { BabylonProbes } from "../render/babylon/probes";
@@ -139,5 +144,80 @@ describe("reflection probes on the Babylon backend (ADR 0075 stage 6)", () => {
     GameObject.destroy(p.node);
     sync();
     expect(scene.textures.filter((t) => baked.includes(t))).toEqual([]);
+  });
+
+  describe("capturing", () => {
+    const frame = () => {
+      sync();
+      probes.capture(null);
+    };
+
+    it("gives materials a map it never draws the capture into: meshes in the box reflect it while they're drawn", () => {
+      const drawn: unknown[] = [];
+      const bind = babylon.bindFramebuffer.bind(babylon);
+      let cubes: unknown[] = [];
+      babylon.bindFramebuffer = (...args: Parameters<typeof bind>) => {
+        cubes.push(args[0].texture);
+        return bind(...args);
+      };
+      // What a mesh of the capture would sample, while each face draws.
+      const mesh = CreateBox("box", {}, scene);
+      mesh.onBeforeRenderObservable.add(() => drawn.push(cubes.at(-1)));
+      new FreeCamera("camera", BabylonVector3.Zero(), scene);
+      probe([0, 0, 0], [10, 10, 10]);
+      engine.step(1 / 60);
+      probes.sync(World.require(), [mesh], true);
+      const sampled = probes.lookup(0, 0, 0)!.texture.getInternalTexture();
+      cubes = [];
+      probes.capture(null);
+      expect(cubes.length).toBeGreaterThan(0);
+      expect(cubes).toContain(sampled); // the capture reaches it, by a copy
+      expect(drawn).not.toContain(sampled);
+    });
+
+    it("captures onLoad probes again when the environment changes, only where it's asked to (the editor's scene view)", () => {
+      const p = probe([0, 0, 0], [10, 10, 10]);
+      let captures = 0;
+      const bind = babylon.bindFramebuffer.bind(babylon);
+      babylon.bindFramebuffer = (...args: Parameters<typeof bind>) => {
+        captures++;
+        return bind(...args);
+      };
+      const settle = () => {
+        for (let i = 0; i < 6; i++) frame();
+        captures = 0;
+      };
+      settle();
+      scene.environmentTexture = new BaseTexture(scene);
+      frame();
+      expect(captures).toBe(0);
+      probes.followEnvironment = true;
+      frame();
+      expect(captures).toBeGreaterThan(0);
+      settle();
+      frame();
+      expect(captures).toBe(0); // once per change
+      p.refresh = "baked"; // without a map it captures, and its own capture is kept
+      frame();
+      expect(captures).toBe(0);
+    });
+
+    it("refuses to bake a disabled probe, and says when no frame captured it in time", async () => {
+      const p = probe([0, 0, 0], [10, 10, 10]);
+      frame();
+      p.enabled = false;
+      frame();
+      await expect(probes.bake(p)).rejects.toThrow(/disabled/);
+      p.enabled = true;
+      frame();
+      vi.useFakeTimers();
+      try {
+        const bake = expect(probes.bake(p)).rejects.toThrow(/didn't capture in time/);
+        await vi.advanceTimersByTimeAsync(20_000);
+        await bake;
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

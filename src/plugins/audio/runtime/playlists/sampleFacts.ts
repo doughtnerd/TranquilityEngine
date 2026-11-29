@@ -83,7 +83,11 @@ function compile(path: string, edits: SampleEdits | null, length: number | null)
 
 const toLoop = (l: SampleLoop): FactLoop => ({
   id: l.id, start: l.start, end: l.end,
-  behaviour: { active: l.active, exit: l.exit, exitFadeMs: l.exitFadeMs, reentry: l.reentry, ...(l.binding ? { binding: l.binding } : {}) },
+  behaviour: {
+    active: l.active, exit: l.exit, exitFadeMs: l.exitFadeMs, reentry: l.reentry, ...(l.binding ? { binding: l.binding } : {}),
+    // ADR 0350: the seam and exit shapes (a sync clip's loop exit crossfades in its `exitShape`, ADR 0535).
+    ...(l.crossfadeShape ? { crossfadeShape: l.crossfadeShape } : {}), ...(l.exitShape ? { exitShape: l.exitShape } : {}),
+  },
 });
 
 const toMarker = (m: SampleMarker): FactMarker => ({ id: m.id, type: m.type as FactMarker["type"], name: m.name, at: m.at });

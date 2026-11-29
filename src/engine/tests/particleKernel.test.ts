@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { compileParticleGraph } from "../scene/particleCompile";
-import { compileParticleKernels, chooseBackend, KERNEL_FLOATS, type KernelSystem } from "../scene/particleKernel";
+import { compileParticleKernels } from "../scene/particleKernel";
+import { chooseBackend, KERNEL_FLOATS, type KernelSystem } from "../scene/particleKernelProgram";
 import { defaultBlock } from "../scene/particleBlocks";
 import type { ContextKind, GraphInputValue, GraphNode, ParticleGraph, ParticleGraphSystem } from "../scene/particleGraph";
 import { defaultParticleGraph, newGraphId, systemTemplate } from "../scene/particleGraphFormat";
@@ -145,6 +146,23 @@ describe("JavaScript kernel executor", () => {
     expect(js().alive(0)).toBe(false);
     step(fx, 0.1);
     expect(js().state[7]).toBe(0);
+  });
+
+  it("gives a newborn's Particle Speed as its velocity's length, whatever ran before (ADR 0537)", () => {
+    const { g, sys } = burstGraph(3, 0.15, 3);
+    addBlock(g, sys, "spawn", "spawn.burst", { time: 0.2, count: 3 });
+    addBlock(g, sys, "update", "update.limitSpeed", { speed: 1, dampen: 0.5 });
+    const size = addBlock(g, sys, "initialize", "attribute.size", { mode: "set" });
+    g.nodes.push(node("s", "particle.speed"));
+    g.edges.push({ from: "s.out", to: `${sys.id}.${size.id}.value` });
+    const { fx, js, kp } = play(g);
+    expect(kp.problems).toEqual([]);
+    step(fx, 0.1); // the first burst, before any update ran
+    for (const i of aliveSlots(js())) expect(js().state[i * KERNEL_FLOATS + 12]).toBeCloseTo(3, 5);
+    step(fx, 0.1, 2); // updates (Limit Speed among them) ran, then the second burst
+    const born = aliveSlots(js()).filter((i) => js().state[i * KERNEL_FLOATS + 3] === 0);
+    expect(born).toHaveLength(3);
+    for (const i of born) expect(js().state[i * KERNEL_FLOATS + 12]).toBeCloseTo(3, 5);
   });
 
   it("runs per-particle operators and Set Attribute in update and output", () => {

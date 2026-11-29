@@ -95,6 +95,17 @@ describe("scene tabs (ADR 0026, 0027)", () => {
     sceneCamera.value = null;
   });
 
+  it("opens a scene focused on the origin and a prefab focused on its nodes", async () => {
+    const orbit = sceneCamera.value!;
+    orbit.focus([5, 5, 5]);
+    await sceneTabs.open(DEMO_SCENE);
+    expect(orbit.focusPoint.toArray()).toEqual([0, 0, 0]);
+
+    await sceneTabs.open("prefabs/ground.prefab.json"); // its node sits at y = -13
+    expect(orbit.focusPoint.y).toBeCloseTo(-13);
+    expect(orbit.focusPoint.x).toBeCloseTo(0);
+  });
+
   it("opens, switches between, closes and closes all tabs, each keeping its view", async () => {
     await sceneTabs.open(DEMO_SCENE);
     const main = openScene.value!;

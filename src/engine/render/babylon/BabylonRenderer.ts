@@ -311,6 +311,7 @@ export class BabylonRenderer {
         setClearColor: (color) => this.setClearColor(color),
         ui: () => this.uiState(),
         bakeReflectionProbe: (probe) => this.bakeReflectionProbe(probe),
+        lightDirection: (l) => this.lighting.lightDirection(l),
       },
     };
   }
@@ -318,6 +319,7 @@ export class BabylonRenderer {
   /** ADR 0129: change some render policy settings (the editor's viewport handle, through the surface). */
   setPolicy(change: Partial<RenderPolicy>): void {
     this.policy = { ...this.policy, ...change }; // the UI reads `interactive()` at its next sync
+    this.probes.followEnvironment = this.policy.sceneView; // an edited sky shows in the scene view's probes
   }
 
   /**
@@ -427,6 +429,8 @@ export class BabylonRenderer {
       ctx.probeMeshes = this.probeMeshes;
     } else if (phase === "lighting") {
       this.lighting.sync(world, ctx.viewCamera, ctx.view?.far ?? 1000); // ADR 0252: what the phase contributed, resolved at once
+      // Probes capture next: not before the sky or environment map that lights what they capture has loaded.
+      ctx.ready = ctx.ready && this.lighting.settled() && this.features.settled();
     } else if (phase === "capture") {
       // Probes capture after the scene loads, after its warm-up: warm their material copies once they exist (ADR 0080).
       this.readiness?.probesCaptured(this.probes.textures().length);

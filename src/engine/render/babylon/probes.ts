@@ -6,7 +6,8 @@
  * smallest (`pickProbe`).
  *
  * Captures render outside the frame graph, before it runs: a render target drawn in the middle of
- * the graph leaves its state wrong (see the stage 3 notes in ADR 0075).
+ * the graph leaves its state wrong (see the stage 3 notes in ADR 0075). Each is drawn into a cube of
+ * its own and copied into the one materials sample (`probeCapture.ts`).
  *
  * ADR 0110: a probe can box-project its reflections (Babylon's local cube maps: the texture's
  * `boundingBoxSize` and `boundingBoxPosition`), use a capture baked in the editor (a prefiltered `.env`
@@ -18,12 +19,10 @@
  */
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
-import { RenderTargetTexture } from "@babylonjs/core/Materials/Textures/renderTargetTexture.js";
 import { CubeTexture } from "@babylonjs/core/Materials/Textures/cubeTexture.js";
 import { CreateEnvTextureAsync } from "@babylonjs/core/Misc/environmentTextureTools.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
-import { ReflectionProbe as BabylonReflectionProbe } from "@babylonjs/core/Probes/reflectionProbe.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
 import { ReflectionProbe } from "../components";
@@ -31,10 +30,12 @@ import { Graphics } from "../Graphics";
 import { Assets } from "../../scene/Assets";
 import { blendProbes, PROBE_RESOLUTION, type BlendBox } from "../probeBoxes";
 import { normalizeAssetPath } from "../../scene/assetPath";
+import { CubeCopier, ProbeCapture } from "./probeCapture";
+import "./rgbdEncode";
 import type { VisibilityView } from "../visibility/types";
 
 /** A capture this frame (ADR 0542 §3): its view's key, the probe's position and its face resolution. */
-export interface ProbeCapture {
+export interface ProbeCaptureView {
   readonly key: string;
   readonly position: readonly [number, number, number];
   readonly resolution: number;
@@ -48,7 +49,7 @@ const NO_PROJECTION = new Float32Array(16);
  * @internal A probe capture's visibility view (ADR 0542 §3): at the probe's position, a 90° face of its resolution, so
  * levels follow distance as a cube face sees them; every direction inside; not persistent (no hysteresis), no occlusion.
  */
-export function probeView(c: ProbeCapture): VisibilityView {
+export function probeView(c: ProbeCaptureView): VisibilityView {
   return {
     key: c.key,
     kind: "probe",
@@ -69,8 +70,7 @@ export function probeView(c: ProbeCapture): VisibilityView {
 }
 
 interface ProbeEntry {
-  probe: BabylonReflectionProbe | null;
-  resolution: number;
+  probe: ProbeCapture | null;
   /** Frames left to render before the capture counts as done (the first frames may lack materials still compiling). */
   pending: number;
   captured: boolean;
@@ -78,7 +78,15 @@ interface ProbeEntry {
   requests: number;
   box: BlendBox;
   /** A baked capture (`refresh: "baked"`), loaded from `bakedMap`. */
-  baked: { path: string; texture: CubeTexture | null; failed: boolean } | null;
+  baked: { path: string; url: string; texture: CubeTexture | null; failed: boolean } | null;
+  /** The scene's environment when it was last captured (`followEnvironment`). */
+  environment: BaseTexture | null;
+  /** Bakes under way (`bake`): a probe with a baked map captures afresh meanwhile. */
+  baking: number;
+  /** Called when the capture under way is done. */
+  onCaptured: (() => void)[];
+  /** On the last `sync`, whether the probe was enabled on a tier with probes. */
+  live: boolean;
 }
 
 /** What a mesh reflects (`BabylonProbes.lookup`). */
@@ -104,6 +112,12 @@ function setBoxProjection(texture: BaseTexture, box: BlendBox | null): void {
   if (!t.boundingBoxPosition.equalsToFloats(box.center.x, box.center.y, box.center.z)) t.boundingBoxPosition = new Vector3(box.center.x, box.center.y, box.center.z);
 }
 
+/** How long a bake waits for its fresh capture (frames must be drawn for one). */
+const BAKE_TIMEOUT_MS = 15_000;
+
+/** Syncs a map no longer used lives on: this frame's materials were chosen with it, before probes sync. */
+const RETIRE_SYNCS = 3;
+
 /** Frames a capture renders for, so meshes whose materials compile on the first are in it. */
 const CAPTURE_FRAMES = 3;
 
@@ -115,9 +129,19 @@ export class BabylonProbes {
   /** The probes that have captured, for `lookup`. */
   private boxes: { box: BlendBox; texture: BaseTexture; intensity: number; projected: boolean }[] = [];
   /** Probes to render this frame (see `capture`). */
-  private toRender: BabylonReflectionProbe[] = [];
+  private toRender: ProbeEntry[] = [];
+  /** Maps on their way out (`retire`). */
+  private retiring: { map: { dispose(): void }; syncs: number }[] = [];
+  private readonly copier: CubeCopier;
+  /**
+   * Capture `onLoad` probes again when the scene's environment changes (a sky edited and baked again, another map).
+   * The editor's scene view does; a game's probes keep what they captured until `capture()`.
+   */
+  followEnvironment = false;
 
-  constructor(private readonly scene: Scene) {}
+  constructor(private readonly scene: Scene) {
+    this.copier = new CubeCopier(scene.getEngine());
+  }
 
   /**
    * Step 8: mirror the World's ReflectionProbes. `renderList` is what probes capture; `ready` says the
@@ -125,12 +149,13 @@ export class BabylonProbes {
    */
   sync(world: World, renderList: AbstractMesh[], ready: boolean): void {
     const resolution = PROBE_RESOLUTION[Graphics.tier.reflectionProbes];
+    this.retiring = this.retiring.filter((r) => r.syncs-- > 0 || void r.map.dispose());
     const seen = new Set<ReflectionProbe>();
     const live: [ReflectionProbe, ProbeEntry][] = [];
     for (const p of world._componentsOfType(ReflectionProbe)) {
       let entry = this.entries.get(p);
       if (!entry) {
-        entry = { probe: null, resolution: 0, pending: 0, captured: false, requests: p._captureRequests, box: { id: ++this.ids, center: { x: 0, y: 0, z: 0 }, size: { x: 1, y: 1, z: 1 }, blendDistance: 0 }, baked: null };
+        entry = { probe: null, pending: 0, captured: false, requests: p._captureRequests, box: { id: ++this.ids, center: { x: 0, y: 0, z: 0 }, size: { x: 1, y: 1, z: 1 }, blendDistance: 0 }, baked: null, environment: null, baking: 0, onCaptured: [], live: false };
         this.entries.set(p, entry);
       }
       seen.add(p);
@@ -141,26 +166,25 @@ export class BabylonProbes {
       entry.box.center = c;
       entry.box.size = { x: Math.abs(p.size.x), y: Math.abs(p.size.y), z: Math.abs(p.size.z) };
       entry.box.blendDistance = Math.max(0, p.blendDistance);
-      if (!p.isActiveAndEnabled || !resolution) continue;
-      if (this.syncBaked(p, entry)) {
+      entry.live = p.isActiveAndEnabled && !!resolution;
+      if (!entry.live) continue;
+      if (!entry.baking && this.syncBaked(p, entry)) {
         live.push([p, entry]);
         continue; // a baked capture: nothing to render
       }
-      if (entry.probe && entry.resolution !== resolution) {
-        entry.probe.dispose();
+      if (entry.probe && entry.probe.resolution !== resolution) {
+        this.retire(entry.probe);
         entry.probe = null;
         entry.captured = false;
       }
       if (!entry.probe) {
-        // Float, linear: the scene renders in linear HDR (the frame graph's finish pass tone maps).
-        const probe = new BabylonReflectionProbe(`probe:${p.node.name}`, resolution, this.scene, true, true, true);
-        probe.refreshRate = RenderTargetTexture.REFRESHRATE_RENDER_ONCE; // rendered by hand in `capture`
-        entry.probe = probe;
-        entry.resolution = resolution;
+        entry.probe = new ProbeCapture(`probe:${p.node.name}`, resolution, this.scene);
+        this.copier.ready(); // compiling while the scene loads
       }
       entry.probe.position = new Vector3(c.x, c.y, c.z);
       entry.probe.renderList = renderList;
       if (moved && entry.captured && p.refresh === "onLoad") entry.captured = false; // moved: capture where it is now
+      if (this.followEnvironment && p.refresh === "onLoad" && entry.environment !== this.scene.environmentTexture) entry.captured = false;
       live.push([p, entry]);
     }
     for (const [p, entry] of [...this.entries]) {
@@ -176,22 +200,20 @@ export class BabylonProbes {
           entry.requests = p._captureRequests;
           entry.captured = true;
           entry.pending = CAPTURE_FRAMES;
+          entry.environment = this.scene.environmentTexture;
         }
-        if (entry.pending > 0) {
-          entry.pending--;
-          this.toRender.push(entry.probe!);
-        }
+        if (entry.pending > 0) this.toRender.push(entry);
       }
       // everyFrame probes: one recaptured per frame, round-robin.
       const every = live.filter(([p]) => p.refresh === "everyFrame");
       if (every.length) {
-        const probe = every[this.round++ % every.length][1].probe!;
-        if (!this.toRender.includes(probe)) this.toRender.push(probe);
+        const entry = every[this.round++ % every.length][1];
+        if (!this.toRender.includes(entry)) this.toRender.push(entry);
       }
     }
     this.boxes = [];
     for (const [p, e] of live) {
-      const texture = e.baked?.texture?.isReady() ? e.baked.texture : e.captured && e.probe ? e.probe.cubeTexture : null;
+      const texture = e.baked?.texture?.isReady() ? e.baked.texture : e.captured && e.probe ? e.probe.texture : null;
       if (!texture) continue;
       setBoxProjection(texture, p.boxProjection ? e.box : null);
       this.boxes.push({ box: e.box, texture, intensity: Math.max(0, p.intensity), projected: p.boxProjection });
@@ -204,16 +226,17 @@ export class BabylonProbes {
    */
   private syncBaked(p: ReflectionProbe, entry: ProbeEntry): boolean {
     const path = p.refresh === "baked" ? normalizeAssetPath(p.bakedMap) : "";
-    if (entry.baked && entry.baked.path !== path) {
-      entry.baked.texture?.dispose();
+    const url = path && Assets.has(path) ? Assets.url(path) : "";
+    if (entry.baked && (entry.baked.path !== path || entry.baked.url !== url)) {
+      this.retire(entry.baked.texture);
       entry.baked = null;
     }
     if (!path) return false;
     if (!entry.baked) {
-      entry.baked = { path, texture: null, failed: false };
+      entry.baked = { path, url, texture: null, failed: false };
       const baked = entry.baked;
       try {
-        const url = Assets.url(path);
+        if (!url) throw new Error("not in the project");
         baked.texture = CubeTexture.CreateFromPrefilteredData(url, this.scene, ".env");
         baked.texture.onLoadObservable.addOnce(() => baked.texture && (baked.texture.name = `probe:${p.node.name}:baked`));
         const internal = baked.texture.getInternalTexture();
@@ -227,30 +250,65 @@ export class BabylonProbes {
       }
     }
     if (entry.baked.failed) return false;
-    entry.probe?.dispose(); // a capture made before the map loaded (or before it was set)
-    entry.probe = null;
+    if (entry.baked.texture?.isReady()) {
+      this.retire(entry.probe); // a capture made before the map loaded (or before it was set): shown until it has
+      entry.probe = null;
+    }
+    entry.pending = 0;
     entry.captured = true;
     return true;
   }
 
+  /** Free a map a few syncs from now, when nothing draws with it any more. */
+  private retire(map: { dispose(): void } | null): void {
+    if (map) this.retiring.push({ map, syncs: RETIRE_SYNCS });
+  }
+
   /**
-   * Editor (ADR 0110): a probe's current capture as a prefiltered `.env` file, for its `bakedMap`.
-   * Rejects when the probe hasn't captured yet (probes off on this tier, or the scene still loading).
+   * Editor (ADR 0110): what a probe sees now, captured afresh, as a prefiltered `.env` file for its `bakedMap`.
+   * Rejects when it can't capture (disabled, probes off on this tier, or no frame drawn in time).
    */
   async bake(p: ReflectionProbe): Promise<ArrayBuffer> {
     const e = this.entries.get(p);
-    const texture = e?.captured ? (e.probe?.cubeTexture ?? e.baked?.texture ?? null) : null;
-    if (!texture) throw new Error(`reflection probe "${p.node.name}" hasn't captured yet (is the quality tier's reflectionProbes off?)`);
-    return CreateEnvTextureAsync(texture, { imageType: "image/png" });
+    if (!e?.live) throw new Error(`reflection probe "${p.node.name}" can't capture: it's disabled, or the quality tier's reflectionProbes is off.`);
+    e.baking++;
+    e.captured = false; // the next sync captures again
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const done = () => {
+          clearTimeout(timer);
+          resolve();
+        };
+        e.onCaptured.push(done);
+        const timer = setTimeout(() => {
+          e.onCaptured = e.onCaptured.filter((d) => d !== done);
+          reject(new Error(`reflection probe "${p.node.name}" didn't capture in time: is the scene view showing, and has the scene loaded?`));
+        }, BAKE_TIMEOUT_MS);
+      });
+      const capture = e.probe;
+      if (!capture) throw new Error(`reflection probe "${p.node.name}" was removed while it baked.`);
+      const gone = new Promise<never>((_, reject) => capture.texture.onDisposeObservable.addOnce(() => reject(new Error(`reflection probe "${p.node.name}" changed while it baked.`))));
+      const write = async () => {
+        const map = await capture.environment(this.copier);
+        try {
+          return await CreateEnvTextureAsync(map, { imageType: "image/png" });
+        } finally {
+          map.dispose();
+        }
+      };
+      return await Promise.race([write(), gone]);
+    } finally {
+      e.baking--;
+    }
   }
 
   /** The captures this frame renders (after `sync`), for their selections (ADR 0542 §3). */
-  captures(): ProbeCapture[] {
-    const out: ProbeCapture[] = [];
-    for (const e of this.entries.values()) {
-      if (!e.probe || !this.toRender.includes(e.probe)) continue;
+  captures(): ProbeCaptureView[] {
+    const out: ProbeCaptureView[] = [];
+    for (const e of this.toRender) {
+      if (!e.probe) continue;
       const c = e.box.center;
-      out.push({ key: `probe:${e.box.id}`, position: [c.x, c.y, c.z], resolution: e.resolution });
+      out.push({ key: `probe:${e.box.id}`, position: [c.x, c.y, c.z], resolution: e.probe.resolution });
     }
     return out;
   }
@@ -260,17 +318,22 @@ export class BabylonProbes {
    * gives a capture's own render list by its key (ADR 0542 §3), or null for the scene's meshes `sync` was given.
    */
   capture(camera: Camera | null, lists?: (key: string) => AbstractMesh[] | null): void {
-    if (!this.toRender.length) return;
+    if (!this.toRender.length || !this.copier.ready()) return; // still compiling: they stay pending
     const previous = this.scene.activeCamera;
     if (camera) this.scene.activeCamera = camera; // render targets read the scene's camera for culling and LOD
-    for (const e of this.entries.values()) {
-      const probe = e.probe;
-      if (!probe || !this.toRender.includes(probe)) continue;
+    for (const e of this.toRender) {
+      if (!e.probe) continue;
       const own = lists?.(`probe:${e.box.id}`);
-      if (own) probe.renderList = own;
-      probe.cubeTexture.render();
+      if (own) e.probe.renderList = own;
+      e.probe.capture(this.copier);
     }
     this.scene.activeCamera = previous;
+    for (const e of this.toRender) {
+      if (e.pending > 0 && --e.pending === 0) {
+        e.probe?.refreshDiffuse();
+        for (const done of e.onCaptured.splice(0)) done();
+      }
+    }
   }
 
   /** The probes that have captured, as unblended hits: the copies a warm-up draws (ADR 0080). */
@@ -329,7 +392,7 @@ export class BabylonProbes {
   release(p: ReflectionProbe): void {
     const e = this.entries.get(p);
     if (!e) return;
-    if (e.probe) this.toRender = this.toRender.filter((r) => r !== e.probe);
+    this.toRender = this.toRender.filter((r) => r !== e);
     this.boxes = this.boxes.filter((b) => b.box !== e.box);
     e.probe?.dispose();
     e.baked?.texture?.dispose();
@@ -341,6 +404,10 @@ export class BabylonProbes {
       e.probe?.dispose();
       e.baked?.texture?.dispose();
     }
+    for (const r of this.retiring) r.map.dispose();
+    this.retiring = [];
+    this.copier.dispose();
+    this.toRender = [];
     this.entries.clear();
   }
 }

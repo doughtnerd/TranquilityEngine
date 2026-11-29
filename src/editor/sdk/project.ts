@@ -9,7 +9,7 @@ import { showAsset } from "../inspectorTarget";
 import { assetKind, type AssetKind } from "../assetKindLookup";
 import { freeFilePath, freePath } from "../freePath";
 import type { Numbering } from "../../engine/core/uniqueName";
-import { openScript } from "../code/codeBuffers";
+import { openScript } from "../openScript";
 import { listedFiles } from "../assetBrowser";
 import { fileName, folderOf, isSceneFile } from "../projectPath";
 import { joinPath } from "../projectPaths";

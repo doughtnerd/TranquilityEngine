@@ -95,6 +95,20 @@ describe("packages over the sources (editor Play)", () => {
     expect(fake.plays.at(-1)).toMatchObject({ path: "audio/forest/bird.wav", url: WAV });
   });
 
+  it("holds what the export packs: a folder include and a glob-matched playlist's samples (ADR 0535)", async () => {
+    assets({ format: "myco.audio@1", packages: [{ name: "Level", include: ["audio/level", "playlists/boss*.playlist.json"] }] }, {
+      "audio/level/step.wav": WAV,
+      "audio/boss/roar.wav": WAV,
+      "playlists/boss.playlist.json": { format: "myco.playlist@1", type: "clip", entries: [{ sample: "audio/boss/roar.wav" }] },
+    });
+    expect(Audio.playOneShot("audio/level/step.wav").reason).toBe("notLoaded");
+    expect(Audio.playOneShot("audio/boss/roar.wav").reason).toBe("notLoaded");
+    expect(Audio.playOneShot("audio/loose.wav").playing).toBe(true);
+    await Audio.package("Level").load();
+    expect(Audio.playOneShot("audio/level/step.wav").playing).toBe(true);
+    expect(Audio.playOneShot("audio/boss/roar.wav").playing).toBe(true);
+  });
+
   it("plays it from its file with a warning when packaging isn't strict", () => {
     assets(audioJson({ packaging: { strict: false } }));
     expect(Audio.playOneShot("audio/forest/bird.wav").playing).toBe(true);

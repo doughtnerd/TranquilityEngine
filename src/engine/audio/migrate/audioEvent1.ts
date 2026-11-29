@@ -38,10 +38,12 @@ import { comparePositions, isBarBeatTick, MUSIC_TICKS_PER_BEAT, parsePosition, t
 import type { GridSpec } from "../../core/musicEvents";
 import {
   PLAYLIST_FORMAT, type Automation, type ChangeHow, type Fade, type ChangeRule, type ChangeWhen, type Clip, type EmbeddedEntry, type Entry,
-  type EntryUse, type LoopBehaviour, type PlaybackRules, type PlaylistAsset, type PlaylistBody, type PlaylistType, type SampleEntry,
+  type EntryUse, type LoopBehaviour, type PlaylistAsset, type PlaylistBody, type SampleEntry,
   type SequenceLoop, type SequenceMarker, type SequenceSettings, type Stinger, type Track, type VoiceCurve,
   type VoiceCurveTarget,
 } from "../playlist/types";
+import { PLAYLIST_LIMITS } from "../playlist/limits";
+import { defaultEntryUse as newUse, defaultSequence, emptyPlaylistBody as newBody } from "../playlist/defaults";
 import { combineCurves, gainToDb, mapCurve, ratioToSemitones, SILENT_DB, tidy } from "./units";
 
 /**
@@ -101,29 +103,18 @@ export interface MigratedAudioEvent {
   notes: string[];
 }
 
-// --- limits of the new format (ADR 0343 §"Playback"; types.ts) ------------------------------------------------------
+// --- limits of the new format (ADR 0343 §"Playback"), declared by the playlist format (`playlist/limits.ts`) -----------
 
-const MAX_INSTANCES = 32;
-const MAX_COOLDOWN = 5;
-const MAX_DELAY = 2;
-const MAX_AVOID = 5;
-const MAX_WEIGHT = 100;
-const MAX_KEYS = 64;
+const MAX_INSTANCES = PLAYLIST_LIMITS.maxInstances;
+const MAX_COOLDOWN = PLAYLIST_LIMITS.cooldown;
+const MAX_DELAY = PLAYLIST_LIMITS.delay;
+const MAX_AVOID = PLAYLIST_LIMITS.avoidRepeat;
+const MAX_WEIGHT = PLAYLIST_LIMITS.weight;
+const MAX_KEYS = PLAYLIST_LIMITS.curveKeys;
 /** Keys a sampled rolloff law writes between min and max distance. */
 const ROLLOFF_SAMPLES = 12;
 /** The old event's default reverb send against normalised distance (`DEFAULT_SEND_CURVE`, ADR 0162 §1.1). */
 const DEFAULT_SEND_CURVE: Curve = [[0, 1], [1, 0.5]];
-
-const DEFAULT_PLAYBACK = (): PlaybackRules => ({
-  plays: "oneShot", maxInstances: 0, whenFull: "stealOldest", cooldown: 0, chance: 1, delay: 0, priority: 128,
-});
-
-const newBody = (type: PlaylistType): PlaylistBody => ({
-  type, output: null, playback: DEFAULT_PLAYBACK(), volume: 0, pitch: 0, volumeRandom: [0, 0], pitchRandom: [0, 0],
-  effects: [], automation: [], spatial: null, parameters: [], stingers: [], entries: [], queue: null, switch: null, blend: null, sequence: null,
-});
-
-const newUse = (): EntryUse => ({ volume: 0, pitch: 0, weight: 1, atZeroWeight: "stop", curves: {} });
 
 const clamp = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, v));
 const addPair = (a: [number, number], b: [number, number]): [number, number] => [tidy(a[0] + b[0]), tidy(a[1] + b[1])];
@@ -527,7 +518,7 @@ class Migrator {
   // --- sequences ----------------------------------------------------------------------------------------------------
 
   newSequence(length: number): SequenceSettings {
-    return { length, tempo: null, tracks: [], loops: [], markers: [] };
+    return { ...defaultSequence(), length };
   }
 
   sequenceBody(seq: SequenceSettings): PlaylistBody {

@@ -20,7 +20,7 @@ import type { DepthRenderer } from "@babylonjs/core/Rendering/depthRenderer.js";
 import "@babylonjs/core/Rendering/depthRendererSceneComponent.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { ModelMesh } from "../../scene/models";
-import { KERNEL_FLOATS, LUT_SAMPLES, U, type KernelExecutor, type KernelSystem } from "../../scene/particleKernel";
+import { KERNEL_FLOATS, LUT_SAMPLES, U, type KernelExecutor, type KernelSystem } from "../../scene/particleKernelProgram";
 import { JsRun, type KernelDepth, type KernelHost, type KernelRun } from "../particles/gpu/kernelEffect";
 import type { ParticleRaycast } from "../particles/gpu/kernelSteps";
 import { DRAW_MODE, glslDraw, wgslDraw } from "../particles/gpu/kernelShader";

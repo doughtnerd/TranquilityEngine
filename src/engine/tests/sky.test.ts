@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { Assets } from "../scene/Assets";
-import { Environment } from "../render/components";
+import { Environment, Light } from "../render/components";
 import { SKY_PRESETS, skyPreset } from "../sky/presets";
 import { Sky } from "../../plugins/sky/runtime/Sky";
-import { GameObject } from "../index";
+import { GameObject, Vector3 } from "../index";
 import { World } from "../core/World";
 import { defaultSky, formatSky, hexToLinear, isSkyPath, parseSky, SKY_FORMAT } from "../sky/skyFormat";
-import { bodyDirections, directionFromAngles, hoursApart, moonPhase, SkyBakeScheduler, skyLight, starRotation, sunAngles, sunElevation, sunTint, transmittance } from "../sky/skyMath";
+import { anglesFromDirection, bodyDirections, directionFromAngles, hoursApart, moonPhase, SkyBakeScheduler, skyLight, starRotation, sunAngles, sunElevation, sunTint, transmittance } from "../sky/skyMath";
 
 const near = (a: number, b: number, eps = 1e-3) => expect(Math.abs(a - b)).toBeLessThan(eps);
 
@@ -303,5 +303,46 @@ describe("sky uniforms and cubemaps", async () => {
     expect(environmentKind("s/a.cubemap.json")).toBe("faces");
     expect(environmentKind("s/a.sky.json")).toBe("sky");
     expect(environmentKind("s/a.json")).toBeNull();
+  });
+});
+
+describe("a Light flagged sun places the sky's sun (ADR 0539)", () => {
+  const setUp = (sky: { timeOfDay?: number }, light: { sun?: boolean }, rotation = 0) => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "a.sky.json": JSON.parse(formatSky(defaultSky())) }));
+    const world = new World();
+    return World._runIn(world, () => {
+      GameObject.create("env").addBehavior(Environment, { map: "a.sky.json", rotation });
+      const node = GameObject.create("sun");
+      node.transform!.eulerAngles = new Vector3(0.5, 0.7, 0);
+      node.addBehavior(Light, { type: "directional", ...light });
+      const s = GameObject.create("sky").addBehavior(Sky, sky);
+      const asset = defaultSky();
+      return { sky: s, node, assetSun: bodyDirections(asset, asset.sun.timeOfDay).sun };
+    });
+  };
+  const toward = (n: GameObject) => {
+    const f = n.transform!.localToWorld.forward;
+    return [-f.x, -f.y, -f.z];
+  };
+  const close = (a: readonly number[], b: readonly number[]) => a.forEach((v, i) => near(v, b[i]!));
+
+  it("turns angles into a direction and back, north offset included", () => {
+    const { elevation, azimuth } = anglesFromDirection(directionFromAngles(25, 200, 30), 30);
+    near(elevation, 25);
+    near(azimuth, 200);
+  });
+
+  it("is where the light's rotation puts it", () => {
+    const w = setUp({}, { sun: true });
+    close(w.sky.sunDirection.toArray(), toward(w.node));
+    close(w.sky.light.direction.toArray(), toward(w.node));
+  });
+
+  it("is the sky's own for a light that isn't flagged, and while the sky runs its own clock", () => {
+    let w = setUp({}, {});
+    close(w.sky.sunDirection.toArray(), w.assetSun);
+    w = setUp({ timeOfDay: defaultSky().sun.timeOfDay }, { sun: true });
+    close(w.sky.sunDirection.toArray(), w.assetSun);
   });
 });

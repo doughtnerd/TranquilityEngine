@@ -90,5 +90,9 @@ export const HipsRole: Story = {
     const c = within(canvasElement);
     await userEvent.selectOptions(c.getByLabelText("Hips role"), "Hips");
     await waitFor(async () => expect((await saved()).hips).toBe("Hips"));
+    // Root can't be the hips role: refused, and the select shows the root it has (ADR 0534).
+    await userEvent.selectOptions(c.getByLabelText("Root role"), "Hips");
+    expect((c.getByLabelText("Root role") as HTMLSelectElement).value).toBe("");
+    expect((await saved()) as { root?: string }).not.toHaveProperty("root");
   },
 };

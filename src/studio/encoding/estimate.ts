@@ -8,6 +8,7 @@
 import { formatBytes } from "../../engine/core/byteSize";
 import type { LoadMode, ResolvedEncoding, ShippedCodec } from "../../engine/audio/encoding/types";
 import type { PackCodec } from "../../engine/audio/packaging/format";
+import { soundMemoryBytes } from "../../engine/audio/packaging/memory";
 
 /** What is known of a source: its size, and once read (peaks or a decode) its length and layout. */
 export interface SourceFacts {
@@ -61,9 +62,7 @@ export function opusKbps(quality: number, channels: number): number {
  * shipped bytes (PCM: its samples); `stream` holds its prefetch head (`prefetchFrames` of int16).
  */
 export function runtimeMemory(load: LoadMode, codec: PackCodec, frames: number, channels: number, bytes: number, prefetchFrames: number): number {
-  if (load === "stream") return Math.min(frames, prefetchFrames) * channels * 2;
-  if (load === "compressed" && codec !== "pcm" && codec !== "source") return bytes;
-  return frames * channels * 2;
+  return soundMemoryBytes(load, codec, frames, channels, bytes, Math.min(frames, prefetchFrames));
 }
 
 /**

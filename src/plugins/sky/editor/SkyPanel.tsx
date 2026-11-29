@@ -6,6 +6,9 @@
 import { SKY_PRESETS, skyPreset, type SkyPresetId } from "../../../engine/sky/presets";
 import { cloneSky, defaultCloudLayer, MAX_CLOUD_LAYERS, type SkySettings } from "../../../engine/sky/skyFormat";
 import { skyLight, sunAngles } from "../../../engine/sky/skyMath";
+import { worldSkyPath } from "../../../engine/render/worldSky";
+import { worldSun } from "../../../engine/render/sunLight";
+import { worldSky } from "../runtime/Sky";
 import { AssetDocumentFrame, AssetPicker, ColorField, openAssetDocument, editor, LargePreview, Panel, SliderField, EmptyState } from "../../../editor/sdk";
 import "./skyPanel.css";
 
@@ -26,6 +29,8 @@ interface Section {
 }
 
 const num = (label: string, path: Path, min: number, max: number, step: number, hint?: string): Field => ({ kind: "number", label, path, min, max, step, hint });
+
+const SUN_POSITION = "Sun position";
 
 const SECTIONS: Section[] = [
   { title: "Sky", fields: [{ kind: "choice", label: "Mode", path: ["mode"], options: [["atmosphere", "Atmosphere (physically based)"], ["gradient", "Gradient"]] }, num("Exposure", ["exposure"], -6, 6, 0.1, "Stops: +1 is twice as bright")] },
@@ -50,7 +55,7 @@ const SECTIONS: Section[] = [
     ],
   },
   {
-    title: "Sun position",
+    title: SUN_POSITION,
     fields: [
       { kind: "choice", label: "Placement", path: ["sun", "placement"], options: [["timeOfDay", "Time of day"], ["manual", "Elevation and azimuth"]] },
       num("Time of day", ["sun", "timeOfDay"], 0, 24, 0.05, "Hours, local solar time"),
@@ -143,6 +148,7 @@ function SkyEditor({ path }: { path: string }) {
   const change = (next: SkySettings, drag = false) => doc.edit(next, drag ? { coalesce: true } : undefined);
   const applyPreset = (id: SkyPresetId) => doc.edit(skyPreset(id));
 
+  const placedBy = sceneSunOver(path);
   const sun = sunAngles(draft);
   const light = skyLight(draft);
 
@@ -170,6 +176,11 @@ function SkyEditor({ path }: { path: string }) {
           {SECTIONS.filter((s) => !s.when || s.when(draft)).map((s) => (
             <fieldset class="component sky-section" key={s.title}>
               <legend>{s.title}</legend>
+              {s.title === SUN_POSITION && placedBy && (
+                <p class="sky-panel-readout" role="note">
+                  In the open scene, the light “{placedBy}” is flagged Sun: its rotation places the sun instead. Clear its Sun flag to use these.
+                </p>
+              )}
               {s.fields.filter((f) => visible(f, draft)).map((f) => (
                 <FieldRow key={f.path.join(".")} field={f} value={get(draft, f.path)} disabled={readOnly} onValue={(v, drag) => change(set(draft, f.path, v), drag)} />
               ))}
@@ -200,6 +211,15 @@ function SkyEditor({ path }: { path: string }) {
       </div>
     </AssetDocumentFrame>
   );
+}
+
+/** The light that places this sky's sun in the open scene (ADR 0539), or null: the sky's own settings do there. */
+function sceneSunOver(path: string): string | null {
+  editor.project.version; // the scene's edits change it
+  const world = editor.scene.open?.sync.world;
+  if (!world || worldSkyPath(world) !== path || worldSky(world)?._timed) return null;
+  const { light, flagged } = worldSun(world);
+  return light && flagged ? light.node.name : null;
 }
 
 /** Time-of-day fields hide in manual placement and vice versa; the phase hides when it comes from the date. */

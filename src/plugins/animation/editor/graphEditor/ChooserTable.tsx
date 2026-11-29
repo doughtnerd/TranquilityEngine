@@ -2,7 +2,7 @@
 // to bottom — its condition rows and the node it picks — then the fallback. Rows reorder with their arrows; every edit is
 // `graphEditLogic.ts`'s refused-or-next result, one undo step each.
 import type { AnimGraph, GraphNode } from "../../../../engine/animation/animGraph";
-import type { EditResult } from "../../../../editor/sdk";
+import { type EditResult, takeValue } from "../../../../editor/sdk";
 import { addRow, conditionRows, defaultSubject, rowsCondition } from "./conditionLogic";
 import { ConditionRows } from "./ConditionRows";
 import { addChooserRow, moveChooserRow, nodeTitle, reaches, removeChooserRow, setChooserCondition, setChooserFallback, setChooserResult } from "./graphEditLogic";
@@ -42,7 +42,7 @@ export function ChooserTable(props: ChooserTableProps) {
                 {(props.problems?.(i) ?? []).map((p, k) => <p key={k} class={`ag-problem ${p.severity}`}>{p.message}</p>)}
               </td>
               <td>
-                <select aria-label={`${id} row ${i + 1} result`} value={row.result} disabled={readOnly} onChange={(e) => apply(setChooserResult(graph, id, i, (e.currentTarget as HTMLSelectElement).value), `Change ${id} row ${i + 1}`)}>
+                <select aria-label={`${id} row ${i + 1} result`} value={row.result} disabled={readOnly} onChange={(e) => apply(setChooserResult(graph, id, i, takeValue(e, row.result)), `Change ${id} row ${i + 1}`)}>
                   {results.map((n) => <option key={n.id} value={n.id}>{nodeTitle(n)}</option>)}
                 </select>
               </td>
@@ -57,7 +57,7 @@ export function ChooserTable(props: ChooserTableProps) {
             <td />
             <td>Otherwise</td>
             <td>
-              <select aria-label={`${id} fallback`} value={table.fallback ?? ""} disabled={readOnly} onChange={(e) => apply(setChooserFallback(graph, id, (e.currentTarget as HTMLSelectElement).value || null), `Change ${id} fallback`)}>
+              <select aria-label={`${id} fallback`} value={table.fallback ?? ""} disabled={readOnly} onChange={(e) => apply(setChooserFallback(graph, id, takeValue(e, table.fallback ?? "") || null), `Change ${id} fallback`)}>
                 <option value="">Nothing</option>
                 {results.map((n) => <option key={n.id} value={n.id}>{nodeTitle(n)}</option>)}
               </select>
