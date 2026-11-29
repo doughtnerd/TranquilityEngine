@@ -8,6 +8,7 @@ import { Quaternion, Vector3 } from "../core/math";
 import { getComponentClass, getComponentId, getFields, type ComponentClass, type FieldOptions, type FieldType } from "../core/registry";
 import type { World } from "../core/World";
 import type { GameObject } from "../core/GameObject";
+import { componentAt, numberComponents } from "../core/componentNumbering";
 import { SceneInstance, _instantiatedPrefabOf, applyTransform, assignField, instantiateFile, type InstantiateHooks, type SceneFile } from "../scene/SceneLoader";
 import { sceneNodeName } from "../scene/scenePath";
 
@@ -117,13 +118,10 @@ export function listComponents(node: GameObject): ComponentInfo[] {
       ],
     });
   }
-  const counts = new Map<string, number>();
-  for (const c of world._componentsOf(node.entity)) {
+  for (const { component: c, index } of numberComponents(world._componentsOf(node.entity))) {
     if (c instanceof SceneInstance) continue;
     const cls = c.constructor as ComponentClass;
     const type = typeOf(c);
-    const index = counts.get(type) ?? 0;
-    counts.set(type, index + 1);
     const values = c as unknown as Record<string, unknown>;
     out.push({
       kind: "behavior",
@@ -175,7 +173,7 @@ export function writeField(
     return true;
   }
   const cls = getComponentClass(type) as (abstract new () => Component) | undefined;
-  const c = cls ? node.getBehaviors(cls).filter((b) => typeOf(b) === type)[index] : undefined;
+  const c = cls ? componentAt(node, cls, index) : undefined;
   if (!c) return false;
   const info = getFields(c.constructor as ComponentClass).find((f) => f.name === field);
   if (!info) return false;

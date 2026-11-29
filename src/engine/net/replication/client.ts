@@ -34,6 +34,7 @@ import { getDataComponentDef } from "../../core/data";
 import { getComponentClass, getComponentId, getComponentOptions, type ComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
 import { _componentAllowedIn, type GameObject } from "../../core/GameObject";
+import { componentAt, componentsOfExactly } from "../../core/componentNumbering";
 import type { BitReader } from "../codec";
 import { Replicated } from "../Replicated";
 import { replicationOf } from "../replication";
@@ -421,7 +422,7 @@ export class ClientReplication {
     const disabled = new Set(s.disabled.map((d) => `${d.id}#${d.index}`));
     for (const b of g.layout.spec.behaviors) {
       const type = getComponentClass(b.id);
-      const c = type ? (node.getBehaviors(type as abstract new () => Component)[b.index] as Component | undefined) : undefined;
+      const c = type ? componentAt(node, type as abstract new () => Component, b.index) : undefined;
       const enabled = !disabled.has(`${b.id}#${b.index}`);
       if (c && c.enabled !== enabled) c.enabled = enabled;
     }
@@ -671,7 +672,7 @@ function matchComponents(node: GameObject, spec: LayoutSpec, old: LayoutSpec | n
     const type = getComponentClass(id) as (ComponentClass & (new () => Component)) | undefined;
     if (!type || type === (Replicated as unknown) || !_componentAllowedIn(world, type)) continue;
     const want = count(spec, id);
-    const list = () => node.getBehaviors(type as abstract new () => Component) as Component[];
+    const list = () => componentsOfExactly(node, type as abstract new () => Component);
     for (let tries = want - list().length; tries > 0 && list().length < want; tries--) node.addBehavior(type);
     // Removal happens at the end of the frame, so count from one snapshot of the list.
     const have = list().filter((c) => !c._destroyed);

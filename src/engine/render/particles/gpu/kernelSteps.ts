@@ -792,7 +792,7 @@ FN(void, k_turbulence, KV3 sc, KF octaves, KV3 vel, KV3 ts) {
 /** Every step's KSL, in one text, as the shaders include it. */
 export const KERNEL_STEPS_KSL = `\n${Object.values(KERNEL_STEPS).map((s) => s.ksl).join("")}`;
 
-/** Shape samplers, one per type (as `kernelJs.ts`'s `shape`). Each sets k_spos/k_sdir. */
+/** Shape samplers, one per type (the KSL of `KERNEL_STEPS.shape`'s JavaScript, per type). Each sets k_spos/k_sdir. */
 const SHAPES: Record<string, string> = {
   point: "",
   sphere: /* KSL */ `

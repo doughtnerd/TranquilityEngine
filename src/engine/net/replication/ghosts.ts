@@ -10,6 +10,7 @@ import type { DataComponentDef } from "../../core/data";
 import { getComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
 import type { GameObject } from "../../core/GameObject";
+import { componentAt } from "../../core/componentNumbering";
 import { _instantiatedPrefabOf } from "../../scene/SceneLoader";
 import { Replicated } from "../Replicated";
 import { layoutOf, readState, specOf, type GhostState, type Layout } from "./layout";
@@ -252,7 +253,7 @@ function disabledOf(node: GameObject, layout: Layout): ComponentRef[] {
   const out: ComponentRef[] = [];
   for (const b of layout.spec.behaviors) {
     const type = getComponentClass(b.id);
-    const c = type ? (node.getBehaviors(type as abstract new () => Component)[b.index] as Component | undefined) : undefined;
+    const c = type ? componentAt(node, type as abstract new () => Component, b.index) : undefined;
     if (c && !c.enabled) out.push({ id: b.id, index: b.index });
   }
   return out;
