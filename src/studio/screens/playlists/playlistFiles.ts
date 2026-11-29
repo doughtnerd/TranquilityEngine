@@ -14,7 +14,7 @@ import { createAsset } from "../../../editor/assetKindHost";
 import { duplicateAssets, moveAssets, moveAssetsTo, newFolder, renameAsset } from "../../../editor/assetOps";
 import { docVersion, status } from "../../../editor/state";
 import { isSidecarPath, sidecarAsset, sidecarPath } from "../../../engine/scene/importSettings";
-import { emptyPlaylist, emptyPlaylistBody, formatPlaylist } from "../../../engine/audio/playlist/format";
+import { defaultEntryUse, emptyPlaylist, emptyPlaylistBody, formatPlaylist } from "../../../engine/audio/playlist/format";
 import { PLAYLIST_FORMAT, type PlaylistAsset } from "../../../engine/audio/playlist/types";
 import { applyEdit } from "../../../editor/sdk/editResult";
 import { toasts } from "../../shell/studioServices";
@@ -37,7 +37,7 @@ export async function newPlaylist(folder: string | null, nested: boolean): Promi
   if (nested && body && body.type !== "clip" && body.type !== "sequence") {
     const name = target.peek() ? openName.peek() : "";
     const n = body.entries.length;
-    if (editOpen(`New playlist in ${name}`, (b) => insertEntries(b, [], n, [{ kind: "embedded", embedded: emptyPlaylistBody("queue"), volume: 0, pitch: 0, weight: 1, atZeroWeight: "stop", curves: {} }], editContext.peek()))) {
+    if (editOpen(`New playlist in ${name}`, (b) => insertEntries(b, [], n, [{ kind: "embedded", embedded: emptyPlaylistBody("queue"), ...defaultEntryUse() }], editContext.peek()))) {
       openPlaylist([...openPath.peek()!, { entry: n }]);
     }
     return;
@@ -311,7 +311,7 @@ export async function runDrop(plan: DropPlan, label: string): Promise<void> {
       await moveToFolder([plan.path], plan.to);
       return;
     case "link":
-      editFile(plan.into.file, label, (r) => insertEntries(r, plan.into.indices, plan.at, [{ kind: "linked", playlist: plan.path, volume: 0, pitch: 0, weight: 1, atZeroWeight: "stop", curves: {} }], ctx));
+      editFile(plan.into.file, label, (r) => insertEntries(r, plan.into.indices, plan.at, [{ kind: "linked", playlist: plan.path, ...defaultEntryUse() }], ctx));
       return;
     case "moveEntry":
       if (plan.from.file === plan.into.file) {

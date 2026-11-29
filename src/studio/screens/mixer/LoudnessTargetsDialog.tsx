@@ -4,6 +4,7 @@
 import type { AudioProject } from "../../../engine/audio/project/types";
 import { LOUDNESS_TARGET_LIMITS, MAX_LOUDNESS_TARGETS } from "../../../engine/audio/settings";
 import { KitDialog } from "../../../editor/widgets/KitDialog";
+import { takeValue } from "../../../editor/widgets/controlledInput";
 import type { EditResult } from "../../../editor/editResult";
 import { Icon } from "../../components/Icon";
 import { NumberField } from "../../components/NumberField";
@@ -45,7 +46,7 @@ export function LoudnessTargetsDialog(props: LoudnessTargetsDialogProps) {
               <td><input type="radio" name="mx-default-target" aria-label={`${t.name} is the default`} checked={i === 0} disabled={ro} onChange={() => commit(makeDefaultTarget(p, i), "Default loudness target")} /></td>
               <td>
                 <input class="mx-target-name" aria-label="Target name" value={t.name} disabled={ro}
-                  onChange={(e) => { const el = e.currentTarget as HTMLInputElement; if (!commit(editTarget(p, i, { name: el.value }), "Rename loudness target")) el.value = t.name; }} />
+                  onChange={(e) => commit(editTarget(p, i, { name: takeValue(e, t.name) }), "Rename loudness target")} />
               </td>
               <td><NumberField label={`${t.name} integrated`} hideLabel value={t.integrated} min={LOUDNESS_TARGET_LIMITS.integrated[0]} max={LOUDNESS_TARGET_LIMITS.integrated[1]} step={0.5} digits={1} unit="LUFS" size="narrow" disabled={ro} onValue={(v) => commit(editTarget(p, i, { integrated: v }), "Loudness target level")} /></td>
               <td><NumberField label={`${t.name} tolerance`} hideLabel value={t.tolerance} min={LOUDNESS_TARGET_LIMITS.tolerance[0]} max={LOUDNESS_TARGET_LIMITS.tolerance[1]} step={0.5} digits={1} unit="LU" size="narrow" disabled={ro} onValue={(v) => commit(editTarget(p, i, { tolerance: v }), "Loudness target tolerance")} /></td>

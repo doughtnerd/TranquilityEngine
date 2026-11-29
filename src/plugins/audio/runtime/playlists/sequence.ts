@@ -68,6 +68,7 @@ import type { GridSpec, MusicSeekResult } from "../../../../engine/core/musicEve
 import type {
   Clip, LoopBehaviour, PlaylistAsset, PlaylistBody, SampleEntry, SequenceSettings, Track,
 } from "../../../../engine/audio/playlist/types";
+import { defaultEntryUse } from "../../../../engine/audio/playlist/defaults";
 import { loopBindingHolds } from "../../../../engine/audio/playlist/loopBehaviour";
 import { warnOnce } from "../core/handle";
 import { RELOAD_FADE_MS, sameTempoMap } from "../music/reload";
@@ -475,7 +476,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     // The audio after `s` for `seconds`: forward, the run's start onwards; reversed, its start downwards.
     const trim: [number, number] = c.reversed ? [Math.max(run.trim[0], run.trim[1] - seconds), run.trim[1]] : [run.trim[0], Math.min(run.trim[1], run.trim[0] + seconds)];
     if (trim[1] <= trim[0] + EPS) return;
-    const entry: SampleEntry = { kind: "sample", sample: c.facts!.path, trim, loop: "off", volume: 0, pitch: 0, weight: 1, atZeroWeight: "stop", curves: {} };
+    const entry: SampleEntry = { kind: "sample", sample: c.facts!.path, trim, loop: "off", ...defaultEntryUse() };
     const ctx = this.voiceCtx(c, u, at, 0, "equalPower");
     if (c.reversed) ctx.reverse = true;
     const tv = this.host.playSample(entry, ctx, null);
@@ -581,7 +582,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     if (c.reversed) ctx.reverse = true;
     const entry: SampleEntry = {
       kind: "sample", sample: facts.path, trim, loop: "off",
-      volume: 0, pitch: 0, weight: 1, atZeroWeight: "stop", curves: {},
+      ...defaultEntryUse(),
     };
     const v = this.host.playSample(entry, ctx, loop);
     if (!v) return;

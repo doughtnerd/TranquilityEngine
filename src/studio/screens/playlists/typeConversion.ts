@@ -89,7 +89,7 @@ function entriesFrom(b: PlaylistBody): Entry[] {
     seen.add(key);
     if (c.sample !== undefined) {
       const inner: SampleEntry = { kind: "sample", sample: c.sample, trim: null, loop: "inherit", ...defaultEntryUse() };
-      out.push({ kind: "embedded", ...defaultEntryUse(), atZeroWeight: "stop", embedded: { ...emptyPlaylistBody("clip"), entries: [inner] } });
+      out.push({ kind: "embedded", ...defaultEntryUse(), embedded: { ...emptyPlaylistBody("clip"), entries: [inner] } });
     } else if (typeof c.playlist === "string") out.push({ kind: "linked", playlist: c.playlist, ...defaultEntryUse() });
     else if (c.playlist) out.push({ kind: "embedded", embedded: structuredClone(c.playlist), ...defaultEntryUse() });
   }

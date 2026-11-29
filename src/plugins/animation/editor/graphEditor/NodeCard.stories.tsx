@@ -49,6 +49,11 @@ export const ClipPlayer: Story = {
     // Out of range: refused, nothing changes.
     fireEvent.change(c.getByLabelText("walk start"), { target: { value: "-1" } });
     expect(shown.nodes[1]!.params.start).toBeUndefined();
+    // A refused value doesn't stay in its field (ADR 0540): it shows the graph's value again.
+    expect((c.getByLabelText("walk start") as HTMLInputElement).value).toBe("");
+    fireEvent.change(c.getByLabelText("walk id"), { target: { value: "9walk" } }); // ids don't start with a digit
+    expect(shown.nodes[1]!.id).toBe("walk");
+    expect((c.getByLabelText("walk id") as HTMLInputElement).value).toBe("walk");
   },
 };
 
