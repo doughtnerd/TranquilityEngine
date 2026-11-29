@@ -8,8 +8,8 @@ import { getDataComponentDef } from "../engine/core/data";
 import type { World } from "../engine/core/World";
 import { applyDestroys, isEditableComponent, listComponents, listNodes, setSiblingIndex, writeField, type ComponentInfo } from "../engine/editor";
 import { newComponentEntry, whyNotAddable } from "./componentEdits";
+import { componentShortName as shortName } from "./componentNames";
 
-const shortName = (type: string) => type.replace(/^[^.]*\./, "");
 
 /** Where top-level nodes go in a live World: under its active scene, else its root (as `GameObject.create` does). */
 function topLevelOf(world: World): GameObject {
