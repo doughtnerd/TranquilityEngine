@@ -490,6 +490,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0505](decisions/0505-the-ui-backend-draws-through-a-draw-contract-and-reads-no-ui-component.md) | The UI backend draws through a draw contract and reads no UI component | Accepted |
 | [0506](decisions/0506-the-editors-reusable-widgets-are-a-component-library-the-sdk-and-the-ui-both-import.md) | The editor's reusable widgets are a component library that the SDK and the editor UI both import | Accepted |
 | [0507](decisions/0507-tools-at-the-top-of-src-depend-one-way.md) | Top-level apps and tools depend one way | Accepted |
+| [0508](decisions/0508-the-audio-backends-share-their-neutral-rules-and-the-core-backend-is-composed-from-focused-parts.md) | The audio backends share their backend-neutral rules, and the core backend is composed from focused parts | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
