@@ -13,6 +13,7 @@ import type { Effect } from "../../../engine/audio/effects/types";
 import type { Curve } from "../../../engine/core/curve";
 import { curveByProblem } from "../../../engine/audio/curveBy";
 import { busOf, kindOf, masterOf, returnOf, type EditResult } from "./busTree";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** The undo label of an edit on `name` ("Set level · SFX"). */
 export const labelOn = (label: string, name: string | null | undefined): string => (name ? `${label} · ${name}` : label);
@@ -360,7 +361,7 @@ export function setTrigger(p: AudioProject, name: string, patch: TriggerPatch): 
     priority: patch.priority !== undefined ? clampTo(patch.priority, MIX_LIMITS.snapshotPriority, true) : s.priority,
     combine: patch.combine ?? s.combine,
   };
-  if (JSON.stringify(next) === JSON.stringify(s)) return { next: p };
+  if (deepEqual(next, s)) return { next: p };
   return { next: withSnapshot(p, name, () => next) };
 }
 

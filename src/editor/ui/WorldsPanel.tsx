@@ -76,6 +76,7 @@ import { usePanelState } from "./panel/Panel";
 import { ProjectSectionToolbar } from "./ProjectSectionToolbar";
 import { NumberField, TextField } from "./settingsControls";
 import { EmptyState } from "./EmptyState";
+import { deepEqual } from "../../engine/core/deepEqual";
 
 /**
  * What a Worlds panel copy edits through: the shell's Worlds section session (ADR 0151, shared by every copy) and this
@@ -102,8 +103,6 @@ function edit(s: PanelState, label: string, model: WorldsModel, selectRef?: Worl
   if (selectRef !== undefined) s.select(selectRef);
   void session.edit(label, editedWorlds(model));
 }
-
-const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
  * The project's start-up Worlds, Spawnable Worlds (`templates` in project.json) and links (ADR 0032,
@@ -216,7 +215,7 @@ function useLiveLinks(): (LiveLink & { count: number })[] {
     const sources = session.netPlay ? playWorldSources(session.netPlay) : new Map<string, string>();
     const read = () => setLinks((old) => {
       const next = mergeLiveLinks(liveLinks(session.engine), sources);
-      return sameJson(old, next) ? old : next;
+      return deepEqual(old, next) ? old : next;
     });
     read();
     const timer = setInterval(read, 250);

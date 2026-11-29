@@ -15,6 +15,7 @@ import type { ProjectFileEdit } from "../../../editor/projectFileEdits";
 import type { EditResult } from "../../../editor/sdk/editResult";
 import { isAudioPath } from "../../../engine/audio/audioFiles";
 import { isRecord, mapObjects } from "../../jsonObjects";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** What `audio.json` holds of packages. */
 export type PackagesDoc = Pick<AudioProject, "packages" | "packaging">;
@@ -209,7 +210,7 @@ export function setShipsOn(p: AudioProject, name: string, platform: ImportPlatfo
     const next = ENCODING_PLATFORMS.filter((x) => (x === platform ? on : now.includes(x)));
     if (next.length === 0) return { refused: "a package ships on at least one platform (delete it instead)" };
     const platforms = next.length === ENCODING_PLATFORMS.length ? null : next;
-    return { next: JSON.stringify(platforms) === JSON.stringify(d.platforms) ? d : { ...d, platforms } };
+    return { next: deepEqual(platforms, d.platforms) ? d : { ...d, platforms } };
   });
 }
 

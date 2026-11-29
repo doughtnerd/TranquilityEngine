@@ -15,6 +15,7 @@ import {
 import { NODE_CATALOGUE, nodeKindSchema, type AssetRefKind, type NodeKindSchema, type NodeParamSchema } from "../../../../engine/animation/graphNodes";
 import { accept, refuse, type EditResult, assetRefTarget } from "../../../../editor/sdk";
 import { uniqueName, type Numbering } from "../../../../engine/core/uniqueName";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 /** `walk`, `walk2`, `walk3`…: node ids, slot and linked names (no spaces, so they stay valid names). */
 export const JOINED: Numbering = { format: (stem, n) => `${stem}${n}`, first: 2 };
@@ -294,7 +295,6 @@ export const ASSET_FIELD_KINDS: Readonly<Record<AssetRefKind, readonly string[]>
   clip: ["animclip"], mask: ["avatarmask"], graph: ["animgraph"], posedb: ["posedb"], retargetMap: [], plugin: [],
 };
 
-const sameValue = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const paramType = (graph: AnimGraph, name: string): GraphParamType | undefined => graph.parameters.find((p) => p.name === name)?.type;
 
 /** Why the graph parameter `name` can't be bound where `types` are taken, or null. */
@@ -370,10 +370,10 @@ export function setNodeParam(graph: AnimGraph, id: string, name: string, value: 
   if (!schema) return refuse(`"${n.kind}" has no schema`);
   const s = schema.params.find((p) => p.name === name);
   if (!s && value !== undefined) return refuse(`a ${kindLabel(n.kind)} node has no parameter "${name}"`);
-  if (value !== undefined && !(s && s.default !== null && sameValue(value, s.default))) {
+  if (value !== undefined && !(s && s.default !== null && deepEqual(value, s.default))) {
     const why = whyNotValue(graph, s!, value);
     if (why) return refuse(why);
-    if (sameValue(n.params[name], value)) return accept(graph);
+    if (deepEqual(n.params[name], value)) return accept(graph);
     return accept(mapNode(graph, id, (x) => ({ ...x, params: { ...x.params, [name]: value } })));
   }
   if (!(name in n.params)) return accept(graph);

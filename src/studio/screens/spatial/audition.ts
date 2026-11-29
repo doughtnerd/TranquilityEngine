@@ -8,6 +8,7 @@
 import type { TestScenePose } from "../../../plugins/audio/runtime/testScene/player";
 import type { AudioTestScene, SceneObjectBase } from "../../../engine/audio/spatial/testSceneTypes";
 import { allObjects, boxOf, type SceneObject } from "./sceneEdits";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 export interface AuditionState {
   /** The one object heard on its own (null: everything unmuted). */
@@ -52,21 +53,19 @@ function shapeless(o: SceneObject): unknown {
   return { kind: o.kind, ...r };
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
-
 /** The pose that brings the player's object from `a` to `b`, or null when its place didn't change. */
 function poseOf(a: SceneObject, b: SceneObject): TestScenePose | null {
   if (a.kind === "listener" && b.kind === "listener") {
     const pose: { position?: TestScenePose["position"]; yaw?: number } = {};
-    if (!same(a.obj.position, b.obj.position)) pose.position = b.obj.position;
+    if (!deepEqual(a.obj.position, b.obj.position)) pose.position = b.obj.position;
     if (a.obj.yaw !== b.obj.yaw) pose.yaw = b.obj.yaw;
     return Object.keys(pose).length ? pose : null;
   }
   if (a.kind === "emitter" && b.kind === "emitter") {
-    if (a.obj.kind === "static" && b.obj.kind === "static") return same(a.obj.position, b.obj.position) ? null : { position: b.obj.position };
+    if (a.obj.kind === "static" && b.obj.kind === "static") return deepEqual(a.obj.position, b.obj.position) ? null : { position: b.obj.position };
     if (a.obj.kind === "moving" && b.obj.kind === "moving") {
       const pose: { route?: TestScenePose["route"]; height?: number; at?: number } = {};
-      if (!same(a.obj.route, b.obj.route)) pose.route = b.obj.route;
+      if (!deepEqual(a.obj.route, b.obj.route)) pose.route = b.obj.route;
       if (a.obj.height !== b.obj.height) pose.height = b.obj.height;
       if (a.obj.start !== b.obj.start) pose.at = b.obj.start;
       return Object.keys(pose).length ? pose : null;
@@ -74,13 +73,13 @@ function poseOf(a: SceneObject, b: SceneObject): TestScenePose | null {
     return null;
   }
   const ba = boxOf(a), bb = boxOf(b);
-  return ba && bb && !same(ba, bb) ? { box: bb } : null;
+  return ba && bb && !deepEqual(ba, bb) ? { box: bb } : null;
 }
 
 /** How the player playing `before` (as auditioned) catches up with `after`. */
 export function liveUpdate(before: AudioTestScene, after: AudioTestScene): LiveUpdate {
   if (before === after) return { kind: "none" };
-  if (before.base !== after.base || !same(before.replace, after.replace)) return { kind: "rebuild" };
+  if (before.base !== after.base || !deepEqual(before.replace, after.replace)) return { kind: "rebuild" };
   const a = allObjects(before), b = allObjects(after);
   if (a.length !== b.length) return { kind: "rebuild" };
   const poses: { id: string; pose: TestScenePose }[] = [];
@@ -88,7 +87,7 @@ export function liveUpdate(before: AudioTestScene, after: AudioTestScene): LiveU
     const x = a[i]!, y = b[i]!;
     if (x.obj.id !== y.obj.id || x.kind !== y.kind) return { kind: "rebuild" };
     if (x.kind === "emitter" && y.kind === "emitter" && x.obj.kind !== y.obj.kind) return { kind: "rebuild" };
-    if (!same(shapeless(x), shapeless(y))) return { kind: "rebuild" };
+    if (!deepEqual(shapeless(x), shapeless(y))) return { kind: "rebuild" };
     const pose = poseOf(x, y);
     if (pose) poses.push({ id: y.obj.id, pose });
   }

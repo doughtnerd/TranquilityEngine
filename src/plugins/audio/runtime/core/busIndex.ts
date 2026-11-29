@@ -42,6 +42,7 @@ import type { CoreAutomation } from "./coreAutomation";
 import type { StatusMirror } from "./mirror";
 import type { VoiceTable } from "./voiceTable";
 import type { Presence } from "./presence";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 /**
  * Maps a `BusEffect` to its wire record (§4.2 BUS_CONFIG: q in dB, p unused = 0). A catalogue effect (ADR 0345, ABI 4.6)
@@ -322,7 +323,7 @@ export class BusIndex {
       const sent = this.sentEffects[s];
       if (!live || live === sent || !sent) continue;
       if (live.length !== sent.length || live.some((e, i) => e.type !== sent[i]!.type)) continue;
-      if (live.every((e, i) => JSON.stringify(e) === JSON.stringify(sent[i]))) { this.sentEffects[s] = live; continue; }
+      if (live.every((e, i) => deepEqual(e, sent[i]))) { this.sentEffects[s] = live; continue; }
       this.writeSlot(slot.name);
     }
   }

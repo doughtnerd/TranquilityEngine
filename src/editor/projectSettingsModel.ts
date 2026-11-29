@@ -7,6 +7,7 @@ import { defaultTier, parseGraphics, PLATFORMS, type GraphicsSettings, type Plat
 import { projectSettingsSections } from "./sdk/contributions";
 import { withMember } from "./jsonMember";
 import { uniqueName } from "../engine/core/uniqueName";
+import { deepEqual } from "../engine/core/deepEqual";
 
 /** The panel's keys of `project.json`, as written (missing values fall back to the engine's defaults). */
 export type SettingsDraft = ProjectSettingsDraft;
@@ -39,7 +40,7 @@ export function withSettings(text: string, draft: SettingsDraft, previous: Proje
   let out = text;
   for (const key of keys) {
     const next = draft[key];
-    if (JSON.stringify(next) === JSON.stringify((previous as Record<string, unknown>)[key])) continue;
+    if (deepEqual(next, (previous as Record<string, unknown>)[key])) continue;
     out = withMember(out, key, next);
   }
   return out;

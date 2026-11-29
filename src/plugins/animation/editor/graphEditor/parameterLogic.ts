@@ -15,6 +15,7 @@ import { accept, parameterList, refuse, type EditResult, type ParameterHolder, t
 import { uniqueName } from "../../../../engine/core/uniqueName";
 import { conditionParams, renameConditionParam } from "./conditionLogic";
 import { JOINED, kindLabel, schemaOf } from "./graphEditLogic";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_.]*$/;
 
@@ -189,7 +190,7 @@ export function setParameterDefault(g: AnimGraph, name: string, value: GraphPara
     : p.type === "node" ? value === null || typeof value === "string"
     : Array.isArray(value) && value.length === len && value.every(n);
   if (!ok) return refuse(`type mismatch: ${name} is ${p.type === "int" ? "an int (a whole number)" : `a ${p.type}`}`);
-  if (JSON.stringify(p.default) === JSON.stringify(value)) return accept(g);
+  if (deepEqual(p.default, value)) return accept(g);
   return accept(mapParam(g, name, (q) => ({ ...q, default: value })));
 }
 

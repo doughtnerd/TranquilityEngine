@@ -8,6 +8,7 @@
 // not negative, pin 0 to 1. A value outside them is refused with the rule (the runtime would clamp it silently).
 import { accept, refuse, type EditResult } from "../../../../editor/sdk";
 import type { RagdollBone, RagdollShape } from "../../runtime/Ragdoll";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 export type Bones = readonly RagdollBone[];
 
@@ -42,7 +43,7 @@ function replace(bones: Bones, name: string, next: RagdollBone): EditResult<Bone
   if (i < 0) return refuse(`${name} has no body.`);
   const problem = boneProblem(next);
   if (problem) return refuse(problem);
-  if (JSON.stringify(next) === JSON.stringify(bones[i])) return accept(bones);
+  if (deepEqual(next, bones[i])) return accept(bones);
   return accept(bones.map((b, k) => (k === i ? next : b)));
 }
 

@@ -3,6 +3,7 @@
 // `weightCurve` (the identity, or a flat lane, clears it: the default). Pure.
 import type { CurveEditorResult, CurveEditorSpec } from "../../../editor/ui/curves/curveEditorModel";
 import type { Curve } from "../../../engine/core/curve";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** The lane's id. */
 export const WEIGHT_LANE = "gain";
@@ -23,6 +24,6 @@ export function applyWeightCurveResult(was: Curve | undefined, result: CurveEdit
   const lane = result.lanes.find((l) => l.id === WEIGHT_LANE);
   if (!lane) return null;
   const next = lane.curve.length === 0 || isIdentity(lane.curve) ? undefined : (lane.curve as Curve);
-  if (JSON.stringify(next) === JSON.stringify(was)) return null;
+  if (deepEqual(next, was)) return null;
   return { curve: next };
 }

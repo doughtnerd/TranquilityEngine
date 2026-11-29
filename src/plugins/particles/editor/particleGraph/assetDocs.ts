@@ -31,6 +31,7 @@ import {
   type PortValueType,
 } from "../../../../engine/scene/particleSubgraphs";
 import { formatJson } from "../../../../engine/core/jsonText";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 export type AssetDocKind = "subgraph" | "block";
 
@@ -485,6 +486,6 @@ export function setAssetMeta(graph: ParticleGraph, patch: Partial<Omit<AssetMeta
   const meta = assetMeta(graph);
   if (!meta) return graph;
   const next: AssetMeta = { ...meta, ...patch };
-  if (JSON.stringify(next) === JSON.stringify(meta)) return graph;
+  if (deepEqual(next, meta)) return graph;
   return { ...clone(graph), editor: { ...graph.editor, asset: next } };
 }

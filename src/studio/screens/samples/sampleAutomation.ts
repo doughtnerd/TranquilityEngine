@@ -9,6 +9,7 @@ import type { Curve } from "../../../engine/core/curve";
 import { SAMPLE_LIMITS } from "../../../engine/audio/sample/format";
 import type { SampleAutomation, SampleEdits } from "../../../engine/audio/sample/types";
 import { freeId, type SampleEdit } from "./sampleEditing";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** The render reads an effect's first eight parameters (`audio_dsp::fx::PARAMS`); only those can be automated. */
 export const AUTOMATABLE_PARAMS = 8;
@@ -76,7 +77,7 @@ export function applyAutomationResult(e: SampleEdits, id: string, result: CurveE
     else automation = [...automation, next];
   }
   if (automation.length > SAMPLE_LIMITS.automation) return { refused: `a sample holds at most ${SAMPLE_LIMITS.automation} automation lanes` };
-  if (JSON.stringify(automation) === JSON.stringify(e.automation)) return null;
+  if (deepEqual(automation, e.automation)) return null;
   return { next: { ...e, automation }, label: `Automate ${label}` };
 }
 

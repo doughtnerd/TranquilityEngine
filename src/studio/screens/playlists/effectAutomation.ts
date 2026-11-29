@@ -14,6 +14,7 @@ import { evalCurve } from "../../../engine/core/curve";
 import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
 import { evalCurveBy, secondValueOf } from "../../../engine/audio/curveBy";
 import { curveByOf, curvesLabel, laneByOf, parameterInputId, parameterInputs, parameterOfInput, secondInputsOf } from "../curveInputs";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** The voice time axis is at least this long, seconds. */
 const MIN_LENGTH = 2;
@@ -104,7 +105,7 @@ export function applyEffectAutomationResult(dialog: EffectAutomationDialog, auto
       changed.push(lane.name);
       continue;
     }
-    if (inputId(was.input) === r.input && was.bypass === r.bypass && JSON.stringify(was.curve) === JSON.stringify(r.curve) && JSON.stringify(was.by ?? null) === JSON.stringify(by ?? null)) continue;
+    if (inputId(was.input) === r.input && was.bypass === r.bypass && deepEqual(was.curve, r.curve) && deepEqual(was.by ?? null, by ?? null)) continue;
     next = next.map((a) => {
       if (a !== was) return a;
       const { by: _old, ...rest } = a;

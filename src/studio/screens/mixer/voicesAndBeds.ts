@@ -6,6 +6,7 @@
 import type { AudioProject, Bus } from "../../../engine/audio/project/types";
 import { BED_PRIORITY_LIMITS, DEFAULT_BED_PRIORITY } from "../../../engine/audio/settings";
 import { ancestorsOf, busOf, masterOf, type EditResult } from "./busTree";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 // --- voice limits ------------------------------------------------------------------------------------------------------
 
@@ -158,7 +159,7 @@ export function setBed(p: AudioProject, name: string, mode: BedMode, priority?: 
   const [lo, hi] = BED_PRIORITY_LIMITS;
   const prio = Math.min(hi, Math.max(lo, Math.round(priority ?? bus.bed?.priority ?? DEFAULT_BED_PRIORITY)));
   const bed = mode === "share" ? null : { own: mode === "own", priority: prio };
-  if (JSON.stringify(bed) === JSON.stringify(bus.bed)) return { next: p };
+  if (deepEqual(bed, bus.bed)) return { next: p };
   return { next: { ...p, buses: p.buses.map((b) => (b === bus ? { ...b, bed } : b)) } };
 }
 
