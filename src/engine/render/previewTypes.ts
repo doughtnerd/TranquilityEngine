@@ -7,7 +7,7 @@ import type { ParticleProgram } from "../scene/particleCompile";
 import type { BuiltinMesh } from "../scene/models";
 import type { World } from "../core/World";
 import type { SceneFile } from "../scene/SceneLoader";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 
 /**
  * How a thumbnail's headless World gets a scene file's nodes: the editor runtime's instantiation, which the editor
