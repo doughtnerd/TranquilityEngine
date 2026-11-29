@@ -357,7 +357,7 @@ describe("scene-view handles", () => {
 
 describe("menus", () => {
   it("the Create menu inserts tags into the selected element or the selected node's view; rows have a menu; Delete and Duplicate act on the selection", async () => {
-    const { createMenuItems, hierarchyMenu, openUIViewElementMenu } = await import("./ui/HierarchyMenu");
+    const { createMenuItems, hierarchyMenu, openUIViewElementMenu } = await import("./hierarchyMenus");
     const { deleteSelected } = await import("./deleteSelection");
     const { duplicateSelection } = await import("./hierarchyActions");
     select(["hud"]);

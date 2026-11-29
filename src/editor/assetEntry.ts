@@ -42,5 +42,12 @@ export function entryFolder(entry: AssetEntry): string {
   return folderOf(isSliceEntry(entry) ? splitSliceEntry(entry).image : entryPath(entry));
 }
 
+/** The entry a file or folder entry becomes when renamed to `name` in place: `images/a.png`, "b.png" → `images/b.png`; `images/`, "art" → `art/`. */
+export function renamedEntry(entry: AssetEntry, name: string): AssetEntry {
+  const folder = folderOf(entryPath(entry));
+  const path = folder ? `${folder}/${name}` : name;
+  return isFolderEntry(entry) ? folderEntry(path) : path;
+}
+
 /** The entries that are files or folders: slices are listed, but they aren't files to rename, move, copy or delete. */
 export const fileEntries = (entries: readonly AssetEntry[]): AssetEntry[] => entries.filter((e) => !isSliceEntry(e));

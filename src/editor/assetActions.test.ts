@@ -12,7 +12,7 @@ import {
   type AssetCommandId,
   type AssetTarget,
 } from "./assetActions";
-import { entryFolder, entryKind, entryName, entryPath, fileEntries, folderEntry, isFolderEntry, isSliceEntry, sliceEntry, splitSliceEntry } from "./assetEntry";
+import { entryFolder, entryKind, entryName, entryPath, fileEntries, folderEntry, isFolderEntry, isSliceEntry, renamedEntry, sliceEntry, splitSliceEntry } from "./assetEntry";
 import { assetClipboard } from "./assetOps";
 import { arrowSelection, lastAssetBrowser, openFolder, renamingAsset, resetAssetBrowser, selectedAssets } from "./assetSelection";
 import { selectAssets } from "./inspectorTarget";
@@ -68,6 +68,7 @@ describe("asset entries", () => {
     expect([entryName(slice), entryName("images/"), entryName("images/a.png")]).toEqual(["walk_0", "images", "a.png"]);
     expect([entryFolder(slice), entryFolder("images/"), entryFolder("a/b/c.png")]).toEqual(["images", "", "a/b"]);
     expect([entryKind("images/"), entryKind(slice), entryKind("images/a.png")]).toEqual(["folder", "sprite", "image"]);
+    expect([renamedEntry("images/a.png", "b.png"), renamedEntry("images/", "art"), renamedEntry("a/b/", "c"), renamedEntry("top.png", "x.png")]).toEqual(["images/b.png", "art/", "a/c/", "x.png"]);
     expect(fileEntries(["images/", slice, "a.png"])).toEqual(["images/", "a.png"]);
   });
 });
