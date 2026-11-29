@@ -1,8 +1,12 @@
 // What the Take screen reads from a take's playlists (spec §4.5.3-§4.5.5): how a lane plays, the "In this take" summary,
 // a game parameter's "Drives …" line, and the Inspector's property cards (authored against live through the curves).
-import { describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
+import { afterEach, describe, expect, it } from "vitest";
+import { registerPluginEffects, unregisterPluginEffects } from "../../../engine/audio/effects/catalogue";
+import { parsePluginAudio } from "../../../engine/audio/effects/pluginEffects";
 import { defaultEntryUse, emptyPlaylistBody } from "../../../engine/audio/playlist/format";
 import type { PlaylistBody } from "../../../engine/audio/playlist/types";
+import { effectsLine } from "./takeInspectorModel";
 import { drivesText, playlistSummary, playsText, propertyCards, unitText } from "./takePlaylists";
 
 function engine(): PlaylistBody {
@@ -66,5 +70,34 @@ describe("property cards", () => {
     expect(unitText(4.2, "st")).toBe("+4.2 st");
     expect(unitText(8200, "Hz")).toBe("8.2 kHz");
     expect(unitText(-6, "dB")).toBe("−6.0 dB");
+  });
+});
+
+describe("plugin effects (ADR 0352 §4) read by their catalogue entry, as built-ins are", () => {
+  const manifest = JSON.parse(readFileSync(new URL("../../../../samples/fx-tremolo/plugins/tremolo/plugin.json", import.meta.url), "utf8")) as { name: string; version: string; title: string; audio: unknown };
+  const register = () => registerPluginEffects({ plugin: manifest.name, title: manifest.title, version: manifest.version, enabled: true, effects: parsePluginAudio(manifest.audio, manifest, []).effects });
+  afterEach(() => unregisterPluginEffects(manifest.name));
+  const TREMOLO = { id: "fx4", type: "example.tremolo" as const, on: true, params: {} };
+
+  function wobbly(): PlaylistBody {
+    const b = engine();
+    b.effects = [TREMOLO];
+    b.automation = [...b.automation, { id: "a2", target: "fx:fx4:depth", input: { parameter: "Speed" }, curve: [[0, 0], [200, 100]], bypass: false }];
+    return b;
+  }
+
+  it("name a registered plugin effect and its parameter by their labels in Drives and the cards, from its defaults", () => {
+    register();
+    expect(drivesText("Speed", [{ label: "engine", body: wobbly() }])).toBe("Drives pitch, tremolo depth, low-pass on engine");
+    const card = propertyCards(wobbly(), (name) => (name === "Speed" ? 100 : null)).find((c) => c.key === "a2")!;
+    expect(card.label).toBe("Tremolo depth");
+    expect(card.authored).toBe(50);
+  });
+
+  it("the Mixer strip's FX line names it by its label, and a missing plugin's by its type", () => {
+    register();
+    expect(effectsLine([{ id: "fx1", type: "lowpass", on: true, params: {} }, TREMOLO, { ...TREMOLO, id: "fx5", on: false }])).toBe("Low-pass · Tremolo");
+    unregisterPluginEffects(manifest.name);
+    expect(effectsLine([TREMOLO])).toBe("example.tremolo");
   });
 });

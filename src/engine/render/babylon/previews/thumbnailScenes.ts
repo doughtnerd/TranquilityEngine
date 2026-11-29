@@ -30,7 +30,8 @@ import { CURRENT_FORMAT_VERSION, SCENE_FORMAT, type SceneFile } from "../../../s
 import { World } from "../../../core/World";
 import type { ProjectSettings, ProjectSettingsInput } from "../../../core/settings";
 import { MeshRenderer, ParticleSystem } from "../../components";
-import { BabylonRenderer, loadPluginFeatures } from "../BabylonRenderer";
+import { BabylonRenderer } from "../BabylonRenderer";
+import { loadPluginFeatures } from "../featureSet";
 import { EffectPlayer, EffectResources, libraryEffectHost } from "../effectPlayer";
 import { frameView, type Bounds } from "../../thumbnailMath";
 import type { PosedPreviewSpec, SceneInstantiator, ThumbnailKind } from "../../previewTypes";

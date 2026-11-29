@@ -3,7 +3,7 @@
 // (`HUMANOID_ROLES`, the order a bone map's indices use). Mirrors, required flags, chains, root and hips follow
 // `profile.rs`; the joint ranges are left out (the core owns them: a copy starts free and the chain editor sets them).
 import { SKELETON_PROFILE_FORMAT, type ChainKind, type ProfileChain, type ProfileRole, type SkeletonProfile } from "../../../../engine/animation/skeletonProfile";
-import { HUMANOID_ROLES } from "../../runtime/core/boneMap";
+import { HUMANOID_ROLES } from "../../../../engine/animation/humanoidRoles";
 
 const REQUIRED = new Set(["Hips", "Spine", "Chest", "Neck", "Head", ...["Left", "Right"].flatMap((s) => ["UpperArm", "LowerArm", "Hand", "UpperLeg", "LowerLeg", "Foot"].map((r) => `${s}${r}`))]);
 

@@ -289,6 +289,7 @@ export const FocusBackAfterApply: StoryObj = {
     await userEvent.click(c.getByRole("button", { name: "dirt_02 voice" }));
     await userEvent.click(c.getByRole("button", { name: "Edit dirt_02 curves…" }));
     const dialog = await page.findByRole("dialog", { name: /curve/i });
+    await waitFor(() => expect(dialog.contains(canvasElement.ownerDocument.activeElement)).toBe(true)); // it takes focus after it paints
     await userEvent.click(within(dialog).getByRole("button", { name: "Apply" }));
     await expect(c.getByLabelText("Applied").textContent).toBe("1");
     await waitFor(() => expect(canvasElement.ownerDocument.activeElement).toBe(c.getByRole("button", { name: "dirt_02 voice" })));

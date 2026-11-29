@@ -9,7 +9,7 @@
 // list, so a fixed input can be wired once the ones before it are, and a variadic kind (blend-space samples, random
 // choices) shows one free pin after its wired ones.
 import {
-  GRAPH_FAMILIES, GRAPH_LIMITS, LAYER_MODES,
+  GRAPH_FAMILIES, GRAPH_LIMITS, LAYER_MODES, nodeDependencies,
   type AnimGraph, type ChooserTable, type Condition, type GraphFamily, type GraphLayer, type GraphNode, type GraphParamType, type LayerMode, type NodeParamValue, type StateMachine,
 } from "../../../../engine/animation/animGraph";
 import { NODE_CATALOGUE, nodeKindSchema, type AssetRefKind, type NodeKindSchema, type NodeParamSchema } from "../../../../engine/animation/graphNodes";
@@ -40,7 +40,7 @@ export const schemaOf = (node: Pick<GraphNode, "family" | "kind">): NodeKindSche
 
 /** A kind's label, from its name ("blendSpace1D" → "Blend Space 1D"). */
 export function kindLabel(kind: string): string {
-  const spaced = kind.replace(/([a-z])([A-Z0-9])/g, "$1 $2").replace(/(\d)([A-Z])/g, "$1 $2");
+  const spaced = kind.replace(/([a-z])([A-Z0-9])/g, "$1 $2");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
 
@@ -73,23 +73,6 @@ export function inputPins(node: GraphNode): { id: string; label: string; wired: 
   }));
 }
 
-/** The nodes `id` evaluates directly: its inputs, its machine's state roots and bridges, its chooser's results. */
-export function dependencies(node: GraphNode): string[] {
-  const out = [...node.inputs];
-  if (node.machine) {
-    for (const s of node.machine.states) {
-      if (s.root) out.push(s.root);
-      for (const t of s.transitions) if (t.bridge) out.push(t.bridge);
-    }
-    for (const t of node.machine.anyState) if (t.bridge) out.push(t.bridge);
-  }
-  if (node.chooser) {
-    for (const r of node.chooser.rows) out.push(r.result);
-    if (node.chooser.fallback) out.push(node.chooser.fallback);
-  }
-  return out;
-}
-
 /** Whether `from` evaluates `target` (directly or below), so making `target` evaluate `from` would close a cycle. */
 export function reaches(graph: AnimGraph, from: string, target: string): boolean {
   const seen = new Set<string>();
@@ -100,7 +83,7 @@ export function reaches(graph: AnimGraph, from: string, target: string): boolean
     if (seen.has(id)) continue;
     seen.add(id);
     const n = nodeById(graph, id);
-    if (n) stack.push(...dependencies(n));
+    if (n) stack.push(...nodeDependencies(n));
   }
   return false;
 }
@@ -117,7 +100,7 @@ export function subGraph(graph: AnimGraph, root: string | null): Set<string> {
     if (!n) continue;
     out.add(id);
     // A machine's states are its own canvases: its sub-graph stops at it.
-    stack.push(...(n.machine ? [] : dependencies(n)));
+    stack.push(...(n.machine ? [] : nodeDependencies(n)));
   }
   return out;
 }

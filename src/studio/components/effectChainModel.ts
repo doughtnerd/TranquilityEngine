@@ -185,7 +185,7 @@ export interface PluginHealthView {
   readonly load: number | null;
   readonly faults: string;
   readonly memory: string;
-  /** The row as one line: "Live · 41 of 300 instructions per frame · 64 KB · no faults". */
+  /** The row as one line: "Live · 41 of 300 instructions per frame · 64.0 KB · no faults". */
   readonly text: string;
   /** True when Reset plugin does something: faults to clear, or the effect is off after them. */
   readonly resettable: boolean;

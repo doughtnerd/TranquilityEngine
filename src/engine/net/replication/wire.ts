@@ -16,7 +16,7 @@ export const SNAPSHOT = defineMessage("net.snapshot");
 export const GHOSTS = defineMessage("net.ghosts");
 /**
  * Client → server, unreliable: the newest lifecycle tick applied (ADR 0402), then the newest snapshot
- * tick read and which of its parts (ADR 0334).
+ * tick read and which of its parts (ADR 0334); its body is `writeAck` / `readAck`.
  */
 export const ACK = defineMessage("net.snapshotAck");
 
@@ -34,6 +34,67 @@ export const BASELINE_WINDOW = 256;
 
 /** Default snapshot budget in bytes; ghosts that don't fit go in a later snapshot. */
 export const DEFAULT_MAX_SNAPSHOT_BYTES = 64 * 1024;
+
+/** One snapshot tick an ack names, and the parts of it the client has read. */
+export interface AckedTick {
+  readonly tick: number;
+  readonly parts: readonly number[];
+}
+
+/** An ack's body (`ACK`): the newest lifecycle tick applied (0: none), then snapshot ticks, the newest first. */
+export interface SnapshotAck {
+  readonly lifecycleTick: number;
+  readonly ticks: readonly AckedTick[];
+}
+
+/**
+ * Write an ack (ADR 0402, 0405): `varuint lifecycle tick, varuint tick count`, then per tick (the newest, then each
+ * older one as the gap back from the one before) `varuint part count`, the first part index and the gaps between the
+ * rest. Ticks come newest first; each tick's parts are sorted here.
+ */
+export function writeAck(w: BitWriter, ack: SnapshotAck): void {
+  w.writeVarUint(ack.lifecycleTick);
+  w.writeVarUint(ack.ticks.length);
+  ack.ticks.forEach(({ tick, parts }, i) => {
+    w.writeVarUint(i === 0 ? tick : ack.ticks[i - 1].tick - tick);
+    const sorted = [...parts].sort((a, b) => a - b);
+    w.writeVarUint(sorted.length);
+    sorted.forEach((part, j) => w.writeVarUint(j === 0 ? part : part - sorted[j - 1]));
+  });
+}
+
+/** Read an ack (`writeAck`). Throws a `RangeError` when it names more than `MAX_ACK_TICKS` ticks, or more than `MAX_SNAPSHOT_PARTS` parts of one. */
+export function readAck(r: BitReader): SnapshotAck {
+  const lifecycleTick = r.readVarUint();
+  const count = r.readVarUint();
+  if (count > MAX_ACK_TICKS) throw new RangeError("too many ticks");
+  const ticks: AckedTick[] = [];
+  for (let t = 0, tick = 0; t < count; t++) {
+    tick = t === 0 ? r.readVarUint() : tick - r.readVarUint();
+    const n = r.readVarUint();
+    if (n > MAX_SNAPSHOT_PARTS) throw new RangeError("too many parts");
+    const parts: number[] = [];
+    for (let i = 0, part = 0; i < n; i++) parts.push((part = i === 0 ? r.readVarUint() : part + r.readVarUint()));
+    ticks.push({ tick, parts });
+  }
+  return { lifecycleTick, ticks };
+}
+
+/** Ascending ghost ids (a lifecycle message's despawns and leaves): a count, then each id as the gap from the previous. */
+export function writeIdGaps(w: BitWriter, ids: readonly number[]): void {
+  w.writeVarUint(ids.length);
+  let previous = 0;
+  for (const id of ids) {
+    w.writeVarUint(id - previous);
+    previous = id;
+  }
+}
+
+/** Read a `writeIdGaps` list, calling `each` with every id in order. */
+export function readIdGaps(r: BitReader, each: (id: number) => void): void {
+  const count = r.readVarUint();
+  for (let i = 0, id = 0; i < count; i++) each((id += r.readVarUint()));
+}
 
 /** How a client finds or makes a ghost's node. */
 export type SpawnInfo =

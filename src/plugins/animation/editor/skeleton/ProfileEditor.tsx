@@ -51,6 +51,13 @@ export function ProfileEditor(props: { path: string }) {
   );
 }
 
+/** A checkbox's edit through `apply`. A refused one puts the box back as the profile has it: nothing re-renders it otherwise. */
+function applyChecked(apply: CardProps["apply"], e: Event, was: boolean, edit: (on: boolean) => EditResult<SkeletonProfile>, label: (on: boolean) => string): void {
+  const box = input(e);
+  const on = box.checked;
+  if (!apply(edit(on), label(on))) box.checked = was;
+}
+
 interface CardProps {
   readonly p: SkeletonProfile;
   readonly doc: AssetDocument<SkeletonProfile>;
@@ -104,7 +111,7 @@ function RolesCard({ p, doc, apply }: CardProps) {
                 </select>
               </td>
               <td>
-                <input type="checkbox" aria-label={`${r.name} is required`} disabled={readOnly} checked={r.required} onChange={(e) => apply(setRequired(p, r.name, input(e).checked), `Set ${r.name} ${input(e).checked ? "required" : "optional"}`)} />
+                <input type="checkbox" aria-label={`${r.name} is required`} disabled={readOnly} checked={r.required} onChange={(e) => applyChecked(apply, e, r.required, (on) => setRequired(p, r.name, on), (on) => `Set ${r.name} ${on ? "required" : "optional"}`)} />
               </td>
               <td>
                 <RangeCells role={r.name} range={r.range} disabled={readOnly} onChange={(range) => apply(setRange(p, r.name, range), `Set the joint range of ${r.name}`)} />
@@ -184,7 +191,7 @@ function ChainsCard({ p, doc, apply }: CardProps) {
               ))}
             </select>
             <label title="Solve this chain with two-bone IK (needs three roles)">
-              <input type="checkbox" aria-label={`IK on ${c.name}`} disabled={readOnly} checked={c.ik} onChange={(e) => apply(setChainIk(p, c.name, input(e).checked), `Turn IK ${input(e).checked ? "on" : "off"} for ${c.name}`)} /> IK
+              <input type="checkbox" aria-label={`IK on ${c.name}`} disabled={readOnly} checked={c.ik} onChange={(e) => applyChecked(apply, e, c.ik, (on) => setChainIk(p, c.name, on), (on) => `Turn IK ${on ? "on" : "off"} for ${c.name}`)} /> IK
             </label>
             <button aria-label={`Remove chain ${c.name}`} title={`Remove ${c.name}`} disabled={readOnly} onClick={() => apply(removeChain(p, c.name), `Remove chain ${c.name}`)}>
               ✕

@@ -9,7 +9,8 @@ import { readAnimationHeader } from "../../../../engine/animation/binaryHeader";
 import { parseSkeletonProfile } from "../../../../engine/animation/skeletonProfile";
 import { loadModel } from "../../../../engine/scene/models";
 import { skinnedGltf } from "../../../../engine/tests/fixtures/gltf/skinnedGltf";
-import { createBoneMapGuesser, HUMANOID_ROLES } from "./boneMap";
+import { HUMANOID_ROLES } from "../../../../engine/animation/humanoidRoles";
+import { createBoneMapGuesser } from "./boneMap";
 import { loadAnimationCore } from "./loader";
 
 const dataUrl = (text: string) => `data:application/octet-stream;base64,${Buffer.from(text).toString("base64")}`;

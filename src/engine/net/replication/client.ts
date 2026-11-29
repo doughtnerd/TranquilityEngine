@@ -34,12 +34,12 @@ import { getDataComponentDef } from "../../core/data";
 import { getComponentClass, getComponentId, getComponentOptions, type ComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
 import { _componentAllowedIn, type GameObject } from "../../core/GameObject";
-import { SceneInstance } from "../../scene/SceneLoader";
 import type { BitReader } from "../codec";
 import { Replicated } from "../Replicated";
 import { replicationOf } from "../replication";
 import { netSession, type NetPeer, type NetSession } from "../session";
 import { applyState, behaviorFields, bind, interpolate, layoutOf, type Binding, type GhostState, type Layout, type LayoutSpec } from "./layout";
+import { sceneByOccurrence } from "./scenes";
 import { ClientStrings, GHOST_STRINGS } from "./strings";
 import {
   ACK,
@@ -55,10 +55,12 @@ import {
   SPAWN_PREFAB,
   SPAWN_SCENE,
   StringTableIn,
+  readIdGaps,
   readSpawn,
   readSpec,
   readStructure,
   sameParent,
+  writeAck,
   type ParentRef,
   type SpawnInfo,
   type Structure,
@@ -210,17 +212,8 @@ export class ClientReplication {
         if (left <= 1) this.lateAcks.delete(t);
         else this.lateAcks.set(t, left - 1);
       }
-      session.send(ACK, "server", "unreliable", (w) => {
-        w.writeVarUint(lifecycle);
-        w.writeVarUint(ticks.length);
-        ticks.forEach((t, i) => {
-          // The newest tick, then each older one as the gap back from the one before.
-          w.writeVarUint(i === 0 ? t : ticks[i - 1] - t);
-          const parts = [...this.partsRead.get(t)!].sort((a, b) => a - b);
-          w.writeVarUint(parts.length);
-          parts.forEach((part, j) => w.writeVarUint(j === 0 ? part : part - parts[j - 1]));
-        });
-      });
+      const ack = { lifecycleTick: lifecycle, ticks: ticks.map((tick) => ({ tick, parts: [...this.partsRead.get(tick)!] })) };
+      session.send(ACK, "server", "unreliable", (w) => writeAck(w, ack));
     }
   }
 
@@ -288,22 +281,11 @@ export class ClientReplication {
    * message is acked.
    */
   private readLifecycle(tick: number, r: BitReader): void {
+    readIdGaps(r, (id) => this.despawn(id));
+    readIdGaps(r, (id) => this.leave(id));
+
     let count = r.readVarUint();
     let id = 0;
-    for (let i = 0; i < count; i++) {
-      id += r.readVarUint();
-      this.despawn(id);
-    }
-
-    count = r.readVarUint();
-    id = 0;
-    for (let i = 0; i < count; i++) {
-      id += r.readVarUint();
-      this.leave(id);
-    }
-
-    count = r.readVarUint();
-    id = 0;
     for (let i = 0; i < count; i++) {
       id += r.readVarUint();
       const version = r.readVarUint();
@@ -540,7 +522,7 @@ export class ClientReplication {
       return (owner?.isValid && descend(world, owner, ref.ids)) || undefined;
     }
     if (ref.kind === PARENT_NODE) {
-      const scene = world.sceneNodes.filter((s) => s.getBehavior(SceneInstance)?.source === ref.source)[ref.occurrence];
+      const scene = sceneByOccurrence(world, ref.source, ref.occurrence);
       return (scene && descend(world, scene, ref.ids)) || undefined;
     }
     return world.activeScene ?? world.root;
@@ -593,7 +575,7 @@ export class ClientReplication {
       }
       g.instantiated = true;
     } else if (spawn.kind === SPAWN_SCENE) {
-      const scene = world.sceneNodes.filter((s) => s.getBehavior(SceneInstance)?.source === spawn.source)[spawn.occurrence];
+      const scene = sceneByOccurrence(world, spawn.source, spawn.occurrence);
       if (!scene) return false;
       node = descend(world, scene, spawn.ids);
     } else if (spawn.kind === SPAWN_NESTED) {

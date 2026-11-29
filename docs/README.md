@@ -510,6 +510,12 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0525](decisions/0525-the-core-voice-automation-and-command-files-keep-one-copy-of-each-rule.md) | The core voice, automation and command files keep one copy of each rule, and lift out their side jobs | Accepted |
 | [0526](decisions/0526-the-biggest-views-separate-their-models-from-their-views.md) | The biggest views separate their models from their views | Accepted |
 | [0527](decisions/0527-the-ui-animator-and-babylon-ui-backend-are-composed-from-focused-parts.md) | The UI animator and the Babylon UI backend are composed from focused parts | Accepted |
+| [0528](decisions/0528-the-world-is-composed-from-focused-parts-behind-its-class.md) | The World is composed from focused parts behind its class | Accepted |
+| [0529](decisions/0529-the-mixer-lifts-out-its-pure-rules-and-the-backend-seam-is-apart-from-the-selector.md) | The mixer lifts out its pure rules, and the backend seam is apart from the selector | Accepted |
+| [0530](decisions/0530-the-dialogue-take-and-sample-screens-separate-their-models-from-their-views.md) | The Dialogue, Take and Sample screens separate their models from their views | Accepted |
+| [0531](decisions/0531-the-control-mapper-and-device-snapshot-are-composed-from-focused-parts.md) | The control mapper and the device snapshot are composed from focused parts | Accepted |
+| [0532](decisions/0532-the-replication-server-and-graph-compiler-are-composed-from-focused-parts.md) | The replication server and the graph compiler are composed from focused parts | Accepted |
+| [0533](decisions/0533-the-babylon-renderer-and-the-high-fan-out-editor-views-are-composed-from-focused-parts.md) | The Babylon renderer and the high fan-out editor views are composed from focused parts | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

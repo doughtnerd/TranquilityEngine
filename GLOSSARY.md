@@ -227,6 +227,7 @@ User-facing guide: [docs/wiki/guide/animation.md](docs/wiki/guide/animation.md).
 - **Draw contract:** `ui/draw/contract.ts`, what the UI core gives a drawing backend (laid-out canvases and elements, `paintOf`) and what a backend gives the core; types only, depending on `core` (ADR 0505).
 - **Paint (UI):** `UIElementPaint`, an element's look this frame, resolved by the core from its component with hover, press and focus applied (ADR 0505).
 - **Wants to render:** whether a World's config asks for a view (`wantsToRender`, ADR 0034, 0526): its `renders`, else yes unless it's tagged `server`; the first such World gets the main view. _Avoid:_ "the first World renders".
+- **Lifecycle host:** the three-method port (`isNodeLive`, `inEditMode`, `treeOrder`) through which a World's behaviour lifecycle reads its tree (`LifecycleHost`, ADR 0528).
 
 ## UI (ADR 0076, 0271)
 

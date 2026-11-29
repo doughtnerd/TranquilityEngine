@@ -125,7 +125,7 @@ export const PluginGroups: StoryObj = {
     const item = within(menu).getAllByRole("menuitem").find((b) => b.textContent === "TremoloTremolo")!;
     await userEvent.click(item);
     await expect(c.getByRole("button", { name: "Collapse Tremolo" })).toBeVisible();
-    await expect(c.getByLabelText("Tremolo health")).toHaveTextContent("Live · 0 of 300 instructions per frame · 64 KB · over budget ×1");
+    await expect(c.getByLabelText("Tremolo health")).toHaveTextContent("Live · 0 of 300 instructions per frame · 64.0 KB · over budget ×1");
     await expect(c.getByRole("status")).toHaveTextContent("Faulted: over budget ×1; those blocks passed through dry");
     await userEvent.click(c.getByRole("button", { name: "Reset plugin" }));
     await expect(chainResets).toHaveBeenCalledWith("example.tremolo");

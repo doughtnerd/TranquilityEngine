@@ -11,6 +11,7 @@ import { recentComponents } from "../preferences";
 import { currentProject, status, type OpenScene } from "../state";
 import { ownerDocumentOf, viewportOf } from "../windows/dom";
 import { EmptyState } from "../widgets/EmptyState";
+import { componentShortName } from "../componentNames";
 
 /**
  * The Inspector's Add Component button (ADR 0022): a menu of every component type in submenus
@@ -131,7 +132,7 @@ function Menu(props: MenuProps & { anchor: HTMLElement; close: () => void }) {
 
   const add = (id: string) => {
     const n = props.onAdd ? props.onAdd(id) : addComponentTo(props.scene, props.targets, id);
-    const name = id.replace(/^[^.]*\./, "");
+    const name = componentShortName(id);
     recentComponents.value = [id, ...recentComponents.value.filter((x) => x !== id)].slice(0, RECENT);
     if (targets.length > 1) status.value = { kind: "info", text: `Added ${name} to ${n} of ${targets.length} nodes.` };
     close();

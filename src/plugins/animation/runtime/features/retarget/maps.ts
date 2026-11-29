@@ -21,7 +21,7 @@ import { fnv1aHex } from "../../../../../engine/core/hash";
 import { encodeSkeletonProfile, parseSkeletonProfile } from "../../../../../engine/animation/skeletonProfile";
 import { loadModel } from "../../../../../engine/scene/models";
 import { readSkeletonInfo, type SkeletonInfo } from "../../assetInfo";
-import { HUMANOID_ROLES } from "../../core/boneMap";
+import { HUMANOID_ROLES } from "../../../../../engine/animation/humanoidRoles";
 import type { AnimationWorldCore } from "../../core/AnimationWorldCore";
 import { loadSkeletonBytes, resolveSkeleton } from "../clipSources";
 import { readJsonAsset } from "../graph/jsonAsset";

@@ -8,8 +8,8 @@
  */
 import { GameObject, type InstantiateOptions } from "./GameObject";
 import { Transform } from "./Transform";
-import { Component, GameBehavior, type FrameHook, type MessageHook, type MessageArgs, type NamedMessage, type PendingWait } from "./Component";
-import { DataStore, type BufferDef, type DataComponentDef } from "./data";
+import { Component, type FrameHook, type MessageHook, type MessageArgs, type NamedMessage, type PendingWait } from "./Component";
+import type { BufferDef, DataComponentDef, DataStore } from "./data";
 import { Mat4 } from "./math";
 import { QueryRows, type Rows } from "./rows";
 import { Scheduler, defineBuiltinSystem, type QueryTerm, type WorldNet } from "./systems";
@@ -19,7 +19,10 @@ import type { NetworkTime } from "./networkTime";
 import type { WorldTag } from "./worlds";
 import type { WorldOwner } from "./worldOwner";
 import { _disposeWorldServices, _interpolateWorldServices, _onComponentAttached, _setWorldServiceLookup, _worldServiceOf } from "./worldServices";
-import { _running } from "./runningScript";
+import { BehaviourLifecycle } from "./behaviourLifecycle";
+import { ComponentIndex } from "./componentIndex";
+import { ScriptSwap } from "./scriptSwap";
+import { WorldData } from "./worldData";
 
 export type WorldKind = "runtime" | "editor" | "server";
 
@@ -91,10 +94,6 @@ const FLAG_SCENE_NODE = 2;
 const FLAG_PENDING_DESTROY = 4;
 const FLAG_EDIT_MODE = 8;
 
-const FRAME_HOOKS: FrameHook[] = ["fixedUpdate", "update", "lateUpdate"];
-/** A component's engine state, never copied when a reloaded script's component is swapped (ADR 0125). */
-const SWAP_SKIPPED = new Set(["_node", "_enabled", "_active", "_awoken", "_started", "_destroyed", "_seq", "_wait", "_abort"]);
-
 export class World {
   /** The world static facades (Time, Input, GameObject.instantiate…) act on. */
   static active: World | null = null;
@@ -147,7 +146,10 @@ export class World {
   readonly root: GameObject;
 
   /** @internal */ readonly scheduler: Scheduler;
-  /** @internal */ _waits: PendingWait[] = [];
+  /** @internal Pending `wait.*` promises (ADR 0018): `Waits` adds to them. */
+  get _waits(): PendingWait[] {
+    return this.lifecycle.waits;
+  }
   /** @internal The owner of this World, its Engine (ADR 0032, 0281): set when the Engine creates it; null for a World made directly. */
   _owner: WorldOwner | null = null;
   /** @internal The World's network session, if it's networked (ADR 0033, 0311): set by `net/session.ts`; the scheduler asks it how predicted systems run. */
@@ -211,24 +213,20 @@ export class World {
   private transformFacades: (Transform | undefined)[] = [];
   private readonly scratch = new Float32Array(16);
 
-  // components
-  private componentsOf: Component[][] = [];
-  private byType = new Map<Function, Component[]>();
-  private hookLists: Record<FrameHook, GameBehavior[]> = { fixedUpdate: [], update: [], lateUpdate: [] };
-  private pendingStart: GameBehavior[] = [];
+  /** Each node's place in a depth-first walk of the tree (`treeOrder`), recomputed when `treeDirty`. */
   private order = new Int32Array(0);
-  private orderDirty = false;
-  private seq = 0;
-  private suspendDepth = 0;
-  private deferred: Component[] = [];
+  private treeDirty = false;
   private destroyQueue: (GameObject | Component)[] = [];
   private hasEditMode = false;
 
-  // data components and buffers
-  private dataStores = new Map<DataComponentDef, DataStore>();
-  private buffers = new Map<BufferDef<unknown>, unknown[]>();
-  /** Each system query's row buffer, reused run to run (`_query`). */
-  private rowBuffers = new Map<readonly QueryTerm[], Int32Array>();
+  // components, their lifecycle, data components and buffers (ADR 0528)
+  private readonly components = new ComponentIndex();
+  private readonly lifecycle = new BehaviourLifecycle({
+    isNodeLive: (e) => this.activeInHierarchy[e] === 1 && this.inWorld[e] === 1,
+    inEditMode: (e) => this.inEditMode(e),
+    treeOrder: () => this.treeOrder(),
+  });
+  private readonly data = new WorldData(0);
   /** Nodes flagged as scenes, alive (so `activeScene` needn't look when there are none). */
   private sceneNodeCount = 0;
 
@@ -338,20 +336,18 @@ export class World {
     else this.nextSibling[prev] = e;
     if (next === NONE) this.lastChild[parent] = e;
     else this.prevSibling[next] = e;
-    this.orderDirty = true;
+    this.treeChanged();
   }
 
   /** @internal Data components present on a node, in definition order of their stores. */
   _dataComponentsOf(e: number): DataComponentDef[] {
-    const out: DataComponentDef[] = [];
-    for (const [def, store] of this.dataStores) if (store.present[e]) out.push(def);
-    return out;
+    return this.data.definitionsOn(e);
   }
 
   /** Scene nodes directly under the root, oldest first (ADR 0016). */
   get sceneNodes(): GameObject[] {
     return this.childEntities(this.handle(0).entity)
-      .filter((c) => this.isSceneNode(c) && !this.isPendingDestroy(c))
+      .filter((c) => this.isLiveScene(c))
       .map((c) => this.handle(c));
   }
 
@@ -359,8 +355,13 @@ export class World {
   get activeScene(): GameObject | null {
     if (this.sceneNodeCount === 0) return null;
     // From the last child back, without listing them: every GameObject.create without a parent asks.
-    for (let c = this.lastChild[0]; c !== NONE; c = this.prevSibling[c]) if (this.isSceneNode(c) && !this.isPendingDestroy(c)) return this.handle(c);
+    for (let c = this.lastChild[0]; c !== NONE; c = this.prevSibling[c]) if (this.isLiveScene(c)) return this.handle(c);
     return null;
+  }
+
+  /** A scene node not queued for destruction. */
+  private isLiveScene(e: number): boolean {
+    return (this.flags[e] & (FLAG_SCENE_NODE | FLAG_PENDING_DESTROY)) === FLAG_SCENE_NODE;
   }
 
   /** @internal Reparent; returns false if it would create a cycle. */
@@ -388,7 +389,7 @@ export class World {
       console.warn(`[myco] Component node "${this.names[e]}" was reparented and is now a normal node.`);
     }
     this.markTransformDirty(e);
-    this.orderDirty = true;
+    this.treeChanged();
     this.refreshActive(e);
     return true;
   }
@@ -431,24 +432,12 @@ export class World {
   _addComponent<T extends Component>(e: number, type: new () => T, init?: Partial<T>): T {
     const c = new type();
     c._node = this.handle(e);
-    c._seq = ++this.seq;
-    this.componentsOf[e].push(c);
-    for (let t: Function | null = type; t && t !== Component && t !== Object; t = Object.getPrototypeOf(t)) {
-      let list = this.byType.get(t);
-      if (!list) this.byType.set(t, (list = []));
-      list.push(c);
-    }
-    if (c instanceof GameBehavior) {
-      for (const hook of FRAME_HOOKS) {
-        if (typeof (c as unknown as Record<string, unknown>)[hook] === "function") this.hookLists[hook].push(c);
-      }
-      this.orderDirty = true;
-    }
+    this.components.add(e, c);
+    this.lifecycle.track(c);
     if (init) Object.assign(c, init);
     c._onAttach();
     _onComponentAttached(this, type); // a World service it needs starts (ADR 0135)
-    if (this.suspendDepth > 0) this.deferred.push(c);
-    else this._refreshComponent(c);
+    this.lifecycle.refresh(c); // inside a batch: when it ends
     return c;
   }
 
@@ -462,113 +451,27 @@ export class World {
    * fields both have. Returns how many components were swapped.
    */
   _swapScriptTypes(classFor: (old: Function) => (new () => Component) | undefined, dataFor: (old: DataComponentDef) => DataComponentDef | undefined): number {
-    // Data components: move each store to its new definition.
-    for (const [def, store] of [...this.dataStores]) {
-      const next = dataFor(def);
-      if (!next || next === def) continue;
-      const moved = new DataStore(next, this.capacity);
-      for (const e of store.dense) {
-        const init: Record<string, number> = {};
-        for (const f of next.fields) if (store.arrays[f]) init[f] = store.arrays[f][e];
-        moved.add(e, init);
-      }
-      this.dataStores.delete(def);
-      this.dataStores.set(next, moved);
-    }
-    this.rowBuffers.clear();
-
+    this.data.swapDefinitions(dataFor);
     // Components: make the replacements first, so references between them can be re-pointed.
-    const replaced = new Map<Component, Component>();
-    const classes = new Map<Function, Function>();
-    for (const list of this.componentsOf) {
-      if (!list) continue;
-      for (const c of list) {
-        if (c._destroyed) continue;
-        const next = classFor(c.constructor);
-        if (!next || next === c.constructor) continue;
-        replaced.set(c, new next());
-        classes.set(c.constructor, next);
-      }
-    }
-    if (replaced.size === 0) return 0;
-    const remap = (value: unknown): unknown => {
-      if (value instanceof Component) return replaced.get(value) ?? value;
-      if (Array.isArray(value)) {
-        for (let i = 0; i < value.length; i++) if (value[i] instanceof Component && replaced.has(value[i])) value[i] = replaced.get(value[i]);
-      } else if (value instanceof Map) {
-        for (const [k, v] of value) if (v instanceof Component && replaced.has(v)) value.set(k, replaced.get(v));
-      } else if (value instanceof Set) {
-        for (const v of [...value]) if (v instanceof Component && replaced.has(v)) (value.delete(v), value.add(replaced.get(v)));
-      }
-      return value;
-    };
-    // Static properties (`static instance`) carry over to the new class, re-pointed the same way.
-    for (const [old, next] of classes) {
-      for (const key of Object.keys(old)) {
-        try {
-          (next as unknown as Record<string, unknown>)[key] = remap((old as unknown as Record<string, unknown>)[key]);
-        } catch {
-          // a read-only static: the new class keeps its own
-        }
-      }
-    }
-    for (const [old, next] of replaced) {
-      // The old instance stops as if disabled (its waits and async flows end with it).
-      if (old._active) {
-        old._active = false;
-        if (!this.inEditMode(old._node.entity) || old._activatesInEditMode) old._onDeactivate();
-        if (old instanceof GameBehavior) {
-          if (old.onDisable) this.invoke(old, "onDisable");
-          this.cancelAsync(old);
-        }
-      } else if (old instanceof GameBehavior) this.cancelAsync(old);
+    const swap = new ScriptSwap(this.components.all(), classFor);
+    if (swap.replaced.size === 0) return 0;
+    swap.carryStatics();
+    for (const [old, next] of swap.replaced) {
+      this.lifecycle.retiring(old);
       old._onDetach();
-      for (const key of Object.keys(old)) {
-        if (SWAP_SKIPPED.has(key)) continue;
-        try {
-          (next as unknown as Record<string, unknown>)[key] = remap((old as unknown as Record<string, unknown>)[key]);
-        } catch {
-          // an accessor-only property on the new class: it keeps its own
-        }
-      }
-      next._node = old._node;
-      next._enabled = old._enabled;
-      next._awoken = old._awoken;
-      next._started = old._started;
-      next._seq = old._seq;
+      swap.carryState(old, next);
       old._destroyed = true;
-      const e = old._node.entity;
-      const list = this.componentsOf[e];
-      list[list.indexOf(old)] = next;
-      for (let t: Function | null = old.constructor; t && t !== Component && t !== Object; t = Object.getPrototypeOf(t)) {
-        const of = this.byType.get(t);
-        if (of) removeItem(of, old);
-      }
-      for (let t: Function | null = next.constructor; t && t !== Component && t !== Object; t = Object.getPrototypeOf(t)) {
-        let of = this.byType.get(t);
-        if (!of) this.byType.set(t, (of = []));
-        of.push(next);
-        of.sort((a, b) => a._seq - b._seq);
-      }
-      if (old instanceof GameBehavior) {
-        for (const hook of FRAME_HOOKS) removeItem(this.hookLists[hook], old);
-        removeItem(this.pendingStart, old);
-      }
-      if (next instanceof GameBehavior) {
-        for (const hook of FRAME_HOOKS) if (typeof (next as unknown as Record<string, unknown>)[hook] === "function") this.hookLists[hook].push(next);
-      }
+      this.components.replace(old, next);
+      this.lifecycle.replaced(old, next);
       const queued = this.destroyQueue.indexOf(old);
       if (queued >= 0) this.destroyQueue[queued] = next;
-      const deferred = this.deferred.indexOf(old);
-      if (deferred >= 0) this.deferred[deferred] = next;
     }
-    this.orderDirty = true;
     // Then each replacement starts where its old instance was: onEnable, and start() if it hadn't run.
-    for (const next of replaced.values()) {
+    for (const next of swap.replaced.values()) {
       next._onAttach();
-      if (!this.deferred.includes(next)) this._refreshComponent(next);
+      this.lifecycle.refresh(next);
     }
-    return replaced.size;
+    return swap.replaced.size;
   }
 
   /** @internal Queue a component for removal at the end of the frame. */
@@ -590,7 +493,7 @@ export class World {
 
   /** @internal */
   _componentsOf(e: number): readonly Component[] {
-    return this.componentsOf[e];
+    return this.components.of(e);
   }
 
   /**
@@ -598,74 +501,29 @@ export class World {
    * and the creation sequence that orders hooks within one node (ADR 0007, 0029).
    */
   _reorderComponents(e: number, ordered: readonly Component[]): void {
-    const current = this.componentsOf[e];
-    if (ordered.length !== current.length || !ordered.every((c) => current.includes(c))) throw new Error("_reorderComponents: not the same components.");
-    const seqs = current.map((c) => c._seq).sort((a, b) => a - b);
-    ordered.forEach((c, i) => (c._seq = seqs[i]));
-    this.componentsOf[e] = [...ordered];
-    this.orderDirty = true;
+    this.components.reorder(e, ordered);
+    this.lifecycle.orderChanged();
   }
 
   /** @internal All live components of a type (including subclasses), in creation order. */
   _componentsOfType<T extends Component>(type: abstract new () => T): readonly T[] {
-    return (this.byType.get(type) ?? []) as T[];
+    return this.components.ofType(type);
   }
 
   /**
    * @internal Bring a component's lifecycle state up to date: awake on first activation, then
-   * onEnable/onDisable on transitions. The single place lifecycle transitions happen.
+   * onEnable/onDisable on transitions (inside `_batch`, when it ends). The single place lifecycle transitions happen.
    */
   _refreshComponent(c: Component): void {
-    if (c._destroyed || this.suspendDepth > 0) return;
-    const e = c._node.entity;
-    const nodeActive = this.activeInHierarchy[e] === 1 && this.inWorld[e] === 1;
-    if (!c._awoken) {
-      if (!nodeActive) return; // Unity semantics: awake waits until the node is first active.
-      c._awoken = true;
-      if (c instanceof GameBehavior && c.awake) this.invoke(c, "awake");
-      if (c._destroyed) return;
-    }
-    const active = nodeActive && c._enabled;
-    if (active === c._active) return;
-    c._active = active;
-    const editing = this.inEditMode(e);
-    if (active) {
-      if (!editing || c._activatesInEditMode) c._onActivate();
-      if (c instanceof GameBehavior) {
-        if (c.onEnable) this.invoke(c, "onEnable");
-        if (!c._started && !this.pendingStart.includes(c)) {
-          this.pendingStart.push(c);
-          this.orderDirty = true;
-        }
-      }
-    } else {
-      if (!editing || c._activatesInEditMode) c._onDeactivate();
-      if (c instanceof GameBehavior) {
-        if (c.onDisable) this.invoke(c, "onDisable");
-        this.cancelAsync(c);
-      }
-    }
+    this.lifecycle.refresh(c);
   }
 
   /**
-   * @internal Defer awake/onEnable for components created inside `fn` until it returns, then
+   * @internal Defer awake/onEnable/onDisable for components created or changed inside `fn` until it returns, then
    * run them in tree order. Used by the scene loader so references resolve before awake.
    */
   _batch<T>(fn: () => T): T {
-    this.suspendDepth++;
-    try {
-      return fn();
-    } finally {
-      this.suspendDepth--;
-      // Also when `fn` threw: what it made and left in place is brought up to date now, not by the next batch.
-      if (this.suspendDepth === 0 && this.deferred.length) {
-        const list = this.deferred;
-        this.deferred = [];
-        this.computeOrder();
-        list.sort((a, b) => this.order[a._node.entity] - this.order[b._node.entity] || a._seq - b._seq);
-        for (const c of list) this._refreshComponent(c);
-      }
-    }
+    return this.lifecycle.batch(fn);
   }
 
   // --- the frame (ADR 0011, 0239) ---------------------------------------------------------------
@@ -694,7 +552,7 @@ export class World {
       this.scheduler.run("input", time.unscaledDeltaTime);
 
       // 3. start() for newly enabled behaviors
-      this.runPendingStarts();
+      this.lifecycle.runPendingStarts();
 
       // 4. Fixed steps, at this World's own rate
       const fdt = time.fixedDeltaTime;
@@ -704,7 +562,7 @@ export class World {
         while (this._accumulator >= fdt && steps < settings.maxSubSteps) {
           time.fixedStepCount++;
           time.fixedTime += fdt;
-          this.resolveWaits("fixed");
+          this.lifecycle.resolveWaits("fixed", time);
           this.scheduler.run("fixedUpdate", fdt);
           this._accumulator -= fdt;
           steps++;
@@ -717,7 +575,7 @@ export class World {
       if (timings) [fixedMs, mark] = [performance.now() - mark, performance.now()];
 
       // 5–6. update and lateUpdate
-      this.resolveWaits("update");
+      this.lifecycle.resolveWaits("update", time);
       this.scheduler.run("update", time.deltaTime);
       this.scheduler.run("lateUpdate", time.deltaTime);
 
@@ -735,7 +593,7 @@ export class World {
     } finally {
       // 10. End of frame: deferred destroys, buffers, then scene loads and other deferred work
       this._flushDestroyed();
-      this.clearBuffers();
+      this.data.clearBuffers();
       const ops = this.frameEndOps;
       this.frameEndOps = [];
       this.framing = false;
@@ -796,49 +654,9 @@ export class World {
     if (!this.framing) this._flushDestroyed();
   }
 
-  /** Step 3: call start() on behaviors enabled since the last frame. */
-  private runPendingStarts(): void {
-    if (!this.pendingStart.length) return;
-    this.sortIfDirty();
-    const list = this.pendingStart;
-    this.pendingStart = [];
-    for (const b of list) {
-      if (b._destroyed || !b._active || b._started) continue;
-      b._started = true;
-      if (b.start) this.invoke(b, "start");
-    }
-  }
-
   /** @internal Run one per-frame hook on all active, started behaviors. */
   _runHook(hook: FrameHook): void {
-    this.sortIfDirty();
-    const list = this.hookLists[hook];
-    const n = list.length; // behaviors added during this pass wait for the next one
-    for (let i = 0; i < n; i++) {
-      const b = list[i];
-      if (b._active && b._started && !b._destroyed) this.invoke(b, hook);
-    }
-  }
-
-  /** Resolve engine-scheduled waits for a phase (ADR 0018). */
-  private resolveWaits(phase: "update" | "fixed"): void {
-    if (!this._waits.length) return;
-    const t = this.time;
-    const keep: PendingWait[] = [];
-    const ready: PendingWait[] = [];
-    for (const w of this._waits) {
-      if (w.owner._destroyed || !w.owner._active) continue; // cancelled
-      let done: boolean;
-      if (phase === "fixed") done = w.kind === "fixed" && t.fixedStepCount > w.target;
-      else if (w.kind === "seconds") done = t.time >= w.target;
-      else if (w.kind === "realtime") done = t.realtimeSinceStartup >= w.target;
-      else if (w.kind === "frame") done = t.frameCount > w.target;
-      else if (w.kind === "until") done = safePredicate(w);
-      else done = false;
-      (done ? ready : keep).push(w);
-    }
-    this._waits = keep;
-    for (const w of ready) w.resolve();
+    this.lifecycle.runHook(hook);
   }
 
   /**
@@ -899,11 +717,6 @@ export class World {
       }
     }
     this.propagateTransforms();
-  }
-
-  /** Step 10: empty this frame's buffers. */
-  private clearBuffers(): void {
-    for (const list of this.buffers.values()) list.length = 0;
   }
 
   // --- isolation (ADR 0032, T3) ---------------------------------------------------------------
@@ -999,24 +812,17 @@ export class World {
 
   /** @internal */
   _dataStore(def: DataComponentDef): DataStore {
-    let s = this.dataStores.get(def);
-    if (!s) this.dataStores.set(def, (s = new DataStore(def, this.capacity)));
-    return s;
+    return this.data.store(def);
   }
 
   /** @internal */
   _singleData(def: DataComponentDef): object | null {
-    const s = this.dataStores.get(def);
-    if (!s) return null;
-    for (const e of s.dense) if (this.inWorld[e]) return s.view(e);
-    return null;
+    return this.data.single(def, (e) => this.inWorld[e] === 1);
   }
 
   /** @internal */
   _buffer<T>(def: BufferDef<T>): T[] {
-    let b = this.buffers.get(def as BufferDef<unknown>);
-    if (!b) this.buffers.set(def as BufferDef<unknown>, (b = []));
-    return b as T[];
+    return this.data.buffer(def);
   }
 
   /**
@@ -1031,9 +837,7 @@ export class World {
     return new QueryRows(this, dataTerms, stores, () => {
       const smallest = stores.length ? stores.reduce((a, b) => (b.dense.length < a.dense.length ? b : a)) : null;
       const bound = smallest ? smallest.dense.length : this.highWater;
-      let buffer = this.rowBuffers.get(terms);
-      if (!buffer || buffer.length < bound) this.rowBuffers.set(terms, (buffer = new Int32Array(Math.max(16, bound * 1.5) | 0)));
-      const out = buffer;
+      const out = this.data.rowBuffer(terms, bound);
       let count = 0;
       const take = (e: number): void => {
         if (!this.alive[e] || !this.inWorld[e] || !this.activeInHierarchy[e]) return;
@@ -1069,90 +873,39 @@ export class World {
   _sendMessage<H extends MessageHook>(nodes: Iterable<GameObject>, hook: H, ...args: MessageArgs<H>): void;
   _sendMessage(nodes: Iterable<GameObject>, message: NamedMessage, ...args: readonly unknown[]): void;
   _sendMessage(nodes: Iterable<GameObject>, hook: MessageHook | NamedMessage, ...args: readonly unknown[]): void {
-    const name = typeof hook === "string" ? hook : hook.method;
-    const seen = new Set<number>();
-    for (const node of nodes) {
-      if (seen.has(node.entity) || !node.isValid) continue;
-      seen.add(node.entity);
-      for (const c of [...this.componentsOf[node.entity]]) {
-        if (c instanceof GameBehavior && c.isActiveAndEnabled && typeof (c as unknown as Record<string, unknown>)[name] === "function") this.invoke(c, name, args);
-      }
-    }
+    this.lifecycle.sendMessage(nodes, (e) => this.components.of(e), typeof hook === "string" ? hook : hook.method, args);
   }
 
   // --- internals ----------------------------------------------------------------------------
 
-  /** Call one hook on one behaviour: the edit-mode gate, error and async rules every hook shares. */
-  private invoke(b: GameBehavior, hook: string, args: readonly unknown[] = []): void {
-    if (this.inEditMode(b._node.entity)) return; // scripts don't run in a scene being edited (ADR 0026)
-    // ADR 0435: note who runs, for services that say who asked (restored after, so a nested message hook unwinds).
-    const outerBehaviour = _running.behaviour, outerHook = _running.hook;
-    _running.behaviour = b;
-    _running.hook = hook;
-    try {
-      const result = ((b as unknown as Record<string, unknown>)[hook] as (...a: unknown[]) => unknown).apply(b, args as unknown[]);
-      if (result instanceof Promise) {
-        result.catch((err) => console.error(`[myco] ${b.constructor.name}.${String(hook)} rejected:`, err));
-      }
-    } catch (err) {
-      console.error(`[myco] ${b.constructor.name}.${String(hook)} threw:`, err);
-    } finally {
-      _running.behaviour = outerBehaviour;
-      _running.hook = outerHook;
-    }
-  }
-
-  private cancelAsync(b: GameBehavior): void {
-    if (this._waits.length) this._waits = this._waits.filter((w) => w.owner !== b);
-    if (b._abort) {
-      b._abort.abort();
-      b._abort = null;
-    }
-  }
-
   private reallyRemoveComponent(c: Component): void {
     if (c._destroyed) return;
-    if (c._active) {
-      c._active = false;
-      if (!this.inEditMode(c._node.entity) || c._activatesInEditMode) c._onDeactivate();
-      if (c instanceof GameBehavior && c.onDisable) this.invoke(c, "onDisable");
-    }
-    if (c instanceof GameBehavior) {
-      if (c._awoken && c.onDestroy) this.invoke(c, "onDestroy");
-      this.cancelAsync(c);
-      for (const hook of FRAME_HOOKS) removeItem(this.hookLists[hook], c);
-      removeItem(this.pendingStart, c);
-    }
+    this.lifecycle.removing(c);
     c._onDetach();
     c._destroyed = true;
-    const e = c._node.entity;
-    removeItem(this.componentsOf[e], c);
-    for (let t: Function | null = c.constructor; t && t !== Component && t !== Object; t = Object.getPrototypeOf(t)) {
-      const list = this.byType.get(t);
-      if (list) removeItem(list, c);
-    }
+    this.components.remove(c);
   }
 
   private reallyDestroyNode(e: number): void {
     // Until none are left: an onDisable/onDestroy may add a child or a component to the node going away.
-    while (this.firstChild[e] !== NONE || this.componentsOf[e].length) {
+    while (this.firstChild[e] !== NONE || this.components.of(e).length) {
       for (const child of this.childEntities(e)) this.reallyDestroyNode(child);
-      for (let comps = this.componentsOf[e]; comps.length; comps = this.componentsOf[e]) {
+      for (let comps = this.components.of(e); comps.length; comps = this.components.of(e)) {
         const c = comps[comps.length - 1];
-        if (c._destroyed) comps.pop();
+        if (c._destroyed) this.components.remove(c);
         else this.reallyRemoveComponent(c);
       }
     }
     if (this.isSceneNode(e)) this.sceneNodeCount--;
-    for (const store of this.dataStores.values()) store.remove(e);
+    this.data.remove(e);
     this.unlink(e);
     this.alive[e] = 0;
     this.generations[e]++;
     this.handles[e] = undefined;
     this.transformFacades[e] = undefined;
-    this.componentsOf[e] = [];
+    this.components.reset(e);
     this.free.push(e);
-    this.orderDirty = true;
+    this.treeChanged();
   }
 
   private allocate(name: string, transform: boolean): number {
@@ -1170,7 +923,7 @@ export class World {
     this.names[e] = name;
     this.ids[e] = "";
     this.tags[e] = [];
-    this.componentsOf[e] = [];
+    this.components.reset(e);
     this.hasTransform[e] = transform ? 1 : 0;
     this.resetTransform(e);
     this.worldDirty[e] = 1;
@@ -1193,7 +946,7 @@ export class World {
     if (last === NONE) this.firstChild[parent] = e;
     else this.nextSibling[last] = e;
     this.lastChild[parent] = e;
-    this.orderDirty = true;
+    this.treeChanged();
   }
 
   private unlink(e: number): void {
@@ -1223,30 +976,27 @@ export class World {
       }
       for (let c = this.firstChild[n]; c !== NONE; c = this.nextSibling[c]) stack.push(c);
     }
-    for (const n of changed) for (const c of [...this.componentsOf[n]]) this._refreshComponent(c);
+    for (const n of changed) for (const c of [...this.components.of(n)]) this.lifecycle.refresh(c);
   }
 
-  private computeOrder(): void {
+  /** The hierarchy changed: the tree order is recomputed, and hooks sorted again, before they're next needed. */
+  private treeChanged(): void {
+    this.treeDirty = true;
+    this.lifecycle.orderChanged();
+  }
+
+  /** Each node's place in a depth-first walk from the root (parents first, siblings in order), up to date. */
+  private treeOrder(): Int32Array {
+    if (!this.treeDirty) return this.order;
     let i = 0;
     const stack = [0];
     while (stack.length) {
       const n = stack.pop()!;
       this.order[n] = i++;
-      const kids = this.childEntities(n);
-      for (let k = kids.length - 1; k >= 0; k--) stack.push(kids[k]);
+      for (let c = this.lastChild[n]; c !== NONE; c = this.prevSibling[c]) stack.push(c);
     }
-    this.orderDirty = false;
-  }
-
-  private sortIfDirty(): void {
-    if (!this.orderDirty) return;
-    this.computeOrder();
-    const cmp = (a: GameBehavior, b: GameBehavior) =>
-      ((a.constructor as typeof GameBehavior).executionOrder - (b.constructor as typeof GameBehavior).executionOrder) ||
-      this.order[a._node.entity] - this.order[b._node.entity] ||
-      a._seq - b._seq;
-    for (const hook of FRAME_HOOKS) this.hookLists[hook].sort(cmp);
-    this.pendingStart.sort(cmp);
+    this.treeDirty = false;
+    return this.order;
   }
 
   private grow(capacity: number): void {
@@ -1274,7 +1024,7 @@ export class World {
     this.tWorld = f32(this.tWorld, 16);
     this.capacity = capacity;
     for (const t of this.transformFacades) t?._rebind();
-    for (const s of this.dataStores.values()) s.grow(capacity);
+    this.data.grow(capacity);
   }
 }
 
@@ -1282,20 +1032,6 @@ export class World {
 defineBuiltinSystem({ name: "engine.FixedUpdateScripts", phase: "fixedUpdate", run: (w) => w._runHook("fixedUpdate") });
 defineBuiltinSystem({ name: "engine.UpdateScripts", phase: "update", run: (w) => w._runHook("update") });
 defineBuiltinSystem({ name: "engine.LateUpdateScripts", phase: "lateUpdate", run: (w) => w._runHook("lateUpdate") });
-
-function removeItem<T>(list: T[], item: T): void {
-  const i = list.indexOf(item);
-  if (i >= 0) list.splice(i, 1);
-}
-
-function safePredicate(w: PendingWait): boolean {
-  try {
-    return !!w.predicate?.();
-  } catch (err) {
-    console.error("[myco] wait.until predicate threw:", err);
-    return true;
-  }
-}
 
 // `worldService(key)` (ADR 0135) finds the current World through this.
 _setWorldServiceLookup(() => World.active);

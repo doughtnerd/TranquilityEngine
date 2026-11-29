@@ -23,27 +23,20 @@
  * - **Reading end**: what the game sees after routing, which the `Input` getters and each World's
  *   input systems (`deviceEntities.ts`, ADR 0335) read, plus the frame's raw device events.
  *
+ * The keyboard and pointer, the routing step and the raw events are here; each other device's state and rules are
+ * in its own module (ADR 0531): `touchscreenState.ts`, `penState.ts`, `gamepadState.ts`.
+ *
  * Nothing here is public API: scripts read `Input` and actions; `Input.inject` is the input end.
  */
 import { Vector2 } from "../core/math";
-import { GAMEPAD_AXES, GAMEPAD_BUTTONS, PEN_BUTTONS, PRESS_POINT, TOUCHPAD_FINGERS, TOUCH_SLOTS, normalizeKey, type DeviceFamily } from "./controls";
+import { normalizeKey } from "./controls";
+import { Gamepads, type GamepadInfo, type GamepadSnapshot } from "./gamepadState";
+import { Pen, type PenSnapshot } from "./penState";
+import { Touchscreen, type TouchscreenSnapshot } from "./touchscreenState";
 import type { TriggerEffect } from "./triggerEffects";
 
 export { normalizeKey };
-
-/** A gamepad an adapter reports. `id` is the adapter's (SDL's instance id, or the Gamepad API index). */
-export interface GamepadInfo {
-  readonly id: number;
-  readonly name: string;
-  readonly vendor?: number;
-  readonly product?: number;
-  readonly family?: DeviceFamily;
-  /** What it can do (the SDL adapter knows; the browser doesn't). */
-  readonly sensors?: boolean;
-  readonly rumble?: boolean;
-  readonly triggerRumble?: boolean;
-  readonly led?: boolean;
-}
+export type { GamepadInfo, GamepadSnapshot, PenSnapshot, TouchscreenSnapshot };
 
 /** Output to gamepads (rumble, trigger effects, lights, sensors), sent by the adapter that reports them. */
 export interface GamepadOutput {
@@ -61,14 +54,6 @@ export const POINTER_DEVICE = -2;
 export const TOUCH_DEVICE = -3;
 export const PEN_DEVICE = -4;
 
-/** A swipe: the primary touch lifted within this many seconds of touching down… */
-export const SWIPE_MAX_SECONDS = 0.5;
-/** …at least this many CSS pixels from where it touched down. */
-export const SWIPE_MIN_DISTANCE = 40;
-
-/** Bit `PRIMARY_TOUCH` of the touch bitmasks is the primary touch; bits 0–9 are fingers by slot. */
-export const PRIMARY_TOUCH = TOUCH_SLOTS;
-
 /** One raw device event of this frame, after routing (`DeviceEvents`, rebinding, recording). */
 export interface RawDeviceEvent {
   /** `KEYBOARD_DEVICE`, `POINTER_DEVICE`, `TOUCH_DEVICE`, `PEN_DEVICE`, or a gamepad's id. */
@@ -78,84 +63,6 @@ export interface RawDeviceEvent {
   readonly value: number;
   /** `performance.now()` milliseconds when the adapter reported it. */
   readonly time: number;
-}
-
-/** A gamepad as the snapshot sees it. Arrays are indexed by wire index (`controls.ts`). */
-export interface GamepadSnapshot {
-  readonly info: GamepadInfo;
-  readonly family: DeviceFamily;
-  readonly buttons: Float32Array;
-  readonly axes: Float32Array;
-  /** Bit i: button i held (value ≥ PRESS_POINT), went down this frame, went up this frame. */
-  held: number;
-  down: number;
-  up: number;
-  readonly gyro: Float32Array;
-  readonly accel: Float32Array;
-  /** Touchpad fingers (bit i: finger i): touching, touched down this frame, lifted this frame. */
-  touchHeld: number;
-  touchDown: number;
-  touchUp: number;
-  /** Each finger's position, 0..1 of the touchpad (origin top-left, +Y down); its last one after it lifts. */
-  readonly touchX: Float32Array;
-  readonly touchY: Float32Array;
-  /** Battery charge 0..1, or -1 when unknown (or wired without a battery). */
-  battery: number;
-  /** Plugged in and charging (or full). */
-  charging: boolean;
-}
-
-/**
- * The touchscreen as the game sees it this frame (after routing). Fingers keep the slot they took
- * when they touched down (the lowest free one) until they lift. The **primary** touch is the one
- * that touched down when no other finger was down; it stays primary until it lifts, and the next
- * primary is the next finger down after every finger has lifted (the browser's `isPrimary`).
- */
-export interface TouchscreenSnapshot {
-  /** Bits 0–9: the finger in that slot is down (held), touched down this frame, lifted this frame; bit 10 (`PRIMARY_TOUCH`): the primary touch. */
-  readonly held: number;
-  readonly down: number;
-  readonly up: number;
-  /** Fingers down. */
-  readonly count: number;
-  /** Each slot's position in canvas pixels (its last one after it lifts). */
-  readonly x: Float32Array;
-  readonly y: Float32Array;
-  readonly primaryX: number;
-  readonly primaryY: number;
-  /** The primary touch's movement this frame, CSS pixels, +Y down. */
-  readonly primaryDeltaX: number;
-  readonly primaryDeltaY: number;
-  /** How much the distance between the two lowest-slot fingers grew this frame, CSS pixels (negative: pinching in). */
-  readonly pinch: number;
-  /**
-   * A swipe ended this frame: the primary touch's stroke from touch-down to lift, CSS pixels (+Y down), when it
-   * was quick (`SWIPE_MAX_SECONDS`) and long enough (`SWIPE_MIN_DISTANCE`); 0 otherwise.
-   */
-  readonly swipeX: number;
-  readonly swipeY: number;
-}
-
-/** The pen as the game sees it this frame (after routing). */
-export interface PenSnapshot {
-  /** Bit i: `PEN_BUTTONS[i]` (tip, barrel, eraser) held, went down this frame, went up this frame. */
-  readonly held: number;
-  readonly down: number;
-  readonly up: number;
-  /** Canvas pixels, and the movement this frame (+Y down). */
-  readonly x: number;
-  readonly y: number;
-  readonly deltaX: number;
-  readonly deltaY: number;
-  /** 0..1 (0 while hovering). */
-  readonly pressure: number;
-  /** -1..1 (±90°): +X tilted right, +Y tilted toward the user (the W3C convention). */
-  readonly tiltX: number;
-  readonly tiltY: number;
-  /** Rotation about its own axis, 0..1 of a turn. */
-  readonly twist: number;
-  /** Hovering or touching within range. */
-  readonly inRange: boolean;
 }
 
 const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -181,10 +88,6 @@ export interface DeviceEventSink {
   gamepadAxis(id: number, index: number, value: number): void;
   /** Motion sensors (the SDL adapter): gyro in rad/s, accelerometer in m/s². */
   gamepadSensor(id: number, kind: "gyro" | "accel", x: number, y: number, z: number): void;
-  /** A gamepad touchpad finger (0 or 1): down, and where, normalized 0..1 with (0, 0) top-left. */
-  gamepadTouch(id: number, finger: number, down: boolean, x: number, y: number): void;
-  /** A gamepad's battery: level 0..1 (-1 unknown), and whether it's charging. */
-  gamepadBattery(id: number, level: number, charging: boolean): void;
   /**
    * A touchpad finger (0 or 1; DualSense, DualShock 4): `down` while it touches (each move reports
    * it again), false when it lifts. `x`, `y` are 0..1 of the touchpad, origin top-left, +Y down.
@@ -257,283 +160,6 @@ const isMouseKey = (k: string) => /^mouse\d+$/.test(k);
 /** A key or pointer button change; a pointer button's carries where the pointer was then (`x`, `y`, canvas pixels). */
 type QueuedEvent = { down: boolean; key: string; time: number; x?: number; y?: number };
 
-type PadEvent =
-  | { kind: "connect"; info: GamepadInfo; time: number }
-  | { kind: "disconnect"; id: number; time: number }
-  | { kind: "button"; id: number; index: number; value: number; time: number }
-  | { kind: "axis"; id: number; index: number; value: number; time: number }
-  | { kind: "sensor"; id: number; sensor: "gyro" | "accel"; x: number; y: number; z: number; time: number }
-  | { kind: "touch"; id: number; finger: number; down: boolean; x: number; y: number; time: number }
-  | { kind: "battery"; id: number; level: number; charging: boolean; time: number };
-
-type TouchEvent = { kind: "start" | "move" | "end"; id: number; x: number; y: number; time: number };
-
-type PenEvent =
-  | { kind: "at"; x: number; y: number; pressure: number; tiltX: number; tiltY: number; twist: number; time: number }
-  | { kind: "down" | "up"; bit: number; time: number }
-  | { kind: "leave"; time: number };
-
-const PRIMARY = 1 << PRIMARY_TOUCH;
-
-/** The touchscreen's state before routing. */
-class Touchscreen {
-  readonly queue: TouchEvent[] = [];
-  /** Each slot's adapter id (-1: free). A slot freed this frame is reused from the next. */
-  readonly ids = new Int32Array(TOUCH_SLOTS).fill(-1);
-  held = 0;
-  down = 0;
-  up = 0;
-  /** Bits lifted this frame: their slots are freed, and the UI's claim on them dropped, next frame. */
-  ended = 0;
-  /** Bits the UI took (the primary touch and its finger, pressed over UI) until they lift. */
-  ui = 0;
-  primaryId = -1;
-  primarySlot = -1;
-  dx = 0;
-  dy = 0;
-  pinchA = -1;
-  pinchB = -1;
-  pinchDistance = 0;
-  /** This frame's touch-downs and lifts, by slot, for the raw events. */
-  readonly changes: { slot: number; value: number; time: number }[] = [];
-  /** What the game sees. */
-  readonly view = { held: 0, down: 0, up: 0, count: 0, x: new Float32Array(TOUCH_SLOTS), y: new Float32Array(TOUCH_SLOTS), primaryX: 0, primaryY: 0, primaryDeltaX: 0, primaryDeltaY: 0, pinch: 0, swipeX: 0, swipeY: 0 };
-  /** Where and when the primary touch touched down (swipes), and this frame's swipe. */
-  private startX = 0;
-  private startY = 0;
-  private startTime = 0;
-  private sx = 0;
-  private sy = 0;
-
-  slotOf(id: number): number {
-    for (let i = 0; i < TOUCH_SLOTS; i++) if (this.ids[i] === id && this.held & (1 << i)) return i;
-    return -1;
-  }
-
-  apply(): void {
-    const v = this.view;
-    for (let i = 0; i < TOUCH_SLOTS; i++) if (this.ended & (1 << i)) this.ids[i] = -1;
-    this.ui &= ~this.ended;
-    const lastDown = this.down;
-    this.ended = this.down = this.up = 0;
-    this.dx = this.dy = 0;
-    this.sx = this.sy = 0;
-    this.changes.length = 0;
-    let applied = 0;
-    for (; applied < this.queue.length; applied++) {
-      const ev = this.queue[applied];
-      if (ev.kind === "start") {
-        if (this.slotOf(ev.id) >= 0) continue;
-        let slot = -1;
-        for (let i = 0; i < TOUCH_SLOTS && slot < 0; i++) if (this.ids[i] === -1) slot = i;
-        if (slot < 0) continue; // more fingers than slots
-        const bit = 1 << slot;
-        // One press per frame (the keys' rule): a touch that would take a slot, or be the primary touch, read down
-        // this frame or last waits, with the events after it, for the next frame.
-        const primary = this.primaryId === -1 && (this.held & ~PRIMARY) === 0;
-        if ((lastDown | this.down | this.up) & (bit | (primary ? PRIMARY : 0))) break;
-        this.ids[slot] = ev.id;
-        this.held |= bit;
-        this.down |= bit;
-        v.x[slot] = ev.x;
-        v.y[slot] = ev.y;
-        this.changes.push({ slot, value: 1, time: ev.time });
-        if (this.primaryId === -1 && (this.held & ~bit & ~PRIMARY) === 0) {
-          this.primaryId = ev.id;
-          this.primarySlot = slot;
-          this.held |= PRIMARY;
-          this.down |= PRIMARY;
-          v.primaryX = ev.x;
-          v.primaryY = ev.y;
-          this.startX = ev.x;
-          this.startY = ev.y;
-          this.startTime = ev.time;
-        }
-        continue;
-      }
-      const slot = this.slotOf(ev.id);
-      if (slot < 0) continue;
-      if (ev.id === this.primaryId) {
-        this.dx += ev.x - v.primaryX;
-        this.dy += ev.y - v.primaryY;
-        v.primaryX = ev.x;
-        v.primaryY = ev.y;
-      }
-      v.x[slot] = ev.x;
-      v.y[slot] = ev.y;
-      if (ev.kind === "end") {
-        const bit = 1 << slot;
-        this.held &= ~bit;
-        this.up |= bit;
-        this.ended |= bit;
-        this.changes.push({ slot, value: 0, time: ev.time });
-        if (ev.id === this.primaryId) {
-          const sx = ev.x - this.startX;
-          const sy = ev.y - this.startY;
-          if ((ev.time - this.startTime) / 1000 <= SWIPE_MAX_SECONDS && Math.hypot(sx, sy) >= SWIPE_MIN_DISTANCE) {
-            this.sx += sx;
-            this.sy += sy;
-          }
-          this.primaryId = -1;
-          this.held &= ~PRIMARY;
-          this.up |= PRIMARY;
-          this.ended |= PRIMARY;
-        }
-      }
-    }
-    this.queue.splice(0, applied);
-  }
-
-  /** After routing: the primary touch pressed this frame over claimed UI is the UI's until it lifts. */
-  route(pointerToUI: boolean): void {
-    if (pointerToUI && this.down & PRIMARY) this.ui |= PRIMARY | (1 << this.primarySlot);
-    const v = this.view;
-    const game = ~this.ui;
-    v.held = this.held & game;
-    v.down = this.down & game;
-    v.up = this.up & game;
-    v.count = 0;
-    let a = -1;
-    let b = -1;
-    for (let i = 0; i < TOUCH_SLOTS; i++) {
-      if (!(v.held & (1 << i))) continue;
-      v.count++;
-      if (a < 0) a = i;
-      else if (b < 0) b = i;
-    }
-    v.primaryDeltaX = this.dx;
-    v.primaryDeltaY = this.dy;
-    // A swipe whose touch the UI took is the UI's.
-    const uiPrimary = (this.ui & PRIMARY) !== 0;
-    v.swipeX = uiPrimary ? 0 : this.sx;
-    v.swipeY = uiPrimary ? 0 : this.sy;
-    // Pinch: the change in distance between the same two fingers since last frame.
-    v.pinch = 0;
-    if (b >= 0) {
-      const d = Math.hypot(v.x[b] - v.x[a], v.y[b] - v.y[a]);
-      if (this.pinchA === this.ids[a] && this.pinchB === this.ids[b]) v.pinch = d - this.pinchDistance;
-      this.pinchA = this.ids[a];
-      this.pinchB = this.ids[b];
-      this.pinchDistance = d;
-    } else this.pinchA = this.pinchB = -1;
-  }
-
-  /** Lift every finger (the devices lost focus). */
-  releaseAll(time: number): void {
-    for (let i = 0; i < TOUCH_SLOTS; i++) if (this.held & (1 << i)) this.queue.push({ kind: "end", id: this.ids[i], x: this.view.x[i], y: this.view.y[i], time });
-    // Touches whose start still waits in the queue without their end.
-    const waiting = new Map<number, TouchEvent>();
-    for (const ev of this.queue) {
-      if (ev.kind === "end") waiting.delete(ev.id);
-      else waiting.set(ev.id, ev);
-    }
-    for (const [id, ev] of waiting) if (this.slotOf(id) < 0) this.queue.push({ kind: "end", id, x: ev.x, y: ev.y, time });
-  }
-
-  reset(): void {
-    this.queue.length = 0;
-    this.ids.fill(-1);
-    this.held = this.down = this.up = this.ended = this.ui = 0;
-    this.primaryId = this.primarySlot = this.pinchA = this.pinchB = -1;
-    this.dx = this.dy = 0;
-    this.changes.length = 0;
-    const v = this.view;
-    v.held = v.down = v.up = v.count = 0;
-    v.primaryDeltaX = v.primaryDeltaY = v.pinch = 0;
-  }
-}
-
-/** The pen's state before routing. */
-class Pen {
-  readonly queue: PenEvent[] = [];
-  held = 0;
-  down = 0;
-  up = 0;
-  /** Buttons the UI took (pressed in a frame the pointer was over UI) until they're released. */
-  ui = 0;
-  readonly changes: { bit: number; value: number; time: number }[] = [];
-  readonly view = { held: 0, down: 0, up: 0, x: 0, y: 0, deltaX: 0, deltaY: 0, pressure: 0, tiltX: 0, tiltY: 0, twist: 0, inRange: false };
-
-  apply(): void {
-    const v = this.view;
-    this.ui &= this.held;
-    const lastDown = this.down;
-    this.down = this.up = 0;
-    v.deltaX = v.deltaY = 0;
-    this.changes.length = 0;
-    const release = (bit: number, time: number) => {
-      if (!(this.held & (1 << bit))) return;
-      this.held &= ~(1 << bit);
-      this.up |= 1 << bit;
-      this.changes.push({ bit, value: 0, time });
-    };
-    let applied = 0;
-    for (; applied < this.queue.length; applied++) {
-      const ev = this.queue[applied];
-      if (ev.kind === "at") {
-        if (v.inRange) {
-          v.deltaX += ev.x - v.x;
-          v.deltaY += ev.y - v.y;
-        }
-        v.x = ev.x;
-        v.y = ev.y;
-        v.pressure = clamp(ev.pressure, 0, 1);
-        v.tiltX = clamp(ev.tiltX / 90, -1, 1);
-        v.tiltY = clamp(ev.tiltY / 90, -1, 1);
-        v.twist = Number.isFinite(ev.twist) ? (((ev.twist % 360) + 360) % 360) / 360 : 0;
-        v.inRange = true;
-      } else if (ev.kind === "down") {
-        const bit = 1 << ev.bit;
-        if (this.held & bit) continue;
-        // The keys' rules: one press per button per frame, and a button held while another went down stays held through it.
-        if ((lastDown | this.down | this.up) & bit) break;
-        this.held |= bit;
-        this.down |= bit;
-        this.changes.push({ bit: ev.bit, value: 1, time: ev.time });
-      } else if (ev.kind === "up") {
-        const bit = 1 << ev.bit;
-        if (this.held & bit && this.down && !(this.down & bit)) break;
-        release(ev.bit, ev.time);
-      } else {
-        for (let i = 0; i < PEN_BUTTONS.length; i++) release(i, ev.time);
-        v.inRange = false;
-        v.pressure = 0;
-      }
-    }
-    this.queue.splice(0, applied);
-  }
-
-  /** After routing: buttons pressed this frame while the pointer is over claimed UI are the UI's until released. */
-  route(pointerToUI: boolean): void {
-    if (pointerToUI) this.ui |= this.down;
-    const v = this.view;
-    v.held = this.held & ~this.ui;
-    v.down = this.down & ~this.ui;
-    v.up = this.up & ~this.ui;
-  }
-
-  releaseAll(time: number): void {
-    // Held buttons, and buttons whose press still waits in the queue without its release.
-    let down = this.held;
-    for (const ev of this.queue) {
-      if (ev.kind === "down") down |= 1 << ev.bit;
-      else if (ev.kind === "up") down &= ~(1 << ev.bit);
-      else if (ev.kind === "leave") down = 0;
-    }
-    for (let i = 0; i < PEN_BUTTONS.length; i++) if (down & (1 << i)) this.queue.push({ kind: "up", bit: i, time });
-  }
-
-  reset(): void {
-    this.queue.length = 0;
-    this.held = this.down = this.up = this.ui = 0;
-    this.changes.length = 0;
-    const v = this.view;
-    v.held = v.down = v.up = 0;
-    v.deltaX = v.deltaY = v.pressure = 0;
-    v.inRange = false;
-  }
-}
-
 class DeviceSnapshot implements DeviceEventSink {
   private readonly queue: QueuedEvent[] = [];
   private readonly heldKeys = new Set<string>();
@@ -565,11 +191,7 @@ class DeviceSnapshot implements DeviceEventSink {
   /** Keys whose press a router took (`InputClaim.keys`): the game doesn't see them until they're released, nor the release. */
   private readonly uiKeys = new Set<string>();
   private readonly uiKeyUp = new Set<string>();
-  private readonly padQueue: PadEvent[] = [];
-  private readonly pads = new Map<number, GamepadSnapshot>();
-  /** Gamepads connected and disconnected this frame. */
-  private readonly padsConnected: GamepadSnapshot[] = [];
-  private readonly padsDisconnected: GamepadSnapshot[] = [];
+  private readonly pads = new Gamepads();
   private readonly rawEvents: RawDeviceEvent[] = [];
   /** The adapter that reports gamepads sends their output too. */
   output: GamepadOutput | null = null;
@@ -629,67 +251,66 @@ class DeviceSnapshot implements DeviceEventSink {
   }
 
   gamepadConnected(info: GamepadInfo): void {
-    this.padQueue.push({ kind: "connect", info, time: now() });
+    this.pads.connect(info, now());
   }
 
   gamepadDisconnected(id: number): void {
-    this.padQueue.push({ kind: "disconnect", id, time: now() });
+    this.pads.disconnect(id, now());
   }
 
   gamepadButton(id: number, index: number, value: number): void {
-    if (index >= 0 && index < GAMEPAD_BUTTONS.length) this.padQueue.push({ kind: "button", id, index, value: clamp(value, 0, 1), time: now() });
+    this.pads.button(id, index, value, now());
   }
 
   gamepadAxis(id: number, index: number, value: number): void {
-    if (index >= 0 && index < GAMEPAD_AXES.length) this.padQueue.push({ kind: "axis", id, index, value: clamp(value, -1, 1), time: now() });
+    this.pads.axis(id, index, value, now());
   }
 
   gamepadSensor(id: number, sensor: "gyro" | "accel", x: number, y: number, z: number): void {
-    this.padQueue.push({ kind: "sensor", id, sensor, x, y, z, time: now() });
+    this.pads.sensor(id, sensor, x, y, z, now());
   }
 
   gamepadTouch(id: number, finger: number, down: boolean, x: number, y: number): void {
-    if (Number.isInteger(finger) && finger >= 0 && finger < TOUCHPAD_FINGERS) this.padQueue.push({ kind: "touch", id, finger, down: !!down, x: clamp(x, 0, 1), y: clamp(y, 0, 1), time: now() });
+    this.pads.touch(id, finger, down, x, y, now());
   }
 
   gamepadBattery(id: number, level: number, charging: boolean): void {
-    const known = Number.isFinite(level) && level >= 0;
-    this.padQueue.push({ kind: "battery", id, level: known ? Math.min(1, level) : -1, charging: !!charging, time: now() });
+    this.pads.battery(id, level, charging, now());
   }
 
   touchStart(id: number, x: number, y: number): void {
     this.hasTouch = true;
-    this.touchscreen.queue.push({ kind: "start", id, x, y, time: now() });
+    this.touchscreen.push("start", id, x, y, now());
   }
 
   touchMove(id: number, x: number, y: number): void {
     this.hasTouch = true;
-    this.touchscreen.queue.push({ kind: "move", id, x, y, time: now() });
+    this.touchscreen.push("move", id, x, y, now());
   }
 
   touchEnd(id: number, x: number, y: number): void {
     this.hasTouch = true;
-    this.touchscreen.queue.push({ kind: "end", id, x, y, time: now() });
+    this.touchscreen.push("end", id, x, y, now());
   }
 
   penAt(x: number, y: number, pressure: number, tiltX: number, tiltY: number, twist: number): void {
     this.hasPen = true;
-    this.penDevice.queue.push({ kind: "at", x, y, pressure, tiltX, tiltY, twist, time: now() });
+    this.penDevice.at(x, y, pressure, tiltX, tiltY, twist, now());
   }
 
   penButtonDown(button: number): void {
     this.hasPen = true;
-    if (button >= 0 && button < PEN_BUTTONS.length) this.penDevice.queue.push({ kind: "down", bit: button, time: now() });
+    this.penDevice.button(button, true, now());
   }
 
   penButtonUp(button: number): void {
     this.hasPen = true;
-    if (button >= 0 && button < PEN_BUTTONS.length) this.penDevice.queue.push({ kind: "up", bit: button, time: now() });
+    this.penDevice.button(button, false, now());
   }
 
   penLeave(): void {
     this.hasPen = true;
-    this.penDevice.queue.push({ kind: "leave", time: now() });
+    this.penDevice.leave(now());
   }
 
   // --- Snapshot and routing ---------------------------------------------------------------------
@@ -732,7 +353,7 @@ class DeviceSnapshot implements DeviceEventSink {
       }
     }
     this.queue.splice(0, applied);
-    this.applyPads();
+    this.pads.apply((device, control, value, time) => this.rawEvents.push({ device, control, value, time }));
     this.touchscreen.apply();
     this.penDevice.apply();
     this.moved.copy(this.pendingMove);
@@ -751,102 +372,9 @@ class DeviceSnapshot implements DeviceEventSink {
         time: ev.time,
       });
     }
-    const touch = this.touchscreen;
-    for (const c of touch.changes) if (!(touch.ui & (1 << c.slot))) this.rawEvents.push({ device: TOUCH_DEVICE, control: `<Touch>/touch${c.slot}`, value: c.value, time: c.time });
-    const pen = this.penDevice;
-    for (const c of pen.changes) if (!(pen.ui & (1 << c.bit))) this.rawEvents.push({ device: PEN_DEVICE, control: `<Pen>/${PEN_BUTTONS[c.bit]}`, value: c.value, time: c.time });
+    this.touchscreen.rawEvents((control, value, time) => this.rawEvents.push({ device: TOUCH_DEVICE, control, value, time }));
+    this.penDevice.rawEvents((control, value, time) => this.rawEvents.push({ device: PEN_DEVICE, control, value, time }));
     this.rawEvents.sort((a, b) => a.time - b.time);
-  }
-
-  private applyPads(): void {
-    this.padsConnected.length = 0;
-    this.padsDisconnected.length = 0;
-    // Last frame's presses (buttons, touchpad fingers), for the one-press-per-frame rule the keys follow.
-    const lastDown = new Map<GamepadSnapshot, [number, number]>();
-    for (const pad of this.pads.values()) {
-      lastDown.set(pad, [pad.down, pad.touchDown]);
-      pad.down = pad.up = pad.touchDown = pad.touchUp = 0;
-    }
-    let applied = 0;
-    for (; applied < this.padQueue.length; applied++) {
-      const ev = this.padQueue[applied];
-      if (ev.kind === "connect") {
-        if (this.pads.has(ev.info.id)) continue;
-        const pad: GamepadSnapshot = {
-          info: ev.info,
-          family: ev.info.family ?? "generic",
-          buttons: new Float32Array(GAMEPAD_BUTTONS.length),
-          axes: new Float32Array(GAMEPAD_AXES.length),
-          held: 0,
-          down: 0,
-          up: 0,
-          gyro: new Float32Array(3),
-          accel: new Float32Array(3),
-          touchHeld: 0,
-          touchDown: 0,
-          touchUp: 0,
-          touchX: new Float32Array(TOUCHPAD_FINGERS),
-          touchY: new Float32Array(TOUCHPAD_FINGERS),
-          battery: -1,
-          charging: false,
-        };
-        this.pads.set(ev.info.id, pad);
-        this.padsConnected.push(pad);
-        continue;
-      }
-      const pad = this.pads.get(ev.id);
-      if (!pad) continue;
-      if (ev.kind === "disconnect") {
-        this.pads.delete(ev.id);
-        this.padsDisconnected.push(pad);
-      } else if (ev.kind === "button") {
-        const bit = 1 << ev.index;
-        const pressed = ev.value >= PRESS_POINT;
-        if (pressed && !(pad.held & bit) && (pad.down | pad.up | (lastDown.get(pad)?.[0] ?? 0)) & bit) break;
-        if (!pressed && pad.held & bit && pad.down && !(pad.down & bit)) break;
-        pad.buttons[ev.index] = ev.value;
-        if (pressed && !(pad.held & bit)) {
-          pad.held |= bit;
-          pad.down |= bit;
-          this.rawEvents.push({ device: ev.id, control: `<Gamepad>/${GAMEPAD_BUTTONS[ev.index]}`, value: ev.value, time: ev.time });
-        } else if (!pressed && pad.held & bit) {
-          pad.held &= ~bit;
-          pad.up |= bit;
-          this.rawEvents.push({ device: ev.id, control: `<Gamepad>/${GAMEPAD_BUTTONS[ev.index]}`, value: ev.value, time: ev.time });
-        }
-      } else if (ev.kind === "axis") {
-        const before = pad.axes[ev.index];
-        pad.axes[ev.index] = ev.value;
-        // An axis crossing the press point counts as an event (rebinding a stick direction).
-        if (Math.abs(ev.value) >= PRESS_POINT && (Math.abs(before) < PRESS_POINT || Math.sign(ev.value) !== Math.sign(before))) {
-          this.rawEvents.push({ device: ev.id, control: `<Gamepad>/${GAMEPAD_AXES[ev.index]}`, value: ev.value, time: ev.time });
-        }
-      } else if (ev.kind === "touch") {
-        const bit = 1 << ev.finger;
-        if (ev.down && !(pad.touchHeld & bit) && (pad.touchDown | pad.touchUp | (lastDown.get(pad)?.[1] ?? 0)) & bit) break;
-        pad.touchX[ev.finger] = ev.x;
-        pad.touchY[ev.finger] = ev.y;
-        const control = `<Gamepad>/touchpad${ev.finger}`;
-        if (ev.down && !(pad.touchHeld & bit)) {
-          pad.touchHeld |= bit;
-          pad.touchDown |= bit;
-          this.rawEvents.push({ device: ev.id, control, value: 1, time: ev.time });
-        } else if (!ev.down && pad.touchHeld & bit) {
-          pad.touchHeld &= ~bit;
-          pad.touchUp |= bit;
-          this.rawEvents.push({ device: ev.id, control, value: 0, time: ev.time });
-        }
-      } else if (ev.kind === "battery") {
-        pad.battery = ev.level;
-        pad.charging = ev.charging;
-      } else {
-        const v = ev.sensor === "gyro" ? pad.gyro : pad.accel;
-        v[0] = ev.x;
-        v[1] = ev.y;
-        v[2] = ev.z;
-      }
-    }
-    this.padQueue.splice(0, applied);
   }
 
   /** Call `poll` at the start of every snapshot (adapters that poll their devices). Returns its removal. */
@@ -879,9 +407,7 @@ class DeviceSnapshot implements DeviceEventSink {
     this.wheelToUI = false;
     this.uiDown.clear();
     this.uiUp.clear();
-    const PEN_TIP = 1;
-    const pen = this.penDevice, touch = this.touchscreen;
-    const pointerType = (pen.held | pen.down | pen.up) & PEN_TIP ? "pen" : (touch.held | touch.down | touch.up) & PRIMARY ? "touch" : "mouse";
+    const pointerType = this.penDevice.drivesPointer ? "pen" : this.touchscreen.drivesPointer ? "touch" : "mouse";
     const keys = keyEvents.filter((e) => !isMouseKey(e.key)).map((e) => ({ key: e.key, down: e.down }));
     const frame: PointerFrame = {
       x: this.framePointer.x,
@@ -927,14 +453,8 @@ class DeviceSnapshot implements DeviceEventSink {
 
   /** Forget everything held and queued (the devices were detached). */
   reset(): void {
-    this.padQueue.length = 0;
+    this.pads.reset();
     this.rawEvents.length = 0;
-    for (const pad of this.pads.values()) {
-      pad.buttons.fill(0);
-      pad.axes.fill(0);
-      pad.held = pad.down = pad.up = 0;
-      pad.touchHeld = pad.touchDown = pad.touchUp = 0;
-    }
     this.heldKeys.clear();
     this.downNow.clear();
     this.upNow.clear();
@@ -1046,20 +566,16 @@ class DeviceSnapshot implements DeviceEventSink {
 
   /** Gamepads connected, and disconnected, in this snapshot. */
   get connectedThisFrame(): readonly GamepadSnapshot[] {
-    return this.padsConnected;
+    return this.pads.connectedThisFrame;
   }
   get disconnectedThisFrame(): readonly GamepadSnapshot[] {
-    return this.padsDisconnected;
+    return this.pads.disconnectedThisFrame;
   }
 
   /** This frame's raw device events the game sees, oldest first. */
   get events(): readonly RawDeviceEvent[] {
     return this.rawEvents;
   }
-}
-
-function clamp(v: number, lo: number, hi: number): number {
-  return v < lo ? lo : v > hi ? hi : Number.isFinite(v) ? v : 0;
 }
 
 /** The Engine's devices. */

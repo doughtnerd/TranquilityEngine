@@ -678,7 +678,8 @@ export const UNWATCHED = ["**/src-tauri/**", "**/src-studio-tauri/**", "**/targe
  */
 export function componentViteConfig(): UserConfig {
   return {
-    plugins: [typescriptTranspile(), engineTypes()],
+    // uiRuntimeFiles: editor modules a story reaches (projectPackages through the session) import its virtual module.
+    plugins: [typescriptTranspile(), engineTypes(), uiRuntimeFiles()],
     server: { watch: { ignored: UNWATCHED } },
     worker: { format: "es", plugins: () => [typescriptTranspile()] },
     oxc: false,

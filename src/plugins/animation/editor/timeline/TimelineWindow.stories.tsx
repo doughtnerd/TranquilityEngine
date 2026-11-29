@@ -47,7 +47,8 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
-const shows = (canvasElement: HTMLElement, text: string | RegExp) => within(canvasElement).findByText(text, {}, { timeout: 30000 });
+// A heading or label on show, not an option of the Add track… menu (which names every track kind).
+const shows = (canvasElement: HTMLElement, text: string | RegExp) => within(canvasElement).findByText(text, { ignore: "script, style, option" }, { timeout: 30000 });
 
 /** Nothing selected and no timeline opened: how to bind the window. */
 export const NothingToEdit: Story = {

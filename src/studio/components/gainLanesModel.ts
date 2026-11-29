@@ -4,11 +4,13 @@
 //
 // The VCA lane is the sum of the VCAs whose members include the bus or one of its ancestors, each VCA counted once; the
 // levels added from above leave their own VCA lanes out, so a VCA is applied exactly once however deep its member is.
-// Mute and a fader at the floor (−60 dB) silence a bus and everything under it. Solo is exclusive: with a bus soloed,
-// every bus is silenced on its monitor lane except Master, the returns, the soloed bus and its ancestors and descendants.
+// Mute and a fader at the floor (−60 dB) silence a bus and everything under it. Solo is the runtime mixer's rule
+// (`engine/audio/soloRule.ts`): with a bus soloed, every bus is silenced on its monitor lane except Master, the returns
+// and their output chains, the soloed bus and its ancestors and descendants.
 // Lanes owned by the runtime (runtime, dip, duck, automation; monitor while comparing) come in as `live` values.
 import { NO_FLOOR, formatDb } from "../../engine/audio/dbText";
 import { MIN_DB } from "../../engine/audio/project/gain";
+import { audibleUnderSolo as audibleUnderSoloRule, type SoloTree } from "../../engine/audio/soloRule";
 import type { Bus, Return, Snapshot, Vca } from "../../engine/audio/project/types";
 
 export type GainLaneKey = "authored" | "runtime" | "snapshot" | "vca" | "monitor" | "dip" | "duck" | "automation";
@@ -107,13 +109,12 @@ function ancestorsOf(nodes: ReadonlyMap<string, Node>, name: string): string[] {
   return out;
 }
 
-/** Whether `name` stays audible on its monitor lane while `solo` is soloed (ADR 0344's solo rule). */
+/** Whether `name` stays audible on its monitor lane while `solo` is soloed: the runtime mixer's rule (`soloRule.ts`), Master always. */
 export function audibleUnderSolo(inputs: GainInputs, name: string, solo: string | null | undefined): boolean {
-  if (!solo) return true;
+  if (!solo || name === (inputs.master ?? "Master")) return true;
   const nodes = nodesOf(inputs);
-  const master = inputs.master ?? "Master";
-  if (name === master || name === solo || nodes.get(name)?.isReturn) return true;
-  return ancestorsOf(nodes, solo).includes(name) || ancestorsOf(nodes, name).includes(solo);
+  const tree: SoloTree = { parentOf: (n) => nodes.get(n)?.parent, returns: [...nodes.values()].filter((n) => n.isReturn).map((n) => n.name) };
+  return audibleUnderSoloRule(tree, name, [solo]);
 }
 
 const add = (a: number, b: number) => (a === -Infinity || b === -Infinity ? -Infinity : a + b);

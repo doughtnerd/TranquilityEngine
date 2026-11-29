@@ -2,7 +2,7 @@
 // Enter, Escape and a successful connect closing it.
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useState } from "preact/hooks";
-import { expect, fn, userEvent, within } from "storybook/test";
+import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import { signal } from "@preact/signals";
 import { ConnectDialog } from "./ConnectDialog";
 import type { ConnectFailure, ConnectTarget } from "./connectFlow";
@@ -35,10 +35,17 @@ function Demo(props: Args) {
   const [open, setOpen] = useState(true);
   return (
     <div>
-      <output aria-label="State">{open ? "open" : "closed"}</output>
+      <span aria-label="State">{open ? "open" : "closed"}</span>
       {open && <ConnectDialog onConnect={props.onConnect} onClose={() => setOpen(false)} discovery={props.discovery} failure={props.failure} />}
     </div>
   );
+}
+
+/** Waits for the dialog to take focus (its Code field, after it paints), as a user's first keystroke would. */
+async function opened(canvasElement: HTMLElement): Promise<void> {
+  const c = within(canvasElement);
+  await c.findByRole("dialog");
+  await waitFor(() => expect(c.getByLabelText("Code")).toHaveFocus());
 }
 
 const meta: Meta<Args> = { title: "Editor/Debug link/Connect dialog", render: (args: Args) => <Demo {...args} />, args: { onConnect: fn(() => Promise.resolve()) } };
@@ -49,7 +56,7 @@ export const Empty: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
     const dialog = await c.findByRole("dialog", { name: "Connect to a build" });
-    expect(within(dialog).getByLabelText("Code")).toHaveFocus();
+    await waitFor(() => expect(within(dialog).getByLabelText("Code")).toHaveFocus()); // focused after it paints
     expect(within(dialog).getByLabelText("Or an address")).toBeTruthy();
     expect(within(dialog).getByRole("button", { name: "Connect" })).toBeDisabled();
     expect(within(dialog).queryByRole("listbox")).toBeNull();
@@ -60,7 +67,8 @@ export const Empty: Story = {
 export const Typing: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
-    await userEvent.type(await c.findByLabelText("Code"), "3f9qk 7kd2x");
+    await opened(canvasElement);
+    await userEvent.type(c.getByLabelText("Code"), "3f9qk 7kd2x");
     expect(c.getByLabelText("Code")).toHaveValue("3f9qk 7kd2x");
     expect(c.getByRole("button", { name: "Connect" })).toBeEnabled();
   },
@@ -70,7 +78,8 @@ export const Connecting: Story = {
   args: { onConnect: () => new Promise<void>(() => {}) },
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
-    await userEvent.type(await c.findByLabelText("Code"), "3F9QK7KD2X{Enter}");
+    await opened(canvasElement);
+    await userEvent.type(c.getByLabelText("Code"), "3F9QK7KD2X{Enter}");
     expect(await c.findByRole("status")).toHaveTextContent("Connecting…");
     expect(c.getByLabelText("Code")).toBeDisabled();
     expect(c.getByRole("button", { name: "Connect" })).toBeDisabled();
@@ -83,7 +92,8 @@ function failing(kind: string): Story {
     args: { onConnect: refusal(failure) },
     play: async ({ canvasElement }) => {
       const c = within(canvasElement);
-      await userEvent.type(await c.findByLabelText("Code"), "3F9QK7KD2X");
+      await opened(canvasElement);
+    await userEvent.type(c.getByLabelText("Code"), "3F9QK7KD2X");
       await userEvent.click(c.getByRole("button", { name: "Connect" }));
       const alert = await c.findByRole("alert");
       expect(alert).toHaveTextContent(failure.message);
@@ -127,6 +137,7 @@ export const DiscoveredByKeyboard: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
     const list = await c.findByRole("listbox", { name: "Nearby builds" });
+    await waitFor(() => expect(c.getByLabelText("Code")).toHaveFocus()); // the dialog's own first focus lands after it paints
     list.focus();
     await userEvent.keyboard("{ArrowDown}{Enter}");
     expect(c.getByLabelText("Or an address")).toHaveValue("ws://192.168.1.31:7790/myco-debug");
@@ -140,7 +151,8 @@ export const TypingAnAddressReplacesThePickedBuild: Story = {
   args: { discovery: fixedDiscovery(RACERS) },
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement);
-    await userEvent.click(await c.findByRole("option", { name: /desktop/ }));
+    await opened(canvasElement);
+    await userEvent.click(c.getByRole("option", { name: /desktop/ }));
     await userEvent.type(c.getByLabelText("Or an address"), "9");
     expect(c.getByRole("option", { name: /desktop/ })).toHaveAttribute("aria-selected", "false");
     await userEvent.type(c.getByLabelText("Code"), "3F9QK7KD2X{Enter}");
@@ -171,7 +183,8 @@ export const NoDiscoveryInAPage: Story = {
 export const EnterConnectsAndClosesOnSuccess: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement);
-    await userEvent.type(await c.findByLabelText("Code"), "3f9qk-7kd2x{Enter}");
+    await opened(canvasElement);
+    await userEvent.type(c.getByLabelText("Code"), "3f9qk-7kd2x{Enter}");
     expect(args.onConnect).toHaveBeenCalledWith({ code: "3f9qk-7kd2x" });
     await within(canvasElement).findByText("closed");
     expect(c.queryByRole("dialog")).toBeNull();
@@ -181,7 +194,8 @@ export const EnterConnectsAndClosesOnSuccess: Story = {
 export const TypedAddress: Story = {
   play: async ({ canvasElement, args }) => {
     const c = within(canvasElement);
-    await userEvent.type(await c.findByLabelText("Or an address"), "192.168.1.20:7790{Enter}");
+    await opened(canvasElement);
+    await userEvent.type(c.getByLabelText("Or an address"), "192.168.1.20:7790{Enter}");
     expect(args.onConnect).toHaveBeenCalledWith({ address: "192.168.1.20:7790" });
   },
 };
@@ -189,7 +203,7 @@ export const TypedAddress: Story = {
 export const EscapeCloses: Story = {
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
-    await c.findByRole("dialog");
+    await opened(canvasElement);
     await userEvent.keyboard("{Escape}");
     expect(c.getByLabelText("State").textContent).toBe("closed");
   },

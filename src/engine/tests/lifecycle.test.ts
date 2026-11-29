@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameBehavior, GameObject, Time, Vector3 } from "../index";
+import { World } from "../core/World";
 
 const log: string[] = [];
 
@@ -122,6 +123,29 @@ describe("lifecycle (ADR 0007, 0011)", () => {
     expect(Time.time).toBeGreaterThan(0.5);
     expect(w1.done).toBe(true);
     expect(w2.done).toBe(false);
+  });
+});
+
+describe("lifecycle changes inside a batch (World._batch, the scene loader's)", () => {
+  it("disables an existing behaviour whose node is deactivated during the batch, once the batch ends", () => {
+    const node = GameObject.create("A");
+    const b = node.addBehavior(Logger, { label: "a" });
+    engine.step(frame);
+    log.length = 0;
+    World.require()._batch(() => node.setActive(false));
+    expect(b.isActiveAndEnabled).toBe(false);
+    expect(log).toEqual(["a:onDisable"]);
+    engine.step(frame);
+    expect(log).toEqual(["a:onDisable"]); // no update on an inactive node
+  });
+
+  it("applies an enabled change made during the batch to an existing behaviour", () => {
+    const b = GameObject.create("A").addBehavior(Logger, { label: "a" });
+    engine.step(frame);
+    log.length = 0;
+    World.require()._batch(() => { b.enabled = false; });
+    expect(b.isActiveAndEnabled).toBe(false);
+    expect(log).toEqual(["a:onDisable"]);
   });
 });
 

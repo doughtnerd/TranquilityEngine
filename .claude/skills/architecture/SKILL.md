@@ -99,7 +99,9 @@ When the user asks for an architecture round:
    docs; the coordinator pastes their rows (avoids conflicts) and fixes doc paths for moved files.
 5. **Coordinator merges** each branch as it finishes, resolves conflicts, runs typecheck and `vitest related` on
    the merged changes, then once at the end the affected e2e specs (audio e2e: only `audio-mix-smoke` and
-   `studio`). Frame-time tripwires (`ui-css` "frame time") are wall-clock checks: under parallel load they swing
+   `studio`), plus the story tests of stories that import moved or changed components
+   (`npx vitest run --config vitest.stories.config.mts <story files>`; `vitest related` doesn't cover them, and
+   they don't load from a worktree whose node_modules is a symlink). Frame-time tripwires (`ui-css` "frame time") are wall-clock checks: under parallel load they swing
    several-fold, so judge a failure by rerunning it alone (`--workers 1`), and judge a suspected regression by
    counting work per frame headless at both commits (ADR 0522), not by e2e timings. Then a PR to master, merge, sync the working branch, and **republish the dependency map** with the
    new graph (`npm run deps -- graph`), adding any new contracts to `CONTRACTS`.
