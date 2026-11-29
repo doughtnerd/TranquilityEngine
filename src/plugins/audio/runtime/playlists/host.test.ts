@@ -240,4 +240,19 @@ describe("what Audio.play and AudioSource accept (ADR 0343)", () => {
     kit.frame();
     for (const v of fake.voices) expect(v.pitch).toBeCloseTo(1.5, 6);
   });
+
+  it("an AudioSource's pitch raised past the clamp and lowered again gives the tree's pitch back", async () => {
+    await kit.boot({ "up.playlist.json": pla("clip", [sample("a.wav", { pitch: 24 })]) });
+    const node = GameObject.create("src");
+    const source = node.addComponent(AudioSource);
+    source.clip = "up.playlist.json";
+    source.play();
+    expect(fake.voices[0]!.pitch).toBeCloseTo(4, 6);
+    source.pitch = 8; // 4 × 8 = 32, played at the 16× limit
+    kit.frame();
+    expect(fake.voices[0]!.pitch).toBeCloseTo(16, 6);
+    source.pitch = 1;
+    kit.frame();
+    expect(fake.voices[0]!.pitch).toBeCloseTo(4, 6);
+  });
 });
