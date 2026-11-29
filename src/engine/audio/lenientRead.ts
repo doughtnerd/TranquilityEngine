@@ -18,5 +18,13 @@ export const CURVE_KEY_LIMIT = 64;
 export const audioCurve = (r: LenientReader, raw: unknown, where: string, opts: { minKeys?: number } = {}): Curve | null =>
   r.curve(raw, where, { ...opts, maxKeys: CURVE_KEY_LIMIT });
 
+/**
+ * A finite number clamped to `min..max` without a problem line; anything else is `fallback`, also silently. The rule of
+ * the audio settings section's oldest keys (bus volumes and effects, snapshots, ducking amounts, ADR 0097), which
+ * predate the one number rule and whose problem output callers rely on; every newer key reads through `LenientReader`.
+ */
+export const clampQuietly = (v: unknown, fallback: number, min: number, max: number): number =>
+  typeof v === "number" && Number.isFinite(v) ? Math.min(max, Math.max(min, v)) : fallback;
+
 /** A curve as JSON: the engine curve's own writer (one writer for every key form, Bézier included). */
 export { curveToJson } from "../core/curve";

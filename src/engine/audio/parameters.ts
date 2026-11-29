@@ -78,6 +78,15 @@ function num(raw: unknown, where: string, fallback: number, problems: string[], 
 }
 
 /**
+ * One parameter as JSON, the form `parseParameters` reads back unchanged: a numeric one's range, default and seek speed;
+ * a labelled one's labels and default, and its `type` when it has one.
+ */
+export function parameterToJson(p: ParameterDef): Record<string, unknown> {
+  if (!isLabelled(p)) return { name: p.name, min: p.min, max: p.max, default: p.default, seekSpeed: p.seekSpeed };
+  return { name: p.name, labels: [...p.labels], default: p.default, ...(p.type ? { type: p.type } : {}) };
+}
+
+/**
  * A parameter list (a playlist's or the project's `audio.parameters`), leniently. Names must be unique and non-empty;
  * numeric ones get `min <= default <= max`; labelled ones need at least one label.
  */
