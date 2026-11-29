@@ -64,7 +64,7 @@ type AudioApi = { debug(): { core?: { backend: string }; music?: MusicRow[] }; b
 /** `Audio.debug()` in the running game, or null before the player's engine is up. */
 const audioDebug = (page: Page) =>
   page.evaluate(() => (globalThis as unknown as { __myco?: { Audio: AudioApi } }).__myco?.Audio.debug() ?? null);
-/** The highest peak of a bus's meter over `ms` (one reading can land in a quiet part of the clip). */
+/** The highest peak of a bus's meter over `ms` (one reading can land in a quiet part of the clip); poll it while a sound starts. */
 const busPeakOver = (page: Page, bus: string, ms: number) =>
   page.evaluate(
     async ([name, span]) => {
@@ -137,7 +137,10 @@ test.describe("Flappy web build", { tag: "@slow" }, () => {
     await expect
       .poll(async () => (await audioDebug(page))?.music?.find((m) => m.asset.includes("town")) ?? null, { timeout: 20_000 })
       .toMatchObject({ state: "playing", segment: "music/town.playlist.json" }); // the row's clock: the town Sequence (ADR 0343)
-    expect(await busPeakOver(page, "Music", 1000), "the Music bus meter").toBeGreaterThan(0);
+    // The row reads "playing" from the playlist instance alone, before a sample is heard: the core may still be arriving
+    // (the pending backend) and the stream priming its first chunk. On a loaded machine that took up to 2.5 s after the
+    // click, so the meter is polled, not read over one window that starts with the row.
+    await expect.poll(() => busPeakOver(page, "Music", 250), { message: "the Music bus meter", timeout: 20_000 }).toBeGreaterThan(0);
     expect(warnings.filter((w) => w.includes("no music support"))).toEqual([]);
     expect(errors).toEqual([]);
   });
@@ -218,7 +221,8 @@ test.describe("Sound Lab web build", { tag: "@slow" }, () => {
     await expect
       .poll(async () => (await audioDebug(page))?.music?.find((m) => m.asset.includes("music-world")) ?? null, { timeout: 20_000 })
       .toMatchObject({ state: "playing", segment: expect.any(String) });
-    expect(await busPeakOver(page, "Music", 1000), "the Music bus meter").toBeGreaterThan(0);
+    // As in Flappy's F-35 test: the row plays before the stream is heard, so the meter is polled.
+    await expect.poll(() => busPeakOver(page, "Music", 250), { message: "the Music bus meter", timeout: 20_000 }).toBeGreaterThan(0);
     expect(warnings.filter((w) => w.includes("no music support"))).toEqual([]);
     expect(errors).toEqual([]);
   });
