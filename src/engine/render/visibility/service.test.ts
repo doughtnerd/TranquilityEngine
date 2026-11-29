@@ -556,6 +556,17 @@ describe("occlusion in the visibility service (ADR 0460)", () => {
     w.occlusion = "none";
     expect(occlusionRoleOf(w)).toEqual({ occluder: false, occludee: false, reason: null });
     expect(service.occlusionRoleOf(new LevelsProbe())).toEqual({ occluder: false, occludee: true, reason: "skinned" });
+    // The Inspector's entry point takes any member type, a plugin's included: occludee only.
+    const probe = GameObject.create("probe").addComponent(LevelsProbe);
+    expect(occlusionRoleOf(probe)).toEqual({ occluder: false, occludee: true, reason: "skinned" });
+  });
+
+  it("answers for a plugin's member type in a World without the stage (no LODGroup yet)", async () => {
+    const engine = await Engine.create({ headless: true });
+    engines.push(engine);
+    const probe = GameObject.create("probe").addComponent(LevelsProbe);
+    expect(visibilityService(engine.world)).toBeNull();
+    expect(occlusionRoleOf(probe)).toEqual({ occluder: false, occludee: true, reason: "skinned" });
   });
 });
 

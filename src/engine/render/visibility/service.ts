@@ -879,12 +879,15 @@ export function visibilityService(world: World): VisibilityService | null {
 }
 
 /**
- * @internal What a renderer's `occlusion` does now (ADR 0460 §6, the Inspector): the stage's answer while its World runs
+ * @internal What a member's `occlusion` does now (ADR 0460 §6, the Inspector): the stage's answer while its World runs
  * one, else the same rule without the width test (nothing has been drawn with occlusion to measure it by).
  */
-export function occlusionRoleOf(renderer: MeshRenderer): EffectiveOcclusionRole {
-  const service = renderer.node.isValid ? visibilityService(renderer.node.world) : null;
-  if (service) return service.occlusionRoleOf(renderer);
+export function occlusionRoleOf(member: LodMember & { readonly node: { readonly isValid: boolean; readonly world: World } }): EffectiveOcclusionRole {
+  const service = member.node.isValid ? visibilityService(member.node.world) : null;
+  if (service) return service.occlusionRoleOf(member);
+  // Skinned meshes (and any member type but MeshRenderer) are occludees only (ADR 0460 §3).
+  if (!(member instanceof MeshRenderer)) return effectiveOcclusionRole(member.occlusion, { skinned: true, geometry: false, opaque: false, widthPx: null });
+  const renderer = member;
   const meshes = renderer.lodMeshes();
   if (!meshes) return effectiveOcclusionRole(renderer.occlusion, { geometry: false, opaque: false, widthPx: null });
   const info = occluderFacts(renderer, meshes);

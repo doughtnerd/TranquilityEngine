@@ -1,7 +1,18 @@
 // The Meshes plugin's occlusion read-outs (ADR 0460 §6), without the DOM: the words beside `MeshRenderer.occlusion` in
 // the Inspector for its effective role, and the Play Stats panel's Occlusion table from the render diagnostics.
 import type { PlayStatsRow } from "../../../editor/sdk";
+import { getComponentClass } from "../../../engine/core/registry";
+import { lodMemberTypes } from "../../../engine/render/visibility/lodMember";
 import type { EffectiveOcclusionRole, OcclusionRoleReason } from "../../../engine/render/visibility/occlusion/role";
+
+/**
+ * The visibility-stage member type a component type id names (`MeshRenderer`, a plugin's `SkinnedMeshRenderer`, any
+ * type registered with `registerLodMemberType`), or null: the components whose `occlusion` field gets the badge.
+ */
+export function occlusionMemberType(id: string): ReturnType<typeof getComponentClass> | null {
+  const type = getComponentClass(id);
+  return type && (lodMemberTypes() as readonly unknown[]).includes(type) ? type : null;
+}
 
 const WHY: Record<OcclusionRoleReason, string> = {
   noGeometry: "it has no occluder geometry (no generated levels to occlude with, and over 512 triangles)",

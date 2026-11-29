@@ -1,7 +1,12 @@
-// The Meshes plugin's occlusion read-outs (ADR 0460 §6): the Inspector's role badge words and the Occlusion table.
+// The Meshes plugin's occlusion read-outs (ADR 0460 §6): the Inspector's role badge words, which components get it,
+// and the Occlusion table.
 import { describe, expect, it } from "vitest";
 import { effectiveOcclusionRole } from "../../../engine/render/visibility/occlusion/role";
-import { occlusionOf, occlusionRows, occlusionRoleText } from "./occlusionLogic";
+import { occlusionMemberType, occlusionOf, occlusionRows, occlusionRoleText } from "./occlusionLogic";
+import { Component } from "../../../engine/core/Component";
+import { component } from "../../../engine/core/registry";
+import { MeshRenderer } from "../../../engine/render/components";
+import { registerLodMemberType } from "../../../engine/render/visibility/lodMember";
 
 describe("occlusionRoleText", () => {
   const solid = { geometry: true, opaque: true, widthPx: 50 };
@@ -33,5 +38,23 @@ describe("the Occlusion table", () => {
       { label: "Time", value: "0.46 ms" },
     ]);
     expect(occlusionRows({ views: 1, occluders: 0, triangles: 0, tested: 0, culled: 0, ms: 0 })[3]).toEqual({ label: "Culled", value: "0" });
+  });
+});
+
+@component("test.OcclusionBadgeMember")
+class PluginMember extends Component {}
+@component("test.NotAMember")
+class NotAMember extends Component {}
+
+describe("which components get the occlusion role badge", () => {
+  it("is every visibility-stage member type, a plugin's included, and nothing else", () => {
+    expect(occlusionMemberType("engine.MeshRenderer")).toBe(MeshRenderer);
+    expect(occlusionMemberType("test.OcclusionBadgeMember")).toBeNull();
+    const unregister = registerLodMemberType(PluginMember as never); // as the animation plugin registers SkinnedMeshRenderer
+    expect(occlusionMemberType("test.OcclusionBadgeMember")).toBe(PluginMember);
+    unregister();
+    expect(occlusionMemberType("test.NotAMember")).toBeNull();
+    expect(occlusionMemberType("no.SuchType")).toBeNull();
+    void NotAMember;
   });
 });
