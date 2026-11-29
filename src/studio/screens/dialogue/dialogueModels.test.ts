@@ -9,7 +9,7 @@ import { defaultSampleEdits } from "../../../engine/audio/sample/format";
 import { parseLanguages } from "../../../engine/localisation/languages";
 import { textHash } from "../../../engine/localisation/textHash";
 import {
-  batchCounts, compilePattern, copiedRows, importedBlock, lipsyncCompanions, matchFile, PATTERN_PRESETS, previewBatch, rowsToCreate, voBlock,
+  batchCounts, batchSummary, compilePattern, copiedRows, importedBlock, lipsyncCompanions, matchFile, PATTERN_PRESETS, previewBatch, rowsToCreate, voBlock,
 } from "./batchImport";
 import { parseRhubarb } from "../../../engine/audio/localisation/lipsync";
 import { csvRecords, formatCsv, parseCsv } from "./csv";
@@ -176,6 +176,13 @@ describe("moving retired subtitles (ADR 0357 §1)", () => {
 });
 
 describe("batch import", () => {
+  it("says how it went: a lip-sync file it couldn't read isn't a failed import (its audio went in)", () => {
+    expect(batchSummary(3, [], [])).toEqual({ kind: "info", text: "Imported 3 voice-over files." });
+    expect(batchSummary(3, [], ["fr/intro_01.txt: no mouth cues"])).toEqual({ kind: "error", text: "Imported 3 voice-over files; 1 lip-sync file not read (fr/intro_01.txt: no mouth cues)." });
+    expect(batchSummary(3, ["fr/intro_02.wav: unreadable"], ["fr/intro_01.txt: no mouth cues"]))
+      .toEqual({ kind: "error", text: "Imported 2 of 3; 1 failed (fr/intro_02.wav: unreadable); 1 lip-sync file not read (fr/intro_01.txt: no mouth cues)." });
+  });
+
   it("matches each preset to keys and languages", () => {
     const [byFolder, suffix, prefix] = PATTERN_PRESETS.map((p) => (compilePattern(p) as { re: RegExp }).re);
     expect(matchFile(byFolder, "fr/intro_01.wav")).toEqual({ key: "intro_01", lang: "fr", table: null });

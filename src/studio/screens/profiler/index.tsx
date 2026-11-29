@@ -23,7 +23,7 @@ import { AtCursor, MessageList, OpenInTake, ReplayOrigin, VoiceDetails, WhyItPla
 import { captureFileKind, captureFolder, openCapture, openInTake, profilerRecorder, profilerStore } from "./profilerScreen";
 import { takeScreen } from "../take/takeScreen";
 import { openMixer } from "../../shell/openMixer";
-import { ReplayTransport } from "../take/index";
+import { ReplayTransport } from "../take/ReplayTransport";
 import { deleteFile, deleteFolder, duplicateFile, importInto, moveItems, newRunFolder, renameFile, renameFolder } from "./runFileActions";
 import { durationsVersion, fileDuration } from "./runFileDurations";
 import { takeOfCapture } from "./reviewLink";

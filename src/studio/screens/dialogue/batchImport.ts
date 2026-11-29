@@ -186,3 +186,16 @@ export function importedBlock(e: SampleEdits, vo: SampleVo | null, loudness: Dia
   const normalize = { mode: loudness.mode, target: loudness.target, gainDb: normalizeGain(loudness.mode, loudness.target, measured) };
   return { ...rest, normalize, ...(vo ? { vo } : {}), ...(lipsync ? { lipsync } : {}) };
 }
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/**
+ * What a finished batch import says: how many of the `total` copied files went in, the files that failed (`failed`,
+ * "rel: why") and the lip-sync files beside them that couldn't be read (`lipsync`; their audio still went in).
+ */
+export function batchSummary(total: number, failed: readonly string[], lipsync: readonly string[]): { kind: "info" | "error"; text: string } {
+  const unread = lipsync.length ? `${plural(lipsync.length, "lip-sync file")} not read (${lipsync[0]})` : "";
+  if (failed.length) return { kind: "error", text: `Imported ${total - failed.length} of ${total}; ${failed.length} failed (${failed[0]})${unread ? `; ${unread}` : ""}.` };
+  if (unread) return { kind: "error", text: `Imported ${plural(total, "voice-over file")}; ${unread}.` };
+  return { kind: "info", text: `Imported ${plural(total, "voice-over file")}.` };
+}
