@@ -15,6 +15,7 @@ import { automatableLanes, type AutomatableLane } from "./boardModel";
 import type { EditResult } from "./busTree";
 import { setAutomation } from "./mixEdits";
 import type { TestValues } from "./snapshotBlend";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /** What the Mixer opens the curve editor with. */
 export interface AutomationDialog {
@@ -75,10 +76,10 @@ function laneChanged(dialog: AutomationDialog, lane: AutomatableLane, next: { pa
   const was = lane.current;
   if (!was) return !(flat(next.curve) && !next.bypass && !next.by);
   if (was.parameter !== next.parameter || was.bypass !== next.bypass) return true;
-  if (JSON.stringify(was.by ?? null) !== JSON.stringify(next.by ?? null)) return true;
+  if (!deepEqual(was.by ?? null, next.by ?? null)) return true;
   const axis = dialog.spec.inputs?.find((i) => i.id === parameterInputId(was.parameter));
   const stored = axis ? withEnds(was.curve, axis.min, axis.max, { base: lane.plain }) : was.curve;
-  return JSON.stringify(stored) !== JSON.stringify(next.curve) && JSON.stringify(was.curve) !== JSON.stringify(next.curve);
+  return !deepEqual(stored, next.curve) && !deepEqual(was.curve, next.curve);
 }
 
 /**

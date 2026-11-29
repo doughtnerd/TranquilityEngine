@@ -25,7 +25,7 @@ import { TimeRuler } from "../../components/TimeRuler";
 import { formatTime, type TimeContext } from "../../components/timeRulerModel";
 import { Waveform } from "../../components/Waveform";
 import { fitView, sampleTimeline, type WaveBand, waveColumns } from "../../components/waveformModel";
-import { pxToTime, timeToPx } from "../../components/timelineView";
+import { pxToTime, timeToPx } from "../../../engine/core/timeWindow";
 import { useElementWidth } from "../../components/useElementWidth";
 import * as act from "./sampleActions";
 import {

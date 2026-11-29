@@ -10,6 +10,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatJson } from "../../../core/jsonText";
 import { formatProblem } from "../../../scene/formatHeader";
 import { canonicalLanguageCode, cleanFolder } from "../../../localisation/languages";
 import { isStringKey, STRINGS_SUFFIX } from "../../../localisation/strings/format";
@@ -179,4 +180,4 @@ export function lineTableToJson(t: LineTable): JsonRecord {
 }
 
 /** The table's file text: two-space JSON and a final newline. */
-export const formatLineTable = (t: LineTable): string => `${JSON.stringify(lineTableToJson(t), null, 2)}\n`;
+export const formatLineTable = (t: LineTable): string => formatJson(lineTableToJson(t));

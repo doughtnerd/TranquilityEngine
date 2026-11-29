@@ -32,6 +32,7 @@ import {
   type OverrideEntry,
   type SceneDocument,
 } from "./document";
+import { deepEqual } from "../engine/core/deepEqual";
 
 export type { OverrideProperty };
 
@@ -42,7 +43,6 @@ export type Origin = { kind: "file"; position: number } | { kind: "prefab" } | {
 type Home = { kind: "entry"; position?: number } | { kind: "added"; at: number } | { kind: "override" };
 
 const shortName = (type: string) => type.replace(/^[^.]*\./, "");
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 const targetKey = (target: readonly string[]) => (target.length > 0 ? { target: [...target] } : {});
 
 /** The node at `path` as the game makes it (the document's resolved view), with `overrides` in place of the instance's own when given. */
@@ -288,11 +288,11 @@ export function writeProperty(doc: SceneDocument, path: NodePath, p: OverridePro
     // An added component's switch and Worlds go on its own entry, where a plain node's would.
     o.addComponent = { type, ...(enabled === false ? { enabled } : {}), ...(worlds !== undefined ? { worlds: [...worlds] } : {}), ...rest };
   } else {
-    const revert = value === undefined || (p.kind !== "field" && same(value, inheritedValue(doc, path, p)));
+    const revert = value === undefined || (p.kind !== "field" && deepEqual(value, inheritedValue(doc, path, p)));
     if (!revert && p.kind === "field") return new SetField(id, p.type, p.field, value, { index: p.index, target });
     next = revert ? without(list, target, p) : withValue(list, target, p, value);
   }
-  if (same(next, list)) return null;
+  if (deepEqual(next, list)) return null;
   return new SetOverrides(id, label, next, changesOf(path, p));
 }
 

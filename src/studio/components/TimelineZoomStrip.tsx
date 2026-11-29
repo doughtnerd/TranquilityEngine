@@ -2,7 +2,8 @@
 // percentage, then a scrollbar whose thumb drags to scroll, whose ends drag to zoom, whose empty track recentres the
 // view and which double-clicks to fit. A view over a `TimelineView`.
 import { Icon } from "./Icon";
-import { thumbOf, viewFromThumb, zoomPercentOf } from "./timelineView";
+import { thumbOf, zoomPercentOf } from "../../engine/core/timeWindow";
+import { viewFromThumb } from "./timelineView";
 import type { TimelineView } from "./useTimelineView";
 import { formatTime } from "./timeRulerModel";
 import "./timelineZoomStrip.css";

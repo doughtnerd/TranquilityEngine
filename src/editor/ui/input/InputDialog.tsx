@@ -27,7 +27,8 @@ import { openScenePaths, whyNotDeletableAsset } from "../../assetDelete";
 import { assetDocumentsDeleted } from "../../assetDocuments";
 import { codeBuffersDeleted } from "../../code/codeBuffers";
 import { emptyInputContext, formatInputContext, parseInputContext, typeForMapping, actionRefFor } from "../../inputContextModel";
-import { deleteFileEdits, freeFilePath, makeFileEdits, moveFileEdits, type DialogFiles } from "../../inputDialogFiles";
+import { deleteFileEdits, makeFileEdits, moveFileEdits, type DialogFiles } from "../../inputDialogFiles";
+import { freeFilePathAmong } from "../../freePath";
 import { InputDialogHistory, type FileEdit } from "../../inputDialogHistory";
 import {
   DEFAULT_CONTEXT_PATH,
@@ -272,7 +273,7 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
     undoToast(`Made ${path} with ${name}; rename the set from the list.`, seq);
   };
   /** A free path for a new set file named after `id`, in the folder new files go in. */
-  const setPath = (id: string) => freeFilePath(files, folderFor(project), actionSetFileName(id).slice(0, -ACTION_SET_EXTENSION.length), ACTION_SET_EXTENSION);
+  const setPath = (id: string) => freeFilePathAmong(files, folderFor(project), actionSetFileName(id).slice(0, -ACTION_SET_EXTENSION.length), ACTION_SET_EXTENSION);
 
   // --- the list's entries -------------------------------------------------------------------------------------
   /** Make a file as a step of the history, then show it with its name selected for typing. */
@@ -287,7 +288,7 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
   };
   const addContext = () => {
     const value = emptyInputContext();
-    addFile("New context", freeFilePath(files, folderFor(project), value.name, CONTEXT_EXTENSION), formatInputContext(value));
+    addFile("New context", freeFilePathAmong(files, folderFor(project), value.name, CONTEXT_EXTENSION), formatInputContext(value));
   };
   /** A new entry's name committed: one step that writes the name and moves the file to a name after it (when that's free). */
   const commitNew = (key: string, name: string) => {
@@ -329,7 +330,7 @@ function InputDialogBody(props: { project: EditorProject; request: string }) {
       made = { path: setPath(id), text: formatActionSet({ ...(set.spec ?? {}), id, actions }), label: `Duplicate ${set.id}` };
     } else if (context) {
       const name = `${context.name} copy`;
-      made = { path: freeFilePath(files, folderFor(project), name, CONTEXT_EXTENSION), text: formatInputContext({ ...context.spec, name }), label: `Duplicate ${context.name}` };
+      made = { path: freeFilePathAmong(files, folderFor(project), name, CONTEXT_EXTENSION), text: formatInputContext({ ...context.spec, name }), label: `Duplicate ${context.name}` };
     }
     if (made && record(made.label, [], makeFileEdits(dialogFiles, made.path, made.text)) !== null) select(made.path);
   };

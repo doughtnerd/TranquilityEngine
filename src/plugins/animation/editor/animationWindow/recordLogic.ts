@@ -14,6 +14,7 @@ import { fieldPathValue } from "../../../../engine/animation/bindingPath";
 import { accept, type EditResult } from "../../../../editor/sdk";
 import { keyField } from "./clipEditLogic";
 import { animatableSubPaths, isAnimatablePath } from "./fieldTracksLogic";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 /** One field write as record mode sees it. */
 export interface RecordedWrite {
@@ -31,8 +32,6 @@ export interface RecordedKey {
   readonly label: string;
   readonly result: EditResult<AnimSource>;
 }
-
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /** Every key of a plain object, as dotted leaf paths. */
 function leafPaths(value: unknown, prefix = ""): string[] {
@@ -55,8 +54,8 @@ export function recordWrite(clip: AnimSource, write: RecordedWrite, t: number): 
   if (!subs.length) return null;
   /** The value at sub-path `p` of the written field in `v` (the field's value). */
   const at = (v: unknown, p: string) => fieldPathValue(v, `${write.field}.${p}`);
-  const changed = [...new Set([...leafPaths(write.value), ...leafPaths(write.stored)])].filter((p) => !same(at(write.value, p), at(write.stored, p)));
-  const keyed = subs.filter((s) => !same(at(write.value, s), at(write.stored, s)));
+  const changed = [...new Set([...leafPaths(write.value), ...leafPaths(write.stored)])].filter((p) => !deepEqual(at(write.value, p), at(write.stored, p)));
+  const keyed = subs.filter((s) => !deepEqual(at(write.value, s), at(write.stored, s)));
   if (!keyed.length || changed.some((p) => !within(p, subs))) return null;
   let result: EditResult<AnimSource> = accept(clip);
   for (const s of keyed) {

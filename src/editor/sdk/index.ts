@@ -18,6 +18,9 @@ export type { SceneSurface, SelectionSurface, SelectedBone, PlayState, OpenScene
 export type { ViewportSurface } from "./viewport";
 // Reading scene documents (ADR 0026): node paths and entries. Fields are written with `editor.scene.writeField` (ADR 0257).
 export { pathKey, type ComponentEntry, type NodePath, type NodeEntry, type SceneDocument } from "../document";
+// Writing a scene or prefab file a plugin makes (an import's prefab) as the editor saves scenes, so its first save in the
+// editor doesn't rewrite it (ADR 0013, 0500).
+export { formatSceneJSON } from "../document/format";
 // A drag on an Inspector control as one undo step through the edit gate (ADR 0257).
 export { useFieldDrag, type FieldDragHandlers } from "../ui/fieldDrag";
 // Building blocks for panels, inspectors and settings sections.

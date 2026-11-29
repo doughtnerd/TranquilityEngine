@@ -19,7 +19,7 @@ import { docVersion, status } from "../../../editor/state";
 import { isSidecarPath, parseImportSettings, sidecarAsset, sidecarPath } from "../../../engine/scene/importSettings";
 import { parseDerivedSample } from "../../../engine/audio/sample/format";
 import type { ParameterDef } from "../../../engine/audio/parameters";
-import { emptyPlaylist, emptyPlaylistBody, isPlaylistPath } from "../../../engine/audio/playlist/format";
+import { emptyPlaylist, emptyPlaylistBody, formatPlaylist, isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { lintPlaylist, type PlaylistLint } from "../../../engine/audio/playlist/lint";
 import { PLAYLIST_FORMAT, type ChangeHow, type PlaylistAsset, type PlaylistBody, type SampleEntry } from "../../../engine/audio/playlist/types";
 import { matchChangeRule } from "../../../engine/audio/playlist/switchRules";
@@ -356,7 +356,7 @@ export async function confirmDelete(plan: DeletePlan, children: ChildrenChoice, 
     return;
   }
   // What Undo puts back: the file as it is now (edits included) and its sidecar.
-  const text = `${JSON.stringify(canonical(doc.value.peek()), null, 2)}\n`;
+  const text = formatPlaylist(doc.value.peek());
   const side = p.textOf(sidecarPath(t.path));
   // Children up: each embedded one becomes a file of its own beside it.
   const made: string[] = [];

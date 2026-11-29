@@ -14,6 +14,7 @@
 //   and maximum error go to the log. A clip that can't compile is logged and plays its raw form.
 //
 // Runs while `Assets` serves the project (both exporters hold a project context during the build).
+import { formatJson } from "../engine/core/jsonText";
 import { formatBytes } from "../engine/core/byteSize";
 import { compiledClipPath, compiledSkeletonPath, isClipSource, modelClipOf, modelSkeletonOf } from "../engine/animation/compile/keys";
 import { usesBones } from "../engine/animation/compile/rawClip";
@@ -134,6 +135,6 @@ export async function withCompiledClips(plan: WebBuildPlan, options: CompileClip
   if (!added.length) return plan;
   const manifest = { ...plan.manifest, files: [...plan.manifest.files, ...added].sort() };
   const generated = new Map(plan.generated);
-  generated.set(MANIFEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
+  generated.set(MANIFEST_FILE, formatJson(manifest));
   return { ...plan, manifest, generated, binaries };
 }

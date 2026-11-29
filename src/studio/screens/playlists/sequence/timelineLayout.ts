@@ -5,8 +5,9 @@
 import type { SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
 import { meterParts } from "../../../../engine/audio/meter";
 import type { TimeSpan } from "../../../components/timeRulerModel";
-import { clampTimeline, followView, MIN_SPAN, pxToTime, scrollTimeline, thumbOf, timeToPx, viewFromThumb, wheelTimeline, zoomPercentOf, zoomTimeline } from "../../../components/timelineView";
-import { pickStep, SAMPLE_STEPS } from "../../../components/rulerStep";
+import { pxToTime, thumbOf, timeToPx, zoomPercentOf } from "../../../../engine/core/timeWindow";
+import { clampTimeline, followView, MIN_SPAN, scrollTimeline, viewFromThumb, wheelTimeline, zoomTimeline } from "../../../components/timelineView";
+import { pickStep, SAMPLE_STEPS } from "../../../../engine/core/rulerStep";
 import { allClips, clipLength, type SourceOf } from "./sequenceModel";
 
 /** Track header width, px (proto: 168). */

@@ -12,6 +12,7 @@ import { formatProblem } from "../../scene/formatHeader";
 import { fnv1aUtf16, hex32 } from "../../core/hash";
 import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
 import { deepEqual } from "../../core/deepEqual";
+import { formatJson } from "../../core/jsonText";
 import { parseMeter } from "../meter";
 import { effectsToJson, parseEffects } from "../effects/catalogue";
 import { IdScope, isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
@@ -546,6 +547,9 @@ export function derivedSampleToJson(a: DerivedSampleAsset): JsonRecord {
   if (a.lineage.pinnedHash) lineage.pinnedHash = a.lineage.pinnedHash;
   return { format: SAMPLE_FORMAT, source: a.source, range: a.range ? [a.range[0], a.range[1]] : null, lineage, sample: sampleEditsToJson(a.sample) };
 }
+
+/** A derived sample's file text (`formatJson`, ADR 0498, 0500): every writer of `*.sample.json` uses this. */
+export const formatDerivedSample = (a: DerivedSampleAsset): string => formatJson(derivedSampleToJson(a));
 
 // --- forks -----------------------------------------------------------------------------------------------------------
 

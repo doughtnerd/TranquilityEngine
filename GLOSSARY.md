@@ -219,6 +219,7 @@ User-facing guide: [docs/wiki/guide/animation.md](docs/wiki/guide/animation.md).
 - **Free path:** a project path no file, script or folder holds in any letter case; `freePath`/`freeFilePath` pick one (ADR 0465).
 - **Layer table:** the project's physics layers as collision groups (`layerTable`, ADR 0464): a layer's bit is its first index, filters come from the collision matrix, and queries are packed here.
 - **Canonical quaternion:** the one of q and −q (the same rotation) that files store: w ≥ 0, and for a half turn (w = 0) the first non-zero of x, y, z positive (ADR 0484, `canonicalQuat`).
+- **Time window:** the visible span of a zoomable time view and its rules (clamp, zoom about a time, scroll, follow, wheel), `engine/core/timeWindow.ts` (ADR 0488, 0501); each view picks a narrowest span and a follow, and the mix timeline adds `followLive`.
 
 ## UI (ADR 0076, 0271)
 

@@ -8,6 +8,7 @@
 //   request that compiles to a new key lets its old files go when no other request uses that key; `prune` removes files
 //   no request names and requests whose clip is gone (as the thumbnail cache prunes keys no asset uses).
 // - **Store:** `.myco/anim/` in a writable project folder, memory otherwise (the samples, a read-only browser project).
+import { formatJson } from "../../../../engine/core/jsonText";
 import type { FileSystem } from "../../../../engine/platform/FileSystem";
 import { editor } from "../../../../editor/sdk";
 import { keyOfCacheFile } from "../../../../engine/animation/compile/keys";
@@ -195,7 +196,7 @@ export class ClipCompileCache {
     const index = this.index;
     if (!index) return Promise.resolve();
     const requests = Object.fromEntries([...index].sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0)));
-    this.indexWrite = this.indexWrite.then(() => this.store.write(INDEX, enc.encode(`${JSON.stringify({ requests }, null, 2)}\n`))).catch(() => undefined);
+    this.indexWrite = this.indexWrite.then(() => this.store.write(INDEX, enc.encode(formatJson({ requests })))).catch(() => undefined);
     return this.indexWrite;
   }
 

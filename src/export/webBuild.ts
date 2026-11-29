@@ -7,6 +7,7 @@
 // The project's code links through the project code linker (ADR 0329) into its build target, so a
 // build runs the same JavaScript as play mode: where the editor imports each module from a URL, a
 // build writes it as a file under `code/` (`projectCode/buildTarget.ts`).
+import { formatJson } from "../engine/core/jsonText";
 import type { ProjectSettingsInput } from "../engine";
 import { pickMainScene } from "../editor/projects";
 import type { PackageSource } from "../editor/packages";
@@ -276,7 +277,7 @@ export async function planWebBuild(source: BuildSource, options: BuildOptions = 
     }),
   };
   const generated = new Map([...files, ...localisation.generated, ...[...lineFiles].map(([p, t]) => [copiedPath(p), t] as const)]);
-  generated.set(MANIFEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
+  generated.set(MANIFEST_FILE, formatJson(manifest));
   const serveWarnings: string[] = [];
   if (!debugLink) generated.set("serve.mjs", SERVE_SCRIPT);
   else {
@@ -327,7 +328,7 @@ export async function withBakedModels(plan: WebBuildPlan, bake: BakeModel, log: 
   if (!baked.length) return plan;
   const manifest: GameManifest = { ...plan.manifest, files: [...plan.manifest.files, ...baked].sort() };
   const generated = new Map(plan.generated);
-  generated.set(MANIFEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
+  generated.set(MANIFEST_FILE, formatJson(manifest));
   return { ...plan, manifest, generated, binaries };
 }
 

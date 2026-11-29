@@ -13,6 +13,7 @@ import { lineKeyIndex, type LineLocation } from "../../../../engine/audio/locali
 import { parseDialogue } from "../../../../engine/audio/dialogue/format";
 import type { DialogueEvent } from "../../../../engine/audio/dialogue/types";
 import { warnOnce } from "../core/handle";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 /** Where a dialogue event is defined. */
 export interface EventLocation {
@@ -87,7 +88,7 @@ function listedIndex(): unknown {
   const index = lineIndexOf(Assets.paths());
   const raw = index.tables.length === 0 && index.dialogue.length === 0 ? undefined : lineIndexToJson(index);
   // Keep the same object while the listing is the same, so the registry isn't rebuilt.
-  const same = listed && JSON.stringify(listed.raw) === JSON.stringify(raw);
+  const same = listed && deepEqual(listed.raw, raw);
   listed = { at: now, raw: same ? listed!.raw : raw };
   return listed.raw;
 }

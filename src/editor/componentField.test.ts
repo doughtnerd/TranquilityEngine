@@ -49,6 +49,16 @@ describe("in a scene document", () => {
     expect(scene().stack.allStates).toHaveLength(states);
   });
 
+  it("skips a value equal to the stored one with its keys in another order (ADR 0499)", () => {
+    const body = { scene: scene(), path: ["bird"], type: "engine.RigidBody2D" };
+    const { stack } = scene();
+    const states = stack.allStates.length;
+    // The scene file holds { freezePosition: { x: true, y: false }, freezeRotation: true }.
+    expect(writeComponentField(body, "constraints", { freezeRotation: true, freezePosition: { y: false, x: true } })).toBeNull();
+    expect(stack.allStates).toHaveLength(states);
+    expect(stack.dirty).toBe(false);
+  });
+
   it("makes a drag one undo step, however many writes; cancelling puts the values back", () => {
     const { stack, doc } = scene();
     const before = stack.allStates.length;

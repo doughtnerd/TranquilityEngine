@@ -1,6 +1,7 @@
 // The editor's debug link without state (ADR 0376): preferences read leniently, where it listens per LAN setting,
 // which remotes are this machine, and the menu's and prompt's text.
 import { describe, expect, it } from "vitest";
+import { MAX_DEBUG_PORT, isDebugPort } from "../../engine/debugLink/config";
 import { acceptMessage, buildLabel, buildsButtonText, cleanIceServers, cleanPort, cleanPreferences, cleanRendezvous, connectAddress, isLocalRemote, listenAddress, remoteHost } from "./debugLinkLogic";
 
 describe("debug link preferences", () => {
@@ -34,11 +35,20 @@ describe("debug link preferences", () => {
     expect(cleanPreferences({ iceServers: ["https://x.example", "turn:t.example:3478"] }).iceServers).toEqual(["turn:t.example:3478"]);
   });
 
-  it("ports: integers 1024..65535 only", () => {
+  it("ports: integers 1024 and up only", () => {
     expect(cleanPort("9001")).toBe(9001);
     expect(cleanPort(1023)).toBe(7790);
     expect(cleanPort(65536)).toBe(7790);
     expect(cleanPort("12.5")).toBe(7790);
+  });
+
+  it("ports: none so high that Play's listener, from the next port up, would run past what a build may start from (ADR 0490, 0502)", () => {
+    // Play listens from the editor's port + 1 and tries the nine after it; a start above MAX_DEBUG_PORT is refused and
+    // Play would silently fall back to 7791..7799.
+    expect(cleanPort(MAX_DEBUG_PORT - 1)).toBe(MAX_DEBUG_PORT - 1);
+    expect(isDebugPort(cleanPort(MAX_DEBUG_PORT - 1) + 1)).toBe(true);
+    expect(cleanPort(MAX_DEBUG_PORT)).toBe(7790);
+    expect(cleanPort(65535)).toBe(7790);
   });
 
   it("listens on loopback only, or on every interface with the LAN on", () => {

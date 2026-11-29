@@ -15,6 +15,7 @@ import { fieldKind, type NodeIds } from "./fields/kinds";
 import { findInner } from "./nodeKey";
 import { playState, type OpenScene } from "./state";
 import { undoStep } from "./undoStep";
+import { deepEqual } from "../engine/core/deepEqual";
 
 /** The World the Hierarchy and Inspector show while playing: a live World's name, or null for the edited scene. */
 export const inspectedWorld = signal<string | null>(null);
@@ -297,7 +298,7 @@ export function applyKept(scene: OpenScene, list: readonly KeptValues[]): KeptRe
       } catch {
         current = undefined;
       }
-      if (JSON.stringify(current) === JSON.stringify(value)) continue;
+      if (deepEqual(current, value)) continue;
       commands.push(new SetField(id, k.type, f.name, value, { index: k.index, target }));
     }
   }

@@ -1,5 +1,8 @@
 // Audio clip summaries for the Assets panel and the Inspector (ADR 0061): waveform peaks, length,
 // channels and sample rate, decoded with the browser's Web Audio (editor code; games use the audio plugin).
+import { checkFormat } from "../../engine/scene/formatHeader";
+
+const PEAKS_FORMAT = "myco.peaks@1";
 
 export interface AudioSummary {
   /** Loudest absolute sample in each slice of the clip, 0–1, across channels. */
@@ -40,12 +43,14 @@ export async function decodeAudioSummary(bytes: Uint8Array): Promise<AudioSummar
 }
 
 /** A summary as the cache stores it (`<key>.peaks.json`), and back. */
-export const encodeSummary = (s: AudioSummary): Uint8Array => new TextEncoder().encode(JSON.stringify({ format: "myco.peaks@1", ...s }));
+export const encodeSummary = (s: AudioSummary): Uint8Array => new TextEncoder().encode(JSON.stringify({ format: PEAKS_FORMAT, ...s }));
 
 export function decodeSummary(bytes: Uint8Array): AudioSummary | null {
   try {
-    const v = JSON.parse(new TextDecoder().decode(bytes)) as Partial<AudioSummary> & { format?: string };
-    if (v.format !== "myco.peaks@1" || !Array.isArray(v.peaks) || typeof v.duration !== "number") return null;
+    const raw: unknown = JSON.parse(new TextDecoder().decode(bytes));
+    if (!checkFormat(raw, PEAKS_FORMAT, "peaks cache").ok) return null;
+    const v = raw as Partial<AudioSummary>;
+    if (!Array.isArray(v.peaks) || typeof v.duration !== "number") return null;
     return { peaks: v.peaks.map(Number), duration: v.duration, channels: Number(v.channels) || 1, sampleRate: Number(v.sampleRate) || 0 };
   } catch {
     return null;

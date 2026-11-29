@@ -8,6 +8,7 @@
 // a malformed entry is skipped; reads never throw.
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { joinPath } from "./projectPaths";
+import { checkFormat } from "../engine/scene/formatHeader";
 
 export const WORLDS_GRAPH_PATH = ".myco/worlds-graph.json";
 export const WORLDS_GRAPH_FORMAT = "myco.worldsGraph@1";
@@ -31,8 +32,9 @@ export function parseWorldsGraph(text: string): NodePositions {
   } catch {
     return out;
   }
-  if (!raw || typeof raw !== "object" || (raw as { format?: unknown }).format !== WORLDS_GRAPH_FORMAT) return out;
-  const positions = (raw as { positions?: unknown }).positions;
+  const check = checkFormat(raw, WORLDS_GRAPH_FORMAT, WORLDS_GRAPH_PATH);
+  if (!check.ok) return out;
+  const positions = check.fields.positions;
   if (!positions || typeof positions !== "object" || Array.isArray(positions)) return out;
   for (const [key, value] of Object.entries(positions)) {
     if (Array.isArray(value) && value.length === 2 && finite(value[0]) && finite(value[1])) out.set(key, [value[0], value[1]]);

@@ -21,6 +21,7 @@
  * `audio` section, so the runtime checks those when it plays the event.
  */
 
+import { formatJson } from "../../../core/jsonText";
 import { formatProblem } from "../../../scene/formatHeader";
 import type { Curve } from "../../../core/curve";
 import {
@@ -568,5 +569,5 @@ export function formatAudioEvent(value: AudioEventAsset): string {
   // `filter` and `sends` only when set, ahead of `root` (which stays last).
   // A music root goes through `musicNodeToJson` (a plain stringify would write the ignored pitch and fade keys).
   const rootJson = musicRoot ? musicNodeToJson(musicRoot) : root;
-  return JSON.stringify({ format: AUDIO_EVENT_FORMAT, ...rest, ...(filter ? { filter } : {}), ...(sends ? { sends } : {}), root: rootJson }, null, 2) + "\n";
+  return formatJson({ format: AUDIO_EVENT_FORMAT, ...rest, ...(filter ? { filter } : {}), ...(sends ? { sends } : {}), root: rootJson });
 }

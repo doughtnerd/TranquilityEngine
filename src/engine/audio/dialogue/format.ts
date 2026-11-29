@@ -14,6 +14,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatJson } from "../../core/jsonText";
 import { formatProblem } from "../../scene/formatHeader";
 import { isLineKey } from "../localisation/lines/format";
 import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
@@ -210,7 +211,7 @@ function eventToJson(e: DialogueEvent): JsonRecord {
 export const dialogueToJson = (a: DialogueAsset): JsonRecord => ({ format: DIALOGUE_FORMAT, events: a.events.map(eventToJson) });
 
 /** The file's text: two-space JSON and a final newline. */
-export const formatDialogue = (a: DialogueAsset): string => `${JSON.stringify(dialogueToJson(a), null, 2)}\n`;
+export const formatDialogue = (a: DialogueAsset): string => formatJson(dialogueToJson(a));
 
 /** The event's argument names in order (`args` keys). */
 export const argumentNames = (e: DialogueEvent): string[] => e.arguments.map(argumentName);

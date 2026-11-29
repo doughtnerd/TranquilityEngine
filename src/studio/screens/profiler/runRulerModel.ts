@@ -1,7 +1,7 @@
 // The Take and Profiler rulers' marks (the prototype's playhead ruler: second labels "0, 4 s, 8 s … 32 s" spread over
 // the whole recording, and a strip of small ticks between them). Pure.
 import { secondsText } from "../../../engine/core/timeText";
-import { pickStep } from "../../components/rulerStep";
+import { pickStep } from "../../../engine/core/rulerStep";
 
 /** Label steps the ruler picks from, seconds. */
 const STEPS = [0.5, 1, 2, 4, 5, 10, 15, 20, 30, 60, 120, 300, 600];

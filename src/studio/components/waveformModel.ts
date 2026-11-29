@@ -3,7 +3,7 @@
 // (`peaksMip.ts`: the level whose bins are about a pixel wide). Pure: no DOM, no canvas.
 import { binAt, binSpan, pickLevel, type PeakMips } from "../../plugins/audio/editor/music/peaksMip";
 import type { TimeSpan } from "./timeRulerModel";
-import { PAGE_FOLLOW, timeToPx, timelineModel } from "./timelineView";
+import { PAGE_FOLLOW, timeToPx, timelineModel } from "../../engine/core/timeWindow";
 
 export type { PeakMips } from "../../plugins/audio/editor/music/peaksMip";
 

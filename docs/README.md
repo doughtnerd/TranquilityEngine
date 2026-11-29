@@ -481,6 +481,10 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0496](decisions/0496-stored-colours-through-one-codec.md) | Stored colours through one codec | Accepted |
 | [0497](decisions/0497-playlist-local-parameters-use-the-sdk-parameter-list.md) | Playlist local parameters use the SDK parameter list | Accepted |
 | [0498](decisions/0498-one-json-text-writer-for-saved-files.md) | One JSON text writer for saved files | Accepted |
+| [0499](decisions/0499-editor-and-plugin-compares-use-deepequal.md) | Editor, plugin and studio compares use deepEqual | Accepted |
+| [0500](decisions/0500-every-saved-json-writer-uses-its-formats-writer.md) | Every saved JSON writer uses its format's writer | Accepted |
+| [0501](decisions/0501-the-time-window-model-is-shared-by-the-studio-and-the-mix-timeline.md) | The time-window model is shared by the Studio and the mix timeline | Accepted |
+| [0502](decisions/0502-editor-caches-input-dialog-paths-and-the-editor-debug-port-use-the-shared-rules.md) | Editor caches, the Input dialog's paths and the editor's debug port use the shared rules | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

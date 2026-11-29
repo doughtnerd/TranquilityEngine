@@ -6,7 +6,8 @@
 // prototype's bars:beats display does); bars and beats count from 1, ticks from 0.
 import { meterParts } from "../../engine/audio/meter";
 import { parseClock, timecode } from "../../engine/core/timeText";
-import { pickStep, SAMPLE_STEPS } from "./rulerStep";
+import type { TimeSpan } from "../../engine/core/timeWindow";
+import { pickStep, SAMPLE_STEPS } from "../../engine/core/rulerStep";
 
 export type TimeFormat = "timecode" | "samples" | "bars";
 
@@ -27,11 +28,7 @@ export interface TimeContext {
   readonly meter?: string | null;
 }
 
-/** A visible span of time, seconds. */
-export interface TimeSpan {
-  readonly start: number;
-  readonly end: number;
-}
+export type { TimeSpan };
 
 export interface RulerTick {
   readonly t: number;

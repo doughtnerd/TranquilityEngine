@@ -4,7 +4,7 @@
 import { useRef } from "preact/hooks";
 import { useElementWidth } from "./useElementWidth";
 import { formatTime, rulerTicks, type TimeContext, type TimeFormat, type TimeSpan } from "./timeRulerModel";
-import { pxToTime, timeToPx } from "./timelineView";
+import { pxToTime, timeToPx } from "../../engine/core/timeWindow";
 import "./timelineComponents.css";
 
 export interface TimeRulerProps {

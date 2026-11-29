@@ -1,3 +1,4 @@
+import { formatJson } from "../core/jsonText";
 /**
  * Render texture assets (ADR 0109): `*.rendertexture.json` files describing a texture a Camera draws
  * into (its `targetTexture`) and that materials, sprites and UI images name like any image.
@@ -75,5 +76,5 @@ export function parseRenderTexture(raw: unknown, where = "render texture"): { se
 
 /** The file text for a render texture asset (keys in a fixed order). */
 export function formatRenderTexture(s: RenderTextureSettings): string {
-  return JSON.stringify({ width: s.width, height: s.height, format: s.format, depth: s.depth, filter: s.filter, wrap: s.wrap }, null, 2) + "\n";
+  return formatJson({ width: s.width, height: s.height, format: s.format, depth: s.depth, filter: s.filter, wrap: s.wrap });
 }
