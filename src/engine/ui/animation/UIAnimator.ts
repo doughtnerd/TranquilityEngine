@@ -49,6 +49,7 @@ import { PASS_NORMAL } from "../../tween/wasm/wire/core";
 import { EASE_LINEAR, KIND_VALUE, OP_KILL, OP_PAUSE, OP_RESUME, TIME_UNSCALED } from "../../tween/wasm/wire/tween";
 import type { UIAnimationSpec, UITimingFunction, UITransitionSpec } from "../document/animationValues";
 import type { UIComponentType } from "../components";
+import { kebabCase } from "../document/propertyNames";
 import { animatedKind, animatedPair, type AnimatedKind, type AnimatedPair } from "./animatedValues";
 import { timingCurve, timingKey } from "./timingCurves";
 
@@ -231,7 +232,6 @@ function same(a: unknown, b: unknown): boolean {
   return a === b;
 }
 
-const kebab = (field: string) => field.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
 
 /** Engine curves of timing functions (pure data), shared by every animator. */
 const curves = new Map<string, Curve | null>();
@@ -552,7 +552,7 @@ export class UIAnimator {
         s.base.set(w.field, clone(w.after));
         s.transitions.set(w.field, {
           kind: "transition",
-          name: kebab(w.field),
+          name: kebabCase(w.field),
           tracks: [track],
           duration,
           delay,

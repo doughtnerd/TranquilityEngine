@@ -6,7 +6,7 @@
 // data the stylesheet parser makes, so games using only Svelte UI can query without loading css-tree.
 // The stylesheet parser reads attribute selectors and the wave 5 pseudo-classes with it too
 // (`parseCompoundText`), so rule data and queries read them alike.
-import { isKnownTag, PSEUDO, PSEUDO_ELEMENTS, selectorSpecificity, type SelectorGroup } from "./cascade";
+import { isKnownTag, PSEUDO, PSEUDO_ELEMENTS, selectorSpecificity, type SelectorGroup } from "./selectorMatch";
 import type { Combinator, Selector, SimpleSelector, UIAttributeSelector, UINthSelector, UIPseudo, UIPseudoElement } from "./types";
 
 type Compound = {

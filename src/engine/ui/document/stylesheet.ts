@@ -7,7 +7,7 @@
  */
 import parse from "css-tree/parser";
 import type { CssNode, Declaration as CssDeclaration, Rule as CssRule, Selector as CssSelector } from "css-tree";
-import { isKnownTag, PSEUDO, PSEUDO_ELEMENTS, selectorSpecificity, UI_TAGS, type SelectorGroup } from "./cascade";
+import { isKnownTag, PSEUDO, PSEUDO_ELEMENTS, selectorSpecificity, UI_TAGS, type SelectorGroup } from "./selectorMatch";
 import { parseMediaQueryList } from "./mediaQuery";
 import { parseCompoundText } from "./selectorQuery";
 import { problemAt } from "./sourceText";
