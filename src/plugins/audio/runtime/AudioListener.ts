@@ -7,7 +7,7 @@ import { Component } from "../../../engine/core/Component";
 import { Quaternion, Vector3, type Vec3Like } from "../../../engine/core/math";
 import { component } from "../../../engine/core/registry";
 import type { World } from "../../../engine/core/World";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { Camera } from "../../../engine/render/components";
 
 @component("engine.AudioListener")

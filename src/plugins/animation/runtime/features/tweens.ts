@@ -29,7 +29,7 @@
 import type { Curve } from "../../../../engine/core/curve";
 import { Quaternion } from "../../../../engine/core/math";
 import type { World } from "../../../../engine/core/World";
-import { Transform } from "../../../../engine/scene/Transform";
+import { Transform } from "../../../../engine/core/Transform";
 import { Tweens } from "../components/Tweens";
 import type { AnimationWorldCore } from "../core/AnimationWorldCore";
 import type { RecordFields } from "../core/records";

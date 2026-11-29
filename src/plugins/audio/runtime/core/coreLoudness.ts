@@ -14,7 +14,7 @@
 // - **Ownership**: the newest backend owns the hub's mixer source and gate sink; `dispose` releases them only if it still
 //   owns them (a replacement is made before the old one goes).
 import type { Mixer } from "../../../../engine/audio/mixer";
-import { onAudioConfigured } from "../../../../engine/core/audioConfigure";
+import { onAudioConfigured } from "../../../../engine/audio/audioConfigure";
 import { ASAP, MAX_LOUDNESS_BUSES, writeLoudConfig } from "../wire.generated";
 import { loudnessHub, type LoudnessBusInfo } from "../mix/loudnessHub";
 import type { BusIndex } from "./busIndex";

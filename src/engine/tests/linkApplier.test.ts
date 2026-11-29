@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LinkApplier } from "../core/linkApplier";
+import { LinkApplier } from "../boot/linkApplier";
 import { World } from "../core/World";
 import type { LinkConfig } from "../core/worlds";
 

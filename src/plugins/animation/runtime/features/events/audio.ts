@@ -6,7 +6,7 @@
 // as the playlist's local parameters. The clip's weight scales the volume (D29: audio keys fire at any weight above 0
 // and carry it), so a clip fading out sounds fainter.
 import type { Audio as AudioApi } from "../../../../audio/runtime";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 
 // Audio is an optional dependency (ADR 0374), so its module is loaded with `import()` when it's active, never
 // statically (ADR 0133/0136: a value import would need it in the manifest's hard dependencies).

@@ -11,8 +11,9 @@
  * Plugins register services through their runtime context (`registerWorldService`). Other plugins reach
  * one through a typed key (`defineWorldService`, `worldService`) for optional coupling (ADR 0133).
  */
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "./GameObject";
 import { getComponentId, type ComponentClass } from "./registry";
+import { _worldOf } from "./worldHandles";
 import type { World } from "./World";
 import type { WorldHandle, WorldTag } from "./worlds";
 
@@ -365,12 +366,10 @@ export function defineWorldService<T>(id: string): WorldServiceKey<T> {
   return Object.freeze({ id });
 }
 
-let worldOfHandle: ((handle: WorldHandle) => World | null) | null = null;
 let currentWorld: (() => World | null) | null = null;
 
-/** @internal The World module wires these up, so this file needn't import it (it imports this one). */
-export function _setWorldServiceLookup(ofHandle: (handle: WorldHandle) => World | null, current: () => World | null): void {
-  worldOfHandle = ofHandle;
+/** @internal The World module says which World is current, so this file needn't import it (it imports this one). */
+export function _setWorldServiceLookup(current: () => World | null): void {
   currentWorld = current;
 }
 
@@ -385,7 +384,7 @@ export function worldService<T>(a: WorldServiceKey<T> | WorldHandle | null | und
   let world: World | null;
   if (b === undefined) world = currentWorld?.() ?? null;
   else if (!a) world = currentWorld?.() ?? null;
-  else world = isWorld(a) ? a : (worldOfHandle?.(a as WorldHandle) ?? null);
+  else world = isWorld(a) ? a : _worldOf(a as WorldHandle);
   return world ? ((_worldServiceOf(world, key.id) as T | null) ?? null) : null;
 }
 

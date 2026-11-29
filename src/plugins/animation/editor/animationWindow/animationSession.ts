@@ -15,7 +15,7 @@ import type { AnimSource } from "../../../../engine/animation/animSource";
 import { nodePathOf, parseFieldPath, resolveNodePath, trackBinding } from "../../../../engine/animation/bindingPath";
 import { snapToFrame } from "../../../../engine/animation/compile/frames";
 import type { Binding } from "../../../../engine/animation/tracks";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import {
   applyToDocument,
   editor,

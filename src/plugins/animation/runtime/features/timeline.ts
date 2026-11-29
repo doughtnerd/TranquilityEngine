@@ -45,7 +45,7 @@ import type { World } from "../../../../engine/core/World";
 import { Quaternion } from "../../../../engine/core/math";
 import { Assets, normalizeAssetPath } from "../../../../engine/scene/Assets";
 import { clipRefKind } from "../../../../engine/animation/compile/keys";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import type { TimelineDirector } from "../components/TimelineDirector";
 import type { AnimationWorldCore } from "../core/AnimationWorldCore";
 import { getRecord, recordOpcode } from "../core/records";

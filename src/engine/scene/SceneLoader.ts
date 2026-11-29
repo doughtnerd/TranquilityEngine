@@ -12,9 +12,9 @@ import { getDataComponentDef, type DataComponentDef, type Schema } from "../core
 import { parseHex } from "../core/colorSpace";
 import { Color, DEG2RAD, Quaternion, Vector2, Vector3 } from "../core/math";
 import { AssetRef, PlainObject, _componentAliasVersion, component, field, getComponentClass, getComponentId, getFields, isListType, resolveComponentId, type ComponentClass, type FieldInfo, type ScalarFieldType } from "../core/registry";
-import type { World } from "../core/World";
+import { _setPrefabLoader, type World } from "../core/World";
 import { Assets } from "./Assets";
-import { GameObject, UI_FROM_VIEWS, _componentAllowedIn, _viewOnlyComponentId, type InstantiateOptions } from "./GameObject";
+import { GameObject, UI_FROM_VIEWS, _componentAllowedIn, _viewOnlyComponentId, type InstantiateOptions } from "../core/GameObject";
 import { assetRefs } from "./resolvedScene";
 import { nodeRefId } from "./nodeReferences";
 import { foldNodes, type FoldAdapter, type FoldPath, type FoldScope, type NodeStep } from "./overrideFold";
@@ -518,8 +518,8 @@ export function _instantiatedPrefabOf(node: GameObject): string | undefined {
   return instantiatedPrefabs.get(node);
 }
 
-/** @internal Backs `GameObject.instantiate`. */
-export function instantiatePrefab(world: World, path: string, options: InstantiateOptions): GameObject {
+/** Backs `GameObject.instantiate`: registered with the World module below, which can't import this one (ADR 0503). */
+function instantiatePrefab(world: World, path: string, options: InstantiateOptions): GameObject {
   world._assertOwns(options.parent, `${path}: parent`);
   const file = loadSceneFile(path);
   const parent = options.parent ?? world.activeScene ?? world.root;
@@ -542,6 +542,7 @@ export function instantiatePrefab(world: World, path: string, options: Instantia
     }
   });
 }
+_setPrefabLoader(instantiatePrefab);
 
 /** Collect every `asset:` path referenced by a scene file and the prefabs it uses, overrides' added nodes included (the resolved scene view). */
 export function collectAssetRefs(path: string): Set<string> {

@@ -2,8 +2,8 @@
 // mode share. Each host is an adapter that supplies the ports: where the files come from, how its scripts
 // load, which plugin set it activates, the entry scene and its Engine flags. The engine knows nothing of
 // plugins (ADR 0135), so activation is a function the host passes.
-import { Engine, type EngineOptions } from "./core/Engine";
-import { acquireProjectContext } from "./core/projectContext";
+import { Engine, type EngineOptions } from "./boot/Engine";
+import { acquireProjectContext } from "./boot/projectContext";
 import { World } from "./core/World";
 import { SceneManager } from "./scene/SceneManager";
 import type { AssetSource } from "./scene/Assets";

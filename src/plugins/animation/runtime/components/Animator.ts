@@ -8,7 +8,7 @@
  */
 import { Component } from "../../../../engine/core/Component";
 import { AssetRef, PlainObject, component, field } from "../../../../engine/core/registry";
-import { GameObject } from "../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../engine/core/GameObject";
 import * as bones from "../features/bones";
 import * as graph from "../features/graph";
 import * as ik from "../features/ik";

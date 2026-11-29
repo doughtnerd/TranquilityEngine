@@ -17,7 +17,7 @@
  */
 import type { World } from "../core/World";
 import { _undefineBuiltinSystem, defineBuiltinSystem, type BuiltinSystem } from "../core/systems";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { ActionEvents, ActionPhase, actionSetClashes, actionSetSource, actionSets, actionView, type ActionEventPhase, type ActionKind, type ActionPhaseName } from "../input/actions";
 import { DEFAULT_CONTEXT, registeredContexts } from "../input/contexts";
 import type { InputContextSpec, MappingSpec, ModifierSpec } from "../input/contextTypes";

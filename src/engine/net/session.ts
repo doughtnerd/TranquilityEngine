@@ -105,14 +105,14 @@
  */
 import { World } from "../core/World";
 import { defineBuiltinSystem, type PredictedRun, type WorldNet } from "../core/systems";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { describeKind, handshakeSet, kindName, type HandshakeSet, type RpcEntry } from "./catalogue";
 import { createBitReader, createBitWriter, type BitReader, type BitWriter } from "./codec";
 import { Connection, ConnectionState } from "./connection";
 import { createWorldTransport, transportCanListen, type Channel, type Transport, type TransportConnection, type TransportEvent } from "./Transport";
 import { listenTarget, type ListenTarget } from "./listenTarget";
 import { Replicated } from "./Replicated";
-import type { NetworkTime } from "./time";
+import type { NetworkTime } from "../core/networkTime";
 // The built-in transports register themselves; links and `WorldHandle.connect` find them by name.
 import "./transport/loopback";
 import "./transport/websocket";

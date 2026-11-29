@@ -14,7 +14,7 @@ import { mixer } from "../../../../engine/audio/mixer";
 import { takeSources, type TakeSourceRun } from "../../../../engine/audio/take/extensions";
 import type { TakeMetaSection } from "../../../../engine/audio/take/reader";
 import { TAKE_PICTURE_DEFAULT_WIDTH, TAKE_PICTURE_MAX_WIDTH, TAKE_PICTURE_MIN_WIDTH } from "../../../../engine/audio/take/types";
-import type { Engine } from "../../../../engine/core/Engine";
+import type { Engine } from "../../../../engine/boot/Engine";
 import { World } from "../../../../engine/core/World";
 import { onAudioSessionReleased } from "../audioSession";
 import { playlistHost } from "../playlists/host";

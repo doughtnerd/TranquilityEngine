@@ -4,7 +4,7 @@
 // `bones` (one undo step each), and drives Test Drop on the running game (`testDropLogic.ts`).
 import { useState } from "preact/hooks";
 import { applyEdit, editor, sectionField, type InspectorSectionProps } from "../../../../editor/sdk";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { loadSkeletonBytes } from "../../../animation/runtime";
 import { Ragdoll, type RagdollBone, type RagdollMode } from "../../runtime/Ragdoll";
 import { BuilderPanel } from "./BuilderPanel";

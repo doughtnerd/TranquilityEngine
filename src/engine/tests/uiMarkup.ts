@@ -2,7 +2,7 @@ import { afterEach } from "vitest";
 import { flushSync } from "svelte";
 import { Vector2 } from "../core/math";
 import { Assets } from "../scene/Assets";
-import { GameObject } from "../scene/GameObject";
+import { GameObject } from "../core/GameObject";
 import { UIAudio, UIButton, UICanvas, UIForm, UIImage, UIInputField, UILabel, UIMeter, UIOption, UIPanel, UIProgress, UIRadio, UISelect, UISlider, UISvg, UIText, UITextArea, UIToggle, UIVideo, type UIComponentType } from "../ui/components";
 import { setUIHostStyles, type UIHostElement } from "../ui/host/UIHost";
 import { parseStylesheet } from "../ui/document/stylesheet";

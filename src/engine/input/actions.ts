@@ -20,7 +20,7 @@
  */
 import { Vector2, Vector3 } from "../core/math";
 import { _onComponentUndefined, _redefineComponent, defineBuffer, defineComponent, f32, i32, type DataComponentDef, type DataView, type Schema } from "../core/data";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import type { ModifierSpec, TriggerSpec, MappingSpec } from "./contextTypes";
 
 export type ActionKind = "button" | "axis" | "vec2" | "vec3";

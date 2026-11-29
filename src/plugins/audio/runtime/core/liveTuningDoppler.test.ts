@@ -4,7 +4,7 @@
 // `Engine.create` reconfigure reaches a running World at once).
 import { describe, expect, it } from "vitest";
 import type { World } from "../../../../engine/core/World";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { DEFAULT_SEND_CURVE } from "../backend";
 import { DopplerPass } from "./doppler";
 import { ListenerFrame, SendCurveTable, SpatialViewFlag, type SpatialVoiceView } from "./spatial";

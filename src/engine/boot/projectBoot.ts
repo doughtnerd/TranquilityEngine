@@ -6,8 +6,8 @@ import { AUTO_QUALITY_KEY, startAutoQuality, type AutoQuality } from "../render/
 import { QUALITY_KEY } from "../render/Graphics";
 import type { AssetSource } from "../scene/Assets";
 import { acquireProjectContext, type ProjectContext } from "./projectContext";
-import { settingsIssues, type ProjectSettings, type ProjectSettingsInput } from "./settings";
-import type { WorldKind } from "./World";
+import { settingsIssues, type ProjectSettings, type ProjectSettingsInput } from "../core/settings";
+import type { WorldKind } from "../core/World";
 
 export interface ProjectBootOptions {
   /** `project.json` as given, for the sections' warnings. */

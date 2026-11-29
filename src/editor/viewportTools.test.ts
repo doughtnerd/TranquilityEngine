@@ -5,7 +5,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Engine } from "../engine";
 import type { World } from "../engine/core/World";
-import type { GameObject } from "../engine/scene/GameObject";
+import type { GameObject } from "../engine/core/GameObject";
 import { CommandStack, SceneDocument, SetField, type SceneFile } from "./document";
 import { viewportTools, type ViewportCancel, type ViewportDrag, type ViewportToolContext, type ViewportToolContribution } from "./sdk/contributions";
 import { editor } from "./sdk/editor";

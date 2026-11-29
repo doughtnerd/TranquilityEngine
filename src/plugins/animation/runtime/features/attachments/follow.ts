@@ -13,7 +13,7 @@
 // pose of this frame only if it was activated after it.
 import type { World } from "../../../../../engine/core/World";
 import { Mat4, Quaternion } from "../../../../../engine/core/math";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import { multiply34, toMat4 } from "../../affine";
 import type { BoneAttachment } from "../../components/BoneAttachment";
 import { HANDLE_INDEX_MASK, MATRIX_FLOATS } from "../../wasm/wire/core";

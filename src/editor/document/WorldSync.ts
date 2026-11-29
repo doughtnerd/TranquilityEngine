@@ -1,6 +1,6 @@
 import type { World } from "../../engine/core/World";
 import { destroyNow, instantiateDocument, instantiateNodes, moveNode, setSiblingIndex, writeField } from "../../engine/editor";
-import type { GameObject } from "../../engine/scene/GameObject";
+import type { GameObject } from "../../engine/core/GameObject";
 import type { Change } from "./commands";
 import type { CommandStack } from "./CommandStack";
 import { setsProperty } from "../../engine/scene/overrideFold";

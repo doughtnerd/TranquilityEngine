@@ -9,7 +9,7 @@
 import { World } from "../core/World";
 import { defineBuffer, defineComponent, f32, i32, u8, type DataView } from "../core/data";
 import { defineBuiltinSystem } from "../core/systems";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { GAMEPAD_AXES, GAMEPAD_BUTTONS, TOUCHPAD_FINGERS, TOUCH_SLOTS, type DeviceFamily } from "./controls";
 import { KEYBOARD_DEVICE, PEN_DEVICE, POINTER_DEVICE, TOUCH_DEVICE, devices, type GamepadSnapshot, type PenSnapshot, type TouchscreenSnapshot } from "./devices";
 

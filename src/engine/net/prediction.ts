@@ -70,7 +70,7 @@
  */
 import { World } from "../core/World";
 import { defineBuiltinSystem, type PredictedRun } from "../core/systems";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { clientReplication, type ClientGhost, type ClientReplication } from "./replication/client";
 import { predictedPlan, type Binding, type PredictedPlan } from "./replication/layout";
 import { netSession, type NetPeer, type NetSession } from "./session";

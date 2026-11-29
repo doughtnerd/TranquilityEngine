@@ -2,16 +2,16 @@
  * The shared sync core's 2D half (ADR 0005, 0137): what `PhysicsCore` needs to know about 2D poses,
  * shapes and joints. Internal: game code uses RigidBody2D, the 2D colliders and the Physics2D facade.
  * Angles are radians here; Transforms and Components use degrees. Every node pose, scale and anchor is read
- * through the node's 2D frame (`scene/frame2d.ts`, ADR 0301), so a mirrored node stays mirrored; colliders and
+ * through the node's 2D frame (`core/frame2d.ts`, ADR 0301), so a mirrored node stays mirrored; colliders and
  * joints describe their own shape (`_shapeFields`, `_jointFields`, `_worldAnchors`, ADR 0305).
  */
 import { DEG2RAD, Vector2 } from "../../../../engine/core/math";
 import type { World } from "../../../../engine/core/World";
 import { cleanPoints, convexParts } from "../../../../engine/physics/polygon";
 import { scaledCenter2D, shapeSignature, shapeSize2D } from "../../../../engine/physics/shape2d";
-import { frame2DOf, frameDirection } from "../../../../engine/scene/frame2d";
-import type { GameObject } from "../../../../engine/scene/GameObject";
-import type { Transform } from "../../../../engine/scene/Transform";
+import { frame2DOf, frameDirection } from "../../../../engine/core/frame2d";
+import type { GameObject } from "../../../../engine/core/GameObject";
+import type { Transform } from "../../../../engine/core/Transform";
 import type { CharacterSettings, Dim2, JointDesc, JointSettings, PhysicsBackend2D, PhysicsWorld2DBackend, Pose, ShapeDesc2D, Vec2 } from "../backend";
 import { CharacterController2D, type ControllerColliderHit2D } from "../CharacterController2D";
 import { Collider2D } from "../Collider2D";

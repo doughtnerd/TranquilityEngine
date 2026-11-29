@@ -5,7 +5,7 @@
  */
 import { defineBuffer } from "../../../engine/core/data";
 import type { Quaternion, Vector3 } from "../../../engine/core/math";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import type { Animator } from "./components/Animator";
 
 /** Which call of a notify a record is (ADR 0372): a one-off notify, or a notify state's begin, each frame inside it, and end. */

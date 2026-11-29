@@ -46,7 +46,7 @@ import type { Component } from "../../core/Component";
 import type { ProjectSettings } from "../../core/settings";
 import type { World } from "../../core/World";
 import { CameraViewOffset } from "../cameraViewOffset";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import type { Color } from "../../core/math";
 import type { GraphShared } from "./graphMaterial";
 import { Camera, Light, PostProcessing, ReflectionProbe } from "../components";

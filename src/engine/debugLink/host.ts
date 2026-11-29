@@ -20,7 +20,7 @@
 //
 // The player imports this module only by `import()`, so a release export, which leaves the link's chunks out, holds
 // none of it.
-import type { Engine } from "../core/Engine";
+import type { Engine } from "../boot/Engine";
 import { createTransport, type Transport, type TransportConnection, type TransportEvent } from "../net/Transport";
 import "../net/transport/websocket";
 import { DEBUG_LINK_PATH, DEFAULT_DEBUG_LINK_PORT, readDebugManifest, type DebugManifest } from "./config";

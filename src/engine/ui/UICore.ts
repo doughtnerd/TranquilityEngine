@@ -12,7 +12,7 @@
 import { LayoutTree, layoutEngineLoaded, loadLayoutEngine, type LayoutContent, type LayoutEdge, type LayoutFlexDirection, type LayoutItems, type LayoutBox, type LayoutNode, type LayoutWrap, type MeasureInput } from "./taffy/layoutTree";
 import { Mat4, Vector2 } from "../core/math";
 import type { World } from "../core/World";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { devices, type InputClaim, type PointerFrame } from "../input/devices";
 import { UIButton, UICanvas, UIImage, UIInputField, UIOption, UISelect, UISlider, UIText, UITextArea, isFocusableUI, type UIComponentType, type UIFocusableElement } from "./components";
 import { uiClickRecord, controlChanged, formOf, optionsOf, rememberDefaults, selectLabels, setSelectOpen, sliderValue, stepNumberField, submitForm } from "./formControls";

@@ -1,7 +1,7 @@
 // Per-Animator motion-warp targets on the host (ADR 0372; T40t): what `Animator.warp` set, by window name, and what was
 // last sent to which instance, so a standing target is sent once and again only when it changes.
 import type { Quaternion, Vector3 } from "../../../../../engine/core/math";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import type { Animator } from "../../components/Animator";
 
 /** @internal A window's target: a node, a position and rotation (either may be null: the character's own), or null (clear). */

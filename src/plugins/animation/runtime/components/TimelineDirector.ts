@@ -4,7 +4,7 @@
  */
 import { Component } from "../../../../engine/core/Component";
 import { AssetRef, component, field } from "../../../../engine/core/registry";
-import { GameObject } from "../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../engine/core/GameObject";
 import * as timeline from "../features/timeline";
 import type { AnimationPlayResult, TimelineWrapMode } from "../types";
 

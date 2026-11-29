@@ -25,7 +25,7 @@
  */
 import { Component } from "../../../engine/core/Component";
 import { PlainObject, component, field } from "../../../engine/core/registry";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import type { AnimatorTravelResult } from "../../animation/runtime";
 import { bodyNode, requestGetUp, ragdollDetached } from "./bodies";
 

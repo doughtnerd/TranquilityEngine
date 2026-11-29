@@ -9,7 +9,7 @@
 import { readFileSync } from "node:fs";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { evalCurve, type Curve } from "../../../../engine/core/curve";
-import { Engine } from "../../../../engine/core/Engine";
+import { Engine } from "../../../../engine/boot/Engine";
 import type { World } from "../../../../engine/core/World";
 import { CHANGE_INTERRUPTED, PASS_NORMAL, PLAY, PLAY_INERTIALIZE, STATUS_OK, STATUS_STALE_HANDLE } from "../wasm/wire/core";
 import { frameFor } from "../stages/frame";

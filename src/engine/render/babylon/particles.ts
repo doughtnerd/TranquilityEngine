@@ -8,7 +8,7 @@
 // particles never load it. Babylon types stay inside this folder (ADR 0010).
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import { Assets } from "../../scene/Assets";
-import { GameObject } from "../../scene/GameObject";
+import { GameObject } from "../../core/GameObject";
 import type { ParticleProgram } from "../../scene/particleCompile";
 import { projectAssets } from "../../scene/particleSubgraphs";
 import type { ParticleSystem } from "../components";

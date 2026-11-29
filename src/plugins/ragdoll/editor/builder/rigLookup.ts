@@ -1,7 +1,7 @@
 // Which skeleton a Ragdoll builds on, as the editor finds it (ADR 0375: "the skeleton an Animator on its node (or above it)
 // animates"; T55): the first Skeleton on the Ragdoll's node or below it (depth first), else the first one under each ancestor
 // in turn (the Animator's node binds the hierarchy under it). Works on nodes of the Editor World and of a play World alike.
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { Skeleton } from "../../../animation/runtime";
 
 /** The first Skeleton on `node` or below it, depth first. */

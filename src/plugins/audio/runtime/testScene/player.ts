@@ -26,7 +26,7 @@
 import type { World } from "../../../../engine/core/World";
 import { GameBehavior, type Component } from "../../../../engine/core/Component";
 import { getComponentClass } from "../../../../engine/core/registry";
-import { GameObject } from "../../../../engine/scene/GameObject";
+import { GameObject } from "../../../../engine/core/GameObject";
 import { dbToGain } from "../../../../engine/audio/decibels";
 import { mixer } from "../../../../engine/audio/mixer";
 import { advanceRoute, closeDistance, travelAt, travelPose, travelSpeed, type RouteTravel } from "../../../../engine/audio/spatial/routeTravel";

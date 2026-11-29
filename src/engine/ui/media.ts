@@ -17,7 +17,7 @@ import { getComponentClass } from "../core/registry";
 import { defineBuiltinSystem } from "../core/systems";
 import type { World } from "../core/World";
 import { Assets } from "../scene/Assets";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 
 /** The `HTMLMediaElement` members a UI media element uses (an `HTMLVideoElement` or `HTMLAudioElement` has them all). */
 export interface UIMediaSource {

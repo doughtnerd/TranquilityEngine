@@ -5,7 +5,7 @@ import { instantiateDocument } from "../editor";
 import { collectNavGeometry, findNavChunks, loadNavGeometryMeshes, navBakeChunk, navBakePath, navInputSignature, type NavGeometry } from "../nav/geometry";
 import { parseNavigationSettings } from "../nav/settings";
 import type { NodeEntry, SceneFile } from "../scene/SceneLoader";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import { Assets } from "../scene/Assets";
 
 // ADR 0065, W6: what a NavChunk bakes from, collected from a World's live nodes (CONTRACT.md's rules).

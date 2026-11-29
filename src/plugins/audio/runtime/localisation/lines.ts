@@ -18,7 +18,7 @@
 import { World } from "../../../../engine/core/World";
 import type { Vec3Like } from "../../../../engine/core/math";
 import { mixer } from "../../../../engine/audio/mixer";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { parsePlaylist } from "../../../../engine/audio/playlist/format";
 import { PLAYLIST_FORMAT, type PlaylistAsset } from "../../../../engine/audio/playlist/types";
 import type { MusicEvent, MusicHandle, MusicKind } from "../../../../engine/audio/musicTypes";

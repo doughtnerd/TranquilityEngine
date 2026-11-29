@@ -28,7 +28,7 @@ import { Color, Quaternion, Vector2, Vector3 } from "../../../../../engine/core/
 import { AssetRef, PlainObject, getComponentClass, getFields, isFieldAnimatable, isListType, resolveChoices, type ComponentClass, type FieldInfo } from "../../../../../engine/core/registry";
 import type { World } from "../../../../../engine/core/World";
 import { MeshRenderer, type MaterialPropertyValue } from "../../../../../engine/render/components";
-import type { GameObject } from "../../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../../engine/core/GameObject";
 import { SkinnedMeshRenderer } from "../../components/SkinnedMeshRenderer";
 import type { ClipData } from "./clipData";
 import type { ClipTrack, ClipTracks } from "./clipTracks";

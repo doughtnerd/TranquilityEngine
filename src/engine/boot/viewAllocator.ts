@@ -1,5 +1,5 @@
 import type { RenderSurface } from "../render/RenderSurface";
-import type { World } from "./World";
+import type { World } from "../core/World";
 
 /** Where local input listens (ADR 0034): the Engine passes `Input`; tests pass a fake. */
 export interface ViewInputPort {

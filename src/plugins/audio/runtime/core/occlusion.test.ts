@@ -6,7 +6,7 @@ import { BUILTIN_MATERIALS, builtinMaterials, type OccluderParams } from "../../
 import type { World } from "../../../../engine/core/World";
 import type { WorldRayInto, WorldRayQuery } from "../../../../engine/core/worldServices";
 import { layerTable, type LayerTable } from "../../../../engine/physics/layers";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { LP_TOP } from "../wire.generated";
 import { encodeVoiceId } from "./ids";
 import { OcclusionPass, type OcclusionEnvironment } from "./occlusion";

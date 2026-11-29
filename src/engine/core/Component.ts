@@ -1,5 +1,5 @@
-import type { GameObject, InstantiateOptions } from "../scene/GameObject";
-import type { Transform } from "../scene/Transform";
+import type { GameObject, InstantiateOptions } from "./GameObject";
+import type { Transform } from "./Transform";
 import type { AudioMarkerEvent } from "../audio/markerTypes";
 import type { MusicEvent } from "../audio/musicTypes";
 import type { TimeState, World } from "./World";

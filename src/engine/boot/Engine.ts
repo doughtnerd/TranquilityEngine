@@ -3,23 +3,23 @@ import type { StorageBackend } from "../platform/Storage";
 import { createRenderSurface } from "../render/createRenderSurface";
 import type { AssetSource } from "../scene/Assets";
 import { SceneManager } from "../scene/SceneManager";
-import { BootstrapError, bootstrapLinks, resolveBootstrap, templateConfig, type ResolveBootstrapOptions } from "./bootstrap";
+import { BootstrapError, bootstrapLinks, resolveBootstrap, templateConfig, type ResolveBootstrapOptions } from "../core/bootstrap";
 import type { AudioSettings } from "../audio/settings";
-import { onAudioConfigured } from "./audioConfigure";
-import { resolveSettings, validateBootstrap, type ProjectSettings, type ProjectSettingsInput } from "./settings";
+import { onAudioConfigured } from "../audio/audioConfigure";
+import { resolveSettings, validateBootstrap, type ProjectSettings, type ProjectSettingsInput } from "../core/settings";
 import type { AutoQuality } from "../render/autoQuality";
 import { LinkApplier, type LinkedWorldAction } from "./linkApplier";
 import { bootProject } from "./projectBoot";
 import type { ProjectContext } from "./projectContext";
 import { ViewAllocator } from "./viewAllocator";
-import { listSystemCatalog } from "./systems";
-import { World, type WorldKind } from "./World";
-import { notifyEngineLifecycle } from "./engineLifecycle";
+import { listSystemCatalog } from "../core/systems";
+import { World, type WorldKind } from "../core/World";
+import { notifyEngineLifecycle } from "../core/engineLifecycle";
 import { WorldHandleImpl } from "./WorldHandle";
-import type { ListenDefaults, WorldOwner, WorldViewState } from "./worldOwner";
-import { DEFAULT_WORLD_TAGS, type Bootstrap, type BootstrapConfig, type BootstrapEngine, type BootstrapSetting, type LinkConfig, type WorldConfig, type WorldHandle } from "./worlds";
+import type { ListenDefaults, WorldOwner, WorldViewState } from "../core/worldOwner";
+import { DEFAULT_WORLD_TAGS, type Bootstrap, type BootstrapConfig, type BootstrapEngine, type BootstrapSetting, type LinkConfig, type WorldConfig, type WorldHandle } from "../core/worlds";
 
-export type { WorldViewState } from "./worldOwner";
+export type { WorldViewState } from "../core/worldOwner";
 
 export interface EngineOptions {
   /** Project settings (usually the game's `project.json`). */
@@ -145,7 +145,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
    * @internal ADR 0157 (A0.8): called with the project's `audio` settings each time an `Engine.create` reconfigures
    * the one mixer (the editor's Engine, then play mode's), so the audio core's page host can remap live voices'
    * buses. Only the core registers (once its host loaded); the `"babylon"` path has no listener. Returns the removal.
-   * The registry lives in `./audioConfigure` so the audio plugin can listen without importing this file.
+   * The registry lives in `../audio/audioConfigure` so the audio plugin can listen without importing this file.
    */
   static _onAudioConfigured(listener: (settings: AudioSettings) => void): () => void {
     return onAudioConfigured(listener);

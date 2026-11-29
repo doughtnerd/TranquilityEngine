@@ -4,7 +4,7 @@
 // The recording host (`recordingAudio`, ADR 0234): the production assembly, a fake clip registry, no wasm.
 import { afterEach, describe, expect, it } from "vitest";
 import { defaultAudioSettings, type AudioSettings, type LoudnessTarget } from "../../../../engine/audio/settings";
-import { notifyAudioConfigured } from "../../../../engine/core/audioConfigure";
+import { notifyAudioConfigured } from "../../../../engine/audio/audioConfigure";
 import { LOUD_OUTPUT_TAP, Op, readLoudConfig, readRecordHead, type LoudConfig, type StatusLoudBusesItem } from "../wire.generated";
 import { closeRecordingAudio, recordingAudio } from "../testing";
 import type { ReplayBuilder } from "./replay";

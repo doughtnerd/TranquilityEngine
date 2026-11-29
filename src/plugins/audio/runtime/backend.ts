@@ -10,7 +10,7 @@ import type { Effect, PluginEffectDecl } from "../../../engine/audio/effects/typ
 import { mixer, type Mixer, type MixOpTarget, type ResolvedBus } from "../../../engine/audio/mixer";
 import type { MixOp, OpClass } from "../../../engine/audio/mixOps";
 import type { AudioSettings } from "../../../engine/audio/settings";
-import { onAudioConfigured } from "../../../engine/core/audioConfigure";
+import { onAudioConfigured } from "../../../engine/audio/audioConfigure";
 import type { AutomationSink, ParamRef } from "./automation";
 import type { Curve } from "../../../engine/core/curve";
 import type { AudioLatency, MusicEventHandle } from "../../../engine/audio/musicTypes";

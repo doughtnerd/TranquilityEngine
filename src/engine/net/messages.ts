@@ -5,7 +5,7 @@
  * `rpc.ts`, `session.ts`); inputs are T12's (`input.ts`).
  */
 import type { DataView, ScalarType, Schema } from "../core/data";
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 
 /** The connection node a message came from or goes to. On a client, its one connection to the server. */
 export type ConnectionNode = GameObject;

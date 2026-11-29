@@ -13,7 +13,7 @@
  * in-memory fake for tests (`fakeViewport.ts`). Both speak engine types only (ADR 0010): node ids live on `GameObject`s,
  * points are canvas CSS pixels (origin top-left), and nothing a renderer owns is ever handed out.
  */
-import type { GameObject } from "../scene/GameObject";
+import type { GameObject } from "../core/GameObject";
 import type { UICanvas, UIComponentType } from "../ui/components";
 import type { UICoreLike } from "../ui/uiCoreTypes";
 import type { Camera, ReflectionProbe } from "./components";

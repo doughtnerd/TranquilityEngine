@@ -2,7 +2,7 @@
  * The animation plugin's public free functions (ADR 0372): tweens, sequences, parallel groups and the parameter view for
  * systems. Each delegates to its feature module.
  */
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import * as graph from "./features/graph";
 import * as tweens from "./features/tweens";
 import type { AnimatorParams, Tween, TweenField, TweenOptions, TweenTarget, TweenValue } from "./types";

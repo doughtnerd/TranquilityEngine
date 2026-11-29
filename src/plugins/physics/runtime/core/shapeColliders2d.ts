@@ -19,12 +19,12 @@
  * removed and a new one added and linked; the other shapes (polygons, one-way) are rebuilt only when they changed.
  * All of a group's chunk colliders share one origin, so cell coordinates are the group's and links need no shift.
  *
- * Poses and scales are the nodes' 2D frames (`scene/frame2d.ts`, ADR 0301): a mirrored tilemap is mirrored (voxel
+ * Poses and scales are the nodes' 2D frames (`core/frame2d.ts`, ADR 0301): a mirrored tilemap is mirrored (voxel
  * cells by mapping their coordinates, since a voxel's size is positive).
  */
 import type { World } from "../../../../engine/core/World";
 import type { CollisionCells2D, CollisionShapes2D } from "../../../../engine/physics/shapeSource2D";
-import { frame2DOf } from "../../../../engine/scene/frame2d";
+import { frame2DOf } from "../../../../engine/core/frame2d";
 import type { BackendCollider, Dim2, PhysicsWorld2DBackend, Point2, Pose, ShapeDesc2D, Vec2, VoxelChange2D, VoxelLink2D } from "../backend";
 import type { RigidBody2D } from "../RigidBody2D";
 import type { ShapeCollider2D } from "../ShapeCollider2D";

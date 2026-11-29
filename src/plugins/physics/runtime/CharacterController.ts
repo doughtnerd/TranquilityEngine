@@ -1,7 +1,7 @@
 import { physics3DOf } from "./systems3d";
 import { Vector3, type Vec3Like } from "../../../engine/core/math";
 import { component, field } from "../../../engine/core/registry";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import { Collider } from "./Collider";
 import type { RigidBody } from "./RigidBody";
 

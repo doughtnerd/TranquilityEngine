@@ -3,7 +3,7 @@
 // the game's scene has a display of its own, so lines can be checked before a game adds one. The plugin's editor half
 // contributes the toggle (`OverlayToggle`), so it is there only while the plugin is on.
 import type { World } from "../../../engine/core/World";
-import { GameObject } from "../../../engine/scene/GameObject";
+import { GameObject } from "../../../engine/core/GameObject";
 import { SubtitleDisplay } from "../runtime";
 
 const OVERLAY_NAME = "Subtitles (editor overlay)";

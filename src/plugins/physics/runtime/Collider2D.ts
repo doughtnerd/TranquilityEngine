@@ -2,7 +2,7 @@ import { physics2DOf } from "./systems2d";
 import { Component } from "../../../engine/core/Component";
 import { Vector2 } from "../../../engine/core/math";
 import { PlainObject, component, field } from "../../../engine/core/registry";
-import type { GameObject } from "../../../engine/scene/GameObject";
+import type { GameObject } from "../../../engine/core/GameObject";
 import type { Dim2 } from "./backend";
 import type { ColliderState } from "./core/state";
 import { RigidBody2D } from "./RigidBody2D";

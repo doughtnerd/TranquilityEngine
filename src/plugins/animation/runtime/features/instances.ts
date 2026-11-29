@@ -31,7 +31,7 @@
 //   plays; ending the preview destroys it again, so the pose goes back to rest. Skeletons load as usual (no motion).
 import type { Component } from "../../../../engine/core/Component";
 import type { World } from "../../../../engine/core/World";
-import type { GameObject } from "../../../../engine/scene/GameObject";
+import type { GameObject } from "../../../../engine/core/GameObject";
 import { Assets, fetchAssetBytes } from "../../../../engine/scene/Assets";
 import { readClipInfo, readSkeletonInfo, type ClipInfo, type SkeletonInfo } from "../assetInfo";
 import type { Animator } from "../components/Animator";

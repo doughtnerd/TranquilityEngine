@@ -2,7 +2,7 @@
 // but a type, so the audio plugin's `service.ts` can listen without importing `Engine.ts` (which would pull the
 // renderer into every module graph the plugin is in, before test mocks apply). `Engine._onAudioConfigured` is the
 // same registry.
-import type { AudioSettings } from "../audio/settings";
+import type { AudioSettings } from "./settings";
 
 const listeners = new Set<(settings: AudioSettings) => void>();
 

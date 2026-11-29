@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Assets, Component, Engine, GameObject, SceneManager, component, defineWorldService, worldService } from "../index";
 import { _registerWorldService, _startWorldService, type WorldServiceDef } from "../core/worldServices";
 import { World } from "../core/World";
-import { _worldOf } from "../core/WorldHandle";
+import { _worldOf } from "../core/worldHandles";
 
 @component("test.ws.Needy")
 class Needy extends Component {}

@@ -1,5 +1,5 @@
-import { Mat4, Quaternion, Vector2, Vector3, type Vec3Input, type Vec3Like } from "../core/math";
-import type { World } from "../core/World";
+import { Mat4, Quaternion, Vector2, Vector3, type Vec3Input, type Vec3Like } from "./math";
+import type { World } from "./World";
 import type { GameObject } from "./GameObject";
 import { LocalToWorld } from "./LocalToWorld";
 import { frame2DFromMatrix, localAngle2D } from "./frame2d";

@@ -6,14 +6,14 @@
 // 0305: the `ShapeFields2D`/`ShapeFields3D` the physics worlds build from) plus its `center`, as plain values in
 // local units, so entries are tested without an editor and never read Component fields themselves. Their sizes
 // come from `engine/physics/shape2d.ts` and `shape3d.ts`, so an outline is the simulated shape by construction.
-// 2D entries are placed by the node's 2D frame (`engine/scene/frame2d.ts`, ADR 0301), signed scale and all, as
+// 2D entries are placed by the node's 2D frame (`engine/core/frame2d.ts`, ADR 0301), signed scale and all, as
 // the 2D physics world places the shapes. The centre handle is the loop's:
 // it moves `center` the same way for every collider. 3D entries are built from the 3D shape kit (`shapeKit3d` in
 // `myco/editor`, ADR 0295): its pose maths, wireframes, face and radius handle rules, and the axis drag the loop runs.
 import { meshTriangleData } from "../../../engine/editor";
 import { shapeSignature, shapeSize2D, type ShapeFields2D } from "../../../engine/physics/shape2d";
 import { shapeSize3D, type ShapeFields3D } from "../../../engine/physics/shape3d";
-import { frameToWorld, type Frame2D, type V2 } from "../../../engine/scene/frame2d";
+import { frameToWorld, type Frame2D, type V2 } from "../../../engine/core/frame2d";
 import type { Component } from "../../../engine/core/Component";
 import {
   BoxCollider,

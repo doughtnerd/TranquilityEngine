@@ -32,7 +32,7 @@ import { Color, Vector2 } from "../../core/math";
 import { defineBuiltinSystem } from "../../core/systems";
 import type { World } from "../../core/World";
 import type { FieldInfo } from "../../core/registry";
-import type { GameObject } from "../../scene/GameObject";
+import type { GameObject } from "../../core/GameObject";
 import { Locale } from "../../localisation/Locale";
 import { uiPreferencesVersion } from "../preferences";
 import { UIButton, UICanvas, UIInputField, UIPanel, UIText, isFocusableUI, type UIComponentType } from "../components";

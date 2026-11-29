@@ -8,7 +8,7 @@
 // entries, asset kinds' node templates), which the shell's node insertion places and gives ids (ADR 0246).
 import { computed } from "@preact/signals";
 import type { World } from "../../engine/core/World";
-import type { GameObject } from "../../engine/scene/GameObject";
+import type { GameObject } from "../../engine/core/GameObject";
 import { beginFieldDrag, writeComponentField, type ComponentPlace, type DocumentComponent, type FieldDrag, type LiveComponent } from "../componentField";
 import type { NodePath } from "../document";
 import { beginEditStep, editStep, whyNotEdit } from "../editGate";
