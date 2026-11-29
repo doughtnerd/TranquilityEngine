@@ -4,6 +4,7 @@
 // to xyflow (wiring, snapping) and to the wires.
 import type { ContextKind, OutputType } from "../../../../../engine/scene/particleGraph";
 import type { CanvasNode, Point } from "../../../../../editor/sdk";
+import { deepEqual } from "../../../../../engine/core/deepEqual";
 
 export const SYSTEM_WIDTH = 330;
 export const NODE_WIDTH = 210;
@@ -45,7 +46,7 @@ export function sameMeasure(a: ReadonlyMap<string, Measured>, b: ReadonlyMap<str
   if (a.size !== b.size) return false;
   for (const [id, m] of a) {
     const o = b.get(id);
-    if (!o || JSON.stringify(o) !== JSON.stringify(m)) return false;
+    if (!o || !deepEqual(o, m)) return false;
   }
   return true;
 }

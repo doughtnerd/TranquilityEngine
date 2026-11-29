@@ -24,6 +24,7 @@
 
 import { canClosePanel, canDetach, isOnDemand, isSinglePanel, panelBeside, panelDock, panelTitle, type PanelCatalog, type PanelId } from "./catalog";
 import { randomUuid } from "../../engine/core/uuid";
+import { deepEqual } from "../../engine/core/deepEqual";
 
 export type { PanelId } from "./catalog";
 /** One open panel in a layout (ADR 0174): a UUID, mapped to its type by `Layout.instances`. */
@@ -472,7 +473,7 @@ export function closeWindow(layout: Layout, windowId: string, catalog: PanelCata
 /** Remember where a detached window is (to reopen it there). */
 export function setWindowBounds(layout: Layout, windowId: string, bounds: NonNullable<LayoutWindow["bounds"]>): Layout {
   const win = (layout.windows ?? []).find((w) => w.id === windowId);
-  if (!win || JSON.stringify(win.bounds) === JSON.stringify(bounds)) return layout;
+  if (!win || deepEqual(win.bounds, bounds)) return layout;
   return { ...layout, windows: (layout.windows ?? []).map((w) => (w.id === windowId ? { ...w, bounds } : w)) };
 }
 

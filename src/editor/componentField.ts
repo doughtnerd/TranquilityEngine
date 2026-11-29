@@ -18,6 +18,7 @@ import { fieldKind, type NodeIds } from "./fields/kinds";
 import type { OpenScene } from "./state";
 import { fieldWriteInterceptors } from "./sdk/contributions";
 import { beginUndoStep, onGestureClosed, openGesture } from "./undoStep";
+import { deepEqual } from "../engine/core/deepEqual";
 
 // Field write interceptors hear when the undo step their taken writes were part of closes (ADR 0373).
 onGestureClosed((gesture, cancelled) => {
@@ -119,7 +120,7 @@ export function writeComponentField(place: ComponentPlace, field: string, value:
   const index = place.index ?? 0;
   if (isLive(place)) {
     if (!place.node.isValid) return "the node has been destroyed";
-    if (JSON.stringify(storedFieldValue(place, field)) === JSON.stringify(value)) return null;
+    if (deepEqual(storedFieldValue(place, field), value)) return null;
     return writeField(place.node, place.type, index, field, value, liveNodeAt(place.node)) ? null : `${title(place.type)} has no field ${field}`;
   }
   if (!editableNow(sceneTarget(place))) return untracked(() => whyNotEdit(sceneTarget(place))) ?? "the scene can't be edited now";
@@ -131,7 +132,7 @@ export function writeComponentField(place: ComponentPlace, field: string, value:
     const write = { scene: place.scene, path: place.path, type: place.type, index, field, value, stored, gesture: openGesture(place.scene.stack) };
     for (const interceptor of fieldWriteInterceptors.list()) if (interceptor.take(write)) return null;
   }
-  if (JSON.stringify(stored) === JSON.stringify(value)) return null;
+  if (deepEqual(stored, value)) return null;
   const [id, ...target] = place.path;
   place.scene.stack.execute(new SetField(id, place.type, field, value, { index, target }));
   return null;

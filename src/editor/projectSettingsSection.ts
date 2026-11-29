@@ -11,6 +11,7 @@ import { nameReferences, projectSettingsSections, type NamedList } from "./sdk/c
 import { settingsNames, withReferences } from "./settingsNames";
 import { docVersion, status } from "./state";
 import type { ConfirmOptions } from "./ui/ConfirmDialog";
+import { deepEqual } from "../engine/core/deepEqual";
 
 /** What a save changes outside `project.json`, given by the panel (the running editor's graphics and plugins). */
 export interface ProjectSettingsHooks {
@@ -45,7 +46,7 @@ export function createProjectSettingsSection(hooks: ProjectSettingsHooks = {}): 
     adopt: (draft, added) => ({ ...draft, ...added }),
     saved(_project, draft, before) {
       hooks.graphicsSaved?.(graphicsOf(draft));
-      if (JSON.stringify(disabledPluginsOf(draft)) !== JSON.stringify(disabledPluginsOf(before))) hooks.pluginsChanged?.();
+      if (!deepEqual(disabledPluginsOf(draft), disabledPluginsOf(before))) hooks.pluginsChanged?.();
       docVersion.value++; // the toolbar shows the project's name
     },
     editing: names.editing,

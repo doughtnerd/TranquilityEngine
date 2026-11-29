@@ -25,6 +25,7 @@ import { FADE_SHAPE_OPTIONS, narrowWeightCurve, weightCurvePreset } from "../../
 import { ADSR_LIMITS, setAdsr, setEntryUse, setEnvelopeMode, type EditContext } from "./playlistEdits";
 import { entryName } from "./playlistPaths";
 import { EmptyState } from "../../../editor/ui/EmptyState";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 export interface BlendViewProps {
   readonly body: PlaylistBody;
@@ -323,7 +324,7 @@ function EntryShaping(props: BlendViewProps & { twoD: boolean; regionOf(i: numbe
         onValue={(v) => props.setRegion(i, key === "start" || key === "end" ? dragRegion(region, key, v) : dragRegion(region, key, key === "fadeIn" ? region.start + v : region.end - v), `Region · ${name}`)} />
     </span>
   );
-  const preset = WEIGHT_PRESETS.find((p) => JSON.stringify(p.curve()) === JSON.stringify(e.weightCurve))?.value ?? "custom";
+  const preset = WEIGHT_PRESETS.find((p) => deepEqual(p.curve(), e.weightCurve))?.value ?? "custom";
   return (
     <Section title={`Shaping · ${name}`} hint={props.twoD ? "In 2D an entry's reach comes from where its point sits; its weight curve narrows or shapes its fade." : "Where this entry plays on the axis: its region and fades (drag the handles on the lane, ← → to nudge), and its weight curve."}>
       {!props.twoD && (

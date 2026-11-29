@@ -9,6 +9,7 @@ import { openCurveEditorDialog } from "./openCurveEditorDialog";
 import { fieldDialogSpec } from "./curveFieldModel";
 import { addKey, axisTicks, fitYRange, moveKey, pixelToX, pixelToY, removeKey, setKeyInterp, xToPixel, yToPixel } from "./keyList";
 import "./curveField.css";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 /**
  * The props contract (C5, ADR 0158 §7). The first five are the contract; the rest are what the particle inspector
@@ -99,14 +100,14 @@ export function CurveField(props: CurveFieldProps) {
     if (!doc) return;
     const spec = fieldDialogSpec({ curve, xRange, yRange: props.yRange, interpolation, label, unit: props.unit, fitY: props.fitY, xName: props.xName });
     // What the dialog opens with (end keys added): applying it unchanged changes nothing.
-    const opened = JSON.stringify(createDraft(spec).lanes[0]?.curve);
+    const opened = createDraft(spec).lanes[0]?.curve;
     openCurveEditorDialog(doc, {
       ...spec,
       target: props.target ?? label,
       onCancel: () => {},
       onApply: (r) => {
         const next = r.lanes[0]?.curve;
-        if (next && JSON.stringify(next) !== opened) onChange(next);
+        if (next && !deepEqual(next, opened)) onChange(next);
       },
     });
   };

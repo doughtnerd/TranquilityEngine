@@ -16,6 +16,7 @@ import { snapTo, stepDecimals } from "../../../engine/core/snap";
 import { curveKeyHandles, evalCurve, type Curve, type CurveHandles, type CurveKey, type CurveKeyInterp } from "../../../engine/core/curve";
 import { axisTicks } from "./keyList";
 import type { LaneBy, SecondInput } from "./andByModel";
+import { deepEqual } from "../../../engine/core/deepEqual";
 
 // --- types -----------------------------------------------------------------------------------------------------------
 
@@ -370,7 +371,7 @@ export function withLane(draft: CurveDraft, id: string, patch: Partial<Omit<Draf
 
 /** Whether two drafts differ (what the footer's "Unsaved changes" reads). */
 export function draftChanged(a: CurveDraft, b: CurveDraft): boolean {
-  return JSON.stringify(a) !== JSON.stringify(b);
+  return !deepEqual(a, b);
 }
 
 /** What Apply returns: fresh curves in units. */

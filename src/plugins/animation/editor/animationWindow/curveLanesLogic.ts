@@ -13,6 +13,7 @@ import { accept, refuse, type EditResult } from "../../../../editor/sdk";
 import { withCurveEnds as withEnds, type CurveEditorResult, type CurveEditorSpec, type CurveLane } from "../../../../editor/sdk";
 import { fitYRange } from "../../../../editor/sdk";
 import { parseRowId, rowId } from "./trackRowsLogic";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 const COMPONENT = { float: [""], morph: [""], curve: [""], vec2: ["x", "y"], vec3: ["x", "y", "z"], vec4: ["x", "y", "z", "w"], color: ["r", "g", "b", "a"] } as const;
 
@@ -59,8 +60,6 @@ export function curveLanes(clip: AnimSource, tracks?: readonly number[]): CurveE
   return lanes.length ? { kind: "time", lanes, length: clip.duration > 0 ? clip.duration : 1, timeName: "Clip time" } : null;
 }
 
-const sameCurve = (a: Curve, b: Curve) => JSON.stringify(a) === JSON.stringify(b);
-
 /** The curve editor's Apply written back to the clip's tracks. Lanes left as they opened keep their curves (none changed: `clip` itself). */
 export function applyCurveLanes(clip: AnimSource, spec: CurveEditorSpec, result: CurveEditorResult): EditResult<AnimSource> {
   const tracks = [...clip.tracks];
@@ -72,7 +71,7 @@ export function applyCurveLanes(clip: AnimSource, spec: CurveEditorSpec, result:
     const t = tracks[id.track];
     if (!t || !isCurveTrack(t)) return refuse("a curve's track is gone");
     const before = t.curves[id.channel.component] ?? [];
-    if (sameCurve(withEnds(before, 0, spec.length ?? 1, opened), r.curve)) continue; // untouched
+    if (deepEqual(withEnds(before, 0, spec.length ?? 1, opened), r.curve)) continue; // untouched
     const component = id.channel.component;
     const curve: CurveKey[] = r.curve.map((k) => k.slice() as unknown as CurveKey);
     tracks[id.track] = { ...t, curves: t.curves.map((c, i) => (i === component ? curve : c)) };

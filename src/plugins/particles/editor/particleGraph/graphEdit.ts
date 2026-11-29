@@ -38,6 +38,7 @@ import { graphDocument, pasteProperties, type GraphWiringEdits } from "../../../
 import { nodeDef, type PortType } from "../../../../engine/scene/particleNodes";
 import { outputTypeResolved, whyNotConnectResolved, type AssetResolver } from "../../../../engine/scene/particleSubgraphs";
 import { blockInputs, editorNodeDef, wireRulesGraph } from "./assetDocs";
+import { deepEqual } from "../../../../engine/core/deepEqual";
 
 const clone = <T>(v: T): T => structuredClone(v);
 const round = (p: Vec2 | readonly number[]): Vec2 => [Math.round(p[0]), Math.round(p[1])];
@@ -262,7 +263,7 @@ function editSystem(graph: ParticleGraph, id: string, edit: (s: ParticleGraphSys
   if (i < 0) return graph;
   const g = clone(graph);
   edit(g.systems[i]);
-  return JSON.stringify(g.systems[i]) === JSON.stringify(graph.systems[i]) ? graph : g;
+  return deepEqual(g.systems[i], graph.systems[i]) ? graph : g;
 }
 
 export const renameSystem = (graph: ParticleGraph, id: string, name: string): ParticleGraph => (name.trim() ? editSystem(graph, id, (s) => (s.name = name.trim())) : graph);

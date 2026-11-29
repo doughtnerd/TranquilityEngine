@@ -5,6 +5,7 @@
 // navigation, physics; audio edits a core key) build their edits on it, so each key is parsed, written and defaulted
 // in one place. Pure: the project section (`projectSection.ts`) does the undo, saving and reconciling.
 import type { SettingsDraft, SettingsProblem } from "./projectSettingsModel";
+import { deepEqual } from "../engine/core/deepEqual";
 
 /** What a settings section handle is made from. */
 export interface SettingsSectionSpec<S> {
@@ -78,7 +79,7 @@ export function settingsSection<S>(spec: SettingsSectionSpec<S>): SettingsSectio
       const edited = setPath(current, at, value, false);
       if (spec.edits !== "canonical") return write(draft, edited as S);
       const next = spec.parse(edited).settings;
-      return JSON.stringify(next) === JSON.stringify(current) ? draft : write(draft, next);
+      return deepEqual(next, current) ? draft : write(draft, next);
     },
     reset: (draft) => ({ ...draft, [key]: undefined }),
     problems: (draft) => (spec.problems ? spec.problems(draft) : (parse(draft).problems ?? []).map((message) => ({ field: key, message }))),

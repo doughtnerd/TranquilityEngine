@@ -10,6 +10,7 @@
 import { readClipboard, type ClipboardPayload } from "../clipboard";
 import type { NoteData } from "./canvas";
 import { NUMBERED, uniqueName } from "../../engine/core/uniqueName";
+import { deepEqual } from "../../engine/core/deepEqual";
 
 /** A position or size on the canvas, in graph units. */
 export type GraphVec = [number, number];
@@ -282,7 +283,7 @@ export function graphDocument<G extends { nodes: N[]; properties: P[] }, N exten
       if (patch.position) n.position = round(patch.position);
       if (patch.size) n.size = [Math.max(NOTE_MIN[0], Math.round(patch.size[0])), Math.max(NOTE_MIN[1], Math.round(patch.size[1]))];
       if (patch.text !== undefined) n.text = patch.text;
-      if (JSON.stringify(n) === JSON.stringify(before)) return graph;
+      if (deepEqual(n, before)) return graph;
       const g = clone(graph);
       kind.notes.set(g, kind.notes.get(g).map((x) => (x.id === id ? n : x)));
       return g;
