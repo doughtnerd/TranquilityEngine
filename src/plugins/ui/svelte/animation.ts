@@ -20,6 +20,7 @@
 import type { UIHostElement } from "../../../engine/ui/host/UIHost";
 import type { UIPlayback, UIPlayHooks } from "../../../engine/ui/animation/UIAnimator";
 import { frameNow } from "./timing";
+import { camelCase, kebabCase } from "../../../engine/ui/document/propertyNames";
 
 /** The renderer nodes the hooks get: an element shown through its hosted UI element. */
 interface AnimatedNode {
@@ -109,7 +110,7 @@ export function animateNode(node: AnimatedNode, keyframes: readonly Readonly<Rec
 }
 
 /** A keyframe's property as CSS's kebab-case name. */
-const kebab = (name: string) => (name.startsWith("--") ? name : name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`));
+const kebab = (name: string) => (name.startsWith("--") ? name : kebabCase(name));
 
 const NUMBER_UNIT = /^(-?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?)([a-z%]*)$/i;
 
@@ -164,7 +165,7 @@ export function animateSvgNode(clock: UIHostElement | null, keyframes: readonly 
 }
 
 /** `paddingTop` for `padding-top` (custom properties stay). */
-const camel = (name: string) => (name.startsWith("--") ? name : name.replace(/-([a-z])/g, (_, c: string) => c.toUpperCase()));
+const camel = (name: string) => (name.startsWith("--") ? name : camelCase(name));
 
 /** Computed values read as a `CSSStyleDeclaration` is: by camel-case property or `getPropertyValue(kebab-case)`, "" when unknown. */
 function declaration(values: Readonly<Record<string, string>>): Record<string, string> {

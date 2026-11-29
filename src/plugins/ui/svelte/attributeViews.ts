@@ -2,6 +2,7 @@
  * The DOM's attribute views on a Svelte renderer node (ADR 0423): `classList`, `style` (by kebab-case and camel-case
  * name) and `dataset`, each reading and rewriting the node's attributes through its Element methods.
  */
+import { kebabCase } from "../../../engine/ui/document/propertyNames";
 
 /** What the views read and write: an element's attributes. */
 export interface AttributeOwner {
@@ -95,7 +96,7 @@ export class RenderStyle {
 
 /** `backgroundColor` → `background-color` (`cssFloat` → `float`). */
 function kebab(name: string): string {
-  return name === "cssFloat" ? "float" : name.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`);
+  return name === "cssFloat" ? "float" : kebabCase(name);
 }
 
 /** A `RenderStyle` that also reads and writes properties by camel-case name, as a `CSSStyleDeclaration` does. */
