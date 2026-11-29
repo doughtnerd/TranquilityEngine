@@ -22,6 +22,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatJson } from "../../core/jsonText";
 import { formatProblem } from "../../scene/formatHeader";
 import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
 import { attenuationToJson, parseAttenuation } from "../attenuation/format";
@@ -951,4 +952,4 @@ export function playlistBodyToJson(b: PlaylistBody): JsonRecord {
 export const playlistToJson = (p: PlaylistBody): JsonRecord => ({ format: PLAYLIST_FORMAT, ...playlistBodyToJson(p) });
 
 /** The asset's file text: two-space JSON and a final newline. */
-export const formatPlaylist = (p: PlaylistBody): string => `${JSON.stringify(playlistToJson(p), null, 2)}\n`;
+export const formatPlaylist = (p: PlaylistBody): string => formatJson(playlistToJson(p));

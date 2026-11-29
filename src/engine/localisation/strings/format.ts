@@ -8,6 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatJson } from "../../core/jsonText";
 import { formatProblem } from "../../scene/formatHeader";
 import { canonicalLanguageCode } from "../languages";
 import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
@@ -176,4 +177,4 @@ function entryToJson(e: StringEntry): JsonRecord {
 export const stringTableToJson = (t: StringTable): JsonRecord => ({ format: STRINGS_FORMAT, language: t.language, strings: t.strings.map(entryToJson) });
 
 /** The table's file text: two-space JSON and a final newline. */
-export const formatStringTable = (t: StringTable): string => `${JSON.stringify(stringTableToJson(t), null, 2)}\n`;
+export const formatStringTable = (t: StringTable): string => formatJson(stringTableToJson(t));

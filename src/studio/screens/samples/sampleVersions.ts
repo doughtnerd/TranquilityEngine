@@ -8,6 +8,7 @@
 // The undo tree is the authority (ground rules): `syncSourceVersion` keeps the audio file on the version the edits
 // name, so undoing a re-import puts the old audio back and redoing it brings the new one again. Restoring an older
 // version is a re-import of it. Versions move with their sample (`moveSourceVersions`).
+import { formatJson } from "../../../engine/core/jsonText";
 import { effect } from "@preact/signals";
 import { remapToNewSource, type RemapMode } from "../../../engine/audio/sample/remap";
 import { parseSourceVersions, SOURCE_VERSIONS_FILE, sourceVersionsFolder, sourceVersionsToJson, versionFor, withVersion, type SourceVersion, type SourceVersions } from "../../../engine/audio/sample/sourceVersions";
@@ -48,7 +49,7 @@ export async function readSourceVersions(project: EditorProject, path: string): 
 async function writeSourceVersions(project: EditorProject, path: string, s: SourceVersions): Promise<void> {
   const { fs, abs } = folderAccess(project);
   await fs.mkdir(abs(sourceVersionsFolder(path)));
-  await fs.writeText(abs(`${sourceVersionsFolder(path)}/${SOURCE_VERSIONS_FILE}`), `${JSON.stringify(sourceVersionsToJson(s), null, 2)}\n`);
+  await fs.writeText(abs(`${sourceVersionsFolder(path)}/${SOURCE_VERSIONS_FILE}`), formatJson(sourceVersionsToJson(s)));
 }
 
 /** A version's audio (null when the file is gone). */

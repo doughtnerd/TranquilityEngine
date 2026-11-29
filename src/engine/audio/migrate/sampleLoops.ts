@@ -20,9 +20,10 @@
  *
  * Pure: it takes the project's JSON texts and returns files to write. Internal: tooling, not the engine's public API.
  */
+import { formatJson } from "../../core/jsonText";
 import { isRecord, type JsonRecord } from "../../core/lenientRead";
 import { NUMBERED, uniqueName } from "../../core/uniqueName";
-import { defaultSampleEdits, derivedSampleToJson, parseSampleEdits, sampleEditsFromSidecar, sampleEditsToJson } from "../sample/format";
+import { defaultSampleEdits, formatDerivedSample, parseSampleEdits, sampleEditsFromSidecar, sampleEditsToJson } from "../sample/format";
 import { SAMPLE_FORMAT, SAMPLE_SUFFIX, type DerivedSampleAsset, type SampleEdits, type SampleLoop } from "../sample/types";
 import type { SampleLoopRequest } from "./audioEvent1";
 import { normalizeAssetPath } from "../../scene/assetPath";
@@ -189,7 +190,9 @@ export class SampleLoopPlanner {
         const sidecar = sidecarOf(path);
         const raw: JsonRecord = st.raw ? { ...st.raw } : { format: "myco.import@1" };
         raw.sample = sampleEditsToJson(st.edits);
-        out.writes.set(sidecar, JSON.stringify(raw, null, 2) + "\n");
+        // As the import settings format lays a sidecar out (number lists on one line, `formatImportSettings`), keeping
+        // every other field as it was.
+        out.writes.set(sidecar, formatJson(raw, { inlineArrays: "numbers" }));
         (st.raw ? out.changedSidecars : out.newSidecars).push(sidecar);
         const loops = st.edits.loops.filter((l) => st.claimed.has(l.id));
         out.notes.push(`${sidecar}: ${st.raw ? "now holds" : "written with"} the sample loop${loops.length > 1 ? "s" : ""} ${loops.map((l) => `${l.id} at ${describe(l)}`).join("; ")} for ${by(sidecar)}.`);
@@ -198,7 +201,7 @@ export class SampleLoopPlanner {
         const base = st.broken ? defaultSampleEdits() : st.edits;
         const sample: SampleEdits = { ...base, kind: base.kind === "oneshot" ? "loop" : base.kind, loops: [d.loop] };
         const asset: DerivedSampleAsset = { format: SAMPLE_FORMAT, source: path, range: null, lineage: { kind: "duplicate", parent: path, mode: "follow" }, sample };
-        out.writes.set(d.path, JSON.stringify(derivedSampleToJson(asset), null, 2) + "\n");
+        out.writes.set(d.path, formatDerivedSample(asset));
         out.derived.push(d.path);
         const why = st.broken ? `${sidecarOf(path)} isn't a JSON object` : `${sidecarOf(path)} already has a different loop`;
         out.notes.push(`${d.path}: a derived sample of ${path} with the loop ${describe(d.loop)} for ${by(d.path)} (${why}).`);

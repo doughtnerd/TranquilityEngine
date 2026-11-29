@@ -18,6 +18,7 @@
  * (0, 0), so objects land on the tiles they sat on.
  */
 
+import { formatSceneJSON } from "../../../../editor/sdk";
 import { fnv1aUtf16 } from "../../../../engine/core/hash";
 import { formatHex, parseHex } from "../../../../engine/core/colorSpace";
 import { randomUuid } from "../../../../engine/core/uuid";
@@ -45,6 +46,7 @@ import type {
   ImportValue,
 } from "./model";
 import { baseName } from "./shared";
+import { tilesetFormat } from "../tilesetFormat";
 import { HYPHENATED, UNDERSCORED, uniqueName } from "../../../../engine/core/uniqueName";
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -123,9 +125,10 @@ function transform(position: GridPoint, angle = 0): ComponentEntry {
   return { type: "engine.Transform", data };
 }
 
+/** A prefab's text, laid out as the editor writes scenes, so opening and saving it doesn't rewrite it (ADR 0500). */
 function prefabText(nodes: NodeEntry[]): string {
   const file: SceneFile = { format: `${SCENE_FORMAT}@${CURRENT_FORMAT_VERSION}`, nodes };
-  return `${JSON.stringify(file, null, 2)}\n`;
+  return formatSceneJSON(file);
 }
 
 /** Points of an ellipse inscribed in a box, counter-clockwise from the right, in the box's own frame. */
@@ -353,8 +356,8 @@ class Writer {
   }
 }
 
-/** Tileset text as the tileset format writes it (pretty JSON). */
-const tilesetText = (data: TilesetData) => `${JSON.stringify(data, null, 2)}\n`;
+/** Tileset text as the tileset format writes it. */
+const tilesetText = (data: TilesetData) => tilesetFormat.format(data);
 
 /** A tile's collision from its polygons (ADR 0439): none, one polygon, or several. */
 function collisionOf(shapes: readonly TilePolygon[]): TileCollision {

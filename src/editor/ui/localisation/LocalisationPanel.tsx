@@ -5,6 +5,7 @@
 // (0357 §1): while the Studio holds the project they show read-only with "Edit in the Studio". The Report adds Svelte
 // UI's unkeyed text (dismissals kept in `.myco/localisation-ignore.json`) and, on request, the text fit check over what
 // the open scene's views render (ADR 0423 wave F).
+import { formatJson } from "../../../engine/core/jsonText";
 import { signal } from "@preact/signals";
 import { useEffect } from "preact/hooks";
 import { gatherKeys } from "../../../engine/localisation/exchange/gather";
@@ -75,7 +76,7 @@ async function dismiss(project: EditorProject, id: string): Promise<void> {
   if (!fs || !root || !project.canSave) return;
   try {
     await fs.mkdir(joinPath(root, ".myco"));
-    await fs.writeText(joinPath(root, IGNORE_FILE), `${JSON.stringify(next, null, 2)}\n`);
+    await fs.writeText(joinPath(root, IGNORE_FILE), formatJson(next));
   } catch (err) {
     status.value = errorStatus("Couldn't save the dismissed text", err);
   }

@@ -3,6 +3,7 @@
 // npm plugin's is written to `code/deps/plugins/<name>/...`. A disabled plugin's module files aren't shipped (its effects
 // pass through, data kept). The build writer then reads each module's bytes (`withAudioEffects`), hashes them and writes
 // `game.json`'s `audioEffects`, which the player registers before the Engine starts.
+import { formatJson } from "../engine/core/jsonText";
 import type { OfflineEffectHost } from "../engine/audio/sample/offlinePlugins";
 import { sha256Hex } from "../engine/core/hash";
 import { offlineHostOf, type OfflineModuleFile } from "../plugins/audio/runtime/effectPlugins/offline";
@@ -82,7 +83,7 @@ export async function withAudioEffects(
   }
   const manifest: GameManifest = { ...plan.manifest, ...(entries.length > 0 && { audioEffects: entries }) };
   const generated = new Map(plan.generated);
-  generated.set(MANIFEST_FILE, `${JSON.stringify(manifest, null, 2)}\n`);
+  generated.set(MANIFEST_FILE, formatJson(manifest));
   const { host, problems } = await offlineHostOf(files);
   for (const line of problems) log(line);
   return { plan: { ...plan, manifest, generated, binaries }, renders: host };

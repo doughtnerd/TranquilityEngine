@@ -7,6 +7,7 @@
 // its unsaved text, which stays unsaved; unsaved text that isn't valid JSON leaves the file alone, as a broken file is.
 // The asset reference module (moves and deletes) and the settings names module (renamed list entries) describe their
 // edits; this module finds the files and asks their owners.
+import { formatJson } from "../engine/core/jsonText";
 import { assetFileOwner } from "./assetDocuments";
 import { codeBufferOwner } from "./code/codeBuffers";
 import { ReplaceDocument, type SceneFile } from "./document";
@@ -35,7 +36,7 @@ interface FileChange {
   write(): Promise<boolean>;
 }
 
-const writeJson = (project: EditorProject, path: string, json: unknown) => project.writeText(path, `${JSON.stringify(json, null, 2)}\n`).then(() => true);
+const writeJson = (project: EditorProject, path: string, json: unknown) => project.writeText(path, formatJson(json)).then(() => true);
 
 /** Each JSON file (other than the open scene's) `edit` changes, with how its owner applies it. Broken files are left alone. */
 function fileChanges(project: EditorProject, edit: ProjectFileEdit, scene: OpenScene | null): FileChange[] {

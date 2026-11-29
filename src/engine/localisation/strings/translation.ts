@@ -7,6 +7,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatJson } from "../../core/jsonText";
 import { formatProblem } from "../../scene/formatHeader";
 import { canonicalLanguageCode } from "../languages";
 import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
@@ -101,7 +102,7 @@ export function translationToJson(t: TranslationFile): JsonRecord {
 }
 
 /** The file's text: two-space JSON and a final newline. */
-export const formatTranslation = (t: TranslationFile): string => `${JSON.stringify(translationToJson(t), null, 2)}\n`;
+export const formatTranslation = (t: TranslationFile): string => formatJson(translationToJson(t));
 
 /**
  * A key's status in a language whose entry is `entry`, against the table's current reference text: missing without

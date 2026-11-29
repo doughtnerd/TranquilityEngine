@@ -12,6 +12,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { formatJson } from "../../core/jsonText";
 import { formatProblem } from "../../scene/formatHeader";
 import { isFiniteNumber, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { isBlipPreset } from "./blipPresets";
@@ -125,4 +126,4 @@ export function generatorBodyToJson(g: GeneratorBody): JsonRecord {
 export const generatorToJson = (g: GeneratorBody): JsonRecord => ({ format: GENERATOR_FORMAT, ...generatorBodyToJson(g) });
 
 /** The asset's file text: two-space JSON and a final newline. */
-export const formatGenerator = (g: GeneratorBody): string => `${JSON.stringify(generatorToJson(g), null, 2)}\n`;
+export const formatGenerator = (g: GeneratorBody): string => formatJson(generatorToJson(g));

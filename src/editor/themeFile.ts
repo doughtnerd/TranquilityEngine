@@ -3,6 +3,7 @@
 // read leniently: a missing or unreadable colour falls back to the built-in theme of the same
 // kind, so a hand-written file with just a name and two colours still loads. Pure functions, no
 // DOM; `projectTheme.ts` and the Settings dialog do the file and storage work.
+import { formatJson } from "../engine/core/jsonText";
 import { BASE_KEYS, luminance, parseHex, PRESETS, mergeBase, type ThemeBase, type ThemeKind, type ThemePreset } from "./theme";
 import { toHex } from "./colorMath";
 
@@ -58,7 +59,7 @@ export function toThemeFile(preset: ThemePreset, overrides?: Partial<Record<stri
   return { format: THEME_FORMAT_ID, name: cleanThemeName(name, preset.name), kind: preset.kind, base: mergeBase(preset, overrides), danger: preset.danger, warning: preset.warning, success: preset.success };
 }
 
-export const serializeThemeFile = (file: ThemeFile): string => `${JSON.stringify(file, null, 2)}\n`;
+export const serializeThemeFile = (file: ThemeFile): string => formatJson(file);
 
 /**
  * Read a theme file's text. Lenient: unknown keys are ignored, bad colours are replaced by the

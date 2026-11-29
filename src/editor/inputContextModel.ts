@@ -2,6 +2,7 @@
 // (each a new value, so one asset-document step), the tables its form is drawn from (composites and their parts,
 // modifiers and triggers with their parameters), the controls it offers grouped by device, and its problems, which are
 // the evaluator's own (`inputContextProblems` in the editor SDK), so the editor says what Play would log.
+import { formatJson } from "../engine/core/jsonText";
 import type { InputContextSpec, MappingSpec, ModifierSpec, TriggerSpec, TriggerType } from "../engine/input/contextTypes";
 import type { ActionKind } from "../engine/input/actions";
 import { MAPPING_FIELDS, controlPaths, shapeFields, type MappingShape } from "../engine/input/mappingShape";
@@ -29,7 +30,7 @@ export function parseInputContext(raw: unknown, path: string): { value: InputCon
   return { value: { ...(r as object), name: typeof r.name === "string" ? r.name : "", mappings }, problems };
 }
 
-export const formatInputContext = (spec: InputContextSpec): string => `${JSON.stringify(spec, null, 2)}\n`;
+export const formatInputContext = (spec: InputContextSpec): string => formatJson(spec);
 
 export const inputContextFormat: AssetFormat<InputContextSpec> = {
   parse: parseInputContext,

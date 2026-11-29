@@ -4,6 +4,7 @@
 // next save branches from there. Nothing is deleted except the oldest versions past `MAX_VERSIONS`
 // (never `head`; old branches before head's own line). A layout can live in the project (`.layouts/`), in per-user
 // storage, or both; `mergeSaved` lists each file name once, with the newer copy.
+import { formatJson } from "../../engine/core/jsonText";
 import type { PanelCatalog } from "./catalog";
 import { layoutShape, parseLayout, type Layout } from "./model";
 
@@ -118,7 +119,7 @@ export function parseLayoutFile(value: unknown): LayoutFile | null {
 }
 
 /** A layout file's text: readable JSON, so a project's layouts diff well in version control. */
-export const layoutFileText = (file: LayoutFile): string => `${JSON.stringify(file, null, 2)}\n`;
+export const layoutFileText = (file: LayoutFile): string => formatJson(file);
 
 /** A file-name slug for a layout name: "My Layout!" → "my-layout". */
 function slugOf(name: string): string {
