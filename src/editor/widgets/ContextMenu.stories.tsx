@@ -90,7 +90,8 @@ export const ChecksNotesSubmenu: StoryObj = {
     const menu = await c.findByRole("menu", { name: "Play mode" });
     const whole = within(menu).getByRole("menuitemradio", { name: /Whole/ });
     await expect(whole).toHaveAttribute("aria-checked", "true");
-    await expect(whole).toHaveStyle({ justifyContent: "flex-start" }); // labels left, not pushed right
+    // Labels left, not pushed right. Chromium 158 reports a flex-start `justify-content` as "flow-start".
+    await expect(getComputedStyle(whole).justifyContent).toMatch(/^(flex|flow)-start$/);
     await expect(within(menu).getByRole("menuitemradio", { name: /To next exit/ })).toHaveTextContent("no exits");
     await userEvent.keyboard("{ArrowDown}");
     const scope = within(menu).getByRole("menuitem", { name: /Scope/ });

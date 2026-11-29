@@ -3,7 +3,7 @@
 // the graph as the panel's document does.
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useState } from "preact/hooks";
-import { expect, fireEvent, within } from "storybook/test";
+import { expect, fireEvent, waitFor, within } from "storybook/test";
 import { parseAnimGraph, type AnimGraph } from "../../../../engine/animation/animGraph";
 import { applyEdit } from "../../../../editor/sdk";
 import { BlendSpaceEditor } from "./BlendSpaceEditor";
@@ -39,7 +39,7 @@ export const Track1D: Story = {
     expect(c.getByLabelText("Idle weight").textContent).toBe("0.50");
     expect(c.getByLabelText("Walk weight").textContent).toBe("0.50");
     fireEvent.change(c.getByLabelText("Run x"), { target: { value: "3" } });
-    expect(shown!.nodes[0]!.params.coords).toEqual([0, 1.5, 3]);
+    await waitFor(() => expect(shown!.nodes[0]!.params.coords).toEqual([0, 1.5, 3]));
   },
 };
 
@@ -50,9 +50,12 @@ export const Plot2D: Story = {
     expect(canvasElement.querySelectorAll(".ag-plot-tri")).toHaveLength(1);
     expect(c.getByLabelText("Idle weight").textContent).toBe("0.50");
     expect(c.getByLabelText("Walk weight").textContent).toBe("0.25");
-    // A sample moved onto another's point is refused (the core would give it no weight).
+    // A sample moved onto another's point is refused (the core would give it no weight): Run onto Idle at (0, 0).
     fireEvent.change(c.getByLabelText("Run y"), { target: { value: "0" } });
+    await new Promise((r) => setTimeout(r, 50));
+    expect(shown!.nodes[0]!.params.coords).toEqual([0, 0, 2, 0, 0, 2]);
+    // A free point is taken.
     fireEvent.change(c.getByLabelText("Run x"), { target: { value: "2" } });
-    expect(shown!.nodes[0]!.params.coords).toEqual([0, 0, 2, 0, 0, 0]);
+    await waitFor(() => expect(shown!.nodes[0]!.params.coords).toEqual([0, 0, 2, 0, 2, 2]));
   },
 };

@@ -17,7 +17,7 @@
 //
 // Harness code, never imported by the editor build: it sits beside the stories that use it, like `testing.ts` beside
 // the unit tests.
-import type { ComponentChildren } from "preact";
+import { render, type ComponentChildren } from "preact";
 import { useMemo } from "preact/hooks";
 import { Engine, GameObject } from "../../engine";
 import { applyEditorPlugins } from "../plugins/editorPlugins";
@@ -53,12 +53,30 @@ export interface EditorStoryParameters {
   readonly readOnly?: boolean;
 }
 
+/**
+ * Resolves after the next paint, once Preact's after-paint work queued before it has run (Preact waits for the first of
+ * an animation frame and a short timeout, then a task; this does the same with a longer timeout, so it lands after).
+ */
+function afterPaint(): Promise<void> {
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timeout);
+      cancelAnimationFrame(frame);
+      setTimeout(resolve);
+    };
+    const timeout = setTimeout(done, 100);
+    const frame = requestAnimationFrame(done);
+  });
+}
+
 /** The project folder stories open unless they name another. */
 export const STORY_ROOT = "C:\\Games\\story";
 
 /** What a story's `beforeEach` receives, as far as the harness reads it. */
 interface StoryContextLike {
   readonly parameters: { readonly editor?: EditorStoryParameters };
+  /** The element the story renders into (absent when a test calls the harness without one). */
+  readonly canvasElement?: HTMLElement;
 }
 
 /** The editor Engine of the open scene and the play session, while a story runs. */
@@ -70,7 +88,7 @@ let tabs: ReturnType<typeof createSceneTabs> | null = null;
  * The meta's (or a story's) `beforeEach`: builds the editor `parameters.editor` describes and returns the cleanup.
  * Put it on a meta whose stories render editor components; a story overrides `parameters.editor` to vary the files.
  */
-export async function withEditor({ parameters }: StoryContextLike): Promise<() => Promise<void>> {
+export async function withEditor({ parameters, canvasElement }: StoryContextLike): Promise<() => Promise<void>> {
   const options = parameters.editor ?? {};
   const undo = [registerCoreAssetKinds(), registerBuiltinPanels()];
   const fs = new MemoryFileSystem();
@@ -94,6 +112,14 @@ export async function withEditor({ parameters }: StoryContextLike): Promise<() =
     if (openScene.peek()?.path !== options.scene) throw new Error(`Couldn't open ${options.scene}: ${status.peek()?.text ?? "unknown"}`);
   }
   return async () => {
+    // The story's views go first, so their effects' cleanups run while the editor they read still stands. Storybook's
+    // test runner gives each story a fresh canvas and never unmounts the last one, so a view left mounted (an open
+    // Animation window, say) would otherwise keep shared editor state set for the stories after it. Preact runs an
+    // unmounted view's effect cleanups after the next paint, so the harness waits for that too.
+    if (canvasElement) {
+      render(null, canvasElement);
+      await afterPaint();
+    }
     stopPlaying();
     setPlayState("edit");
     showSceneSettings(); // clears the nodes, the Assets panel's entries and a UI element
