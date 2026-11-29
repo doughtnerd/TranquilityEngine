@@ -27,7 +27,7 @@ import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
 import { Panel } from "../../../editor/widgets/panel/Panel";
 import { renameRow, TreeView, type TreeRow } from "../../../editor/widgets/TreeView";
-import { confirmInEditor } from "../../../editor/ui/ConfirmDialog";
+import { confirmInEditor } from "../../../editor/confirm";
 import { parseDerivedSample } from "../../../engine/audio/sample/format";
 import { Icon } from "../../components/Icon";
 import { toasts } from "../../shell/studioServices";

@@ -42,7 +42,7 @@ import { Color } from "../core/math";
 import { isShaderAssetPath } from "./shaderAsset";
 import { isShaderGraphPath, type GraphValue } from "./shaderGraph";
 import { parseKeywordValues, type KeywordValue } from "./shaderKeywords";
-import { checkFormat } from "./formatHeader";
+import { checkFormat } from "../core/formatHeader";
 import { formatJson } from "../core/jsonText";
 
 export const MATERIAL_FORMAT = "myco.material@1";

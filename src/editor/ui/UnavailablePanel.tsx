@@ -1,7 +1,7 @@
 // The body of a panel whose type isn't registered (ADR 0174): its plugin is turned off, isn't in the
 // project, or couldn't load. The panel keeps its tab, place and ×; this says what it was and which
 // plugin brings it back.
-import { allPluginManifests, projectPlugins } from "../../plugins/thirdPartyEditor";
+import { allPluginManifests, projectPlugins } from "../plugins/thirdPartyEditor";
 import { pluginTitle } from "../../plugins/manifest";
 import { showPanel } from "../layout/store";
 import { projectSettingsCategory } from "../preferences";

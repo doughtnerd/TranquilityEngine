@@ -13,8 +13,9 @@ import type { AudioSettings } from "../../../engine/audio/settings";
 import { onAudioConfigured } from "../../../engine/audio/audioConfigure";
 import type { AutomationSink, ParamRef } from "./automation";
 import type { Curve } from "../../../engine/core/curve";
-import type { AudioLatency, MusicEventHandle } from "../../../engine/audio/musicTypes";
-import type { AudioMarkerEvent, AudioMarkerType } from "../../../engine/audio/markerTypes";
+import type { MusicEventHandle } from "../../../engine/core/musicEvents";
+import type { AudioLatency } from "../../../engine/audio/musicTypes";
+import type { AudioMarkerEvent, AudioMarkerType } from "../../../engine/core/audioMarkers";
 import type { ProfileSink } from "./mix/profileSink";
 import type { KeyframePayload } from "./capture/format";
 import type { AudioDebugInfo, AudioMixCaps, AudioPluginDebug, MusicBackendDebug } from "./debugTypes";
@@ -228,10 +229,10 @@ export interface MusicBackend {
 
 /**
  * ADR 0343: the sample markers a playlist handle reports as they pass (ADR 0342 marker types), and what `onMarker` and the
- * component hook `onAudioMarker` pass. Declared in the engine (`engine/audio/markerTypes.ts`) so `LifecycleHooks` can
+ * component hook `onAudioMarker` pass. Declared in the engine core (`engine/core/audioMarkers.ts`) so `LifecycleHooks` can
  * name it; these are the same types.
  */
-export type { AudioMarkerEvent, AudioMarkerType } from "../../../engine/audio/markerTypes";
+export type { AudioMarkerEvent, AudioMarkerType } from "../../../engine/core/audioMarkers";
 
 /**
  * ADR 0343: a playing playlist (or sample), what `Audio.play` returns. ADR 0158 §5's members keep their meaning across all

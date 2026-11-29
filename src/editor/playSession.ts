@@ -13,8 +13,8 @@ import { applyKept, endLiveInspection, inspectPlayedWorld, takeKept, type KeptVa
 import { syncPackageTypes } from "./scriptCheck";
 import { loadedRegistrations } from "./scriptLoader";
 import { currentProject, docVersion, openScene, playing, playState, scriptProblems, scriptsVersion, status } from "./state";
-import { applyEditorPlugins, reportPluginProblems } from "../plugins/editorPlugins";
-import { loadProjectCode, projectPlugins } from "../plugins/thirdPartyEditor";
+import { applyEditorPlugins, reportPluginProblems } from "./plugins/editorPlugins";
+import { loadProjectCode, projectPlugins } from "./plugins/thirdPartyEditor";
 
 export interface PlaySessionPorts {
   /** The Editor World's Engine (paused while playing); null with no project open, when Play does nothing. */

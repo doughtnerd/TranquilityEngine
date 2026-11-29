@@ -2,7 +2,7 @@
 // (`onAudioMarker`, `onMusicBeat`, `onMusicBar`) and `handle.onMusic` listeners. Through the public API on the fake
 // backend's single clock.
 import { describe, expect, it } from "vitest";
-import type { MusicEvent } from "../../../../engine/audio/musicTypes";
+import type { MusicEvent } from "../../../../engine/core/musicEvents";
 import { Audio, AudioSource, type AudioMarkerEvent } from "../index";
 import { GameBehavior, GameObject } from "../../../../myco";
 import { eventKit, pla, sample } from "./testKit";

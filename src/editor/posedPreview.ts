@@ -3,7 +3,7 @@
 // thumbnail renderer's (`thumbnails/index.ts` `previewPosed`): it holds only the nodes the plugin describes, steps while
 // the preview is open, and is torn down with it. A Component that needs a World service (an Animator needs the animation
 // core) starts it there as it does in any World, so a plugin names no "systems to turn on": it puts the Component in.
-import type { NodeTemplate } from "./sdk/contributions";
+import type { NodeTemplate } from "./contributions";
 import { sceneNodesAt } from "./assetKindLookup";
 
 export type { PosedPreviewSpec as PosedPreview } from "../engine/editor";

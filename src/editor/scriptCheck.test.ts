@@ -4,7 +4,7 @@ import { checkScriptsBeforePlay } from "./preferences";
 import type { EditorProject } from "./projects";
 import { checkBeforePlay, type ScriptDiagnostic } from "./scriptCheck";
 import { status } from "./state";
-import type { ConfirmOptions } from "./ui/ConfirmDialog";
+import type { ConfirmOptions } from "./confirm";
 
 const project = (scripts: Record<string, string> = { "scripts/A.ts": "" }) => ({ scripts: new Map(Object.entries(scripts)) }) as unknown as EditorProject;
 const errors: ScriptDiagnostic[] = [

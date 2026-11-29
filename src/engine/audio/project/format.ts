@@ -8,7 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import { isMarkColour } from "../markColour";
 import type { Curve, CurveKey } from "../../core/curve";
 import { effectsToJson, parseEffects as parseEffectChain } from "../effects/catalogue";

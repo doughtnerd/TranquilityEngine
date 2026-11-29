@@ -17,7 +17,7 @@ import { FIELD_KINDS, fieldKind, noNodeRefs, type FieldKind, type FieldKindName 
 import { MIXED, NumberInput } from "../widgets/NumberInput";
 import { hexWithAlpha } from "../colorMath";
 import { RotationField } from "../fields/RotationField";
-import { fieldAdornments, type FieldChoicesContribution } from "../sdk/contributions";
+import { fieldAdornments, type FieldChoicesContribution } from "../contributions";
 import { currentProject, status } from "../state";
 import { AssetPicker } from "../assetPicker";
 import { useDraftText } from "../widgets/draftText";

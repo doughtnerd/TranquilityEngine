@@ -15,7 +15,7 @@
  * Pure; no plugin, no DOM.
  */
 import { formatJson } from "../../core/jsonText";
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import { isLineKey } from "../localisation/lines/format";
 import { isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { PICK_HISTORY } from "../playlist/picks";

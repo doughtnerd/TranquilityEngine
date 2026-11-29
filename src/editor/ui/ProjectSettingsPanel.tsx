@@ -7,13 +7,13 @@ import { ANTIALIAS_MODES, LIGHTS_2D_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PR
 import { formatHex, parseHex } from "../../engine/core/colorSpace";
 import { defaultSettings, INPUT_JOIN_POLICIES } from "../../engine/core/settings";
 import { inputActionSets } from "../../engine/editor";
-import { allPluginManifests } from "../../plugins/thirdPartyEditor";
+import { allPluginManifests } from "../plugins/thirdPartyEditor";
 import { RENAMED_PLUGINS } from "../../plugins/enabled";
 import { usePanelHistory } from "../panelHistory";
 import { actionSetRow, codeActionSets, unlistedActionSets } from "../actionSetList";
 import { createAsset } from "../assetKindHost";
 import { projectSettingsCategory } from "../preferences";
-import { projectSettingsSections, type ProjectSettingsSectionContribution, type ProjectSettingsSectionProps } from "../sdk/contributions";
+import { projectSettingsSections, type ProjectSettingsSectionContribution, type ProjectSettingsSectionProps } from "../contributions";
 import type { ProjectSectionSession } from "../projectSection";
 import { projectSettings } from "../projectSettingsInstance";
 import {

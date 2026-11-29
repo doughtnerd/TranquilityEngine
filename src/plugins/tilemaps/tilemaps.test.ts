@@ -10,7 +10,7 @@ import { assetDocumentsDeleted, assetDocumentsMoved, openAssetDocument } from ".
 import { inspectorTarget, selectAssets } from "../../editor/inspectorTarget";
 import { kindIcon, kindLabel, registeredKind, satisfiesFieldKind } from "../../editor/assetKindLookup";
 import { joinPath, openFolderProject } from "../../editor/projects";
-import { assetKinds, panels, viewportTools } from "../../editor/sdk/contributions";
+import { assetKinds, panels, viewportTools } from "../../editor/contributions";
 import type { Engine } from "../../engine";
 import { brushTool, pickBrushTool } from "./editor/brush";
 import { isPluginActive } from "../../editor/sdk/plugins";

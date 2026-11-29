@@ -4,7 +4,7 @@
 import { useState } from "preact/hooks";
 import { IMPORT_PLATFORMS, TEXTURE_COMPRESSIONS, withPlatformOverride, type ImportPlatform, type ImportSettings, type PlatformOverrides } from "../../engine/scene/importSettings";
 import { openSpriteEditor } from "../assetImport";
-import type { ImportSettingsViewProps } from "../sdk/contributions";
+import type { ImportSettingsViewProps } from "../contributions";
 import { PIVOT_PRESETS, pivotLabel } from "../spriteSlicing";
 import { currentProject } from "../state";
 import "./assetInspector.css";

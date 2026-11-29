@@ -3,8 +3,8 @@
 // Audio plugin's Edit Zone. It owns the "editing this card" rule: the tool's mode names the card's node, Component
 // type and index. Entering and leaving go through `editor.viewport` (ADR 0231), so play mode ignores it.
 import { pathKey } from "./document";
-import type { ComponentEditMode, ComponentHeaderActionContribution, ComponentHeaderActionProps, ViewportToolContribution } from "./sdk/contributions";
-import { viewport } from "./sdk/viewport";
+import type { ComponentEditMode, ComponentHeaderActionContribution, ComponentHeaderActionProps, ViewportToolContribution } from "./contributions";
+import { viewport } from "./viewportSurface";
 
 /** The header action for `tool`'s `editsComponents`; the tool must have it. */
 export function componentEditToggle(tool: ViewportToolContribution): ComponentHeaderActionContribution {

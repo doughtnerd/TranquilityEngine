@@ -2,7 +2,7 @@
 // editor SDK reaches them without loading the Assets panel's file operations (and their imports of
 // the session, which loads the plugins).
 import type { EditorProject } from "./projects";
-import { assetKinds } from "./sdk/contributions";
+import { assetKinds } from "./contributions";
 import { SPACED, uniqueName, type Numbering } from "../engine/core/uniqueName";
 
 const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);

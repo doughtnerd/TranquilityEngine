@@ -13,7 +13,7 @@ import { openAssetDocument, readAsset, type AssetDocument } from "../../../edito
 import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import type { PlaylistAsset } from "../../../engine/audio/playlist/types";
 import type { ParameterDef } from "../../../engine/audio/parameters";
-import { assetKinds } from "../../../editor/sdk/contributions";
+import { assetKinds } from "../../../editor/contributions";
 import { currentProject, docVersion, status } from "../../../editor/state";
 import { studioScreenFor } from "../../../editor/studioAssets";
 import { captureErrorMessage } from "../../../plugins/audio/editor/mix/openSaveFlow";

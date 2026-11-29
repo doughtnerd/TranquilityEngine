@@ -1,4 +1,4 @@
-// An in-memory FileSystem, for tests and the end-to-end test project (session.ts).
+// An in-memory FileSystem, for tests and the end-to-end test project (editorOpening.ts).
 import type { DirEntry, FileSystem } from "../engine/platform/FileSystem";
 
 /** An in-memory FileSystem with Windows-style paths, like Tauri's on Windows. */

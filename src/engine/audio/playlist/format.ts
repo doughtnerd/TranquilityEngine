@@ -23,7 +23,7 @@
  * Pure; no plugin, no DOM.
  */
 import { formatJson } from "../../core/jsonText";
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
 import { attenuationToJson, parseAttenuation } from "../attenuation/format";
 import { effectSpec, effectsToJson, parseEffects } from "../effects/catalogue";

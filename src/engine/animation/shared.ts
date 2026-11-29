@@ -11,7 +11,7 @@
  *
  * Pure; no plugin, no DOM. Internal to the engine and the animation plugin: not public API.
  */
-import { formatProblem } from "../scene/formatHeader";
+import { formatProblem } from "../core/formatHeader";
 import { isRecord, LenientReader, type JsonRecord } from "../core/lenientRead";
 import { normalizeAssetPath } from "../scene/assetPath";
 

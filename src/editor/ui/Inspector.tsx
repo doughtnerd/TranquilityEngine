@@ -51,7 +51,7 @@ import { openScript } from "../code/codeBuffers";
 import { scriptFor } from "../code/codeState";
 import { applyPrefabOverrides, createPrefabFrom, nodeHeader, openPrefabOf, prefabActions, renameNode, renameNodeId, revertAllOverrides, revertNameAndActive, setNodesActive } from "../nodeEdits";
 import { currentProject, docVersion, scriptsVersion, status, type OpenScene } from "../state";
-import { componentHeaderActions, skeletonBones, type BoneInspectorProps, type ComponentHeaderActionContribution, type SkeletonBonesContribution } from "../sdk/contributions";
+import { componentHeaderActions, skeletonBones, type BoneInspectorProps, type ComponentHeaderActionContribution, type SkeletonBonesContribution } from "../contributions";
 import { lazyComponent, type LazyComponent } from "../widgets/lazy";
 import { usePopover } from "../widgets/popover";
 import { editableNow, statusSentence, whyNotEdit } from "../editGate";

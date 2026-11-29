@@ -1,28 +1,10 @@
-import { signal } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { newScriptRequest } from "../newScriptRequest";
 import { SCRIPT_KINDS, scriptId, scriptName, whyNotScriptName, type ScriptKind } from "../scriptTemplates";
-
-interface Request {
-  /** The kinds to offer (the first is chosen to start with). */
-  kinds: readonly ScriptKind[];
-  /** Folder the script goes in, under `scripts/`. */
-  folder: string;
-  /** The project's scripts, to check the name against. */
-  scripts: ReadonlyMap<string, string>;
-  resolve: (r: { kind: ScriptKind; name: string } | null) => void;
-}
-
-const pending = signal<Request | null>(null);
-
-/** Ask for a new script's kind and name (ADR 0030). Resolves null if cancelled. */
-export function askNewScript(options: Omit<Request, "resolve">): Promise<{ kind: ScriptKind; name: string } | null> {
-  pending.value?.resolve(null);
-  return new Promise((resolve) => (pending.value = { ...options, resolve }));
-}
 
 /** The New Script dialog: a kind, a name, and what file and id that makes. Enter creates, Escape cancels. */
 export function NewScriptDialog() {
-  const p = pending.value;
+  const p = newScriptRequest.current.value;
   const [kind, setKind] = useState<ScriptKind>("behavior");
   const [typed, setTyped] = useState("");
   const input = useRef<HTMLInputElement>(null);
@@ -35,10 +17,7 @@ export function NewScriptDialog() {
   if (!p) return null;
   const name = scriptName(typed);
   const problem = typed.trim() ? whyNotScriptName(name, p.folder, p.scripts) : null;
-  const close = (create: boolean) => {
-    pending.value = null;
-    p.resolve(create ? { kind, name } : null);
-  };
+  const close = (create: boolean) => newScriptRequest.answer(create ? { kind, name } : null);
   const canCreate = typed.trim() !== "" && problem === null;
   return (
     <div class="dialog-backdrop" onPointerDown={(e) => e.target === e.currentTarget && close(false)}>

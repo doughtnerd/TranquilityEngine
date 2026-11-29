@@ -6,7 +6,7 @@
 // storage, or both; `mergeSaved` lists each file name once, with the newer copy.
 import { formatJson } from "../../engine/core/jsonText";
 import type { PanelCatalog } from "./catalog";
-import { checkFormat } from "../../engine/scene/formatHeader";
+import { checkFormat } from "../../engine/core/formatHeader";
 import { layoutShape, parseLayout, type Layout } from "./model";
 
 const LAYOUT_FORMAT = "myco.layout@1";

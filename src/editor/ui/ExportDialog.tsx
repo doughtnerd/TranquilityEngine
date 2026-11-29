@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
-import { exportOpen } from "./dialogState";
+import { exportOpen } from "../dialogState";
 import { getFileSystem, type FileSystem } from "../../engine/platform/FileSystem";
 import { desktopExportCommand, exportDesktopProject, exportProjectBuild, isRendezvousUrl, writeDesktopReadme } from "../exportBuild";
 import { buildDesktopApp, probeHostToolchain } from "../hostToolchain";

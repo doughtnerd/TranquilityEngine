@@ -13,7 +13,7 @@ import { select } from "../../../editor/inspectorTarget";
 import { DEMO_SCENE, demoAssets, demoSettings, insertNew, sceneViewTools } from "../../../editor/testing";
 import { parseAudioSettings } from "../../../engine/audio/settings";
 import { occluderTool } from "./AudioOccluderGizmo";
-import { componentWireframes, viewportTools } from "../../../editor/sdk/contributions";
+import { componentWireframes, viewportTools } from "../../../editor/contributions";
 import { colliderWireframes } from "../../physics/editor/colliderGizmo";
 import type { EditorOverlay } from "../../../engine/editor";
 import { AMBISONIC_IGNORED_FIELDS, analyzeOccluder, blendColor, describeCost, materialTint, occluderCost, physics3dAvailable, sendCurveOf, zoneCostLine, zoneNotices, zoneReverbLine } from "./audioInspectorModel";

@@ -16,7 +16,7 @@ import { SetField, type NodePath } from "./document";
 import { editableNow, whyNotEdit } from "./editGate";
 import { fieldKind, type NodeIds } from "./fields/kinds";
 import type { OpenScene } from "./state";
-import { fieldWriteInterceptors } from "./sdk/contributions";
+import { fieldWriteInterceptors } from "./contributions";
 import { beginUndoStep, onGestureClosed, openGesture } from "./undoStep";
 import { deepEqual } from "../engine/core/deepEqual";
 

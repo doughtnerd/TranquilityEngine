@@ -1,7 +1,7 @@
 // The Ambisonic block of an audio clip's import settings (ADR 0162 §2.4, E6).
 import { useEffect, useState } from "preact/hooks";
 import type { AmbisonicConvention } from "../../engine/scene/importSettings";
-import type { ImportSettingsViewProps } from "../sdk/contributions";
+import type { ImportSettingsViewProps } from "../contributions";
 import { audioSummaryFor } from "../thumbnails";
 import { AMBISONIC_HELP, multichannelWarning, orderChoice, setAmbisonicConvention, setAmbisonicOrder, toggleAmbisonic, type AmbisonicOrderChoice } from "./ambisonicBlockLogic";
 import "./assetInspector.css";

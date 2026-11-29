@@ -4,7 +4,7 @@
 import { formatJson } from "../engine/core/jsonText";
 import { actionSetProblems, type ActionSetFile, type ActionSetFileAction } from "../engine/input/actionAssets";
 import type { ActionKind } from "../engine/input/actions";
-import type { AssetFormat, AssetProblem } from "./sdk/contributions";
+import type { AssetFormat, AssetProblem } from "./contributions";
 import { JOINED, uniqueName } from "../engine/core/uniqueName";
 
 export const ACTION_KINDS: readonly ActionKind[] = ["button", "axis", "vec2", "vec3"];

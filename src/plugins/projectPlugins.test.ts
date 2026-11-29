@@ -13,8 +13,8 @@ import { disabledPluginsOf, setDisabledPlugins, settingsProblems, settingsWarnin
 import { currentProject, openScene, sceneCamera } from "../editor/state";
 import { MemoryFileSystem, ROOT, demoFolder } from "../editor/testing";
 import { FIRST_PARTY_MANIFESTS } from "./catalogue";
-import { applyEditorPlugins } from "./editorPlugins";
-import "./editorBoot";
+import { applyEditorPlugins } from "../editor/plugins/editorPlugins";
+import "../editor/plugins/editorBoot";
 
 afterEach(() => void applyEditorPlugins(undefined));
 

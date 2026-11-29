@@ -18,7 +18,7 @@ import type { HistoryState } from "./document/HistoryTree";
 import { TextHistory } from "./document/TextHistory"; // by leaf path: the barrel pulls in the scene loader (ADR 0341)
 import { errorStatus } from "./messages";
 import { isWithin, type EditorProject } from "./projects";
-import { assetKinds, type AssetFormat, type AssetProblem } from "./sdk/contributions";
+import { assetKinds, type AssetFormat, type AssetProblem } from "./contributions";
 import { assetKind } from "./assetKindLookup";
 import { currentProject, docVersion, status } from "./state";
 import { editorFocus } from "./windows/editorFocus";

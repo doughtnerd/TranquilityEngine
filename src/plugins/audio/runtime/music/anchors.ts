@@ -23,7 +23,7 @@
  * frame grid, so the region's end line can be heard up to half a frame before the wrap.
  */
 import { nextGridSeconds, secondsToTicks, ticksToSeconds, type SegmentGrid } from "../../../../engine/audio/musicGrid";
-import type { GridSpec } from "../../../../engine/audio/musicTypes";
+import type { GridSpec } from "../../../../engine/core/musicEvents";
 
 /** One usable loop region of a voice, in file seconds on the frame grid of its rate. */
 export interface LoopRegion {

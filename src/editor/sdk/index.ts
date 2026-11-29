@@ -1,7 +1,7 @@
 // The editor SDK (ADR 0133): what `myco/editor` resolves to for plugin editor halves.
 // Experimental until v1.
-export * from "./registry";
-export * from "./contributions";
+export * from "../contributionRegistry";
+export * from "../contributions";
 export * from "./plugins";
 export { openAssetDocument, type AssetDocument, type AssetRead, type EditOptions } from "../assetDocuments";
 export type { InspectorSectionProps, InspectorSectionOptions } from "../inspectorSections";
@@ -14,9 +14,9 @@ export { providePanelHistory, usePanelHistory, type HistoryTree, type UndoHistor
 // `editor.scene`, `editor.viewport` (ADR 0231) and `editor.showPanel`, over the shell's state, which plugins never import.
 export { editor, type EditorSurface } from "./editor";
 export type { ProjectSurface, ProjectSettingsSurface, AssetsSurface, CreateFileOptions, CreateAssetOptions, SectionChange, AssetImportSettings, AssetKind, EditorProject } from "./project";
-export type { MessagesSurface, MessageAction } from "./messages";
+export type { MessagesSurface, MessageAction } from "../messageSurface";
 export type { SceneSurface, SelectionSurface, SelectedBone, PlayState, OpenScene, UndoStep, ComponentPlace, DocumentComponent, LiveComponent, FieldDrag } from "./scene";
-export type { ViewportSurface } from "./viewport";
+export type { ViewportSurface } from "../viewportSurface";
 // Reading scene documents (ADR 0026): node paths and entries. Fields are written with `editor.scene.writeField` (ADR 0257).
 export { pathKey, type ComponentEntry, type NodePath, type NodeEntry, type SceneDocument } from "../document";
 // Writing a scene or prefab file a plugin makes (an import's prefab) as the editor saves scenes, so its first save in the

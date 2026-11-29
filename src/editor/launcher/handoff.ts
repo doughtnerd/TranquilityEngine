@@ -2,17 +2,12 @@
 // windows load at start-up; the editor window stays hidden while it loads. The Projects window
 // asks whether the editor is ready, sends the project the user picked, and hides once the editor
 // says it opened (the editor window shows itself first). When the editor closes its project it
-// hides and asks the Projects window to show again. Messages are Tauri events (a `Bus` here, so
+// hides and asks the Projects window to show again. Messages are Tauri events (a `Bus`, `eventBus.ts`, so
 // tests can pass their own).
+import type { Bus } from "../eventBus";
 
 /** A project for the editor window to open. */
 export type OpenRequest = { kind: "folder"; root: string } | { kind: "sample"; id: string };
-
-export interface Bus {
-  emit(event: string, payload?: unknown): Promise<void>;
-  /** Resolves to a function that stops listening. */
-  listen<T>(event: string, handler: (payload: T) => void): Promise<() => void>;
-}
 
 const EVENTS = {
   /** Projects window → editor: are you ready? */
@@ -108,13 +103,4 @@ export function serveProjectsWindow(bus: Bus, open: (request: OpenRequest) => Pr
 /** Ask the Projects window to show (the editor closed its project). */
 export function showProjectsWindow(bus: Bus): Promise<void> {
   return bus.emit(EVENTS.showProjects);
-}
-
-/** Tauri's events, both windows of the app hearing each other. */
-export async function tauriBus(): Promise<Bus> {
-  const { emit, listen } = await import("@tauri-apps/api/event");
-  return {
-    emit: (event, payload) => emit(event, payload),
-    listen: (event, handler) => listen(event, (e) => handler(e.payload as never)),
-  };
 }

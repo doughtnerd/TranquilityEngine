@@ -8,7 +8,7 @@
 // The scene's `CommandStack` (document diff plus text-file replay) and an asset document's
 // `TextHistory` (one text patch per state, ADR 0141) are the two adapters.
 import type { DocPatch } from "./patch";
-import { checkFormat } from "../../engine/scene/formatHeader";
+import { checkFormat } from "../../engine/core/formatHeader";
 import type { FilePatch } from "./textPatch";
 
 /** One state of the history tree (ADR 0027). */

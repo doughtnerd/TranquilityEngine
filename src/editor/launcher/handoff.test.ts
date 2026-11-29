@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
-import { linkToEditor, serveProjectsWindow, showProjectsWindow, type Bus, type OpenRequest } from "./handoff";
+import type { Bus } from "../eventBus";
+import { linkToEditor, serveProjectsWindow, showProjectsWindow, type OpenRequest } from "./handoff";
 
 /** One event bus both windows share, like Tauri's app-wide events. */
 function fakeBus(): Bus & { sent: string[] } {

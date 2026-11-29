@@ -7,7 +7,7 @@ import { assetDocumentsMoved, openAssetDocument } from "../../editor/assetDocume
 import { inspectorTarget, selectAssets } from "../../editor/inspectorTarget";
 import { kindIcon, kindLabel, registeredKind, satisfiesFieldKind } from "../../editor/assetKindLookup";
 import { joinPath, openFolderProject } from "../../editor/projects";
-import { assetKinds, panelExtensions, projectSettingsSections } from "../../editor/sdk/contributions";
+import { assetKinds, panelExtensions, projectSettingsSections } from "../../editor/contributions";
 import { editor } from "../../editor/sdk";
 import { isPluginActive } from "../../editor/sdk/plugins";
 import { useEditorPlugins } from "../testEditorPlugins";

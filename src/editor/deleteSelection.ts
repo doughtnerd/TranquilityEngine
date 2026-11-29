@@ -8,7 +8,7 @@ import { writeRemoveNode } from "./overrideWriter";
 import { openScene, selectedKeys, status } from "./state";
 import { editableNow } from "./editGate";
 import { select } from "./inspectorTarget";
-import { confirmInEditor } from "./ui/ConfirmDialog";
+import { confirmInEditor } from "./confirm";
 import { selectedUIViewRef } from "./uiViews";
 import { deleteUIViewElement } from "./uiViewEdits";
 import { undoStep } from "./undoStep";

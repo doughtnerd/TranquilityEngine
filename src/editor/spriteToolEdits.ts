@@ -2,7 +2,7 @@
 // editor's state (slice skins by name, the image's flipbooks), and a slice rename followed through the flipbooks that show
 // it. Pure, so the editor's history steps are tested without its UI.
 import type { SliceSkin, SpriteFlipbook } from "../engine/animation/sprites/sidecar";
-import type { SpriteEditorChange } from "./sdk/contributions";
+import type { SpriteEditorChange } from "./contributions";
 
 /** A slice's outline (ADR 0414): closed polygons in slice pixels, y up. */
 type Outline = [number, number][][];

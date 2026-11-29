@@ -12,7 +12,7 @@ import { isOnDemand } from "../layout/catalog";
 import { typeOf, type Layout, type PanelId } from "../layout/model";
 import { registeredPanels } from "../layout/registeredPanels";
 import { layout } from "../layout/store";
-import { panels as panelRegistry, type PanelContribution } from "../sdk/contributions";
+import { panels as panelRegistry, type PanelContribution } from "../contributions";
 import { lazyComponent, whenIdle, type LazyComponent } from "../widgets/lazy";
 import { UnavailablePanel } from "./UnavailablePanel";
 

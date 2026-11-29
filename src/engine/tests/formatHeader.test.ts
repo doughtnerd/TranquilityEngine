@@ -1,6 +1,6 @@
 // One check reads an asset file's format header (ADR 0474), seen through the format readers.
 import { describe, expect, it } from "vitest";
-import { checkFormat } from "../scene/formatHeader";
+import { checkFormat } from "../core/formatHeader";
 import { MATERIAL_FORMAT, parseMaterial } from "../scene/material";
 import { parseShaderAsset } from "../scene/shaderAsset";
 import { parseImportSettings } from "../scene/importSettings";

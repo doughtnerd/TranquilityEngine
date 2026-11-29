@@ -35,7 +35,7 @@ import {
 } from "./legacy/musicFormat";
 import { RULE_WILDCARD, type StingerAt, type StingerDef, type TransitionExit, type TransitionFade, type TransitionRule } from "./legacy/musicRules";
 import { comparePositions, isBarBeatTick, MUSIC_TICKS_PER_BEAT, parsePosition, type BarBeatTick } from "../musicPosition";
-import type { GridSpec } from "../musicTypes";
+import type { GridSpec } from "../../core/musicEvents";
 import {
   PLAYLIST_FORMAT, type Automation, type ChangeHow, type Fade, type ChangeRule, type ChangeWhen, type Clip, type EmbeddedEntry, type Entry,
   type EntryUse, type LoopBehaviour, type PlaybackRules, type PlaylistAsset, type PlaylistBody, type PlaylistType, type SampleEntry,

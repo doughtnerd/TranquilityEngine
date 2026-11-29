@@ -22,7 +22,7 @@
 import { formatJson } from "../core/jsonText";
 import { GRAPH_PROPERTY_TYPES, parseGraphProperties, type GraphProperty } from "./shaderGraph";
 import { keywordsJSON, parseKeywords, type ShaderKeyword } from "./shaderKeywords";
-import { checkFormat } from "./formatHeader";
+import { checkFormat } from "../core/formatHeader";
 
 export const SHADER_ASSET_FORMAT = "myco.shader@1";
 export const SHADER_ASSET_SUFFIX = ".shader.json";

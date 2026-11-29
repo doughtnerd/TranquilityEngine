@@ -14,7 +14,7 @@ import { Mat4 } from "./math";
 import { QueryRows, type Rows } from "./rows";
 import { Scheduler, defineBuiltinSystem, type QueryTerm, type WorldNet } from "./systems";
 import { resolveSettings, type ProjectSettings, type ProjectSettingsInput } from "./settings";
-import type { RenderSurface } from "../render/RenderSurface";
+
 import type { NetworkTime } from "./networkTime";
 import type { WorldTag } from "./worlds";
 import type { WorldOwner } from "./worldOwner";
@@ -31,10 +31,22 @@ export function _setPrefabLoader(load: (world: World, path: string, options: Ins
   prefabLoader = load;
 }
 
+/**
+ * @internal The surface a World draws to (ADR 0509): the core's port, what the World itself calls each frame. The
+ * renderer's surface (`render/RenderSurface.ts`) declares, by merging into this interface, that a World's surface is
+ * one of its own, so `world.render` reads as the renderer's surface where the renderer's types are loaded.
+ */
+export interface WorldSurface {
+  /** Step 8 of the frame: mirror the World's render components into the renderer. */
+  sync(world: World): void;
+  /** Draw the World's cameras, then its UI. */
+  render(world: World): void;
+}
+
 /** @internal What one `World.step` draws to and reports (ADR 0239). */
 export interface WorldFrame {
   /** The surface the World draws to this frame (its view); none: it runs without drawing. */
-  surface?: RenderSurface | null;
+  surface?: WorldSurface | null;
   /** Gets the fixed (with start()), update (with lateUpdate and transform propagation) and render phases' durations, in milliseconds. */
   timings?: (fixedMs: number, updateMs: number, renderMs: number) => void;
 }
@@ -148,7 +160,7 @@ export class World {
   _accumulator = 0;
   /** @internal A paused World skips its frames (`WorldHandle.pause`). */
   _paused = false;
-  /** @internal */ render: RenderSurface | null = null;
+  /** @internal The surface this World draws to; none: it runs without drawing. */ render: WorldSurface | null = null;
   /**
    * @internal ADR 0341: the World plays sound with no view (an Engine created with `audioOnly`, the Audio Studio's
    * runtime). The audio plugin treats it as the World that has the view: listened to and mixed.
@@ -753,7 +765,7 @@ export class World {
    * @internal Draw this World to `surface` again without stepping (an edit while the game is paused):
    * transforms are propagated, then the surface is synced and rendered, with this World current.
    */
-  redraw(surface: RenderSurface): void {
+  redraw(surface: WorldSurface): void {
     World._runIn(this, () => {
       this.propagateTransforms();
       this.runAfterPropagation();

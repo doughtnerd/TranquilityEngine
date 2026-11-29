@@ -9,7 +9,8 @@ import { openSceneFile } from "./project";
 import { editorSettings, joinPath, jsonFiles, openFolderProject, useProjectAssets, type EditorProject } from "./projects";
 import { loadOrder } from "../projectCode/loadOrder";
 import { loadScripts, replaceScripts } from "./scriptLoader";
-import { reloadScripts, saveCodeFile } from "./session";
+import { saveCodeFile } from "./codeFiles";
+import { reloadScripts } from "./session";
 import { currentProject, sceneCamera, status } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder, useCoreAssetKinds } from "./testing";
 

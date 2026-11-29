@@ -24,7 +24,7 @@
  * without one (a file from before ADR 0392) gets `legacyTileUuid(id)`, the same on every load, and keeps it once the
  * file is saved. The integer `id` is the scripting handle (`Tilemap.setTile`, `getTile`).
  */
-import { checkFormat } from "../../../engine/scene/formatHeader";
+import { checkFormat } from "../../../engine/core/formatHeader";
 
 export const TILESET_FORMAT = "myco.tileset@1";
 export const TILESET_SUFFIX = ".tileset.json";

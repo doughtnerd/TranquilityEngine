@@ -4,7 +4,7 @@ import { addToPreload, preloadSuggestion } from "../scenePreload";
 import { docVersion, openScene, scriptProblems, status } from "../state";
 import { menuOpen } from "./MenuBar";
 import { DebugLinkBuilds } from "../debugLink/BuildsMenu";
-import { settingsOpen } from "./dialogState";
+import { settingsOpen } from "../dialogState";
 import { EmptyState } from "../widgets/EmptyState";
 
 /**

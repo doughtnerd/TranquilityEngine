@@ -2,7 +2,7 @@
 // plugin set, driving the editor activator, and they go again afterwards. Test code only (it registers
 // Vitest hooks); editor code, so only editor tests import it.
 import { afterAll, afterEach, beforeAll, beforeEach } from "vitest";
-import type { EditorPlugin } from "../editor/sdk/plugins";
+import type { EditorPlugin } from "../editor/sdk";
 import { editorActivator } from "./editorActivator";
 import { createPluginSet, throwOnPluginProblem } from "./pluginSet";
 

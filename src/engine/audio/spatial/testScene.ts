@@ -8,7 +8,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { formatProblem } from "../../scene/formatHeader";
+import { formatProblem } from "../../core/formatHeader";
 import { IdScope, isRecord, LenientReader, type JsonRecord } from "../../core/lenientRead";
 import { occlusionCurvesToJson, parseOcclusionCurves } from "../occlusionCurves";
 import {

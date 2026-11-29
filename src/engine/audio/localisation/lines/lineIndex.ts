@@ -13,7 +13,7 @@
  *
  * Pure; no plugin, no DOM.
  */
-import { formatProblem } from "../../../scene/formatHeader";
+import { formatProblem } from "../../../core/formatHeader";
 import { isRecord, LenientReader, type JsonRecord } from "../../../core/lenientRead";
 import { DIALOGUE_SUFFIX } from "../../dialogue/types";
 import { LINES_SUFFIX } from "../types";

@@ -6,5 +6,7 @@ import { applyTestPlugins } from "./testPlugins";
 // As the game launch does (ADR 0504): model files load through the import pipeline, and sidecars read every kind's section.
 import "../engine/models/install";
 import "../engine/importSections";
+// As every Engine does (ADR 0509): project settings read every built-in domain's section.
+import "../engine/settingsSections";
 
 applyTestPlugins();

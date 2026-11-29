@@ -4,7 +4,7 @@
 // undo history; a refused edit says why in the status bar.
 import { useState } from "preact/hooks";
 import { DEFAULT_MIN_DISPLAY, DEFAULT_READING_SPEED, SUBTITLE_SIZES, type SubtitleSize } from "../../../engine/localisation/subtitleSettings";
-import type { ProjectSettingsSectionProps } from "../../sdk/contributions";
+import type { ProjectSettingsSectionProps } from "../../contributions";
 import { NumberField, ProblemList, TextField } from "../../widgets/settingsControls";
 import { applySettingsEdit } from "./LanguagesSection";
 import {

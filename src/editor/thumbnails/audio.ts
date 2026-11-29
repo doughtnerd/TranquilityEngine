@@ -1,6 +1,6 @@
 // Audio clip summaries for the Assets panel and the Inspector (ADR 0061): waveform peaks, length,
 // channels and sample rate, decoded with the browser's Web Audio (editor code; games use the audio plugin).
-import { checkFormat } from "../../engine/scene/formatHeader";
+import { checkFormat } from "../../engine/core/formatHeader";
 
 const PEAKS_FORMAT = "myco.peaks@1";
 

@@ -13,8 +13,8 @@ import type { EditorProject } from "./projects";
 import { readOnlyMessage } from "./readOnly";
 import { isUISourcePath } from "../projectCode/uiModules";
 
-import { assetKinds } from "./sdk/contributions";
-import { messages } from "./sdk/messages";
+import { assetKinds } from "./contributions";
+import { messages } from "./messageSurface";
 import { currentProject, docVersion } from "./state";
 
 /** True (after an info message naming `what`, plural) when the project is read-only (a sample). */

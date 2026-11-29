@@ -8,7 +8,7 @@
 // a malformed entry is skipped; reads never throw.
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { joinPath } from "./projectPaths";
-import { checkFormat } from "../engine/scene/formatHeader";
+import { checkFormat } from "../engine/core/formatHeader";
 
 export const WORLDS_GRAPH_PATH = ".myco/worlds-graph.json";
 export const WORLDS_GRAPH_FORMAT = "myco.worldsGraph@1";

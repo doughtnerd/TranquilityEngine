@@ -11,7 +11,7 @@ import { editorSettings, joinPath, openFolderProject, useProjectAssets, type Edi
 import { currentProject, openScene, sceneCamera } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder, insertNew } from "./testing";
 import { insertNodes } from "./nodeInsertion";
-import type { NodeTemplate } from "./sdk/contributions";
+import type { NodeTemplate } from "./contributions";
 
 const POSITION = { kind: "field", type: "engine.Transform", index: 0, field: "position" } as const;
 

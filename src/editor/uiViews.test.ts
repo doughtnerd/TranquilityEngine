@@ -6,7 +6,7 @@ import { Color, Engine, GameObject, Input } from "../engine";
 import { UIButton, UIPanel, UIText } from "../engine/ui/components";
 import type { UIHostElement } from "../engine/ui/host/UIHost";
 import { UIView } from "../plugins/ui/runtime/UIView";
-import { loadProjectCode } from "../plugins/thirdPartyEditor";
+import { loadProjectCode } from "./plugins/thirdPartyEditor";
 import { useEditorPlugins } from "../plugins/testEditorPlugins";
 import { uiEditorPlugin } from "../plugins/ui/editor";
 import { MemoryFileSystem } from "./memoryFs";

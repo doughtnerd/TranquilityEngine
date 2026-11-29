@@ -61,7 +61,7 @@ import { ampStages, firstAmpEnvelope, type AmpStages } from "../../../../engine/
 import type { Effect } from "../../../../engine/audio/effects/types";
 import { compileTempoMap, nextGridSeconds, positionToTicks, ticksToSeconds, type SegmentGrid } from "../../../../engine/audio/musicGrid";
 import { isBarBeatTick, parsePosition } from "../../../../engine/audio/musicPosition";
-import type { GridSpec, MusicSeekResult } from "../../../../engine/audio/musicTypes";
+import type { GridSpec, MusicSeekResult } from "../../../../engine/core/musicEvents";
 import type {
   Clip, LoopBehaviour, PlaylistAsset, PlaylistBody, SampleEntry, SequenceSettings, Track,
 } from "../../../../engine/audio/playlist/types";

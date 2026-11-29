@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { componentNotes, projectSettingsSections } from "../../../editor/sdk/contributions";
+import { componentNotes, projectSettingsSections } from "../../../editor/contributions";
 import { isPluginActive } from "../../../editor/sdk";
 import { createProjectSettingsSection } from "../../../editor/projectSettingsSection";
 import { closeTestProject, openTestProject } from "../../../editor/testing";
