@@ -78,6 +78,12 @@ function manualQueue(perFrame = 2) {
   return { queue, tick, frames };
 }
 
+/** Waits until a render has been queued. Hashing the asset for its key is asynchronous and can take several macrotasks under load, so one `setTimeout(0)` isn't enough. */
+async function queued(frames: unknown[]): Promise<void> {
+  for (let i = 0; i < 500 && frames.length === 0; i++) await new Promise((r) => setTimeout(r, 0));
+  expect(frames.length).toBeGreaterThan(0);
+}
+
 describe("thumbnail kinds and dependencies (ADR 0061)", () => {
   it("previews models, materials, graphs, environments, effects, prefabs and audio, not images or scenes", () => {
     expect(previewKind("models/robot.fbx")).toBe("model");
@@ -297,11 +303,11 @@ describe("thumbnail service", () => {
   it("drops a shared render only when every caller that can go away has gone", async () => {
     const files = project({ "a.material.json": "{}" });
     const m = maker();
-    const { queue, tick } = manualQueue();
+    const { queue, tick, frames } = manualQueue();
     const service = new ThumbnailService(files, memoryStore(), m, queue);
     const tile = new AbortController();
     const fromTile = service.thumbnailFor("a.material.json", tile.signal);
-    await new Promise((r) => setTimeout(r, 0)); // the tile's request is in flight
+    await queued(frames); // the tile's request is in flight (its render is queued)
     const fromInspector = service.thumbnailFor("a.material.json"); // asks for the same image, no signal
     await new Promise((r) => setTimeout(r, 0));
     tile.abort(); // the tile scrolls away
@@ -318,7 +324,7 @@ describe("thumbnail service", () => {
     const one = new AbortController();
     const two = new AbortController();
     const p1 = service2.thumbnailFor("b.material.json", one.signal);
-    await new Promise((r) => setTimeout(r, 0));
+    await queued(q2.frames);
     const p2 = service2.thumbnailFor("b.material.json", two.signal);
     await new Promise((r) => setTimeout(r, 0));
     one.abort();
