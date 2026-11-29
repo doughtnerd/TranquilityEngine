@@ -44,6 +44,13 @@ export function clipPackRef(path: string): PackRef | null {
 /** Whether a packaged sound plays from the decoder's copy through a stream ring: `compressed` Vorbis or Opus. */
 export const streamsFromPack = (s: Pick<PackedSound, "load" | "codec">): boolean => s.load === "compressed" && (s.codec === "vorbis" || s.codec === "opus" || s.codec === "source");
 
+/**
+ * Whether a loaded package entry lives in the clip arena: a `stream` sound's prefetch head (when it has one), and every
+ * whole sound that doesn't stream from the decoder's copy (`decode`, and ADPCM or PCM `compressed`).
+ */
+export const inClipArena = (e: { readonly load: PackedSound["load"]; readonly codec: PackedSound["codec"]; readonly prefetch: { readonly frames: number } | null }): boolean =>
+  e.load === "stream" ? (e.prefetch?.frames ?? 0) > 0 : !streamsFromPack(e);
+
 /** The stream manager's `packRef`: a `compressed` Vorbis or Opus entry streams from the decoder's copy; a `stream` entry is fetched. */
 export function streamPackRef(path: string): PackRef | null {
   const s = packedSound(path);

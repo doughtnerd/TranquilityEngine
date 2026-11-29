@@ -55,19 +55,23 @@
  *   voices are stamped. The playhead and the first sound agree; the start is as late as the data.
  * - `untilStopped` keeps the instance after the playhead's end; `release` ends held loops (sequence loops and sync clip
  *   loops by their exit settings, async voices' through the adapter); `stop` fades everything.
+ *
+ * ADR 0535: a clip's timing questions (its loop, its mirrored map, where its markers are heard) are `sequenceClip.ts`;
+ * the musical clock is `sequenceClock.ts`. This node keeps the arrangement it builds, the playhead it plans, the clip
+ * voices and the hot reload.
  */
 import { accumulate } from "../../../../engine/audio/playlist/accumulate";
 import { ampStages, firstAmpEnvelope, type AmpStages } from "../../../../engine/audio/effects/ampEnvelope";
-import type { Effect } from "../../../../engine/audio/effects/types";
-import { compileTempoMap, nextGridSeconds, positionToTicks, ticksToSeconds, type SegmentGrid } from "../../../../engine/audio/musicGrid";
+import { compileTempoMap, positionToTicks, ticksToSeconds, type SegmentGrid } from "../../../../engine/audio/musicGrid";
 import { isBarBeatTick, parsePosition } from "../../../../engine/audio/musicPosition";
 import type { GridSpec, MusicSeekResult } from "../../../../engine/core/musicEvents";
 import type {
   Clip, LoopBehaviour, PlaylistAsset, PlaylistBody, SampleEntry, SequenceSettings, Track,
 } from "../../../../engine/audio/playlist/types";
+import { loopBindingHolds } from "../../../../engine/audio/playlist/loopBehaviour";
 import { warnOnce } from "../core/handle";
 import { RELOAD_FADE_MS, sameTempoMap } from "../music/reload";
-import { clipGeometry, clipTimesOf, pieceAt, type ClipGeometry } from "./clipMap";
+import { clipGeometry, pieceAt } from "./clipMap";
 import type { TimeCurve } from "./curves";
 import { levelEffects } from "./effects";
 import { automationParts, type TimeAuto } from "./levelAutomation";
@@ -77,9 +81,10 @@ import { linkedPlaylist, loadPlaylist } from "./loader";
 import type { MusicalBoundary, MusicalPosition, MusicalSource } from "./musical";
 import { notePick, resolveBody } from "./nodes";
 import { meterParts } from "../../../../engine/audio/meter";
-import { sampleFacts, tempoGrid, type FactMarker, type SampleFacts } from "./sampleFacts";
+import { sampleFacts, tempoGrid } from "./sampleFacts";
 import { Playhead, type PlayheadLoop, type PlayheadMove } from "./sequencePlayhead";
-import { positionOn } from "./voiceMusical";
+import { clipLoopOf, EPS, markerTimes, pieceEnd, pieceRun, syncExitAfter, withoutEnvelopes, type SeqClip } from "./sequenceClip";
+import { moveEnd, SequenceClock } from "./sequenceClock";
 import { deepEqual } from "../../../../engine/core/deepEqual";
 
 /** How far past the earliest stampable time the playhead is planned (decisions inside it are final). */
@@ -90,43 +95,8 @@ const SPLICE_FADE = 0.002;
 const CUT_FADE = 0.005;
 /** D44: a start moved while its data loads lands at least this far past the earliest stampable time (a frame's slack). */
 const MIN_START_SLACK = 1 / 60;
-const EPS = 1e-9;
 /** Heard seconds of past playhead moves kept for position questions. */
 const HISTORY_SECONDS = 2;
-/** How far a boundary question looks ahead of the plan, heard seconds. */
-const PREDICT_SECONDS = 256;
-
-interface ClipRt {
-  readonly clip: Clip;
-  readonly track: Track;
-  /** Its place among the sequence's clips, in file order over all tracks. */
-  readonly index: number;
-  /** Sequence seconds the clip starts and ends at (end Infinity: a playlist clip of its natural length). */
-  readonly start: number;
-  readonly end: number;
-  readonly sync: boolean;
-  readonly audible: boolean;
-  readonly facts: SampleFacts | null;
-  readonly geo: ClipGeometry | null;
-  /** The clip's first loop with its override: region (sample seconds) and behaviour. */
-  readonly loop: { start: number; end: number; behaviour: LoopBehaviour } | null;
-  /** Visible sample markers. */
-  readonly markers: readonly FactMarker[];
-  readonly ctx: Ctx;
-  readonly time: readonly TimeAuto[];
-  /** The playhead is inside the clip (its voices are managed). */
-  inside: boolean;
-  voice: PVoice | null;
-  /** Sequence seconds the current piece ends at (sync sample clips). */
-  pieceTo: number;
-  node: LiveNode | null;
-  /** The playhead loop it drives, -1: none. */
-  driving: number;
-  /** ADR 0362: a sample clip played backwards. */
-  readonly reversed: boolean;
-  /** ADR 0362: its first enabled Amp envelope's stages, or null. */
-  readonly envelope: AmpStages | null;
-}
 
 interface PhLoop {
   readonly pl: PlayheadLoop;
@@ -138,7 +108,7 @@ type HistoryItem = PlayheadMove;
 export class SequenceNode extends LiveNode implements MusicalSource {
   private body: PlaylistBody;
   private settings!: SequenceSettings;
-  private clips: ClipRt[] = [];
+  private clips: SeqClip[] = [];
   private loops: PhLoop[] = [];
   private playhead!: Playhead;
   private grid: SegmentGrid | null = null;
@@ -154,6 +124,15 @@ export class SequenceNode extends LiveNode implements MusicalSource {
   /** Heard time the playhead ended at (NaN: not yet). */
   private endAt = Number.NaN;
   private readonly scratch: number[] = [];
+  private readonly clock = new SequenceClock({
+    grid: () => this.grid,
+    clips: () => this.clips,
+    markers: () => this.settings.markers,
+    history: () => this.history,
+    playhead: () => this.playhead,
+    isActive: (i) => this.isActive(i),
+    clock: () => this.host.clock(),
+  });
 
   /** ADR 0345 levels: where this sequence's tracks' and clips' submixes are keyed in the instance. */
   private get levelKey(): string {
@@ -267,7 +246,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     return { ctx, time };
   }
 
-  private clipRt(clip: Clip, index: number, track: Track, level: { ctx: Ctx; time: TimeAuto[] }, audible: boolean): ClipRt | null {
+  private clipRt(clip: Clip, index: number, track: Track, level: { ctx: Ctx; time: TimeAuto[] }, audible: boolean): SeqClip | null {
     const where = `${this.ctx.where} clip "${clip.id}"`;
     const reversed = clip.reverse && clip.sample !== undefined;
     if (clip.reverse && !reversed) warnOnce(`playlist:reverse:${this.ctx.where}:${clip.id}`, `[myco] ${where}: reverse plays a sample clip backwards; a playlist or generator clip plays forward.`);
@@ -285,18 +264,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
       return { ...base, end: clip.length > 0 ? clip.at + clip.length : Number.POSITIVE_INFINITY, facts: null, geo: null, loop: null, markers: [] };
     }
     const facts = sampleFacts(clip.sample);
-    const first = facts.loops[0];
-    let loop: ClipRt["loop"] = null;
-    if (first) {
-      const o = clip.loops[first.id] ?? {};
-      const behaviour: LoopBehaviour = { ...first.behaviour };
-      if (o.active !== undefined) behaviour.active = o.active;
-      if (o.binding !== undefined) behaviour.binding = o.binding;
-      if (o.exit !== undefined) behaviour.exit = o.exit;
-      if (o.exitFadeMs !== undefined) behaviour.exitFadeMs = o.exitFadeMs;
-      if (o.reentry !== undefined) behaviour.reentry = o.reentry;
-      loop = { start: o.start ?? first.start, end: o.end ?? first.end, behaviour };
-    }
+    const loop = clipLoopOf(clip, facts);
     const offset = facts.from + clip.offset;
     const geo = clipGeometry(clip.length, offset, facts.end, loop);
     const hidden = new Set(clip.hiddenMarkers);
@@ -333,29 +301,10 @@ export class SequenceNode extends LiveNode implements MusicalSource {
       taken.push(region);
       const pl: PlayheadLoop = hold
         ? { start, end: start, wrapTo: start, behaviour: c.loop.behaviour, leaveTo: c.reversed ? end : c.start + g.tailStart }
-        : { start, end, wrapTo: end - passLen, behaviour: c.loop.behaviour, exitAfter: (from) => this.syncExitAfter(c, from) };
+        : { start, end, wrapTo: end - passLen, behaviour: c.loop.behaviour, exitAfter: (from) => syncExitAfter(c, from, this.scratch) };
       c.driving = this.loops.length;
       this.loops.push({ pl, behaviour: c.loop.behaviour });
     }
-  }
-
-  /** The next point at or after `from` where a sync clip's inactive `finish` loop leaves: an Exit marker in the pass, else the pass's end. */
-  private syncExitAfter(c: ClipRt, from: number): number {
-    const g = c.geo!;
-    const passLen = g.loop!.end - g.loop!.start;
-    // ADR 0362: reversed, the passes the loop wraps on run from the mirrored tail's end to the mirrored first pass.
-    const last = c.reversed ? g.length - g.firstPassEnd : g.tailStart;
-    let best = c.start + last;
-    for (let k = 0; k <= g.extraPasses; k++) {
-      const b = c.start + (c.reversed ? g.length - g.tailStart + k * passLen : g.firstPassEnd + k * passLen);
-      if (b >= from - EPS && b < best) best = b;
-    }
-    const u = from - c.start;
-    for (const m of c.markers) {
-      if (m.type !== "exit" || m.at < g.loop!.start - EPS || m.at >= g.loop!.end - EPS) continue;
-      for (const t of this.markerTimes(c, m.at, u, last)) if (c.start + t < best) best = c.start + t;
-    }
-    return best;
   }
 
   // --- loops' activation -------------------------------------------------------------------------------------------
@@ -367,8 +316,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
       case "parameter": {
         const bind = b.binding;
         const p = bind ? this.host.param(bind.parameter) : null;
-        if (!bind || !p) return false;
-        return bind.op === ">" ? p.value > bind.value : p.value < bind.value;
+        return !!bind && !!p && loopBindingHolds(bind, p.value);
       }
     }
   }
@@ -459,8 +407,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
       if (c.sync && c.geo && c.audible && c.markers.length > 0) {
         const u0 = winFrom - c.start, u1 = Math.min(to, c.end) - c.start;
         for (const mk of c.markers) {
-          this.scratch.length = 0;
-          for (const u of this.markerTimes(c, mk.at, u0, u1)) {
+          for (const u of markerTimes(c, mk.at, u0, u1, this.scratch)) {
             this.host.emitMarker({ type: mk.type, name: mk.name, sample: c.facts!.path, time: h(c.start + u) });
           }
         }
@@ -478,7 +425,8 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     // ADR 0350: a sequence loop's crossfade exit in its shape, and a wrap's tail: the audio from the loop's end to the
     // next Exit marker after it rings on over the next pass.
     const own = loop >= 0 && loop < this.settings.loops.length ? this.settings.loops[loop]! : null;
-    const shape = own?.exitShape ?? "equalPower";
+    // A sequence loop's own shape, or a sync clip's loop's (its sample loop's with the clip's override).
+    const shape = (loop >= 0 ? this.loops[loop]?.behaviour.exitShape : undefined) ?? "equalPower";
     const tail = why === "wrap" && own?.tail ? this.tailAfter(from) : 0;
     for (const c of this.clips) {
       const lands = to >= c.start - EPS && to < c.end - EPS;
@@ -508,7 +456,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
    * being cut: its voice plays on when its piece runs past `s`, else a tail voice plays the audio after `s`; a playlist
    * clip's node keeps playing. Each ends with a short fade at `at + seconds` (or at its own end, if sooner).
    */
-  private ringClip(c: ClipRt, s: number, at: number, seconds: number): void {
+  private ringClip(c: SeqClip, s: number, at: number, seconds: number): void {
     const n = c.node;
     c.node = null;
     if (n && !n.stopped) n.leave(CUT_FADE, at + seconds, "linear");
@@ -522,7 +470,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     this.endVoice(c, at, SPLICE_FADE, false);
     if (c.clip.sample === undefined || !c.geo || !c.audible) return;
     const u = s - c.start;
-    const run = this.pieceRun(c, u);
+    const run = pieceRun(c, u);
     if (!run) return;
     // The audio after `s` for `seconds`: forward, the run's start onwards; reversed, its start downwards.
     const trim: [number, number] = c.reversed ? [Math.max(run.trim[0], run.trim[1] - seconds), run.trim[1]] : [run.trim[0], Math.min(run.trim[1], run.trim[0] + seconds)];
@@ -567,13 +515,13 @@ export class SequenceNode extends LiveNode implements MusicalSource {
 
   // --- clip voices -------------------------------------------------------------------------------------------------
 
-  private clipSounding(c: ClipRt): boolean {
+  private clipSounding(c: SeqClip): boolean {
     if (c.voice && !c.voice.leaving && c.voice.voice.playing) return true;
     return c.node !== null && !c.node.stopped && c.node.sounding;
   }
 
   /** The time automation shifted to a voice starting at clip time `u`. */
-  private timeCurves(c: ClipRt, u: number): readonly TimeCurve[] {
+  private timeCurves(c: SeqClip, u: number): readonly TimeCurve[] {
     if (c.time.length === 0) return c.ctx.timeCurves;
     const out = c.ctx.timeCurves.slice();
     for (const t of c.time) {
@@ -583,56 +531,15 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     return out;
   }
 
-  /**
-   * The stretch of sample a sync clip's voice plays from clip time `u` without a jump: its `trim` (source seconds, read
-   * from `trim[0]` up, or for a reversed clip from `trim[1]` down) and the clip time it ends at; null where the clip
-   * plays nothing there (silence, a hold). A reversed clip mirrors the map: clip time `u` plays the forward map at
-   * `length - u`, backwards (ADR 0362).
-   */
-  private pieceRun(c: ClipRt, u: number): { trim: [number, number]; to: number } | null {
-    const g = c.geo!;
-    if (!c.reversed) {
-      const piece = pieceAt(g, u);
-      if (!piece || piece.sample === null) return null;
-      const from = piece.sample + (u - piece.from);
-      return { trim: [from, piece.sample + (piece.to - piece.from)], to: piece.to };
-    }
-    // The sample's length not known yet (its data still loading): read down from its end.
-    if (!Number.isFinite(g.length)) return { trim: [g.offset, Number.POSITIVE_INFINITY], to: Number.POSITIVE_INFINITY };
-    const v = g.length - u - MIRROR;
-    const piece = pieceAt(g, v);
-    if (!piece || piece.sample === null) return null;
-    return { trim: [piece.sample, piece.sample + (v + MIRROR - piece.from)], to: g.length - piece.from };
-  }
-
-  /** The clip time a sync clip's current piece ends at, from clip time `u` (Infinity outside the clip). */
-  private pieceEnd(c: ClipRt, u: number): number {
-    const g = c.geo!;
-    if (!c.reversed) {
-      const piece = pieceAt(g, u);
-      return piece ? piece.to : Number.POSITIVE_INFINITY;
-    }
-    const piece = Number.isFinite(g.length) ? pieceAt(g, g.length - u - MIRROR) : null;
-    return piece ? g.length - piece.from : Number.POSITIVE_INFINITY;
-  }
-
-  /** The clip times in `[u0, u1)` where sample time `at` of clip `c` is heard (ADR 0362: mirrored for a reversed clip). */
-  private markerTimes(c: ClipRt, at: number, u0: number, u1: number): number[] {
-    this.scratch.length = 0;
-    if (!c.reversed) return clipTimesOf(c.geo!, at, u0, u1, this.scratch);
-    const L = c.geo!.length;
-    return clipTimesOf(c.geo!, at, L - u1, L - u0, this.scratch).map((u) => L - u).filter((u) => u >= u0 - EPS && u < u1 - EPS).sort((x, y) => x - y);
-  }
-
   /** The context of a voice of clip `c` starting at clip time `u`, heard `at` (its time lanes and Amp envelope from there). */
-  private voiceCtx(c: ClipRt, u: number, at: number, fadeIn: number, fadeInShape: FadeShape): Ctx {
+  private voiceCtx(c: SeqClip, u: number, at: number, fadeIn: number, fadeInShape: FadeShape): Ctx {
     const ctx: Ctx = { ...c.ctx, at, fadeIn, fadeInShape, timeCurves: this.timeCurves(c, u) };
     if (c.envelope) ctx.envelope = { stages: c.envelope, length: Number.isFinite(c.end) ? c.end - c.start : null, origin: at - u };
     return ctx;
   }
 
   /** Starts clip `c` at clip time `u`, heard `at`, fading in over `fadeIn` seconds (0: none). */
-  private startClip(c: ClipRt, u: number, at: number, fadeIn: number, fadeInShape: FadeShape = "equalPower"): void {
+  private startClip(c: SeqClip, u: number, at: number, fadeIn: number, fadeInShape: FadeShape = "equalPower"): void {
     c.voice = null;
     if (c.clip.sample === undefined) {
       if (!c.audible) return;
@@ -642,14 +549,14 @@ export class SequenceNode extends LiveNode implements MusicalSource {
       return;
     }
     const g = c.geo!;
-    c.pieceTo = c.start + this.pieceEnd(c, u);
+    c.pieceTo = c.start + pieceEnd(c, u);
     if (!c.audible) return;
     const facts = c.facts!;
     const ctx = this.voiceCtx(c, u, at, fadeIn, fadeInShape);
     let trim: [number, number];
     let loop: LoopRun | null = null;
     if (c.sync) {
-      const run = this.pieceRun(c, u);
+      const run = pieceRun(c, u);
       if (!run) return;
       trim = run.trim;
     } else if (!c.reversed) {
@@ -663,7 +570,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     } else {
       // ADR 0362: an async reversed clip reads down from where the mirrored map is, through its loop (backwards, while
       // active) to the clip's offset.
-      const run = this.pieceRun(c, u);
+      const run = pieceRun(c, u);
       if (!run) return;
       const s0 = run.trim[1];
       if (c.loop && c.loop.end > c.loop.start && s0 > c.loop.start + EPS) {
@@ -700,7 +607,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
    * rings past the clip like a note (the playhead leaving doesn't cut it). Its `gen:` lanes go to the voice, time-keyed
    * ones read from where the voice starts (clip and sequence time shifted as the other lanes are).
    */
-  private startGenerator(c: ClipRt, u: number, at: number, fadeIn: number, fadeInShape: FadeShape): void {
+  private startGenerator(c: SeqClip, u: number, at: number, fadeIn: number, fadeInShape: FadeShape): void {
     const remaining = Number.isFinite(c.end) ? c.end - c.start - u : undefined;
     if (remaining !== undefined && remaining <= EPS) return;
     let genCurves = c.ctx.genCurves;
@@ -721,7 +628,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     this.voices.push(v);
   }
 
-  private resolveClipPlaylist(c: ClipRt, u: number, at: number, fadeIn: number, fadeInShape: FadeShape): LiveNode | null {
+  private resolveClipPlaylist(c: SeqClip, u: number, at: number, fadeIn: number, fadeInShape: FadeShape): LiveNode | null {
     const src = c.clip.playlist!;
     const ctx: Ctx = { ...this.voiceCtx(c, u, at, fadeIn, fadeInShape), depth: this.ctx.depth + 1 };
     // ADR 0348 (D22): the clip is this sequence's pick, recorded before the picks of the playlist it resolves.
@@ -736,7 +643,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
   }
 
   /** Ends clip `c`'s current voice at heard `at` over `fade` seconds (`crossfade`: in `shape`, ADR 0350; else linear). */
-  private endVoice(c: ClipRt, at: number, fade: number, crossfade: boolean, shape: FadeShape = "equalPower"): void {
+  private endVoice(c: SeqClip, at: number, fade: number, crossfade: boolean, shape: FadeShape = "equalPower"): void {
     const v = c.voice;
     c.voice = null;
     if (!v || v.leaving) return;
@@ -744,7 +651,7 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     shapedFade(v.voice, crossfade ? shape : "linear", fade, 1, 0, at, () => at, true, (t) => this.host.heard(t));
   }
 
-  private endClip(c: ClipRt, at: number, fade: number, crossfade = false, shape: FadeShape = "equalPower"): void {
+  private endClip(c: SeqClip, at: number, fade: number, crossfade = false, shape: FadeShape = "equalPower"): void {
     this.endVoice(c, at, fade, crossfade, shape);
     const n = c.node;
     c.node = null;
@@ -859,154 +766,29 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     this.build(body, sameTempo ? position : 0, at, 0);
   }
 
-  // --- the musical clock -------------------------------------------------------------------------------------------
+  // --- the musical clock (`sequenceClock.ts`) ----------------------------------------------------------------------
 
   get label(): string { return this.ctx.where; }
-  /** A tempo: the sequence's own, else a sync clip's sample tempo (ADR 0343: "its sequence's tempo, else its sync sample's"). */
-  get hasGrid(): boolean { return this.grid !== null || this.clips.some((c) => c.sync && !c.reversed && c.facts?.grid); }
-
-  /** The sync clip with a sample tempo holding sequence time `s` (the higher track first), else the next one after `s`. */
-  private tempoClip(s: number, after: boolean): ClipRt | null {
-    let next: ClipRt | null = null;
-    for (const c of this.clips) {
-      if (!c.sync || !c.geo || !c.facts?.grid || c.reversed) continue;
-      if (s >= c.start - EPS && s < c.end - EPS) return c;
-      if (after && c.start > s && (!next || c.start < next.start)) next = c;
-    }
-    return next;
-  }
-
-  /** Sequence seconds of the first grid point of `spec` at or after `s` (NaN: none). */
-  private nextPoint(s: number, spec: GridSpec): number {
-    if (this.grid) return nextGridSeconds(this.grid, s, spec);
-    const c = this.tempoClip(s, true);
-    if (!c) return Number.NaN;
-    const g = c.facts!.grid!;
-    let u = Math.max(0, s - c.start);
-    for (let guard = 0; guard < 4096; guard++) {
-      const p = pieceAt(c.geo!, u);
-      if (!p) return Number.NaN;
-      if (p.sample !== null) {
-        const x = nextGridSeconds(g, p.sample + (u - p.from), spec);
-        if (x < p.sample + (p.to - p.from) - EPS) return c.start + p.from + (x - p.sample);
-      }
-      u = p.to;
-    }
-    return Number.NaN;
-  }
-
-  /** The musical position at sequence seconds `s`. */
-  private positionAtSeq(s: number): MusicalPosition | null {
-    if (this.grid) return positionOn(this.grid, s);
-    const c = this.tempoClip(s, false);
-    if (!c) return null;
-    const p = pieceAt(c.geo!, s - c.start);
-    return p && p.sample !== null ? positionOn(c.facts!.grid!, p.sample + (s - c.start - p.from)) : null;
-  }
-
-  /** Walks the playhead's moves at or after heard `from` (the kept past, the plan, then a prediction) until `visit` says stop. */
-  private walk(from: number, visit: (m: PlayheadMove) => boolean): void {
-    for (const m of this.history) if (moveEnd(m) >= from - EPS && visit(m)) return;
-    const p = this.playhead.clone();
-    const moves: PlayheadMove[] = [];
-    for (let k = 0; k < PREDICT_SECONDS / 4 && !p.ended; k++) {
-      moves.length = 0;
-      p.advance(p.time + 4, this.isActive, moves);
-      for (const m of moves) if (moveEnd(m) >= from - EPS && visit(m)) return;
-    }
-  }
-
-  /** The first heard time at or after `from` whose sequence time is a point of `next` (sequence seconds at or after s; NaN none). */
-  private firstHeard(from: number, next: (s: number) => number): number | null {
-    let out: number | null = null;
-    this.walk(from, (m) => {
-      if (m.kind !== "run") return false;
-      const a = Math.max(from, m.at);
-      const s = m.from + (a - m.at);
-      if (s >= m.to - EPS) return false;
-      const p = next(s);
-      // A point at the run's very end counts (an Exit marker at the sequence's end, or at a loop's end where it wraps).
-      if (Number.isFinite(p) && p <= m.to + EPS) { out = m.at + (p - m.from); return true; }
-      return false;
-    });
-    return out;
-  }
-
-  /** Sequence seconds of the first Exit point at or after `s`: sequence `exit` markers and sync clips' sample Exit markers. */
-  private nextExit(s: number): number {
-    let best = Number.POSITIVE_INFINITY;
-    for (const mk of this.settings.markers) if (mk.type === "exit" && mk.at >= s - EPS && mk.at < best) best = mk.at;
-    for (const c of this.clips) {
-      if (!c.sync || !c.geo || c.end < s || c.reversed) continue;
-      for (const mk of c.markers) {
-        if (mk.type !== "exit") continue;
-        this.scratch.length = 0;
-        for (const u of clipTimesOf(c.geo, mk.at, Math.max(0, s - c.start), c.geo.length, this.scratch)) if (c.start + u < best) best = c.start + u;
-      }
-    }
-    return best;
-  }
+  get hasGrid(): boolean { return this.clock.hasGrid; }
 
   private hasExits(): boolean {
-    if (this.settings.markers.some((m) => m.type === "exit")) return true;
-    return this.clips.some((c) => c.sync && !c.reversed && c.markers.some((m) => m.type === "exit"));
+    return this.clock.hasExits();
   }
 
   nextBoundary(kind: MusicalBoundary, from: number): number | null {
-    if (this.stopped) return null;
-    if (kind === "exit") {
-      if (this.hasExits()) return this.firstHeard(from, (s) => this.nextExit(s));
-      // No Exit marker: the next loop wrap.
-      let out: number | null = null;
-      this.walk(from, (m) => (m.kind === "jump" && m.why === "wrap" && m.at >= from - EPS ? ((out = m.at), true) : false));
-      return out;
-    }
-    if (!this.hasGrid) return null;
-    return this.firstHeard(from, (s) => this.nextPoint(s, kind));
+    return this.stopped ? null : this.clock.nextBoundary(kind, from);
   }
 
   secondsPerBeat(): number | null {
-    if (this.grid) return 60 / this.grid.bpm[0]!;
-    const p = this.hasGrid ? this.positionAt(this.host.clock()) : null;
-    return p && p.tempo > 0 ? 60 / p.tempo : null;
-  }
-
-  /** Sequence seconds heard at `time`, NaN when unknown (before the kept past, or past the end). */
-  private sequenceAt(time: number): number {
-    const first = this.history[0];
-    if (!first || time < first.at - EPS) return Number.NaN;
-    if (time <= this.playhead.time + EPS) {
-      // The kept past and the plan: the last move at or before `time` says where the playhead is.
-      let s = Number.NaN;
-      for (const m of this.history) {
-        if (m.at > time + EPS) break;
-        if (m.kind === "run") s = time <= moveEnd(m) ? m.from + (time - m.at) : m.to;
-        else s = m.kind === "jump" ? m.to : m.position;
-      }
-      return s;
-    }
-    let s = Number.NaN;
-    this.walk(time, (m) => {
-      if (m.kind === "run" && time >= m.at - EPS && time <= moveEnd(m) + EPS) { s = m.from + (time - m.at); return true; }
-      if (m.kind === "park" && time >= m.at - EPS) { s = m.position; return true; }
-      return m.at > time + EPS;
-    });
-    return s;
+    return this.clock.secondsPerBeat();
   }
 
   positionAt(time: number): MusicalPosition | null {
-    if (!this.hasGrid || this.stopped) return null;
-    const s = this.sequenceAt(time);
-    return Number.isFinite(s) ? this.positionAtSeq(s) : null;
+    return this.stopped ? null : this.clock.positionAt(time);
   }
 
   nextGrid(spec: GridSpec, from: number): { time: number; bar: number; beat: number } | null {
-    if (!this.hasGrid) return null;
-    let point = Number.NaN;
-    const t = this.firstHeard(from, (s) => (point = this.nextPoint(s, spec)));
-    if (t === null) return null;
-    const p = this.positionAtSeq(point + 1e-9);
-    return p ? { time: t, bar: p.bar, beat: p.beat } : null;
+    return this.clock.nextGrid(spec, from);
   }
 
   seek(to: string): MusicSeekResult {
@@ -1019,22 +801,6 @@ export class SequenceNode extends LiveNode implements MusicalSource {
     this.pendingSeek = s;
     return { ok: true, time: Math.max(this.playhead.time, this.host.startOf(null)) };
   }
-}
-
-/** ADR 0362: how far before a mirrored clip time a reversed clip looks up its forward piece (the piece it reads down through). */
-const MIRROR = 1e-7;
-
-const envelopeless = new WeakMap<readonly Effect[], readonly Effect[]>();
-/** A clip's chain without its Amp envelopes (they run on its voices), the same list while it holds none (by identity). */
-function withoutEnvelopes(effects: readonly Effect[]): readonly Effect[] {
-  if (!effects.some((e) => e.type === "envelope")) return effects;
-  let hit = envelopeless.get(effects);
-  if (!hit) envelopeless.set(effects, (hit = effects.filter((e) => e.type !== "envelope")));
-  return hit;
-}
-
-function moveEnd(m: PlayheadMove): number {
-  return m.kind === "run" ? m.at + (m.to - m.from) : m.at;
 }
 
 /** The Sequence resolver. */

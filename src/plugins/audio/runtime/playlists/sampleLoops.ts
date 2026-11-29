@@ -4,6 +4,7 @@
  * a parameter ends or re-arms it, and where a start offset lands in it.
  */
 import type { LoopBehaviour, SampleEntry } from "../../../../engine/audio/playlist/types";
+import { loopBindingHolds } from "../../../../engine/audio/playlist/loopBehaviour";
 import type { ParameterDef } from "../../../../engine/audio/parameters";
 import type { AudioVoice } from "../backend";
 import { sampleEdits, type samplePlan } from "../clipResolver";
@@ -51,7 +52,7 @@ export function loopFor(entry: SampleEntry, plan: ReturnType<typeof samplePlan>,
         if (!param) {
           // An unknown parameter (warned): the loop holds as its value does now, then stays.
           const p = b ? params.param(b.parameter) : null;
-          if (!p || !(b!.op === ">" ? p.value > b!.value : p.value < b!.value)) continue;
+          if (!p || !loopBindingHolds(b!, p.value)) continue;
           active = "always";
         }
       }

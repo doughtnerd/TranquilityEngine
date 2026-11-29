@@ -18,6 +18,7 @@ import {
   BUS_SENDS_SENDS_FIXED_END,
   BUS_SLOT_EFFECTS_FIXED_END,
   BUS_SLOT_FIXED_END,
+  CLIP_CHUNK_FIXED_END,
   GEN_FIXED_END,
   LOOPS_FIXED_END,
   LOOPS_LOOPS_FIXED_END,
@@ -64,3 +65,6 @@ export function busConfigBytes(buses: readonly BusConfigBuses[]): number {
   for (const b of buses) size += BUS_CONFIG_BUSES_FIXED_END + BUS_CONFIG_BUSES_EFFECTS_FIXED_END * b.effects.length;
   return size;
 }
+
+/** CLIP_CHUNK carrying `payload` bytes of samples or blocks after its fixed part, padded to a word (api-and-models §4.1). */
+export const clipChunkRecordBytes = (payload: number): number => CLIP_CHUNK_FIXED_END + pad4(payload);

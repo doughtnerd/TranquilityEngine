@@ -30,6 +30,7 @@ import { originLabel, resolveEncoding, type EncodingFile, type EncodingSubject }
 import { ENCODING_KEYS, type EncodingConfig, type EncodingKey, type EncodingResolution, type LoadMode, type ResolvedEncoding, type ShippedCodec } from "../engine/audio/encoding/types";
 import { PACK_EXTENSION, writeAudioPack, type PackCodec, type PackInput } from "../engine/audio/packaging/format";
 import { audioDependencies, packageContents, shipsOn, type PackageDef } from "../engine/audio/packaging/definitions";
+import { soundMemoryBytes } from "../engine/audio/packaging/memory";
 import { parseAudioProject } from "../engine/audio/project/format";
 import { isAudioPath } from "../engine/audio/audioFiles";
 import { AUDIO_PROJECT_FILE } from "../engine/audio/project/types";
@@ -388,12 +389,6 @@ const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /** Interleaved PCM's first `frames` frames. */
 const headOf = (d: DecodedAudio, frames: number): DecodedAudio => ({ ...d, pcm: d.pcm.slice(0, frames * d.channels) });
 
-/** The runtime memory of a sound (ADR 0351 §3). */
-function memoryOf(load: LoadMode, codec: PackCodec, frames: number, channels: number, bytes: number, headFrames: number): number {
-  if (load === "stream") return headFrames * channels * 2;
-  if (load === "compressed" && codec !== "pcm" && codec !== "source") return bytes;
-  return frames * channels * 2;
-}
 
 /**
  * The build's audio, converted and placed (see the file header). Returns the plan unchanged (and no report) when the build
@@ -633,7 +628,7 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
     reportSounds.push({
       path: sound.path, renderOf: sound.renderOf, sourceBytes: r.sourceBytes, shippedBytes, codec: shippedAs,
       rate: r.rate, channels: r.channels, frames: r.frames, load: sound.load,
-      memoryBytes: memoryOf(sound.load, shippedAs, r.frames, r.channels, r.bytes.length, r.head?.frames ?? 0),
+      memoryBytes: soundMemoryBytes(sound.load, shippedAs, r.frames, r.channels, r.bytes.length, r.head?.frames ?? 0),
       packages: [...sound.packages], cached: r.cached, settings: { ...s }, from, notes: [...sound.notes],
     });
   }
@@ -641,7 +636,7 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
   // --- packages ---
   const manifestPackages: AudioManifest["packages"][number][] = [];
   const reportPackages: AudioReportPackage[] = [];
-  const inputsMemory = (inputs: readonly PackInput[]) => inputs.reduce((sum, i) => sum + memoryOf(i.entry.load, i.entry.codec, i.entry.frames, i.entry.channels, i.data.length, i.entry.prefetch?.frames ?? 0), 0);
+  const inputsMemory = (inputs: readonly PackInput[]) => inputs.reduce((sum, i) => sum + soundMemoryBytes(i.entry.load, i.entry.codec, i.entry.frames, i.entry.channels, i.data.length, i.entry.prefetch?.frames ?? 0), 0);
   /** A package's memory while loaded in its largest language (the base plus that part; ADR 0354 §6 counts the current language). */
   const loadedMemory = new Map<string, number>();
   for (const p of plan.packages) {
