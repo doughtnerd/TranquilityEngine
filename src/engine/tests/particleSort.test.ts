@@ -98,5 +98,10 @@ describe("particle sorting (ADR 0126)", () => {
     expect(shaders[0]).toContain("var key = 3e+38;"); // dead slots' key
     expect(entries).toEqual(["sortKeys", "sortStep"]);
     expect(stageGroups).toBe(bitonicStages(128).length);
+    // Another sorter on the device (another sorted effect spawned) compiles nothing: making a pipeline blocks the frame.
+    const other = new WebGpuSorter(device, 4096);
+    expect(other.layout.n).toBe(4096);
+    expect(shaders).toHaveLength(1);
+    expect(entries).toHaveLength(2);
   });
 });

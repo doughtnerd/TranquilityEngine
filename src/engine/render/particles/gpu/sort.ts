@@ -114,6 +114,45 @@ fn sortStep(@builtin(global_invocation_id) gid: vec3u, @builtin(num_workgroups) 
 `;
 }
 
+/** The sort's pipelines and bind group layouts on one device (the same for every sorter). */
+interface SortPipelines {
+  readonly groupLayout0: unknown;
+  readonly layout1: unknown;
+  readonly keysPipeline: unknown;
+  readonly stepPipeline: unknown;
+}
+
+const sortPipelineCache = new WeakMap<GpuDevice, SortPipelines>();
+
+/**
+ * The sort's pipelines on `device`, made by its first sorter and shared by the rest: a compute pipeline is
+ * compiled when it's made, blocking the frame, and every sorted effect spawned (a fog cloud, the warm-up's
+ * run) made its own.
+ */
+function sortPipelines(d: GpuDevice): SortPipelines {
+  const cached = sortPipelineCache.get(d);
+  if (cached) return cached;
+  const module = d.createShaderModule({ code: wgslSort(), label: "particles sort" });
+  const COMPUTE = 0x4;
+  const groupLayout0 = d.createBindGroupLayout!({
+    entries: [
+      { binding: 0, visibility: COMPUTE, buffer: { type: "read-only-storage" } },
+      { binding: 1, visibility: COMPUTE, buffer: { type: "storage" } },
+      { binding: 2, visibility: COMPUTE, buffer: { type: "uniform" } },
+    ],
+  });
+  const layout1 = d.createBindGroupLayout!({ entries: [{ binding: 0, visibility: COMPUTE, buffer: { type: "uniform" } }] });
+  const pl = d.createPipelineLayout!({ bindGroupLayouts: [groupLayout0, layout1] });
+  const made: SortPipelines = {
+    groupLayout0,
+    layout1,
+    keysPipeline: d.createComputePipeline({ layout: pl, compute: { module, entryPoint: "sortKeys" }, label: "particles sort keys" }),
+    stepPipeline: d.createComputePipeline({ layout: pl, compute: { module, entryPoint: "sortStep" }, label: "particles sort step" }),
+  };
+  sortPipelineCache.set(d, made);
+  return made;
+}
+
 /** Sorts one system's particles on a raw GPUDevice; `pairs` is the buffer a draw reads. */
 export class WebGpuSorter {
   readonly layout: SortLayout;
@@ -144,19 +183,10 @@ export class WebGpuSorter {
     const data = new Uint32Array(Math.max(1, this.stages.length) * 64);
     this.stages.forEach(([k, j], s) => data.set([k, j, this.layout.n, 0], s * 64));
     d.queue.writeBuffer(this.stepParams, 0, data.buffer, 0, data.byteLength);
-    const module = d.createShaderModule({ code: wgslSort(), label: "particles sort" });
-    const COMPUTE = 0x4;
-    this.groupLayout0 = d.createBindGroupLayout!({
-      entries: [
-        { binding: 0, visibility: COMPUTE, buffer: { type: "read-only-storage" } },
-        { binding: 1, visibility: COMPUTE, buffer: { type: "storage" } },
-        { binding: 2, visibility: COMPUTE, buffer: { type: "uniform" } },
-      ],
-    });
-    const layout1 = d.createBindGroupLayout!({ entries: [{ binding: 0, visibility: COMPUTE, buffer: { type: "uniform" } }] });
-    const pl = d.createPipelineLayout!({ bindGroupLayouts: [this.groupLayout0, layout1] });
-    this.keysPipeline = d.createComputePipeline({ layout: pl, compute: { module, entryPoint: "sortKeys" }, label: "particles sort keys" });
-    this.stepPipeline = d.createComputePipeline({ layout: pl, compute: { module, entryPoint: "sortStep" }, label: "particles sort step" });
+    const { groupLayout0, layout1, keysPipeline, stepPipeline } = sortPipelines(d);
+    this.groupLayout0 = groupLayout0;
+    this.keysPipeline = keysPipeline;
+    this.stepPipeline = stepPipeline;
     this.stepGroups = this.stages.map((_, s) => d.createBindGroup({ layout: layout1, entries: [{ binding: 0, resource: { buffer: this.stepParams, offset: s * 256, size: 16 } }] }));
     if (!this.stepGroups.length) this.stepGroups.push(d.createBindGroup({ layout: layout1, entries: [{ binding: 0, resource: { buffer: this.stepParams, offset: 0, size: 16 } }] }));
   }
