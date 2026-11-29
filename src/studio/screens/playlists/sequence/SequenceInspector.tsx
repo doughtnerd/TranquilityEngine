@@ -40,7 +40,7 @@ import { AutomateButton } from "./AutomateButton";
 import { automateLane, deletePoints as deletePointsOf, isTimeInput, ownerOf, pasteCurves, QUANTIZE_CHOICES, quantizeChoice, removeAutomation, setAutomation, setPointShape, SHAPES, targetSpec, writeAutomation, type AutomationOwner } from "./automationEdits";
 import { clipFollows, clipLoops } from "./clipGeometry";
 import { clearLoopOverride, makeHoldPoint, moveLoop, moveMarker, renameMarker, setLoopBehaviour, setLoopEdge, setLoopMusic, setLoopOverride, setMarkerColour, setMarkerHidden, setMarkerNote, setMarkerType } from "./loopMarkerEdits";
-import { markColourCss, markColourOf } from "../../../../engine/audio/markColour";
+import { markColourCss, markColourOf, seriesColourCss, seriesColourOf } from "../../../../engine/audio/markColour";
 import { markerTypeCss } from "./markerLook";
 import { FadeShapeSelect } from "../../../components/FadeShapeSelect";
 import { openSequenceCurves } from "./openSequenceCurves";
@@ -124,11 +124,6 @@ function saveColours(list: string[]): void {
   }
 }
 
-const colourOf = (c: number | string): string => (typeof c === "number" ? `var(--series-${c})` : c);
-const colourValue = (css: string): number | string => {
-  const m = /^var\(--series-(\d+)\)$/.exec(css);
-  return m ? Number(m[1]) : css;
-};
 
 function Header(props: { readonly color?: string; readonly kind: string; readonly title: string }) {
   return (
@@ -364,7 +359,7 @@ export function SequenceInspector(props: SequenceInspectorProps) {
       const allEnabled = ids.every((id) => findClip(s, id)?.clip.enabled);
       return (
         <div class="sq-inspector">
-          <Header color={colourOf(f.track.color)} kind={ids.length > 1 ? `Clip · ${ids.length} selected` : "Clip"} title={name} />
+          <Header color={seriesColourCss(f.track.color)} kind={ids.length > 1 ? `Clip · ${ids.length} selected` : "Clip"} title={name} />
           {follows && (
             <div class="sq-warnb" role="note">
               <Icon name="warning" size={14} />
@@ -460,13 +455,16 @@ export function SequenceInspector(props: SequenceInspectorProps) {
       const shared = sharedClipEffect(t);
       return (
         <div class="sq-inspector">
-          <Header color={colourOf(t.color)} kind={t.kind === "audio" ? "Track" : "Synth track"} title={t.name} />
+          <Header color={seriesColourCss(t.color)} kind={t.kind === "audio" ? "Track" : "Synth track"} title={t.name} />
           <div class="sq-isec">
             <Fld label="Name"><NameField value={t.name} label="Track name" disabled={!writable} onValue={(v) => set("Rename track", { name: v })} /></Fld>
             {enabledRow(t.enabled, () => set(t.enabled ? "Disable track" : "Enable track", { enabled: !t.enabled }), owner, t.automation, t.name, length)}
             <Fld label="Colour">
-              <ColourPicker label="Track colour" value={colourOf(t.color)} presets={TRACK_COLOURS} saved={savedColours.value} disabled={!writable}
-                onChange={(css) => set("Track colour", { color: colourValue(css) })} onSavedChange={saveColours} />
+              <ColourPicker label="Track colour" value={seriesColourCss(t.color)} presets={TRACK_COLOURS} saved={savedColours.value} disabled={!writable}
+                onChange={(css) => {
+                  const color = seriesColourOf(css);
+                  if (color !== null) set("Track colour", { color });
+                }} onSavedChange={saveColours} />
             </Fld>
             {autoSlider({ owner, list: t.automation, target: "volume", label: "Volume", ownerName: t.name, length, value: t.volume, min: -60, max: 12, step: 0.5, unit: "dB", set: (l, v) => set("Track volume", { volume: v }) })}
             {autoSlider({ owner, list: t.automation, target: "pan", label: "Pan", ownerName: t.name, length, value: Math.round(t.pan * 100), min: -100, max: 100, step: 1, unit: "%", scale: 100, set: (l, v) => set("Track pan", { pan: v / 100 }) })}

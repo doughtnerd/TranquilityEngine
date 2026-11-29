@@ -8,6 +8,7 @@
  * Pure; no plugin, no DOM.
  */
 import { parseCurve, type Curve } from "../core/curve";
+import { NUMBERED, uniqueName } from "../core/uniqueName";
 
 /**
  * At most this many keys in one audio curve (ADR 0343 "keys per curve ≤ 64", ADR 0346): the core's curve table
@@ -220,9 +221,7 @@ export class IdScope {
   }
 
   fresh(prefix: string): string {
-    let n = 1;
-    while (this.used.has(`${prefix}${n}`)) n++;
-    const id = `${prefix}${n}`;
+    const id = uniqueName(prefix, this.used, NUMBERED);
     this.used.add(id);
     return id;
   }

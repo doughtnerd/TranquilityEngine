@@ -4,6 +4,7 @@
 // its shown name and a colour). Speaker ids the project's line tables use are offered when adding one.
 //
 // Pure.
+import { opaqueHex } from "../../../engine/core/colorSpace";
 import {
   DEFAULT_MIN_DISPLAY, DEFAULT_READING_SPEED, parseSubtitleSettings, SUBTITLE_LIMITS, SUBTITLE_SIZES, subtitleSettingsToJson,
   type SubtitleProjectSettings, type SubtitleSettings, type SubtitleSpeaker,
@@ -102,7 +103,8 @@ export function setSpeakerColor(draft: SettingsDraft, id: string, color: string 
       const { color: _c, ...rest } = sp;
       return rest;
     }
-    return /^#[0-9a-fA-F]{6}$/.test(color) ? { ...sp, color: color.toLowerCase() } : `${color} isn't a colour such as #ffcc00`;
+    const hex = opaqueHex(color);
+    return hex ? { ...sp, color: hex } : `${color} isn't a colour such as #ffcc00`;
   }));
 }
 

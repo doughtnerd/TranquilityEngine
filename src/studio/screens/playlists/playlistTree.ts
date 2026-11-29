@@ -3,6 +3,7 @@
 // ones (another file, drawn dashed with a link icon; not expanded, so a tree never loops). A file other playlists link
 // lists them ("linked in …"). Folders show when they hold playlists, or nothing at all (a new folder). Searching lists
 // the matching playlists flat, with their paths. Pure.
+import { naturalOrder } from "../../../engine/core/naturalOrder";
 import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { referencedPaths } from "../../../engine/audio/playlist/references";
 import type { PlaylistBody, PlaylistType } from "../../../engine/audio/playlist/types";
@@ -38,7 +39,6 @@ export const entryKey = (file: string, indices: readonly number[]): string => `e
 
 const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 const folderOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: "base" });
 
 export const factsOf = (b: PlaylistBody): PlaylistFacts => ({ type: b.type, axes: b.blend?.axes.length === 2 ? 2 : 1, output: b.output });
 
@@ -100,8 +100,8 @@ export function playlistTree(files: readonly string[], folders: readonly string[
     });
 
   const build = (folder: string): PlaylistNode[] => {
-    const dirs = [...shown].filter((d) => folderOf(d) === folder).sort((a, b) => collator.compare(nameOf(a), nameOf(b)));
-    const here = playlists.filter((p) => folderOf(p) === folder).sort((a, b) => collator.compare(nameOf(a), nameOf(b)));
+    const dirs = [...shown].filter((d) => folderOf(d) === folder).sort((a, b) => naturalOrder(nameOf(a), nameOf(b)));
+    const here = playlists.filter((p) => folderOf(p) === folder).sort((a, b) => naturalOrder(nameOf(a), nameOf(b)));
     return [
       ...dirs.map((d): PlaylistNode => {
         const children = build(d);

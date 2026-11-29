@@ -14,7 +14,7 @@ import { applyMerge, changedCount, detachAll, loopDiff, markerDiff, mergeRows, r
 import { allSamples, audioFolders, cleanFolderName, cleanPath, fileChip, folderChoices, libraryTree, metaLine, moveUpPlan, sampleName, searchSamples, shortLength, usesOf } from "./sampleLibrary";
 import { editedLength, inClosedGap, toSource, toView } from "./sampleTime";
 import {
-  colourCss, colourValue, fitToSource, landmarks, liveSelection, loopLabel, loopRegions, MARKER_PRESETS, markerColour, nextMarker, shortSeconds, musicalSpans, outlineGroups, packMarkerRows, parseSelection, parseSnapStep, regionAt, sampleWarnings, selectionKey, selectionSpan,
+  fitToSource, landmarks, liveSelection, loopLabel, loopRegions, MARKER_PRESETS, markerColour, nextMarker, shortSeconds, musicalSpans, outlineGroups, packMarkerRows, parseSelection, parseSnapStep, regionAt, sampleWarnings, selectionKey, selectionSpan,
   snapTime, snippetMenu, snippetUnder, trimHoldingMarkers,
 } from "./sampleView";
 import { nearestZeroCrossing, seamJump, seamStrip, seamWindow } from "./seam";
@@ -376,11 +376,7 @@ describe("timeline structure", () => {
 });
 
 describe("marker colours, ruler labels and loop labels", () => {
-  it("stores presets as theme series and custom colours as hex, and draws a note in its own colour", () => {
-    expect(colourValue("var(--series-3)")).toBe(3);
-    expect(colourValue("#6AA8FF")).toBe("#6aa8ff");
-    expect(colourValue("var(--accent)")).toBeNull();
-    expect(colourCss(6)).toBe("var(--series-6)");
+  it("draws a note in its own colour", () => {
     expect(markerColour({ type: "note", color: 2 })).toBe("var(--series-2)");
     expect(markerColour({ type: "note" })).toBe("var(--marker-note)");
     expect(markerColour({ type: "exit", color: 2 })).toBe("var(--marker-exit)");

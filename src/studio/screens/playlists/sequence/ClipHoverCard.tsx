@@ -4,6 +4,7 @@
 // has none; and the "follows" warning. Hidden while dragging, in razor mode, or with a menu open (the timeline decides).
 import { FloatingPortal } from "../../../../editor/ui/FloatingPortal";
 import type { Clip, Track } from "../../../../engine/audio/playlist/types";
+import { seriesColourCss } from "../../../../engine/audio/markColour";
 import { Icon } from "../../../components/Icon";
 import { clipLoops } from "./clipGeometry";
 import { clipLength, type SourceFacts } from "./sequenceModel";
@@ -29,7 +30,7 @@ export function ClipHoverCard(props: ClipHoverCardProps) {
   const len = clipLength(c, src);
   const loops = c.sample !== undefined ? clipLoops(c, src) : [];
   const markers = c.sample !== undefined ? (src?.markers ?? []) : [];
-  const color = typeof t.color === "number" ? `var(--series-${t.color})` : t.color;
+  const color = seriesColourCss(t.color);
   const w = 300;
   const doc = typeof document !== "undefined" ? document.documentElement : null;
   const left = Math.max(4, Math.min(props.x + 14, (doc?.clientWidth ?? 1440) - w - 8));

@@ -1,6 +1,6 @@
 // ADR 0461: the one colour codec — hex text and the sRGB transfer function.
 import { describe, expect, it } from "vitest";
-import { formatHex, linearToSrgb, parseHex, srgbToLinear } from "./colorSpace";
+import { formatHex, linearToSrgb, opaqueHex, parseHex, srgbToLinear } from "./colorSpace";
 
 describe("the colour codec (ADR 0461)", () => {
   it("reads every hex form the same, any case, # optional, and nothing else", () => {
@@ -18,6 +18,16 @@ describe("the colour codec (ADR 0461)", () => {
     expect(formatHex([2, -1, 0.5], 1.2)).toBe("#ff0080");
     expect(formatHex([0, 0, 0], -0.5)).toBe("#00000000");
     expect(formatHex(parseHex("#12345678")!, parseHex("#12345678")![3])).toBe("#12345678");
+  });
+
+  it("reads an opaque colour as #rrggbb in any hex form, and a translucent or non-hex one as null (ADR 0496)", () => {
+    expect(opaqueHex("ABC")).toBe("#aabbcc");
+    expect(opaqueHex(" #6AA8FF ")).toBe("#6aa8ff");
+    expect(opaqueHex("#abcf")).toBe("#aabbcc"); // the picker's copy refused the alpha forms
+    expect(opaqueHex("#6aa8ffff")).toBe("#6aa8ff");
+    expect(opaqueHex("#abcd")).toBeNull();
+    expect(opaqueHex("#6aa8ff80")).toBeNull();
+    expect(opaqueHex("blue")).toBeNull();
   });
 
   it("round-trips the sRGB curve and never gives NaN or leaves 0–1 going back to sRGB", () => {

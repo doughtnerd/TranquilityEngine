@@ -13,6 +13,7 @@ import type { SampleEdits } from "../../../engine/audio/sample/types";
 import { joinPath } from "../../../editor/projectPaths";
 import { docVersion } from "../../../editor/state";
 import { isFlatRender } from "../../../engine/audio/audioFiles";
+import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
 import { nameOf } from "./sampleLibrary";
 import { projectRenderStore, renderInBackground } from "./sampleRenderClient";
 import type { SampleSession } from "./sampleSession";
@@ -32,10 +33,7 @@ export function flatPathFor(files: readonly string[], source: string): string {
   const folder = slash >= 0 ? source.slice(0, slash + 1) : "";
   const stem = nameOf(source).replace(/\.[^.]+$/, "").replace(/\.flat\d+$/i, "");
   const taken = new Set(files.map((f) => f.toLowerCase()));
-  for (let n = 1; ; n++) {
-    const path = `${folder}${stem}.flat${n}.wav`;
-    if (!taken.has(path.toLowerCase())) return path;
-  }
+  return `${uniqueName(`${folder}${stem}.flat`, (p) => taken.has(`${p}.wav`.toLowerCase()), NUMBERED)}.wav`;
 }
 
 /**

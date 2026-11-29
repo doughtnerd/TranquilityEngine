@@ -10,7 +10,7 @@
  */
 import { formatProblem } from "../../scene/formatHeader";
 import { fnv1aUtf16, hex32 } from "../../core/hash";
-import { colourNoteJson, readColourNote } from "../markColour";
+import { colourNoteJson, isSeriesColour, readColourNote } from "../markColour";
 import { deepEqual } from "../../core/deepEqual";
 import { parseMeter } from "../meter";
 import { effectsToJson, parseEffects } from "../effects/catalogue";
@@ -66,7 +66,6 @@ export const DEFAULT_PEAK_TARGET = -1;
 /** The name a marker type gets when none is given (exit, hit and entry have fixed names in the Studio). */
 export const MARKER_DEFAULT_NAMES: Record<MarkerType, string> = { note: "Marker", exit: "Exit", hit: "Hit point", cue: "cue", entry: "Entry" };
 
-const HEX_COLOUR = /^#[0-9a-fA-F]{6}$/;
 
 /** True for a derived-sample asset path. */
 export const isDerivedSamplePath = (path: string): boolean => path.toLowerCase().endsWith(SAMPLE_SUFFIX);
@@ -167,7 +166,7 @@ function parseMarker(raw: unknown, where: string, r: LenientReader, ids: IdScope
   }
   if (raw.color !== undefined) {
     if (type !== "note") r.problem(`${where}.color`, "only a note has a colour; dropped.");
-    else if ((Number.isInteger(raw.color) && (raw.color as number) >= 1 && (raw.color as number) <= 8) || (typeof raw.color === "string" && HEX_COLOUR.test(raw.color))) marker.color = raw.color as number | string;
+    else if (isSeriesColour(raw.color)) marker.color = raw.color;
     else r.problem(`${where}.color`, "must be a series index 1..8 or #rrggbb; dropped.");
   }
   const note = r.optStr(raw.note, `${where}.note`);

@@ -35,6 +35,7 @@ import {
   type DuckingRule, type MixAutomation, type Return, type Send, type Snapshot, type SnapshotCondition, type SnapshotStart, type Vca,
 } from "./types";
 import { deepEqual } from "../../core/deepEqual";
+import { NUMBERED, uniqueName } from "../../core/uniqueName";
 
 /** Moved to the runtime's views (`runtimeView.ts`); re-exported for the Studio's mix edits. */
 export { reverbSendOf, vcaOffsetDb } from "./runtimeView";
@@ -183,10 +184,7 @@ function parseDialogueSettings(raw: unknown, problems: string[]): AudioEngineSet
 
 /** The first `fxN` not in `taken`. */
 export function freeEffectId(taken: ReadonlySet<string> | readonly string[]): string {
-  const has = (id: string) => (Array.isArray(taken) ? (taken as readonly string[]).includes(id) : (taken as ReadonlySet<string>).has(id));
-  let n = 1;
-  while (has(`fx${n}`)) n++;
-  return `fx${n}`;
+  return uniqueName("fx", taken, NUMBERED);
 }
 
 /** A bus's or return's insert chain: the catalogue's parse at the bus level (ADR 0345), at most `effectsPerOwner`. */

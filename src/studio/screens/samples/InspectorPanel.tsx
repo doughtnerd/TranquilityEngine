@@ -35,11 +35,11 @@ import { SampleIcon, type SampleIconName } from "./sampleIcons";
 import { nameOf, usesOf } from "./sampleLibrary";
 import { DERIVED_KIND, lengthOf, loudnessOf, SIDECAR_KIND, wavMetadataOf, type SampleSession } from "./sampleSession";
 import { trimOf } from "./sampleTime";
-import { colourCss, colourValue, liveSelection, loopRegions, MARKER_PRESETS, markerColour, RANGE_PRESETS, rangeLook, trimHoldingMarkers } from "./sampleView";
-import { markColourOf } from "../../../engine/audio/markColour";
+import { liveSelection, loopRegions, MARKER_PRESETS, markerColour, RANGE_PRESETS, rangeLook, trimHoldingMarkers } from "./sampleView";
+import { markColourOf, seriesColourCss, seriesColourOf } from "../../../engine/audio/markColour";
 import { dialog, openSample, openSession, savedColours, select, selection, timeFormat } from "./samplesState";
 
-const PRESETS = MARKER_PRESETS.map((p) => ({ name: p.name, color: colourCss(p.series) }));
+const PRESETS = MARKER_PRESETS.map((p) => ({ name: p.name, color: seriesColourCss(p.series) }));
 
 const TYPE_TIPS: Record<SampleMarker["type"], string> = {
   note: "Note: an annotation only; can be a range",
@@ -330,12 +330,12 @@ function MarkerInspector(props: Part & { m: SampleMarker }) {
           <Row label="Colour">
             <ColourPicker
               label="Marker colour"
-              value={m.color !== undefined ? colourCss(m.color) : null}
+              value={m.color !== undefined ? seriesColourCss(m.color) : null}
               presets={PRESETS}
               saved={savedColours.value}
               disabled={ro}
               onChange={(c) => {
-                const v = colourValue(c);
+                const v = seriesColourOf(c);
                 if (v !== null) commit(updateMarker(e, m.id, { color: v }));
               }}
               onSavedChange={(s) => (savedColours.value = s)}

@@ -4,6 +4,7 @@
 // (`snapshotFolders`), so every folder edit is an edit of the file: saved, and undone like any other ("New folder",
 // "Rename folder", "Move folder", "Delete folder"). Folders and snapshots are listed alphabetically (spec §1.3).
 // Pure: every edit returns `{ next } | { refused }`.
+import { naturalOrder } from "../../../engine/core/naturalOrder";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import { DEFAULT_SNAPSHOT_FADE_MS, DEFAULT_SNAPSHOT_PRIORITY, MIX_LIMITS } from "../../../engine/audio/project/format";
 import type { AudioProject, Snapshot } from "../../../engine/audio/project/types";
@@ -20,7 +21,7 @@ type Mix = Pick<AudioProject, "snapshots" | "snapshotFolders">;
 const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 const parentFolder = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const norm = (folder: string) => folder.split("/").map((s) => s.trim()).filter((s) => s !== "").join("/");
-const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: "base", numeric: true });
+const byName = naturalOrder;
 const inFolder = (folder: string, path: string) => path === folder || path.startsWith(`${folder}/`);
 
 /** Every folder: the snapshots' folders, the kept empty ones, and their parents. */

@@ -9,6 +9,7 @@
 // over props: the timeline handles presses.
 import { useMemo } from "preact/hooks";
 import type { Automation, Clip, PlaylistType, Track } from "../../../../engine/audio/playlist/types";
+import { seriesColourCss } from "../../../../engine/audio/markColour";
 import type { PeakMips } from "../../../../plugins/audio/editor/music/peaksMip";
 import { Icon } from "../../../components/Icon";
 import { TypeBadge } from "../../../components/TypeBadge";
@@ -125,7 +126,7 @@ export function TimelineClip(props: TimelineClipProps) {
   const band = c.sample !== undefined ? drawnLoopBand(plan, c.reverse) : null;
   const markers = c.sample !== undefined ? clipMarkers(c, src, plan) : [];
   const chips = clipChips(c, src, { follows: props.follows, playlistName: undefined }).filter((ch) => ch.kind !== "loop" && ch.kind !== "disabled" && (ch.kind !== "pick" || !!props.playingHere));
-  const color = typeof props.track.color === "number" ? `var(--series-${props.track.color})` : props.track.color;
+  const color = seriesColourCss(props.track.color);
   const name = shownName(c, props.playlistType, props.playlistCount);
   const view = props.view ?? { wave: true, spec: false };
   const split = view.wave && view.spec && !!props.pcm;
