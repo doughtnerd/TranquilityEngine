@@ -48,25 +48,13 @@ export function transformDirection(m: Mat4, d: readonly number[]): V3 {
 
 /** The body frame's matrix: the bone's world matrix times the rotation of the body's `frame` (identity when absent). */
 export function bodyMatrix(boneWorld: Mat4, frame?: RagdollBone["frame"]): number[] {
-  const out = Array.from({ length: 16 }, (_, i) => boneWorld[i]!);
-  if (!frame) return out;
+  if (!frame) return Array.from({ length: 16 }, (_, i) => boneWorld[i]!);
   const { x, y, z, w } = frame;
   const n = Math.hypot(x, y, z, w) || 1;
-  const qx = x / n, qy = y / n, qz = z / n, qw = w / n;
-  // The rotation's columns (the frame's x, y, z axes in the bone frame).
-  const r = [
-    1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy + qz * qw), 2 * (qx * qz - qy * qw),
-    2 * (qx * qy - qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qx * qw),
-    2 * (qx * qz + qy * qw), 2 * (qy * qz - qx * qw), 1 - 2 * (qx * qx + qy * qy),
-  ];
-  for (let col = 0; col < 3; col++) {
-    for (let row = 0; row < 3; row++) {
-      let s = 0;
-      for (let k = 0; k < 3; k++) s += boneWorld[k * 4 + row]! * r[col * 3 + k]!;
-      out[col * 4 + row] = s;
-    }
-  }
-  return out;
+  const bone = Float64Array.from({ length: 16 }, (_, i) => boneWorld[i]!), turn = new Float64Array(16), out = new Float64Array(16);
+  Mat4Ops.compose(turn, 0, [0, 0, 0], 0, [x / n, y / n, z / n, w / n], 0, [1, 1, 1], 0);
+  Mat4Ops.multiplyAffine(out, 0, bone, 0, turn, 0);
+  return Array.from(out);
 }
 
 // --- shape wires -------------------------------------------------------------------------------------------------------
