@@ -6,7 +6,7 @@
 // moves share a key); Apply there writes the skin into the sidecar, in the format the runtime reads (`skin.bones`, `mesh`,
 // `weights`).
 import { useRef, useState } from "preact/hooks";
-import { applyEdit, NumberField, SegmentedControl, TextField, type EditResult, type SpriteEditorToolProps } from "../../../../editor/sdk";
+import { applyEdit, NumberField, SegmentedControl, TextField, takeValue, type EditResult, type SpriteEditorToolProps } from "../../../../editor/sdk";
 import type { SliceSkin } from "../../../../engine/animation/sprites/sidecar";
 import { BRUSH_MODES, boneRows, defaultZoom, gestureFor, meshEdges, sliceToStage, stageToSlice, weightOnBone, type BoneTool } from "./boneViewLogic";
 import { useImageSize } from "./imageSize";
@@ -305,7 +305,7 @@ export function BoneEditor(props: SpriteEditorToolProps) {
                 aria-label="Bone parent"
                 value={selected.parent ?? ""}
                 disabled={disabled}
-                onChange={(e) => commit(reparentBone(skin, selected.name, (e.currentTarget as HTMLSelectElement).value || null), `parent bone ${selected.name}`)}
+                onChange={(e) => commit(reparentBone(skin, selected.name, takeValue(e, selected.parent ?? "") || null), `parent bone ${selected.name}`)}
               >
                 <option value="">(none: a root)</option>
                 {parents.map((n) => (

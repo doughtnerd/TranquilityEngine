@@ -5,7 +5,7 @@
 // edit and may refuse it); the shell's Apply writes `animation.boneMap` and `animation.profile` to the sidecar, which is how
 // a map the importer only guessed (`boneMapSource: "guessed"`, in memory) is kept.
 import { useState } from "preact/hooks";
-import { AssetPicker, Chip, type ImportSettingsViewProps } from "../../../../editor/sdk";
+import { AssetPicker, Chip, takeValue, type ImportSettingsViewProps } from "../../../../editor/sdk";
 import { animationOf, applyAnimation, workingBoneMap } from "./animationDraft";
 import { applyGuess, boneMapRows, clearBoneMap, guessFor, keepBoneMap, mirrorBoneMap, missingRequired, setBone, setProfile, staleEntries } from "./boneMapLogic";
 import { readProfile, useModelAnimation } from "./modelAnimation";
@@ -121,7 +121,7 @@ export function BoneMapEditor(props: ImportSettingsViewProps) {
                   aria-label={`Bone for ${r.role}`}
                   disabled={disabled}
                   value={r.bone ?? ""}
-                  onChange={(e) => dirOf(setBone(base, profile, bones, r.role, (e.currentTarget as HTMLSelectElement).value || null), `Map ${r.role}`)}
+                  onChange={(e) => dirOf(setBone(base, profile, bones, r.role, takeValue(e, r.bone ?? "") || null), `Map ${r.role}`)}
                 >
                   <option value="">{r.required ? "(required)" : "(none)"}</option>
                   {r.status === "missing" && r.bone && (

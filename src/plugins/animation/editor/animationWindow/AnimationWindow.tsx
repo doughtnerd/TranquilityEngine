@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import type { AnimSource } from "../../../../engine/animation/animSource";
 import { listComponents } from "../../../../engine/editor";
 import type { GameObject } from "../../../../engine/core/GameObject";
-import { DopeSheetGrid, editor, EmptyState, openCurveEditorDialog, Panel, writeClipboard, type DopeRow, type DopeSelectMode, type EditResult, assetRefTarget, combineSelection } from "../../../../editor/sdk";
+import { DopeSheetGrid, editor, EmptyState, openCurveEditorDialog, Panel, takeValue, writeClipboard, type DopeRow, type DopeSelectMode, type EditResult, assetRefTarget, combineSelection } from "../../../../editor/sdk";
 import { propertyChoices, type NodeFields } from "./addTrackLogic";
 import { nodePathOf } from "../../../../engine/animation/bindingPath";
 import { animationSession as s, type WindowTarget } from "./animationSession";
@@ -248,7 +248,7 @@ function ClipEditor(props: { target: Exclude<WindowTarget, { kind: "none" }>; cl
             value=""
             disabled={props.readOnly || !choices.length}
             onChange={(e) => {
-              const c = choices[Number((e.currentTarget as HTMLSelectElement).value)];
+              const c = choices[Number(takeValue(e, "") || NaN)];
               if (c) apply(addPropertyTrack(props.clip, c.binding, c.value), `Add track: ${c.label}`);
             }}
           >
@@ -265,7 +265,7 @@ function ClipEditor(props: { target: Exclude<WindowTarget, { kind: "none" }>; cl
           value=""
           disabled={props.readOnly}
           onChange={(e) => {
-            const kind = (e.currentTarget as HTMLSelectElement).value as KeyedTrackKind;
+            const kind = takeValue(e, "") as KeyedTrackKind | "";
             if (kind) apply(addKeyedTrack(props.clip, kind, activeRow?.track != null && kind === "activation" ? ((clip.tracks[activeRow.track] as { target?: { nodePath: string } }).target?.nodePath ?? "") : ""), `Add ${kind} track`);
           }}
         >

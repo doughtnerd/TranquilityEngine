@@ -16,7 +16,7 @@ import { CURVE_TRACK_WIDTH, TRACK_LIMITS, type Binding, type CurveTrackKind, typ
 import { accept, refuse, type EditResult } from "../../../../editor/sdk";
 import { copyKeysAt, pasteKeys, removeKeys, rippleKeys, scaleKeys, SAME_X, shiftKeys } from "../../../../editor/sdk";
 import { fieldTrackShape, keyValueOf, type FieldTrackShape } from "./fieldTracksLogic";
-import { channelKeys, channelsCompatible, keyId, parseKeyId, parseRowId, rowId, withChannelKeys, type Channel, type KeyPair } from "./trackRowsLogic";
+import { channelKeys, channelsCompatible, channelsOf, keyId, parseKeyId, parseRowId, rowId, withChannelKeys, type Channel, type KeyPair } from "./trackRowsLogic";
 
 /** Edits of selected keys return the clip and the selection after the edit (where the keys landed). */
 export interface KeysResult {
@@ -56,25 +56,34 @@ function editRows(clip: AnimSource, selection: readonly string[], edit: (keys: K
   return accept({ clip: next, selection: sel });
 }
 
-/** The time span of the selected keys, or null with none. */
-export function selectionSpan(clip: AnimSource, selection: readonly string[]): [number, number] | null {
+/** The time span of the selected keys (`withLength`: to where a ranged key ends), or null with none. */
+function span(clip: AnimSource, selection: readonly string[], withLength: boolean): [number, number] | null {
   let lo = Infinity, hi = -Infinity;
   for (const [row, indices] of byRow(selection)) {
     const { track, channel } = parseRowId(row)!;
     const t = clip.tracks[track];
     if (!t) continue;
     const keys = channelKeys(t, channel);
-    for (const i of indices) if (keys[i]) (lo = Math.min(lo, keys[i]![0])), (hi = Math.max(hi, keys[i]![0]));
+    for (const i of indices) {
+      const k = keys[i];
+      if (!k) continue;
+      const len = withLength ? (k[1] as { len?: number } | null)?.len : undefined;
+      lo = Math.min(lo, k[0]);
+      hi = Math.max(hi, k[0] + (typeof len === "number" && len > 0 ? len : 0));
+    }
   }
   return lo <= hi ? [lo, hi] : null;
 }
 
-/** The selected keys moved `dt` seconds together (clamped so the group stays inside the clip). */
+/** The time span of the selected keys, or null with none. */
+export const selectionSpan = (clip: AnimSource, selection: readonly string[]): [number, number] | null => span(clip, selection, false);
+
+/** The selected keys moved `dt` seconds together (clamped so the group, ranged keys' ends included, stays inside the clip). */
 export function moveKeys(clip: AnimSource, selection: readonly string[], dt: number): EditResult<KeysResult> {
   if (!Number.isFinite(dt)) return refuse("the offset isn't a number");
-  const span = selectionSpan(clip, selection);
-  if (!span) return refuse("no keys are selected");
-  const d = Math.min(Math.max(dt, -span[0]), clip.duration - span[1]);
+  const extent = span(clip, selection, true);
+  if (!extent) return refuse("no keys are selected");
+  const d = Math.min(Math.max(dt, -extent[0]), Math.max(0, clip.duration - extent[1]));
   return editRows(clip, selection, (keys, indices) => shiftKeys(keys, indices, d, [0, clip.duration]));
 }
 
@@ -157,14 +166,10 @@ export function ripple(clip: AnimSource, from: number, dt: number): EditResult<A
   if (duration > TRACK_LIMITS.duration) return refuse(`a clip is at most ${TRACK_LIMITS.duration} s long`);
   const tracks = clip.tracks.map((t) => {
     let out = t;
-    for (const ch of channels(t)) out = withChannelKeys(out, ch, rippleKeys(channelKeys(out, ch), from, dt), duration);
+    for (const ch of channelsOf(t)) out = withChannelKeys(out, ch, rippleKeys(channelKeys(out, ch), from, dt), duration);
     return out;
   });
   return accept({ ...clip, duration, tracks });
-}
-
-function channels(t: Track): Channel[] {
-  return t.kind === "bone" ? (["translation", "rotation", "scale"] as const).map((part) => ({ kind: "bone", part })) : t.kind in CURVE_TRACK_WIDTH ? Array.from({ length: CURVE_TRACK_WIDTH[t.kind as CurveTrackKind] }, (_, component) => ({ kind: "curve", component })) : [{ kind: "keys" }];
 }
 
 // --- tracks ------------------------------------------------------------------------------------------------------------
@@ -289,7 +294,7 @@ export function unkeyField(clip: AnimSource, binding: Binding, t: number): EditR
   const track = clip.tracks[index]!;
   let out = track;
   let removed = false;
-  for (const ch of channels(track)) {
+  for (const ch of channelsOf(track)) {
     const pairs = channelKeys(out, ch);
     const kept = pairs.filter((p) => Math.abs(p[0] - t) >= SAME_X);
     if (kept.length !== pairs.length) removed = true;
@@ -305,11 +310,11 @@ export function keyState(clip: AnimSource, binding: Binding, t: number): KeyStat
   const index = findTrack(clip, binding);
   if (index < 0) return "none";
   const track = clip.tracks[index]!;
-  return channels(track).some((ch) => channelKeys(track, ch).some((p) => Math.abs(p[0] - t) < SAME_X)) ? "key" : "animated";
+  return channelsOf(track).some((ch) => channelKeys(track, ch).some((p) => Math.abs(p[0] - t) < SAME_X)) ? "key" : "animated";
 }
 
 /** The row ids of track `index` (for selecting a track's keys). */
-export const rowsOfTrack = (clip: AnimSource, index: number): string[] => (clip.tracks[index] ? channels(clip.tracks[index]!).map((ch) => rowId(index, ch)) : []);
+export const rowsOfTrack = (clip: AnimSource, index: number): string[] => (clip.tracks[index] ? channelsOf(clip.tracks[index]!).map((ch) => rowId(index, ch)) : []);
 
 /** Every key of `rows` (leaf row ids) as key ids. */
 export function keysOfRows(clip: AnimSource, rows: readonly string[]): string[] {

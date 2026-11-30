@@ -4,7 +4,7 @@
 // profile parse's rules) applied to the profile's asset document: one labelled undo step each, with Undo and Redo in the
 // frame's head (ADR 0265).
 import { useState } from "preact/hooks";
-import { AssetDocumentFrame, applyToDocument, editor, openAssetDocument, takeChecked, takeValue, type AssetDocument, type EditResult, EmptyState } from "../../../../editor/sdk";
+import { AssetDocumentFrame, applyToDocument, editor, openAssetDocument, takeChecked, takeNumber, takeValue, type AssetDocument, type EditResult, EmptyState } from "../../../../editor/sdk";
 import { CHAIN_KINDS, FLIPS, type ChainKind, type Flip, type JointRange, type SkeletonProfile } from "../../../../engine/animation/skeletonProfile";
 import { addChain, addRole, moveChainRole, removeChain, removeRole, renameChain, renameProfile, renameRole, setChainIk, setChainKind, setChainRoles, setFlip, setMirror, setRange, setRequired, setRootRole } from "./chainLogic";
 import "./skeleton.css";
@@ -144,7 +144,7 @@ function RangeCells(props: { role: string; range: JointRange | null; disabled: b
       disabled={props.disabled}
       value={range![key]}
       onChange={(e) => {
-        const v = Number(input(e).value);
+        const v = takeNumber(e, range![key]);
         props.onChange({ ...range!, [key]: Number.isFinite(v) ? v : range![key] });
       }}
     />
