@@ -20,10 +20,11 @@ import { activeListener, listenerNode, listenerPose } from "./AudioListener";
 import { isSpatialPassHost, ListenerFrame } from "./core/spatial";
 import type { OcclusionPass } from "./core/occlusion";
 import { runAudioFrame } from "./audioFrame";
-import { AudioSource, worldKeyOf, worldPlays } from "./AudioSource";
+import { AudioSource, worldKeyOf } from "./AudioSource";
 import { audioBackend, hasAudioBackend, isPendingCoreBackend } from "./backend";
 import { playlistHost } from "./playlists/host";
 import { AUDIO, type AudioWorldService } from "./core/service";
+import { startWaiting, worldHeard } from "./worldLifecycleAudio";
 
 /** Worlds whose audio system already asked for the core's World service. */
 const askedCore = new WeakSet<World>();
@@ -40,7 +41,9 @@ const hasWorldAudible = (b: unknown): b is WorldAudibleSink => typeof (b as Part
  * World, and an editor World that keeps running beside play mode), and reports every World holding a share of the
  * host, not only the caller, so a World that no longer steps (paused, or its Engine stopped) still goes inaudible
  * when another World has the view, and comes back when it gets it. Its voices go virtual (in time, silent); they
- * aren't stopped. A cheap loop over the Worlds; nothing allocates.
+ * aren't stopped. ADR 0548: heard is `worldHeard` (playing, with a visible surface or audio-only); a held, activating or
+ * paused World's voices are paused by its gate instead (`worldLifecycleAudio.ts`). A cheap loop over the Worlds; nothing
+ * allocates.
  */
 function reportView(world: World): void {
   if (!hasAudioBackend()) return;
@@ -58,7 +61,8 @@ function reportView(world: World): void {
 
 let reportTo: WorldAudibleSink | null = null;
 const reportOne = (key: number, owner: object): void => {
-  reportTo?.setWorldAudible(key, worldPlays(owner as World));
+  // ADR 0548: heard is playing with a visible surface (or audio-only); a gated World's voices are paused by its gate.
+  reportTo?.setWorldAudible(key, worldHeard(owner as World));
   liveKeys.add(key);
 };
 /** The keys the host lists this frame (reused, so nothing allocates). */
@@ -92,7 +96,8 @@ export const AUDIO_SYSTEMS: readonly BuiltinSystem[] = [
     after: ["engine.NetSend"], // as before the move: audio last in lateUpdate
     run(world: World, dt: number): void {
       reportView(world);
-      if (!worldPlays(world)) return;
+      startWaiting(world); // ADR 0548: play-on-awake that waited for this World to play (its service may not run yet)
+      if (!worldHeard(world)) return;
       playlistHost().noteWorld(worldKeyOf(world), world); // a key now held by another World drops the old one's playlist state
       // "core" with no AudioSource or AudioListener to start the service (a script's one-shots only): start it here,
       // once per World, so the pending backend's locked voices don't wait for a load nobody began (§2.1).

@@ -14,6 +14,8 @@ const DWELL_FRAMES = 3;
 
 interface FakeWorld {
   render: object | null;
+  /** ADR 0547/0548: the surface is hidden (a World loading behind the menu). */
+  _surfaceHidden?: boolean;
   _componentsOfType(): never[];
 }
 const makeWorld = (render: object | null): FakeWorld => ({ render, _componentsOfType: () => [] });
@@ -102,6 +104,27 @@ describe("the World that has the view plays (A3.4b)", () => {
     for (let i = 0; i < 2; i++) level = await frame([view]); // `other` is paused and isn't stepped
     expect(level).toBe(0);
     expect(b.reason).toBe("virtual");
+  });
+
+  it("a playing World whose surface is hidden isn't heard: its voices stay virtual, in time (ADR 0548)", async (ctx) => {
+    const r = await rig();
+    if (!r) return ctx.skip();
+    const { view, other, frame, backend } = r;
+    other.render = {};
+    other._surfaceHidden = true;
+    const a = backend.play(req("a.wav", { volume: 0.5, world: worldKeyOf(asWorld(view)) }))!;
+    const b = backend.play(req("b.wav", { volume: 0.25, world: worldKeyOf(asWorld(other)) }))!;
+    let level = 0;
+    for (let i = 0; i < 12; i++) level = await frame([view, other]);
+    expect(level).toBeCloseTo(0.5 * 0.5, 5);
+    expect(a.reason).toBeNull();
+    expect(b.reason).toBe("virtual");
+    expect(b.playing).toBe(true);
+    // its surface shows: it is heard
+    other._surfaceHidden = false;
+    for (let i = 0; i < DWELL_FRAMES + 2; i++) level = await frame([view, other]);
+    expect(b.reason).toBeNull();
+    expect(level).toBeCloseTo(0.5 * 0.5 + 0.5 * 0.25, 4);
   });
 
   it("does nothing, and creates no backend, while none exists", async (ctx) => {

@@ -98,6 +98,10 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
   private endsSeen = 0;
   /** Audio event paths already warned about (one warning each per session). */
   private readonly refusedEvents = new Set<string>();
+  /** ADR 0548: the gated Worlds' keys (held, activating, paused). */
+  private readonly gatedWorlds = new Set<number>();
+  /** ADR 0548: instances their World's gate paused (not those paused by themselves). */
+  private readonly gatedInstances = new Set<PlaylistInstance>();
 
   /**
    * Plays a playlist (or a sample, as a one-sample Clip playlist); null when the trigger played nothing (its reason is
@@ -138,6 +142,8 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     // ADR 0435: with the cause (the request, its node, the running behaviour hook and system) for "Why it played".
     if (taps.sink !== NULL_PROFILE_SINK) taps.sink.eventStart(group, path, playCause(options.trigger ?? "Audio.play", options.triggerNode));
     instance.start();
+    // ADR 0548: an instance its gated World starts holds at once, until the gate lifts.
+    if (this.gatedWorlds.has(world)) this.holdForGate(instance);
     // ADR 0357 §4: a playlist with a caption reports its instances' start and end (`Audio.onCaption`).
     if (asset.caption) watchCaption(instance, asset.caption);
     return instance;
@@ -165,6 +171,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
   }
 
   stopAll(): void {
+    this.gatedInstances.clear();
     for (const i of [...this.live]) i.stop(0);
     this.live.clear();
     this.lingering.length = 0;
@@ -173,6 +180,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
 
   release(): void {
     this.stopAll();
+    this.gatedWorlds.clear();
     this.holding.length = 0;
     this.lastAccepted.clear();
     this.picks.clear();
@@ -187,6 +195,38 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
 
   forgetWorld(key: number): void {
     this.picks.delete(key);
+  }
+
+  /**
+   * ADR 0548: World `world`'s gate. Gating pauses its playing instances (their voices hold and their timers wait, so the
+   * playlist doesn't advance); lifting it resumes those, not instances paused by themselves.
+   */
+  gateWorld(world: number, gated: boolean): void {
+    if (world <= 0 || this.gatedWorlds.has(world) === gated) return;
+    if (gated) {
+      this.gatedWorlds.add(world);
+      for (const i of this.live) if (i.world === world) this.holdForGate(i);
+      return;
+    }
+    this.gatedWorlds.delete(world);
+    for (const i of [...this.gatedInstances]) {
+      if (i.world !== world) continue;
+      this.gatedInstances.delete(i);
+      if (i.paused) i.resume();
+    }
+  }
+
+  /** ADR 0548: World `world` unloads: its instances stop with a `fadeSeconds` fade. */
+  stopWorld(world: number, fadeSeconds: number): void {
+    if (world <= 0) return;
+    for (const i of [...this.live]) if (i.world === world) i.stop(fadeSeconds);
+    for (const i of [...this.gatedInstances]) if (i.world === world) this.gatedInstances.delete(i);
+  }
+
+  private holdForGate(i: PlaylistInstance): void {
+    if (!i.playing || i.paused) return;
+    i.pause();
+    this.gatedInstances.add(i);
   }
 
   sweep(): void {

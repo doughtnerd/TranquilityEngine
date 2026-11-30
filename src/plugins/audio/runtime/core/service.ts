@@ -7,9 +7,11 @@
 import { mixer } from "../../../../engine/audio/mixer";
 import type { World } from "../../../../engine/core/World";
 import type { WorldServiceDef } from "../../../../engine/core/worldServices";
+import type { WorldChange } from "../../../../engine/core/worldLifecycle";
 import { noteCoreUnavailable, registerCoreBackend } from "../backend";
 import { capturePlayStopped } from "../capture/capture";
 import type { AudioHost, WorldKey, WorldShare } from "./context";
+import { fadeOutWorldAudio, gateRampSeconds, gateWorldAudio, isGatedState, startWaiting } from "../worldLifecycleAudio";
 
 export const AUDIO = "myco.audio";
 
@@ -31,32 +33,84 @@ export class AudioWorldService {
   readonly share: WorldShare | null;
 
   private disposed = false;
+  /** ADR 0548: without a share, the World's own key (from the top of the key range), so the fallback can gate it. */
+  private readonly localKey: WorldKey = 0;
+  /** ADR 0548: the World's sound is gated (held, activating, paused). */
+  private gated = false;
 
   constructor(readonly world: World, readonly core: AudioCoreModule) {
     const host = core.ready && core.host && !core.host.closed ? core.host : null;
     this.share = host ? host.attachWorld(world) : null;
     // No host (the Babylon fallback, or a core that didn't load): Runtime Worlds are counted here, as the host's shares count them.
     if (!host && world.kind === "runtime") hostlessRuntime.add(this);
+    if (!host) this.localKey = takeLocalKey();
+    // ADR 0548: a World already held or paused when the service starts is gated from the start.
+    const state = (world as Partial<Pick<World, "_lifecycle">>)._lifecycle?.state;
+    if (state && isGatedState(state)) this.setGated(true);
   }
 
-  /** The World's key (the voice table's `world` byte), or 0 without a share. */
+  /** The World's key (the voice table's `world` byte): its share's, else its own; 0 once released. */
   get key(): WorldKey {
-    return this.share && !this.share.released ? this.share.key : 0;
+    if (this.share) return !this.share.released ? this.share.key : 0;
+    return this.disposed ? 0 : this.localKey;
+  }
+
+  /**
+   * ADR 0548: the World's lifecycle changed. Held, activating and paused gate its sound; playing lifts the gate and starts
+   * the play-on-awake voices that waited.
+   */
+  onWorldState(change: WorldChange): void {
+    if (this.disposed) return;
+    const gated = isGatedState(change.state);
+    if (gated !== this.gated) this.setGated(gated);
+    if (change.state === "playing" && change.previous !== "playing") startWaiting(this.world);
+  }
+
+  /** ADR 0548: the World unloads: its voices fade out on the audio thread; resolves once the fade has been rendered. */
+  release(): Promise<void> {
+    return this.disposed ? Promise.resolve() : fadeOutWorldAudio(this.key);
+  }
+
+  private setGated(gated: boolean): void {
+    this.gated = gated;
+    gateWorldAudio(this.key, gated, gateRampSeconds(this.world));
   }
 
   /** Releases the World's share (`host.releaseWorld`). A second call does nothing. */
   dispose(): void {
     if (this.disposed) return;
+    const key = this.key;
     this.disposed = true;
     const share = this.share;
     // A released share's key may already be another World's: never release it twice.
     if (share && !share.released) this.core.host?.releaseWorld(share.key);
+    // ADR 0548: the key may go to another World, so its gate goes too, once its voices were stopped (the release above,
+    // or the fade here, which the fallback has no release for).
+    if (this.gated) {
+      this.gated = false;
+      if (!share) void fadeOutWorldAudio(key, LOCAL_RELEASE_FADE_SECONDS);
+      gateWorldAudio(key, false, 0);
+    }
+    if (!share && this.localKey > 0) localKeys.delete(this.localKey);
     // G7b (architecture §2.1 "Released"): Play stops with the last Runtime World. The editor's own World, a server World and a
     // Runtime World still running keep the capture going; a take is Held for the save (`capturePlayStopped`).
     hostlessRuntime.delete(this);
     if (this.world.kind === "runtime" && !(this.share ? hasRuntimeShare(this.core.host) : hostlessRuntime.size > 0)) capturePlayStopped();
   }
 }
+
+/** ADR 0548: the keys hostless Worlds hold, taken from the top of the range (the host's shares count up from 1). */
+const localKeys = new Set<WorldKey>();
+const takeLocalKey = (): WorldKey => {
+  for (let k = 255; k > 0; k--) {
+    if (localKeys.has(k)) continue;
+    localKeys.add(k);
+    return k;
+  }
+  return 0;
+};
+/** ADR 0548: a gated hostless World torn down without `unload()` stops its voices with the host's World-release fade. */
+const LOCAL_RELEASE_FADE_SECONDS = 0.01;
 
 /** FU3: the Runtime Worlds running this service with no host (`audio.backend: "babylon"`, or the core failed to load): the last one's dispose is Play stop. */
 const hostlessRuntime = new Set<AudioWorldService>();
@@ -125,4 +179,6 @@ export const AUDIO_SERVICE: WorldServiceDef<AudioCoreModule, AudioWorldService> 
   },
   create: (world, core) => new AudioWorldService(world, core),
   dispose: (s) => s.dispose(),
+  onWorldState: (s, change) => s.onWorldState(change),
+  release: (s) => s.release(),
 };
