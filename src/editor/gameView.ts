@@ -106,7 +106,7 @@ export function createGameView(container: HTMLElement): GameView {
     show(mainTile, main);
     for (const [name, tile] of tiles) show(tile, states.find((s) => s.name === name)!);
 
-    const key = JSON.stringify(states.map((s) => [s.name, s.paused, s.renders]));
+    const key = JSON.stringify(states.map((s) => [s.name, s.frozen, s.state, s.renders]));
     if (key !== stripKey) {
       stripKey = key;
       renderStrip(engine, states);
@@ -117,20 +117,20 @@ export function createGameView(container: HTMLElement): GameView {
     strip.replaceChildren(
       ...states.map((s) => {
         const isThin = thin.has(s.name);
-        const item = div(`world-item${s.paused ? " paused" : ""}${isThin ? " thin" : ""}`);
+        const item = div(`world-item${s.frozen ? " paused" : ""}${isThin ? " thin" : ""}`);
         item.dataset.world = s.name;
         const name = Object.assign(document.createElement("span"), { className: "world-name", textContent: s.name });
         const note = Object.assign(document.createElement("span"), {
           className: "world-note",
-          textContent: [isThin ? "thin client" : s.renders ? "" : "headless", s.paused ? "paused" : ""].filter(Boolean).join(", "),
+          // The editor's freeze (ADR 0548), then the World's own state when it isn't playing (a game paused or held it).
+          textContent: [isThin ? "thin client" : s.renders ? "" : "headless", s.frozen ? "paused" : "", s.state !== "playing" ? s.state : ""].filter(Boolean).join(", "),
         });
-        const button = Object.assign(document.createElement("button"), { textContent: s.paused ? "Resume" : "Pause" });
-        button.setAttribute("aria-label", `${s.paused ? "Resume" : "Pause"} ${s.name}`);
+        const button = Object.assign(document.createElement("button"), { textContent: s.frozen ? "Resume" : "Pause" });
+        button.setAttribute("aria-label", `${s.frozen ? "Resume" : "Pause"} ${s.name}`);
         button.addEventListener("click", () => {
-          const handle = engine.findWorld(s.name);
-          if (!handle) return;
-          if (handle.paused) handle.resume();
-          else handle.pause();
+          if (!engine.findWorld(s.name)) return;
+          // A debugger's pause: frozen, not paused, so the game's scripts aren't told and its state doesn't change.
+          engine._freezeWorld(s.name, !s.frozen);
           update(engine);
         });
         const step = Object.assign(document.createElement("button"), {

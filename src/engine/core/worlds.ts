@@ -7,6 +7,9 @@
  * handles, which control a World's lifetime but never expose its nodes.
  */
 
+import type { WorldChange, WorldState } from "./worldLifecycle";
+import type { LoadProgress, LoadProgressCallback } from "./loadProgress";
+
 /** A World tag. The presets are below; projects can add their own (`"ai"`, `"replay"`). */
 export type WorldTag = "default" | "client" | "server" | "local" | "editor" | (string & {});
 
@@ -54,6 +57,14 @@ export interface WorldConfig {
   lobby?: import("./lobbyOptions").LobbyOptions;
   /** How this World sends snapshots when it's a network server (ADR 0101). Ignored otherwise. */
   replication?: ReplicationSettings;
+  /**
+   * ADR 0548: `"held"` makes the World's first replacing load enter `held` at its swap, waiting for
+   * `WorldHandle.activate()`; until then it plays (it may need to step to learn what to load). Default `"playing"`.
+   * Server Worlds can't be held.
+   */
+  start?: "playing" | "held";
+  /** ADR 0548: how many milliseconds of a frame activation's deferred `start()` calls may take. Default 4. */
+  activationBudgetMs?: number;
 }
 
 /** A server World's snapshot settings (ADR 0033 §3, ADR 0101). */
@@ -129,12 +140,39 @@ export type BootstrapSetting = BootstrapConfig | string;
 export interface WorldHandle {
   readonly name: string;
   readonly tags: readonly WorldTag[];
-  /** False once destroyed. Methods on a destroyed handle throw. */
+  /** False from `unload()` (or `destroy()`) on. Methods on an unloaded handle throw. */
   readonly alive: boolean;
+  /**
+   * What the World does (ADR 0548): only `playing` steps its systems, scripts and physics; `held` waits for
+   * `activate()`, `activating` runs its deferred `start()` calls hidden, `paused` is stopped and silent.
+   */
+  readonly state: WorldState;
+  /** A load is in flight, from its first asset to its readiness (additive loads into a playing World included). */
+  readonly loading: boolean;
+  /** No load is in flight and the latest reached readiness (ADR 0547). True before any load. */
+  readonly ready: boolean;
+  /** The next replacing load will hold: `WorldConfig.start: "held"`, or a `hold` load still preparing. */
+  readonly holdPending: boolean;
+  /** How far the current load has come (ADR 0547), or null while nothing is loading. */
+  readonly loadProgress: LoadProgress | null;
+  /** @deprecated Use `state === "paused"`. */
   readonly paused: boolean;
   hasTag(tag: WorldTag): boolean;
-  /** Load a scene into the World (at the end of its next frame if it's mid-frame). */
+  /**
+   * Load a scene into the World (ADR 0548). Resolves at the swap, at the end of a frame. Rejects with an `AbortError`
+   * when `signal` aborts or a later replacing load replaces it, and with a `WorldUnloadedError` when the World is
+   * unloaded first. `hold` (replacing loads only) enters `held` at the swap instead of going on playing.
+   */
+  load(path: string, options?: WorldLoadOptions): Promise<void>;
+  /** @deprecated Use `load(path, options)`. */
   loadScene(path: string, options?: { additive?: boolean }): Promise<void>;
+  /** Resolves when no load is pending and the latest is ready; at once if nothing is loading; rejects if it failed. */
+  whenReady(): Promise<void>;
+  /**
+   * Release a held World (ADR 0548): `activating` runs its deferred `start()` calls hidden, a few milliseconds a frame,
+   * then it plays. Resolves once it's `playing`.
+   */
+  activate(): Promise<void>;
   /** Add a catalog system by name. Throws for unknown names. */
   addSystem(name: string): void;
   removeSystem(name: string): void;
@@ -153,11 +191,32 @@ export interface WorldHandle {
   listen(transport: string, options?: Record<string, unknown>): Promise<string>;
   /** Where this World listens (ADR 0067). Empty if it doesn't. */
   addresses(): readonly string[];
-  pause(): void;
+  /**
+   * Pausing a World stops its input and UI too: for a pause menu, set `Time.timeScale = 0` instead. `pause()` is for a
+   * World nobody is looking at (the menu behind a match): it stops stepping, its sounds pause (faded over
+   * `audioFadeMs`, default a few milliseconds), and its network stays connected (ADR 0548). Server Worlds can't pause.
+   */
+  pause(options?: { audioFadeMs?: number }): void;
+  /** Undo `pause()`: back to `playing`, or to `held` if it was held. */
   resume(): void;
-  /** Destroy the World and everything in it. */
+  /**
+   * Tear the World down (ADR 0548): `alive` is false at once, pending loads reject, its sounds fade out; resolves once
+   * it's destroyed. The Engine's last World can't be unloaded (dispose the Engine instead).
+   */
+  unload(): Promise<void>;
+  /** @deprecated Use `unload()`. Tears down at once, without the audio fade. */
   destroy(): void;
+  /**
+   * Called after each change of `state`, `loading`, `ready` or `holdPending`, at the end of a frame. A change asked for
+   * inside a listener waits until the listeners have run. Returns the unsubscribe; listeners go when the World does.
+   */
+  onChange(listener: (change: WorldChange) => void): () => void;
 }
+
+/** `WorldHandle.load`'s options (ADR 0548). */
+export type WorldLoadOptions =
+  | { additive?: false; hold?: boolean; signal?: AbortSignal; onProgress?: LoadProgressCallback }
+  | { additive: true; hold?: false; signal?: AbortSignal; onProgress?: LoadProgressCallback };
 
 /** True if a `worlds` filter (a system's or component's) admits a World with `tags`. A filter containing `"*"` admits every World. */
 export function worldsMatch(filter: readonly WorldTag[] | undefined, tags: readonly WorldTag[]): boolean {

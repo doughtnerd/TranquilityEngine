@@ -127,17 +127,33 @@ export class BehaviourLifecycle {
     if (this.deferred.delete(old)) this.deferred.add(next);
   }
 
-  /** Step 3: call start() on behaviours enabled since the last frame. */
-  runPendingStarts(): void {
-    if (!this.pendingStart.length) return;
+  /**
+   * Step 3: call start() on behaviours enabled since the last frame. With `deadline` (a `performance.now()` time, ADR
+   * 0548's activation), it stops once that has passed, keeps the rest for the next call, and also runs the starts of
+   * behaviours those starts enabled. Returns whether none is left.
+   */
+  runPendingStarts(deadline?: number): boolean {
+    if (!this.pendingStart.length) return true;
     this.sortIfUnsorted();
     const list = this.pendingStart;
     this.pendingStart = [];
-    for (const b of list) {
+    for (let i = 0; i < list.length; i++) {
+      const b = list[i];
       if (b._destroyed || !b._active || b._started) continue;
       b._started = true;
       if (b.start) this.invoke(b, "start");
+      if (deadline !== undefined && i + 1 < list.length && performance.now() >= deadline) {
+        this.pendingStart = [...list.slice(i + 1), ...this.pendingStart];
+        return false;
+      }
     }
+    if (deadline !== undefined && this.pendingStart.length) return performance.now() < deadline ? this.runPendingStarts(deadline) : false;
+    return this.pendingStart.length === 0;
+  }
+
+  /** Call `hook` (no arguments) on every active behaviour that defines it, in execution order (ADR 0548's World callbacks). */
+  broadcast(behaviours: readonly GameBehavior[], hook: "onWorldPause" | "onWorldResume"): void {
+    for (const b of behaviours) if (b._active && !b._destroyed && typeof b[hook] === "function") this.invoke(b, hook);
   }
 
   /** Run one per-frame hook on all active, started behaviours. */

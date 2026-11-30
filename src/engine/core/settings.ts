@@ -621,7 +621,7 @@ export function projectSettingsIssues(draft: ProjectSettingsDraft, check: Projec
 }
 
 const BOOTSTRAP_KEYS = ["worlds", "links", "templates"];
-const WORLD_KEYS = ["name", "tags", "tickRate", "timeScale", "renders", "input", "scenes", "systems", "lobby", "replication"];
+const WORLD_KEYS = ["name", "tags", "tickRate", "timeScale", "renders", "input", "scenes", "systems", "lobby", "replication", "start", "activationBudgetMs"];
 const LINK_KEYS = ["from", "to", "transport", "options"];
 
 /**
@@ -716,6 +716,10 @@ function worldProblems(world: unknown, where: string, nameRequired: boolean, kno
     if (world[key] !== undefined && typeof world[key] !== "boolean") problems.push(`${where}: ${key} must be true or false (got ${describe(world[key])}).`);
   }
   if (world.scenes !== undefined && !isStringList(world.scenes)) problems.push(`${where}: scenes must be a list of scene paths (got ${describe(world.scenes)}).`);
+  // ADR 0548: how the World starts, and how much of a frame activation's start() calls may take.
+  if (world.start !== undefined && world.start !== "playing" && world.start !== "held") problems.push(`${where}: start must be "playing" or "held" (got ${describe(world.start)}).`);
+  const budget = world.activationBudgetMs;
+  if (budget !== undefined && !(typeof budget === "number" && Number.isFinite(budget) && budget > 0)) problems.push(`${where}: activationBudgetMs must be a positive number of milliseconds (got ${describe(budget)}).`);
   if (world.lobby !== undefined) problems.push(...lobbyOptionProblems(world.lobby, `${where}: lobby`)); // ADR 0068
   if (world.replication !== undefined) replicationProblems(world.replication, `${where}: replication`, problems); // ADR 0101
 

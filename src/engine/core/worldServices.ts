@@ -16,6 +16,7 @@ import { getComponentId, type ComponentClass } from "./registry";
 import { _worldOf } from "./worldHandles";
 import type { World } from "./World";
 import type { WorldHandle, WorldTag } from "./worlds";
+import type { WorldChange } from "./worldLifecycle";
 
 /** @internal What makes a World need a service. Any one is enough. */
 export interface WorldServiceNeeds {
@@ -90,6 +91,13 @@ export interface WorldServiceDef<L = unknown, I = unknown> {
   raycast?(instance: I, origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDistance: number): WorldRayHit | null;
   /** The allocation-free ray query behind `raycastInto` (ADR 0162, C14): the first hit that isn't excluded, written into `out`. */
   raycastInto?(instance: I, out: WorldRayInto, origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDistance: number, query: WorldRayQuery): boolean;
+  /** ADR 0548: the World's state or loading flags changed (the audio plugin gates and fades its voices). */
+  onWorldState?(instance: I, change: WorldChange): void;
+  /**
+   * ADR 0548: the World is unloading; resolve once what must finish has (the audio's fade). `WorldHandle.unload()`
+   * waits for every running service's, up to a second, before the World is torn down and `dispose` is called.
+   */
+  release?(instance: I): Promise<void>;
 }
 
 interface Load {
@@ -329,6 +337,40 @@ export function _onComponentAttached(world: World, type: ComponentClass): void {
     if (states.get(world)?.instances.has(sid)) continue;
     _startWorldService(world, sid).catch((err: unknown) => console.error(`[myco] World service "${sid}" couldn't load:`, err));
   }
+}
+
+/** @internal ADR 0548: tell the World's running services, in start order, that its lifecycle changed. */
+export function _notifyWorldServices(world: World, change: WorldChange): void {
+  const s = states.get(world);
+  if (!s) return;
+  for (const id of s.order) {
+    const def = services.get(id)?.def;
+    if (!def?.onWorldState) continue;
+    try {
+      def.onWorldState(s.instances.get(id), change);
+    } catch (err) {
+      console.error(`[myco] World service "${id}" failed on a lifecycle change:`, err);
+    }
+  }
+}
+
+/** How long `unload()` waits for the services' `release` (ADR 0548). */
+const RELEASE_LIMIT_MS = 1000;
+
+/** @internal ADR 0548: `WorldHandle.unload()` waits for the World's running services to release, up to a second. */
+export async function _releaseWorldServices(world: World): Promise<void> {
+  const s = states.get(world);
+  if (!s) return;
+  const pending: Promise<void>[] = [];
+  for (const id of s.order) {
+    const def = services.get(id)?.def;
+    if (!def?.release) continue;
+    pending.push(def.release(s.instances.get(id)).catch((err: unknown) => console.error(`[myco] World service "${id}" failed to release:`, err)));
+  }
+  if (!pending.length) return;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  await Promise.race([Promise.all(pending), new Promise<void>((r) => (timer = setTimeout(r, RELEASE_LIMIT_MS)))]);
+  clearTimeout(timer);
 }
 
 /** @internal World teardown (`World._destroyAll`): dispose its services in reverse start order; later loads start nothing. */

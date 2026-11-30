@@ -10,12 +10,17 @@ import { _startWorldServicesForScene } from "../core/worldServices";
 import { resolvedComponents } from "./resolvedScene";
 import { normalizeAssetPath } from "./assetPath";
 import { sceneNodeName } from "./scenePath";
+import type { LoadProgress, LoadProgressCallback } from "../core/loadProgress";
 
 export interface LoadSceneOptions {
   /** Keep already-loaded scene nodes instead of replacing them (ADR 0016). */
   additive?: boolean;
-  /** Called with 0..1 while assets preload. */
-  onProgress?: (progress: number) => void;
+  /** Called with 0..1 over the load, and the phase it's in (ADR 0547). */
+  onProgress?: LoadProgressCallback;
+  /** ADR 0548: enter `held` at the swap instead of going on playing (replacing loads only; not on server Worlds). */
+  hold?: boolean;
+  /** ADR 0548: aborting it before the swap rejects the load with an `AbortError` and leaves the old scene in place. */
+  signal?: AbortSignal;
 }
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
@@ -48,19 +53,36 @@ export class SceneManager {
    */
   static async load(path: string, options: LoadSceneOptions = {}): Promise<GameObject> {
     const world = World.require();
-    const file = loadSceneFile(path);
-    // World services (ADR 0135) the scene needs: by its settings, the World's tags, or its Components.
-    await _startWorldServicesForScene(world, { path, settings: file.settings as Readonly<Record<string, unknown>> | undefined, componentTypes: () => sceneComponentTypes(path) });
+    const life = world._lifecycle;
+    // ADR 0548: the World's lifecycle tracks every load (a replacing load replaces the one before; unloading cancels).
+    const ticket = life.beginLoad(path, options);
+    const report = (progress: number) => {
+      const detail: LoadProgress = { progress, phase: "assets", done: progress, total: 1 };
+      life.progress(ticket, detail);
+      options.onProgress?.(progress, detail);
+    };
+    let file: ReturnType<typeof loadSceneFile>;
+    try {
+      file = loadSceneFile(path);
+      // World services (ADR 0135) the scene needs: by its settings, the World's tags, or its Components.
+      await _startWorldServicesForScene(world, { path, settings: file.settings as Readonly<Record<string, unknown>> | undefined, componentTypes: () => sceneComponentTypes(path) });
+      ticket.throwIfCancelled();
 
-    // What the scene can show, warmed up before the swap (ADR 0080): its own content, the prefabs it
-    // and the project's scripts name, and its `preload` list. Their assets load with the scene's.
-    const warm = world.render ? warmSet(path) : NOTHING_TO_WARM; // headless Worlds draw nothing
-    await prepareAssets(world, [path, ...warm.prefabs], options.onProgress, warm);
+      // What the scene can show, warmed up before the swap (ADR 0080): its own content, the prefabs it
+      // and the project's scripts name, and its `preload` list. Their assets load with the scene's.
+      const warm = world.render ? warmSet(path) : NOTHING_TO_WARM; // headless Worlds draw nothing
+      await prepareAssets(world, [path, ...warm.prefabs], report, warm);
+      ticket.throwIfCancelled();
+    } catch (err) {
+      life.settle(ticket, err);
+      throw err;
+    }
 
-    return new Promise<GameObject>((resolve, reject) => {
+    const node = await new Promise<GameObject>((resolve, reject) => {
       const op = () => {
         let sceneNode: GameObject | undefined;
         try {
+          ticket.throwIfCancelled(); // replaced, aborted, or its World unloaded while it prepared: no swap
           if (!options.additive) {
             for (const scene of world.sceneNodes) world._destroyNode(scene.entity);
             world._flushDestroyed();
@@ -71,15 +93,30 @@ export class SceneManager {
           world.setSceneNode(node.entity);
           world._batch(() => node.addBehavior(SceneInstance, { source: path }));
           instantiateFile(world, file, node, path);
+          life.swapped(ticket); // a holding load enters held now
           resolve(node);
         } catch (err) {
           // A scene that fails to load leaves nothing of itself behind (its nodes are already taken back).
           if (sceneNode?.isValid) world._destroyNodeNow(sceneNode.entity);
+          life.settle(ticket, err);
           reject(err);
         }
       };
       world.atFrameEnd(op); // now, with this World current (after an await, another may be), or at the end of its frame
     });
+    // Ready once the renderer's readiness phases end (ADR 0547), at once without a renderer.
+    const readiness = life.readiness;
+    if (!readiness) life.settle(ticket);
+    else readiness(ticket).then(() => life.settle(ticket), (err: unknown) => life.settle(ticket, err));
+    return node;
+  }
+
+  /**
+   * Resolves when the current World has no load in flight and the latest reached readiness (ADR 0547): at once if
+   * nothing is loading; rejects if that load failed or the World is unloaded first.
+   */
+  static whenReady(): Promise<void> {
+    return World.require()._lifecycle.whenReady();
   }
 
   /**
@@ -119,7 +156,7 @@ export class SceneManager {
  * textures; then warm up `warm`'s meshes (ADR 0080) once textures are in, since a
  * texture that hasn't loaded gives a material a different shader variant.
  */
-async function prepareAssets(world: World, files: readonly string[], onProgress: ((p: number) => void) | undefined, warm: WarmSet): Promise<void> {
+async function prepareAssets(world: World, files: readonly string[], onProgress: ((progress: number) => void) | undefined, warm: WarmSet): Promise<void> {
   // A slice reference (`images/sheet.png#walk_0`, ADR 0040) preloads its image; a mesh
   // reference (`models/a.fbx#Body`, ADR 0044) its model; a material (ADR 0043) its textures.
   const all = new Set<string>();

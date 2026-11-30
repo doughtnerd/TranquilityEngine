@@ -32,7 +32,12 @@ export interface WorldViewState {
   readonly viewHanded: boolean;
   /** Local input reaches it. */
   readonly takesInput: boolean;
+  /** It doesn't run: the editor froze it, or its state is `paused`. */
   readonly paused: boolean;
+  /** The editor's debugger froze it (`Engine._freezeWorld`, ADR 0548). */
+  readonly frozen: boolean;
+  /** Its lifecycle state (ADR 0548). */
+  readonly state: import("./worldLifecycle").WorldState;
 }
 
 /** @internal The owner of a set of Worlds (ADR 0032, 0281). */
@@ -70,5 +75,7 @@ export interface WorldOwner {
   _viewStates(): readonly WorldViewState[];
   /** Give the main view and input to the World named `name`; returns a function that hands them back (ADR 0068). */
   _handView(name: string): () => void;
+  /** ADR 0548: real seconds the owner has stepped, every World's `Time.realtimeSinceStartup`; undefined: each World counts its own. */
+  readonly _realtime?: number;
 }
 

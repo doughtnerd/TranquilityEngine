@@ -101,19 +101,22 @@ describe("several Worlds per Engine (T1)", () => {
     engine.dispose();
   });
 
-  it("pauses one World without stopping the other", async () => {
+  it("pauses one World without stopping the other; a server World can't pause (ADR 0548)", async () => {
     const engine = await clientServer();
-    const server = engine.findWorld("Server")!;
-    server.pause();
-    expect(server.paused).toBe(true);
+    const client = engine.findWorld("Client")!;
+    client.pause();
+    expect(client.state).toBe("paused");
+    expect(client.paused).toBe(true);
     for (let i = 0; i < 10; i++) engine.step(1 / 60);
-    expect(seen.Server).toBeUndefined(); // a paused World skips its frames entirely
-    expect(entry("Client").frames).toBe(10);
+    expect(seen.Client).toBeUndefined(); // a paused World doesn't step
+    expect(entry("Server").frames).toBe(10);
 
-    server.resume();
+    client.resume();
+    expect(client.state).toBe("playing");
     engine.step(1 / 60);
-    expect(entry("Server").frames).toBe(1);
-    expect(entry("Client").frames).toBe(11);
+    expect(entry("Client").frames).toBe(1);
+    expect(entry("Server").frames).toBe(11);
+    expect(() => engine.findWorld("Server")!.pause()).toThrow(/server World/);
     engine.dispose();
   });
 
@@ -153,7 +156,7 @@ describe("several Worlds per Engine (T1)", () => {
     match.destroy();
     expect(match.alive).toBe(false);
     expect(Engine.findWorld("Match")).toBeNull();
-    expect(() => match.pause()).toThrow(/destroyed/);
+    expect(() => match.pause()).toThrow(/unloaded/);
     engine.step(1 / 60);
     expect(entry("Match").frames).toBe(frames); // no longer stepped
     expect(entry("Default").frames).toBe(2);

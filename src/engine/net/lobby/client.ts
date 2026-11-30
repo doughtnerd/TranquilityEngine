@@ -355,20 +355,22 @@ class LobbyClient {
   /** Pause the page's other rendering Worlds and give the match World the screen. */
   private takeScreen(engine: WorldOwner, match: WorldHandle): void {
     const states = engine._viewStates();
-    for (const s of states) {
-      const handle = engine.findWorld(s.name);
-      if (!handle || handle === match || handle.hasTag(LOBBY_CLIENT_TAG) || !s.renders || s.paused) continue;
-      handle.pause();
-      this.paused.push(handle);
-    }
     // The Engine hands its main view, and local input with it, to the match World (an Engine draws
     // one World per surface, ADR 0032): it fills the screen as the menu did, in the editor's game
-    // view and the player alike. The view comes back when the match World goes.
-    if (!states.find((s) => s.name === match.name)?.renders) return;
-    try {
-      this.detachView = engine._handView(match.name);
-    } catch (err) {
-      console.warn(`[myco] The match World couldn't take the screen: ${(err as Error).message}`);
+    // view and the player alike. The view comes back when the match World goes. It's handed over
+    // before the menu pauses: by then nobody is looking at the menu (ADR 0548).
+    if (states.find((s) => s.name === match.name)?.renders) {
+      try {
+        this.detachView = engine._handView(match.name);
+      } catch (err) {
+        console.warn(`[myco] The match World couldn't take the screen: ${(err as Error).message}`);
+      }
+    }
+    for (const s of states) {
+      const handle = engine.findWorld(s.name);
+      if (!handle || handle === match || handle.hasTag(LOBBY_CLIENT_TAG) || !s.renders || s.state !== "playing" || handle.hasTag("server")) continue;
+      handle.pause(); // its sounds pause, its network stays connected (ADR 0548)
+      this.paused.push(handle);
     }
   }
 

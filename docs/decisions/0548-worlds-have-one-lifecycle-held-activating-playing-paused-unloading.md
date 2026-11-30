@@ -238,6 +238,22 @@ debugger must not change what it observes.
 - **`Engine.dispose`** takes every World through `unloading` without the fade, and fires `onChange` with `destroyed`.
 - **`Engine.stop`** leaves states as they were: `state` is the World's intent, not whether its Engine is running.
 
+### As built
+
+- **`destroy()` keeps its synchronous teardown.** It is deprecated, but it still removes the World at once, without
+  the audio fade, as `Engine.dispose` does. Making it asynchronous would have broken every caller that checks
+  `findWorld` right after it. `unload()` is the asynchronous path, with the fade.
+- **Two ways to follow a lifecycle.**
+  - Modules that aren't World services (the network session, the view allocator) register an observer with
+    `_observeWorldLifecycle` (`core/worldLifecycle.ts`). It has `onChange` and `idleFrame`, the per-frame hook for
+    Worlds that don't step.
+  - World services (the audio plugin) implement `onWorldState` and `release`.
+  - Core imports neither.
+- **`load()` never throws.** It rejects instead, including for illegal calls (loading while activating, `hold` with
+  `additive`, `hold` on a server World), so callers handle one failure path.
+- **Cancellation is noticed at the load's next step.** A cancelled load stops after its current wait (the scene
+  file's services, its assets) and never swaps. Its promise rejects then, not at the moment of cancelling.
+
 ## Alternatives considered
 
 - **Fix only the ocean: make inaudible Worlds' voices pause instead of going virtual.** That would break the editor

@@ -6,9 +6,15 @@ import { connectWorld, connectWorlds, listenWorld } from "../net/links";
 import { netSession } from "../net/session";
 import { SceneManager } from "../scene/SceneManager";
 import { World } from "../core/World";
-import type { WorldHandle, WorldTag } from "../core/worlds";
+import type { WorldHandle, WorldLoadOptions, WorldTag } from "../core/worlds";
+import type { WorldChange, WorldState } from "../core/worldLifecycle";
+import type { LoadProgress } from "../core/loadProgress";
+import { _releaseWorldServices } from "../core/worldServices";
 import type { WorldOwner } from "../core/worldOwner";
 import { _registerWorldHandle } from "../core/worldHandles";
+
+/** One warning a page about pausing the World the player is looking at (ADR 0548). */
+let warnedPause = false;
 
 /** @internal One per World, made by its Engine. */
 export class WorldHandleImpl implements WorldHandle {
@@ -34,20 +40,62 @@ export class WorldHandleImpl implements WorldHandle {
   }
 
   get alive(): boolean {
-    return this._alive;
+    return this._alive && this.#world._lifecycle.alive;
   }
 
+  get state(): WorldState {
+    return this.#world._lifecycle.state;
+  }
+
+  get loading(): boolean {
+    return this.#world._lifecycle.loading;
+  }
+
+  get ready(): boolean {
+    return this.#world._lifecycle.ready;
+  }
+
+  get holdPending(): boolean {
+    return this.#world._lifecycle.holdPending;
+  }
+
+  get loadProgress(): LoadProgress | null {
+    return this.#world._lifecycle.loadProgress;
+  }
+
+  /** @deprecated Use `state === "paused"`. */
   get paused(): boolean {
-    return this.#world._paused;
+    return this.#world._lifecycle.state === "paused";
   }
 
   hasTag(tag: WorldTag): boolean {
     return this.#world.worldTags.includes(tag);
   }
 
-  async loadScene(path: string, options: { additive?: boolean } = {}): Promise<void> {
+  async load(path: string, options: WorldLoadOptions = {}): Promise<void> {
     const world = this.live();
     await World._runIn(world, () => SceneManager.load(path, options));
+  }
+
+  /** @deprecated Use `load(path, options)`. */
+  loadScene(path: string, options: { additive?: boolean } = {}): Promise<void> {
+    return this.load(path, options.additive ? { additive: true } : {});
+  }
+
+  whenReady(): Promise<void> {
+    if (!this.alive) return Promise.reject(new Error(`World "${this.name}" has been unloaded; whenReady() can't be used on it.`));
+    return this.#world._lifecycle.whenReady();
+  }
+
+  activate(): Promise<void> {
+    return this.live()._lifecycle.activate();
+  }
+
+  onChange(listener: (change: WorldChange) => void): () => void {
+    const listeners = this.#world._lifecycleListeners;
+    if (this.#world._lifecycle.state === "destroyed") return () => {};
+    listeners.add(listener);
+    return () => void listeners.delete(listener);
   }
 
   addSystem(name: string): void {
@@ -125,20 +173,48 @@ export class WorldHandleImpl implements WorldHandle {
     return netSession(this.#world)?.listening().map((l) => l.address) ?? [];
   }
 
-  pause(): void {
-    this.live()._paused = true;
+  pause(options: { audioFadeMs?: number } = {}): void {
+    const world = this.live();
+    world._lifecycle.pause(options);
+    if (!warnedPause && this.#owner._viewStates().some((v) => v.name === world.name && v.mainView && v.takesInput)) {
+      warnedPause = true;
+      console.warn(`[myco] Pausing World "${world.name}" stops its input and UI too. For a pause menu, set Time.timeScale = 0 instead; pause() is for a World nobody is looking at (ADR 0548).`);
+    }
   }
 
   resume(): void {
-    this.live()._paused = false;
+    this.live()._lifecycle.resume();
   }
 
-  destroy(): void {
-    this.#owner._destroyWorld(this.live());
+  unload(): Promise<void> {
+    if (this.#unloading) return this.#unloading;
+    if (!this.alive) return Promise.resolve();
+    const world = this.#world;
+    if (this.#owner.worlds().length <= 1) throw new Error(`Can't unload World "${world.name}": it's the Engine's last World. Dispose the Engine instead.`);
+    world._lifecycle.unload(); // alive is false from here; its loads and waits end
+    this.#unloading = (async () => {
+      await _releaseWorldServices(world); // the audio's fade, on the audio thread
+      if (!this._alive) return; // destroyed meanwhile
+      await new Promise<void>((resolve) => {
+        const off = this.onChange((c) => c.state === "destroyed" && (off(), resolve()));
+        this.#owner._destroyWorld(world); // at the end of its frame, or now
+        if ((world._lifecycle.state as string) === "destroyed") resolve();
+      });
+    })();
+    return this.#unloading;
   }
+
+  /** @deprecated Use `unload()`. Tears the World down at once, without the audio fade. */
+  destroy(): void {
+    const world = this.#world;
+    if (!this._alive) throw new Error(`World "${this.name}" has been unloaded.`);
+    this.#owner._destroyWorld(world);
+  }
+
+  #unloading: Promise<void> | null = null;
 
   private live(): World {
-    if (!this._alive) throw new Error(`World "${this.name}" has been destroyed.`);
+    if (!this.alive) throw new Error(`World "${this.name}" has been unloaded.`);
     return this.#world;
   }
 }

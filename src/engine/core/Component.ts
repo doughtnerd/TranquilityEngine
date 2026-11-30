@@ -200,6 +200,13 @@ export interface LifecycleHooks {
    * `onMarker(type, fn)` is the same for scripts that hold the handle.
    */
   onAudioMarker?(e: AudioMarkerEvent): void;
+  /**
+   * The World was paused (ADR 0548, `WorldHandle.pause()`): it stops stepping, and its sounds pause. Called once, at
+   * the transition; a paused World's scripts don't run until `onWorldResume`.
+   */
+  onWorldPause?(): void;
+  /** The World was resumed after `onWorldPause` (ADR 0548). Content that waited held gets only `start`, at activation. */
+  onWorldResume?(): void;
 }
 
 export type FrameHook = "fixedUpdate" | "update" | "lateUpdate";
@@ -221,6 +228,7 @@ const LIFECYCLE_HOOK_NAMES: ReadonlySet<string> = new Set(
     awake: 1, onEnable: 1, start: 1, fixedUpdate: 1, update: 1, lateUpdate: 1, onDisable: 1, onDestroy: 1,
     onTriggerEnter: 1, onTriggerStay: 1, onTriggerExit: 1, onCollisionEnter: 1, onCollisionStay: 1, onCollisionExit: 1,
     onJointBreak: 1, onControllerColliderHit: 1, onMusicBeat: 1, onMusicBar: 1, onMusicCue: 1, onAudioMarker: 1,
+    onWorldPause: 1, onWorldResume: 1,
   } satisfies Record<keyof LifecycleHooks, 1>),
 );
 

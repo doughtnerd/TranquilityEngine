@@ -143,7 +143,7 @@ export class MainMenu extends GameBehavior {
     const server = Engine.createWorld("Match"); // the template from project.json
     const client = Engine.createWorld({ name: "Player", tags: ["client"], scenes: ["scenes/arena.scene.json"] });
     client.connect(server, "loopback");
-    Engine.findWorld("Menu")?.destroy(); // this menu's own World; the screen and input pass to "Player"
+    void Engine.findWorld("Menu")?.unload(); // this menu's own World; the screen and input pass to "Player"
   }
 }
 ```
@@ -179,12 +179,50 @@ A `WorldHandle` has:
 | Member | What it does |
 | --- | --- |
 | `name`, `tags`, `hasTag(tag)` | The World's identity. |
-| `alive`, `paused` | False once destroyed; whether it's paused. Methods on a destroyed handle throw. |
-| `loadScene(path, { additive })` | Loads a scene into that World. |
+| `alive` | False from `unload()` on. Methods on an unloaded handle throw. |
+| `state` | What the World does: `held`, `activating`, `playing`, `paused`, `unloading` or `destroyed` (below). |
+| `loading`, `ready`, `holdPending`, `loadProgress` | Whether a load is in flight, whether the latest reached readiness, whether the next replacing load will hold, and how far the current load has come. |
+| `load(path, { additive, hold, signal, onProgress })` | Loads a scene into that World. Resolves at the swap. |
+| `whenReady()` | Resolves when nothing is loading and the latest load is ready. |
+| `activate()` | Releases a held World: it runs its deferred `start()` calls hidden, a few milliseconds a frame, then plays. |
+| `pause({ audioFadeMs })`, `resume()` | Stops and restarts a World nobody is looking at. |
+| `unload()` | Tears the World down, fading its sounds; resolves once it's gone. The Engine's last World can't be unloaded. |
+| `onChange(listener)` | Called after each change of `state`, `loading`, `ready` or `holdPending`. |
 | `addSystem(name)`, `removeSystem(name)`, `systems()` | Its system list. |
 | `connect(server, transport, options)` | Joins it to a server World as a client. See [Multiplayer](multiplayer.md). |
-| `pause()`, `resume()` | A paused World skips its frames entirely. |
-| `destroy()` | Destroys the World and everything in it. Mid-frame, it's torn down at the end of that frame. The Engine's last World can't be destroyed. |
+| `loadScene`, `paused`, `destroy()` | Deprecated: use `load`, `state === "paused"` and `unload()`. `destroy()` still tears down at once, without the fade. |
+
+## A World's lifecycle
+
+A World is always in one state (ADR 0548):
+
+| State | Steps systems and scripts | New content's `start()` and play-on-awake | Sound |
+| --- | --- | --- | --- |
+| `held` | no | waits for `activate()` | silent |
+| `activating` | no | `start()` runs, a slice a frame | silent |
+| `playing` | yes | yes | heard when it's on screen |
+| `paused` | no | waits | paused in place |
+| `unloading` | no | no | fades out |
+
+- **Loading doesn't change the state.** A playing World that loads keeps playing; `loading` says a load is in flight.
+- **Holding** lets a World load behind another screen without starting:
+  - `load(path, { hold: true })`, or `WorldConfig.start: "held"` for its first replacing load, enters `held` at the swap.
+  - `awake` and `onEnable` run then. `start()`, the systems and play-on-awake sounds wait.
+  - `activate()` runs the `start()` calls hidden, within `activationBudgetMs` a frame (default 4), and then the World plays.
+- **A World that doesn't step stays connected:** the Engine keeps its network alive while it's held or paused.
+- **Behaviours hear about pauses:** `onWorldPause()` and `onWorldResume()`, called once at each transition.
+- **Server Worlds can't be paused or held:** it would drop every client.
+- **Real time keeps going:** `Time.realtimeSinceStartup` is the same in every World, paused or not. Game time freezes in every state but `playing`.
+- **Async code keeps running:** an `await` or a `setTimeout` a script started still continues while its World is paused or held. Check `this.world.state` in such code, or use the engine's waits, which follow game time.
+
+**A pause menu is not `pause()`.** Pausing a World stops its input and UI too. For a pause menu, set `Time.timeScale = 0`: the World keeps stepping, so its menu animates and takes input. `pause()` is for a World nobody is looking at, such as the menu behind a match.
+
+```ts
+const match = Engine.createWorld({ ...templates.Match, name: "Match", start: "held" });
+await match.load("scenes/arena.scene.json");
+await match.whenReady();   // loaded, warmed and lit, still hidden
+await match.activate();    // its start() calls ran; it plays from the next frame
+```
 
 ## Isolation
 
@@ -208,7 +246,7 @@ JavaScript can't carry the current World across an `await`. Code after an `await
 - `this.instantiate(path, options)` in a behavior: always its own World. A parent from another World throws.
 - `this.time`: always its own World's clock.
 - `GameObject.create(name, { parent })` and `GameObject.instantiate(path, { parent })`: the parent's World.
-- `handle.loadScene(path)`: the handle's World. `SceneManager.load` captures the current World when you call it, so call it before the `await`, not after.
+- `handle.load(path)`: the handle's World. `SceneManager.load` captures the current World when you call it, so call it before the `await`, not after.
 
 ```ts
 import { GameBehavior, behavior } from "myco";
@@ -250,7 +288,7 @@ The editor's **Worlds** tab (beside History) edits `project.json`'s `bootstrap` 
 - A start-up World whose config lists no `scenes` plays the scene open in the editor. `"scenes": []` starts empty, as it would in a game.
 - The game view tiles every World that renders, including Worlds created at runtime. Each tile is labelled with its World's name.
 - Clicking a tile gives that World local input. Held keys stay held.
-- A strip lists every World, headless ones too, with **Pause** / **Resume** buttons and **Step**, which advances just that World one frame, paused or not.
+- A strip lists every World, headless ones too, with its state when it isn't playing, **Pause** / **Resume** buttons and **Step**, which advances just that World one frame, paused or not. These are a debugger's pause: they freeze the World without changing its `state` or calling `onWorldPause`.
 - **Pause** and **Step** in the menu bar (beside Play/Stop, in the middle) hold and advance the whole game: Step runs one 60 Hz frame in every World that isn't paused on its own, with a fixed step where one is due. Shortcuts: **Ctrl+Shift+P** pauses or resumes, **F10** or **Ctrl+Alt+P** steps (Cmd on macOS).
 - While playing, the **Show** picker at the top of the Hierarchy switches the Hierarchy and Inspector between the edited scene and any live World, Worlds created at runtime included. The live tree shows scenes, nodes made at runtime, ghosts and connections, and refreshes as the World changes. Selecting a node outlines it in that World's view and shows its live values in the Inspector. Edits there change the running game only.
 - In a live World you can also change its structure: the Hierarchy's **+** and right-click menu create empty nodes (named in place), **F2** or a double-click renames, **Del** deletes, and dragging a row onto another node reparents it (onto the World's name: back to the top level). The Inspector's **Add Component** and **Remove** work on the live node, and node fields pick from that World's nodes. These changes aren't undoable and are gone when you stop; **Keep values** only keeps field values.
