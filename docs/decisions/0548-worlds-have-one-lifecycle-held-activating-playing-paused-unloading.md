@@ -1,6 +1,6 @@
 # 0548. Worlds have one lifecycle (held, activating, playing, paused, unloading, destroyed), separate from loading and from whether they're shown or heard
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-30
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

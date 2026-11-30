@@ -1,6 +1,6 @@
 # 0547. Scene loads report progress through to readiness, a match World loads behind the screen it replaces, and play records what the warm-up missed
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-11-30
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
