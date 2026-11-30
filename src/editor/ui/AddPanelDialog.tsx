@@ -3,6 +3,7 @@
 // one of each ticked type, into the header's group when opened from a header menu, else to each
 // panel's usual place; the last one added shows.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { confirmsDialog } from "../widgets/dialogKeys";
 import { isSinglePanel, panelTitle } from "../layout/catalog";
 import { instancesOf, type PanelId } from "../layout/model";
 import { registeredPanels } from "../layout/registeredPanels";
@@ -44,7 +45,7 @@ export function AddPanelDialog(props: { inWindow?: string }) {
           if (e.key === "Escape") {
             e.preventDefault();
             close(false);
-          } else if (e.key === "Enter") {
+          } else if (confirmsDialog(e)) {
             e.preventDefault();
             close(true);
           }

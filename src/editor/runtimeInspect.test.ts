@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { AssetRef, Color, Engine, GameBehavior, GameObject, Input, behavior, field, type BootstrapSetting, type ProjectSettingsInput } from "../engine";
 import { engineWorld, listComponents, listNodes, writeField } from "../engine/editor";
 import { insertNodes } from "./nodeInsertion";
+import { createLiveNode, deleteLive } from "./liveEdits";
 import { AddComponent, RemoveNode, SetField } from "./document";
 import { OrbitCamera } from "./OrbitCamera";
 import { startPlay, type PlaySession } from "./playMode";
@@ -108,10 +109,28 @@ describe("the live tree", () => {
     expect(sceneRow).toMatchObject({ depth: 0, kind: "scene", badge: "main" });
     expect(rows.find((r) => r.name === "Bird")).toMatchObject({ depth: 1, kind: null });
     expect(rows.find((r) => r.name === "PipePair" || r.kind === "instance")).toMatchObject({ kind: "instance", badge: "pipe-pair" });
-    const collapsed = liveRows(world, new Set([sceneNode.entity]));
+    const collapsed = liveRows(world, new Set([sceneNode]));
     expect(collapsed.some((r) => r.node === sceneNode)).toBe(true);
     expect(collapsed.filter((r) => isUnder(r.node, sceneNode))).toEqual([]);
     expect(rows.filter((r) => isUnder(r.node, sceneNode)).length).toBeGreaterThan(5);
+  });
+
+  it("keeps a collapsed node's mark to that node: a new node reusing its entity number shows its children", async () => {
+    // The live Hierarchy once kept collapsed nodes by entity number, which the World hands out again after a destroy.
+    play = await startPlay({ editor, scene: openScene.value!, project: sample });
+    const world = engineWorld(play.engine, play.engine.world.name)!;
+    const old = createLiveNode(world, null, undefined, "Old");
+    createLiveNode(world, old, undefined, "OldChild");
+    const collapsed = new Set([old]);
+    expect(deleteLive(old)).toBeNull();
+    const made = createLiveNode(world, null, undefined, "Made");
+    const child = createLiveNode(world, made, undefined, "Child");
+    const grandchild = createLiveNode(world, child, undefined, "Grandchild");
+    expect([made.entity, child.entity]).toContain(old.entity); // the destroyed node's number is in use again
+    const names = liveRows(world, collapsed).map((r) => r.name);
+    expect(names).toEqual(expect.arrayContaining(["Made", "Child", "Grandchild"]));
+    expect(names).not.toContain("Old");
+    expect(liveRows(world, new Set([made])).some((r) => r.node === child || r.node === grandchild)).toBe(false);
   });
 });
 

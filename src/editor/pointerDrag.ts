@@ -1,5 +1,6 @@
 // The editor's one press-and-drag gesture (ADR 0278, 0455): node rows, UI element rows and live rows in the
-// Hierarchy, asset tiles, the Assets panel's selection box and dock panel tabs all drag with it. A press only becomes
+// Hierarchy, asset tiles, the Assets panel's selection box, dock panel tabs, Inspector component cards and sortable
+// lists (ADR 0613) all drag with it. A press only becomes
 // a drag past a few pixels, so a click still clicks. While it drags, every pointer move reports where the pointer is,
 // in the window the press was in (a detached panel window's own, ADR 0174: dragging between windows isn't supported).
 // Releasing drops (or clicks, when it never moved that far); Escape while dragging, a cancelled pointer or the window

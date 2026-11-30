@@ -18,6 +18,11 @@ export function componentEditToggle(tool: ViewportToolContribution): ComponentHe
     const card = cardMode(props);
     return !!m && m.key === card.key && m.type === card.type && m.index === card.index;
   };
+  /** Whether the mode names this card's component on any of its nodes (the toggle shows on one, but Remove takes it from all). */
+  const editsAny = ({ paths, info }: ComponentHeaderActionProps): boolean => {
+    const m = mode.peek();
+    return !!m && m.type === info.type && m.index === info.index && paths.some((p) => pathKey(p) === m.key);
+  };
   return {
     id: `${tool.id}:edit`,
     types: spec.types,
@@ -35,9 +40,9 @@ export function componentEditToggle(tool: ViewportToolContribution): ComponentHe
         </button>
       );
     },
-    // Removing the component being edited ends editing.
+    // Removing the component being edited ends editing, from whichever selected node it goes.
     onRemove: (props) => {
-      if (isEditing(props)) viewport.leave(tool.id);
+      if (editsAny(props)) viewport.leave(tool.id);
     },
   };
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { confirmsDialog } from "../widgets/dialogKeys";
 import { newScriptRequest } from "../newScriptRequest";
 import { SCRIPT_KINDS, scriptId, scriptName, whyNotScriptName, type ScriptKind } from "../scriptTemplates";
 
@@ -31,7 +32,7 @@ export function NewScriptDialog() {
           if (e.key === "Escape") {
             e.preventDefault();
             close(false);
-          } else if (e.key === "Enter" && canCreate) {
+          } else if (confirmsDialog(e) && canCreate) {
             e.preventDefault();
             close(true);
           }
