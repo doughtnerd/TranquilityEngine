@@ -79,9 +79,9 @@ describe("the overlay with the demo scene open", () => {
     expect(lines.filter((l) => l.points.length === 2 && !l.closed)).toHaveLength(1);
     editCollider({ key: "bird", type: "engine.PolygonCollider2D", index: 0 });
     const ids = view.overlay().handles.map((h) => h.id).sort();
-    expect(ids).toEqual(["center", "insert:0", "insert:1", "insert:2", "vertex:0", "vertex:1", "vertex:2"]);
+    expect(ids).toEqual(["center", "insert:0", "insert:1", "insert:2", "p:0", "p:1", "p:2"]);
     stack.execute(new SetField("bird", "engine.PolygonCollider2D", "points", [[0, 0], [1, 0], [1, 1], [0, 1]]));
-    expect(view.overlay().handles.filter((h) => h.id.startsWith("vertex:"))).toHaveLength(4);
+    expect(view.overlay().handles.filter((h) => h.id.startsWith("p:"))).toHaveLength(4);
   });
 });
 

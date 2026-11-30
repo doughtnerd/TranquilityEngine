@@ -99,6 +99,12 @@ describe("every entry of the collider shape table (ADR 0288)", () => {
     expect(colliderShapeFor("engine.ShapeCollider2D")).toBeUndefined();
   });
 
+  it("lists the centre handle first, so the viewport (which picks the last handle at a spot) reaches a size or point handle on it", () => {
+    const r = random(31);
+    for (const shape of shapes2D) expect(Object.keys(shape.handles(FIELDS[shape.type](r), pose2D(r, shape.upright)))[0], shape.type).toBe("center");
+    for (const shape of shapes3D) expect(Object.keys(shape.handles(FIELDS[shape.type](r), pose3D(r, shape.upright)))[0], shape.type).toBe("center");
+  });
+
   for (const shape of shapes2D) {
     it(`${shape.type}: dragging any handle to where it is leaves the outline unchanged, Alt or not`, () => {
       const r = random(shape.type.length * 7919);
@@ -300,7 +306,7 @@ describe("2D entries", () => {
     const square = [[0, 0], [2, 0], [2, 2], [0, 2]];
     const polygon = entry2D("engine.PolygonCollider2D"), edge = entry2D("engine.EdgeCollider2D");
     const closed = polygon.handles({ kind: "polygon", center: [1, 0], points: square }, identity2D);
-    expect(closed["vertex:1"]).toEqual([3, 0, 0]);
+    expect(closed["p:1"]).toEqual([3, 0, 0]);
     expect(closed["insert:3"]).toEqual([1, 1, 0]);
     expect(Object.keys(edge.handles({ kind: "edge", center: [0, 0], points: square }, identity2D)).filter((k) => k.startsWith("insert:"))).toHaveLength(3);
     expect(polygon.outline({ kind: "polygon", center: [0, 0], points: [[1, 1]] }, { ...identity2D, scale: [2, 1] })).toEqual({ points: [[2, 1, 0]], closed: true });
@@ -310,16 +316,16 @@ describe("2D entries", () => {
   it("polygon and edge: vertices drag (snapped), an insert handle adds the edge's middle point and drags it, Ctrl+click removes down to the minimum", () => {
     const square = [[0, 0], [2, 0], [2, 2], [0, 2]], f = { kind: "polygon", center: [1, 1], points: square };
     const polygon = entry2D("engine.PolygonCollider2D"), edge = entry2D("engine.EdgeCollider2D");
-    const move = drag2D(polygon.press(f, identity2D, "vertex:2", { ctrl: false }))!;
+    const move = drag2D(polygon.press(f, identity2D, "p:2", { ctrl: false }))!;
     expect(move.label).toBe("Move collider vertex");
     expect((move.drag([4.2, 4.4], false, Math.round) as { points: number[][] }).points[2]).toEqual([3, 3]); // relative to the centre, snapped
     const insert = drag2D(polygon.press(f, identity2D, "insert:3", { ctrl: false }))!;
     expect(insert.start).toEqual({ points: [[0, 0], [2, 0], [2, 2], [0, 2], [0, 1]] });
     expect((insert.drag([0, 0], false, identitySnap) as { points: number[][] }).points[4]).toEqual([-1, -1]);
-    expect(polygon.press(f, identity2D, "vertex:0", { ctrl: true })).toEqual({ label: "Remove collider vertex", edit: { points: [[2, 0], [2, 2], [0, 2]] } });
-    expect(polygon.press({ kind: "polygon", center: [0, 0], points: square.slice(0, 3) }, identity2D, "vertex:0", { ctrl: true })).toEqual({ refused: "A polygon collider needs at least 3 points." });
-    expect(edge.press({ kind: "edge", center: [0, 0], points: square.slice(0, 2) }, identity2D, "vertex:0", { ctrl: true })).toEqual({ refused: "An edge collider needs at least 2 points." });
-    expect(polygon.press(f, identity2D, "vertex:9", { ctrl: false })).toBeNull();
+    expect(polygon.press(f, identity2D, "p:0", { ctrl: true })).toEqual({ label: "Remove collider vertex", edit: { points: [[2, 0], [2, 2], [0, 2]] } });
+    expect(polygon.press({ kind: "polygon", center: [0, 0], points: square.slice(0, 3) }, identity2D, "p:0", { ctrl: true })).toEqual({ refused: "A polygon collider needs at least 3 points." });
+    expect(edge.press({ kind: "edge", center: [0, 0], points: square.slice(0, 2) }, identity2D, "p:0", { ctrl: true })).toEqual({ refused: "An edge collider needs at least 2 points." });
+    expect(polygon.press(f, identity2D, "p:9", { ctrl: false })).toBeNull();
   });
 
   it("polygon and edge: read points as pairs or {x, y}, dropping malformed ones", () => {
