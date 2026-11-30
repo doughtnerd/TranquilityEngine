@@ -208,6 +208,30 @@ describe("the plugin set and an optional dependency", () => {
     expect(log).toEqual(["+runtime t.audio", "-editor t.anim", "+editor t.anim [t.audio]"]);
   });
 
+  it("a dependency whose editor half fails takes its runtime half and the integration built on it along, and the dependent activates again without it", () => {
+    const { log, set } = harness({ editor: ["t.audio"] });
+    const result = set.apply({ plugins: [plugin(anim(), ["runtime", "editor"]), plugin(audio(), ["runtime", "editor"])], host: { editor: true } });
+    expect(set.isActive("t.audio")).toBe(false);
+    expect(log.slice(0, 2)).toEqual(["+runtime t.audio", "+runtime t.anim [t.audio]"]);
+    // The runtime pass already ran with t.audio present; its rollback must not leave t.anim's runtime integration behind.
+    expect(log.slice(2)).toEqual(["-runtime t.anim", "-runtime t.audio", "+runtime t.anim []", "+editor t.anim []"]);
+    expect(result.problems).toEqual([{ plugin: "t.audio", where: "editor", message: "t.audio failed to activate: boom" }]);
+    expect(result.notices).toEqual([{ plugin: "t.anim", message: "Audio integration unavailable: t.audio failed" }]);
+  });
+
+  it("restarting after an editor failure keeps the other rules: a hard dependent is blocked, a cycle elsewhere stays refused", () => {
+    const { set } = harness({ editor: ["t.audio"] });
+    const hard = m("t.hard", { dependencies: { "t.audio": "*" } });
+    const a = m("t.a", { dependencies: { "t.b": "*" } });
+    const b = m("t.b", { dependencies: { "t.a": "*" } });
+    const both = ["runtime", "editor"] as const;
+    const result = set.apply({ plugins: [plugin(anim(), [...both]), plugin(hard, [...both]), plugin(audio(), [...both]), plugin(a), plugin(b)], host: { editor: true } });
+    expect(result.problems.find((p) => p.plugin === "(plugins)")).toBeUndefined();
+    expect(result.problems.find((p) => p.plugin === "t.hard")?.message).toBe("t.hard needs t.audio, which failed to activate");
+    expect(set.active()).toEqual(["t.anim"]);
+    expect(set.isActive("t.anim", "runtime") && set.isActive("t.anim", "editor")).toBe(true);
+  });
+
   it("a runtime half doesn't see an optional dependency that only has an editor half", () => {
     const { log, set } = harness();
     set.apply({ plugins: [plugin(anim(), ["runtime", "editor"]), plugin(audio(), ["editor"])], host: { editor: true } });

@@ -12,6 +12,25 @@ describe("semver pre-release precedence (semver.org item 11)", () => {
     }
   });
 
+  it("keeps the next release's pre-releases outside the upper bound a range derives (npm's -0)", () => {
+    expect(satisfies("2.0.0-beta", "^1.0.0")).toBe(false);
+    expect(satisfies("1.3.0-rc.1", "~1.2.3")).toBe(false);
+    expect(satisfies("0.4.0-alpha", "^0.3.0")).toBe(false);
+    expect(satisfies("0.0.4-alpha", "^0.0.3")).toBe(false);
+    expect(satisfies("2.0.0-beta", "1.x")).toBe(false);
+    expect(satisfies("1.3.0-beta", "1.2")).toBe(false);
+    expect(satisfies("2.0.0-beta", "<2")).toBe(false);
+    expect(satisfies("1.3.0-beta", "<=1.2")).toBe(false);
+    expect(satisfies("2.4.0-beta", "1.2.3 - 2.3")).toBe(false);
+    // inside the range: a pre-release of a version in it, and a pre-release lower bound
+    expect(satisfies("1.9.9", "^1.0.0")).toBe(true);
+    expect(satisfies("1.5.0-beta", "^1.0.0")).toBe(true);
+    expect(satisfies("1.2.3-beta.3", "^1.2.3-beta.2")).toBe(true);
+    // a full version is compared as written
+    expect(satisfies("2.0.0-beta", "<2.0.0")).toBe(true);
+    expect(satisfies("2.0.0-beta", "<=2.0.0")).toBe(true);
+  });
+
   it("compares numeric identifiers as numbers", () => {
     expect(cmp("1.0.0-alpha.2", "1.0.0-alpha.10")).toBe(-1);
     expect(cmp("1.0.0-alpha.10", "1.0.0-alpha.10")).toBe(0);

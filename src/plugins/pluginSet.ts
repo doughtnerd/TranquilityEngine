@@ -191,7 +191,7 @@ export function createPluginSet<R extends PluginHalf = PluginHalf, E extends Plu
       for (const half of HALVES) if (touches(half) && a[half] && (!wants(p, half) || p!.sources[half] !== a[half]!.source)) stale[half].add(name);
     }
     // An optional dependent goes with what it works with, so its integration never outlives the other plugin; step 3 activates it again.
-    for (const half of HALVES) closeOverDependents(stale[half], half, true);
+    for (const half of HALVES) closeOverDependents(stale[half], half, "all");
     for (const name of dependentsFirst()) {
       for (const half of ["editor", "runtime"] as const) if (stale[half].has(name)) deactivateHalf(name, half, report);
     }
@@ -203,42 +203,55 @@ export function createPluginSet<R extends PluginHalf = PluginHalf, E extends Plu
 
     // 3. Activate what is missing: every runtime half, then every editor half, each in dependency order (ties
     // keep the order the host listed that half in). A failure rolls back both halves of the plugin, and the
-    // plugins that need it are skipped.
+    // plugins that need it are skipped. A failure in the editor pass that rolls back runtime halves of plugins still
+    // on (an optional dependent's, whose integration goes with the failed plugin) starts the passes again, so those
+    // runtime halves activate again, before their editor halves, without it. Each restart follows a new failure.
     const failed = new Set<string>();
     const on = plugins.filter((p) => enabled.has(p.manifest.name));
-    for (const half of HALVES) {
-      if (!touches(half)) continue;
-      const listed = [...on].sort((a, b) => a.position[half] - b.position[half]);
-      for (const p of order(listed, failed, keepRuntime, report)) {
-        const name = p.manifest.name;
-        if (failed.has(name)) continue;
-        // An optional dependency that failed doesn't block: the plugin activates without it (reported at the end).
-        const blocked = depsOf(p.manifest).find((d) => failed.has(d));
-        if (blocked) {
-          failed.add(name);
-          report(name, "dependencies", `${name} needs ${blocked}, which failed to activate`);
-          rollBack(name, keepRuntime, report);
-          if (!keepRuntime) disableRuntime(p, report);
-          continue;
-        }
-        if (!wants(p, half)) continue;
-        const optional = optionalSignature(p.manifest, half);
-        const current = active.get(name)?.[half];
-        if (current && current.optional !== optional) {
-          // An optional dependency came or went since this half activated: activate it again (and what needs it) to add or drop the integration.
-          const again = new Set([name]);
-          closeOverDependents(again, half, true);
-          for (const n of dependentsFirst()) if (again.has(n)) deactivateHalf(n, half, report);
-        } else if (current) continue;
-        try {
-          activatorOf(half)!.activate(p.halves[half]!, viewOf(p.manifest, half));
-          const a = active.get(name) ?? { manifest: p.manifest };
-          a[half] = { source: p.sources[half], optional };
-          active.set(name, a);
-        } catch (err) {
-          failed.add(name);
-          report(name, half, `${name} failed to activate: ${messageOf(err)}`);
-          rollBack(name, keepRuntime, report);
+    let restart = true;
+    while (restart) {
+      restart = false;
+      /** Roll back the failed `name`; true when that took a runtime half of a plugin that hasn't failed. */
+      const fail = (name: string, half: Half): boolean => {
+        const taken = rollBack(name, keepRuntime, report);
+        return half === "editor" && [...taken].some((n) => !failed.has(n));
+      };
+      passes: for (const half of HALVES) {
+        if (!touches(half)) continue;
+        const listed = [...on].sort((a, b) => a.position[half] - b.position[half]);
+        for (const p of order(listed, failed, keepRuntime, report)) {
+          const name = p.manifest.name;
+          if (failed.has(name)) continue;
+          // An optional dependency that failed doesn't block: the plugin activates without it (reported at the end).
+          const blocked = depsOf(p.manifest).find((d) => failed.has(d));
+          if (blocked) {
+            failed.add(name);
+            report(name, "dependencies", `${name} needs ${blocked}, which failed to activate`);
+            restart = fail(name, half);
+            if (!keepRuntime) disableRuntime(p, report);
+            if (restart) break passes;
+            continue;
+          }
+          if (!wants(p, half)) continue;
+          const optional = optionalSignature(p.manifest, half);
+          const current = active.get(name)?.[half];
+          if (current && current.optional !== optional) {
+            // An optional dependency came or went since this half activated: activate it again (and what needs it) to add or drop the integration.
+            const again = new Set([name]);
+            closeOverDependents(again, half, "all");
+            for (const n of dependentsFirst()) if (again.has(n)) deactivateHalf(n, half, report);
+          } else if (current) continue;
+          try {
+            activatorOf(half)!.activate(p.halves[half]!, viewOf(p.manifest, half));
+            const a = active.get(name) ?? { manifest: p.manifest };
+            a[half] = { source: p.sources[half], optional };
+            active.set(name, a);
+          } catch (err) {
+            failed.add(name);
+            report(name, half, `${name} failed to activate: ${messageOf(err)}`);
+            restart = fail(name, half);
+            if (restart) break passes;
+          }
         }
       }
     }
@@ -293,14 +306,19 @@ export function createPluginSet<R extends PluginHalf = PluginHalf, E extends Plu
     }
   }
 
-  /** Add to `names` every active plugin whose `half` needs one of them, directly or not. */
-  function closeOverDependents(names: Set<string>, half: Half, withOptional = false): void {
+  /**
+   * Add to `names` every active plugin whose `half` needs one of them, directly or not: as a dependency, or as an
+   * optional one (`all`), or as an optional one its half activated with (`integrated`).
+   */
+  function closeOverDependents(names: Set<string>, half: Half, optional: "all" | "integrated"): void {
     let grew = names.size > 0;
     while (grew) {
       grew = false;
       for (const [name, a] of active) {
-        if (names.has(name) || !a[half]) continue;
-        if ((withOptional ? orderDepsOf(a.manifest) : depsOf(a.manifest)).some((d) => names.has(d))) (names.add(name), (grew = true));
+        const h = a[half];
+        if (names.has(name) || !h) continue;
+        const needs = optional === "all" ? orderDepsOf(a.manifest) : [...depsOf(a.manifest), ...h.optional.split(",")];
+        if (needs.some((d) => names.has(d))) (names.add(name), (grew = true));
       }
     }
   }
@@ -317,14 +335,24 @@ export function createPluginSet<R extends PluginHalf = PluginHalf, E extends Plu
     }
   }
 
-  /** Both halves of `name` (the editor half only with `keepRuntime`), and the same halves of active plugins that need it. */
-  function rollBack(name: string, keepRuntime: boolean, report: Report): void {
+  /**
+   * Both halves of `name` (the editor half only with `keepRuntime`), and the same halves of active plugins that need
+   * it, optionally too (an integration never outlives the plugin it works with). Returns the plugins whose runtime
+   * half this deactivated.
+   */
+  function rollBack(name: string, keepRuntime: boolean, report: Report): Set<string> {
+    const taken = new Set<string>();
     for (const half of ["editor", "runtime"] as const) {
       if (half === "runtime" && keepRuntime) continue;
       const names = new Set([name]);
-      closeOverDependents(names, half);
-      for (const n of dependentsFirst()) if (names.has(n)) deactivateHalf(n, half, report);
+      closeOverDependents(names, half, "integrated");
+      for (const n of dependentsFirst()) {
+        if (!names.has(n) || !active.get(n)?.[half]) continue;
+        deactivateHalf(n, half, report);
+        if (half === "runtime") taken.add(n);
+      }
     }
+    return taken;
   }
 
   function disableRuntime(p: Merged, report: Report): void {
@@ -365,7 +393,8 @@ export function createPluginSet<R extends PluginHalf = PluginHalf, E extends Plu
           rollBack(p.manifest.name, keepRuntime, report);
         }
       }
-      return orderPlugins(ok);
+      // A plugin that needs one that failed is still ordered: the activation loop skips it as blocked.
+      return orderPlugins(ok, failed);
     }
   }
 
