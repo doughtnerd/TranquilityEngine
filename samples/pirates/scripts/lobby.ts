@@ -9,11 +9,14 @@
 //   (`Match.current.end`): the players are back in their room, which shows the results.
 // - The match client World loads the arena the server names and puts the captains' names and
 //   "back to the harbour in…" on the HUD, and gives the HUD's "Leave the match?" dialog its Leave
-//   (`Lobby.leaveMatch()`).
+//   (`Lobby.leaveMatch()`). It loads behind the menu, held (ADR 0547): once it's ready the lobby
+//   activates it and it takes the screen, and from its first playing frame it tells the server
+//   `ClientReady`. The match World keeps the match waiting until every player's client is ready, or
+//   for `READY_WAIT_SECONDS` at most; bots are always ready.
 import { Connection, ConnectionState, GameObject, Lobby, Match, SceneManager, defineRpc, defineSystem, str, u8, type MatchInfo } from "myco";
 import { DEFAULT_SHIPS, MATCH_SECONDS, Phase, game, myShip, ships } from "./data";
 import { Hud, setCaptainNames } from "./behaviors/Hud";
-import { onMatchOver, setMatchLength, type MatchResult } from "./rules";
+import { onMatchOver, setMatchLength, setMatchStartGate, type MatchResult } from "./rules";
 import { setPlayerTeam, setShipCount } from "./systems";
 
 /** The arenas a room can choose (the lobby's `arena` setting), by key. */
@@ -61,6 +64,11 @@ export function lengthOf(settings: Readonly<Record<string, string>> | null | und
 export const ArenaChosen = defineRpc("pirates.Arena", { scene: str });
 /** Server to client: a captain's name, by team. */
 export const CaptainNamed = defineRpc("pirates.Captain", { team: u8, name: str });
+/** Client to server: the match client World is on screen and playing (its first playing frame, after activation). */
+export const ClientReady = defineRpc("pirates.ClientReady", {});
+
+/** Seconds a lobby match waits for its players' clients to be ready before it starts without them. */
+export const READY_WAIT_SECONDS = 20;
 
 /** A ship's captain in a match: the player in that slot, or the bot's name. */
 function captainName(match: MatchInfo, team: number, bot: boolean): string {
@@ -106,12 +114,27 @@ defineSystem({
 
 interface ServerMatch {
   loading: boolean;
+  /** Connections whose client said `ClientReady`. */
+  ready: Set<number>;
+  /** Seconds since the match World's first frame, for `READY_WAIT_SECONDS`. */
+  waited: number;
   /** Connections told the arena and the names. */
   told: Set<number>;
   /** The names last sent, to send again only when they change. */
   names: string;
 }
 const serverMatches = new WeakMap<object, ServerMatch>();
+
+// A lobby's match starts once every human player's client is ready (bots always are), or after READY_WAIT_SECONDS;
+// a player whose client isn't ready by then joins the match under way.
+setMatchStartGate((world) => {
+  const match = Match.current;
+  if (!match) return true;
+  const st = serverMatches.get(world);
+  if (!st) return false;
+  if (st.waited >= READY_WAIT_SECONDS) return true;
+  return match.players.every((p) => p.bot || (p.connectionId > 0 && st.ready.has(p.connectionId)));
+});
 
 /**
  * A match World's setup and ending: loads the room's arena, names bots, tells clients the arena
@@ -127,7 +150,12 @@ defineSystem({
     const match = Match.current;
     if (!match || match.ended) return;
     let st = serverMatches.get(ctx.world);
-    if (!st) serverMatches.set(ctx.world, (st = { loading: false, told: new Set(), names: "" }));
+    if (!st) serverMatches.set(ctx.world, (st = { loading: false, told: new Set(), names: "", ready: new Set(), waited: 0 }));
+    st.waited += ctx.dt;
+    for (const m of ClientReady.read()) {
+      const c = m.connection.getData(Connection) as { id: number } | null;
+      if (c) st.ready.add(c.id);
+    }
     const arena = arenaOf(match.settings);
     if (!st.loading) {
       st.loading = true;
@@ -171,6 +199,10 @@ export function forgetLeftMatch(): void {
 interface ClientMatch {
   scene: string;
   names: Map<number, string>;
+  /** The arena has swapped in: the next frame this system runs is the World's first playing one (it's held until activated). */
+  loaded: boolean;
+  /** `ClientReady` went to the server. */
+  readySent: boolean;
 }
 const clientMatches = new WeakMap<object, ClientMatch>();
 /** Captains' names by the HUD they're shown on (one HUD per client World). */
@@ -187,12 +219,24 @@ defineSystem({
   worlds: ["match-client"],
   run(_rows, ctx) {
     let st = clientMatches.get(ctx.world);
-    if (!st) clientMatches.set(ctx.world, (st = { scene: "", names: new Map() }));
+    if (!st) clientMatches.set(ctx.world, (st = { scene: "", names: new Map(), loaded: false, readySent: false }));
+    // Once, from the first playing frame after the arena swapped in: the World was held until the lobby
+    // activated it, so this is after activation, with the match on screen (ADR 0547).
+    if (st.loaded && !st.readySent) {
+      st.readySent = true;
+      ClientReady.send({}, "server");
+    }
     for (const m of ArenaChosen.read()) {
       const arena = ARENAS.find((a) => a.scene === m.scene);
       if (!arena || st.scene === arena.scene) continue;
       st.scene = arena.scene;
-      SceneManager.load(arena.scene).catch((err: Error) => console.error(`[pirates] The match couldn't load ${arena.scene}: ${err.message}`));
+      const match = st;
+      SceneManager.load(arena.scene)
+        .then(() => void (match.loaded = true))
+        .catch((err: Error) => {
+          if (err.name === "WorldUnloadedError" || err.name === "AbortError") return; // left the match while it loaded
+          console.error(`[pirates] The match couldn't load ${arena.scene}: ${err.message}`);
+        });
     }
     for (const m of CaptainNamed.read()) st.names.set(m.team, m.name);
 

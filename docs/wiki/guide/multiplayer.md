@@ -464,7 +464,7 @@ if (Lobby.error) showError(Lobby.error);
 - `Lobby.state`: `"offline"`, `"connecting"`, `"lobby"`, `"room"`, `"starting"` (counting down) or `"match"`. `Lobby.error` is the last refusal or disconnect reason.
 - `Lobby.rooms` (public rooms: code, name, member count, state, settings), `Lobby.room` (members, ready flags, `hostSlot`, settings, `countdown` in whole seconds, the last match's `results`), `Lobby.me` (slot, host, name).
 - Actions: `quickMatch(settings?)`, `createRoom({ name, public, settings })`, `joinRoom(code)`, `leaveRoom()`, `setReady(ready)`, `setSetting(key, value)`, `kick(slot)` and `start()` (the last three host only). A refused action sets `Lobby.error`.
-- In a match, `Lobby.matchWorld` is the match client World (named `Match <id> Client`) and `Lobby.leaveMatch()` leaves it. While it plays, the page's other Worlds that render are paused, not destroyed, and resume when it ends.
+- In a match, `Lobby.matchWorld` is the match client World (named `Match <id> Client`) and `Lobby.leaveMatch()` leaves it. It loads behind the menu: its first scene swaps in held, gets ready on a hidden surface, and only then is it activated and given the screen, so the menu keeps playing meanwhile and can draw a loading bar from `Lobby.matchLoading` (`progress` 0..1 and `phase`, null once the match is on screen). While it plays, the page's other Worlds that render are paused, not destroyed, and resume when it ends. Because the match World doesn't step while held, send any "I'm ready" message from its first playing frame.
 - `Lobby.disconnect()`.
 
 ### The match World

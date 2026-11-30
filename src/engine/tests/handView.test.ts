@@ -39,6 +39,7 @@ vi.mock("../render/babylon/BabylonSurface", async (importOriginal) => {
 
 const { Engine } = await import("../boot/Engine");
 const { Input } = await import("../input/Input");
+const { Assets } = await import("../scene/Assets");
 
 type EngineInstance = import("../boot/Engine").Engine;
 const engines: EngineInstance[] = [];
@@ -56,6 +57,7 @@ async function create(headless = false) {
     headless,
     container: headless ? undefined : ({} as HTMLElement),
     bootstrap: { worlds: [{ name: "Menu" }, { name: "Lobby", tags: ["server"] }] },
+    assets: Assets.fromObject({ "scenes/empty.scene.json": { format: "myco.scene@1", nodes: [] } }),
   });
   engines.push(engine);
   return engine;
@@ -121,5 +123,72 @@ describe("Engine._handView", () => {
     engine.dispose();
     engines.splice(0);
     expect(surfaces.every((s) => s.disposed)).toBe(true);
+  });
+});
+
+// ADR 0547: a lobby's match World loads behind the menu on a hidden surface the size of the main view,
+// drawn each frame, and `_handView` later shows that same surface.
+describe("Engine._prepareView", () => {
+  type Canvas = { style: Record<string, string>; tabIndex?: number };
+  const canvasOf = (s: FakeSurface) => s.canvas as unknown as Canvas;
+  const views = (engine: EngineInstance) => Object.fromEntries(engine._viewStates().map((s) => [s.name, s]));
+
+  it("gives a World a hidden surface in the container that it draws to each frame, held or playing, and _handView shows it", async () => {
+    const engine = await create();
+    const [menuSurface] = surfaces;
+    const match = engine.createWorld({ name: "Match", tags: ["client"], start: "held" });
+    engine._prepareView("Match");
+    expect(surfaces).toHaveLength(2);
+    const hidden = surfaces[1];
+    expect(canvasOf(hidden).style).toMatchObject({ visibility: "hidden", pointerEvents: "none" });
+    expect(views(engine).Match).toMatchObject({ mainView: false, extraView: true, hiddenView: true, takesInput: false });
+    expect(views(engine).Menu).toMatchObject({ mainView: true, takesInput: true });
+    // Focusing it (a click in the editor's Worlds strip) doesn't give a hidden canvas the input.
+    engine._focusInput("Match");
+    expect(views(engine).Match.takesInput).toBe(false);
+    expect(() => engine._attachView("Match", {} as HTMLElement)).toThrow(/hidden view/);
+
+    engine.step(1 / 60); // playing until its first scene swaps in: a stepped frame
+    expect(hidden.drew).toEqual(["Match"]);
+    expect(menuSurface.drew).toEqual(["Menu"]);
+    await match.load("scenes/empty.scene.json");
+    expect(match.state).toBe("held");
+    engine.step(1 / 60); // held: an idle frame, drawn to the hidden surface
+    expect(hidden.drew).toEqual(["Match", "Match"]);
+    expect(menuSurface.drew).toEqual(["Menu", "Menu"]);
+
+    engine._handView("Match");
+    expect(surfaces).toHaveLength(2); // no new surface: the hidden one is shown
+    expect(canvasOf(hidden).style).toMatchObject({ visibility: "", pointerEvents: "", display: "block" });
+    expect(canvasOf(menuSurface).style.display).toBe("none");
+    expect(views(engine).Match).toMatchObject({ mainView: true, extraView: false, hiddenView: false, takesInput: true });
+    expect(hidden.disposed).toBe(false);
+  });
+
+  it("goes with its World, and with the Engine; a World can't prepare the view it has", async () => {
+    const engine = await create();
+    const match = engine.createWorld({ name: "Match", tags: ["client"] });
+    engine.createWorld({ name: "Other", tags: ["client"] });
+    expect(() => engine._prepareView("Menu")).toThrow(/main view already/);
+    expect(() => engine._prepareView("Lobby")).toThrow(/doesn't render/);
+    engine._prepareView("Match");
+    engine._prepareView("Other");
+    const [, matchSurface, otherSurface] = surfaces;
+    match.destroy();
+    expect(matchSurface.disposed).toBe(true);
+    expect(views(engine).Menu).toMatchObject({ mainView: true, takesInput: true });
+    engine.dispose();
+    engines.splice(0);
+    expect(otherSurface.disposed).toBe(true);
+  });
+
+  it("headless, marks the World hidden without a surface", async () => {
+    const engine = await create(true);
+    engine.createWorld({ name: "Match", tags: ["client"] });
+    engine._prepareView("Match");
+    expect(surfaces).toHaveLength(0);
+    expect(views(engine).Match).toMatchObject({ hiddenView: true, mainView: false });
+    engine._handView("Match");
+    expect(views(engine).Match).toMatchObject({ hiddenView: false, mainView: true, takesInput: true });
   });
 });

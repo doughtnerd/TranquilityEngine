@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import "../../server/websocketServer"; // the Node "websocket" transport, which can listen
-import { Engine, Lobby, Match, defineSystem, type BootstrapConfig, type LobbyOptions, type MatchInfo } from "../index";
+import { Assets, Engine, Lobby, Match, defineSystem, type BootstrapConfig, type LobbyOptions, type MatchInfo, type WorldState } from "../index";
 import { World } from "../core/World";
 import { lobbyServerOf } from "../net/lobby/server";
 import { _matchOf } from "../net/lobby/match";
@@ -34,19 +34,23 @@ const LOBBY: LobbyOptions = {
   quickMatchWait: 2,
 };
 
-function bootstrap(lobby: Partial<LobbyOptions> = {}): BootstrapConfig {
+/** The match client World's scene: it loads behind the menu, held, and takes the screen once ready (ADR 0547). */
+const ARENA = "scenes/arena.scene.json";
+const FILES = { [ARENA]: { format: "myco.scene@1", nodes: [] } };
+
+function bootstrap(lobby: Partial<LobbyOptions> = {}, clientScenes: string[] = [ARENA]): BootstrapConfig {
   return {
     worlds: [{ name: "Menu" }],
     templates: {
       Lobby: { tags: ["server", "lobby"], lobby: { ...LOBBY, ...lobby } },
       Match: { tags: ["server", "test-match"] },
-      MatchClient: { tags: ["client", "test-match"] },
+      MatchClient: { tags: ["client", "test-match"], scenes: clientScenes },
     },
   };
 }
 
 async function create(config: BootstrapConfig): Promise<Engine> {
-  const engine = await Engine.create({ headless: true, bootstrap: config });
+  const engine = await Engine.create({ headless: true, bootstrap: config, assets: Assets.fromObject(FILES) });
   engines.push(engine);
   return engine;
 }
@@ -76,7 +80,7 @@ async function page(): Promise<Page> {
   const myco = await import("../index");
   const { World: PageWorld } = await import("../core/World");
   const session = await import("../net/session");
-  const engine = await myco.Engine.create({ headless: true, bootstrap: bootstrap() });
+  const engine = await myco.Engine.create({ headless: true, bootstrap: bootstrap(), assets: myco.Assets.fromObject(FILES) });
   const p: Page = {
     engine: engine as unknown as Engine,
     Lobby: myco.Lobby as unknown as typeof Lobby,
@@ -191,6 +195,8 @@ describe("lobby with several players, each in a page of their own (ADR 0067, 006
     expect(a.room!.state).toBe("countdown");
     expect(a.room!.countdown).toBe(1); // 0.5 s, in whole seconds rounded up
     await netUntil(host, () => a.state === "match" && b.state === "match", "the match");
+    // Each match client World loads its scene behind the menu, then takes the screen (ADR 0547).
+    await netUntil(host, () => [anne, bart].every((p) => p.Lobby.matchLoading === null && p.engine.findWorld("Menu")!.paused), "both match Worlds on screen");
     const server = host.findWorld("Match 1")!;
     expect(server.tags).toEqual(["server", "test-match"]);
     expect(server.addresses()).toEqual([expect.stringMatching(/\/match\/1$/)]);
@@ -439,5 +445,80 @@ describe("lobby over loopback (ADR 0068)", () => {
     await stepUntil([engine], () => a.state === "lobby", "lobby");
     expect(engine.findWorld("Lobby Client")!.tags).toEqual(["lobby-client"]);
     expect(ran).not.toContain("Lobby Client");
+  });
+});
+
+// ADR 0547 §2: the match client World loads behind the menu, held, and takes the screen once it plays.
+describe("a match World loads behind the screen it will replace (ADR 0547)", () => {
+  /** A local room started with a client template that names no scene, so the test loads it when it chooses. */
+  async function startMatch() {
+    const engine = await create(bootstrap({}, []));
+    const a = playLocal(engine, "Anne");
+    await stepUntil([engine], () => a.state === "lobby", "lobby");
+    a.createRoom();
+    await stepUntil([engine], () => a.state === "room", "room");
+    a.setReady(true);
+    await stepUntil([engine], () => a.state === "match", "match");
+    const menu = engine.findWorld("Menu")!;
+    const client = a.matchWorld!;
+    const view = (name: string) => engine._viewStates().find((v) => v.name === name)!;
+    return { engine, a, menu, client, view };
+  }
+
+  it("holds the match World hidden while it loads, reports matchLoading, activates it when ready, then hands it the view and pauses the menu", async () => {
+    const { engine, a, menu, client, view } = await startMatch();
+    const pause = vi.spyOn(menu, "pause");
+    // Until its scene swaps in it plays (it has to hear which scene to load), hidden, with the menu on screen and playing.
+    expect(client.state).toBe("playing");
+    expect(client.holdPending).toBe(true);
+    expect(view(client.name)).toMatchObject({ mainView: false, hiddenView: true, takesInput: false });
+    expect(view("Menu")).toMatchObject({ mainView: true, takesInput: true, viewHanded: false });
+    expect(a.matchLoading).toEqual({ progress: 0, phase: "assets", done: 0, total: 0 });
+    engine.step(1 / 60);
+    expect(menu.state).toBe("playing");
+
+    // What the menu and the view were at each of the match World's changes.
+    const seen: { state: WorldState; menu: WorldState; handed: boolean; loading: number | null }[] = [];
+    client.onChange((c) => void seen.push({ state: c.state, menu: menu.state, handed: !!view("Menu")?.viewHanded, loading: a.matchLoading?.progress ?? null }));
+    await client.load(ARENA);
+    await stepUntil([engine], () => menu.state === "paused", "the hand-over");
+    // Its `loading` flag changes while it still plays before the swap; then it's held, activates and plays.
+    const held = seen.findIndex((s) => s.state === "held");
+    for (const s of seen.slice(0, held)) expect(s).toMatchObject({ state: "playing", menu: "playing", handed: false });
+    const states = seen.slice(held).map((s) => s.state).filter((s, i, all) => s !== all[i - 1]);
+    expect(states).toEqual(["held", "activating", "playing"]);
+    for (const s of seen.slice(held).filter((x) => x.state !== "playing")) expect(s).toMatchObject({ menu: "playing", handed: false, loading: 1 });
+    // The view changed hands in the same listener that saw it playing: before the next frame.
+    expect(seen.slice(held).find((s) => s.state === "playing")).toMatchObject({ handed: true, loading: null });
+    expect(pause).toHaveBeenCalledWith({ audioFadeMs: 300 });
+    expect(view(client.name)).toMatchObject({ mainView: true, hiddenView: false, takesInput: true });
+    expect(view("Menu")).toMatchObject({ mainView: false, viewHanded: true });
+    expect(a.matchLoading).toBeNull();
+
+    a.leaveMatch();
+    expect(menu.state).toBe("playing");
+    expect(view("Menu")).toMatchObject({ mainView: true, viewHanded: false });
+  });
+
+  it("leaving mid-load unloads the match World, quietly, and leaves the menu as it was", async () => {
+    const errors: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => void errors.push(args.map(String).join(" ")));
+    vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => void errors.push(args.map(String).join(" ")));
+    const { engine, a, menu, client, view } = await startMatch();
+    const pause = vi.spyOn(menu, "pause");
+    const load = client.load(ARENA);
+    const ready = client.whenReady();
+    a.leaveMatch();
+    await expect(load).rejects.toMatchObject({ name: "WorldUnloadedError" });
+    await expect(ready).rejects.toMatchObject({ name: "WorldUnloadedError" });
+    expect(client.alive).toBe(false);
+    expect(a.matchWorld).toBeNull();
+    expect(a.matchLoading).toBeNull();
+    expect(a.state).toBe("room");
+    await stepUntil([engine], () => engine.findWorld(client.name) === null, "the match World gone");
+    expect(pause).not.toHaveBeenCalled();
+    expect(menu.state).toBe("playing");
+    expect(view("Menu")).toMatchObject({ mainView: true, takesInput: true, viewHanded: false });
+    expect(errors).toEqual([]);
   });
 });
