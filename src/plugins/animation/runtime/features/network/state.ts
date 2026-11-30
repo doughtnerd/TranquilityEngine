@@ -47,9 +47,15 @@ export interface SlotTrack {
   readonly remote: boolean;
 }
 
-/** @internal One Animator's network state. */
+/**
+ * @internal One Animator's network state, for its current core instance: a new instance (re-enabled, or rebound to a
+ * Skeleton that appeared) starts from the graph's defaults with no plays, so what was tracked or applied for the earlier
+ * one is dropped (`current`) and the replicated state is applied again, as for a late join.
+ */
 export interface NetAnimator {
   readonly rt: AnimatorRuntime;
+  /** The core instance this state is for (0: none yet, e.g. a graph still loading, whose queued plays are kept). */
+  instance: number;
   /** The latest play per slot (by slot name). */
   readonly slots: Map<string, SlotTrack>;
   // ---- server
@@ -80,12 +86,42 @@ export interface NetAnimator {
 
 const animators = new WeakMap<AnimatorRuntime, NetAnimator>();
 
+/** Drops what `na` tracked or applied for an earlier instance (see `NetAnimator`). */
+function forgetInstance(na: NetAnimator): void {
+  na.slots.clear();
+  na.links.clear();
+  na.states.clear();
+  na.paramKey = "";
+  na.paramTick = 0;
+  na.seen.states = na.seen.params = na.seen.slots = na.seen.links = "";
+  na.remoteStates = [];
+  na.remoteSlots = [];
+  na.remoteLinks = [];
+  na.pendingParams.length = 0;
+  na.appliedParams.clear();
+  na.appliedLinks.clear();
+  na.mismatch.clear();
+  na.started.clear();
+  na.stopped.clear();
+}
+
+/** `rt`'s network state if it has one, for its current instance (see `NetAnimator`). */
+function current(rt: AnimatorRuntime): NetAnimator | undefined {
+  const na = animators.get(rt);
+  if (na && na.instance !== rt.instance) {
+    if (na.instance !== 0) forgetInstance(na);
+    na.instance = rt.instance;
+  }
+  return na;
+}
+
 /** @internal `rt`'s network state (made on first use). */
 export function netAnimator(rt: AnimatorRuntime): NetAnimator {
-  let na = animators.get(rt);
+  let na = current(rt);
   if (!na) {
     na = {
       rt,
+      instance: rt.instance,
       slots: new Map(),
       links: new Map(),
       states: new Map(),
@@ -109,7 +145,7 @@ export function netAnimator(rt: AnimatorRuntime): NetAnimator {
 
 /** @internal `rt`'s network state if it has one. */
 export function existingNetAnimator(rt: AnimatorRuntime): NetAnimator | null {
-  return animators.get(rt) ?? null;
+  return current(rt) ?? null;
 }
 
 /** @internal A replicated slot play's identity. */
@@ -179,7 +215,7 @@ export function admitSlotPlay(animator: Animator, slot: string, clip: string, ex
   const tick = session.simulatedTick;
   if (roleOf(rt, session) !== "predicted") return { tick, offset: 0 };
   // The owner's prediction: a re-simulated tick asks again for what it already played.
-  const known = animators.get(rt)?.slots.get(slot);
+  const known = current(rt)?.slots.get(slot);
   if (known && known.clip === clip && known.tick === tick) return known.play?.promise ?? Promise.resolve(FINISHED);
   // Played for a tick before the present one (re-simulation after a correction): it starts that much in.
   const late = Math.max(0, session.time.serverTick - tick) * rt.world.time.fixedDeltaTime * speed;
@@ -223,7 +259,7 @@ export function slotPlayStarted(animator: Animator, play: SlotPlayRecord): void 
   if (applying) return;
   const rt = animatorRuntime(animator);
   const session = rt ? sessionOf(rt.world) : null;
-  const track = rt ? animators.get(rt)?.slots.get(play.slot) : undefined;
+  const track = rt ? current(rt)?.slots.get(play.slot) : undefined;
   if (!rt || !session?.isServer || track?.play !== play || replicatedOf(rt)?.mode === "predicted") return;
   track.tick = session.simulatedTick;
 }
@@ -235,7 +271,7 @@ export function slotPlayStarted(animator: Animator, play: SlotPlayRecord): void 
 export function slotStopped(animator: Animator, slot: string | null, fade: number): void {
   const rt = animatorRuntime(animator);
   const session = rt ? sessionOf(rt.world) : null;
-  const na = rt ? animators.get(rt) : undefined;
+  const na = rt ? current(rt) : undefined;
   if (!rt || !session || !na) return;
   const role = roleOf(rt, session);
   if (role !== "server" && role !== "predicted") return;
