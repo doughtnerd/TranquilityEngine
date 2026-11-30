@@ -4,7 +4,7 @@
  * type-checked against the parameters: float and int parameters compare numbers, bool parameters `==`/`!=` a boolean;
  * vectors, quaternions and nodes don't compare.
  */
-import { CMP_OPS, GRAPH_LIMITS, STATE_OPERANDS, type Condition } from "../animGraph";
+import { CMP_OPS, GRAPH_LIMITS, isGraphInt, STATE_OPERANDS, type Condition } from "../animGraph";
 import { f32Bits } from "../binaryWriter";
 import { finiteF32, isNum, type CompileContext, type ParameterTable } from "./context";
 
@@ -74,8 +74,8 @@ export class ConditionPrograms {
         return true;
       }
       if (type === "int") {
-        if (!Number.isInteger(c.value) || Math.abs(c.value as number) > 0x7fffffff) return fail(`${at}.value`, `"${c.param}" is an int parameter; compare it with a whole number.`);
-        out.push({ code: 2, op, src: 0, operand: p, value: (c.value as number) >>> 0, path: at });
+        if (!isGraphInt(c.value)) return fail(`${at}.value`, `"${c.param}" is an int parameter; compare it with a whole number.`);
+        out.push({ code: 2, op, src: 0, operand: p, value: c.value >>> 0, path: at });
         return true;
       }
       if (type !== "float") return fail(`${at}.param`, `"${c.param}" is a ${type} parameter, which isn't comparable.`);
