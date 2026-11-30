@@ -7,9 +7,8 @@ import { docVersion } from "../../../../editor/state";
 import { BakeDialog } from "./BakeDialog";
 import { GeneratorEditor } from "./GeneratorEditor";
 import { GeneratorLibrary } from "./GeneratorLibrary";
-import { libraryGenerators } from "./generatorEntries";
 import {
-  addGeneratorToOpen, auditionState, bake, bakeDefaults, bakeState, baking, editGenerator, followLiveEdits, followPreview, gate, generatorBody, generatorDoc, generatorTarget, generatorTitle, installGeneratorKeys,
+  addGeneratorToOpen, auditionState, libraryGeneratorRows, bake, bakeDefaults, bakeState, baking, editGenerator, followLiveEdits, followPreview, gate, generatorBody, generatorDoc, generatorTarget, generatorTitle, installGeneratorKeys,
   newEmbeddedGenerator, newGenerator, libraryAddTarget, openGeneratorFile, openLocks, pressGate, preview, previewBusy, previewError, releaseGate, toggleGeneratorLock,
 } from "./generatorScreen";
 
@@ -56,9 +55,8 @@ export function GeneratorPanel() {
 
 /** The Library's generators section, searched with the Library's `query`. */
 export function GeneratorLibraryPanel(props: { readonly query: string }) {
-  void docVersion.value;
   const project = audioProject.value;
-  const rows = libraryGenerators(project?.files ?? [], props.query, (p) => project?.assets.get(p));
+  const rows = libraryGeneratorRows(props.query);
   const t = generatorTarget.value;
   const addTo = libraryAddTarget.value;
   return (

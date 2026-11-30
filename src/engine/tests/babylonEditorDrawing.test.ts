@@ -322,6 +322,22 @@ describe("Babylon editor viewport drawing (ADR 0075 stage 8, 0128)", () => {
     expect(halfWidth()).toBeCloseTo(800 / 600);
   });
 
+  it("draws a pixel-perfect camera's frustum at the size its whole-number zoom shows on the display (ADR 0567)", () => {
+    const halfHeight = () => {
+      const p = (shown("myco.editor.cameraWires")[0] as Mesh).getVerticesData(VertexBuffer.PositionKind)!;
+      let h = 0;
+      for (let i = 0; i < indices("myco.editor.cameraWires"); i++) h = Math.max(h, Math.abs(p[i * 3 + 1]));
+      return h;
+    };
+    // Wanting half-height 2 at 100 px per unit on the 600 px display: zoom 1 shows 600 / 200 = 3 units up and down.
+    const cam = editNode("pp", [0, 0, 5]).addBehavior(Camera, { projection: "orthographic", orthographicSize: 2, pixelPerfect: true });
+    step();
+    expect(halfHeight()).toBeCloseTo(3);
+    cam.pixelPerfect = false;
+    step();
+    expect(halfHeight()).toBeCloseTo(2);
+  });
+
   it("draws a selected camera's frustum in the selection colour", () => {
     const c = editNode("cam", [0, 0, 5]);
     c.addBehavior(Camera);
