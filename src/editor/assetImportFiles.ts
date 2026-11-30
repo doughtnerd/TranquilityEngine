@@ -13,6 +13,7 @@ import { numberedName } from "./freePath";
 import { errorStatus } from "./messages";
 import { isScriptPath, isTextAsset, joinPath } from "./projectPaths";
 import type { EditorProject } from "./projects";
+import { changesProjectCode } from "./projectCodeChanges";
 import { reloadScripts } from "./session";
 import { docVersion, scriptsVersion, status } from "./state";
 
@@ -144,7 +145,6 @@ export async function importFiles(project: EditorProject, folder: string, incomi
   const fs = project.fileSystem, root = project.root;
   const taken = async (p: string) => known.has(p.toLowerCase()) || (!!fs && !!root && (await fs.exists(joinPath(root, p)).catch(() => false)));
   const plan = await planImport(taken, folder, valid);
-  let scripts = false;
   for (const [i, f] of valid.entries()) {
     const to = plan[i]!;
     try {
@@ -152,7 +152,6 @@ export async function importFiles(project: EditorProject, folder: string, incomi
       const bytes = await f.read();
       if (isScriptPath(to)) {
         await project.writeScript(to, decoder.decode(bytes));
-        scripts = true;
       } else if (isTextAsset(to)) {
         try {
           await project.writeFile(to, decoder.decode(bytes));
@@ -167,7 +166,7 @@ export async function importFiles(project: EditorProject, folder: string, incomi
   }
   docVersion.value++;
   scriptsVersion.value++;
-  if (scripts) await reloadScripts();
+  if (changesProjectCode(project, result.imported)) await reloadScripts();
   const n = result.imported.filter((p) => !isSidecarPath(p)).length;
   if (result.failed.length > 0) {
     const first = result.failed[0];

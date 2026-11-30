@@ -199,6 +199,11 @@ describe("compiling a script", () => {
     expect(resolveScript("scripts/Spin.ts", "./util.js", paths)).toBe("scripts/util.ts");
     expect(resolveScript("scripts/Spin.ts", "./ai", paths)).toBe("scripts/ai/index.ts");
     expect(resolveScript("scripts/ai/Enemy.ts", "../util.ts", paths)).toBe("scripts/util.ts");
+    // A folder by its index, however it's written (as the Code panel's checker resolves them).
+    expect(resolveScript("scripts/Spin.ts", "./ai/", paths)).toBe("scripts/ai/index.ts");
+    expect(resolveScript("scripts/ai/Enemy.ts", ".", paths)).toBe("scripts/ai/index.ts");
+    expect(resolveScript("scripts/ai/deep/Boss.ts", "..", paths)).toBe("scripts/ai/index.ts");
+    expect(resolveScript("scripts/Spin.ts", "./util/", paths)).toBeNull(); // a folder, not util.ts
     expect(resolveScript("scripts/Spin.ts", "./nope", paths)).toBeNull();
     expect(resolveScript("scripts/Spin.ts", "lodash", paths)).toBeNull();
   });

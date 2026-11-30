@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Engine, GameObject, Input } from "../engine";
+import { Assets, Engine, GameObject, Input } from "../engine";
 import { SpriteRenderer } from "../engine/render/components";
 import { deleteAssets, whyNotDeletable } from "./assetDelete";
 import { DEFAULT_CONTEXT_PATH } from "../engine/input/contexts";
@@ -9,6 +9,7 @@ import { askBeforeDeletingAssets } from "./preferences";
 import { openSceneFile } from "./project";
 import { editorSettings, joinPath, openFolderProject, useProjectAssets, type EditorProject } from "./projects";
 import { replaceScripts } from "./scriptLoader";
+import { reloadScripts } from "./session";
 import { currentProject, openScene, sceneCamera, status } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder, useCoreAssetKinds } from "./testing";
 
@@ -137,6 +138,24 @@ describe("deleting several", () => {
     expect(onDisk("images/PipeUp.png")).toBeUndefined();
     expect(onDisk("prefabs/music.prefab.json")).not.toContain("town.mp3");
     expect(status.value?.text).toMatch(/^Deleted 2 items\. Removed references from /);
+  });
+});
+
+describe("project code (ADR 0605)", () => {
+  // A Svelte component compiles with the scripts and is its file's asset value (ADR 0423): what a UIView mounts.
+  const compiled = (path: string) => Assets.has(path) && typeof Assets.get(path) !== "string";
+
+  it("reloads after moving or deleting a Svelte component, so it serves from its new path and not its old one", { timeout: 60_000 }, async () => {
+    await project.writeFile("ui/Hud.svelte", "<p>hi</p>\n");
+    await reloadScripts();
+    expect(compiled("ui/Hud.svelte")).toBe(true);
+
+    expect(await moveAssets([["ui/Hud.svelte", "ui/hud/Hud.svelte"]])).toBe(true);
+    expect(compiled("ui/hud/Hud.svelte")).toBe(true);
+    expect(Assets.has("ui/Hud.svelte")).toBe(false);
+
+    expect(await deleteAssets(["ui/hud/Hud.svelte"])).toBe(true);
+    expect(Assets.has("ui/hud/Hud.svelte")).toBe(false);
   });
 });
 

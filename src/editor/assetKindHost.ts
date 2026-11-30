@@ -11,7 +11,6 @@ import { freePath } from "./freePath";
 import { showPanel } from "./layout/store";
 import type { EditorProject } from "./projects";
 import { readOnlyMessage } from "./readOnly";
-import { isUISourcePath } from "../projectCode/uiModules";
 
 import { assetKinds } from "./contributions";
 import { messages } from "./messageSurface";
@@ -53,7 +52,7 @@ export async function createProjectFile(options: CreateFileOptions): Promise<str
   docVersion.value++;
   messages.info(options.created ? options.created(path) : `Created ${fileName(path)}.`);
   // UI code (ADR 0423) compiles with the scripts: a new component loads (and a UIView's field can take it) once they reload.
-  if (isUISourcePath(path)) await (await import("./session")).reloadScripts();
+  if ((await import("./projectCodeChanges")).changesProjectCode(p, [path])) await (await import("./session")).reloadScripts();
   return path;
 }
 
