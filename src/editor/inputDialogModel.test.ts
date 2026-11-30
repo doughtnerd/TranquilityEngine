@@ -103,6 +103,27 @@ describe("where actions are mapped", () => {
     expect(changes.find((c) => c.path === "input/vehicle.input.json")!.spec.mappings[0].triggers).toEqual([{ chord: { action: "game.Player:hop" } }]);
   });
 
+  it("qualifies a bare reference renamed to a name another set has, so it keeps naming the same action", () => {
+    const two: InputActionSetInfo[] = [
+      { id: "game.A", source: "asset", actions: [{ name: "fire", kind: "button" }] },
+      { id: "game.B", source: "asset", actions: [{ name: "jump", kind: "button" }] },
+    ];
+    const ctx = contextEntries([{ path: "input/x.input.json", spec: { name: "x", mappings: [{ action: "jump", control: "<Keyboard>/space" }] } }]);
+    const [change] = renameInContexts(ctx, { set: "game.B", name: "jump" }, "fire", two);
+    expect(change.spec.mappings[0].action).toBe("game.B:fire"); // a bare "fire" would be game.A's
+  });
+
+  it("reads a chord's bare action in the mapping's own set, as the evaluator does", () => {
+    const two: InputActionSetInfo[] = [
+      { id: "game.A", source: "asset", actions: [{ name: "sprint", kind: "button" }] },
+      { id: "game.B", source: "asset", actions: [{ name: "jump", kind: "button" }, { name: "sprint", kind: "button" }] },
+    ];
+    const ctx = contextEntries([{ path: "input/x.input.json", spec: { name: "x", mappings: [{ action: "game.B:jump", control: "<Keyboard>/space", triggers: [{ chord: { action: "sprint" } }] }] } }]);
+    const [renamed] = renameInContexts(ctx, { set: "game.B", name: "sprint" }, "run", two);
+    expect(renamed?.spec.mappings[0].triggers).toEqual([{ chord: { action: "run" } }]); // game.B's sprint
+    expect(renameInContexts(ctx, { set: "game.A", name: "sprint" }, "dash", two)).toEqual([]); // game.A's isn't the chord's
+  });
+
   it("renames a set's qualified references", () => {
     const changes = renameSetInContexts(contexts, "game.Player", "game.Hero");
     expect(changes.map((c) => c.path).sort()).toEqual([DEFAULT_CONTEXT_PATH, "input/vehicle.input.json"]);

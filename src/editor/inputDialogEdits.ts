@@ -269,8 +269,7 @@ export function inputDialogEdits(project: EditorProject, history: InputDialogHis
       const m = context.spec.mappings[index];
       if (!target || !m) return;
       const type = typeForMapping(m);
-      const shared = infos.some((s) => s.id !== set && s.actions.some((a) => a.name === name));
-      const mappings = context.spec.mappings.map((x, i) => (i === index ? { ...x, action: shared ? `${set}:${name}` : name } : x));
+      const mappings = context.spec.mappings.map((x, i) => (i === index ? { ...x, action: actionRefFor(set, name, infos) } : x));
       const seq = record(`Add action ${name}`, [
         { path: target.path!, text: formatActionSet(addAction(target.spec!, name, type)) },
         { path: context.path, text: formatInputContext({ ...context.spec, mappings }) },

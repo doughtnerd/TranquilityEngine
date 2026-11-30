@@ -52,7 +52,7 @@ const problemList = (problems: readonly { path: string; message: string }[]) => 
 
 export function createPlaySession(ports: PlaySessionPorts): PlayController {
   let play: PlaySession | null = null;
-  /** True while Play waits for the scripts' type check. */
+  /** True while Play waits for the scripts' type check, or for a reload in edit to finish. */
   let checking = false;
   /** Removes the play bar's tools from the game view. */
   let unmountTools: () => void = () => {};
@@ -60,6 +60,8 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
   const queued = { scripts: false, plugins: false };
   /** A Stop that came while the game was starting, applied once the start settles. */
   let stopWhileStarting: { discardQueued: boolean } | null = null;
+  /** Script reloads in edit still loading the code; Play waits for them, so a game never starts on half-replaced types. */
+  const editReloads = new Set<Promise<void>>();
   const takeStopWhileStarting = () => {
     const asked = stopWhileStarting;
     stopWhileStarting = null;
@@ -107,6 +109,17 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
       return;
     }
     queued.scripts = false;
+    const work = reloadInEdit(project, options);
+    editReloads.add(work);
+    try {
+      await work;
+    } finally {
+      editReloads.delete(work);
+    }
+  }
+
+  /** Load the scripts again in edit and rebuild the open scene from its document. */
+  async function reloadInEdit(project: EditorProject, options: { outside?: boolean; quiet?: boolean }): Promise<void> {
     try {
       await project.rereadScripts();
     } catch (err) {
@@ -179,7 +192,18 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
     } finally {
       checking = false;
     }
-    if (!go || ports.editor() !== editor || openScene.value !== scene || currentProject.value !== project || playState.value !== "edit") return;
+    if (!go) return;
+    if (editReloads.size > 0) {
+      // A reload started before Play (a save, a change on disk) is still loading the code: play once it's in.
+      status.value = { kind: "info", text: "Play starts once the scripts finish reloading…" };
+      checking = true;
+      try {
+        while (editReloads.size > 0) await Promise.allSettled(editReloads);
+      } finally {
+        checking = false;
+      }
+    }
+    if (ports.editor() !== editor || openScene.value !== scene || currentProject.value !== project || playState.value !== "edit") return;
     stopWhileStarting = null;
     playState.value = "starting";
     const setup = netPlaySetup.value;
