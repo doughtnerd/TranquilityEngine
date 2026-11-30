@@ -94,6 +94,33 @@ function bezierControls(a: CurveKey, b: CurveKey): [number, number, number, numb
   return [c1x, c1y, c2x, c2y];
 }
 
+/** Bernstein coefficients of each polynomial shape as a cubic (`curveShape` of `u`; x runs linearly). */
+const SHAPE_CUBIC: Record<Exclude<CurveInterp, "step">, readonly [number, number]> = {
+  linear: [1 / 3, 2 / 3],
+  smooth: [0, 1],
+  easeIn: [0, 1 / 3],
+  easeOut: [2 / 3, 1],
+};
+
+/**
+ * The segment from `a` to `b` (span `> 0`) as one cubic Bézier in absolute coordinates, `[x0, y0, x1, y1, x2, y2, x3,
+ * y3]`: the Bézier segment's own control points (clamped as `evalCurve` clamps them), and every other shape but `"step"`
+ * exactly (each is a cubic in x). Null for a step segment, which no cubic draws. For whoever has to split or reshape a
+ * segment without changing what it evaluates to.
+ */
+export function curveSegmentCubic(a: CurveKey, b: CurveKey): [number, number, number, number, number, number, number, number] | null {
+  const span = b[0] - a[0];
+  if (a[2] === "bezier") {
+    const [c1x, c1y, c2x, c2y] = bezierControls(a, b);
+    return [a[0], a[1], a[0] + c1x, c1y, a[0] + c2x, c2y, b[0], b[1]];
+  }
+  const shape = a[2] ?? "linear";
+  if (shape === "step") return null;
+  const [k1, k2] = SHAPE_CUBIC[shape];
+  const dy = b[1] - a[1];
+  return [a[0], a[1], a[0] + span / 3, a[1] + dy * k1, a[0] + (2 * span) / 3, a[1] + dy * k2, b[0], b[1]];
+}
+
 /** The Bézier segment from `a` to `b` at `x` in `[a.x, b.x)`; the span must be positive. */
 function bezierAt(a: CurveKey, b: CurveKey, x: number): number {
   const span = b[0] - a[0];
