@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Engine, GameObject, Input, getComponentClass } from "../engine";
 import { Bird } from "../../samples/flappy/scripts/behaviors/Bird";
-import { listComponents } from "../engine/editor";
+import { engineWorld, listComponents } from "../engine/editor";
 import { removeMissingComponent, whyNotRemovableMissing } from "./componentEdits";
 import { AddComponent, SetOverrides, type SceneFile } from "./document";
 import { OrbitCamera } from "./OrbitCamera";
@@ -11,7 +11,7 @@ import { replaceScripts } from "./scriptLoader";
 import { createPlaySession } from "./playSession";
 import { saveScript } from "./codeFiles";
 import { reloadScripts } from "./session";
-import { currentProject, openScene, playState, sceneCamera, scriptProblems, status } from "./state";
+import { currentProject, openScene, playState, playing, sceneCamera, scriptProblems, status } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder } from "./testing";
 
 const wheel = (extra = "") => `
@@ -115,6 +115,32 @@ describe("reloading scripts (ADR 0030)", () => {
     expect(getComponentClass("game.Wheel")).not.toBe(before);
     expect(valueOf("power")).toBe(5);
     expect(status.value?.text).toBe("Reloaded 1 script.");
+  });
+
+  it("Play pressed while a reload is still loading the code waits for it, and plays the new code", async () => {
+    const play = createPlaySession({ editor: () => editor, checkBeforePlay: async () => true });
+    const before = getComponentClass("game.Wheel");
+    fs.files.set(file("scripts/Wheel.ts"), wheel(`@field(Number) power = 5;`));
+    // A slow read: the files come in once the game is up, or once Play says it waits for them.
+    let release = () => {};
+    const gate = new Promise<void>((r) => (release = r));
+    const read = project.rereadScripts.bind(project);
+    project.rereadScripts = async () => (await gate, read());
+    const offState = playState.subscribe((s) => s === "playing" && release());
+    const offStatus = status.subscribe((s) => s?.text.startsWith("Play starts once") && release());
+    const reloading = play.reloadScripts(); // still reading and compiling when Play is pressed
+    await play.start();
+    await reloading;
+    offState();
+    offStatus();
+    expect(playState.value).toBe("playing");
+    const now = getComponentClass("game.Wheel");
+    expect(now).not.toBe(before);
+    const engine = playing.value!.engine;
+    const wheelInGame = engineWorld(engine, engine.world.name)!.root.getComponentInChildren(now as never);
+    expect(wheelInGame).toBeInstanceOf(now as never); // the game's Wheel is the new type, not the one being replaced
+    expect((wheelInGame as unknown as { power?: number }).power).toBe(5);
+    await play.stop();
   });
 
   it("reloads on a change from outside the editor, but not when the files match what's loaded", async () => {

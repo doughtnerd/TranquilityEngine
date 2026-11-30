@@ -1,5 +1,5 @@
 import { computed } from "@preact/signals";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, Input, type BootstrapSetting, type ProjectSettingsInput } from "../engine";
 import { World } from "../engine/core/World";
 import { engineWorld, focusWorldInput, worldViewStates } from "../engine/editor";
@@ -140,6 +140,21 @@ describe("play mode with several Worlds (ADR 0032)", () => {
     await expect(startPlay({ editor, scene: openScene.value!, project: withBootstrap("scripts/Missing.ts") })).rejects.toThrow(/scripts\/Missing\.ts.*isn't loaded/);
     expect(World.active).toBe(editor.world);
     expect(Assets.json(SCENE)).toBe(sample.assets.get(SCENE));
+  });
+
+  it("resumes the editor when multiplayer play can't read the project's bootstrap", async () => {
+    vi.stubGlobal("requestAnimationFrame", () => 1); // the editor's loop "runs" without frames
+    vi.stubGlobal("cancelAnimationFrame", () => {});
+    try {
+      editor.start();
+      const broken = withBootstrap({ worlds: [null] } as unknown as BootstrapSetting); // a hand-edited project.json
+      await expect(startPlay({ editor, scene: openScene.value!, project: broken, netPlay: { clients: 2, thin: 0 } })).rejects.toThrow();
+      expect(editor.isRunning).toBe(true);
+      expect(World.active).toBe(editor.world);
+      editor.stop();
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("moves local input to a chosen World, except Worlds whose config sets input", async () => {
