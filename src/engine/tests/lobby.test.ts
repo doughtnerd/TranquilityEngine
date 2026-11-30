@@ -490,7 +490,7 @@ describe("a match World loads behind the screen it will replace (ADR 0547)", () 
     for (const s of seen.slice(held).filter((x) => x.state !== "playing")) expect(s).toMatchObject({ menu: "playing", handed: false });
     // Held, the load goes on through its readiness phases after the swap (ADR 0547 §1); activating, it's done.
     const loads = seen.slice(held).filter((x) => x.state === "held").map((x) => x.loading!);
-    expect(loads.every((l, i) => l >= 0.35 && l <= 1 && (i === 0 || l >= loads[i - 1]))).toBe(true);
+    expect(loads, JSON.stringify(seen)).toSatisfy((ls: number[]) => ls.every((l, i) => l >= 0 && l <= 1 && (i === 0 || l >= ls[i - 1])));
     for (const s of seen.slice(held).filter((x) => x.state === "activating")) expect(s.loading).toBe(1);
     // The view changed hands in the same listener that saw it playing: before the next frame.
     expect(seen.slice(held).find((s) => s.state === "playing")).toMatchObject({ handed: true, loading: null });

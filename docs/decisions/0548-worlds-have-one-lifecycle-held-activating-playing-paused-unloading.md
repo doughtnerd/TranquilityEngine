@@ -240,6 +240,9 @@ debugger must not change what it observes.
 
 ### As built
 
+- **A World created later starts at the Engine's real time.** It's set when the World is made, not at its first
+  frame. Otherwise a match World made a minute into play would see real time jump a minute on its first frame, and its
+  network session, which times handshakes by it, would drop its connection as timed out.
 - **`destroy()` keeps its synchronous teardown.** It is deprecated, but it still removes the World at once, without
   the audio fade, as `Engine.dispose` does. Making it asynchronous would have broken every caller that checks
   `findWorld` right after it. `unload()` is the asynchronous path, with the fade.

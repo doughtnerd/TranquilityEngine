@@ -70,6 +70,17 @@ function ghost(w: World, name: string): GameObject {
 }
 
 describe("networked Worlds across the lifecycle (ADR 0548)", () => {
+  it("a client World created a minute into play still finishes its handshake (real time is the Engine's from its start)", async () => {
+    const engine = await create([]);
+    step(engine, 60 * 60); // a minute in the menu before the match World exists
+    const late = engine.createWorld({ name: "Late", tags: ["client", "netlife-client"] });
+    late.connect(engine.findWorld("Server")!, "loopback", { now, latencyMs: 20 });
+    step(engine, 60);
+    const session = netSession(world(engine, "Late"))!;
+    expect(session.closed).toEqual([]);
+    expect(session.serverPeer?.state).toBe("open");
+  });
+
   it("held and paused client Worlds stay connected past the idle timeout", async () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const engine = await create(["Held", "Paused"]);

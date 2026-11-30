@@ -66,7 +66,9 @@ class LoadMeter {
     this.index = i;
     let before = 0;
     for (let k = 0; k < i; k++) before += this.weights[PHASES[k]];
-    const fraction = total > 0 ? Math.min(1, Math.max(0, done / total)) : 1;
+    // Nothing counted yet is no progress within the phase: units may still come (the shaders phase goes on after the
+    // swap). A phase with nothing to do still counts as done once the next one reports.
+    const fraction = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
     const progress = Math.max(this.last?.progress ?? 0, Math.min(1, (before + this.weights[phase] * fraction) / this.sum));
     const l = this.last;
     if (l && l.phase === phase && l.done === done && l.total === total && l.progress === progress) return;

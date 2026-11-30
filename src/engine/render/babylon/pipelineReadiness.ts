@@ -132,11 +132,13 @@ export class PipelineReadiness {
    */
   warm(items: readonly WarmItem[], later: readonly Promise<readonly WarmItem[] | null>[] = [], onProgress?: (done: number, total: number) => void): Promise<void> {
     const base = this.shaderUnits();
+    // A load's warm-up: its readiness (`ready`) goes on counting from here, so the shaders phase's units carry across the swap.
+    if (onProgress) this.loadBase = base;
     const done = Promise.all([this.warmer.add(items), ...later.map((p) => p.then((more) => (more && !this.disposed ? this.warmer.add(more) : undefined)))]).then(() => undefined);
     if (onProgress) {
       const tell = () => {
-        const u = this.shaderUnits();
-        onProgress(Math.max(0, u.done - base.done), Math.max(0, u.total - base.total));
+        const u = unitsSince(this.shaderUnits(), base);
+        onProgress(u.done, u.total);
       };
       this.progress.add(tell);
       tell();
@@ -164,15 +166,17 @@ export class PipelineReadiness {
    */
   ready(options: ReadyOptions): Promise<void> {
     if (this.disposed) return Promise.resolve();
-    const base = this.shaderUnits();
+    // After a load's warm-up, count from where it began (one shaders phase across the swap); else from now.
+    const base = (options.lighting && this.loadBase) || this.shaderUnits();
+    this.loadBase = null;
     const start = this.framesDrawn;
     const steps: PhaseStep[] = [
       {
         phase: "shaders",
         check: () => {
-          const u = this.shaderUnits();
+          const u = unitsSince(this.shaderUnits(), base);
           const busy = this.shadersBusy();
-          return { done: Math.max(0, u.done - base.done), total: Math.max(0, u.total - base.total), complete: !busy, waitingOn: busy ? this.shadersWaitingOn() : "" };
+          return { done: u.done, total: u.total, complete: !busy, waitingOn: busy ? this.shadersWaitingOn() : "" };
         },
       },
     ];
@@ -278,6 +282,9 @@ export class PipelineReadiness {
   }
 
   /** The warm-up's units so far: its items, and on WebGPU its asynchronous pipeline compiles. */
+  /** The shader units when the current load's warm-up began (`warm` with progress), for its readiness to count on from. */
+  private loadBase: { done: number; total: number } | null = null;
+
   private shaderUnits(): { done: number; total: number } {
     const w = this.warmer.units;
     const p = this.asyncPipelines;
@@ -307,4 +314,13 @@ export class PipelineReadiness {
     const waiting = [l.waitingOn, copies ? "" : "the warm-up of the probes' material copies", drawn ? "" : "a frame to draw"].filter(Boolean).join(", ");
     return { done: l.done, total: l.total, complete, waitingOn: waiting };
   }
+}
+
+/**
+ * The shader units of the work outstanding at `base` plus everything queued since: done counts from `base.done`, and so
+ * does the total, so work queued before `base` and finished after it counts on both sides (never "29 of 3").
+ */
+function unitsSince(now: { done: number; total: number }, base: { done: number; total: number }): { done: number; total: number } {
+  const total = Math.max(0, now.total - base.done);
+  return { done: Math.min(total, Math.max(0, now.done - base.done)), total };
 }

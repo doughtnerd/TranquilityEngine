@@ -117,7 +117,8 @@ export function createGameView(container: HTMLElement): GameView {
     strip.replaceChildren(
       ...states.map((s) => {
         const isThin = thin.has(s.name);
-        const item = div(`world-item${s.frozen ? " paused" : ""}${isThin ? " thin" : ""}`);
+        // Marked when it doesn't run: frozen here, or paused by the game (ADR 0548). The button acts on the freeze only.
+        const item = div(`world-item${s.paused ? " paused" : ""}${isThin ? " thin" : ""}`);
         item.dataset.world = s.name;
         const name = Object.assign(document.createElement("span"), { className: "world-name", textContent: s.name });
         const note = Object.assign(document.createElement("span"), {

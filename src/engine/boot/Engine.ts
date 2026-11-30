@@ -232,6 +232,9 @@ export class Engine implements BootstrapEngine, WorldOwner {
     const kind: WorldKind = tags.includes("editor") ? "editor" : tags.includes("server") ? "server" : "runtime";
     const world = new World(kind, this.settings, { name: c.name, tags });
     world._owner = this;
+    // ADR 0548: real time is the Engine's from the start, so a World made later doesn't see it jump on its first
+    // frame (its network session times handshakes and pings by it).
+    world.time.realtimeSinceStartup = this._realtime;
     world._audioOnly = this.options.audioOnly === true;
     if (c.tickRate !== undefined) world.time.fixedDeltaTime = 1 / c.tickRate;
     if (c.timeScale !== undefined) world.time.timeScale = c.timeScale;
