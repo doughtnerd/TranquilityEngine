@@ -32,6 +32,24 @@ const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "obj
 /** A boolean keyword's define, or an enum value's. */
 export const keywordDefine = (name: string, value?: string): string => (value === undefined ? `${KEYWORD_PREFIX}${name}` : `${KEYWORD_PREFIX}${name}_${value}`);
 
+/** The defines one keyword can set: its own for a boolean, one per value for an enum. */
+const definesOf = (k: ShaderKeyword): string[] => (k.values ? k.values.map((v) => keywordDefine(k.name, v)) : [keywordDefine(k.name)]);
+
+/**
+ * Why `keyword` can't sit beside `others`, or null: a define it sets is also one of theirs, since the encoding joins
+ * name and value with `_` (a boolean `A_B` and an enum `A` with value `B` are both `KW_A_B`). Keywords named like
+ * `keyword` itself are skipped (a rename or a change of values checks against the rest).
+ */
+export function keywordClash(others: readonly ShaderKeyword[], keyword: ShaderKeyword): string | null {
+  const mine = new Set(definesOf(keyword));
+  for (const o of others) {
+    if (o.name === keyword.name) continue;
+    const shared = definesOf(o).find((d) => mine.has(d));
+    if (shared) return `keyword "${keyword.name}" and keyword "${o.name}" would both set the define ${shared}; rename one`;
+  }
+  return null;
+}
+
 /** The WGSL constant a graph's Keyword node reads (a `bool`, or a `u32` index for an enum). */
 export const keywordConstant = (name: string): string => `mycoKw_${name}`;
 
@@ -63,6 +81,11 @@ export function parseKeywords(raw: unknown, where: string, problems: string[]): 
       if (k.variants === "all" || k.variants === "used") {
         if (k.variants === "all") kw.variants = "all";
       } else problems.push(`${where}: keyword "${k.name}" "variants" should be "used" or "all"; using "used".`);
+    }
+    const clash = keywordClash(out, kw);
+    if (clash) {
+      problems.push(`${where}: ${clash}; "${kw.name}" skipped.`);
+      continue;
     }
     out.push(kw);
   }
@@ -111,7 +134,7 @@ export function resolveKeywords(keywords: readonly ShaderKeyword[], values: Read
 
 /** Every define the keywords can set (what a material plugin registers up front). */
 export function allKeywordDefines(keywords: readonly ShaderKeyword[]): string[] {
-  return keywords.flatMap((k) => (k.values ? k.values.map((v) => keywordDefine(k.name, v)) : [keywordDefine(k.name)]));
+  return keywords.flatMap(definesOf);
 }
 
 /** The defines that are on for these values (as `resolveKeywords` reads them). */
@@ -131,21 +154,28 @@ export function keywordDefines(keywords: readonly ShaderKeyword[], values: Reado
  */
 export function warmKeywordVariants(keywords: readonly ShaderKeyword[], values: Readonly<Record<string, KeywordValue>>, cap = MAX_WARM_VARIANTS): { variants: Record<string, KeywordValue>[]; capped: boolean } {
   const base = resolveKeywords(keywords, values);
-  let combos: Record<string, KeywordValue>[] = [base];
-  for (const k of keywords) {
-    if (k.variants !== "all") continue;
-    const options: KeywordValue[] = k.values ? k.values : [false, true];
-    combos = combos.flatMap((c) => options.map((o) => ({ ...c, [k.name]: o })));
-  }
-  // The material's own combination first, then the rest without repeats.
+  const all = keywords.filter((k) => k.variants === "all");
+  const options = all.map((k): KeywordValue[] => (k.values ? k.values : [false, true]));
+  // The material's own combination first, then the rest without repeats, in order (the last keyword turning fastest).
+  // Made one at a time and stopped one past the cap: n `all` keywords have 2ⁿ or more combinations.
   const key = (c: Record<string, KeywordValue>) => keywords.map((k) => String(c[k.name])).join("|");
   const seen = new Set<string>([key(base)]);
   const out = [base];
-  for (const c of combos) {
+  const digits = all.map(() => 0);
+  for (let more = true; more && out.length <= cap; ) {
+    const c = { ...base };
+    all.forEach((k, i) => (c[k.name] = options[i][digits[i]]));
     const k = key(c);
-    if (seen.has(k)) continue;
-    seen.add(k);
-    out.push(c);
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(c);
+    }
+    more = false;
+    for (let i = digits.length - 1; i >= 0 && !more; i--) {
+      digits[i]++;
+      if (digits[i] < options[i].length) more = true;
+      else digits[i] = 0;
+    }
   }
   return { variants: out.slice(0, cap), capped: out.length > cap };
 }
