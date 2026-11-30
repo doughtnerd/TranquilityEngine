@@ -61,11 +61,15 @@ export class TrailRenderer extends RibbonRenderer {
     this._trim();
   }
 
-  /** Remove every point: after a teleport, a respawn or a network snap, so the trail doesn't streak across the jump. */
+  /**
+   * Remove every point: after a teleport, a respawn or a network snap, so the trail doesn't streak across the jump.
+   * Not an ageing out: `autodestruct` doesn't destroy the node for it.
+   */
   clear(): void {
     this._points.length = 0;
     this._ages.length = 0;
     this._head = null;
+    this._hadPoints = false;
   }
 
   /** @internal Drop the oldest points past `MAX_TRAIL_POINTS`; true when it dropped some. */
