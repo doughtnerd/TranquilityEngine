@@ -13,7 +13,7 @@
 import type { LodSettings, OccluderSetting } from "../../scene/lod/types";
 import type { GeneratedLods, LodSource } from "./generate";
 import { streamArrays } from "./streams";
-import { FNV1A_OFFSET, fnv1aWord } from "../../core/hash";
+import { FNV1A_OFFSET, fnv1aWord, hex32 } from "../../core/hash";
 
 /** Generates a mesh's levels (`generate.ts`'s `generateLods`, inline or through a worker). */
 export type LodGenerator = (source: LodSource, settings: LodSettings, occluder: OccluderSetting) => Promise<GeneratedLods>;
@@ -71,7 +71,7 @@ function hashArrays(arrays: readonly ArrayBufferView[]): string {
     a = fnv1aWord(a, bytes.length);
     b = Math.imul(b ^ bytes.length, 0xc2b2ae35);
   }
-  return (a >>> 0).toString(16).padStart(8, "0") + (b >>> 0).toString(16).padStart(8, "0");
+  return hex32(a) + hex32(b);
 }
 
 /**
