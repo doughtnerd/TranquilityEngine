@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import type { Curve } from "../core/curve";
 import { openTweenBackend, TWEEN_BACKEND_PROVIDER, type TweenBackend } from "./backend";
-import { createTweenModuleLoader, openStandaloneTweenBackend } from "./standalone";
+import { createStandaloneTweenBackend, createTweenModuleLoader, openStandaloneTweenBackend, TweenModule, type TweenModuleCalls } from "./standalone";
 import { PASS_FIXED, PASS_NORMAL, STATUS_OK, STATUS_STALE_HANDLE } from "./wasm/wire/core";
 import { BLOCK_MEMBER, CHANGE_FINISHED, CHANGE_MEMBER_DONE, FLAG_PLAY, NONE, OP_KILL as SEQ_KILL, OP_PAUSE as SEQ_PAUSE, OP_PLAY as SEQ_PLAY, WRAP_ONCE } from "./wasm/wire/sequence";
 import { CHANGE_COMPLETED, CHANGE_KILLED, EASE_LINEAR, KIND_VALUE, OP_KILL, OP_PAUSE, OP_RESUME, TIME_FIXED, TIME_SCALED, TIME_UNSCALED } from "./wasm/wire/tween";
@@ -185,6 +185,18 @@ describe("the standalone tween backend", () => {
     expect(other).not.toBe(mine);
     mine.dispose();
     other?.dispose();
+  });
+
+  it("reads the sequence outputs of a memory past 2 GiB (ADR 0610)", () => {
+    // A wasm32 memory can grow to 4 GiB. The views run from the value region to the memory's end; a signed word count
+    // went negative past 2 GiB and every read threw. (Node commits the untouched pages lazily: this costs no RAM.)
+    const memory = new ArrayBuffer(2 ** 31 + 2 ** 16);
+    const calls = { tweens_configure: () => 0, timelines_configure: () => 0, timeline_values_ptr: () => 4096, timeline_weights_ptr: () => 8192 } as unknown as TweenModuleCalls;
+    const b = createStandaloneTweenBackend(new TweenModule(calls, () => memory));
+    const out = b.sequenceOutputs();
+    expect(out.f32.length).toBe((memory.byteLength - 4096) / 4);
+    expect(out.u32.length).toBe(out.f32.length);
+    expect(out.weights.length).toBe((memory.byteLength - 8192) / 4);
   });
 
   it("loads the module once, never without simd128, and tries a failed load again", async () => {
