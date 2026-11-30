@@ -14,6 +14,7 @@ import { importSites, typescript, type ImportSite } from "./moduleImports";
 import { PackageResolver, isNodeBuiltin, join, packageName, type PackageFiles, type PackageJson } from "./packageResolver";
 import { folderOf } from "../engine/core/projectPath";
 import { isUIRuntimeSpecifier } from "./uiModules";
+import { EDITOR_MODULE, isEngineModule } from "./compile";
 
 
 export type { PackageFiles } from "./packageResolver";
@@ -31,12 +32,12 @@ export interface PackageSource {
   readonly id?: string;
 }
 
-// "myco/editor" (ADR 0139): the editor SDK, which npm plugins' editor halves import; external like "myco".
-const ENGINE_SPECIFIERS = new Set(["myco", "tranquility", "myco/editor"]);
+/** The engine by either name, and the editor SDK (ADR 0139) npm plugins' editor halves import: external to every bundle. */
+const isEngineSpecifier = (specifier: string) => isEngineModule(specifier) || specifier === EDITOR_MODULE;
 
 /** True for an import of an npm package: a bare specifier other than the engine's and the UI runtime's (Svelte, ADR 0423). */
 export const isPackageSpecifier = (specifier: string) =>
-  !ENGINE_SPECIFIERS.has(specifier) && !isUIRuntimeSpecifier(specifier) &&
+  !isEngineSpecifier(specifier) && !isUIRuntimeSpecifier(specifier) &&
  !specifier.startsWith(".") && !specifier.startsWith("/") && !/^[a-z][a-z0-9+.-]*:/i.test(specifier);
 
 
@@ -68,7 +69,7 @@ function resolverPlugin(resolver: PackageResolver, entries: ReadonlyMap<string, 
     name: "myco-node-modules",
     setup(build) {
       build.onResolve({ filter: /.*/ }, async (args) => {
-        if (ENGINE_SPECIFIERS.has(args.path)) return { path: args.path, external: true };
+        if (isEngineSpecifier(args.path)) return { path: args.path, external: true };
         const specifier = args.kind === "entry-point" ? (entries.get(args.path) ?? args.path) : args.path;
         const importer = args.kind === "entry-point" ? "" : args.importer;
         const result = await resolver.resolve(specifier, importer);
@@ -260,7 +261,7 @@ export async function packageTypes(specifiers: readonly string[], files: Package
     for (const ref of info.typeReferenceDirectives) await typesFor(ref.fileName, dir);
     for (const imp of info.importedFiles) {
       const spec = imp.fileName;
-      if (ENGINE_SPECIFIERS.has(spec)) continue;
+      if (isEngineSpecifier(spec)) continue;
       if (spec.startsWith(".")) {
         const base = join(dir, spec).replace(/\.(m|c)?js$/, "");
         for (const c of [`${base}.d.ts`, `${base}.d.mts`, `${base}.d.cts`, `${base}/index.d.ts`, `${base}.ts`]) if (await add(c)) break;

@@ -1,6 +1,6 @@
 // Compiling one project script (ADR 0030) and resolving a relative import between scripts: the first
 // step of linking a project's code (ADR 0329), the same in every host.
-import { importSites, typescript, type ImportSite } from "./moduleImports";
+import { importSites, typescript, type ImportSite, type TS } from "./moduleImports";
 import { compilerOptions, relativeImportCandidates, SCRIPT_EMIT } from "../scriptCompiler.mjs";
 
 /** The bare specifier scripts import the engine by. */
@@ -34,11 +34,19 @@ export interface CompiledScript {
  */
 export async function compileScript(path: string, source: string, options: { sourceMap?: boolean } = {}): Promise<CompiledScript | ScriptProblem> {
   const ts = await typescript();
-  const sourceMap = options.sourceMap ?? true;
+  const out = transpileTS(ts, path, source, options.sourceMap ?? true);
+  return "message" in out ? out : { path, code: out.code, imports: importSites(ts, out.code) };
+}
+
+/**
+ * TypeScript `source` (a script, or a Svelte rune module before Svelte compiles it, ADR 0423) as JavaScript with the
+ * engine's emit settings, an inline source map when `sourceMap`; its first syntax error, with its line, as a problem.
+ */
+export function transpileTS(ts: TS, path: string, source: string, sourceMap: boolean): { readonly code: string } | ScriptProblem {
   const out = ts.transpileModule(source, {
     fileName: path,
     reportDiagnostics: true,
-    compilerOptions: { ...compilerOptions(SCRIPT_EMIT), inlineSourceMap: sourceMap, inlineSources: sourceMap },
+    compilerOptions: { ...compilerOptions(SCRIPT_EMIT), ...(sourceMap && { inlineSourceMap: true, inlineSources: true }) },
   });
   const error = out.diagnostics?.find((d) => d.category === ts.DiagnosticCategory.Error);
   if (error) {
@@ -46,7 +54,7 @@ export async function compileScript(path: string, source: string, options: { sou
     const text = ts.flattenDiagnosticMessageText(error.messageText, "\n");
     return { path, message: where ? `line ${where.line + 1}: ${text}` : text };
   }
-  return { path, code: out.outputText, imports: importSites(ts, out.outputText) };
+  return { code: out.outputText };
 }
 
 /**

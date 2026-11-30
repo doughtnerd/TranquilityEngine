@@ -5,8 +5,7 @@
 // into the module (games ship no CSS parser). `svelte/compiler` and the parser load on first use, so only
 // projects with Svelte UI pay for them, and they never reach a game build.
 import { importSites, typescript } from "./moduleImports";
-import { compilerOptions, SCRIPT_EMIT } from "../scriptCompiler.mjs";
-import type { CompiledScript, ScriptProblem } from "./compile";
+import { transpileTS, type CompiledScript, type ScriptProblem } from "./compile";
 import { isRuneModulePath, isSvelteComponentPath } from "./uiModules";
 
 type Compiler = typeof import("../plugins/ui/svelte/compile.mjs");
@@ -47,14 +46,9 @@ export async function compileUI(path: string, source: string, options: { dev: bo
     else if (isRuneModulePath(path)) {
       let js = source;
       if (path.endsWith(".ts")) {
-        const out = ts.transpileModule(source, { fileName: path, reportDiagnostics: true, compilerOptions: compilerOptions(SCRIPT_EMIT) });
-        const error = out.diagnostics?.find((d) => d.category === ts.DiagnosticCategory.Error);
-        if (error) {
-          const where = error.file && error.start !== undefined ? error.file.getLineAndCharacterOfPosition(error.start) : null;
-          const text = ts.flattenDiagnosticMessageText(error.messageText, "\n");
-          return { path, message: where ? `line ${where.line + 1}: ${text}` : text };
-        }
-        js = out.outputText;
+        const out = transpileTS(ts, path, source, false);
+        if ("message" in out) return out;
+        js = out.code;
       }
       code = compiler.compileSvelteUIModule(js, { filename: path, dev: options.dev }).code;
     } else return { path, message: "isn't Svelte UI code (a .svelte component, a .svelte.ts rune module or a .css file a component imports)" };

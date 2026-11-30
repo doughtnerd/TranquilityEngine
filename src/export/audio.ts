@@ -263,7 +263,17 @@ interface CachedFacts {
   headFrames?: number;
 }
 
-const EXT: Record<ShippedCodec, string> = { pcm: "wav", adpcm: "adpcm", vorbis: "ogg", opus: "opus" };
+/** Cached facts as written, or null when they don't parse into facts (a cut-off or foreign file). */
+function parsedFacts(text: string): CachedFacts | null {
+  try {
+    const facts = JSON.parse(text) as Partial<CachedFacts> | null;
+    return facts && typeof facts.codec === "string" && (facts.codec === "source" || Object.hasOwn(EXT, facts.codec)) ? (facts as CachedFacts) : null;
+  } catch {
+    return null;
+  }
+}
+
+const EXT: Record<ShippedCodec, string> ={ pcm: "wav", adpcm: "adpcm", vorbis: "ogg", opus: "opus" };
 const extOf = (path: string) => /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "bin";
 
 // --- the step -------------------------------------------------------------------------------------------------------
@@ -522,7 +532,8 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
     const key = await audioCacheKey(input, s, codec, settings?.mono ?? false);
     const factsPath = `${AUDIO_CACHE_DIR}/${key}.json`;
     // A hit: the facts, and the bytes unless the sound ships as its source.
-    const hit = await cache.read(factsPath).then((b) => (b ? (JSON.parse(decoder.decode(b)) as CachedFacts) : null), () => null);
+    // Facts that don't parse (an export stopped while writing them) are a miss, converted and written again, not an error.
+    const hit = await cache.read(factsPath).then((b) => (b ? parsedFacts(decoder.decode(b)) : null), () => null);
     if (hit) {
       const bytes = hit.codec === "source" ? input : await cache.read(`${AUDIO_CACHE_DIR}/${key}.${EXT[hit.codec]}`);
       const head = wantsHead ? await cache.read(`${AUDIO_CACHE_DIR}/${key}.head.wav`) : null;
