@@ -57,6 +57,8 @@ export function eventCoverage(e: DialogueEvent, ctx: EventContext, languages: re
       return;
     }
     if (candidates.every((i) => e.paths[i].path[depth] === WILDCARD)) return walk(depth + 1, [...prefix, WILDCARD], candidates);
+    // No labels (a global parameter that is gone): the argument has no value, so only `*` paths match it.
+    if (labels[depth].length === 0) return walk(depth + 1, [...prefix, WILDCARD], candidates.filter((i) => e.paths[i].path[depth] === WILDCARD));
     for (const label of labels[depth]) {
       walk(depth + 1, [...prefix, label], candidates.filter((i) => e.paths[i].path[depth] === WILDCARD || e.paths[i].path[depth] === label));
       if (truncated) return;

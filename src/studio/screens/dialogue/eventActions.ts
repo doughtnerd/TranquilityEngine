@@ -100,15 +100,25 @@ export function renameEventEverywhere(s: DialogueScreen, r: EventRef, to: string
   const label = `Rename event ${r.event.name} to ${to}`;
   if (!editEvents(s, r.path, label, (a) => renameEvent(a, r.event.name, to, usedEventNames(docs)))) return;
   selectedEvent.value = { path: r.path, name: to };
+  followInOtherFiles(s, docs, r, to, label);
+}
+
+/** Delete an event; the other dialogue files' references to it are cleared (one step each), as in its own file. */
+export function deleteEventOf(s: DialogueScreen, r: EventRef): void {
+  const docs = dialogueDocs(s.project);
+  const label = `Delete event ${r.event.name}`;
+  if (!editEvents(s, r.path, label, (a) => deleteEvent(a, r.event.name))) return;
+  selectedEvent.value = null;
+  followInOtherFiles(s, docs, r, null, label);
+}
+
+/** `onInterrupted` references to `r`'s event in the files other than its own renamed `to` (null: cleared). */
+function followInOtherFiles(s: DialogueScreen, docs: readonly DialogueDoc[], r: EventRef, to: string | null, label: string): void {
   for (const d of docs) {
     if (d.path === r.path) continue;
     const next = renameEventReferences(d.asset, r.event.name, to);
     if (next) dialogueDoc(s, d.path).edit(next, { label });
   }
-}
-
-export function deleteEventOf(s: DialogueScreen, r: EventRef): void {
-  if (editEvents(s, r.path, `Delete event ${r.event.name}`, (a) => deleteEvent(a, r.event.name))) selectedEvent.value = null;
 }
 
 /** Set a bench argument's value (the last roll goes). */

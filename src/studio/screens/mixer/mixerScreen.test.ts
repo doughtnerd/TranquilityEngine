@@ -58,6 +58,20 @@ describe("the Mixer session", () => {
     expect(f.reports.at(-1)).toMatch(/taken/);
   });
 
+  it("keeps a renamed bus folded, and keeps edits made while its rename's confirm was open", async () => {
+    let answer: (ok: boolean) => void = () => {};
+    const f = make(mixerFixture(), { usersOf: () => ["a.playlist.json"], extra: { confirm: () => new Promise<boolean>((r) => (answer = r)) } });
+    const s = f.session;
+    s.collapsed.value = new Set(["Ambience"]);
+    const renaming = s.rename("Ambience", "Beds");
+    s.commit(setLevel(s.project.peek(), "SFX", -9, null), "Set level · SFX");
+    answer(true);
+    expect(await renaming).toBe(true);
+    expect(s.project.peek().buses.find((b) => b.name === "SFX")!.volumeDb).toBe(-9);
+    expect(s.project.peek().buses.find((b) => b.name === "Rain")!.parent).toBe("Beds");
+    expect([...s.collapsed.peek()]).toEqual(["Beds"]);
+  });
+
   it("deletes a snapshot with an undo toast that puts it back where it was", () => {
     const f = make(mixerFixture());
     const s = f.session;

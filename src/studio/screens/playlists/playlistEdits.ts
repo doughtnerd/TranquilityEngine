@@ -87,6 +87,23 @@ export function addEntries(b: PlaylistBody, add: readonly Entry[], ctx: EditCont
   return accept({ ...b, entries: placeNew(b, [...b.entries, ...wrapped], b.entries.length, ctx) });
 }
 
+/**
+ * Add entries at index `at` (the end when past it): as `addEntries`, then moved there, a Switch's map following the
+ * entries it pointed at. A Clip takes them as `addEntries` does.
+ */
+export function addEntriesAt(b: PlaylistBody, add: readonly Entry[], at: number, ctx: EditContext): EditResult<PlaylistBody> {
+  const added = addEntries(b, add, ctx);
+  if ("refused" in added || b.type === "clip") return added;
+  const next = added.next;
+  const n = add.length;
+  const from = next.entries.length - n;
+  const to = Math.max(0, Math.min(at, from));
+  if (to === from) return added;
+  const entries = [...next.entries];
+  entries.splice(to, 0, ...entries.splice(from, n));
+  return accept({ ...next, entries, switch: remapSwitch(next.switch, (i) => (i >= to ? i + n : i)) });
+}
+
 /** Remove entry `i` (a Switch's labels that played it then play nothing). */
 export function removeEntry(b: PlaylistBody, i: number): EditResult<PlaylistBody> {
   if (!b.entries[i]) return refuse("that entry isn't there");
@@ -161,7 +178,7 @@ export function linkEntry(b: PlaylistBody, i: number, path: string): EditResult<
   return accept({ ...b, entries });
 }
 
-/** Replace entry `i` with the entries of its embedded playlist (deleting a playlist but keeping what was inside it). */
+/** Replace entry `i` with the entries of its embedded playlist, in its place (deleting a playlist but keeping what was inside it). */
 export function spliceUp(b: PlaylistBody, i: number, ctx: EditContext): EditResult<PlaylistBody> {
   const e = b.entries[i];
   if (!e || e.kind !== "embedded") return refuse("only an embedded playlist holds entries");
@@ -169,7 +186,7 @@ export function spliceUp(b: PlaylistBody, i: number, ctx: EditContext): EditResu
   if (b.entries.length - 1 + inner.length > PLAYLIST_LIMITS.entries) return refuse(`a playlist holds at most ${PLAYLIST_LIMITS.entries} entries`);
   const removed = removeEntry(b, i);
   if ("refused" in removed) return removed;
-  return inner.length ? addEntries(removed.next, inner, ctx) : removed;
+  return inner.length ? addEntriesAt(removed.next, inner, i, ctx) : removed;
 }
 
 // --- type settings ---------------------------------------------------------------------------------------------------

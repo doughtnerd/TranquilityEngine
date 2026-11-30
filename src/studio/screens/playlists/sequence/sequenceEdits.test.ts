@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
 import type { EditResult } from "../../../../editor/editResult";
 import { addAutomation, addPoint, automateLane, addVolumeEnvelope, deletePoints, movePoints, removeAutomation, setAutomation, setPointShape, targetSpecs, writeAutomation } from "./automationEdits";
-import { addLoop, addMarker, clearLoopOverride, deleteLoops, makeHoldPoint, moveLoop, nudgeLoopsAndMarkers, renameMarker, setLoopBehaviour, setLoopEdge, setLoopOverride, setMarkerHidden, setMarkerType } from "./loopMarkerEdits";
+import { addLoop, addMarker, clearLoopOverride, deleteLoops, deleteMarkers, makeHoldPoint, moveLoop, nudgeLoopsAndMarkers, renameMarker, setLoopBehaviour, setLoopEdge, setLoopOverride, setMarkerHidden, setMarkerType } from "./loopMarkerEdits";
 import { copySelection, paste, pasteLabel } from "./sequenceClipboard";
 import {
   addPlaylistClip, addSampleClip, addSampleOnNewTrack, addTrack, deleteClips, duplicateClips, duplicateTrack, moveClips, moveClipsToAdjacentTrack, moveTrack, nudgeClipEdge,
@@ -166,6 +166,9 @@ describe("loops and markers", () => {
   it("adds, renames, types and nudges markers", () => {
     const m = ok(addMarker(seq, 1.25));
     expect(m.seq.markers[3]).toEqual({ id: "m4", name: "Marker 4", at: 1.25 });
+    // After a delete, the next marker doesn't take a name one already has (it used to: "Marker 4" twice).
+    const again = ok(addMarker(ok(deleteMarkers(m.seq, ["m1"])), 3));
+    expect(again.seq.markers.map((x) => x.name)).toEqual([...m.seq.markers.slice(1).map((x) => x.name), "Marker 5"]);
     expect(ok(renameMarker(seq, "m1", "Start")).markers[0]!.name).toBe("Start");
     expect(why(renameMarker(seq, "m1", " "))).toBe("a marker needs a name");
     expect(ok(setMarkerType(seq, "m2", "note")).markers[1]).toEqual({ id: "m2", name: "Drop", at: 2 });

@@ -81,11 +81,17 @@ export function deleteLoops(s: SequenceSettings, ids: readonly string[]): R {
 
 // --- markers ---------------------------------------------------------------------------------------------------------
 
+/** A new marker's name: "Marker N", N from the count up, the first no marker has (a cue reaches the game by name). */
+function freeMarkerName(s: SequenceSettings): string {
+  const names = new Set(s.markers.map((m) => m.name));
+  for (let i = s.markers.length + 1; ; i++) if (!names.has(`Marker ${i}`)) return `Marker ${i}`;
+}
+
 /** "Add marker" at `at`, named "Marker N". Returns its id. */
 export function addMarker(s: SequenceSettings, at: number, name?: string, type?: SequenceMarker["type"]): EditResult<{ seq: SequenceSettings; id: string }> {
   if (s.markers.length >= MAX_SEQUENCE_MARKERS) return refuse(`a sequence holds at most ${MAX_SEQUENCE_MARKERS} markers`);
   const id = nextId("m", s.markers.map((m) => m.id));
-  const m: SequenceMarker = { id, name: name ?? `Marker ${s.markers.length + 1}`, at: tidy(Math.max(0, at)) };
+  const m: SequenceMarker = { id, name: name ?? freeMarkerName(s), at: tidy(Math.max(0, at)) };
   if (type && type !== "note") m.type = type;
   return accept({ seq: { ...s, markers: [...s.markers, m] }, id });
 }
