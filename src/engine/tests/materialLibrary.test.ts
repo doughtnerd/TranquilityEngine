@@ -11,7 +11,7 @@ import { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
 import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
 import { Assets, Color, Engine, GameObject, Material, SceneManager } from "../index";
 import { MeshRenderer } from "../render/components";
@@ -278,6 +278,60 @@ describe("the Babylon material library (ADR 0127)", () => {
       drawn(r);
       expect(copy.albedoTexture).toBe(base.albedoTexture);
       expect(copy.albedoColor.g).toBeCloseTo(1); // still tinted
+    });
+
+    it("keeps a script instance that sets no texture off the asset's colour texture that loads later (ADR 0566)", () => {
+      const a = box("a");
+      a.materialInstance.setTexture("texture", "");
+      const mine = drawn(a) as PBRMaterial;
+      const base = lib.material(RED) as PBRMaterial;
+      expect(mine).not.toBe(base);
+      base.albedoTexture = new Texture(null, scene); // the asset's texture arrives
+      expect(drawn(a)).toBe(mine);
+      expect(mine.albedoTexture).toBeNull();
+    });
+
+    it("keeps a script instance with its own texture following its asset's normal map that loads later (ADR 0566)", () => {
+      const quiet = vi.spyOn(console, "error").mockImplementation(() => {}); // its own image isn't in the project
+      try {
+        const a = box("a");
+        a.materialInstance.setTexture("texture", "asset:images/mine.png");
+        const mine = drawn(a) as PBRMaterial;
+        const base = lib.material(RED) as PBRMaterial;
+        base.bumpTexture = new Texture(null, scene); // the asset's normal map arrives
+        drawn(a);
+        expect(mine.bumpTexture).toBe(base.bumpTexture);
+      } finally {
+        quiet.mockRestore();
+      }
+    });
+
+    it("keeps a slot override's copy following its base's textures that load after it was taken (ADR 0566)", async () => {
+      const sources = await loadMeshes("asset:models/lamp.glb#Base"); // Stone (the renderer's RED), then Metal
+      const slots = materialSlots(sources);
+      const r = GameObject.create("lamp").addBehavior(MeshRenderer, { mesh: "asset:models/lamp.glb#Base", material: RED });
+      r.setMaterialProperty("roughness", 0.3, 0);
+      const first = (m: BabylonMaterial) => (m instanceof MultiMaterial ? m.subMaterials[0]! : m) as PBRMaterial;
+      const copy = first(lib.meshMaterials(r, slots).of(sources[0]));
+      expect(copy.name).toMatch(/:lamp:0$/);
+      const base = lib.material(RED) as PBRMaterial;
+      base.albedoTexture = new Texture(null, scene); // the asset's texture arrives
+      base.bumpTexture = new Texture(null, scene);
+      expect(first(lib.meshMaterials(r, slots).of(sources[0]))).toBe(copy);
+      expect(copy.albedoTexture).toBe(base.albedoTexture);
+      expect(copy.bumpTexture).toBe(base.bumpTexture);
+      lib.release(r);
+      expect(scene.textures).toContain(base.albedoTexture); // the copy's release leaves its base's textures alone
+    });
+
+    it("rebuilds an asset whose shared Material takes back a texture value of none (ADR 0566)", () => {
+      const shared = Material.shared(RED);
+      shared.setTexture("texture", "");
+      const before = lib.material(RED) as PBRMaterial;
+      expect(before.albedoTexture).toBeNull();
+      shared.clear("texture");
+      lib.material(RED); // marks it stale: its own texture has to load onto a new build
+      expect(lib.material(RED)).not.toBe(before);
     });
 
     it("frees the texture copies Babylon's clone makes with a script instance's and an override's copy", () => {

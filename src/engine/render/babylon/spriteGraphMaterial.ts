@@ -12,7 +12,7 @@ import type { GraphValue } from "../../scene/shaderGraph";
 import type { BabylonGraphMaterial } from "./graphMaterial";
 import { lightLayeredQuads } from "./layeredQuads";
 import type { LitQuadSetup } from "./lights2DMaterial";
-import type { SpriteGraph } from "./materialLibrary";
+import type { SpriteGraph } from "./assetMaterials";
 import { normalizeAssetPath } from "../../scene/assetPath";
 
 /** What builds the graph's material (the material library's `spriteGraphMaterial`). */

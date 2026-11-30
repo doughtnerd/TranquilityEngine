@@ -13,7 +13,7 @@ import { Fader } from "../../components/Fader";
 import { Icon } from "../../components/Icon";
 import { Meter } from "../../components/Meter";
 import { formatTime } from "../../components/timeAxis";
-import type { ReplayPose } from "../../runtime/takeReplay";
+import type { ReplayPose } from "../../runtime/replayTarget";
 import type { TakeFrame } from "../../../engine/audio/take/types";
 import { noteColourCss } from "./notesEdits";
 import { PlayheadPicture } from "./TakePicture";
