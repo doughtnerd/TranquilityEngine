@@ -259,6 +259,18 @@ debugger must not change what it observes.
   World key of their own (counted down from 255) so their voices can be gated.
 - **Play-on-awake also waits while a World is paused, or while a holding load instantiates** (`holdPending`: the scene
   is instantiated before the swap enters `held`), and starts when the World plays.
+- **The network pump is a lifecycle observer, not a frame hook.** `net/session.ts` registers one: its `idleFrame`
+  sends, polls, answers and sends pings, times out and updates `time.network` without advancing the tick.
+  `net/replication/systems.ts` registers a second, run after it, that has held and activating client Worlds read
+  what arrived, apply ghosts' newest state and ack. RPC rows received while idle are delivered by the first receive
+  pass once the World plays, which comes before the first fixed step's systems.
+  - "Newest per entity" is kept as the newest tick's unreliable messages per kind (`MessageInbox.pushIdle`).
+    Reliable ones queue uncapped while idle.
+  - **No baseline request.** The protocol has none, and it isn't needed. A paused client prunes no states, so the
+    newest kept snapshot still decodes against the baseline it last acked. After `BASELINE_WINDOW` ticks without an
+    ack, the server sends full states anyway.
+  - **Resync:** entering playing pings at once and takes that sample's clock offset whole. `time.network` is rebased
+    at that moment. Its interpolation tick never went stale, because idle frames kept updating it from pongs.
 - **Cancellation is noticed at the load's next step.** A cancelled load stops after its current wait (the scene
   file's services, its assets) and never swaps. Its promise rejects then, not at the moment of cancelling.
 
