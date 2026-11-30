@@ -567,6 +567,10 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0593](decisions/0593-stored-preferences-are-kind-checked-and-a-stop-during-play-start-cancels-it.md) | Stored preferences are kind-checked, and a Stop while Play starts cancels it | Accepted |
 | [0594](decisions/0594-the-mix-model-refuses-send-feedback-loops.md) | The mix model refuses send feedback loops | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
+| [0596](decisions/0596-collider-point-handles-use-the-shared-point-editing-rule.md) | Collider point handles use the shared point-editing rule, and the centre handle comes first | Accepted |
+| [0597](decisions/0597-studio-number-boxes-share-one-reading-and-a-label-press-ends-with-its-button.md) | Studio number boxes share one reading of text, and a label press ends with its button | Accepted |
+| [0598](decisions/0598-generator-durations-have-one-model-and-late-stingers-and-interrupts-keep-their-rules.md) | Generator durations have one model; late last-boundary stingers and interrupting says keep their rules | Accepted |
+| [0599](decisions/0599-model-names-stay-distinct-recent-project-checks-keep-the-newest-and-skinning-versions-never-repeat.md) | Model names stay distinct, recent-project checks keep the newest, and skinning versions never repeat | Accepted |
 
 ## Working with decisions
 

@@ -20,7 +20,7 @@ interface Args {
 }
 
 /** The cards over a holder the harness keeps; the latest list is published to `shown` for the play functions. */
-function Harness<H>(props: { list: ParameterList<H>; initial: H; onEdit: (label: string) => void; removeTitle: string }) {
+function Harness<H>(props: { list: ParameterList<H>; initial: H; onEdit: (label: string) => void; removeTitle: string; readOnly?: boolean }) {
   const [holder, setHolder] = useState(props.initial);
   shown = props.list.parameters(holder);
   return (
@@ -32,6 +32,7 @@ function Harness<H>(props: { list: ParameterList<H>; initial: H; onEdit: (label:
         hint="the story's parameters"
         empty="None"
         removeTitle={() => props.removeTitle}
+        readOnly={props.readOnly}
       />
     </div>
   );
@@ -155,5 +156,22 @@ export const OwnAtTheLimit: Story = {
     expect(c.button("+ Parameter")).toBeDisabled();
     expect(c.button("+ Labelled parameter")).toBeDisabled();
     expect(c.button("+ Parameter")).toHaveAttribute("title", "At most 16 parameters");
+  },
+};
+
+export const ReadOnly: Story = {
+  args: { parameters: [{ name: "Speed", min: 0, max: 1, default: 0, seekSpeed: 0 }, { name: "Surface", labels: ["Grass", "Stone"], default: "Grass" }] },
+  render: (args) => <Harness list={ownParameterList} initial={args.parameters} onEdit={args.onEdit} removeTitle="Remove this parameter" readOnly />,
+  play: async ({ canvasElement, args }) => {
+    const c = controls(canvasElement);
+    expect(c.button("+ Parameter")).toBeDisabled();
+    expect(c.field("Speed min")).toBeDisabled();
+    // The text fields show their values but take no edit: typing a new name or labels and pressing Enter commits nothing.
+    expect(c.field("Parameter Speed name")).toHaveAttribute("readonly");
+    expect(c.field("Surface labels")).toHaveAttribute("readonly");
+    await userEvent.type(c.field("Parameter Speed name"), "Danger{Enter}");
+    await userEvent.type(c.field("Surface labels"), ", Sand{Enter}");
+    expect(shown.map((p) => p.name)).toEqual(["Speed", "Surface"]);
+    expect(args.onEdit).not.toHaveBeenCalled();
   },
 };

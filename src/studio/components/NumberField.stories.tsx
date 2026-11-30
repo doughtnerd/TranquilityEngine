@@ -27,13 +27,13 @@ function FieldDemo() {
   );
 }
 
-/** Press `el` at `from`, move 4 px (past the dead zone, where the scrub starts), then `delta` px further. */
+/** Press `el` at `from`, move 4 px (past the dead zone, where the scrub starts), then `delta` px further, the button held. */
 const drag = (el: Element, from: number, delta: number, mods: { shiftKey?: boolean; altKey?: boolean } = {}) => {
   const r = el.getBoundingClientRect();
   const y = r.top + r.height / 2;
-  fireEvent.pointerDown(el, { button: 0, pointerId: 1, clientX: from, clientY: y });
-  fireEvent.pointerMove(el, { pointerId: 1, clientX: from + 4, clientY: y, ...mods });
-  fireEvent.pointerMove(el, { pointerId: 1, clientX: from + 4 + delta, clientY: y, ...mods });
+  fireEvent.pointerDown(el, { button: 0, buttons: 1, pointerId: 1, clientX: from, clientY: y });
+  fireEvent.pointerMove(el, { buttons: 1, pointerId: 1, clientX: from + 4, clientY: y, ...mods });
+  fireEvent.pointerMove(el, { buttons: 1, pointerId: 1, clientX: from + 4 + delta, clientY: y, ...mods });
 };
 
 export const LabelScrub: StoryObj = {
@@ -52,6 +52,15 @@ export const LabelScrub: StoryObj = {
     fireEvent.keyDown(window, { key: "Escape" });
     await waitFor(() => expect(c.getByLabelText("Value")).toHaveTextContent("20")); // Escape puts it back
     fireEvent.pointerUp(label, { pointerId: 1 });
+    // A press whose button comes up away from the label (no capture yet, so the label never sees the release) is over:
+    // hovering the label later with no button held doesn't scrub.
+    const y = label.getBoundingClientRect().top + 2;
+    fireEvent.pointerDown(label, { button: 0, buttons: 1, pointerId: 1, clientX: x, clientY: y });
+    fireEvent.pointerUp(canvasElement.ownerDocument.body, { pointerId: 1 });
+    fireEvent.pointerMove(label, { buttons: 0, pointerId: 1, clientX: x + 40, clientY: y });
+    fireEvent.pointerMove(label, { buttons: 0, pointerId: 1, clientX: x + 60, clientY: y });
+    await new Promise((r) => setTimeout(r, 30));
+    await expect(c.getByLabelText("Value")).toHaveTextContent("20");
   },
 };
 

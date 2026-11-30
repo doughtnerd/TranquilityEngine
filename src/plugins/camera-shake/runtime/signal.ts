@@ -12,6 +12,23 @@ export type Shake6 = [number, number, number, number, number, number];
 
 export const zero6 = (): Shake6 => [0, 0, 0, 0, 0, 0];
 
+/** When a shake started, on both clocks: the scaled one (`time.time`) and the real one (`time.realtimeSinceStartup`). */
+export interface ShakeStart {
+  readonly scaledStart: number;
+  readonly realStart: number;
+}
+
+/**
+ * The start of a shake sent during this frame, on both clocks: it started when the frame did, so the frame that hears
+ * it already shows it. Kept on both so a camera reads it on whichever clock its `timeMode` names now.
+ */
+export function startedThisFrame(time: { readonly time: number; readonly deltaTime: number; readonly realtimeSinceStartup: number; readonly unscaledDeltaTime: number }): ShakeStart {
+  return { scaledStart: time.time - time.deltaTime, realStart: time.realtimeSinceStartup - time.unscaledDeltaTime };
+}
+
+/** Whether a shake that started at `start` and lasts `lifetime` seconds is still running on either clock. */
+export const stillRunning = (start: ShakeStart, lifetime: number, time: number, real: number): boolean => time - start.scaledStart <= lifetime || real - start.realStart <= lifetime;
+
 /**
  * An impulse's strength at `distance` from where it started: 1 within `radius`, falling to 0 over
  * `dissipationDistance` beyond it (smoothstep), 0 further away.

@@ -17,6 +17,7 @@ import { Environment } from "../render/components";
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
+import { CubeTexture } from "@babylonjs/core/Materials/Textures/cubeTexture.js";
 import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
 import type { ShadowRequest } from "../render/babylon/frameGraph";
 import { BabylonLighting, reclusterForNextCamera } from "../render/babylon/lighting";
@@ -308,23 +309,6 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
     expect(lighting.mainLight.color).toEqual([1, 1, 1]);
   });
 
-  it("centres and sizes the one skybox for each camera before it draws, inside that camera's far plane", () => {
-    // The studio map can't load on NullEngine, so the box is put where `sync` keeps it.
-    const box = CreateBox("myco.skybox", { size: 1 }, scene);
-    (lighting as unknown as { environment: { skybox: typeof box } }).environment.skybox = box; // ADR 0589: the environment's
-    const near = new TargetCamera("inset", new Vector3(3, 4, 5), scene);
-    near.maxZ = 100;
-    lighting.fit(near);
-    expect(box!.getAbsolutePosition().asArray()).toEqual([3, 4, 5]);
-    const corner = 0.5 * box!.scaling.x * Math.sqrt(3);
-    expect(corner).toBeLessThan(100);
-    expect(corner).toBeGreaterThan(50);
-    const far = new TargetCamera("view", new Vector3(0, 0, 0), scene);
-    far.maxZ = 2000;
-    lighting.fit(far);
-    expect(0.5 * box!.scaling.x * Math.sqrt(3)).toBeGreaterThan(1000); // the editor view keeps its distant meshes in front of the sky
-  });
-
   it("dispose leaves no lights in the scene, and can be called twice", () => {
     light({ type: "directional" });
     light({ type: "point" });
@@ -614,6 +598,7 @@ describe("environment maps (ADR 0053, 0113)", () => {
         "s.json": { format: "myco.scene@1", nodes: [] },
         "faces/a.png": PIXEL,
         "env/box.cubemap.json": { format: "myco.cubemap@1", px: "faces/a.png", nx: "faces/a.png", py: "faces/a.png", ny: "faces/a.png", pz: "faces/a.png", nz: "faces/a.png" },
+        "env/room.dds": "data:application/octet-stream;base64,", // a prefiltered cube; NullEngine never finishes loading it
       }),
     );
     engine = await Engine.create({ headless: true });
@@ -656,6 +641,31 @@ describe("environment maps (ADR 0053, 0113)", () => {
     lighting.sync(World.require(), null, 100); // the sky contributed nothing this frame
     expect(scene.environmentTexture).toBeNull();
     bake.dispose();
+  });
+
+  it("centres and sizes the one skybox for each camera before it draws, inside that camera's far plane", () => {
+    // NullEngine can't upload a cube, so Babylon is told the map finished loading; the rig sees the rest as in a game.
+    const loaded = vi.spyOn(CubeTexture.prototype, "isReady").mockReturnValue(true);
+    try {
+      GameObject.create("environment").addBehavior(Environment, { map: "asset:env/room.dds", skybox: true });
+      lighting.sync(World.require(), null, 100);
+      expect(lighting.state()).toMatchObject({ environment: "env/room.dds", environmentLoaded: true, skybox: true });
+      const box = scene.getMeshByName("myco.skybox")!;
+      const near = new TargetCamera("inset", new Vector3(3, 4, 5), scene);
+      near.maxZ = 100;
+      lighting.fit(near);
+      expect(box.getAbsolutePosition().asArray()).toEqual([3, 4, 5]);
+      const corner = 0.5 * box.scaling.x * Math.sqrt(3);
+      expect(corner).toBeLessThan(100);
+      expect(corner).toBeGreaterThan(50);
+      const far = new TargetCamera("view", new Vector3(-2, 1, 6), scene);
+      far.maxZ = 2000;
+      lighting.fit(far);
+      expect(box.getAbsolutePosition().asArray()).toEqual([-2, 1, 6]);
+      expect(0.5 * box.scaling.x * Math.sqrt(3)).toBeGreaterThan(1000); // the editor view keeps its distant meshes in front of the sky
+    } finally {
+      loaded.mockRestore();
+    }
   });
 
   it("still says so when the map isn't in the project", () => {

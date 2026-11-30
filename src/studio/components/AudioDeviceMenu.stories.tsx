@@ -58,6 +58,15 @@ export const NotCalibrated: StoryObj = {
     await userEvent.type(field, "450");
     await userEvent.tab();
     await expect(field).toHaveValue(300);
+    // Again, onto the 300 already set: the box still shows the clamped offset, not what was typed.
+    await userEvent.clear(field);
+    await userEvent.type(field, "999");
+    await userEvent.tab();
+    await expect(field).toHaveValue(300);
+    // Emptied: the offset stays, and the box shows it again.
+    await userEvent.clear(field);
+    await userEvent.tab();
+    await expect(field).toHaveValue(300);
   },
 };
 

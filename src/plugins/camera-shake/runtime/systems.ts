@@ -20,10 +20,10 @@ import { shakePhysics, type ShakePhysics } from "./physics";
 import { CameraShake } from "./CameraShake";
 import { IMPULSE_SHAPES, NOISE_PROFILES, SHAKE_IMPULSE_PRESETS, type ImpulseShape } from "./presets";
 import { ShakeImpulseSource } from "./ShakeImpulseSource";
-import { addImpulse, addNoise, strengthAt, zero6 } from "./signal";
+import { addImpulse, addNoise, startedThisFrame, stillRunning, strengthAt, zero6, type ShakeStart } from "./signal";
 
 /** An impulse still running. */
-interface LiveImpulse {
+interface LiveImpulse extends ShakeStart {
   readonly x: number;
   readonly y: number;
   readonly z: number;
@@ -36,9 +36,6 @@ interface LiveImpulse {
   readonly dissipation: number;
   readonly speed: number;
   readonly channel: string;
-  /** When it started on the scaled clock (`time.time`) and the real one (`time.realtimeSinceStartup`). */
-  readonly scaledStart: number;
-  readonly realStart: number;
   /** How long after its start the last listener it can reach hears its end. */
   readonly lifetime: number;
   readonly seed: number;
@@ -77,9 +74,7 @@ function toLive(world: World, s: WorldShake, imp: ShakeImpulse): LiveImpulse | n
     x: p.x, y: p.y, z: p.z, vx: v.x, vy: v.y, vz: v.z,
     shape, duration, radius, dissipation, speed,
     channel: imp.channel ?? "",
-    // Sent during this frame: it started when the frame did, so the frame that hears it already shows it.
-    scaledStart: world.time.time - world.time.deltaTime,
-    realStart: world.time.realtimeSinceStartup - world.time.unscaledDeltaTime,
+    ...startedThisFrame(world.time),
     lifetime,
     seed: ++s.count * 9973,
   };
@@ -176,7 +171,8 @@ export const SOURCES_SYSTEM: BuiltinSystem = {
           if (other) {
             const v = src._lastVelocity;
             const speed = Math.hypot(v[0]! - other[0], v[1]! - other[1], v[2]! - other[2]);
-            if (speed >= src.minImpactSpeed) out.push(src._impulse(Math.min(4, speed / Math.max(1e-3, src.minImpactSpeed))));
+            // The force scales with the speed over the threshold; with no threshold (0 or less), over 1 unit a second.
+            if (speed >= src.minImpactSpeed) out.push(src._impulse(Math.min(4, speed / (src.minImpactSpeed > 0 ? src.minImpactSpeed : 1))));
           }
           bodyVelocity(physics, src, src._lastVelocity);
           break;
@@ -204,13 +200,15 @@ export const LISTEN_SYSTEM: BuiltinSystem = {
       if (live) s.live.push(live);
     }
     const { time, realtimeSinceStartup: real } = world.time;
-    if (s.live.length) s.live = s.live.filter((l) => time - l.scaledStart <= l.lifetime || real - l.realStart <= l.lifetime);
+    if (s.live.length) s.live = s.live.filter((l) => stillRunning(l, l.lifetime, time, real));
     const shakes = world._componentsOfType(CameraShake);
     if (shakes.length === 0) return;
     const store = world._dataStore(CameraViewOffset);
     const o6 = zero6();
     for (const shake of shakes) {
       const e = shake.node.entity;
+      // Finished shakes leave every frame, whether the camera is on, off or muted, so calls while it's off don't pile up.
+      if (shake._local.length) shake._local = shake._local.filter((sh) => stillRunning(sh, sh.duration, time, real));
       if (!shake.isActiveAndEnabled || !shake.node.transform || world.inEditMode(e)) {
         shake._offset.fill(0);
         continue;
@@ -245,11 +243,8 @@ export const LISTEN_SYSTEM: BuiltinSystem = {
           }
           addImpulse(o6, l.shape, t, l.duration, vx, vy, vz, strength * gain, seed ^ l.seed);
         }
-        if (shake._local.length) {
-          shake._local = shake._local.filter((sh) => now - sh.start <= sh.duration);
-          let i = 0;
-          for (const sh of shake._local) addImpulse(o6, IMPULSE_SHAPES[sh.preset], now - sh.start, sh.duration, 0, -sh.strength, 0, gain, seed ^ (++i * 31337));
-        }
+        let i = 0;
+        for (const sh of shake._local) addImpulse(o6, IMPULSE_SHAPES[sh.preset], now - (unscaled ? sh.realStart : sh.scaledStart), sh.duration, 0, -sh.strength, 0, gain, seed ^ (++i * 31337));
       }
       addNoise(o6, NOISE_PROFILES[shake.noise] ?? [], now, shake.amplitudeGain, shake.frequencyGain, seed);
       const ps = shake.positionScale, rs = shake.rotationScale;

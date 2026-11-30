@@ -1,5 +1,7 @@
 // A number field's rules (`NumberField`, `SliderField`): how a value is written in the box, what typed text reads as
-// (clamped to the range and snapped to its decimals), and what an arrow step gives. Pure.
+// (clamped to the range and snapped to its decimals; one reading for every Studio number box, `readNumberText`, built on
+// the editor's ADR 0584 rule), and what an arrow step gives. Pure.
+import { parseNumberText } from "../../editor/widgets/numberText";
 import { scrubScale, textDecimals, type ScrubMods } from "./scrubModel";
 
 export interface NumberRange {
@@ -28,17 +30,32 @@ export function clampNumber(v: number, r: NumberRange): number {
  */
 export const numberText = (v: number, r: NumberRange): string => String(Number(v.toFixed(r.digits ?? Math.min(6, rangeDigits(r) + 1))));
 
+/** A unit after the number: an optional "k" for thousands, then letters or symbols ("ms", "kHz", "%", "×"), or a ratio's ":1". */
+const UNIT = /^\s*(k)?\s*(?::1|[a-z%×:/°]*)\s*$/i;
+
 /**
- * What typed `text` reads as, clamped and rounded to the range's decimals; null when it isn't a number. Accepts a
- * typographic minus, a decimal comma, a "k" for thousands ("2.4k") and a trailing unit ("12 ms", "−6 dB").
+ * The number typed `text` stands for, unclamped, or null when it isn't one: the editor's reading of number text
+ * (`parseNumberText`, ADR 0584: arithmetic, `pi`, a typographic minus, a decimal comma when there's no point, leading
+ * zeros as decimal), followed by an optional "k" for thousands ("2.4k") and a unit ("12 ms", "−6 dB", "4:1"). The
+ * longest start of the text that reads as a number wins, so "1/2" is 0.5 and "4:1" is 4.
  */
+export function readNumberText(text: string): number | null {
+  const t = text.trim();
+  for (let end = t.length; end > 0; end--) {
+    const unit = UNIT.exec(t.slice(end));
+    if (!unit) continue;
+    const n = parseNumberText(t.slice(0, end));
+    if (n === null) continue;
+    const v = n * (unit[1] ? 1000 : 1);
+    return Number.isFinite(v) ? v : null;
+  }
+  return null;
+}
+
+/** What typed `text` reads as (`readNumberText`), clamped and rounded to the range's decimals; null when it isn't a number. */
 export function parseNumber(text: string, r: NumberRange = {}): number | null {
-  const t = text.trim().replace(/^[−–]/, "-").replace(",", ".");
-  const m = /^([-+]?\d*\.?\d+(?:e[-+]?\d+)?)\s*(k)?\s*[a-z%×:/°]*\s*$/i.exec(t);
-  if (!m) return null;
-  const n = Number(m[1]) * (m[2] ? 1000 : 1);
-  if (!Number.isFinite(n)) return null;
-  return Number(clampNumber(n, r).toFixed(rangeDigits(r)));
+  const n = readNumberText(text);
+  return n === null ? null : Number(clampNumber(n, r).toFixed(rangeDigits(r)));
 }
 
 /** The value one arrow step up (`dir` 1) or down (-1) gives: the step, ×10 with Shift, ×0.1 with Alt, clamped. */

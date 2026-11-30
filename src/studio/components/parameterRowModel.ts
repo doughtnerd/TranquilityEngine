@@ -2,6 +2,7 @@
 // value sits on the slider (log for log parameters such as frequencies, so 200 Hz and 2 kHz are as far apart as 2 kHz
 // and 20 kHz), stepping and snapping to the parameter's step, scrubbing by dragging the label (Shift ×10, Alt fine
 // ×0.1), and how a value is written. Any catalogue `EffectParamSpec` is a `ParamSpec`.
+import { readNumberText } from "./numberFieldModel";
 
 /** What a row needs to know about its value. */
 export interface ParamSpec {
@@ -106,11 +107,8 @@ export function formatParam(spec: ParamSpec, v: number): string {
 /** The number box's text: the step's decimals, no unit. */
 export const paramBoxText = (spec: ParamSpec, v: number): string => String(Number(v.toFixed(stepDecimals(spec.step))));
 
-/** A typed value ("2.4k" reads as 2400), clamped and snapped; null when it doesn't read as a number. */
+/** A typed value, read as every Studio number box reads one (`readNumberText`: "2.4k" is 2400, "1,5" is 1.5), clamped and snapped; null when it isn't a number. */
 export function parseParam(spec: ParamSpec, text: string): number | null {
-  const t = text.trim().replace(/^−/, "-");
-  const m = /^(-?\d*\.?\d+(?:e-?\d+)?)\s*(k)?\s*(hz|dbtp|db|ms|s|%|st|ct|:1|×|bits)?$/i.exec(t);
-  if (!m) return null;
-  const n = Number(m[1]) * (m[2] ? 1000 : 1);
-  return Number.isFinite(n) ? snapParam(spec, n) : null;
+  const n = readNumberText(text);
+  return n === null ? null : snapParam(spec, n);
 }

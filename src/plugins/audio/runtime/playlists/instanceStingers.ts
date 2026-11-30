@@ -68,14 +68,17 @@ export class InstanceStingers {
       const lead = s.at === "hit" ? hitOffset(s.playlist, [host.path]) : 0;
       const clock = host.musical;
       const p1 = clock.nextBoundary(kind, earliest + lead);
-      if (p1 === null) warnOnce(`playlist:stinger-when:${host.path}:${name}`, `[myco] ${host.path}: the stinger "${name}" at the next ${s.at} ${MUSICAL_FALLBACK_NOTE}.`);
+      // The boundary the trigger meant is the first at or after now; when it can't be reached any more `ifLate` decides,
+      // even when no boundary follows it (the playing entry's last beat or bar: `nextGrid` then has none to move to).
+      const prev = clock.nextBoundary(kind, now);
+      if (prev !== null && prev - lead < earliest - 1e-9) {
+        point = prev - lead;
+        nextPoint = p1 === null ? Number.NaN : p1 - lead;
+      } else if (p1 === null) warnOnce(`playlist:stinger-when:${host.path}:${name}`, `[myco] ${host.path}: the stinger "${name}" at the next ${s.at} ${MUSICAL_FALLBACK_NOTE}.`);
       else {
         point = p1 - lead;
         const p2 = clock.nextBoundary(kind, p1 + 1e-4);
         nextPoint = p2 === null ? Number.NaN : p2 - lead;
-        // The boundary the trigger meant is the first at or after now; when it can't be reached any more `ifLate` decides.
-        const prev = clock.nextBoundary(kind, now);
-        if (prev !== null && prev - lead < earliest - 1e-9) { nextPoint = point; point = prev - lead; }
       }
     }
     for (let k = this.live.length - 1; k >= 0; k--) if (!this.live[k]!.node.sounding) this.live.splice(k, 1);

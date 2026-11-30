@@ -122,4 +122,13 @@ describe("playhead", () => {
     expect(playheadAt(twice, 9)).toMatchObject({ t: 3, done: true });
     expect(runSeconds(twice)).toBe(4);
   });
+
+  it("stops a counted run at a `to` inside its last pass, as the host does (the seam audition)", () => {
+    // Loop 1..2 twice, from 1.8 to 1.2: 0.2 s to the seam, then 0.2 s into the second pass.
+    const seam = { startedAt: 0, from: 1.8, to: 1.2, loop: { start: 1, end: 2, count: 2 } };
+    expect(playheadAt(seam, 0.1).t).toBeCloseTo(1.9, 9);
+    expect(playheadAt(seam, 0.3).t).toBeCloseTo(1.1, 9);
+    expect(playheadAt(seam, 0.5)).toMatchObject({ t: 1.2, done: true, pass: 2 });
+    expect(runSeconds(seam)).toBeCloseTo(0.4, 9);
+  });
 });

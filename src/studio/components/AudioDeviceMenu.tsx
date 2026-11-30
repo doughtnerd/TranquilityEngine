@@ -132,8 +132,16 @@ export function AudioDeviceMenu(props: AudioDeviceMenuProps) {
                       placeholder="—"
                       value={props.calibrated ? props.offsets[kind] : ""}
                       onChange={(e) => {
-                        const text = (e.target as HTMLInputElement).value;
-                        if (text.trim() !== "") props.onOffset(kind, clampOffset(Number(text)));
+                        // The box then shows what holds: the clamped offset, or the one kept when it was emptied. (Set
+                        // here: when the offset doesn't change, as when 450 clamps to the 300 already set, no redraw would.)
+                        const input = e.target as HTMLInputElement;
+                        if (input.value.trim() === "") {
+                          input.value = props.calibrated ? String(props.offsets[kind]) : "";
+                          return;
+                        }
+                        const ms = clampOffset(Number(input.value));
+                        props.onOffset(kind, ms);
+                        input.value = String(ms);
                       }}
                     />
                     <span class="studio-device-label">ms</span>
