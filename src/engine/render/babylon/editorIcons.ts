@@ -243,7 +243,8 @@ interface IconKind<C extends IconComponent> {
 
 /**
  * Cameras inside the edited scene don't draw the editor's view: each shows an icon and a wireframe of
- * what it sees at the aspect it draws at: its render texture's, else its viewport's on the game's display (ADR 0559).
+ * what it sees at the aspect and size it draws at: its render texture's, else its viewport's on the game's display
+ * (ADR 0559), a pixel-perfect camera at its whole-number zoom (ADR 0567).
  */
 const CAMERA_ICONS: IconKind<Camera> = {
   type: Camera,
@@ -255,7 +256,7 @@ const CAMERA_ICONS: IconKind<Camera> = {
   wires: {
     mesh: "myco.editor.cameraWires",
     emit(c, m, o, { display }, emit) {
-      const local = frustumSegments({ projection: c.projection, orthographicSize: c.orthographicSize, fieldOfView: c.fieldOfView, aspect: c._aspectOn(display), near: c.near, far: c.far });
+      const local = frustumSegments({ projection: c.projection, orthographicSize: c._orthographicSizeOn(display), fieldOfView: c.fieldOfView, aspect: c._aspectOn(display), near: c.near, far: c.far });
       for (let i = 0; i < local.length; i += 6) emit(...transformPoint(m, o, local[i], local[i + 1], local[i + 2]), ...transformPoint(m, o, local[i + 3], local[i + 4], local[i + 5]));
     },
   },

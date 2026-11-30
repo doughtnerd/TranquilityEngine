@@ -4,7 +4,7 @@
 // Generator editor edits when it is embedded), and the Library's generator rows. Each edit is a pure `EditResult`
 // the screen applies as one undo step. Pure.
 import { generatorIsEndless, generatorSpec } from "../../../../engine/audio/generators/catalogue";
-import { isGeneratorPath, parseGenerator } from "../../../../engine/audio/generators/format";
+import { isGeneratorPath } from "../../../../engine/audio/generators/format";
 import type { GeneratorBody, GeneratorKind } from "../../../../engine/audio/generators/types";
 import { defaultEntryUse, emptyPlaylistBody } from "../../../../engine/audio/playlist/format";
 import type { Clip, Entry, GeneratorEntry, PlaylistBody, SequenceSettings } from "../../../../engine/audio/playlist/types";
@@ -93,16 +93,18 @@ export interface GeneratorRow {
   readonly preset: string | null;
 }
 
-/** The project's generators (matching every word of `query` in their path), A–Z, with their kind. */
-export function libraryGenerators(files: readonly string[], query: string, read: (path: string) => unknown): GeneratorRow[] {
+/**
+ * The project's generators (matching every word of `query` in their path), A–Z, with their kind and preset as `load`
+ * reads them now (null when the file can't be read).
+ */
+export function libraryGenerators(files: readonly string[], query: string, load: (path: string) => GeneratorBody | null): GeneratorRow[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
   const hidden = (p: string) => p.split("/").some((part) => part.startsWith("."));
   return files
     .filter((p) => isGeneratorPath(p) && !hidden(p) && words.every((w) => p.toLowerCase().includes(w)))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
     .map((path) => {
-      const raw = read(path);
-      const g = raw === undefined ? null : parseGenerator(raw).generator;
+      const g = load(path);
       return { path, name: generatorName(path), kind: g?.kind ?? null, preset: g?.preset ?? null };
     });
 }
