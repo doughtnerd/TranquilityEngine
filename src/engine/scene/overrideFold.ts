@@ -20,6 +20,8 @@
  *   override applies (after earlier `addComponent` and `removeComponent`), including entries an
  *   adapter left out (a per-World component, a missing script), so an index means the same in
  *   every World. `removeComponent` removes the first of its type; `addComponent` appends.
+ * - **Node order.** A node list is created in its order; an entry written before its parent is created right after
+ *   that parent, so siblings (and top-level nodes) keep the list's order wherever their parent is written.
  * - **Order.** An `order` override arranges the node's behaviours (scripts and engine components);
  *   Transform and data components keep their slots.
  * - **Within one override:** `addNodes`, then name, tags, active, `removeComponent`,
