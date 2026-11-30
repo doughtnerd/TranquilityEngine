@@ -320,6 +320,38 @@ describe("input streams (T12)", () => {
     expect(clientSession.replay(t, () => World._runIn(client, () => ({ ...Aim.of(clientSession.serverPeer!.node!) })))).toEqual(seen.get(t));
   });
 
+  it("sends a quantized field written as NaN or Infinity as 0, through local and write, without an error (ADR 0582)", async () => {
+    const Joy = defineInput("test.input.Joystick", { x: f32, y: f32 }, { encoding: { x: { quantize: 1 / 100 }, y: { quantize: 1 / 100 } } });
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const engine = await create(layout("nonfinite", { latencyMs: 20 }));
+    const applied = new Map<number, Record<string, number> | null>();
+    defineSystem({
+      name: "test.input.nonfinite.write",
+      phase: "fixedUpdate",
+      worlds: ["nonfinite-client"],
+      run(_rows, ctx) {
+        const tick = ctx.time.network!.serverTick;
+        Joy.local.x = tick % 2 ? NaN : Infinity; // e.g. a divide by zero in game code
+        Joy.write({ y: -Infinity });
+      },
+    });
+    defineSystem({
+      name: "test.input.nonfinite.apply",
+      phase: "fixedUpdate",
+      worlds: ["nonfinite-server"],
+      run(_rows, ctx) {
+        const session = netSession(ctx.world)!;
+        const peer = session.openPeers()[0];
+        const input = peer && Joy.of(peer.node!);
+        applied.set(session.tick, input && { ...input });
+      },
+    });
+    step(engine, 60);
+    const session = netSession(world(engine, "Server"))!;
+    expect(applied.get(session.tick)).toEqual({ x: 0, y: 0 });
+    expect(errors).not.toHaveBeenCalled();
+  });
+
   it("sends one input per tick when two fixed steps land on the same server tick", async () => {
     const engine = await create(layout("held", { latencyMs: 150 }));
     const client = world(engine, "Client");
