@@ -187,6 +187,21 @@ export function readJsonPayload(payload: Uint8Array): { value: unknown } | { ref
   }
 }
 
+/**
+ * An `error` envelope: `{ message }` as JSON, answering the request or subscription `to` (its topic and id), or the link
+ * itself (topic "", id 0) when `to` is left out.
+ */
+export function errorEnvelope(message: string, to?: Pick<Envelope, "topic" | "id">): Envelope {
+  return { kind: EnvelopeKind.error, topic: to?.topic ?? "", id: to?.id ?? 0, payload: jsonPayload({ message }) };
+}
+
+/** An `error` envelope's message, or `fallback` when its payload doesn't carry one. */
+export function readErrorMessage(payload: Uint8Array, fallback: string): string {
+  const read = readJsonPayload(payload);
+  const value = "value" in read ? read.value : undefined;
+  return value && typeof (value as { message?: unknown }).message === "string" ? (value as { message: string }).message : fallback;
+}
+
 /** A hello's fields read leniently (missing or bad ones fall back). */
 export function readHello(value: unknown): DebugHello {
   const v = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;

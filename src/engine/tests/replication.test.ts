@@ -609,6 +609,25 @@ describe("wave 3 review fixes", () => {
     step(engine, 2);
     expect(node.getBehavior(Mover)).toBeNull();
   });
+
+  it("keeps replicating every ghost when one's quantized value isn't finite (sent as 0)", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const engine = await create(clientsAndServer(1));
+    const server = world(engine, "Server");
+    step(engine, 10);
+    const [broken, fine] = inWorld(server, () => [GameObject.instantiate("prefabs/crate.json"), GameObject.instantiate("prefabs/crate.json", { position: [1, 0, 0] })]);
+    step(engine, 30);
+    inWorld(server, () => {
+      broken.transform!.position.x = NaN; // a physics blow-up, say
+      fine.transform!.position.x = 4;
+    });
+    step(engine, 30);
+    const client = world(engine, "P1");
+    const ghostOf = (n: GameObject) => ghosts(client).get(n.getBehavior(Replicated)!.ghostId)!;
+    expect(ghostOf(fine).transform!.position.x).toBeCloseTo(4, 3);
+    expect(ghostOf(broken).transform!.position.x).toBe(0);
+    expect(errors).not.toHaveBeenCalled();
+  });
 });
 
 describe("bandwidth per ghost type (editor tools)", () => {

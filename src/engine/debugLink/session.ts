@@ -28,10 +28,12 @@ import {
   EnvelopeKind,
   decodeEnvelope,
   encodeEnvelope,
+  errorEnvelope,
   jsonPayload,
   kindName,
   pairEnvelope,
   readJsonPayload,
+  readErrorMessage,
   readPairReply,
   type DebugHello,
   type DebugPair,
@@ -127,7 +129,7 @@ export class DebugLinkSession {
         const decoded = decodeEnvelope(event.data);
         if ("refused" in decoded) {
           // Not this protocol (a malformed envelope, another version): say so, then close (ADR 0376).
-          this.send("reliable", { kind: EnvelopeKind.error, topic: "", id: 0, payload: jsonPayload({ message: decoded.refused }) });
+          this.send("reliable", errorEnvelope(decoded.refused));
           this.log(`closing: ${decoded.refused}`);
           this.close(`The build closed the debug link: ${decoded.refused}`);
           return;
@@ -209,9 +211,7 @@ export class DebugLinkSession {
       return;
     }
     if (e.kind === EnvelopeKind.error) {
-      const read = readJsonPayload(e.payload);
-      const message = "value" in read && read.value && typeof (read.value as { message?: unknown }).message === "string" ? (read.value as { message: string }).message : "an error";
-      this.log(`the tool said: ${message}`);
+      this.log(`the tool said: ${readErrorMessage(e.payload, "an error")}`);
       return;
     }
     if (this.status !== "accepted") return this.error(e, "the tool hasn't accepted this build yet");
@@ -282,7 +282,7 @@ export class DebugLinkSession {
   }
 
   private error(to: Envelope, message: string): void {
-    this.send("reliable", { kind: EnvelopeKind.error, topic: to.topic, id: to.id, payload: jsonPayload({ message }) });
+    this.send("reliable", errorEnvelope(message, to));
   }
 
   private send(channel: "reliable" | "unreliable", e: Envelope): void {
