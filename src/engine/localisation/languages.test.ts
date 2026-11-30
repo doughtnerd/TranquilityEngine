@@ -102,7 +102,7 @@ describe("BCP 47", () => {
     expect(canonicalLanguageCode("es-419")).toBe("es-419");
     expect(canonicalLanguageCode("de-ch-1996")).toBe("de-CH-1996");
     expect(canonicalLanguageCode("ar-u-nu-latn")).toBe("ar-u-nu-latn");
-    for (const bad of ["", "e", "english", "en_GB", "en-", "en--GB", "en-u", "1en"]) expect(canonicalLanguageCode(bad)).toBeNull();
+    for (const bad of ["", "e", "english", "en_GB", "en-", "en--GB", "en-u", "1en", "en-US-GB", "es-419-MX", "de-1996-CH", "zh-Hans-CN-TW"]) expect(canonicalLanguageCode(bad)).toBeNull();
   });
 
   it("looks up by exact tag, then dropping subtags", () => {

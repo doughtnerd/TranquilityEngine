@@ -18,6 +18,7 @@ import { Storage } from "../platform/Storage";
 import { canonicalLanguageCode, defaultLanguages, fallbackChain, intlTagOf, languageOf, lookupLanguage, shippedLanguages, type LanguageSettings, type TextDirection } from "./languages";
 import type { MessageNode, MessageParse } from "./message/ast";
 import { formatMessage, formatMessageText } from "./message/format";
+import { cachedIntl } from "./message/intl";
 import { parseMessage } from "./message/parse";
 import { accentMessage, isPseudoLanguage, PSEUDO_MIRRORED_LANGUAGE, pseudoWrap } from "./pseudo";
 import { prepareParticipants } from "./runtime/participants";
@@ -190,25 +191,9 @@ function t(key: string, args?: MessageArgs | null): string {
   return format(key, r, args);
 }
 
-const intlCache = new Map<string, unknown>();
-
-/** A cached `Intl` object for the current language; the runtime's default locale when the tag is refused, plain options when the options are. */
+/** A cached `Intl` object for the current language (`cachedIntl`'s fallbacks when the tag or options are refused). */
 function intlOf<T>(kind: string, make: (tag: string | undefined, options: object) => T, options: object = {}): T {
-  const tag = intlTag(current);
-  const key = `${kind}|${tag}|${JSON.stringify(options)}`;
-  let v = intlCache.get(key) as T | undefined;
-  if (v === undefined) {
-    for (const [tg, o] of [[tag, options], [undefined, options], [tag, {}], [undefined, {}]] as const) {
-      try {
-        v = make(tg, o);
-        break;
-      } catch {
-        /* next */
-      }
-    }
-    intlCache.set(key, v);
-  }
-  return v!;
+  return cachedIntl(kind, make, intlTag(current), options);
 }
 
 function notify(previous: string): void {
