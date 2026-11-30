@@ -108,6 +108,21 @@ describe("the warm set (ADR 0080)", () => {
     expect(set.meshes.map((m) => m.mesh)).toEqual(["builtin:capsule"]);
   });
 
+  it("matches file endings in any case, as scene paths do (ADR 0467)", () => {
+    Assets.addSource(
+      Assets.fromObject({
+        "prefabs/Boss.Prefab.JSON": { format: "myco.scene@1", nodes: [{ id: "b", name: "Boss", components: [renderer({ mesh: "builtin:plane" })] }] },
+        "materials/Gold.Material.JSON": { shader: "lit" },
+        "fx/Spark.Particles.JSON": { format: "myco.particles@1" },
+      }),
+    );
+    const set = warmSet(null, ["prefabs/Boss.Prefab.JSON", "materials/Gold.Material.JSON", "fx/Spark.Particles.JSON"]);
+    expect(set.meshes.map((m) => m.mesh).sort()).toEqual(["builtin:plane", "builtin:sphere"]);
+    expect(set.meshes.find((m) => m.mesh === "builtin:sphere")!.material).toBe("asset:materials/Gold.Material.JSON");
+    expect(set.prefabs).toEqual(["prefabs/Boss.Prefab.JSON"]);
+    expect(set.effects).toEqual(["fx/Spark.Particles.JSON"]);
+  });
+
   it("skips files that aren't in the project", () => {
     expect(warmSet(null, ["prefabs/gone.prefab.json"]).meshes).toEqual([]);
   });

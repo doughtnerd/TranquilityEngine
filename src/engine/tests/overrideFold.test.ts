@@ -4,6 +4,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject, SceneManager } from "../index";
 import { instantiateDocument, listComponents } from "../editor";
+import { resolveScene } from "../scene/resolvedScene";
 import { FORMAT, PREFAB, expectCase, observeResolved, overrideCases, prefabFiles, type Observed, type OverrideCase } from "./overrideCases";
 
 const sceneFile = (c: OverrideCase) => ({ format: FORMAT, nodes: [{ id: "inst", prefab: PREFAB, overrides: c.overrides }] });
@@ -74,5 +75,40 @@ describe("removeNode and the removed node's descendants (B5)", () => {
   it("stops a game's load on it with the same problem", async () => {
     await Engine.create({ headless: true, assets: Assets.fromObject({ "inner.prefab.json": inner, "s.scene.json": scene }) });
     await expect(SceneManager.load("s.scene.json")).rejects.toThrow(/override target "b" not found/);
+  });
+});
+
+describe("a node written before its parent", () => {
+  // "a" comes before its parent "p", "b" after it: siblings keep the list's order, and so do the top-level nodes.
+  const scene = {
+    format: FORMAT,
+    nodes: [
+      { id: "a", parent: "p", name: "A" },
+      { id: "first", name: "First" },
+      { id: "p", name: "P" },
+      { id: "b", parent: "p", name: "B" },
+      { id: "a1", parent: "a", name: "A1" },
+    ],
+  };
+
+  it("resolved view: its children and the top-level nodes come in list order", () => {
+    const { nodes } = resolveScene("s.scene.json", { read: () => scene });
+    expect(nodes.filter((n) => n.parent === "p").map((n) => n.id)).toEqual(["a", "b"]);
+    expect(nodes.filter((n) => n.parent === undefined).map((n) => n.id)).toEqual(["first", "p"]);
+    expect(nodes.find((n) => n.id === "a1")?.parent).toBe("a");
+  });
+
+  it("instantiation: its children and the top-level nodes come in list order", async () => {
+    await Engine.create({ headless: true, assets: Assets.fromObject({ "s.scene.json": scene }) });
+    const root = await SceneManager.load("s.scene.json");
+    expect(root.children.map((c) => c.name)).toEqual(["First", "P"]);
+    expect(root.children[1].children.map((c) => c.name)).toEqual(["A", "B"]);
+    expect(root.children[1].children[0].children.map((c) => c.name)).toEqual(["A1"]);
+  });
+
+  it("still reports a parent cycle as a missing parent", async () => {
+    const cycle = { format: FORMAT, nodes: [{ id: "x", parent: "y" }, { id: "y", parent: "x" }, { id: "z" }] };
+    await Engine.create({ headless: true, assets: Assets.fromObject({ "c.scene.json": cycle }) });
+    await expect(SceneManager.load("c.scene.json")).rejects.toThrow(/node\(s\) "x", "y" reference a missing parent/);
   });
 });

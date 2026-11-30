@@ -95,19 +95,19 @@ class Resolver implements FoldAdapter<RNode, ResolvedComponent> {
   readonly all: RNode[] = [];
   readonly files = new Set<string>();
   readonly raw = new Map<string, RawFile>();
-  /** Every path asked of `read`, found or not (a cache entry depends on all of them). */
-  readonly visited = new Set<string>();
+  /** Every path asked of `read`, with what it gave (undefined: missing or unreadable); a cache entry depends on all of them. */
+  readonly visited = new Map<string, unknown>();
 
   constructor(private readonly read: (path: string) => unknown) {}
 
   load(path: string): RawFile | undefined {
-    this.visited.add(path);
     let file: unknown;
     try {
       file = this.read(path);
     } catch {
-      return undefined;
+      file = undefined;
     }
+    this.visited.set(path, file);
     if (!isObject(file) || !Array.isArray(file.nodes)) return undefined;
     this.files.add(path);
     this.raw.set(path, file);
@@ -211,10 +211,14 @@ function defaultRead(path: string): unknown {
   return loadSceneFile(path);
 }
 
-/** The raw asset behind `path`, `undefined` when missing: what a cache entry is checked against. */
-function rawAsset(path: string): unknown {
+/**
+ * What the default `read` gives for `path` now (undefined: missing or unreadable): what a cache entry is checked
+ * against. `loadSceneFile` hands back the same migrated file until the raw asset changes or a component alias or a
+ * migration is registered (ADR 0439), so each of those resolves the scene again.
+ */
+function currentFile(path: string): unknown {
   try {
-    return Assets.has(path) ? Assets.get(path) : undefined;
+    return Assets.has(path) ? defaultRead(path) : undefined;
   } catch {
     return undefined;
   }
@@ -222,28 +226,29 @@ function rawAsset(path: string): unknown {
 
 interface Cached {
   scene: ResolvedScene;
-  /** Every path the resolution asked for, with the raw asset it saw (undefined: it was missing). */
+  /** Every path the resolution asked for, with the file it got (undefined: missing or unreadable). */
   deps: [string, unknown][];
 }
 const cache = new Map<string, Cached>();
 
 /**
  * The resolved view of the scene or prefab at `path`. With the default `read` the result is cached per
- * path and reused while the raw assets of every file it read are the same objects (`Assets` sources
- * replace a file's value when it changes, and a file that appears or vanishes changes it too); an
+ * path and reused while every file it read is the same migrated object (`Assets` sources replace a
+ * file's value when it changes, a file that appears or vanishes changes it too, and so does a component
+ * alias or a migration registered since: `loadSceneFile`); an
  * injected `read` is never cached. The result is shared: don't mutate it.
  */
 export function resolveScene(path: string, options: ResolveOptions = {}): ResolvedScene {
   const injected = options.read !== undefined;
   if (!injected) {
     const hit = cache.get(path);
-    if (hit && hit.deps.every(([p, raw]) => rawAsset(p) === raw)) return hit.scene;
+    if (hit && hit.deps.every(([p, file]) => currentFile(p) === file)) return hit.scene;
   }
   const r = new Resolver(options.read ?? defaultRead);
   const file = r.load(path);
   if (file) foldNodes(r, file.nodes as unknown[], undefined, path);
   const scene = r.finish(path);
-  if (!injected) cache.set(path, { scene, deps: [...r.visited].map((p) => [p, rawAsset(p)] as [string, unknown]) });
+  if (!injected) cache.set(path, { scene, deps: [...r.visited] });
   return scene;
 }
 

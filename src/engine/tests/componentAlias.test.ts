@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject, SceneManager, ShapeCollider2D, TilemapCollider2D, getComponentClass, getComponentId, registerComponentAlias, resolveComponentId } from "../../myco";
 import { SceneDocument } from "../../editor/document/SceneDocument";
 import type { SceneFile } from "../scene/SceneLoader";
+import { resolvedComponents } from "../scene/resolvedScene";
 
 const OLD = "engine.TilemapCollider2D", NEW = "engine.ShapeCollider2D";
 
@@ -56,6 +57,20 @@ describe("component id aliases (ADR 0439)", () => {
     expect(() => registerComponentAlias(NEW, "test.alias.Old")).toThrow(/cycle/);
     undo();
     expect(getComponentClass("test.alias.Old")).toBeUndefined();
+  });
+
+  it("an alias registered after a scene was resolved shows in its resolved view (the cache follows the alias)", () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({ "late.scene.json": { format: "myco.scene@5", nodes: [{ id: "n", components: [{ type: "test.alias.Late" }] }] } }));
+    expect(resolvedComponents("late.scene.json").map((c) => c.type)).toEqual(["test.alias.Late"]);
+    const undo = registerComponentAlias("test.alias.Late", NEW);
+    try {
+      expect(resolvedComponents("late.scene.json").map((c) => c.type)).toEqual([NEW]);
+    } finally {
+      undo();
+    }
+    expect(resolvedComponents("late.scene.json").map((c) => c.type)).toEqual(["test.alias.Late"]);
+    Assets.clearSources();
   });
 
   it("an old scene and its prefab instances load the old id as ShapeCollider2D, overrides included", async () => {
