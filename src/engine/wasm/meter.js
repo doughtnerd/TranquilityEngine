@@ -489,7 +489,7 @@ export function readModule(input) {
 
 /**
  * The memory section with every memory's maximum capped at `maxPages` (fuel mode). Throws on a shared or 64-bit memory,
- * or one whose minimum is above the cap.
+ * one whose minimum is above the cap, or a first memory of no pages.
  */
 function cappedMemorySection(bytes, s, maxPages) {
   const r = new Reader(bytes, s.start, s.end);
@@ -500,6 +500,8 @@ function cappedMemorySection(bytes, s, maxPages) {
     if (shared) throw new Error("meter: fuel mode refuses a shared memory");
     if (memory64) throw new Error("meter: fuel mode refuses a 64-bit memory");
     if (min > maxPages) throw new Error(`meter: the memory's minimum (${min} pages) is above the cap of ${maxPages} pages`);
+    // The check loads byte 0 of memory 0 while fuel is left: with no page there, every fuelled call would trap at once.
+    if (i === 0 && min === 0) throw new Error("meter: fuel mode needs a memory of at least one page (its check loads byte 0)");
     parts.push([0x01, ...uleb(min), ...uleb(Math.min(max ?? maxPages, maxPages))]);
   }
   return section(SEC.memory, concat(parts));

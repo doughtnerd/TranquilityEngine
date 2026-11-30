@@ -28,7 +28,7 @@ export interface MeterOptions {
   readonly maxPages?: number;
 }
 
-/** Instruments a wasm module; throws when the module can't be (an unsupported instruction, no exports, no memory for fuel). */
+/** Instruments a wasm module; throws when the module can't be (an unsupported instruction, no exports, no memory of at least one page for fuel). */
 export declare function meter(input: Uint8Array, options?: { readonly mode?: "count" }): { bytes: Uint8Array<ArrayBuffer>; stats: MeterStats };
 export declare function meter(input: Uint8Array, options: MeterOptions & { readonly mode: "fuel" }): { bytes: Uint8Array<ArrayBuffer>; stats: FuelStats };
 

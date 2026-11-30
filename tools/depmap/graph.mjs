@@ -22,7 +22,8 @@ const isTest = (p) => /\.(test|spec)\.[a-z]+$/.test(p) || /(^|\/)(tests|__tests_
   || /(^|\/)(testing|testSetup|testPlugins|testEditorPlugins|testKit|testSupport|testWav)\.[a-z]+$/.test(p) || /(Harness|BenchRig|TestSupport)\.[a-z]+$/.test(p) || /\.soak\.[a-z]+$/.test(p) || /(^|\/)testComponents\//.test(p);
 const isStory = (p) => /\.stories\.[a-z]+$/.test(p);
 function isGenerated(p, text) {
-  if (/\.generated\.[a-z]+$/.test(p) || /(^|\/)wasm\//.test(p) || /\.d\.ts$/.test(p)) return true;
+  // `wasm/` folders hold committed wasm-bindgen glue, except `engine/wasm/`: the hand-written boundary library (ADR 0610).
+  if (/\.generated\.[a-z]+$/.test(p) || (/(^|\/)wasm\//.test(p) && !p.startsWith("engine/wasm/")) || /\.d\.ts$/.test(p)) return true;
   const head = text.split("\n").slice(0, 6).join("\n");
   return /@generated|DO NOT EDIT|auto-?generated/i.test(head);
 }

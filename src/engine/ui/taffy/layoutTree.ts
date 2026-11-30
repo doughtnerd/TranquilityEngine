@@ -11,6 +11,7 @@
  * The module loads once per page (browsers fetch `myco_layout_bg.wasm`, which Vite bundles as an asset beside this
  * module; Node reads it from disk). Internal: not public API.
  */
+import { wasmModuleSource } from "../../wasm/moduleSource";
 import type { LayoutTree as WasmTree } from "./wasm/myco_layout.js";
 
 /**
@@ -104,15 +105,7 @@ let loaded: LayoutModule | null = null;
 export function loadLayoutEngine(): Promise<void> {
   loading ??= (async () => {
     const glue = await import("./wasm/myco_layout.js");
-    const url = new URL("./wasm/myco_layout_bg.wasm", import.meta.url);
-    let source: URL | Uint8Array = url;
-    if (url.protocol === "file:") {
-      // Node has no fetch for file URLs. A variable specifier keeps bundlers from pulling node:fs into web builds.
-      const fsModule = "node:fs/promises";
-      const { readFile } = (await import(/* @vite-ignore */ fsModule)) as { readFile(path: URL): Promise<Uint8Array> };
-      source = await readFile(url);
-    }
-    const out = await glue.default({ module_or_path: source });
+    const out = await glue.default({ module_or_path: await wasmModuleSource(new URL("./wasm/myco_layout_bg.wasm", import.meta.url)) });
     return (loaded = { Tree: glue.LayoutTree, setMeasured: glue.setMeasured, memory: out.memory });
   })().catch((err: unknown) => {
     loading = null;
