@@ -248,14 +248,16 @@ export async function applyPrefabOverrides(scene: OpenScene, project: EditorProj
   if (refused(prefabActions(scene, project, paths).apply, "Apply") || !project) return null;
   const instances = instancesWithOverrides(scene, paths);
   try {
-    const n = await applyOverridesTo(scene, project, instances);
+    const { applied: n, dropped } = await applyOverridesTo(scene, project, instances);
     const s = n === 1 ? "" : "s";
+    const lost = dropped.length ? ` Dropped ${dropped.length} the prefab has nothing for: ${dropped.join(" ")}` : "";
     status.value = {
-      kind: "info",
+      kind: dropped.length && !n ? "error" : "info",
       text:
-        instances.length === 1
+        (instances.length === 1
           ? `Applied ${n} override${s} to ${scene.doc.node(instances[0]).prefab}. Undo restores them here; the prefab file keeps the change.`
-          : `Applied ${n} override${s} from ${instances.length} instances.`,
+          : `Applied ${n} override${s} from ${instances.length} instances.`) + lost,
+      ...(dropped.length ? { detail: dropped.join("\n") } : {}),
     };
     return n;
   } catch (err) {

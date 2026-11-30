@@ -81,7 +81,7 @@ describe("Apply (ADR 0022)", () => {
   it("writes overrides into the prefab file and refreshes every instance", async () => {
     const scene = openScene.value!;
     scene.stack.execute(new SetField("bg-a", "engine.SpriteRenderer", "color", "#ff0000"));
-    expect(await applyOverridesTo(scene, project, ["bg-a"])).toBe(1);
+    expect((await applyOverridesTo(scene, project, ["bg-a"])).applied).toBe(1);
 
     const tile = fileOf("prefabs/background.prefab.json").nodes[0];
     expect(tile.components!.find((c) => c.type === "engine.SpriteRenderer")!.data!.color).toBe("#ff0000");
@@ -104,7 +104,7 @@ describe("Apply (ADR 0022)", () => {
         { component: "engine.SpriteRenderer", enabled: false },
       ]),
     );
-    expect(await applyOverridesTo(scene, project, ["bg-a"])).toBe(4);
+    expect((await applyOverridesTo(scene, project, ["bg-a"])).applied).toBe(4);
     const tile = fileOf("prefabs/background.prefab.json").nodes[0];
     expect(tile.components!.map((c) => c.type)).toEqual(["engine.Transform", "engine.SpriteRenderer", "engine.BoxCollider2D"]);
     expect(tile.components![1].enabled).toBe(false);
@@ -113,7 +113,7 @@ describe("Apply (ADR 0022)", () => {
 
     // Inside the pipe: the top node is plain in pipe-pair.prefab.json, so it's edited directly.
     scene.stack.execute(new SetOverrides("pipe", "components", [{ target: ["top"], component: "engine.BoxCollider2D", enabled: false }]));
-    expect(await applyOverridesTo(scene, project, ["pipe"])).toBe(1);
+    expect((await applyOverridesTo(scene, project, ["pipe"])).applied).toBe(1);
     const top = fileOf("prefabs/pipe-pair.prefab.json").nodes.find((n) => n.id === "top")!;
     expect(top.components!.find((c) => c.type === "engine.BoxCollider2D")!.enabled).toBe(false);
   });
@@ -121,7 +121,7 @@ describe("Apply (ADR 0022)", () => {
   it("writes a component's Worlds override into the prefab (ADR 0042)", async () => {
     const scene = openScene.value!;
     scene.stack.execute(new SetOverrides("bg-a", "Set Worlds", [{ component: "game.Scroller", worlds: ["client"] }]));
-    expect(await applyOverridesTo(scene, project, ["bg-a"])).toBe(1);
+    expect((await applyOverridesTo(scene, project, ["bg-a"])).applied).toBe(1);
     const tile = fileOf("prefabs/background.prefab.json").nodes[0];
     expect(tile.components!.find((c) => c.type === "game.Scroller")).toEqual({ type: "game.Scroller", worlds: ["client"], data: { speed: 0.5, wrapWidth: 32 } });
   });
@@ -131,7 +131,7 @@ describe("Apply (ADR 0022)", () => {
     scene.stack.execute(
       new SetOverrides("bg-a", "order", [{ addComponent: { type: "engine.CircleCollider2D" } }, { order: ["engine.CircleCollider2D", "engine.SpriteRenderer"] }]),
     );
-    expect(await applyOverridesTo(scene, project, ["bg-a"])).toBe(2);
+    expect((await applyOverridesTo(scene, project, ["bg-a"])).applied).toBe(2);
     const tile = fileOf("prefabs/background.prefab.json").nodes[0];
     expect(tile.components!.map((c) => c.type)).toEqual(["engine.Transform", "engine.CircleCollider2D", "game.Scroller", "engine.SpriteRenderer"]);
 
@@ -140,6 +140,26 @@ describe("Apply (ADR 0022)", () => {
     await applyOverridesTo(scene, project, ["pipe"]);
     const top = fileOf("prefabs/pipe-pair.prefab.json").nodes.find((n) => n.id === "top")!;
     expect(top.components!.map((c) => c.type)).toEqual(["engine.Transform", "engine.BoxCollider2D", "engine.SpriteRenderer"]);
+  });
+
+  it("drops, not applies, overrides aimed at a child the prefab no longer has (ADR 0604)", async () => {
+    const scene = openScene.value!;
+    scene.stack.execute(
+      new SetOverrides("bg-a", "stale", [
+        { component: "engine.SpriteRenderer", field: "color", value: "#00ff00" },
+        { target: ["gone"], component: "engine.SpriteRenderer", field: "color", value: "#0000ff" }, // no such child
+      ]),
+    );
+    const before = JSON.stringify(fileOf("prefabs/background.prefab.json"));
+    const outcome = await applyOverridesTo(scene, project, ["bg-a"]);
+    expect(outcome.applied).toBe(1);
+    expect(outcome.dropped).toHaveLength(1);
+    expect(outcome.dropped[0]).toMatch(/"gone" not found/);
+    expect(JSON.stringify(fileOf("prefabs/background.prefab.json"))).not.toBe(before); // the live override was written
+    expect(scene.doc.node("bg-a").overrides).toBeUndefined(); // both leave the instance
+
+    scene.stack.execute(new SetOverrides("bg-a", "stale only", [{ target: ["gone"], component: "engine.SpriteRenderer", field: "color", value: "#0000ff" }]));
+    expect((await applyOverridesTo(scene, project, ["bg-a"])).applied).toBe(0);
   });
 
   it("refuses in a read-only project", async () => {
