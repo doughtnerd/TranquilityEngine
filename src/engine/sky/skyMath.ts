@@ -241,6 +241,9 @@ export class SkyBakeScheduler {
   private bakedTime = 0;
   private lastBake = -Infinity;
   private dirty = true;
+  /** Hours the clock has run since the last bake, each step the short way round, and the time it was last seen at. */
+  private travelled = 0;
+  private seenTime = Number.NaN;
 
   /** Forget the last bake: the next `update` bakes. */
   invalidate(): void {
@@ -253,11 +256,17 @@ export class SkyBakeScheduler {
     const signature = bakeSignature(sky);
     if (signature !== this.signature) this.dirty = true;
     const hours = sky.lighting.rebakeHours;
-    const moved = sky.sun.placement === "timeOfDay" && hours > 0 && hoursApart(timeOfDay, this.bakedTime) >= hours;
+    if (!Number.isNaN(this.seenTime)) this.travelled += hoursApart(timeOfDay, this.seenTime);
+    this.seenTime = timeOfDay;
+    // Up to 12 hours, how far the clock is from the bake's time; further than that the two clock times draw nearer again
+    // (18 hours on is 6 hours back), so a longer threshold counts the hours the clock has run since the bake.
+    const away = hours > 12 ? this.travelled : hoursApart(timeOfDay, this.bakedTime);
+    const moved = sky.sun.placement === "timeOfDay" && hours > 0 && away >= hours;
     if (!this.dirty && !moved) return false;
     if (now - this.lastBake < sky.lighting.rebakeInterval) return false;
     this.signature = signature;
     this.bakedTime = timeOfDay;
+    this.travelled = 0;
     this.lastBake = now;
     this.dirty = false;
     return true;

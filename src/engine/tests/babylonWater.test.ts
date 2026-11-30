@@ -132,6 +132,17 @@ describe("water surfaces on Babylon (ADR 0075 stage 6)", () => {
     expect(waterMeshes()[0].getTotalVertices()).toBe(16 * 16);
   });
 
+  it("draws a size that isn't a number as a new surface's, once, not a grid of NaN rebuilt every frame", () => {
+    const w = surface({ resolution: 4, size: Number.NaN });
+    water.sync(world(), [w]);
+    const first = waterMeshes()[0];
+    const pos = first.getVerticesData(VertexBuffer.PositionKind)!;
+    expect(pos.every(Number.isFinite)).toBe(true);
+    expect(Math.max(...pos)).toBeCloseTo(50, 6);
+    water.sync(world(), [w]);
+    expect(waterMeshes()[0]).toBe(first);
+  });
+
   it("follows the node and hides with the component", () => {
     const w = surface({ resolution: 4 });
     w.node.transform!.position.set(3, 2, -5);

@@ -147,6 +147,22 @@ describe("sky maths", () => {
     sky.sun.timeOfDay = 3; // the asset's time of day isn't a setting that rebakes; the clock passed in is
     expect(s.update(10, sky, 10.6)).toBe(false);
   });
+
+  it("rebakes after the clock runs a threshold over 12 hours, which two clock times are never apart", () => {
+    const sky = defaultSky();
+    sky.lighting.rebakeInterval = 0;
+    sky.lighting.rebakeHours = 18;
+    const s = new SkyBakeScheduler();
+    let bakes = 0;
+    // A day cycle at an hour a second, sampled eight times a second (exact in binary), over a day and a half.
+    for (let i = 0; i <= 288; i++) if (s.update(i / 8, sky, (6 + i / 8) % 24)) bakes++;
+    expect(bakes).toBe(3); // the first, then 18 and 36 hours on
+    // Backwards, the same.
+    const back = new SkyBakeScheduler();
+    bakes = 0;
+    for (let i = 0; i <= 288; i++) if (back.update(i / 8, sky, (((6 - i / 8) % 24) + 24) % 24)) bakes++;
+    expect(bakes).toBe(3);
+  });
 });
 
 describe("Sky component", () => {

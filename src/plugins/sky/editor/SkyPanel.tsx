@@ -63,7 +63,7 @@ const SECTIONS: Section[] = [
       num("Day of year", ["sun", "dayOfYear"], 1, 365, 1),
       num("Elevation", ["sun", "elevation"], -90, 90, 0.5),
       num("Azimuth", ["sun", "azimuth"], 0, 360, 1, "Degrees clockwise from north"),
-      num("North offset", ["sun", "northOffset"], -180, 180, 1, "Degrees from the World's -Z axis to north"),
+      num("North offset", ["sun", "northOffset"], -180, 180, 1, "Degrees from the World's +Z axis to north, clockwise"),
     ],
   },
   {
