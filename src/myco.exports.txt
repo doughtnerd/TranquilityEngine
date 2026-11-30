@@ -258,6 +258,9 @@ LineOptions: type
 LineRenderer: value
 LinkConfig: type
 ListFieldType: type
+LoadPhase: type
+LoadProgress: type
+LoadProgressCallback: type
 LoadSceneOptions: type
 Lobby: value
 LobbyConnectOptions: type
@@ -603,6 +606,7 @@ Vector2: value
 Vector3: value
 VoxelChange2D: type
 VoxelLink2D: type
+WORLD_STATES: value
 Waits: value
 Water: value
 WaterSample: type
@@ -610,11 +614,15 @@ WaterSurface: value
 WaterWake: value
 WaterWakeMode: type
 WaterWave: type
+WorldChange: type
 WorldConfig: type
 WorldHandle: type
 WorldKind: type
+WorldLoadOptions: type
 WorldServiceKey: type
+WorldState: type
 WorldTag: type
+WorldUnloadedError: value
 actionSetFromData: value
 actionSetProblems: value
 animatorParams: value
