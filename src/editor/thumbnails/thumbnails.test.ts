@@ -384,6 +384,27 @@ describe("thumbnail service", () => {
     }
   });
 
+  it("lets a deleted asset's image go, but not one a moved asset still shows", async () => {
+    const files = project({ "a.material.json": '{"color":"#ff0000"}', "b.material.json": '{"color":"#00ff00"}', "c.material.json": "{}" });
+    const { queue, tick } = manualQueue();
+    const service = new ThumbnailService(files, memoryStore(), maker(), queue);
+    const { revoked, restore } = trackObjectUrls();
+    try {
+      const a = (await runAll(tick, service.thumbnailFor("a.material.json"))) as Thumbnail;
+      const b = (await runAll(tick, service.thumbnailFor("b.material.json"))) as Thumbnail;
+      files.remove("a.material.json"); // deleted
+      files.set("moved/b.material.json", files.text("b.material.json")!);
+      files.remove("b.material.json"); // moved: the same picture under its new path
+      const moved = (await runAll(tick, service.thumbnailFor("moved/b.material.json"))) as Thumbnail;
+      await runAll(tick, service.thumbnailFor("c.material.json")); // any later request notices the deletion
+      expect(revoked).toContain(a.url);
+      expect(moved.url).toBe(b.url);
+      expect(revoked).not.toContain(b.url);
+    } finally {
+      restore();
+    }
+  });
+
   it("keeps a superseded image's URL alive while something still shows it, revoking it when let go", async () => {
     const files = project({ "a.material.json": '{"color":"#ff0000"}' });
     const { queue, tick } = manualQueue();

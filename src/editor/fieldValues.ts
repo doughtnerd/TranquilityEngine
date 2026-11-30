@@ -1,5 +1,4 @@
-// Inspector field helpers: a list item as a field of its own, a field's label tooltip and dropdown choices, and
-// number-box parsing. What a field's value means (its scene-file form, sameness, blank value) is its kind's
+// Inspector field helpers: a list item as a field of its own, a field's label tooltip and dropdown choices. What a field's value means (its scene-file form, sameness, blank value) is its kind's
 // (`fields/kinds.ts`, ADR 0273).
 import { isListType, resolveChoices, type FieldChoice, type ScalarFieldType } from "../engine/core/registry";
 import { resolveSettings, type ProjectSettingsInput } from "../engine/core/settings";
@@ -21,21 +20,4 @@ export function fieldTitle(field: FieldValue): string {
 /** A field's dropdown choices, with project-setting choices taken from `settings`; null without any. */
 export function choicesFor(field: FieldValue, settings?: ProjectSettingsInput): FieldChoice[] | null {
   return resolveChoices(field.options?.choices, resolveSettings(settings ?? {}));
-}
-
-/** Parse number input text; null if it isn't a finite number. Accepts simple arithmetic like `2*3`. */
-export function parseNumber(text: string): number | null {
-  const trimmed = text.trim();
-  if (trimmed === "") return null;
-  // `pi` or `π` for radians (ADR 0165).
-  const expr = trimmed.replace(/π|\bpi\b/gi, "(3.141592653589793)");
-  if (/^[-+*/().\d\se]+$/i.test(expr)) {
-    try {
-      const n = Number(new Function(`return (${expr});`)());
-      return Number.isFinite(n) ? n : null;
-    } catch {
-      return null;
-    }
-  }
-  return null;
 }

@@ -3,26 +3,11 @@ import { Engine, GameObject, Input, Vector3 } from "../engine";
 import { SpriteRenderer } from "../engine/render/components";
 import { listComponents } from "../engine/editor";
 import { RenameNode, SetActive, SetField } from "./document";
-import { parseNumber } from "./fieldValues";
 import { FIELD_KINDS, noNodeRefs } from "./fields/kinds";
 import { OrbitCamera } from "./OrbitCamera";
 import { openSceneFile } from "./project";
 import { openScene, sceneCamera } from "./state";
 import { DEMO_SCENE, demoAssets, demoSettings } from "./testing";
-
-describe("number boxes", () => {
-  it("parses numbers and simple arithmetic, rejecting anything else", () => {
-    expect(parseNumber("1.5")).toBe(1.5);
-    expect(parseNumber(" 2*3 ")).toBe(6);
-    expect(parseNumber("-4/2")).toBe(-2);
-    expect(parseNumber("")).toBeNull();
-    expect(parseNumber("abc")).toBeNull();
-    expect(parseNumber("alert(1)")).toBeNull();
-    expect(parseNumber("pi / 2")).toBeCloseTo(Math.PI / 2, 12);
-    expect(parseNumber("-π")).toBeCloseTo(-Math.PI, 12);
-    expect(parseNumber("pie")).toBeNull();
-  });
-});
 
 describe("editing the open demo scene (ADR 0026)", () => {
   let engine: Engine;

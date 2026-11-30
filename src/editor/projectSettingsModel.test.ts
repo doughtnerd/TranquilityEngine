@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { actionSetsOf, addActionSet, moveActionSetTo, removeActionSet, addAutoload, addSortingLayer, addTier, graphicsOf, isYSortedLayer, removeSortingLayer, renameSortingLayer, setYSortedLayer, moveTier, removeTier, renameTier, setPlatformDefault, setAutoDetect, setDefaultTier, setTargetFrameRate, setTierValue, moveAutoload, moveSortingLayer, setName, settingsKeys, settingsProblems, settingsWarnings, setValue, withSettings, type SettingsDraft } from "./projectSettingsModel";
+import { actionSetsOf, addActionSet, moveActionSetTo, removeActionSet, addAutoload, addSortingLayer, autoloadsOf, removeAutoload, sortingLayersOf, addTier, graphicsOf, isYSortedLayer, removeSortingLayer, renameSortingLayer, setYSortedLayer, moveTier, removeTier, renameTier, setPlatformDefault, setAutoDetect, setDefaultTier, setTargetFrameRate, setTierValue, moveAutoload, moveSortingLayer, setName, settingsKeys, settingsProblems, settingsWarnings, setValue, withSettings, type SettingsDraft } from "./projectSettingsModel";
 import { raw, readDraft } from "./testing";
 
 const FLAPPY = raw["../../samples/flappy/project.json"];
@@ -262,6 +262,31 @@ describe("the Project panel's settings", () => {
       expect(messages(d)[0]).toContain("renderScale");
       expect(messages(readDraft({ graphics: { tiers: [] } }))).toEqual([expect.stringContaining("no usable tier")]);
     });
+  });
+});
+
+describe("values of the wrong type in project.json", () => {
+  it("reads a section that isn't an object as empty, so setting a value writes a proper section", () => {
+    expect(setValue({ display: "big" as never }, "display", "width", 800).display).toEqual({ width: 800 });
+    expect(setValue({ render: [1, 2] as never }, "render", "pixelsPerUnit", 16).render).toEqual({ pixelsPerUnit: 16 });
+  });
+
+  it("reads sorting layers and autoloads that aren't lists as the defaults, so the panel draws and an edit replaces them", () => {
+    const layers: SettingsDraft = { render: { sortingLayers: "Default" as never } };
+    expect(sortingLayersOf(layers)).toEqual(["Default"]);
+    expect(sortingLayersOf(addSortingLayer(layers))).toEqual(["Default", "Layer"]);
+    expect(sortingLayersOf({ render: "x" as never })).toEqual(["Default"]);
+    const autoloads: SettingsDraft = { autoload: "prefabs/music.prefab.json" as never };
+    expect(autoloadsOf(autoloads)).toEqual([]);
+    expect(addAutoload(autoloads, "a.scene.json").autoload).toEqual(["a.scene.json"]);
+    expect(fields(autoloads)).toEqual(["autoload"]);
+  });
+
+  it("keeps a bad entry of a list where it is, so its problem stays on its row until it's removed", () => {
+    const d: SettingsDraft = { autoload: [5 as never, "a.scene.json"] };
+    expect(autoloadsOf(d)).toEqual([5, "a.scene.json"]);
+    expect(fields(d)).toEqual(["autoload.0"]);
+    expect(fields(removeAutoload(d, 0))).toEqual([]);
   });
 });
 
