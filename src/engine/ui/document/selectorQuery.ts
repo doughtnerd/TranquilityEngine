@@ -8,6 +8,7 @@
 // (`parseCompoundText`), so rule data and queries read them alike.
 import { isKnownTag, PSEUDO, PSEUDO_ELEMENTS, selectorSpecificity, type SelectorGroup } from "./selectorMatch";
 import type { Combinator, Selector, SimpleSelector, UIAttributeSelector, UINthSelector, UIPseudo, UIPseudoElement } from "./types";
+import { readCssIdent, readCssString } from "./cssTokens";
 
 type Compound = {
   tag: string | null;
@@ -24,7 +25,6 @@ type Compound = {
   has?: Selector[][];
 };
 
-const IDENT = /^-?(?:[A-Za-z_]|[^\x00-\x7f]|\\.)(?:[\w-]|[^\x00-\x7f]|\\.)*/;
 
 /** The UI's pseudo-classes and (ADR 0432) pseudo-elements, for messages. */
 const supported = (): string => `:hover, :pressed (or :active), :focus, :disabled, :lang(), :is(), :where(), :not(), :first-child, :last-child, :only-child, :nth-child(), :nth-last-child(), :first-of-type, :last-of-type, :only-of-type, :nth-of-type(), :nth-last-of-type(), :empty, :root and :has(); pseudo-elements: ${[...PSEUDO_ELEMENTS].map((n) => `::${n}`).join(", ")}`;
@@ -76,12 +76,12 @@ function skipSpace(r: Reader): boolean {
   return r.i > start;
 }
 
-/** An identifier, with CSS escapes (`\:`) undone. */
+/** An identifier, with CSS escapes (`\:`, `\31 `) undone (ADR 0585). */
 function ident(r: Reader, what: string): string {
-  const m = IDENT.exec(r.text.slice(r.i));
+  const m = readCssIdent(r.text, r.i);
   if (!m) fail(r, `expected ${what}`);
-  r.i += m[0].length;
-  return m[0].replace(/\\(.)/g, "$1");
+  r.i = m.end;
+  return m.value;
 }
 
 /** A comma-separated list, up to the end or a `)`. */
@@ -157,7 +157,7 @@ function readCompound(r: Reader): SimpleSelector | null {
   if (r.text[r.i] === "*") {
     r.i++;
     any = true;
-  } else if (IDENT.test(r.text.slice(r.i))) {
+  } else if (readCssIdent(r.text, r.i)) {
     const at = r.i;
     const tag = ident(r, "an element");
     if (!r.anyTag && !isKnownTag(tag)) {
@@ -316,10 +316,10 @@ function readAttribute(r: Reader): UIAttributeSelector {
   let value: string;
   const q = r.text[r.i];
   if (q === '"' || q === "'") {
-    const end = r.text.indexOf(q, r.i + 1);
-    if (end < 0) fail(r, "the attribute value's quote isn't closed");
-    value = r.text.slice(r.i + 1, end).replace(/\\(.)/g, "$1");
-    r.i = end + 1;
+    const str = readCssString(r.text, r.i);
+    if (!str) fail(r, "the attribute value's quote isn't closed");
+    value = str.value;
+    r.i = str.end;
   } else value = ident(r, "an attribute value");
   skipSpace(r);
   let insensitive = false;

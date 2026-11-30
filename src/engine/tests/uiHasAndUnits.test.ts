@@ -178,6 +178,12 @@ describe("relative lengths: em, rem and viewport units (ADR 0432)", () => {
     expect([a.width, a.height, a.padding, a.margin, b.height]).toEqual(["200", "100", 5, 1010, "200"]);
   });
 
+  it("reads an inline style's comments, property case and !important as a stylesheet does (ADR 0585)", () => {
+    const ui = buildUI(`<Canvas><div id="a" style="WIDTH: 12px /* ; not a split */; height: 7px !important; --Gap: 3px; padding: var(--Gap)"/></Canvas>`);
+    const a = byId(ui, "a", UIPanel);
+    expect([a.width, a.height, a.padding]).toEqual(["12", "7", 3]);
+  });
+
   it("converts relative lengths in keyframes with the element's own units", () => {
     const ui = buildUI(`<Canvas><div id="a" class="a"/></Canvas>`, { css: `@keyframes grow { from { width: 1em } to { width: 3em } } .a { font-size: 10px; animation: grow 1s linear }` });
     step();

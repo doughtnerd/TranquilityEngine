@@ -90,9 +90,20 @@ interface ProjectFont {
 
 const projectFonts = new Map<string, ProjectFont>();
 
-/** A CSS identifier for a font file's path (unquoted, so it's safe in a canvas font string). */
+/** Each generated family's font file path: one family per file. */
+const familyPaths = new Map<string, string>();
+
+/**
+ * A CSS identifier for a font file's path (unquoted, so it's safe in a canvas font string). ADR 0585: paths that read
+ * alike (`a/b.ttf` and `a-b.ttf`, or names in other scripts) get a numbered family each, never one shared family whose
+ * faces the browser would choose between.
+ */
 function familyFor(path: string): string {
-  return `myco-font-${path.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  const base = `myco-font-${path.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  let family = base;
+  for (let n = 2; familyPaths.has(family) && familyPaths.get(family) !== path; n++) family = `${base}-${n}`;
+  familyPaths.set(family, path);
+  return family;
 }
 
 /** The font entry of a file path (loading it on first use), or null when the path isn't a font file (warned once). */
