@@ -674,12 +674,14 @@ export const UNWATCHED = ["**/src-tauri/**", "**/src-studio-tauri/**", "**/targe
  * The editor's Vite settings for rendering its components outside the editor page (ADR 0219): Storybook's build and
  * the story tests. tsc compiles TypeScript and JSX as in the editor (`oxc` off), workers are ES modules with the same
  * transpile, the engine's declarations and the `"myco"` alias resolve, and Preact's JSX runtime is pre-bundled (the
- * dependency scanner never sees the import tsc adds).
+ * dependency scanner never sees the import tsc adds). Game UI components (`*.svelte`) compile as in the editor: a story
+ * that reaches the built-in UI (the editor's session loads `plugins/ui/builtinUI.ts`) otherwise failed to transform
+ * them, and each failure raised Vite's error overlay over whatever story was on screen.
  */
 export function componentViteConfig(): UserConfig {
   return {
     // uiRuntimeFiles: editor modules a story reaches (projectPackages through the session) import its virtual module.
-    plugins: [typescriptTranspile(), engineTypes(), uiRuntimeFiles()],
+    plugins: [svelteUI(), typescriptTranspile(), engineTypes(), uiRuntimeFiles()],
     server: { watch: { ignored: UNWATCHED } },
     worker: { format: "es", plugins: () => [typescriptTranspile()] },
     oxc: false,
