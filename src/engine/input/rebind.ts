@@ -246,6 +246,18 @@ export function pendingRebind(player: GameObject): PendingRebind | null {
   return p ? { action: p.action, context: p.context, mapping: p.mapping, part: p.part, add: p.target === null, chord: p.chord !== null, device: p.group, cancel: p.cancel, remaining: p.remaining } : null;
 }
 
+/**
+ * @internal End the rebind a player node is waiting on for `action` (as the rebind was given it) as canceled, reason
+ * `cancel`, as pressing its cancel control does (a screen that started it and is closing: UIControlMapper). False when
+ * the player waits on no rebind for that action.
+ */
+export function cancelRebind(player: GameObject, action: string): boolean {
+  const token = player.isValid ? player.getData(RebindRequest)?.token : undefined;
+  if (token === undefined || pending.get(token)?.action !== action) return false;
+  finish(player, token, null, "cancel");
+  return true;
+}
+
 function finish(player: GameObject, token: number, chosen: { control: string; conflicts: string[] } | null, reason: RebindCancelReason | null, chord: readonly string[] = []): void {
   const p = pending.get(token);
   pending.delete(token);
