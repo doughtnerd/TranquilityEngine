@@ -71,6 +71,19 @@ describe("the Profiler's data reader", () => {
     source.close();
   });
 
+  it("reads a long capture whose events don't fit in one call's arguments (200,000 parameter changes)", async () => {
+    const source = await openFixture();
+    const all = await source.events(0);
+    const param = all.events.find((e) => e.event.type === "parameter")!;
+    const n = 200_000;
+    const many = Array.from({ length: n }, (_, i) => ({ ...param, seconds: source.startSeconds + (i / n) * 10 }));
+    // The same source answering a long capture's events in one page, as the capture Worker does for a stored file.
+    const long = Object.assign(Object.create(source) as CaptureSource, { events: async (from: number) => (from === 0 ? { events: many, next: 1 } : { events: [], next: 1 }) });
+    const data = await new ProfilerDataReader(long).refresh();
+    expect(data.parameters.get("Speed")!.values.length).toBeGreaterThan(0);
+    source.close();
+  });
+
   it("reads a loudness target from the capture's META leniently", () => {
     expect(metaTarget({ name: "Console", integrated: -23, tolerance: 1, truePeak: -1 })).toEqual({ name: "Console", integrated: -23, tolerance: 1, truePeak: -1 });
     expect(metaTarget({ integrated: -16 })).toEqual({ integrated: -16, tolerance: 2, truePeak: -1 });
