@@ -155,6 +155,17 @@ describe("physics layers through the layer table (ADR 0464)", () => {
     }
   });
 
+  it("a raycast naming a layer that collides with nothing hits that layer's colliders", async () => {
+    const engine = await setup({ physics: { gravity: [0, 0], layers: ["Default", "Player", "Ghost"], collisionMatrix: { Player: ["Default"] } } });
+    const ghost = GameObject.create("ghost");
+    ghost.transform!.position.x = 4;
+    ghost.addBehavior(BoxCollider2D, { layer: "Ghost" });
+    steps(engine, 1);
+    expect(Physics2D.raycast({ x: 0, y: 0 }, { x: 1, y: 0 }, 100)?.collider.node.name).toBe("ghost");
+    expect(Physics2D.raycast({ x: 0, y: 0 }, { x: 1, y: 0 }, 100, ["Ghost"])?.collider.node.name).toBe("ghost");
+    expect(Physics2D.raycast({ x: 0, y: 0 }, { x: 1, y: 0 }, 100, ["Player"])).toBeNull();
+  });
+
   it("a repeated layer name is its first layer, so the collision matrix applies to it", async () => {
     const engine = await setup({ physics: { gravity: [0, -10], layers: ["Default", "Enemy", "Enemy", "Wall"], collisionMatrix: { Enemy: ["Wall"] } } });
     const floor = GameObject.create("floor");
