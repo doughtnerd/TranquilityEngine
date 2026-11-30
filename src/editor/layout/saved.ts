@@ -144,6 +144,19 @@ export function fileNameFor(name: string, taken: ReadonlySet<string>): string {
   }
 }
 
+/** A layout name as layouts are matched by: trimmed, case kept (rename treats the same trimmed name as no change). */
+const layoutNameKey = (name: string): string => name.trim();
+
+/**
+ * Where Save Layout As… writes a layout called `name` (ADR 0614): over the saved layout that already has that name
+ * (its file, `replaces` set), or a new file named from it. The first in list order wins if several share it.
+ */
+export function saveAsTarget(name: string, saved: readonly SavedLayout[]): { file: string; replaces: SavedLayout | null } {
+  const key = layoutNameKey(name);
+  const same = saved.find((s) => layoutNameKey(s.name) === key) ?? null;
+  return same ? { file: same.file, replaces: same } : { file: fileNameFor(key, new Set(saved.map((s) => s.file))), replaces: null };
+}
+
 /** True for a name a layout file can have (`something.layout.json`, no folders). */
 export const isLayoutFileName = (name: string): boolean => name.endsWith(LAYOUT_EXTENSION) && name.length > LAYOUT_EXTENSION.length && !/[\\/]/.test(name);
 

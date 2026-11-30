@@ -3,8 +3,8 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { confirmsDialog } from "../widgets/dialogKeys";
 import { saveLayoutAsOpen } from "../layout/layoutDialogs";
-import { fileNameFor, LAYOUTS_FOLDER, type LayoutScope } from "../layout/saved";
-import { activeSaved, savedLayouts, saveLayoutAs, whyNoProjectLayouts } from "../layout/savedStore";
+import { LAYOUTS_FOLDER, type LayoutScope } from "../layout/saved";
+import { activeSaved, saveAsTargetFor, saveLayoutAs, whyNoProjectLayouts } from "../layout/savedStore";
 
 export function SaveLayoutDialog() {
   const open = saveLayoutAsOpen.value;
@@ -26,7 +26,8 @@ export function SaveLayoutDialog() {
   if (!open) return null;
   const scopes: LayoutScope[] = [...(user ? (["user"] as const) : []), ...(project && !noProject ? (["project"] as const) : [])];
   const trimmed = name.trim();
-  const file = trimmed ? fileNameFor(trimmed, new Set(savedLayouts.value.map((s) => s.file))) : null;
+  const target = trimmed ? saveAsTargetFor(trimmed) : null;
+  const file = target?.file ?? null;
   const canSave = trimmed !== "" && scopes.length > 0;
   const close = (save: boolean) => {
     saveLayoutAsOpen.value = false;
@@ -68,6 +69,7 @@ export function SaveLayoutDialog() {
         </fieldset>
         <p class="layout-file-preview" aria-live="polite">
           {scopes.length === 0 ? "Choose where to keep it." : file ? `${project && !noProject ? `${LAYOUTS_FOLDER}/` : ""}${file}` : " "}
+          {target?.replaces && <span class="layout-scope-note"> Replaces the layout “{target.replaces.name}” (its older versions are kept).</span>}
           {noProject && <span class="layout-scope-note"> Project layouts: {noProject}.</span>}
         </p>
         <div class="dialog-buttons">
