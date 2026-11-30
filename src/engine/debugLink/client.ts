@@ -22,6 +22,7 @@ import {
   EnvelopeKind,
   decodeEnvelope,
   encodeEnvelope,
+  errorEnvelope,
   jsonPayload,
   pairedEnvelope,
   pairEnvelope,
@@ -29,6 +30,7 @@ import {
   readHello,
   readJsonPayload,
   readPair,
+  readErrorMessage,
   readPairReply,
   type DebugHello,
   type DebugPair,
@@ -151,16 +153,15 @@ export class DebugLinkPeer {
       return;
     }
     if (e.kind === EnvelopeKind.reply || e.kind === EnvelopeKind.error) {
-      const read = readJsonPayload(e.payload);
-      const value = "value" in read ? read.value : undefined;
       const r = this.requests.get(e.id);
       if (e.kind === EnvelopeKind.reply) {
         if (!r) return;
         this.requests.delete(e.id);
-        r.resolve(value);
+        const read = readJsonPayload(e.payload);
+        r.resolve("value" in read ? read.value : undefined);
         return;
       }
-      const message = value && typeof (value as { message?: unknown }).message === "string" ? (value as { message: string }).message : "The build refused it.";
+      const message = readErrorMessage(e.payload, "The build refused it.");
       if (r) {
         this.requests.delete(e.id);
         r.reject(new Error(message));
@@ -257,7 +258,7 @@ export class DebugLinkListener {
         const decoded = decodeEnvelope(event.data);
         if ("refused" in decoded) {
           // Not this protocol (a malformed envelope, another version): say so, then close (ADR 0376).
-          if (c.state === "open") c.send("reliable", encodeEnvelope({ kind: EnvelopeKind.error, topic: "", id: 0, payload: jsonPayload({ message: decoded.refused }) }));
+          if (c.state === "open") c.send("reliable", encodeEnvelope(errorEnvelope(decoded.refused)));
           const reason = `The tool closed the debug link: ${decoded.refused}`;
           this.connections.delete(c);
           if (entry instanceof DebugLinkPeer) {
@@ -297,7 +298,7 @@ export class DebugLinkListener {
     const read = readJsonPayload(e.payload);
     const pair = "refused" in read ? read : readPair(read.value);
     if ("refused" in pair) {
-      c.send("reliable", encodeEnvelope({ kind: EnvelopeKind.error, topic: "", id: 0, payload: jsonPayload({ message: pair.refused }) }));
+      c.send("reliable", encodeEnvelope(errorEnvelope(pair.refused)));
       return this.refuse(c, pair.refused);
     }
     if (pair.pair.role !== "build") return this.answer(c, { accepted: false, reason: "role", message: pairRefusalMessage("role") });
@@ -462,7 +463,7 @@ export class ToolConnector {
         const decoded = decodeEnvelope(event.data);
         if ("refused" in decoded) {
           // As the listener and the build do: answer with an error, then close, saying why (another link version, say).
-          if (a.connection.state === "open") a.connection.send("reliable", encodeEnvelope({ kind: EnvelopeKind.error, topic: "", id: 0, payload: jsonPayload({ message: decoded.refused }) }));
+          if (a.connection.state === "open") a.connection.send("reliable", encodeEnvelope(errorEnvelope(decoded.refused)));
           const reason = `The tool closed the debug link: ${decoded.refused}`;
           if (a.peer) {
             this.attempts.delete(event.connection);
@@ -518,12 +519,7 @@ export class ToolConnector {
       this.options.events?.onPeer?.(peer);
       return;
     }
-    if (e.kind === EnvelopeKind.error) {
-      const read = readJsonPayload(e.payload);
-      const value = "value" in read ? read.value : undefined;
-      const message = value && typeof (value as { message?: unknown }).message === "string" ? (value as { message: string }).message : "The build refused it.";
-      return a.fail(message);
-    }
+    if (e.kind === EnvelopeKind.error) return a.fail(readErrorMessage(e.payload, "The build refused it."));
     a.fail(e.kind === EnvelopeKind.hello ? "The build said hello before it answered the pairing." : "The build sent something before it answered the pairing.");
   }
 }
