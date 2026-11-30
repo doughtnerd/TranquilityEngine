@@ -152,6 +152,40 @@ describe("particles on the Babylon backend (ADR 0075 stage 5)", () => {
     expect(c.particleCount).toBe(0);
   });
 
+  it("drops commands sent while the effect is missing, rather than piling up to run all at once when it's there (ADR 0611)", () => {
+    const p = make();
+    const c = fakeSystem(steady(0, 1000));
+    (c as { embeddedEffect: unknown }).embeddedEffect = null;
+    for (let i = 0; i < 100; i++) {
+      c.emit(50);
+      frames(p, c, 1);
+    }
+    (c as { embeddedEffect: unknown }).embeddedEffect = legacyJSON(steady(0, 1000));
+    c.emit(3);
+    frames(p, c, 1);
+    expect(c.isPlaying).toBe(true);
+    expect(c.particleCount).toBe(3);
+  });
+
+  it("keeps only the latest commands while none are run, e.g. while the system isn't drawn (ADR 0611)", () => {
+    const p = make();
+    const c = fakeSystem(steady(0, 5000));
+    frames(p, c, 1);
+    for (let i = 0; i < 1000; i++) c.emit(1);
+    frames(p, c, 1);
+    expect(c.particleCount).toBe(256);
+  });
+
+  it("emit(count) emits count particles from every emitter, as its doc says (ADR 0611)", () => {
+    const p = make();
+    const one = steady(0).emitters[0]!;
+    const c = fakeSystem({ emitters: [{ ...one, name: "A" }, { ...one, name: "B" }] });
+    frames(p, c, 1);
+    c.emit(5);
+    frames(p, c, 1);
+    expect(c.particleCount).toBe(10);
+  });
+
   it("restart removes the particles and starts over", () => {
     const p = make();
     const c = fakeSystem(steady(60));

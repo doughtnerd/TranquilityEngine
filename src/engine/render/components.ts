@@ -354,6 +354,12 @@ export class ReflectionProbe extends Component {
   }
 }
 
+/**
+ * Most commands a ParticleSystem holds for the render backend (ADR 0611): while none run (no backend, the system
+ * inactive, its effect still loading) the oldest are dropped, so a script sending one a frame can't grow it forever.
+ */
+const MAX_PARTICLE_COMMANDS = 256;
+
 /** A ParticleSystem command, run by the render backend on its next frame. */
 export type ParticleCommand = { op: "play" | "pause" | "restart" | "clear" } | { op: "stop"; clear: boolean } | { op: "emit"; count: number } | { op: "event"; name: string };
 
@@ -382,7 +388,7 @@ export class ParticleSystem extends Component {
   @field(Number) timeScale = 1;
   /** Multiplies the particles' start colours. */
   @field(Color) tint = Color.white;
-  /** Multiplies emission rates, bursts and the particle limit. */
+  /** Multiplies emission rates and bursts. The particle limit (each emitter's `maxParticles`) stays as authored. */
   @field(Number) emissionScale = 1;
   /** Destroy the node once a non-looping effect has finished and its last particle is gone. */
   @field(Boolean) destroyOnFinish = false;
@@ -410,34 +416,39 @@ export class ParticleSystem extends Component {
   /** @internal Written by the render backend each frame. */
   _state = { playing: false, paused: false, time: 0, count: 0, alive: false };
 
+  private command(cmd: ParticleCommand): void {
+    if (this._commands.length >= MAX_PARTICLE_COMMANDS) this._commands.shift();
+    this._commands.push(cmd);
+  }
+
   /** Start, or resume after `pause()`. */
   play(): void {
-    this._commands.push({ op: "play" });
+    this.command({ op: "play" });
   }
 
   /** Freeze the effect where it is; `play()` resumes it. */
   pause(): void {
-    this._commands.push({ op: "pause" });
+    this.command({ op: "pause" });
   }
 
   /** Stop emitting. Particles already out live out their lives, unless `clear` removes them at once. */
   stop(options: { clear?: boolean } = {}): void {
-    this._commands.push({ op: "stop", clear: !!options.clear });
+    this.command({ op: "stop", clear: !!options.clear });
   }
 
   /** Start again from the beginning, removing the particles already out. */
   restart(): void {
-    this._commands.push({ op: "restart" });
+    this.command({ op: "restart" });
   }
 
   /** Remove every particle, without stopping. */
   clear(): void {
-    this._commands.push({ op: "clear" });
+    this.command({ op: "clear" });
   }
 
   /** Emit `count` particles at once from every emitter (sub-emitters aside). */
   emit(count: number): void {
-    this._commands.push({ op: "emit", count: Math.max(0, Math.floor(count)) });
+    this.command({ op: "emit", count: Math.max(0, Math.floor(count)) });
   }
 
   /** Set one of the effect's exposed properties for this instance; it applies on the next frame. */
@@ -452,7 +463,7 @@ export class ParticleSystem extends Component {
 
   /** Send a custom event (an Event node named `name` in the graph), which starts or stops the systems it's wired to. */
   sendEvent(name: string): void {
-    this._commands.push({ op: "event", name });
+    this.command({ op: "event", name });
   }
 
   /** True while emitting (not paused or stopped). */
