@@ -10,7 +10,7 @@
 //
 // It leaves the instances' graph debug flag as the graph runtime sets it (on): it only reads reports.
 // Loaded only by `import()` from the runtime context's registration (`../register.ts`), so release exports hold none of it.
-import type { World } from "../../../../../../engine/core/World";
+import { liveWorlds } from "../../../../../../engine/core/worldOwner";
 import type { DebugSubscription, DebugTopic, DebugTopicHost } from "../../../../../../engine/debugLink/topics";
 import { graphInstanceOf } from "../../graph/runtime";
 import { ANIM_FRAME, encodeFrameRecord } from "../frameRecord";
@@ -25,7 +25,7 @@ const KEEP_SECONDS = 1;
 
 /** @internal The animation topic for a build's link. */
 export function animationTopic(host: DebugTopicHost): DebugTopic {
-  const worlds = (): World[] => host.engine.worlds().flatMap((h) => host.engine._world(h.name) ?? []);
+  const worlds = () => liveWorlds(host.engine);
   const find = (id: unknown) => (typeof id === "string" ? (graphAnimators(worlds()).find((a) => a.id === id) ?? null) : null);
   const field = (params: unknown, name: string): unknown => (params && typeof params === "object" ? (params as Record<string, unknown>)[name] : undefined);
 

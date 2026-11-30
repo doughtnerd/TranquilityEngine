@@ -22,6 +22,7 @@ import type { AnimationFrame } from "../stages/frame";
 import type { AnimatorBone } from "../types";
 import { MATRIX_FLOATS } from "../wasm/wire/core";
 import { animatorRuntime, animatorsOf, type AnimatorRuntime } from "./instances";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 /** One bone's override: the parts written this frame. */
 interface Override {
@@ -41,12 +42,7 @@ const states = new WeakMap<AnimatorRuntime, BoneState>();
 /** Per World: the Animators with pending overrides, and the hook applying them. */
 const pendingWorlds = new WeakMap<World, { readonly animators: Set<AnimatorRuntime>; remove: (() => void) | null }>();
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 function stateOf(rt: AnimatorRuntime): BoneState {
   let s = states.get(rt);

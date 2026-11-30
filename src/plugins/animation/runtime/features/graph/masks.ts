@@ -13,6 +13,7 @@ import type { AnimationWorldCore } from "../../core/AnimationWorldCore";
 import { readJsonAsset } from "./jsonAsset";
 import { resolveMaskWeights } from "./maskWeights";
 import { normalizeAssetPath } from "../../../../../engine/scene/assetPath";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
 /** @internal The skeleton a mask is resolved for: its asset path, bones and the Skeleton component's profile. */
 export interface MaskRig {
@@ -22,12 +23,7 @@ export interface MaskRig {
   readonly profile: string;
 }
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 const readJson = readJsonAsset;
 

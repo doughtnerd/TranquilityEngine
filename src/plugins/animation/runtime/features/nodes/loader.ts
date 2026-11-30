@@ -24,6 +24,7 @@ import type { AnimationWorldCore } from "../../core/AnimationWorldCore";
 import { bindNodeModule } from "./host";
 import { isMeteredModule, NodeModule } from "./module";
 import { normalizeAssetPath } from "../../../../../engine/scene/assetPath";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
 /** @internal The fuel pass: unmetered module bytes → metered ones; rejects with the reason a module is refused. */
 export type NodeModuleMeter = (bytes: Uint8Array) => Promise<Uint8Array>;
@@ -45,12 +46,7 @@ const loads = new Map<string, { readonly promise: Promise<LoadedNodeModule | nul
 let nextId = 1;
 let watching = false;
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 /**
  * @internal Sets the fuel pass the loader meters unmetered modules with (the editor module's `meter_node_module`), or

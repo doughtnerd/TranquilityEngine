@@ -833,6 +833,21 @@ export function invertAffine(m: ArrayLike<number>): number[] | null {
   return out;
 }
 
+/**
+ * @internal A unit vector at right angles to `axis` (any length; a zero axis counts as +X): `axis` crossed with the world
+ * axis it leans on least, so the result is stable and well away from degenerate. The reference direction joint gizmos
+ * measure angles from, and the side vector of a directional light's arrow (ADR 0555).
+ */
+export function perpendicular(axis: readonly number[]): [number, number, number] {
+  const l = Math.hypot(axis[0], axis[1], axis[2]);
+  const [x, y, z] = l < 1e-9 ? [1, 0, 0] : [axis[0] / l, axis[1] / l, axis[2] / l];
+  const ax = Math.abs(x), ay = Math.abs(y), az = Math.abs(z);
+  // a × e for the least-leaned-on world axis e.
+  const [a, b, c] = ax <= ay && ax <= az ? [0, z, -y] : ay <= az ? [-z, 0, x] : [y, -x, 0];
+  const n = Math.hypot(a, b, c);
+  return [a / n, b / n, c / n];
+}
+
 /** @internal A quaternion's components, read only. */
 export interface QuatLike {
   readonly x: number;

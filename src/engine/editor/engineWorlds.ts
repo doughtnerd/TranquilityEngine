@@ -13,10 +13,8 @@ export function engineWorld(engine: Engine, name: string): World | null {
   return engine._world(name);
 }
 
-/** Every live World of `engine`, in its order. */
-export function liveWorlds(engine: Engine): World[] {
-  return engine.worlds().flatMap((h) => engine._world(h.name) ?? []);
-}
+/** Every live World of an Engine, in its order: the core's one rule (ADR 0555). */
+export { liveWorlds } from "../core/worldOwner";
 
 /**
  * Draw the World named `worldName` to a surface of its own in `element` (a tile of the game

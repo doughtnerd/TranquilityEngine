@@ -16,7 +16,7 @@ import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { Vector3 as EngineVector3 } from "../../core/math";
+import { Vector3 as EngineVector3, perpendicular } from "../../core/math";
 import type { World } from "../../core/World";
 import type { GameObject } from "../../core/GameObject";
 import { frustumSegments } from "../cameraGizmo";
@@ -140,13 +140,6 @@ function particleIconPixels(): Uint8Array {
 /** A directional light's arrow, as fractions of the view's height: its shaft, its head, the ring of rays and their length. */
 const ARROW = { length: 0.2, head: 0.035, ring: 0.045, ray: 0.12 };
 
-/** A unit vector at right angles to the unit vector (x, y, z). */
-function perpendicular(x: number, y: number, z: number): [number, number, number] {
-  const [a, b, c] = Math.abs(y) < 0.9 ? [z, 0, -x] : [0, -z, y];
-  const n = Math.hypot(a, b, c) || 1;
-  return [a / n, b / n, c / n];
-}
-
 // --- Light wireframes ------------------------------------------------------------------------
 
 /**
@@ -185,7 +178,7 @@ function emitLightSegments(
   if (l.type === "directional") {
     // The middle shaft with an arrowhead, and a ring of parallel rays around it, clear of the icon.
     const [dx, dy, dz] = direction ?? [fx, fy, fz];
-    const u = perpendicular(dx, dy, dz);
+    const u = perpendicular([dx, dy, dz]);
     const v = [dy * u[2] - dz * u[1], dz * u[0] - dx * u[2], dx * u[1] - dy * u[0]] as const;
     const length = size * ARROW.length, head = size * ARROW.head, radius = size * ARROW.ring, ray = size * ARROW.ray;
     const tx = px + dx * length, ty = py + dy * length, tz = pz + dz * length;

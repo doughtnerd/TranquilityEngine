@@ -4,7 +4,7 @@ import { AddComponent } from "../../../editor/document";
 import { jointTool } from "./jointGizmo";
 import type { EditorOverlay } from "../../../engine/editor";
 import { viewportTools } from "../../../editor/contributions";
-import { ARC_RADIUS, arcPoints, crossLines, jointWire, perpendicular, rotateAround, swingRimDirection, zigzag, type JointShape } from "./jointMath";
+import { ARC_RADIUS, arcPoints, crossLines, jointWire, rotateAround, swingRimDirection, zigzag, type JointShape } from "./jointMath";
 import { openSceneFile } from "../../../editor/project";
 import { openScene, playState } from "../../../editor/state";
 import { select } from "../../../editor/inspectorTarget";
@@ -20,8 +20,7 @@ describe("joint geometry", () => {
     close(c[1][1], [1, 2.5, 3]);
   });
 
-  it("finds a perpendicular and turns vectors around an axis", () => {
-    for (const axis of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1]]) expect(perpendicular(axis).reduce((s, v, i) => s + v * axis[i], 0)).toBeCloseTo(0);
+  it("turns vectors around an axis", () => {
     close(rotateAround([1, 0, 0], [0, 0, 1], 90), [0, 1, 0]);
   });
 

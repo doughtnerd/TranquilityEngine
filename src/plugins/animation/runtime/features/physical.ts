@@ -48,6 +48,7 @@ import { animatorRuntime } from "./instances";
 import { loadSkeletonBytes } from "./clipSources";
 import { graphMeta } from "./graph/runtime";
 import { decodeRagdollDescription, encodeRagdollDescription } from "./physical/description";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 /** Physics rows the page's core keeps (ragdolls attached at once over every World). */
 const PHYSICS_ROWS = 64;
@@ -68,12 +69,7 @@ interface Attached {
 
 const attached = new Map<Animator, Attached>();
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 /** The Base machine's state `name` (the get-up states), or `NONE`. */
 function baseState(animator: Animator, name: string | null | undefined): number {
