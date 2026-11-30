@@ -122,6 +122,9 @@ describe("lobby options (ADR 0068)", () => {
     expect(problems.join("\n")).toMatch(/settings\.arena must be a non-empty list/);
     expect(problems.join("\n")).toMatch(/unknown key "extra"/);
     expect(lobbyOptionProblems({ matchTemplate: "M", settings: { a: { choices: ["x", "y"], default: "z" } } })).toEqual([expect.stringMatching(/default must be one of its choices/)]);
+    // minPlayers is checked against the default room size when maxPlayers is left out, not cut to it silently.
+    expect(lobbyOptionProblems({ matchTemplate: "M", minPlayers: 10 })).toEqual(["lobby.minPlayers can't be more than maxPlayers (8 when left out)."]);
+    expect(lobbyOptionProblems({ matchTemplate: "M", minPlayers: 10, maxPlayers: 12 })).toEqual([]);
     const o = resolveLobbyOptions({ matchTemplate: "M", settings: { a: { choices: ["x", "y"], default: "y" } } });
     expect(o).toMatchObject({ maxPlayers: 8, minPlayers: 1, fillWithBots: false, startCountdown: 3, quickMatchWait: 10, joinTimeout: 30, settings: { a: ["y", "x"] } });
   });

@@ -22,7 +22,8 @@ describe("parseAttenuationAsset", () => {
 
   it("flags a wrong format but reads on", () => {
     const { attenuation, problems } = parseAttenuationAsset({ ...ADR_EXAMPLE, format: "myco.attenuation@9" }, "a.attenuation.json");
-    expect(problems).toEqual(['a.attenuation.json: unknown format "myco.attenuation@9"; expected "myco.attenuation@1". Reading it as "myco.attenuation@1".']);
+    // A later version is reported as needing a newer Myco (ADR 0587); a lenient reader still reads on.
+    expect(problems).toEqual(['a.attenuation.json: format "myco.attenuation@9" is newer than this build reads ("myco.attenuation@1"); update Myco to open it.']);
     expect(attenuation.format).toBe(ATTENUATION_FORMAT);
     expect(attenuation.maxDistance).toBe(40);
   });

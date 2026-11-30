@@ -43,6 +43,9 @@ export interface ResolvedLobbyOptions {
   readonly joinTimeout: number;
 }
 
+/** The room size when `maxPlayers` is left out. */
+const DEFAULT_MAX_PLAYERS = 8;
+
 const OPTION_KEYS = ["matchTemplate", "clientTemplate", "maxPlayers", "minPlayers", "fillWithBots", "startCountdown", "settings", "quickMatchWait", "joinTimeout"];
 
 /** Problems with a `lobby` config, as sentences starting with `where`. Empty if it's valid. */
@@ -59,7 +62,11 @@ export function lobbyOptionProblems(value: unknown, where = "lobby"): string[] {
   };
   int("maxPlayers", 1, 64);
   int("minPlayers", 1, 64);
-  if (typeof o.maxPlayers === "number" && typeof o.minPlayers === "number" && o.minPlayers > o.maxPlayers) problems.push(`${where}.minPlayers can't be more than maxPlayers.`);
+  // Against the default room size too: `{ minPlayers: 10 }` alone would otherwise be cut to 8 without a word.
+  const maxPlayers = o.maxPlayers ?? DEFAULT_MAX_PLAYERS;
+  if (typeof maxPlayers === "number" && typeof o.minPlayers === "number" && o.minPlayers > maxPlayers) {
+    problems.push(`${where}.minPlayers can't be more than maxPlayers${o.maxPlayers === undefined ? ` (${DEFAULT_MAX_PLAYERS} when left out)` : ""}.`);
+  }
   for (const key of ["startCountdown", "quickMatchWait", "joinTimeout"]) {
     const v = o[key];
     if (v !== undefined && !(typeof v === "number" && Number.isFinite(v) && v >= 0)) problems.push(`${where}.${key} must be a number of seconds, 0 or more.`);
@@ -96,8 +103,8 @@ export function resolveLobbyOptions(value: unknown): ResolvedLobbyOptions {
   return {
     matchTemplate: o.matchTemplate,
     clientTemplate: o.clientTemplate ?? "",
-    maxPlayers: o.maxPlayers ?? 8,
-    minPlayers: Math.min(o.minPlayers ?? 1, o.maxPlayers ?? 8),
+    maxPlayers: o.maxPlayers ?? DEFAULT_MAX_PLAYERS,
+    minPlayers: o.minPlayers ?? 1,
     fillWithBots: o.fillWithBots ?? false,
     startCountdown: o.startCountdown ?? 3,
     settings,

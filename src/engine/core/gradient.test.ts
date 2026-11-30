@@ -28,6 +28,12 @@ describe("Gradient (ADR 0396)", () => {
     for (const t of [0, 0.2, 0.5, 0.9, 1]) expect(Array.from(evaluateGradient(g, t))).toEqual(evalGradient(g, t));
   });
 
+  it("reads keys in t order whatever order they are listed in", () => {
+    const unsorted: Gradient = { colors: [[1, "#0000ff"], [0, "#ff0000"]], alphas: [[0.5, 0], [0, 1]] };
+    for (const t of [-1, 0, 0.25, 0.5, 0.75, 2]) expect(Array.from(evaluateGradient(unsorted, t))).toEqual(Array.from(evaluateGradient(g, t)));
+    expect(unsorted.colors[0]![0]).toBe(1); // the gradient itself is left as it is
+  });
+
   it("tells a gradient's shape", () => {
     expect(isGradient(g)).toBe(true);
     expect(isGradient({ colors: [] })).toBe(false);

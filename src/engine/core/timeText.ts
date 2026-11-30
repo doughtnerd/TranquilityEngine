@@ -33,7 +33,9 @@ const places = (decimals: number | undefined): number => Math.min(6, Math.max(0,
 function units(t: number, decimals: number, round: "nearest" | "down"): { readonly n: number; readonly negative: boolean } {
   const v = Number.isFinite(t) ? t : 0;
   const scaled = Math.abs(v) * 10 ** decimals;
-  const n = round === "down" ? Math.floor(scaled) : Math.round(scaled);
+  // Truncating reads the product to 15 significant digits first, so float noise below a unit (1.001 * 1000 is
+  // 1000.9999999999999) doesn't take away a unit that the value has.
+  const n = round === "down" ? Math.floor(Number(scaled.toPrecision(15))) : Math.round(scaled);
   return { n, negative: v < 0 && n > 0 };
 }
 

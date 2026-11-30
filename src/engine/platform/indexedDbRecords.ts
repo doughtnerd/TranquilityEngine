@@ -29,23 +29,42 @@ export class IndexedDbRecords implements RecordStore {
 
   constructor(private readonly name: string) {}
 
+  /**
+   * The database, opened once. A failed open (storage blocked or unavailable) isn't kept, and neither is a connection
+   * the browser closed (site data cleared): the next call opens it again.
+   */
   private open(): Promise<IDBDatabase> {
-    return (this.db ??= new Promise((resolve, reject) => {
+    const opening = (this.db ??= new Promise<IDBDatabase>((resolve, reject) => {
       const req = indexedDB.open(this.name, 1);
       req.onupgradeneeded = () => {
         for (const ns of ["saves", "settings", "cache"]) req.result.createObjectStore(ns);
       };
-      req.onsuccess = () => resolve(req.result);
+      req.onsuccess = () => {
+        const db = req.result;
+        db.onclose = () => {
+          if (this.db === opening) this.db = null;
+        };
+        resolve(db);
+      };
       req.onerror = () => reject(req.error);
     }));
+    opening.catch(() => {
+      if (this.db === opening) this.db = null;
+    });
+    return opening;
   }
 
+  /**
+   * One request in its own transaction, settled when the transaction is: a write isn't done until it commits, and a
+   * transaction that aborts after its request succeeded (a full disk's QuotaExceededError arrives that way) rejects.
+   */
   private async request<T>(ns: StorageNamespace, mode: IDBTransactionMode, op: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
     const db = await this.open();
     return new Promise<T>((resolve, reject) => {
-      const req = op(db.transaction(ns, mode).objectStore(ns));
-      req.onsuccess = () => resolve(req.result);
-      req.onerror = () => reject(req.error);
+      const tx = db.transaction(ns, mode);
+      const req = op(tx.objectStore(ns));
+      tx.oncomplete = () => resolve(req.result);
+      tx.onabort = () => reject(tx.error ?? req.error ?? new DOMException(`The ${ns} transaction was aborted.`, "AbortError"));
     });
   }
 

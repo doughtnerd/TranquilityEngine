@@ -54,4 +54,10 @@ describe("formatJson", () => {
   it("reads back as the same value", () => {
     for (const inlineArrays of ["numbers", "scalars"] as const) expect(JSON.parse(formatJson(value, { inlineArrays }))).toEqual(value);
   });
+
+  it("leaves text inside strings alone, brackets and escaped quotes included", () => {
+    const tricky = { s: "a [ 1, 2 ] b", t: ["[ x ]", "q\"]", 3], u: [" [ 1 ] "] };
+    for (const inlineArrays of ["numbers", "scalars"] as const) expect(JSON.parse(formatJson(tricky, { inlineArrays }))).toEqual(tricky);
+    expect(formatJson(tricky, { inlineArrays: "scalars" })).toContain('"t": ["[ x ]", "q\\"]", 3]');
+  });
 });

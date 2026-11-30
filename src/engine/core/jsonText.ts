@@ -16,14 +16,18 @@ export interface FormatJsonOptions {
   readonly inlineArrays?: InlineArrays;
 }
 
-const NUMBERS = /\[\s+([-\d.e+,\s]+?)\s+\]/g;
-const SCALARS = /\[(\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null)(?:,\s*(?:-?[\d.eE+-]+|"[^"\n]*"|true|false|null))*\s*)\]/g;
+// Each pattern first matches a whole JSON string, which is given back unchanged, so a `[` or `]` inside a string (`"a [ 1 ]"`)
+// is never taken for an array.
+const STRING = String.raw`"(?:[^"\\\n]|\\.)*"`;
+const SCALAR = String.raw`(?:-?[\d.eE+-]+|${STRING}|true|false|null)`;
+const NUMBERS = new RegExp(String.raw`${STRING}|\[\s+([-\d.e+,\s]+?)\s+\]`, "g");
+const SCALARS = new RegExp(String.raw`${STRING}|\[(\s*${SCALAR}(?:,\s*${SCALAR})*\s*)\]`, "g");
 
 /** `value` as file text: `JSON.stringify(value, null, 2)`, the arrays `options.inlineArrays` names on one line, and "\n". */
 export function formatJson(value: unknown, options: FormatJsonOptions = {}): string {
   let text = JSON.stringify(value, null, 2);
-  if (options.inlineArrays === "numbers") text = text.replace(NUMBERS, (_, inner: string) => `[${inner.split(/,\s*/).join(", ")}]`);
+  if (options.inlineArrays === "numbers") text = text.replace(NUMBERS, (match, inner: string | undefined) => (inner === undefined ? match : `[${inner.split(/,\s*/).join(", ")}]`));
   // JSON strings never hold a raw newline, so every newline in a match is layout.
-  else if (options.inlineArrays === "scalars") text = text.replace(SCALARS, (_, items: string) => `[${items.trim().replace(/\n\s*/g, " ")}]`);
+  else if (options.inlineArrays === "scalars") text = text.replace(SCALARS, (match, items: string | undefined) => (items === undefined ? match : `[${items.trim().replace(/\n\s*/g, " ")}]`));
   return `${text}\n`;
 }

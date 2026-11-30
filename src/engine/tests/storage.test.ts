@@ -5,7 +5,7 @@ import { EncodedStorage, openStorage } from "../platform/storageScope";
 import { moveLegacyEditorData, TauriRecords } from "../platform/tauriRecords";
 
 // Player storage (ADR 0024, 0317): one contract for every built-in backend, and where each scope keeps its data.
-// IndexedDB isn't available under Node (no fake is installed), so its adapter is covered by the e2e specs.
+// IndexedDB isn't available under Node: a small fake below covers its adapter's error paths, the e2e specs the rest.
 
 /** A file system in memory, holding text and bytes. */
 function memoryFiles(): FileSystem & { files: Map<string, string | Uint8Array> } {
@@ -337,5 +337,87 @@ describe("storage scopes under Tauri (ADR 0317)", () => {
     expect(disk.files.has(`${APP}/cache/capture.bin`)).toBe(true);
     expect(disk.files.has(`${APP}/settings/graphics.quality.json`)).toBe(true);
     expect(disk.files.has(`${APP}/cache/history-abc-main.a.json`)).toBe(false);
+  });
+});
+
+/**
+ * Just enough of IndexedDB for `openStorage` in a browser: each request settles on a later microtask, then its
+ * transaction completes, or aborts with `abortWith` (as a full disk's QuotaExceededError arrives: after the request
+ * succeeded). The first `failOpens` opens fail.
+ */
+function fakeIndexedDb(opts: { failOpens?: number } = {}) {
+  const stores = new Map<string, Map<IDBValidKey, unknown>>();
+  let failOpens = opts.failOpens ?? 0;
+  const state = { abortWith: null as Error | null, opens: 0 };
+  const later = (f: () => void) => void queueMicrotask(() => queueMicrotask(f));
+  const transaction = (ns: string) => {
+    const tx: { oncomplete?: () => void; onabort?: () => void; error: Error | null; objectStore: () => unknown } = { error: null, objectStore: () => store };
+    const settle = <T>(result: T, commit: () => void) => {
+      const req: { result?: T; onsuccess?: () => void } = {};
+      later(() => {
+        req.result = result;
+        req.onsuccess?.();
+        if (state.abortWith) {
+          tx.error = state.abortWith;
+          tx.onabort?.();
+        } else {
+          commit();
+          tx.oncomplete?.();
+        }
+      });
+      return req;
+    };
+    const data = stores.get(ns)!;
+    const store = {
+      put: (v: unknown, k: IDBValidKey) => settle(k, () => void data.set(k, v)),
+      get: (k: IDBValidKey) => settle(data.get(k), () => {}),
+      delete: (k: IDBValidKey) => settle(undefined, () => void data.delete(k)),
+      getAllKeys: () => settle([...data.keys()], () => {}),
+    };
+    return tx;
+  };
+  const factory = {
+    open: () => {
+      state.opens++;
+      const req: { result?: unknown; error?: Error; onupgradeneeded?: () => void; onsuccess?: () => void; onerror?: () => void } = {};
+      later(() => {
+        if (failOpens > 0) {
+          failOpens--;
+          req.error = new Error("The storage is blocked.");
+          return req.onerror?.();
+        }
+        req.result = { createObjectStore: (ns: string) => stores.set(ns, new Map()), transaction };
+        if (stores.size === 0) req.onupgradeneeded?.();
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  };
+  return { factory, state };
+}
+
+describe("browser storage (IndexedDB, ADR 0024)", () => {
+  afterAll(() => vi.unstubAllGlobals());
+
+  it("rejects a save whose transaction aborts after its request succeeded (a full disk), keeping nothing", async () => {
+    const idb = fakeIndexedDb();
+    vi.stubGlobal("indexedDB", idb.factory);
+    const storage = await openStorage({ kind: "game", name: "Quota" });
+    await storage.save("saves", "a", 1);
+    idb.state.abortWith = new DOMException("The disk is full.", "QuotaExceededError");
+    await expect(storage.save("saves", "b", 2)).rejects.toMatchObject({ name: "QuotaExceededError" });
+    idb.state.abortWith = null;
+    expect(await storage.load("saves", "b")).toBeUndefined();
+    expect(await storage.load("saves", "a")).toBe(1);
+  });
+
+  it("opens the database again after a failed open, rather than failing for good", async () => {
+    const idb = fakeIndexedDb({ failOpens: 1 });
+    vi.stubGlobal("indexedDB", idb.factory);
+    const storage = await openStorage({ kind: "game", name: "Blocked" });
+    await expect(storage.save("saves", "a", 1)).rejects.toThrow("blocked");
+    await storage.save("saves", "a", 1);
+    expect(await storage.load("saves", "a")).toBe(1);
+    expect(idb.state.opens).toBe(2);
   });
 });
