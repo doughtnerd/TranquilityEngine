@@ -106,6 +106,23 @@ describe("resizing", () => {
     expect(resizeAttributes(start({ absolute: true, left: "10%" }), "w", 10, 0)).toEqual({ width: "90", left: "12.5%" });
   });
 
+  it("moves right/bottom with the east and south edges of an absolute element placed by them (ADR 0603)", () => {
+    // The east edge follows the pointer and the west edge stays: right shrinks by what the width grows.
+    const pinned = start({ absolute: true, left: "auto", top: "auto", right: 30, bottom: "20" });
+    expect(resizeAttributes(pinned, "se", 10, 5)).toEqual({ width: "110", height: "55", right: "20", bottom: "15" });
+    expect(resizeAttributes(pinned, "e", -10, 0)).toEqual({ width: "90", right: "40" });
+    // The west and north handles leave the far offsets alone (the far edges stay).
+    expect(resizeAttributes(pinned, "nw", 10, 5)).toEqual({ width: "90", height: "45" });
+    // Placed by left as well: left wins in layout, so right isn't touched.
+    expect(resizeAttributes(start({ absolute: true, left: 5, right: 30 }), "e", 10, 0)).toEqual({ width: "110" });
+    // Percent far offsets stay percentages of the parent (400 wide).
+    expect(resizeAttributes(start({ absolute: true, right: "10%" }), "e", 20, 0)).toEqual({ width: "120", right: "5%" });
+  });
+
+  it("reads percentages written without a leading digit", () => {
+    expect(resizeAttributes(start({ widthValue: ".5%", width: 2 }), "e", 2, 0)).toEqual({ width: "1%" });
+  });
+
   it("keeps a percentage a percentage, scaled with the box", () => {
     expect(resizeAttributes(start({ widthValue: "50%", width: 200 }), "e", 100, 0)).toEqual({ width: "75%" });
     expect(resizeAttributes(start({ heightValue: "25%" }), "s", 0, -10)).toEqual({ height: "20%" });

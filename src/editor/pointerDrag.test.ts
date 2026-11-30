@@ -67,6 +67,36 @@ describe("startPointerDrag", () => {
     }
   });
 
+  it("the window losing focus cancels the press, dragging or not, and stops listening (ADR 0603)", () => {
+    // A release outside a window that lost focus may never come: the drag used to stay open, following the pointer.
+    for (const dragging of [false, true]) {
+      const { log, ends } = press();
+      if (dragging) win.dispatchEvent(pointer("pointermove", 30));
+      win.dispatchEvent(new Event("blur"));
+      expect(ends).toEqual(["cancel"]);
+      const heard = log.length;
+      win.dispatchEvent(pointer("pointermove", 60));
+      win.dispatchEvent(pointer("pointerup", 60));
+      expect(log.length).toBe(heard);
+      expect(ends).toEqual(["cancel"]);
+    }
+  });
+
+  it("follows only the pointer that pressed", () => {
+    const log: string[] = [];
+    const ends: PointerDragEnd[] = [];
+    const at = (type: string, x: number, pointerId: number) => Object.assign(pointer(type, x), { pointerId });
+    startPointerDrag(at("pointerdown", 0, 1), { move: (e) => log.push(`move ${e.clientX}`), end: (how) => ends.push(how) });
+    win.dispatchEvent(at("pointermove", 20, 2)); // a second finger
+    win.dispatchEvent(at("pointerup", 20, 2));
+    expect(log).toEqual([]);
+    expect(ends).toEqual([]);
+    win.dispatchEvent(at("pointermove", 20, 1));
+    win.dispatchEvent(at("pointerup", 25, 1));
+    expect(log).toEqual(["move 20", "move 25"]);
+    expect(ends).toEqual(["drop"]);
+  });
+
   it("ignores presses of other buttons", () => {
     const { log, ends } = press(2);
     win.dispatchEvent(pointer("pointermove", 40));

@@ -3,7 +3,8 @@
 // its document node; clicking the same spot again cycles through overlapping
 // hits; clicking empty space clears. Shift+click adds the hit, Ctrl/Cmd+click toggles it. A left
 // drag on empty space draws a selection box: every node lying inside it is selected (Shift adds,
-// Ctrl/Cmd toggles), live as the box changes; Escape puts the selection back. Alt+click opens a
+// Ctrl/Cmd toggles), live as the box changes; Escape puts the selection back (a cancelled pointer or
+// the window losing focus keeps the box's, ADR 0603). Alt+click opens a
 // list of every node near the pointer, occluded ones and their children included, to refine the
 // selection. Colliders count as part of their node for the box and the list too. The selection is
 // outlined in the viewport, and the scene camera's F key frames it.
@@ -24,6 +25,7 @@ import { parseUIViewRefKey, refOfViewElement, uiViewRefKey, viewElementOfCompone
 import { uiHostElementOf } from "../engine/ui/host/UIHost";
 import { pressOnSelectedUI } from "./uiHandles";
 import { orderClickHits, partitionUIHits } from "./uiPicking";
+import { followPointer } from "./pointerGesture";
 import { boxBetween, chooseSelection, colliderBounds, colliderHits, hitIds, idsInBox, isPlainClick, keysNear, type PointerSample } from "./viewportPicks";
 
 /** Pointer travel (CSS pixels) under which a press and release count as a click, not a drag. */
@@ -96,8 +98,8 @@ export function installViewportSelection(engine: Engine, camera: OrbitCamera): (
   /** The press; `ui` when it's on the selected UI element's box, where a drag moves the element (`uiHandles.ts`), not a selection box. */
   let down: (PointerSample & { pointerId: number; ui?: boolean }) | null = null;
   let lastClick: { x: number; y: number } | null = null;
-  /** The selection box being dragged: the selection before it, and its element. */
-  let box: { before: readonly string[]; element: HTMLDivElement } | null = null;
+  /** The selection box being dragged: the selection before it, its element, and how to stop following its pointer. */
+  let box: { before: readonly string[]; element: HTMLDivElement; unfollow: () => void } | null = null;
 
   /** Outlines viewport tools mark selectable (ADR 0142: the Physics plugin's 2D colliders) of active nodes. */
   const shapes = () => selectableOutlines(world).filter((s) => s.node.activeInHierarchy);
@@ -124,17 +126,11 @@ export function installViewportSelection(engine: Engine, camera: OrbitCamera): (
   };
   const endBox = (restore: boolean) => {
     if (!box) return;
+    box.unfollow();
     if (restore) select(box.before);
     box.element.remove();
     box = null;
     down = null;
-    window.removeEventListener("keydown", onKey, true);
-  };
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || !box) return;
-    e.preventDefault();
-    e.stopPropagation();
-    endBox(true);
   };
 
   const onDown = (e: PointerEvent) => {
@@ -144,7 +140,7 @@ export function installViewportSelection(engine: Engine, camera: OrbitCamera): (
   };
   const onMove = (e: PointerEvent) => {
     if (!down || down.alt || down.ui || !openScene.value) return;
-    if (box) return updateBox(e);
+    if (box) return; // the box follows its own pointer
     const p = local(e);
     if (Math.hypot(p.x - down.x, p.y - down.y) < CLICK_SLOP) return;
     // A left drag that didn't start on a gizmo handle: draw a selection box.
@@ -152,15 +148,24 @@ export function installViewportSelection(engine: Engine, camera: OrbitCamera): (
     const element = document.createElement("div");
     element.className = "selection-box";
     document.body.appendChild(element);
-    box = { before: selectedKeys.peek(), element };
-    window.addEventListener("keydown", onKey, true);
+    // Escape puts the selection back; a release, a cancelled pointer or the window losing focus keeps the box's.
+    const unfollow = followPointer(
+      window,
+      down.pointerId,
+      {
+        move: updateBox,
+        end: (how, up) => {
+          if (how === "release") updateBox(up!);
+          endBox(how === "escape");
+        },
+      },
+      { capture: true },
+    );
+    box = { before: selectedKeys.peek(), element, unfollow };
     updateBox(e);
   };
   const onUp = (e: PointerEvent) => {
-    if (box) {
-      updateBox(e);
-      return endBox(false);
-    }
+    if (box) return; // its release is the box's (`followPointer` above)
     const start = down;
     down = null;
     const scene = openScene.value;
@@ -190,19 +195,16 @@ export function installViewportSelection(engine: Engine, camera: OrbitCamera): (
     }
     lastClick = { x: p.x, y: p.y };
   };
-  const onCancel = () => endBox(true);
 
   canvas.addEventListener("pointerdown", onDown);
   canvas.addEventListener("pointermove", onMove);
   canvas.addEventListener("pointerup", onUp);
-  canvas.addEventListener("pointercancel", onCancel);
   return () => {
     endBox(false);
     stopOutline();
     canvas.removeEventListener("pointerdown", onDown);
     canvas.removeEventListener("pointermove", onMove);
     canvas.removeEventListener("pointerup", onUp);
-    canvas.removeEventListener("pointercancel", onCancel);
     camera.focusTarget = null;
   };
 }

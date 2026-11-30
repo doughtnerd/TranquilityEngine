@@ -10,7 +10,7 @@ import { uiBorderEdges, uiEdges } from "../engine/ui/layout";
 import { isSvelteComponentPath } from "../projectCode/uiModules";
 import type { FitTarget } from "./textFit";
 import { textKeyOf, unkeyedTextIn, type UnkeyedText } from "./uiEdit/svelteStrings";
-import { elementAtLocation } from "./uiEdit/svelteText";
+import { elementAtLocation, lineColumnAt } from "./uiEdit/svelteText";
 import { sourceOfFile, viewsOn } from "./uiViews";
 
 /** The unkeyed text of every component among `files` that parses (Svelte's parser loaded), dismissed ones (by `unkeyedId`) left out by the caller. */
@@ -91,8 +91,7 @@ export function fitTargets(root: GameObject | null, sizeOf: SizeOf, files: Itera
     if (!source) continue;
     for (const el of source.elements) {
       if (!textKeyOf(source, el)) continue;
-      const at = source.text.slice(0, el.start);
-      const line = at.split("\n").length, column = el.start - at.lastIndexOf("\n") - 1;
+      const { line, column } = lineColumnAt(source.text, el.start);
       if (!seen.has(`${path}|${line}:${column}`)) unrendered++;
     }
   }
