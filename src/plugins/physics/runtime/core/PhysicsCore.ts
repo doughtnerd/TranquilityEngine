@@ -21,6 +21,7 @@ import type { BackendBody, BackendCharacter, BodySettings, CharacterSettings, Co
 import { bodyInertia, bodyMass, type BodyCommands } from "../bodyCommands";
 import type { BodyState, ColliderState, JointState } from "./state";
 import { onceWarner } from "../../../../engine/core/onceWarnings";
+import { ContactPairs } from "./contacts";
 
 /** @internal The RigidBody fields the core reads, in either dimension. */
 export interface BodyComponent<D extends DimensionTypes> extends Component {
@@ -397,7 +398,7 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
       groups: this.groupsFor(c.layer),
       oneWay: this.colliderOneWay(c, shape, src.scale),
     });
-    this.colliderById.set(collider.id, c);
+    this.registerCollider(collider.id, c);
     return { collider, body, signature: src.signature, syncedVersion: this.world.tVersion[c.node.entity], active: true, local, ownBody, source: src.source ?? null };
   }
 
@@ -519,39 +520,58 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
 
   // --- events (ADR 0017, 0093) ---------------------------------------------------------------------
 
-  /** Pairs of colliders touching (or overlapping, for triggers) since an earlier step, for `Stay` hooks. */
-  private readonly touching = new Map<string, { id1: number; id2: number; fresh: boolean }>();
+  /** Which colliders touch, per pair of Components (ADR 0571): for `Stay` hooks, and so a rebuilt collider's pairs carry on. */
+  private readonly contacts = new ContactPairs<T["collider"]>();
+
+  /** A backend collider made for `c`: queries and contact events find `c` by its id. */
+  protected registerCollider(id: number, c: T["collider"]): void {
+    this.colliderById.set(id, c);
+  }
+
+  /** A backend collider gone: its contacts end, with Exit at the next dispatch unless a rebuilt collider takes them up. */
+  protected unregisterCollider(id: number): void {
+    this.colliderById.delete(id);
+    this.contacts.release(id);
+  }
 
   /** @internal After the step: joint breaks, then contact events to buffers and hooks. */
   dispatchEvents(): void {
     this.checkJointBreaks();
     this.backend.drainCollisionEvents((id1, id2, started) => {
-      const key = id1 < id2 ? `${id1}:${id2}` : `${id2}:${id1}`;
-      if (started) this.touching.set(key, { id1, id2, fresh: true });
-      else this.touching.delete(key);
       const a = this.colliderById.get(id1), b = this.colliderById.get(id2);
-      if (!a || !b || a._destroyed || b._destroyed) return;
-      const trigger = a.isTrigger || b.isTrigger;
-      this.world._buffer(trigger ? this.triggerEvents : this.collisionEvents).push({ a, b, started }); // this World's, whichever is current
-      this.notify(a, b, trigger, started ? "Enter" : "Exit");
-      this.notify(b, a, trigger, started ? "Enter" : "Exit");
-    });
-    // onCollisionStay / onTriggerStay: every step after the one that began the contact, while it lasts.
-    for (const [key, pair] of this.touching) {
-      if (pair.fresh) {
-        pair.fresh = false;
-        continue;
+      if (!a || !b) return; // a released collider's last events
+      if (!started) {
+        const ended = this.contacts.end(id1, id2);
+        if (ended) this.report(ended.a, ended.b, ended.trigger, false);
+        return;
       }
-      const a = this.colliderById.get(pair.id1), b = this.colliderById.get(pair.id2);
-      if (!a || !b || a._destroyed || b._destroyed) {
-        this.touching.delete(key);
+      const trigger = a.isTrigger || b.isTrigger;
+      const { pair, begin } = this.contacts.begin(id1, id2, a, b, trigger);
+      if (begin === "continue") return;
+      if (begin === "switch") this.report(pair.a, pair.b, !trigger, false); // it ends as the kind it began as
+      this.report(pair.a, pair.b, trigger, true);
+    });
+    // Pairs a released collider left: Exit, unless one side was destroyed (no hook gets a dead collider).
+    for (const pair of this.contacts.settle()) this.report(pair.a, pair.b, pair.trigger, false);
+    // onCollisionStay / onTriggerStay: every step after the one that began the contact, while it lasts.
+    for (const pair of this.contacts.stays()) {
+      const { a, b } = pair;
+      if (a._destroyed || b._destroyed) {
+        this.contacts.forget(pair);
         continue;
       }
       if (!a.isActiveAndEnabled || !b.isActiveAndEnabled) continue;
-      const trigger = a.isTrigger || b.isTrigger;
-      this.notify(a, b, trigger, "Stay");
-      this.notify(b, a, trigger, "Stay");
+      this.notify(a, b, pair.trigger, "Stay");
+      this.notify(b, a, pair.trigger, "Stay");
     }
+  }
+
+  /** A pair beginning or ending: to the event buffer and both sides' hooks (none when either collider is destroyed). */
+  private report(a: T["collider"], b: T["collider"], trigger: boolean, started: boolean): void {
+    if (a._destroyed || b._destroyed) return;
+    this.world._buffer(trigger ? this.triggerEvents : this.collisionEvents).push({ a, b, started }); // this World's, whichever is current
+    this.notify(a, b, trigger, started ? "Enter" : "Exit");
+    this.notify(b, a, trigger, started ? "Enter" : "Exit");
   }
 
   /** Send the hook to `self`'s node, owner and body node; the World de-duplicates them (ADR 0303). */
@@ -560,11 +580,6 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
     const nodes = body ? [self.node, self.owner, body.node] : [self.node, self.owner];
     if (trigger) this.world._sendMessage(nodes, `onTrigger${phase}`, other);
     else this.world._sendMessage(nodes, `onCollision${phase}`, { collider: other, otherCollider: self, gameObject: other.owner, rigidbody: other._state?.body ?? null });
-  }
-
-  /** Forget a collider's touching pairs (it's going away). */
-  protected forgetContacts(id: number): void {
-    for (const [key, pair] of this.touching) if (pair.id1 === id || pair.id2 === id) this.touching.delete(key);
   }
 
   // --- character controllers and moving platforms (ADR 0091) ---------------------------------------
@@ -710,14 +725,12 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
     if (this.releaseSpecialCollider(c)) return;
     const st = c._state;
     if (!st) return;
-    const id = st.collider.id;
-    this.colliderById.delete(id);
+    this.unregisterCollider(st.collider.id);
     if (c instanceof this.Character) {
       const entry = this.controllers.get(c);
       if (entry) this.backend.removeCharacter(entry.kcc);
       this.controllers.delete(c);
     }
-    this.forgetContacts(id);
     this.backend.removeCollider(st.collider);
     if (st.ownBody) this.backend.removeBody(st.ownBody);
     c._state = null;
