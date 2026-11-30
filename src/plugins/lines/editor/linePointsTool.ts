@@ -8,7 +8,8 @@ import type { ReadonlySignal } from "@preact/signals";
 import type { GameObject } from "../../../engine";
 import { type EditorOverlay, viewport } from "../../../engine/editor";
 import { LineRenderer } from "../runtime";
-import { invertAffine, lerp3, nearestSegment, pointsJson, rayPlane, transformPoint, type V3 } from "./pointEdit";
+import { invertAffine, Mat4 } from "../../../engine/core/math";
+import { lerp3, nearestSegment, pointsJson, rayPlane, type V3 } from "./pointEdit";
 import { type ComponentEditMode, type OpenScene, type ViewportDrag, type ViewportToolContribution, editor, theme, viewportColors } from "../../../editor/sdk";
 
 /** The tool's id: also its overlay id and its active-tool id. */
@@ -40,7 +41,7 @@ function spaceOf(line: LineRenderer): number[] | null {
 /** The line's points in world space. */
 function worldPoints(line: LineRenderer): V3[] {
   const m = spaceOf(line);
-  return line.positions.map((p) => (m ? transformPoint(m, [p.x, p.y, p.z]) : [p.x, p.y, p.z]));
+  return line.positions.map((p) => (m ? Mat4.transformPoint(m, 0, p.x, p.y, p.z) : [p.x, p.y, p.z]));
 }
 
 export const linePointsTool: ViewportToolContribution<ComponentEditMode> = {
@@ -87,7 +88,7 @@ export const linePointsTool: ViewportToolContribution<ComponentEditMode> = {
       const m = spaceOf(edited.line);
       const inv = m ? invertAffine(m) : null;
       const at = lerp3(points[near.index]!, points[(near.index + 1) % points.length]!, near.t);
-      const local = inv ? transformPoint(inv, at) : at;
+      const local = inv ? Mat4.transformPoint(inv, 0, at[0], at[1], at[2]) : at;
       const next = edited.line.positions.map((q) => [q.x, q.y, q.z]);
       next.splice(near.index + 1, 0, local);
       view.edit("Insert line point", (scene) => void editor.scene.writeField(placeOf(scene, edited.editing), "positions", pointsJson(next)));
@@ -127,7 +128,7 @@ export const linePointsTool: ViewportToolContribution<ComponentEditMode> = {
           const hit = ray && rayPlane(ray.origin, ray.direction, start, normal);
           if (!hit) return;
           const w: V3 = [hit[0] + offset[0], hit[1] + offset[1], hit[2] + offset[2]];
-          const local = inv ? transformPoint(inv, w) : w;
+          const local = inv ? Mat4.transformPoint(inv, 0, w[0], w[1], w[2]) : w;
           const next = base.slice();
           next[index] = [view.snap(local[0]), view.snap(local[1]), edited.line.mode === "2d" ? base[index]![2]! : view.snap(local[2])];
           void editor.scene.writeField(place, "positions", pointsJson(next));

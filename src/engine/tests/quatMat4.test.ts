@@ -61,6 +61,16 @@ describe("invertAffine", () => {
     expect(invertAffine([0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])).toBeNull();
   });
 
+  it("inverts a matrix with a tiny uniform scale (singular means degenerate, not small)", () => {
+    // A node scaled by 1e-5: det 1e-15. Only a collapsed axis has no inverse.
+    const tiny = [1e-5, 0, 0, 0, 0, 1e-5, 0, 0, 0, 0, 1e-5, 0, 3, 4, 5, 1];
+    const inv = invertAffine(tiny);
+    expect(inv).not.toBeNull();
+    const [x, y, z] = Mat4.transformPoint(inv!, 0, ...Mat4.transformPoint(tiny, 0, 0.25, -2, 7));
+    expect([x, y, z]).toEqual([expect.closeTo(0.25, 6), expect.closeTo(-2, 6), expect.closeTo(7, 6)]);
+    expect(invertAffine([1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1])).toBeNull(); // two parallel axes
+  });
+
   it("inverts a rotated, scaled and translated matrix (not only symmetric ones)", () => {
     const q = Quaternion.fromEuler(30, 45, 60);
     const m = new Float64Array(16);

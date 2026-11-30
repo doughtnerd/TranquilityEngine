@@ -138,7 +138,7 @@ export class Camera extends Component {
   private frame(): { position: Vector3; right: Vector3; up: Vector3; forward: Vector3 } {
     const t = this.node.transform!;
     const q = t.worldRotation;
-    return { position: t.worldPosition, right: rotate(q, 1, 0, 0), up: rotate(q, 0, 1, 0), forward: rotate(q, 0, 0, 1) };
+    return { position: t.worldPosition, right: Quaternion.rotate(q, [1, 0, 0]), up: Quaternion.rotate(q, [0, 1, 0]), forward: Quaternion.rotate(q, [0, 0, 1]) };
   }
 
   /** The ray through normalized device coordinates (-1..1, +y up) of this camera's viewport. */
@@ -201,8 +201,3 @@ export class Camera extends Component {
   }
 }
 
-/** Rotate the vector (x, y, z) by `q`. */
-function rotate(q: Quaternion, x: number, y: number, z: number): Vector3 {
-  const tx = 2 * (q.y * z - q.z * y), ty = 2 * (q.z * x - q.x * z), tz = 2 * (q.x * y - q.y * x);
-  return new Vector3(x + q.w * tx + (q.y * tz - q.z * ty), y + q.w * ty + (q.z * tx - q.x * tz), z + q.w * tz + (q.x * ty - q.y * tx));
-}
