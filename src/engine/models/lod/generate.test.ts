@@ -480,4 +480,18 @@ describe("the LOD worker protocol", () => {
       ends[1].close();
     }
   }, 60_000);
+
+  it("rejects the requests waiting on a worker that fails, instead of leaving the model load hanging", async () => {
+    // A worker whose module didn't load answers nothing and fires `error` (a port: `messageerror`).
+    const port = Object.assign(new EventTarget(), { posted: 0, postMessage() { port.posted++; } });
+    const generate = lodGeneratorOver(port as unknown as LodPort);
+    const source = (): LodSource => ({ streams: streamsOf(rock(2)), indices: new Uint32Array(rock(2).indices), groups: [] });
+    const waiting = [generate(source(), DEFAULT_LOD_SETTINGS, "auto"), generate(source(), DEFAULT_LOD_SETTINGS, "none")];
+    expect(port.posted).toBe(2);
+    port.dispatchEvent(Object.assign(new Event("error"), { message: "the module script didn't load" }));
+    for (const w of waiting) await expect(w).rejects.toThrow("LOD generation's worker failed: the module script didn't load");
+    const unreadable = generate(source(), DEFAULT_LOD_SETTINGS, "auto");
+    port.dispatchEvent(new Event("messageerror"));
+    await expect(unreadable).rejects.toThrow("its reply couldn't be read");
+  });
 });

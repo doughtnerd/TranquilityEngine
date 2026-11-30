@@ -25,6 +25,14 @@ type LodReply = { readonly id: number; readonly lods: GeneratedLods } | { readon
 export interface LodPort {
   postMessage(message: unknown, transfer?: Transferable[]): void;
   addEventListener(type: "message", listener: (event: MessageEvent) => void): void;
+  /** A Worker's `error` (its module didn't load, or it threw) and a port's `messageerror` (a reply that can't be read). */
+  addEventListener(type: "error" | "messageerror", listener: (event: Event) => void): void;
+}
+
+/** Why a port failed, from its `error` or `messageerror` event. */
+function portFailure(event: Event): Error {
+  const message = (event as Event & { message?: unknown }).message;
+  return new Error(`LOD generation's worker failed${typeof message === "string" && message ? `: ${message}` : event.type === "messageerror" ? ": its reply couldn't be read" : ""}`);
 }
 
 /** Every buffer of `lods`, once each (the occluder's indices may be its level's own). */
@@ -47,7 +55,11 @@ export function serveLodGeneration(port: LodPort): void {
   });
 }
 
-/** The editor's side: a generator that sends each mesh over `port` and resolves with the reply. */
+/**
+ * The editor's side: a generator that sends each mesh over `port` and resolves with the reply. A failure of the port
+ * itself (a worker whose module didn't load, a reply that can't be read) rejects every request still waiting, since
+ * none of them will be answered; the model then loads without levels, with a warning (`parse.ts`).
+ */
 export function lodGeneratorOver(port: LodPort): LodGenerator {
   let nextId = 1;
   const waiting = new Map<number, { resolve: (lods: GeneratedLods) => void; reject: (err: Error) => void }>();
@@ -59,6 +71,14 @@ export function lodGeneratorOver(port: LodPort): LodGenerator {
     if ("error" in reply) w.reject(new Error(reply.error));
     else w.resolve(reply.lods);
   });
+  const fail = (event: Event) => {
+    const err = portFailure(event);
+    const all = [...waiting.values()];
+    waiting.clear();
+    for (const w of all) w.reject(err);
+  };
+  port.addEventListener("error", fail);
+  port.addEventListener("messageerror", fail);
   return (source, settings, occluder) =>
     new Promise<GeneratedLods>((resolve, reject) => {
       const id = nextId++;
@@ -67,13 +87,18 @@ export function lodGeneratorOver(port: LodPort): LodGenerator {
     });
 }
 
-/** The editor's generator: one module Worker running `worker.ts`, started on first use. */
+/** The editor's generator: one module Worker running `worker.ts`, started on first use, and started again after it fails. */
 export function workerLodGenerator(): LodGenerator {
   let generator: LodGenerator | null = null;
   return (source, settings, occluder) => {
     if (!generator) {
       const worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
-      generator = lodGeneratorOver(worker);
+      const own = lodGeneratorOver(worker);
+      generator = own;
+      worker.addEventListener("error", () => {
+        worker.terminate();
+        if (generator === own) generator = null;
+      });
     }
     return generator(source, settings, occluder);
   };
