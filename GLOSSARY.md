@@ -157,6 +157,7 @@ The domain terms used in Myco Engine's code, decision records and reviews. Add a
 - **Take ownership:** the build's one answer to who starts, stops and saves its takes (`capture/takeOwnership.ts`, ADR 0417): start or stop for a tool, whether saving is handed off, and the backup policy.
 - **Take assembler:** what builds a `Take` from start facts, decoded take records and an optional end section by `readTakeMeta`'s rules, for file and live takes alike (`engine/audio/take/assembler.ts`, ADR 0417).
 - **Silence floor:** −60 dB (`SILENCE_DB`); an authored level at or below it plays at gain 0. Meter displays show −∞ instead. _Avoid:_ "min dB" for anything but the fader's range.
+- **Send feedback loop:** a path from a bus back to itself through sends, return outputs and parents; the mix model refuses it, since the core would feed it back through a one-quantum delay (ADR 0594).
 
 ## Animation (ADR 0370–0376)
 
