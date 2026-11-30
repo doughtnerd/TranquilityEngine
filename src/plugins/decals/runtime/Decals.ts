@@ -228,7 +228,7 @@ export class Decals {
   static project(options: DecalProjectOptions): DecalHandle {
     const world = World.require();
     const p = Vector3.from(options.position);
-    const q = options.rotation ? Quaternion.from(options.rotation) : new Quaternion();
+    const q = options.rotation ? Quaternion.from(options.rotation).normalize() : new Quaternion(); // a copy: unit, so the box isn't scaled or skewed
     const s = Vector3.from(options.size ?? [1, 1, 1]);
     const [sx, sy] = toVec2(options.uvScale, [1, 1]);
     const [ox, oy] = toVec2(options.uvOffset, [0, 0]);
