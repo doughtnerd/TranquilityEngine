@@ -16,6 +16,8 @@ export * from "./public";
 export { PHYSICS_2D, physics2DOf } from "./systems2d";
 export { PHYSICS_3D, physics3DOf } from "./systems3d";
 export { physicsDimensionOf } from "./dimensions";
+// The 3D joint frame convention, for plugins that drive BallJoints in it (the Ragdoll, ADR 0375).
+export { fromXTo } from "./jointFrame";
 // Backends (ADR 0137)
 export { selectPhysicsBackend } from "./backend";
 export type * from "./backend";

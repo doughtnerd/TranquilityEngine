@@ -26,11 +26,9 @@ import type {
   VoxelChange2D,
   VoxelLink2D,
 } from "../../physics/runtime";
+import { configureCharacter, configureUnitJoint } from "./rapierShared";
 
 type P2 = Pose<Dim2>;
-
-/** How hard a joint motor drives towards its target velocity, before its `force` limit. */
-const MOTOR_GAIN = 1e4;
 
 let rapierReady: Promise<void> | null = null;
 
@@ -142,17 +140,7 @@ class Joint implements BackendJoint {
   configure(s: JointSettings): void {
     const unit = this.j as RAPIER.UnitImpulseJoint;
     if (!unit.setLimits) return;
-    if (s.limits) unit.setLimits(s.limits[0], s.limits[1]);
-    if (s.motor || s.spring) unit.configureMotorModel(RAPIER.MotorModel.ForceBased);
-    if (s.motor) {
-      unit.configureMotorVelocity(s.motor.targetVelocity, MOTOR_GAIN);
-      unit.setMotorMaxForce(s.motor.maxForce);
-    } else if (s.spring) {
-      unit.configureMotorPosition(s.spring.target, s.spring.stiffness, s.spring.damping);
-      unit.setMotorMaxForce(Number.MAX_VALUE);
-    } else {
-      unit.setMotorMaxForce(0); // off (configuring an idle motor instead would lock the axis)
-    }
+    configureUnitJoint(unit, s, RAPIER.MotorModel.ForceBased);
   }
 }
 
@@ -164,17 +152,7 @@ class Character implements BackendCharacter<Dim2> {
     private readonly oneWay: OneWayPlatforms,
   ) {}
   configure(s: CharacterSettings): void {
-    const kcc = this.kcc;
-    kcc.setOffset(s.offset);
-    kcc.setSlideEnabled(true);
-    kcc.setMaxSlopeClimbAngle(s.slopeLimit);
-    kcc.setMinSlopeSlideAngle(s.slopeLimit);
-    if (s.autostep) kcc.enableAutostep(s.autostep.height, s.autostep.minWidth, true);
-    else kcc.disableAutostep();
-    if (s.snapToGround !== null) kcc.enableSnapToGround(s.snapToGround);
-    else kcc.disableSnapToGround();
-    kcc.setApplyImpulsesToDynamicBodies(s.pushBodies);
-    kcc.setCharacterMass(s.mass);
+    configureCharacter(this.kcc, s);
     this.push = s.pushBodies;
   }
   move(collider: BackendCollider<Dim2>, motion: Vec2, groups: number) {
