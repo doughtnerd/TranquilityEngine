@@ -34,6 +34,7 @@ import { clipPathOf } from "../properties/scatter";
 import { trackRow } from "../properties/trackRegion";
 import { playAudioKey } from "./audio";
 import { dispatchControl, type AnimationControl } from "./controls";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
 type Arg = string | number | boolean | null;
 
@@ -47,12 +48,7 @@ const STRIDES = new Map<number, number>([EVENT, NOTIFY_STATE, ACTIVATION_EDGE, C
 const PHASES: readonly AnimationEventPhase[] = ["begin", "tick", "end"];
 
 /** Warned (clip, text) pairs: reserved method names and unreadable args, once each. */
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 function argsOf(data: ClipData, id: number, clip: string, node: GameObject): readonly Arg[] {
   const { value, bad } = data.json(id);

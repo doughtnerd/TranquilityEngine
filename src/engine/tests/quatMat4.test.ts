@@ -1,7 +1,7 @@
 // ADR 0081 step 2: the internal maths that replaced three.js's outside the renderer (physics, the
 // editor's gizmo): the `Quat` helpers and `Mat4` on double-precision arrays.
 import { describe, expect, it } from "vitest";
-import { Mat4, Quat, Quaternion, Vector3, invertAffine } from "../core/math";
+import { Mat4, Quat, Quaternion, Vector3, invertAffine, perpendicular } from "../core/math";
 
 const close = (v: { x: number; y: number; z: number }, x: number, y: number, z: number) => {
   expect(v.x).toBeCloseTo(x, 9);
@@ -70,5 +70,24 @@ describe("invertAffine", () => {
     const identity = new Float64Array(16);
     Mat4.identity(identity, 0);
     for (let i = 0; i < 16; i++) expect(product[i]).toBeCloseTo(identity[i], 9);
+  });
+});
+
+describe("perpendicular (ADR 0555)", () => {
+  const dot = (a: readonly number[], b: readonly number[]) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+  const plain = (v: readonly number[]) => v.map((x) => x + 0); // -0 to 0
+
+  it("gives a unit vector at right angles to any axis, of any length", () => {
+    for (const axis of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 1], [0, -3, 0], [0.2, -0.95, 0.1], [-5, 2, 7]]) {
+      const p = perpendicular(axis);
+      expect(Math.hypot(...p)).toBeCloseTo(1, 12);
+      expect(dot(p, axis)).toBeCloseTo(0, 12);
+    }
+  });
+
+  it("crosses the axis with the world axis it leans on least, and reads a zero axis as +X", () => {
+    expect(plain(perpendicular([0, 0, 1]))).toEqual([0, 1, 0]);
+    expect(plain(perpendicular([0, 2, 0]))).toEqual([0, 0, -1]);
+    expect(plain(perpendicular([0, 0, 0]))).toEqual([0, 0, 1]);
   });
 });

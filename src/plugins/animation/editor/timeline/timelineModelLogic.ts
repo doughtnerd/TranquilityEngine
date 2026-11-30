@@ -17,7 +17,7 @@
 import { resolveNodePath, trackBinding, type PathNode } from "../../../../engine/animation/bindingPath";
 import type { Binding, SubclipTrack, Track, TrackKind } from "../../../../engine/animation/tracks";
 import type { Timeline } from "../../../../engine/animation/timeline";
-import { accept, refuse, type EditResult, assetRefTarget } from "../../../../editor/sdk";
+import { accept, refuse, type EditResult, assetRefTarget, componentShortName } from "../../../../editor/sdk";
 import { SAME_X } from "../../../../editor/sdk";
 import { MAX_DEPTH } from "../../runtime/wasm/wire/timeline";
 import { channelKeys, channelsOf } from "../animationWindow/trackRowsLogic";
@@ -121,7 +121,6 @@ export interface TimelineRow {
 const COLOR: Partial<Record<TrackKind, number>> = { subclip: 1, audio: 2, activation: 3, control: 4, event: 5, marker: 6 };
 const fmt = (t: number) => `${(Math.round(t * 100) / 100).toFixed(2)}`;
 const range = (a: number, b: number) => `${fmt(a)} – ${fmt(b)} s`;
-const title = (type: string) => type.replace(/^[^.]*\./, "");
 /** The file's name in a reference (`asset:clips/wave.anim.json` → `wave.anim.json`). */
 export const refName = (ref: string): string => ref.slice(ref.lastIndexOf("/") + 1);
 
@@ -152,7 +151,7 @@ export function trackLabel(track: Track): string {
     case "quat":
     case "discrete":
     default:
-      return `${title((track as { target: Binding }).target.component)}.${(track as { target: Binding }).target.field}`;
+      return `${componentShortName((track as { target: Binding }).target.component)}.${(track as { target: Binding }).target.field}`;
   }
 }
 

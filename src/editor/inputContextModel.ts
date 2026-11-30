@@ -5,6 +5,7 @@
 import { formatJson } from "../engine/core/jsonText";
 import type { InputContextSpec, MappingSpec, ModifierSpec, TriggerSpec, TriggerType } from "../engine/input/contextTypes";
 import type { ActionKind } from "../engine/input/actions";
+import { findAction } from "../engine/input/actionNames";
 import { MAPPING_FIELDS, controlPaths, shapeFields, type MappingShape } from "../engine/input/mappingShape";
 import { inputControlInfo, inputControlPaths, type InputActionSetInfo } from "../engine/editor";
 import type { AssetFormat, AssetProblem } from "./contributions";
@@ -387,16 +388,11 @@ export interface ActionRef {
 
 /**
  * The action `ref` names (`"jump"`, or `"game.PlayerActions:jump"` when two sets have one): the first set, in
- * definition order, with an action of that name, as the evaluator resolves a bare name. Null when none has it.
+ * definition order, with an action of that name: the evaluator's own rule (`findAction`, ADR 0549). Null when none has it.
  */
 export function resolveActionRef(ref: string, sets: readonly InputActionSetInfo[]): ActionRef | null {
-  const colon = ref.lastIndexOf(":");
-  if (colon > 0) {
-    const set = ref.slice(0, colon), name = ref.slice(colon + 1);
-    return sets.some((s) => s.id === set && s.actions.some((a) => a.name === name)) ? { set, name } : null;
-  }
-  const set = sets.find((s) => s.actions.some((a) => a.name === ref));
-  return set ? { set: set.id, name: ref } : null;
+  const found = findAction(ref, sets);
+  return found ? { set: found.set.id, name: found.action.name } : null;
 }
 
 /** How a mapping names `set`'s `name`: bare when no other set has an action of that name. */

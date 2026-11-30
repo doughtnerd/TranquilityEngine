@@ -10,7 +10,7 @@ import { parseFieldPath } from "../../../../engine/animation/bindingPath";
 import type { DiscreteType, DiscreteValue } from "../../../../engine/animation/tracks";
 import { Color, Quaternion, Vector2, Vector3 } from "../../../../engine/core/math";
 import { AssetRef, getComponentClass, getFields, isFieldAnimatable, resolveChoices, type FieldInfo } from "../../../../engine/core/registry";
-import { accept, refuse, type EditResult } from "../../../../editor/sdk";
+import { accept, componentShortName, refuse, type EditResult } from "../../../../editor/sdk";
 
 /** What track animates a field: a curve kind with its width, a rotation, or discrete values. */
 export type FieldTrackShape =
@@ -21,7 +21,6 @@ export type FieldTrackShape =
 /** A key's values: one number per component of a curve kind, `[x, y, z, w]` for a rotation, or a discrete value. */
 export type FieldKeyValue = { readonly kind: "numbers"; readonly values: readonly number[] } | { readonly kind: "discrete"; readonly value: DiscreteValue };
 
-const title = (type: string) => type.replace(/^[^.]*\./, "");
 
 /** `engine.Transform` isn't a registered component class: its local pose is what the binding table writes (T20t). */
 const TRANSFORM = "engine.Transform";
@@ -66,14 +65,14 @@ export function fieldTrackShape(type: string, path: string, value?: unknown): Ed
   if (type === TRANSFORM) return path in TRANSFORM_FIELDS ? accept(TRANSFORM_FIELDS[path as keyof typeof TRANSFORM_FIELDS]) : refuse(`Transform.${path} isn't animatable`);
   const cls = getComponentClass(type);
   if (!cls) return refuse(`${type} isn't a registered component`);
-  if (!isFieldAnimatable(cls, path)) return refuse(`${title(type)}.${path} isn't animatable`);
+  if (!isFieldAnimatable(cls, path)) return refuse(`${componentShortName(type)}.${path} isn't animatable`);
   if (parseFieldPath(path).sub.length) {
     const shape = shapeOfValue(value);
-    return shape ? accept(shape) : refuse(`${title(type)}.${path} holds no value a track can key`);
+    return shape ? accept(shape) : refuse(`${componentShortName(type)}.${path} holds no value a track can key`);
   }
   const info = fieldInfo(type, path)!;
   const choices = resolveChoices(info.options?.choices);
-  if (choices) return choices.length ? accept({ kind: "discrete", valueType: "enum", choices: choices.map((c) => c.value) }) : refuse(`${title(type)}.${path}'s choices come from the project settings`);
+  if (choices) return choices.length ? accept({ kind: "discrete", valueType: "enum", choices: choices.map((c) => c.value) }) : refuse(`${componentShortName(type)}.${path}'s choices come from the project settings`);
   const t = info.type;
   if (t === Number) return accept({ kind: "float", width: 1 });
   if (t === Boolean) return accept({ kind: "discrete", valueType: "bool" });
@@ -82,7 +81,7 @@ export function fieldTrackShape(type: string, path: string, value?: unknown): Ed
   if (t === Vector3) return accept({ kind: "vec3", width: 3 });
   if (t === Quaternion) return accept({ kind: "quat" });
   if (t === Color) return accept({ kind: "color", width: 4 });
-  return refuse(`${title(type)}.${path} has no track kind`);
+  return refuse(`${componentShortName(type)}.${path} has no track kind`);
 }
 
 /** The animatable sub-paths a plain-object field lists (D86), `["targetPosition"]` for `spring`; empty for other fields. */

@@ -19,13 +19,11 @@ import type { GameObject } from "../../../../../engine/core/GameObject";
 import { Animator } from "../../components/Animator";
 import type { AnimatorPlayOptions } from "../../types";
 import { setControlHandler, type AnimationControl, type AnimationControlHandler } from "../events/controls";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
-const warned = new Set<string>();
+const warnKeyOnce = onceWarner();
 function warnOnce(c: AnimationControl, what: string): void {
-  const key = `${c.clip}\u0000${c.action}\u0000${c.target ?? ""}\u0000${what}`;
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[myco] ${c.node.isValid ? c.node.name : "?"}: the "${c.action}" key of "${c.clip}" ${what}; skipped.`);
+  warnKeyOnce(`${c.clip}\u0000${c.action}\u0000${c.target ?? ""}\u0000${what}`, `[myco] ${c.node.isValid ? c.node.name : "?"}: the "${c.action}" key of "${c.clip}" ${what}; skipped.`);
 }
 
 const options = (payload: unknown): Record<string, unknown> => (typeof payload === "object" && payload !== null && !Array.isArray(payload) ? (payload as Record<string, unknown>) : {});

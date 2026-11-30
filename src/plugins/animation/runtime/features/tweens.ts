@@ -56,13 +56,9 @@ import {
 } from "../wasm/wire/tween";
 import type { Tween, TweenEase, TweenEndReason, TweenOptions, TweenResult, TweenTarget, TweenValue } from "../types";
 import { resolveTweenTarget, tweenNumbers, type TweenBinding } from "./tweens/target";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 // ------------------------------------------------------------------------------------------------ easing
 

@@ -31,7 +31,7 @@ const inCore = (target: string) => target.startsWith("engine/core/");
 /** The pure libraries: they import nothing but each other. */
 const LEAVES = [
   "LocalToWorld.ts", "audioMarkers.ts", "byteSize.ts", "colorSpace.ts", "curve.ts", "deepEqual.ts", "gradient.ts", "graphics.ts", "hash.ts", "jsonText.ts",
-  "formatHeader.ts", "lenientRead.ts", "lobbyOptions.ts", "math.ts", "mimeTypes.ts", "musicEvents.ts", "naturalOrder.ts", "networkTime.ts", "projectPath.ts", "random.ts", "removeItem.ts",
+  "formatHeader.ts", "lenientRead.ts", "lobbyOptions.ts", "math.ts", "mimeTypes.ts", "musicEvents.ts", "naturalOrder.ts", "networkTime.ts", "onceWarnings.ts", "projectPath.ts", "random.ts", "removeItem.ts",
   "rulerStep.ts", "snap.ts", "sortedSearch.ts", "tidy.ts", "timeText.ts", "timeWindow.ts", "uniqueName.ts", "uuid.ts",
 ];
 
