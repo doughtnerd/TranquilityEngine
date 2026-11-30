@@ -128,7 +128,7 @@ export type DrawnShape =
   | { readonly kind: "box"; readonly matrix: ArrayLike<number> }
   | { readonly kind: "polyline"; readonly points: ArrayLike<number>; readonly halfWidth: number; readonly closed?: boolean };
 
-/** @internal Pick orders (ADR 0276 `DrawnNode.order`) beside layered 2D content's (sorting layer × 10000 + order in layer, ADR 0014). */
+/** @internal Pick orders (ADR 0276 `DrawnNode.order`) beside layered 2D content's (`sortingOrder`: sorting layer × 65536 + order in layer, ADR 0014, 0612). */
 export const PICK_ORDER = {
   /** Depth-tested 3D content: below every layered 2D item, nearest first among themselves. */
   depthTested: -1e12,

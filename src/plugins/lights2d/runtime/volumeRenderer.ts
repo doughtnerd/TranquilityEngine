@@ -13,6 +13,7 @@ import { Light2D } from "../../../engine/render/components";
 import type { BabylonFeature, BabylonFeatureFactory } from "../../../engine/render/babylon/feature";
 import type { QuadBatch, QuadBatchHost } from "../../../engine/render/quadBatches";
 import { spriteLightQuad } from "../../../engine/render/lights2D/spriteLight";
+import { MAX_ORDER_IN_LAYER } from "../../../engine/render/sortOrder";
 import { spriteVolume, volumeLayer, volumeMesh, volumeStrength, type VolumeMesh } from "./volumes";
 
 /** What the volumes borrow from the renderer. */
@@ -28,9 +29,6 @@ interface Entry {
   sig: string;
   shown: boolean;
 }
-
-/** The highest order in a sorting layer (orders step 10000 a layer, ADR 0014). */
-const TOP_OF_LAYER = 9999;
 
 /** @internal Light volumes: the Lights 2D plugin's render feature. */
 export class Lights2DVolumes implements BabylonFeature {
@@ -67,7 +65,7 @@ export class Lights2DVolumes implements BabylonFeature {
       const m = built.mesh;
       e.batch.setTriangles(built.texture, m.positions, m.uvs, m.indices, m.colors);
     }
-    e.batch.setOrder(volumeLayer(world.settings.render.sortingLayers, l.targetSortingLayers), TOP_OF_LAYER); // unlit: a new batch has no material
+    e.batch.setOrder(volumeLayer(world.settings.render.sortingLayers, l.targetSortingLayers), MAX_ORDER_IN_LAYER); // the top of the layer (ADR 0612); unlit: a new batch has no material
     e.batch.setMatrix(world.worldMatrix(l.node.entity), l.node.entity * 16);
     if (!e.shown) e.batch.setVisible(true);
     e.shown = true;

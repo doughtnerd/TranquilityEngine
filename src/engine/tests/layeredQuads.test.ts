@@ -81,7 +81,7 @@ describe("layered 2D quads (ADR 0014, 0108, 0136, 0186)", () => {
     expect(alpha["sprites:1"]).toBeLessThan(2);
     expect(alpha.tiles).toBe(2);
     expect(alpha.lone).toBe(2);
-    expect(alpha["sprites:2"]).toBe(10000);
+    expect(alpha["sprites:2"]).toBe(order("Default", 0));
     expect(alpha["fx-default"]).toBe(Number.MAX_VALUE); // Babylon's default: where the scene's other meshes sit
     // A tile layer moved to another order follows.
     batch.setOrder("Default", 1);

@@ -140,6 +140,16 @@ describe("shadow geometry", () => {
     expect(shadowFactor(0, 0, 1.5, 0, [caster])).toBe(1);
     expect(shadowFactor(0, 0, 1.5, 0, [{ ...caster, selfShadows: true }])).toBe(0);
   });
+
+  it("shadows a point whose ray passes exactly through a caster's corners", () => {
+    // A diamond whose left and right corners sit on the ray from the light: every edge touches it only at an end.
+    const diamond: [number, number][] = [[2, 0], [3, -1], [4, 0], [3, 1]];
+    const caster = { segments: outlineSegments([diamond], []), loops: [diamond], selfShadows: false };
+    expect(shadowFactor(0, 0, 6, 0, [caster])).toBe(0);
+    expect(shadowFactor(0, 0, 6, 0, [{ ...caster, segments: outlineSegments([[...diamond].reverse()], []) }])).toBe(0);
+    expect(shadowFactor(0, 0, 6, 3, [caster])).toBe(1);
+    expect(shadowFactor(0, 0, 2, 0, [caster])).toBe(1); // on the caster's corner: lit
+  });
 });
 
 describe("sprite sidecars (ADR 0414)", () => {

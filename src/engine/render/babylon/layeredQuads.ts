@@ -8,7 +8,7 @@
  * - the draw order. Babylon sorts transparent meshes by `alphaIndex` (lowest first), then back to front,
  *   so a 2D draw's place is its `alphaIndex`, which is set only here:
  *   - 2D content (a lone sprite, a quad batch, the first sprite run of an order) sits at its draw order,
- *     `sortingOrder`'s sorting layer index × 10000 + order in layer (`placeInLayer`);
+ *     `sortingOrder`'s sorting layer index × 65536 + order in layer (clamped to ±32767, ADR 0612; `placeInLayer`);
  *   - each further sprite run of the same order (another texture) sits `RUN_STEP` past the run before,
  *     so runs of one order sort deterministically and stay below the next order (whole or fractional,
  *     as long as the orders are further apart than their runs' steps);
@@ -86,7 +86,7 @@ export function placeInLayer(mesh: AbstractMesh, order: number): void {
   mesh.alphaIndex = order;
 }
 
-/** Where the decal band starts: far below any sorting layer's order (layer index × 10000 + order in layer) or negative particle order. */
+/** Where the decal band starts: far below any sorting layer's order (`sortingOrder`, ADR 0612) or negative particle order. */
 const DECAL_BAND = -1e15;
 /** How far apart decal orders sit (decal orders are whole or fractional numbers well inside ±1e9). */
 const DECAL_STEP = 1e3;
@@ -187,7 +187,7 @@ export interface SpriteItem {
   /** Its batch material (`batchedSpriteMaterial`: the instances' UV rectangles and colours); sprites sharing it share runs. */
   material: Material;
   /**
-   * Draw order: sorting layer index × 10000 + order in layer; in a y-sorted layer (ADR 0440) plus its height's offset into
+   * Draw order: `sortingOrder` (sorting layer index × 65536 + order in layer, ADR 0612); in a y-sorted layer (ADR 0440) plus its height's offset into
    * that order (`drawPlace`), so each sprite sits at its own place and only sprites at the same place share runs.
    */
   order: number;
