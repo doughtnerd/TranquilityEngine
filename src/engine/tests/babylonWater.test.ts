@@ -387,6 +387,21 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
     expect(plugin!.isCompatible(ShaderLanguage.WGSL)).toBe(true);
   });
 
+  it("draws a material setting that isn't a number as a new surface's, not NaN in the shader or an invisible surface (ADR 0611)", () => {
+    const w = GameObject.create("sea").addBehavior(WaterSurface);
+    Object.assign(w, { normalDetail: "lots", opacity: undefined, foamAmount: Number.NaN, roughness: null, reflectivity: "shiny" });
+    engine.step(1 / 60);
+    water.sync(world(), [w]);
+    const m = waterMeshes()[0].material as PBRMaterial;
+    const u = bound(m);
+    expect(u.mycoWaterA.z).toBe(0.5); // foamAmount
+    expect(u.mycoWaterA.w).toBe(0.5); // normalDetail
+    expect(m.alpha).toBe(1);
+    expect(m.transparencyMode).toBe(0);
+    expect(m.roughness).toBeCloseTo(0.08, 6);
+    expect(m.indexOfRefraction).toBeCloseTo(1.2 / 0.8, 6);
+  });
+
   it("draws the height WaterSurface.sample reports", () => {
     const node = GameObject.create("sea");
     const w = node.addBehavior(WaterSurface);

@@ -100,6 +100,14 @@ describe("Gerstner waves: one sum for the GPU and the CPU (ADR 0072)", () => {
     expect(h1).toBeCloseTo(h0, 6);
   });
 
+  it("runs a wave with a negative speed backward at that speed, not at the deep-water speed (ADR 0611)", () => {
+    const wave = { direction: 90, wavelength: 10, steepness: 0.5, speed: -3 };
+    expect(cleanWaves([wave])[0].speed).toBe(-3);
+    const h0 = sampleWaves(packWaves(cleanWaves([wave]), 1, 0), 0, 2.5).height;
+    const h1 = sampleWaves(packWaves(cleanWaves([wave]), 1, 1), 0, 2.5 - 3).height;
+    expect(h1).toBeCloseTo(h0, 6);
+  });
+
   it("cleans scene data: at most 8 waves, steepness clamped, missing fields defaulted", () => {
     const many = Array.from({ length: 12 }, () => ({ direction: 0, wavelength: 5, steepness: 3, speed: 0 }));
     const clean = cleanWaves(many);
