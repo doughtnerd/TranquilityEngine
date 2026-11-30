@@ -116,7 +116,12 @@ export class PooledDecal implements DecalHandle {
       this.dead = true;
       return;
     }
-    if (!this.fading || this.fading.left > fadeOut) this.fading = { left: fadeOut, total: fadeOut };
+    if (!this.fading) this.fading = { left: fadeOut, total: fadeOut };
+    else if (this.fading.left > fadeOut) {
+      // Faster than the fade already running: carry on down from how much shows now, never back up to full.
+      const shows = this.fade();
+      this.fading = { left: fadeOut, total: fadeOut / shows };
+    }
   }
 
   /** @internal How much of it shows now from its fade-out (0..1). */
