@@ -1,9 +1,10 @@
 // Importing files dropped from the OS (ADR 0085): name collisions, folders, sidecars, text assets.
-import { beforeEach, describe, expect, it } from "vitest";
-import { Input } from "../engine";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { Assets, Input } from "../engine";
 import { filesOfPaths, importFiles, type IncomingFile } from "./assetImportFiles";
 import { numberedName } from "./freePath";
 import { joinPath, openFolderProject, type EditorProject } from "./projects";
+import { replaceScripts } from "./scriptLoader";
 import { currentProject } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder } from "./testing";
 
@@ -19,6 +20,8 @@ beforeEach(async () => {
   project = await openFolderProject(fs, ROOT);
   currentProject.value = project;
 });
+
+afterEach(() => replaceScripts(new Map()));
 
 describe("importFiles", () => {
   it("copies files into the folder without overwriting", async () => {
@@ -36,7 +39,9 @@ describe("importFiles", () => {
     expect(result.failed).toEqual([]);
     expect(project.folders).toContain("ui");
     expect(project.textOf("ui/Menu.svelte")).toBe("<div></div>");
-  });
+    // The component compiles with the project's code (ADR 0423, 0605): it is its file's asset value, what a UIView mounts.
+    expect(typeof Assets.get("ui/Menu.svelte")).not.toBe("string");
+  }, 60_000);
 
   it("keeps a sidecar beside its renamed file", async () => {
     await importFiles(project, "", [file("a.png"), file("a.png.meta.json", '{"format":"myco.import@1"}')]);

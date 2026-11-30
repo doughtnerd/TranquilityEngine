@@ -7,11 +7,13 @@
 // say why it isn't allowed (`whyNot`), read-only projects included (`readOnly.ts`), and the prefab
 // actions report their outcome, or the refusal, in the status bar. Siblings: `fieldEdits.ts` (field
 // values), `componentEdits.ts` (components) and `inspectorEdits.ts` (Worlds and tags).
+import { batch } from "@preact/signals";
 import { RenameNodeId, RevertOverrides, type NodePath, type SceneDocument } from "./document";
 import { errorStatus } from "./messages";
 import { isOverridden, writeProperty } from "./overrideWriter";
 import { applyOverridesTo, createPrefab, createPrefabFromNodes } from "./prefabs";
 import { findInner } from "./nodeKey";
+import { carryNodeFlags } from "./nodeVisibility";
 import { openPrefabFrom } from "./prefabTabs";
 import type { EditorProject } from "./projects";
 import { whyReadOnly } from "./readOnly";
@@ -113,8 +115,12 @@ export function renameNodeId(scene: OpenScene, id: string, next: string): string
   const problem = nodeIdProblem(scene.doc, id, wanted);
   if (problem) return problem;
   if (wanted === id || !editableNow({ kind: "scene", scene })) return null;
-  scene.stack.execute(new RenameNodeId(id, wanted));
   const moved = (k: string) => (k === id || k.startsWith(`${id}/`) ? wanted + k.slice(id.length) : k);
+  // One batch: the hidden and locked flags move with the id before stale flags are forgotten (nodeVisibility.ts).
+  batch(() => {
+    scene.stack.execute(new RenameNodeId(id, wanted));
+    carryNodeFlags(moved);
+  });
   const keys = selectedKeys.peek();
   if (keys.some((k) => moved(k) !== k)) select(keys.map(moved), moved(keys[keys.length - 1]));
   return null;
@@ -248,14 +254,16 @@ export async function applyPrefabOverrides(scene: OpenScene, project: EditorProj
   if (refused(prefabActions(scene, project, paths).apply, "Apply") || !project) return null;
   const instances = instancesWithOverrides(scene, paths);
   try {
-    const n = await applyOverridesTo(scene, project, instances);
+    const { applied: n, dropped } = await applyOverridesTo(scene, project, instances);
     const s = n === 1 ? "" : "s";
+    const lost = dropped.length ? ` Dropped ${dropped.length} the prefab has nothing for: ${dropped.join(" ")}` : "";
     status.value = {
-      kind: "info",
+      kind: dropped.length && !n ? "error" : "info",
       text:
-        instances.length === 1
+        (instances.length === 1
           ? `Applied ${n} override${s} to ${scene.doc.node(instances[0]).prefab}. Undo restores them here; the prefab file keeps the change.`
-          : `Applied ${n} override${s} from ${instances.length} instances.`,
+          : `Applied ${n} override${s} from ${instances.length} instances.`) + lost,
+      ...(dropped.length ? { detail: dropped.join("\n") } : {}),
     };
     return n;
   } catch (err) {

@@ -59,17 +59,20 @@ export function transpileTS(ts: TS, path: string, source: string, sourceMap: boo
 
 /**
  * The script a relative specifier in `from` refers to, among `paths`, by the shared relative import
- * rule (`relativeImportCandidates`, ADR 0332). Null if none, or if the specifier climbs out of the
+ * rule (`relativeImportCandidates`, ADR 0332); `.`, `..` and a trailing slash name a folder's index, as in
+ * TypeScript and Node. Null if none, or if the specifier climbs out of the
  * project folder (`../../x` from `scripts/a.ts`), which holds nothing a script can import.
  */
 export function resolveScript(from: string, specifier: string, paths: ReadonlySet<string>): string | null {
-  if (!specifier.startsWith("./") && !specifier.startsWith("../")) return null;
+  if (!specifier.startsWith("./") && !specifier.startsWith("../") && specifier !== "." && specifier !== "..") return null;
   const parts = from.split("/").slice(0, -1);
   for (const part of specifier.split("/")) {
     if (part === "..") {
       if (parts.length === 0) return null;
       parts.pop();
-    } else if (part !== ".") parts.push(part);
+    } else if (part !== "." && part !== "") parts.push(part);
   }
-  return relativeImportCandidates(parts.join("/")).find((c) => paths.has(c)) ?? null;
+  // `./ai/`, `.` and `..` name a folder (its index only), as TypeScript and Node resolve them.
+  const folder = specifier.endsWith("/") || specifier.endsWith("/.") || specifier.endsWith("/..") || specifier === "." || specifier === "..";
+  return relativeImportCandidates(parts.join("/") + (folder ? "/" : "")).find((c) => paths.has(c)) ?? null;
 }

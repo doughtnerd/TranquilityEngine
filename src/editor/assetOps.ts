@@ -17,6 +17,7 @@ import { filesIn, openScenePaths, whyNotDeletableAsset, whyNotDeletableFolder } 
 import { entryPath, folderEntry, isFolderEntry } from "./assetEntry";
 import { codeBuffersMoved, whyBuffersCantFollow } from "./code/codeBuffers";
 import { errorStatus } from "./messages";
+import { changesProjectCode } from "./projectCodeChanges";
 import { isWithin, type EditorProject } from "./projects";
 import { isScriptPath } from "./scriptLoader";
 import { reloadScripts } from "./session";
@@ -96,7 +97,7 @@ export async function moveAssets(moves: readonly (readonly [string, string])[], 
   const scriptProblem = whyNotScriptMove(project, moves);
   if (scriptProblem) return fail(`Can't move: ${scriptProblem}.`);
 
-  const movedScripts = moves.some(([from]) => [...project.scripts.keys()].some((s) => isWithin(s, from)));
+  const movedCode = changesProjectCode(project, moves.map(([from]) => from)); // asked before the move, of the old paths
   const done: [string, string][] = [];
   const release = await holdAssetDocuments(moves.map(([from]) => from)); // no document write lands mid-move
   try {
@@ -116,7 +117,7 @@ export async function moveAssets(moves: readonly (readonly [string, string])[], 
   }
   const histories = assetDocumentsMoved(done); // open asset documents and their undo follow their files
   release();
-  await followMoves(project, done, movedScripts, verb, histories);
+  await followMoves(project, done, movedCode, verb, histories);
   return true;
 }
 
@@ -131,9 +132,9 @@ export async function followMovedAssets(moves: readonly (readonly [string, strin
   const project = currentProject.value;
   moves = moves.filter(([from, to]) => from !== to);
   if (!project || moves.length === 0) return false;
-  const movedScripts = moves.some(([from]) => [...project.scripts.keys()].some((s) => isWithin(s, from)));
+  const movedCode = changesProjectCode(project, moves.map(([from]) => from));
   for (const [from, to] of moves) await project.followMove(from, to);
-  await followMoves(project, moves, movedScripts, `${by} moved`, assetDocumentsMoved(moves));
+  await followMoves(project, moves, movedCode, `${by} moved`, assetDocumentsMoved(moves));
   return true;
 }
 
@@ -141,12 +142,12 @@ export async function followMovedAssets(moves: readonly (readonly [string, strin
  * What follows moves made on disk, once open asset documents and their undo have followed them (`histories`, from
  * `assetDocumentsMoved`): buffers and references follow, then the status bar says what happened.
  */
-async function followMoves(project: EditorProject, done: readonly (readonly [string, string])[], movedScripts: boolean, verb: string, histories: Promise<void>): Promise<void> {
+async function followMoves(project: EditorProject, done: readonly (readonly [string, string])[], movedCode: boolean, verb: string, histories: Promise<void>): Promise<void> {
   codeBuffersMoved(done); // so do Code panel tabs and unsaved text, before references are rewritten in them
   const { updated: cleaned, notRewritten } = await updateReferences(project, done);
   docVersion.value++;
   scriptsVersion.value++;
-  if (movedScripts) await reloadScripts();
+  if (movedCode) await reloadScripts(); // the project's code loads from the new paths
   const label = done.length === 1 ? `${done[0][0]} to ${done[0][1]}` : `${done.length} items`;
   const parts = [
     cleaned.length > 0 ? ` Updated references in ${cleaned.join(", ")}.` : "",
@@ -262,7 +263,7 @@ async function copyAssets(entries: readonly string[], folder: string): Promise<s
   }
   docVersion.value++;
   scriptsVersion.value++;
-  if (made.some((e) => [...project.scripts.keys()].some((s) => isWithin(s, entryPath(e))))) await reloadScripts();
+  if (changesProjectCode(project, made.map(entryPath))) await reloadScripts();
   if (made.length > 0 && status.value?.kind !== "error") {
     status.value = { kind: "info", text: made.length === 1 ? `Copied to ${entryPath(made[0])}.` : `Copied ${made.length} items to ${folder || "the project folder"}.` };
   }

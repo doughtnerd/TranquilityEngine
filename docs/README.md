@@ -571,6 +571,10 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0597](decisions/0597-studio-number-boxes-share-one-reading-and-a-label-press-ends-with-its-button.md) | Studio number boxes share one reading of text, and a label press ends with its button | Accepted |
 | [0598](decisions/0598-generator-durations-have-one-model-and-late-stingers-and-interrupts-keep-their-rules.md) | Generator durations have one model; late last-boundary stingers and interrupting says keep their rules | Accepted |
 | [0599](decisions/0599-model-names-stay-distinct-recent-project-checks-keep-the-newest-and-skinning-versions-never-repeat.md) | Model names stay distinct, recent-project checks keep the newest, and skinning versions never repeat | Accepted |
+| [0601](decisions/0601-derived-semver-upper-bounds-exclude-pre-releases-and-plugin-rollbacks-take-integrations-along.md) | Derived semver upper bounds exclude pre-releases, and plugin rollbacks take integrations along | Accepted |
+| [0603](decisions/0603-editor-drags-follow-one-pointer-and-end-the-same-four-ways.md) | Editor drags follow one pointer and end the same four ways | Accepted |
+| [0604](decisions/0604-editor-state-follows-the-engines-rules-and-reports-what-it-drops.md) | Editor state follows the engine's rules and says what it drops | Accepted |
+| [0605](decisions/0605-one-rule-decides-which-file-changes-reload-project-code.md) | One rule decides which file changes reload the project's code | Accepted |
 
 ## Working with decisions
 

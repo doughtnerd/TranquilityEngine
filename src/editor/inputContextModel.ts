@@ -407,27 +407,41 @@ export const refersTo = (ref: string, target: ActionRef, sets: readonly InputAct
   return !!r && r.set === target.set && r.name === target.name;
 };
 
-/** A mapping with the action `target` renamed to `to` wherever it names it (bare stays bare, qualified stays qualified). */
+/**
+ * A mapping with the action `target` renamed to `to` wherever it names it, each reference read as the evaluator reads
+ * it: the mapping's own action by `resolveActionRef`, a chord's or combo's bare name in the mapping's own set
+ * (`resolveActionFrom`). Qualified stays qualified; a bare mapping action stays bare unless another set has an action
+ * called `to`, when it's qualified so it keeps naming `target`. `sets` are the sets before the rename.
+ */
 export function renameMappingAction(m: MappingSpec, target: ActionRef, to: string, sets: readonly InputActionSetInfo[]): MappingSpec {
-  return mapMappingRefs(m, (ref) => (refersTo(ref, target, sets) ? (ref.includes(":") ? `${target.set}:${to}` : to) : ref));
+  const own = resolveActionRef(m.action, sets)?.set ?? null;
+  const names = (ref: string, inTrigger: boolean) => (inTrigger && !ref.includes(":") ? own === target.set && ref === target.name : refersTo(ref, target, sets));
+  return mapMappingRefs(m, (ref, inTrigger) => {
+    if (!names(ref, inTrigger)) return ref;
+    if (ref.includes(":")) return `${target.set}:${to}`;
+    return inTrigger ? to : actionRefFor(target.set, to, sets);
+  });
 }
 
-/** A mapping with every action it names (its own, and its chord and combo triggers') passed through `rename`; the same object when none changed. */
-export function mapMappingRefs(m: MappingSpec, rename: (ref: string) => string): MappingSpec {
+/**
+ * A mapping with every action it names (its own, and its chord and combo triggers', `inTrigger`) passed through
+ * `rename`; the same object when none changed.
+ */
+export function mapMappingRefs(m: MappingSpec, rename: (ref: string, inTrigger: boolean) => string): MappingSpec {
   let changed = false;
-  const action = rename(m.action);
+  const action = rename(m.action, false);
   if (action !== m.action) changed = true;
   const triggers = m.triggers?.map((t) => {
     const r = t as Record<string, unknown>;
     if (r.chord && typeof (r.chord as { action?: unknown }).action === "string") {
-      const a = rename((r.chord as { action: string }).action);
+      const a = rename((r.chord as { action: string }).action, true);
       if (a === (r.chord as { action: string }).action) return t;
       changed = true;
       return { ...r, chord: { ...(r.chord as object), action: a } } as TriggerSpec;
     }
     if (r.combo && Array.isArray((r.combo as { steps?: unknown }).steps)) {
       const stepsIn = (r.combo as { steps: { action: string; within?: number }[] }).steps;
-      const stepsOut = stepsIn.map((s) => (typeof s.action === "string" ? { ...s, action: rename(s.action) } : s));
+      const stepsOut = stepsIn.map((s) => (typeof s.action === "string" ? { ...s, action: rename(s.action, true) } : s));
       if (stepsOut.every((s, i) => s.action === stepsIn[i].action)) return t;
       changed = true;
       return { ...r, combo: { ...(r.combo as object), steps: stepsOut } } as TriggerSpec;

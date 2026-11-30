@@ -180,6 +180,8 @@ export function beginResize(ref: UIViewRef, id: HandleId, pointer: Point, boxOf:
     absolute: f.positionType === "absolute" && !hasTransform(el.component as unknown as UITransformFields),
     left: f.left,
     top: f.top,
+    right: f.right,
+    bottom: f.bottom,
     parentWidth: pad.width,
     parentHeight: pad.height,
   };

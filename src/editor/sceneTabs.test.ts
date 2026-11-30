@@ -66,6 +66,8 @@ describe("scene tabs (ADR 0026, 0027)", () => {
   /** How the scripted confirm answers. */
   let answer: (options: ConfirmOptions) => Promise<{ ok: boolean }>;
   let switches: number;
+  /** What stopping play does besides counting (a test writes "Keep values" into the open tab). */
+  let onSwitch: () => void;
   const project = sampleProject(); // read-only: its histories go to per-user storage
 
   beforeEach(async () => {
@@ -76,6 +78,7 @@ describe("scene tabs (ADR 0026, 0027)", () => {
     asked = [];
     answer = async () => ({ ok: true });
     switches = 0;
+    onSwitch = () => {};
     status.value = null;
     sceneTabs = createSceneTabs({
       world: () => engine.world,
@@ -84,7 +87,10 @@ describe("scene tabs (ADR 0026, 0027)", () => {
         asked.push(options.title);
         return answer(options);
       },
-      beforeSwitch: () => switches++,
+      beforeSwitch: () => {
+        switches++;
+        onSwitch();
+      },
     });
   });
 
@@ -151,6 +157,22 @@ describe("scene tabs (ADR 0026, 0027)", () => {
     expect(openScenes.value).toEqual([]);
     expect(openScene.value).toBeNull();
     expect(engine.world.root.children.map((c) => c.name)).toEqual(["SceneCamera"]); // only the editor's own tools are left
+  });
+
+  it("closing the played tab stops play first: kept values land in the open tab and count as unsaved changes", async () => {
+    await sceneTabs.open(DEMO_SCENE);
+    const main = openScene.value!;
+    onSwitch = () => {
+      // Play mode's stop writes "Keep values" into the active tab (playSession.ts writeKeptValues).
+      const active = openScene.peek();
+      if (active && openScenes.peek().includes(active)) setBirdY(active, 9);
+      onSwitch = () => {};
+    };
+    answer = async () => ({ ok: false });
+    expect(await sceneTabs.close([main])).toBe(0);
+    expect(asked).toEqual(["Close main.scene.json?"]); // the kept values made it dirty
+    expect(openScene.value).toBe(main);
+    expect(birdY(main)).toBe(9);
   });
 
   it("a scene still loading its history isn't a tab yet; closing every tab meanwhile opens nothing and saves nothing", async () => {

@@ -86,14 +86,14 @@ export async function startPlay({ editor, scene, project, container, netPlay: ne
   // reloads the scene.
   const snapshot = structuredClone(scene.doc.toJSON());
   const overlay: AssetSource = { has: (p) => p === scene.path, get: () => structuredClone(snapshot) };
-  const editorWasRunning = editor.isRunning;
-  editor.stop();
-
+  // Read the bootstrap before pausing the editor: a project.json it can't read throws with the editor untouched.
   const netPlay = netOptions ? playBootstrap(project.settings.bootstrap, netOptions) : null;
   /** The conditions kept applied; null while the links keep their own settings. */
   let conditions = initial && !conditionsOff(initial) ? initial : null;
   const bootstrap = withConditions(netPlay ? netPlay.bootstrap : project.settings.bootstrap, conditions);
   const settings = bootstrap === project.settings.bootstrap ? project.settings : { ...project.settings, bootstrap };
+  const editorWasRunning = editor.isRunning;
+  editor.stop();
   let game: LaunchedGame | null = null;
   let runtime: Engine | null = null;
   let view: GameView | null = null;

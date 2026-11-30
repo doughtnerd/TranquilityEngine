@@ -150,6 +150,18 @@ describe("resize handles", () => {
     expect(text()).toContain(`<div id="abs" position="absolute" left="68" top="200" width="27.5%" height="60"></div>`);
   });
 
+  it("on an element placed by right/bottom, the south-east corner follows the pointer and the north-west stays (ADR 0603)", async () => {
+    const start = at("pinned", 1, 1);
+    const topLeft = at("pinned", 0, 0);
+    const drag = beginResize(ref("pinned"), "se", start, boxOf)!;
+    drag.update([start[0] + 6, start[1] + 4]);
+    drag.finish();
+    expect(text()).toContain(`<div id="pinned" position="absolute" right="4" bottom="6" width="46" height="44"></div>`);
+    await settle();
+    expect(at("pinned", 0, 0)).toEqual(topLeft);
+    expect(at("pinned", 1, 1)).toEqual([start[0] + 6, start[1] + 4]);
+  });
+
   it("Escape puts the file back and records nothing", async () => {
     const stack = scene().stack;
     const before = stack.allStates.length;

@@ -40,7 +40,7 @@ describe("Apply folds an instance's overrides into its prefab (ADR 0280)", () =>
       scene.stack.execute(new AddNode({ id: "inst", prefab: PREFAB, ...(c.overrides.length ? { overrides: structuredClone(c.overrides) } : {}) }));
       // What the instance is before Apply: the document's resolved view.
       expectCase(c, observeResolved(scene.doc.path, (p) => (p === scene.doc.path ? { format: FORMAT, nodes: [scene.doc.node("inst")] } : onDisk(p))));
-      expect(await applyOverridesTo(scene, project, ["inst"])).toBe(c.overrides.length);
+      expect((await applyOverridesTo(scene, project, ["inst"])).applied).toBe(c.overrides.length);
       expect(scene.doc.node("inst").overrides).toBeUndefined();
       // The prefab file alone is now what the instance was.
       expectCase(c, observeResolved(PREFAB, onDisk));

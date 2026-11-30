@@ -115,6 +115,19 @@ describe("decal drawing (ADR 0395)", () => {
   });
 });
 
+describe("degenerate decal boxes", () => {
+  it("draws nothing for a projector or spawned decal whose box is flat (a size of 0), but still reports the projector's box", async () => {
+    const engine = await headless();
+    const { host, boxes } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    GameObject.create("flat").addBehavior(DecalProjector, { size: new Vector3(0, 1, 1) });
+    Decals.project({ position: [0, 0, 0], size: [1, 1, 0] });
+    decals.sync(engine.world);
+    expect(boxes.reduce((n, b) => n + b.count, 0)).toBe(0);
+    expect([...decals.drawn()]).toHaveLength(1); // the gizmo and framing still see it
+  });
+});
+
 describe("2D decals in a y-sorted sorting layer (ADR 0440)", () => {
   const RENDER = { sortingLayers: ["Back", "Default"], ySortedLayers: ["Default"] };
   /** A placed Decal2D on `layer` at order 2, at height `y`. */
@@ -203,6 +216,20 @@ describe("spawned decals (ADR 0395)", () => {
     expect(Decals.count).toBe(0);
   });
 
+  it("normalises a projected decal's rotation, so a non-unit quaternion doesn't scale the box", async () => {
+    const engine = await headless();
+    const { host, boxes } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    const rotation = { x: 0, y: 0, z: Math.SQRT2, w: Math.SQRT2 }; // a quarter turn about Z, at twice unit length
+    Decals.project({ position: [0, 0, 0], rotation, size: [1, 1, 1] });
+    decals.sync(engine.world);
+    const m = boxes[0]!.matrices;
+    // Column-major: the box's x axis is the first column, turned onto +Y and still one unit long.
+    expect([m[0], m[1], m[2]].map((v) => +v!.toFixed(5) + 0)).toEqual([0, 1, 0]);
+    expect(Math.hypot(m[4]!, m[5]!, m[6]!)).toBeCloseTo(1, 5);
+    expect(rotation.z).toBe(Math.SQRT2); // the caller's value is untouched
+  });
+
   it("follows a parent node and goes with it", async () => {
     const engine = await headless();
     const { host, boxes } = fakeHosts();
@@ -237,6 +264,23 @@ describe("spawned decals (ADR 0395)", () => {
     engine.step(0.01);
     expect(splat.alive).toBe(false);
     expect(Decals.count).toBe(0);
+  });
+
+  it("speeds up a running fade from how much shows, never back up to full", async () => {
+    const engine = await headless();
+    const { host, boxes } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    const hole = Decals.project({ position: [0, 0, 0] });
+    hole.remove(1);
+    for (let i = 0; i < 5; i++) engine.step(0.1); // half faded
+    hole.remove(0.25);
+    decals.sync(engine.world);
+    expect(boxes[0]!.colors[3]).toBeCloseTo(0.5);
+    engine.step(0.125);
+    decals.sync(engine.world);
+    expect(boxes[0]!.colors[3]).toBeCloseTo(0.25);
+    engine.step(0.15);
+    expect(hole.alive).toBe(false);
   });
 
   it("fades out the oldest past render.maxDecals, and clear() removes them all", async () => {

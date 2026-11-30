@@ -14,6 +14,7 @@ import { assetDocumentsDeleted, holdAssetDocuments } from "./assetDocuments";
 import { errorStatus } from "./messages";
 import { askBeforeDeletingAssets } from "./preferences";
 import { isWithin, type EditorProject } from "./projects";
+import { changesProjectCode } from "./projectCodeChanges";
 import { reloadScripts } from "./session";
 import { currentProject, docVersion, openScene, openScenes, scriptsVersion, status } from "./state";
 import { whyNotEdit } from "./editGate";
@@ -130,7 +131,7 @@ export async function deleteAssets(entries: readonly string[]): Promise<boolean>
   }
   // Things may have changed while the dialog was open.
   if (currentProject.value !== project || whyNotDeletable(project, entries)) return false;
-  const hadScript = [...deleting].some((p) => project.scripts.has(p));
+  const hadCode = changesProjectCode(project, [...deleting]); // asked before the files go
   const release = await holdAssetDocuments([...loose, ...folders]); // no document write recreates a file being deleted
   try {
     for (const folder of folders) await project.deleteFolder(folder);
@@ -162,7 +163,7 @@ export async function deleteAssets(entries: readonly string[]): Promise<boolean>
   const remaining = (await assetUsers(project, [...deleting])).filter((u) => u !== openScene.value?.path);
   docVersion.value++; // the Assets panel lists the project's files
   scriptsVersion.value++;
-  if (hadScript) await reloadScripts();
+  if (hadCode) await reloadScripts();
   const label = entries.length === 1 ? entryPath(entries[0]) : `${entries.length} items`;
   const parts = [
     cleaned.size > 0 ? ` Removed references from ${[...cleaned].join(", ")}.` : "",

@@ -16,7 +16,7 @@ export function NewScriptDialog() {
   }, [p]);
   if (!p) return null;
   const name = scriptName(typed);
-  const problem = typed.trim() ? whyNotScriptName(name, p.folder, p.scripts) : null;
+  const problem = typed.trim() ? whyNotScriptName(name, p.folder, p.scripts, kind) : null;
   const close = (create: boolean) => newScriptRequest.answer(create ? { kind, name } : null);
   const canCreate = typed.trim() !== "" && problem === null;
   return (
