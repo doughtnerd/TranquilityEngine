@@ -69,7 +69,9 @@ export class WorldSync {
   /** Bring the World up to date with changes already applied to the document. */
   apply(changes: readonly Change[]): void {
     if (!this.sceneNode) return;
+    const placed = new Set<string | null>();
     for (const change of changes) {
+      if ((change.kind === "move" || change.kind === "add" || change.kind === "rebuild") && this.doc.has(change.node)) placed.add(this.doc.parentOf(change.node));
       switch (change.kind) {
         case "field": this.field(change.path, change.type, change.index, change.field); break;
         case "name":
@@ -83,6 +85,22 @@ export class WorldSync {
         case "rebuild": this.rebuild(change.node); break;
         case "remove": this.remove(change.node); break;
       }
+    }
+    for (const parent of placed) this.settleOrder(parent);
+  }
+
+  /**
+   * Put `parent`'s World children in the document's sibling order. Each move or rebuild places its node at its
+   * final index, but while a batch (an undo or jump) is half applied its siblings may not be in place yet, so the
+   * index lands wrong; once the whole batch is in, every touched sibling list is set in order, first to last.
+   */
+  private settleOrder(parent: string | null): void {
+    if (parent !== null && !this.doc.has(parent)) return;
+    if (!(parent === null ? this.sceneNode : this.nodeFor([parent]))) return;
+    let index = 0;
+    for (const id of this.doc.children(parent)) {
+      const node = this.nodeFor([id]);
+      if (node) setSiblingIndex(node, index++);
     }
   }
 
@@ -176,7 +194,8 @@ export class WorldSync {
         this.build(); // parent missing from the World: fall back to a full rebuild
         return;
       }
-      const ids = this.doc.subtree(id);
+      // The root first: a reparented node's descendants can come before it in file order.
+      const ids = [id, ...this.doc.subtree(id).filter((i) => i !== id)];
       for (const key of [...this.missing.keys()]) if (ids.some((i) => key === i || key.startsWith(`${i}/`))) this.missing.delete(key);
       const nodes = ids.map((i) => structuredClone(this.doc.node(i)));
       delete nodes[0].parent;
@@ -201,9 +220,9 @@ export class WorldSync {
     for (const [e, m] of this.byEntity) {
       if (this.world.isAlive(e, m.generation)) continue;
       this.byEntity.delete(e);
-      this.byKey.delete(pathKey(m.path));
       if (m.path.length === 1) gone.add(m.path[0]);
     }
+    // Only keys whose node died: an earlier rebuild may already have mapped the same path to a new node.
     for (const [key, n] of this.byKey) if (!n.isValid) this.byKey.delete(key);
     return gone;
   }

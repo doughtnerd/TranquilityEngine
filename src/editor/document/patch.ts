@@ -17,6 +17,11 @@ export interface DocPatch {
 
 const json = (v: unknown) => JSON.stringify(v);
 
+/** Set an own key, whatever the id: plain assignment of `"__proto__"` would set the prototype and lose the entry. */
+function put<V>(record: Record<string, V>, key: string, value: V): void {
+  Object.defineProperty(record, key, { value, enumerable: true, writable: true, configurable: true });
+}
+
 function topOf(file: SceneFile): [string, unknown?][] {
   return Object.entries(file).map(([k, v]) => (k === "nodes" ? [k] : [k, structuredClone(v)]));
 }
@@ -29,8 +34,8 @@ export function diffFiles(a: SceneFile, b: SceneFile): { redo: DocPatch; undo: D
   for (const id of new Set([...byA.keys(), ...byB.keys()])) {
     const na = byA.get(id), nb = byB.get(id);
     if (json(na) === json(nb)) continue;
-    (redo.nodes ??= {})[id] = nb ? structuredClone(nb) : null;
-    (undo.nodes ??= {})[id] = na ? structuredClone(na) : null;
+    put((redo.nodes ??= {}), id, nb ? structuredClone(nb) : null);
+    put((undo.nodes ??= {}), id, na ? structuredClone(na) : null);
   }
   const idsA = a.nodes.map((n) => n.id), idsB = b.nodes.map((n) => n.id);
   if (json(idsA) !== json(idsB)) {
@@ -84,9 +89,18 @@ export function changesBetween(before: SceneFile, after: SceneFile): Change[] {
   const out: Change[] = [];
   for (const id of removed) if (!ancestors(id, pBefore).some((a) => removed.has(a))) out.push({ kind: "remove", node: id });
   const depth = (id: string) => ancestors(id, pAfter).length;
-  for (const id of [...rebuilt].sort((x, y) => depth(x) - depth(y))) {
-    if (!ancestors(id, pAfter).some((a) => rebuilt.has(a))) out.push({ kind: "rebuild", node: id });
+  const rebuilds = [...rebuilt].sort((x, y) => depth(x) - depth(y)).filter((id) => !ancestors(id, pAfter).some((a) => rebuilt.has(a)));
+  // A node skipped because an ancestor is rebuilt comes back with that ancestor's subtree; but if it moved
+  // there from outside every subtree being destroyed, its old World node must go first, or it stays twice.
+  const destroyed = new Set([...removed, ...rebuilds]);
+  const gone = (id: string) => destroyed.has(id) || ancestors(id, pBefore).some((a) => destroyed.has(a));
+  const movedIn = [...rebuilt].filter((id) => pBefore.has(id) && !rebuilds.includes(id));
+  for (const id of movedIn.sort((x, y) => ancestors(x, pBefore).length - ancestors(y, pBefore).length)) {
+    if (gone(id)) continue;
+    destroyed.add(id);
+    out.push({ kind: "remove", node: id });
   }
+  for (const id of rebuilds) out.push({ kind: "rebuild", node: id });
   if (d.redo.order) {
     const siblingsIndex = (file: SceneFile) => {
       const index = new Map<string, number>(), count = new Map<string | null, number>();

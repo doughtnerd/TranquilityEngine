@@ -4,7 +4,7 @@
 // through the engine's asset operations (import, delete) and the Studio's moves (rename, move: studioAssetOps.ts, which
 // leave the editor the references it owns while it has the project open; `runFileActions.ts`, given `captureFileKind`).
 // The panels call these; the models are elsewhere.
-import { signal } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 import { buildSession } from "../../runtime/buildSession";
 import { importFiles, whyNotImportable } from "../../../editor/assetImportFiles";
 import { currentProject, status } from "../../../editor/state";
@@ -60,12 +60,21 @@ export function stopFollowingBuild(): void {
   if (follow?.following) follow.stop();
 }
 
-/** The screen's store; its cursor and the open take's replay are one review position (`reviewLink.ts`) for the page's life. */
+/**
+ * The screen's store; its cursor and the open take's replay are one review position (`reviewLink.ts`) for the page's
+ * life. It closes the capture file it shows when another project opens (as the replay store closes its take).
+ */
 export function profilerStore(): ProfilerStore {
   if (store) return store;
-  store = new ProfilerStore({ open: (bytes) => CaptureSource.openFile(bytes), readFile: readProjectFile });
-  linkReview(store, replayStore());
-  return store;
+  const s = new ProfilerStore({ open: (bytes) => CaptureSource.openFile(bytes), readFile: readProjectFile });
+  linkReview(s, replayStore());
+  let project = currentProject.peek();
+  effect(() => {
+    const next = currentProject.value;
+    if (next !== project) s.projectChanged();
+    project = next;
+  });
+  return (store = s);
 }
 
 /** Open in Take: the take on the Take screen at the Profiler's position (the review link seeks it once it is open). */

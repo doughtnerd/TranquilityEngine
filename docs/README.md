@@ -575,6 +575,8 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0603](decisions/0603-editor-drags-follow-one-pointer-and-end-the-same-four-ways.md) | Editor drags follow one pointer and end the same four ways | Accepted |
 | [0604](decisions/0604-editor-state-follows-the-engines-rules-and-reports-what-it-drops.md) | Editor state follows the engine's rules and says what it drops | Accepted |
 | [0605](decisions/0605-one-rule-decides-which-file-changes-reload-project-code.md) | One rule decides which file changes reload the project's code | Accepted |
+| [0610](decisions/0610-wasm-boundary-reads-copy-before-calling-back-and-committed-modules-load-through-one-source.md) | Wasm boundary reads copy records out before resolving them, commands leave the queue before they are applied, sequence views use unsigned lengths, fuel mode needs a page, and committed modules load through one wasmModuleSource | Accepted |
+| [0611](decisions/0611-follow-ups-curve-fields-model-uris-water-settings-particle-commands-and-mid-group-saves.md) | Curve fields keep their shapes, Code panel URIs are escaped, water and particles follow their documented rules, a mid-group save stays dirty | Accepted |
 
 ## Working with decisions
 

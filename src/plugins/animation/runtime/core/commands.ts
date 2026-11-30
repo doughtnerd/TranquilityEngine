@@ -66,19 +66,19 @@ export class CommandWriter {
     let records = 0;
     while (records < this.ends.length && this.ends[records]! <= COMMAND_BYTES) fit = this.ends[records++]!;
     if (fit > 0) new Uint8Array(sink.memory(), sink.commandsPtr(), fit).set(this.bytes.subarray(0, fit));
-    const applied = sink.writeInputs(fit);
-    if (records === this.ends.length) {
-      this.clear();
-      return applied;
+    // The copied commands leave the queue before they are applied: a `write_inputs` that throws (a trap part-way
+    // through) must not have them applied again next frame, nor keep the queue growing behind them.
+    if (records === this.ends.length) this.clear();
+    else {
+      if (!warnedOverflow) {
+        warnedOverflow = true;
+        console.warn(`[myco] animation: more than ${COMMAND_BYTES} bytes of animation commands in one World's frame; the rest apply next frame.`);
+      }
+      this.bytes.copyWithin(0, fit, this.length);
+      this.length -= fit;
+      this.ends.splice(0, records);
+      for (let i = 0; i < this.ends.length; i++) this.ends[i]! -= fit;
     }
-    if (!warnedOverflow) {
-      warnedOverflow = true;
-      console.warn(`[myco] animation: more than ${COMMAND_BYTES} bytes of animation commands in one World's frame; the rest apply next frame.`);
-    }
-    this.bytes.copyWithin(0, fit, this.length);
-    this.length -= fit;
-    this.ends.splice(0, records);
-    for (let i = 0; i < this.ends.length; i++) this.ends[i]! -= fit;
-    return applied;
+    return sink.writeInputs(fit);
   }
 }

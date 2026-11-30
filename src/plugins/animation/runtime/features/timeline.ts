@@ -48,7 +48,7 @@ import { clipRefKind } from "../../../../engine/animation/compile/keys";
 import type { GameObject } from "../../../../engine/core/GameObject";
 import type { TimelineDirector } from "../components/TimelineDirector";
 import type { AnimationWorldCore } from "../core/AnimationWorldCore";
-import { getRecord, recordOpcode } from "../core/records";
+import { readTrackRecords } from "../core/trackRecords";
 import { startAnimationCore } from "../core/service";
 import type { LifecycleHooks } from "../lifecycle";
 import type { AnimationFrame } from "../stages/frame";
@@ -67,7 +67,6 @@ import {
   WRAP_HOLD,
   WRAP_LOOP,
 } from "../wasm/wire/timeline";
-import { ACTIVATION_EDGE, AUDIO, CONTROL, EVENT, MARKER, NOTIFY_STATE, SUBCLIP_STATE } from "../wasm/wire/tracks";
 import { TIME_SCALED } from "../wasm/wire/tween";
 import { playAudioKey } from "./events/audio";
 import { dispatchControl, type AnimationControl } from "./events/controls";
@@ -610,42 +609,35 @@ function writeSub(entry: SubEntry, f32: Float32Array, u32: Uint32Array, at: numb
 
 type Pending = { readonly kind: "audio"; readonly asset: string; readonly params: unknown; readonly weight: number; readonly node: GameObject } | { readonly kind: "control"; readonly control: AnimationControl };
 
-const STRIDES = new Map<number, number>([EVENT, NOTIFY_STATE, ACTIVATION_EDGE, CONTROL, AUDIO, MARKER, SUBCLIP_STATE].map((l) => [l.opcode, l.stride]));
-
 /** The timeline records of this frame for the World's directors. */
 function decodeRecords(frame: AnimationFrame, byInstance: Map<number, DirectorRuntime>): Pending[] {
   const core = frame.core.core;
   const { at: start, bytes } = core.timelineRecords();
   const out: Pending[] = [];
   if (!bytes) return out;
-  const view = core.views().data;
+  // Resolving a record reads its clip's tables, which can call into the core and move its memory: copy them all first.
+  const records = readTrackRecords(core.views().data, start, bytes, []);
   const nodeOf = (rt: DirectorRuntime, data: ClipData, track: number): GameObject => trackNode(rt, data.tracks?.tracks[track]?.nodePath ?? null) ?? rt.director.node;
-  for (let at = start; at < start + bytes; ) {
-    const opcode = recordOpcode(view, at);
-    const stride = STRIDES.get(opcode);
-    if (stride === undefined) break; // not this build's layout
-    const instance = view.getUint32(at + 4, true);
-    const rt = byInstance.get(instance);
-    if (rt && !editing(rt)) {
-      if (opcode === AUDIO.opcode) {
-        const r = getRecord(view, at, AUDIO);
+  for (const rec of records) {
+    const rt = byInstance.get(rec.fields.instance);
+    if (!rt || editing(rt)) continue;
+    if (rec.kind === "audio") {
+      const r = rec.fields;
+      const data = clipData(core, r.clip);
+      out.push({ kind: "audio", asset: data.tracks?.string(r.asset) ?? "", params: data.json(r.params).value, weight: r.weight, node: nodeOf(rt, data, r.track) });
+    } else if (rec.kind === "control") {
+      const r = rec.fields;
+      const action = CONTROL_ACTIONS[r.control];
+      if (action) {
         const data = clipData(core, r.clip);
-        out.push({ kind: "audio", asset: data.tracks?.string(r.asset) ?? "", params: data.json(r.params).value, weight: r.weight, node: nodeOf(rt, data, r.track) });
-      } else if (opcode === CONTROL.opcode) {
-        const r = getRecord(view, at, CONTROL);
-        const action = CONTROL_ACTIONS[r.control];
-        if (action) {
-          const data = clipData(core, r.clip);
-          out.push({
-            kind: "control",
-            control: { animator: null, director: rt.director, node: rt.director.node, action, target: data.tracks?.string(r.target) ?? null, payload: data.json(r.payload).value, clip: rt.loaded?.path ?? "", time: r.time, duration: r.duration, weight: r.weight },
-          });
-        }
-      } else if (opcode === EVENT.opcode || opcode === NOTIFY_STATE.opcode) {
-        warnOnce(`events:${rt.loaded?.path}`, `[myco] ${rt.director.node.name}: the timeline "${rt.loaded?.path ?? ""}" has event keys, which timelines don't deliver yet; skipped.`);
+        out.push({
+          kind: "control",
+          control: { animator: null, director: rt.director, node: rt.director.node, action, target: data.tracks?.string(r.target) ?? null, payload: data.json(r.payload).value, clip: rt.loaded?.path ?? "", time: r.time, duration: r.duration, weight: r.weight },
+        });
       }
+    } else {
+      warnOnce(`events:${rt.loaded?.path}`, `[myco] ${rt.director.node.name}: the timeline "${rt.loaded?.path ?? ""}" has event keys, which timelines don't deliver yet; skipped.`);
     }
-    at += stride;
   }
   return out;
 }

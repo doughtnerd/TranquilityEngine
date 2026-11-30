@@ -106,6 +106,15 @@ describe("OrbitCamera (ADR 0022)", () => {
     expect(orbit.distance).toBe(orbit.maxDistance);
   });
 
+  it("zooms back out from distance 0 when minDistance allows 0 (ADR 0611)", () => {
+    orbit.minDistance = 0;
+    orbit.focus([0, 0, 0], 0);
+    expect(orbit.distance).toBe(0);
+    dom().scroll(0, 200); // scroll down: farther
+    engine.step(frame);
+    expect(orbit.distance).toBeGreaterThan(0);
+  });
+
   it("F focuses the origin", () => {
     orbit.focus([3, 1, -2]);
     dom().keyDown("f");

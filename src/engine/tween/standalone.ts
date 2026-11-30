@@ -10,9 +10,20 @@
  */
 import type { Curve } from "../core/curve";
 import { curveKeyFloats } from "../animation/compile/curveKeys";
+import { wasmModuleSource } from "../wasm/moduleSource";
 import { supportsSimd128 } from "../wasm/simd";
 import { encodeRecord, getRecord } from "../wasm/wireRecords";
-import { encodeSequence, type SequenceBlock, type SequenceChange, type SequenceInfo, type TweenBackend, type TweenChange, type TweenRows } from "./backend";
+import {
+  encodeSequence,
+  sequenceOutputViews,
+  type SequenceBlock,
+  type SequenceChange,
+  type SequenceInfo,
+  type SequenceOutputs,
+  type TweenBackend,
+  type TweenChange,
+  type TweenRows,
+} from "./backend";
 import { LiveHandles } from "./liveHandles";
 import { OP_KILL as SEQUENCE_KILL, TIMELINE_BLOCK, TIMELINE_CHANGE, TIMELINE_CONTROL, TIMELINE_INFO } from "./wasm/wire/sequence";
 import { DEFAULT_MAX_TWEENS, OP_KILL, TWEEN_CHANGE, TWEEN_CONTROL, TWEEN_CREATE } from "./wasm/wire/tween";
@@ -181,11 +192,8 @@ class StandaloneTweenBackend implements TweenBackend {
     return new Uint32Array(this.module.buffer(), this.calls.timeline_active_ptr(), this.calls.timeline_active_count()).slice();
   }
 
-  sequenceOutputs(): { readonly f32: Float32Array; readonly u32: Uint32Array; readonly weights: Float32Array } {
-    const buffer = this.module.buffer();
-    const v = this.calls.timeline_values_ptr(), w = this.calls.timeline_weights_ptr();
-    const words = (buffer.byteLength - v) >> 2;
-    return { f32: new Float32Array(buffer, v, words), u32: new Uint32Array(buffer, v, words), weights: new Float32Array(buffer, w, (buffer.byteLength - w) >> 2) };
+  sequenceOutputs(): SequenceOutputs {
+    return sequenceOutputViews(this.module.buffer(), this.calls.timeline_values_ptr(), this.calls.timeline_weights_ptr());
   }
 
   sequenceChangeCount(): number {
@@ -239,15 +247,7 @@ export function createTweenModuleLoader(deps: TweenModuleLoaderDeps): () => Prom
 /** Instantiates the committed module: fetched in browsers, read from disk in Node. */
 async function instantiateCommittedModule(): Promise<{ readonly calls: TweenModuleCalls; readonly memory: WebAssembly.Memory }> {
   const glue = await import("./wasm/myco_tween.js");
-  const url = new URL("./wasm/myco_tween_bg.wasm", import.meta.url);
-  let source: URL | Uint8Array = url;
-  if (url.protocol === "file:") {
-    // Node has no fetch for file URLs. A variable specifier keeps bundlers from pulling node:fs into web builds.
-    const fsModule = "node:fs/promises";
-    const { readFile } = (await import(/* @vite-ignore */ fsModule)) as { readFile(path: URL): Promise<Uint8Array> };
-    source = await readFile(url);
-  }
-  const out = await glue.default({ module_or_path: source });
+  const out = await glue.default({ module_or_path: await wasmModuleSource(new URL("./wasm/myco_tween_bg.wasm", import.meta.url)) });
   return { calls: glue, memory: out.memory };
 }
 

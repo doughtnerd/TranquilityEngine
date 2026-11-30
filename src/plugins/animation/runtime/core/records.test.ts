@@ -94,6 +94,28 @@ describe("the command writer", () => {
     }
   });
 
+  it("doesn't apply commands again after the core threw applying them (ADR 0610)", () => {
+    const w = new CommandWriter();
+    const { s, calls } = sink();
+    let trap = true;
+    const trapping: CommandSink = {
+      ...s,
+      writeInputs: (len) => {
+        const n = s.writeInputs(len);
+        if (trap) throw new WebAssembly.RuntimeError("unreachable");
+        return n;
+      },
+    };
+    w.put(PLAY, { instance: 1 });
+    w.put(PLAY, { instance: 2 });
+    expect(() => w.flush(trapping)).toThrow(WebAssembly.RuntimeError);
+    expect(w.pending).toBe(0);
+    trap = false;
+    w.put(PLAY, { instance: 3 });
+    expect(w.flush(trapping)).toBe(1);
+    expect(calls).toEqual([[1, 2], [3]]);
+  });
+
   it("drops its queue when cleared", () => {
     const w = new CommandWriter();
     const { s, calls } = sink();

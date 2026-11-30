@@ -4,8 +4,9 @@
  * rebind targets, whether the cell adds a binding, and conflicts between listed cells. It reads the player's
  * bindings and nothing of the screen: the mapper owns the buttons and what clicking them does.
  */
+import { actionKey, resolveAction } from "../../../../engine/input/actionNames";
 import { actionSets } from "../../../../engine/input/actions";
-import { control, type DeviceFamily } from "../../../../engine/input/controls";
+import { GAMEPAD_FAMILIES, control, type DeviceFamily } from "../../../../engine/input/controls";
 import { DeviceKind, InputDevice } from "../../../../engine/input/deviceEntities";
 import type { PlayerInput } from "../../../../engine/input/facade";
 import { familyName } from "../../../../engine/input/players";
@@ -74,21 +75,43 @@ export interface RowOptions {
 /** The UI actions' set (ADR 0340): listed only when `actions` names it. */
 const UI_ACTIONS_SET = "engine.UIActions";
 
-/** The actions listed: the `actions` field's, else every action (a set's name only when another set has it too). */
-function listedActions(field: string): string[] {
+/** A listed action: its name as written, and whether any action set has it. */
+interface Listed {
+  readonly name: string;
+  readonly known: boolean;
+}
+
+/**
+ * The actions listed: the `actions` field's, each action once (a second name for the same one, bare or
+ * `"set.Id:action"`, would list it twice and show it in conflict with itself), else every action (a set's name only
+ * when another set has it too).
+ */
+function listedActions(field: string): Listed[] {
   const listed = commaList(field);
-  if (listed.length) return listed;
+  if (listed.length) {
+    const seen = new Set<string>();
+    const out: Listed[] = [];
+    for (const name of listed) {
+      const found = resolveAction(name);
+      const key = found ? actionKey(found.set, found.action) : name;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name, known: found !== null });
+    }
+    return out;
+  }
   // The engine's UI actions aren't the game's: listed only when named.
   const sets = actionSets().filter((s) => s.id !== UI_ACTIONS_SET);
   const count = new Map<string, number>();
   for (const s of sets) for (const a of s.actions) count.set(a.name, (count.get(a.name) ?? 0) + 1);
-  return sets.flatMap((s) => s.actions.map((a) => (count.get(a.name)! > 1 ? `${s.id}:${a.name}` : a.name)));
+  return sets.flatMap((s) => s.actions.map((a) => ({ name: count.get(a.name)! > 1 ? `${s.id}:${a.name}` : a.name, known: true })));
 }
 
 /** The family the gamepad column is named for: the pad the player last used, else a paired pad's, else generic. */
 function padFamily(input: PlayerInput): DeviceFamily {
+  // Only a gamepad family names the column: a touch or pen press makes those the last family too.
   const last = input.lastFamily;
-  if (last !== "keyboard" && last !== "pointer") return last;
+  if (GAMEPAD_FAMILIES.includes(last)) return last;
   for (const d of input.devices) {
     const data = d.getData(InputDevice)!;
     if (data.kind === DeviceKind.gamepad && data.connected) return familyName(data.family);
@@ -120,7 +143,7 @@ function entries(prompt: InputPrompt | null, chordText: string): Entry[] {
 function wantedRows(input: PlayerInput | null, o: RowOptions): WantedRow[] {
   const want: WantedRow[] = [];
   if (!input) return want;
-  for (const action of listedActions(o.actions)) {
+  for (const { name: action, known } of listedActions(o.actions)) {
     const kp = o.keyboard ? promptOf(input, action, "keyboard") : null;
     const gp = o.gamepad ? promptOf(input, action, "gamepad") : null;
     const ke = entries(kp, o.text.chord);
@@ -131,13 +154,13 @@ function wantedRows(input: PlayerInput | null, o: RowOptions): WantedRow[] {
       const g = ge.length > 1 || i === 0 ? (ge[i] ?? null) : null;
       const part = n > 1 ? ((ke.length > 1 ? ke[i]?.part : undefined) ?? (ge.length > 1 ? ge[i]?.part : undefined) ?? null) : null;
       const name = o.labelOf(action);
-      // A device with no binding at all for the action: its cell on the action's first row adds one.
+      // A device with no binding at all for an action that exists: its cell on the action's first row adds one.
       want.push({
         action,
         part,
         label: part ? `${name} ${o.text.parts[part] ?? part}` : name,
-        keyboard: { entry: k, context: kp?.context ?? null, adds: i === 0 && !kp },
-        gamepad: { entry: g, context: gp?.context ?? null, adds: i === 0 && !gp },
+        keyboard: { entry: k, context: kp?.context ?? null, adds: i === 0 && known && !kp },
+        gamepad: { entry: g, context: gp?.context ?? null, adds: i === 0 && known && !gp },
       });
     }
   }

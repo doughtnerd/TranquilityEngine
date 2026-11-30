@@ -6,6 +6,7 @@
  * reads it from disk. Internal: not public API.
  */
 import type * as EditorWasm from "../../render/visibility/occlusion/wasm/editor/myco_visibility_editor.js";
+import { wasmModuleSource } from "../../wasm/moduleSource";
 
 /** ADR 0543 §3: stand-in triangles whose own error exceeds this fraction of LOD0's diagonal are dropped. */
 const TRIM_FRACTION = 0.005;
@@ -51,15 +52,7 @@ let loading: Promise<StandInTrimmer> | null = null;
 export function loadStandInTrimmer(): Promise<StandInTrimmer> {
   loading ??= (async () => {
     const glue = await import("../../render/visibility/occlusion/wasm/editor/myco_visibility_editor.js");
-    const url = new URL("../../render/visibility/occlusion/wasm/editor/myco_visibility_editor_bg.wasm", import.meta.url);
-    let source: URL | Uint8Array = url;
-    if (url.protocol === "file:") {
-      // Node has no fetch for file URLs. A variable specifier keeps bundlers from pulling node:fs into web builds.
-      const fsModule = "node:fs/promises";
-      const { readFile } = (await import(/* @vite-ignore */ fsModule)) as { readFile(path: URL): Promise<Uint8Array> };
-      source = await readFile(url);
-    }
-    await glue.default({ module_or_path: source });
+    await glue.default({ module_or_path: await wasmModuleSource(new URL("../../render/visibility/occlusion/wasm/editor/myco_visibility_editor_bg.wasm", import.meta.url)) });
     return trimmerOver(glue);
   })().catch((err: unknown) => {
     loading = null; // a failed fetch is tried again next time

@@ -26,7 +26,7 @@ let packageTypesKey: string | null = null;
 
 /**
  * Give Monaco's TypeScript service the declarations of the npm packages the loaded scripts import
- * (ADR 0125), when they changed. Monaco must be loaded.
+ * (ADR 0125), when they changed (or the last read of them failed). Monaco must be loaded.
  */
 export async function refreshPackageTypes(project: EditorProject): Promise<void> {
   const m = await loadMonaco();
@@ -36,8 +36,13 @@ export async function refreshPackageTypes(project: EditorProject): Promise<void>
   if (key === packageTypesKey) return;
   packageTypesKey = key;
   if (!source || specifiers.length === 0) return m.setPackageTypes(new Map(), []);
-  const { files, untyped } = await packageTypes(specifiers, source.files);
-  m.setPackageTypes(files, untyped);
+  try {
+    const { files, untyped } = await packageTypes(specifiers, source.files);
+    m.setPackageTypes(files, untyped);
+  } catch (err) {
+    if (packageTypesKey === key) packageTypesKey = null; // a failed read is tried again next time, not taken as done
+    throw err;
+  }
 }
 
 /** The Code panel's TypeScript service learns the npm packages the scripts import (ADR 0125); loads Monaco only when there are some. */

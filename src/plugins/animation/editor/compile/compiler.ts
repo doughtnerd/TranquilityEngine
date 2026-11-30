@@ -13,6 +13,7 @@
 //
 // Internal to the Animation plugin.
 import { curveKeyFloats, type CurveSampler } from "../../../../engine/animation/compile/curveKeys";
+import { wasmModuleSource } from "../../../../engine/wasm/moduleSource";
 import type * as EditorWasm from "../../runtime/wasm/editor/myco_anim_editor.js";
 
 /** @internal What the compressor measured for one clip (ADR 0371). Sizes in bytes; `maxError` in metres. */
@@ -169,15 +170,7 @@ let loading: Promise<AnimationCompiler> | null = null;
 export function loadAnimationCompiler(): Promise<AnimationCompiler> {
   loading ??= (async () => {
     const glue = await import("../../runtime/wasm/editor/myco_anim_editor.js");
-    const url = new URL("../../runtime/wasm/editor/myco_anim_editor_bg.wasm", import.meta.url);
-    let source: URL | Uint8Array = url;
-    if (url.protocol === "file:") {
-      // Node has no fetch for file URLs. A variable specifier keeps bundlers from pulling node:fs into web builds.
-      const fsModule = "node:fs/promises";
-      const { readFile } = (await import(/* @vite-ignore */ fsModule)) as { readFile(path: URL): Promise<Uint8Array> };
-      source = await readFile(url);
-    }
-    await glue.default({ module_or_path: source });
+    await glue.default({ module_or_path: await wasmModuleSource(new URL("../../runtime/wasm/editor/myco_anim_editor_bg.wasm", import.meta.url)) });
     return compilerOver(glue);
   })().catch((err: unknown) => {
     loading = null; // a failed fetch is tried again next time

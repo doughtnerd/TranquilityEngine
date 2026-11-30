@@ -186,7 +186,8 @@ export class ProfilerDataReader {
     if (this.frames === null) this.frames = src.live || !src.frames ? [] : await src.frames();
     const page = await src.events(this.next, [...VOICE_EVENT_TYPES, ...OTHER_EVENT_TYPES]);
     this.next = page.next;
-    this.events.push(...page.events);
+    // A loop, not a spread: a long capture's page holds more events than one call takes as arguments.
+    for (const e of page.events) this.events.push(e);
     const names = captureNames(src.summary);
     const origin = src.startSeconds;
     const duration = src.duration;

@@ -4,6 +4,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { CaptureSource } from "../../../plugins/audio/editor/mix/profilerSource";
 import { inProcessWorker } from "../../../plugins/audio/editor/mix/tracks/cpuCountersTestSupport";
+import { assembleCapture } from "../../../plugins/audio/runtime/capture/assemble";
+import { SAMPLE_HEADER, SAMPLE_META } from "../../../plugins/audio/runtime/capture/testSupport";
 import { CaptureRecorder, recorderStatus, type RecorderSeams } from "./captureRecorder";
 import { fixtureCapture } from "./profilerFixture";
 import { ProfilerStore } from "./profilerStore";
@@ -62,6 +64,27 @@ describe("the Profiler store", () => {
     expect(s.selectedVoice.value).toBeNull();
   });
 
+  it("closes the capture file when another project opens, so the same path there is read afresh", async () => {
+    const files = { "recordings/run.sporesample": fixtureCapture() };
+    const read = vi.fn(async (path: string) => files[path as keyof typeof files]!.slice().buffer);
+    const s = new ProfilerStore({ open: (bytes) => CaptureSource.openFile(bytes, { worker: inProcessWorker() }), readFile: read });
+    await s.openPath("recordings/run.sporesample");
+    s.projectChanged();
+    expect(s.state.value).toEqual({ kind: "none" });
+    expect(s.data.value).toBeNull();
+    expect(await s.openPath("recordings/run.sporesample")).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a live recording of the Studio's runtime when another project opens", async () => {
+    const live = await CaptureSource.openLive(assembleCapture(SAMPLE_HEADER, SAMPLE_META, []).slice().buffer, { worker: inProcessWorker() });
+    const s = store();
+    await s.openLive(live, "Recording the Studio");
+    s.projectChanged();
+    expect(s.state.value).toMatchObject({ kind: "open", origin: "live" });
+    live.close();
+  });
+
   it("says which take a replay capture came from (META replayOf)", async () => {
     const take = { path: "recordings/canyon_run_01.sporesample", audioHash: "5f3a90c1" };
     const s = store({ "recordings/replay.sporesample": fixtureCapture(undefined, take) });
@@ -108,6 +131,28 @@ describe("the recorder", () => {
     await r.stop();
     expect(r.state.value).toEqual({ kind: "failed", message: "Couldn't save the capture: nothing recorded" });
     expect(seams.write).not.toHaveBeenCalled();
+  });
+
+  it("cancels a start still loading on Stop: nothing saved, and the late start doesn't come back as recording", async () => {
+    const named: unknown[] = [];
+    const { seams, capture } = recorderSeams({ nameReplay: (t) => named.push(t) });
+    let loaded!: () => void;
+    capture.start.mockImplementationOnce(() => new Promise<void>((res) => (loaded = res)));
+    const r = new CaptureRecorder(seams);
+    const starting = r.start();
+    expect(r.state.value.kind).toBe("starting");
+    await r.stop();
+    expect(capture.stop).toHaveBeenCalled();
+    expect(r.state.value).toEqual({ kind: "idle" });
+    loaded();
+    await starting;
+    expect(r.state.value).toEqual({ kind: "idle" });
+    expect(r.recording).toBe(false);
+    expect(seams.fileBytes).not.toHaveBeenCalled(); // no earlier take saved again under a new name
+    expect(seams.write).not.toHaveBeenCalled();
+    expect(named).toEqual([null, null]);
+    await r.start(); // and Record works again
+    expect(r.state.value.kind).toBe("recording");
   });
 
   it("reports a start the core refused", async () => {

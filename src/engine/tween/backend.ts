@@ -46,6 +46,17 @@ export interface SequenceOutputs {
   readonly weights: Float32Array;
 }
 
+/**
+ * @internal The sequence outputs over a module's memory `buffer` (both modules lay them out alike): the value words from
+ * byte `values` and the block weights from byte `weights`, each view running to the memory's end. Valid until the next
+ * call into the module.
+ */
+export function sequenceOutputViews(buffer: ArrayBuffer, values: number, weights: number): SequenceOutputs {
+  // Unsigned shifts: a wasm32 memory can be up to 4 GiB, past which a signed `>> 2` turns the length negative.
+  const words = (buffer.byteLength - values) >>> 2;
+  return { f32: new Float32Array(buffer, values, words), u32: new Uint32Array(buffer, values, words), weights: new Float32Array(buffer, weights, (buffer.byteLength - weights) >>> 2) };
+}
+
 /** @internal A tween table and its sequences, in whichever module holds them. */
 export interface TweenBackend {
   /** Which module: the animation plugin's core, or the standalone tween module. */
