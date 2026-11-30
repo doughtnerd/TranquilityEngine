@@ -1,4 +1,4 @@
-# 0548. Worlds have one lifecycle (idle, loading, held, playing, paused, unloading, destroyed), separate from whether they're shown or heard
+# 0548. Worlds have one lifecycle (idle, loading, held, playing, paused, suspended, unloading, destroyed), separate from whether they're shown or heard
 
 - **Status:** Proposed
 - **Date:** 2026-11-30
@@ -47,7 +47,7 @@ held World can draw hidden (ADR 0547's match World).
 ### The states
 
 ```ts
-export type WorldState = "idle" | "loading" | "held" | "playing" | "paused" | "unloading" | "destroyed";
+export type WorldState = "idle" | "loading" | "held" | "playing" | "paused" | "suspended" | "unloading" | "destroyed";
 ```
 
 | State | Steps systems and scripts | Starts new content (`onStart`, play-on-awake) | Audio | Drawn |
@@ -57,14 +57,22 @@ export type WorldState = "idle" | "loading" | "held" | "playing" | "paused" | "u
 | **held**: the load has swapped in; the World waits for `play()` | **no** | **no** (deferred to `play()`) | **silent**: no voices start; voices from before the hold are paused | yes, without stepping (for readiness: captures, the frame phase) |
 | **playing** | yes | yes | as presentation (audible with the view, else virtual) | yes |
 | **paused** | **no** | **no** | **paused**: every voice is paused, keeping its position; not playing, not virtual | only when redrawn |
+| **suspended**: kept in memory, its GPU and audio resources released | no | no | **stopped**: voices stop; looping and play-on-awake sources restart on `play()`, one-shots are dropped | no: its surface, meshes, textures and pipelines are released |
 | **unloading**: `unload()` called | no | no | voices fade out over 50 ms, then stop | no |
 | **destroyed** | — | — | — | — |
 
 Notes on the states:
 - **Network in held and paused:** the connection is kept alive (heartbeats continue) and incoming messages wait in its
   transport. They're delivered in order when the World plays.
-- **Asset and pipeline work** (loads, async compiles, probe captures) carries on in every state up to unloading. Those
-  are promises and GPU work, not systems.
+- **Asset and pipeline work** (loads, async compiles, probe captures) carries on in every state up to unloading, except
+  suspended. Those are promises and GPU work, not systems.
+- **Suspended** keeps the World's ECS data, scripts' fields and network session, and frees what can be rebuilt from
+  them: its render surface and everything on it (meshes, textures, pipelines, probe captures) and its audio voices.
+  `play()` (or `pause()`, to restore without starting) rebuilds them: the World is `loading` while its assets reload
+  and warm up (ADR 0547 progress applies), then plays or pauses. **Use cases:** the menu World behind a match (its
+  scene, textures and ocean hold GPU memory for the whole match: real cost on mobile, Switch and low-end PCs), and a
+  streamed level kept behind the player. A suspended network client keeps heartbeats like a paused one; a host that
+  suspends longer than the server's timeout is dropped as now.
 - **`loading` and additive loads:** a World that is playing and loads additively stays `playing`, with `loading` as a
   separate flag (below). `loading` as a state is for a World whose first or replacing scene is on its way.
 
@@ -86,6 +94,8 @@ interface WorldHandle {
   /** From held or paused: step again; held content's `onStart` and play-on-awake run now. */
   play(): void;
   pause(): void;
+  /** Release the World's GPU and audio resources, keeping its data; `play()` or `pause()` restores it. */
+  suspend(): void;
   /** Tear down: unloading, then destroyed. Resolves once its GPU and audio resources are released. */
   unload(): Promise<void>;
   /** Called after each state change (the editor's Worlds list, a lobby's loading screen). */
@@ -107,7 +117,8 @@ interface WorldHandle {
   - `destroy()`: `unload()` without waiting.
   - `alive`: `state !== "destroyed"`.
 - **Transitions:**
-  - `pause()` and `play()` are allowed from playing, held and paused.
+  - `pause()` and `play()` are allowed from playing, held, paused and suspended (from suspended, through `loading`).
+  - `suspend()` is allowed from playing, held and paused.
   - `pause()` on a held World makes it paused. Its deferred content still waits for `play()`.
   - Calls on an unloading or destroyed World throw, as calls on a destroyed handle do now.
   - `load()` while `loading` queues behind the current load, as loads do now.
@@ -151,6 +162,7 @@ a server World suspended by its host. The docs say so where both are described.
 - Paused Worlds really stop, sound included. The duplicate ocean voice goes, as do wasted voice slots and playlist
   steps behind every match.
 - ADR 0547's loading behind the screen uses a public, tested state instead of a special case.
+- Suspended Worlds give memory back without losing their state, for menus behind matches and streamed levels.
 
 **Negative / costs**
 - `play()` from held runs every deferred `onStart` and play-on-awake in one frame: a spike at the hand-over. Content
@@ -158,6 +170,8 @@ a server World suspended by its host. The docs say so where both are described.
 - Network messages queued during a long hold or pause can pile up. The transport's existing limits apply; a client
   paused past the server's timeout is dropped as now.
 - Two new behavior callbacks and a state enum in the public API to keep stable.
+- Suspend needs every renderer resource to be rebuildable from World data. Anything created only from a script at run
+  time (a generated mesh) needs a way to be rebuilt, or suspend must refuse a World holding one.
 
 ## Deprecates
 
@@ -170,8 +184,8 @@ a server World suspended by its host. The docs say so where both are described.
 
 - **Systems that run while held:** a `defineSystem` option to opt in (a loading spinner inside the held World itself)?
   Nothing needs it yet.
-- **Suspend:** a further state for Worlds kept in memory with their GPU resources released (a level far behind the
-  player), restored on `play()`. Useful for streaming; out of scope here.
+- **Who suspends the lobby's menu World:** always when a match starts, or only under a memory budget? Restoring it costs a
+  load when the match ends.
 - **The editor's Worlds list** (ADR 0232) should show the state. That's part of building this.
 
 ## References
