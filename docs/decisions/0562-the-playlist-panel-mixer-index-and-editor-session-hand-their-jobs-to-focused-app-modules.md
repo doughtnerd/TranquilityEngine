@@ -73,3 +73,6 @@ Nothing.
 
 - A playlist opened for the first time reads its body before its document exists, so the first edit shows once the
   write lands (`docVersion`), not at once. Not changed here.
+
+
+**As built (coordinator):** the open question on a newly opened playlist's first edit is resolved. `readAsset` (`editor/assetDocuments.ts`) also follows a `documentsChanged` signal bumped when a document opens, drops or is deleted, so a reader moves to the document the moment the first edit opens it; this covers every Studio screen that reads through `readAsset` (tests `assetDocuments.test.ts`, `playlistOpenEdit.test.ts`). Readers that read saved files directly (`sequenceSources.ts`, `libraryActions.editsOf`) still show another screen's edits only after the write.
