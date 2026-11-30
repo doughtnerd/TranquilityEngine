@@ -11,6 +11,7 @@ import { cachedLods, lodHost, memoryLodCache, type LodHost } from "./lod/cache";
 import { lodSourceOf, meshWithLods } from "./lod/meshLods";
 import { bakeMeshes } from "./bake";
 import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
+import { setImageSource } from "./imageSources";
 import { texturePaths } from "./surfaces";
 import { lib, loadThree, warnOnce } from "./three";
 import { isTextureMapStatement, materialLibraryFiles, readTextureMap, wavefrontStatements } from "./wavefront";
@@ -56,7 +57,7 @@ function manager(modelPath: string): ModelLoadingManager {
       const t = new (lib().Texture)();
       const src = textureUrl(modelPath, url);
       const path = texturePaths.get(src);
-      t.userData.mycoSource = !path && src === WHITE_PIXEL ? null : { src, mimeType: null, path };
+      setImageSource(t, !path && src === WHITE_PIXEL ? null : { src, mimeType: null, path });
       return t;
     };
     const blank = { path: "", setPath() { return blank; }, setCrossOrigin() { return blank; }, load };
