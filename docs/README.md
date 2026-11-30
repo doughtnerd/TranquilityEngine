@@ -550,6 +550,10 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0566](decisions/0566-the-material-library-and-take-replay-are-composed-from-focused-parts.md) | The material library and take replay are composed from focused parts | Accepted |
 | [0567](decisions/0567-the-mixer-hands-its-op-pipeline-and-snapshot-segments-to-focused-parts-and-editor-readers-follow-the-owners.md) | The mixer hands its op pipeline and snapshot segments to focused parts, and editor readers follow the owners | Accepted |
 | [0568](decisions/0568-the-pirates-huds-frame-time-tripwire-counts-work-headless.md) | The Pirates HUD's frame-time tripwire counts work headless; the e2e check becomes a coarse smoke | Accepted |
+| [0570](decisions/0570-export-checks-desktop-build-settings-first-and-the-server-and-project-code-edges-are-fixed.md) | The export checks a desktop package's build settings first, through one rule; the server and project code edges are fixed | Accepted |
+| [0571](decisions/0571-contact-pairs-are-kept-per-collider-component-so-enter-and-exit-pair-up.md) | Contact pairs are kept per collider Component, so Enter and Exit pair up | Accepted |
+| [0573](decisions/0573-a-clip-cut-from-a-take-keeps-each-curve-segment-in-shape.md) | A clip cut from a take keeps each curve segment in shape | Accepted |
+| [0574](decisions/0574-scene-swaps-sidecar-keys-keyword-defines-and-prefab-cycles-fail-safe.md) | Scene swaps, sidecar keys, keyword defines and prefab cycles fail safe | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
