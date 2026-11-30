@@ -100,6 +100,17 @@ describe("key edits round-trip through the clip format", () => {
     expect(back.tracks[5]).toMatchObject({ keys: [{ time: 0.45, end: 0.85 }] });
     expect(back.tracks[2]).toMatchObject({ rotation: [[0.5, 0, 0, 0, 1]] });
   });
+  it("stops a ranged key's end at the clip's end instead of cutting the span short", () => {
+    // The span runs 0.2–0.6 in a 1 s clip: it can move 0.4 s later at most, and keeps its 0.4 s length.
+    const span = (c: AnimSource) => (roundTrip(c).tracks[5] as unknown as { keys: { time: number; end: number }[] }).keys[0]!;
+    const r = next(moveKeys(clip(), [keyId("5:k", 0)], 0.75));
+    expect(span(r.clip).time).toBeCloseTo(0.6, 9);
+    expect(span(r.clip).end).toBe(1);
+    // Moved with a point key, the group stops where the span's end meets the clip's end.
+    const both = next(moveKeys(clip(), [keyId("5:k", 0), keyId("3:k", 0)], 0.75));
+    expect((roundTrip(both.clip).tracks[3] as unknown as { keys: { time: number }[] }).keys[0]!.time).toBeCloseTo(0.65, 9);
+    expect(span(both.clip).end - span(both.clip).time).toBeCloseTo(0.4, 9);
+  });
   it("scales about a pivot and deletes; a scale that isn't positive is refused", () => {
     const r = next(scaleSelectedKeys(clip(), [keyId("0:c0", 1)], 0, 0.5));
     expect(roundTrip(r.clip).tracks[0]).toMatchObject({ curves: [[[0, 0], [0.25, 1, "smooth"], [1, 0]], [[0, 0], [1, 2]], []] });

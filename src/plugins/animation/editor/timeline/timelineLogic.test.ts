@@ -272,6 +272,16 @@ describe("adding", () => {
     expect(trackLabel(made.tracks[0]!)).toBe("Camera cuts");
     expect(why(addCameraCut(t, 1, " "))).toMatch(/camera node/);
   });
+
+  it("leaves an empty control track bound to a node to that node's items; an empty unbound one takes the cut", () => {
+    const fx = ok(addTrack({ ...timeline(), tracks: [] }, { kind: "control", nodePath: "Sparks" }));
+    const r = ok(addCameraCut(fx, 1, "Cam1")).timeline;
+    expect(r.tracks).toHaveLength(2);
+    expect((r.tracks[0] as unknown as { keys: unknown[] }).keys).toEqual([]);
+    expect(trackLabel(r.tracks[1]!)).toBe("Camera cuts");
+    const blank = ok(addTrack({ ...timeline(), tracks: [] }, { kind: "control", nodePath: "" }));
+    expect(ok(addCameraCut(blank, 1, "Cam1")).timeline.tracks).toHaveLength(1);
+  });
 });
 
 describe("tracks and bindings", () => {

@@ -15,7 +15,7 @@ import { Assets } from "../../../../engine/scene/Assets";
 import { parseAnimSource } from "../../../../engine/animation/animSource";
 import { parseTimeline } from "../../../../engine/animation/timeline";
 import type { GameObject } from "../../../../engine/core/GameObject";
-import { AssetPicker, DopeSheetGrid, editor, EmptyState, Panel, registerAssetDropTarget, type DopeRow, type DopeSelectMode, type EditResult, assetRefTarget, combineSelection } from "../../../../editor/sdk";
+import { AssetPicker, DopeSheetGrid, editor, EmptyState, Panel, registerAssetDropTarget, takeValue, type DopeRow, type DopeSelectMode, type EditResult, assetRefTarget, combineSelection } from "../../../../editor/sdk";
 import { propertyChoices, type NodeFields } from "../animationWindow/addTrackLogic";
 import { fieldPathValue, nodePathOf, parseFieldPath } from "../../../../engine/animation/bindingPath";
 import "../animationWindow/animationWindow.css";
@@ -330,7 +330,7 @@ function TimelineEditor(props: { target: Exclude<TimelineTarget, { kind: "none" 
             value=""
             disabled={props.readOnly || !choices.length}
             onChange={(e) => {
-              const c = choices[Number((e.currentTarget as HTMLSelectElement).value)];
+              const c = choices[Number(takeValue(e, "") || NaN)];
               if (c) apply(addPropertyTrack(props.timeline, c.binding, c.value), `Add track: ${c.label}`);
             }}
           >
@@ -347,7 +347,7 @@ function TimelineEditor(props: { target: Exclude<TimelineTarget, { kind: "none" 
           value=""
           disabled={props.readOnly}
           onChange={(e) => {
-            const kind = (e.currentTarget as HTMLSelectElement).value as AddableKind;
+            const kind = takeValue(e, "") as AddableKind | "";
             const node = activeRow?.group ?? group ?? (activeTrack !== null ? trackNodePath(props.timeline.tracks[activeTrack]!) : null) ?? "";
             if (kind) apply(addTrack(props.timeline, { kind, nodePath: node }), `Add ${kind === "subclip" ? "animation" : kind} track`);
           }}

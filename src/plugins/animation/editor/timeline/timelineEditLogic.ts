@@ -339,7 +339,12 @@ export function addItem(tl: Timeline, track: number, at: number, item: NewItem, 
 export function addCameraCut(tl: Timeline, at: number, target: string): EditResult<ItemsResult> {
   if (!target.trim()) return refuse("pick the camera node to cut to");
   let next = tl;
-  let index = tl.tracks.findIndex((t) => t.kind === "control" && t.keys.every((k) => k.action === "cameraCut"));
+  // The track already holding camera cuts, else an empty one bound to no node: an empty track bound to a node was made for
+  // that node's own control items (particles, a slot) and doesn't take the cuts.
+  const cuts = (t: Track) => t.kind === "control" && t.keys.length > 0 && t.keys.every((k) => k.action === "cameraCut");
+  const unbound = (t: Track) => t.kind === "control" && t.keys.length === 0 && t.target.nodePath === "";
+  let index = tl.tracks.findIndex(cuts);
+  if (index < 0) index = tl.tracks.findIndex(unbound);
   if (index < 0) {
     const added = addTrack(tl, { kind: "control", nodePath: "" });
     if ("refused" in added) return added;

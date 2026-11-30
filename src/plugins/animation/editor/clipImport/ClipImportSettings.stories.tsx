@@ -111,6 +111,24 @@ export const MarkersEventsCurves: Story = {
   },
 };
 
+/** A refused edit puts its field back to the draft's value (ADR 0534, 0547): a range past the take, a marker outside the clip. */
+export const RefusedEditsPutFieldsBack: Story = {
+  play: async ({ canvasElement }) => {
+    const c = await open(canvasElement);
+    const from = c.getByLabelText("From") as HTMLInputElement;
+    fireEvent.change(from, { target: { value: "999" } });
+    await waitFor(() => expect(from.value).toBe("0"));
+    const error = c.getByLabelText("Compression error") as HTMLInputElement;
+    fireEvent.change(error, { target: { value: "-1" } });
+    await waitFor(() => expect(error.value).toBe(""));
+    await userEvent.click(c.getByRole("button", { name: "Add Marker" }));
+    const time = (await c.findByLabelText("Marker 1 time")) as HTMLInputElement;
+    const shown = time.value;
+    fireEvent.change(time, { target: { value: "999" } });
+    await waitFor(() => expect(time.value).toBe(shown));
+  },
+};
+
 /** Revert drops the unapplied clip changes. */
 export const Revert: Story = {
   play: async ({ canvasElement }) => {

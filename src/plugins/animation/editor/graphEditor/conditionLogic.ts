@@ -114,9 +114,10 @@ const countTerms = (c: Condition): number => ("all" in c ? 1 + c.all.reduce((n, 
 export function addRow(graph: AnimGraph, rows: ConditionRows, subject: RowSubject = defaultSubject(graph)): EditResult<ConditionRows> {
   const why = whyNotSubject(graph, subject);
   if (why) return refuse(why);
-  const terms = rows.rows.reduce((n, x) => n + countTerms(x), rows.rows.length > 1 ? 1 : 0);
-  if (terms + 1 > GRAPH_LIMITS.conditionTerms) return refuse(`a condition has at most ${GRAPH_LIMITS.conditionTerms} terms`);
-  return accept({ join: rows.join, rows: [...rows.rows, rowFor(graph, subject)] });
+  const next: ConditionRows = { join: rows.join, rows: [...rows.rows, rowFor(graph, subject)] };
+  // Counted as the parse counts the written condition: every comparison and group, the join's own group included.
+  if (countTerms(rowsCondition(next)!) > GRAPH_LIMITS.conditionTerms) return refuse(`a condition has at most ${GRAPH_LIMITS.conditionTerms} terms`);
+  return accept(next);
 }
 
 /** Rows without row `index`. */
