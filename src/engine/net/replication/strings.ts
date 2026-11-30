@@ -29,13 +29,14 @@ import { MAX_STR_BYTES } from "../messages";
 import type { Replicated } from "../Replicated";
 import { defineMessage } from "../catalogue";
 import type { NetPeer, NetSession } from "../session";
+import { onceWarner } from "../../core/onceWarnings";
 
 /** The message kind carrying changed string fields. */
 export const GHOST_STRINGS = defineMessage("net.ghostStrings");
 
 const fieldCache = new Map<ComponentClass, readonly string[]>();
 const encoder = new TextEncoder();
-const warned = new Set<string>();
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 /** A behavior class's replicated String fields, cached. */
 export function stringFields(type: ComponentClass): readonly string[] {
@@ -81,10 +82,7 @@ function readStrings(node: GameObject, rep: Replicated): Map<Key, Entry> {
 
 function clip(value: string, what: string): string {
   if (value.length * 3 <= MAX_STR_BYTES || encoder.encode(value).byteLength <= MAX_STR_BYTES) return value;
-  if (!warned.has(what)) {
-    warned.add(what);
-    console.warn(`[myco] ${what} is over ${MAX_STR_BYTES} bytes; replicated strings are cut to that.`);
-  }
+  warnOnce(what, `${what} is over ${MAX_STR_BYTES} bytes; replicated strings are cut to that.`);
   let cut = value;
   while (encoder.encode(cut).byteLength > MAX_STR_BYTES) cut = cut.slice(0, -1);
   return cut;

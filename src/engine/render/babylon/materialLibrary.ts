@@ -59,6 +59,7 @@ import { MycoProbeBlendPlugin } from "./probeBlend";
 import type { ProbeHit } from "./probes";
 import { WARM_PREFIX } from "./warmUp";
 import { normalizeAssetPath } from "../../scene/assetPath";
+import { onceWarner } from "../../core/onceWarnings";
 
 /** An unshared material and how to free it. */
 export interface OwnedMaterial {
@@ -151,7 +152,7 @@ export class BabylonMaterialLibrary {
   private defaultMade: PBRMaterial | null = null;
   private readonly shared: GraphShared;
   private readonly read: AssetRead;
-  private readonly warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   private readonly assets = new Map<string, AssetEntry>();
   /** 2D materials' sprite graphs (ADR 0415), by material path. */
   private readonly spriteGraphs = new Map<string, { stamp: MaterialStamp; graph: SpriteGraph | null }>();
@@ -563,9 +564,7 @@ export class BabylonMaterialLibrary {
 
   private warn(w: MaterialWarning): void {
     if (this.opts.warn) return this.opts.warn(w.key, w.message);
-    if (this.warned.has(w.key)) return;
-    this.warned.add(w.key);
-    console.warn(`[myco] ${w.message}`);
+    this.warnOnce(w.key, w.message);
   }
 
   private readonly loadGraphTexture = (p: string, linear: boolean) => this.loadTexture(p, linear ? "graphData" : "graphColor");

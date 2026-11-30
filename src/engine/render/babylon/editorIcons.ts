@@ -214,8 +214,8 @@ type Emit = (ax: number, ay: number, az: number, bx: number, by: number, bz: num
 /** How a wireframe is drawn now. */
 interface WireDraw {
   readonly selected: boolean;
-  /** The game view's width over its height. */
-  readonly aspect: number;
+  /** The project's display size: the canvas a camera's wireframe is drawn for (its own aspect on it, ADR 0559). */
+  readonly display: { readonly width: number; readonly height: number };
   /** The view's height at the component, world units: what a constant size on screen scales by. */
   readonly size: number;
   /** The way a directional light shines, as it's lit with (null: not known yet). */
@@ -243,7 +243,7 @@ interface IconKind<C extends IconComponent> {
 
 /**
  * Cameras inside the edited scene don't draw the editor's view: each shows an icon and a wireframe of
- * what it sees at the game's aspect ratio.
+ * what it sees at the aspect it draws at: its render texture's, else its viewport's on the game's display (ADR 0559).
  */
 const CAMERA_ICONS: IconKind<Camera> = {
   type: Camera,
@@ -254,8 +254,8 @@ const CAMERA_ICONS: IconKind<Camera> = {
   pixels: cameraIconPixels,
   wires: {
     mesh: "myco.editor.cameraWires",
-    emit(c, m, o, { aspect }, emit) {
-      const local = frustumSegments({ projection: c.projection, orthographicSize: c.orthographicSize, fieldOfView: c.fieldOfView, aspect, near: c.near, far: c.far });
+    emit(c, m, o, { display }, emit) {
+      const local = frustumSegments({ projection: c.projection, orthographicSize: c.orthographicSize, fieldOfView: c.fieldOfView, aspect: c._aspectOn(display), near: c.near, far: c.far });
       for (let i = 0; i < local.length; i += 6) emit(...transformPoint(m, o, local[i], local[i + 1], local[i + 2]), ...transformPoint(m, o, local[i + 3], local[i + 4], local[i + 5]));
     },
   },
@@ -319,11 +319,11 @@ export class BabylonEditorIcons {
 
   /** Each editor frame: an icon (and wireframe) per component in the edited scene, facing `view`; icons of removed components go. */
   sync(world: World, view: View | null): void {
-    const aspect = this.ctx.settings.display.width / this.ctx.settings.display.height;
-    for (const set of this.sets) this.syncSet(world, view, set, aspect);
+    const display = this.ctx.settings.display;
+    for (const set of this.sets) this.syncSet(world, view, set, display);
   }
 
-  private syncSet(world: World, view: View | null, set: IconSet, aspect: number): void {
+  private syncSet(world: World, view: View | null, set: IconSet, display: WireDraw["display"]): void {
     const { kind, icons } = set, seen = this.seen;
     seen.clear();
     const wireKind = kind.wires;
@@ -345,7 +345,7 @@ export class BabylonEditorIcons {
         const selected = this.style.isOutlined(c.node);
         const rgb = selected ? this.style.colors.outline : this.style.colors.cameraGizmo;
         const r = r8(rgb), g = g8(rgb), b = b8(rgb);
-        const draw: WireDraw = { selected, aspect, size: viewHeight(view, m[o + 12], m[o + 13], m[o + 14]), lightDirection: (l) => this.ctx.renderer.lightDirection(l) };
+        const draw: WireDraw = { selected, display, size: viewHeight(view, m[o + 12], m[o + 13], m[o + 14]), lightDirection: (l) => this.ctx.renderer.lightDirection(l) };
         wireKind.emit(c, m, o, draw, (ax, ay, az, bx, by, bz) => wires.line(ax, ay, az, bx, by, bz, r, g, b, 0.85));
       }
     }

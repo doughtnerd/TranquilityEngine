@@ -1,8 +1,7 @@
 /** The Svelte renderer's warnings (ADR 0423): each message once per session, prefixed `[myco]`. */
+import { onceWarner } from "../../../engine/core/onceWarnings";
 
-const warned = new Set<string>();
+const warnings = onceWarner({ prefix: "[myco] " });
 export function warnOnce(message: string): void {
-  if (warned.has(message)) return;
-  warned.add(message);
-  console.warn(`[myco] ${message}`);
+  warnings(message, message);
 }

@@ -93,6 +93,7 @@ const tmpBack = new Vector3();
 import { createStudioTexture } from "./studioCube";
 import { cubemapReady, loadCubemap } from "./sky/cubemaps";
 import { normalizeAssetPath } from "../../scene/assetPath";
+import { onceWarner } from "../../core/onceWarnings";
 
 interface LightEntry {
   light: BabylonLight;
@@ -248,7 +249,7 @@ export class BabylonLighting implements LightingContributions {
   private studioShared = false;
   private skybox: Mesh | null = null;
   private skyMaterial: PBRMaterial | null = null;
-  private readonly warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   /** Whether the last sync asked for cascaded shadows (the lighting diagnostics). */
   private cascading = false;
   /** How many lights the last sync gave cascades (ADR 0110; the lighting diagnostics). */
@@ -769,11 +770,5 @@ export class BabylonLighting implements LightingContributions {
     this.skyMaterial = null;
     this.requests = [];
     this.pending.sun = this.pending.skyEnvironment = this.resolved.sun = this.resolved.skyEnvironment = null;
-  }
-
-  private warnOnce(key: string, message: string): void {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    console.warn(`[myco] ${message}`);
   }
 }

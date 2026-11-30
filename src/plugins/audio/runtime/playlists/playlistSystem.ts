@@ -27,6 +27,7 @@ import { musicRowOf } from "./musicRows";
 import type { PlaylistAsset } from "../../../../engine/audio/playlist/types";
 import { watchCaption } from "../localisation/captions";
 import type { MusicDebugRow } from "../debugTypes";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 /** A row of `Audio.debug().events`: one playlist instance (`asset` is the playlist's path) and its late-start count. */
 export interface EventDebugRow {
@@ -97,7 +98,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
   private stingerTotals = emptyStingers();
   private endsSeen = 0;
   /** Audio event paths already warned about (one warning each per session). */
-  private readonly refusedEvents = new Set<string>();
+  private refusedEvents = onceWarner({ prefix: "[myco] " });
 
   /**
    * Plays a playlist (or a sample, as a one-sample Clip playlist); null when the trigger played nothing (its reason is
@@ -109,7 +110,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     host.syncSettings(); // the seed, globals and backend as the project has them now (the generator is seeded here)
     this.reapIfEnded();
     if (!given && isAudioEventPath(path)) {
-      if (!this.refusedEvents.has(path)) { this.refusedEvents.add(path); console.warn(`[myco] ${audioEventRefusal("Audio.play", path)}`); }
+      this.refusedEvents(path, audioEventRefusal("Audio.play", path));
       return this.refuse(path, world, "unsupported");
     }
     // `given`: a playlist the runtime made (ADR 0354 §5: a line's implicit Clip), played under `path` for the rows.
@@ -182,7 +183,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     this.lateStarts = 0;
     this.stingerTotals = emptyStingers();
     this.endsSeen = mixer.voicesEnded;
-    this.refusedEvents.clear();
+    this.refusedEvents = onceWarner({ prefix: "[myco] " });
   }
 
   forgetWorld(key: number): void {

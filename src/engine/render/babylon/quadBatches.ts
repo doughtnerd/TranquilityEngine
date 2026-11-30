@@ -31,11 +31,10 @@ import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { Observer } from "@babylonjs/core/Misc/observable.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { parseHex } from "../../core/colorSpace";
-import { Assets } from "../../scene/Assets";
-import { authoredSize } from "../../scene/importSettings";
 import { tangents2D } from "../lights2D/tangents";
 import type { QuadBatch, QuadBatchHost, QuadBlend, QuadMask, QuadTint } from "../quadBatches";
 import { drawPlace, isYSorted, type DrawSort, type YSortSettings } from "../sortOrder";
+import { authoredTextureSize } from "./authoredTextureSize";
 import { placeInLayer } from "./layeredQuads";
 import { TANGENT_2D_ATTRIBUTE } from "./lights2DMaterial";
 import type { BabylonMaterials2D, Material2D, Material2DRequest, Tint2D } from "./materials2D";
@@ -116,8 +115,7 @@ export class BabylonQuadBatches implements QuadBatchHost {
   textureSize(path: string, onLoad: () => void): readonly [number, number] | null {
     const tex = this.deps.texture(path, onLoad);
     if (!tex) return null;
-    const base = tex.getBaseSize();
-    return authoredSize(Assets.importSettings(path), base.width, base.height);
+    return authoredTextureSize(path, tex);
   }
 
   /** @internal The mesh a batch of these draws (ADR 0276: what a feature drew through them), or null while it has no quads or isn't one of these. */

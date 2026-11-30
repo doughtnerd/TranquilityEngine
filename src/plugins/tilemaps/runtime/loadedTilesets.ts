@@ -4,15 +4,11 @@
  */
 import { Assets } from "../../../engine/scene/Assets";
 import { Tileset, parseTileset } from "./tileset";
+import { onceWarner } from "../../../engine/core/onceWarnings";
 
-const warned = new Set<string>();
 
 /** Log `message` the first time `key` is seen (per session). */
-export function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[myco] ${message}`);
-}
+export const warnOnce = onceWarner({ prefix: "[myco] " });
 
 const parsedTilesets = new WeakMap<object, Tileset>();
 

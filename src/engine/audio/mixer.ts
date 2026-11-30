@@ -49,6 +49,7 @@ import { audibleUnderSolo, chainOf, type SoloTree } from "./soloRule";
 import { estimateEffectAutomation, type EffectAutomationEstimate } from "./effectAutomationEstimate";
 import { liveEffectsOf, liveSendsOf, NO_SENDS, type LiveBusSend } from "./liveBusChain";
 import { presenceDuckStep, presenceRules } from "./presenceDuck";
+import { onceWarner } from "../core/onceWarnings";
 
 export { rampAt, type Ramp, type RampLaw } from "./mixRamp";
 export type { LiveBusSend } from "./liveBusChain";
@@ -263,7 +264,7 @@ export class Mixer {
   private lifting = true;
   private listeners = new Set<() => void>();
   private changed = true;
-  private warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   private clock: MixerClock | null = null;
   /**
    * Dp1 (Mx2's timing note): the heard time a stamped ramp written now starts at on the backend (the lane writer's stamp,
@@ -363,7 +364,7 @@ export class Mixer {
   get currentSnapshot(): string | null { return this.player.latestCode(); }
   get snapshotNames(): string[] { return this.project.snapshots.map((s) => s.name); }
   /** Q21: the unknown parameter labels already warned about (`setParameter`), one warning each. */
-  private readonly warnedLabels = new Set<string>();
+  private readonly labelWarnings = onceWarner({ prefix: "[myco] " });
 
   /** The heard clock ramps are evaluated on: the registered clock, else the mixer's own (`update`'s `dt` summed). */
   get time(): number {
@@ -668,10 +669,7 @@ export class Mixer {
     if (this.buses.has(name)) return name;
     const to = this.aliases.get(name);
     if (to === undefined || !this.buses.has(to)) return name;
-    if (!this.warned.has(`alias:${name}`)) {
-      this.warned.add(`alias:${name}`);
-      console.warn(`[myco] audio bus "${name}" was renamed to "${to}" while playing; "${name}" reaches it until the next Play.`);
-    }
+    this.warnOnce(`alias:${name}`, `audio bus "${name}" was renamed to "${to}" while playing; "${name}" reaches it until the next Play.`);
     return to;
   }
 
@@ -801,10 +799,7 @@ export class Mixer {
   }
 
   bus(name: string = MASTER): Bus {
-    if (!this.buses.has(name) && !this.buses.has(this._currentName(name)) && !this.warned.has(name)) {
-      this.warned.add(name);
-      console.warn(`[myco] unknown audio bus "${name}". Buses: ${this.order.join(", ")}.`);
-    }
+    if (!this.buses.has(name) && !this.buses.has(this._currentName(name))) this.warnOnce(name, `unknown audio bus "${name}". Buses: ${this.order.join(", ")}.`);
     return new Bus(this, name);
   }
   /** Whether the project has a bus with this name (a sound can play on it; a return can't: it is fed by sends only). */
@@ -888,11 +883,8 @@ export class Mixer {
     if (typeof value === "string" && !Number.isFinite(v)) {
       // Q21 (ADR 0386): an unknown label is ignored, with one warning per parameter and label.
       const key = `${name}\u0000${value}`;
-      if (!this.warnedLabels.has(key)) {
-        this.warnedLabels.add(key);
-        const labels = isLabelled(def) ? def.labels.map((l) => `"${l}"`).join(", ") : "none (it takes a number)";
-        console.warn(`[myco] audio parameter "${name}" has no label "${value}"; ignored. Labels: ${labels}.`);
-      }
+      const labels = isLabelled(def) ? def.labels.map((l) => `"${l}"`).join(", ") : "none (it takes a number)";
+      this.labelWarnings(key, `audio parameter "${name}" has no label "${value}"; ignored. Labels: ${labels}.`);
       return;
     }
     if (!Number.isFinite(v)) return;

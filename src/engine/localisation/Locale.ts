@@ -23,6 +23,7 @@ import { accentMessage, isPseudoLanguage, PSEUDO_MIRRORED_LANGUAGE, pseudoWrap }
 import { prepareParticipants } from "./runtime/participants";
 import { localiseAssets } from "./runtime/assets";
 import { noStrings, type LocaleStrings } from "./runtime/strings";
+import { onceWarner } from "../core/onceWarnings";
 
 /** A value a message argument takes; a `LocalText` formats as its current string. */
 export type MessageArg = string | number | bigint | boolean | Date | LocalText | null | undefined;
@@ -95,13 +96,8 @@ const listeners = new Set<(e: LocaleChange) => void>();
 const missing: { key: string; language: string }[] = [];
 const parsed = new Map<string, MessageParse>();
 const accented = new WeakMap<readonly MessageNode[], MessageNode[]>();
-const warned = new Set<string>();
 
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[myco] ${message}`);
-}
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 function languagesOf(s: LanguageSettings): readonly LocaleLanguage[] {
   return Object.freeze(shippedLanguages(s).map((l) => Object.freeze({ code: l.code, name: l.name, fallback: Object.freeze(fallbackChain(s, l.code).slice(1)), direction: l.direction })));

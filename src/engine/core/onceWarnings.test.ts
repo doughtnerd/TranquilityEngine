@@ -20,4 +20,15 @@ describe("onceWarner (ADR 0555)", () => {
     timeline("refused:a.json", "timeline refused");
     expect(warn.mock.calls).toEqual([["graph refused"], ["timeline refused"]]);
   });
+
+  it("puts its prefix before each message and logs where it is told to (ADR 0559)", () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    onceWarner({ prefix: "[myco] " })("a", "first");
+    const seen: string[] = [];
+    const once = onceWarner({ prefix: "p: ", log: (m) => seen.push(m) });
+    once("a", "one");
+    once("a", "again");
+    expect(warn.mock.calls).toEqual([["[myco] first"]]);
+    expect(seen).toEqual(["p: one"]);
+  });
 });

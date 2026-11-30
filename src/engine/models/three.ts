@@ -1,6 +1,7 @@
 // three.js for the model import pipeline (ADR 0088, 0504): loaded with the first model file parsed (`parse.ts`), so it
 // stays out of the start-up bundle of the editor and of games (ADR 0082). The other pipeline modules import its types
 // only and reach the library through `lib()`.
+import { onceWarner } from "../core/onceWarnings";
 
 let three: typeof import("three") | null = null;
 
@@ -19,11 +20,9 @@ export function lib(): typeof import("three") {
 /** three.js's `DoubleSide`, without loading three.js. */
 export const DOUBLE_SIDE = 2;
 
-const warned = new Set<string>();
+const warnings = onceWarner({ prefix: "[myco] " });
 
 /** A model import warning, logged once per message. */
 export function warnOnce(message: string): void {
-  if (warned.has(message)) return;
-  warned.add(message);
-  console.warn(`[myco] ${message}`);
+  warnings(message, message);
 }

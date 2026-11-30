@@ -18,6 +18,7 @@ import { fadeLawWeight } from "./fadeLaw";
 import { fadeDuration, fadeGain, stopFadeSeconds } from "./voiceArgs";
 import { ambisonicW, busNode, generatorBuffer, staticBuffer, type Live, type Sound } from "./babylonLive";
 import type { ViewRows, ViewVoice } from "./babylonSpatialView";
+import { onceWarner } from "../../../engine/core/onceWarnings";
 
 /** What a voice needs of the backend (`BabylonBackend` provides it). */
 export interface BabylonVoiceHost {
@@ -48,15 +49,13 @@ export interface BabylonVoiceHost {
 const RAMP = "linear" as AudioParameterRampShape;
 /** Ids of voices past the slot table (no Doppler or occlusion for them): generation 0, so no pass binds them. */
 let overflowId = 1;
-const warnedFlatStream = new Set<string>();
+const flatStreamWarnings = onceWarner({ prefix: "[myco] " });
 /**
  * The fallback plays a `stream` clip as HTML5 audio (a `StreamingSound`), which it keeps flat: its position and
  * attenuation are dropped, with one warning per asset. (On the core a streamed clip is a full voice: spatial too.)
  */
 export function warnFlatStream(path: string): void {
-  if (warnedFlatStream.has(path)) return;
-  warnedFlatStream.add(path);
-  console.warn(`[myco] "${path}" streams, which the Babylon audio fallback plays as HTML5 audio and can't make spatial; it plays flat. Turn off "stream" in its import settings for positional sound there.`);
+  flatStreamWarnings(path, `"${path}" streams, which the Babylon audio fallback plays as HTML5 audio and can't make spatial; it plays flat. Turn off "stream" in its import settings for positional sound there.`);
 }
 
 /**

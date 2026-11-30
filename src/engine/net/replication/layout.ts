@@ -32,6 +32,7 @@ import { componentAt, numberComponents } from "../../core/componentNumbering";
 import { fieldSignature, recordCodec, type FieldEncoding, type RecordCodec } from "../codec";
 import type { Replicated } from "../Replicated";
 import { replicationOf } from "../replication";
+import { onceWarner } from "../../core/onceWarnings";
 
 const SCALARS: Record<ScalarType["kind"], ScalarType> = { f32, i32, u8 };
 
@@ -94,13 +95,8 @@ export interface Layout {
 /** Layouts by spec key, with what the spec's components resolved to when each was made (`resolvedFor`). */
 const layouts = new Map<string, { readonly layout: Layout; readonly resolved: readonly unknown[] }>();
 const behaviorFieldCache = new Map<ComponentClass, readonly BehaviorField[]>();
-const warned = new Set<string>();
 
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[myco] ${message}`);
-}
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 /** A behavior class's replicated fields (numbers and booleans), cached. */
 export function behaviorFields(type: ComponentClass): readonly BehaviorField[] {
