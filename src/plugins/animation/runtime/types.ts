@@ -114,7 +114,7 @@ export interface AnimatorCrossfadeOptions extends AnimatorMusicTiming {
 
 /** Options of `Animator.stop`. With neither `layer` nor `slot`, every play and slot stops. */
 export interface AnimatorStopOptions {
-  /** Stop what plays on this layer of the implicit graph. */
+  /** Stop what plays on this layer of the implicit graph (on an Animator with a graph, without `slot`: ignored with a warning). */
   readonly layer?: AnimatorLayer;
   /** Stop the one-shot in this slot. */
   readonly slot?: string;
