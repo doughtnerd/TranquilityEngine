@@ -4,7 +4,7 @@
 - **Date:** 2026-11-30
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0068, 0080, 0120, 0240, 0254, 0542, 0548
+- **Related:** 0068, 0080, 0120, 0240, 0254, 0542, 0548 (the World lifecycle this uses)
 
 ## Context
 
@@ -75,40 +75,52 @@ onProgress?: (progress: number, detail: LoadProgress) => void;
 
 **A load can be awaited to readiness.** `SceneManager.load` still resolves at the swap. A new
 `SceneManager.whenReady(): Promise<void>` resolves once the World's last load has reached the end of its **frame**
-phase. For a World seen from another (a lobby's match World), `WorldHandle` gains:
-- `loadProgress(): LoadProgress | null`
-- `whenReady(): Promise<void>`
+phase: at once if nothing is loading, and it rejects if the load failed. For a World seen from another (a lobby's
+match World), `WorldHandle` gains `loadProgress` (a getter, `LoadProgress | null`) and `whenReady()`, with the same
+rules. ADR 0548 defines them with the rest of the handle. `LoadProgress` and
+`LoadProgressCallback = (progress: number, detail: LoadProgress) => void` are exported from the public API.
 
-**Readiness never waits forever.** A phase that stops progressing for 10 s counts as done, with a console warning
-naming what it was waiting on. A World without a renderer is ready at the swap.
+**Readiness never waits forever.**
+- A phase that stops progressing for 5 s counts as done, with a console warning naming what it was waiting on.
+- A whole load reaches readiness within 15 s at most, whatever its phases do.
+- That deadline is below the server waits that depend on it: the pirates match's 20 s, and the 15 s idle timeout,
+  which the held World's network pump keeps from firing anyway.
+- A World without a renderer is ready at the swap.
 
 ### 2. A match World loads behind the screen it will replace
 
-**The view is handed over at readiness, not at creation.**
-- `LobbyClient.startMatch` creates the match client World with a hidden surface the size of the main view (new
-  internal `Engine._prepareView(name)`; the view allocator keeps it hidden and draws it each frame).
-- **What runs while it loads hidden:**
-  - **Before the swap:** the World steps normally. It holds only its connection and the lobby's systems, so stepping
-    is cheap, and it has to step to receive `ArenaChosen` and start the load. Its frames draw only the warm-up's
-    hidden batches (the scene's content doesn't exist in the World before the swap).
-  - **From the swap until ready:** the World is **held** (ADR 0548's `held` state; the lobby client creates it with
-    `WorldConfig.start: "held"`). Its systems, scripts and physics don't step, so the arena's `onStart`, sounds and
-    music don't begin, and no voices start. The renderer draws it without stepping,
-    the way a paused World is redrawn (`World.redraw`), for the probe captures and the frame phase. Network messages
-    wait in its transport.
-  - At readiness the lobby client calls `play()` and hands the World the view in the same frame. The game starts there.
-- Readiness only counts frames that were drawn, and this World draws them, so it gets ready while hidden.
-- `takeScreen` runs on `whenReady()`, and `_handView` reuses the hidden surface.
-- While loading, the menu World isn't paused yet. It keeps drawing (its pipelines are already warm) and shows the
-  lobby client's state, which gains `matchLoading: LoadProgress | null`.
-- ADR 0120's first-frame hold still applies to a World shown at once (a game's first World, the editor). A World that
-  becomes ready behind the screen is never held: it's ready before it's shown.
+**The view is handed over after activation, not at creation.** This uses ADR 0548's lifecycle:
+- `LobbyClient.startMatch` creates the match client World with `WorldConfig.start: "held"` and a hidden surface the
+  size of the main view. A new internal call, `Engine._prepareView(name)`, makes it; the view allocator keeps it
+  hidden and draws it each frame.
+  - A hidden surface doesn't make the World heard (ADR 0548).
+- **Before the swap,** the World plays. It holds only its connection and the lobby's systems, so stepping is cheap,
+  and it has to step to receive `ArenaChosen` and start the load. Its frames draw only the warm-up's hidden batches.
+- **From the swap,** it is `held`:
+  - No systems, scripts or physics step, and no sound starts.
+  - The Engine's readiness work keeps it connected and up to date: the network pump, replication applying the newest
+    state, and readiness frames drawn through `World.redraw`.
+  - Readiness only counts frames that were drawn, and this World draws them, so it gets ready while hidden.
+- **At readiness** (`whenReady()`):
+  1. The client sends `ClientReady` and calls `activate()`.
+  2. The arena's `start`s run hidden, in budgeted slices.
+  3. The buoys and other content those `start`s create are warmed.
+  4. When `activate()` resolves, `takeScreen` runs before the next frame:
+     - the menu World is paused with a 300 ms audio fade;
+     - `_handView` hands over the view, reusing the hidden surface.
+  5. The match's first stepped frame is its first visible one.
+- **While the match loads,** the menu World keeps playing:
+  - It draws itself (its pipelines are already warm) and shows the lobby client's state, which gains
+    `matchLoading: LoadProgress | null`.
+  - It isn't paused until the hand-over.
+- **ADR 0120's first-frame hold** still applies to a World shown at once (a game's first World, the editor). A World
+  that becomes ready behind the screen is never held by it.
 
 **The pirates sample shows a loading panel and the server waits for clients.**
 - The menu's screen UI draws "Loading match" with a bar from `matchLoading`.
-- The client World sends `ClientReady` once `whenReady()` resolves.
-- `pirates.Match` keeps the match in `Phase.waiting` until every human player has sent it, or for 20 s at most.
-  After 20 s it starts and the late client joins as now. Bots count as ready.
+- `pirates.Match` keeps the match in `Phase.waiting` until every human player has sent `ClientReady`, or for 20 s at
+  most. After 20 s it starts and the late client joins as now. Bots count as ready.
+- The client's load always finishes before that 20 s wait ends, because its readiness deadline (part 1) is 15 s.
 
 ### 3. Play records what the warm-up missed, and loads warm it
 
@@ -195,6 +207,8 @@ Nothing. The preload suggestion in the editor's message log stays for content th
 - **The menu while it waits:** redraw only its UI over its last scene picture instead of drawing its 3D scene, to
   halve the GPU cost of loading. That needs a renderer mode that doesn't exist yet.
 - **Exported builds:** record in development exports too (writing the file needs a project folder), or only in the editor?
+- **Native player:** the warm file can also feed the native player's offline pipeline precompile list (consoles keep
+  persistent pipeline caches), once that player exists (ADR 0540, 0545).
 - **Prune by use:** remember when each item was last needed and drop items unused for N playtests.
 
 ## References
