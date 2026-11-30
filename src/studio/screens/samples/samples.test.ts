@@ -89,6 +89,9 @@ describe("markers", () => {
     expect(label(updateMarker(skid(), "m1", { note: "Smoke" }))).toBe("Note on brake_lockup");
     expect(refusalOf(updateMarker(skid(), "m1", { color: 3 }))).toBe("only a note has its own colour");
     expect(refusalOf(convertMarker(skid(), "m1", LEN))).toBe("only a note can be a range");
+    // A sample shorter than the shortest range can't hold one (it would be a range no move could keep).
+    const tiny = next(addMarker({ ...skid(), markers: [] }, 0.002, 0.005));
+    expect(refusalOf(convertMarker(tiny, tiny.markers[0]!.id, 0.005))).toBe("a range needs at least 10 ms; the sample is shorter");
     expect(label(deleteMarker(skid(), "m2"))).toBe("Delete Lock-up");
   });
 });
@@ -155,6 +158,11 @@ describe("tempo, root, normalize", () => {
     expect(refusalOf(setNormalize(skid(), "loudness", -16, null))).toMatch(/measured/);
     expect(refusalOf(setNormalize(skid(), "peak", 3, measured))).toMatch(/-12 to 0/);
     expect(next(setNormalize(skid(), "off", undefined, null)).normalize.gainDb).toBe(0);
+    // A silent sample measures −∞: normalizing it is refused, not stored as a +0 dB gain that reaches no target.
+    const silent = { integrated: -Infinity, peak: -Infinity };
+    expect(refusalOf(setNormalize(skid(), "loudness", -16, silent))).toBe("the sample's loudness can't be measured (it is silent or too short)");
+    expect(refusalOf(setNormalize(skid(), "peak", -1, silent))).toBe("the sample's peak can't be measured (it is silent)");
+    expect(next(setNormalize(skid(), "off", undefined, silent)).normalize.mode).toBe("off");
     expect(clipAfterGain(-2, 3.5)).toBe(1.5);
     expect(clipAfterGain(-2, 1)).toBeNull();
   });

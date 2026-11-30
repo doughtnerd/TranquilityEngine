@@ -9,6 +9,8 @@
  * - Colours are hex text (sRGB, `#rrggbb` or the short form; any alpha digits are ignored, ADR 0461) and blend linearly in sRGB between keys, as particles always have; alphas are 0..1.
  * - Before the first key a channel holds the first key's value, after the last the last's (as `Curve` does).
  * - No colour keys read as white; no alpha keys as opaque.
+ * - Keys are read in `t` order whatever order they are listed in (a gradient set from a script needn't be sorted);
+ *   keys at the same `t` keep their listed order (a jump), as particle files' are sorted (ADR 0587).
  */
 import { parseHex } from "./colorSpace";
 import { evalCurve, type CurveKey } from "./curve";
@@ -32,6 +34,12 @@ function rgbOf(hex: string): readonly [number, number, number] {
   return c;
 }
 
+/** `keys` in `t` order: the list itself when it already is (the usual case, checked without allocating), else a stably sorted copy. */
+function inOrder<K extends readonly [number, unknown]>(keys: readonly K[]): readonly K[] {
+  for (let i = 1; i < keys.length; i++) if (keys[i]![0] < keys[i - 1]![0]) return [...keys].sort((a, b) => a[0] - b[0]);
+  return keys;
+}
+
 /** The value of sorted `[t, v]` keys at `t` (linear between keys, held outside them). */
 function channel<T>(keys: readonly (readonly [number, T])[], t: number, value: (k: T) => number, fallback: number): number {
   const n = keys.length;
@@ -53,10 +61,11 @@ function channel<T>(keys: readonly (readonly [number, T])[], t: number, value: (
  * none is given). Allocation-free with `out`, for code that evaluates it per vertex.
  */
 export function evaluateGradient(g: Gradient, t: number, out: number[] | Float32Array = [0, 0, 0, 0]): number[] | Float32Array {
-  out[0] = channel(g.colors, t, (h) => rgbOf(h)[0], 1);
-  out[1] = channel(g.colors, t, (h) => rgbOf(h)[1], 1);
-  out[2] = channel(g.colors, t, (h) => rgbOf(h)[2], 1);
-  out[3] = g.alphas.length ? evalCurve(g.alphas as unknown as CurveKey[], t) : 1;
+  const colors = inOrder(g.colors);
+  out[0] = channel(colors, t, (h) => rgbOf(h)[0], 1);
+  out[1] = channel(colors, t, (h) => rgbOf(h)[1], 1);
+  out[2] = channel(colors, t, (h) => rgbOf(h)[2], 1);
+  out[3] = g.alphas.length ? evalCurve(inOrder(g.alphas) as unknown as CurveKey[], t) : 1;
   return out;
 }
 

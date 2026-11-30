@@ -3,6 +3,7 @@
 import type { ComponentChildren } from "preact";
 import type { SettingsIssue as SettingsProblem } from "../../engine/core/settings";
 import { useDraftText } from "./draftText";
+import { parseNumberText } from "./numberText";
 import "./settingsControls.css";
 
 export function ProblemList(props: { list: readonly string[]; label: string; warning?: boolean }) {
@@ -21,6 +22,45 @@ export function Row(props: { label: string; problems: readonly SettingsProblem[]
       <span class="project-settings-label">{props.label}</span>
       <span class="project-settings-value">{props.children}</span>
     </div>
+  );
+}
+
+/** One choice of a `ChoiceSelect`: the value as `project.json` holds it, and its label. */
+export interface SettingChoice {
+  value: string;
+  label: string;
+}
+
+/** The `<select>` value standing for a written value that isn't one of the choices. */
+const NOT_A_CHOICE = "\u0000not-a-choice";
+
+/**
+ * A dropdown of a setting's choices (ADR 0584). A written value that isn't one of them (a typo in `project.json`) shows
+ * as itself, marked "not a choice", rather than as the first choice the browser would fall back to; picking any choice,
+ * the first included, then replaces it.
+ */
+export function ChoiceSelect(props: { label: string; value: unknown; choices: readonly SettingChoice[]; onChange: (value: string) => void }) {
+  const known = props.choices.some((c) => c.value === props.value);
+  return (
+    <select
+      aria-label={props.label}
+      value={known ? String(props.value) : NOT_A_CHOICE}
+      onChange={(e) => {
+        const v = (e.currentTarget as HTMLSelectElement).value;
+        if (v !== NOT_A_CHOICE) props.onChange(v);
+      }}
+    >
+      {!known && (
+        <option value={NOT_A_CHOICE} disabled>
+          {`${typeof props.value === "string" ? props.value : JSON.stringify(props.value) ?? String(props.value)} (not a choice)`}
+        </option>
+      )}
+      {props.choices.map((c) => (
+        <option key={c.value} value={c.value}>
+          {c.label}
+        </option>
+      ))}
+    </select>
   );
 }
 
@@ -123,15 +163,15 @@ export function TextField(props: { value: string; label: string; class?: string;
   );
 }
 
-/** An optional number: empty means the default (shown as the placeholder); text that isn't a number reverts. */
+/** An optional number: empty means the default (shown as the placeholder); text is read as `parseNumberText` does, and text that isn't a number reverts. */
 export function NumberField(props: { id: string; value: number | undefined; placeholder: string; label: string; suffix?: string; onCommit: (v: number | undefined) => void }) {
   const shown = props.value === undefined ? "" : String(props.value);
   const { setDraft, input } = useDraftText(shown, (draft) => {
     const text = draft.trim();
     if (text === shown) return;
     if (text === "") return props.onCommit(undefined);
-    const n = Number(text);
-    if (Number.isFinite(n)) props.onCommit(n);
+    const n = parseNumberText(text);
+    if (n !== null) props.onCommit(n);
     else setDraft(shown);
   });
   return (

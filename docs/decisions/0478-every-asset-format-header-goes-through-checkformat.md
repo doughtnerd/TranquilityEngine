@@ -1,6 +1,6 @@
 # 0478. Every asset format header goes through checkFormat
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0587 (a newer version of an expected format is refused under every policy)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

@@ -74,9 +74,14 @@ export interface PackageView {
   readonly missing: readonly { path: string; from: string }[];
 }
 
+/** The include entry of `def` that is `path` itself (as `packageContents` reads it: a leading `/` is the root), or null. */
+const ownEntry = (def: PackageDef, path: string): string | null =>
+  def.include.find((inc) => inc === path || (!hasWildcard(inc) && inc.replace(/^\/+/, "") === path.replace(/^\/+/, ""))) ?? null;
+
 /** The include entry of `def` that matches `path`: its exact path first, else the first glob or folder. */
 function includeOf(def: PackageDef, path: string): string | null {
-  for (const inc of def.include) if (!hasWildcard(inc) && inc.replace(/^\/+/, "") === path) return inc;
+  const own = ownEntry(def, path);
+  if (own !== null) return own;
   for (const inc of def.include) if (compileGlob(inc).matches(path)) return inc;
   return null;
 }
@@ -170,7 +175,7 @@ export function deletePackage(p: AudioProject, name: string): EditResult<AudioPr
 export function addToPackage(p: AudioProject, name: string, path: string): EditResult<AudioProject> {
   return editDef(p, name, (d) => {
     if (path.trim() === "") return { refused: "name a sound, a playlist or a glob" };
-    if (d.include.includes(path)) return { refused: `${path} is already listed in "${name}"` };
+    if (ownEntry(d, path) !== null) return { refused: `${path} is already listed in "${name}"` };
     if (d.include.length >= PACKAGE_LIMITS.includes) return { refused: `a package lists at most ${PACKAGE_LIMITS.includes} entries` };
     if (!hasWildcard(path) && !isPackable(path)) return { refused: "only sounds, derived samples and playlists go in a package" };
     return { next: { ...d, include: [...d.include, path] } };
@@ -183,7 +188,8 @@ export function addToPackage(p: AudioProject, name: string, path: string): EditR
  */
 export function removeFromPackage(p: AudioProject, name: string, path: string, deps?: { files: readonly string[]; deps: (path: string) => readonly string[] }): EditResult<AudioProject> {
   return editDef(p, name, (d) => {
-    if (d.include.includes(path)) return { next: { ...d, include: d.include.filter((i) => i !== path) } };
+    const own = ownEntry(d, path);
+    if (own !== null) return { next: { ...d, include: d.include.filter((i) => i !== own) } };
     const inc = includeOf(d, path);
     if (inc) return { refused: `${path} is caught by "${inc}"; edit that entry instead` };
     if (deps) {

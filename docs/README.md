@@ -460,7 +460,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0475](decisions/0475-one-fnv-1a-hash.md) | One FNV-1a hash | Accepted |
 | [0476](decisions/0476-one-snap-to-step-rule.md) | One snap-to-step rule | Accepted |
 | [0477](decisions/0477-one-tile-animation-frame-rule.md) | One tile animation frame rule | Accepted |
-| [0478](decisions/0478-every-asset-format-header-goes-through-checkformat.md) | Every asset format header goes through checkFormat | Accepted |
+| [0478](decisions/0478-every-asset-format-header-goes-through-checkformat.md) | Every asset format header goes through checkFormat | Accepted, amended by 0587 |
 | [0479](decisions/0479-one-list-of-audio-file-extensions.md) | One list of audio file extensions | Accepted |
 | [0480](decisions/0480-one-mime-table.md) | One MIME table | Accepted |
 | [0481](decisions/0481-one-db-text-rule.md) | One dB text rule | Accepted |
@@ -557,6 +557,11 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0577](decisions/0577-saves-mark-the-state-they-wrote-and-file-moves-hold-document-writes.md) | Saves mark the state they wrote, and file moves hold asset document writes | Accepted |
 | [0579](decisions/0579-animation-editor-edits-keep-spans-whole-and-refused-import-fields-put-back.md) | Animation editor edits keep spans whole, count condition terms as the parse does, and refused import fields go back | Accepted |
 | [0582](decisions/0582-engine-systems-that-throw-are-contained-and-quantized-non-finite-values-travel-as-0.md) | Engine systems that throw are contained, and quantized non-finite values travel as 0 | Accepted |
+| [0584](decisions/0584-editor-number-text-has-one-reading-and-settings-show-values-as-written.md) | Editor number text has one reading, and settings show values as written | Accepted |
+| [0585](decisions/0585-ui-css-readers-share-css-lexical-rules-and-line-breaks-follow-uax14-controls.md) | UI CSS readers share CSS's lexical rules, and line breaks follow UAX #14's controls | Accepted |
+| [0586](decisions/0586-story-tests-compile-game-ui-and-show-no-error-overlay.md) | Story tests compile game UI components and show no Vite error overlay | Accepted |
+| [0587](decisions/0587-core-helpers-and-platform-storage-review-fixes.md) | A newer format version is refused under every header policy, and core helpers and storage fix review bugs | Accepted |
+| [0588](decisions/0588-a-voice-setvolume-and-setpitch-and-a-playlist-fade-read-one-argument-rule.md) | A voice's setVolume and setPitch, and a playlist handle's fade, read one argument rule | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

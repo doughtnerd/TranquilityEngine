@@ -103,6 +103,12 @@ describe("format header", () => {
       ok: false, newer: "myco.audiopack@2", message: 'toc: format "myco.audiopack@2" is newer than this build reads ("myco.audiopack@1"); update Myco to open it.',
     });
     expect(checkFormat({ format: "tranquility.audiopack@3" }, "myco.audiopack@1", "toc")).toMatchObject({ ok: false, newer: "myco.audiopack@3" });
+    // A format that reads another format's header anyway still refuses a later version of its own (ADR 0587), and a
+    // lenient reader reports it in the newer wording.
+    expect(checkFormat({ format: "myco.sky@2" }, "myco.sky@1", "s.sky")).toMatchObject({ ok: false, newer: "myco.sky@2" });
+    expect(parseSky({ format: "myco.sky@2" }, "s.sky").problems[0]?.severity).toBe("error");
+    expect(checkFormat({ format: "myco.sky@1x" }, "myco.sky@1", "s.sky")).toMatchObject({ ok: true, format: "myco.sky@1" });
+    expect(parseDialogue({ format: "myco.dialogue@2" }, "a.dialogue.json").problems[0]).toContain("is newer than this build reads");
     // An older version, or another format, is not "newer".
     expect(checkFormat({ format: "myco.material@0" }, MATERIAL_FORMAT, "m")).not.toHaveProperty("newer");
     expect(checkFormat({ format: "myco.shader@2" }, MATERIAL_FORMAT, "m")).not.toHaveProperty("newer");

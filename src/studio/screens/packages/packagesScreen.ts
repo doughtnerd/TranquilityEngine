@@ -60,8 +60,9 @@ const facts = (project: EditorProject) => (path: string): SourceFacts => {
 /** The report for `platform`: Convert now's while `audio.json` hasn't changed since, else the estimate. */
 export function reportFor(s: PackagesScreen, platform: ImportPlatform): PlatformReport {
   const exact = exactReports.value.get(platform);
-  if (exact && exact.against === s.audio) return exactReport(exact.report, configOf(s.audio));
-  return estimatedReport(studioPlan(s.source, platform), facts(s.project));
+  const plan = studioPlan(s.source, platform);
+  if (exact && exact.against === s.audio) return exactReport(exact.report, plan);
+  return estimatedReport(plan, facts(s.project));
 }
 
 /** Add a package and select it. */

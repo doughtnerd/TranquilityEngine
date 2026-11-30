@@ -5,7 +5,8 @@
 // the capture format (`splitCaptureRecords`); request records, take keyframes and pictures are decoded with the take
 // record codecs (plugin records skipped) and handed to the take assembler (`engine/audio/take/assembler.ts`), which
 // builds the `Take` by the take file's META rules. A hole, a record that doesn't decode or META that doesn't read breaks
-// the take: `error` says why and nothing more is read until the next take starts.
+// the take: `error` says why and nothing more is read until the next take starts. An end that arrives with a record
+// only partly read keeps the take built from the whole records and says so in `error`.
 // Pure: no link, no timers, no audio; the audio link client's live take follow (`audioLinkClient.ts`) feeds it. It lives
 // in the editor half because only tools read live takes (the build only writes the feed).
 import { TakeAssembler } from "../../../../engine/audio/take/assembler";
@@ -110,6 +111,8 @@ export class TakeLiveStream {
         if ("refused" in e) return this.fail(e.refused);
         if (e.take !== this.start!.take) return false;
         this.end = e;
+        // The log stopped inside a record: the take is shown without it, and the cut is said (a take file cut there is refused).
+        if (this.pending.byteLength > 0) return this.fail(`the live take ended inside a record (${this.pending.byteLength} B of it arrived)`);
         return this.touch();
       }
       default:

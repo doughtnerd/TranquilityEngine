@@ -82,4 +82,20 @@ describe("filesOfPaths", () => {
     expect(files.map((f) => f.path).sort()).toEqual(["pack/a.png", "pack/sub/b.png"]);
     expect(new TextDecoder().decode(await files[0].read())).toMatch(/[12]/);
   });
+
+  it("keeps same-named folders dropped from different places apart, even when they hold different files", async () => {
+    fs.files.set(joinPath(ROOT, "drop/a/pack/x.png"), bytes("a"));
+    fs.files.set(joinPath(ROOT, "drop/b/pack/y.png"), bytes("b"));
+    const result = await importFiles(project, "", await filesOfPaths(fs, [joinPath(ROOT, "drop/a/pack"), joinPath(ROOT, "drop/b/pack")]));
+    expect(result.imported).toEqual(["pack/x.png", "pack (1)/y.png"]);
+  });
+
+  it("gives a dropped sidecar to the file from its own folder", async () => {
+    fs.files.set(joinPath(ROOT, "drop/a/x.png"), bytes("a"));
+    fs.files.set(joinPath(ROOT, "drop/b/x.png"), bytes("b"));
+    fs.files.set(joinPath(ROOT, "drop/b/x.png.meta.json"), bytes('{"format":"myco.import@1"}'));
+    const result = await importFiles(project, "", await filesOfPaths(fs, ["drop/a/x.png", "drop/b/x.png", "drop/b/x.png.meta.json"].map((p) => joinPath(ROOT, p))));
+    expect(result.imported.sort()).toEqual(["x (1).png", "x (1).png.meta.json", "x.png"]);
+    expect(new TextDecoder().decode(onDisk("x (1).png") as Uint8Array)).toBe("b");
+  });
 });

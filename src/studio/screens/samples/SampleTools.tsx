@@ -247,7 +247,7 @@ export function NormalizePopover(props: { edits: SampleEdits; measured: Loudness
               <div class="smp-tci smp-tci-fields" title={`Stored as a gain; the file isn't changed. Applied last, after the effects.${stale ? " Measured again: change the target to update it." : ""}`}>
                 <span class="smp-tci-check" />
                 <span class="smp-tci-label smp-muted">Gain</span>
-                <span class="smp-tabular">{n.gainDb > 0 ? "+" : ""}{n.gainDb.toFixed(1)} dB{stale ? " *" : ""}</span>
+                <span class="smp-tabular">{normalizeGainText(n.gainDb)}{stale ? " *" : ""}</span>
               </div>
             </>
           )}

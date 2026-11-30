@@ -29,7 +29,7 @@ function importsOf(folder: string): { file: string; target: string }[] {
 }
 
 /** Leaf modules of the editor the widgets may use: pure helpers with no app state (the open project, the scene, the session). */
-const BUILDING_BLOCKS = ["projectPath", "fieldValues", "panelHistory", "editHistory", "preferences", "selectMode", "colorMath"];
+const BUILDING_BLOCKS = ["projectPath", "panelHistory", "editHistory", "preferences", "selectMode", "colorMath"];
 
 describe("the component library's boundary (ADR 0506)", () => {
   it("keeps the plugin SDK off the editor app's UI folder", () => {

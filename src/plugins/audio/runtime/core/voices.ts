@@ -52,6 +52,7 @@ import type { SendCurveTable } from "./spatial";
 import { STREAM_ERROR_FADE_SECONDS, type StreamManager } from "./streams";
 import type { StructuralDip } from "./structuralDip";
 import { UnlockQueue } from "./unlockQueue";
+import { voicePitch, voiceVolume } from "../voiceArgs";
 import { isOnCore, isRunningOnCore, VoiceFlag, VoiceFlag2, VoiceReason, VoiceRolloff, VoiceState, type VoiceTable } from "./voiceTable";
 import { LowpassBy, type VoiceFx } from "./voiceFx";
 import { clampVoicePitch, effectiveDryGain, effectivePitch } from "./voiceViews";
@@ -624,8 +625,9 @@ export class CoreVoices {
 
   setVolume(id: number, v: number): void {
     const i = this.slot(id);
-    if (i < 0 || !Number.isFinite(v)) return;
-    this.t.volume[i] = Math.max(0, v);
+    const volume = voiceVolume(v);
+    if (i < 0 || volume === null) return;
+    this.t.volume[i] = volume;
     this.refreshGain(i);
     this.sendGain(id, i);
   }
@@ -638,8 +640,9 @@ export class CoreVoices {
 
   setPitch(id: number, rate: number): void {
     const i = this.slot(id);
-    if (i < 0 || !Number.isFinite(rate)) return;
-    this.t.pitch[i] = clampVoicePitch(rate);
+    const pitch = voicePitch(rate);
+    if (i < 0 || pitch === null) return;
+    this.t.pitch[i] = pitch;
     if (this.onCore(i)) this.host.playheads.retime(i, this.host.clockMap.framesNow());
     if (this.onCore(i)) this.host.writer.setParams(id, SET_PARAMS_MASK_PITCH, 0, this.sentPitch(i), 0, 0, 0, 0, this.host.clockMap.rampFrames());
   }

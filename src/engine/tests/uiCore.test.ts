@@ -537,6 +537,15 @@ describe("UICore text", () => {
     expect(fontFamilyOf("fonts/a.woff2")).toBe(`myco-font-fonts-a-woff2, ${UI_FONT_FAMILY}`);
   });
 
+  it("gives font files whose paths read alike a family each (ADR 0585)", () => {
+    const a = fontFamilyOf("fonts/x/y.ttf");
+    const b = fontFamilyOf("fonts/x-y.ttf");
+    expect(a).toBe(`myco-font-fonts-x-y-ttf, ${UI_FONT_FAMILY}`);
+    expect(b).toBe(`myco-font-fonts-x-y-ttf-2, ${UI_FONT_FAMILY}`);
+    expect(fontFamilyOf("fonts/x/y.ttf")).toBe(a);
+    expect(fontFamilyOf("fonts/x-y.ttf")).toBe(b);
+  });
+
   it("a passive core lays out but never routes", async () => {
     const { play } = menu();
     const passive = await core({ interactive: false, passive: true });

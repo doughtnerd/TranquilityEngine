@@ -7,6 +7,8 @@ import { TauriFileSystem } from "../platform/TauriFileSystem";
 const disk = new Map<string, string | Uint8Array>();
 const dirs = new Set<string>();
 const calls: string[] = [];
+/** Set to make the next rename fail (a locked target, a full disk). */
+let failRename: Error | null = null;
 
 vi.mock("@tauri-apps/plugin-fs", () => ({
   readTextFile: async (p: string) => {
@@ -29,6 +31,11 @@ vi.mock("@tauri-apps/plugin-fs", () => ({
   },
   rename: async (from: string, to: string) => {
     calls.push(`rename ${from} -> ${to}`);
+    if (failRename) {
+      const err = failRename;
+      failRename = null;
+      throw err;
+    }
     disk.set(to, disk.get(from)!);
     disk.delete(from);
   },
@@ -61,6 +68,7 @@ beforeEach(() => {
   disk.clear();
   dirs.clear();
   calls.length = 0;
+  failRename = null;
 });
 
 describe("TauriFileSystem (ADR 0026)", () => {
@@ -72,6 +80,16 @@ describe("TauriFileSystem (ADR 0026)", () => {
     expect(calls[1]).toMatch(/^rename C:\/p\/scene\.json\.tmp-\S+ -> C:\/p\/scene\.json$/);
     expect(await fs.readText("C:/p/scene.json")).toBe("{}");
     expect([...disk.keys()]).toEqual(["C:/p/scene.json"]);
+  });
+
+  it("removes its temp file when the write can't be finished, leaving the old file as it was", async () => {
+    await fs.writeText("C:/p/scene.json", "old");
+    failRename = new Error("EBUSY: the file is locked");
+    await expect(fs.writeText("C:/p/scene.json", "new")).rejects.toThrow("EBUSY");
+    failRename = new Error("EBUSY: the file is locked");
+    await expect(fs.writeBinary("C:/p/a.bin", new Uint8Array([1]))).rejects.toThrow("EBUSY");
+    expect([...disk.keys()]).toEqual(["C:/p/scene.json"]);
+    expect(await fs.readText("C:/p/scene.json")).toBe("old");
   });
 
   it("round-trips binary data and lists folders", async () => {

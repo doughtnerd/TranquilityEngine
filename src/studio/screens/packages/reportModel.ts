@@ -4,7 +4,7 @@
 // then exact, from its report. The totals follow the export's rules: a packaged sound's bytes count once per package that
 // holds it, a packaged streamed sound's loose media once plus its prefetch head per package; memory is the static bound,
 // the preload packages plus the largest other package. Budgets are tripwires: past one, a warning, never a failure. Pure.
-import type { AudioBudget, EncodingConfig, LoadMode } from "../../../engine/audio/encoding/types";
+import type { AudioBudget, LoadMode } from "../../../engine/audio/encoding/types";
 import type { PackCodec } from "../../../engine/audio/packaging/format";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { AudioPlan, AudioReport } from "../../../export/audio";
@@ -78,6 +78,11 @@ export function estimatedReport(plan: AudioPlan, facts: (path: string) => Source
     const bytes = est?.bytes ?? null;
     const memory = est?.memoryBytes ?? null;
     sounds.push({ path: s.path, profile: s.resolution.profiles[0]?.name ?? null, codec: est?.codec ?? s.codec, load: s.load, bytes, memoryBytes: memory, packages: s.packages, notes: s.notes });
+    // A package holds its sounds whether or not their size is known yet (the export's report counts them all).
+    for (const name of s.packages) {
+      const p = pk.get(name);
+      if (p) p.sounds++;
+    }
     if (bytes === null) continue;
     if (s.packages.length === 0) shipped += bytes;
     else {
@@ -88,7 +93,6 @@ export function estimatedReport(plan: AudioPlan, facts: (path: string) => Source
         if (!p) continue;
         p.bytes += s.load === "stream" ? head : bytes;
         p.memoryBytes += memory ?? 0;
-        p.sounds++;
       }
     }
   }
@@ -103,11 +107,15 @@ export function estimatedReport(plan: AudioPlan, facts: (path: string) => Source
   };
 }
 
-/** The report of a Convert now (the export's `AudioReport`), with the budgets as `audio.json` holds them now. */
-export function exactReport(r: AudioReport, config: EncodingConfig): PlatformReport {
-  const budget = config.budgets[r.platform] ?? {};
+/**
+ * The report of a Convert now (the export's `AudioReport`), with the budgets as `audio.json` holds them now and each
+ * sound's profile from `plan` (the same `audio.json` for the same platform: the export's report doesn't name profiles).
+ */
+export function exactReport(r: AudioReport, plan: Pick<AudioPlan, "config" | "sounds">): PlatformReport {
+  const budget = plan.config.budgets[r.platform] ?? {};
+  const profiles = new Map(plan.sounds.map((s) => [s.path, s.resolution.profiles[0]?.name ?? null]));
   const sounds: ReportSound[] = r.sounds.map((s) => ({
-    path: s.path, profile: null, codec: s.codec, load: s.load, bytes: s.packages.length > 0 ? Math.round(s.shippedBytes / Math.max(1, s.packages.length)) : s.shippedBytes,
+    path: s.path, profile: profiles.get(s.path) ?? null, codec: s.codec, load: s.load, bytes: s.packages.length > 0 ? Math.round(s.shippedBytes / Math.max(1, s.packages.length)) : s.shippedBytes,
     memoryBytes: s.memoryBytes, packages: s.packages, notes: s.notes,
   }));
   const packages: ReportPackage[] = r.packages.map((p) => ({ name: p.name, preload: p.preload, bytes: p.bytes, memoryBytes: p.memoryBytes, sounds: p.sounds.length, problems: p.problems }));
@@ -117,9 +125,14 @@ export function exactReport(r: AudioReport, config: EncodingConfig): PlatformRep
   };
 }
 
-/** A budget bar: the share of the budget used (may pass 1) and its words, or null without a budget. */
-export function budgetBar(bytes: number, mb: number | undefined): { share: number; text: string; over: boolean } | null {
+/**
+ * A budget bar: the share of the budget used (may pass 1), its words, and the share in words (`percent`: "40 % of the
+ * budget"; a zero budget with anything in it is "over a zero budget", never "Infinity %"), or null without a budget.
+ */
+export function budgetBar(bytes: number, mb: number | undefined): { share: number; text: string; percent: string; over: boolean } | null {
   if (mb === undefined) return null;
   const share = mb > 0 ? bytes / (mb * MB) : bytes > 0 ? Infinity : 0;
-  return { share, text: `${formatBytes(bytes)} of ${mb} MB`, over: share > 1 };
+  const over = share > 1;
+  const percent = Number.isFinite(share) ? `${Math.round(share * 100)} % of the budget${over ? ", over" : ""}` : "over a zero budget";
+  return { share, text: `${formatBytes(bytes)} of ${mb} MB`, percent, over };
 }

@@ -63,6 +63,8 @@ export class ThumbnailService {
   /** How many holders show each URL (see `hold`), and the let-go URLs waiting for their last holder. */
   private readonly holds = new Map<string, number>();
   private readonly retired = new Set<string>();
+  /** The file list `pathKeys` was last checked against (see `forgetGone`). */
+  private checkedFiles: readonly string[] | null = null;
   private disposed = false;
 
   constructor(
@@ -133,6 +135,7 @@ export class ThumbnailService {
     if (!key || this.disposed || signal?.aborted) return null;
     const previous = this.pathKeys.get(path);
     this.pathKeys.set(path, key);
+    this.forgetGone(); // after taking this asset's key, so a moved asset keeps the image it had under its old path
     let entry = this.images.get(key);
     if (!entry) {
       const controller = new AbortController();
@@ -152,6 +155,24 @@ export class ThumbnailService {
     // let the old one go unless another asset still uses that key.
     if (previous && previous !== key) void entry.image.finally(() => this.release(previous)).catch(() => undefined);
     return entry.image;
+  }
+
+  /**
+   * Let go of the images of assets that are gone (deleted, or moved away: a moved asset keeps its key under its new
+   * path), once their keys aren't used by another asset. Checked when the project's file list changes.
+   */
+  private forgetGone(): void {
+    const files = this.project.files;
+    if (files === this.checkedFiles) return;
+    this.checkedFiles = files;
+    const gone: string[] = [];
+    for (const [path, key] of this.pathKeys) {
+      if (this.project.stamp(path) !== undefined) continue;
+      this.pathKeys.delete(path);
+      this.keys.delete(path);
+      gone.push(key);
+    }
+    for (const key of gone) this.release(key);
   }
 
   /** Revoke the image for `key` and forget it, unless an asset's thumbnail still uses that key. */
@@ -271,6 +292,7 @@ export class ThumbnailService {
    * Returns how many files were removed.
    */
   async prune(): Promise<number> {
+    this.forgetGone();
     const live = new Set<string>();
     for (const path of this.project.files) {
       if (this.disposed) return 0;
