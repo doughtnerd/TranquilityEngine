@@ -529,6 +529,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0544](decisions/0544-auto-instanced-meshes-draw-through-per-pass-thin-buffers-while-levels-are-applied.md) | Auto-instanced meshes draw through per-pass thin buffers while levels are applied | Accepted |
 | [0545](decisions/0545-the-engine-owns-an-ecs-driven-render-scene-and-babylon-becomes-the-gpu-layer.md) | The engine owns an ECS-driven render scene, and Babylon becomes the GPU layer it draws through (direction, in stages) | Accepted |
 | [0546](decisions/0546-engine-meshes-and-native-cores-share-one-triangle-winding.md) | Engine meshes and native cores share one triangle winding (`scene/winding.ts`) | Accepted |
+| [0547](decisions/0547-scene-loads-report-progress-through-readiness-and-play-records-what-the-warm-up-missed.md) | Scene loads report progress to readiness (`whenReady`), a match World loads behind the menu, and play records what the warm-up missed in `<scene>.warm.json` | Proposed |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

@@ -1,0 +1,194 @@
+# 0547. Scene loads report progress through to readiness, a match World loads behind the screen it replaces, and play records what the warm-up missed
+
+- **Status:** Proposed
+- **Date:** 2026-11-30
+- **Deciders:** Chris Carlson
+- **Supersedes:** —
+- **Related:** 0068, 0080, 0120, 0240, 0254, 0542
+
+## Context
+
+The pirates sample stutters below 10 fps in the first part of a quick match. The particle and probe fixes of
+2026-11-30 removed the per-effect costs. What's left, from code review (WebGPU can't be profiled headless here):
+
+- **Pipelines the warm-up didn't predict are compiled when first drawn.** ADR 0120's hold covers a World's first
+  frames only. After it ends, a missing pipeline compiles while the frame waits.
+- **Content made by scripts isn't in any warm set.** `warmSet` (`scene/warmUp.ts`) reads scenes, prefabs, files
+  that scripts name, and `settings.preload`. The arena's edge floats and buoys (`samples/pirates/scripts/client.ts`,
+  `addComponent(MeshRenderer, …)` with `builtin:cube` and `models/flag.obj#Buoy`) are built from inline data, so
+  none of those sources find them. Neither do effects a script picks at run time.
+- **The variant report already sees every miss.** `VariantReport` (`render/babylon/warmUp.ts`, editor play mode)
+  warns once per missed variant and names the node. The editor offers to add the node's prefab to
+  `settings.preload` (`src/editor/scenePreload.ts`). Content with no prefab and no material file can't be added that
+  way.
+- **The match is shown before it is ready.** `LobbyClient.startMatch` (`net/lobby/client.ts`) creates the match
+  client World and hands it the main view at once (`takeScreen` → `Engine._handView`). The arena scene loads later,
+  when the server's `ArenaChosen` arrives. Its warm-up then runs while the World is on screen. After ADR 0120's hold
+  (at most 3 s, ending at the first complete frame once content has loaded), everything still compiling stalls frames
+  the player sees.
+- **The server starts the match without waiting for clients.** `pirates.Match` (`rules.ts`) starts as soon as one
+  ship is on the water, so a slow client joins a match already running.
+- **Progress is partial.** `SceneManager.load(path, { onProgress })` reports texture preloads only. Models load
+  unreported, the warm-up (`world.render.warmUp`) doesn't report, and progress jumps to 1 when it finishes. Probe
+  captures, environment and sky prefiltering, GPU particle kernels and the first complete frame happen after `load`
+  resolves and report nothing. The pirates sample passes no callback.
+
+How others do it, for reference:
+- **Unreal** records the pipeline states (PSOs) a playtest creates into a cache that ships with the game. It compiles
+  them at first launch behind a progress screen. Since 5.1 it also precaches each component's PSOs when it loads, and
+  can skip drawing it until they're ready (our ADR 0080 and 0120).
+- **Unity** has `ShaderVariantCollection` and `GraphicsStateCollection`, both recorded in play and warmed on load.
+
+WebGPU has no way to save compiled pipelines, so a recorded list can only tell the warm-up *what* to draw. It can't
+skip the compile. The browser's shader disk cache makes later launches cheaper on its own.
+
+## Decision
+
+### 1. Load progress covers everything up to the first frame that compiled nothing
+
+**`SceneManager.load` reports phases.** The callback gains a second argument; existing one-argument callbacks keep
+working:
+
+```ts
+export interface LoadProgress {
+  /** 0..1 over the whole load, phases weighted (below). */
+  readonly progress: number;
+  readonly phase: "assets" | "shaders" | "lighting" | "frame";
+  /** Units done and in all in this phase (files, pipelines, captures). */
+  readonly done: number;
+  readonly total: number;
+}
+onProgress?: (progress: number, detail: LoadProgress) => void;
+```
+
+- **assets:** models, textures and material textures, one unit each. Models are counted, not just textures.
+- **shaders:** the warm-up's draws. On WebGPU a unit is a pipeline that finished compiling asynchronously
+  (`AsyncPipelines` already counts what's pending). This phase also covers particle effects' draws and GPU kernels,
+  and world UI.
+- **lighting:** probe captures (ADR 0542), the environment's and sky's prefiltering, and the warm-up again for probe
+  copies after captures. On WebGPU the spherical-polynomial readback is asynchronous, so this phase waits for it too.
+- **frame:** the first frame after the swap that skipped or compiled nothing. On WebGPU that means no blocking
+  pipeline creation (`PipelineReadiness` sees both).
+- **Weights:** fixed to start with: assets 0.35, shaders 0.45, lighting 0.15, frame 0.05. A phase with nothing to do
+  counts as done. A recorded warm file (part 2) stores the last playtest's phase times; when it exists, those times
+  become the weights.
+
+**A load can be awaited to readiness.** `SceneManager.load` still resolves at the swap. A new
+`SceneManager.whenReady(): Promise<void>` resolves once the World's last load has reached the end of its **frame**
+phase. For a World seen from another (a lobby's match World), `WorldHandle` gains:
+- `loadProgress(): LoadProgress | null`
+- `whenReady(): Promise<void>`
+
+**Readiness never waits forever.** A phase that stops progressing for 10 s counts as done, with a console warning
+naming what it was waiting on. A World without a renderer is ready at the swap.
+
+### 2. A match World loads behind the screen it will replace
+
+**The view is handed over at readiness, not at creation.**
+- `LobbyClient.startMatch` creates the match client World with a hidden surface the size of the main view (new
+  internal `Engine._prepareView(name)`; the view allocator keeps it hidden and draws it each frame).
+- The World's scene loads, warms, captures and holds while hidden. Readiness only counts frames that were drawn, and
+  this World draws them, so it gets ready while hidden.
+- `takeScreen` runs on `whenReady()`, and `_handView` reuses the hidden surface.
+- While loading, the paused menu World isn't paused. It keeps drawing (its pipelines are already warm) and shows the
+  lobby client's state, which gains `matchLoading: LoadProgress | null`.
+- ADR 0120's first-frame hold still applies to a World shown at once (a game's first World, the editor). A World that
+  becomes ready behind the screen is never held: it's ready before it's shown.
+
+**The pirates sample shows a loading panel and the server waits for clients.**
+- The menu's screen UI draws "Loading match" with a bar from `matchLoading`.
+- The client World sends `ClientReady` once `whenReady()` resolves.
+- `pirates.Match` keeps the match in `Phase.waiting` until every human player has sent it, or for 20 s at most.
+  After 20 s it starts and the late client joins as now. Bots count as ready.
+
+### 3. Play records what the warm-up missed, and loads warm it
+
+**Recorded as content, not pipeline state.**
+- When the variant report sees a miss, it also describes the drawn node as a warm item:
+  - A `WarmMesh`: the entity's `MeshRenderer` mesh, material, slot materials and shadow flags, `blended` if the
+    material blended.
+  - A particle effect's asset path.
+  - World UI.
+- These are the items `warmSet` already produces. The warm-up then derives this tier's, these lights' and these
+  probes' variants from them. A list of Babylon pipeline states would go stale with every tier change, light setup
+  and Babylon upgrade.
+
+**Recorded per scene, in a file beside it.**
+- Items go under the scene the World last loaded, in `<scene>.warm.json` (for example `scenes/bay.warm.json`):
+  `{ "format": "myco.warm@1", "meshes": WarmMesh[], "effects": string[], "worldUI": boolean, "phases": { … } }`.
+- `phases` holds the last load's phase times in milliseconds, for part 1's weights.
+- The editor merges new items when play mode stops. It dedupes them with `warmSet`'s mesh key and drops items whose
+  assets no longer exist.
+- It's an ordinary project file: under version control, reviewable in a diff, loaded and exported by the one project
+  file module (ADR 0254).
+- Recording is on in editor play mode, with the variant report. A project setting, `rendering.recordWarmUp`, turns
+  it off.
+
+**Loads warm it.** `warmSet(path)` merges `<path>.warm.json` when it exists, like `settings.preload`. Missing files
+and missing assets are skipped.
+
+**What still can't be recorded is still reported.** A mesh made in code with no asset reference (generated
+geometry), or a variant that depends on run-time state no item describes, stays in the variant report's warning as
+today.
+
+**Clearing:** a "Clear recorded warm-up" command in the scene's context menu deletes the file.
+
+## Alternatives considered
+
+- **Compile everything once on first launch after install (Unreal's bundled PSO cache).** WebGPU can't save
+  pipelines, so every launch creates them again. The browser's disk cache already makes the driver compile a
+  first-launch cost. A load screen hides what's left on every launch.
+- **Record Babylon pipeline or effect keys instead of content.** Those depend on the quality tier, lights, probes and
+  Babylon version, and replaying them needs Babylon internals (ADR 0120 rejected the same for internal pipelines).
+  Content recompiles correctly whatever changed.
+- **Add recorded items to `settings.preload`.** That list only takes files, and these items are inline data. Writing
+  them into the scene would also put generated churn in hand-edited scene diffs.
+- **Show the loading screen in the match World's own UI.** That UI's pipelines are among those not ready yet: it
+  would appear late or stall. The menu World is already warm.
+- **A DOM overlay as the loading screen.** It costs no pipelines, but adds a second UI path beside the engine's.
+  Projects couldn't style it with their own UI documents.
+- **Hold the shown World until the warm-up drains (ADR 0120's open question) instead of loading behind.** It shows
+  1–2 s of clear colour instead of a progress bar, and the first-frame hold's 3 s cap would still cut it short on slow
+  machines.
+- **Make `SceneManager.load` resolve at readiness.** It would change when every caller's code runs, and scripts that
+  set up the scene right after `load` would wait seconds for lighting. A separate `whenReady` keeps that.
+
+## Consequences
+
+**Positive**
+- The match is shown complete: every pipeline the warm-up and the recorded list know of is compiled before the hand-over.
+- Content built by scripts (the floats and buoys) is warmed after one playtest, with no code in the game.
+- Players get a real progress bar. Slow clients no longer join a match already under way.
+- Progress counts the phases that take the time, not just textures.
+
+**Negative / costs**
+- Two rendering Worlds draw at once while a match loads (the menu and the hidden match World). This costs GPU time
+  during loading, never during play.
+- A match starts later by its load time. Before, that time was spent stuttering in play.
+- The warm files grow with content that playtests reach. A scene's file holds only what wasn't otherwise warmed, but
+  is never pruned except of missing assets or by the clear command.
+- The recorded list only knows what was played. Content a playtest never reached still compiles when first drawn.
+- More of `PipelineReadiness` depends on Babylon internals (`AsyncPipelines`' pending count, blocking-creation hooks).
+  Re-check them on Babylon upgrades, as for ADR 0120.
+
+## Deprecates
+
+Nothing. The preload suggestion in the editor's message log stays for content that has a prefab, since a prefab in
+`settings.preload` also preloads its textures and models.
+
+## Open questions
+
+- **Weights:** whether fixed weights are good enough before a warm file exists, or whether the first load should
+  report only the phase and an indeterminate bar.
+- **Scene changes inside a World** already warm before the swap while the old scene draws. Should they wait for the
+  lighting phase too before swapping, or swap and capture probes after as now?
+- **Exported builds:** record in development exports too (writing the file needs a project folder), or only in the editor?
+- **Prune by use:** remember when each item was last needed and drop items unused for N playtests.
+
+## References
+
+- `src/engine/scene/SceneManager.ts` (`load`, `prepareAssets`), `src/engine/scene/warmUp.ts` (`warmSet`)
+- `src/engine/render/babylon/pipelineReadiness.ts`, `warmUp.ts` (`VariantReport`, `PipelineWarmer`), `asyncPipelines.ts` (`FirstFrames`)
+- `src/engine/net/lobby/client.ts` (`startMatch`, `takeScreen`), `src/engine/boot/viewAllocator.ts` (`handView`)
+- `src/editor/scenePreload.ts`; `samples/pirates/scripts/lobby.ts`, `rules.ts`, `client.ts`
+- Unreal Engine: "PSO Caching" and "PSO Precaching"; Unity: `ShaderVariantCollection`, `GraphicsStateCollection`
