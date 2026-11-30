@@ -36,10 +36,10 @@ import { EffectPlayer, EffectResources, libraryEffectHost } from "../effectPlaye
 import { frameView, type Bounds } from "../../thumbnailMath";
 import type { PosedPreviewSpec, SceneInstantiator, ThumbnailKind } from "../../previewTypes";
 import type { GraphShared } from "../graphMaterial";
-import { environmentKind } from "../lighting";
+import { environmentKind } from "../environmentRig";
 import { meshOf, pbr } from "../materials";
 import { aimCamera, createPreviewScene, createStudioTexture, previewMaterials, sceneReady } from "./common";
-import { addDefaultLights, useDefaultStudio } from "../lighting";
+import { addDefaultLights, useDefaultStudio } from "../defaultRig";
 
 /** Particle effects are shown this many seconds in, simulated at this rate, with this random seed. */
 const PARTICLE_TIME = 1;

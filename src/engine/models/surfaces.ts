@@ -2,6 +2,7 @@
 // engine's default lit material, and to renderer-neutral surfaces (`SurfaceInfo`) for the Babylon backend.
 import type { Color as ThreeColor, Material, Side, Texture } from "three";
 import { LAYER_MAP_KEYS, type LayerMapKey, type SurfaceInfo, type TextureInfo } from "../scene/models";
+import { imageSourceOf } from "./imageSources";
 import { DOUBLE_SIDE, lib } from "./three";
 
 /** three.js's MeshPhysicalMaterial property for each layer texture slot. */
@@ -20,7 +21,7 @@ const LAYER_MAP_THREE: Record<LayerMapKey, string> = {
   anisotropy: "anisotropyMap",
 };
 
-type AnyTexture = Texture & { image?: { src?: string; currentSrc?: string } | null; channel?: number; userData: { mycoSource?: { src: string | null; bytes?: Uint8Array; path?: string; mimeType: string | null } | null } };
+type AnyTexture = Texture & { image?: { src?: string; currentSrc?: string } | null; channel?: number };
 
 /** Project paths of the texture URLs models have used (ADR 0090: baked models refer to textures by path). */
 export const texturePaths = new Map<string, string>();
@@ -29,7 +30,7 @@ export const texturePaths = new Map<string, string>();
 function textureInfo(t: AnyTexture | null | undefined): TextureInfo | null {
   if (!t) return null;
   const uvSet = t.channel ?? 0;
-  const source = t.userData?.mycoSource;
+  const source = imageSourceOf(t);
   if (source !== undefined) {
     if (!source || (!source.src && !source.bytes)) return null;
     return { image: null, src: source.src, mimeType: source.mimeType, uvSet, ...(source.bytes ? { bytes: source.bytes } : {}), ...(source.path ? { path: source.path } : {}) };
@@ -156,7 +157,10 @@ export function standardMaterial(source: Material): Material {
     map?: Texture | null;
     normalMap?: Texture | null;
     emissive?: ThreeColor;
+    emissiveIntensity?: number;
     emissiveMap?: Texture | null;
+    aoMap?: Texture | null;
+    aoMapIntensity?: number;
     alphaMap?: Texture | null;
     shininess?: number;
     vertexColors?: boolean;
@@ -171,7 +175,11 @@ export function standardMaterial(source: Material): Material {
     map: m.map ?? null,
     normalMap: m.normalMap ?? null,
     emissive: m.emissive ? m.emissive.clone() : 0x000000,
+    // FBX's EmissiveFactor and Maya's ambient occlusion map (FBXLoader sets them on its Phong materials).
+    emissiveIntensity: m.emissiveIntensity ?? 1,
     emissiveMap: m.emissiveMap ?? null,
+    aoMap: m.aoMap ?? null,
+    aoMapIntensity: m.aoMapIntensity ?? 1,
     alphaMap: m.alphaMap ?? null,
     // Phong shininess (0..~1000) to roughness: shinier is smoother.
     roughness: typeof m.shininess === "number" ? Math.min(1, Math.max(0.05, Math.sqrt(2 / (m.shininess + 2)))) : 0.6,

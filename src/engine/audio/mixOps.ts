@@ -25,6 +25,7 @@ import { coreSectionOf } from "./project/runtimeView";
 import type { AudioProject } from "./project/types";
 import { LIVE_KEYS, audioSection, withLiveKeys } from "./audioSection";
 import { deepEqual } from "../core/deepEqual";
+import { routeLoop, routeLoopText } from "./project/sendLoops";
 import { uniqueName } from "../core/uniqueName";
 import {
   BED_PRIORITY_LIMITS, BUS_BEDS, DEFAULT_BED_PRIORITY, DEFAULT_LOUDNESS_TARGETS, EFFECT_TYPES, MAX_LOUDNESS_BUSES,
@@ -123,6 +124,12 @@ const isRoot = (a: AudioSettings, name: string): boolean => a.buses[0]?.name ===
 const insertAt = <T>(list: readonly T[], index: number, item: T): T[] => [...list.slice(0, index), item, ...list.slice(index)];
 
 /** A bus's descendants, by name (depth first, as the model's `descendants`). */
+/** ADR 0594: why moving `bus` under `parent` would close a feedback loop through a send, or null. */
+function moveLoopRefusal(a: AudioSettings, bus: string, parent: string): string | null {
+  const loop = routeLoop(a.buses.map((b) => ({ name: b.name, parent: b.name === bus ? parent : (b.parent ?? null), sends: b.sends })));
+  return loop ? `${bus} can't move under ${parent}: ${routeLoopText(loop)}.` : null;
+}
+
 function descendantsOf(a: AudioSettings, name: string): string[] {
   const out: string[] = [];
   for (const b of a.buses) if (b.parent === name && b.name !== name) out.push(b.name, ...descendantsOf(a, b.name));
@@ -252,7 +259,7 @@ export function opRefusal(a: AudioSettings, op: MixOp): string | null {
       if (!busOf(a, op.parent)) return noBus(op.parent);
       if (isRoot(a, op.bus)) return `${op.bus} is the root bus and has no parent.`;
       if (op.parent === op.bus || descendantsOf(a, op.bus).includes(op.parent)) return `${op.bus} can't feed itself or a bus under it.`;
-      return null;
+      return moveLoopRefusal(a, op.bus, op.parent);
     case "addEffect":
       if (!busOf(a, op.bus)) return noBus(op.bus);
       if (!Number.isInteger(op.index)) return "An effect index must be a whole number.";

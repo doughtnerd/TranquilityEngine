@@ -87,8 +87,11 @@ export function renameLineInDialogue(a: DialogueAsset, from: string, to: string)
   return { ...a, events: a.events.map((e) => ({ ...e, paths: e.paths.map((p) => ({ ...p, lines: p.lines.map((l) => (l.key === from ? { ...l, key: to } : l)) })) })) };
 }
 
-/** `onInterrupted` references to `from` rewritten in another file (one undo step of that file; null when none). */
-export function renameEventReferences(a: DialogueAsset, from: string, to: string): DialogueAsset | null {
+/**
+ * `onInterrupted` references to `from` rewritten in another file (one undo step of that file; null when none): to `to`
+ * after a rename, cleared (`to` null) after a delete, as `deleteEvent` clears them in the event's own file.
+ */
+export function renameEventReferences(a: DialogueAsset, from: string, to: string | null): DialogueAsset | null {
   if (!a.events.some((e) => e.onInterrupted === from)) return null;
   return { ...a, events: a.events.map((e) => (e.onInterrupted === from ? { ...e, onInterrupted: to } : e)) };
 }

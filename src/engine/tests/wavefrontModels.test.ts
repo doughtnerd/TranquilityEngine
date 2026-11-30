@@ -40,4 +40,24 @@ describe("Wavefront material libraries and maps (ADR 0394)", () => {
     expect(mesh.surfaces[0].color.slice(0, 3)).toEqual([1, 0, 0]);
     expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"missing.mtl"'));
   });
+
+  it("keeps every texture's file headless, whatever its extension, and loads a model whose texture is missing", async () => {
+    // The export bakes models in Node: a map whose extension isn't an everyday image type, one with none, and a missing
+    // one never reach three's image loader (it needs a DOM).
+    Assets.addSource(
+      Assets.fromObject({
+        "models/odd.obj": text("mtllib odd.mtl\no Odd\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Hdr\nf 1 2 3\nusemtl Bare\nf 1 2 3\nusemtl Gone\nf 1 2 3\n"),
+        "models/odd.mtl": text("newmtl Hdr\nmap_Kd sky.exr\nnewmtl Bare\nmap_Kd plain\nnewmtl Gone\nmap_Kd nowhere.avif\n"),
+        "models/sky.exr": PNG,
+        "models/plain": PNG,
+      }),
+    );
+    const [mesh] = await loadMeshes("asset:models/odd.obj#Odd");
+    expect(mesh.surfaces.map((s) => [s.name, s.map?.src ?? null, s.map?.path ?? null])).toEqual([
+      ["Hdr", Assets.url("models/sky.exr"), "models/sky.exr"],
+      ["Bare", Assets.url("models/plain"), "models/plain"],
+      ["Gone", null, null],
+    ]);
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('"nowhere.avif"'));
+  });
 });

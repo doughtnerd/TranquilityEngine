@@ -63,7 +63,7 @@ export function describeError(err: unknown): { message: string; detail?: string 
   }
   if (typeof err === "string") return { message: err };
   try {
-    return { message: JSON.stringify(err) };
+    return { message: JSON.stringify(err) ?? String(err) }; // undefined and functions have no JSON text
   } catch {
     return { message: String(err) };
   }

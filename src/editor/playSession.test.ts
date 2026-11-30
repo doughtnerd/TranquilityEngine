@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Engine, GameObject, Input, getComponentClass } from "../engine";
 import { engineWorld, listComponents, listNodes } from "../engine/editor";
+import { World } from "../engine/core/World";
 import type { SceneFile } from "./document";
 import { OrbitCamera } from "./OrbitCamera";
 import { createPlaySession, type PlayController } from "./playSession";
@@ -114,6 +115,28 @@ describe("playing and stopping (ADR 0022, 0237)", () => {
     expect(status.value?.text).toMatch(/^Couldn't play scenes\/main\.scene\.json/);
     expect(status.value?.text).toMatch(/scripts\/Missing\.ts/);
     currentProject.value = project;
+    await play.start(); // and Play works again
+    expect(playState.value).toBe("playing");
+  });
+  it("a Stop while the game is starting (a scene switch) ends it once it's up and resumes the editor", async () => {
+    const off = playState.subscribe((s) => {
+      if (s === "starting") void play.stop();
+    });
+    await play.start();
+    off();
+    expect(playState.value).toBe("edit");
+    expect(playing.value).toBeNull();
+    expect(World.active).toBe(editor.world);
+  });
+
+  it("a project closed while the game is starting doesn't leave the game playing", async () => {
+    const off = playState.subscribe((s) => {
+      if (s === "starting") void play.stop({ discardQueued: true });
+    });
+    await play.start();
+    off();
+    expect(playState.value).toBe("edit");
+    expect(playing.value).toBeNull();
     await play.start(); // and Play works again
     expect(playState.value).toBe("playing");
   });

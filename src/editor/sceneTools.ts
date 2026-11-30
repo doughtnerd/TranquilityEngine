@@ -1,14 +1,14 @@
 // Scene view tool settings (ADR 0022): gizmo space and pivot, snap steps, the grid, and the camera
 // preview. Per-user preferences, remembered in browser storage like the others (preferences.ts).
 import { computed } from "@preact/signals";
-import { persisted } from "./preferences";
+import { oneOf, persisted } from "./preferences";
 import { snapping } from "./state";
 
 /** Move and rotate along the world's axes, or the node's own (the active node's for several). */
-export const gizmoSpace = persisted<"world" | "local">("myco.editor.gizmoSpace", "world");
+export const gizmoSpace = persisted<"world" | "local">("myco.editor.gizmoSpace", "world", oneOf("world", "local"));
 
 /** Several selected nodes: the gizmo sits at their centre, or on the active node's origin ("pivot"). */
-export const gizmoPivot = persisted<"center" | "pivot">("myco.editor.gizmoPivot", "center");
+export const gizmoPivot = persisted<"center" | "pivot">("myco.editor.gizmoPivot", "center", oneOf("center", "pivot"));
 
 export interface SnapSettings {
   /** Move step in metres. */

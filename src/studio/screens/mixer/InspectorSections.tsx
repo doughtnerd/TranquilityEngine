@@ -98,7 +98,12 @@ export function Sends(props: { session: MixerSession; name: string }) {
   const bus = busOf(p, name)!;
   const [open, setOpen] = useState<string | null>(null);
   const master = name === masterOf(p);
-  const targets = sendTargets(p.returns.map((r) => r.name), name, bus.sends, masterOf(p));
+  // A return the send would loop back from (ADR 0594) is offered disabled, with addSend's refusal as its note.
+  const targets = sendTargets(p.returns.map((r) => r.name), name, bus.sends, masterOf(p)).map((t) => {
+    if (t.disabled) return t;
+    const r = addSend(p, name, t.name);
+    return "refused" in r ? { ...t, disabled: r.refused } : t;
+  });
   const free = targets.filter((t) => !t.disabled);
   const label = labelOn("Edit send", name);
   const add = (to: string) => { if (session.commit(addSend(session.project.peek(), name, to), label)) setOpen(to); };

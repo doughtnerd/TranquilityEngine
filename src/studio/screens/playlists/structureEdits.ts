@@ -6,28 +6,13 @@
 import { emptyPlaylistBody } from "../../../engine/audio/playlist/format";
 import type { Entry, PlaylistBody } from "../../../engine/audio/playlist/types";
 import { accept, refuse, type EditResult } from "../../../editor/editResult";
-import { addEntries, moveEntry, removeEntry, spliceUp, type EditContext } from "./playlistEdits";
+import { addEntriesAt, moveEntry, removeEntry, spliceUp, type EditContext } from "./playlistEdits";
 import { bodyAt, editAt } from "./playlistPaths";
 import type { BodyRef } from "./treeDrop";
 
 /** Insert `entries` into the body at `indices` at index `at` (the end when past it); a Blend places them, x/y from elsewhere are dropped. */
 export function insertEntries<T extends PlaylistBody>(root: T, indices: readonly number[], at: number, entries: readonly Entry[], ctx: EditContext, keepPosition = false): EditResult<T> {
-  return editAt(root, indices, (b) => {
-    const clean = keepPosition ? [...entries] : entries.map(({ x: _x, y: _y, ...e }) => e as Entry);
-    const added = addEntries(b, clean, ctx);
-    if ("refused" in added) return added;
-    const n = clean.length;
-    const next = added.next;
-    const from = next.entries.length - n;
-    const to = Math.min(at, from);
-    if (to === from) return added;
-    const list = [...next.entries];
-    const moved = list.splice(from, n);
-    list.splice(to, 0, ...moved);
-    // A Switch's map points at indices: those at or after `to` shift by n.
-    const sw = next.switch && { ...next.switch, map: Object.fromEntries(Object.entries(next.switch.map).map(([l, i]) => [l, i !== null && i >= to ? i + n : i])) };
-    return accept({ ...next, entries: list, switch: sw });
-  });
+  return editAt(root, indices, (b) => addEntriesAt(b, keepPosition ? [...entries] : entries.map(({ x: _x, y: _y, ...e }) => e as Entry), at, ctx));
 }
 
 /** Take entry `index` out of the body at `indices`: the root without it, and the entry. */

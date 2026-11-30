@@ -10,10 +10,10 @@
 import { Locale } from "../engine/localisation/Locale";
 import { fallbackChain, parseLanguages, shippedLanguages, type LanguageSettings } from "../engine/localisation/languages";
 import { isPseudoLanguage, PSEUDO_LANGUAGE, PSEUDO_MIRRORED_LANGUAGE } from "../engine/localisation/pseudo";
-import { persisted } from "./preferences";
+import { persisted, textOrNull } from "./preferences";
 
 /** Per user: the language editor Play starts in; null: the project's start language (`languages.default`). */
-export const previewLanguage = persisted<string | null>("myco.audio.previewLanguage", null);
+export const previewLanguage = persisted<string | null>("myco.audio.previewLanguage", null, textOrNull);
 
 /** One entry of the Play toolbar's Language menu. */
 export interface PlayLanguageChoice {

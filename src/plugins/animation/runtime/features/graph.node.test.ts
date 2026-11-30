@@ -597,6 +597,29 @@ describe("slots", () => {
     destroyAll();
   });
 
+  it("stop({ layer }) on an Animator with a graph names no slot: it warns and stops nothing", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { anim } = await heroInIdle();
+      await warm(anim, SHOT);
+      const play = anim.play(SHOT, { slot: "UpperBody" });
+      let result: AnimationPlayResult | null = null;
+      void play.then((r) => (result = r));
+      await tick();
+      steps(1);
+      anim.stop({ layer: 1 }); // a layer of the implicit graph: this Animator has none
+      steps(1);
+      await tick();
+      expect(result).toBeNull();
+      expect(warn.mock.calls.some(([m]) => String(m).includes("stop({ layer })"))).toBe(true);
+      const { result: ended } = await playUntilDone(play);
+      expect(ended).toEqual({ reason: "finished" });
+    } finally {
+      warn.mockRestore();
+      destroyAll();
+    }
+  });
+
   it("ends slot plays stopped when the Animator is destroyed", async () => {
     const { node, anim } = await heroInIdle();
     const p = anim.play(SHOT, { slot: "UpperBody", loop: true });

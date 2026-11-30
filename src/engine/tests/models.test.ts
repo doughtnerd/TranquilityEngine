@@ -63,6 +63,47 @@ describe("model assets (ADR 0044)", () => {
     expect(meshesIfLoaded("builtin:sphere")?.[0].name).toBe("sphere");
     expect(meshesIfLoaded("builtin:teapot")).toEqual([]);
   });
+
+  it("keeps an FBX material's emissive factor when it converts it to the default lit material", async () => {
+    // A quad with a Phong material glowing orange at EmissiveFactor 2 (ASCII FBX 7.4, written for this test).
+    const fbx = `; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+\tFBXHeaderVersion: 1003
+\tFBXVersion: 7400
+}
+Objects:  {
+\tGeometry: 10, "Geometry::Quad", "Mesh" {
+\t\tVertices: *12 {
+\t\t\ta: 0,0,0,1,0,0,1,1,0,0,1,0
+\t\t}
+\t\tPolygonVertexIndex: *4 {
+\t\t\ta: 0,1,2,-4
+\t\t}
+\t\tGeometryVersion: 124
+\t}
+\tModel: 20, "Model::Quad", "Mesh" {
+\t\tVersion: 232
+\t}
+\tMaterial: 30, "Material::Glow", "" {
+\t\tVersion: 102
+\t\tShadingModel: "phong"
+\t\tProperties70:  {
+\t\t\tP: "EmissiveColor", "Color", "", "A",1,1,0
+\t\t\tP: "EmissiveFactor", "Number", "", "A",2
+\t\t}
+\t}
+}
+Connections:  {
+\tC: "OO",20,0
+\tC: "OO",10,20
+\tC: "OO",30,20
+}
+`;
+    useAssets({ "models/glow.fbx": `data:application/octet-stream;base64,${Buffer.from(fbx).toString("base64")}` });
+    const [quad] = (await loadModel("models/glow.fbx")).meshes;
+    expect(quad.surfaces[0].name).toBe("Glow");
+    expect(quad.surfaces[0].emissive?.map((c) => +c.toFixed(4))).toEqual([2, 2, 0]);
+  });
 });
 
 describe("mesh lookup passes", () => {

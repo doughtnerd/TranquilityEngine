@@ -1,17 +1,14 @@
 /**
  * The lighting rig on Babylon.js (ADR 0075 stages 2–3, ADR 0252): Light components (ADR 0043), which
  * lights cast shadows and how (ADR 0050, 0053; the frame graph draws the shadow maps, `frameGraph.ts`),
- * and the Environment component's lighting and skybox (ADR 0053), with the default studio room when a
- * World has no map.
+ * and the World's environment (the Environment component's lighting and skybox, `environmentRig.ts`, ADR 0589).
  *
  * Other render features don't set its state; they contribute to it during the `lighting` phase (the
  * Sky plugin its sun and baked environment, the fog how much it covers the sky, `contribute`), and the
  * renderer resolves everything in one `sync` once the phase has run. The order the parts resolve in
  * (lights, then the environment and skybox) is the rig's own.
  *
- * ADR 0277: this module owns the one default rig (`DEFAULT_RIG`, `addDefaultLights`, `useDefaultStudio`): what
- * lights a World without Lights or an Environment map, and every asset thumbnail and live preview, so an asset
- * looks the same in its tile, its Inspector preview, a prefab and the scene view.
+ * A World without Lights is lit by the one default rig (ADR 0277, `defaultRig.ts`), as every thumbnail and preview is.
  */
 import type { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
 import { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/clusteredLightContainer.js";
@@ -22,78 +19,25 @@ import { LightConstants } from "@babylonjs/core/Lights/lightConstants.js";
 import { PointLight } from "@babylonjs/core/Lights/pointLight.js";
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
 import { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
-import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
-import { EquiRectangularCubeTexture } from "@babylonjs/core/Materials/Textures/equiRectangularCubeTexture.js";
-import { EXRCubeTexture } from "@babylonjs/core/Materials/Textures/exrCubeTexture.js";
-import { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture.js";
-import "./prefilterGuard";
-import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import type { HDRCubeTexture } from "@babylonjs/core/Materials/Textures/hdrCubeTexture.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
-import { CreateBox } from "@babylonjs/core/Meshes/Builders/boxBuilder.js";
-import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { SHADOW_MAP_SIZE } from "../../core/graphics";
 import type { World } from "../../core/World";
-import { Assets } from "../../scene/Assets";
 import { Light } from "../components";
 import { worldSun } from "../sunLight";
-import { worldEnvironment } from "../worldSky";
 import { Graphics } from "../Graphics";
 import type { ShadowRequest } from "./frameGraph";
+import { addDefaultLights, DEFAULT_RIG, DEFAULT_SUN, DEFAULT_SUN_TOWARD } from "./defaultRig";
+import { BabylonEnvironment } from "./environmentRig";
 
-/**
- * @internal The default light rig (ADR 0277): a World without Light components gets the ambient light and
- * the sun, a World without an Environment map the studio room at `studio`; every asset thumbnail and preview
- * lights with the same. Intensities are Babylon's (linear, no tone mapping).
- */
-export const DEFAULT_RIG = {
-  /** A soft ambient light, the same from every direction (a hemispheric light with a white ground colour). */
-  ambient: 0.35,
-  /** A white sun from above and in front (`DEFAULT_SUN`). */
-  sun: 1,
-  /** The studio room's reflections and image-based light (`studioCube.ts`). */
-  studio: 0.4,
-} as const;
-
-/** The default sun's direction: where its light goes (world space, from above and in front). */
-const DEFAULT_SUN = new Vector3(-4, -10, 6).normalize();
-
-/** Toward the default sun (unit, world space): the main light shader graphs read when no directional light lights the scene. */
-export const DEFAULT_SUN_TOWARD: readonly [number, number, number] = [-DEFAULT_SUN.x, -DEFAULT_SUN.y, -DEFAULT_SUN.z];
-
-/**
- * @internal The default rig's lights in `scene` (ADR 0277): the ambient light and the sun, named `<prefix>.ambient`
- * and `<prefix>.sun`. A World's rig turns them off while it has Lights; previews keep them.
- */
-export function addDefaultLights(scene: Scene, prefix: string): { ambient: HemisphericLight; sun: DirectionalLight } {
-  const ambient = new HemisphericLight(`${prefix}.ambient`, new Vector3(0, 1, 0), scene);
-  ambient.intensity = DEFAULT_RIG.ambient;
-  ambient.groundColor = new Color3(1, 1, 1); // an ambient light: the same from every direction
-  ambient.specular = Color3.Black();
-  const sun = new DirectionalLight(`${prefix}.sun`, DEFAULT_SUN.clone(), scene);
-  sun.intensity = DEFAULT_RIG.sun;
-  return { ambient, sun };
-}
-
-/**
- * @internal Light `scene` with a ready studio room at the default rig's intensity (ADR 0277). Only a ready
- * texture: prefiltering swaps a cube's GPU texture when it finishes, and a material that bound the first one
- * on WebGPU would keep drawing with it once it's destroyed.
- */
-export function useDefaultStudio(scene: Scene, studio: BaseTexture): void {
-  scene.environmentTexture = studio;
-  scene.environmentIntensity = DEFAULT_RIG.studio;
-}
+import { onceWarner } from "../../core/onceWarnings";
 
 /** Scratch vector for `fitShadowArea`. */
 const tmpBack = new Vector3();
-import { createStudioTexture } from "./studioCube";
-import { cubemapReady, loadCubemap } from "./sky/cubemaps";
-import { normalizeAssetPath } from "../../scene/assetPath";
-import { onceWarner } from "../../core/onceWarnings";
 
 interface LightEntry {
   light: BabylonLight;
@@ -146,31 +90,6 @@ export function reclusterForNextCamera(scene: Scene): void {
  */
 const MAX_KEPT_LIGHTS = 8;
 
-interface EnvMap {
-  path: string;
-  texture: BaseTexture | null;
-  /** A copy drawn as the sky (skybox coordinates). */
-  sky: BaseTexture | null;
-  /** Loading it failed: there's nothing to wait for. */
-  failed: boolean;
-}
-
-/**
- * How an environment map is read, by file name; null for unsupported files. Equirectangular images
- * (ADR 0053), prefiltered `.env`/`.dds` cubes and six-image `*.cubemap.json` assets (ADR 0113), and
- * procedural `*.sky.json` skies (ADR 0112, drawn and baked by `sky/BabylonSky.ts`).
- */
-export function environmentKind(path: string): "hdr" | "exr" | "ldr" | "cube" | "faces" | "sky" | null {
-  const p = path.split(/[?#]/)[0]!.toLowerCase();
-  if (p.endsWith(".hdr")) return "hdr";
-  if (p.endsWith(".exr")) return "exr";
-  if (/\.(png|jpe?g)$/.test(p)) return "ldr";
-  if (/\.(env|dds)$/.test(p)) return "cube";
-  if (p.endsWith(".cubemap.json")) return "faces";
-  if (p.endsWith(".sky.json")) return "sky";
-  return null;
-}
-
 /**
  * @internal A light's `shadowEnabled`: true only while it has a shadow map this frame. Babylon's
  * frame graph object renderer sets every shadow-capable light's flag to "has a shadow map in this
@@ -181,9 +100,6 @@ export function environmentKind(path: string): "hdr" | "exr" | "ldr" | "cube" | 
 export function setShadowEnabled(light: BabylonLight, casts: boolean): void {
   if (light.shadowEnabled !== casts) light.shadowEnabled = casts;
 }
-
-/** The size of the prefiltered cube made from an environment map (per face). */
-export const ENV_SIZE = 256;
 
 /** @internal A sun the sky drives the main directional light with (ADR 0114): a unit direction toward it, linear colour, intensity. */
 export interface SunContribution {
@@ -243,13 +159,9 @@ export class BabylonLighting implements LightingContributions {
   /** Clustered lights whose Light went away: dark, near zero range, for the next Light of their type. */
   private readonly clusterParked: LightEntry[] = [];
   private readonly defaults: BabylonLight[];
-  private envMap: EnvMap | null = null;
-  private studio: HDRCubeTexture | null = null;
-  /** The studio room is someone else's (`LightingOptions.studio`): never made or disposed here. */
-  private studioShared = false;
-  private skybox: Mesh | null = null;
-  private skyMaterial: PBRMaterial | null = null;
   private readonly warnOnce = onceWarner({ prefix: "[myco] " });
+  /** The World's environment map, studio room and skybox, resolved after the lights (ADR 0589). */
+  private readonly environment: BabylonEnvironment;
   /** Whether the last sync asked for cascaded shadows (the lighting diagnostics). */
   private cascading = false;
   /** How many lights the last sync gave cascades (ADR 0110; the lighting diagnostics). */
@@ -273,10 +185,7 @@ export class BabylonLighting implements LightingContributions {
     private readonly scene: Scene,
     options: LightingOptions = {},
   ) {
-    if (options.studio !== undefined) {
-      this.studioShared = true;
-      this.studio = options.studio;
-    }
+    this.environment = new BabylonEnvironment(scene, this.warnOnce, options.studio);
     // The light a World without Lights gets: the default rig's (ADR 0277).
     const { ambient, sun } = addDefaultLights(scene, "myco.default");
     this.defaults = [ambient, sun];
@@ -303,7 +212,7 @@ export class BabylonLighting implements LightingContributions {
     pending.sun = pending.skyEnvironment = null;
     pending.skyFog = 0;
     this.requests = this.syncLights(world, camera);
-    this.syncEnvironment(world, far);
+    this.environment.sync(world, { far, skyEnvironment: resolved.skyEnvironment, skyFog: resolved.skyFog });
   }
 
   /** The shadow maps the last `sync` asked for: one per enabled shadow-casting light. */
@@ -556,7 +465,12 @@ export class BabylonLighting implements LightingContributions {
     // Set in place, then handed back so lights that react to a new position or direction (spot) do.
     const shadowLight = light as BabylonLight & IShadowLight;
     shadowLight.position = shadowLight.position.set(m[o + 12], m[o + 13], m[o + 14]);
-    if (light instanceof DirectionalLight || light instanceof SpotLight) light.direction = light.direction.set(m[o + 8], m[o + 9], m[o + 10]).normalize(); // +Z, where cameras look too
+    if (light instanceof DirectionalLight || light instanceof SpotLight) {
+      // +Z, where cameras look too. A node scaled to nothing along it has no direction: the light keeps its last one
+      // (a zero direction gave NaN shading and a NaN shadow camera).
+      const x = m[o + 8], y = m[o + 9], z = m[o + 10], len = Math.hypot(x, y, z);
+      if (len > 1e-12 && Number.isFinite(len)) light.direction = light.direction.set(x / len, y / len, z / len);
+    }
     if (light instanceof SpotLight) {
       light.range = lightRange(l.range);
       const angle = (Math.min(Math.max(l.spotAngle, 1), 179) * Math.PI) / 180;
@@ -581,144 +495,19 @@ export class BabylonLighting implements LightingContributions {
     light.shadowMaxZ = half * 4;
   }
 
-  // --- Environment (ADR 0053) -------------------------------------------------------------------
-
-  /**
-   * The World's first active Environment sets lighting and sky: its map (loaded and prefiltered on
-   * demand), intensities, blur and rotation. Without one, the studio room lights lit materials at the
-   * default rig's intensity (`DEFAULT_RIG.studio`) and there's no sky. `far` is the view camera's far plane, which the sky box fits inside.
-   */
-  private syncEnvironment(world: World, far: number): void {
-    const env = worldEnvironment(world);
-    let path = env ? normalizeAssetPath(env.map) : "";
-    const procedural = environmentKind(path) === "sky";
-    if (procedural) path = ""; // drawn and baked by the sky (ADR 0112); its bake is contributed (`skyEnvironment`)
-    if (path !== (this.envMap?.path ?? "")) this.loadEnvironmentMap(path);
-    const map = procedural ? this.resolved.skyEnvironment : this.envMap?.texture && cubemapReady(this.envMap.texture) ? this.envMap.texture : null;
-    if (!this.studioShared) this.studio ??= createStudioTexture(this.scene);
-    // Negated: Babylon's right-handed lookups mirrored z after the turn, and the World is now mirrored instead (ADR 0164).
-    const turn = env ? (-env.rotation * Math.PI) / 180 : 0;
-    // Only a ready texture goes to the scene: prefiltering swaps a cube's GPU texture when it finishes,
-    // and materials that bound the first one on WebGPU would keep drawing with it once destroyed.
-    const lighting = map ?? (this.studio?.isReady() ? this.studio : null);
-    if (lighting && "rotationY" in lighting) (lighting as { rotationY: number }).rotationY = turn;
-    if (this.scene.environmentTexture !== lighting) this.scene.environmentTexture = lighting;
-    this.scene.environmentIntensity = env ? Math.max(0, env.intensity) * (map ? 1 : DEFAULT_RIG.studio) : DEFAULT_RIG.studio;
-
-    if (procedural) {
-      this.skybox?.setEnabled(false);
-      return;
-    }
-    // The sky's copy is made once the map is ready (after prefiltering), for the same reason.
-    if (map && !this.envMap!.sky) {
-      const copy = map.clone();
-      if (copy) copy.coordinatesMode = Texture.SKYBOX_MODE;
-      this.envMap!.sky = copy;
-    }
-    const skyFog = this.resolved.skyFog;
-    const sky = env?.skybox && map && skyFog < 1 ? this.envMap!.sky : null;
-    if (!sky) {
-      this.skybox?.setEnabled(false);
-      return;
-    }
-    if (!this.skybox) {
-      this.skybox = CreateBox("myco.skybox", { size: 1 }, this.scene);
-      this.skybox.isPickable = false;
-      // One box serves every camera: `fit` centres and sizes it for each camera just before it draws
-      // (not `infiniteDistance`, whose matrix followed whichever camera computed it last, nor a size from
-      // the first camera's far plane, which put the sky past the editor's camera preview inset's far
-      // plane, drawing it black). Culling is skipped: each camera's cull task ran before its `fit`.
-      this.skybox.alwaysSelectAsActiveMesh = true;
-      this.skyMaterial = new PBRMaterial("myco.skybox", this.scene);
-      this.skyMaterial.backFaceCulling = false;
-      this.skyMaterial.disableLighting = true;
-      this.skybox.material = this.skyMaterial;
-    }
-    const mat = this.skyMaterial!;
-    this.skybox.setEnabled(true);
-    this.skybox.scaling.setAll(Math.max(1, far) * 1.1); // until `fit` sizes it per camera
-    if (mat.reflectionTexture !== sky) mat.reflectionTexture = sky;
-    if ("rotationY" in sky) (sky as { rotationY: number }).rotationY = turn;
-    mat.microSurface = 1 - Math.min(1, Math.max(0, env!.skyboxBlur));
-    mat.environmentIntensity = Math.max(0, env!.skyboxIntensity) * (1 - skyFog);
-  }
-
   /** Centre and size the skybox for the camera about to draw: its corners stay inside the far plane. */
   fit(camera: TargetCamera): void {
-    const box = this.skybox;
-    if (!box?.isEnabled()) return;
-    const far = camera.maxZ > 0 ? camera.maxZ : 10000; // 0 is Babylon's infinite far plane
-    camera.getViewMatrix(); // refreshes globalPosition (cached when the camera hasn't moved)
-    box.position.copyFrom(camera.globalPosition);
-    box.scaling.setAll(Math.max(1, far) * 1.1);
-    box.computeWorldMatrix(true);
+    this.environment.fit(camera);
   }
 
-  private loadEnvironmentMap(path: string): void {
-    this.envMap?.texture?.dispose();
-    this.envMap?.sky?.dispose();
-    if (!path) {
-      this.envMap = null;
-      return;
-    }
-    const entry: EnvMap = { path, texture: null, sky: null, failed: false };
-    this.envMap = entry;
-    // Presence, not a URL: a six-image `*.cubemap.json` is a JSON asset, which has none (its faces do).
-    if (!Assets.has(path)) {
-      this.warnOnce(`env|${path}`, `environment map "${path}" isn't in the project; using the built-in environment.`);
-      return;
-    }
-    const kind = environmentKind(path);
-    if (!kind) {
-      this.warnOnce(`env|${path}`, `environment map "${path}" isn't an .hdr, .exr, .png, .jpg, .env, .dds, .cubemap.json or .sky.json file; using the built-in environment.`);
-      return;
-    }
-    const failed = (message?: string) => {
-      entry.failed = true;
-      console.error(`[myco] failed to load environment map "${path}": ${message ?? "unknown error"}`);
-    };
-    if (kind === "cube" || kind === "faces") {
-      try {
-        entry.texture = loadCubemap(path, kind, this.scene, failed);
-      } catch (err) {
-        failed((err as Error).message);
-      }
-      return;
-    }
-    let url: string;
-    try {
-      url = Assets.url(path);
-    } catch (err) {
-      failed((err as Error).message);
-      return;
-    }
-    entry.texture =
-      kind === "hdr"
-        ? new HDRCubeTexture(url, this.scene, ENV_SIZE, false, true, false, true, null, failed)
-        : kind === "exr"
-          ? new EXRCubeTexture(url, this.scene, ENV_SIZE, false, true, false, true, null, failed)
-          : new EquiRectangularCubeTexture(url, this.scene, ENV_SIZE, false, true, null, failed);
-  }
-
-  /**
-   * Whether the Environment's map has loaded and lights the scene, as of the last sync (ADR 0189). True
-   * when there's nothing to wait for: no map, a procedural sky's (the sky feature waits for its bake), or
-   * one that isn't in the project or failed to load.
-   */
+  /** Whether the Environment's map has loaded and lights the scene, as of the last sync (ADR 0189; `BabylonEnvironment.settled`). */
   settled(): boolean {
-    const map = this.envMap;
-    return !map?.texture || map.failed || this.scene.environmentTexture === map.texture;
+    return this.environment.settled();
   }
 
   /** Whether cascaded shadows are on, and the environment map's state (the lighting diagnostics). */
   state(): { cascades: boolean; cascadedLights: number; environment: string; environmentLoaded: boolean; skybox: boolean } {
-    return {
-      cascades: this.cascading,
-      cascadedLights: this.cascadedCount,
-      environment: this.envMap?.path ?? "",
-      environmentLoaded: !!this.envMap?.texture && cubemapReady(this.envMap.texture),
-      skybox: !!this.skybox?.isEnabled(),
-    };
+    return { cascades: this.cascading, cascadedLights: this.cascadedCount, ...this.environment.state() };
   }
 
   /**
@@ -758,16 +547,7 @@ export class BabylonLighting implements LightingContributions {
     this.cluster?.dispose();
     this.cluster = null;
     for (const d of this.defaults) d.dispose();
-    this.envMap?.texture?.dispose();
-    this.envMap?.sky?.dispose();
-    this.envMap = null;
-    if (this.scene.environmentTexture === this.studio) this.scene.environmentTexture = null;
-    if (!this.studioShared) this.studio?.dispose();
-    this.studio = null;
-    this.skybox?.dispose();
-    this.skybox = null;
-    this.skyMaterial?.dispose();
-    this.skyMaterial = null;
+    this.environment.dispose();
     this.requests = [];
     this.pending.sun = this.pending.skyEnvironment = this.resolved.sun = this.resolved.skyEnvironment = null;
   }

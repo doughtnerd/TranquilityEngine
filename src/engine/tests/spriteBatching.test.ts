@@ -235,6 +235,23 @@ describe("the sprite feature (ADR 0108, 0130)", () => {
     f.dispose();
   });
 
+  it("draws a batched sprite where it is when it is shown again without having moved", () => {
+    const f = make();
+    sprite("a", 0);
+    const b = sprite("b", 2);
+    f.sync(world, ctx);
+    b.enabled = false;
+    f.sync(world, ctx);
+    b.enabled = true;
+    f.sync(world, ctx);
+    const [batch] = batches(scene);
+    expect(batch!.thinInstanceCount).toBe(2);
+    // b's instance has its world matrix (x = 2, unit scale), not the zeros of a fresh one.
+    const matrices = [0, 1].map((i) => instance(batch!, "matrix", i, 16));
+    expect(matrices.map((m) => [m[0], m[12], m[15]])).toContainEqual([1, 2, 1]);
+    f.dispose();
+  });
+
   it("leaves sprites another feature claims to it (ADR 0371: skinned slices), in the same frame", () => {
     const f = make();
     sprite("a", 0);

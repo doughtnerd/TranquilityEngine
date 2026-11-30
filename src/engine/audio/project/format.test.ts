@@ -106,6 +106,30 @@ describe("parseAudioProject", () => {
     expect(problems).toHaveLength(4);
   });
 
+  it("drops the send that closes a feedback loop, through returns and parents (ADR 0594)", () => {
+    const { project, problems } = parseAudioProject({
+      format: AUDIO_PROJECT_FORMAT,
+      buses: [
+        { name: "Master" },
+        { name: "SFX", parent: "Master", sends: [{ to: "Rev", levelDb: -6 }] },
+        { name: "Steps", parent: "SFX" },
+        { name: "Music", parent: "Master", sends: [{ to: "Echo", levelDb: 0 }, { to: "Rev", levelDb: -3 }] },
+        { name: "UI", parent: "Master", sends: [{ to: "Echo", levelDb: 0 }] },
+      ],
+      // Rev outputs under SFX, which sends to Rev; Echo outputs to SFX too, but nothing under SFX sends to Echo.
+      returns: [{ name: "Rev", output: "Steps" }, { name: "Echo", output: "SFX" }],
+    });
+    expect(problems).toEqual([`buses "SFX".sends: the send to "Rev" makes a feedback loop (SFX → Rev → Steps → SFX); dropped.`]);
+    expect(project.buses.map((b) => b.sends.map((s) => s.to))).toEqual([[], [], [], ["Echo", "Rev"], ["Echo"]]);
+    const multi = parseAudioProject({
+      format: AUDIO_PROJECT_FORMAT,
+      buses: [{ name: "Master" }, { name: "A", parent: "Master", sends: [{ to: "RA", levelDb: 0 }] }, { name: "B", parent: "Master", sends: [{ to: "RB", levelDb: 0 }] }],
+      returns: [{ name: "RA", output: "B" }, { name: "RB", output: "A" }],
+    });
+    expect(multi.problems).toEqual([`buses "B".sends: the send to "RB" makes a feedback loop (A → RA → B → RB → A); dropped.`]);
+    expect(multi.project.buses[1].sends).toEqual([{ to: "RA", levelDb: 0 }]);
+  });
+
   it("sends only to returns, never from Master, once per return", () => {
     const { project, problems } = parseAudioProject({
       format: AUDIO_PROJECT_FORMAT,

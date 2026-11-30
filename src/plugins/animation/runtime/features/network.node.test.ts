@@ -451,6 +451,38 @@ describe("server to client replication (interpolated ghosts)", { timeout: 60_000
     expect(g.state().time).toBeGreaterThan(1.5);
   });
 
+  it("a ghost Animator re-enabled on the client takes the replicated state again (its new instance starts from the graph's defaults)", async () => {
+    const { engine, server, p1 } = await start();
+    const heroNode = World._runIn(server, () => GameObject.instantiate("prefabs/anim-hero.json"));
+    let ghost: Animator | null = null;
+    await until(engine, () => (ghost = animatorIn(p1, "Hero")) !== null && pose(p1, ghost.node) !== null, "the ghost's pose");
+    const g = ghost!;
+    World._runIn(server, () => heroNode.getBehavior(Animator)!.set("moving", true));
+    step(engine, 60);
+    expect(g.state().name).toBe("Locomotion");
+
+    // Disabled and enabled again: a new core instance, whose machine starts in Idle with `moving` false.
+    World._runIn(p1, () => (g.enabled = false));
+    step(engine, 2);
+    World._runIn(p1, () => (g.enabled = true));
+    await until(engine, () => g.state().name !== "", "the ghost's new instance");
+    const changes: string[] = [];
+    World._runIn(p1, () =>
+      GameObject.create("Watcher").addBehavior(
+        class extends GameBehavior {
+          lateUpdate(): void {
+            for (const c of AnimatorStateChanges.read()) if (c.animator === g) changes.push(`${c.from}>${c.to}`);
+          }
+        },
+      ),
+    );
+    step(engine, 90);
+    // The replicated `moving` is set on the new instance, so its machine goes to Locomotion by itself and stays there
+    // (without it, the machine would fall back to Idle after every reconciling jump).
+    expect(g.state().name).toBe("Locomotion");
+    expect(changes.filter((c) => c === "Locomotion>Idle")).toEqual([]);
+  });
+
   it("servers evaluate only what gameplay reads: no pose without a BoneAttachment, the graph still runs", async () => {
     const { engine, server } = await start();
     const heroNode = World._runIn(server, () => GameObject.instantiate("prefabs/anim-hero.json"));

@@ -230,7 +230,7 @@ describe("sky uniforms and cubemaps", async () => {
   const { packSkyUniforms } = await import("../render/babylon/sky/skyUniforms");
   const { SKY_UNIFORMS } = await import("../render/babylon/sky/skyShader");
   const { parseCubemap, formatCubemap } = await import("../sky/cubemapFormat");
-  const { environmentKind } = await import("../render/babylon/lighting");
+  const { environmentKind } = await import("../render/babylon/environmentRig");
   const at = (u: Float32Array, name: string) => Array.from(u.slice(SKY_UNIFORMS.indexOf(name as never) * 4, SKY_UNIFORMS.indexOf(name as never) * 4 + 4));
   const frame = (over = {}) => ({ settings: defaultSky(), time: 12, seconds: 0, rotation: 0, intensity: 1, fog: null, baking: false, moonTexture: false, milkyWayTexture: false, ...over });
 

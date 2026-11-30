@@ -1,7 +1,7 @@
 // Persisted preferences follow another window's writes to the same key (the desktop editor's Projects window and
 // editor window share one storage, ADR 0059), so a theme chosen in one shows in the other.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { persisted } from "./preferences";
+import { oneOf, persisted, textOrNull } from "./preferences";
 
 class MemoryStorage {
   readonly items = new Map<string, string>();
@@ -54,5 +54,25 @@ describe("persisted preferences", () => {
     otherWindowWrote("myco.test.theme", JSON.stringify("light"));
     otherWindowWrote(null, null); // the storage was cleared
     expect(theme.value).toBe("dark");
+  });
+
+  it("read a stored value of another kind than the default, or one `accept` refuses, as the default", () => {
+    storage.setItem("myco.test.setup", "null");
+    storage.setItem("myco.test.size", JSON.stringify("14"));
+    storage.setItem("myco.test.list", JSON.stringify({ a: 1 }));
+    storage.setItem("myco.test.on", "1");
+    storage.setItem("myco.test.view", JSON.stringify("tiles"));
+    storage.setItem("myco.test.layout", "5");
+    expect(persisted("myco.test.setup", { enabled: false, clients: 2 }).value).toEqual({ enabled: false, clients: 2 });
+    expect(persisted("myco.test.size", 12).value).toBe(12);
+    expect(persisted<string[]>("myco.test.list", []).value).toEqual([]);
+    expect(persisted("myco.test.on", false).value).toBe(false);
+    expect(persisted<string | null>("myco.test.layout", null, textOrNull).value).toBeNull();
+    const view = persisted("myco.test.view", "grid", oneOf("grid", "list"));
+    expect(view.value).toBe("grid");
+    otherWindowWrote("myco.test.view", JSON.stringify("list"));
+    expect(view.value).toBe("list");
+    otherWindowWrote("myco.test.view", JSON.stringify(["list"]));
+    expect(view.value).toBe("grid");
   });
 });

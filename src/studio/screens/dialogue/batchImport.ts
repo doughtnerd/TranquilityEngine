@@ -119,11 +119,12 @@ export function previewBatch(data: DialogueData, files: readonly string[], patte
     const m = matchFile(compiled.re, rel);
     if (!m) return skip("unmatched", splitExtension(rel) ? `doesn't match ${pattern}` : "not an audio file");
     const def = languageOf(data.languages, m.lang ?? options.language);
-    if (!def) return skip("unknownLanguage", `"${m.lang}" isn't a project language`, m);
+    if (!def) return skip("unknownLanguage", `"${m.lang ?? options.language}" isn't a project language`, m);
     const lang = def.code;
     const ext = splitExtension(rel)!.ext;
     let ref: LineRef | null = findLine(data, m.key);
-    if (ref && m.table !== null && tableStem(ref.doc.path) !== m.table) ref = null;
+    // A key another table holds is that line: never a new row (keys are project-unique), nor its file written over as one.
+    if (ref && m.table !== null && tableStem(ref.doc.path) !== m.table) return skip("conflict", `"${m.key}" is a line of ${tableStem(ref.doc.path)}, not ${m.table} (line keys are unique across the project)`, { ...m, lang });
     let status: BatchStatus = "matched";
     let note = "";
     if (!ref) {

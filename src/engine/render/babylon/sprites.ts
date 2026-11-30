@@ -219,6 +219,11 @@ export class BabylonSprites implements BabylonFeature {
       if (entry.look) entry.look.update(request);
       else entry.look = this.host.materials2D.acquire(request);
       const material = entry.look.material;
+      if (!entry.item) {
+        // Shown again (or for the first time): a fresh item has no matrix yet and isn't in the batcher's list.
+        entry.matrix = null;
+        this.spritesDirty = true;
+      }
       const item = (entry.item ??= { material, order, ySorted, matrix: new Float32Array(16), color: [1, 1, 1, 1], uvRect: [0, 0, 1, 1] });
       // The batch's instance colour multiplies the (white) albedo: linear, like the albedo colour.
       tmpColor.set(c.r, c.g, c.b).toLinearSpaceToRef(tmpColor);
