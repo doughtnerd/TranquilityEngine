@@ -75,4 +75,12 @@ describe("parseSelectorQuery", () => {
     expect(parseSelectorQuery(":root .a")[0].root).toBe(false);
     expect(parseSelectorQuery("a + b ~ p")[0].parts.map((p) => p.combinator)).toEqual([null, "+", "~"]);
   });
+
+  it("undoes hex escapes and escaped quotes as CSS does (ADR 0585)", () => {
+    const sel = (s: string) => parseSelectorQuery(s)[0].parts[0].selector;
+    expect(sel("#\\31 23").id).toBe("123");
+    expect(sel(".a\\:b.\\31 0x").classes).toEqual(["a:b", "10x"]);
+    expect(sel(".--x").classes).toEqual(["--x"]);
+    expect(sel('[title="say \\"hi\\""]').attributes).toEqual([{ name: "title", op: "=", value: 'say "hi"' }]);
+  });
 });

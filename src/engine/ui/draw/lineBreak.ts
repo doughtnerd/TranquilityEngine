@@ -7,7 +7,8 @@
  *   ideographs, kana and Hangul syllables and next to them, with the Japanese and Chinese line-start and line-end rules
  *   (kinsoku: no line starts with closing punctuation, small kana or the prolonged sound mark, none ends with an opening
  *   bracket), and between the words of Thai, Lao, Khmer and Myanmar text, which `Intl.Segmenter` finds (word
- *   granularity; without it, those runs break only at spaces).
+ *   granularity; without it, those runs break only at spaces). ADR 0585: after a zero-width space, never beside a word
+ *   joiner, and never before closing punctuation, `!` or `?` even after spaces.
  * - `anywhere` (`break-all`): between any two graphemes.
  *
  * A line that is wider than the width with no place to break overflows, as on the web. Pure; no DOM.
@@ -31,6 +32,16 @@ const NO_START = new Set(
 );
 /** Characters no line ends with (opening brackets and quotes). */
 const NO_END = new Set([..."([{（［｛〔〈《「『【〘〖〝‘“｟«"]);
+/**
+ * ADR 0585: closing brackets, `!`, `?` and the infix separators start no line even after spaces (UAX #14 LB13), so
+ * "Prêt !" never leaves its "!" alone on a line; opening brackets end none even before spaces (LB14).
+ */
+const NO_START_AFTER_SPACE = new Set([...")]}）］｝〕〉》」』】〙〗｠!?,.:;！？，．：；"]);
+const NO_END_BEFORE_SPACE = new Set([..."([{（［｛〔〈《「『【〘〖｟"]);
+/** Zero-width space: a break after it (UAX #14 LB8). */
+const ZWSP = "​";
+/** Word joiner and zero-width no-break space: no break on either side (LB11). */
+const JOINERS = new Set(["⁠", "﻿"]);
 
 /** Ideographs, kana, Hangul, Bopomofo and CJK punctuation and full-width forms: a line may break on either side. */
 const CJK = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Bopomofo}　-〿゠・ー＀-￯]/u;
@@ -109,9 +120,16 @@ export function lineSegments(text: string, mode: LineBreakMode = "normal"): stri
   }
   // Spaces the text starts with stay with its first word: a break there would only make an empty first line.
   let leading = gs[0] === " ";
+  /** The last grapheme before `i` that isn't a space. */
+  let solid = "";
   for (let i = 1; i < gs.length; i++) {
     const prev = gs[i - 1];
     const cur = gs[i];
+    if (prev !== " ") solid = prev;
+    if (JOINERS.has(prev) || JOINERS.has(cur)) {
+      breakBefore[i] = false;
+      continue;
+    }
     if (cur === " ") {
       breakBefore[i] = false; // spaces stay with the piece before them
       continue;
@@ -121,9 +139,10 @@ export function lineSegments(text: string, mode: LineBreakMode = "normal"): stri
       breakBefore[i] = false;
       continue;
     }
-    if (prev === " ") breakBefore[i] = true;
+    if (prev === " " || prev === ZWSP) breakBefore[i] = true;
     else if (CJK.test(prev) || CJK.test(cur)) breakBefore[i] = true;
-    if (breakBefore[i] && prev !== " " && (NO_START.has(firstChar(cur)) || NO_END.has(lastChar(prev)))) breakBefore[i] = false;
+    if (!breakBefore[i] || prev === ZWSP) continue;
+    if (prev === " " ? NO_START_AFTER_SPACE.has(firstChar(cur)) || NO_END_BEFORE_SPACE.has(lastChar(solid || prev)) : NO_START.has(firstChar(cur)) || NO_END.has(lastChar(prev))) breakBefore[i] = false;
   }
   const out: string[] = [];
   let piece = gs[0];
