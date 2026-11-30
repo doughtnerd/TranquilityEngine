@@ -102,6 +102,22 @@ describe("project ops (ADR 0344)", () => {
     expect(applyOpToProject(p, op)).toBe(p);
   });
 
+  it("refuses a send, a return's output or a bus move that closes a feedback loop (ADR 0594)", () => {
+    const p = project(); // SFX sends to Reverb, which outputs to Master
+    const toSfx: ProjectMixOp = { op: "setReturn", name: "Reverb", ret: { name: "Reverb", output: "SFX", volumeDb: -3, mute: false, effects: [] } };
+    expect(projectOpRefusal(p, toSfx)).toMatch(/feedback loop \(SFX → Reverb → SFX\)/);
+    expect(applyOpToProject(p, toSfx)).toBe(p);
+    const renamed: ProjectMixOp = { op: "setReturn", name: "Room", from: "Reverb", ret: { name: "Room", output: "SFX", volumeDb: -3, mute: false, effects: [] } };
+    expect(projectOpRefusal(p, renamed)).toMatch(/feedback loop/);
+    const toMusic = applyOpToProject(p, { op: "setReturn", name: "Reverb", ret: { name: "Reverb", output: "Music", volumeDb: -3, mute: false, effects: [] } });
+    expect(toMusic.returns[0]!.output).toBe("Music");
+    expect(projectOpRefusal(toMusic, { op: "setSend", bus: "Music", to: "Reverb", levelDb: -6 })).toMatch(/feedback loop \(Music → Reverb → Music\)/);
+    expect(projectOpRefusal(toMusic, { op: "setSend", bus: "Music", to: "Reverb", levelDb: null })).toBeNull();
+    // The old section's moveBus (returns are buses there): Music under SFX would feed Reverb back into Music.
+    expect(opRefusal(coreSectionOf(toMusic), { op: "moveBus", bus: "Music", parent: "SFX" })).toMatch(/feedback loop/);
+    expect(opRefusal(coreSectionOf(p), { op: "moveBus", bus: "Music", parent: "SFX" })).toBeNull();
+  });
+
   it("diffProjectMix: the old ops for the bus tree and levels, then the project ops; applied in order they reach `after`", () => {
     const before = project();
     let after = applyOpToProject(before, { op: "setReturn", name: "Hall", ret: { name: "Hall", output: "Master", volumeDb: -6, mute: false, effects: [] } });

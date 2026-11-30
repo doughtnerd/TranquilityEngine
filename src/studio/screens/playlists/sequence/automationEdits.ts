@@ -313,9 +313,11 @@ export function writeAutomation(s: SequenceSettings, o: AutomationOwner, target:
   const before = old.filter((k) => k[0] < t0 - 1e-9);
   const after = old.filter((k) => k[0] > t1 + 1e-9);
   const keys: CurveKey[] = [...before];
-  if (old.length && before.length && !after.length && t0 > before[before.length - 1]![0] + WRITE_INTERVAL) keys.push([tidy(t0 - 1e-3), evalCurve(old, t0)]);
+  // Hold keys just outside the range, each only where it fits before the next old key (keys stay sorted).
+  const h0 = tidy(t0 - 1e-3), h1 = tidy(t1 + 1e-3);
+  if (before.length && h0 > before[before.length - 1]![0]) keys.push([h0, evalCurve(old, h0)]);
   keys.push(...thin);
-  if (old.length && after.length) keys.push([tidy(t1 + 1e-3), evalCurve(old, t1 + 1e-3)]);
+  if (after.length && h1 < after[0]![0]) keys.push([h1, evalCurve(old, h1)]);
   keys.push(...after);
   const curve = keys.slice(0, MAX_KEYS);
   if (existing) {

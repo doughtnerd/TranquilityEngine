@@ -23,6 +23,7 @@ import { clampDb } from "./project/gain";
 import type { AudioProject, Return, Snapshot, Vca } from "./project/types";
 import { parseOcclusionCurves, sameOcclusionCurves, type OcclusionCurves } from "./occlusionCurves";
 import { deepEqual } from "../core/deepEqual";
+import { projectRoutes, routeLoop, routeLoopText, type RouteNode } from "./project/sendLoops";
 
 export type ProjectMixOp =
   | { op: "setMute"; name: string; value: boolean }
@@ -48,6 +49,12 @@ const ownerOf = (p: AudioProject, name: string) => busOf(p, name) ?? returnOf(p,
 /** Every name in the project's one namespace (buses, returns, VCAs), but `except`. */
 const takenNames = (p: AudioProject, except?: string) => new Set([...p.buses, ...p.returns, ...p.vcas].map((x) => x.name).filter((n) => n !== except));
 
+/** ADR 0594: a refusal sentence when `routes` hold a feedback loop, else null. */
+function loopRefusal(routes: readonly RouteNode[]): string | null {
+  const loop = routeLoop(routes);
+  return loop ? `A send can't feed back into its own bus: ${routeLoopText(loop)}.` : null;
+}
+
 /** Why `op` can't apply to `project`, or null when it applies (it may still change nothing). */
 export function projectOpRefusal(p: AudioProject, op: ProjectMixOp): string | null {
   switch (op.op) {
@@ -63,14 +70,18 @@ export function projectOpRefusal(p: AudioProject, op: ProjectMixOp): string | nu
       if (!returnOf(p, old) && p.returns.length >= MIX_LIMITS.returns) return `At most ${MIX_LIMITS.returns} returns.`;
       if (!busOf(p, op.ret.output)) return `A return's output must be a bus; there is no bus named "${op.ret.output}".`;
       if (!finite(op.ret.volumeDb)) return "A return's level must be a number of dB.";
-      return null;
+      const output = op.ret.output;
+      return loopRefusal(projectRoutes(p).map((n) => (n.name === old && returnOf(p, old) ? { name: old, parent: output } : n)));
     }
     case "setSend": {
       const bus = busOf(p, op.bus);
       if (!bus) return `No bus named "${op.bus}".`;
       if (bus.parent === null) return `${op.bus} is the master bus and can't send.`;
       if (!returnOf(p, op.to)) return `No return named "${op.to}".`;
-      return op.levelDb === null || finite(op.levelDb) ? null : "A send level must be a number of dB or unset.";
+      if (op.levelDb === null) return null;
+      if (!finite(op.levelDb)) return "A send level must be a number of dB or unset.";
+      const to = op.to;
+      return loopRefusal(projectRoutes(p).map((n) => (n.name === op.bus ? { ...n, sends: [...(n.sends ?? []), { to }] } : n)));
     }
     case "setVca": {
       const old = op.from ?? op.name;
