@@ -556,7 +556,12 @@ export class BabylonLighting implements LightingContributions {
     // Set in place, then handed back so lights that react to a new position or direction (spot) do.
     const shadowLight = light as BabylonLight & IShadowLight;
     shadowLight.position = shadowLight.position.set(m[o + 12], m[o + 13], m[o + 14]);
-    if (light instanceof DirectionalLight || light instanceof SpotLight) light.direction = light.direction.set(m[o + 8], m[o + 9], m[o + 10]).normalize(); // +Z, where cameras look too
+    if (light instanceof DirectionalLight || light instanceof SpotLight) {
+      // +Z, where cameras look too. A node scaled to nothing along it has no direction: the light keeps its last one
+      // (a zero direction gave NaN shading and a NaN shadow camera).
+      const x = m[o + 8], y = m[o + 9], z = m[o + 10], len = Math.hypot(x, y, z);
+      if (len > 1e-12 && Number.isFinite(len)) light.direction = light.direction.set(x / len, y / len, z / len);
+    }
     if (light instanceof SpotLight) {
       light.range = lightRange(l.range);
       const angle = (Math.min(Math.max(l.spotAngle, 1), 179) * Math.PI) / 180;
