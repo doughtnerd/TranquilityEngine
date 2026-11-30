@@ -1,12 +1,12 @@
 /**
  * An imported skeleton as a `myco.skel@1` file (ADR 0370, 0371), the layout `native/anim/crates/anim-format/src/
- * skeleton.rs` documents and its writer produces: the shared container (32-byte header, 16-byte section entries,
- * sections aligned to 16), then `STRINGS` (the bone names, then the skeleton's name), `INFO` and `BONES`. Roles,
+ * skeleton.rs` documents and its writer produces: the shared container and string table (`../binaryWriter.ts`), then `STRINGS` (the bone names, then the skeleton's name), `INFO` and `BONES`. Roles,
  * joint ranges and mirror maps are the compile's (T19) to add; the import writes this file to ask the core for a bone
  * map (`guess_bone_map`), which reads names, parents and the rest pose.
  *
  * Pure. Internal: not public API.
  */
+import { encodeStringTable, writeContainer } from "../binaryWriter";
 import type { ImportedSkeleton } from "./skeleton";
 
 const MAGIC = "MYCOSKEL";
@@ -14,24 +14,6 @@ const VERSION = 1;
 const NONE = 0xffffffff;
 const NO_PARENT = 0xffff;
 const SECTION = { STRINGS: 1, INFO: 2, BONES: 3 } as const;
-
-const align = (n: number, a: number) => Math.ceil(n / a) * a;
-
-/** The string table's bytes (end offsets, then the UTF-8 characters, zero-padded to 4). */
-function stringTable(strings: readonly string[]): Uint8Array {
-  const encoded = strings.map((s) => new TextEncoder().encode(s));
-  const chars = encoded.reduce((n, e) => n + e.length, 0);
-  const out = new Uint8Array(align(4 * (strings.length + 1) + chars, 4));
-  const view = new DataView(out.buffer);
-  let end = 0;
-  const base = 4 * (strings.length + 1);
-  encoded.forEach((e, i) => {
-    out.set(e, base + end);
-    end += e.length;
-    view.setUint32(4 * (i + 1), end, true);
-  });
-  return out;
-}
 
 /** @internal The skeleton as `myco.skel@1` bytes, named `name` (or nameless). */
 export function encodeSkeleton(skeleton: ImportedSkeleton, name = ""): Uint8Array {
@@ -53,32 +35,9 @@ export function encodeSkeleton(skeleton: ImportedSkeleton, name = ""): Uint8Arra
     const f = [...b.rest.position, ...b.rest.rotation, ...b.rest.scale, ...skeleton.inverseBinds.subarray(i * 12, i * 12 + 12)];
     f.forEach((v, k) => bv.setFloat32(at + 8 + k * 4, v, true));
   });
-  const sections: { kind: number; count: number; bytes: Uint8Array }[] = [
-    { kind: SECTION.STRINGS, count: strings.length, bytes: stringTable(strings) },
-    { kind: SECTION.INFO, count: 1, bytes: info },
-    { kind: SECTION.BONES, count: bones.length, bytes: records },
-  ];
-  let at = align(32 + 16 * sections.length, 16);
-  const placed = sections.map((s) => {
-    const offset = at;
-    at = align(offset + s.bytes.length, 16);
-    return { ...s, offset };
-  });
-  const length = placed[placed.length - 1].offset + placed[placed.length - 1].bytes.length;
-  const out = new Uint8Array(length);
-  const view = new DataView(out.buffer);
-  out.set(new TextEncoder().encode(MAGIC), 0);
-  view.setUint32(8, VERSION, true);
-  view.setUint32(12, 0, true);
-  view.setUint32(16, length, true);
-  view.setUint32(20, placed.length, true);
-  placed.forEach((s, i) => {
-    const e = 32 + i * 16;
-    view.setUint32(e, s.kind, true);
-    view.setUint32(e + 4, s.offset, true);
-    view.setUint32(e + 8, s.bytes.length, true);
-    view.setUint32(e + 12, s.count, true);
-    out.set(s.bytes, s.offset);
-  });
-  return out;
+  return writeContainer(MAGIC, VERSION, 0, [
+    { kind: SECTION.STRINGS, count: strings.length, data: encodeStringTable(strings) },
+    { kind: SECTION.INFO, count: 1, data: info },
+    { kind: SECTION.BONES, count: bones.length, data: records },
+  ]);
 }
