@@ -177,10 +177,13 @@ export function chunkOrder(bundle: PackageBundle): string[] {
   return order;
 }
 
-/** A cache key for bundling `specifiers`: they and the installed packages (npm's lock in node_modules, else package.json). */
+/**
+ * A cache key for bundling `specifiers`: the project (`source.id`, so two projects with the same lock never share a
+ * bundle), the mode, the specifiers and the installed packages (npm's lock in node_modules, else package.json).
+ */
 export async function packagesKey(specifiers: readonly string[], source: PackageSource): Promise<string> {
   const lock = (await source.files.read("node_modules/.package-lock.json").catch(() => null)) ?? (await source.files.read("package.json").catch(() => null)) ?? "";
-  return `${source.mode}\n${[...new Set(specifiers)].sort().join("\n")}\n${lock}`;
+  return `${source.id ?? ""}\n${source.mode}\n${[...new Set(specifiers)].sort().join("\n")}\n${lock}`;
 }
 
 // --- Types for the Code panel and the type check ---------------------------------------------------

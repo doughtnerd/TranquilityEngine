@@ -51,14 +51,17 @@ export async function compileScript(path: string, source: string, options: { sou
 
 /**
  * The script a relative specifier in `from` refers to, among `paths`, by the shared relative import
- * rule (`relativeImportCandidates`, ADR 0332). Null if none.
+ * rule (`relativeImportCandidates`, ADR 0332). Null if none, or if the specifier climbs out of the
+ * project folder (`../../x` from `scripts/a.ts`), which holds nothing a script can import.
  */
 export function resolveScript(from: string, specifier: string, paths: ReadonlySet<string>): string | null {
   if (!specifier.startsWith("./") && !specifier.startsWith("../")) return null;
   const parts = from.split("/").slice(0, -1);
   for (const part of specifier.split("/")) {
-    if (part === "..") parts.pop();
-    else if (part !== ".") parts.push(part);
+    if (part === "..") {
+      if (parts.length === 0) return null;
+      parts.pop();
+    } else if (part !== ".") parts.push(part);
   }
   return relativeImportCandidates(parts.join("/")).find((c) => paths.has(c)) ?? null;
 }

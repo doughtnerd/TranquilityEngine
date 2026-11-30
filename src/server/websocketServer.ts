@@ -122,7 +122,7 @@ function openServer(host: string | undefined, port: number): SharedServer {
   shared.ready.then(
     (info) => {
       shared.info = info;
-      if (port === 0) {
+      if (port === 0 && shared.routes.size > 0) {
         const real = serverKey(host, info.port);
         shared.keys.add(real);
         servers.set(real, shared);
@@ -150,8 +150,15 @@ function openServer(host: string | undefined, port: number): SharedServer {
 function releaseServer(shared: SharedServer): void {
   if (shared.routes.size > 0) return;
   for (const k of shared.keys) if (servers.get(k) === shared) servers.delete(k);
-  shared.http.close();
-  shared.http.closeAllConnections?.();
+  const close = () => {
+    shared.http.close();
+    shared.http.closeAllConnections?.();
+  };
+  // Still binding (a named host is looked up first): closing now cancels the bind, so neither "listening" nor "error"
+  // comes and the `listen` waiting on `ready` never settles (on Node versions that bind anyway, the port stays held by
+  // a server nobody owns). Close it once it has bound instead.
+  if (shared.info) close();
+  else shared.ready.then(close, () => {});
 }
 
 /** A WebSocket transport that can listen (Node only) as well as connect. */
