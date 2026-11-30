@@ -5,10 +5,13 @@
  */
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { Assets } from "../../scene/Assets";
-import { authoredSize } from "../../scene/importSettings";
+import { authoredSize, type ImportSettings } from "../../scene/importSettings";
 
-/** The authored `[width, height]` of `texture`, loaded from the asset at `path`. */
-export function authoredTextureSize(path: string, texture: BaseTexture): [number, number] {
+/**
+ * The authored `[width, height]` of `texture`, loaded from the asset at `path`. `settings`: the asset's import settings
+ * when the caller has already looked them up (sprites read them for slices too, every sync), else they're looked up.
+ */
+export function authoredTextureSize(path: string, texture: BaseTexture, settings: ImportSettings = Assets.importSettings(path)): [number, number] {
   const base = texture.getBaseSize();
-  return authoredSize(Assets.importSettings(path), base.width, base.height);
+  return authoredSize(settings, base.width, base.height);
 }

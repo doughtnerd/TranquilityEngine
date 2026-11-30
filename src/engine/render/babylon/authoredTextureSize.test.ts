@@ -17,5 +17,7 @@ describe("authoredTextureSize (ADR 0119, 0559)", () => {
     expect(authoredTextureSize("images/big.png", texture(64, 32))).toEqual([256, 128]);
     expect(authoredTextureSize("asset:images/big.png", texture(64, 32))).toEqual([256, 128]);
     expect(authoredTextureSize("images/plain.png", texture(64, 32))).toEqual([64, 32]);
+    // Settings the caller already looked up are used as they are, not looked up again.
+    expect(authoredTextureSize("images/plain.png", texture(64, 32), Assets.importSettings("images/big.png"))).toEqual([256, 128]);
   });
 });

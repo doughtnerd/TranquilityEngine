@@ -11,6 +11,7 @@ const SLOW_TESTS = [
   "src/**/*Loopback*.test.ts",
   "src/**/*.soak.*",
   "src/engine/tests/piratesSample.test.ts",
+  "src/engine/tests/piratesHudSteadyFrame.test.ts",
 ];
 
 export default defineConfig({
