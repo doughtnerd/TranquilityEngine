@@ -4,17 +4,44 @@
 // followed here through the storage event, so a theme or font chosen in one shows in the other.
 import { effect, signal, type Signal } from "@preact/signals";
 
-/** `raw` parsed, or `fallback` when it's missing or unreadable. */
-function parsed<T>(raw: string | null | undefined, fallback: T): T {
+/**
+ * Whether a stored `value` is the same kind of JSON value as the preference's `fallback`: a string for a string, a
+ * finite number for a number, a boolean, an array, or a (non-array) object; a null fallback takes any value. Edited,
+ * corrupt or old storage that holds another kind (`null` for a setting object, `"14"` for a size) would otherwise
+ * reach code that trusts the type.
+ */
+function sameKind(value: unknown, fallback: unknown): boolean {
+  if (fallback === null) return true;
+  if (Array.isArray(fallback)) return Array.isArray(value);
+  if (typeof fallback === "object") return typeof value === "object" && value !== null && !Array.isArray(value);
+  return typeof value === typeof fallback && (typeof value !== "number" || Number.isFinite(value));
+}
+
+/** `raw` parsed, or `fallback` when it's missing, unreadable, of another kind than `fallback`, or not `accept`ed. */
+function parsed<T>(raw: string | null | undefined, fallback: T, accept?: (value: unknown) => boolean): T {
   if (raw === null || raw === undefined) return fallback;
   try {
-    return JSON.parse(raw) as T;
+    const value: unknown = JSON.parse(raw);
+    return sameKind(value, fallback) && (!accept || accept(value)) ? (value as T) : fallback;
   } catch {
     return fallback;
   }
 }
 
-export function persisted<T>(key: string, fallback: T): Signal<T> {
+/** Accepts one of `values` (a preference that is a choice, such as `"grid" | "list"`). */
+export const oneOf =
+  (...values: readonly unknown[]) =>
+  (value: unknown): boolean =>
+    values.includes(value);
+
+/** Accepts a string or null (a preference whose default is null: "none chosen"). */
+export const textOrNull = (value: unknown): boolean => value === null || typeof value === "string";
+
+/**
+ * A preference remembered in browser storage under `key`. A stored value that isn't the same kind of JSON value as
+ * `fallback` (see `sameKind`), or that `accept` refuses, reads as `fallback`.
+ */
+export function persisted<T>(key: string, fallback: T, accept?: (value: unknown) => boolean): Signal<T> {
   let raw: string | null | undefined;
   try {
     // Fall back to the key under the engine's former name (ADR 0037), so preferences carry over.
@@ -22,7 +49,7 @@ export function persisted<T>(key: string, fallback: T): Signal<T> {
   } catch {
     // unreadable: keep the default
   }
-  const s = signal<T>(parsed(raw, fallback));
+  const s = signal<T>(parsed(raw, fallback, accept));
   // Another window wrote this key (null: it was removed, or the storage cleared). The write back below then
   // stores what is already there, which raises no further event.
   globalThis.addEventListener?.("storage", (e: StorageEvent) => {
@@ -32,7 +59,7 @@ export function persisted<T>(key: string, fallback: T): Signal<T> {
     } catch {
       return;
     }
-    s.value = parsed(e.newValue, fallback);
+    s.value = parsed(e.newValue, fallback, accept);
   });
   effect(() => {
     const value = s.value;
@@ -64,7 +91,7 @@ export const askBeforeClearingReferences = persisted("myco.editor.askBeforeClear
  * Where edit history files go (ADR 0027): the project folder (`.myco/history/`, and `.myco/asset-history/` for asset documents, ADR 0141; the
  * default) or per-user storage outside the project. Read-only projects always use per-user storage.
  */
-export const historyLocation = persisted<"project" | "user">("myco.editor.historyLocation", "project");
+export const historyLocation = persisted<"project" | "user">("myco.editor.historyLocation", "project", oneOf("project", "user"));
 
 /**
  * Prune saved edit history older than this many days when it's loaded and saved (ADR 0116);
@@ -73,10 +100,10 @@ export const historyLocation = persisted<"project" | "user">("myco.editor.histor
 export const historyPruneDays = persisted<number>("myco.editor.historyPruneDays", 0);
 
 /** How the Inspector shows rotations as Euler angles (ADR 0165): radians (the default) or degrees. A field's own `view` option wins. */
-export const rotationAngles = persisted<"radians" | "degrees">("myco.editor.rotationAngles", "radians");
+export const rotationAngles = persisted<"radians" | "degrees">("myco.editor.rotationAngles", "radians", oneOf("radians", "degrees"));
 
 /** How the Assets panel lists files: tiles in a grid, or rows with kind and size. */
-export const assetView = persisted<"grid" | "list">("myco.editor.assetView", "grid");
+export const assetView = persisted<"grid" | "list">("myco.editor.assetView", "grid", oneOf("grid", "list"));
 
 /** Play an audio clip as soon as it's selected in the Assets panel (ADR 0061). Off by default. */
 export const autoPlayAudio = persisted("myco.editor.autoPlayAudio", false);

@@ -168,7 +168,7 @@ export class EditorDebugLink {
     }
     this.listener = listener;
     this.stateSignal.value = { kind: "listening", address };
-    if (this.options.autoPoll !== false) this.timer = setInterval(() => this.poll(), this.options.pollMs ?? 33);
+    this.startTimer(); // a connect or a room offer made while this listened may have started it already
   }
 
   /** Handles what arrived (the timer calls it; tests call it by hand). */

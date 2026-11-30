@@ -130,6 +130,23 @@ describe("the editor's debug link", () => {
     expect(second.state.value).toEqual({ kind: "unavailable", why: expect.stringContaining("Couldn't listen at") });
   });
 
+  it("keeps one poll timer when a connect starts while it is still starting to listen, and stop ends it", async () => {
+    vi.useFakeTimers();
+    try {
+      const link = new EditorDebugLink({ transport: () => createTransport("loopback") });
+      const listening = link.apply({ listen: true, lan: false, port: port++ });
+      const connecting = link.connect({ address: "" }).catch(() => undefined); // its connector polls on the link's timer
+      await listening;
+      await connecting;
+      expect(link.state.value.kind).toBe("listening");
+      expect(vi.getTimerCount()).toBe(1);
+      link.stop();
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("listening again (a preference changed) drops the builds of the old listener", async () => {
     const { link, prefs, connect, pump } = await editorLink();
     const a = connect("A");

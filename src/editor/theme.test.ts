@@ -245,4 +245,21 @@ describe("theme settings", () => {
     m.themePreset.value = "myco-dark";
     expect(m.activeOverrides.value).toEqual({}); // an invalid override is dropped
   });
+
+  it("make an imported theme stored without colours (or with bad ones) usable, from the same kind's built-in", async () => {
+    store.set("myco.editor.theme", '"custom-mine"');
+    store.set("myco.editor.customThemes", JSON.stringify([null, { name: "no id" }, { id: "custom-mine", kind: "light", base: { accent: "#123456", text: "nope" }, danger: 7 }]));
+    const m = await import("./theme");
+    const light = m.PRESETS.find((p) => p.id === "myco-light")!;
+    expect(m.allPresets.value.map((p) => p.id)).toEqual([...m.PRESETS.map((p) => p.id), "custom-mine"]);
+    expect(m.activePreset.value).toMatchObject({ id: "custom-mine", name: "custom-mine", kind: "light", base: { ...light.base, accent: "#123456" }, danger: light.danger });
+    const tokens = m.theme.value;
+    for (const key of Object.keys(tokens) as (keyof ThemeTokens)[]) expect(typeof tokens[key], key).toBe("string");
+    expect(tokens.text).toBe(light.base.text);
+
+    store.set("myco.editor.customThemes", JSON.stringify([{ id: "custom-mine" }])); // no base at all
+    vi.resetModules();
+    const again = await import("./theme");
+    expect(again.theme.value.panel).toBe(m.PRESETS.find((p) => p.id === "myco-dark")!.base.panel);
+  });
 });

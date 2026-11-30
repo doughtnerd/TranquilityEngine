@@ -53,8 +53,11 @@ export interface PlaySession {
   stepWorld(name: string): void;
   /** Draw every World again without stepping (after an edit or a selection while paused). */
   redraw(): void;
-  /** Dispose the game's Engine and resume the Editor World. */
-  stop(): void;
+  /**
+   * Dispose the game's Engine and resume the Editor World. `resumeEditor: false` leaves the Editor World alone (it was
+   * disposed or replaced while the game started: a project closed or switched mid-start).
+   */
+  stop(options?: { resumeEditor?: boolean }): void;
 }
 
 export interface PlayOptions {
@@ -114,10 +117,11 @@ export async function startPlay({ editor, scene, project, container, netPlay: ne
   const startLoop = () => {
     if (container && frame === 0 && !stopped && (thin || conditions)) frame = requestAnimationFrame(loop);
   };
-  const resume = () => {
+  const resume = (resumeEditor = true) => {
     if (frame) cancelAnimationFrame(frame);
     game?.dispose(); // the Engine, then the overlay
     view?.dispose();
+    if (!resumeEditor) return;
     resumeEditorWorld(editor.world);
     if (editorWasRunning) editor.start();
   };
@@ -186,10 +190,10 @@ export async function startPlay({ editor, scene, project, container, netPlay: ne
       conditions = conditionsOff(c) ? null : c; // off: no refreshing, so links made later keep their own settings
       startLoop();
     },
-    stop() {
+    stop(options) {
       if (stopped) return;
       stopped = true;
-      resume();
+      resume(options?.resumeEditor ?? true);
     },
   };
 }

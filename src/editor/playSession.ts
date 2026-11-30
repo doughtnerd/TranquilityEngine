@@ -31,7 +31,8 @@ export interface PlayController {
   /**
    * Leave play mode and run the work deferred to Stop, in order: kept values (one undo step), plugin
    * settings, script reload. `discardQueued` drops the queued plugin and script work (a project switch or
-   * close). Resolves once the queued work is done.
+   * close). Resolves once the queued work is done. Asked while the game is still starting, the game ends as soon as
+   * it's up (Play never lands on a scene or project that was left meanwhile).
    */
   stop(options?: { discardQueued?: boolean }): Promise<void>;
   /** Start in edit, stop while playing. */
@@ -57,6 +58,13 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
   let unmountTools: () => void = () => {};
   /** Work deferred to Stop. */
   const queued = { scripts: false, plugins: false };
+  /** A Stop that came while the game was starting, applied once the start settles. */
+  let stopWhileStarting: { discardQueued: boolean } | null = null;
+  const takeStopWhileStarting = () => {
+    const asked = stopWhileStarting;
+    stopWhileStarting = null;
+    return asked;
+  };
 
   /** Apply `plugins.disabled` live; true if the third-party plugins' code needs a script reload (ADR 0139). */
   function applyPlugins(project: EditorProject): boolean {
@@ -172,11 +180,13 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
       checking = false;
     }
     if (!go || ports.editor() !== editor || openScene.value !== scene || currentProject.value !== project || playState.value !== "edit") return;
+    stopWhileStarting = null;
     playState.value = "starting";
     const setup = netPlaySetup.value;
     const view = ports.gameView?.();
+    let started: PlaySession;
     try {
-      play = await startPlay({
+      started = await startPlay({
         editor,
         scene,
         project,
@@ -185,11 +195,25 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
         conditions: netConditionsSetting.value,
       });
     } catch (err) {
+      const cancelled = takeStopWhileStarting();
       playState.value = "edit";
+      if (cancelled?.discardQueued) return; // the project closed or switched meanwhile: its error and queued work are moot
       await runQueued(); // a script saved while the game was starting reloads now, as Stop would have
       status.value = errorStatus(`Couldn't play ${scene.path}`, err);
       return;
     }
+    // Stopped while it started (a scene switch, the project closed or switched): end the game at once, and leave an
+    // Editor World that was disposed or replaced meanwhile alone.
+    const cancelled = takeStopWhileStarting();
+    if (cancelled || ports.editor() !== editor || currentProject.value !== project) {
+      started.stop({ resumeEditor: ports.editor() === editor });
+      Material._resetShared();
+      playState.value = "edit";
+      if (cancelled?.discardQueued) return;
+      await runQueued();
+      return;
+    }
+    play = started;
     playing.value = play;
     playState.value = "playing";
     inspectPlayedWorld(play.engine, scene.path); // the Hierarchy and Inspector show the running game (ADR 0257)
@@ -206,7 +230,11 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
 
   async function stop(options: { discardQueued?: boolean } = {}): Promise<void> {
     if (options.discardQueued && !play) queued.scripts = queued.plugins = false; // a project switch with no game running
-    if (!play) return;
+    if (!play) {
+      // Still starting: the start ends the game as soon as it's up (see `start`).
+      if (playState.value === "starting") stopWhileStarting = { discardQueued: !!(stopWhileStarting?.discardQueued || options.discardQueued) };
+      return;
+    }
     const keptValues = takeKept(); // "Keep values" from the live Inspector (runtimeInspect.ts)
     endLiveInspection();
     unmountTools();

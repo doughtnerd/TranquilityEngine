@@ -11,6 +11,7 @@ import {
   activeOverrides,
   allPresets,
   customThemes,
+  importedThemes,
   ignoreProjectTheme,
   projectTheme,
   PRESETS,
@@ -329,7 +330,7 @@ function ThemeFiles() {
         imported.name = cleanThemeName(`${imported.name} (imported)`);
         imported.id = themeIdFor(imported.name);
       }
-      customThemes.value = [...customThemes.value.filter((t) => t.id !== imported.id), imported];
+      customThemes.value = [...importedThemes.value.filter((t) => t.id !== imported.id), imported];
       ignoreProjectTheme.value = true; // choosing a theme to use means you want to see it
       themePreset.value = imported.id;
       setMessage(`Imported "${imported.name}".${problems.length ? ` ${problems.join(" ")}` : ""}`);
@@ -337,7 +338,7 @@ function ThemeFiles() {
       fail("Couldn't read the file", err);
     }
   };
-  const isCustom = customThemes.value.some((t) => t.id === preset.id);
+  const isCustom = importedThemes.value.some((t) => t.id === preset.id);
 
   return (
     <>
@@ -349,7 +350,7 @@ function ThemeFiles() {
           disabled={!isCustom || projectThemeActive.value}
           title="Remove this imported theme"
           onClick={() => {
-            customThemes.value = customThemes.value.filter((t) => t.id !== preset.id);
+            customThemes.value = importedThemes.value.filter((t) => t.id !== preset.id);
             themePreset.value = "myco-dark";
           }}
         >

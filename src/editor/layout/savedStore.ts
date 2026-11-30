@@ -7,7 +7,7 @@
 import { computed, effect, signal } from "@preact/signals";
 import type { FileSystem } from "../../engine/platform/FileSystem";
 import { editorPlatform, projectFolder } from "../projectPlace";
-import { persisted } from "../preferences";
+import { persisted, textOrNull } from "../preferences";
 import { joinPath, type EditorProject } from "../projects";
 import { currentProject, status } from "../state";
 import { errorStatus } from "../messages";
@@ -44,7 +44,7 @@ const projectLayouts = signal<ReadonlyMap<string, LayoutFile>>(new Map());
 export const savedLayouts = computed<SavedLayout[]>(() => mergeSaved(userLayouts.value, projectLayouts.value));
 
 /** The saved layout the working layout came from (its file name), or null for Default. */
-export const activeLayoutFile = persisted<string | null>("myco.editor.activeLayout", null);
+export const activeLayoutFile = persisted<string | null>("myco.editor.activeLayout", null, textOrNull);
 
 /** The active saved layout, if it still exists. */
 export const activeSaved = computed(() => savedLayouts.value.find((s) => s.file === activeLayoutFile.value) ?? null);

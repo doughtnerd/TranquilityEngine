@@ -172,14 +172,46 @@ export const PRESETS: readonly ThemePreset[] = [
 
 const DEFAULT_PRESET = "myco-dark";
 
-/** Themes the user imported from files (ADR 0116), kept beside the built-in presets. */
+/** Themes the user imported from files (ADR 0116), kept beside the built-in presets, as stored: read them through `importedThemes`. */
 export const customThemes = persisted<ThemePreset[]>("myco.editor.customThemes", []);
 
+const THEME_KINDS: readonly ThemeKind[] = ["dark", "light", "high-contrast"];
+
+/**
+ * An imported theme as stored, made usable: storage edited by hand, or written by another version, can lack colours or
+ * hold bad ones, which would leave tokens undefined (or stop the editor drawing at all). Missing or bad colours come
+ * from the built-in theme of the same kind, an unknown kind is dark, a missing name is the id; null without an id.
+ */
+function storedTheme(value: unknown): ThemePreset | null {
+  if (typeof value !== "object" || value === null) return null;
+  const t = value as Partial<Record<keyof ThemePreset, unknown>>;
+  if (typeof t.id !== "string" || !t.id) return null;
+  const kind = (THEME_KINDS as readonly unknown[]).includes(t.kind) ? (t.kind as ThemeKind) : "dark";
+  const fallback = PRESETS.find((p) => p.kind === kind) ?? PRESETS[0];
+  const colour = (c: unknown, d: string) => {
+    const parsed = typeof c === "string" ? parseHex(c) : null;
+    return parsed ? toHex(parsed) : d;
+  };
+  const base = typeof t.base === "object" && t.base !== null ? (t.base as Partial<Record<string, unknown>>) : null;
+  return {
+    id: t.id,
+    name: typeof t.name === "string" && t.name.trim() ? t.name : t.id,
+    kind,
+    base: mergeBase(fallback, base),
+    danger: colour(t.danger, fallback.danger),
+    warning: colour(t.warning, fallback.warning),
+    success: colour(t.success, fallback.success),
+  };
+}
+
+/** The imported themes, each made usable (see `storedTheme`); entries without an id are left out. */
+export const importedThemes = computed<ThemePreset[]>(() => (Array.isArray(customThemes.value) ? customThemes.value : []).map(storedTheme).filter((t): t is ThemePreset => t !== null));
+
 /** A built-in preset or an imported theme by id (anything unknown: Myco Dark). */
-const presetById = (id: string): ThemePreset => PRESETS.find((p) => p.id === id) ?? (Array.isArray(customThemes.value) ? customThemes.value.find((p) => p?.id === id) : undefined) ?? PRESETS[0];
+const presetById = (id: string): ThemePreset => PRESETS.find((p) => p.id === id) ?? importedThemes.value.find((p) => p.id === id) ?? PRESETS[0];
 
 /** Every theme to choose from: the built-in presets, then imported ones. */
-export const allPresets = computed<ThemePreset[]>(() => [...PRESETS, ...(Array.isArray(customThemes.value) ? customThemes.value : [])]);
+export const allPresets = computed<ThemePreset[]>(() => [...PRESETS, ...importedThemes.value]);
 
 /** Overrides that are real colours, as lower-case `#rrggbb`. */
 function cleanOverrides(overrides: Partial<Record<string, unknown>> | null | undefined): Partial<ThemeBase> {

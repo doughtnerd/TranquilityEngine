@@ -31,7 +31,6 @@ interface OpenedMessage {
   error?: string;
 }
 
-/** The Projects window's side: `open` resolves once the editor window shows the project, and throws its error if it couldn't open it. */
 /** The editor window answered that it couldn't open the project; the message is its own wording of why (ADR 0318). */
 export class EditorRefusal extends Error {
   override name = "EditorRefusal";
@@ -44,6 +43,7 @@ export interface EditorLink {
   dispose(): void;
 }
 
+/** The Projects window's side: `open` resolves once the editor window shows the project, and throws its error if it couldn't open it. */
 export function linkToEditor(bus: Bus, onShowProjects: () => void): EditorLink {
   let nextId = 1;
   const waiting = new Map<number, { resolve(): void; reject(err: Error): void }>();
