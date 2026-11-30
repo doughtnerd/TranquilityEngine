@@ -157,6 +157,14 @@ describe("animation graphs (myco.animgraph-source@1)", () => {
     if (Object.keys(expected).length) expect(transitionOf(read)).toMatchObject(expected);
   });
 
+  it("read int parameters over the whole i32 range, and no further", () => {
+    const states = [{ name: "A", root: "a", transitions: [{ to: "B", if: { param: "n", op: "==", value: -2147483648 } }, { to: "B", if: { param: "n", op: "==", value: 2147483648 } }] }, { name: "B" }];
+    const read = parseAnimGraph({ ...base, parameters: [{ name: "n", type: "int", default: -2147483648 }], nodes: [{ id: "a", family: "sources", kind: "clipPlayer" }, { id: "m", family: "logic", kind: "stateMachine", machine: { states } }] });
+    expect(read.problems).toEqual(["nodes[1].machine.states[0].transitions[1].if.value: must be a whole number in the i32 range for an int parameter; dropped."]);
+    expect(read.value.parameters[0].default).toBe(-2147483648);
+    expect(read.value.nodes[1].machine!.states[0].transitions.map((t) => t.if)).toEqual([{ param: "n", op: "==", value: -2147483648 }, null]);
+  });
+
   it("drop a repeated state and an entry naming no state, one problem each", () => {
     const read = sm({ entry: "Z", states: [{ name: "A" }, { name: "A" }] });
     expect(read.problems).toEqual(['nodes[1].machine.states[1].name: state "A" is already defined; dropped.', 'nodes[1].machine.entry: "Z" isn\'t a state of this machine; using "A".']);
