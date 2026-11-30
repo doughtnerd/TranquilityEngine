@@ -9,7 +9,7 @@
  *   cameras, no depth), prefiltered with Babylon's `HDRFiltering`, and handed to the lighting once
  *   its spherical harmonics (diffuse light) are read back. The previous bake keeps lighting the
  *   scene until then, and is disposed a few frames after the swap: a texture swapped under bound
- *   materials would leave WebGPU drawing with a destroyed one (see `lighting.ts`).
+ *   materials would leave WebGPU drawing with a destroyed one (see `environmentRig.ts`).
  * - When: `SkyBakeScheduler` (on change, throttled; when the time of day moves past a threshold).
  *   Bakes run before the frame graph, like reflection probe captures.
  */

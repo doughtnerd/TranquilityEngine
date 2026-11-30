@@ -311,7 +311,7 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
   it("centres and sizes the one skybox for each camera before it draws, inside that camera's far plane", () => {
     // The studio map can't load on NullEngine, so the box is put where `sync` keeps it.
     const box = CreateBox("myco.skybox", { size: 1 }, scene);
-    (lighting as unknown as { skybox: typeof box }).skybox = box;
+    (lighting as unknown as { environment: { skybox: typeof box } }).environment.skybox = box; // ADR 0589: the environment's
     const near = new TargetCamera("inset", new Vector3(3, 4, 5), scene);
     near.maxZ = 100;
     lighting.fit(near);
