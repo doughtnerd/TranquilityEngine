@@ -12,7 +12,7 @@ import type { Animator } from "../../components/Animator";
 import type { AnimationWorldCore } from "../../core/AnimationWorldCore";
 import { MATRIX_FLOATS } from "../../wasm/wire/core";
 import { graphInstanceOf } from "../graph/runtime";
-import { animatorRuntime, type AnimatorRuntime } from "../instances";
+import { animatorRuntime, matricesChanged, type AnimatorRuntime } from "../instances";
 import { replayRows } from "./animatorRecorder";
 import type { CurrentGraph } from "./takeCompat";
 import { graphHash } from "./takeRecords";
@@ -117,7 +117,7 @@ export class TakeReplayer {
     if (!this.shown) this.shown = { index, saved: row.slice(at, at + pose.length) };
     else this.shown.index = index;
     row.set(pose, at);
-    t.rt.version++;
+    matricesChanged(t.rt);
     return true;
   }
 
@@ -149,7 +149,7 @@ export class TakeReplayer {
     if (!s || !t) return;
     const core = t.ns.core;
     core.views().matrices.set(s.saved, core.matrixOffset(t.instance));
-    t.rt.version++;
+    matricesChanged(t.rt);
   }
 
   private dropScratch(): void {

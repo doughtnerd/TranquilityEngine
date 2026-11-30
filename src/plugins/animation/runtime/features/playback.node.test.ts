@@ -173,6 +173,26 @@ describe("Skeleton and Animator", () => {
     destroyAll();
   });
 
+  it("never repeats a skinning version when another Animator takes over the Skeleton, so render sync re-skins", async () => {
+    const { node, anim } = await hero();
+    const seen = new Set([skinningVersion(world, node)]);
+    anim.play(WALK);
+    await settle(anim);
+    for (let i = 0; i < 3; i++) (steps(1), seen.add(skinningVersion(world, node)));
+    GameObject.destroy(anim);
+    engine.step(0);
+    const next = node.addComponent(Animator, { defaultClip: "", updateMode: "normal", cullingMode: "always", rootMotion: "none", lodMetric: "off" });
+    await vi.waitFor(() => expect(instanceForSkeleton(world, node)).not.toBe(0));
+    expect(seen.has(skinningVersion(world, node))).toBe(false);
+    next.play(RUN);
+    await settle(next);
+    for (let i = 0; i < 3; i++) {
+      steps(1);
+      expect(seen.has(skinningVersion(world, node))).toBe(false);
+    }
+    destroyAll();
+  });
+
   it("a play asked for while the Animator is disabled wins over defaultClip when it is enabled again", async () => {
     const { node, anim } = await hero({ defaultClip: RUN });
     await settle(anim);
