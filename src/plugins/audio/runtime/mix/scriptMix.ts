@@ -5,6 +5,7 @@
 import { mixer, Bus } from "../../../../engine/audio/mixer";
 import { audioBackend } from "../backend";
 import { takeTap } from "../capture/takeTap";
+import { SnapshotStartKind } from "../../../../engine/audio/take/types";
 
 /** A script's fade in seconds: a finite number, at least 0; anything else is `fallback`. */
 function scriptFade<T extends number | undefined>(seconds: number | undefined, fallback: T): number | T {
@@ -50,8 +51,7 @@ function snapshotHandle(name: string): AudioSnapshot {
     get active() { return mixer.snapshotActive(name); },
     start(fadeSeconds?: number) {
       const fade = scriptFade(fadeSeconds, undefined);
-      // `value` 2: a start that keeps the other snapshots (the shorthand records 1).
-      takeTap.sink?.mix("snapshotStart", name, 2, fade ?? -1);
+      takeTap.sink?.mix("snapshotStart", name, SnapshotStartKind.handle, fade ?? -1);
       mixer.startSnapshot(name, fade);
     },
     stop(fadeSeconds?: number) {
@@ -67,7 +67,7 @@ export function snapshotOf(name: string, fadeSeconds?: number): AudioSnapshot {
   const n = String(name);
   if (fadeSeconds !== undefined) {
     const fade = scriptFade(fadeSeconds, 0.5);
-    takeTap.sink?.mix("snapshotStart", n, 1, fade);
+    takeTap.sink?.mix("snapshotStart", n, SnapshotStartKind.shorthand, fade);
     mixer.snapshot(n, fade);
   }
   return snapshotHandle(n);

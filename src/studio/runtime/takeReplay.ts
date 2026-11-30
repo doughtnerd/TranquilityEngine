@@ -16,7 +16,7 @@
 import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import { lastAtOrBefore } from "../../engine/core/sortedSearch";
 import type { Take } from "../../engine/audio/take/reader";
-import type { TakeKeyframe, TakePlayOptions, TakeRequest } from "../../engine/audio/take/types";
+import { SnapshotStartKind, type TakeKeyframe, type TakePlayOptions, type TakeRequest } from "../../engine/audio/take/types";
 import type { StudioAudioHost } from "./studioAudioHost";
 
 export interface Vec3 {
@@ -597,7 +597,7 @@ export class TakeReplay {
       case "busFade":
         return this.target.busVolume(target, value, Math.max(0, seconds));
       case "snapshotStart":
-        if (value === HANDLE_START) return this.target.startSnapshot(target, ownFade(seconds));
+        if (value === SnapshotStartKind.handle) return this.target.startSnapshot(target, ownFade(seconds));
         return this.target.snapshot(target, Math.max(0, seconds));
       case "snapshotStop":
         if (target !== "") return this.target.stopSnapshot(target, ownFade(seconds));
@@ -740,7 +740,7 @@ export class TakeReplay {
       if (q.op === "busVolume") buses.set(q.target, { value: q.value, remaining: 0 });
       else if (q.op === "busFade") buses.set(q.target, { value: q.value, remaining });
       else if (q.op === "snapshotStart") {
-        if (q.value !== HANDLE_START) snapshots.clear(); // the shorthand fades the others out
+        if (q.value !== SnapshotStartKind.handle) snapshots.clear(); // the shorthand fades the others out
         snapshots.delete(q.target);
         snapshots.set(q.target, remaining);
       } else if (q.op === "snapshotStop") {
@@ -784,9 +784,6 @@ function handleOp(l: Live, q: HandleOp): boolean {
   l.fade = { from: fadeGainAt(l.fade, q.t), to: q.to, start: q.t, seconds: q.seconds };
   return true;
 }
-
-/** A `snapshotStart`'s `value` for `Audio.snapshot(name).start()` (the others stay on); the shorthand records 1. */
-const HANDLE_START = 2;
 
 /** A handle's recorded fade: -1 (none given) is the snapshot's own fade time. */
 function ownFade(seconds: number): number | undefined {

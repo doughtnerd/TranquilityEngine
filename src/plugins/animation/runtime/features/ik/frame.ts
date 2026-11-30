@@ -2,7 +2,7 @@
 // the rig's host side needs (grounder rays out to world space, hits back to model space). Model to world is
 // `p_w = P + R (S ∘ p_m)`. Normals go back with the inverse transpose (`n_m ∝ S ∘ (R⁻¹ n_w)`). A pure library; it
 // allocates nothing per call (the grounder converts every ray of every character each frame).
-import { Mat4 } from "../../../../../engine/core/math";
+import { Mat4, QuatArray } from "../../../../../engine/core/math";
 import type { GameObject } from "../../../../../engine/core/GameObject";
 
 /** `Transform.worldRotation`'s decomposition target: f32, so the rotation read here has that getter's bits. */
@@ -31,24 +31,18 @@ export class CharacterFrame {
     s[0] = Math.hypot(m[o]!, m[o + 1]!, m[o + 2]!);
     s[1] = Math.hypot(m[o + 4]!, m[o + 5]!, m[o + 6]!);
     s[2] = Math.hypot(m[o + 8]!, m[o + 9]!, m[o + 10]!);
-    this.setRotation(decomposed.q);
+    QuatArray.normalize(this.rotation, 0, decomposed.q, 0);
     return this;
   }
 
   /** Sets the frame (the rotation is normalised; a zero one becomes the identity). Returns this. */
   set(p: ArrayLike<number>, q: ArrayLike<number>, s: ArrayLike<number>): this {
-    const l = Math.hypot(q[0]!, q[1]!, q[2]!, q[3]!);
     for (let k = 0; k < 3; k++) {
       this.position[k] = p[k]!;
       this.scale[k] = s[k]!;
     }
-    for (let k = 0; k < 4; k++) this.rotation[k] = l > 0 ? q[k]! / l : k === 3 ? 1 : 0;
+    QuatArray.normalize(this.rotation, 0, q, 0);
     return this;
-  }
-
-  private setRotation(q: ArrayLike<number>): void {
-    const l = Math.hypot(q[0]!, q[1]!, q[2]!, q[3]!);
-    for (let k = 0; k < 4; k++) this.rotation[k] = l > 0 ? q[k]! / l : k === 3 ? 1 : 0;
   }
 
   copy(other: CharacterFrame): this {
@@ -57,19 +51,7 @@ export class CharacterFrame {
 
   /** `v` rotated by the frame's rotation (`inverse`: by its inverse), into `out` at `at`. */
   rotate(v: ArrayLike<number>, out: Float64Array, at = 0, inverse = false): void {
-    this.rotate3(v[0]!, v[1]!, v[2]!, out, at, inverse);
-  }
-
-  /** `rotate` of (vx, vy, vz). */
-  private rotate3(vx: number, vy: number, vz: number, out: Float64Array, at: number, inverse: boolean): void {
-    const r = this.rotation;
-    const x = r[0]!, y = r[1]!, z = r[2]!;
-    const w = inverse ? -r[3]! : r[3]!;
-    // v' = v + 2w (q × v) + 2 q × (q × v), with q's vector part negated for the inverse (same as negating w here).
-    const tx = 2 * (y * vz - z * vy), ty = 2 * (z * vx - x * vz), tz = 2 * (x * vy - y * vx);
-    out[at] = vx + w * tx + (y * tz - z * ty);
-    out[at + 1] = vy + w * ty + (z * tx - x * tz);
-    out[at + 2] = vz + w * tz + (x * ty - y * tx);
+    QuatArray.rotate(out, at, this.rotation, 0, v[0]!, v[1]!, v[2]!, inverse);
   }
 
   /** A model-space point in world space. */
@@ -80,7 +62,7 @@ export class CharacterFrame {
   /** `pointToWorld` of (x, y, z). */
   pointToWorld3(x: number, y: number, z: number, out: Float64Array, at = 0): void {
     const s = this.scale;
-    this.rotate3(x * s[0]!, y * s[1]!, z * s[2]!, out, at, false);
+    QuatArray.rotate(out, at, this.rotation, 0, x * s[0]!, y * s[1]!, z * s[2]!);
     for (let k = 0; k < 3; k++) out[at + k] += this.position[k]!;
   }
 
@@ -92,7 +74,7 @@ export class CharacterFrame {
   /** `vectorToWorld` of (x, y, z). */
   vectorToWorld3(x: number, y: number, z: number, out: Float64Array, at = 0): void {
     const s = this.scale;
-    this.rotate3(x * s[0]!, y * s[1]!, z * s[2]!, out, at, false);
+    QuatArray.rotate(out, at, this.rotation, 0, x * s[0]!, y * s[1]!, z * s[2]!);
   }
 
   /** A world-space point in model space (a zero scale axis maps to 0). */
@@ -102,7 +84,7 @@ export class CharacterFrame {
 
   /** `pointToModel` of (x, y, z). */
   pointToModel3(x: number, y: number, z: number, out: Float64Array, at = 0): void {
-    this.rotate3(x - this.position[0]!, y - this.position[1]!, z - this.position[2]!, out, at, true);
+    QuatArray.rotate(out, at, this.rotation, 0, x - this.position[0]!, y - this.position[1]!, z - this.position[2]!, true);
     for (let k = 0; k < 3; k++) {
       const s = this.scale[k]!;
       out[at + k] = s !== 0 ? out[at + k]! / s : 0;
@@ -116,7 +98,7 @@ export class CharacterFrame {
 
   /** `normalToModel` of (x, y, z). */
   normalToModel3(x: number, y: number, z: number, out: Float64Array, at = 0): void {
-    this.rotate3(x, y, z, out, at, true);
+    QuatArray.rotate(out, at, this.rotation, 0, x, y, z, true);
     for (let k = 0; k < 3; k++) out[at + k] *= this.scale[k]!;
     const l = Math.hypot(out[at]!, out[at + 1]!, out[at + 2]!);
     if (l > 0) for (let k = 0; k < 3; k++) out[at + k] /= l;
