@@ -296,6 +296,11 @@ function babylonWaterResolution(resolution: number, shaderLevel: string): number
   return Math.max(2, Math.min(1024, Math.round(scaled)));
 }
 
+/** The side a surface is drawn with: its `size` (at least 1 mm); a size that isn't a number draws as a new surface's (100). */
+function babylonWaterSize(size: number): number {
+  return Number.isFinite(size) ? Math.max(Math.abs(size), 1e-3) : 100;
+}
+
 /** A flat grid of `size`, `resolution` vertices per side, in the XZ plane facing +Y (wound as Babylon's left-handed default: right-hand-rule normal -Y). */
 function waterGridData(size: number, resolution: number): VertexData {
   const n = resolution;
@@ -359,7 +364,7 @@ export class BabylonWater {
       seen.add(w);
       const entry = this.entry(w);
       const resolution = babylonWaterResolution(w.resolution, level);
-      const size = Math.max(Math.abs(w.size), 1e-3);
+      const size = babylonWaterSize(w.size);
       if (entry.built.size !== size || entry.built.resolution !== resolution) {
         entry.mesh.dispose(false, false);
         entry.mesh = this.makeMesh(entry.material, size, resolution);
