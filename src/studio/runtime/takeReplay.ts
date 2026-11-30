@@ -87,7 +87,13 @@ export interface ReplayTarget {
   setGlobal(name: string, value: number): void;
   /** A script bus volume (linear runtime multiplier): set at once (`seconds` 0) or faded. */
   busVolume(bus: string, value: number, seconds: number): void;
+  /** The shorthand (`Audio.snapshot(name, seconds)`): fade to `name`; the other snapshots game code started fade out. */
   snapshot(name: string, seconds: number): void;
+  /** `Audio.snapshot(name).start(seconds)`: start `name` beside the others (`seconds` absent: its own fade in). */
+  startSnapshot(name: string, seconds?: number): void;
+  /** `Audio.snapshot(name).stop(seconds)`: fade only `name` out (`seconds` absent: its own fade out). */
+  stopSnapshot(name: string, seconds?: number): void;
+  /** `Audio.clearSnapshot(seconds)`: fade out every snapshot game code started. */
   clearSnapshot(seconds: number): void;
   /** The master volume, read (to put it back) and set. */
   masterVolume(value?: number): number;
@@ -591,8 +597,10 @@ export class TakeReplay {
       case "busFade":
         return this.target.busVolume(target, value, Math.max(0, seconds));
       case "snapshotStart":
+        if (value === HANDLE_START) return this.target.startSnapshot(target, ownFade(seconds));
         return this.target.snapshot(target, Math.max(0, seconds));
       case "snapshotStop":
+        if (target !== "") return this.target.stopSnapshot(target, ownFade(seconds));
         return this.target.clearSnapshot(Math.max(0, seconds));
       case "masterVolume":
         if (this.masterBefore === null) this.masterBefore = this.target.masterVolume();
@@ -720,26 +728,38 @@ export class TakeReplay {
     return best;
   }
 
-  /** The mix as the requests before `t` left it: each bus's last volume or fade (what is left of it), the snapshot, master. */
+  /** The mix as the requests before `t` left it: each bus's last volume or fade (what is left of it), the snapshots game code had on, master. */
   private mixAt(t: number): void {
     const buses = new Map<string, { value: number; remaining: number }>();
-    let snapshot: { name: string; remaining: number } | null = null;
+    /** The snapshots on at `t`, in the order they started, with what is left of each one's fade in. */
+    const snapshots = new Map<string, number>();
     let master: number | null = null;
     for (const q of this.take.requestsBetween(0, t)) {
       if (q.kind !== "mix") continue;
       const remaining = Math.max(0, q.t + q.seconds - t);
       if (q.op === "busVolume") buses.set(q.target, { value: q.value, remaining: 0 });
       else if (q.op === "busFade") buses.set(q.target, { value: q.value, remaining });
-      else if (q.op === "snapshotStart") snapshot = { name: q.target, remaining };
-      else if (q.op === "snapshotStop") snapshot = null;
-      else master = q.value;
+      else if (q.op === "snapshotStart") {
+        if (q.value !== HANDLE_START) snapshots.clear(); // the shorthand fades the others out
+        snapshots.delete(q.target);
+        snapshots.set(q.target, remaining);
+      } else if (q.op === "snapshotStop") {
+        if (q.target === "") snapshots.clear();
+        else snapshots.delete(q.target);
+      } else master = q.value;
     }
     for (const bus of this.mixBuses) {
       const b = buses.get(bus);
       this.target.busVolume(bus, b ? b.value : 1, b ? b.remaining : 0);
     }
-    if (snapshot) this.target.snapshot(snapshot.name, snapshot.remaining);
-    else if (this.hasSnapshots) this.target.clearSnapshot(0);
+    let first = true;
+    for (const [name, remaining] of snapshots) {
+      // The first through the shorthand (it fades out what the replay had on), the rest beside it.
+      if (first) this.target.snapshot(name, remaining);
+      else this.target.startSnapshot(name, remaining);
+      first = false;
+    }
+    if (first && this.hasSnapshots) this.target.clearSnapshot(0);
     if (this.hasMaster) {
       if (this.masterBefore === null) this.masterBefore = this.target.masterVolume();
       this.target.masterVolume(master ?? this.masterBefore);
@@ -763,6 +783,14 @@ function handleOp(l: Live, q: HandleOp): boolean {
   }
   l.fade = { from: fadeGainAt(l.fade, q.t), to: q.to, start: q.t, seconds: q.seconds };
   return true;
+}
+
+/** A `snapshotStart`'s `value` for `Audio.snapshot(name).start()` (the others stay on); the shorthand records 1. */
+const HANDLE_START = 2;
+
+/** A handle's recorded fade: -1 (none given) is the snapshot's own fade time. */
+function ownFade(seconds: number): number | undefined {
+  return seconds < 0 ? undefined : seconds;
 }
 
 function poseOf(p: Pose): ReplayPose {
@@ -802,6 +830,8 @@ export function studioReplayTarget(host: StudioAudioHost, world: ReplayWorld): R
       else b.volume = value;
     },
     snapshot: (name, seconds) => audio.snapshot(name, seconds),
+    startSnapshot: (name, seconds) => audio.snapshot(name).start(seconds),
+    stopSnapshot: (name, seconds) => audio.snapshot(name).stop(seconds),
     clearSnapshot: (seconds) => audio.clearSnapshot(seconds),
     masterVolume(value) {
       if (value !== undefined) audio.volume = value;

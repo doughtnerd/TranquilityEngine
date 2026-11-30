@@ -22,7 +22,7 @@ function setup() {
     open: (bytes) => CaptureSource.openFile(bytes, { worker: inProcessWorker() }),
     readFile: async (path) => files[path]!.slice().buffer,
   });
-  const silent: ReplayTarget = { play: () => null, setGlobal() {}, busVolume() {}, snapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true };
+  const silent: ReplayTarget = { play: () => null, setGlobal() {}, busVolume() {}, snapshot() {}, startSnapshot() {}, stopSnapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true };
   const replay = new ReplayStore({ target: () => silent, clock: { now: () => 0 }, frame: () => () => {} });
   const unlink = linkReview(profiler, replay);
   return { profiler, replay, unlink };

@@ -25,7 +25,7 @@ import "./take.css";
 
 /** A target that plays nothing (the stories have no audio runtime). */
 const silent: ReplayTarget = {
-  play: () => null, setGlobal() {}, busVolume() {}, snapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true,
+  play: () => null, setGlobal() {}, busVolume() {}, snapshot() {}, startSnapshot() {}, stopSnapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true,
 };
 
 function TimelineDemo(props: { start?: number; heatmap?: boolean }) {

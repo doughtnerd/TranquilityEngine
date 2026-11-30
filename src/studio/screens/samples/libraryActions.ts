@@ -8,8 +8,6 @@ import { movedPath } from "../../../editor/assetReferences";
 import { confirmInEditor } from "../../../editor/confirm";
 import type { EditorProject } from "../../../editor/projects";
 import { currentProject, docVersion, status } from "../../../editor/state";
-import { isDerivedSamplePath, parseDerivedSample, sampleEditsFromSidecar } from "../../../engine/audio/sample/format";
-import { parseImportSettings, sidecarPath } from "../../../engine/scene/importSettings";
 import { signal } from "@preact/signals";
 import { toasts } from "../../shell/studioServices";
 import { openMixDocument } from "../mixer/mixerDocument";
@@ -18,6 +16,7 @@ import { folderCrumbs } from "../../folderCrumbs";
 import { fileChip, folderOf, metaLine, moveUpPlan, nameOf, usesOf } from "./sampleLibrary";
 import { restoreSample, trashSample } from "./sampleTrash";
 import { lengthOf, sampleSession } from "./sampleSession";
+import { readSample } from "./sampleRead";
 import { moveSourceVersions } from "./sampleVersions";
 import { deriveSample, freeSamplePath, stemOf, writeDerived } from "./sampleWrites";
 import { openSample, openSamplePath } from "./samplesState";
@@ -132,21 +131,10 @@ export function copySample(path: string): void {
   toasts.show({ text: `Copied ${nameOf(path)} · Paste here (Ctrl+V) makes a duplicate` });
 }
 
-/** A file's sample edits (its sidecar's, when it has any) or a derived sample's asset. */
-function editsOf(project: EditorProject, path: string) {
-  if (isDerivedSamplePath(path)) return { edits: null, derived: parseDerivedSample(project.assets.get(path), path).sample };
-  const meta = sidecarPath(path);
-  if (!project.files.includes(meta)) return { edits: null, derived: null };
-  try {
-    const s = parseImportSettings(project.assets.get(meta), meta).settings;
-    return { edits: s.sample || s.loopStart !== null ? sampleEditsFromSidecar(s) : null, derived: null };
-  } catch {
-    return { edits: null, derived: null };
-  }
-}
-
-/** A row's meta line (kind, length, edits) and its file chip ("2 cues · loop": what was read from the WAV). */
+/** A row's meta line (kind, length, edits) and its file chip ("2 cues · loop": what was read from the WAV); unsaved edits included. */
 export function sampleMeta(project: EditorProject, path: string): { line: string; chip: string | null } {
-  const { edits, derived } = editsOf(project, path);
+  const read = readSample(project, path);
+  const derived = read.derived;
+  const edits = derived ? null : (read.edits ?? null);
   return { line: metaLine(path, edits, derived ? null : lengthOf(project, path), derived), chip: fileChip(edits) };
 }

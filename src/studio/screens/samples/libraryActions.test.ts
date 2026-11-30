@@ -10,7 +10,8 @@ import { ROOT, useCoreAssetKinds } from "../../../editor/testing";
 import type { StudioAudioRuntime } from "../../runtime/studioAudioHost";
 import { createRouter } from "../../shell/route";
 import { provideStudio } from "../../shell/studioServices";
-import { moveInto, renameSample } from "./libraryActions";
+import { moveInto, renameSample, sampleMeta } from "./libraryActions";
+import { sampleSession } from "./sampleSession";
 import { openSample, openSamplePath } from "./samplesState";
 
 useCoreAssetKinds();
@@ -68,5 +69,22 @@ describe("the Samples panel's moves with the editor holding the project (ADR 034
     expect(await renameSample(folderEntry("sfx"), "audio", "sfx", "audio")).toBe(true);
     expect(parsePendingMoves(onDisk(".myco/locks/pending-moves.json") as string).moves).toEqual([{ from: "sfx", to: "audio" }]);
     expect(onDisk(SCENE)).toBe(sceneText);
+  });
+});
+
+describe("a Samples row's meta line (ADR 0342, 0233)", () => {
+  it("shows the open sample's unsaved edit before it is written", () => {
+    const project = currentProject.peek()!;
+    const session = sampleSession(project, "sfx/horn.wav");
+    expect(sampleMeta(project, "sfx/horn.wav").line).toBe("One-shot");
+    session.commit({ next: { ...session.edits.peek(), kind: "loop" }, label: "Kind" });
+    expect(onDisk("sfx/horn.wav.meta.json")).toBeUndefined(); // the sidecar's write is still to come
+    expect(sampleMeta(project, "sfx/horn.wav").line).toBe("Loop");
+  });
+
+  it("reads a sidecar that doesn't parse as no edits", async () => {
+    const project = currentProject.peek()!;
+    await project.writeText("sfx/cars/engine.wav.meta.json", JSON.stringify({ format: "not.import@1" }));
+    expect(sampleMeta(project, "sfx/cars/engine.wav")).toEqual({ line: "One-shot", chip: null });
   });
 });
