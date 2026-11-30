@@ -3,7 +3,6 @@
 // editor's hand-off (ADR 0341), a second window or a reload opens the same place. Back and Forward follow the hash.
 // It replaces the prototype's `myco.nav` hand-off.
 import { signal, type ReadonlySignal } from "@preact/signals";
-import { parseStudioHash } from "../../editor/studioAssets";
 import { DEFAULT_SCREEN, isScreenId, type ScreenId } from "./screens";
 
 export interface Route {
@@ -38,10 +37,22 @@ const decoded = (text: string): string => {
   }
 };
 
+/** The asset path after the screen in the editor's form, each segment decoded; null when there is none or it is malformed. */
+function pathAsset(rest: string): string | null {
+  const parts = rest.split("/").filter((p) => p !== "");
+  if (parts.length === 0) return null;
+  try {
+    return parts.map(decodeURIComponent).join("/");
+  } catch {
+    return null; // a malformed escape: the screen alone
+  }
+}
+
 /**
  * A hash as a route; anything unreadable is the default screen. Also reads the editor's form (`#/<screen>/<asset path>`,
  * `studioHash` in studioAssets.ts, what Open in Audio Studio puts in a browser tab's URL): the path after the screen is
- * the asset, unless `?asset=` names one.
+ * the asset, unless `?asset=` names one. The form is read for every Studio screen, not only the ones the editor's
+ * `STUDIO_SCREENS` names (Dialogue and Packages lost their asset when this went through `parseStudioHash`).
  */
 export function parseRoute(hash: string): Route {
   const text = hash.replace(/^#/, "").replace(/^\//, "");
@@ -51,7 +62,7 @@ export function parseRoute(hash: string): Route {
   const name = decoded(slash < 0 ? path : path.slice(0, slash)).toLowerCase();
   const screen = isScreenId(name) ? name : DEFAULT_SCREEN;
   const params = new URLSearchParams(q < 0 ? "" : text.slice(q + 1));
-  const inPath = slash >= 0 && isScreenId(name) ? parseStudioHash(`#/${name}${path.slice(slash)}`).asset : null;
+  const inPath = slash >= 0 && isScreenId(name) ? pathAsset(path.slice(slash + 1)) : null;
   const asset = params.get("asset") || inPath || undefined;
   const select = params.get("select") || undefined;
   return { screen, ...(asset ? { asset } : {}), ...(select ? { select } : {}) };
