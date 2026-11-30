@@ -260,10 +260,11 @@ export class ReparentNode implements Command {
     if (this.parent !== null && doc.subtree(this.node).includes(this.parent)) throw new Error(`Can't move "${this.node}" under its own descendant "${this.parent}".`);
     const entries = doc._entries;
     const entry = doc.node(this.node);
-    const from = entries.indexOf(entry);
-    const at = insertionPoint(doc, this.parent, this.index, this.node);
-    entries.splice(from, 1);
-    entries.splice(at > from ? at - 1 : at, 0, entry);
+    // The node moves with its descendants, in their order, so the file keeps every parent before its children.
+    const moved = new Set(doc.subtree(this.node));
+    const block = entries.filter((n) => moved.has(n.id));
+    for (let i = entries.length - 1; i >= 0; i--) if (moved.has(entries[i].id)) entries.splice(i, 1);
+    entries.splice(insertionPoint(doc, this.parent, this.index), 0, ...block);
     if (this.parent === null) delete entry.parent;
     else setKey(entry, "parent", this.parent, ["id", "name"]);
     return [{ kind: "move", node: this.node }];

@@ -198,6 +198,8 @@ export class AnimationCore {
   /** Curve assets alive (`loadCurve`): outside the keyed registry, freed one by one. */
   private readonly curves = new Set<number>();
   private readonly freeWorlds: number[] = [];
+  /** `onAssetReleased` listeners. */
+  private readonly releasedListeners = new Set<(handle: number) => void>();
   private nextWorld = 0;
   private cached: AnimationViews | null = null;
   /** Whether `cached` is over a shared memory (which grows without detaching; `views()`). */
@@ -325,7 +327,7 @@ export class AnimationCore {
     return true;
   }
 
-  /** Releases every idle asset from the core (its handle goes stale). Returns how many. */
+  /** Releases every idle asset from the core (its handle goes stale; `onAssetReleased` listeners hear it). Returns how many. */
   releaseIdle(): number {
     let n = 0;
     for (const entry of [...this.byHandle.values()]) {
@@ -334,9 +336,19 @@ export class AnimationCore {
       this.byHandle.delete(entry.handle);
       this.versions.delete(entry.handle);
       if (this.byKey.get(entry.key) === entry) this.byKey.delete(entry.key);
+      for (const listener of [...this.releasedListeners]) listener(entry.handle);
       n++;
     }
     return n;
+  }
+
+  /**
+   * @internal Hears each asset handle `releaseIdle` frees, before the core can give the number to another asset (what
+   * keeps per-handle state, such as a node module's binding, frees it). Returns the removal.
+   */
+  onAssetReleased(listener: (handle: number) => void): () => void {
+    this.releasedListeners.add(listener);
+    return () => void this.releasedListeners.delete(listener);
   }
 
   // --- Curves ---------------------------------------------------------------------------------------------------

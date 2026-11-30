@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LIGHTNING_SCORE_SCALE, RAM_DAMAGE, SHIP_HP, SHIP_SPEED, STORM_SECONDS, flagHolder, lightningWeight, pickLightningTarget } from "../../../samples/pirates/scripts/data";
+import { LIGHTNING_EVERY, LIGHTNING_SCORE_SCALE, RAM_DAMAGE, SHIP_HP, SHIP_SPEED, STORM_SECONDS, flagHolder, lightningClock, lightningWeight, pickLightningTarget } from "../../../samples/pirates/scripts/data";
 import { ramDamage } from "../../../samples/pirates/scripts/systems";
 import { heldHelm } from "../../../samples/pirates/scripts/client";
 
@@ -64,6 +64,25 @@ describe("King of Pirates: lightning", () => {
     // The leader is struck about seven times as often as a captain on no points.
     expect(hits.get(3)! / hits.get(0)!).toBeGreaterThan(6);
     expect(hits.get(3)! / hits.get(0)!).toBeLessThan(8);
+  });
+
+  it("strikes the first interval into a storm, then every 2 to 4 seconds, and a later storm starts its clock afresh", () => {
+    const dt = 0.5;
+    let clock = lightningClock(undefined, true, dt, 0);
+    const strikes: number[] = [];
+    for (let i = 1; i <= 12; i++) {
+      if (clock.strike) strikes.push(i * dt);
+      clock = lightningClock(clock.left, true, dt, 0.5); // the next interval: 3 s
+    }
+    expect(strikes).toEqual([2, 5]);
+    // The storm ends with 1.5 s left on the clock; the next storm doesn't strike on its first tick, but 2 s in.
+    expect(clock.left).toBeGreaterThan(0);
+    const calm = lightningClock(clock.left, false, dt, 0);
+    expect(calm).toEqual({ left: undefined, strike: false });
+    let next = lightningClock(calm.left, true, dt, 0);
+    let first = 1;
+    while (!next.strike) (next = lightningClock(next.left, true, dt, 0)), first++;
+    expect(first * dt).toBe(LIGHTNING_EVERY[0]);
   });
 
   it("picks across the whole range of the draw", () => {

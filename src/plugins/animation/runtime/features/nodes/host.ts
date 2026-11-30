@@ -3,13 +3,19 @@
 // the core's glue reads, `anim-wasm/src/plugin.rs`) with a `PLUGIN_CALL` record in its memory; this answers it by the
 // record's module handle, through the module the loader bound to that handle (`./module.ts` does the copies, the fuel and
 // the fault handling). Page-wide, as the core is: installed the first time a module is bound, before any evaluate can
-// reach a plugin node. Internal to the animation plugin.
+// reach a plugin node. A binding goes when the core frees its handle (`releaseIdle`), so a module reloaded in the editor
+// doesn't keep the old one's instance alive. Internal to the animation plugin.
 import type { AnimationCore } from "../../core/AnimationCore";
 import { FAULT_NO_MODULE, PLUGIN_CALL } from "../../wasm/wire/plugin";
 import type { NodeModule } from "./module";
 
-/** Core module handle → the module answering for it, and its project path (for warnings). */
-const bound = new Map<number, { readonly module: NodeModule; readonly path: string }>();
+/** What the host needs of the core: its memory, and word of the asset handles it frees. */
+export type NodeHostCore = Pick<AnimationCore, "buffer" | "onAssetReleased">;
+
+/** Core module handle → the module answering for it, its project path (for warnings), and the core that gave the handle. */
+const bound = new Map<number, { readonly module: NodeModule; readonly path: string; readonly core: NodeHostCore }>();
+/** Cores whose freed handles unbind their modules. */
+const watched = new WeakSet<NodeHostCore>();
 let memory: (() => ArrayBuffer) | null = null;
 
 const host = {
@@ -22,10 +28,16 @@ const host = {
   },
 };
 
-/** @internal Answers the core's calls for module `handle` (from `plugin_register` in `core`) with `module`. */
-export function bindNodeModule(core: AnimationCore, handle: number, module: NodeModule, path: string): void {
+/** @internal Answers the core's calls for module `handle` (from `plugin_register` in `core`) with `module`, until the core frees the handle. */
+export function bindNodeModule(core: NodeHostCore, handle: number, module: NodeModule, path: string): void {
   memory = () => core.buffer();
-  bound.set(handle, { module, path });
+  if (!watched.has(core)) {
+    watched.add(core);
+    core.onAssetReleased((freed) => {
+      if (bound.get(freed)?.core === core) bound.delete(freed);
+    });
+  }
+  bound.set(handle, { module, path, core });
   (globalThis as { mycoAnimPluginHost?: typeof host }).mycoAnimPluginHost = host;
 }
 

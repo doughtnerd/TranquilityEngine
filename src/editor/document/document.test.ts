@@ -271,6 +271,18 @@ describe("commands keep the document and World in step", () => {
       },
       () => expect(at("bird-sprite").parent).toBe(at("bird")),
     );
+    // The node moves with its children, so the file keeps them after it, right behind it.
+    const ids = () => doc.nodes.map((n) => n.id);
+    roundTrip(
+      new ReparentNode("bird", "game"),
+      () => {
+        expect(ids().indexOf("bird-sprite")).toBe(ids().indexOf("bird") + 1);
+        expect(ids().indexOf("bird")).toBeGreaterThan(ids().indexOf("game"));
+        expect(at("bird").parent).toBe(at("game"));
+        expect(at("bird-sprite").parent).toBe(at("bird"));
+      },
+      () => expect(ids().indexOf("bird-sprite")).toBe(ids().indexOf("bird") + 1),
+    );
     expect(() => stack.execute(new ReparentNode("bird", "bird-sprite"))).toThrow(/descendant/);
   });
 
