@@ -94,8 +94,8 @@ async function main(): Promise<void> {
   // the live take and the Profiler's live capture on every screen, the picture width and Record session's clock (ADR
   // 0408, 0411); the last take it saved stays open once the build leaves (ADR 0412).
   followBuildSessions(studioBuild, (build) => ({ recorder: buildTakeSeams(build), follow: { store: profilerStore() }, keep: keepBuildTake }));
-  installLiveConnect({ openTakes: projects.openTakes, openRoute: (request) => router.open(request) });
   const live = { openTakes: projects.openTakes, openRoute: (request: RouteRequest) => router.open(request) };
+  installLiveConnect(live);
   const handle = (request: StudioOpenRequest) =>
     projects
       .handOff(request)

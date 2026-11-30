@@ -20,7 +20,7 @@ import {
 import { beatSeconds, beatsPerBar, MAX_BPM, MIN_BPM, nudgeStep, typedTempo, type SnapSetting } from "./sequenceGrid";
 import { clipLength, clipName, findClip, plural, type SourceOf } from "./sequenceModel";
 import type { SequenceRunner } from "./sequenceRunner";
-import { clickClip, clickPoint, EMPTY_SELECTION, selectAll, selectLoop, selectMarker, selectTrack, type SeqSelection } from "./sequenceSelection";
+import { clickClip, clickPoint, EMPTY_SELECTION, laneKeys, selectAll, selectLoop, selectMarker, selectTrack, type SeqSelection } from "./sequenceSelection";
 import { playback, seqClipboard, seqOpenLanes, seqPlayhead, seqRazor, seqShownCurve, seqWrite } from "./sequenceState";
 import { loopName } from "./timelineOverlays";
 
@@ -332,8 +332,9 @@ export function trackMenu(ctx: SequenceCommandContext, cmd: SequenceCommands, tr
 /** An automation point's menu: the segment shape of it (or of the selected points around it), the curve editor, copy, delete. */
 export function pointMenu(ctx: SequenceCommandContext, cmd: SequenceCommands, owner: AutomationOwner, automation: string, index: number, title: string, curveLength: number): SequenceMenu {
   const { seq, sel, writable } = ctx;
-  const keys = sel.points && sel.points.automation === automation && sel.points.keys.includes(index) ? sel.points.keys : [index];
-  if (!(sel.points?.keys.includes(index))) ctx.select(clickPoint(sel, owner, automation, index));
+  const onLane = laneKeys(sel, owner, automation);
+  const keys = onLane.includes(index) ? onLane : [index];
+  if (!onLane.includes(index)) ctx.select(clickPoint(sel, owner, automation, index));
   const shape = (sh: CurveInterp, label: string): MenuEntry => ({ id: sh, label, disabled: !writable, run: () => cmd.shapePoints(owner, automation, keys, sh) });
   return {
     label: "Segment shape",

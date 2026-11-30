@@ -4,7 +4,7 @@ import type { AudioTestScene, MovingEmitter } from "../../../engine/audio/spatia
 import { NO_AUDITION, auditionScene, isSilenced, liveUpdate, toggleMute, toggleSolo } from "./audition";
 import {
   activeListener, deleteObject, duplicateObject, findObject, framePoints, moveObjectTo, insertRoutePoint, patchEmitter, patchReverbZone, pasteObject, positionOf, removeRoutePoint, renameObject, setActiveListener, setBox, setBoxHeights, setHeight,
-  setHidden, setLocked, type EditResult, isGameScenePath, setBaseScene } from "./sceneEdits";
+  setHidden, setLocked, type EditResult, isGameScenePath, setBaseScene, whyNotDelete } from "./sceneEdits";
 import { fixtureScene } from "./spatialFixture";
 import { INITIAL_TOOLS, afterPlace, escape, newObject, pickTool, place, placeLabel, placesByClick } from "./tools";
 
@@ -73,6 +73,10 @@ describe("naming, hiding, locking, deleting", () => {
     let s = ok(deleteObject(fixtureScene(), "listener1"));
     expect(s.activeListener).toBe("listener2");
     expect(refused(deleteObject(s, "listener2"))).toBe("a scene needs a listener");
+    // Every Delete button says the same (ADR 0557).
+    expect(whyNotDelete(s, "listener2")).toBe("A scene needs a listener");
+    expect(whyNotDelete(s, "obstacle1")).toBeNull();
+    expect(whyNotDelete(fixtureScene(), "listener1")).toBeNull();
     s = ok(deleteObject(s, "obstacle1"));
     expect(findObject(s, "obstacle1")).toBeNull();
     valid(s);
