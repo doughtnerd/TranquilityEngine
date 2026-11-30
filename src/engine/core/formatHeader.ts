@@ -126,11 +126,13 @@ export function checkFormat(raw: unknown, expected: string | readonly string[], 
   }
   const current = typeof found === "string" && found.startsWith(LEGACY_PREFIX) ? CURRENT_PREFIX + found.slice(LEGACY_PREFIX.length) : found;
   if (typeof current === "string" && ids.includes(current)) return { ok: true, format: current, fields: raw };
-  const message = `${where}: unknown format ${JSON.stringify(found)}; expected ${want}.`;
-  if (policy.wrong === "read") return { ok: true, format: ids[0]!, warning: message + readAs, fields: raw };
+  // A later version of this very format is refused whatever the policy (ADR 0587): read as the older version, its new
+  // fields would be dropped, and saving it would write the older version over them.
   if (typeof current === "string" && isNewer(current, ids)) {
     return { ok: false, message: `${where}: format ${JSON.stringify(found)} is newer than this build reads (${want}); update Myco to open it.`, newer: current };
   }
+  const message = `${where}: unknown format ${JSON.stringify(found)}; expected ${want}.`;
+  if (policy.wrong === "read") return { ok: true, format: ids[0]!, warning: message + readAs, fields: raw };
   return { ok: false, message };
 }
 

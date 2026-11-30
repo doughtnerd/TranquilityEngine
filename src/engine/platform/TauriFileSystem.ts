@@ -18,9 +18,7 @@ export class TauriFileSystem implements FileSystem {
 
   async writeText(path: string, text: string): Promise<void> {
     const fs = await import("@tauri-apps/plugin-fs");
-    const tmp = tempPath(path);
-    await fs.writeTextFile(tmp, text);
-    await fs.rename(tmp, path);
+    await replaceVia(fs, path, (tmp) => fs.writeTextFile(tmp, text));
   }
 
   async readBinary(path: string): Promise<Uint8Array> {
@@ -30,9 +28,7 @@ export class TauriFileSystem implements FileSystem {
 
   async writeBinary(path: string, data: Uint8Array): Promise<void> {
     const fs = await import("@tauri-apps/plugin-fs");
-    const tmp = tempPath(path);
-    await fs.writeFile(tmp, data);
-    await fs.rename(tmp, path);
+    await replaceVia(fs, path, (tmp) => fs.writeFile(tmp, data));
   }
 
   async list(path: string): Promise<DirEntry[]> {
@@ -94,6 +90,21 @@ export class TauriFileSystem implements FileSystem {
   async reveal(path: string): Promise<void> {
     const opener = await import("@tauri-apps/plugin-opener");
     await opener.revealItemInDir(path);
+  }
+}
+
+/**
+ * Write `path` atomically: `write` a sibling temp file, then rename it over `path`. When either step fails, the temp
+ * file is removed (it would otherwise be left in the user's folder) and the error rethrown; `path` is as it was.
+ */
+async function replaceVia(fs: typeof import("@tauri-apps/plugin-fs"), path: string, write: (tmp: string) => Promise<void>): Promise<void> {
+  const tmp = tempPath(path);
+  try {
+    await write(tmp);
+    await fs.rename(tmp, path);
+  } catch (err) {
+    await fs.remove(tmp).catch(() => {});
+    throw err;
   }
 }
 
