@@ -7,7 +7,7 @@ import { readRecords, RecordWriter, type LinkRecord } from "../../../../engine/d
 import type { DebugSubscription } from "../../../../engine/debugLink/topics";
 import type { TakeLiveFacts, TakeLiveView } from "../../runtime/capture/take";
 import { TakeRecorder, type TakeRecorderRing } from "../../runtime/capture/takeRecorder";
-import { AUDIO_SAMPLE_BYTES, AudioLinkRecord, decodeTakeLiveLog, decodeTakeLiveStart, readAudioSubscription } from "../../runtime/debugLink/schema";
+import { AUDIO_SAMPLE_BYTES, AudioLinkRecord, decodeTakeLiveLog, decodeTakeLiveStart, encodeTakeLiveLog, readAudioSubscription } from "../../runtime/debugLink/schema";
 import { takeLiveSubscription } from "../../runtime/debugLink/takeLive";
 import { TakeLiveStream } from "./takeLiveStream";
 
@@ -149,6 +149,26 @@ describe("the live take feed (takeLive)", () => {
     expect(r.stream.state).toBe("stopped");
     expect(r.stream.take()!.marks().map((m) => m.text)).toEqual(["before"]);
     expect(r.stream.take()!.meta.seeded).toBe(false);
+  });
+
+  it("a take that ends inside a record keeps its whole records and says it was cut", () => {
+    const r = rig();
+    const a = r.recorder();
+    a.mark("whole");
+    a.mark("cut");
+    r.view = r.live(5, a, a.finish({ seed: 0, seeded: true, audioHash: "" }));
+    const records = r.drain();
+    expect(r.stream.error).toBeNull(); // the feed as sent reads whole
+    const withBytes = (x: LinkRecord) => x.type === AudioLinkRecord.takeLiveLog && (decodeTakeLiveLog(x.payload) as { bytes: Uint8Array }).bytes.byteLength > 0;
+    const lastLog = records.length - 1 - [...records].reverse().findIndex(withBytes);
+    const piece = decodeTakeLiveLog(records[lastLog]!.payload) as Exclude<ReturnType<typeof decodeTakeLiveLog>, { refused: string }>;
+    const cut = { type: AudioLinkRecord.takeLiveLog, payload: encodeTakeLiveLog({ ...piece, bytes: piece.bytes.subarray(0, piece.bytes.byteLength - 1) }) };
+    const fresh = new TakeLiveStream();
+    // The feed up to the cut piece, then its end (a later empty piece would read as a hole).
+    records.forEach((x, i) => { if (i === lastLog) fresh.push(cut); else if (i < lastLog || x.type === AudioLinkRecord.takeLiveEnd) fresh.push(x); });
+    expect(fresh.state).toBe("stopped");
+    expect(fresh.error).toMatch(/ended inside a record/);
+    expect(fresh.take()!.marks().map((m) => m.text)).toEqual(["whole"]);
   });
 
   it("the reassembler breaks on a hole in the log and reads again from the next take", () => {
