@@ -65,6 +65,12 @@ describe("router", () => {
     expect(parseRoute("#/samples/bad%E0.wav")).toEqual({ screen: "samples" }); // a malformed escape: the screen alone
   });
 
+  it("reads the path form for every Studio screen, Dialogue and Packages included", () => {
+    expect(parseRoute("#/dialogue/vo/intro%20line.json")).toEqual({ screen: "dialogue", asset: "vo/intro line.json" });
+    expect(parseRoute("#/Packages/ship/pc.package.json")).toEqual({ screen: "packages", asset: "ship/pc.package.json" });
+    expect(parseRoute("#/dialogue/")).toEqual({ screen: "dialogue" });
+  });
+
   it("opens screens; a new screen or asset starts clean, the same screen keeps what isn't replaced", () => {
     const from = { screen: "playlists", asset: "a.playlist.json", select: "clip" } as const;
     expect(resolveRoute(from, { screen: "mixer" })).toEqual({ screen: "mixer" });

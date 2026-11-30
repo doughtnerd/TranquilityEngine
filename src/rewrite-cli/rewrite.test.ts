@@ -1,11 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { registerSceneMigration, type SceneFile } from "../engine/scene/SceneLoader";
-import { findSceneFiles, parseArgs } from "./main";
+import { findSceneFiles, main, parseArgs } from "./main";
 import { rewriteProjectFiles } from "./rewrite";
 
 // A fixture "version 0" format: nodes used `label` instead of `name`.
@@ -117,4 +117,22 @@ describe("rewrite CLI", () => {
     expect(readFileSync(file, "utf8")).toContain("myco.scene@5");
     expect(run(dir, "--check").status).toBe(0);
   }, 60_000);
+
+  it("reports a file it can't read as an error, still rewrites the rest, and exits 1", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "myco-rewrite-"));
+    dirs.push(dir);
+    writeFileSync(join(dir, "a.scene.json"), `{ "format": "tranquility.scene@1", "nodes": [] }\n`);
+    symlinkSync(join(dir, "gone.json"), join(dir, "broken.scene.json")); // a link to a file that's gone
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const logs = vi.spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(await main([dir])).toBe(1);
+      expect(readFileSync(join(dir, "a.scene.json"), "utf8")).toContain("myco.scene@5");
+      expect(errors.mock.calls.flat().join("\n")).toMatch(/^error broken\.scene\.json: /m);
+      expect(logs.mock.calls.flat()).toContain("1 rewritten, 0 already latest, 1 errors.");
+    } finally {
+      errors.mockRestore();
+      logs.mockRestore();
+    }
+  });
 });

@@ -24,8 +24,8 @@ import { askBeforeDeletingAssets } from "../../editor/preferences";
 import { withMovedAssets } from "../../editor/assetRefValues";
 import { errorStatus } from "../../editor/messages";
 import { editProjectFiles } from "../../editor/projectFileEdits";
-import { otherAppHolds, recordPendingMoves } from "../../editor/projectLocks";
-import { isWithin, type EditorProject } from "../../editor/projects";
+import { otherAppHolds, PENDING_MOVES_FILE, recordPendingMoves } from "../../editor/projectLocks";
+import { isWithin, joinPath, type EditorProject } from "../../editor/projects";
 import { currentProject, docVersion, status } from "../../editor/state";
 import { taken } from "../../editor/freePath";
 
@@ -60,8 +60,12 @@ async function moveLeavingEditor(project: EditorProject, moves: readonly AssetMo
     if (isWithin(to, from)) return fail(`Can't move ${fileName(from)} into itself.`);
     if (taken(project, to)) return fail(`Can't move ${fileName(from)}: ${to} already exists.`);
   }
+  const fs = project.fileSystem!, root = project.root!;
+  const pendingPath = joinPath(root, PENDING_MOVES_FILE);
+  // What was already waiting for the editor, to put back if a move fails partway.
+  const waiting = await fs.readText(pendingPath).catch(() => null);
   try {
-    await recordPendingMoves(project.fileSystem!, project.root!, moves.map(([from, to]) => ({ from, to })));
+    await recordPendingMoves(fs, root, moves.map(([from, to]) => ({ from, to })));
   } catch (err) {
     status.value = errorStatus("Couldn't leave the moves for the editor, so nothing moved", err);
     return false;
@@ -74,6 +78,13 @@ async function moveLeavingEditor(project: EditorProject, moves: readonly AssetMo
     }
   } catch (err) {
     status.value = errorStatus(`Couldn't move ${fileName(moves[done.length]![0])}`, err);
+    // The editor must not apply moves that never happened: leave it what was waiting plus the moves made.
+    try {
+      await (waiting === null ? fs.remove(pendingPath) : fs.writeText(pendingPath, waiting));
+      await recordPendingMoves(fs, root, done.map(([from, to]) => ({ from, to })));
+    } catch (undoErr) {
+      console.warn("[studio] couldn't take the failed moves out of the editor's pending moves:", undoErr);
+    }
   }
   if (done.length === 0) return false;
   const histories = assetDocumentsMoved(done);
