@@ -1,0 +1,184 @@
+/**
+ * @internal A MeshRenderer's own material copies (ADR 0049, 0371, 0566): the renderer-wide copy holding its property
+ * overrides (`setMaterialProperty(name, value)`), and one copy per overridden material slot (`setMaterialProperty(name,
+ * value, slot)`) with the multi-materials made of them. Each copy is made once and set in place when the overrides or
+ * its base's script values change (animating them every frame changes uniforms only), follows the textures its base
+ * gets later, and is freed with the renderer or when its overrides are cleared.
+ */
+import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
+import type { MultiMaterial } from "@babylonjs/core/Materials/multiMaterial.js";
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import type { MaterialSlot } from "../../scene/models";
+import type { MaterialPropertyValue, MeshRenderer } from "../components";
+import { graphValues, overrideWarnings, type MaterialWarning } from "../materialResolution";
+import type { BabylonGraphMaterial } from "./graphMaterial";
+import type { CopyTextures } from "./copyTextures";
+import type { HeldCopy, MaterialCopies } from "./materialCopies";
+import { applyBuiltinOverrides, applySlotOverrides, hasLiveTextureTransform, type SlotAdjust } from "./materials";
+
+export interface RendererCopiesDeps {
+  readonly copies: MaterialCopies;
+  readonly textures: CopyTextures;
+  warn(w: MaterialWarning): void;
+}
+
+/** A copy and the override version and base stamp its values were applied at. */
+interface CopyEntry extends HeldCopy {
+  version: number;
+  stamp: number;
+}
+
+/** A renderer's slot copies, and the multi-materials made of them. */
+interface SlotCopies {
+  slots: Map<number, CopyEntry>;
+  multis: Map<object, Map<string, MultiMaterial>>;
+}
+
+/** @internal */
+export class RendererCopies {
+  private readonly renderers = new Map<MeshRenderer, CopyEntry>();
+  private readonly slotEntries = new Map<MeshRenderer, SlotCopies>();
+
+  constructor(private readonly deps: RendererCopiesDeps) {}
+
+  /**
+   * What a renderer draws instead of `base`: `base` without property overrides, else its own copy with them applied
+   * (a graph copy shares the compiled program).
+   */
+  material(r: MeshRenderer, base: BabylonMaterial | null): BabylonMaterial | null {
+    const { copies, textures } = this.deps;
+    const overrides = r._materialProperties;
+    let entry = this.renderers.get(r);
+    if (!base || overrides.size === 0) {
+      if (entry) this.releaseOverrides(r);
+      return base;
+    }
+    if (entry && entry.base !== base) {
+      this.releaseOverrides(r);
+      entry = undefined;
+    }
+    const stamp = copies.stamp(base);
+    const baseGraph = copies.graphOf(base);
+    if (!entry || entry.version !== r._materialPropertiesVersion || entry.stamp !== stamp) {
+      const values = graphValues(overrides);
+      if (!entry) {
+        // A graph's copy now (no probe copy, it batches as a graph); a built-in material's on its first values.
+        const held = baseGraph ? copies.hold(base, `${base.name}:${r.node.name}`, { ...baseGraph.properties, ...values }) : null;
+        entry = held ? { ...held, version: r._materialPropertiesVersion, stamp } : { base, material: base, version: -1, stamp };
+        this.renderers.set(r, entry);
+        for (const w of overrideWarnings(r.material, r.node.name, overrides.keys(), baseGraph?.compiled ?? null)) this.deps.warn(w);
+      }
+      if (entry.version !== r._materialPropertiesVersion || entry.stamp !== stamp) {
+        entry.version = r._materialPropertiesVersion;
+        entry.stamp = stamp;
+        if (entry.graph && baseGraph) {
+          entry.graph.setProperties({ ...baseGraph.properties, ...values });
+          entry.graph.setKeywords(baseGraph.keywords);
+        } else if (base instanceof PBRMaterial) {
+          // One copy per renderer, updated in place: a new copy per change rebuilt the renderer's meshes
+          // and compiled its shaders again (a splash fading its colour every frame did both).
+          if (entry.material === base) entry.material = copies.clone(base, `${base.name}:${r.node.name}`);
+          const m = entry.material as PBRMaterial;
+          applyBuiltinOverrides(m, base, values);
+          textures.apply(m, base, values);
+        }
+      }
+    }
+    // A copy taken before its base's textures loaded (they arrive after the material is made) follows them.
+    if (!entry.graph && entry.material instanceof PBRMaterial && base instanceof PBRMaterial) textures.follow(entry.material, base);
+    return entry.material;
+  }
+
+  /**
+   * The renderer's slot overrides as what `modelBaseMaterial` swaps in, or undefined without any: each overridden slot
+   * draws its own copy of the material it would draw.
+   */
+  slotAdjust(r: MeshRenderer, slots: readonly MaterialSlot[]): SlotAdjust | undefined {
+    const overrides = r._slotMaterialProperties;
+    let held = this.slotEntries.get(r);
+    if (overrides.size === 0) {
+      if (held) this.releaseSlots(r);
+      return undefined;
+    }
+    if (!held) this.slotEntries.set(r, (held = { slots: new Map(), multis: new Map() }));
+    for (const [i, e] of held.slots) {
+      if (overrides.has(i)) continue;
+      this.deps.copies.release(e);
+      held.slots.delete(i);
+    }
+    const own = held;
+    return {
+      multis: own.multis,
+      material: (surface, m) => {
+        const i = slots.findIndex((s) => s.surface === surface);
+        const values = i < 0 ? undefined : overrides.get(i);
+        return values ? this.slotCopy(r, own.slots, i, m, values) : m;
+      },
+    };
+  }
+
+  /** A renderer went: free its copies. */
+  release(r: MeshRenderer): void {
+    this.releaseOverrides(r);
+    this.releaseSlots(r);
+  }
+
+  /** Free the copies whose material `names` a replaced render texture as an override (made again on their next draw). */
+  dropUsing(names: (m: BabylonMaterial, graph: BabylonGraphMaterial | undefined) => boolean): void {
+    for (const [r, e] of [...this.renderers]) if (e.material !== e.base && names(e.material, e.graph)) this.releaseOverrides(r);
+    // A slot copy taking it as a slot override only (its base doesn't): the renderer's slot copies go.
+    for (const [r, held] of [...this.slotEntries]) if ([...held.slots.values()].some((e) => e.material !== e.base && names(e.material, e.graph))) this.releaseSlots(r);
+  }
+
+  disposeAll(): void {
+    for (const r of [...this.renderers.keys(), ...this.slotEntries.keys()]) this.release(r);
+  }
+
+  private releaseOverrides(r: MeshRenderer): void {
+    const e = this.renderers.get(r);
+    if (!e) return;
+    this.deps.copies.release(e);
+    this.renderers.delete(r);
+  }
+
+  private releaseSlots(r: MeshRenderer): void {
+    const held = this.slotEntries.get(r);
+    if (!held) return;
+    for (const m of held.multis.values()) for (const multi of m.values()) multi.dispose();
+    for (const e of held.slots.values()) this.deps.copies.release(e);
+    this.slotEntries.delete(r);
+  }
+
+  /** Slot `slot`'s copy of `base` with `values` applied (made on first use), or `base` for a material that can't be copied. */
+  private slotCopy(r: MeshRenderer, copies: Map<number, CopyEntry>, slot: number, base: BabylonMaterial, values: ReadonlyMap<string, MaterialPropertyValue>): BabylonMaterial {
+    let e = copies.get(slot);
+    if (e && e.base !== base) {
+      this.deps.copies.release(e);
+      copies.delete(slot);
+      e = undefined;
+    }
+    const stamp = this.deps.copies.stamp(base);
+    if (!e) {
+      const held = this.deps.copies.hold(base, `${base.name}:${r.node.name}:${slot}`);
+      if (!held) return base;
+      copies.set(slot, (e = { ...held, version: -1, stamp }));
+    }
+    if (e.version !== r._slotMaterialPropertiesVersion || e.stamp !== stamp) {
+      e.version = r._slotMaterialPropertiesVersion;
+      e.stamp = stamp;
+      const baseGraph = this.deps.copies.graphOf(base);
+      if (e.graph && baseGraph) {
+        e.graph.setProperties({ ...baseGraph.properties, ...graphValues(values) });
+        e.graph.setKeywords(baseGraph.keywords);
+      } else if (e.material instanceof PBRMaterial && base instanceof PBRMaterial) {
+        applySlotOverrides(e.material, base, values);
+        if (!hasLiveTextureTransform(base) && [...values.keys()].some((k) => k.startsWith("textureTransform."))) {
+          this.deps.warn({ key: `slotTransform|${base.name}`, message: `"${r.node.name}" animates the texture transform of slot ${slot}, but its material keeps none live (only a glTF material whose transform an animation drives does); the animation is ignored.` });
+        }
+      }
+    }
+    // A copy taken before its base's textures loaded follows them (slot overrides give no texture of their own).
+    if (!e.graph && e.material instanceof PBRMaterial && base instanceof PBRMaterial) this.deps.textures.follow(e.material, base);
+    return e.material;
+  }
+}

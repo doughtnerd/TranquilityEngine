@@ -15,7 +15,7 @@ import {
 } from "../../../../engine/audio/take/records";
 import { isTakeExtensionType } from "../../../../engine/audio/take/extensions";
 import type { TakeMetaSection } from "../../../../engine/audio/take/reader";
-import { LISTENER_EMITTER, type TakeKeyframe, type TakePlayOptions, type TakeRequest, type TakeSayPick } from "../../../../engine/audio/take/types";
+import { LISTENER_EMITTER, TAKE_POSE_INTERVAL, type TakeKeyframe, type TakePlayOptions, type TakeRequest, type TakeSayPick } from "../../../../engine/audio/take/types";
 import type { Vec3 } from "../../../../engine/audio/spatial/testSceneTypes";
 import { CAPTURE_META_MAX_BYTES, CAPTURE_RECORD_HEAD_BYTES, CAPTURE_RECORD_MAX_BYTES, TAKE_MAX_UNCOMPRESSED_BYTES, writeRecordHead } from "./format";
 import type { CaptureTee } from "./capture";
@@ -44,8 +44,6 @@ export interface TakeRecorderOptions {
   frames?: TakeFrameGrabberOptions | null;
 }
 
-/** Poses are read at most this often (30 Hz). */
-const POSE_INTERVAL = 1 / 30;
 /** A take keyframe each second. */
 const KEYFRAME_INTERVAL = 1;
 /** A move smaller than this (metres, or a unit vector's component) is no change. */
@@ -234,7 +232,7 @@ export class TakeRecorder implements TakeRequestSink, CaptureTee {
   frame(listener: TakeListenerPose | null, picture: TakePictureSource | null = null): void {
     if (this.stopped) return;
     const t = this.seconds;
-    if (t - this.lastPose >= POSE_INTERVAL) {
+    if (t - this.lastPose >= TAKE_POSE_INTERVAL) {
       this.lastPose = t;
       this.poses(t, listener);
     }

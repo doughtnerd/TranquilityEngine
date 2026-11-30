@@ -9,7 +9,8 @@
 import { GameObject, Quaternion } from "../../engine";
 import { AudioListener } from "../../plugins/audio/runtime";
 import { reseedActiveWorld } from "../../plugins/audio/runtime/capture/takeSeed";
-import type { ReplayPose, ReplayWorld } from "./takeReplay";
+import type { ReplayPose } from "./replayTarget";
+import type { ReplayWorld } from "./studioReplayTarget";
 
 export function studioReplayWorld(): ReplayWorld {
   let node: GameObject | null = null;

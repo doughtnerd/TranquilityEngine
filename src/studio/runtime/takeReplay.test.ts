@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { Take } from "../../engine/audio/take/reader";
 import type { TakeRecord } from "../../engine/audio/take/records";
 import type { TakeMeta, TakeRequest } from "../../engine/audio/take/types";
-import { TakeReplay, UNSEEDED_NOTE, type ReplayHandle, type ReplayLineHandle, type ReplayPlayOptions, type ReplayPose, type ReplayTarget, type Vec3 } from "./takeReplay";
+import type { ReplayHandle, ReplayLineHandle, ReplayPlayOptions, ReplayPose, ReplayTarget, Vec3 } from "./replayTarget";
+import { TakeReplay, UNSEEDED_NOTE } from "./takeReplay";
 
 const META: TakeMeta = { project: "P", engine: "myco", audioHash: "h", seed: 9, device: "ua", started: new Date(0).toISOString(), duration: 10, emitters: { 0: "Listener", 1: "Bike" }, frames: false };
 const req = (q: TakeRequest): TakeRecord => ({ type: "request", requests: [q] });
@@ -436,6 +437,17 @@ describe("lane mute and solo (spec 4.5.4)", () => {
     replay.setMuted("music", false);
     const music = alive().find((h) => h.path === "music");
     expect(music?.options.offset).toBeCloseTo(2.5, 5);
+  });
+
+  it("leaves an instance whose sound ended on its own ended when another lane is muted or unmuted (ADR 0566)", () => {
+    const { replay, at, handles, log } = setup(records);
+    replay.play();
+    at(0.5);
+    handles.find((h) => h.path === "engine")!.stopped = 0; // a one-shot played out: the take records no stop for that
+    log.length = 0;
+    replay.setMuted("music", true);
+    replay.setMuted("music", false);
+    expect(log).toEqual(["stop music", "play music"]);
   });
 
   it("while a path is soloed only soloed paths sound", () => {

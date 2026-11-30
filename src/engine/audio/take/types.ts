@@ -74,6 +74,8 @@ export interface TakeSayOptions extends TakePlayOptions {
 
 /** Emitter id 0 is the listener. */
 export const LISTENER_EMITTER = 0;
+/** Poses are written at most this often, seconds (30 Hz), and only when they change: a longer gap means it stood still. */
+export const TAKE_POSE_INTERVAL = 1 / 30;
 
 /** Every second: what is alive, for seeking. */
 export interface TakeKeyframe {
