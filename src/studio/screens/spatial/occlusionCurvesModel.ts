@@ -13,7 +13,7 @@ import type { AudioProject } from "../../../engine/audio/project/types";
 import type { AudioTestScene } from "../../../engine/audio/spatial/testSceneTypes";
 import type { Curve } from "../../../engine/core/curve";
 import type { EditResult } from "./sceneEdits";
-import { materialText } from "./settingsEdits";
+import { lowpassText, materialText } from "./settingsEdits";
 
 /** The window's target and context line (the prototype's "Occlusion · Scene settings · how blocked…"). */
 export const OCCLUSION_TARGET = "Occlusion";
@@ -57,7 +57,6 @@ export function occlusionFromResult(result: CurveEditorResult): OcclusionCurves 
   return out.volume || out.lowpass ? out : null;
 }
 
-const hzText = (hz: number) => (hz >= 20000 ? "no low-pass" : `low-pass ${hz >= 1000 ? `${(hz / 1000).toFixed(1)} kHz` : `${Math.round(hz)} Hz`}`);
 const dbText = (db: number) => formatDb(db, { trim: true });
 
 /**
@@ -69,7 +68,7 @@ export function fullyBlockedText(curves: OcclusionCurves | undefined, def: Occlu
   const db = occlusionVolumeDb(curves, 1);
   const hz = occlusionCutoffHz(curves, 1);
   const volume = db === db ? dbText(db) : def ? dbText(def.transmissionDb) : "—";
-  const lp = hz === hz ? hzText(hz) : def ? hzText(def.cutoffHz) : "";
+  const lp = hz === hz ? lowpassText(hz) : def ? lowpassText(def.cutoffHz) : "";
   return lp ? `${volume} · ${lp}` : volume;
 }
 
