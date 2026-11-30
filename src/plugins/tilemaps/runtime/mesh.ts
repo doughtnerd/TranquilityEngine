@@ -8,7 +8,7 @@
  * non-square grids, where tall tiles overlap the rows behind them, a mesh's quads come in painter's order
  * (`TileGrid.drawKey`: higher on screen first).
  */
-import { CHUNK_SIZE, FLIP_DIAGONAL, flagsOf, tileIdOf } from "./format";
+import { FLIP_DIAGONAL, chunkCellX, chunkCellY, flagsOf, tileIdOf } from "./format";
 import { tileGrid, type TileGrid } from "./grids";
 import { sourceCorner } from "./tileFlips";
 
@@ -64,7 +64,7 @@ export function buildChunkMeshes(
   groupOf?: (cell: number, id: number) => string,
 ): ChunkMesh[] {
   const layout = layoutOf(grid);
-  const cellX = (i: number) => cx * CHUNK_SIZE + (i % CHUNK_SIZE), cellY = (i: number) => cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE);
+  const cellX = (i: number) => chunkCellX(cx, i), cellY = (i: number) => chunkCellY(cy, i);
   let order: number[] | null = null;
   if (!layout.cellUnits) {
     const keys = new Float64Array(cells.length);

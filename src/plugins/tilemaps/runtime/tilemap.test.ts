@@ -4,7 +4,7 @@ import { missingBlobMasks, paintTerrain } from "./autotile";
 import { floodCells, lineCells, rectCells } from "./brushes";
 import { greedyRectangles, rowRuns, traceOutlines } from "./cellRegions";
 import { buildTileShapes } from "./collision";
-import { CHUNK_CELLS, cellToChunk, cellValue, decodeChunk, encodeChunk, migrateLayer, newLayer, FLIP_Y } from "./format";
+import { CHUNK_CELLS, cellToChunk, cellValue, chunkCellX, chunkCellY, compareChunkKeys, decodeChunk, encodeChunk, encodeLayerCells, migrateLayer, newLayer, FLIP_Y } from "./format";
 import { buildChunkMeshes, writeTileQuad, type TileFrame } from "./mesh";
 import { blobMasks, canonicalBlob, maskToPattern, neighbourMask, patternScore, pickTerrainTile, sidesPattern } from "./neighbourPatterns";
 import { flipPoint, rotateClockwise, sourceCorner } from "./tileFlips";
@@ -40,6 +40,26 @@ describe("tilemap format (ADR 0103)", () => {
     expect(cellToChunk(0, 0)).toEqual({ cx: 0, cy: 0, index: 0 });
     expect(cellToChunk(17, 1)).toEqual({ cx: 1, cy: 0, index: 17 });
     expect(cellToChunk(-1, -1)).toEqual({ cx: -1, cy: -1, index: 255 });
+  });
+
+  it("finds a chunk cell's coordinates back from its index (ADR 0556)", () => {
+    for (const [x, y] of [[0, 0], [17, 1], [-1, -1], [-33, 40]]) {
+      const { cx, cy, index } = cellToChunk(x, y);
+      expect([chunkCellX(cx, index), chunkCellY(cy, index)]).toEqual([x, y]);
+    }
+  });
+
+  it("encodes a layer's cells in saved chunk order, with only the palette numbers they use (ADR 0556)", () => {
+    const a = new Int32Array(CHUNK_CELLS), b = new Int32Array(CHUNK_CELLS);
+    a[0] = cellValue(2, FLIP_X);
+    b[3] = 1;
+    const chunks = new Map<string, Int32Array>([["1,0", a], ["0,0", new Int32Array(CHUNK_CELLS)], ["-1,0", b]]);
+    const uuids = new Map([[1, "u1"], [2, "u2"], [3, "u3"]]);
+    const out = encodeLayerCells(chunks, (n) => uuids.get(n));
+    expect(Object.keys(out.chunks)).toEqual(["-1,0", "1,0"]);
+    expect(out.palette).toEqual({ 1: "u1", 2: "u2" });
+    expect([...decodeChunk(out.chunks["1,0"]!)]).toEqual([...a]);
+    expect(["0,1", "5,0", "-2,1", "0,-1"].sort(compareChunkKeys)).toEqual(["0,-1", "5,0", "-2,1", "0,1"]);
   });
 
   it("migrates layers: defaults for missing values, older versions without an upgrade and newer versions refused", () => {
