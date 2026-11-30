@@ -103,3 +103,18 @@ export const Inheritance: StoryObj = {
     await waitFor(() => expect(c.getByRole("table", { name: "Size and memory per platform" }).querySelector("tbody")).not.toHaveTextContent("≈"));
   },
 };
+
+/** Emptying a number field is no override: quality stays the profile's (it used to become 0, the lowest quality). */
+export const EmptiedNumberChangesNothing: StoryObj = {
+  render: () => <Demo />,
+  play: async ({ canvasElement }) => {
+    const c = within(canvasElement);
+    const row = () => c.getByRole("table", { name: /^Encoding for/ }).querySelector<HTMLElement>('[data-key="quality"]')!;
+    const field = within(row()).getByRole("spinbutton", { name: "Quality override" }) as HTMLInputElement;
+    await userEvent.clear(field);
+    await userEvent.tab();
+    await expect(row()).not.toHaveClass("overridden");
+    await expect(row()).toHaveTextContent("Music profile (rule audio/music/**) · Android");
+    await expect(field.value).toBe("0.3");
+  },
+};

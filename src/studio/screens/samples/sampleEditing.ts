@@ -159,6 +159,7 @@ export function convertMarker(e: SampleEdits, id: string, sourceLength: number):
     delete next.end;
     return ok(withMarkers(e, e.markers.map((x) => (x.id === id ? next : x))), `Convert ${m.name} to point`);
   }
+  if (sourceLength < MIN_SPAN) return no(`a range needs at least ${MIN_SPAN * 1000} ms; the sample is shorter`);
   const span = Math.max(0.1, sourceLength * 0.1);
   let end = Math.min(sourceLength, m.at + span);
   if (end - m.at < MIN_SPAN) {
@@ -316,6 +317,8 @@ export function setNormalize(e: SampleEdits, mode: SampleNormalize["mode"], targ
     const [lo, hi] = NORMALIZE_RANGES[mode];
     if (!(t >= lo && t <= hi)) return no(`the target is ${lo} to ${hi} ${mode === "peak" ? "dBFS" : "LUFS"}`);
     if (!measured) return no("the sample hasn't been measured yet");
+    // Silence (or a file shorter than one loudness block) measures −∞: no gain would reach the target.
+    if (!Number.isFinite(mode === "loudness" ? measured.integrated : measured.peak)) return no(`the sample's ${mode === "loudness" ? "loudness" : "peak"} can't be measured (it is silent${mode === "loudness" ? " or too short" : ""})`);
   }
   return ok({ ...e, normalize: { mode, target: t, gainDb: normalizeGain(mode, t, measured) } }, "Normalize");
 }

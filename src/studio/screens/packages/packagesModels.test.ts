@@ -260,9 +260,12 @@ describe("report", () => {
       totals: { files: 1, sourceBytes: 100_000, shippedBytes: 8_200, memoryBytes: 4_000 },
       budgets: { warnings: [] }, problems: [],
     };
-    const r = exactReport(report, configOfDoc(project({ encoding: { budgets: { android: { memoryMB: 0.001 } } } })));
+    const audio = project({ encoding: { profiles: { UI: { codec: "adpcm" } }, rules: [{ path: "audio/ui/**", profile: "UI" }], budgets: { android: { memoryMB: 0.001 } } } });
+    const r = exactReport(report, studioPlan(source(audio), "android"));
     expect(r).toMatchObject({ exact: true, platform: "android", overMemory: true, totals: report.totals });
     expect(r.sounds[0]!.bytes).toBe(4_000);
+    // The profile in force comes from the plan: the export's report doesn't name it, and "built-in" would be wrong.
+    expect(r.sounds[0]!.profile).toBe("UI");
     expect(budgetBar(512 * 1024, 1)).toEqual({ share: 0.5, text: "512 KB of 1 MB", percent: "50 % of the budget", over: false });
     expect(budgetBar(3 * 1024 * 1024, 2)!.percent).toBe("150 % of the budget, over");
     expect(budgetBar(1, undefined)).toBeNull();

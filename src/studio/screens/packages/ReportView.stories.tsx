@@ -9,7 +9,7 @@ import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { AudioReport } from "../../../export/audio";
 import { studioPlan } from "../../encoding/studioPlan";
 import { storyFacts, storyPlanSource, storyProject } from "./packagesStoryData";
-import { configOfDoc, setBudget } from "./profilesModel";
+import { setBudget } from "./profilesModel";
 import { estimatedReport, exactReport } from "./reportModel";
 import { ReportView } from "./ReportView";
 import "../samples/samples.css";
@@ -29,7 +29,7 @@ function Demo() {
   const [platform, setPlatform] = useState<ImportPlatform>("web");
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
   const [exact, setExact] = useState<AudioReport | null>(null);
-  const report = exact && exact.platform === platform ? exactReport(exact, configOfDoc(p)) : estimatedReport(studioPlan(storyPlanSource(p), platform), storyFacts);
+  const report = exact && exact.platform === platform ? exactReport(exact, studioPlan(storyPlanSource(p), platform)) : estimatedReport(studioPlan(storyPlanSource(p), platform), storyFacts);
   const convert = () => {
     let done = 0;
     setProgress({ done, total: 4 });

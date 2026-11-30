@@ -127,7 +127,7 @@ function ReportTab(s: PackagesScreen) {
       report={reportFor(s, platform)}
       platform={platform}
       converting={c && c.platform === platform ? { done: c.done, total: c.total } : null}
-      readOnly={c !== null}
+      readOnly={s.readOnly || c !== null}
       onPlatform={(p) => (packagesPlatform.value = p)}
       onConvert={() => convertNow(s, platform)}
       onCancel={() => converting.peek()?.abort.abort()}

@@ -4,7 +4,7 @@
 // then exact, from its report. The totals follow the export's rules: a packaged sound's bytes count once per package that
 // holds it, a packaged streamed sound's loose media once plus its prefetch head per package; memory is the static bound,
 // the preload packages plus the largest other package. Budgets are tripwires: past one, a warning, never a failure. Pure.
-import type { AudioBudget, EncodingConfig, LoadMode } from "../../../engine/audio/encoding/types";
+import type { AudioBudget, LoadMode } from "../../../engine/audio/encoding/types";
 import type { PackCodec } from "../../../engine/audio/packaging/format";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { AudioPlan, AudioReport } from "../../../export/audio";
@@ -107,11 +107,15 @@ export function estimatedReport(plan: AudioPlan, facts: (path: string) => Source
   };
 }
 
-/** The report of a Convert now (the export's `AudioReport`), with the budgets as `audio.json` holds them now. */
-export function exactReport(r: AudioReport, config: EncodingConfig): PlatformReport {
-  const budget = config.budgets[r.platform] ?? {};
+/**
+ * The report of a Convert now (the export's `AudioReport`), with the budgets as `audio.json` holds them now and each
+ * sound's profile from `plan` (the same `audio.json` for the same platform: the export's report doesn't name profiles).
+ */
+export function exactReport(r: AudioReport, plan: Pick<AudioPlan, "config" | "sounds">): PlatformReport {
+  const budget = plan.config.budgets[r.platform] ?? {};
+  const profiles = new Map(plan.sounds.map((s) => [s.path, s.resolution.profiles[0]?.name ?? null]));
   const sounds: ReportSound[] = r.sounds.map((s) => ({
-    path: s.path, profile: null, codec: s.codec, load: s.load, bytes: s.packages.length > 0 ? Math.round(s.shippedBytes / Math.max(1, s.packages.length)) : s.shippedBytes,
+    path: s.path, profile: profiles.get(s.path) ?? null, codec: s.codec, load: s.load, bytes: s.packages.length > 0 ? Math.round(s.shippedBytes / Math.max(1, s.packages.length)) : s.shippedBytes,
     memoryBytes: s.memoryBytes, packages: s.packages, notes: s.notes,
   }));
   const packages: ReportPackage[] = r.packages.map((p) => ({ name: p.name, preload: p.preload, bytes: p.bytes, memoryBytes: p.memoryBytes, sounds: p.sounds.length, problems: p.problems }));
