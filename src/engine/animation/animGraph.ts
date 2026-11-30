@@ -51,7 +51,8 @@
  * - **State machines** (`logic`/`stateMachine`) carry `machine`: states by unique name, `entry` (default: the first
  *   state), and per state its sub-graph's root node (null until one is assigned), `exit` (an exit state) and its
  *   transitions in **priority order, highest first**. `anyState` transitions are checked before the state's own.
- * - **Transitions:** `to` (a state of the same machine); `if`, a structured condition (absent: always); `when` (D53,
+ * - **Transitions:** `to` (a state of the same machine); `if`, a structured condition (absent: always; invalid: the
+ *   transition is dropped, ADR 0614); `when` (D53,
  *   audio's Switch words): `"now"` (default), `"exit"`, `"marker:<name>"` or a normalised time (a number ≥ 0); `how`:
  *   `"crossfade"` (default), `"cut"`, `"inertialize"` or `"bridge"` (through `bridge`, a node, entering the target at
  *   its exit marker or end); `duration` in seconds (default 0.2; a cut has none); `shape`, the fade shape (D53:
@@ -397,8 +398,15 @@ class GraphReader {
     return null;
   }
 
-  optCondition(raw: unknown, at: string): Condition | null {
-    return raw === undefined || raw === null ? null : this.condition(raw, at, 1, { n: 0 });
+  /**
+   * A transition's condition: null when it has none (always), undefined when it's invalid (ADR 0614): any problem
+   * reading it, even one that only dropped a term of a group or replaced an operator, would change when it fires.
+   */
+  transitionCondition(raw: unknown, at: string): Condition | null | undefined {
+    if (raw === undefined || raw === null) return null;
+    const before = this.r.problems.length;
+    const c = this.condition(raw, at, 1, { n: 0 });
+    return c === null || this.r.problems.length > before ? undefined : c;
   }
 
   transition(raw: unknown, at: string, states: ReadonlySet<string>): (Transition & { interruptRaw?: unknown }) | null {
@@ -429,7 +437,9 @@ class GraphReader {
     const shape = r.pick(raw.shape, `${at}.shape`, FADE_SHAPES, "linear");
     const id = typeof raw.id === "string" ? raw.id : "";
     if (raw.id !== undefined && typeof raw.id !== "string") r.problem(`${at}.id`, "must be a string; dropped.");
-    return { id, to: raw.to, if: this.optCondition(raw.if, `${at}.if`), when, how, duration, shape, bridge, interrupt: "never", interruptRaw: raw.interrupt };
+    const cond = this.transitionCondition(raw.if, `${at}.if`);
+    if (cond === undefined) return r.problem(at, `the transition to ${JSON.stringify(raw.to)}${id ? ` (id ${JSON.stringify(id)})` : ""} has an invalid condition; the transition is dropped.`), null;
+    return { id, to: raw.to, if: cond, when, how, duration, shape, bridge, interrupt: "never", interruptRaw: raw.interrupt };
   }
 
   machine(raw: unknown, at: string): StateMachine {

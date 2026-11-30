@@ -71,6 +71,27 @@ describe("saved layouts (ADR 0174)", () => {
     expect(layoutModified.value).toBe(false);
   });
 
+  it("Save Layout As with a name a layout already has overwrites that layout in its own file (ADR 0614)", async () => {
+    const { fs } = await openTestProject();
+    await settled();
+    const file = await saveLayoutAs("Scripting", ["project"]);
+    closeType("code");
+    applyDefaultLayout(); // saving from another layout, as from the menu
+    closeType("history");
+    // The same name (spaces trimmed, as names are matched), kept for me only: still the same layout.
+    expect(await saveLayoutAs("  Scripting ", ["user"])).toBe(file);
+    expect(savedLayouts.value.map((s) => s.file)).toEqual(["scripting.layout.json"]);
+    expect([...fs.files.keys()].filter((p) => p.includes(".layouts"))).toEqual([joinPath(ROOT, ".layouts/scripting.layout.json")]);
+    const saved = savedLayouts.value[0]!;
+    expect(saved.newest.versions.map((v) => [v.seq, v.parent])).toEqual([[1, 0], [2, 1]]); // the old arrangement stays a version
+    expect(saved.user).toEqual(saved.project); // written where it was kept too, so the copies stay mirrored
+    expect(activeLayoutFile.value).toBe(file);
+    expect(typesOf()).not.toContain("history");
+    expect(layoutModified.value).toBe(false);
+    // A name differing in case is another layout.
+    expect(await saveLayoutAs("scripting", ["user"])).toBe("scripting-2.layout.json");
+  });
+
   it("saves user layouts to per-user storage, one entry per file", async () => {
     await saveLayoutAs("Mine", ["user"]);
     expect(await storage.list("settings")).toEqual(["layouts/mine.layout.json"]);

@@ -143,26 +143,38 @@ describe("animation graphs (myco.animgraph-source@1)", () => {
     ["an unknown fade shape", { to: "B", shape: "bounce" }, 'nodes[1].machine.states[0].transitions[0].shape: must be one of linear, smoothstep, easeIn, easeOut; using "linear".', { shape: "linear" }],
     ["an interrupter naming no transition", { to: "B", interrupt: ["ghost"] }, 'nodes[1].machine.states[0].transitions[0].interrupt[0]: "ghost" isn\'t another transition of this machine; dropped.', { interrupt: [] }],
     ["a duration out of range", { to: "B", duration: -1 }, "nodes[1].machine.states[0].transitions[0].duration: -1 is outside 0..60; using 0.", { duration: 0 }],
-    ["a comparison of an unknown parameter", { to: "B", if: { param: "nope", op: ">", value: 1 } }, 'nodes[1].machine.states[0].transitions[0].if.param: "nope" isn\'t a parameter of this graph; the comparison is dropped.', { if: null }],
-    ["a bool parameter with <", { to: "B", if: { param: "on", op: "<", value: true } }, "nodes[1].machine.states[0].transitions[0].if.op: a bool parameter compares with == or != only; dropped.", { if: null }],
-    ["a vector parameter", { to: "B", if: { param: "pos", op: "==", value: 1 } }, "nodes[1].machine.states[0].transitions[0].if.param: a vec2 parameter isn't comparable; dropped.", { if: null }],
-    ["a float compared with a string", { to: "B", if: { param: "speed", op: ">", value: "fast" } }, "nodes[1].machine.states[0].transitions[0].if.value: must be a number; the comparison is dropped.", { if: null }],
-    ["an unknown operand", { to: "B", if: { operand: "health", op: ">", value: 1 } }, "nodes[1].machine.states[0].transitions[0].if.operand: must be one of stateTime, normalizedTime, syncPhase; dropped.", { if: null }],
-    ["a request with >", { to: "B", if: { request: "Jump", op: ">" } }, "nodes[1].machine.states[0].transitions[0].if.op: a request compares with == or != only; dropped.", { if: null }],
-    ["an empty group", { to: "B", if: { all: [] } }, 'nodes[1].machine.states[0].transitions[0].if: an "all" group needs at least one condition; dropped.', { if: null }],
-    ["an unknown op", { to: "B", if: { param: "speed", op: "~", value: 1 } }, 'nodes[1].machine.states[0].transitions[0].if.op: must be one of ==, !=, <, <=, >, >=; using "==".', { if: { param: "speed", op: "==", value: 1 } }],
   ])("fall back on a bad transition: %s", (_label, t, problem, expected) => {
     const read = twoStates(t);
     expect(read.problems).toEqual([problem]);
     if (Object.keys(expected).length) expect(transitionOf(read)).toMatchObject(expected);
   });
 
+  // ADR 0614: an invalid condition makes the transition invalid; it is dropped (it would otherwise fire with no condition).
+  it.each<[string, Record<string, unknown>, string]>([
+    ["a comparison of an unknown parameter", { to: "B", if: { param: "nope", op: ">", value: 1 } }, 'nodes[1].machine.states[0].transitions[0].if.param: "nope" isn\'t a parameter of this graph; the comparison is dropped.'],
+    ["a bool parameter with <", { to: "B", if: { param: "on", op: "<", value: true } }, "nodes[1].machine.states[0].transitions[0].if.op: a bool parameter compares with == or != only; dropped."],
+    ["a vector parameter", { to: "B", if: { param: "pos", op: "==", value: 1 } }, "nodes[1].machine.states[0].transitions[0].if.param: a vec2 parameter isn't comparable; dropped."],
+    ["a float compared with a string", { to: "B", if: { param: "speed", op: ">", value: "fast" } }, "nodes[1].machine.states[0].transitions[0].if.value: must be a number; the comparison is dropped."],
+    ["an unknown operand", { to: "B", if: { operand: "health", op: ">", value: 1 } }, "nodes[1].machine.states[0].transitions[0].if.operand: must be one of stateTime, normalizedTime, syncPhase; dropped."],
+    ["a request with >", { to: "B", if: { request: "Jump", op: ">" } }, "nodes[1].machine.states[0].transitions[0].if.op: a request compares with == or != only; dropped."],
+    ["an empty group", { to: "B", if: { all: [] } }, 'nodes[1].machine.states[0].transitions[0].if: an "all" group needs at least one condition; dropped.'],
+    ["an unknown op", { to: "B", if: { param: "speed", op: "~", value: 1 } }, 'nodes[1].machine.states[0].transitions[0].if.op: must be one of ==, !=, <, <=, >, >=; using "==".'],
+    ["a bad term in a group", { to: "B", if: { all: [{ param: "speed", op: ">", value: 0 }, { param: "nope", op: ">", value: 1 }] } }, 'nodes[1].machine.states[0].transitions[0].if.all[1].param: "nope" isn\'t a parameter of this graph; the comparison is dropped.'],
+  ])("drop a transition whose condition is invalid: %s", (_label, t, problem) => {
+    const read = twoStates({ ...t, id: "go" });
+    expect(read.problems).toEqual([problem, 'nodes[1].machine.states[0].transitions[0]: the transition to "B" (id "go") has an invalid condition; the transition is dropped.']);
+    expect(read.value.nodes[1].machine!.states[0].transitions).toEqual([]);
+  });
+
   it("read int parameters over the whole i32 range, and no further", () => {
     const states = [{ name: "A", root: "a", transitions: [{ to: "B", if: { param: "n", op: "==", value: -2147483648 } }, { to: "B", if: { param: "n", op: "==", value: 2147483648 } }] }, { name: "B" }];
     const read = parseAnimGraph({ ...base, parameters: [{ name: "n", type: "int", default: -2147483648 }], nodes: [{ id: "a", family: "sources", kind: "clipPlayer" }, { id: "m", family: "logic", kind: "stateMachine", machine: { states } }] });
-    expect(read.problems).toEqual(["nodes[1].machine.states[0].transitions[1].if.value: must be a whole number in the i32 range for an int parameter; dropped."]);
+    expect(read.problems).toEqual([
+      "nodes[1].machine.states[0].transitions[1].if.value: must be a whole number in the i32 range for an int parameter; dropped.",
+      'nodes[1].machine.states[0].transitions[1]: the transition to "B" has an invalid condition; the transition is dropped.',
+    ]);
     expect(read.value.parameters[0].default).toBe(-2147483648);
-    expect(read.value.nodes[1].machine!.states[0].transitions.map((t) => t.if)).toEqual([{ param: "n", op: "==", value: -2147483648 }, null]);
+    expect(read.value.nodes[1].machine!.states[0].transitions.map((t) => t.if)).toEqual([{ param: "n", op: "==", value: -2147483648 }]);
   });
 
   it("drop a repeated state and an entry naming no state, one problem each", () => {
@@ -176,6 +188,8 @@ describe("animation graphs (myco.animgraph-source@1)", () => {
     expect(twoStates({ to: "B", if: nest(GRAPH_LIMITS.conditionDepth) }).problems).toEqual([]);
     const deep = twoStates({ to: "B", if: nest(GRAPH_LIMITS.conditionDepth + 1) });
     expect(deep.problems[0]).toBe(`nodes[1].machine.states[0].transitions[0].if${".all[0]".repeat(GRAPH_LIMITS.conditionDepth - 1)}: conditions nest at most ${GRAPH_LIMITS.conditionDepth} deep; dropped.`);
+    expect(deep.problems.at(-1)).toBe('nodes[1].machine.states[0].transitions[0]: the transition to "B" has an invalid condition; the transition is dropped.');
+    expect(deep.value.nodes[1].machine!.states[0].transitions).toEqual([]);
   });
 
   it("hold the node, parameter, state and transition limits", () => {
@@ -190,7 +204,10 @@ describe("animation graphs (myco.animgraph-source@1)", () => {
     const transitions = Array.from({ length: GRAPH_LIMITS.transitions + 1 }, () => ({ to: "A" }));
     expect(sm({ states: [{ name: "A", transitions }] }).problems).toEqual([`nodes[1].machine.states[0].transitions: at most ${GRAPH_LIMITS.transitions} transitions; the rest are dropped.`]);
     const terms = Array.from({ length: GRAPH_LIMITS.conditionTerms }, () => ({ param: "speed", op: ">", value: 0 }));
-    expect(twoStates({ to: "B", if: { all: terms } }).problems).toEqual([`nodes[1].machine.states[0].transitions[0].if.all[${GRAPH_LIMITS.conditionTerms - 1}]: a condition has at most ${GRAPH_LIMITS.conditionTerms} terms; dropped.`]);
+    expect(twoStates({ to: "B", if: { all: terms } }).problems).toEqual([
+      `nodes[1].machine.states[0].transitions[0].if.all[${GRAPH_LIMITS.conditionTerms - 1}]: a condition has at most ${GRAPH_LIMITS.conditionTerms} terms; dropped.`,
+      'nodes[1].machine.states[0].transitions[0]: the transition to "B" has an invalid condition; the transition is dropped.',
+    ]);
   });
 
   it("name the files their nodes, linked graphs and layers reference", () => {
