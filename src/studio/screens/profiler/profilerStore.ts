@@ -121,6 +121,16 @@ export class ProfilerStore {
     this.state.value = { kind: "none" };
   }
 
+  /**
+   * Another project opened: close the capture file it showed (open, opening or failed: that file belongs to the project
+   * before, and the same path in the new one is another recording). A live recording of the Studio's runtime stays.
+   */
+  projectChanged(): void {
+    const s = this.state.peek();
+    if (s.kind === "none" || (s.kind === "open" && s.origin === "live")) return;
+    this.close();
+  }
+
   /** Move the cursor to viewport time `t` (a click, a message, a voice). */
   seekTo(t: number): void {
     this.model.seekTo(t);

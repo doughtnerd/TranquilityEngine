@@ -4,6 +4,8 @@
 import { describe, expect, it, vi } from "vitest";
 import { CaptureSource } from "../../../plugins/audio/editor/mix/profilerSource";
 import { inProcessWorker } from "../../../plugins/audio/editor/mix/tracks/cpuCountersTestSupport";
+import { assembleCapture } from "../../../plugins/audio/runtime/capture/assemble";
+import { SAMPLE_HEADER, SAMPLE_META } from "../../../plugins/audio/runtime/capture/testSupport";
 import { CaptureRecorder, recorderStatus, type RecorderSeams } from "./captureRecorder";
 import { fixtureCapture } from "./profilerFixture";
 import { ProfilerStore } from "./profilerStore";
@@ -60,6 +62,27 @@ describe("the Profiler store", () => {
     expect(s.state.value.kind === "failed" && s.state.value.message).toMatch(/Not a Myco capture file/);
     expect(s.data.value).toBeNull();
     expect(s.selectedVoice.value).toBeNull();
+  });
+
+  it("closes the capture file when another project opens, so the same path there is read afresh", async () => {
+    const files = { "recordings/run.sporesample": fixtureCapture() };
+    const read = vi.fn(async (path: string) => files[path as keyof typeof files]!.slice().buffer);
+    const s = new ProfilerStore({ open: (bytes) => CaptureSource.openFile(bytes, { worker: inProcessWorker() }), readFile: read });
+    await s.openPath("recordings/run.sporesample");
+    s.projectChanged();
+    expect(s.state.value).toEqual({ kind: "none" });
+    expect(s.data.value).toBeNull();
+    expect(await s.openPath("recordings/run.sporesample")).toBe(true);
+    expect(read).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps a live recording of the Studio's runtime when another project opens", async () => {
+    const live = await CaptureSource.openLive(assembleCapture(SAMPLE_HEADER, SAMPLE_META, []).slice().buffer, { worker: inProcessWorker() });
+    const s = store();
+    await s.openLive(live, "Recording the Studio");
+    s.projectChanged();
+    expect(s.state.value).toMatchObject({ kind: "open", origin: "live" });
+    live.close();
   });
 
   it("says which take a replay capture came from (META replayOf)", async () => {
