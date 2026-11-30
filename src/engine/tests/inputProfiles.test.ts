@@ -186,6 +186,19 @@ describe("unbinding (ADR 0339)", () => {
     expect(() => p0().unbind("nope", { device: "keyboard" })).toThrow(/no action "nope"/);
   });
 
+  it("rebinds a mapping of a named context the player doesn't have active, as unbind removes one (a vehicle's while on foot)", async () => {
+    const vehicle = "test.inputProfiles.vehicle";
+    defineInputContext({ name: vehicle, mappings: [{ action: "honk", control: "<Keyboard>/h" }] });
+    const r = p0().rebind("honk", { device: "keyboard", context: vehicle });
+    tap("j");
+    expect(await r).toMatchObject({ canceled: false, control: "<Keyboard>/j" });
+    GameObject.create("Car").addBehavior(InputContext, { context: vehicle, priority: 20, player: 0 });
+    step();
+    expect(p0().prompt("honk", "keyboard")).toMatchObject({ label: "J", context: vehicle });
+    expect(performs("honk", "j")).toBe(true);
+    expect(performs("honk", "h")).toBe(false);
+  });
+
   it("round-trips additions, removals and overrides through save and load", async () => {
     const add = p0().rebind("fire", { add: true, device: "keyboard" });
     tap("g");

@@ -33,6 +33,7 @@ import {
   EnvelopeKind,
   decodeEnvelope,
   encodeEnvelope,
+  errorEnvelope,
   jsonPayload,
   pairedEnvelope,
   pairRefusalMessage,
@@ -575,7 +576,7 @@ function serveTools(engine: Engine, o: ToolDoorOptions): { tools(): ConnectedToo
     visitors.set(c, { stage: "session", pair, session: new DebugLinkSession({ transport, connection: c, hello, topics, log }) });
   };
   const fail = (c: TransportConnection, message: string) => {
-    if (c.state === "open") c.send("reliable", encodeEnvelope({ kind: EnvelopeKind.error, topic: "", id: 0, payload: jsonPayload({ message }) }));
+    if (c.state === "open") c.send("reliable", encodeEnvelope(errorEnvelope(message)));
     visitors.delete(c);
     if (c.state !== "closed") c.close(message);
   };

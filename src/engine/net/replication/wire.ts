@@ -50,13 +50,15 @@ export interface SnapshotAck {
 /**
  * Write an ack (ADR 0402, 0405): `varuint lifecycle tick, varuint tick count`, then per tick (the newest, then each
  * older one as the gap back from the one before) `varuint part count`, the first part index and the gaps between the
- * rest. Ticks come newest first; each tick's parts are sorted here.
+ * rest. Ticks go newest first and each tick's parts in order, both sorted here.
  */
 export function writeAck(w: BitWriter, ack: SnapshotAck): void {
   w.writeVarUint(ack.lifecycleTick);
-  w.writeVarUint(ack.ticks.length);
-  ack.ticks.forEach(({ tick, parts }, i) => {
-    w.writeVarUint(i === 0 ? tick : ack.ticks[i - 1].tick - tick);
+  // Newest first, whatever order they're given in: late parts can arrive out of tick order (over two paths).
+  const ticks = [...ack.ticks].sort((a, b) => b.tick - a.tick);
+  w.writeVarUint(ticks.length);
+  ticks.forEach(({ tick, parts }, i) => {
+    w.writeVarUint(i === 0 ? tick : ticks[i - 1].tick - tick);
     const sorted = [...parts].sort((a, b) => a - b);
     w.writeVarUint(sorted.length);
     sorted.forEach((part, j) => w.writeVarUint(j === 0 ? part : part - sorted[j - 1]));

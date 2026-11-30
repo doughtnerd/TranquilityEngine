@@ -9,6 +9,7 @@ import type { TimeState, World } from "./World";
 import { _isReplacingRegistrations, _recordRegistration } from "./registry";
 import { _running } from "./runningScript";
 import { DEFAULT_SYSTEM_WORLDS, worldsMatch, type WorldTag } from "./worlds";
+import { onceWarner } from "./onceWarnings";
 
 export type Phase = "input" | "fixedUpdate" | "update" | "lateUpdate";
 
@@ -195,6 +196,9 @@ export function listSystemCatalog(): readonly SystemCatalogEntry[] {
   ];
 }
 
+/** Engine systems' errors, logged once per system and message (ADR 0582). */
+const warnBuiltinThrew = onceWarner({ prefix: "[myco] ", log: (m) => console.error(m) });
+
 type Scheduled = { name: string; builtin?: BuiltinSystem; user?: SystemDef };
 
 /**
@@ -239,7 +243,7 @@ export class Scheduler {
     // Asked when the first predicted system is reached, so after engine.PredictionTick has run.
     let predicted: PredictedRun | null | undefined;
     for (const s of this.ordered[phase]) {
-      if (s.builtin) s.builtin.run(this.world, dt);
+      if (s.builtin) this.runBuiltin(s.builtin, dt);
       else if (s.user?.predicted && this.world._net) {
         if (predicted === undefined) predicted = this.world._net.predictedRun();
         if (!predicted) this.runUser(s.user, dt);
@@ -252,7 +256,7 @@ export class Scheduler {
   runPredicted(dt: number, includes: (node: GameObject) => boolean): void {
     if (this.stale()) this.rebuild();
     for (const s of this.ordered.fixedUpdate) {
-      if (s.builtin?.predicted) s.builtin.run(this.world, dt);
+      if (s.builtin?.predicted) this.runBuiltin(s.builtin, dt);
       else if (s.user?.predicted) this.runUser(s.user, dt, includes);
     }
   }
@@ -284,6 +288,20 @@ export class Scheduler {
     }
     this.builtCatalogVersion = catalogVersion;
     this.builtMembershipVersion = this.membershipVersion;
+  }
+
+  /**
+   * ADR 0582: an engine system that throws is contained like a defined system or a script hook: the error is logged
+   * (once per system and message, since a built-in that throws usually throws every frame) and the frame goes on.
+   */
+  private runBuiltin(system: BuiltinSystem, dt: number): void {
+    try {
+      system.run(this.world, dt);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      const detail = err instanceof Error && err.stack ? err.stack : message;
+      warnBuiltinThrew(`${system.name}\u0000${message}`, `Engine system "${system.name}" threw (logged once per message): ${detail}`);
+    }
   }
 
   private runUser(def: SystemDef, dt: number, includes?: (node: GameObject) => boolean): void {

@@ -464,10 +464,16 @@ export function movePanelToWindow(layout: Layout, panel: PanelInstanceId, window
   return movePanel(layout, panel, { kind: "tab", group: group.id });
 }
 
-/** Close a detached window: its panels close with it. */
+/** Close a detached window: its panels close with it, except one that can't be closed, which goes back to the main window. */
 export function closeWindow(layout: Layout, windowId: string, catalog: PanelCatalog): Layout {
-  if (!(layout.windows ?? []).some((w) => w.id === windowId)) return layout;
-  return withPanelInfo(normalize({ ...layout, windows: (layout.windows ?? []).filter((w) => w.id !== windowId) }), catalog);
+  const win = (layout.windows ?? []).find((w) => w.id === windowId);
+  if (!win) return layout;
+  const next: Layout = structuredClone({ ...layout, windows: (layout.windows ?? []).filter((w) => w !== win) });
+  for (const id of win.docks.flatMap((d) => d.groups.flatMap((g) => g.panels))) {
+    const type = typeOf(layout, id);
+    if (!canClosePanel(catalog, type)) groupFor(next, type, catalog).panels.push(id);
+  }
+  return withPanelInfo(normalize(next), catalog);
 }
 
 /** Remember where a detached window is (to reopen it there). */

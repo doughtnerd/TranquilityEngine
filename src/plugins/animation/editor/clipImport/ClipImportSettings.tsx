@@ -12,7 +12,7 @@
 // its range, loop and root motion as set, before Apply) through the runtime on the preview World's Animator. It binds the
 // clip by bone name, so another character shows it only when its bones are named alike.
 import { useEffect, useMemo, useState } from "preact/hooks";
-import { Chip, LargePreview, editor, type ImportSettingsViewProps } from "../../../../editor/sdk";
+import { Chip, LargePreview, editor, takeChecked, takeNumber, takeValue, type ImportSettingsViewProps } from "../../../../editor/sdk";
 import { ROOT_MOTION_AXES, type AnimSource } from "../../../../engine/animation/animSource";
 import type { ModelAnimation } from "../../../../engine/models";
 import { loadModel } from "../../../../engine/scene/models";
@@ -39,6 +39,11 @@ const ROLE = "Preview";
 const seconds = (t: number) => `${t.toFixed(2)} s`;
 const input = (e: Event) => e.currentTarget as HTMLInputElement;
 const select = (e: Event) => e.currentTarget as HTMLSelectElement;
+/** A refusable optional number field's change (empty: null, the setting inherited); the field goes back to `shown` (ADR 0547). */
+const takeOptional = (e: Event, shown: number | null): number | null => {
+  const text = takeValue(e, shown === null ? "" : String(shown)).trim();
+  return text === "" ? null : Number(text);
+};
 
 /** The clip import card (see the file comment). */
 export function ClipImportSettings(props: ImportSettingsViewProps) {
@@ -145,22 +150,22 @@ function ClipImportCard(props: ImportSettingsViewProps & { animation: ModelAnima
           <label class="import-row">
             <span>Name</span>
             <input type="text" aria-label="Clip name" disabled={disabled} value={clip.name} onChange={(e) => {
-              const to = input(e).value;
+              const to = takeValue(e, clip.name);
               if (run(renameClip(anim, takes, take.name, clip.name, to), `Rename ${clip.name}`)) setClipName(to.trim());
             }} />
           </label>
           <label class="import-row" title="Seconds into the take where the clip starts">
             <span>From</span>
-            <input type="number" min={0} step={0.01} aria-label="From" disabled={disabled} value={clip.from} onChange={(e) => run(setClipRange(anim, takes, take.name, clip.name, Number(input(e).value), clip.to), `Retime ${clip.name}`)} />
+            <input type="number" min={0} step={0.01} aria-label="From" disabled={disabled} value={clip.from} onChange={(e) => run(setClipRange(anim, takes, take.name, clip.name, takeNumber(e, clip.from), clip.to), `Retime ${clip.name}`)} />
           </label>
           <label class="import-row" title="Seconds into the take where the clip ends; empty: the end of the take">
             <span>To</span>
-            <input type="number" min={0} step={0.01} aria-label="To" placeholder="end" disabled={disabled} value={clip.to ?? ""} onChange={(e) => run(setClipRange(anim, takes, take.name, clip.name, clip.from, input(e).value === "" ? null : Number(input(e).value)), `Retime ${clip.name}`)} />
+            <input type="number" min={0} step={0.01} aria-label="To" placeholder="end" disabled={disabled} value={clip.to ?? ""} onChange={(e) => run(setClipRange(anim, takes, take.name, clip.name, clip.from, takeOptional(e, clip.to)), `Retime ${clip.name}`)} />
           </label>
           <div class="import-row">
             <span>Loop</span>
             <span class="skeleton-actions">
-              <input type="checkbox" aria-label="Loop" disabled={disabled} checked={clip.loop} onChange={(e) => run(setLoop(anim, takes, take.name, clip.name, input(e).checked), `Set ${clip.name} ${input(e).checked ? "looping" : "not looping"}`)} />
+              <input type="checkbox" aria-label="Loop" disabled={disabled} checked={clip.loop} onChange={(e) => { const on = takeChecked(e); run(setLoop(anim, takes, take.name, clip.name, on), `Set ${clip.name} ${on ? "looping" : "not looping"}`); }} />
               <LoopIndicator match={match} loop={clip.loop} />
             </span>
           </div>
@@ -168,16 +173,16 @@ function ClipImportCard(props: ImportSettingsViewProps & { animation: ModelAnima
           <AdditiveRows clip={clip} others={allClipNames(anim, takes).filter((n) => n !== clip.name)} disabled={disabled} onChange={(reference) => run(setAdditive(anim, takes, take.name, clip.name, reference), `Set the additive reference of ${clip.name}`)} />
           <label class="import-row" title="Mirror the clip left to right when it is compiled (the profile's mirror pairs)">
             <span>Mirror</span>
-            <input type="checkbox" aria-label="Mirror" disabled={disabled} checked={clip.mirror} onChange={(e) => run(setMirror(anim, takes, take.name, clip.name, input(e).checked), `Set ${clip.name} mirrored`)} />
+            <input type="checkbox" aria-label="Mirror" disabled={disabled} checked={clip.mirror} onChange={(e) => run(setMirror(anim, takes, take.name, clip.name, takeChecked(e)), `Set ${clip.name} mirrored`)} />
           </label>
           <h4 class="clip-heading">Compression</h4>
           <label class="import-row" title="Largest allowed object-space bone error, millimetres; empty: the project's setting">
             <span>Error (mm)</span>
-            <input type="number" min={0} step={0.01} aria-label="Compression error" placeholder="project" disabled={disabled} value={clip.compression.error ?? ""} onChange={(e) => run(setCompression(anim, takes, take.name, clip.name, { error: input(e).value === "" ? null : Number(input(e).value) }), `Set the compression error of ${clip.name}`)} />
+            <input type="number" min={0} step={0.01} aria-label="Compression error" placeholder="project" disabled={disabled} value={clip.compression.error ?? ""} onChange={(e) => run(setCompression(anim, takes, take.name, clip.name, { error: takeOptional(e, clip.compression.error ?? null) }), `Set the compression error of ${clip.name}`)} />
           </label>
           <label class="import-row" title="Clips sampled faster than this are resampled, Hz; empty: the project's setting">
             <span>Max rate (Hz)</span>
-            <input type="number" min={1} step={1} aria-label="Compression max rate" placeholder="project" disabled={disabled} value={clip.compression.maxRate ?? ""} onChange={(e) => run(setCompression(anim, takes, take.name, clip.name, { maxRate: input(e).value === "" ? null : Number(input(e).value) }), `Set the compression rate of ${clip.name}`)} />
+            <input type="number" min={1} step={1} aria-label="Compression max rate" placeholder="project" disabled={disabled} value={clip.compression.maxRate ?? ""} onChange={(e) => run(setCompression(anim, takes, take.name, clip.name, { maxRate: takeOptional(e, clip.compression.maxRate ?? null) }), `Set the compression rate of ${clip.name}`)} />
           </label>
           <ReportRows report={report} saved={saved} compiling={compiling} dirty={props.dirty} onCompile={() => void compile()} />
           <h4 class="clip-heading">Markers</h4>
@@ -218,14 +223,14 @@ function RootMotionRows(props: { clip: ReturnType<typeof clipsOfTake>[number]; b
           aria-label="Root motion"
           disabled={disabled}
           checked={rm !== null}
-          onChange={(e) => props.onChange(input(e).checked ? { bone: props.boneMap.Root ?? props.boneMap.Hips ?? bones[0] ?? "", axes: ["x", "z", "yaw"], bakeIntoPose: false } : null, `Set root motion of ${clip.name}`)}
+          onChange={(e) => props.onChange(takeChecked(e) ? { bone: props.boneMap.Root ?? props.boneMap.Hips ?? bones[0] ?? "", axes: ["x", "z", "yaw"], bakeIntoPose: false } : null, `Set root motion of ${clip.name}`)}
         />
       </label>
       {rm && (
         <>
           <label class="import-row">
             <span>Bone</span>
-            <select aria-label="Root motion bone" disabled={disabled} value={rm.bone} onChange={(e) => props.onChange({ ...rm, bone: select(e).value }, `Set the root motion bone of ${clip.name}`)}>
+            <select aria-label="Root motion bone" disabled={disabled} value={rm.bone} onChange={(e) => props.onChange({ ...rm, bone: takeValue(e, rm.bone) }, `Set the root motion bone of ${clip.name}`)}>
               {!bones.includes(rm.bone) && <option value={rm.bone}>{rm.bone || "(none)"}</option>}
               {bones.map((b) => (
                 <option key={b} value={b}>
@@ -239,14 +244,14 @@ function RootMotionRows(props: { clip: ReturnType<typeof clipsOfTake>[number]; b
             <span class="skeleton-actions">
               {ROOT_MOTION_AXES.map((axis) => (
                 <label key={axis} class="clip-axis">
-                  <input type="checkbox" aria-label={`Axis ${axis}`} disabled={disabled} checked={rm.axes.includes(axis)} onChange={(e) => props.onChange(rootMotionWithAxis(rm, axis, input(e).checked), `Set the root motion axes of ${clip.name}`)} /> {axis}
+                  <input type="checkbox" aria-label={`Axis ${axis}`} disabled={disabled} checked={rm.axes.includes(axis)} onChange={(e) => props.onChange(rootMotionWithAxis(rm, axis, takeChecked(e)), `Set the root motion axes of ${clip.name}`)} /> {axis}
                 </label>
               ))}
             </span>
           </div>
           <label class="import-row" title="Take the extracted motion out of the pose: the bone stays in place and the root carries the movement">
             <span>Bake into pose</span>
-            <input type="checkbox" aria-label="Bake into pose" disabled={disabled} checked={rm.bakeIntoPose} onChange={(e) => props.onChange({ ...rm, bakeIntoPose: input(e).checked }, `Set root motion baking of ${clip.name}`)} />
+            <input type="checkbox" aria-label="Bake into pose" disabled={disabled} checked={rm.bakeIntoPose} onChange={(e) => props.onChange({ ...rm, bakeIntoPose: takeChecked(e) }, `Set root motion baking of ${clip.name}`)} />
           </label>
         </>
       )}
@@ -268,7 +273,7 @@ function AdditiveRows(props: { clip: ReturnType<typeof clipsOfTake>[number]; oth
           disabled={disabled}
           value={mode}
           onChange={(e) => {
-            const v = select(e).value;
+            const v = takeValue(e, mode);
             props.onChange(v === "none" ? null : v === "first" ? "first" : others[0] ? `${others[0]}#0` : "first");
           }}
         >
@@ -283,7 +288,7 @@ function AdditiveRows(props: { clip: ReturnType<typeof clipsOfTake>[number]; oth
         <div class="import-row">
           <span>Reference</span>
           <span class="skeleton-actions">
-            <select aria-label="Additive reference clip" disabled={disabled} value={other} onChange={(e) => props.onChange(`${select(e).value}#${frame}`)}>
+            <select aria-label="Additive reference clip" disabled={disabled} value={other} onChange={(e) => props.onChange(`${takeValue(e, other)}#${frame}`)}>
               {!others.includes(other) && <option value={other}>{other}</option>}
               {others.map((n) => (
                 <option key={n} value={n}>
@@ -291,7 +296,7 @@ function AdditiveRows(props: { clip: ReturnType<typeof clipsOfTake>[number]; oth
                 </option>
               ))}
             </select>
-            <input type="number" min={0} step={1} aria-label="Additive reference frame" title="Frame number" disabled={disabled} value={frame} onChange={(e) => props.onChange(`${other}#${Math.max(0, Math.round(Number(input(e).value)) || 0)}`)} />
+            <input type="number" min={0} step={1} aria-label="Additive reference frame" title="Frame number" disabled={disabled} value={frame} onChange={(e) => props.onChange(`${other}#${Math.max(0, Math.round(takeNumber(e, frame)) || 0)}`)} />
           </span>
         </div>
       )}

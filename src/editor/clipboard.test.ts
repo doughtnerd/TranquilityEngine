@@ -71,6 +71,13 @@ describe("which copy a paste takes", () => {
     expect(clipboardForPaste(clipboardText(thing("older")), mine, read)).toBe(mine);
   });
 
+  it("takes this editor's copy while its write to the system clipboard is still pending (the text is older)", () => {
+    vi.stubGlobal("navigator", { clipboard: { writeText: () => new Promise<void>(() => {}) } });
+    const mine = thing("mine");
+    writeClipboard(mine);
+    expect(clipboardForPaste(clipboardText(thing("older")), mine, read)).toBe(mine);
+  });
+
   it("takes the text when this editor has copied nothing", () => {
     expect(clipboardForPaste(clipboardText(thing("theirs")), null, read)).toEqual(thing("theirs"));
     expect(clipboardForPaste("junk", null, read)).toBeNull();

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { formatMaterial, materialGraph, parseMaterial, defaultMaterialSettings } from "../scene/material";
-import { defaultShaderGraph, formatShaderGraph, parseShaderGraph, SHADER_GRAPH_FORMAT, type GraphNode, type ShaderGraph } from "../scene/shaderGraph";
+import { defaultShaderGraph, formatShaderGraph, parseShaderGraph, propertyOverride, SHADER_GRAPH_FORMAT, type GraphNode, type ShaderGraph } from "../scene/shaderGraph";
 import { compileShaderGraph, convert, linearColor, shaderGraphListing } from "../render/shaderGraph/compile";
 import { NODES, nodePorts } from "../render/shaderGraph/nodes";
 
@@ -70,6 +70,20 @@ describe("materials naming a shader graph", () => {
     const { settings, problems } = parseMaterial({ format: "myco.material@1", shader: "water", properties: { A: {} } });
     expect(settings.shader).toBe("lit");
     expect(problems).toHaveLength(2);
+  });
+
+  it("uses an override only where it suits the property's type, as drawing and the Inspector read it", () => {
+    expect(propertyOverride("float", 2)).toBe(2);
+    expect(propertyOverride("vector3", [1, 2, 3])).toEqual([1, 2, 3]);
+    expect(propertyOverride("color", "#FF0000")).toBe("#ff0000");
+    expect(propertyOverride("color", [1, 0, 0])).toEqual([1, 0, 0, 1]);
+    expect(propertyOverride("texture", "asset:a.png")).toBe("asset:a.png");
+    // A property whose type changed after the material set it: the graph's default draws.
+    expect(propertyOverride("color", 2)).toBeNull();
+    expect(propertyOverride("vector3", [1, 2])).toBeNull();
+    expect(propertyOverride("float", "#ff0000")).toBeNull();
+    expect(propertyOverride("texture", [1, 2])).toBeNull();
+    expect(propertyOverride("float", undefined)).toBeNull();
   });
 });
 

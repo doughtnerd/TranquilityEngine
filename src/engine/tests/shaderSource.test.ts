@@ -42,7 +42,7 @@ FN(KF, angle, KF y, KF x) {
     expect(g).toContain("vec3 shade(vec3 c, float t) {");
     expect(g).toContain("vec3 pair[2] = vec3[2](c, vec3(1.0));");
     expect(g).toContain("((t > HALF) ? (1.0) : (0.0))");
-    expect(g).toContain("tint.xyz + texture2D(ramp, vec2(t, 0.0)).xyz");
+    expect(g).toContain("tint.xyz + textureLod(ramp, vec2(t, 0.0), 0.0).xyz"); // level 0, as WGSL's textureSampleLevel
     expect(g).toContain("atan(y, x)");
   });
 
@@ -83,6 +83,25 @@ FN(KV3, aliasing, KV3 a) {
     expect(p.fn("toInt")(-2.7)).toBe(-2);
     expect(p.fn("toUint")(-2.7)).toBe(0);
     expect(p.fn("aliasing")([1, 2, 3])).toEqual([10, 4, 6]);
+  });
+
+  it("divides integers by zero as WGSL does: the dividend, and a remainder of 0", () => {
+    const p = shaderSource(/* KSL */ `
+FN(KU, divU, KU a, KU b) { return a / b; }
+FN(KU, modU, KU a, KU b) { return a % b; }
+FN(KI, divI, KI a, KI b) { return a / b; }
+FN(KI, modI, KI a, KI b) { return a % b; }
+`).js();
+    expect(p.fn("divU")(7, 0)).toBe(7);
+    expect(p.fn("modU")(7, 0)).toBe(0);
+    expect(p.fn("divI")(-7, 0)).toBe(-7);
+    expect(p.fn("modI")(-7, 0)).toBe(0);
+    expect(p.fn("divI")(-2147483648, -1)).toBe(-2147483648);
+  });
+
+  it("refuses float %, which GLSL ES lacks", () => {
+    expect(() => shaderSource("FN(KF, f, KF x) { return x % 2.0; }").js().fn("f")).toThrow(/float %|f % f/);
+    expect(() => shaderSource("FN(KV2, f, KV2 x) { VAR(KV2, y) = x; y %= 2.0; return y; }").js().fn("f")).toThrow(/%/);
   });
 
   it("runs only the preprocessor branches the defines select", () => {

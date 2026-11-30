@@ -20,6 +20,11 @@ import {
   setPropertyType,
   setSetting,
   whyNotConnect,
+  addFunctionPort,
+  defaultFunction,
+  removeFunctionPort,
+  renameFunctionPort,
+  setFunction,
 } from "./graphEdit";
 import { inlineFields, nodeBox, portOffset, HEADER, ROW } from "./nodeLayout";
 
@@ -148,6 +153,22 @@ describe("shader graph edits", () => {
     expect(g.edges).toEqual([]); // a texture can't feed Base Color
     g = edits.removeProperty(g, "Tint");
     expect(g.nodes.map((n) => n.id)).toEqual(["output"]);
+  });
+
+  it("carries a Custom Function input's typed value through a rename and drops it with the port", () => {
+    let g = addNode(defaultShaderGraph(), "customFunction", [0, 0]).graph;
+    g = setFunction(g, "customFunction1", defaultFunction());
+    g = setInput(g, "customFunction1", "In", [1, 2, 3]);
+    const node = () => g.nodes.find((n) => n.id === "customFunction1")!;
+    const r = renameFunctionPort(node().function!, "inputs", "In", "Colour")!;
+    g = setFunction(g, "customFunction1", r.fn, r.renamed);
+    expect(node().inputs).toEqual({ Colour: [1, 2, 3] });
+    // A port removed takes its value along, so a port added later under that name starts at its default.
+    g = setFunction(g, "customFunction1", removeFunctionPort(node().function!, "inputs", "Colour"));
+    expect(node().inputs).toBeUndefined();
+    const added = addFunctionPort(node().function!, "inputs");
+    g = setFunction(g, "customFunction1", renameFunctionPort(added, "inputs", added.inputs[0]!.name, "Colour")!.fn);
+    expect(node().inputs).toBeUndefined();
   });
 
   it("finds the port a new node connects through", () => {

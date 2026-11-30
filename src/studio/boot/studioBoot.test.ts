@@ -153,6 +153,26 @@ describe("Studio moves and renames", () => {
     expect(status.value?.text).toMatch(/^Renamed music\/town\.mp3 to music\/theme\.mp3\. .*The editor has the project open/);
   });
 
+  it("when a move fails partway, leaves the editor only the moves that happened (and what was already waiting)", async () => {
+    class FailingFs extends MemoryFileSystem {
+      async rename(from: string, to: string) {
+        if (from === at(PATH)) throw new Error("the disk said no");
+        return super.rename(from, to);
+      }
+    }
+    await openProject(new FailingFs());
+    await acquireLock(fs, ROOT, "editor", 7);
+    fs.files.set(at(".myco/locks/pending-moves.json"), '{ "moves": [{ "from": "x.wav", "to": "y.wav" }] }');
+    expect(await moveStudioAssets([["music/town.mp3", "audio/town.mp3"], [PATH, "things/b.thing.json"]])).toBe(false);
+    expect(onDisk("audio/town.mp3")).toBeDefined();
+    expect(onDisk(PATH)).toBeDefined(); // didn't move
+    expect(parsePendingMoves(onDisk(".myco/locks/pending-moves.json") as string).moves).toEqual([
+      { from: "x.wav", to: "y.wav" },
+      { from: "music/town.mp3", to: "audio/town.mp3" },
+    ]);
+    expect(status.value?.text).toMatch(/Couldn't move a\.thing\.json/);
+  });
+
   it("refuses a move onto an existing file, leaving nothing for the editor", async () => {
     await acquireLock(fs, ROOT, "editor", 7);
     expect(await moveStudioAssets([["music/town.mp3", PATH]])).toBe(false);
@@ -244,5 +264,11 @@ describe("a browser folder handed over by path", () => {
     expect(recentForMount(recent, "/Racer (2)")?.id).toBe("new");
     expect(recentForMount([entry("s", "a/b", 1)], "/a_b")?.id).toBe("s");
     expect(recentForMount(recent, "/Missing")).toBeNull();
+  });
+
+  it("prefers a folder whose own name ends in (n) over a newer one the suffix would strip to", () => {
+    const recent = [entry("mix", "Mix", 9), entry("mix2", "Mix (2)", 1)];
+    expect(recentForMount(recent, "/Mix (2)")?.id).toBe("mix2");
+    expect(recentForMount(recent, "/Mix (3)")?.id).toBe("mix"); // a second mount of "Mix"
   });
 });

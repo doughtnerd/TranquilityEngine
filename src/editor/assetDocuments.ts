@@ -238,6 +238,31 @@ class Document<T> implements AssetDocument<T> {
     return this.persistence?.written() ?? Promise.resolve();
   }
 
+  /**
+   * Hold the document's writes while its file is moved or deleted on disk: a pending burst is queued, and the returned
+   * promise resolves once the writes queued so far have landed; writes queued after that wait until `release`, so
+   * none lands at the old path mid-move, and they go to the path the document follows by then (or are skipped once it
+   * is dropped with its file). Outside changes aren't taken meanwhile. `release` is idempotent.
+   */
+  hold(): { settled: Promise<void>; release(): void } {
+    this.endBurst();
+    const settled = this.tail;
+    let open!: () => void;
+    const gate = new Promise<void>((r) => (open = r));
+    this.tail = this.tail.then(() => gate);
+    this.inFlight++;
+    let released = false;
+    return {
+      settled,
+      release: () => {
+        if (released) return;
+        released = true;
+        this.inFlight--;
+        open();
+      },
+    };
+  }
+
   /** Stop following the file and take no more edits. `write` writes a pending burst and queued writes (the project closed); otherwise they're discarded (the file was deleted). */
   drop(write: boolean): void {
     if (this.closed) return;
@@ -488,6 +513,23 @@ export function openAssetDocument<T>(project: EditorProject, path: string, kindI
     documentsChanged.value++; // readers of the file (`readAsset`) move to the document now
   }
   return doc;
+}
+
+/**
+ * Called by moveAssets and deleteAssets right before they move or delete files on disk: the open documents at or
+ * inside `paths` hold their writes, so an edit's write can't land at a path while it is being moved or deleted (and
+ * recreate a file there). Resolves, once the writes they had queued have landed, to the release, which the caller
+ * calls once the documents follow the move (`assetDocumentsMoved`) or are dropped (`assetDocumentsDeleted`), or the
+ * disk work failed: the writes held meanwhile then go to the new path, or nowhere.
+ */
+export async function holdAssetDocuments(paths: readonly string[]): Promise<() => void> {
+  const holds = [...documents.values()]
+    .filter((doc) => paths.some((p) => isWithin(doc.path, p.replace(/\/+$/, ""))))
+    .map((doc) => doc.hold());
+  await Promise.all(holds.map((h) => h.settled));
+  return () => {
+    for (const h of holds) h.release();
+  };
 }
 
 /**

@@ -10,7 +10,7 @@
  * first release of a control pressed during the rebind: the chord is every control of the device
  * group then held (the shift, control, alt and meta keys held when it started too), the main control
  * the last one pressed (on the keyboard, the last that isn't one of those four), the rest its
- * modifiers. A chord whose modifier count differs from the mapping's replaces the mapping: the old
+ * modifiers (a gamepad stick axis is never one: it reports no release). A chord whose modifier count differs from the mapping's replaces the mapping: the old
  * one is removed and the new chord added (ADR 0339).
  *
  * `add: true` makes the next press a new mapping instead (ADR 0339), and `unbindAction` removes
@@ -20,7 +20,7 @@ import type { World } from "../core/World";
 import { defineBuffer, defineComponent, i32 } from "../core/data";
 import { defineBuiltinSystem } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
-import { PRESS_POINT, control, controlById, type DeviceFamily } from "./controls";
+import { PRESS_POINT, control, controlById, type Control, type DeviceFamily } from "./controls";
 import { DeviceEvents, DeviceKind, InputDevice, deviceNodes } from "./deviceEntities";
 import { devices } from "./devices";
 import type { MappingSpec } from "./contextTypes";
@@ -149,6 +149,12 @@ export function startRebind(world: World, player: GameObject, action: string, op
       own = ctx.own;
       if (found) break;
     }
+    // A named context the player doesn't have active (a vehicle's while on foot) is rebound as `unbindAction` removes from it.
+    if (!found && options.context) {
+      const ctx = knownContexts(world, index).find((c) => c.name === options.context);
+      found = ctx?.mappings.find((m) => m.set === target.set && m.action === target.action && mappingFits(m, fam)) ?? null;
+      own = ctx?.own ?? 0;
+    }
     if (!found) throw new Error(`rebind: action "${action}" has no ${group} mapping${options.context ? ` in context "${options.context}"` : ""} to rebind; add one with { add: true }.`);
     const parts = partsOf(found.spec);
     const part = options.part ?? (parts.includes("control") ? "control" : "");
@@ -203,6 +209,8 @@ export function unbindAction(world: World, player: GameObject, action: string, o
 
 /** Keys that are only ever a chord's modifiers on their own: the main control is the last key pressed that isn't one. */
 const MODIFIER_KEYS = ["shift", "control", "alt", "meta"];
+/** A gamepad stick axis (`<Gamepad>/leftStickX`): never part of a chord. */
+const isStickAxis = (c: Control) => c.source.device === "gamepad" && c.source.read === "axis";
 const isModifierKey = (path: string) => MODIFIER_KEYS.some((k) => path === `<Keyboard>/${k}`);
 
 /** The shift, control, alt and meta keys a player holds as a keyboard chord rebind starts (a modifier held before clicking counts). */
@@ -355,7 +363,8 @@ function step(world: World, dt: number): void {
       }
       if (controlGroup(c) !== p.group) continue;
       if (p.chord) {
-        if (!c.additive && chordEvent(world, player, token, p, index, c.path, down)) break;
+        // A stick axis reports crossing the press point but never dropping back, so it would stay "held" in the chord.
+        if (!c.additive && !isStickAxis(c) && chordEvent(world, player, token, p, index, c.path, down)) break;
         continue;
       }
       if (!down) continue;

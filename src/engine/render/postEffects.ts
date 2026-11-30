@@ -74,7 +74,8 @@ export interface ResolvedPost {
 export function resolvePostEffects(s: PostSettings | null, tier: QualityTier): ResolvedPost {
   const on = !!s?.enabled;
   const toneMapping: ToneMappingName = on ? s!.toneMapping : "none";
-  const exposure = on ? s!.exposure : 1;
+  // A negative exposure makes negative colours, which the tone curves (AgX's log) turn into NaN; non-finite reads as 1.
+  const exposure = on && Number.isFinite(s!.exposure) ? Math.max(0, s!.exposure) : 1;
   const post = on && tier.postProcessing;
   const grading = post && (s!.brightness !== 0 || s!.contrast !== 0 || s!.saturation !== 0 || s!.hue !== 0);
   const effects: PostEffects = {

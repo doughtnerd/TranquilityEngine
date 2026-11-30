@@ -171,6 +171,8 @@ const inlineType = (v: InputValue | undefined): ValueType => (Array.isArray(v) ?
 
 /** A shader-safe identifier fragment. */
 const ident = (s: string) => s.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || "x";
+/** A port id usable as it is after `m<n>_` in a local's name. */
+const PORT_IDENT = /^[A-Za-z0-9_]+$/;
 
 /** A graph property's uniform type. */
 export const PROPERTY_UNIFORM: Record<GraphPropertyType, CompiledUniform["type"]> = { float: "float", vector2: "vec2", vector3: "vec3", vector4: "vec4", color: "vec4", texture: "sampler2D" };
@@ -215,6 +217,9 @@ interface Scope {
   /** Sub-graph files this scope sits inside, to refuse one that contains itself. */
   stack: string[];
 }
+
+/** A sub-graph preview's colour local: not `mOut_<name>`, which its first output's own local may be (an output named "base"). */
+const PREVIEW_LOCAL = "mPreviewColor";
 
 const titleOf = (node: GraphNode | undefined, id: string) => (node && nodeDef(node.type)?.title) ?? node?.type ?? id;
 
@@ -375,8 +380,9 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
       return literalOf(node.inputs?.[port.id] ?? port.default ?? 0, want, !!port.color);
     }
 
+    /** A node's output local. Port ids that are identifiers stay whole (`a` and `a_` are two ports); others are made safe. */
     local(scope: Scope, id: string, port: string): string {
-      return `m${scope.prefix}${scope.index.get(id)}_${ident(port)}`;
+      return `m${scope.prefix}${scope.index.get(id)}_${PORT_IDENT.test(port) ? port : ident(port)}`;
     }
 
     node(scope: Scope, id: string): Record<string, Value> | null {
@@ -576,7 +582,8 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
         return [a, `${a}Sampler`];
       });
       const result: Record<string, Value> = {};
-      const ret = this.local(scope, node.id, "ret");
+      // The returned struct's local: no underscore after the node's number, so no output's local (`m<n>_<port>`) can be named the same.
+      const ret = `m${scope.prefix}${scope.index.get(node.id)}ret`;
       this.lines.push(outs.length ? `var ${ret}: ${fn}_Out = ${fn}(${args.join(", ")});` : `${fn}(${args.join(", ")});`);
       for (const o of ports.outputs) {
         const type = o.type as ValueType;
@@ -621,12 +628,12 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
     if (first?.type === "texture") {
       // A texture output previews as the texture across the mesh's UVs.
       const uniform = fragment.input(root, output, { id: first.name, label: first.name, type: "texture" }, "texture");
-      baseColor = `mOut_base`;
-      fragment.lines.push(declare("vec3", "mOut_base", `${fragment.sample(uniform, fragment.builtin("uv"))}.rgb`));
+      baseColor = PREVIEW_LOCAL;
+      fragment.lines.push(declare("vec3", PREVIEW_LOCAL, `${fragment.sample(uniform, fragment.builtin("uv"))}.rgb`));
     } else if (first) {
       const value = fragment.surface(output, { id: first.name, label: first.name, type: first.type, default: 0 });
-      baseColor = `mOut_base`;
-      fragment.lines.push(declare("vec3", "mOut_base", convertTo(value, first.type, "vec3")));
+      baseColor = PREVIEW_LOCAL;
+      fragment.lines.push(declare("vec3", PREVIEW_LOCAL, convertTo(value, first.type, "vec3")));
     } else baseColor = `${wgslType("vec3")}(1.0)`;
     alpha = "1.0";
   } else {

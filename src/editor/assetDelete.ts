@@ -10,7 +10,7 @@ import { fileName } from "./projectPath";
 import { entryPath, isFolderEntry } from "./assetEntry";
 import { codeBuffersDeleted, unsavedWithin } from "./code/codeBuffers";
 import { assetUsers, removeReferences } from "./assetReferences";
-import { assetDocumentsDeleted } from "./assetDocuments";
+import { assetDocumentsDeleted, holdAssetDocuments } from "./assetDocuments";
 import { errorStatus } from "./messages";
 import { askBeforeDeletingAssets } from "./preferences";
 import { isWithin, type EditorProject } from "./projects";
@@ -131,17 +131,20 @@ export async function deleteAssets(entries: readonly string[]): Promise<boolean>
   // Things may have changed while the dialog was open.
   if (currentProject.value !== project || whyNotDeletable(project, entries)) return false;
   const hadScript = [...deleting].some((p) => project.scripts.has(p));
+  const release = await holdAssetDocuments([...loose, ...folders]); // no document write recreates a file being deleted
   try {
     for (const folder of folders) await project.deleteFolder(folder);
     for (const path of loose) await project.deleteFile(path);
   } catch (err) {
     status.value = errorStatus(`Couldn't delete ${name}`, err);
     const histories = assetDocumentsDeleted([...deleting].filter((p) => !project.files.includes(p) && !project.scripts.has(p)));
+    release();
     docVersion.value++;
     await histories;
     return false;
   }
   const histories = assetDocumentsDeleted([...loose, ...folders]); // open asset documents are dropped with their undo
+  release();
   codeBuffersDeleted([...loose, ...folders]); // and Code panel tabs with their unsaved text
   const cleaned = new Set<string>();
   const stack = openScene.value?.stack;

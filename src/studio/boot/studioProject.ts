@@ -68,7 +68,9 @@ export function studioProjects({ runtime, openRoute, confirm = (q) => confirmInE
     // ADR 0352 §8: the project's plugin audio effects (catalogue, the core's chains, offline renders).
     void applyProjectAudioEffects(project);
     void rememberProject(project, "studio");
-    if (!readOnly) void startStudioProjectWatch(project);
+    // Always: starting lets go of the last project's folder first (its lock and watch), and shares this one only when
+    // it can be written, so a read-only open (a declined migration, a sample) no longer leaves the last one held.
+    void startStudioProjectWatch(project);
     // What the migration did stays in the status line (the opened note doesn't replace it).
     return { kind: "opened", name: project.name, problem: migration?.kind === "migrated" };
   }
