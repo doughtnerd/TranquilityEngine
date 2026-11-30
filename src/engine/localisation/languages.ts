@@ -90,6 +90,8 @@ export function canonicalLanguageCode(tag: string): string | null {
   if (parts.length === 0 || !LANGUAGE.test(parts[0]) || !parts.every((p) => SUBTAG.test(p))) return null;
   const out = [parts[0].toLowerCase()];
   let afterSingleton = false;
+  /** A region may follow only the language and an optional script: not a second region, nor a variant. */
+  let regionAllowed = true;
   for (let i = 1; i < parts.length; i++) {
     const p = parts[i];
     if (afterSingleton) out.push(p.toLowerCase());
@@ -98,9 +100,13 @@ export function canonicalLanguageCode(tag: string): string | null {
       if (i === parts.length - 1) return null; // a singleton needs a subtag after it
       out.push(p.toLowerCase());
     } else if (i === 1 && p.length === 4 && /^[A-Za-z]{4}$/.test(p)) out.push(p[0].toUpperCase() + p.slice(1).toLowerCase());
-    else if (out.length <= 2 && /^([A-Za-z]{2}|\d{3})$/.test(p)) out.push(p.toUpperCase());
-    else if (/^([A-Za-z0-9]{5,8}|\d[A-Za-z0-9]{3})$/.test(p)) out.push(p.toLowerCase());
-    else return null;
+    else if (regionAllowed && /^([A-Za-z]{2}|\d{3})$/.test(p)) {
+      regionAllowed = false;
+      out.push(p.toUpperCase());
+    } else if (/^([A-Za-z0-9]{5,8}|\d[A-Za-z0-9]{3})$/.test(p)) {
+      regionAllowed = false;
+      out.push(p.toLowerCase());
+    } else return null;
   }
   return out.join("-");
 }

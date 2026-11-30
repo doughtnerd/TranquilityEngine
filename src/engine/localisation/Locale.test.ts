@@ -1,7 +1,7 @@
 // ADR 0356 §6: the `Locale` runtime, through the public API: an Engine boots it from project.json's `languages` and the
 // project's string tables (asset sources), and scripts read, format and switch through `Locale`.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Assets, Engine, Locale, LocalText, MemoryStorage, Storage, UIView } from "../../myco";
+import { Assets, Engine, Locale, LocalText, MemoryStorage, Storage, tHtml, UIView } from "../../myco";
 
 const TABLES = {
   "strings/menu.strings.json": {
@@ -226,6 +226,13 @@ describe("Locale: LocalText", () => {
     expect(coins.key).toBe("hud.coins");
     expect(coins.args).toEqual({ count: 2 });
     expect(coins.toString()).toBe("2 pièces");
+  });
+  it("escapes a player's text inside a LocalText argument of tHtml, as it does a plain string", async () => {
+    await boot();
+    const name = "<img src=x onerror=alert(1)>";
+    expect(tHtml("quest.title", { name })).toBe("The quest of &lt;img src=x onerror=alert(1)&gt;");
+    expect(tHtml("quest.line", { title: Locale.text("quest.title", { name }) })).toBe("The quest of &lt;img src=x onerror=alert(1)&gt;: go north");
+    expect(Locale.t("quest.line", { title: Locale.text("quest.title", { name: "Al" }) })).toBe("The quest of Al: go north");
   });
 });
 

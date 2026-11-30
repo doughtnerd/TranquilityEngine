@@ -108,8 +108,8 @@ export function readPo(text: string, language?: string): ImportRead {
     if (line === "") return finish();
     if (line.startsWith("#~")) return; // obsolete
     if (line.startsWith("#")) {
-      // A comment after a string starts the next entry.
-      if (cur && field !== null) finish();
+      // A comment after an entry's strings (any of them, plural forms included) starts the next entry.
+      if (cur && (cur.ctxt !== null || cur.id !== null || cur.str !== null)) finish();
       cur ??= fresh(i + 1);
       if (line.startsWith("#,")) cur.fuzzy ||= line.slice(2).split(",").some((f) => f.trim() === "fuzzy");
       else if (line.startsWith("#:")) cur.refs.push(...line.slice(2).trim().split(/\s+/).filter(Boolean));

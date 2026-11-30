@@ -6,7 +6,7 @@
  *
  * The engine doesn't depend on Svelte: the UI runtime installs the reactive read when it loads (`setLocaleTracker`).
  */
-import { Locale, type MessageArgs } from "./Locale";
+import { Locale, LocalText, type MessageArgs } from "./Locale";
 
 let track: (() => void) | null = null;
 
@@ -26,16 +26,24 @@ export function t(key: string, args?: MessageArgs): string {
 
 const HTML_ESCAPES: Readonly<Record<string, string>> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 
+/** `args` with every string escaped for HTML, through nested `LocalText` arguments too. */
+function escapeArgs(args: MessageArgs): Record<string, MessageArgs[string]> {
+  const safe: Record<string, MessageArgs[string]> = {};
+  for (const [k, v] of Object.entries(args)) {
+    if (typeof v === "string") safe[k] = v.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]);
+    else if (v instanceof LocalText) safe[k] = v.args ? new LocalText(v.key, escapeArgs(v.args)) : v;
+    else safe[k] = v;
+  }
+  return safe;
+}
+
 /**
  * ADR 0429: the message of `key` as inline HTML, for `{@html tHtml("hud.coins", { count })}` in a Svelte component. A
  * message may carry the inline subset (`You have <b>{count}</b> coins`; translators keep the tags), which then draws as
  * styled runs. Each string argument is escaped, so text from a player (a name) shows as typed and can never add markup;
- * numbers and dates format as in `t`, and a `LocalText` argument is another message, kept as written. Follows language
- * changes as `t` does.
+ * numbers and dates format as in `t`, and a `LocalText` argument is another message, kept as written, with its own
+ * string arguments escaped the same way. Follows language changes as `t` does.
  */
 export function tHtml(key: string, args?: MessageArgs): string {
-  if (!args) return t(key);
-  const safe: Record<string, MessageArgs[string]> = {};
-  for (const [k, v] of Object.entries(args)) safe[k] = typeof v === "string" ? v.replace(/[&<>"']/g, (c) => HTML_ESCAPES[c]) : v;
-  return t(key, safe);
+  return args ? t(key, escapeArgs(args)) : t(key);
 }

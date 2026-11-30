@@ -17,6 +17,7 @@
  *
  * Pure; no plugin, no DOM.
  */
+import { graphemeLength, graphemes } from "./graphemes";
 import { languageOf, type LanguageSettings } from "./languages";
 import { DEFAULT_MIN_DISPLAY, DEFAULT_READING_SPEED } from "./subtitleSettings";
 
@@ -46,18 +47,8 @@ export function readingRule(code: string, languages: LanguageSettings | null, su
   return { speed: readingSpeed(code, languages, subtitles?.readingSpeed ?? DEFAULT_READING_SPEED), minDisplay: subtitles?.minDisplay ?? DEFAULT_MIN_DISPLAY };
 }
 
-let segmenter: Intl.Segmenter | null | undefined;
-
-/** The graphemes of `text` (`Intl.Segmenter`; code points where it is missing). */
-export function graphemes(text: string): string[] {
-  if (segmenter === undefined) {
-    try { segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" }); } catch { segmenter = null; }
-  }
-  return segmenter ? Array.from(segmenter.segment(text), (s) => s.segment) : Array.from(text);
-}
-
 /** Characters as subtitle guides count them: graphemes including spaces, line breaks not counted. */
-export const characterCount = (text: string): number => graphemes(text.replace(/\r?\n/g, "")).length;
+export const characterCount = (text: string): number => graphemeLength(text.replace(/\r?\n/g, ""));
 
 /** Seconds `text` needs on screen: `max(minDisplay, characters / speed)`. */
 export function readingTime(text: string, rule: ReadingRule): number {
