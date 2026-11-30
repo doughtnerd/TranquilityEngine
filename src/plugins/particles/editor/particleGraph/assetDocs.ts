@@ -89,10 +89,13 @@ const SUBGRAPH_CATEGORY = "Sub-graph" as const;
 const portTypeOf = (node: GraphNode): PortValueType => (PORT_TYPES.includes(node.settings?.type as PortValueType) ? (node.settings?.type as PortValueType) : "number");
 const portNameOf = (node: GraphNode, fallback: string): string => (typeof node.settings?.name === "string" && node.settings.name ? node.settings.name : fallback);
 
+/** Block inputs a node can be wired into: numbers, colours and vectors. */
+export const isWireableInput = (input: BlockInputDef): boolean => input.type === "number" || input.type === "color" || input.type === "vector2" || input.type === "vector3";
+
 /** A block input as a node port (flags and choices have no port). */
 function blockPort(i: BlockInputDef): EditorPort | null {
   if (i.type === "asset") return null;
-  const wireable = i.type === "number" || i.type === "color" || i.type === "vector2" || i.type === "vector3";
+  const wireable = isWireableInput(i);
   return { name: i.name, label: i.label, type: wireable ? (i.type as PortType) : "number", default: i.default, block: i, ...(wireable ? {} : { noPort: true }) };
 }
 

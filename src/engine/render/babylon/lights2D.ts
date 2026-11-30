@@ -31,8 +31,6 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
 import type { Lights2DLimits } from "../../core/graphics";
 import type { Point2 } from "../../physics/polygon";
-import { Assets } from "../../scene/Assets";
-import { splitSpriteRef } from "../../scene/importSettings";
 import { CompositeShadowCaster2D, Light2D, ShadowCaster2D } from "../components";
 import { casterGroups, casterOutline, type CasterOutline } from "../lights2D/casterOutlines";
 import { layerBatches, type LayerBatch } from "../lights2D/layerBatches";
@@ -41,7 +39,7 @@ import { srgbToLinear } from "../../core/colorSpace";
 import { affineOf, targetsLayer } from "../lights2D/sample";
 import { blendStyleIndex, masksOverlap, type LightBlendStyle } from "../lights2D/settings";
 import type { Light2DLayout } from "../passPlan";
-import { spriteFrame } from "../spriteFrame";
+import { SPRITE_LIGHT_FALLBACK, spriteLightQuad } from "../lights2D/spriteLight";
 import { LIGHT2D_ATTRIBUTES, LIGHT2D_PASS, LIGHT2D_PASS_DIR, LIGHT2D_SAMPLERS, LIGHT2D_SIZES, LIGHT2D_UNIFORMS, SHADOW2D_ATTRIBUTES, SHADOW2D_PASS, SHADOW2D_SIZES, SHADOW2D_UNIFORMS } from "./lights2DShaders";
 
 /** What the rig borrows from the renderer. */
@@ -334,10 +332,10 @@ export class BabylonLights2D {
     const e = light.node.entity;
     const t = affineOf(world.worldMatrix(e), e * 16);
     const scale = Math.max(Math.hypot(t[0], t[1]), Math.hypot(t[2], t[3]));
-    let local: [number, number, number, number];
+    let local: readonly [number, number, number, number];
     if (light.type === "point") local = [-light.outerRadius, -light.outerRadius, light.outerRadius, light.outerRadius];
     else if (light.type === "freeform") local = freeformBounds(light.shape.map((p): Point2 => [p.x, p.y]), light.falloffSize);
-    else if (light.type === "sprite") local = this.spriteQuad(world, light)?.box ?? [-0.5, -0.5, 0.5, 0.5];
+    else if (light.type === "sprite") local = this.spriteQuad(world, light)?.box ?? SPRITE_LIGHT_FALLBACK;
     else local = [-Infinity, -Infinity, Infinity, Infinity];
     const box = transformBox(t, local);
     const reach = Number.isFinite(box[0]) ? Math.hypot(box[2] - box[0], box[3] - box[1]) + scale : 0;
@@ -468,15 +466,11 @@ export class BabylonLights2D {
   }
 
   /** A sprite light's quad in its node's XY (by its sprite's frame), its UVs and texture, or null while it loads. */
-  private spriteQuad(world: World, l: Light2D): { box: [number, number, number, number]; uv: [number, number, number, number]; texture: Texture } | null {
-    const { path, slice } = splitSpriteRef(l.sprite);
-    if (!path) return null;
-    const texture = this.deps.texture(path);
-    const size = this.deps.textureSize(path);
-    if (!texture || !size) return null;
-    const f = spriteFrame(Assets.importSettings(path), slice, size[0], size[1], { component: 0, project: world.settings.render.pixelsPerUnit });
-    const [w, h] = f.size, [px, py] = f.pivot;
-    return { box: [-px * w, -py * h, (1 - px) * w, (1 - py) * h], uv: f.uv ?? [0, 0, 1, 1], texture };
+  private spriteQuad(world: World, l: Light2D): { box: readonly [number, number, number, number]; uv: readonly [number, number, number, number]; texture: Texture } | null {
+    let texture: Texture | null = null;
+    // Asking for the texture starts its load, as asking for its size alone wouldn't.
+    const quad = spriteLightQuad(l.sprite, (path) => ((texture = this.deps.texture(path)), this.deps.textureSize(path)), world.settings.render.pixelsPerUnit);
+    return quad && texture ? { box: quad.box, uv: quad.uv, texture } : null;
   }
 
   private castersNow(world: World): CasterNow[] {

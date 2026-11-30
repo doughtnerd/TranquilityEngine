@@ -135,7 +135,7 @@ export class DecalRenderer implements BabylonFeature {
       }
     }
     for (const d of pool?.decals2D ?? []) {
-      if (!d.alive) continue;
+      if (!d.alive || d.anchorGone()) continue; // its clip node was destroyed since the pool last aged it
       Mat4.copy(box, 0, d.matrix, 0);
       this.addQuad(quads, null, d.look.sprite, d.look.sortingLayer, d.look.orderInLayer, box, 0, d.size2D, d.color, clamp01(d.opacity) * d.fade(), d.clip);
     }
