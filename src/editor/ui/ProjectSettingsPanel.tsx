@@ -175,6 +175,18 @@ export function ProjectSettingsPanel() {
                   onChange: (i, on) => set(on ? "Y-sort sorting layer" : "Stop y-sorting sorting layer", setYSortedLayer(draft, i, on)),
                 }}
               />
+              <Row label="Record missed warm-up in play" problems={problemsAt("render.recordWarmUp")}>
+                <input
+                  type="checkbox"
+                  aria-label="Record missed warm-up in play"
+                  title="When play stops, content whose shaders compiled mid-game is saved in the scene's .warm.json, and later loads warm it (ADR 0547)."
+                  checked={render.recordWarmUp !== false}
+                  onChange={(e) => {
+                    const on = (e.currentTarget as HTMLInputElement).checked;
+                    set(on ? "Record missed warm-up" : "Stop recording missed warm-up", setValue(draft, "render", "recordWarmUp", on ? undefined : false));
+                  }}
+                />
+              </Row>
             </Section>
 
             <Section title="Graphics">

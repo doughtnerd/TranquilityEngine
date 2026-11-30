@@ -76,6 +76,7 @@ import { createEngine } from "./createEngine";
 import { DrawCounter } from "./drawCounter";
 import { PipelineReadiness } from "./pipelineReadiness";
 import type { WarmContent } from "../../scene/warmUp";
+import { _warmRecorder } from "../../scene/warmRecorder";
 import { BabylonCameras } from "./cameraRig";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 
@@ -242,6 +243,7 @@ export class BabylonRenderer {
           probeVariants: (base) => this.probes.warmHits().map((hit) => this.materials.probeCopy(base, hit)),
           levelsApplied: () => ViewVisibility.applies(this.owner),
           describe: (m) => this.features.describe(m),
+          recorder: () => (this.owner ? _warmRecorder(this.owner) : null), // ADR 0547 §3: misses go under its World's scene
         });
   }
 

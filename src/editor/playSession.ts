@@ -4,7 +4,8 @@
 // change does in each state (ADR 0030, 0125, 0133). The page's game view and the pre-play script check
 // are ports, so tests drive it headless.
 import { Material, type Engine } from "../engine";
-import { captureScriptTypes, swapScriptTypes, type ScriptSwap } from "../engine/editor";
+import { captureScriptTypes, swapScriptTypes, takeWarmRecords, type ScriptSwap } from "../engine/editor";
+import { saveWarmRecords } from "./sceneWarmRecording";
 import { errorStatus } from "./messages";
 import { startPlay, type PlaySession } from "./playMode";
 import { netConditionsSetting, netPlaySetup } from "./preferences";
@@ -208,6 +209,7 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
     if (options.discardQueued && !play) queued.scripts = queued.plugins = false; // a project switch with no game running
     if (!play) return;
     const keptValues = takeKept(); // "Keep values" from the live Inspector (runtimeInspect.ts)
+    const warmRecords = takeWarmRecords(play.engine); // what the warm-up missed, before the Engine goes (ADR 0547 §3)
     endLiveInspection();
     unmountTools();
     unmountTools = () => {};
@@ -223,6 +225,15 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
       // kept values of the replaced components would find no component to land on.
       if (queued.scripts) openScene.value?.sync.build();
       writeKeptValues(keptValues);
+    }
+    const project = currentProject.value;
+    if (project && warmRecords.length > 0) {
+      await saveWarmRecords(project, warmRecords).then(
+        (written) => {
+          if (written.length && status.value === null) status.value = { kind: "info", text: `Recorded what the shader warm-up missed in ${written.join(", ")}; loads of the scene warm it from now on.` };
+        },
+        (err) => (status.value = errorStatus("Couldn't save the recorded warm-up", err)),
+      );
     }
     if (options.discardQueued) {
       queued.scripts = queued.plugins = false;

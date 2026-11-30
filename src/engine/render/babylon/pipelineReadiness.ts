@@ -13,7 +13,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { pipelineTierKey } from "../../core/graphics";
 import { Graphics } from "../Graphics";
 import { AsyncPipelines, FirstFrames } from "./asyncPipelines";
-import { effectClock, PipelineWarmer, VariantReport, type WarmItem, type WarmMaterials } from "./warmUp";
+import { effectClock, PipelineWarmer, VariantReport, type DescribedDraw, type WarmItem, type WarmMaterials, type WarmRecordSink } from "./warmUp";
 
 /** A warm-up only waits for its draws while frames are being drawn (one within this long). */
 const DRAWING_MS = 500;
@@ -27,7 +27,9 @@ export interface ReadinessDeps {
   /** Whether the World applies levels per view (`WarmDeps.levelsApplied`). */
   levelsApplied?(): boolean;
   /** What a drawn object is, for the variant report. */
-  describe(drawn: AbstractMesh): { what: string; prefab?: string } | null;
+  describe(drawn: AbstractMesh): DescribedDraw | null;
+  /** Where the variant report records what the warm-up missed (ADR 0547 §3), or null. */
+  recorder?(): WarmRecordSink | null;
 }
 
 /** @internal ADR 0080 and 0120 for one World's renderer (ADR 0240). */
@@ -89,7 +91,7 @@ export class PipelineReadiness {
   setVariantReport(on: boolean): void {
     if (on === !!this.report || this.disposed) return;
     this.report?.dispose();
-    this.report = on ? new VariantReport(this.engine, this.scene, (m) => this.deps.describe(m)) : null;
+    this.report = on ? new VariantReport(this.engine, this.scene, (m) => this.deps.describe(m), () => this.deps.recorder?.() ?? null) : null;
   }
 
   /** Probes capture after the scene loads, after its warm-up: warm their material copies once more of them exist. */

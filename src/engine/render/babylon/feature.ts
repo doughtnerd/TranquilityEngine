@@ -29,7 +29,8 @@ import type { DecalHost } from "../decals";
 import type { DynamicMeshHost } from "../dynamicMeshes";
 import { specNeeded, type RenderFeatureSpec } from "../renderFeatures";
 import { _instantiatedPrefabOf } from "../../scene/SceneLoader";
-import type { WarmItem } from "./warmUp";
+import type { DescribedDraw, WarmItem } from "./warmUp";
+import type { WarmMiss } from "../../scene/warmRecording";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { LightingContributions } from "./lighting";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
@@ -84,6 +85,8 @@ export interface DrawnDescription {
   what: string;
   node?: GameObject;
   asset?: string;
+  /** The warm item that would have warmed it (ADR 0547 §3), recorded when the warm-up missed it. */
+  warm?: WarmMiss;
 }
 
 /**
@@ -91,14 +94,15 @@ export interface DrawnDescription {
  * says (ADR 0154 `describe`), and the prefab its node came from, if any, is named (else the asset the
  * feature gave); null when no feature knows it.
  */
-export function describeDrawn(features: Iterable<BabylonFeature | null>, drawn: object): { what: string; prefab?: string } | null {
+export function describeDrawn(features: Iterable<BabylonFeature | null>, drawn: object): DescribedDraw | null {
   for (const feature of features) {
     const d = feature?.describe?.(drawn);
     if (!d) continue;
     let prefab: string | undefined;
     for (let n: GameObject | null = d.node ?? null; n && !prefab; n = n.parent) prefab = _instantiatedPrefabOf(n);
-    if (prefab) return { what: `${d.what} (from ${prefab})`, prefab };
-    return d.asset ? { what: d.what, prefab: d.asset } : { what: d.what };
+    const warm = d.warm ? { warm: d.warm } : {};
+    if (prefab) return { what: `${d.what} (from ${prefab})`, prefab, ...warm };
+    return d.asset ? { what: d.what, prefab: d.asset, ...warm } : { what: d.what, ...warm };
   }
   return null;
 }

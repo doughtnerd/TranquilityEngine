@@ -218,3 +218,25 @@ Nothing. The preload suggestion in the editor's message log stays for content th
 - `src/engine/net/lobby/client.ts` (`startMatch`, `takeScreen`), `src/engine/boot/viewAllocator.ts` (`handView`)
 - `src/editor/scenePreload.ts`; `samples/pirates/scripts/lobby.ts`, `rules.ts`, `client.ts`
 - Unreal Engine: "PSO Caching" and "PSO Precaching"; Unity: `ShaderVariantCollection`, `GraphicsStateCollection`
+
+## As built
+
+**§3 (2026-11-30):**
+- **The setting is `render.recordWarmUp`, not `rendering.recordWarmUp`.** The project's rendering section is `render`
+  (sorting layers, pixels per unit, decals), so the flag went there instead of a second section. Default true; the
+  Project panel's Rendering category has a checkbox for it.
+- **Where the code is.** The file format and merge are `scene/warmRecording.ts` (`warmFileOf`, `readWarmFile`,
+  `mergeWarmFile`, `warmMeshKey`, which `warmSet` now shares). Each World's recording is `scene/warmRecorder.ts`
+  (`WarmRecorder`, made per World on first use, renderer-neutral). Features' `describe` gains a `warm` item (the mesh
+  feature's MeshRenderer, a particle effect's asset, a world canvas). `VariantReport` hands it to the recorder on each
+  miss and sets `blended` when the drawn material blends. The editor takes the records with `takeWarmRecords(engine)`
+  before play's Engine goes and writes them with `saveWarmRecords` (`src/editor/sceneWarmRecording.ts`).
+- **Phase times are as fine as the recorder's calls:** each frame the report runs, and each change of the World's
+  loading flag. They're rounded to whole milliseconds.
+- **No file for phase times alone.** A scene whose play recorded no items gets no warm file, so playing a scene that
+  warms fine adds no file to the project. A scene that has one gets its phase times updated.
+- **Skinned meshes and sprites aren't recorded.** Their features describe no warm item (a skinned mesh's warm-up isn't
+  a `WarmMesh`), so they stay in the report's warning as before.
+- **Exports** already shipped every JSON project file. `export.test.ts` now lists a `.warm.json` among the shipped files.
+- **Clearing:** the Assets panel offers "Clear Recorded Warm-up" for a single scene. It is unavailable, with the
+  reason, while the scene has no warm file. A warm file isn't moved or deleted with its scene.

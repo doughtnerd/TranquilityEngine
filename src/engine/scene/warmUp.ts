@@ -1,12 +1,14 @@
 /**
  * ADR 0080: what a scene load warms up. Everything the scene can show, derived from its content
  * (nodes, nested prefab instances, prefabs its component data references), the prefabs and materials
- * the project's scripts name in string literals, and the scene's own `settings.preload` list, as the
- * meshes the render backend draws once, hidden, so their shader pipelines exist before the game needs them,
+ * the project's scripts name in string literals, the scene's own `settings.preload` list and its recorded warm file
+ * (`<scene>.warm.json`, ADR 0547 §3), as the meshes the render backend draws once, hidden, so their shader pipelines exist before the game needs them,
  * with the particle effects its ParticleSystems play and whether it has world-space UI.
  */
 import { Assets } from "./Assets";
+import type { LoadPhase } from "../core/loadProgress";
 import { resolveScene } from "./resolvedScene";
+import { readWarmFile, warmFileOf, warmMeshKey } from "./warmRecording";
 import { normalizeAssetPath } from "./assetPath";
 import { isPrefabPath } from "./scenePath";
 export { scriptAssetRefs } from "./scriptAssetRefs";
@@ -41,6 +43,8 @@ export interface WarmSet {
   effects: WarmEffect[];
   /** Whether it has a world-space UI canvas (ADR 0076), drawn as a plane in the scene with the GUI's own material. */
   worldUI: boolean;
+  /** ADR 0547: the last recorded load's phase times in milliseconds (the scene's warm file), for the progress weights. */
+  phases?: Partial<Record<LoadPhase, number>>;
 }
 
 /** What a render surface draws to warm a set up (`RenderSurface.warmUp`). */
@@ -67,9 +71,19 @@ export function _scriptAssetRefs(): readonly string[] {
 
 const has = (p: string) => Assets.has(p) || Assets.has(`asset:${p}`);
 
+/** A project file's value, or undefined when it's missing or can't be read. */
+function read(p: string): unknown {
+  try {
+    return Assets.has(p) ? Assets.get(p) : Assets.has(`asset:${p}`) ? Assets.get(`asset:${p}`) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 /**
- * The warm set of the scene at `path`: its content, the files its `settings.preload` lists, the files
- * the loaded scripts name, and `extra` (from `SceneManager.preload`). Missing or broken files are skipped;
+ * The warm set of the scene at `path`: its content, the files its `settings.preload` lists, what its warm
+ * file recorded (`<scene>.warm.json`, ADR 0547 §3), the files the loaded scripts name, and `extra` (from
+ * `SceneManager.preload`). Missing or broken files, and recorded items whose files are missing, are skipped;
  * whatever they'd have drawn shows in the development report instead.
  */
 export function warmSet(path: string | null, extra: readonly string[] = []): WarmSet {
@@ -79,7 +93,7 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
   let worldUI = false;
   const seen = new Set<string>();
   const addMesh = (m: WarmMesh) => {
-    const key = `${m.mesh}|${m.material}|${m.materials?.join(",") ?? ""}|${m.castShadows}|${m.receiveShadows}`;
+    const key = warmMeshKey(m);
     const had = meshes.get(key);
     if (!had || (m.blended && !had.blended)) meshes.set(key, m);
   };
@@ -147,5 +161,13 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
   for (const p of [...(Array.isArray(listed) ? listed : []), ...extra, ...scriptRefs]) {
     if (typeof p === "string" && ASSET_FILE.test(p)) walkFile(p);
   }
-  return { meshes: [...meshes.values()], prefabs: [...prefabs], effects: [...effects.values()], worldUI };
+  // What play recorded that the warm-up missed (ADR 0547 §3); items whose files are gone are skipped.
+  const recorded = root ? readWarmFile(read(warmFileOf(root))) : null;
+  if (recorded) {
+    const present = (ref: string) => !ref || ref.startsWith("builtin:") || has(normalizeAssetPath(ref).replace(/#.*$/, ""));
+    for (const m of recorded.meshes) if ([m.mesh, m.material, ...(m.materials ?? [])].every(present)) addMesh(m);
+    for (const e of recorded.effects.map(normalizeAssetPath)) if (has(e)) effects.set(e, e);
+    worldUI ||= recorded.worldUI;
+  }
+  return { meshes: [...meshes.values()], prefabs: [...prefabs], effects: [...effects.values()], worldUI, ...(recorded?.phases ? { phases: recorded.phases } : {}) };
 }
