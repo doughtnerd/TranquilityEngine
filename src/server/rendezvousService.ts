@@ -82,10 +82,18 @@ export async function startRendezvous(target: Server | { port: number; host?: st
   timer.unref?.();
   if (owned) {
     const { port, host } = target as { port: number; host?: string };
-    await new Promise<void>((resolve, reject) => {
-      owned.once("error", reject);
-      owned.listen(port, host, resolve);
-    });
+    try {
+      await new Promise<void>((resolve, reject) => {
+        owned.once("error", reject);
+        owned.listen(port, host, resolve);
+      });
+    } catch (err) {
+      // Not bound (a port in use): leave nothing running, not even the poll timer.
+      clearInterval(timer);
+      owned.off("upgrade", onUpgrade);
+      server.close();
+      throw err;
+    }
   }
   const a = http.address();
   const bound: AddressInfo | null = a && typeof a === "object" ? a : null;

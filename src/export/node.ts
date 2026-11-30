@@ -11,9 +11,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { ProjectFolderError, readProject } from "../node/projectFolder";
 import { nodePackageSource, nodeUIRuntimeSource } from "../node/packages";
-import { DEBUG_LISTENER_CRATES, DEBUG_MULTICAST_PLUGIN, DEFAULT_ICON_SVG, ICON_FILES, ICON_SOURCES, desktopProjectFiles, desktopReadme, type BuildSettings } from "./desktop";
+import { DEBUG_LISTENER_CRATES, DEBUG_MULTICAST_PLUGIN, DEFAULT_ICON_SVG, ICON_FILES, ICON_SOURCES, checkDesktopBuild, desktopProjectFiles, desktopReadme, type BuildSettings } from "./desktop";
 import { PLAYER_FILE_LIST } from "./format";
-import { buildSettingsProblems } from "../engine/core/buildSettings";
 import { acquireProjectContext } from "../engine/boot/projectContext";
 import { bakeModelFile } from "../engine/models";
 import "../engine/importSections"; // sidecars read and rewritten with every built-in kind's section (ADR 0504)
@@ -101,6 +100,8 @@ export async function exportProject(options: ExportOptions): Promise<ExportResul
   if (isOutputInsideProject(project.root, out)) {
     throw new ExportError(`The output folder "${out}" is inside the project, where the next export would copy it in. Use a folder outside it, or under its dist/ folder.`);
   }
+  // A desktop package's build settings (identifier, version, icon) are checked now, not after the web build is written.
+  const desktopBuild = target === "desktop" ? checkDesktopBuild((project.settings as { build?: unknown }).build, project.files) : undefined;
   // ADR 0403 "Rendezvous" 2: a debug web build's serve.mjs hosts the rendezvous, so the build carries its bundle.
   const debugOn = options.debugLink !== undefined || options.debugListen || options.debugLan || options.debugPort !== undefined || options.debugRendezvous !== undefined;
   const rendezvousBundle = debugOn && target === "web" ? await readFile(options.rendezvousFile ?? (await ensureRendezvous(log)), "utf8") : undefined;
@@ -148,7 +149,7 @@ export async function exportProject(options: ExportOptions): Promise<ExportResul
   const tauriDir = join(out, "src-tauri");
   for (const [path, text] of files) await folder.writeText(`src-tauri/${path}`, text);
   const wantBuild = options.tauriBuild ?? hasCargo();
-  const icon = await makeIcons(project.root, settings.build?.icon, folder, tauriDir, wantBuild, log);
+  const icon = await makeIcons(project.root, desktopBuild?.icon, folder, tauriDir, wantBuild, log);
   log(`Wrote the Tauri project to ${tauriDir}.`);
 
   let built = false;
@@ -185,11 +186,7 @@ const basename = (path: string) => path.split(/[\\/]/).filter(Boolean).pop() ?? 
 async function ensurePlayer(log: (line: string) => void): Promise<string> {
   if (existsSync(join(DEFAULT_PLAYER, PLAYER_FILE_LIST))) return DEFAULT_PLAYER;
   log("The player isn't built yet: building it (npm run build:player)…");
-  // Vite's package exports don't include its bin script; find it through its package.json's `bin`.
-  const vitePackage = createRequire(join(REPO, "package.json")).resolve("vite/package.json");
-  const { bin } = JSON.parse(await readFile(vitePackage, "utf8")) as { bin: string | Record<string, string> };
-  const vite = join(dirname(vitePackage), typeof bin === "string" ? bin : bin.vite);
-  const code = await run(process.execPath, [vite, "build", "--config", "vite.player.config.ts", "--logLevel", "warn"], REPO);
+  const code = await viteBuild("vite.player.config.ts");
   if (code !== 0 || !existsSync(join(DEFAULT_PLAYER, PLAYER_FILE_LIST))) throw new ExportError("Couldn't build the player (npm run build:player).");
   return DEFAULT_PLAYER;
 }
@@ -200,12 +197,18 @@ const DEFAULT_RENDEZVOUS = join(REPO, "dist", "rendezvous", "rendezvous.mjs");
 async function ensureRendezvous(log: (line: string) => void): Promise<string> {
   if (existsSync(DEFAULT_RENDEZVOUS)) return DEFAULT_RENDEZVOUS;
   log("The rendezvous isn't built yet: building it (npm run build:rendezvous)…");
+  const code = await viteBuild("tools/rendezvous/vite.config.ts");
+  if (code !== 0 || !existsSync(DEFAULT_RENDEZVOUS)) throw new ExportError("Couldn't build the rendezvous for the debug build's serve.mjs. Run: npm run build:rendezvous");
+  return DEFAULT_RENDEZVOUS;
+}
+
+/** Run `vite build` in this checkout with `config` (a path from its root); resolves with its exit code. */
+async function viteBuild(config: string): Promise<number> {
+  // Vite's package exports don't include its bin script; find it through its package.json's `bin`.
   const vitePackage = createRequire(join(REPO, "package.json")).resolve("vite/package.json");
   const { bin } = JSON.parse(await readFile(vitePackage, "utf8")) as { bin: string | Record<string, string> };
   const vite = join(dirname(vitePackage), typeof bin === "string" ? bin : bin.vite);
-  const code = await run(process.execPath, [vite, "build", "--config", "tools/rendezvous/vite.config.ts", "--logLevel", "warn"], REPO);
-  if (code !== 0 || !existsSync(DEFAULT_RENDEZVOUS)) throw new ExportError("Couldn't build the rendezvous for the debug build's serve.mjs. Run: npm run build:rendezvous");
-  return DEFAULT_RENDEZVOUS;
+  return run(process.execPath, [vite, "build", "--config", config, "--logLevel", "warn"], REPO);
 }
 
 const under = (root: string, path: string) => (path ? join(root, ...path.split("/")) : root);
@@ -245,20 +248,16 @@ function nodeFolder(root: string): BuildFolder {
 }
 
 /**
- * The app icons, from the project's `build.icon` or the default, through `tauri icon` (no Rust needed). The source is
+ * The app icons, from the project's `build.icon` (`path`, checked by `checkDesktopBuild`) or the default, through
+ * `tauri icon` (no Rust needed). The source is
  * kept as `src-tauri/app-icon.png` or `.svg`, as the editor's package keeps it, for README.txt's icon step. Without
  * icons `tauri build` fails (on Windows: "icons/icon.ico not found"), so when the app is to be built a failure stops
  * the export here, with `tauri icon`'s own message; otherwise it's a warning. Resolves to the source's name.
  */
-async function makeIcons(projectRoot: string, icon: string | undefined, folder: BuildFolder, tauriDir: string, building: boolean, log: (line: string) => void): Promise<(typeof ICON_SOURCES)[number]> {
-  const path = icon?.replace(/^\.?\//, "");
-  const bad = !path ? undefined : buildSettingsProblems({ icon }).find((p) => p.field === "build.icon");
-  if (bad) throw new ExportError(`project.json's build.icon "${icon}": ${bad.message}`);
+async function makeIcons(projectRoot: string, path: string | undefined, folder: BuildFolder, tauriDir: string, building: boolean, log: (line: string) => void): Promise<(typeof ICON_SOURCES)[number]> {
   const name = path?.toLowerCase().endsWith(".png") ? "app-icon.png" : "app-icon.svg";
   if (path) {
-    const from = join(projectRoot, ...path.split("/"));
-    if (!existsSync(from)) throw new ExportError(`project.json's build.icon "${icon}" isn't in the project.`);
-    await folder.writeBytes(`src-tauri/${name}`, new Uint8Array(await readFile(from)));
+    await folder.writeBytes(`src-tauri/${name}`, new Uint8Array(await readFile(join(projectRoot, ...path.split("/")))));
   } else {
     await folder.writeText(`src-tauri/${name}`, DEFAULT_ICON_SVG);
   }

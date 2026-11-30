@@ -203,6 +203,13 @@ describe("compiling a script", () => {
     expect(resolveScript("scripts/Spin.ts", "lodash", paths)).toBeNull();
   });
 
+  it("resolves nothing for a specifier that climbs out of the project folder", () => {
+    const paths = new Set(["util.ts", "scripts/util.ts"]);
+    expect(resolveScript("scripts/Spin.ts", "../util", paths)).toBe("util.ts");
+    expect(resolveScript("scripts/Spin.ts", "../../util", paths)).toBeNull(); // outside the project, not util.ts at its root
+    expect(resolveScript("scripts/Spin.ts", "../../scripts/util", paths)).toBeNull();
+  });
+
   it("rewrites specifiers in place", () => {
     const code = `import { a } from "./a"; export * from "myco";`;
     const imports = [

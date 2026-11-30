@@ -25,6 +25,14 @@ export function normalizeAssetPath(ref: string): string {
 }
 
 /**
+ * A key under which two references to one file are equal, for telling whether a chain of references comes back to a
+ * file (a prefab that contains itself, ADR 0574): the project path, in lower case, since a project's file names may
+ * not differ only in case (`check:filenames`) and a case-insensitive disk (Windows, macOS) serves either spelling.
+ * Not a path to load: `Assets` looks paths up as written.
+ */
+export const assetPathKey = (ref: string): string => normalizeAssetPath(ref).toLowerCase();
+
+/**
  * A reference without its `asset:` scheme only, a leading `./` or `/` kept: for paths a document resolves against its
  * own folder, where `./x` and `/x` (the project root) differ (the CSS a UI field writes, `uiFieldSources.ts`; a
  * document resolves such a path with `resolveRelative` in `core/projectPath.ts`, ADR 0466).

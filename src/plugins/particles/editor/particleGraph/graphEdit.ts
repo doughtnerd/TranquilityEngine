@@ -37,7 +37,7 @@ import { newGraphId, parseParticleGraph, systemTemplate } from "../../../../engi
 import { graphDocument, pasteProperties, type GraphWiringEdits } from "../../../../editor/sdk";
 import { nodeDef, type PortType } from "../../../../engine/scene/particleNodes";
 import { outputTypeResolved, whyNotConnectResolved, type AssetResolver } from "../../../../engine/scene/particleSubgraphs";
-import { blockInputs, editorNodeDef, wireRulesGraph } from "./assetDocs";
+import { blockInputs, editorNodeDef, isWireableInput, wireRulesGraph } from "./assetDocs";
 import { deepEqual } from "../../../../engine/core/deepEqual";
 
 const clone = <T>(v: T): T => structuredClone(v);
@@ -134,8 +134,7 @@ function wireTarget(graph: ParticleGraph, to: string): WireTarget {
   return { kind: "none" };
 }
 
-/** Block inputs a node can be wired into: numbers, colours and vectors. */
-export const isWireableInput = (input: BlockInputDef) => input.type === "number" || input.type === "color" || input.type === "vector2" || input.type === "vector3";
+export { isWireableInput };
 
 /**
  * The port type a value from `from` needs to match to wire into a block input: a curve or gradient
@@ -447,7 +446,7 @@ function editNode(graph: ParticleGraph, id: string, edit: (n: GraphNode) => void
   if (i < 0) return graph;
   const g = clone(graph);
   edit(g.nodes[i]);
-  return g;
+  return deepEqual(g.nodes[i], graph.nodes[i]) ? graph : g;
 }
 
 export const setNodeSetting = (graph: ParticleGraph, id: string, name: string, value: unknown): ParticleGraph => editNode(graph, id, (n) => (n.settings = { ...n.settings, [name]: clone(value) }));

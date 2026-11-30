@@ -9,9 +9,7 @@ import { GameObject, type Engine } from "../../../engine";
 import { type EditorOverlay, viewport } from "../../../engine/editor";
 import { frame2DOf, frameToLocal, frameToWorld, type Frame2D } from "../../../engine/core/frame2d";
 import { casterOutline } from "../../../engine/render/lights2D/casterOutlines";
-import { Assets } from "../../../engine/scene/Assets";
-import { splitSpriteRef } from "../../../engine/scene/importSettings";
-import { spriteFrame } from "../../../engine/render/spriteFrame";
+import { spriteLightQuad } from "../../../engine/render/lights2D/spriteLight";
 import { Light2D, ShadowCaster2D } from "../runtime";
 import { dragLight, lightHandles, lightLines, type LightGizmoFields, type V2 } from "./lightGizmoModel";
 import { type ComponentEditMode, type ViewportDrag, type ViewportPointer, type ViewportToolContext, type ViewportToolContribution, editor, type OpenScene, pointHandles, pressPoints, theme, viewportColors } from "../../../editor/sdk";
@@ -33,15 +31,8 @@ const hexOf = (c: { r: number; g: number; b: number }, k: number) => (Math.round
 
 /** A light's gizmo fields now. */
 function fieldsOf(light: Light2D, engine: Engine): LightGizmoFields {
-  let spriteBox: LightGizmoFields["spriteBox"] = null;
-  if (light.type === "sprite" && light.sprite) {
-    const { path, slice } = splitSpriteRef(light.sprite);
-    const size = path ? (engine.world.render?.textureSize?.(path) ?? null) : null;
-    if (size) {
-      const f = spriteFrame(Assets.importSettings(path), slice, size[0], size[1], { component: 0, project: engine.world.settings.render.pixelsPerUnit });
-      spriteBox = [-f.pivot[0] * f.size[0], -f.pivot[1] * f.size[1], (1 - f.pivot[0]) * f.size[0], (1 - f.pivot[1]) * f.size[1]];
-    }
-  }
+  const quad = light.type === "sprite" ? spriteLightQuad(light.sprite, (path) => engine.world.render?.textureSize?.(path) ?? null, engine.world.settings.render.pixelsPerUnit) : null;
+  const spriteBox: LightGizmoFields["spriteBox"] = quad ? [...quad.box] : null;
   return { type: light.type, innerRadius: light.innerRadius, outerRadius: light.outerRadius, innerAngle: light.innerAngle, outerAngle: light.outerAngle, shape: light.shape.map((p): V2 => [p.x, p.y]), falloffSize: light.falloffSize, spriteBox };
 }
 

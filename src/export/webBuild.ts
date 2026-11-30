@@ -29,6 +29,7 @@ import { MANIFEST_FILE, MANIFEST_FORMAT, PROJECT_DIR, type GameManifest } from "
 import { modulePath } from "../projectCode/buildLayout";
 import { planLocalisation, type BuildLanguages } from "./strings";
 import { planLineIndex } from "./lines";
+import { ExportError } from "./exportError";
 import { LINE_INDEX_PATH } from "../engine/audio/localisation/lines/lineIndex";
 import { DEFAULT_DEBUG_LINK, debugLinkAddress, isDebugPort, MAX_DEBUG_PORT } from "../engine/debugLink/config";
 import { isGeneratorPath } from "../engine/audio/generators/format";
@@ -101,6 +102,8 @@ export interface BuildOptions {
   readonly rendezvousBundle?: string;
 }
 
+export { ExportError };
+
 /** What a web build is made of, before anything is written. */
 export interface WebBuildPlan {
   readonly manifest: GameManifest;
@@ -160,13 +163,6 @@ export const isOfflineRenderFile = (file: string): boolean => /(^|\/)myco_audio_
 /** Whether a built player's `file` goes into the build `plan` (the offline render module only when the plan ships it). */
 export const shipsPlayerFile = (plan: Pick<WebBuildPlan, "offlineRender">, file: string): boolean => plan.offlineRender !== false || !isOfflineRenderFile(file);
 
-/** A project that can't be built: scripts that don't compile, a missing bootstrap script or scene. */
-export class ExportError extends Error {
-  constructor(message: string, readonly problems: readonly ScriptProblem[] = []) {
-    super(message);
-    this.name = "ExportError";
-  }
-}
 
 /** Editor-only files at the project root: the editor's tsconfig.json (ADR 0030), a sample's listing (ADR 0031). */
 const EDITOR_FILES = new Set(["tsconfig.json", "jsconfig.json", "sample.json"]);
@@ -235,9 +231,10 @@ export async function planWebBuild(source: BuildSource, options: BuildOptions = 
   const shippedFiles = lineFiles.size > 0 && !copies.includes(LINE_INDEX_PATH) ? [...copies, LINE_INDEX_PATH].sort() : copies;
   // The selected code links into build files (ADR 0329); any problem, a plugin entry's included, stops the build.
   const shipped = copies;
+  const shippedSet = new Set(shipped);
   const ui = await withBuiltinUI(source);
   const linked = await link(
-    { code: pluginPlan.code, json: source.json, ui, packages: source.packages, extraEntries: pluginPlan.npmEntries, isAsset: (p) => shipped.includes(p) },
+    { code: pluginPlan.code, json: source.json, ui, packages: source.packages, extraEntries: pluginPlan.npmEntries, isAsset: (p) => shippedSet.has(p) },
 
     buildTarget({ ui: source.uiRuntime }),
   );
@@ -399,7 +396,12 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL(".", import.meta.url));
 const TYPES = ${JSON.stringify(MIME_TYPES)};
-const port = Number(process.argv[2] ?? process.env.PORT ?? 8080);
+const portText = String(process.argv[2] ?? process.env.PORT ?? 8080).trim();
+const port = /^\\d+$/.test(portText) && Number(portText) <= 65535 ? Number(portText) : -1;
+if (port < 0) {
+  console.error(\`serve.mjs: the port is a whole number from 0 to 65535 (got \${JSON.stringify(portText)}).\`);
+  process.exit(2);
+}
 
 const server = createServer(async (req, res) => {
   try {

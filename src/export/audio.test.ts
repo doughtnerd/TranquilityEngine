@@ -249,6 +249,20 @@ describe("processAudio", () => {
     expect(fourth.calls.length).toBeGreaterThan(0);
   });
 
+  it("takes cached facts cut off mid-write for a miss, converts again and mends the cache", async () => {
+    const cache = memoryCache();
+    await run(project(), { encoder: fakeEncoder(), cache });
+    const facts = [...cache.files.keys()].filter((k) => k.endsWith(".json"));
+    expect(facts.length).toBeGreaterThan(0);
+    for (const k of facts) cache.files.set(k, new TextEncoder().encode('{"codec":"vor')); // an export stopped while writing
+    const again = fakeEncoder();
+    await run(project(), { encoder: again, cache });
+    expect(again.calls.length).toBeGreaterThan(0);
+    const third = fakeEncoder();
+    await run(project(), { encoder: third, cache });
+    expect(third.calls).toEqual([]); // the facts were written whole again
+  });
+
   it("builds packages with their dependencies, leaves streamed media loose and doesn't write packaged sources", async () => {
     const { plan, report } = await run(project());
     const audio = plan.manifest.audio!;

@@ -69,11 +69,12 @@ export async function processImages(plan: WebBuildPlan, options: ProcessImagesOp
   const log = options.log ?? (() => {});
   const binaries = new Map(plan.binaries ?? []);
   const generated = new Map(plan.generated);
+  const copied = new Set(plan.copies);
   let before = 0, after = 0, count = 0;
   for (const path of plan.copies) {
     if (!PROCESSED.test(path)) continue;
     const sidecar = path + SIDECAR_SUFFIX;
-    if (!plan.copies.includes(sidecar)) continue;
+    if (!copied.has(sidecar)) continue;
     const text = await options.readText(sidecar);
     if (text === undefined) continue;
     let raw: Record<string, unknown>;

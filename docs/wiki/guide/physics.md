@@ -18,6 +18,8 @@ On the collider's node, its owner and its body's node:
 | `onCollisionStay(collision)` / `onTriggerStay(other)` | Every later step while they touch (ADR 0093) |
 | `onCollisionExit(collision)` / `onTriggerExit(other)` | The step they part |
 
+Enter and Exit come in pairs (ADR 0571): changing a touching collider (its size, scale, layer or body) doesn't start the pair again, and disabling a collider or its node ends its pairs with Exit, as moving it away would. A destroyed collider's pairs end without Exit, so no hook receives a dead collider.
+
 Systems read `CollisionEvents`/`TriggerEvents` (2D: `…2D`), which carry Enter and Exit only.
 
 ## Queries

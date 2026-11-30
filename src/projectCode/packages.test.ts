@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { getComponentClass } from "../engine";
 import { planWebBuild } from "../export/webBuild";
 import { PackageResolver, packageName } from "./packageResolver";
-import { bundlePackages, isPackageSpecifier, packageTypes, type PackageFiles, type PackageSource } from "./packages";
+import { bundlePackages, isPackageSpecifier, packagesKey, packageTypes, type PackageFiles, type PackageSource } from "./packages";
 import { loadScripts, replaceScripts } from "../editor/scriptLoader";
 import { nodePackageSource } from "../node/packages";
 
@@ -56,6 +56,13 @@ describe("package specifiers", () => {
     expect(isPackageSpecifier("https://example.com/x.js")).toBe(false);
     expect(packageName("lodash-es/debounce")).toBe("lodash-es");
     expect(packageName("@scope/pkg/sub")).toBe("@scope/pkg");
+  });
+
+  it("keys a bundle by its project, so two projects with the same packages never share one", async () => {
+    const a = { ...source(), id: "/games/a" };
+    const b = { ...source(), id: "/games/b" };
+    expect(await packagesKey(["esm-pkg"], a)).toBe(await packagesKey(["esm-pkg"], { ...a }));
+    expect(await packagesKey(["esm-pkg"], a)).not.toBe(await packagesKey(["esm-pkg"], b));
   });
 });
 

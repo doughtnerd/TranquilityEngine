@@ -4,6 +4,7 @@
 // light's sun mark, and a caster's outline (its custom path with point handles). Pure: `lights2dTool.ts` places the
 // lines with the node's 2D frame and writes the patches through the component field write.
 
+import { freeformFalloffOutline } from "../../../engine/render/lights2D/lightShapes";
 import { pointHandles, pointIndex, type V2 } from "../../../editor/sdk";
 
 export type { V2 };
@@ -67,7 +68,8 @@ export function lightLines(f: LightGizmoFields): GizmoLine[] {
   if (f.type === "freeform") {
     if (f.shape.length < 2) return [];
     const out: GizmoLine[] = [{ points: f.shape.map((p): V2 => [p[0], p[1]]), closed: true }];
-    if (f.falloffSize > 0 && f.shape.length >= 3) out.push({ points: grown(f.shape, f.falloffSize), closed: true, dim: true });
+    const band = freeformFalloffOutline(f.shape, f.falloffSize); // where the light's own falloff ends
+    if (band) out.push({ points: band.map((p): V2 => [p[0], p[1]]), closed: true, dim: true });
     return out;
   }
   const b = f.spriteBox ?? [-0.5, -0.5, 0.5, 0.5];
@@ -114,29 +116,4 @@ export function dragLight(f: LightGizmoFields, handle: string, p: V2): Record<st
   const i = pointIndex(handle);
   if (f.type === "freeform" && i !== null && f.shape[i]) return { shape: f.shape.map((q, k): V2 => (k === i ? [p[0], p[1]] : [q[0], q[1]])) };
   return null;
-}
-
-/** The polygon grown by `by` at each corner along its mitre (as the freeform light's falloff band, capped at 4×). */
-function grown(shape: readonly V2[], by: number): V2[] {
-  let area = 0;
-  for (let i = 0, j = shape.length - 1; i < shape.length; j = i++) area += shape[j]![0] * shape[i]![1] - shape[i]![0] * shape[j]![1];
-  const ccw = area >= 0 ? shape : [...shape].reverse();
-  const out = ccw.map((c, i): V2 => {
-    const p = ccw[(i + ccw.length - 1) % ccw.length]!, q = ccw[(i + 1) % ccw.length]!;
-    const n1 = outward(p, c), n2 = outward(c, q);
-    let mx = n1[0] + n2[0], my = n1[1] + n2[1];
-    const l = Math.hypot(mx, my) || 1;
-    mx /= l;
-    my /= l;
-    const cos = mx * n1[0] + my * n1[1];
-    const s = Math.min(cos > 1e-3 ? 1 / cos : 4, 4) * by;
-    return [c[0] + mx * s, c[1] + my * s];
-  });
-  return area >= 0 ? out : out.reverse();
-}
-
-function outward(a: V2, b: V2): V2 {
-  const dx = b[0] - a[0], dy = b[1] - a[1];
-  const l = Math.hypot(dx, dy) || 1;
-  return [dy / l, -dx / l];
 }

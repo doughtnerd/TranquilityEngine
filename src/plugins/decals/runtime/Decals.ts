@@ -65,7 +65,7 @@ export interface DecalStampOptions {
   readonly opacity?: number;
   readonly sortingLayer?: string;
   readonly orderInLayer?: number;
-  /** A node whose sprite clips the stamp (drawn only where it is opaque). Default: none. */
+  /** A node whose sprite clips the stamp (drawn only where it is opaque). Default: none. Destroying the node removes the decal. */
   readonly clip?: GameObject | null;
   readonly lifetime?: number;
   readonly fadeOut?: number;
@@ -124,10 +124,15 @@ export class PooledDecal implements DecalHandle {
     return this.fading ? Math.max(0, this.fading.left / this.fading.total) : 1;
   }
 
+  /** @internal Whether the node it follows (3D) or is clipped by (2D) has been destroyed: the decal goes with it. */
+  anchorGone(): boolean {
+    return (this.parent !== null && !this.parent.isValid) || (this.clip !== null && !this.clip.isValid);
+  }
+
   /** @internal Age it by `dt`; false once it's gone. */
   step(dt: number): boolean {
     if (this.dead) return false;
-    if (this.parent && !this.parent.isValid) {
+    if (this.anchorGone()) {
       this.dead = true;
       return false;
     }

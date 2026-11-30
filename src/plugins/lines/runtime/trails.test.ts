@@ -84,4 +84,20 @@ describe("trail sampling (ADR 0396)", () => {
     for (let i = 0; i < 10 && node.isValid; i++) engine.step(0.1);
     expect(node.isValid).toBe(false);
   });
+
+  it("autodestruct doesn't take clear() (a teleport) for ageing out", async () => {
+    const engine = await headless();
+    const node = GameObject.create("rocket");
+    const trail = node.addBehavior(TrailRenderer, { lifetime: 1, minVertexDistance: 0.01, autodestruct: true });
+    for (let i = 0; i < 3; i++) {
+      node.transform!.position.x = i;
+      engine.step(0.1);
+    }
+    node.transform!.position.x = 100; // the teleport
+    trail.clear();
+    engine.step(0.1);
+    engine.step(0.1);
+    expect(node.isValid).toBe(true);
+    expect(trail.getPosition(0).x).toBe(100); // starting afresh where it landed
+  });
 });

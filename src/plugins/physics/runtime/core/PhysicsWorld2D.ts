@@ -67,8 +67,8 @@ export class PhysicsWorld2D extends PhysicsCore<Dim2, Types2D> {
       oneWay: this.capabilities.oneWayPlatforms,
       voxels: !!this.capabilities.voxelColliders && typeof this.backend.setVoxels === "function" && typeof this.backend.linkVoxels === "function",
       groupsFor: (layer) => this.groupsFor(layer),
-      register: (id, c) => this.colliderById.set(id, c),
-      unregister: (id) => void this.colliderById.delete(id),
+      register: (id, c) => this.registerCollider(id, c),
+      unregister: (id) => this.unregisterCollider(id),
       warnOnce: (key, message) => this.warnOnce(key, message),
     });
   }

@@ -10,24 +10,8 @@
  * Pure; no plugin, no DOM.
  */
 import type { MessageNode } from "../message/ast";
+import { graphemeLength } from "../graphemes";
 import { parseMessage } from "../message/parse";
-
-let segmenter: Intl.Segmenter | null | undefined;
-
-/** Graphemes of `text` (code points where the platform has no `Intl.Segmenter`). */
-export function graphemeLength(text: string): number {
-  if (segmenter === undefined) {
-    try {
-      segmenter = typeof Intl.Segmenter === "function" ? new Intl.Segmenter(undefined, { granularity: "grapheme" }) : null;
-    } catch {
-      segmenter = null;
-    }
-  }
-  if (!segmenter) return [...text].length;
-  let n = 0;
-  for (const _ of segmenter.segment(text)) n++;
-  return n;
-}
 
 type Examples = Readonly<Record<string, string | number>>;
 

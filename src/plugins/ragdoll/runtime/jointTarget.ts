@@ -12,14 +12,7 @@
 //
 // At the rest pose (`D = R0`) the target is the identity, so the joint's limits are relative to the rest pose.
 import { Quaternion, type QuatLike } from "../../../engine/core/math";
-
-/** The shortest turn taking the x axis onto unit vector `(x, y, z)` (the physics plugin's joint-frame convention). */
-function fromXTo(x: number, y: number, z: number): Quaternion {
-  if (x < -0.999999) return new Quaternion(0, 1, 0, 0); // half a turn around y
-  const q = new Quaternion(0, -z, y, 1 + x);
-  const len = Math.hypot(q.x, q.y, q.z, q.w);
-  return new Quaternion(q.x / len, q.y / len, q.z / len, q.w / len);
-}
+import { fromXTo } from "../../physics/runtime";
 
 /** A ball joint's conversion, fixed when the joint is made. */
 export interface JointConversion {
@@ -35,7 +28,7 @@ export interface JointConversion {
  */
 export function jointConversion(parent: QuatLike, child: QuatLike): JointConversion {
   const axis = Quaternion.rotate(child, [1, 0, 0]);
-  const f = fromXTo(axis.x, axis.y, axis.z);
+  const f = fromXTo(axis);
   return { g: Quaternion.mul(Quaternion.inverse(f), parent).normalize(), restInverse: Quaternion.mul(Quaternion.inverse(child), parent).normalize() };
 }
 

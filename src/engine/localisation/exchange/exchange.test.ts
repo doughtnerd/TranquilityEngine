@@ -10,7 +10,8 @@ import { textHash } from "../textHash";
 import { csvRecords, formatCsv, parseCsv } from "./csv";
 import { readStringsCsv, writeStringsCsv } from "./csvExchange";
 import { applyImport, previewImport } from "./importPreview";
-import { graphemeLength, messageLength } from "./length";
+import { graphemeLength } from "../graphemes";
+import { messageLength } from "./length";
 import { exportUnits, type ExchangeProject, type ImportRead } from "./model";
 import { readPo, writePo, writePot } from "./po";
 import { readXliff, writeXliff } from "./xliff";
@@ -170,6 +171,18 @@ describe("XLIFF 1.2", () => {
     expect(readXliff("not xml at all").problems).toContain("This isn't an XLIFF document (no <xliff> element).");
     expect(() => readXliff("<xliff><file target-language='fr'><body><trans-unit id='x'><target>")).not.toThrow();
   });
+
+  it("reads a unit's own target, not the translation-memory suggestions in its <alt-trans>", () => {
+    const doc = `<?xml version="1.0"?><xliff version="1.2" xmlns="urn:oasis:names:tc:xliff:document:1.2"><file original="x" target-language="fr"><body>
+      <trans-unit id="a"><source>Start game</source><target state="needs-review-translation">Commencer</target>
+        <alt-trans match-quality="80%"><source>Start</source><target>Démarrer</target></alt-trans>
+      </trans-unit>
+      <trans-unit id="b"><source>Quit</source>
+        <alt-trans match-quality="75%"><source>Quit game</source><target>Quitter le jeu</target></alt-trans>
+      </trans-unit>
+    </body></file></xliff>`;
+    expect(readXliff(doc).entries).toEqual([{ key: "a", table: "x", language: "fr", text: "Commencer", status: "needsReview", source: "Start game" }]);
+  });
 });
 
 describe("gettext PO", () => {
@@ -199,6 +212,12 @@ describe("gettext PO", () => {
     const po = '#~ msgctxt "old"\n#~ msgid "Old"\n#~ msgstr "Vieux"\n\nmsgctxt "quote"\nmsgid "Q"\nmsgstr ""\n"Ligne un\\n"\n"ligne deux"\n\nmsgctxt "menu.start"\nmsgid "Start game"\nmsgstr ""\n';
     expect(readPo(po).problems).toEqual(["The PO names no language (no Language: header); nothing to import."]);
     expect(readPo(po, "fr").entries).toEqual([{ key: "quote", table: null, language: "fr", text: "Ligne un\nligne deux", status: "translated", source: "Q" }]);
+  });
+
+  it("starts a new entry at a comment after a plural entry's strings, even without a blank line", () => {
+    const po = 'msgid ""\nmsgstr ""\n"Language: fr\\n"\n' +
+      '\nmsgctxt "a"\nmsgid "One"\nmsgid_plural "Many"\nmsgstr[0] "Un"\nmsgstr[1] "Plusieurs"\n#: strings/menu.strings.json\n#, fuzzy\nmsgctxt "b"\nmsgid "Two"\nmsgstr "Deux"\n';
+    expect(readPo(po).entries.map((e) => [e.key, e.table, e.status])).toEqual([["a", null, "translated"], ["b", "strings/menu.strings.json", "needsReview"]]);
   });
 
   it("round-trips through the import: a stale msgid marks the translation for review", () => {

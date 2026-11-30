@@ -257,6 +257,22 @@ describe("keywords in sub-graphs", () => {
     expect(c.keywords).toEqual([{ name: "RIM", variants: "all" }]);
   });
 
+  it("reports a sub-graph keyword whose define the outer graph's keywords set, and leaves it out (ADR 0574)", () => {
+    // The outer enum R with value IM sets KW_R_IM; so would the sub-graph's boolean R_IM.
+    const sub = subgraph({
+      keywords: [{ name: "R_IM" }],
+      nodes: [
+        { id: "output", type: "output", position: [0, 0] },
+        { id: "k", type: "keyword", position: [0, 0], settings: { keyword: "R_IM" }, inputs: { on: 1, off: 0 } },
+      ],
+      edges: [{ from: "k.out", to: "output.Out" }],
+    });
+    useAssets({ "shaders/rim.shadersubgraph.json": sub });
+    const c = compileShaderGraph(user({ keywords: [{ name: "R", values: ["IM", "X"] }] }));
+    expect(c.problems.join("\n")).toMatch(/KW_R_IM/);
+    expect(c.keywords.map((k) => k.name)).toEqual(["R"]);
+  });
+
   it("compiles a sub-graph with keywords on its own (its preview)", () => {
     const { graph: sub } = parseShaderGraph(keyed());
     const c = compileShaderGraph(sub);

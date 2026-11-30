@@ -29,6 +29,7 @@
  *
  * Pure; no plugin, no DOM. Internal: not public API.
  */
+import { ByteWriter } from "./binaryWriter";
 import { compact, isFiniteNumber, isRecord, LenientReader, limited, readRoot, utf8Length, withPath, type FormatParse, type JsonRecord } from "./shared";
 import { formatJson } from "../core/jsonText";
 
@@ -268,40 +269,24 @@ export function encodeSkeletonProfile(p: SkeletonProfile): { readonly bytes: Uin
   if (why !== null) return { problem: why };
   const enc = new TextEncoder();
   const index = new Map(p.roles.map((x, i) => [x.name, i]));
-  const out: number[] = [];
-  const u8 = (v: number) => out.push(v & 0xff);
-  const u16 = (v: number) => out.push(v & 0xff, (v >>> 8) & 0xff);
-  const u32 = (v: number) => out.push(v & 0xff, (v >>> 8) & 0xff, (v >>> 16) & 0xff, (v >>> 24) & 0xff);
-  const f32 = (v: number) => {
-    const b = new Uint8Array(4);
-    new DataView(b.buffer).setFloat32(0, v, true);
-    out.push(...b);
-  };
+  const w = new ByteWriter();
   const name = (s: string) => {
     const b = enc.encode(s);
-    u8(b.length);
-    out.push(...b);
+    w.u8(b.length).bytes(b);
   };
-  for (const c of PROFILE_MAGIC) u8(c.charCodeAt(0));
-  u32(PROFILE_ENCODING_VERSION);
-  u16(p.roles.length);
-  u16(p.chains.length);
-  u16(p.root === null ? NO_ROLE : index.get(p.root)!);
-  u16(p.hips === null ? NO_ROLE : index.get(p.hips)!);
+  for (const c of PROFILE_MAGIC) w.u8(c.charCodeAt(0));
+  w.u32(PROFILE_ENCODING_VERSION).u16(p.roles.length).u16(p.chains.length);
+  w.u16(p.root === null ? NO_ROLE : index.get(p.root)!).u16(p.hips === null ? NO_ROLE : index.get(p.hips)!);
   name(p.name);
   for (const role of p.roles) {
     name(role.name);
-    u16(index.get(role.mirror)!);
-    u8(role.flip === "auto" ? FLIP_AUTO : FLIPS.indexOf(role.flip));
-    u8((role.range ? ROLE_RANGE : 0) | (role.required ? ROLE_REQUIRED : 0));
-    if (role.range) for (const v of [role.range.swingY, role.range.swingZ, role.range.twistMin, role.range.twistMax]) f32(v);
+    w.u16(index.get(role.mirror)!).u8(role.flip === "auto" ? FLIP_AUTO : FLIPS.indexOf(role.flip)).u8((role.range ? ROLE_RANGE : 0) | (role.required ? ROLE_REQUIRED : 0));
+    if (role.range) for (const v of [role.range.swingY, role.range.swingZ, role.range.twistMin, role.range.twistMax]) w.f32(v);
   }
   for (const c of p.chains) {
     name(c.name);
-    u8(CHAIN_KINDS.indexOf(c.kind));
-    u8(c.ik ? CHAIN_IK : 0);
-    u16(c.roles.length);
-    for (const x of c.roles) u16(index.get(x)!);
+    w.u8(CHAIN_KINDS.indexOf(c.kind)).u8(c.ik ? CHAIN_IK : 0).u16(c.roles.length);
+    for (const x of c.roles) w.u16(index.get(x)!);
   }
-  return { bytes: new Uint8Array(out) };
+  return { bytes: w.finish() };
 }

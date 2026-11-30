@@ -221,6 +221,24 @@ describe("spawned decals (ADR 0395)", () => {
     expect(hole.alive).toBe(false);
   });
 
+  it("removes a stamp clipped to a node when the node is destroyed, drawing nothing meanwhile", async () => {
+    const engine = await headless();
+    const { host, quads } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    const enemy = GameObject.create("enemy");
+    enemy.addBehavior(SpriteRenderer, { sprite: "crate.png" });
+    const splat = Decals.stamp({ position: new Vector2(0, 0), sprite: "splat.png", clip: enemy });
+    decals.sync(engine.world);
+    expect(quads[0]!.mask!.texture).toBe("crate.png");
+    GameObject.destroy(enemy);
+    engine.step(0.01); // destroyed at the end of this frame, after the pool has aged
+    expect(() => decals.sync(engine.world)).not.toThrow(); // the frame's draw, before the pool ages again
+    expect(quads[0]!.disposed).toBe(true);
+    engine.step(0.01);
+    expect(splat.alive).toBe(false);
+    expect(Decals.count).toBe(0);
+  });
+
   it("fades out the oldest past render.maxDecals, and clear() removes them all", async () => {
     const engine = await headless(2);
     const first = Decals.project({ position: [0, 0, 0] });
