@@ -133,7 +133,7 @@ describe("Apply writes names and active flags (ADR 0122)", () => {
     // A hand-written override on the instance root stays on the instance.
     stack.execute(new SetOverrides("d", "root", [...doc.overrides("d"), { active: false }]));
 
-    expect(await applyOverridesTo(scene, project, ["d"])).toBe(4);
+    expect((await applyOverridesTo(scene, project, ["d"])).applied).toBe(4);
     const door = fileOf("prefabs/door.prefab.json");
     const byId = (id: string) => door.nodes.find((n) => n.id === id)!;
     expect(byId("knob").name).toBe("Handle");

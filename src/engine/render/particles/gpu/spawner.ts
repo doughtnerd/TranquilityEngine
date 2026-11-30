@@ -43,7 +43,8 @@ export class KernelSpawner {
   private time = 0;
   private accum = 0;
   private distAccum = 0;
-  private burstNext: Int32Array;
+  /** Each burst's next cycle (a float array: `cycles` can pass 2^31). */
+  private burstNext: Float64Array;
   private delayLeft: number;
   private last: [number, number, number] | null = null;
   private head = 0;
@@ -61,7 +62,7 @@ export class KernelSpawner {
     /** Live values (`emission.rateOverTime`…) the program's bindings update each frame. */
     private readonly live: (path: string) => LiveBox | undefined = () => undefined,
   ) {
-    this.burstNext = new Int32Array(settings.emission.bursts.length);
+    this.burstNext = new Float64Array(settings.emission.bursts.length);
     this.delayLeft = settings.startDelay;
     this.prewarmPending = settings.looping && settings.prewarm;
   }
@@ -69,7 +70,7 @@ export class KernelSpawner {
   /** New settings (non-live bindings rebaked) without losing the cycle. */
   setSettings(settings: SpawnSettings): void {
     this.settings = settings;
-    if (this.burstNext.length !== settings.emission.bursts.length) this.burstNext = new Int32Array(settings.emission.bursts.length);
+    if (this.burstNext.length !== settings.emission.bursts.length) this.burstNext = new Float64Array(settings.emission.bursts.length);
   }
 
   /** Start the cycle again; `cleared` when the particles were cleared with it (an effect's restart). */
@@ -144,14 +145,19 @@ export class KernelSpawner {
       }
       s.emission.bursts.forEach((b, bi) => {
         let k = this.burstNext[bi];
-        while (k < b.cycles) {
+        // The cycles due by t1. Only up to `capacity` of them are counted out one by one (a frame spawns no more
+        // than that), so a huge `cycles` with a tiny or zero interval can't loop for long in one frame (ADR 0604).
+        const due = b.time >= t1 ? 0 : b.interval > 0 ? Math.min(b.cycles, Math.ceil((t1 - b.time) / b.interval)) : b.cycles;
+        const last = Math.min(due, k + this.capacity);
+        let notYet = false;
+        while (k < last && count < this.capacity) {
           const ft = b.time + k * b.interval;
-          if (ft >= t1) break;
+          if ((notYet = ft >= t1)) break;
           k++;
           if (!(b.probability >= 1 || rnd() < b.probability)) continue;
           count += Math.max(0, Math.round(this.value(`emission.bursts.${bi}.count`, b.count, ft / dur, rnd) * scale));
         }
-        this.burstNext[bi] = k;
+        this.burstNext[bi] = notYet ? k : Math.max(k, due); // the rest of the due cycles add nothing a frame keeps
       });
       this.time = t1;
       left -= seg;

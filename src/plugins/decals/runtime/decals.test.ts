@@ -216,6 +216,20 @@ describe("spawned decals (ADR 0395)", () => {
     expect(Decals.count).toBe(0);
   });
 
+  it("normalises a projected decal's rotation, so a non-unit quaternion doesn't scale the box", async () => {
+    const engine = await headless();
+    const { host, boxes } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    const rotation = { x: 0, y: 0, z: Math.SQRT2, w: Math.SQRT2 }; // a quarter turn about Z, at twice unit length
+    Decals.project({ position: [0, 0, 0], rotation, size: [1, 1, 1] });
+    decals.sync(engine.world);
+    const m = boxes[0]!.matrices;
+    // Column-major: the box's x axis is the first column, turned onto +Y and still one unit long.
+    expect([m[0], m[1], m[2]].map((v) => +v!.toFixed(5) + 0)).toEqual([0, 1, 0]);
+    expect(Math.hypot(m[4]!, m[5]!, m[6]!)).toBeCloseTo(1, 5);
+    expect(rotation.z).toBe(Math.SQRT2); // the caller's value is untouched
+  });
+
   it("follows a parent node and goes with it", async () => {
     const engine = await headless();
     const { host, boxes } = fakeHosts();

@@ -102,7 +102,7 @@ export function inputDialogView(project: EditorProject, history: InputDialogHist
   const assetSets = files.filter((f) => f.endsWith(ACTION_SET_EXTENSION)).map((path) => ({ path, spec: parseActionSet(readJson(path), path).value }));
   const contexts = contextEntries(files.filter((f) => f.endsWith(INPUT_CONTEXT_EXTENSION)).map((path) => ({ path, spec: parseInputContext(readJson(path), path).value })));
   const sets = setEntries(assetSets, engineSets);
-  const infos = setInfos(sets);
+  const infos = setInfos(sets, engineSets);
   const scripts = scriptMappings(engineSets);
   return {
     files,
