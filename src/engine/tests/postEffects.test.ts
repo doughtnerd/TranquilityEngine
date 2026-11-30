@@ -142,6 +142,14 @@ describe("resolvePostEffects exposure", () => {
     const direct = resolvePostEffects(settings({ exposure: 2 }), high);
     expect(direct.exposure).toBe(2);
   });
+
+  it("never hands the tone mapper a negative or non-finite exposure (black at worst, not NaN)", () => {
+    const negative = resolvePostEffects(settings({ exposure: -1, bloom: true }), high);
+    expect(negative.exposure).toBe(0);
+    expect(negative.composer!.exposure).toBe(0);
+    expect(resolvePostEffects(settings({ exposure: NaN }), high).exposure).toBe(1);
+    expect(resolvePostEffects(settings({ exposure: Infinity }), high).exposure).toBe(1);
+  });
 });
 
 describe("colour lookup tables (ADR 0111)", () => {

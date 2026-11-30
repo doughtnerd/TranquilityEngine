@@ -356,6 +356,12 @@ export const NODES: readonly NodeDef[] = [
         c.problem(c.settings.keyword ? `there's no keyword "${c.settings.keyword}"` : "pick a keyword");
         return { out: c.in.off ?? Object.values(c.in)[0] ?? "0.0" };
       }
+      // In a sub-graph the ports follow the sub-graph's keyword, while the outer graph's keyword of that name wins: when
+      // the two differ (on/off against an enum, other values), there's no input for some of the keyword's values.
+      if (!(k.values ?? ["on", "off"]).every((v) => v in c.in)) {
+        c.problem(`the keyword "${c.settings.keyword}" has other values in the graph than here; this node reads its first input`);
+        return { out: Object.values(c.in)[0] ?? "0.0" };
+      }
       // The constant is fixed per variant, so the shader compiler keeps only the branch taken.
       if (!k.values) return { out: `select(${c.in.off}, ${c.in.on}, ${k.constant})` };
       let e = c.in[k.values[0]];

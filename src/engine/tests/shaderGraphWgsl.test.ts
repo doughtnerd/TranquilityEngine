@@ -285,7 +285,7 @@ describe("WGSL output of the shader graph compiler", () => {
     const { graph: tex } = parseShaderGraph({ format: "myco.shadersubgraph@1", outputs: [{ name: "T", type: "texture" }], nodes: [{ id: "output", type: "output", position: [0, 0] }, { id: "a", type: "textureAsset", position: [0, 0], settings: { texture: "x.png" } }], edges: [{ from: "a.out", to: "output.T" }] });
     const c = wgsl(tex);
     expect(c.problems).toEqual([]);
-    expect(c.fragment.body).toContain("var mOut_base: vec3f = textureSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
+    expect(c.fragment.body).toContain("var mPreviewColor: vec3f = textureSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
   });
 
   it("expands a sub-graph whose Custom Function has WGSL code (the ripple sample)", () => {
@@ -296,7 +296,7 @@ describe("WGSL output of the shader graph compiler", () => {
     expectWgsl(c, "ripple");
     expect(c.fragment.declarations).toMatch(/struct ripple_\w+_Out \{ height: f32 \}/);
     expect(c.fragment.declarations).toMatch(/fn ripple_\w+\(uv: vec2f, t: f32, rings: f32, speed: f32\) -> ripple_\w+_Out \{\n {2}var height: f32 = 0\.0;\nlet d: f32 = length\(uv - vec2f\(0\.5\)\);/);
-    expect(c.fragment.body).toMatch(/var m\w+_ret: ripple_\w+_Out = ripple_\w+\(/);
+    expect(c.fragment.body).toMatch(/var m\w+ret: ripple_\w+_Out = ripple_\w+\(/);
   });
 
   it("reports a Custom Function without WGSL code (GLSL only, or none) and reads its outputs as defaults", () => {
