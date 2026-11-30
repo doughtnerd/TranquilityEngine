@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { audioProjectToJson, parseAudioProject } from "../../../engine/audio/project/format";
 import type { AudioProject } from "../../../engine/audio/project/types";
-import { addBus, addReturn, addVca, busFolders, busPath, deleteItem, descendantsOf, planDelete, renameItem, reroute, routingRows, whyNotReroute, whyNotRename, type EditResult } from "./busTree";
+import { addBus, addReturn, addVca, busFolders, busPath, deleteItem, descendantsOf, planDelete, renameItem, reroute, routingRows, setReturnOutput, whyNotReroute, whyNotRename, type EditResult } from "./busTree";
 import { emptyMix, mixerFixture } from "./mixerFixture";
+import { addSend } from "./mixEdits";
 import { allocateBeds, bedText, seedVoiceLimit, setBed, setVoiceLimit, voiceLimitOf } from "./voicesAndBeds";
 
 const ok = <T>(r: EditResult<T>): T => {
@@ -52,6 +53,18 @@ describe("routing tree", () => {
     expect(busPath(next, "Engine")).toBe("Ambience › Vehicles › Engine");
     expect(descendantsOf(next, "Ambience")).toEqual(["Vehicles", "Engine", "Rain"]);
     valid(next);
+  });
+
+  it("refuses every edit that would close a send feedback loop (ADR 0594)", () => {
+    const p = mixerFixture(); // Vehicles, Ambience and Dialogue send to Reverb, which outputs to Master
+    expect(refused(setReturnOutput(p, "Reverb", "Engine"))).toMatch(/feedback loop \(Vehicles → Reverb → Engine → Vehicles\)/);
+    expect(refused(setReturnOutput(p, "Reverb", "Ambience"))).toMatch(/feedback loop/);
+    const toMusic = ok(setReturnOutput(p, "Reverb", "Music"));
+    valid(toMusic);
+    expect(refused(addSend(toMusic, "Music", "Reverb"))).toMatch(/feedback loop \(Reverb → Music → Reverb\)/);
+    expect(whyNotReroute(toMusic, "Music", "Ambience")).toMatch(/feedback loop/);
+    expect(refused(reroute(toMusic, "Music", "Dialogue"))).toMatch(/feedback loop/);
+    valid(ok(reroute(toMusic, "Music", "UI")));
   });
 
   it("adds a bus inside the selection, uniquely named, after its subtree", () => {

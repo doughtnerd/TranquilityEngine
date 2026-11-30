@@ -12,6 +12,7 @@ import type { AudioProject, Bus, DuckingRule, MixAutomation, Return, Send, Snaps
 import type { Effect } from "../../../engine/audio/effects/types";
 import type { Curve } from "../../../engine/core/curve";
 import { curveByProblem } from "../../../engine/audio/curveBy";
+import { projectLoopRefusal } from "../../../engine/audio/project/sendLoops";
 import { busOf, kindOf, masterOf, returnOf, type EditResult } from "./busTree";
 import { deepEqual } from "../../../engine/core/deepEqual";
 
@@ -234,7 +235,9 @@ export function addSend(p: AudioProject, name: string, to: string): EditResult<A
   if (name === masterOf(p)) return { refused: "Master can't send" };
   if (!returnOf(p, to)) return { refused: `"${to}" isn't a return` };
   if (bus.sends.some((s) => s.to === to)) return { refused: `${name} already sends to ${to}` };
-  return { next: { ...p, buses: p.buses.map((b) => (b === bus ? { ...b, sends: [...b.sends, { to, levelDb: NEW_SEND_DB }] } : b)) } };
+  const next = { ...p, buses: p.buses.map((b) => (b === bus ? { ...b, sends: [...b.sends, { to, levelDb: NEW_SEND_DB }] } : b)) };
+  const loop = projectLoopRefusal(next);
+  return loop ? { refused: loop } : { next };
 }
 
 /** A send replaced by `send` (its level, from `SendRow`) ("Edit send"). */

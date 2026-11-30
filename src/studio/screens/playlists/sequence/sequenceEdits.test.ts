@@ -226,9 +226,16 @@ describe("automation", () => {
   it("writes touch automation over the passed range, keeping what is outside, never over a parameter curve", () => {
     const w = ok(writeAutomation(seq, { track: "t1" }, "pan", [[1, 0.9], [1.03, 0.9], [1.1, 0.8], [2, 0.2]]));
     const curve = w.seq.tracks[0]!.automation[0]!.curve;
+    // Both ends hold the old line's value just outside the range (the spec's "seeding start/end at the previous value").
+    expect(curve.map((k) => k[0])).toEqual([0, 0.999, 1, 1.1, 2, 2.001, 4]);
     expect(curve[0]).toEqual([0, -0.5]);
-    expect(curve.slice(1, 4)).toEqual([[1, 0.9], [1.1, 0.8], [2, 0.2]]);
+    expect(curve[1]![1]).toBeCloseTo(-0.25025, 9);
+    expect(curve.slice(2, 5)).toEqual([[1, 0.9], [1.1, 0.8], [2, 0.2]]);
+    expect(curve[5]![1]).toBeCloseTo(0.00025, 9);
     expect(curve[curve.length - 1]).toEqual([4, 0.5]);
+    // An old key just past the range (closer than the hold) keeps the curve sorted, with no hold after it.
+    const near = ok(writeAutomation(w.seq, { track: "t1" }, "pan", [[1.5, 0], [1.9995, 0]])).seq.tracks[0]!.automation[0]!.curve;
+    expect(near.map((k) => k[0])).toEqual([0, 0.999, 1, 1.1, 1.499, 1.5, 1.9995, 2, 2.001, 4]);
     const fresh = ok(writeAutomation(seq, { track: "t2" }, "volume", [[0.5, -3]]));
     expect(fresh.seq.tracks[1]!.automation[0]).toMatchObject({ target: "volume", curve: [[0.5, -3]] });
     const param = ok(setAutomation(seq, { track: "t1" }, "a1", { input: { parameter: "speed" } }));

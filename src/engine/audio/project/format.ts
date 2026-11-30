@@ -36,6 +36,7 @@ import {
   type DuckingRule, type MixAutomation, type Return, type Send, type Snapshot, type SnapshotCondition, type SnapshotStart, type Vca,
 } from "./types";
 import { deepEqual } from "../../core/deepEqual";
+import { closingSend, projectRoutes, routeLoop } from "./sendLoops";
 import { NUMBERED, uniqueName } from "../../core/uniqueName";
 
 /** Moved to the runtime's views (`runtimeView.ts`); re-exported for the Studio's mix edits. */
@@ -276,6 +277,7 @@ export function parseAudioProject(raw: unknown, options: AudioParseOptions = {})
       // Returns before sends, so a send can name one.
       project.returns = parseReturns(raw.returns, project, nameOk, names, problems);
       for (const [bus, sends] of rawSends) bus.sends = parseSends(sends, bus, project, problems);
+      dropLoopSends(project, problems);
     }
   } else {
     for (const b of project.buses) names.add(b.name);
@@ -323,6 +325,17 @@ function parseReturns(raw: unknown, project: AudioProject, nameOk: NameCheck, na
     out.push({ name: r.name, output, volumeDb: dbOf(r.volumeDb, `${where}.volumeDb`, problems), mute: bool(r.mute, `${where}.mute`, false, problems), effects: parseEffects(r.effects, `${where}.effects`, problems) });
   });
   return out;
+}
+
+/** ADR 0594: drops the send that closes each feedback loop (`sendLoops.ts`), with a problem. */
+function dropLoopSends(project: AudioProject, problems: string[]): void {
+  for (let loop = routeLoop(projectRoutes(project)); loop; loop = routeLoop(projectRoutes(project))) {
+    const send = closingSend(project.buses, loop);
+    const bus = send && project.buses.find((b) => b.name === send.from);
+    if (!send || !bus) return;
+    problems.push(`buses "${bus.name}".sends: the send to "${send.to}" makes a feedback loop (${loop.join(" → ")}); dropped.`);
+    bus.sends = bus.sends.filter((x) => x.to !== send.to);
+  }
 }
 
 function parseSends(raw: unknown, bus: Bus, project: AudioProject, problems: string[]): Send[] {
