@@ -52,7 +52,7 @@ describe("the Add dialog over the open playlist", () => {
     expect(openAddTitle()).toBe("Choose sample…");
     expect(openAddItems().map((i) => i.path)).toEqual(expect.arrayContaining(["audio/a.wav", "audio/b.wav"]));
     expect(addPicked(["audio/a.wav"], "link")).toBe(true);
-    await docFor(CLIP)?.flush(); // the written file moves docVersion, as the panel sees it
+    await docFor(CLIP)?.flush();
     expect(docFor(CLIP)?.undoLabel.value).toBe("Choose sample");
     expect(openAddTitle()).toBe("Replace sample…");
     expect(addPicked(["audio/b.wav"], "link")).toBe(true);
