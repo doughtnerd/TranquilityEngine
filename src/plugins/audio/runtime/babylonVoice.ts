@@ -15,7 +15,7 @@ import { encodeVoiceId } from "./core/ids";
 import { warnOnce } from "./core/handle";
 import { loadFileLoopPoints, onLoopPoints } from "./loopPoints";
 import { fadeLawWeight } from "./fadeLaw";
-import { fadeDuration, fadeGain, stopFadeSeconds } from "./voiceArgs";
+import { fadeDuration, fadeGain, stopFadeSeconds, voicePitch, voiceVolume } from "./voiceArgs";
 import { ambisonicW, busNode, generatorBuffer, staticBuffer, type Live, type Sound } from "./babylonLive";
 import type { ViewRows, ViewVoice } from "./babylonSpatialView";
 import { onceWarner } from "../../../engine/core/onceWarnings";
@@ -511,9 +511,11 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
     if (this.sound && !this.ended) this.sound.outBus = busNode(live, this.bus);
   }
 
+  /** ADR 0588: by the seam's rule (`voiceArgs.ts`): a non-finite volume is ignored, a negative one is 0. */
   setVolume(v: number): void {
-    if (this.ended) return;
-    this.volume = v;
+    const volume = voiceVolume(v);
+    if (this.ended || volume === null) return;
+    this.volume = volume;
     this.applyVolume();
   }
   /** Ease the gain to `to` times the voice's volume; the arguments are read by the handle's rules (`voiceArgs.ts`, ADR 0508). */
@@ -536,10 +538,11 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
   }
   /** Streamed clips have no playback rate in Babylon; their pitch stays 1. */
   setPitch(rate: number): void {
-    if (this.ended) return;
-    this.pitch = rate;
+    const pitch = voicePitch(rate); // ADR 0588: a non-finite rate is ignored, others clamped to the voice pitch range
+    if (this.ended || pitch === null) return;
+    this.pitch = pitch;
     const sound = this.sound;
-    if (sound && !this.stream) (sound as StaticSound).playbackRate = dopplerPlaybackRate(rate, this.dopplerFactor);
+    if (sound && !this.stream) (sound as StaticSound).playbackRate = dopplerPlaybackRate(pitch, this.dopplerFactor);
   }
 
   // --- ADR 0162 (K0, K4, §8): main's occlusion and Doppler results, and the source's velocity ---

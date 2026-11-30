@@ -1,6 +1,8 @@
 // The argument rules of a voice's `fade` and `stop` (api-and-models §1 `AudioHandle` "Semantics": no method throws; each
 // clamps and warns once), shared by both backends behind the seam (ADR 0508): the core's handle (`core/handle.ts`) and the
 // Babylon fallback's voice (`babylonVoice.ts`) read their arguments through these, so a value means the same on both.
+// ADR 0588 adds the seam's `setVolume` and `setPitch` (the core's voices, `core/voices.ts`, and the Babylon voice).
+import { clampVoicePitch } from "./core/voiceViews";
 
 /** §1: `fade`'s `to` is linear, 0..4. */
 export const MAX_FADE_GAIN = 4;
@@ -42,4 +44,17 @@ export function fadeGain(to: number, warn: WarnOnceFn): number | null {
 /** §1 `fade(…, seconds)`: a non-finite or negative duration becomes 0, with a one-time warning. */
 export function fadeDuration(seconds: number, warn: WarnOnceFn): number {
   return seconds0(seconds, "handle.fade.seconds", "AudioHandle.fade: seconds", warn);
+}
+
+/**
+ * ADR 0588: a voice's `setVolume(v)`: null for a non-finite `v` (the call is ignored, the voice keeps its volume), else
+ * `v` floored at 0. Both backends read it, so a NaN volume is a no-op on each (the Babylon voice used to play it at 1).
+ */
+export function voiceVolume(v: number): number | null {
+  return Number.isFinite(v) ? Math.max(0, v) : null;
+}
+
+/** ADR 0588: a voice's `setPitch(rate)`: null for a non-finite `rate` (ignored), else clamped to the voice pitch range (1/16..16). */
+export function voicePitch(rate: number): number | null {
+  return Number.isFinite(rate) ? clampVoicePitch(rate) : null;
 }

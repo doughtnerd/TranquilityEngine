@@ -407,6 +407,26 @@ describe("BabylonBackend sounds", () => {
     warn.mockRestore();
   });
 
+  it("reads setVolume and setPitch by the seam's rules (ADR 0588: non-finite ignored, as on the core)", async () => {
+    const { backend } = rig();
+    const v = backend.play(req())!;
+    await flush();
+    v.setVolume(0.3);
+    v.setVolume(Number.NaN);
+    expect(sound().volume).toBeCloseTo(0.3);
+    v.setVolume(Number.POSITIVE_INFINITY);
+    expect(sound().volume).toBeCloseTo(0.3);
+    v.setVolume(-2);
+    expect(sound().volume).toBe(0);
+    v.setPitch(1.5);
+    v.setPitch(Number.NaN);
+    expect(sound().playbackRate).toBe(1.5);
+    v.setPitch(100);
+    expect(sound().playbackRate).toBe(16);
+    v.setPitch(0);
+    expect(sound().playbackRate).toBe(0.0625);
+  });
+
   it("pauses and resumes", async () => {
     const { backend } = rig();
     const v = backend.play(req())!;

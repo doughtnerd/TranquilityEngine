@@ -365,7 +365,9 @@ export class PlaylistInstance implements NodeHost {
     this.stingers.release();
   }
 
+  /** Eases the fade gain to `to` (clamped to 0..4) over `seconds`; a non-finite `to` is ignored (ADR 0588: an `AudioSource` volume of NaN). */
   fade(to: number, seconds: number): void {
+    if (!Number.isFinite(to)) return;
     const target = Math.min(4, Math.max(0, to));
     if (!(seconds > 0)) { this.fadeRamp = null; this.fadeGain.gain = target; this.levels.apply(this.clock()); return; }
     this.fadeRamp = { from: this.fadeGain.gain, to: target, t0: this.clock(), seconds };
