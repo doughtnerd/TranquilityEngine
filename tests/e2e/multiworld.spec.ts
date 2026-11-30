@@ -46,7 +46,10 @@ const gameState = (page: Page) =>
   });
 
 const tile = (page: Page, world: string) => page.locator(`#game-view .game-tile[data-world="${world}"]`);
-const paused = (page: Page, world: string) => page.evaluate((w) => (window as unknown as Hooks).playEngine?.findWorld(w)?.paused ?? null, world);
+/** The World's lifecycle state through its public handle (ADR 0548). */
+const worldState = (page: Page, world: string) => page.evaluate((w) => (window as unknown as Hooks).playEngine?.findWorld(w)?.state ?? null, world);
+/** Whether the strip shows the World frozen by the editor's Pause. */
+const frozen = (page: Page, world: string) => page.getByRole("toolbar", { name: "Worlds" }).locator(`.world-item[data-world="${world}"]`).evaluate((el) => el.classList.contains("paused"));
 
 test("Play tiles the rendering Worlds; a click gives a World input; Worlds pause and resume", async ({ page }) => {
   const errors = trackErrors(page);
@@ -79,16 +82,19 @@ test("Play tiles the rendering Worlds; a click gives a World input; Worlds pause
   await expect(tile(page, "P1")).toHaveClass(/has-input/);
   await expect.poll(() => gameState(page)).toBe("playing");
 
-  // Pause and resume, the headless server included.
+  // Pause and resume, the headless server included. The strip's Pause is a debugger's freeze (ADR 0548): the World
+  // stops, but its own state stays "playing", so the game isn't told.
   await strip.getByRole("button", { name: "Pause Server" }).click();
-  await expect.poll(() => paused(page, "Server")).toBe(true);
+  await expect.poll(() => frozen(page, "Server")).toBe(true);
   await expect(strip.locator('.world-item[data-world="Server"]')).toContainText("paused");
+  expect(await worldState(page, "Server")).toBe("playing");
   await strip.getByRole("button", { name: "Resume Server" }).click();
-  await expect.poll(() => paused(page, "Server")).toBe(false);
+  await expect.poll(() => frozen(page, "Server")).toBe(false);
   await strip.getByRole("button", { name: "Pause P2" }).click();
-  await expect.poll(() => paused(page, "P2")).toBe(true);
+  await expect.poll(() => frozen(page, "P2")).toBe(true);
+  expect(await worldState(page, "P2")).toBe("playing");
   await strip.getByRole("button", { name: "Resume P2" }).click();
-  await expect.poll(() => paused(page, "P2")).toBe(false);
+  await expect.poll(() => frozen(page, "P2")).toBe(false);
 
   // A World made at runtime gets a tile, which goes when the World does.
   await page.evaluate(() => void (window as unknown as Hooks).playEngine!.createWorld({ name: "Late", tags: ["client"] }));
