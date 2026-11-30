@@ -176,6 +176,36 @@ describe("history tree (ADR 0027)", () => {
     expect(stack.dirty).toBe(false);
   });
 
+  it("stays dirty when a save wrote an open group's edits and the group is then cancelled or ended (ADR 0611)", () => {
+    const stack = new CommandStack(new SceneDocument(file()));
+    setX(stack, 1);
+    stack.markSaved();
+    stack.beginGroup("Drag");
+    setX(stack, 5);
+    const written = stack.current; // what saveOpenScene takes before writing: the document holds the group's edit
+    stack.markSaved(written);
+    stack.cancelGroup(); // back to x = 1, but the file holds x = 5
+    expect(stack.dirty).toBe(true);
+    stack.markSaved();
+    expect(stack.dirty).toBe(false);
+
+    stack.beginGroup("Drag");
+    setX(stack, 6);
+    stack.markSaved(stack.current);
+    setX(stack, 7); // after the save, in the same gesture
+    stack.endGroup();
+    expect(stack.dirty).toBe(true);
+  });
+
+  it("is clean after a save during an open group that changed nothing", () => {
+    const stack = new CommandStack(new SceneDocument(file()));
+    setX(stack, 1);
+    stack.beginGroup("Drag");
+    stack.markSaved(stack.current);
+    stack.cancelGroup();
+    expect(stack.dirty).toBe(false);
+  });
+
   it("keeps at most `limit` states, dropping old side branches first", () => {
     const doc = new SceneDocument(file());
     const stack = new CommandStack(doc, 5);

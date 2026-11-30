@@ -290,10 +290,13 @@ export class CommandStack {
 
   /**
    * Record a state as saved: `seq`, the state whose document was written (take `current` before starting the write, so
-   * an edit made while it was written stays unsaved), or the current state.
+   * an edit made while it was written stays unsaved), or the current state. Saved while a group holds edits, the file
+   * matches no recorded state (the group may yet be cancelled, or edited further), so the scene stays dirty until the
+   * next save (ADR 0611).
    */
   markSaved(seq = this.tree.current): void {
-    this.tree.markSaved(seq);
+    const midGroup = this.groupDepth > 0 && seq === this.tree.current && this.stepBefore !== null && diffFiles(this.doc.toJSON(), this.stepBefore) !== null;
+    this.tree.markSaved(midGroup ? -1 : seq);
     this.emit({ reason: "save", label: "Save", changes: [] });
   }
 
