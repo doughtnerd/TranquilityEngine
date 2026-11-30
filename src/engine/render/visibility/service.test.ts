@@ -9,7 +9,7 @@ import { Assets, Engine, GameObject, Graphics, Quaternion } from "../../index";
 import type { ModelMesh } from "../../scene/models";
 import { Camera, LODGroup, MeshRenderer } from "../components";
 import { registerLodMemberType } from "./lodMember";
-import { occlusionRoleOf, VISIBILITY_SERVICE_ID, visibilityService, type VisibilityService } from "./service";
+import { occlusionRoleOf, VIEW_EXPIRY_GATHERS, VISIBILITY_SERVICE_ID, visibilityService, type VisibilityService } from "./service";
 import { LOD_CULLED, type LodMember, type OcclusionRole } from "./types";
 import { cameraView, makeView } from "./views";
 import { loadOcclusionCore } from "./occlusion/core";
@@ -487,6 +487,38 @@ describe("occlusion in the visibility service (ADR 0543)", () => {
     service.select(sceneView(0, false));
     engine.step(1 / 60);
     expect(group.visibility).toBe("occluded");
+  });
+
+  it("gives the main camera its occlusion view back once the scene view stops being drawn (ADR 0553)", async () => {
+    Graphics.quality = "High"; // occlusionViews 1
+    const { engine, service, group } = await setup();
+    place(group, 0, 0, 8);
+    wall(4);
+    await stepLoaded(engine);
+    service.select(sceneView(0, true)); // the scene view asks for occlusion, then its panel closes: never drawn again
+    engine.step(1 / 60);
+    expect(group.visibility).toBe("drawn"); // the main camera leaves the view to the scene view
+    for (let i = 0; i < VIEW_EXPIRY_GATHERS + 1; i++) engine.step(1 / 60);
+    expect(service.stats("orbit/sceneView")).toBeNull(); // forgotten, buffers and all
+    expect(group.visibility).toBe("occluded");
+    expect(service.stats(service.main!.view.key)!.occlusion!.culled).toBe(1);
+  });
+
+  it("forgets a view no one selects any more, and keeps the ones drawn each frame (ADR 0553)", async () => {
+    const { engine, service, group } = await setup();
+    place(group, 0, 0, 2);
+    const probe = makeView({ ...sceneViewSpec(0), key: "probe:1", kind: "probe" });
+    service.select(probe);
+    expect(service.stats("probe:1")).not.toBeNull();
+    for (let i = 0; i < VIEW_EXPIRY_GATHERS; i++) {
+      engine.step(1 / 60);
+      service.select(sceneView(0, false)); // drawn every frame
+    }
+    expect(service.stats("orbit/sceneView")).not.toBeNull();
+    engine.step(1 / 60);
+    expect(service.stats("probe:1")).toBeNull(); // the probe was removed
+    expect(service.stats("orbit/sceneView")).not.toBeNull();
+    expect(service.stats(service.main!.view.key)).not.toBeNull();
   });
 
   it("freezes the scene view's last set (levels and hidden bits) while its camera moves, and lets other views select", async () => {
