@@ -173,6 +173,11 @@ export class World {
    * entirely, without changing its state or calling its scripts. A debugger mustn't change what it observes.
    */
   _frozen = false;
+  /**
+   * @internal ADR 0547/0548: the World's surface is hidden (a match World loading behind the menu, `Engine._prepareView`).
+   * It's drawn, but nobody sees it, so it isn't heard either. Set by the view allocator.
+   */
+  _surfaceHidden = false;
   /** @internal The surface this World draws to; none: it runs without drawing. */ render: WorldSurface | null = null;
   /**
    * @internal ADR 0341: the World plays sound with no view (an Engine created with `audioOnly`, the Audio Studio's
