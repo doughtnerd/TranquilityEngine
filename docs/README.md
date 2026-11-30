@@ -554,6 +554,9 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0571](decisions/0571-contact-pairs-are-kept-per-collider-component-so-enter-and-exit-pair-up.md) | Contact pairs are kept per collider Component, so Enter and Exit pair up | Accepted |
 | [0573](decisions/0573-a-clip-cut-from-a-take-keeps-each-curve-segment-in-shape.md) | A clip cut from a take keeps each curve segment in shape | Accepted |
 | [0574](decisions/0574-scene-swaps-sidecar-keys-keyword-defines-and-prefab-cycles-fail-safe.md) | Scene swaps, sidecar keys, keyword defines and prefab cycles fail safe | Accepted |
+| [0577](decisions/0577-saves-mark-the-state-they-wrote-and-file-moves-hold-document-writes.md) | Saves mark the state they wrote, and file moves hold asset document writes | Accepted |
+| [0579](decisions/0579-animation-editor-edits-keep-spans-whole-and-refused-import-fields-put-back.md) | Animation editor edits keep spans whole, count condition terms as the parse does, and refused import fields go back | Accepted |
+| [0582](decisions/0582-engine-systems-that-throw-are-contained-and-quantized-non-finite-values-travel-as-0.md) | Engine systems that throw are contained, and quantized non-finite values travel as 0 | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions
