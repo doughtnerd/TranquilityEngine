@@ -70,6 +70,11 @@ export interface CoreProjectSettings {
      * the oldest. Placed decal Components don't count. Optional in `project.json`: 1000.
      */
     maxDecals: number;
+    /**
+     * Whether editor play mode records the content whose shaders the warm-up missed into the scene's warm file
+     * (`<scene>.warm.json`, ADR 0547 §3), which later loads warm. Optional in `project.json`: true.
+     */
+    recordWarmUp: boolean;
   };
   /** Graphics quality tiers (ADR 0050). Omitted: Low, Medium, High and Ultra, defaulting to High. */
   graphics: GraphicsSettings;
@@ -221,7 +226,7 @@ const nameListValue = (list: unknown, fallback: string[]): string[] => (isString
 const DEFAULT_DISPLAY: ProjectSettings["display"] = { width: 1280, height: 720, backgroundColor: "#000000", scaleMode: "fit" };
 const DEFAULT_TIME: ProjectSettings["time"] = { fixedDeltaTime: 1 / 60, maxSubSteps: 5, maxFrameTime: 0.25 };
 const DEFAULT_PHYSICS: ProjectSettings["physics"] = { gravity: [0, -9.81], layers: ["Default"] };
-const DEFAULT_RENDER: ProjectSettings["render"] = { sortingLayers: ["Default"], ySortedLayers: [], pixelsPerUnit: 100, maxDecals: 1000 };
+const DEFAULT_RENDER: ProjectSettings["render"] = { sortingLayers: ["Default"], ySortedLayers: [], pixelsPerUnit: 100, maxDecals: 1000, recordWarmUp: true };
 const DEFAULT_INPUT: ProjectSettings["input"] = { join: "single", maxPlayers: 4, actionSets: [] };
 
 function parseName(written: unknown): Parsed<"name"> {
@@ -291,7 +296,7 @@ function parsePhysics(written: unknown): Parsed<"physics"> {
 
 function parseRender(written: unknown): Parsed<"render"> {
   const problems: SettingsIssue[] = [];
-  const value = fieldsOver("render", written, DEFAULT_RENDER, { pixelsPerUnit: [isPositive, "Pixels per unit must be above 0."], maxDecals: [isPositiveInt, "Max decals must be a whole number above 0."] }, problems);
+  const value = fieldsOver("render", written, DEFAULT_RENDER, { pixelsPerUnit: [isPositive, "Pixels per unit must be above 0."], maxDecals: [isPositiveInt, "Max decals must be a whole number above 0."], recordWarmUp: [(v) => typeof v === "boolean", "Record warm-up must be true or false."] }, problems);
   const layers = isRecord(written) ? written.sortingLayers : undefined;
   if (layers !== undefined) {
     nameListProblems(layers, "render.sortingLayers", "Sorting layers", problems);

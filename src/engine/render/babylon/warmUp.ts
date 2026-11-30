@@ -29,6 +29,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { meshesIfLoaded, type ModelMesh } from "../../scene/models";
 import type { WarmMesh } from "../../scene/warmUp";
+import type { WarmMiss } from "../../scene/warmRecording";
 import { nextBatchSize } from "../batchSize";
 import { Graphics } from "../Graphics";
 import { addLodFade, canFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
@@ -494,10 +495,29 @@ export class PipelineWarmer {
 }
 
 /**
+ * @internal What a drawn object is, for the variant report: words naming it, the prefab (or asset) to preload, and
+ * the warm item that would have warmed it (ADR 0547 §3: a MeshRenderer's mesh, a particle effect, world UI).
+ */
+export interface DescribedDraw {
+  what: string;
+  prefab?: string;
+  warm?: WarmMiss;
+}
+
+/** @internal Where the variant report records what the warm-up missed (ADR 0547 §3, `WarmRecorder`). */
+export interface WarmRecordSink {
+  /** A missed item. */
+  miss(item: WarmMiss): void;
+  /** After each frame (the recorder follows the load's phases). */
+  frame(): void;
+}
+
+/**
  * @internal Editor play mode (ADR 0080): logs, once each, the shader variants a mesh draws with that
  * weren't warmed up, naming the node and its prefab and what differs from a variant that was, so a
  * remaining hitch points at its fix. Quiet for a moment after a warm-up drains or the World starts,
- * while loaded content draws for the first time.
+ * while loaded content draws for the first time. Each miss's warm item also goes to the recorder
+ * (ADR 0547 §3), a mesh marked blended when its material blended.
  */
 export class VariantReport {
   private readonly known = new WeakSet<Effect>();
@@ -515,7 +535,9 @@ export class VariantReport {
      * The node a mesh draws for (and the prefab it came from), or null for what isn't content (editor
      * helpers). Given a renderer's mesh, a particle draw's mesh, or a world canvas's plane.
      */
-    private readonly describe: (drawn: AbstractMesh) => { what: string; prefab?: string } | null,
+    private readonly describe: (drawn: AbstractMesh) => DescribedDraw | null,
+    /** Where misses are recorded, asked each time (null: nowhere; ADR 0547 §3). */
+    private readonly recorder: () => WarmRecordSink | null = () => null,
   ) {
     const effects = (engine as unknown as { _compiledEffects: Record<string, Effect> })._compiledEffects;
     const count = () => Object.keys(effects).length;
@@ -540,6 +562,7 @@ export class VariantReport {
 
   /** After a frame: look for meshes drawing with an effect compiled since the last look. */
   afterRender(): void {
+    this.recorder()?.frame();
     if (!this.grew) return;
     this.grew = false;
     this.scan(performance.now() < this.quietUntil);
@@ -552,13 +575,14 @@ export class VariantReport {
   private scan(silent: boolean): void {
     for (const mesh of this.scene.meshes) {
       for (const sub of mesh.subMeshes ?? []) {
-        const material = sub.getMaterial()?.name.replaceAll(WARM_PREFIX, "").replace(/:blend(?=:probe$|$)/, "") ?? "(no material)";
-        for (const effect of passEffects(sub)) this.check(effect, material, mesh, silent);
+        const drawnWith = sub.getMaterial();
+        const material = drawnWith?.name.replaceAll(WARM_PREFIX, "").replace(/:blend(?=:probe$|$)/, "") ?? "(no material)";
+        for (const effect of passEffects(sub)) this.check(effect, material, mesh, silent, drawnWith);
       }
     }
   }
 
-  private check(effect: Effect, material: string, drawn: AbstractMesh, silent: boolean): void {
+  private check(effect: Effect, material: string, drawn: AbstractMesh, silent: boolean, drawnWith: BabylonMaterial | null): void {
     if (this.known.has(effect)) return;
     this.known.add(effect);
     const prev = this.byMaterial.get(material);
@@ -566,6 +590,12 @@ export class VariantReport {
     if (silent || drawn.name.startsWith(WARM_PREFIX)) return;
     const described = this.describe(drawn);
     if (!described) return; // not content (editor helpers)
+    if (described.warm) {
+      const w = described.warm;
+      // A script fading the renderer blends its material: warm the blended variant too.
+      const blended = !!drawnWith && drawnWith.needAlphaBlendingForMesh(drawn);
+      this.recorder()?.miss("mesh" in w ? { mesh: { ...w.mesh, blended: w.mesh.blended || blended } } : w);
+    }
     const change = prev === undefined ? "not warmed up" : definesChange(prev, effect.defines);
     const key = `${material}|${change}`;
     if (this.logged.has(key)) return;

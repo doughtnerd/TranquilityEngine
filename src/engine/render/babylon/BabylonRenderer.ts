@@ -78,6 +78,7 @@ import { PipelineReadiness, type LightingReadiness } from "./pipelineReadiness";
 import type { ReadinessReport } from "../RenderSurface";
 import { liveWarmContent } from "../liveWarmContent";
 import type { WarmContent } from "../../scene/warmUp";
+import { _warmRecorder } from "../../scene/warmRecorder";
 import { BabylonCameras } from "./cameraRig";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 
@@ -245,6 +246,7 @@ export class BabylonRenderer {
           levelsApplied: () => ViewVisibility.applies(this.owner),
           describe: (m) => this.features.describe(m),
           lighting: () => this.lightingReadiness(),
+          recorder: () => (this.owner ? _warmRecorder(this.owner) : null), // ADR 0547 §3: misses go under its World's scene
         });
   }
 

@@ -54,6 +54,7 @@ import type { MenuEntry } from "../menuEntry";
 import { RenameField } from "../widgets/RenameField";
 import { TreeView, type TreeRow } from "../widgets/TreeView";
 import { studioAssetItems } from "../studioLaunch";
+import { warmUpAssetItems } from "../sceneWarmRecording";
 import "./assets.css";
 import "./assetSlices.css";
 import { EmptyState } from "../widgets/EmptyState";
@@ -120,6 +121,10 @@ function createSubmenu(target: AssetTarget): MenuItem {
   return { label: "Create", submenu };
 }
 
+/** "Clear Recorded Warm-up" finished (ADR 0547 §3): say so in the status bar. */
+const clearedWarmUp = (err: unknown | null, scene: string) =>
+  (status.value = err ? errorStatus(`Couldn't clear the recorded warm-up of ${scene}`, err) : { kind: "info", text: `Cleared the recorded warm-up of ${scene}.` });
+
 /**
  * The menu for `entries` (empty: the background of `folder`, by default the folder showing): Create, Paste and Show in File Manager; for a
  * selection, Create (in a folder), Open and plugins' actions, the clipboard, Rename, Duplicate and Delete, then Show
@@ -132,7 +137,7 @@ function menuItems(project: EditorProject, entries: readonly string[], folder?: 
   if (entries.length === 0) {
     return [createSubmenu(target), SEP, commandItem("paste", target), ...(fs?.reveal && project.root ? [SEP, { label: "Show in File Manager", run: reveal(targetFolder(target)) }] : [])];
   }
-  const plugins = toMenuItems([...studioAssetItems(target), ...assetPluginItems(target)]); // Open in Audio Studio first (ADR 0341)
+  const plugins = toMenuItems([...studioAssetItems(target), ...assetPluginItems(target), ...warmUpAssetItems(project, entries, clearedWarmUp)]); // Open in Audio Studio first (ADR 0341)
   if (entries.every(isSliceEntry)) return [commandItem("open", target), ...plugins];
   const files = fileEntries(entries);
   const single = files.length === 1 ? files[0] : null;

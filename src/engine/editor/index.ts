@@ -5,6 +5,7 @@
  */
 import { Component } from "../core/Component";
 import { _setScriptAssetRefs } from "../scene/warmUp";
+import { _takeWarmRecords, type SceneWarmRecord } from "../scene/warmRecorder";
 import { _undefineComponent, getDataComponentDef, listDataComponentIds, type DataComponentDef, type ScalarType } from "../core/data";
 import { _undefineSystem } from "../core/systems";
 import { Mat4, Quaternion, Vector3 } from "../core/math";
@@ -523,6 +524,22 @@ export function setScriptAssetRefs(paths: readonly string[]): void {
 export function setVariantReport(engine: Engine, on: boolean): void {
   engine._setVariantReport(on);
 }
+
+/**
+ * ADR 0547 §3: what `engine`'s Worlds recorded that the warm-up missed while the variant report ran, per scene, taken
+ * (each World's record is emptied). Several Worlds that played one scene each give a record for it.
+ */
+export function takeWarmRecords(engine: Engine): SceneWarmRecord[] {
+  const out: SceneWarmRecord[] = [];
+  for (const handle of engine.worlds()) {
+    const world = engine._world(handle.name);
+    if (world) out.push(..._takeWarmRecords(world));
+  }
+  return out;
+}
+
+export { readWarmFile, mergeWarmFile, warmFileOf, WARM_FILE_FORMAT, type WarmFile, type WarmRecord } from "../scene/warmRecording";
+export type { SceneWarmRecord } from "../scene/warmRecorder";
 
 /** How many nodes `world` has (the World root not counted). */
 export function nodeCount(world: World): number {

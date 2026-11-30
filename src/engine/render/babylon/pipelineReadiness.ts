@@ -18,7 +18,7 @@ import { Graphics } from "../Graphics";
 import { PhaseRun, PhaseRuns, type PhaseState, type PhaseStep } from "../phaseRun";
 import type { ReadinessReport } from "../RenderSurface";
 import { AsyncPipelines, FirstFrames } from "./asyncPipelines";
-import { effectClock, PipelineWarmer, VariantReport, type EffectClock, type WarmItem, type WarmMaterials } from "./warmUp";
+import { effectClock, PipelineWarmer, VariantReport, type DescribedDraw, type EffectClock, type WarmItem, type WarmMaterials, type WarmRecordSink } from "./warmUp";
 
 /** A warm-up only waits for its draws while frames are being drawn (one within this long). */
 const DRAWING_MS = 500;
@@ -43,9 +43,11 @@ export interface ReadinessDeps {
   /** Whether the World applies levels per view (`WarmDeps.levelsApplied`). */
   levelsApplied?(): boolean;
   /** What a drawn object is, for the variant report. */
-  describe(drawn: AbstractMesh): { what: string; prefab?: string } | null;
+  describe(drawn: AbstractMesh): DescribedDraw | null;
   /** ADR 0547's lighting phase, as of the last sync; absent: nothing to wait for. */
   lighting?(): LightingReadiness;
+  /** Where the variant report records what the warm-up missed (ADR 0547 §3), or null. */
+  recorder?(): WarmRecordSink | null;
 }
 
 /** @internal How a load or an activation waits for readiness (`PipelineReadiness.ready`). */
@@ -195,7 +197,7 @@ export class PipelineReadiness {
   setVariantReport(on: boolean): void {
     if (on === !!this.report || this.disposed) return;
     this.report?.dispose();
-    this.report = on ? new VariantReport(this.engine, this.scene, (m) => this.deps.describe(m)) : null;
+    this.report = on ? new VariantReport(this.engine, this.scene, (m) => this.deps.describe(m), () => this.deps.recorder?.() ?? null) : null;
   }
 
   /** Probes capture after the scene loads, after its warm-up: warm their material copies once more of them exist. */

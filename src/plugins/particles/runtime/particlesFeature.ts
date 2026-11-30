@@ -100,7 +100,8 @@ export class ParticlesFeature implements BabylonFeature {
   describe(drawn: object): DrawnDescription | null {
     const system = this.particles.ownerOf(drawn);
     if (!system) return null;
-    return { node: system.node, what: `The particle effect of "${system.node.name}"`, ...(system.effect ? { asset: normalizeAssetPath(system.effect) } : {}) };
+    // An effect asset is a warm item (ADR 0547 §3); an embedded effect (deprecated, ADR 0060) can't be recorded.
+    return { node: system.node, what: `The particle effect of "${system.node.name}"`, ...(system.effect ? { asset: normalizeAssetPath(system.effect), warm: { effect: normalizeAssetPath(system.effect) } } : {}) };
   }
 
   dispose(): void {
