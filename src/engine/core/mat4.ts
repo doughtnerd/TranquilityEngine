@@ -153,12 +153,15 @@ export const Mat4 = {
   },
 };
 
-/** @internal The inverse of an affine column-major 4×4 matrix (bottom row 0, 0, 0, 1) as a new array; null if singular. */
+/** @internal The inverse of an affine column-major 4×4 matrix (bottom row 0, 0, 0, 1) as a new array; null if singular (a collapsed or flattened basis, judged against its own scale). */
 export function invertAffine(m: ArrayLike<number>): number[] | null {
   const [a, b, c, d, e, f, g, h, i] = [m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]];
   const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
   const det = a * A + b * B + c * C;
-  if (Math.abs(det) < 1e-12) return null;
+  // Singular relative to the matrix's own scale (a collapsed or flattened basis), not to an absolute size: a node
+  // scaled by 1e-5 still has an inverse.
+  const scale = Math.hypot(a, b, c) * Math.hypot(d, e, f) * Math.hypot(g, h, i);
+  if (!(Math.abs(det) > 1e-12 * scale)) return null;
   const inv = [A, -(b * i - c * h), b * f - c * e, B, a * i - c * g, -(a * f - c * d), C, -(a * h - b * g), a * e - b * d].map((x) => x / det);
   // a…i read the column-major input row by row, so they spell the transpose of its 3×3 part and `inv` (row-major)
   // is the transpose of that part's inverse: the inverse's row r, column c is inv[c * 3 + r].

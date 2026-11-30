@@ -27,6 +27,9 @@
 // 6. **ZONE_CONFIG** when the slot table changes, a wet level moves by 0.5 dB, or the shared reverb's return
 //    (`1 − the listener's total weight in active zones`) moves by 0.01.
 //
+// Planning is `zonePlan.ts`'s and the kernels `zoneKernels.ts`'s (ADR 0560); the weights and sends are `zoneWeights.ts`'s
+// maths. This module holds the registry, the voice sends, the slot table and ZONE_CONFIG.
+//
 // A hard rebuild replays ZONE_CONFIG with the active slots last in the header (C10's order) and re-prepares every
 // kernel; the core holds each slot "waiting for kernel" until it is back. With no zone slot laid out (`max_zone_slots`
 // 0) nothing here runs, sends or reports, exactly as M2.
@@ -34,7 +37,7 @@ import type { AudioSettings } from "../../../../engine/audio/settings";
 import { Assets } from "../../../../engine/scene/Assets";
 import { applyLevelDefaults, AudioReverbZone } from "../AudioReverbZone";
 import type { AudioZoneDebug, ZoneIrService } from "../backend";
-import { ASAP, MAX_ZONE_SLOTS, writeZoneConfig, ZONE_KERNEL_ID_FIRST, ZONE_KERNEL_ID_LAST, ZoneEvent, ZoneSlotState, ZoneState, type ZoneConfigSlots } from "../wire.generated";
+import { ASAP, MAX_ZONE_SLOTS, writeZoneConfig, ZoneEvent, ZoneSlotState, ZoneState, type ZoneConfigSlots } from "../wire.generated";
 import { zoneKernelBlobBytes } from "../worklet/coreMemory";
 import type { CommandWriter } from "./commandWriter";
 import type { StatusMirror } from "./mirror";
@@ -44,19 +47,17 @@ import type { VoiceFx } from "./voiceFx";
 import { makeZoneVolume, normalizeWeights, outsideDistance, sendCurveGain, ZONE_SHAPE_BOX, ZONE_SHAPE_SPHERE, zoneSend, zoneVolumeFromMatrix, zoneWeight, type ZoneVolume } from "./zoneWeights";
 import { evalCurve } from "../../../../engine/core/curve";
 import { zoneConfigBytes } from "./recordBytes";
+import { ZoneKernels, type ZoneKernel } from "./zoneKernels";
+import { planZones } from "./zonePlan";
+
+export { ZONE_SWAP_RATIO, ZONE_SWAP_SECONDS } from "./zonePlan";
 
 /** @internal [API §3.2]: live zones per World before extras go inert. */
 export const MAX_ZONES_PER_WORLD = 64;
 /** @internal [ARCH §3.3]: the active set is re-planned every this many frames. */
 export const ZONE_REPLAN_FRAMES = 4;
-/** @internal [ARCH §2.2]: a challenger needs this many times the weakest active zone's energy… */
-export const ZONE_SWAP_RATIO = 1.5;
-/** @internal …for this long (game seconds). */
-export const ZONE_SWAP_SECONDS = 0.5;
 /** @internal [ARCH §5.3]: kernels are prepared while the listener is within `blendDistance` + this, world units. */
 export const ZONE_PRELOAD_MARGIN = 20;
-/** @internal [ARCH §5.3]: a kernel not prepared after this long fails the zone, milliseconds. */
-const ZONE_IR_TIMEOUT_MS = 5000;
 /** @internal ZONE_CONFIG ramp for `wet` and `sharedReturnGain`, seconds. */
 export const ZONE_RAMP_SECONDS = 0.05;
 /** @internal A shared-return change smaller than this is not sent. */
@@ -99,26 +100,6 @@ export interface ZoneManagerDeps {
   readonly url?: (path: string) => string;
 }
 
-type KernelState = "pending" | "ready" | "failed";
-
-/** One kernel main knows of (one per IR key). */
-interface Kernel {
-  readonly key: string;
-  /** The clip id while held (0 once released or failed). */
-  id: number;
-  readonly assetUrl?: string;
-  readonly preset?: string;
-  readonly label: string;
-  state: KernelState;
-  frames: number;
-  truncated: boolean;
-  prepareMs: number;
-  requestedAt: number;
-  message: string;
-  /** Frame number of the last frame a zone in play used it (LRU). */
-  lastUsed: number;
-}
-
 /** One zone of the registry. */
 interface Zone {
   readonly comp: AudioReverbZone;
@@ -126,7 +107,7 @@ interface Zone {
   /** Cache keys of the volume: world-matrix version and the shape fields. */
   version: number;
   shapeKey: string;
-  kernel: Kernel | null;
+  kernel: ZoneKernel | null;
   energy: number;
   /** The listener's normalised weight in it. */
   listenerWeight: number;
@@ -173,16 +154,13 @@ interface Slot {
   sentBlocks: number;
 }
 
-const presetLabel = (p: string) => `preset ${p}`;
-
 /** @internal The scene's zones, voice sends, the slot table and IR states (constructed by the core backend). */
 export class ZoneManager {
   readonly counters: ZoneCounters = { zonesFaded: 0, irFailures: 0, irTruncated: 0, irPrepares: 0, kernelRefused: 0 };
 
   private readonly zones: Zone[] = [];
   private readonly byComp = new Map<AudioReverbZone, Zone>();
-  private readonly kernels = new Map<string, Kernel>();
-  private readonly byId = new Map<number, Kernel>();
+  private readonly kernels: ZoneKernels;
   private readonly slots: Slot[] = [];
   private readonly warnedExtra = new WeakSet<AudioReverbZone>();
   private readonly warnedBus = new Set<string>();
@@ -195,7 +173,6 @@ export class ZoneManager {
   private frameNo = 0;
   private sinceReplan = 0;
   private replanDt = 0;
-  private rate: number;
   /** Active places the core's load ladder took away (refusedSlot), until it gives its zone step back (ADR 0170). */
   private shed = 0;
   /** The ladder's steps in force (STATUS `m3Shed`) as last seen. */
@@ -208,26 +185,30 @@ export class ZoneManager {
   private shared = 1;
   /** `contextReplaced` already asked for every kernel again (the replay that follows doesn't). */
   private reprepared = false;
-  private readonly now: () => number;
   private readonly warn: (message: string) => void;
-  private readonly url: (path: string) => string;
   private readonly config: ZoneConfigSlots[] = [];
 
   constructor(readonly deps: ZoneManagerDeps) {
-    this.rate = deps.sampleRate && deps.sampleRate > 0 ? deps.sampleRate : 48_000;
-    this.now = deps.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
     this.warn = deps.warn ?? ((m) => console.warn(`[myco] ${m}`));
-    this.url = deps.url ?? ((p) => Assets.url(p));
     const n = Math.max(0, Math.min(MAX_ZONE_SLOTS, deps.maxZoneSlots | 0));
+    this.kernels = new ZoneKernels({
+      irs: deps.irs,
+      budget: n,
+      zoneMaxSeconds: deps.zoneMaxSeconds,
+      rate: deps.sampleRate && deps.sampleRate > 0 ? deps.sampleRate : 48_000,
+      now: deps.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now())),
+      url: deps.url ?? ((p) => Assets.url(p)),
+      counters: this.counters,
+      held: (id) => this.slots.some((s) => s.phase !== Phase.Free && s.kernelId === id),
+      failing: (k, message) => this.kernelFailing(k, message),
+      prepared: (k) => this.kernelPrepared(k),
+    });
     for (let k = 0; k < n; k++) {
       this.slots.push({ phase: Phase.Free, zone: null, kernelId: 0, irFrames: 0, returnBus: 0, wet: 0, seenKernel: false, sentBlocks: 0 });
       this.config.push({ kernelId: 0, returnBus: 0, state: 0, reserved: 0, wet: 0, irFrames: 0 });
       this.sentSlots.push({ kernelId: 0, returnBus: 0, state: 0, reserved: 0, wet: 0, irFrames: 0 });
     }
-    if (n > 0) {
-      deps.irs.onPrepared = (e) => this.onPrepared(e.kernelId, e.frames, e.truncated, e.prepareMs);
-      deps.irs.onFailed = (e) => this.onFailed(e.kernelId, e.message);
-    }
+    if (n > 0) this.kernels.listen();
   }
 
   /** The core slots laid out. */
@@ -261,7 +242,7 @@ export class ZoneManager {
     this.trackSlots();
     this.assignSlots();
     this.requestKernels();
-    this.checkTimeouts();
+    this.kernels.checkTimeouts();
     this.stageConfig();
   }
 
@@ -281,7 +262,7 @@ export class ZoneManager {
         slot.sentBlocks = this.deps.mirror.blocks;
       }
     }
-    if (!this.reprepared) this.reprepare();
+    if (!this.reprepared) this.kernels.reprepare();
     this.reprepared = false;
     this.buildConfig();
     const n = this.config.length;
@@ -293,12 +274,12 @@ export class ZoneManager {
 
   /** The context's rate changed (a rebuild into a new context): every wanted kernel is prepared again at `rate`. */
   contextReplaced(rate: number): void {
-    if (rate > 0) this.rate = rate;
+    if (rate > 0) this.kernels.rate = rate;
     if (this.slots.length === 0) {
       this.deps.irs.reprepareAll?.(rate);
       return;
     }
-    this.reprepare();
+    this.kernels.reprepare();
     this.reprepared = true;
   }
 
@@ -318,7 +299,7 @@ export class ZoneManager {
         slot: z.slot,
         state,
         ir: z.comp.ir || z.comp.preset,
-        irSeconds: k && k.state === "ready" ? k.frames / this.rate : 0,
+        irSeconds: k && k.state === "ready" ? k.frames / this.kernels.rate : 0,
         kernelKB: k && k.state === "ready" ? Math.ceil(zoneKernelBlobBytes(k.frames) / 1024) : 0,
         prepareMs: k?.prepareMs ?? 0,
         by: "worker",
@@ -392,21 +373,8 @@ export class ZoneManager {
 
   /** The zone's kernel for its IR (asset or preset); a changed IR moves it to another kernel. */
   private refreshKernel(z: Zone): void {
-    const c = z.comp;
-    const key = c.ir ? `asset:${c.ir}` : `preset:${c.preset}`;
-    if (z.kernel?.key === key) return;
-    let k = this.kernels.get(key);
-    if (!k) {
-      k = c.ir
-        ? { key, id: 0, assetUrl: this.url(c.ir), label: c.ir, state: "pending", frames: 0, truncated: false, prepareMs: 0, requestedAt: 0, message: "", lastUsed: 0 }
-        : { key, id: 0, preset: c.preset, label: presetLabel(c.preset), state: "pending", frames: 0, truncated: false, prepareMs: 0, requestedAt: 0, message: "", lastUsed: 0 };
-      this.kernels.set(key, k);
-    }
-    // An asset that failed before is tried again when the zone's IR changes to it (Failed → Declared).
-    if (k.state === "failed" && z.kernel !== null) {
-      k.state = "pending";
-      k.message = "";
-    }
+    const k = this.kernels.forZone(z.comp.ir, z.comp.preset, z.kernel);
+    if (k === z.kernel) return;
     z.kernel = k;
     // A slot holding the old kernel can't change kernel in place: release it; the zone takes a slot again later.
     if (z.slot >= 0) this.releaseSlot(this.slots[z.slot]!);
@@ -437,8 +405,8 @@ export class ZoneManager {
         }
         this.shed = Math.min(this.slots.length, this.shed + 1);
       } else if (code === ZoneEvent.BadBlob) {
-        const k = slot ? this.byId.get(slot.kernelId) : undefined;
-        if (k) this.fail(k, "the prepared kernel didn't fit the slot");
+        const k = slot ? this.kernels.get(slot.kernelId) : undefined;
+        if (k) this.kernels.fail(k, "the prepared kernel didn't fit the slot");
       }
     },
   };
@@ -528,67 +496,14 @@ export class ZoneManager {
     }
   }
 
-  /** The active set: ranking, hysteresis, faded zones. */
+  /** The active set (`planZones`); a zone newly faded is counted and warned of once. */
   private plan(dt: number): void {
-    const zones = this.zones;
-    for (const z of zones) {
-      const k = z.kernel;
-      if (k && k.state === "failed") z.why = `IR failed: ${k.message}`;
-      else if (!(z.comp.wet > 0)) z.why = "wet 0";
-      else if (z.energy <= 0) z.why = "no sources inside";
-      else z.why = "";
+    for (const z of planZones(this.zones, this.maxActive, dt)) {
+      if (z.warned) continue;
+      z.warned = true;
+      this.counters.zonesFaded++;
+      this.warn(`Reverb zone "${z.comp.node.name}" faded: ${this.maxActive} zone reverb${this.maxActive === 1 ? " is" : "s are"} in use (audio.zones.maxActive; ADR 0162).`);
     }
-    const eligible = (z: Zone) => z.why === "";
-    // Winners that lost their energy or their IR drop out.
-    for (const z of zones) if (z.winner && !eligible(z)) z.winner = false;
-    const better = (a: Zone, b: Zone) => (a.comp.priority !== b.comp.priority ? a.comp.priority - b.comp.priority : a.energy - b.energy);
-    const ranked = zones.filter(eligible).sort((a, b) => better(b, a));
-    ranked.forEach((z, r) => (z.rank = r + 1));
-    for (const z of zones) if (!eligible(z)) z.rank = 0;
-    let winners = ranked.filter((z) => z.winner).length;
-    // Free places are taken at once, best first.
-    for (const z of ranked) {
-      if (winners >= this.maxActive) break;
-      if (!z.winner) {
-        z.winner = true;
-        z.challenge = 0;
-        winners++;
-      }
-    }
-    while (winners > this.maxActive) {
-      const weakest = ranked.filter((z) => z.winner).pop()!;
-      weakest.winner = false;
-      winners--;
-    }
-    // One challenge per replan: the best loser against the weakest winner.
-    const challenger = ranked.find((z) => !z.winner);
-    const actives = ranked.filter((z) => z.winner);
-    const weakest = actives[actives.length - 1];
-    if (challenger && weakest) {
-      const p = challenger.comp.priority - weakest.comp.priority;
-      if (p > 0) this.swap(challenger, weakest);
-      else if (p === 0 && challenger.energy > ZONE_SWAP_RATIO * weakest.energy) {
-        weakest.challenge += dt;
-        if (weakest.challenge >= ZONE_SWAP_SECONDS) this.swap(challenger, weakest);
-      } else weakest.challenge = 0;
-    } else if (weakest) weakest.challenge = 0;
-    // Faded: eligible but left out while the places are full.
-    for (const z of ranked) {
-      if (z.winner) continue;
-      z.why = `faded: preset has ${this.maxActive} reverb${this.maxActive === 1 ? "" : "s"}`;
-      if (!z.warned) {
-        z.warned = true;
-        this.counters.zonesFaded++;
-        this.warn(`Reverb zone "${z.comp.node.name}" faded: ${this.maxActive} zone reverb${this.maxActive === 1 ? " is" : "s are"} in use (audio.zones.maxActive; ADR 0162).`);
-      }
-    }
-  }
-
-  private swap(win: Zone, lose: Zone): void {
-    win.winner = true;
-    win.challenge = 0;
-    lose.winner = false;
-    lose.challenge = 0;
   }
 
   /** Slots whose release or eviction finished (STATUS reads them off) become free. */
@@ -665,11 +580,11 @@ export class ZoneManager {
     }
   }
 
-  /** Kernels wanted, in order, within the budget (one per slot); LRU kernels outside every slot make room. */
+  /** Kernels wanted, in order (active zones, zones any voice is in, nearby zones), within the budget. */
   private requestKernels(): void {
     const frameNo = this.frameNo;
-    const wanted: Kernel[] = [];
-    const add = (k: Kernel | null) => {
+    const wanted: ZoneKernel[] = [];
+    const add = (k: ZoneKernel | null) => {
       if (k && k.state !== "failed" && !wanted.includes(k)) wanted.push(k);
     };
     for (const z of this.zones) if (z.winner) add(z.kernel);
@@ -677,113 +592,25 @@ export class ZoneManager {
     const near = this.zones.filter((z) => !z.winner && !z.touched && z.listenerOutside <= Math.max(0, z.comp.blendDistance) + ZONE_PRELOAD_MARGIN);
     near.sort((a, b) => a.listenerOutside - b.listenerOutside);
     for (const z of near) add(z.kernel);
-    for (const k of wanted) k.lastUsed = frameNo;
-    for (const s of this.slots) {
-      const held = s.phase !== Phase.Free ? this.byId.get(s.kernelId) : undefined;
-      if (held) held.lastUsed = frameNo;
-    }
-    const budget = this.slots.length;
-    for (let n = 0; n < wanted.length; n++) {
-      const k = wanted[n]!;
-      if (k.id !== 0) continue;
-      if (this.byId.size >= budget && !this.evictLru(wanted, n)) break;
-      this.request(k);
-    }
+    for (const s of this.slots) if (s.phase !== Phase.Free) this.kernels.touch(s.kernelId, frameNo);
+    this.kernels.load(wanted, frameNo);
   }
 
-  /**
-   * Releases the least recently used kernel that no slot holds and that isn't wanted ahead of `wanted[upTo]` (wants are
-   * in priority order: active zones, zones with voices, nearby zones); false if none can go.
-   */
-  private evictLru(wanted: readonly Kernel[], upTo: number): boolean {
-    let victim: Kernel | null = null;
-    for (const k of this.byId.values()) {
-      if (this.slots.some((s) => s.phase !== Phase.Free && s.kernelId === k.id)) continue;
-      const at = wanted.indexOf(k);
-      if (at >= 0 && at < upTo) continue;
-      if (!victim || k.lastUsed < victim.lastUsed || (k.lastUsed === victim.lastUsed && wanted.indexOf(victim) >= 0 && at < 0)) victim = k;
-    }
-    if (!victim) return false;
-    this.releaseKernel(victim);
-    return true;
-  }
-
-  private request(k: Kernel): void {
-    const id = this.allocId();
-    if (id === 0) return;
-    k.id = id;
-    k.state = "pending";
-    k.requestedAt = this.now();
-    this.byId.set(id, k);
-    const maxFrames = Math.max(1, Math.round(this.deps.zoneMaxSeconds * this.rate));
-    this.deps.irs.prepare(k.assetUrl !== undefined ? { kernelId: id, assetUrl: k.assetUrl, contextRate: this.rate, maxFrames } : { kernelId: id, preset: k.preset, contextRate: this.rate, maxFrames });
-  }
-
-  private allocId(): number {
-    for (let id = ZONE_KERNEL_ID_FIRST; id <= ZONE_KERNEL_ID_LAST; id++) if (!this.byId.has(id)) return id;
-    return 0;
-  }
-
-  /** The kernel leaves the budget (the worker unloads it from the worklet itself). */
-  private releaseKernel(k: Kernel): void {
-    if (k.id === 0) return;
-    this.byId.delete(k.id);
-    this.deps.irs.release(k.id);
-    k.id = 0;
-    if (k.state !== "failed") k.state = "pending";
-  }
-
-  private fail(k: Kernel, message: string): void {
-    this.counters.irFailures++;
-    k.message = message;
+  /** Kernel `k` fails: the slots holding it release, and its zones leave the active set. */
+  private kernelFailing(k: ZoneKernel, message: string): void {
     for (const s of this.slots) if (s.phase !== Phase.Free && s.kernelId === k.id && s.kernelId !== 0) this.releaseSlot(s);
-    this.releaseKernel(k);
-    k.state = "failed";
     for (const z of this.zones) if (z.kernel === k) {
       z.winner = false;
       z.why = `IR failed: ${message}`;
     }
   }
 
-  private checkTimeouts(): void {
-    const t = this.now();
-    for (const k of this.byId.values()) {
-      if (k.state === "pending" && t - k.requestedAt > ZONE_IR_TIMEOUT_MS) this.fail(k, `timed out after ${ZONE_IR_TIMEOUT_MS / 1000} s`);
-    }
-  }
-
-  private onPrepared(kernelId: number, frames: number, truncated: boolean, prepareMs: number): void {
-    const k = this.byId.get(kernelId);
-    if (!k || k.state === "failed") return;
-    if (k.state === "pending") {
-      this.counters.irPrepares++;
-      if (truncated) this.counters.irTruncated++;
-    }
-    k.state = "ready";
-    k.frames = frames;
-    k.truncated = truncated;
-    if (prepareMs > 0) k.prepareMs = prepareMs;
-    for (const s of this.slots) if (s.phase !== Phase.Free && s.kernelId === kernelId && s.irFrames !== frames) {
-      s.irFrames = frames;
+  /** Kernel `k` is prepared: slots holding it take its length. */
+  private kernelPrepared(k: ZoneKernel): void {
+    for (const s of this.slots) if (s.phase !== Phase.Free && s.kernelId === k.id && s.irFrames !== k.frames) {
+      s.irFrames = k.frames;
       this.configDirty = true;
     }
-  }
-
-  private onFailed(kernelId: number, message: string): void {
-    const k = this.byId.get(kernelId);
-    if (!k || k.state === "failed") return;
-    this.fail(k, message);
-  }
-
-  /** Every held kernel is asked for again at `this.rate` (a new context or core). */
-  private reprepare(): void {
-    const t = this.now();
-    for (const k of this.byId.values()) {
-      if (k.state === "failed") continue;
-      k.state = "pending";
-      k.requestedAt = t;
-    }
-    this.deps.irs.reprepareAll?.(this.rate);
   }
 
   // --- slots ------------------------------------------------------------------------------
@@ -864,7 +691,7 @@ export class ZoneManager {
       else if (a.wet !== b.wet && (b.wet === 0 || a.wet === 0 || a.wet / b.wet > WET_RATIO || b.wet / a.wet > WET_RATIO)) changed = true;
     }
     if (!changed) return;
-    this.deps.writer.zoneConfig(this.shared, Math.round(ZONE_RAMP_SECONDS * this.rate), this.config);
+    this.deps.writer.zoneConfig(this.shared, Math.round(ZONE_RAMP_SECONDS * this.kernels.rate), this.config);
     this.remember();
   }
 }
