@@ -11,6 +11,7 @@ export const CONTRACTS = [
   "editor/sdk/", // the plugin SDK (myco/editor): plugins are meant to depend on it
   "myco.ts", // the public engine API
   "engine/scene/particleKernelProgram.ts", // ADR 0537: the kernel program format the render executors run
+  "engine/wasm/", // ADR 0610: the wasm loading and metering library every core loader imports
 ];
 export const inContract = (rel) => CONTRACTS.some((c) => rel === c || (c.endsWith("/") && rel.startsWith(c)));
 export function buildGraph(ROOT = ".") {
