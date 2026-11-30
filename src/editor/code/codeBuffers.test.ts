@@ -1,12 +1,17 @@
 // The Code panel's buffers (ADR 0308), through their own interface, without Monaco: tabs, unsaved text, moves,
 // deletes, the unsaved list the discard guard reads, and the buffer as a file owner for project-wide edits.
 import { beforeEach, describe, expect, it } from "vitest";
-import { URI } from "monaco-editor/base/common/uri.js";
+import type { Uri } from "monaco-editor";
 import { layout, resetLayout } from "../layout/store";
 import { instancesOf } from "../layout/model";
 import { joinPath, openFolderProject, type EditorProject } from "../projects";
 import { currentProject } from "../state";
 import { MemoryFileSystem, ROOT, useBuiltinPanels, useCoreAssetKinds } from "../testing";
+
+// Monaco's own URI class (the one its models and the TypeScript worker name files by), from its DOM-free base module,
+// which ships no declarations of its own.
+const MONACO_URI = "monaco-editor/base/common/uri.js";
+const { URI } = (await import(/* @vite-ignore */ MONACO_URI)) as { URI: typeof Uri };
 import {
   activeScript,
   bufferText,

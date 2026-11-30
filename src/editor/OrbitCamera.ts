@@ -5,6 +5,8 @@ export type ViewMode = "3d" | "2d";
 
 /** How much room `frame` and `frameHeight` leave around what they show: 15% more than fits exactly. */
 const FRAME_MARGIN = 1.15;
+/** The smallest distance the wheel scales from (metres), so a camera at distance 0 can zoom out. */
+const MIN_ZOOM_BASE = 0.01;
 
 /**
  * Scene view camera (ADR 0022). Lives on the rig's root node, which sits at the focus point and
@@ -124,7 +126,8 @@ export class OrbitCamera extends GameBehavior {
     }
 
     const scroll = Input.mouseScrollDelta.y;
-    if (scroll !== 0) this.distance = Mathf.clamp(this.distance * Math.exp(scroll * this.zoomSpeed), this.minDistance, this.maxDistance);
+    // Zoom scales the distance; from (near) 0, which minDistance 0 allows, it scales a centimetre so it can zoom back out.
+    if (scroll !== 0) this.distance = Mathf.clamp(Math.max(this.distance, MIN_ZOOM_BASE) * Math.exp(scroll * this.zoomSpeed), this.minDistance, this.maxDistance);
 
     if (Input.getKeyDown("f") && !typingInField()) this.focus();
     this.apply();
