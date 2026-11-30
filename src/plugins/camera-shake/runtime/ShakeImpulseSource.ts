@@ -25,7 +25,7 @@ export class ShakeImpulseSource extends Component {
   trigger: ShakeImpulseTrigger = "script";
   @field(Number, { description: "Seconds between impulses, for the interval trigger." })
   interval = 1;
-  @field(Number, { description: "Collision trigger: slower contacts send nothing; faster ones scale the force with the impact speed (up to 4×)." })
+  @field(Number, { description: "Collision trigger: slower contacts send nothing; faster ones scale the force with the impact speed over it (over 1 unit a second when it's 0), up to 4×." })
   minImpactSpeed = 1;
   @field(Number, { description: "Full strength within this distance (world units)." })
   radius = 0;
