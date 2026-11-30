@@ -31,6 +31,12 @@ export function LayoutsDialog() {
     const next = on ? [...new Set([...scopes, scope])] : scopes.filter((s) => s !== scope);
     if (next.length > 0) void setLayoutScopes(layout.file, next);
   };
+  // A layout needs a name: an emptied field goes back to the current one instead of staying blank.
+  const commitName = () => {
+    if (!layout) return;
+    if (name.trim() === "") setName(layout.name);
+    else void renameLayout(layout.file, name);
+  };
   const file = layout?.newest;
   const states = file ? file.versions.map((v) => ({ seq: v.seq, parent: v.parent, label: v.label, time: v.savedAt })) : [];
   return (
@@ -70,8 +76,8 @@ export function LayoutsDialog() {
                   aria-label="Layout name"
                   value={name}
                   onInput={(e) => setName((e.currentTarget as HTMLInputElement).value)}
-                  onKeyDown={(e) => e.key === "Enter" && void renameLayout(layout.file, name)}
-                  onBlur={() => void renameLayout(layout.file, name)}
+                  onKeyDown={(e) => e.key === "Enter" && commitName()}
+                  onBlur={commitName}
                 />
               </label>
               <fieldset class="layout-scopes">
