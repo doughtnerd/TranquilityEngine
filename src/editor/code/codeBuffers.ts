@@ -44,8 +44,15 @@ export function bufferTexts(project: EditorProject): Map<string, string> {
   return files;
 }
 
-/** The URI of a file's model in the Code panel: the one place the scheme is written. */
-export const codeFileUri = (path: string): string => `file:///project/${path}`;
+/** One path segment percent-encoded as Monaco's `Uri.toString()` writes it: all but `A-Z a-z 0-9 - . _ ~`. */
+const encodeSegment = (segment: string): string => encodeURIComponent(segment).replace(/[!'()*]/g, (c) => `%${c.charCodeAt(0).toString(16).toUpperCase()}`);
+
+/**
+ * The URI of a file's model in the Code panel: the one place the scheme is written. Each path segment is
+ * percent-encoded (a `#`, `?` or `%` in a file name would otherwise start a fragment or query, or an escape, and name
+ * another model), in the form Monaco's own `Uri.toString()` gives, so the string compares equal to a model's URI.
+ */
+export const codeFileUri = (path: string): string => `file:///project/${path.split("/").map(encodeSegment).join("/")}`;
 
 /** The project path a Code panel model's URI names, or null for any other URI (the engine's declarations, packages). */
 export function codeFilePath(uri: { readonly scheme: string; readonly path: string } | null | undefined): string | null {

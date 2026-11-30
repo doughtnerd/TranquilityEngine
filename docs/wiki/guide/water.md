@@ -24,7 +24,7 @@ The grid is a square of `size` units centred on the node, in the node's XZ plane
 | --- | --- |
 | `size` | Side of the square, in the node's units. |
 | `resolution` | Vertices per side (2–1024, default 128). Tiers whose shader level is "low" draw half. Short waves need enough vertices: at least four per wavelength looks right. |
-| `waves` | Up to 8 waves. Each has `direction` (degrees around Y, 0 = +X, 90 = +Z), `wavelength` (crest to crest), `steepness` (0 flat to 1 sharp) and `speed` (0 uses the natural deep-water speed √(g·L/2π)). Edited as a list in the Inspector. |
+| `waves` | Up to 8 waves. Each has `direction` (degrees around Y, 0 = +X, 90 = +Z), `wavelength` (crest to crest), `steepness` (0 flat to 1 sharp) and `speed` (0 uses the natural deep-water speed √(g·L/2π); a negative speed runs the wave backward). Edited as a list in the Inspector. |
 | `waveScale` | Multiplies every wave's height (and its sideways motion). Raise it for a storm. |
 | `deepColor`, `shallowColor` | Looking straight down and in troughs you see the deep colour; at grazing angles and on crests, the shallow one. |
 | `foamColor`, `foamAmount` | Foam forms where the surface is squeezed together, which is where crests fold. 0 is none; 1 foams readily. |

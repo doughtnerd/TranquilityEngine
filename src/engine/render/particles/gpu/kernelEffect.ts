@@ -277,10 +277,9 @@ export class KernelEffect {
     s.active = true;
   }
 
-  /** `ParticleSystem.emit`: spread over the systems that spawn on their own. */
+  /** `ParticleSystem.emit`: `count` more from every system that spawns on their own (sub-emitters aside; ADR 0611). */
   emit(count: number): void {
-    const own = this.systems.filter((s) => !s.parent);
-    for (const s of own) s.extra += Math.ceil(count / Math.max(1, own.length));
+    for (const s of this.systems) if (!s.parent) s.extra += count;
   }
 
   /** Live particles: exact where the executor counts them (JavaScript, WebGPU a frame or two late), else estimated. */

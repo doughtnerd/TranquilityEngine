@@ -42,12 +42,12 @@ export type ProbeQualityName = "off" | "low" | "medium" | "high";
 export const PROBE_QUALITIES: readonly ProbeQualityName[] = ["off", "low", "medium", "high"];
 
 /**
- * Particle budget (ADR 0057): low/medium/high multiply every ParticleSystem's emission rate and
- * max particles by `PARTICLE_SCALE`.
+ * Particle budget (ADR 0057): low/medium/high multiply every ParticleSystem's emission rates and
+ * bursts by `PARTICLE_SCALE`. Each emitter's particle limit stays as authored (ADR 0251, 0611).
  */
 export type ParticleQuality = "low" | "medium" | "high";
 export const PARTICLE_QUALITIES: readonly ParticleQuality[] = ["low", "medium", "high"];
-/** The factor emission and max particles are multiplied by for each particle quality. */
+/** The factor emission rates and bursts are multiplied by for each particle quality. */
 export const PARTICLE_SCALE: Record<ParticleQuality, number> = { low: 0.25, medium: 0.5, high: 1 };
 
 /** 2D lighting quality (ADR 0399, 0413): what `LIGHTS_2D_QUALITY` sets for each. */
@@ -113,7 +113,7 @@ export interface QualityTier {
   depthOfField: boolean;
   /** Reflection probe capture resolution (ADR 0054): "off" ignores probes; low/medium/high capture 128/256/512 px per face. */
   reflectionProbes: ProbeQualityName;
-  /** Particle budget (ADR 0057): scales every ParticleSystem's emission and max particles by `PARTICLE_SCALE`. */
+  /** Particle budget (ADR 0057): scales every ParticleSystem's emission rates and bursts by `PARTICLE_SCALE` (not its particle limit). */
   particles: ParticleQuality;
   /** 2D lighting quality (ADR 0399): light texture scale, shadowed lights, soft shadows, normal maps, layer batches (`LIGHTS_2D_QUALITY`). */
   lights2D: Lights2DQuality;

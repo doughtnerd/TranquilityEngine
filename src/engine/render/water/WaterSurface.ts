@@ -42,7 +42,7 @@ export class WaterSurface extends Component {
   @field(Number) size = 100;
   /** Vertices per side (2–1024). Quality tiers with the "low" shader level use half. */
   @field(Number) resolution = 128;
-  /** Up to 8 waves: `direction` (degrees, 0 = +X), `wavelength`, `steepness` 0–1, `speed` (0: deep-water speed). */
+  /** Up to 8 waves: `direction` (degrees, 0 = +X), `wavelength`, `steepness` 0–1, `speed` (0: deep-water speed; negative: backward). */
   @field([PlainObject]) waves: WaterWave[] = WATER_PRESET.map((w) => ({ ...w }));
   /** Multiplies every wave's amplitude; raise it at runtime for a storm. */
   @field(Number) waveScale = 1;

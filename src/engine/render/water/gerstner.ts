@@ -25,7 +25,7 @@ export interface WaterWave {
   wavelength: number;
   /** 0 (flat) to 1 (sharp crests that just fold). The amplitude is `steepness × wavelength / 2π`. */
   steepness: number;
-  /** Units per second; 0 uses the deep-water speed √(g·L/2π). */
+  /** Units per second; 0 uses the deep-water speed √(g·L/2π), and a negative speed runs the wave backward. */
   speed: number;
 }
 
@@ -43,7 +43,7 @@ export function cleanWaves(waves: readonly Partial<WaterWave>[] | null | undefin
     direction: num(w?.direction, 0),
     wavelength: Math.max(num(w?.wavelength, 10), 1e-3),
     steepness: Math.min(Math.max(num(w?.steepness, 0.2), 0), 1),
-    speed: Math.max(num(w?.speed, 0), 0),
+    speed: num(w?.speed, 0),
   }));
 }
 
@@ -70,7 +70,7 @@ export function packWaves(waves: readonly WaterWave[], waveScale: number, time: 
   for (let i = 0; i < n; i++) {
     const w = waves[i];
     const k = TAU / Math.max(w.wavelength, 1e-3);
-    const speed = w.speed > 0 ? w.speed : deepWaterSpeed(w.wavelength);
+    const speed = w.speed !== 0 ? w.speed : deepWaterSpeed(w.wavelength);
     const a = (scale * Math.min(Math.max(w.steepness, 0), 1)) / k;
     const rad = (w.direction * Math.PI) / 180;
     // Phase = k·c·t, wrapped to [0, 2π) in doubles.

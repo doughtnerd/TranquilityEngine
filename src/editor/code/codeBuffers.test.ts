@@ -1,11 +1,17 @@
 // The Code panel's buffers (ADR 0308), through their own interface, without Monaco: tabs, unsaved text, moves,
 // deletes, the unsaved list the discard guard reads, and the buffer as a file owner for project-wide edits.
 import { beforeEach, describe, expect, it } from "vitest";
+import type { Uri } from "monaco-editor";
 import { layout, resetLayout } from "../layout/store";
 import { instancesOf } from "../layout/model";
 import { joinPath, openFolderProject, type EditorProject } from "../projects";
 import { currentProject } from "../state";
 import { MemoryFileSystem, ROOT, useBuiltinPanels, useCoreAssetKinds } from "../testing";
+
+// Monaco's own URI class (the one its models and the TypeScript worker name files by), from its DOM-free base module,
+// which ships no declarations of its own.
+const MONACO_URI = "monaco-editor/base/common/uri.js";
+const { URI } = (await import(/* @vite-ignore */ MONACO_URI)) as { URI: typeof Uri };
 import {
   activeScript,
   bufferText,
@@ -85,6 +91,14 @@ describe("which files the buffers hold", () => {
     expect(codeFilePath({ scheme: "file", path: "/node_modules/myco/index.d.ts" })).toBeNull();
     expect(codeFilePath({ scheme: "inmemory", path: "/project/a.ts" })).toBeNull();
     expect(codeFilePath(null)).toBeNull();
+  });
+
+  it("escape #, ?, % and spaces in file names, so the model's URI names that file and reads back as it (ADR 0611)", () => {
+    for (const path of ["scripts/a#1.ts", "scripts/what?.ts", "scripts/100%.ts", "scripts/my file (2).ts", "scripts/naïve!.ts"]) {
+      const uri = URI.parse(codeFileUri(path));
+      expect(codeFilePath(uri)).toBe(path);
+      expect(uri.toString()).toBe(codeFileUri(path)); // the same string Monaco and the TypeScript worker use
+    }
   });
 });
 
