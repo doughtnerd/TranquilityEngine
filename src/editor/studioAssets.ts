@@ -6,7 +6,6 @@ import { AUDIO_EXTENSIONS } from "../engine/audio/audioFiles";
 /** The Studio's screens (ADR 0349): Author (Samples, Playlists), Mix (Mixer, Spatial), Run (Take, Profiler). */
 export type StudioScreen = "samples" | "playlists" | "mixer" | "spatial" | "take" | "profiler";
 
-export const STUDIO_SCREENS: readonly StudioScreen[] = ["samples", "playlists", "mixer", "spatial", "take", "profiler"];
 
 /** A kind of file the Studio opens: matched by a suffix of its (lower-cased) name, or by its whole project path. */
 interface StudioFile {
@@ -87,18 +86,4 @@ export function studioHash(request: StudioOpenRequest): string {
   if (!screen) return "";
   const asset = request.asset ? `/${request.asset.split("/").map(encodeURIComponent).join("/")}` : "";
   return `#/${screen}${asset}`;
-}
-
-/** The screen and asset a hash route names (`#/<screen>/<asset path>`), the inverse of `studioHash`; null fields for what it doesn't name. */
-export function parseStudioHash(hash: string): { screen: StudioScreen | null; asset: string | null } {
-  const parts = hash.replace(/^#?\/?/, "").split("/").filter((p) => p !== "");
-  const screen = (STUDIO_SCREENS as readonly string[]).includes(parts[0] ?? "") ? (parts[0] as StudioScreen) : null;
-  if (!screen) return { screen: null, asset: null };
-  let asset: string | null = null;
-  try {
-    asset = parts.length > 1 ? parts.slice(1).map(decodeURIComponent).join("/") : null;
-  } catch {
-    asset = null; // a malformed escape: the screen alone
-  }
-  return { screen, asset };
 }
