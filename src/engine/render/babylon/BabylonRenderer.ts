@@ -74,7 +74,9 @@ import { FOG_SPEC, FogFeature } from "./fog";
 import { unknownLayerMessage } from "../sortOrder";
 import { createEngine } from "./createEngine";
 import { DrawCounter } from "./drawCounter";
-import { PipelineReadiness } from "./pipelineReadiness";
+import { PipelineReadiness, type LightingReadiness } from "./pipelineReadiness";
+import type { ReadinessReport } from "../RenderSurface";
+import { liveWarmContent } from "../liveWarmContent";
 import type { WarmContent } from "../../scene/warmUp";
 import { BabylonCameras } from "./cameraRig";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
@@ -242,20 +244,52 @@ export class BabylonRenderer {
           probeVariants: (base) => this.probes.warmHits().map((hit) => this.materials.probeCopy(base, hit)),
           levelsApplied: () => ViewVisibility.applies(this.owner),
           describe: (m) => this.features.describe(m),
+          lighting: () => this.lightingReadiness(),
         });
   }
 
-  // --- Warm-up (ADR 0080) -----------------------------------------------------------------------
+  // --- Warm-up (ADR 0080) and readiness (ADR 0547) ----------------------------------------------
 
   /**
    * Draw `meshes` once, hidden, in every pass the frame puts them in, so their pipelines exist before
    * they're shown. Resolves when they've drawn, or at once while no frames are being drawn (a World's
    * first scene, loaded before the engine starts): they're drawn over the first frames instead.
+   * `onProgress` gets its units done and in all (ADR 0547's shaders phase).
    */
-  warmUp(set: WarmContent): Promise<void> {
+  warmUp(set: WarmContent, onProgress?: (done: number, total: number) => void): Promise<void> {
     // Each feature builds its own warm items (ADR 0130); a lazy one that hasn't loaded is loaded first (ADR 0154).
     const { items, later } = this.features.warm(set, () => !this.disposed);
-    return this.readiness?.warm([...set.meshes, ...items], later) ?? Promise.resolve(); // a thumbnail renderer draws nothing hidden
+    return this.readiness?.warm([...set.meshes, ...items], later, onProgress) ?? Promise.resolve(); // a thumbnail renderer draws nothing hidden
+  }
+
+  /** ADR 0547 §1: after a load's swap, ready once the warm-up, lighting and a clean frame are done (`RenderSurface.loadReadiness`). */
+  loadReadiness(world: World, report: ReadinessReport, deadlineAt: number): Promise<void> {
+    return this.readiness?.ready({ what: `World "${world.name}"'s scene load`, deadlineAt, report, lighting: true, hidden: () => world._surfaceHidden }) ?? Promise.resolve();
+  }
+
+  /** ADR 0547/0548: after activation's `start()` calls, warm what they made and wait for a clean frame (`RenderSurface.activationReadiness`). */
+  activationReadiness(world: World, deadlineAt: number): Promise<void> {
+    const readiness = this.readiness;
+    if (!readiness || this.disposed) return Promise.resolve();
+    const content = liveWarmContent(world);
+    const { items, later } = this.features.warm(content, () => !this.disposed);
+    void readiness.warmUnwarmed([...content.meshes, ...items], later);
+    return readiness.ready({ what: `World "${world.name}"'s activation`, deadlineAt, lighting: false, hidden: () => world._surfaceHidden });
+  }
+
+  /** ADR 0547's lighting phase, as of the last sync: probe captures and readbacks, the environment map, the features' settling. */
+  private lightingReadiness(): LightingReadiness {
+    const p = this.probes.readiness();
+    const waiting: string[] = [];
+    let done = Math.min(p.captured, p.probes);
+    const total = p.probes + p.readingBack + 2;
+    if (p.captured < p.probes) waiting.push(`${p.probes - p.captured} reflection probe capture(s)`);
+    if (p.readingBack) waiting.push(`${p.readingBack} probe diffuse light readback(s)`);
+    if (this.lighting.settled()) done++;
+    else waiting.push(`the environment map "${this.lighting.state().environment}"`);
+    if (this.features.settled()) done++;
+    else waiting.push("render features to settle (a sky's bake and its diffuse light)");
+    return { done, total, captured: this.probes.state(0).captured, waitingOn: waiting.join(", ") };
   }
 
   /** Editor play mode: log shader variants compiled after loading, naming their node and prefab (ADR 0080, 0154 `describe`). */

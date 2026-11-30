@@ -172,13 +172,22 @@ export class ProbeCapture {
     copier.copy(this.probe.cubeTexture, this.texture.renderTarget);
   }
 
-  /** Work out the diffuse light again from what was captured; the last one lights the scene until it's read back. */
-  refreshDiffuse(): void {
+  /**
+   * Work out the diffuse light again from what was captured; the last one lights the scene until it's read back.
+   * Returns the readback (asynchronous on WebGPU), or null when there's none to wait for.
+   */
+  refreshDiffuse(): Promise<void> | null {
     const internal = this.texture.getInternalTexture();
-    if (!internal?._sphericalPolynomial) return; // never asked for: worked out on first use
-    void CubeMapToSphericalPolynomialTools.ConvertCubeMapTextureToSphericalPolynomial(this.texture)?.then((p) => {
-      if (this.texture.getInternalTexture() === internal) internal._sphericalPolynomial = p;
-    });
+    if (!internal?._sphericalPolynomial) return null; // never asked for: worked out on first use
+    const read = CubeMapToSphericalPolynomialTools.ConvertCubeMapTextureToSphericalPolynomial(this.texture);
+    return read
+      ? read.then(
+          (p) => {
+            if (this.texture.getInternalTexture() === internal) internal._sphericalPolynomial = p;
+          },
+          () => undefined, // a cube disposed meanwhile (prefilterGuard.ts): nothing to wait for
+        )
+      : null;
   }
 
   /**

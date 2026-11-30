@@ -10,7 +10,9 @@ import { _startWorldServicesForScene } from "../core/worldServices";
 import { resolvedComponents } from "./resolvedScene";
 import { normalizeAssetPath } from "./assetPath";
 import { sceneNodeName } from "./scenePath";
-import type { LoadProgress, LoadProgressCallback } from "../core/loadProgress";
+import type { LoadPhase, LoadProgress, LoadProgressCallback } from "../core/loadProgress";
+import type { LoadTicket } from "../core/worldLifecycle";
+import { LOAD_DEADLINE_MS, phaseOf, type PhaseRunOptions } from "../render/phaseRun";
 
 export interface LoadSceneOptions {
   /** Keep already-loaded scene nodes instead of replacing them (ADR 0016). */
@@ -25,6 +27,76 @@ export interface LoadSceneOptions {
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const NOTHING_TO_WARM: WarmSet = { meshes: [], prefabs: [], effects: [], worldUI: false };
+
+/** A load's phases in order, and their progress weights until a recorded warm file gives their times (ADR 0547 §1). */
+const PHASES: readonly LoadPhase[] = ["assets", "shaders", "lighting", "frame"];
+const DEFAULT_WEIGHTS: Readonly<Record<LoadPhase, number>> = { assets: 0.35, shaders: 0.45, lighting: 0.15, frame: 0.05 };
+
+/** The phases' weights: the last playtest's times when there are any (`WarmSet.phases`), else the defaults. */
+function phaseWeights(times: Partial<Record<LoadPhase, number>> | undefined): Readonly<Record<LoadPhase, number>> {
+  if (!times) return DEFAULT_WEIGHTS;
+  const w: Record<LoadPhase, number> = { assets: 0, shaders: 0, lighting: 0, frame: 0 };
+  let sum = 0;
+  for (const p of PHASES) {
+    const t = times[p];
+    if (typeof t === "number" && Number.isFinite(t) && t > 0) sum += w[p] = t;
+  }
+  return sum > 0 ? w : DEFAULT_WEIGHTS;
+}
+
+/**
+ * One load's progress over its phases (ADR 0547 §1): phases only move forward (a report for a phase already over is
+ * ignored), a phase with nothing to do counts as done, and the overall fraction never goes back.
+ */
+class LoadMeter {
+  private index = 0;
+  private last: LoadProgress | null = null;
+  private readonly sum: number;
+
+  constructor(
+    private readonly weights: Readonly<Record<LoadPhase, number>>,
+    private readonly send: (detail: LoadProgress) => void,
+  ) {
+    this.sum = PHASES.reduce((s, p) => s + weights[p], 0);
+  }
+
+  report(phase: LoadPhase, done: number, total: number): void {
+    const i = PHASES.indexOf(phase);
+    if (i < this.index) return;
+    this.index = i;
+    let before = 0;
+    for (let k = 0; k < i; k++) before += this.weights[PHASES[k]];
+    const fraction = total > 0 ? Math.min(1, Math.max(0, done / total)) : 1;
+    const progress = Math.max(this.last?.progress ?? 0, Math.min(1, (before + this.weights[phase] * fraction) / this.sum));
+    const l = this.last;
+    if (l && l.phase === phase && l.done === done && l.total === total && l.progress === progress) return;
+    this.send((this.last = { progress, phase, done, total }));
+  }
+
+  /** Ready: the end of the frame phase. */
+  complete(): void {
+    this.report("frame", 1, 1);
+  }
+}
+
+/** The meter and deadline of each load whose readiness may still be asked for (`installReadiness`). */
+const loads = new WeakMap<LoadTicket, { meter: LoadMeter; deadlineAt: number }>();
+
+/**
+ * ADR 0547: a World that draws gets ready through its surface. The hooks ask the World's surface when they run, since
+ * the surface can change between loads (a view handed from one World to another); a surface that can't tell (a test
+ * surface, a renderer that failed to start) makes the World ready at once. Set once per World, unless set already.
+ */
+function installReadiness(world: World): void {
+  const life = world._lifecycle;
+  life.readiness ??= (ticket) => {
+    const surface = world.render;
+    const load = loads.get(ticket);
+    if (!surface?.loadReadiness || !load) return Promise.resolve();
+    return surface.loadReadiness(world, (phase, done, total) => load.meter.report(phase, done, total), load.deadlineAt);
+  };
+  life.activationReadiness ??= () => world.render?.activationReadiness?.(world, Date.now() + LOAD_DEADLINE_MS) ?? Promise.resolve();
+}
 
 /**
  * Loads scene files as scene nodes under the World root (ADR 0016). Acts on the current World
@@ -56,11 +128,14 @@ export class SceneManager {
     const life = world._lifecycle;
     // ADR 0548: the World's lifecycle tracks every load (a replacing load replaces the one before; unloading cancels).
     const ticket = life.beginLoad(path, options);
-    const report = (progress: number) => {
-      const detail: LoadProgress = { progress, phase: "assets", done: progress, total: 1 };
+    // ADR 0547 §1: progress over the phases up to readiness, reported to the lifecycle and the caller; ready by 15 s at most.
+    const deadlineAt = Date.now() + LOAD_DEADLINE_MS;
+    const send = (detail: LoadProgress) => {
       life.progress(ticket, detail);
-      options.onProgress?.(progress, detail);
+      options.onProgress?.(detail.progress, detail);
     };
+    let meter = new LoadMeter(DEFAULT_WEIGHTS, send);
+    if (world.render) installReadiness(world);
     let file: ReturnType<typeof loadSceneFile>;
     try {
       file = loadSceneFile(path);
@@ -71,7 +146,10 @@ export class SceneManager {
       // What the scene can show, warmed up before the swap (ADR 0080): its own content, the prefabs it
       // and the project's scripts name, and its `preload` list. Their assets load with the scene's.
       const warm = world.render ? warmSet(path) : NOTHING_TO_WARM; // headless Worlds draw nothing
-      await prepareAssets(world, [path, ...warm.prefabs], report, warm);
+      if (warm.phases) meter = new LoadMeter(phaseWeights(warm.phases), send); // the last playtest's phase times weigh the phases
+      const m = meter;
+      const phases: PhaseRunOptions = { what: `The load of "${path}"`, deadlineAt, report: (phase, done, total) => m.report(phase, done, total) };
+      await prepareAssets(world, [path, ...warm.prefabs], warm, phases);
       ticket.throwIfCancelled();
     } catch (err) {
       life.settle(ticket, err);
@@ -105,9 +183,16 @@ export class SceneManager {
       world.atFrameEnd(op); // now, with this World current (after an await, another may be), or at the end of its frame
     });
     // Ready once the renderer's readiness phases end (ADR 0547), at once without a renderer.
+    const ready = () => {
+      if (life.alive) meter.complete();
+      life.settle(ticket);
+    };
     const readiness = life.readiness;
-    if (!readiness) life.settle(ticket);
-    else readiness(ticket).then(() => life.settle(ticket), (err: unknown) => life.settle(ticket, err));
+    if (!readiness) ready();
+    else {
+      loads.set(ticket, { meter, deadlineAt });
+      readiness(ticket).then(ready, (err: unknown) => life.settle(ticket, err));
+    }
     return node;
   }
 
@@ -133,7 +218,7 @@ export class SceneManager {
     const world = World.require();
     if (!world.render) return; // headless: nothing to draw, so nothing to warm
     const warm = warmSet(null, paths);
-    await prepareAssets(world, warm.prefabs, undefined, warm);
+    await prepareAssets(world, warm.prefabs, warm);
   }
 
   /** Unload a scene node and everything in it (at the end of the frame). */
@@ -155,8 +240,12 @@ export class SceneManager {
  * Load what the scene files at `files` need before they're instantiated: images, models, material
  * textures; then warm up `warm`'s meshes (ADR 0080) once textures are in, since a
  * texture that hasn't loaded gives a material a different shader variant.
+ *
+ * For a scene load, `phases` runs them as ADR 0547's assets phase (models and textures, one unit each) and shaders
+ * phase (the warm-up's units), each with its deadlines: a phase that stops progressing for 5 s is left to finish
+ * unwatched, and the load goes on.
  */
-async function prepareAssets(world: World, files: readonly string[], onProgress: ((progress: number) => void) | undefined, warm: WarmSet): Promise<void> {
+async function prepareAssets(world: World, files: readonly string[], warm: WarmSet, phases?: PhaseRunOptions): Promise<void> {
   // A slice reference (`images/sheet.png#walk_0`, ADR 0040) preloads its image; a mesh
   // reference (`models/a.fbx#Body`, ADR 0044) its model; a material (ADR 0043) its textures.
   const all = new Set<string>();
@@ -186,10 +275,48 @@ async function prepareAssets(world: World, files: readonly string[], onProgress:
   }
   const images = [...new Set(refs.filter((p) => IMAGE.test(p)))];
   const models = [...new Set(refs.filter((p) => isModelPath(p) && Assets.has(p)))];
-  await Promise.all(models.map((m) => loadModel(m).catch((err) => console.error(`[myco] failed to load the model "${m}":`, err))));
-  if (world.render && images.length) await world.render.preloadTextures(images, onProgress);
-  if (world.render && !warmSetEmpty(warm)) await world.render.warmUp(warm);
-  onProgress?.(1);
+  const render = world.render;
+  const textures = render ? images : []; // headless Worlds load no textures
+  const loadingModels = new Set(models);
+  let texturesDone = 0;
+  let changed = () => {};
+  const work = Promise.all([
+    ...models.map((m) =>
+      loadModel(m)
+        .catch((err) => console.error(`[myco] failed to load the model "${m}":`, err))
+        .finally(() => {
+          loadingModels.delete(m);
+          changed();
+        }),
+    ),
+    render && textures.length
+      ? render.preloadTextures(textures, (p) => {
+          texturesDone = Math.round(p * textures.length);
+          changed();
+        })
+      : null,
+  ]);
+  if (!phases) await work;
+  else {
+    const waitingOn = () => {
+      const names = [...loadingModels].slice(0, 3).map((m) => `"${m}"`);
+      if (loadingModels.size > 3) names.push(`${loadingModels.size - 3} more model(s)`);
+      if (texturesDone < textures.length) names.push(`${textures.length - texturesDone} texture(s)`);
+      return names.join(", ");
+    };
+    const state = () => ({ done: models.length - loadingModels.size + texturesDone, total: models.length + textures.length, waitingOn: waitingOn() });
+    await phaseOf("assets", work, state, phases, (tick) => (changed = tick));
+  }
+  if (!render || warmSetEmpty(warm)) return;
+  let done = 0, total = 0;
+  let warmed = () => {};
+  const warming = render.warmUp(warm, (d, t) => {
+    done = d;
+    total = t;
+    warmed();
+  });
+  if (!phases) await warming;
+  else await phaseOf("shaders", warming, () => ({ done, total, waitingOn: `${Math.max(1, total - done)} warm-up draw(s) and pipeline compile(s)` }), phases, (tick) => (warmed = tick));
 }
 
 /**
