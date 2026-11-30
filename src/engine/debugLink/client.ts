@@ -461,7 +461,14 @@ export class ToolConnector {
       } else {
         const decoded = decodeEnvelope(event.data);
         if ("refused" in decoded) {
+          // As the listener and the build do: answer with an error, then close, saying why (another link version, say).
           if (a.connection.state === "open") a.connection.send("reliable", encodeEnvelope({ kind: EnvelopeKind.error, topic: "", id: 0, payload: jsonPayload({ message: decoded.refused }) }));
+          const reason = `The tool closed the debug link: ${decoded.refused}`;
+          if (a.peer) {
+            this.attempts.delete(event.connection);
+            a.peer.close(reason);
+            this.options.events?.onClose?.(a.peer);
+          } else a.fail(reason);
           continue;
         }
         this.receive(a, decoded.envelope);

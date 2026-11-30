@@ -426,4 +426,22 @@ describe("a build that connects out to a listening tool", () => {
     expect(attempt.state).toBe("refused");
     expect(attempt.refusal?.reason).toBe("role");
   });
+
+  it("a tool that can't read what a build sends (another link version) fails the attempt with why, and closes", async () => {
+    const c = clock();
+    const other = createTransport("loopback", { now: c.now });
+    undo.push(() => other.close());
+    await other.listen("future-build");
+    const tool = new ToolConnector(createTransport("loopback", { now: c.now }), { kind: "native" });
+    undo.push(() => tool.close());
+    const attempt = tool.connect("future-build");
+    tool.poll();
+    // A build of a later link version answers in its own envelope, and leaves the closing to the tool.
+    for (const e of other.poll()) if (e.kind === "data") e.connection.send("reliable", new Uint8Array([3, 11, 0, 0, 0, 0, 0, 0]));
+    tool.poll();
+    expect(attempt.state).toBe("failed");
+    expect(attempt.reason).toMatch(/debug link version 3; this one speaks 2/);
+    const seen = other.poll();
+    expect(seen.map((e) => e.kind)).toEqual(["data", "close"]); // the tool's error, then its close
+  });
 });
