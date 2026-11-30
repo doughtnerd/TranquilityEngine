@@ -49,6 +49,19 @@ describe("in a scene document", () => {
     expect(scene().stack.allStates).toHaveLength(states);
   });
 
+  it("writes no override for an instance's inherited value, but keeps one already there", () => {
+    const { stack, doc } = scene();
+    const states = stack.allStates.length;
+    // bg-a has no position override: the prefab gives [0, 3, 0].
+    expect(writeComponentField(at(["bg-a"]), "position", [0, 3, 0])).toBeNull();
+    expect(doc.overrides("bg-a").some((o) => o.field === "position")).toBe(false);
+    expect(stack.allStates).toHaveLength(states);
+    expect(stack.dirty).toBe(false);
+    // bg-b overrides it to [32, 3, 0]; writing the prefab's value keeps the override (ADR 0257).
+    expect(writeComponentField(at(["bg-b"]), "position", [0, 3, 0])).toBeNull();
+    expect(storedFieldValue(at(["bg-b"]), "position")).toEqual([0, 3, 0]);
+  });
+
   it("skips a value equal to the stored one with its keys in another order (ADR 0499)", () => {
     const body = { scene: scene(), path: ["bird"], type: "engine.RigidBody2D" };
     const { stack } = scene();
