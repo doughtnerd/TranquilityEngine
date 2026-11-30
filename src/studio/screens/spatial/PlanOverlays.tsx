@@ -7,7 +7,7 @@ import { placeNow } from "./liveMotion";
 import { labelRect, placeToolbar, unionRect, type Rect } from "./planLayout";
 import { motionNow, mutedByHand, playsSound, type PlanWords } from "./planText";
 import type { SceneHost } from "./sceneHost";
-import { boxOf, findObject, positionOf, renameObject, type SceneObject } from "./sceneEdits";
+import { boxOf, findObject, positionOf, renameObject, whyNotDelete, type SceneObject } from "./sceneEdits";
 import type { Px, Size } from "./viewTransform";
 
 export function NodeToolbar(props: { host: SceneHost; o: SceneObject; S: (p: P2) => Px; size: Size; words: PlanWords }) {
@@ -72,7 +72,7 @@ export function NodeToolbar(props: { host: SceneHost; o: SceneObject; S: (p: P2)
         </button>
       )}
       <button type="button" disabled={ro} aria-label="Rename" title="Rename (double-click)" onClick={() => host.setRenaming(id)}><Icon name="edit" size={14} /></button>
-      <button type="button" disabled={ro || (o.kind === "listener" && host.scene.listeners.length <= 1)} aria-label="Delete" title={o.kind === "listener" && host.scene.listeners.length <= 1 ? "A scene needs at least one listener" : "Delete (Del)"} class="danger" onClick={() => host.remove(id)}><Icon name="trash" size={14} /></button>
+      <button type="button" disabled={ro || whyNotDelete(host.scene, id) !== null} aria-label="Delete" title={whyNotDelete(host.scene, id) ?? "Delete (Del)"} class="danger" onClick={() => host.remove(id)}><Icon name="trash" size={14} /></button>
     </div>
   );
 }

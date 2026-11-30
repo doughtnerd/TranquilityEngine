@@ -49,6 +49,14 @@ export const selectTrack = (id: string): SeqSelection => ({ ...EMPTY_SELECTION, 
 export const selectLoop = (sel: SeqSelection, id: string): SeqSelection => ({ ...EMPTY_SELECTION, focus: "loop", loop: id, track: sel.track });
 export const selectMarker = (sel: SeqSelection, id: string): SeqSelection => ({ ...EMPTY_SELECTION, focus: "marker", marker: id, track: sel.track });
 
+/**
+ * The selected points' keys on lane `automation` of `owner`, else none. Lane ids are unique per owner only (a clip's
+ * "a1" and its track's "a1"), so the owner is compared too.
+ */
+export function laneKeys(sel: SeqSelection, owner: AutomationOwner, automation: string): readonly number[] {
+  return sel.points && sel.points.automation === automation && deepEqual(sel.points.owner, owner) ? sel.points.keys : [];
+}
+
 /** Points of a lane: alone selects, Shift adds or removes. */
 export function clickPoint(sel: SeqSelection, owner: AutomationOwner, automation: string, key: number, mod: Modifiers = {}): SeqSelection {
   const same = sel.points && sel.points.automation === automation && deepEqual(sel.points.owner, owner);

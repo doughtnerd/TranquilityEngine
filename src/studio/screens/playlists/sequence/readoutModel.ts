@@ -5,6 +5,7 @@
 // transport's estimate. Pure.
 import type { PlaybackRules, SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { clipPlan, clipToSource, loopBand } from "./clipGeometry";
+import { bindingHolds, loopHolds } from "./loopActivity";
 import { clipLength, type SourceOf } from "./sequenceModel";
 import { loopName } from "./timelineOverlays";
 
@@ -35,13 +36,11 @@ export interface Readout {
   readonly tracks: readonly ReadoutTrack[];
 }
 
-const holds = (op: ">" | "<", v: number, threshold: number) => (op === ">" ? v > threshold : v < threshold);
-
 export function sequenceReadout(s: SequenceSettings, sourceOf: SourceOf, t: number, length: number, plays: PlaybackRules["plays"], st: ReadoutState): Readout {
   let run: string | null = null;
   if (st.playing) {
     const here = s.loops.find((l) => (l.start === l.end ? Math.abs(t - l.start) < 1e-3 : t >= l.start && t < l.end));
-    const active = here && (here.active === "always" || (here.active === "held" && !st.released) || (here.active === "parameter" && !!here.binding && holds(here.binding.op, st.values[here.binding.parameter] ?? 0, here.binding.value)));
+    const active = here && loopHolds(here, st);
     if (here && active) run = here.start === here.end ? `Holding at ${loopName(s, here.id)}` : `Looping ${loopName(s, here.id)}`;
     else if (t >= length - 1e-9) run = plays === "untilStopped" ? "Sequence end · until stopped" : "Sequence end · voices still playing";
   }
@@ -95,7 +94,7 @@ export function sequenceReadout(s: SequenceSettings, sourceOf: SourceOf, t: numb
     let tone: ReadoutTone = "text";
     const b = plan.loop.binding;
     if (plan.loop.active === "parameter" && b) {
-      const ok = holds(b.op, st.values[b.parameter] ?? 0, b.value);
+      const ok = bindingHolds(b, st.values);
       state += ` · ${b.parameter} ${b.op} ${b.value.toFixed(2)} ${ok ? "✓" : "✗ → leaves"}`;
       if (!ok) tone = "warning";
     } else if (plan.loop.active === "held" && st.released) {

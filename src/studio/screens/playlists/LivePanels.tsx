@@ -2,6 +2,7 @@
 // plays) and Voices (the audition's voice log with its scrub cursor), frozen while paused.
 import { docVersion } from "../../../editor/state";
 import { Panel } from "../../../editor/widgets/panel/Panel";
+import { whyNotPlayable } from "../../runtime/studioAudioHost";
 import { audioHost } from "../../shell/studioServices";
 import { playbackOpen, shownLog, shownNow, shownTime } from "./auditionView";
 import { pathTo, previewCards } from "./liveModel";
@@ -28,7 +29,7 @@ export function PlaysNowPanel() {
         empty={!body ? "Make a playlist, then press Trigger" : body.type !== "sequence" && body.entries.length === 0 ? "Add entries, then press Trigger" : undefined}
         transition={change && auditioning.value ? { playlist: change.playlist, from: change.from, to: change.to, how: changeText(change.change) } : null}
         paused={!!frozen.value}
-        blocked={state.kind === "failed" ? state.reason : state.kind === "idle" ? "The audio runtime isn't running." : undefined}
+        blocked={whyNotPlayable(state) ?? undefined}
       />
       </PlaylistHistoryScope>
     </Panel>
