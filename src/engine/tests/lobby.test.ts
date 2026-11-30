@@ -52,8 +52,8 @@ async function create(config: BootstrapConfig): Promise<Engine> {
 }
 
 /** An Engine running a lobby World that listens over WebSocket, and its URL. */
-async function lobbyHost(): Promise<{ host: Engine; url: string }> {
-  const host = await create({ ...bootstrap(), worlds: [{ name: "Lobby", tags: ["server", "lobby"], lobby: LOBBY }] });
+async function lobbyHost(lobby: Partial<LobbyOptions> = {}): Promise<{ host: Engine; url: string }> {
+  const host = await create({ ...bootstrap(), worlds: [{ name: "Lobby", tags: ["server", "lobby"], lobby: { ...LOBBY, ...lobby } }] });
   const url = await host.findWorld("Lobby")!.listen("websocket", { address: "ws://127.0.0.1:0" });
   return { host, url };
 }
@@ -291,6 +291,30 @@ describe("lobby with several players, each in a page of their own (ADR 0067, 006
     await netUntil(host, () => b.me?.host === true, "Bart hosts");
     expect(b.room!.hostSlot).toBe(1);
     expect(a.state).toBe("lobby");
+  });
+
+  it("a member leaving during the countdown starts it again", async () => {
+    const { host, url } = await lobbyHost({ startCountdown: 3 });
+    const players: (typeof Lobby)[] = [];
+    for (const name of ["Anne", "Bart", "Cleo"]) {
+      const p = await page();
+      p.connect(url, name);
+      players.push(p.Lobby);
+    }
+    const [a, b, c] = players;
+    await netUntil(host, () => [a, b, c].every((p) => p.state === "lobby"), "everyone in the lobby");
+    a.createRoom({ name: "Cove", public: false });
+    await netUntil(host, () => a.state === "room", "Anne's room");
+    b.joinRoom(a.room!.code);
+    c.joinRoom(a.room!.code);
+    await netUntil(host, () => a.room?.members.length === 3, "three members");
+    for (const p of [a, b, c]) p.setReady(true);
+    await netUntil(host, () => a.room?.state === "countdown" && a.room.countdown === 3, "the countdown");
+    await netUntil(host, () => a.room?.countdown === 2, "a second gone");
+    c.leaveRoom();
+    await netUntil(host, () => a.room?.members.length === 2, "Cleo gone");
+    expect(a.room).toMatchObject({ state: "countdown", countdown: 3 }); // from the start, for the room as it is now
+    await netUntil(host, () => a.state === "match" && b.state === "match", "the match");
   });
 
   it("players in other Engines join a lobby by URL, and their match shares the lobby's port by path", async () => {

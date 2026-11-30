@@ -277,6 +277,8 @@ export class LobbyServer {
     if (!room) return;
     const slot = room.slots.findIndex((m) => m?.client === client);
     if (slot >= 0) room.slots[slot] = null;
+    // A countdown is for the room as it was: it starts again (from its full length) for the members left.
+    if (room.state === "countdown") room.state = "waiting";
     const left = members(room);
     if (left.length === 0 && !room.match) this.rooms.delete(room.id);
     else if (room.hostSlot === slot && left.length > 0) room.hostSlot = room.slots.findIndex((m) => m !== null); // the host passes on
