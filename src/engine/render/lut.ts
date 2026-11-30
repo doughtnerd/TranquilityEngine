@@ -16,10 +16,10 @@
 export interface CubeLut {
   /** Entries per axis (2..256). */
   size: number;
-  /** size³ RGB triples, red changing fastest, normalised into 0..1 through the domain. */
+  /** size³ RGB triples, red changing fastest, over inputs 0..1 (a table with another domain is resampled onto 0..1). */
   data: Float32Array;
   title: string;
-  /** The file's DOMAIN_MIN (default 0,0,0); `data` is already normalised, kept for reference. */
+  /** The file's DOMAIN_MIN (default 0,0,0), the input range its grid spans; `data` is already resampled, kept for reference. */
   domainMin: [number, number, number];
   /** The file's DOMAIN_MAX (default 1,1,1). */
   domainMax: [number, number, number];
@@ -73,7 +73,7 @@ export function parseCubeLut(text: string, where = "LUT"): CubeLut {
   if (!size) throw new Error(`${where}: missing LUT_3D_SIZE.`);
   const expected = size * size * size;
   if (values.length !== expected * 3) throw new Error(`${where}: expected ${expected} entries for size ${size}, found ${values.length / 3}.`);
-  const data = new Float32Array(values);
+  let data: Float32Array = new Float32Array(values);
   const same = domainMin.every((v, c) => v === 0 && domainMax[c] === 1);
   if (!same) {
     for (let c = 0; c < 3; c++) {
@@ -85,11 +85,38 @@ export function parseCubeLut(text: string, where = "LUT"): CubeLut {
         break;
       }
     }
-    if (domainMin.some((v) => v !== 0) || domainMax.some((v) => v !== 1)) {
-      for (let i = 0; i < data.length; i++) data[i] = (data[i] - domainMin[i % 3]) / (domainMax[i % 3] - domainMin[i % 3]);
-    }
+    if (domainMin.some((v) => v !== 0) || domainMax.some((v) => v !== 1)) data = resampleToUnitDomain(data, size, domainMin, domainMax);
   }
   return { size, data, title, domainMin, domainMax, problems };
+}
+
+/**
+ * The table over inputs 0..1 from one over the domain `min`..`max`. The domain bounds the LUT's input (the grid spans
+ * it; inputs outside are clamped), not its output values, so each new grid point looks the original up at its place in
+ * the domain (trilinear) and keeps the value found.
+ */
+function resampleToUnitDomain(data: Float32Array, size: number, min: readonly number[], max: readonly number[]): Float32Array {
+  const out = new Float32Array(data.length);
+  const last = size - 1;
+  const cell = (p: number, c: number): [number, number, number] => {
+    const u = Math.min(1, Math.max(0, (p - min[c]!) / (max[c]! - min[c]!))) * last;
+    const i0 = Math.min(Math.floor(u), last);
+    return [i0, Math.min(i0 + 1, last), u - i0];
+  };
+  const at = (r: number, g: number, b: number, c: number) => data[(r + size * (g + size * b)) * 3 + c]!;
+  let o = 0;
+  for (let b = 0; b < size; b++)
+    for (let g = 0; g < size; g++)
+      for (let r = 0; r < size; r++) {
+        const [r0, r1, fr] = cell(r / last, 0), [g0, g1, fg] = cell(g / last, 1), [b0, b1, fb] = cell(b / last, 2);
+        for (let c = 0; c < 3; c++) {
+          const lerp = (x: number, y: number, t: number) => x + (y - x) * t;
+          const z0 = lerp(lerp(at(r0, g0, b0, c), at(r1, g0, b0, c), fr), lerp(at(r0, g1, b0, c), at(r1, g1, b0, c), fr), fg);
+          const z1 = lerp(lerp(at(r0, g0, b1, c), at(r1, g0, b1, c), fr), lerp(at(r0, g1, b1, c), at(r1, g1, b1, c), fr), fg);
+          out[o++] = lerp(z0, z1, fb);
+        }
+      }
+  return out;
 }
 
 /** The 3D table as a 2D RGBA8 strip (see the layout above); values clamped to 0..1 and rounded, alpha 255. */

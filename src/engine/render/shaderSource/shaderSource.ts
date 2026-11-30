@@ -19,7 +19,8 @@
  *   spelled for each language;
  * - braces around every `if`/`for` body, no ternaries, no multi-component swizzle writes, no implicit
  *   int/float conversions (a literal with `.` or `e` is a float, `u` a uint, else an int), no vector
- *   comparisons, scalar-vector maths only where both languages allow it (`v * s`, `v + s`; `max(v, KV3(0.0))`
+ *   comparisons, `%` on integers only (GLSL ES has no float `%`), integer division by zero as WGSL
+ *   defines it (`x / 0` is `x`, `x % 0` is 0; GLSL leaves it undefined, so don't rely on it), scalar-vector maths only where both languages allow it (`v * s`, `v + s`; `max(v, KV3(0.0))`
  *   not `max(v, 0.0)`), and parentheses around every mix of bitwise and arithmetic operators;
  * - preprocessor lines (`#ifdef`, `#if defined(…)`, `#else`, `#endif`) pass through to WGSL and GLSL
  *   (Babylon runs them) and are evaluated with `defines` in JavaScript.
@@ -135,7 +136,7 @@ function translate(src: string, dialect: ShaderDialect, options: ShaderTextOptio
     omit ? "" : dialect === "glsl" ? `uniform sampler2D ${n};\n` : `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;\n`,
   );
   s = s.replace(/\bUNI\((\w+)\)/g, (_m, n: string) => (dialect === "glsl" ? n : `uniforms.${n}`));
-  s = replaceCalls(s, "KTEX", ([n, uv]) => (dialect === "glsl" ? `texture2D(${n}, ${uv})` : `textureSampleLevel(${n}, ${n}Sampler, ${uv}, 0.0)`));
+  s = replaceCalls(s, "KTEX", ([n, uv]) => (dialect === "glsl" ? `textureLod(${n}, ${uv}, 0.0)` : `textureSampleLevel(${n}, ${n}Sampler, ${uv}, 0.0)`));
   // Array constructors: `T[N](` → `array<T, N>(` in WGSL; GLSL spells them the same as KSL.
   if (dialect === "wgsl") s = s.replace(/\b(\w+)\[(\d+)\]\(/g, (m, t: string, n: string) => (t in TYPES.wgsl ? `array<${t}, ${n}>(` : m));
   if (dialect === "glsl") {

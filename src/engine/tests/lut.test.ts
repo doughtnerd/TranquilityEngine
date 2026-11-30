@@ -35,6 +35,17 @@ describe("parseCubeLut", () => {
     expect(lut.data[3]).toBeCloseTo(0.5); // (1 - -1) / 4
   });
 
+  it("reads a custom domain as the input range, keeping the table's output values", () => {
+    // Size 3 over inputs 0..2: red out is 0, 0.9, 1 at red in 0, 1, 2 (green and blue out 0). Input red 1 (the
+    // middle of the domain) gives 0.9; input 0.5 gives 0.45 (halfway to the middle entry).
+    const rows: string[] = [];
+    for (let b = 0; b < 3; b++) for (let g = 0; g < 3; g++) for (let r = 0; r < 3; r++) rows.push(`${[0, 0.9, 1][r]} 0 0`);
+    const lut = parseCubeLut(`LUT_3D_SIZE 3\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 2 2 2\n${rows.join("\n")}\n`);
+    expect(lut.data[0]).toBeCloseTo(0); // input 0
+    expect(lut.data[3]).toBeCloseTo(0.45); // input 0.5
+    expect(lut.data[6]).toBeCloseTo(0.9); // input 1
+  });
+
   it("rejects 1D LUTs, missing size, wrong counts and bad numbers", () => {
     expect(() => parseCubeLut("LUT_1D_SIZE 4\n0 0 0\n", "a.cube")).toThrow(/a\.cube: 1D LUTs/);
     expect(() => parseCubeLut("0 0 0\n", "a.cube")).toThrow(/a\.cube: missing LUT_3D_SIZE/);
