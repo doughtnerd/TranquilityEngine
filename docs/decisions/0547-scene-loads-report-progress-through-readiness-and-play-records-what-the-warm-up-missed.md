@@ -176,8 +176,13 @@ today.
     World's `readiness` and `activationReadiness` hooks the first time a World with a surface loads. They ask the World's
     surface when they run (`RenderSurface.loadReadiness`, `activationReadiness`), since a view can move to another World
     between loads. A surface without them (a test surface, a renderer that failed to start) is ready at once.
-  - **The deadlines cover every phase,** the assets and shaders phases before the swap too: a model or texture that stops
-    loading for 5 s is left to finish unwatched and the scene swaps in without it.
+  - **The assets phase has no deadline.** A load waits for every model and texture before its swap, as loads always did;
+    a slow download must not swap a scene in without its assets. The 15 s deadline counts from the end of the assets
+    phase and covers the shaders phase before the swap and everything after it.
+  - **A paused World is ready at the swap.** It draws no frames, so its lighting and frame phases could only end by their
+    deadline; what it didn't compile compiles when it's next drawn.
+  - **A match whose arena load fails** (before its swap, so it's never held) makes the lobby client set `Lobby.error`
+    and unload the match World, instead of leaving the loading panel up.
   - **The shaders phase can go on after the swap.** A warm-up started while no frames are drawn (a game's first scene)
     resolves at once, so readiness first waits for the warm-up to drain, still as the shaders phase.
   - **Lighting units:** each live probe's capture, each capture's diffuse light readback in flight, the environment map

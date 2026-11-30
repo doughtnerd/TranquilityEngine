@@ -62,6 +62,8 @@ interface MatchWorld {
   bringing: boolean;
   /** It has the screen. */
   shown: boolean;
+  /** Its scene load has begun (`loading` seen), so a later playing, not-loading, not-ready World means it failed. */
+  loadBegan: boolean;
   /** Its load's last progress, for `matchLoading` between reports. */
   progress: LoadProgress | null;
   unwatch: (() => void) | null;
@@ -357,7 +359,7 @@ class LobbyClient {
       this.error = `Couldn't create the match client World from template "${m.clientTemplate}": ${(err as Error).message}`;
       return;
     }
-    const match: MatchWorld = { handle, id: m.matchId, wasOpen: false, bringing: false, shown: false, progress: null, unwatch: null };
+    const match: MatchWorld = { handle, id: m.matchId, wasOpen: false, bringing: false, shown: false, loadBegan: false, progress: null, unwatch: null };
     this.match = match;
     const view = engine._viewStates().find((s) => s.name === name);
     // No other World had the main view, so it took it at creation: it's on screen already, nothing to hide behind.
@@ -381,6 +383,14 @@ class LobbyClient {
   /** The match World's lifecycle moved (at the end of its frame): bring it in once its scene is held, show it once it plays. */
   private matchChanged(engine: WorldOwner, match: MatchWorld, change: WorldChange): void {
     if (this.match !== match || !match.handle.alive) return;
+    if (change.loading) match.loadBegan = true;
+    else if (match.loadBegan && !change.ready && change.state === "playing" && !match.bringing && !match.shown) {
+      // Its scene load failed before it swapped in (it never got held): nothing to show, so say so instead of loading forever.
+      this.error = `The match couldn't load its arena; see the console.`;
+      console.warn(`[myco] ${this.error}`);
+      this.leaveMatchWorld();
+      return;
+    }
     if (change.state === "held" && !match.bringing) {
       match.bringing = true;
       void this.bringIn(match);

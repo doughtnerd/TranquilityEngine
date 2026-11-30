@@ -116,6 +116,8 @@ interface ServerMatch {
   loading: boolean;
   /** Connections whose client said `ClientReady`. */
   ready: Set<number>;
+  /** Slots of human players that have had a connection: one that has none now left, and isn't waited for. */
+  connected: Set<number>;
   /** Seconds since the match World's first frame, for `READY_WAIT_SECONDS`. */
   waited: number;
   /** Connections told the arena and the names. */
@@ -133,7 +135,8 @@ setMatchStartGate((world) => {
   const st = serverMatches.get(world);
   if (!st) return false;
   if (st.waited >= READY_WAIT_SECONDS) return true;
-  return match.players.every((p) => p.bot || (p.connectionId > 0 && st.ready.has(p.connectionId)));
+  // A player not connected yet is waited for; one who connected and left isn't.
+  return match.players.every((p) => p.bot || (p.connectionId > 0 ? st.ready.has(p.connectionId) : st.connected.has(p.slot)));
 });
 
 /**
@@ -150,8 +153,9 @@ defineSystem({
     const match = Match.current;
     if (!match || match.ended) return;
     let st = serverMatches.get(ctx.world);
-    if (!st) serverMatches.set(ctx.world, (st = { loading: false, told: new Set(), names: "", ready: new Set(), waited: 0 }));
+    if (!st) serverMatches.set(ctx.world, (st = { loading: false, told: new Set(), names: "", ready: new Set(), connected: new Set(), waited: 0 }));
     st.waited += ctx.dt;
+    for (const p of match.players) if (!p.bot && p.connectionId > 0) st.connected.add(p.slot);
     for (const m of ClientReady.read()) {
       const c = m.connection.getData(Connection) as { id: number } | null;
       if (c) st.ready.add(c.id);

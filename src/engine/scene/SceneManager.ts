@@ -95,6 +95,9 @@ function installReadiness(world: World): void {
     const surface = world.render;
     const load = loads.get(ticket);
     if (!surface?.loadReadiness || !load) return Promise.resolve();
+    // A paused World draws no frames, so its readiness phases could only end by their deadline: it's ready at the swap,
+    // and what it didn't compile compiles when it's next drawn.
+    if (life.state === "paused") return Promise.resolve();
     // `?? resolve`: a surface stand-in may answer nothing; that's "ready".
     return surface.loadReadiness(world, (phase, done, total) => load.meter.report(phase, done, total), load.deadlineAt) ?? Promise.resolve();
   };
@@ -132,7 +135,9 @@ export class SceneManager {
     // ADR 0548: the World's lifecycle tracks every load (a replacing load replaces the one before; unloading cancels).
     const ticket = life.beginLoad(path, options);
     // ADR 0547 §1: progress over the phases up to readiness, reported to the lifecycle and the caller; ready by 15 s at most.
-    const deadlineAt = Date.now() + LOAD_DEADLINE_MS;
+    // Until the assets are in there's no deadline (a slow download must not swap the scene in without them); from then on
+    // the load is ready within LOAD_DEADLINE_MS (`prepareAssets` gives the time).
+    let deadlineAt = Date.now() + LOAD_DEADLINE_MS;
     const send = (detail: LoadProgress) => {
       life.progress(ticket, detail);
       options.onProgress?.(detail.progress, detail);
@@ -152,7 +157,7 @@ export class SceneManager {
       if (warm.phases) meter = new LoadMeter(phaseWeights(warm.phases), send); // the last playtest's phase times weigh the phases
       const m = meter;
       const phases: PhaseRunOptions = { what: `The load of "${path}"`, deadlineAt, report: (phase, done, total) => m.report(phase, done, total) };
-      await prepareAssets(world, [path, ...warm.prefabs], warm, phases);
+      deadlineAt = await prepareAssets(world, [path, ...warm.prefabs], warm, phases);
       ticket.throwIfCancelled();
     } catch (err) {
       life.settle(ticket, err);
@@ -248,7 +253,7 @@ export class SceneManager {
  * phase (the warm-up's units), each with its deadlines: a phase that stops progressing for 5 s is left to finish
  * unwatched, and the load goes on.
  */
-async function prepareAssets(world: World, files: readonly string[], warm: WarmSet, phases?: PhaseRunOptions): Promise<void> {
+async function prepareAssets(world: World, files: readonly string[], warm: WarmSet, phases?: PhaseRunOptions): Promise<number> {
   // A slice reference (`images/sheet.png#walk_0`, ADR 0040) preloads its image; a mesh
   // reference (`models/a.fbx#Body`, ADR 0044) its model; a material (ADR 0043) its textures.
   const all = new Set<string>();
@@ -308,9 +313,13 @@ async function prepareAssets(world: World, files: readonly string[], warm: WarmS
       return names.join(", ");
     };
     const state = () => ({ done: models.length - loadingModels.size + texturesDone, total: models.length + textures.length, waitingOn: waitingOn() });
-    await phaseOf("assets", work, state, phases, (tick) => (changed = tick));
+    // The assets phase waits for every asset, as loads always did: no stall or overall deadline cuts it.
+    await phaseOf("assets", work, state, { ...phases, deadlineAt: Infinity, stall: false }, (tick) => (changed = tick));
   }
-  if (!render || warmSetEmpty(warm)) return;
+  // From here the load is ready within LOAD_DEADLINE_MS, whatever its shaders, lighting and frame phases do.
+  const deadlineAt = Date.now() + LOAD_DEADLINE_MS;
+  if (phases) phases = { ...phases, deadlineAt };
+  if (!render || warmSetEmpty(warm)) return deadlineAt;
   let done = 0, total = 0;
   let warmed = () => {};
   const warming = render.warmUp(warm, (d, t) => {
@@ -320,6 +329,7 @@ async function prepareAssets(world: World, files: readonly string[], warm: WarmS
   });
   if (!phases) await warming;
   else await phaseOf("shaders", warming, () => ({ done, total, waitingOn: `${Math.max(1, total - done)} warm-up draw(s) and pipeline compile(s)` }), phases, (tick) => (warmed = tick));
+  return deadlineAt;
 }
 
 /**

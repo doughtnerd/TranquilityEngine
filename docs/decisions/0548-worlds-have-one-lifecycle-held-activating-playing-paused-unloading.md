@@ -260,8 +260,12 @@ debugger must not change what it observes.
   `audioFadeMs` is a gain ramp to silence with the pause stamped where it ends. Playlist instances of a gated World
   pause (their timers wait), so playlists don't advance. On the Babylon fallback, Worlds without a host share take a
   World key of their own (counted down from 255) so their voices can be gated.
-- **Play-on-awake also waits while a World is paused, or while a holding load instantiates** (`holdPending`: the scene
-  is instantiated before the swap enters `held`), and starts when the World plays.
+- **Play-on-awake also waits while a World is paused, or while a holding load instantiates** (`holdingLoad`: a holding
+  load in flight that hasn't swapped yet; the scene is instantiated before the swap enters `held`), and starts when the
+  World plays. `start: "held"` alone doesn't make it wait, so sources enabled before the first load play.
+- **A World paused with `audioFadeMs` stays audible for its fade,** even once its view has gone (the lobby hands the view
+  over before pausing the menu), so the fade is heard; its voices then pause.
+- **`unload()` counts only alive Worlds** for the last-World rule, so two unloads at once can't strand one.
 - **The network pump is a lifecycle observer, not a frame hook.** `net/session.ts` registers one: its `idleFrame`
   sends, polls, answers and sends pings, times out and updates `time.network` without advancing the tick.
   `net/replication/systems.ts` registers a second, run after it, that has held and activating client Worlds read

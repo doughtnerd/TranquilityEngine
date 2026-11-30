@@ -40,6 +40,8 @@ export interface PhaseRunOptions {
   readonly deadlineAt: number;
   /** Each change of a phase's units, as it begins and as it progresses. */
   readonly report?: (phase: LoadPhase, done: number, total: number) => void;
+  /** False: a phase without progress for PHASE_STALL_MS isn't cut (a scene's assets, which must all be in). Default true. */
+  readonly stall?: boolean;
 }
 
 /** @internal A run through phases with deadlines (ADR 0547 §1). Call `tick()` once to start it. */
@@ -89,7 +91,7 @@ export class PhaseRun {
         this.finish();
         return;
       }
-      if (now - this.progressAt >= PHASE_STALL_MS) {
+      if (this.options.stall !== false && now - this.progressAt >= PHASE_STALL_MS) {
         console.warn(`[myco] ${what}: the ${step.phase} phase made no progress for ${PHASE_STALL_MS / 1000} s, waiting on ${s.waitingOn || "it"}; it counts as done.`);
         this.next(now);
         continue;
@@ -102,7 +104,8 @@ export class PhaseRun {
     }
     // Look again when the next deadline falls due, even if no frame is drawn meanwhile.
     if (this.timer !== null) clearTimeout(this.timer);
-    const due = Math.min(this.progressAt + PHASE_STALL_MS, deadlineAt);
+    const due = Math.min(this.options.stall !== false ? this.progressAt + PHASE_STALL_MS : Infinity, deadlineAt);
+    if (!Number.isFinite(due)) return; // nothing falls due: the work's own progress ticks it
     this.timer = setTimeout(() => {
       this.timer = null;
       this.tick();

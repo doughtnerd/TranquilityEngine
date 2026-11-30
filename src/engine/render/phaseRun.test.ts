@@ -58,6 +58,23 @@ describe("PhaseRun (ADR 0547 §1)", () => {
     expect(run.done).toBe(true);
   });
 
+  it("doesn't cut a phase that may not stall (a scene's assets), nor end it with no deadline", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const assets = { done: 0, total: 1, complete: false };
+    const run = new PhaseRun([step("assets", assets)], { what: "test", deadlineAt: Infinity, stall: false });
+    let finished = false;
+    void run.finished.then(() => (finished = true));
+    run.tick();
+    await vi.advanceTimersByTimeAsync(PHASE_STALL_MS * 10);
+    expect(finished).toBe(false); // a slow download is waited for
+    expect(warn).not.toHaveBeenCalled();
+    assets.done = 1;
+    assets.complete = true;
+    run.tick();
+    await Promise.resolve();
+    expect(finished).toBe(true);
+  });
+
   it("restarts a phase's stall clock when it progresses", () => {
     const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
     const s = { done: 0, total: 10, complete: false };

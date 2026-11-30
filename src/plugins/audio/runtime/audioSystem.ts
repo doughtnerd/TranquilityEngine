@@ -24,7 +24,7 @@ import { AudioSource, worldKeyOf } from "./AudioSource";
 import { audioBackend, hasAudioBackend, isPendingCoreBackend } from "./backend";
 import { playlistHost } from "./playlists/host";
 import { AUDIO, type AudioWorldService } from "./core/service";
-import { startWaiting, worldHeard } from "./worldLifecycleAudio";
+import { fadingOut, startWaiting, worldHeard } from "./worldLifecycleAudio";
 
 /** Worlds whose audio system already asked for the core's World service. */
 const askedCore = new WeakSet<World>();
@@ -62,7 +62,9 @@ function reportView(world: World): void {
 let reportTo: WorldAudibleSink | null = null;
 const reportOne = (key: number, owner: object): void => {
   // ADR 0548: heard is playing with a visible surface (or audio-only); a gated World's voices are paused by its gate.
-  reportTo?.setWorldAudible(key, worldHeard(owner as World));
+  // A World paused with a fade (the lobby's menu at a match's hand-over, ADR 0547) stays audible for its gate's ramp, even
+  // once its view has gone: its voices then pause, so the fade is heard instead of a cut.
+  reportTo?.setWorldAudible(key, worldHeard(owner as World) || fadingOut(owner as World));
   liveKeys.add(key);
 };
 /** The keys the host lists this frame (reused, so nothing allocates). */

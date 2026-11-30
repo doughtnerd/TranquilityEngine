@@ -224,6 +224,18 @@ describe("World lifecycle (ADR 0548)", () => {
     engine.dispose();
   });
 
+  it("two unloads at once never take the Engine's last World: the second is refused before it changes anything", async () => {
+    const engine = await engineWith({ name: "Match" });
+    const main = engine.findWorld("Main")!, match = engine.findWorld("Match")!;
+    const unloading = match.unload();
+    expect(() => main.unload()).toThrow(/last World/);
+    expect(main.alive).toBe(true);
+    expect(main.state).toBe("playing");
+    await unloading;
+    expect(engine.findWorld("Match")).toBeNull();
+    engine.dispose();
+  });
+
   it("tells onChange listeners after each change, waits for them before a change they ask for, and unsubscribes", async () => {
     const engine = await engineWith({ name: "Match" });
     const match = engine.findWorld("Match")!;

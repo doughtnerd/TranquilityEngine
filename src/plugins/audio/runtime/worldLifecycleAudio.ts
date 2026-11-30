@@ -35,6 +35,12 @@ export function worldHeard(world: World | null): boolean {
   return (!!world.render && world._surfaceHidden !== true) || world._audioOnly === true;
 }
 
+/** Whether `world` was paused with an audio fade (`pause({ audioFadeMs })`): its voices ramp out, heard, before they pause. */
+export function fadingOut(world: World): boolean {
+  const life = (world as Partial<Pick<World, "_lifecycle">>)._lifecycle;
+  return !!life && life.state === "paused" && (life.audioFadeMs ?? 0) > 0;
+}
+
 /** The gate's ramp for `world` now: the `audioFadeMs` its last `pause()` asked for, else the short ramp. */
 export function gateRampSeconds(world: World): number {
   const life = (world as Partial<Pick<World, "_lifecycle">>)._lifecycle;
@@ -85,7 +91,9 @@ export function awakeIn(world: World | null): "now" | "wait" | "never" {
   if (!world) return "now";
   const life = (world as Partial<Pick<World, "_lifecycle">>)._lifecycle;
   const state = life?.state ?? "playing";
-  if (state === "playing") return life?.holdPending ? "wait" : "now";
+  // A holding load instantiates its scene while the World still plays, and enters held at its swap: its content waits.
+  // Only a load in flight counts, not `start: "held"` alone, so sources enabled before (or after a failed load) play.
+  if (state === "playing") return life?.holdingLoad ? "wait" : "now";
   return isGatedState(state) ? "wait" : "never";
 }
 

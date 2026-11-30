@@ -190,7 +190,8 @@ export class WorldHandleImpl implements WorldHandle {
     if (this.#unloading) return this.#unloading;
     if (!this.alive) return Promise.resolve();
     const world = this.#world;
-    if (this.#owner.worlds().length <= 1) throw new Error(`Can't unload World "${world.name}": it's the Engine's last World. Dispose the Engine instead.`);
+    // Worlds already unloading don't count: two unloads at once mustn't take the Engine's last World.
+    if (this.#owner.worlds().filter((h) => h.alive).length <= 1) throw new Error(`Can't unload World "${world.name}": it's the Engine's last World. Dispose the Engine instead.`);
     world._lifecycle.unload(); // alive is false from here; its loads and waits end
     this.#unloading = (async () => {
       await _releaseWorldServices(world); // the audio's fade, on the audio thread

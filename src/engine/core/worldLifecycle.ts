@@ -172,6 +172,11 @@ export class WorldLifecycle {
     for (const t of this.inflight) if (t.hold && !t.swapped) return true;
     return false;
   }
+  /** A holding load is in flight and hasn't swapped yet: what it instantiates enters `held` with it. */
+  get holdingLoad(): boolean {
+    for (const t of this.inflight) if (t.hold && !t.swapped) return true;
+    return false;
+  }
   get loadProgress(): LoadProgress | null {
     return this.inflight.size > 0 ? this.progressValue : null;
   }

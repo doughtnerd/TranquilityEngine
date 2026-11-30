@@ -525,4 +525,17 @@ describe("a match World loads behind the screen it will replace (ADR 0547)", () 
     expect(view("Menu")).toMatchObject({ mainView: true, takesInput: true, viewHanded: false });
     expect(errors).toEqual([]);
   });
+
+  it("a match whose arena fails to load says so and goes, instead of loading forever", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { engine, a, menu, client, view } = await startMatch();
+    await expect(client.load("scenes/no-such-arena.scene.json")).rejects.toThrow();
+    await stepUntil([engine], () => engine.findWorld(client.name) === null, "the match World gone");
+    expect(a.error).toMatch(/couldn't load its arena/);
+    expect(a.matchWorld).toBeNull();
+    expect(a.matchLoading).toBeNull();
+    expect(menu.state).toBe("playing");
+    expect(view("Menu")).toMatchObject({ mainView: true, viewHanded: false });
+  });
 });
