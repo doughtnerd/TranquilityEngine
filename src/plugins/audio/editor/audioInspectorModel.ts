@@ -207,9 +207,3 @@ export const zoneReverbLine = (zone: Pick<AudioReverbZone, "ir" | "preset">): st
 /** The AudioSource fields an ambisonic clip ignores (§1.2): the Inspector greys them. */
 export const AMBISONIC_IGNORED_FIELDS: readonly string[] = ["spatial", "minDistance", "maxDistance", "rolloff", "occlusion", "dopplerLevel"];
 
-/** `AudioSource.reverbSendCurve` as the curve editor holds it (finite keys, sorted); the default when it isn't a curve. */
-export function sendCurveOf(value: unknown): [number, number][] {
-  if (!Array.isArray(value)) return [[0, 1], [1, 0.5]];
-  const keys = value.filter((k): k is [number, number] => Array.isArray(k) && Number.isFinite(k[0]) && Number.isFinite(k[1])).map((k) => [k[0], k[1]] as [number, number]);
-  return keys.length === 0 ? [[0, 1], [1, 0.5]] : keys.sort((a, b) => a[0] - b[0]);
-}

@@ -4,11 +4,13 @@
 // 3D the sorting layer and order.
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { isGradient, whiteGradient, type Gradient } from "../../../engine/core/gradient";
-import { CurveField, GradientField, editor, sectionField, useFieldDrag, type InspectorSectionProps } from "../../../editor/sdk";
-import { widthCurveKeys } from "./widthCurve";
+import { CurveField, GradientField, editor, sectionField, storedCurve, useFieldDrag, type InspectorSectionProps } from "../../../editor/sdk";
 import "./lines.css";
 
 /** The fields each mode ignores. */
+/** A missing or empty width curve is a flat 1. */
+const FLAT_WIDTH: [number, number][] = [[0, 1], [1, 1]];
+
 const IGNORED: Record<"2d" | "3d", readonly string[]> = {
   "2d": ["material", "alignment", "castShadows", "receiveShadows"],
   "3d": ["sortingLayer", "orderInLayer"],
@@ -40,7 +42,7 @@ export function RibbonSection({ scene, paths, info }: InspectorSectionProps) {
   }, [mode]);
 
   const place = { scene, path: paths[0]!, type: info.type, index: info.index };
-  const curve = widthCurveKeys(sectionField(info, "widthCurve"));
+  const curve = storedCurve(sectionField(info, "widthCurve"), FLAT_WIDTH);
   const top = Math.max(1, ...curve.map((k) => k[1])) * 1.25;
   const stored = sectionField(info, "colorGradient");
   const gradient: Gradient = isGradient(stored) ? stored : whiteGradient();

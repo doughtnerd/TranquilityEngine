@@ -16,7 +16,7 @@ import { occluderTool } from "./AudioOccluderGizmo";
 import { componentWireframes, viewportTools } from "../../../editor/contributions";
 import { colliderWireframes } from "../../physics/editor/colliderGizmo";
 import type { EditorOverlay } from "../../../engine/editor";
-import { AMBISONIC_IGNORED_FIELDS, analyzeOccluder, blendColor, describeCost, materialTint, occluderCost, physics3dAvailable, sendCurveOf, zoneCostLine, zoneNotices, zoneReverbLine } from "./audioInspectorModel";
+import { AMBISONIC_IGNORED_FIELDS, analyzeOccluder, blendColor, describeCost, materialTint, occluderCost, physics3dAvailable, zoneCostLine, zoneNotices, zoneReverbLine } from "./audioInspectorModel";
 import { projectAudio } from "./projectAudio";
 
 const OCC = "engine.AudioOccluder";
@@ -253,12 +253,6 @@ describe("audio inspector sections", () => {
       for (const f of AMBISONIC_IGNORED_FIELDS) expect(names).toContain(f);
       expect(AMBISONIC_IGNORED_FIELDS).not.toContain("reverbSend");
       expect(AMBISONIC_IGNORED_FIELDS).not.toContain("ambisonicYaw");
-    });
-
-    it("reads the send curve as sorted [x, y] keys, the default when it isn't a curve", () => {
-      expect(sendCurveOf(undefined)).toEqual([[0, 1], [1, 0.5]]);
-      expect(sendCurveOf([])).toEqual([[0, 1], [1, 0.5]]);
-      expect(sendCurveOf([[1, 0], [0, 2, "smooth"], ["x", 1]])).toEqual([[0, 2], [1, 0]]);
     });
   });
 });

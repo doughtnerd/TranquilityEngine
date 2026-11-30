@@ -47,6 +47,8 @@ export { openCurveEditorDialog, type OpenCurveEditor } from "../widgets/curves/o
 export type { CurveEditorKind, CurveEditorResult, CurveEditorSpec, CurveInput, CurveLane, KeyShape } from "../widgets/curves/curveEditorModel";
 export type { WaveformFn as CurveWaveform } from "../widgets/curves/CurvePlot";
 export { CurveField, CurvePreview, type CurveFieldProps } from "../widgets/curves/CurveField";
+// ADR 0611: a stored curve field read whole (shapes and handles kept), so a card's graph edit writes every key back.
+export { storedCurve } from "../widgets/curves/storedCurve";
 export { addKey as addCurveKey, moveKey as moveCurveKey, removeKey as removeCurveKey, setKeyInterp as setCurveKeyInterp, type Key as CurveEditKey } from "../widgets/curves/keyList";
 // ADR 0373: the dope sheet's grid (ruler, rows of keys, box select) and the key-list edits of several keys at once, shared
 // by the curve editor's dope sheet and the Animation window.
