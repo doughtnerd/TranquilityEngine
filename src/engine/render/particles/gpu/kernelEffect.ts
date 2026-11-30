@@ -108,6 +108,8 @@ export class KernelEffect {
   private readonly rnd: () => number;
   private time = 0;
   private lastOverrides: unknown = null;
+  /** Each system's own seed (by emitter), else the effect's. */
+  private readonly seeds: readonly (number | null)[];
 
   constructor(
     kernels: readonly KernelSystem[],
@@ -116,6 +118,7 @@ export class KernelEffect {
     options: KernelEffectOptions = {},
   ) {
     this.rnd = options.random ?? Math.random;
+    this.seeds = options.seeds ?? [];
     const best = host.executors[0] ?? "js";
     const byIndex = new Map<number, SystemRun>();
     for (const k of kernels) {
@@ -132,9 +135,9 @@ export class KernelEffect {
         active: true,
         frame: 0,
         extra: 0,
-        // 24 bits: the seed travels as a float uniform.
-        seed: ((options.seeds?.[k.emitter] ?? options.seed ?? 0) & 0xffffff) || Math.floor(this.rnd() * 16777215) + 1,
+        seed: 0,
       };
+      sr.seed = this.kernelSeed(k, options.seed ?? 0);
       bakeLuts(k, sr.lut, null);
       byIndex.set(kernels.indexOf(k), sr);
       this.systems.push(sr);
@@ -145,6 +148,17 @@ export class KernelEffect {
     }
     // Parents step before their children.
     this.systems.sort((a, b) => depth(a) - depth(b));
+  }
+
+  /**
+   * A system's kernel seed (the per-particle randoms hash it with the spawn number): its own seed, else the effect's
+   * `seed`, folded to 24 bits (it travels as a float uniform); unseeded (0) draws a new one from the effect's random.
+   */
+  private kernelSeed(k: KernelSystem, seed: number): number {
+    const own = this.seeds[k.emitter] ?? seed;
+    const n = Number.isFinite(own) ? Math.trunc(own) : 0;
+    if (n === 0) return Math.floor(this.rnd() * 16777215) + 1;
+    return n & 0xffffff || 0xffffff; // a seed whose low 24 bits are 0 stays seeded
   }
 
   /** The run of the system with emitter index `emitter`. */
@@ -190,11 +204,8 @@ export class KernelEffect {
   private stepOne(s: SystemRun, dt: number, world: ArrayLike<number>, inv: number[], scale: number, tint: readonly number[], ctx: EvalContext, depth: KernelDepth | null): void {
     const u = s.uniforms;
     const k = s.kernel;
-    const sp = s.parent
-      ? { start: 0, count: 0, frac: 0, before: 0 }
-      : s.active
-        ? s.spawner.advance(dt, [world[12], world[13], world[14]], scale, this.rnd, s.extra)
-        : { start: 0, count: 0, frac: 0, before: 0 };
+    // A stopped system's spawner is done, so it adds only what `emit` asked for (Emit works on a stopped effect).
+    const sp = s.parent ? { start: 0, count: 0, frac: 0, before: 0 } : s.spawner.advance(dt, [world[12], world[13], world[14]], scale, this.rnd, s.extra);
     s.extra = 0;
     s.frame = (s.frame + 1) % 16777216;
     u.set([this.time, dt, ctx.playTime, sp.frac], U.time * 4);
@@ -228,9 +239,14 @@ export class KernelEffect {
     s.lutDirty = false;
   }
 
-  restart(): void {
+  /**
+   * Play from the start with every particle cleared. `seed` (the effect's, default 0): a seeded system repeats exactly;
+   * an unseeded one draws a new kernel seed, so it doesn't replay the last play's particles.
+   */
+  restart(seed = 0): void {
     this.time = 0;
     for (const s of this.systems) {
+      s.seed = this.kernelSeed(s.kernel, seed);
       s.spawner.restart(true);
       s.run.clear();
       s.active = true;

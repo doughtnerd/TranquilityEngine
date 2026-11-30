@@ -336,6 +336,8 @@ function addInstance(
   uv: readonly number[],
   angles: readonly number[],
 ): void {
+  // A flat box (a size or scale of 0, a zero rotation) has no inverse for the shader to project through: nothing to draw.
+  if (!Mat4.invert(inv, 0, m, 0)) return;
   const key = `${look.material}|${look.texture}|${look.blend}|${order}`;
   let inst = map.get(key);
   if (!inst) map.set(key, (inst = { look, order, count: 0, matrices: [], colors: [], uvs: [], angles: [] }));

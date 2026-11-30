@@ -482,7 +482,7 @@ export class EffectPlayer {
   restart(): void {
     this.random = randomForSeed(this.seed);
     const kfx = this._kfx;
-    kfx?.restart();
+    kfx?.restart(this.seed);
     for (const s of kfx?.systems ?? []) if (!s.parent && !(this.program.autoStart[s.kernel.emitter] ?? true)) kfx!.endEmit(s.kernel.emitter);
     this.route({ start: [], stop: this.program.onPlay.stop });
     this.time = 0;
