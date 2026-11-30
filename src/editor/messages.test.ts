@@ -19,6 +19,8 @@ describe("error statuses", () => {
     expect(errorStatus("Couldn't save scenes/main.scene.json", err)).toEqual({ kind: "error", text: "Couldn't save scenes/main.scene.json: disk full", detail: err.stack });
     expect(errorStatus(null, "plain text")).toEqual({ kind: "error", text: "plain text" });
     expect(describeError({ code: 7 })).toEqual({ message: '{"code":7}' });
+    expect(describeError(undefined)).toEqual({ message: "undefined" }); // a bare `Promise.reject()`: JSON has no text for it
+    expect(describeError(() => 1).message).toBe("() => 1");
   });
 });
 
