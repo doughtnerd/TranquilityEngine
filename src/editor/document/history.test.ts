@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AddNode, CommandStack, ReparentNode, SceneDocument, SetField, WriteFiles, applyFilePatch, applyPatch, changesBetween, diffFiles, diffText, hashFile, type SceneFile } from "./index";
+import { AddNode, CommandStack, RemoveNode, RenameNode, ReparentNode, SceneDocument, SetField, WriteFiles, applyFilePatch, applyPatch, changesBetween, diffFiles, diffText, hashFile, type Command, type SceneFile } from "./index";
 
 const file = (): SceneFile => ({
   format: "myco.scene@1",
@@ -113,6 +113,56 @@ describe("history tree (ADR 0027)", () => {
     expect(stack.allStates).toHaveLength(2);
     stack.undo();
     expect(JSON.stringify(doc.toJSON())).toBe(before);
+  });
+
+  it("records nothing for a command that throws, and puts back what it did first, even across a later undo", () => {
+    const doc = new SceneDocument(file());
+    const stack = new CommandStack(doc);
+    const events: string[] = [];
+    stack.subscribe((e) => events.push(e.reason));
+    stack.execute(new RenameNode("a", "A1"));
+    const halfDone: Command = {
+      label: "Half done",
+      apply(d) {
+        d.node("b").name = "B?";
+        throw new Error("refused");
+      },
+    };
+    expect(() => stack.execute(halfDone)).toThrow("refused");
+    expect(doc.node("b").name).toBe("B");
+    expect(() => stack.execute(new ReparentNode("b", "c"))).toThrow(/descendant/);
+    stack.undo();
+    stack.execute(new RenameNode("c", "C1")); // recorded from the undone state, not the failed command's snapshot
+    stack.undo();
+    expect(doc.toJSON()).toEqual(new SceneDocument(file()).toJSON());
+    expect(stack.allStates).toHaveLength(3);
+    expect(events).toEqual(["execute", "undo", "execute", "undo"]);
+  });
+
+  it('undoes edits of nodes whose ids mean something on plain objects ("__proto__")', () => {
+    const doc = new SceneDocument({ format: "myco.scene@1", nodes: [{ id: "__proto__", name: "P" }, { id: "constructor", name: "C" }] });
+    const stack = new CommandStack(doc);
+    stack.execute(new RenameNode("__proto__", "Q"));
+    stack.execute(new RemoveNode("constructor"));
+    expect(stack.undo() && stack.undo()).toBe(true);
+    expect(doc.nodes.map((n) => [n.id, n.name])).toEqual([["__proto__", "P"], ["constructor", "C"]]);
+    const loaded = new CommandStack(new SceneDocument(doc.toJSON()));
+    expect(loaded.load(JSON.parse(JSON.stringify(stack.toFile("s.scene.json"))))).not.toBeNull();
+    expect(loaded.redo()).toBe(true);
+    expect(loaded.doc.node("__proto__").name).toBe("Q");
+  });
+
+  it("offers no undo or redo label while a group is open, as it offers no undo or redo", () => {
+    const doc = new SceneDocument(file());
+    const stack = new CommandStack(doc);
+    setX(stack, 1);
+    setX(stack, 2);
+    stack.undo();
+    expect(stack.redoLabel).toBe("Set position");
+    stack.beginGroup("Drag");
+    expect([stack.canUndo, stack.canRedo, stack.undoLabel, stack.redoLabel]).toEqual([false, false, null, null]);
+    stack.endGroup();
+    expect(stack.redoLabel).toBe("Set position");
   });
 
   it("tracks the saved state through branches", () => {
@@ -314,6 +364,14 @@ describe("text files in the history (ADR 0077)", () => {
     expect(diffText("abcXdef", "abcYYdef")).toEqual({ start: 3, before: "X", after: "YY" });
     expect(diffText("aaa", "aaaa")).toEqual({ start: 3, before: "", after: "a" });
     expect(diffText("same", "same")).toEqual({ start: 4, before: "", after: "" });
+  });
+
+  it("keeps characters written as surrogate pairs whole in the stretch", () => {
+    expect(diffText("x😀y", "x😁y")).toEqual({ start: 1, before: "😀", after: "😁" });
+    expect(diffText("a😀", "b😀")).toEqual({ start: 0, before: "a", after: "b" });
+    expect(diffText("😀😁", "😀😂")).toEqual({ start: 2, before: "😁", after: "😂" });
+    const d = diffText("é😀\r\nz", "é😁\r\nz");
+    expect(applyFilePatch("é😀\r\nz", { path: "t", ...d }, "redo")).toBe("é😁\r\nz");
   });
 
   it("refuses a patch whose stretch lies past the end of the text, even an insertion", () => {

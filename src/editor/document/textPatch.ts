@@ -15,13 +15,19 @@ export interface FilePatch {
   removed?: true;
 }
 
+const isHigh = (c: number) => c >= 0xd800 && c <= 0xdbff;
+const isLow = (c: number) => c >= 0xdc00 && c <= 0xdfff;
+
 /** The change from `a` to `b` as one replaced stretch: common prefix and suffix left out. */
 export function diffText(a: string, b: string): { start: number; before: string; after: string } {
   let p = 0;
   const max = Math.min(a.length, b.length);
   while (p < max && a.charCodeAt(p) === b.charCodeAt(p)) p++;
+  // Never split a character written as a surrogate pair (emoji and the like): the stretch keeps whole characters.
+  if (p > 0 && isHigh(a.charCodeAt(p - 1))) p--;
   let q = 0;
   while (q < max - p && a.charCodeAt(a.length - 1 - q) === b.charCodeAt(b.length - 1 - q)) q++;
+  if (q > 0 && isLow(a.charCodeAt(a.length - q))) q--;
   return { start: p, before: a.slice(p, a.length - q), after: b.slice(p, b.length - q) };
 }
 

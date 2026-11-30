@@ -72,8 +72,17 @@ export class CommandStack {
     const writes = command.files;
     if (writes?.length && !this.files) throw new Error("This document can't write files.");
     this.stepBefore ??= this.doc.toJSON();
-    const changes = command.apply(this.doc);
-    if (writes?.length) this.writeFiles(writes);
+    let changes: Change[];
+    try {
+      changes = command.apply(this.doc);
+      if (writes?.length) this.writeFiles(writes);
+    } catch (error) {
+      // Outside a group the failed command is no step: put back what it did before throwing and forget the
+      // snapshot, or the next step would be recorded from it (after an undo, from the wrong state). Inside a
+      // group its edits stay part of the group, which `cancelGroup` can take back.
+      if (this.groupDepth === 0) this.abandonStep();
+      throw error;
+    }
     this.emit({ reason: "execute", label: command.label, changes });
     if (this.groupDepth === 0) this.commit(command.label);
   }
@@ -112,6 +121,15 @@ export class CommandStack {
     if (changes.length) this.doc._replace(before!);
     this.emit({ reason: "cancel", label: this.groupLabel, changes });
     return true;
+  }
+
+  /** Drop the step being recorded, putting the document and the files it wrote back as they were when it began. */
+  private abandonStep(): void {
+    const before = this.stepBefore, filesBefore = this.filesBefore;
+    this.stepBefore = null;
+    this.filesBefore = null;
+    if (filesBefore && this.files) for (const [path, was] of filesBefore) was === null ? this.files.remove(path) : this.files.write(path, was);
+    if (before && diffFiles(this.doc.toJSON(), before)) this.doc._replace(before);
   }
 
   private writeFiles(writes: readonly FileWrite[]): void {
@@ -195,8 +213,9 @@ export class CommandStack {
     return this.inGroup ? null : this.tree.labelOf("undo");
   }
 
+  /** Label of the step `redo()` would make, or null. */
   get redoLabel(): string | null {
-    return this.tree.labelOf("redo");
+    return this.inGroup ? null : this.tree.labelOf("redo");
   }
 
   /** Go back to the parent state. Returns false if there's nothing to undo (or a group is open). */
