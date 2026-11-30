@@ -87,6 +87,8 @@ export function takeInstances(take: Take): TakeInstance[] {
     release: number | null;
     /** Ended by its STOP (not by played out, nor by its id being reused). */
     stopped?: boolean;
+    /** Its start as keyframes list it: negative for one alive before the take began (its span starts at 0). */
+    listed: number;
     options: TakePlayOptions;
     parameters: Record<string, number>;
   }
@@ -100,15 +102,15 @@ export function takeInstances(take: Take): TakeInstance[] {
     out.push(x);
     live.set(o.instance, x);
   };
-  if (first) for (const k of first.instances) if (k.started <= first.t) open({ instance: k.instance, path: k.path, emitter: k.emitter, start: Math.max(0, k.started), options: {}, parameters: { ...k.parameters } });
+  if (first) for (const k of first.instances) if (k.started <= first.t) open({ instance: k.instance, path: k.path, emitter: k.emitter, start: Math.max(0, k.started), listed: k.started, options: {}, parameters: { ...k.parameters } });
   for (const q of take.requests) {
     if (q.kind === "play") {
       const prev = live.get(q.instance);
-      if (prev && prev.end === null && prev.path === q.path && Math.abs(prev.start - q.t) < 1e-6) {
+      if (prev && prev.end === null && prev.path === q.path && Math.abs(prev.listed - q.t) < 1e-6) {
         prev.options = q.options; // the keyframe's instance is this PLAY's
         continue;
       }
-      open({ instance: q.instance, path: q.path, emitter: q.emitter, start: q.t, options: q.options, parameters: { ...q.options.parameters } });
+      open({ instance: q.instance, path: q.path, emitter: q.emitter, start: q.t, listed: q.t, options: q.options, parameters: { ...q.options.parameters } });
     } else if (q.kind === "stop") {
       const l = live.get(q.instance);
       if (l && l.end === null) (l.end = q.t), (l.stopped = true);
@@ -122,10 +124,10 @@ export function takeInstances(take: Take): TakeInstance[] {
   // it: the recorder lists every instance still playing each second. One that every later keyframe lists ran to the end.
   for (const x of out) {
     if (x.stopped) continue;
-    const gone = take.keyframes.find((k) => k.t > x.start + 1e-6 && k.instances.length < TAKE_MAX_KEYFRAME_INSTANCES && !k.instances.some((i) => i.instance === x.instance && Math.abs(i.started - x.start) < 1e-6));
+    const gone = take.keyframes.find((k) => k.t > x.start + 1e-6 && k.instances.length < TAKE_MAX_KEYFRAME_INSTANCES && !k.instances.some((i) => i.instance === x.instance && Math.abs(i.started - x.listed) < 1e-6));
     if (gone && (x.end === null || gone.t < x.end)) x.end = gone.t;
   }
-  return out.sort((a, b) => a.start - b.start || a.instance - b.instance);
+  return out.sort((a, b) => a.start - b.start || a.instance - b.instance).map(({ stopped: _s, listed: _l, ...x }) => x);
 }
 
 /** "audio/events/engine.playlist.json" → "events / engine": the folder it is in and its name, as a designer reads it. */
