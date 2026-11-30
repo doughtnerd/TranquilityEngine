@@ -4,6 +4,7 @@
 // and VCAs; every reference inside `audio.json` follows) and deleting with a plan of what goes, applied in the same
 // edit. Pure: every edit returns `{ next } | { refused }` (ADR 0307) over an `AudioProject` and never mutates it.
 import { MIX_LIMITS, newBus } from "../../../engine/audio/project/format";
+import { projectLoopRefusal } from "../../../engine/audio/project/sendLoops";
 import type { AudioProject, Bus, MixAutomation, Return, Snapshot, Vca } from "../../../engine/audio/project/types";
 import { MAX_BUSES } from "../../../engine/audio/settings";
 import { uniqueName } from "../../../engine/core/uniqueName";
@@ -110,7 +111,7 @@ export function routingRows(p: Pick<AudioProject, "buses">, collapsed: ReadonlyS
 }
 
 /** Why `bus` can't be re-routed under `parent`, or null when it can (the prototype's three refusals, plus Master). */
-export function whyNotReroute(p: Pick<AudioProject, "buses">, bus: string, parent: string): string | null {
+export function whyNotReroute(p: Pick<AudioProject, "buses" | "returns">, bus: string, parent: string): string | null {
   const b = busOf(p, bus);
   if (!b) return `there's no bus "${bus}"`;
   if (b.parent === null) return "Master can't be re-routed";
@@ -118,7 +119,7 @@ export function whyNotReroute(p: Pick<AudioProject, "buses">, bus: string, paren
   if (parent === bus) return `${bus} can't feed itself`;
   if (descendantsOf(p, bus).includes(parent)) return `${parent} is under ${bus}`;
   if (b.parent === parent) return `${bus} already feeds ${parent}`;
-  return null;
+  return projectLoopRefusal({ buses: p.buses.map((x) => (x === b ? { ...x, parent } : x)), returns: p.returns });
 }
 
 const withBus = (p: AudioProject, name: string, change: (b: Bus) => Bus): AudioProject => ({ ...p, buses: p.buses.map((b) => (b.name === name ? change(b) : b)) });
@@ -171,7 +172,9 @@ export function setVcaMembers(p: AudioProject, vca: string, members: readonly st
 export function setReturnOutput(p: AudioProject, ret: string, output: string): EditResult<AudioProject> {
   if (!returnOf(p, ret)) return { refused: `there's no return "${ret}"` };
   if (!busOf(p, output)) return { refused: `"${output}" isn't a bus` };
-  return { next: { ...p, returns: p.returns.map((r) => (r.name === ret ? { ...r, output } : r)) } };
+  const next = { ...p, returns: p.returns.map((r) => (r.name === ret ? { ...r, output } : r)) };
+  const loop = projectLoopRefusal(next);
+  return loop ? { refused: loop } : { next };
 }
 
 // --- references inside audio.json -------------------------------------------------------------------------------------

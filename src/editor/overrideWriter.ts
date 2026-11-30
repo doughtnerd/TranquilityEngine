@@ -140,7 +140,7 @@ function without(list: readonly OverrideEntry[], target: readonly string[], p: O
 }
 
 /** `list` with `p` at `target` set to `value`: in the last override that sets it (the one the fold applies last), taken out of any earlier one, or in a new override. */
-function withValue(list: readonly OverrideEntry[], target: readonly string[], p: OverrideProperty, value: unknown): OverrideEntry[] {
+export function withOverrideValue(list: readonly OverrideEntry[], target: readonly string[], p: OverrideProperty, value: unknown): OverrideEntry[] {
   const last = lastSetting(list, target, p);
   if (last < 0) return [...list.map((o) => structuredClone(o)), overrideFor(target, p, value)];
   return list.flatMap((o, i) => {
@@ -269,7 +269,7 @@ function changesOf(path: NodePath, p: OverrideProperty): Change[] | undefined {
  * The command that sets `p` of the node at `path` to `value`, or with `value` undefined reverts it
  * (removes the override; on a document node, the entry's key where that means something). Inside an
  * instance a value equal to what the prefab gives is written as a revert, so no override repeats the
- * prefab (a field keeps its override, ADR 0257). Null when nothing would change, or `p` can't be
+ * prefab (a field keeps an override it has, ADR 0257, but gets none for that value). Null when nothing would change, or `p` can't be
  * written there (a component a script added, an order on a plain node).
  */
 export function writeProperty(doc: SceneDocument, path: NodePath, p: OverrideProperty, value: unknown, label = defaultLabel(p, value)): Command | null {
@@ -289,8 +289,12 @@ export function writeProperty(doc: SceneDocument, path: NodePath, p: OverridePro
     o.addComponent = { type, ...(enabled === false ? { enabled } : {}), ...(worlds !== undefined ? { worlds: [...worlds] } : {}), ...rest };
   } else {
     const revert = value === undefined || (p.kind !== "field" && deepEqual(value, inheritedValue(doc, path, p)));
-    if (!revert && p.kind === "field") return new SetField(id, p.type, p.field, value, { index: p.index, target });
-    next = revert ? without(list, target, p) : withValue(list, target, p, value);
+    if (!revert && p.kind === "field") {
+      // A field keeps an override it has (ADR 0257); with none, writing what the prefab gives changes nothing.
+      if (lastSetting(list, target, p) < 0 && deepEqual(value, inheritedValue(doc, path, p))) return null;
+      return new SetField(id, p.type, p.field, value, { index: p.index, target });
+    }
+    next = revert ? without(list, target, p) : withOverrideValue(list, target, p, value);
   }
   if (deepEqual(next, list)) return null;
   return new SetOverrides(id, label, next, changesOf(path, p));

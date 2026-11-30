@@ -27,20 +27,20 @@ const str = (s: string) => [...uleb(s.length), ...[...s].map((c) => c.charCodeAt
  * - `run(n)`: counts to n in a loop (9n + 8 instructions);
  * - `spin`: `loop br 0 end`, forever;
  * - `rec(n)`: recursion n deep, no loop.
- * `memory`: "own" (exported, 1 page), "none", "imported", "shared".
+ * `memory`: "own" (exported, 1 page), "empty" (exported, 0 pages), "none", "imported", "shared".
  */
-function testModule(memory: "own" | "none" | "imported" | "shared" = "own"): Uint8Array<ArrayBuffer> {
+function testModule(memory: "own" | "empty" | "none" | "imported" | "shared" = "own"): Uint8Array<ArrayBuffer> {
   const run = [0x01, 0x01, 0x7f, 0x02, 0x40, 0x03, 0x40, 0x20, 0x01, 0x20, 0x00, 0x4f, 0x0d, 0x01, 0x20, 0x01, 0x41, 0x01, 0x6a, 0x21, 0x01, 0x0c, 0x00, 0x0b, 0x0b, 0x20, 0x01, 0x0b];
   const spin = [0x00, 0x03, 0x40, 0x0c, 0x00, 0x0b, 0x00, 0x0b];
   const rec = [0x00, 0x20, 0x00, 0x45, 0x04, 0x7f, 0x41, 0x00, 0x05, 0x20, 0x00, 0x41, 0x01, 0x6b, 0x10, 0x02, 0x0b, 0x0b];
   const exports = [[...str("run"), 0x00, 0], [...str("spin"), 0x00, 1], [...str("rec"), 0x00, 2]];
-  if (memory === "own" || memory === "shared") exports.push([...str("memory"), 0x02, 0]);
+  if (memory === "own" || memory === "empty" || memory === "shared") exports.push([...str("memory"), 0x02, 0]);
   return Uint8Array.from([
     0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
     ...section(1, [1, 0x60, 1, 0x7f, 1, 0x7f]),
     ...(memory === "imported" ? section(2, [1, ...str("env"), ...str("mem"), 0x02, 0x00, 1]) : []),
     ...section(3, [3, 0, 0, 0]),
-    ...(memory === "own" ? section(5, [1, 0x00, 1]) : memory === "shared" ? section(5, [1, 0x03, 1, 1]) : []),
+    ...(memory === "own" ? section(5, [1, 0x00, 1]) : memory === "empty" ? section(5, [1, 0x00, 0]) : memory === "shared" ? section(5, [1, 0x03, 1, 1]) : []),
     ...section(7, [exports.length, ...exports.flat()]),
     ...section(10, [3, ...uleb(run.length), ...run, ...uleb(spin.length), ...spin, ...uleb(rec.length), ...rec]),
   ]);
@@ -142,6 +142,9 @@ describe("fuel mode", () => {
     expect(() => meter(testModule("none"), { mode: "fuel" })).toThrow(/needs a memory/);
     expect(() => meter(testModule("imported"), { mode: "fuel" })).toThrow(/own memory/);
     expect(() => meter(testModule("shared"), { mode: "fuel" })).toThrow(/shared memory/);
+    // ADR 0610: with no page at byte 0 every fuelled call traps, fuel or not; refused with the reason instead.
+    expect(() => meter(testModule("empty"), { mode: "fuel" })).toThrow(/at least one page/);
+    expect(meter(testModule("empty")).stats.functions).toBe(3); // count mode loads nothing
   });
 });
 

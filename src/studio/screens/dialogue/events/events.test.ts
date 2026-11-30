@@ -32,6 +32,14 @@ describe("coverage", () => {
     expect(eventCoverage(wide, ctx, [], all).gaps).toEqual(["* · Q"]);
   });
 
+  it("walks an argument whose global parameter is gone as * only, as the decision matches it", () => {
+    // `mood` names no global labelled parameter: only `*` paths match it (the walk used to stop there and report nothing).
+    const e = parseDialogue({ format: "myco.dialogue@1", events: [{ name: "e", arguments: [{ name: "a", labels: ["X", "Y"] }, { parameter: "mood" }], paths: [{ path: ["X", "Calm"], lines: [{ key: "k" }] }, { path: ["Y", "*"], lines: [{ key: "j" }] }] }] }).dialogue.events[0];
+    const c = eventCoverage(e, ctx, ["fr"], (key) => key === "k");
+    expect(c.gaps).toEqual(["X · *"]);
+    expect(c.languages.fr).toEqual(["Y · *"]);
+  });
+
   it("lists, per language, combinations whose candidate lines are all missing in it", () => {
     const frHas = new Set(["intro_01"]);
     const c = eventCoverage(spotted(), ctx, ["fr", "en"], (key, code) => code === "en" || frHas.has(key));

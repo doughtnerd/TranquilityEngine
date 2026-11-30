@@ -13,6 +13,7 @@
  */
 import type { Curve, CurveKey } from "../../../../engine/core/curve";
 import { generatorParamIndex, generatorSpec, generatorWireValues } from "../../../../engine/audio/generators/catalogue";
+import { generatorSeconds, generatorValuesEndless } from "../../../../engine/audio/generators/duration";
 import { resolveGenerator } from "../../../../engine/audio/generators/resolve";
 import type { Draw } from "../../../../engine/core/random";
 import type { GeneratorBody, GeneratorKind } from "../../../../engine/audio/generators/types";
@@ -22,9 +23,6 @@ import type { GeneratorSource } from "../backend";
 import { generatorTarget } from "../core/commandWriter";
 import { warnOnce } from "../core/handle";
 import type { GenCurve } from "./liveNode";
-
-/** sfxr's control rate: its envelope counts ticks of 1/44,100 s (`audio_dsp::gen::blip::SFXR_RATE`). */
-const SFXR_RATE = 44_100;
 
 /** One trigger's generator: what the request carries and how the voice ends. */
 export interface GeneratorPlan {
@@ -49,32 +47,8 @@ export function resolveGeneratorPlay(body: GeneratorBody, draw: Draw, keyOffAfte
     const until = Math.min(q.max, Math.max(q.min, keyOffAfter));
     values[li] = r.kind === "silence" ? Math.min(values[li]!, until) : until;
   }
-  const endless = (r.kind === "oscillator" || r.kind === "synth") && li >= 0 && !(values[li]! > 0);
+  const endless = generatorValuesEndless(r.kind, values);
   return { source: { kind: r.kind, values, seed: r.seed }, endless, seconds: endless ? null : generatorSeconds(r.kind, values) };
-}
-
-/** The value of parameter `name` of `kind` in wire-order `values` (`fallback` when the kind has none). */
-function valueOf(kind: GeneratorKind, values: readonly number[], name: string, fallback = 0): number {
-  const i = generatorParamIndex(kind, name);
-  return i >= 0 ? (values[i] ?? fallback) : fallback;
-}
-
-/**
- * Seconds a generator of `kind` with wire-order `values` lasts from its start (no loop flag): a blip its sfxr envelope
- * (attack, sustain and decay of `p² × 100,000` ticks each, plus a tick a stage, at 44.1 kHz, in the core's f32), an
- * oscillator or synth its `length` plus its amp release, a silence its `length`.
- */
-export function generatorSeconds(kind: GeneratorKind, values: readonly number[]): number {
-  switch (kind) {
-    case "blip": {
-      const ticks = (p: number): number => Math.floor(Math.fround(Math.fround(p * p) * 100_000));
-      return (ticks(valueOf(kind, values, "attack")) + ticks(valueOf(kind, values, "sustain")) + ticks(valueOf(kind, values, "decay")) + 3) / SFXR_RATE;
-    }
-    case "silence":
-      return valueOf(kind, values, "length");
-    default:
-      return valueOf(kind, values, "length") + valueOf(kind, values, "release") / 1000;
-  }
 }
 
 /**

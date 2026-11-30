@@ -234,9 +234,12 @@ export function clipsFromTakes(takes: readonly ImportedTake[], settings: ModelAn
   const used = new Set<string>();
   const known = new Set(takes.map((t) => t.name));
   for (const take of Object.keys(settings.clips)) if (!known.has(take)) problems.push(`animation.clips: the model has no take named "${take}"; its clips are skipped.`);
+  const entriesOf = (take: ImportedTake) => settings.clips[take.name] ?? [defaultClipSettings(take.name)];
+  // Every name as written is reserved, so a repeat's ` 2` never takes a name another clip was given (and that clip's
+  // `#Anim/<name>` references keep naming it).
+  const written = new Set(takes.flatMap((t) => entriesOf(t).map((c) => c.name)));
   for (const take of takes) {
-    const entries = settings.clips[take.name] ?? [defaultClipSettings(take.name)];
-    for (const c of entries) {
+    for (const c of entriesOf(take)) {
       const from = Math.min(c.from, take.duration);
       let to = c.to === null ? take.duration : Math.min(c.to, take.duration);
       if (to <= from) {
@@ -246,7 +249,7 @@ export function clipsFromTakes(takes: readonly ImportedTake[], settings: ModelAn
       const start = to > from ? from : 0;
       const duration = to - start;
       let name = c.name;
-      for (let n = 2; used.has(name); n++) name = `${c.name} ${n}`;
+      if (used.has(name)) for (let n = 2; written.has(name) || used.has(name); n++) name = `${c.name} ${n}`;
       if (name !== c.name) problems.push(`animation: two clips are named "${c.name}"; the one from take "${take.name}" is "${name}".`);
       used.add(name);
       const whole = start === 0 && duration === take.duration;

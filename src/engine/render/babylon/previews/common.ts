@@ -1,6 +1,6 @@
 /**
  * What the editor's Babylon preview renderers share (ADR 0061, 0075 stage 7): a scene lit by the default
- * light rig, a World's own (`lighting.ts`, ADR 0277; their engines come from the engine factory,
+ * light rig, a World's own (`defaultRig.ts`, ADR 0277; their engines come from the engine factory,
  * `createEngine.ts`, ADR 0244), the studio environment, and a preview scene's material library (the World
  * renderer's, ADR 0127). Babylon types stay inside `render/babylon/` (ADR 0010).
  *
@@ -20,7 +20,7 @@ import { Assets } from "../../../scene/Assets";
 import { parseMaterial, type MaterialSettings } from "../../../scene/material";
 import { parseShaderGraph, type ShaderGraph } from "../../../scene/shaderGraph";
 import type { GraphShared } from "../graphMaterial";
-import { useDefaultStudio } from "../lighting";
+import { useDefaultStudio } from "../defaultRig";
 import { lookAtRotation } from "../lookAt";
 import { BabylonMaterialLibrary } from "../materialLibrary";
 import { onceWarner } from "../../../core/onceWarnings";

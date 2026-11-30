@@ -19,8 +19,13 @@ import { DragGhost } from "./AssetDragOverlay";
 /** The live tree refreshes this often (not every frame). */
 const REFRESH_MS = 300;
 
-/** Collapsed live nodes, by entity. */
-const collapsed = signal<ReadonlySet<number>>(new Set());
+/**
+ * Collapsed live nodes: the nodes themselves (an entity number is handed out again after a destroy, and every World
+ * and play session numbers its own), held weakly so a finished play session's Worlds aren't kept. `collapsedVersion`
+ * redraws the tree when the set changes.
+ */
+const collapsed = new WeakSet<GameObject>();
+const collapsedVersion = signal(0);
 
 /** The tree name live rows are renamed under (`renameRow`, ADR 0278); their keys are entity numbers. */
 const LIVE_TREE = "live";
@@ -187,7 +192,7 @@ export function RuntimeHierarchy() {
       key: String(entity),
       label: r.name,
       expandable: r.children > 0,
-      open: !collapsed.value.has(entity),
+      open: !collapsed.has(node),
       children,
       selected: selected === node && node.isValid,
       className: [r.inactive && "inactive", r.kind && `live-${r.kind}`, drag?.on === entity && "drop-into"].filter(Boolean).join(" "),
@@ -199,11 +204,10 @@ export function RuntimeHierarchy() {
         </span>
       ) : undefined,
       setOpen: (open) => {
-        if (collapsed.value.has(entity) !== open) return;
-        const next = new Set(collapsed.value);
-        if (open) next.delete(entity);
-        else next.add(entity);
-        collapsed.value = next;
+        if (collapsed.has(node) !== open) return;
+        if (open) collapsed.delete(node);
+        else collapsed.add(node);
+        collapsedVersion.value++;
       },
       select: () => chooseLive(session, name, node),
       menu: (x, y) => {
@@ -225,7 +229,8 @@ export function RuntimeHierarchy() {
   // `liveRows` lists the showing nodes parents first with their depth; the tree view takes them nested.
   const top: TreeRow[] = [];
   const stack: { depth: number; children: TreeRow[] }[] = [{ depth: -1, children: top }];
-  for (const r of liveRows(world, collapsed.value)) {
+  collapsedVersion.value; // redraw when a node is collapsed or expanded
+  for (const r of liveRows(world, collapsed)) {
     while (stack[stack.length - 1]!.depth >= r.depth) stack.pop();
     const children: TreeRow[] = [];
     stack[stack.length - 1]!.children.push(liveRow(r, children));

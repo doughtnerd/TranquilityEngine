@@ -19,12 +19,17 @@ export function setGenerate(lod: LodSettings | null, on: boolean): LodSettings |
   return lod ?? { ...DEFAULT_LOD_SETTINGS, levels: DEFAULT_LOD_SETTINGS.levels.map((l) => ({ ...l })) };
 }
 
-/** Ratios must lie in [0.01, 1) and fall level by level (the sidecar drops a level that doesn't); errors must be ≥ 0. */
+/**
+ * Ratios must lie in [0.01, 1) and fall level by level (the sidecar drops a level that doesn't); errors must be ≥ 0.
+ * Each level keeps 0.01 of room for every level after it, so a level set to the bottom still leaves the next ones
+ * below it.
+ */
 function normalize(levels: readonly LodLevelSettings[]): LodLevelSettings[] {
   const out: LodLevelSettings[] = [];
   for (const l of levels) {
     const ceiling = out.length ? out[out.length - 1].ratio - MIN_RATIO : 0.99;
-    const ratio = Math.max(MIN_RATIO, Math.min(Number.isFinite(l.ratio) ? l.ratio : 0.5, ceiling));
+    const floor = MIN_RATIO * (levels.length - out.length);
+    const ratio = Math.max(floor, Math.min(Number.isFinite(l.ratio) ? l.ratio : 0.5, ceiling));
     const error = Number.isFinite(l.error) && l.error >= 0 ? l.error : 0;
     out.push({ ratio: round(ratio), error: round(error, 6) });
   }

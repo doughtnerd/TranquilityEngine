@@ -1,6 +1,6 @@
-// ADR 0590 ("Audio follows the lifecycle"): what a World's lifecycle means for its sound, in one place.
+// ADR 0615 ("Audio follows the lifecycle"): what a World's lifecycle means for its sound, in one place.
 // - Heard: a playing World with a visible surface (the main view, an editor tile) or an audio-only World. A playing World
-//   without a visible surface (a hidden one, ADR 0589) keeps its voices virtual, in time, as before the record.
+//   without a visible surface (a hidden one, ADR 0614) keeps its voices virtual, in time, as before the record.
 // - Gated: a held, activating or paused World's voices pause in place (the backend's `worlds` capability) and its playlist
 //   instances hold, so nothing advances; the gate lifts when it plays again.
 // - Play-on-awake waits while the World is held, activating or paused, and starts when it plays.

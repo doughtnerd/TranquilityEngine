@@ -82,8 +82,8 @@ export interface RuntimePlugin {
 }
 
 const active = new Map<string, Array<() => void>>();
-/** Plugins left out by an activation, with what undoing their Components' unregistration takes. */
-const disabled = new Map<string, Array<() => void>>();
+/** Plugins left out by an activation: the code whose stub ran, and what undoing its Components' unregistration takes. */
+const disabled = new Map<string, { readonly activate: RuntimePlugin["activate"]; readonly undo: Array<() => void> }>();
 /** Each claimed class's id, kept while it's unregistered so it can be registered again. */
 const claimedIds = new WeakMap<ComponentClass, string>();
 
@@ -123,15 +123,17 @@ function unclaim(cls: ComponentClass, id: string): () => void {
 
 /**
  * Run a disabled plugin's runtime half against a context that only unregisters its Components (their
- * decorators registered them), so scenes load them as missing (ADR 0133). Once per plugin until it is
- * activated; nothing happens for an active plugin.
+ * decorators registered them), so scenes load them as missing (ADR 0133). Once per plugin's code until it
+ * is activated; nothing happens for an active plugin.
  */
 function disableRuntimePlugin(plugin: RuntimePlugin): void {
   const name = plugin.manifest.name;
   manifests.set(name, plugin.manifest);
-  if (active.has(name) || disabled.has(name)) return;
+  // A different `activate` is new code (a script reload): its decorators registered its classes again, so its stub
+  // runs too. The old code's undo is dropped: its classes were replaced, and must never be registered again.
+  if (active.has(name) || disabled.get(name)?.activate === plugin.activate) return;
   const undo: Array<() => void> = [];
-  disabled.set(name, undo);
+  disabled.set(name, { activate: plugin.activate, undo });
   plugin.activate({
     plugins: { isActive: () => false },
     registerComponents: (classes) => void classes.forEach((cls) => undo.push(unclaim(cls, idOf(cls, name)))),
@@ -153,7 +155,7 @@ function activateRuntimePlugin(plugin: RuntimePlugin, plugins: PluginsView = { i
   const name = plugin.manifest.name;
   if (active.has(name)) return;
   manifests.set(name, plugin.manifest);
-  for (const u of (disabled.get(name) ?? []).reverse()) u();
+  for (const u of (disabled.get(name)?.undo ?? []).reverse()) u();
   disabled.delete(name);
   const undo: Array<() => void> = [];
   active.set(name, undo);

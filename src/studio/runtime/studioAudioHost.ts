@@ -93,6 +93,15 @@ export interface SpanPlayback {
   stop(fadeSeconds?: number): void;
 }
 
+/**
+ * The loop a span cycles, or null when it plays straight through: a count of 1 crosses no seam, a loop shorter than a
+ * millisecond is none, and a run that starts at or after the loop's end never reaches it.
+ */
+function spanLoop(span: ClipSpan): NonNullable<ClipSpan["loop"]> | null {
+  const loop = span.loop;
+  return loop && loop.count !== 1 && loop.end - loop.start > 0.001 && span.from < loop.end ? loop : null;
+}
+
 /** Lead time before the first sound, seconds (scheduling margin). */
 const SPAN_LEAD = 0.05;
 /** How often a span's gates are checked, ms. */
@@ -211,7 +220,7 @@ export function createStudioAudioHost(seams: HostSeams): StudioAudioRuntime {
     const now = audio.time;
     const startedAt = now + SPAN_LEAD + (span.preRoll ?? 0);
     // `count` is how many times the loop body plays (0: endless), so a count of 1 crosses no seam.
-    const loop = span.loop && span.loop.count !== 1 && span.loop.end - span.loop.start > 0.001 && span.from < span.loop.end ? span.loop : null;
+    const loop = spanLoop(span);
     const len = loop ? loop.end - loop.start : 0;
     const xf = loop ? Math.min(len / 2, loop.crossfadeMs / 1000) : 0;
     const passes: Pass[] = [];
@@ -302,7 +311,9 @@ export function createStudioAudioHost(seams: HostSeams): StudioAudioRuntime {
       return previewing(path, track(audio.playOneShot(path, options)));
     },
     playClipSpan(path, span, options) {
-      if (!playable.peek() || !(span.to > span.from || (span.loop && span.loop.count !== 1 && span.from < span.loop.end))) return null;
+      // Something to hear: a run forward, or a loop to cycle (judged by the loop `playSpan` will use, so a loop it drops
+      // as too short can't let an empty run through as a click).
+      if (!playable.peek() || !(span.to > span.from || spanLoop(span))) return null;
       handOff(path);
       return previewing(path, playSpan(path, span, options ?? {}));
     },

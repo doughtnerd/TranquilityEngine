@@ -228,7 +228,7 @@ export class Selection {
   /** 1 while World key `k` is audible (has the view); key 0 (no World) is always audible. All audible until set. */
   readonly worldAudible = new Uint8Array(256).fill(1);
   /**
-   * ADR 0590: 1 while World key `k` is gated (held, activating or paused): its voices are paused in place. A gated voice
+   * ADR 0615: 1 while World key `k` is gated (held, activating or paused): its voices are paused in place. A gated voice
    * whose pause has landed (`PAUSED`) leaves the frame's work once virtual; one still on its way to the pause (a long
    * `audioFadeMs` ramp) keeps its mixed voice until then, whatever the World's audibility.
    */
@@ -286,7 +286,7 @@ export class Selection {
     if (key > 0 && key < 256) this.worldAudible[key] = audible ? 1 : 0;
   }
 
-  /** ADR 0590: World `key` is gated (held, activating, paused) or not. Key 0 can't be gated. */
+  /** ADR 0615: World `key` is gated (held, activating, paused) or not. Key 0 can't be gated. */
   setWorldGated(key: WorldKey, gated: boolean): void {
     if (!(key > 0 && key < 256)) return;
     this.worldGated[key] = gated ? 1 : 0;
@@ -389,7 +389,7 @@ export class Selection {
       const s = state[i]!;
       if (s === S_FREE) continue;
       const w = world[i]!;
-      // ADR 0590: a gated World's voice, paused and virtual, leaves the frame's work (nothing to rank, score or send).
+      // ADR 0615: a gated World's voice, paused and virtual, leaves the frame's work (nothing to rank, score or send).
       if (worldGated[w] !== 0 && s === S_VIRTUAL && (flags[i]! & F_PAUSED) !== 0) {
         slotKey[i] = NO_KEY;
         continue;
@@ -567,7 +567,7 @@ export class Selection {
   /** Rc3 (§5.6 `voiceVirtual`): why selection leaves slot `i` virtual, at audibility `a`. A forced reason wins; else the cap or silence. */
   private whyVirtual(i: number, a: number): ProfileVirtualReason {
     const t = this.table;
-    // ADR 0590: a gated World's voices are paused, not inaudible.
+    // ADR 0615: a gated World's voices are paused, not inaudible.
     if (this.worldGated[t.world[i]!] !== 0 && (t.flags[i]! & F_PAUSED) !== 0) return "paused";
     if (this.worldAudible[t.world[i]!] === 0) return "worldInaudible";
     if ((t.flags[i]! & F_PAUSED) !== 0) return "paused";

@@ -65,6 +65,9 @@ function parsePartial(text: string): { parts: number[]; pre: string } | null {
 }
 
 const v = (a: number, b = 0, c = 0, pre = ""): Version => [a, b, c, pre];
+/** `version`'s lowest pre-release (`-0`), the exclusive upper bound npm derives (`^1.2.3` is `<2.0.0-0`): the next
+ * release's pre-releases (2.0.0-beta) stay outside a range, as the release itself does. */
+const lowest = ([a, b, c]: Version): Version => [a, b, c, "0"];
 
 /** One range token ("^1.2.3", ">=2", "1.x", "*") as comparators, or null when it isn't one. */
 function tokenComparators(token: string): Comparator[] | null {
@@ -82,20 +85,21 @@ function tokenComparators(token: string): Comparator[] | null {
   switch (op) {
     case "^": {
       const upper = a! > 0 || n === 1 ? v(a! + 1) : b! > 0 || n === 2 ? v(0, b! + 1) : v(0, 0, c! + 1);
-      return [[">=", low], ["<", upper]];
+      return [[">=", low], ["<", lowest(upper)]];
     }
     case "~":
-      return [[">=", low], ["<", n === 1 ? v(a! + 1) : v(a!, b! + 1)]];
+      return [[">=", low], ["<", lowest(n === 1 ? v(a! + 1) : v(a!, b! + 1))]];
     case ">=":
       return [[">=", low]];
     case ">":
       return n === 3 ? [[">", low]] : [[">=", next]];
     case "<":
-      return [["<", low]];
+      // A partial (`<2`, `<1.3`) leaves out its own pre-releases too; a full version is compared as written.
+      return [["<", n === 3 ? low : lowest(low)]];
     case "<=":
-      return n === 3 ? [["<=", low]] : [["<", next]];
+      return n === 3 ? [["<=", low]] : [["<", lowest(next)]];
     default:
-      return n === 3 ? [["=", low]] : [[">=", low], ["<", next]];
+      return n === 3 ? [["=", low]] : [[">=", low], ["<", lowest(next)]];
   }
 }
 

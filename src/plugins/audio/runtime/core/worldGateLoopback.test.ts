@@ -1,4 +1,4 @@
-// ADR 0590 end to end on the core backend over the loopback host (the real wasm, clip registry, shell and coreBackend):
+// ADR 0615 end to end on the core backend over the loopback host (the real wasm, clip registry, shell and coreBackend):
 // the World gate (`backend.worlds`). The clip is a ramp (sample k = floor(k / 3) / 32767), so the output says which clip
 // frame is playing: a gated World's looping voice fades out over 5 ms, holds silent (its playhead doesn't move) and reads
 // "paused" in `Audio.debug()`; when the gate lifts it continues from the frame it held. A voice paused by itself stays
@@ -42,7 +42,7 @@ const req = (world: number, extra: object = {}) => ({ path: "ramp.wav", url: "ra
 
 afterEach(closeLoopbackAudio);
 
-describe("the World gate on the core (ADR 0590)", () => {
+describe("the World gate on the core (ADR 0615)", () => {
   it("pauses a gated World's looping voice in place and continues it from there when the gate lifts", async (ctx) => {
     const r = await rig();
     if (!r) return ctx.skip();

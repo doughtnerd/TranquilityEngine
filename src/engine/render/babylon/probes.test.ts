@@ -58,4 +58,24 @@ describe("probe captures' own selections (ADR 0542 §3)", () => {
     probes.capture(null, () => null);
     expect(scene.reflectionProbes[0].renderList).toBe(sceneWide);
   });
+  it("captures again where an onLoad probe is now when it was moved while disabled", () => {
+    const n = GameObject.create("probe");
+    n.transform!.position.set(1, 2, 3);
+    const probe = n.addBehavior(ReflectionProbe, { size: new Vector3(4, 4, 4) });
+    const list = [new Mesh("m", scene)];
+    const frame = () => {
+      engine.step(1 / 60);
+      probes.sync(World.require(), list, true);
+      const views = probes.captures();
+      probes.capture(null);
+      return views;
+    };
+    for (let i = 0; i < 4; i++) frame();
+    expect(frame()).toEqual([]); // captured: nothing more to draw
+    probe.enabled = false;
+    n.transform!.position.set(10, 2, 3);
+    expect(frame()).toEqual([]);
+    probe.enabled = true;
+    expect(frame().map((c) => c.position)).toEqual([[10, 2, 3]]);
+  });
 });

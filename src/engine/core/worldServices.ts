@@ -91,10 +91,10 @@ export interface WorldServiceDef<L = unknown, I = unknown> {
   raycast?(instance: I, origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDistance: number): WorldRayHit | null;
   /** The allocation-free ray query behind `raycastInto` (ADR 0162, C14): the first hit that isn't excluded, written into `out`. */
   raycastInto?(instance: I, out: WorldRayInto, origin: { x: number; y: number; z: number }, dir: { x: number; y: number; z: number }, maxDistance: number, query: WorldRayQuery): boolean;
-  /** ADR 0590: the World's state or loading flags changed (the audio plugin gates and fades its voices). */
+  /** ADR 0615: the World's state or loading flags changed (the audio plugin gates and fades its voices). */
   onWorldState?(instance: I, change: WorldChange): void;
   /**
-   * ADR 0590: the World is unloading; resolve once what must finish has (the audio's fade). `WorldHandle.unload()`
+   * ADR 0615: the World is unloading; resolve once what must finish has (the audio's fade). `WorldHandle.unload()`
    * waits for every running service's, up to a second, before the World is torn down and `dispose` is called.
    */
   release?(instance: I): Promise<void>;
@@ -339,7 +339,7 @@ export function _onComponentAttached(world: World, type: ComponentClass): void {
   }
 }
 
-/** @internal ADR 0590: tell the World's running services, in start order, that its lifecycle changed. */
+/** @internal ADR 0615: tell the World's running services, in start order, that its lifecycle changed. */
 export function _notifyWorldServices(world: World, change: WorldChange): void {
   const s = states.get(world);
   if (!s) return;
@@ -354,10 +354,10 @@ export function _notifyWorldServices(world: World, change: WorldChange): void {
   }
 }
 
-/** How long `unload()` waits for the services' `release` (ADR 0590). */
+/** How long `unload()` waits for the services' `release` (ADR 0615). */
 const RELEASE_LIMIT_MS = 1000;
 
-/** @internal ADR 0590: `WorldHandle.unload()` waits for the World's running services to release, up to a second. */
+/** @internal ADR 0615: `WorldHandle.unload()` waits for the World's running services to release, up to a second. */
 export async function _releaseWorldServices(world: World): Promise<void> {
   const s = states.get(world);
   if (!s) return;

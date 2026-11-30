@@ -3,8 +3,8 @@
 // ambisonic, the fields it ignores (spatial, the distance fields, rolloff, occlusion, Doppler level) greyed with a note.
 // The M3 number and checkbox fields (occlusion, Doppler level, reverb send, ambisonic yaw) are the card's rows.
 import { useLayoutEffect, useRef } from "preact/hooks";
-import { CurveField, editor, sectionField, useFieldDrag, type InspectorSectionProps, assetRefTarget } from "../../../editor/sdk";
-import { AMBISONIC_IGNORED_FIELDS, sendCurveOf } from "./audioInspectorModel";
+import { CurveField, editor, sectionField, storedCurve, useFieldDrag, type InspectorSectionProps, assetRefTarget } from "../../../editor/sdk";
+import { AMBISONIC_IGNORED_FIELDS } from "./audioInspectorModel";
 import "./audioInspectors.css";
 
 const DEFAULT_CURVE: [number, number][] = [[0, 1], [1, 0.5]];
@@ -46,7 +46,7 @@ export function AudioSourceSection({ scene, paths, info }: InspectorSectionProps
   }, [ambisonic, key]);
 
   const place = { scene, path: paths[0]!, type: info.type, index: info.index };
-  const curve = sendCurveOf(sectionField(info, "reverbSendCurve"));
+  const curve = storedCurve(sectionField(info, "reverbSendCurve"), DEFAULT_CURVE);
   const drag = useFieldDrag(place, "Edit reverb send curve");
   const yaw = Number(sectionField(info, "ambisonicYaw") ?? 0);
   return (
@@ -59,7 +59,7 @@ export function AudioSourceSection({ scene, paths, info }: InspectorSectionProps
       {!ambisonic && yaw !== 0 && <p class="audio-note">Ambisonic Yaw only turns ambisonic clips; this clip isn't one.</p>}
       <div class="audio-curve-field" {...drag}>
         <h4 title="How much of the source goes to the reverb zones that hold it, against distance: 0 at Min Distance to 1 at Max Distance. Multiplies Reverb Send; the product is clamped to 4.">Reverb send by distance</h4>
-        <CurveField curve={curve} xRange={[0, 1]} yRange={CURVE_Y} interpolation={false} label="Reverb send curve" onChange={(c) => editor.scene.writeField(place, "reverbSendCurve", c.map((k) => [k[0], k[1]]))} />
+        <CurveField curve={curve} xRange={[0, 1]} yRange={CURVE_Y} interpolation={false} label="Reverb send curve" onChange={(c) => editor.scene.writeField(place, "reverbSendCurve", c)} />
         <button title="Back to full send up close and half at Max Distance" onClick={() => editor.scene.writeField(place, "reverbSendCurve", DEFAULT_CURVE.map((k) => [...k]))}>
           Reset curve
         </button>

@@ -2,8 +2,9 @@
 // steps, the colour picker's colour maths and keys, and the waveform's mirrored envelope.
 import { describe, expect, it } from "vitest";
 import { hexToHsv, hsvToHex, hueKey, removeColour, saveColour, svKey } from "./colourPickerModel";
-import { numberText, parseNumber, stepNumber } from "./numberFieldModel";
-import { SCRUB_TOOLTIP, parseTimecode, scrubKind, scrubNumber, startTextScrub, textScrubValue } from "./scrubModel";
+import { numberText, parseNumber, readNumberText, stepNumber } from "./numberFieldModel";
+import { parseParam } from "./parameterRowModel";
+import { SCRUB_TOOLTIP, movePress, parseTimecode, scrubKind, scrubNumber, startTextScrub, textScrubValue } from "./scrubModel";
 import { envelopeRuns } from "./waveformModel";
 
 describe("label scrubbing", () => {
@@ -38,6 +39,15 @@ describe("label scrubbing", () => {
     expect(textScrubValue(t, -100000)).toBe("00:00.000"); // never below zero
     expect(startTextScrub({ type: "text", value: "abc" })).toBeNull();
   });
+  it("starts a scrub past the dead zone with the button held, and ends a press whose release it never saw", () => {
+    const press = { x: 100, id: 1, on: false };
+    expect(movePress(press, { pointerId: 2, clientX: 140, buttons: 1 })).toEqual({ kind: "ignore" }); // another pointer
+    expect(movePress(press, { pointerId: 1, clientX: 102, buttons: 1 })).toEqual({ kind: "ignore" }); // the dead zone
+    expect(movePress(press, { pointerId: 1, clientX: 104, buttons: 1 })).toEqual({ kind: "begin", press: { x: 104, id: 1, on: true } });
+    expect(movePress({ x: 104, id: 1, on: true }, { pointerId: 1, clientX: 124, buttons: 1 })).toEqual({ kind: "move", dx: 20 });
+    // The button came up away from the label before the scrub began: hovering back later must not scrub.
+    expect(movePress(press, { pointerId: 1, clientX: 140, buttons: 0 })).toEqual({ kind: "release" });
+  });
   it("reads timecodes with two-digit minutes", () => {
     expect(parseTimecode("01:02.500")).toBe(62.5);
     expect(parseTimecode("1:02")).toBeNull();
@@ -54,6 +64,22 @@ describe("number field", () => {
     expect(parseNumber("2.4k", { step: 1 })).toBe(2400);
     expect(parseNumber("loud", r)).toBeNull();
     expect(parseNumber("", r)).toBeNull();
+  });
+  it("reads number text by the editor's rule (ADR 0584) plus thousands and a unit, in every Studio box", () => {
+    expect(readNumberText("5.")).toBe(5); // a trailing point (formerly refused, so the box reverted)
+    expect(readNumberText("2.4 kHz")).toBe(2400);
+    expect(readNumberText("12ms")).toBe(12);
+    expect(readNumberText("4:1")).toBe(4);
+    expect(readNumberText("1/2")).toBe(0.5);
+    expect(readNumberText("pi/2 rad")).toBeCloseTo(Math.PI / 2, 12);
+    expect(readNumberText("010")).toBe(10);
+    expect(readNumberText("1,000.5")).toBeNull(); // a comma beside a point is refused, as in the editor
+    expect(readNumberText("1e400")).toBeNull();
+    expect(readNumberText("dB")).toBeNull();
+    // The slider's box (a parameter row) reads the same text: a decimal comma and an en-dash minus, formerly refused.
+    const gain = { label: "Gain", min: -24, max: 24, step: 0.1, unit: "dB" };
+    expect(parseParam(gain, "1,5 dB")).toBe(1.5);
+    expect(parseParam(gain, "–3")).toBe(-3);
   });
   it("steps with the arrows (Shift ×10, Alt ×0.1) and writes the value without trailing zeros", () => {
     expect(stepNumber(1, 1, {}, { step: 0.5 })).toBe(1.5);

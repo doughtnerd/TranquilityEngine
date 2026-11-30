@@ -95,7 +95,7 @@ export interface AnimatorRuntime {
   instance: number;
   /** The instance's matrix row holds an evaluated pose. */
   evaluated: boolean;
-  /** Bumps each time the instance's matrices may have changed (`skinningVersion`). */
+  /** A new number each time the instance's matrices may have changed (`skinningVersion`; set by `matricesChanged`). */
   version: number;
   /** An editor preview wants an instance although the Animator is in edit mode (`setAnimatorPreview`). */
   previewing: boolean;
@@ -506,6 +506,17 @@ function adoptInstance(rt: AnimatorRuntime, ns: AnimationWorldCore, instance: nu
   for (let l = 0; l < MAX_LAYERS; l++) if (Number.isNaN(rt.layerWeights[l]!)) rt.layerWeights[l] = inputs.getFloat32(row + INPUT_LAYER_WEIGHTS + 4 * l, true);
 }
 
+/** The last skinning version handed out, across every Animator. */
+let lastVersion = 0;
+
+/**
+ * @internal Mark `rt`'s skinning matrices as possibly changed. The version is drawn from one counter for every
+ * Animator, so a Skeleton handed from one Animator to another never shows render sync a number it already saw.
+ */
+export function matricesChanged(rt: AnimatorRuntime): void {
+  rt.version = ++lastVersion;
+}
+
 /** Destroys the Animator's instance (its plays end `stopped`) and frees its Skeleton. */
 function unbindAnimator(rt: AnimatorRuntime): void {
   endAllPlays(rt, "stopped");
@@ -513,7 +524,7 @@ function unbindAnimator(rt: AnimatorRuntime): void {
   if (rt.instance && rt.ns) rt.ns.destroyInstance(rt.instance);
   rt.instance = 0;
   rt.evaluated = false;
-  rt.version++;
+  matricesChanged(rt);
   if (rt.skeleton?.animator === rt) rt.skeleton.animator = null;
   rt.skeleton = null;
 }
@@ -531,7 +542,7 @@ export const animatorHooks: LifecycleHooks<Animator> = {
       skeleton: null,
       instance: 0,
       evaluated: false,
-      version: 0,
+      version: ++lastVersion,
       previewing: false,
       visible: true,
       frozen: false,

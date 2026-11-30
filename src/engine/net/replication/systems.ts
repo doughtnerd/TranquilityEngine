@@ -13,7 +13,7 @@
  *   simulation (fixedUpdate, update and lateUpdate scripts and systems before it) left. Then
  *   `engine.NetSend` sends it, and the client's ack, at the end of the same frame.
  *
- * Held and activating client Worlds (ADR 0590) don't step: after the session's idle pump, their idle
+ * Held and activating client Worlds (ADR 0615) don't step: after the session's idle pump, their idle
  * frame reads what arrived, applies ghosts' newest state at once (spawns and despawns included), and
  * sends the ack. Paused Worlds read nothing: the session keeps it until they play.
  */

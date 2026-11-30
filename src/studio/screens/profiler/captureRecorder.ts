@@ -50,6 +50,8 @@ export class CaptureRecorder {
   private follow: LiveFollow | null = null;
   private shown: ProfileSource | null = null;
   private replay: CaptureReplayOf | null = null;
+  /** Bumped by a Stop while the capture is still starting: the start that finds a different value was cancelled. */
+  private startToken = 0;
 
   constructor(private readonly seams: RecorderSeams) {}
 
@@ -72,16 +74,19 @@ export class CaptureRecorder {
   async start(): Promise<void> {
     if (this.recording || this.state.peek().kind === "saving") return;
     this.state.value = { kind: "starting" };
+    const token = ++this.startToken;
     this.replay = this.seams.replaying?.() ?? null;
     this.seams.nameReplay?.(this.replay);
     try {
       await this.seams.capture.start();
     } catch (e) {
+      if (token !== this.startToken) return; // Stop cancelled it meanwhile
       this.seams.nameReplay?.(null);
       this.replay = null;
       this.state.value = { kind: "failed", message: `Couldn't start a capture: ${messageOf(e)}` };
       return;
     }
+    if (token !== this.startToken) return; // Stop cancelled it meanwhile: nothing recorded, nothing to follow
     this.state.value = { kind: "recording" };
     const host = this.seams.liveHost;
     if (!host) return;
@@ -100,12 +105,21 @@ export class CaptureRecorder {
     void this.follow.start();
   }
 
-  /** Stop: end the capture, save it into the project's captures folder and open it. */
+  /**
+   * Stop: end the capture, save it into the project's captures folder and open it. While the capture is still starting
+   * it cancels the start instead (the capture abandons it): nothing was recorded, so nothing is saved.
+   */
   async stop(): Promise<void> {
     if (!this.recording) return;
+    const starting = this.state.peek().kind === "starting";
     this.seams.capture.stop();
     this.seams.nameReplay?.(null);
     this.replay = null;
+    if (starting) {
+      this.startToken++;
+      this.state.value = { kind: "idle" };
+      return;
+    }
     this.follow?.stop();
     this.follow = null;
     if (this.shown) this.seams.store.close();

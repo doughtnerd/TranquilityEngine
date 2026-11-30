@@ -194,6 +194,47 @@ describe("the effect player (ADR 0153)", () => {
     for (const p of [player, twin, other]) p.dispose();
   });
 
+  it("plays new particles on every restart when unseeded, and takes a changed seed on the next restart", () => {
+    const fx = program({ emitters: [steady("A", 40)] });
+    const run = (p: EffectPlayer) => {
+      for (let i = 0; i < 30; i++) p.step(1 / 30);
+      const pts = p.points();
+      return Array.from({ length: pts.length / 3 }, (_, i) => `${pts[i * 3].toFixed(4)},${pts[i * 3 + 1].toFixed(4)}`);
+    };
+    const unseeded = new EffectPlayer(make(), fx, { name: "fx" });
+    unseeded.build();
+    const first = run(unseeded);
+    expect(first.length).toBeGreaterThan(10);
+    unseeded.restart();
+    expect(run(unseeded)).not.toEqual(first); // seed 0: a new random sequence every play
+    // Seed 7 then 8 on the same player: the restart plays what a player made with seed 8 plays.
+    const player = new EffectPlayer(resources, fx, { name: "seeded", seed: 7 });
+    player.build();
+    const seven = run(player);
+    player.seed = 8;
+    player.restart();
+    const eight = new EffectPlayer(resources, fx, { name: "eight", seed: 8 });
+    eight.build();
+    const expected = run(eight);
+    expect(expected).not.toEqual(seven);
+    expect(run(player)).toEqual(expected);
+    for (const p of [unseeded, player, eight]) p.dispose();
+  });
+
+  it("emits on a stopped effect (only what emit asks for)", () => {
+    const player = new EffectPlayer(make(), program({ emitters: [steady("A")] }), { name: "fx", state: "stopped" });
+    player.build();
+    player.step(0.5);
+    expect(player.count).toBe(0);
+    player.emit(7);
+    player.step(1 / 60);
+    expect(player.count).toBe(7);
+    expect(player.state).toBe("stopped");
+    player.step(0.5);
+    expect(player.count).toBe(7); // no rate emission while stopped
+    player.dispose();
+  });
+
   it("plays a finished one-shot effect again after the gap, while looping", () => {
     const player = new EffectPlayer(make(), program({ emitters: [oneShot("A")] }), { name: "fx" });
     player.build();

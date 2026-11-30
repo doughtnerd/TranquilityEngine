@@ -46,7 +46,7 @@ const gameState = (page: Page) =>
   });
 
 const tile = (page: Page, world: string) => page.locator(`#game-view .game-tile[data-world="${world}"]`);
-/** The World's lifecycle state through its public handle (ADR 0590). */
+/** The World's lifecycle state through its public handle (ADR 0615). */
 const worldState = (page: Page, world: string) => page.evaluate((w) => (window as unknown as Hooks).playEngine?.findWorld(w)?.state ?? null, world);
 /** Whether the strip shows the World frozen by the editor's Pause. */
 const frozen = (page: Page, world: string) => page.getByRole("toolbar", { name: "Worlds" }).locator(`.world-item[data-world="${world}"]`).evaluate((el) => el.classList.contains("paused"));
@@ -82,7 +82,7 @@ test("Play tiles the rendering Worlds; a click gives a World input; Worlds pause
   await expect(tile(page, "P1")).toHaveClass(/has-input/);
   await expect.poll(() => gameState(page)).toBe("playing");
 
-  // Pause and resume, the headless server included. The strip's Pause is a debugger's freeze (ADR 0590): the World
+  // Pause and resume, the headless server included. The strip's Pause is a debugger's freeze (ADR 0615): the World
   // stops, but its own state stays "playing", so the game isn't told.
   await strip.getByRole("button", { name: "Pause Server" }).click();
   await expect.poll(() => frozen(page, "Server")).toBe(true);

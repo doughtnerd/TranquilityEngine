@@ -148,6 +148,34 @@ describe("glTF models (ADR 0088)", () => {
     expect(meshes[1].surfaces[0].map?.src).toBe(Assets.url("models/ext/textures/sticker.png"));
   });
 
+  it("keeps a GLB's embedded image bytes on a texture that a texture transform or second UV set copies", async () => {
+    // The image stored in the binary chunk after the triangle's data; the Sticker's texture transform makes three clone
+    // the texture, and a second material reads the same texture from TEXCOORD_1 (a clone too).
+    const { json, bin } = triangleGltf("glb");
+    const png = Uint8Array.from(atob(PNG), (c) => c.charCodeAt(0));
+    const withImage = new Uint8Array(bin.length + png.length);
+    withImage.set(bin);
+    withImage.set(png, bin.length);
+    const j = json as { images: unknown[]; bufferViews: object[]; buffers: { byteLength: number }[]; materials: object[]; meshes: { primitives: object[] }[] };
+    j.bufferViews.push({ buffer: 0, byteOffset: bin.length, byteLength: png.length });
+    j.images = [{ bufferView: 3, mimeType: "image/png" }];
+    j.buffers[0].byteLength = withImage.length;
+    j.materials.push({ name: "Second", pbrMetallicRoughness: { baseColorTexture: { index: 0, texCoord: 1 } } });
+    j.meshes.push({ primitives: [{ attributes: { POSITION: 0, TEXCOORD_0: 1, TEXCOORD_1: 1 }, indices: 2, material: 3 }] });
+    (json as { nodes: object[] }).nodes.push({ name: "Other", mesh: 2 });
+    ((json as { scenes: { nodes: number[] }[] }).scenes[0].nodes).push(3);
+    useAssets({ "models/packed.glb": dataUrl(glb(json, withImage)) });
+    const meshes = await loadMeshes("asset:models/packed.glb");
+    const maps = meshes.flatMap((m) => m.surfaces).filter((s) => s.name === "Sticker" || s.name === "Second").map((s) => s.map);
+    expect(maps).toHaveLength(2);
+    for (const map of maps) {
+      expect(map?.bytes).toBeInstanceOf(Uint8Array);
+      expect(Array.from(map!.bytes!)).toEqual(Array.from(png));
+      expect(map?.mimeType).toBe("image/png");
+    }
+    expect(maps[1]?.uvSet).toBe(1);
+  });
+
   it("fails clearly when an external buffer is missing", async () => {
     const ext = triangleGltf("external");
     useAssets({ "models/tri.gltf": dataUrl(new TextEncoder().encode(JSON.stringify(ext.json))) });

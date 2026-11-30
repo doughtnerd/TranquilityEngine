@@ -95,8 +95,12 @@ export function queuePlay(rt: AnimatorRuntime, clip: string, spec: PlaySpec): Pl
   return play;
 }
 
-/** @internal `Animator.defaultClip` on activation: a plain play on layer 0. */
+/**
+ * @internal `Animator.defaultClip` on activation: a plain play on layer 0, unless code already asked for a play there
+ * (while the Animator was disabled): that play wins, without the default interrupting it or taking `onFinished`.
+ */
 export function queueDefaultClip(rt: AnimatorRuntime, clip: string): void {
+  if (rt.queue.some((cmd) => cmd.kind === "play" && cmd.play.layer === 0 && !cmd.play.done)) return;
   queuePlay(rt, clip, { layer: 0, fade: 0, speed: 1, startNormalized: 0, loop: undefined });
 }
 

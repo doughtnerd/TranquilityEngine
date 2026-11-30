@@ -34,6 +34,7 @@ import { TWEEN_CHANGE, TWEEN_CONTROL, TWEEN_CREATE } from "../wasm/wire/tween";
 import type * as AnimWasm from "../wasm/myco_anim.js";
 import { curveKeyFloats } from "../../../../engine/animation/compile/curveKeys";
 import type { Curve } from "../../../../engine/core/curve";
+import { sequenceOutputViews, type SequenceOutputs } from "../../../../engine/tween/backend";
 import { readSkeletonInfo } from "../assetInfo";
 import { encodeRecord, getRecord, recordOpcode, type RecordFields, type RecordValues } from "./records";
 
@@ -197,6 +198,8 @@ export class AnimationCore {
   /** Curve assets alive (`loadCurve`): outside the keyed registry, freed one by one. */
   private readonly curves = new Set<number>();
   private readonly freeWorlds: number[] = [];
+  /** `onAssetReleased` listeners. */
+  private readonly releasedListeners = new Set<(handle: number) => void>();
   private nextWorld = 0;
   private cached: AnimationViews | null = null;
   /** Whether `cached` is over a shared memory (which grows without detaching; `views()`). */
@@ -294,8 +297,12 @@ export class AnimationCore {
     const handle = profile ? w.profile_decode(profile) : 0;
     if (profile && handle === 0) return null;
     const bones = new Uint16Array(GUESS_CAPACITY);
-    const roles = w.guess_bone_map(skeleton, handle, bones, new Float32Array(GUESS_CAPACITY));
-    if (handle) w.release(handle);
+    let roles: number;
+    try {
+      roles = w.guess_bone_map(skeleton, handle, bones, new Float32Array(GUESS_CAPACITY));
+    } finally {
+      if (handle) w.release(handle); // the profile is this call's own, trap or not
+    }
     return roles === 0 ? null : bones.slice(0, roles);
   }
 
@@ -320,7 +327,7 @@ export class AnimationCore {
     return true;
   }
 
-  /** Releases every idle asset from the core (its handle goes stale). Returns how many. */
+  /** Releases every idle asset from the core (its handle goes stale; `onAssetReleased` listeners hear it). Returns how many. */
   releaseIdle(): number {
     let n = 0;
     for (const entry of [...this.byHandle.values()]) {
@@ -329,9 +336,19 @@ export class AnimationCore {
       this.byHandle.delete(entry.handle);
       this.versions.delete(entry.handle);
       if (this.byKey.get(entry.key) === entry) this.byKey.delete(entry.key);
+      for (const listener of [...this.releasedListeners]) listener(entry.handle);
       n++;
     }
     return n;
+  }
+
+  /**
+   * @internal Hears each asset handle `releaseIdle` frees, before the core can give the number to another asset (what
+   * keeps per-handle state, such as a node module's binding, frees it). Returns the removal.
+   */
+  onAssetReleased(listener: (handle: number) => void): () => void {
+    this.releasedListeners.add(listener);
+    return () => void this.releasedListeners.delete(listener);
   }
 
   // --- Curves ---------------------------------------------------------------------------------------------------
@@ -567,12 +584,8 @@ export class AnimationCore {
   }
 
   /** Word views from the timeline value region's start, and the block weights (valid until the next call). */
-  timelineOutputs(): { readonly f32: Float32Array; readonly u32: Uint32Array; readonly weights: Float32Array } {
-    const buffer = this.memory();
-    const v = this.wasm.timeline_values_ptr();
-    const n = (buffer.byteLength - v) >> 2;
-    const w = this.wasm.timeline_weights_ptr();
-    return { f32: new Float32Array(buffer, v, n), u32: new Uint32Array(buffer, v, n), weights: new Float32Array(buffer, w, (buffer.byteLength - w) >> 2) };
+  timelineOutputs(): SequenceOutputs {
+    return sequenceOutputViews(this.memory(), this.wasm.timeline_values_ptr(), this.wasm.timeline_weights_ptr());
   }
 
   /** The `tracks` family records the timelines wrote since the last `writeInputs`: a byte range of `views().data`. */

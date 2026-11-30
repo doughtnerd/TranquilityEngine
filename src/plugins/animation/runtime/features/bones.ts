@@ -21,7 +21,7 @@ import type { Animator } from "../components/Animator";
 import type { AnimationFrame } from "../stages/frame";
 import type { AnimatorBone } from "../types";
 import { MATRIX_FLOATS } from "../wasm/wire/core";
-import { animatorRuntime, animatorsOf, type AnimatorRuntime } from "./instances";
+import { animatorRuntime, animatorsOf, matricesChanged, type AnimatorRuntime } from "./instances";
 import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 /** One bone's override: the parts written this frame. */
@@ -248,7 +248,7 @@ function applyTo(rt: AnimatorRuntime, s: BoneState): void {
   }
   s.posed = posed;
   s.pending.clear();
-  rt.version++;
+  matricesChanged(rt);
 }
 
 /**
@@ -274,7 +274,7 @@ export function clearBoneOverrides(frame: AnimationFrame): void {
     const s = states.get(rt);
     if (s?.posed) {
       s.posed = null;
-      rt.version++;
+      matricesChanged(rt);
     }
   }
 }

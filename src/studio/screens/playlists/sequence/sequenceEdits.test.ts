@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SequenceSettings } from "../../../../engine/audio/playlist/types";
 import type { EditResult } from "../../../../editor/editResult";
 import { addAutomation, addPoint, automateLane, addVolumeEnvelope, deletePoints, movePoints, removeAutomation, setAutomation, setPointShape, targetSpecs, writeAutomation } from "./automationEdits";
-import { addLoop, addMarker, clearLoopOverride, deleteLoops, makeHoldPoint, moveLoop, nudgeLoopsAndMarkers, renameMarker, setLoopBehaviour, setLoopEdge, setLoopOverride, setMarkerHidden, setMarkerType } from "./loopMarkerEdits";
+import { addLoop, addMarker, clearLoopOverride, deleteLoops, deleteMarkers, makeHoldPoint, moveLoop, nudgeLoopsAndMarkers, renameMarker, setLoopBehaviour, setLoopEdge, setLoopOverride, setMarkerHidden, setMarkerType } from "./loopMarkerEdits";
 import { copySelection, paste, pasteLabel } from "./sequenceClipboard";
 import {
   addPlaylistClip, addSampleClip, addSampleOnNewTrack, addTrack, deleteClips, duplicateClips, duplicateTrack, moveClips, moveClipsToAdjacentTrack, moveTrack, nudgeClipEdge,
@@ -166,6 +166,9 @@ describe("loops and markers", () => {
   it("adds, renames, types and nudges markers", () => {
     const m = ok(addMarker(seq, 1.25));
     expect(m.seq.markers[3]).toEqual({ id: "m4", name: "Marker 4", at: 1.25 });
+    // After a delete, the next marker doesn't take a name one already has (it used to: "Marker 4" twice).
+    const again = ok(addMarker(ok(deleteMarkers(m.seq, ["m1"])), 3));
+    expect(again.seq.markers.map((x) => x.name)).toEqual([...m.seq.markers.slice(1).map((x) => x.name), "Marker 5"]);
     expect(ok(renameMarker(seq, "m1", "Start")).markers[0]!.name).toBe("Start");
     expect(why(renameMarker(seq, "m1", " "))).toBe("a marker needs a name");
     expect(ok(setMarkerType(seq, "m2", "note")).markers[1]).toEqual({ id: "m2", name: "Drop", at: 2 });
@@ -223,9 +226,16 @@ describe("automation", () => {
   it("writes touch automation over the passed range, keeping what is outside, never over a parameter curve", () => {
     const w = ok(writeAutomation(seq, { track: "t1" }, "pan", [[1, 0.9], [1.03, 0.9], [1.1, 0.8], [2, 0.2]]));
     const curve = w.seq.tracks[0]!.automation[0]!.curve;
+    // Both ends hold the old line's value just outside the range (the spec's "seeding start/end at the previous value").
+    expect(curve.map((k) => k[0])).toEqual([0, 0.999, 1, 1.1, 2, 2.001, 4]);
     expect(curve[0]).toEqual([0, -0.5]);
-    expect(curve.slice(1, 4)).toEqual([[1, 0.9], [1.1, 0.8], [2, 0.2]]);
+    expect(curve[1]![1]).toBeCloseTo(-0.25025, 9);
+    expect(curve.slice(2, 5)).toEqual([[1, 0.9], [1.1, 0.8], [2, 0.2]]);
+    expect(curve[5]![1]).toBeCloseTo(0.00025, 9);
     expect(curve[curve.length - 1]).toEqual([4, 0.5]);
+    // An old key just past the range (closer than the hold) keeps the curve sorted, with no hold after it.
+    const near = ok(writeAutomation(w.seq, { track: "t1" }, "pan", [[1.5, 0], [1.9995, 0]])).seq.tracks[0]!.automation[0]!.curve;
+    expect(near.map((k) => k[0])).toEqual([0, 0.999, 1, 1.1, 1.499, 1.5, 1.9995, 2, 2.001, 4]);
     const fresh = ok(writeAutomation(seq, { track: "t2" }, "volume", [[0.5, -3]]));
     expect(fresh.seq.tracks[1]!.automation[0]).toMatchObject({ target: "volume", curve: [[0.5, -3]] });
     const param = ok(setAutomation(seq, { track: "t1" }, "a1", { input: { parameter: "speed" } }));

@@ -53,8 +53,10 @@ export function compilerOptions(settings) {
 /**
  * The files a relative import may name, best first, given its target `base` (the specifier joined to
  * the importing file's folder): as written, with `.ts` added, `.js` swapped for `.ts` (the TypeScript
- * convention), or `/index.ts`. The rule "Bundler" resolution and Vite apply to TypeScript sources.
+ * convention), or `/index.ts`. A `base` ending in `/` names a folder (`./ai/`, `.`, `..`): only its
+ * `index.ts`. The rule "Bundler" resolution and Vite apply to TypeScript sources.
  */
 export function relativeImportCandidates(base) {
+  if (base.endsWith("/")) return [`${base}index.ts`];
   return [base, `${base}.ts`, base.replace(/\.js$/, ".ts"), `${base}/index.ts`];
 }

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Engine, GameObject, Input, getComponentClass } from "../engine";
+import { Engine, GameObject, Input, getComponentClass, getFields } from "../engine";
 import { getDataComponentDef } from "../engine/core/data";
 import { listComponents } from "../engine/editor";
 import { activeScript, closeAllScripts, openScripts } from "./code/codeBuffers";
@@ -26,12 +26,35 @@ describe("script names", () => {
 
   it("must be identifiers, new files, and new ids", () => {
     const scripts = new Map([["scripts/Wheel.ts", `@behavior("game.Wheel") export class Wheel {}`], ["scripts/ai/Brain.ts", `@behavior("game.Spin") export class X {}`]]);
-    expect(whyNotScriptName("", "scripts", scripts)).toMatch(/Type a name/);
-    expect(whyNotScriptName("3D", "scripts", scripts)).toMatch(/not starting with a digit/);
-    expect(whyNotScriptName("Wheel", "scripts", scripts)).toMatch(/already exists/);
-    expect(whyNotScriptName("Spin", "scripts", scripts)).toMatch(/scripts\/ai\/Brain\.ts already defines game\.Spin/);
-    expect(whyNotScriptName("Wheel", "scripts/ai", scripts)).toMatch(/scripts\/Wheel\.ts already defines/);
-    expect(whyNotScriptName("Mover", "scripts", scripts)).toBeNull();
+    expect(whyNotScriptName("", "scripts", scripts, "behavior")).toMatch(/Type a name/);
+    expect(whyNotScriptName("3D", "scripts", scripts, "behavior")).toMatch(/not starting with a digit/);
+    expect(whyNotScriptName("Wheel", "scripts", scripts, "behavior")).toMatch(/already exists/);
+    expect(whyNotScriptName("Spin", "scripts", scripts, "behavior")).toMatch(/scripts\/ai\/Brain\.ts already defines game\.Spin/);
+    expect(whyNotScriptName("Wheel", "scripts/ai", scripts, "behavior")).toMatch(/scripts\/Wheel\.ts already defines/);
+    expect(whyNotScriptName("Mover", "scripts", scripts, "behavior")).toBeNull();
+  });
+
+  it("can't differ from an existing script's file only in case (one file on Windows and macOS)", () => {
+    const scripts = new Map([["scripts/EnemySpawner.ts", `@behavior("game.EnemySpawner") export class EnemySpawner {}`]]);
+    expect(whyNotScriptName("Enemyspawner", "scripts", scripts, "behavior")).toBe("scripts/EnemySpawner.ts already exists.");
+  });
+
+  it("can't be a name the kind's template uses itself", () => {
+    expect(whyNotScriptName("GameBehavior", "scripts", new Map(), "behavior")).toMatch(/uses GameBehavior itself/);
+    expect(whyNotScriptName("Number", "scripts", new Map(), "behavior")).toMatch(/uses Number itself/);
+    expect(whyNotScriptName("Number", "scripts", new Map(), "data")).toBeNull();
+    expect(whyNotScriptName("GameBehavior", "scripts", new Map(), "system")).toBeNull();
+  });
+});
+
+describe("script templates with odd names", () => {
+  afterEach(() => replaceScripts(new Map()));
+
+  // Every name the dialog allows makes a script that loads with its field typed; the ones it refuses don't.
+  it.each(["GameBehavior", "Number", "Field", "Behavior", "Speed", "_", "$Mover", "Class", "Await"])("%s", async (name) => {
+    const result = await loadScripts(new Map([[`scripts/${name}.ts`, scriptTemplate("behavior", name)]]));
+    const works = result.problems.length === 0 && getFields(getComponentClass(scriptId(name))!).find((f) => f.name === "speed")?.type === Number;
+    expect(works).toBe(whyNotScriptName(name, "scripts", new Map(), "behavior") === null);
   });
 
   it("go in the Assets panel's folder when it's under scripts/", () => {

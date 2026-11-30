@@ -48,6 +48,9 @@ describe("offsets per device", () => {
     expect(offsetsFor(null, "x")).toEqual({ audio: 0, visual: 0 });
     expect(isCalibrated(store, "usb")).toBe(true);
     expect(isCalibrated(store, "hdmi")).toBe(false);
+    // Device ids are opaque strings: one that names an Object member is still uncalibrated.
+    expect(isCalibrated({}, "constructor")).toBe(false);
+    expect(isCalibrated({}, "toString")).toBe(false);
   });
 });
 

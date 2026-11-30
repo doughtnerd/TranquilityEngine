@@ -296,6 +296,11 @@ function babylonWaterResolution(resolution: number, shaderLevel: string): number
   return Math.max(2, Math.min(1024, Math.round(scaled)));
 }
 
+/** The side a surface is drawn with: its `size` (at least 1 mm); a size that isn't a number draws as a new surface's (100). */
+function babylonWaterSize(size: number): number {
+  return Number.isFinite(size) ? Math.max(Math.abs(size), 1e-3) : 100;
+}
+
 /** A flat grid of `size`, `resolution` vertices per side, in the XZ plane facing +Y (wound as Babylon's left-handed default: right-hand-rule normal -Y). */
 function waterGridData(size: number, resolution: number): VertexData {
   const n = resolution;
@@ -359,7 +364,7 @@ export class BabylonWater {
       seen.add(w);
       const entry = this.entry(w);
       const resolution = babylonWaterResolution(w.resolution, level);
-      const size = Math.max(Math.abs(w.size), 1e-3);
+      const size = babylonWaterSize(w.size);
       if (entry.built.size !== size || entry.built.resolution !== resolution) {
         entry.mesh.dispose(false, false);
         entry.mesh = this.makeMesh(entry.material, size, resolution);
@@ -460,18 +465,18 @@ export class BabylonWater {
     s.deep = linearRgb(w.deepColor);
     s.shallow = linearRgb(w.shallowColor);
     s.foam = linearRgb(w.foamColor);
-    s.foamAmount = clamp01(w.foamAmount);
-    s.normalDetail = Math.max(0, w.normalDetail);
+    s.foamAmount = clamp01(w.foamAmount, 0.5);
+    s.normalDetail = Math.max(0, numberOr(w.normalDetail, 0.5));
     s.maxHeight = maxAmplitude(packed);
   }
 
   private applyMaterial(w: WaterSurface, entry: WaterEntry): void {
     const m = entry.material;
-    m.roughness = clamp01(w.roughness);
+    m.roughness = clamp01(w.roughness, 0.08);
     // three's `reflectivity` is a remap of the index of refraction.
-    const r = clamp01(w.reflectivity);
+    const r = clamp01(w.reflectivity, 0.5);
     m.indexOfRefraction = (1 + 0.4 * r) / (1 - 0.4 * r);
-    const opacity = clamp01(w.opacity);
+    const opacity = clamp01(w.opacity, 1);
     m.alpha = opacity;
     const mode = opacity < 1 ? PBRMaterial.PBRMATERIAL_ALPHABLEND : PBRMaterial.PBRMATERIAL_OPAQUE;
     if (m.transparencyMode !== mode) m.transparencyMode = mode;
@@ -518,6 +523,15 @@ function linearRgb(c: { r: number; g: number; b: number }): [number, number, num
   return [l.r, l.g, l.b];
 }
 
-function clamp01(v: number): number {
-  return Number.isFinite(v) ? Math.min(Math.max(v, 0), 1) : 0;
+/**
+ * A surface setting as drawn: a value that isn't a finite number (scene data, a script) draws as a new surface's
+ * `fallback`, as `babylonWaterSize` does for the size, never as NaN in the shader.
+ */
+function numberOr(v: unknown, fallback: number): number {
+  return typeof v === "number" && Number.isFinite(v) ? v : fallback;
+}
+
+/** A 0–1 setting as drawn; `fallback` (a new surface's value) when it isn't a number. */
+function clamp01(v: unknown, fallback: number): number {
+  return Math.min(Math.max(numberOr(v, fallback), 0), 1);
 }

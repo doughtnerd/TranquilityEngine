@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "preact/hooks";
+import { confirmsDialog } from "../widgets/dialogKeys";
 import { newScriptRequest } from "../newScriptRequest";
 import { SCRIPT_KINDS, scriptId, scriptName, whyNotScriptName, type ScriptKind } from "../scriptTemplates";
 
@@ -16,7 +17,7 @@ export function NewScriptDialog() {
   }, [p]);
   if (!p) return null;
   const name = scriptName(typed);
-  const problem = typed.trim() ? whyNotScriptName(name, p.folder, p.scripts) : null;
+  const problem = typed.trim() ? whyNotScriptName(name, p.folder, p.scripts, kind) : null;
   const close = (create: boolean) => newScriptRequest.answer(create ? { kind, name } : null);
   const canCreate = typed.trim() !== "" && problem === null;
   return (
@@ -31,7 +32,7 @@ export function NewScriptDialog() {
           if (e.key === "Escape") {
             e.preventDefault();
             close(false);
-          } else if (e.key === "Enter" && canCreate) {
+          } else if (confirmsDialog(e) && canCreate) {
             e.preventDefault();
             close(true);
           }

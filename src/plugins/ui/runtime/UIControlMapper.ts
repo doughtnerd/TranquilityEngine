@@ -46,7 +46,7 @@ import { control } from "../../../engine/input/controls";
 import { DeviceEvents, InputDevice } from "../../../engine/input/deviceEntities";
 import { InputPlayers, type PlayerInput } from "../../../engine/input/facade";
 import { controlLabel } from "../../../engine/input/prompts";
-import { RebindResults, type RebindResult } from "../../../engine/input/rebind";
+import { RebindResults, cancelRebind, type RebindResult } from "../../../engine/input/rebind";
 import { UIButton, UICanvas, UIPanel, type UILength } from "../../../engine/ui/components";
 import { uiInteractions } from "../../../engine/ui/interactions";
 import { canvasAbove } from "../../../engine/ui/navigation";
@@ -152,8 +152,9 @@ let warnedNoUI = false;
  * part for a composite binding (Move Up, Move Down…), with a keyboard and a gamepad cell. Clicking
  * a cell (with the mouse, or `submit` on it after focus navigation brought focus there) waits for
  * the player's next press (`PlayerInput.rebind`, adding a binding when the cell is empty; Escape
- * cancels) and shows any conflict. Delete or Backspace on the focused cell, or **Unbind** (for the
- * cell last focused), removes its binding (`PlayerInput.unbind`). **Reset to defaults** drops the
+ * cancels, as does hiding or removing the screen, or changing `player`, while it waits) and shows
+ * any conflict. Delete or Backspace on the focused cell, or **Unbind** (for the cell last
+ * focused), removes its binding (`PlayerInput.unbind`). **Reset to defaults** drops the
  * player's changes; **Save** writes them with `saveBindings`.
  */
 @component("engine.UIControlMapper")
@@ -280,12 +281,14 @@ export class UIControlMapper extends Component {
   /** @internal */
   override _onDeactivate(): void {
     live.delete(this);
+    this.dropWait();
     if (this.built?.root.isValid) this.built.root.setActive(false);
   }
 
   /** @internal */
   override _onDetach(): void {
     live.delete(this);
+    this.dropWait();
     const root = this.built?.root;
     this.built = null;
     // Called while the World flushes its destroys: queue the tree (that flush picks it up).
@@ -338,7 +341,8 @@ export class UIControlMapper extends Component {
   /**
    * The rebind waited for, once it finished: its result as the status line (true), or false while it waits. A rebind
    * whose player left (their node, and the rebind with it, is gone, even when a player has joined in their place)
-   * never finishes: the wait is dropped.
+   * never finishes: the wait is dropped. So is one for a player the screen no longer shows (`player` changed): it's
+   * canceled.
    */
   private collectResults(input: PlayerInput | null): boolean {
     const w = this.waiting;
@@ -346,10 +350,7 @@ export class UIControlMapper extends Component {
     let result: RebindResult | null = null;
     for (const r of RebindResults.read()) if (r.player === w.player && r.action === w.action) result = r;
     if (!result) {
-      if (!w.player.isValid || input?.player !== w.player) {
-        this.waiting = null;
-        this.setStatus(this.text.canceled);
-      }
+      if (!w.player.isValid || input?.player !== w.player) this.dropWait();
       return false;
     }
     this.waiting = null;
@@ -369,6 +370,19 @@ export class UIControlMapper extends Component {
       this.setStatus(fill(this.text.conflict, { control: label, actions: names.join(", ") }), true);
     } else this.setStatus(fill(this.text.bound, { action: this.labelOf(w.action), control: label }));
     return true;
+  }
+
+  /**
+   * Stop waiting, canceling the rebind if it's still the player's: a screen that's hidden, gone or showing another
+   * player can't show its result, and the player's next press would be bound unseen (and, once shown again, the
+   * screen would wait for a result that came while it wasn't looking).
+   */
+  private dropWait(): void {
+    const w = this.waiting;
+    if (!w) return;
+    this.waiting = null;
+    cancelRebind(w.player, w.action);
+    this.setStatus(this.text.canceled);
   }
 
   private setStatus(message: string, warning = false): void {

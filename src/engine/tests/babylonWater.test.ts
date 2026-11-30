@@ -132,6 +132,17 @@ describe("water surfaces on Babylon (ADR 0075 stage 6)", () => {
     expect(waterMeshes()[0].getTotalVertices()).toBe(16 * 16);
   });
 
+  it("draws a size that isn't a number as a new surface's, once, not a grid of NaN rebuilt every frame", () => {
+    const w = surface({ resolution: 4, size: Number.NaN });
+    water.sync(world(), [w]);
+    const first = waterMeshes()[0];
+    const pos = first.getVerticesData(VertexBuffer.PositionKind)!;
+    expect(pos.every(Number.isFinite)).toBe(true);
+    expect(Math.max(...pos)).toBeCloseTo(50, 6);
+    water.sync(world(), [w]);
+    expect(waterMeshes()[0]).toBe(first);
+  });
+
   it("follows the node and hides with the component", () => {
     const w = surface({ resolution: 4 });
     w.node.transform!.position.set(3, 2, -5);
@@ -374,6 +385,21 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
     expect(plugin).toBeTruthy();
     expect(plugin!.isCompatible(ShaderLanguage.GLSL)).toBe(true);
     expect(plugin!.isCompatible(ShaderLanguage.WGSL)).toBe(true);
+  });
+
+  it("draws a material setting that isn't a number as a new surface's, not NaN in the shader or an invisible surface (ADR 0611)", () => {
+    const w = GameObject.create("sea").addBehavior(WaterSurface);
+    Object.assign(w, { normalDetail: "lots", opacity: undefined, foamAmount: Number.NaN, roughness: null, reflectivity: "shiny" });
+    engine.step(1 / 60);
+    water.sync(world(), [w]);
+    const m = waterMeshes()[0].material as PBRMaterial;
+    const u = bound(m);
+    expect(u.mycoWaterA.z).toBe(0.5); // foamAmount
+    expect(u.mycoWaterA.w).toBe(0.5); // normalDetail
+    expect(m.alpha).toBe(1);
+    expect(m.transparencyMode).toBe(0);
+    expect(m.roughness).toBeCloseTo(0.08, 6);
+    expect(m.indexOfRefraction).toBeCloseTo(1.2 / 0.8, 6);
   });
 
   it("draws the height WaterSurface.sample reports", () => {

@@ -141,9 +141,13 @@ export function NameList(props: {
   );
 }
 
-/** Text that commits on Enter or blur and reverts on Escape (an empty value field clears itself after committing). */
-export function TextField(props: { value: string; label: string; class?: string; placeholder?: string; onCommit: (v: string) => void }) {
+/**
+ * Text that commits on Enter or blur and reverts on Escape (an empty value field clears itself after committing).
+ * `readOnly` shows the value, selectable, and commits nothing.
+ */
+export function TextField(props: { value: string; label: string; class?: string; placeholder?: string; readOnly?: boolean; onCommit: (v: string) => void }) {
   const commit = (draft: string) => {
+    if (props.readOnly) return;
     if (draft !== props.value) props.onCommit(draft);
     if (props.value === "") setDraft("");
   };
@@ -154,6 +158,7 @@ export function TextField(props: { value: string; label: string; class?: string;
       class={props.class}
       aria-label={props.label}
       placeholder={props.placeholder}
+      readOnly={props.readOnly}
       {...input}
       onKeyDown={(e) => {
         if (e.key === "Enter" && props.value === "") commit(draft); // keep focus to type the next one

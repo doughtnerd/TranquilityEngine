@@ -26,7 +26,7 @@ import { ParticleSystem } from "../render/components";
 import { nullEngine } from "./pbrShaderSource";
 import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
 import { loadPluginFeatures } from "../render/babylon/featureSet";
-import { drawPlace } from "../render/sortOrder";
+import { drawPlace, sortingOrder } from "../render/sortOrder";
 import { defaultEmitter, defaultRenderer, defaultShape, type ParticleEffect, type ParticleEmitterSettings, type ParticleRenderer, PARTICLES_FORMAT } from "../scene/particles";
 
 /** An effect as its `myco.particles@1` file's JSON object. */
@@ -150,6 +150,40 @@ describe("particles on the Babylon backend (ADR 0075 stage 5)", () => {
     c.clear();
     frames(p, c, 1);
     expect(c.particleCount).toBe(0);
+  });
+
+  it("drops commands sent while the effect is missing, rather than piling up to run all at once when it's there (ADR 0611)", () => {
+    const p = make();
+    const c = fakeSystem(steady(0, 1000));
+    (c as { embeddedEffect: unknown }).embeddedEffect = null;
+    for (let i = 0; i < 100; i++) {
+      c.emit(50);
+      frames(p, c, 1);
+    }
+    (c as { embeddedEffect: unknown }).embeddedEffect = legacyJSON(steady(0, 1000));
+    c.emit(3);
+    frames(p, c, 1);
+    expect(c.isPlaying).toBe(true);
+    expect(c.particleCount).toBe(3);
+  });
+
+  it("keeps only the latest commands while none are run, e.g. while the system isn't drawn (ADR 0611)", () => {
+    const p = make();
+    const c = fakeSystem(steady(0, 5000));
+    frames(p, c, 1);
+    for (let i = 0; i < 1000; i++) c.emit(1);
+    frames(p, c, 1);
+    expect(c.particleCount).toBe(256);
+  });
+
+  it("emit(count) emits count particles from every emitter, as its doc says (ADR 0611)", () => {
+    const p = make();
+    const one = steady(0).emitters[0]!;
+    const c = fakeSystem({ emitters: [{ ...one, name: "A" }, { ...one, name: "B" }] });
+    frames(p, c, 1);
+    c.emit(5);
+    frames(p, c, 1);
+    expect(c.particleCount).toBe(10);
   });
 
   it("restart removes the particles and starts over", () => {
@@ -510,7 +544,8 @@ describe("2D particle systems in a y-sorted sorting layer (ADR 0440)", () => {
     await settle("High", "Low");
     expect(new Set(places("High"))).toEqual(new Set([drawPlace(RENDER, "Units", 2, 3)]));
     expect(new Set(places("Low"))).toEqual(new Set([drawPlace(RENDER, "Units", 2, -1)]));
-    for (const p of [...places("High"), ...places("Low")]) expect(p >= 10002 && p < 10003).toBe(true);
+    const units = sortingOrder(RENDER.sortingLayers, "Units", 2);
+    for (const p of [...places("High"), ...places("Low")]) expect(p >= units && p < units + 1).toBe(true);
     expect(places("Low")[0]!).toBeGreaterThan(places("High")[0]!); // the lower system draws over the higher
 
     low.node.transform!.position.y = 5; // now above the other: drawn under it

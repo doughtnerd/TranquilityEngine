@@ -14,7 +14,7 @@ const DWELL_FRAMES = 3;
 
 interface FakeWorld {
   render: object | null;
-  /** ADR 0589/0590: the surface is hidden (a World loading behind the menu). */
+  /** ADR 0614/0615: the surface is hidden (a World loading behind the menu). */
   _surfaceHidden?: boolean;
   _componentsOfType(): never[];
 }
@@ -106,7 +106,7 @@ describe("the World that has the view plays (A3.4b)", () => {
     expect(b.reason).toBe("virtual");
   });
 
-  it("a playing World whose surface is hidden isn't heard: its voices stay virtual, in time (ADR 0590)", async (ctx) => {
+  it("a playing World whose surface is hidden isn't heard: its voices stay virtual, in time (ADR 0615)", async (ctx) => {
     const r = await rig();
     if (!r) return ctx.skip();
     const { view, other, frame, backend } = r;

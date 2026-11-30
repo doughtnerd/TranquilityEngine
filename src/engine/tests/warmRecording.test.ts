@@ -1,4 +1,4 @@
-// ADR 0589 §3: play records what the warm-up missed, and loads warm it. The variant report hands a miss's warm
+// ADR 0614 §3: play records what the warm-up missed, and loads warm it. The variant report hands a miss's warm
 // item to the World's recorder (a script-built MeshRenderer, on Babylon's NullEngine with the real mesh feature),
 // recorded items merge into the scene's warm file, `warmSet` warms the file, and `render.recordWarmUp` turns it off.
 import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
@@ -28,7 +28,7 @@ const files = (extra: Record<string, unknown> = {}) =>
     ...extra,
   });
 
-describe("recording what the warm-up missed (ADR 0589 §3)", () => {
+describe("recording what the warm-up missed (ADR 0614 §3)", () => {
   let nullEngine: NullEngine;
   let scene: BabylonScene;
   let lib: BabylonMaterialLibrary;
@@ -116,7 +116,7 @@ describe("recording what the warm-up missed (ADR 0589 §3)", () => {
   });
 });
 
-describe("the warm file (ADR 0589 §3)", () => {
+describe("the warm file (ADR 0614 §3)", () => {
   const cube = { mesh: "builtin:cube", material: RED, castShadows: true, receiveShadows: true, blended: false };
   const buoy = { mesh: "asset:models/flag.obj#Buoy", material: "", castShadows: true, receiveShadows: true, blended: false };
 

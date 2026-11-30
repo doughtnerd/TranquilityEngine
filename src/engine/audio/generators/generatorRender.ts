@@ -21,8 +21,9 @@
 import { curveKeyHandles, curveKeyInterpCode, type Curve } from "../../core/curve";
 import { log2Curve } from "../project/fxAutomation";
 import { generateOffline } from "../sample/offlineWasm";
-import { generatorIsEndless, generatorKindIndex, generatorParamIndex, generatorSpec } from "./catalogue";
+import { generatorKindIndex, generatorParamIndex, generatorSpec } from "./catalogue";
 import { mulberry32, type Draw } from "../../core/random";
+import { generatorSeconds, generatorValuesEndless } from "./duration";
 import { resolveGenerator, type ResolvedGenerator } from "./resolve";
 import type { GeneratorBody, GeneratorKind } from "./types";
 
@@ -35,8 +36,6 @@ export const LOOP_CROSSFADE_SECONDS = 0.05;
 /** The longest render, seconds (a 60 s length plus a 10 s release). */
 export const MAX_RENDER_SECONDS = 72;
 
-/** sfxr's control rate (`audio_dsp::gen::blip::SFXR_RATE`). */
-const SFXR_RATE = 44_100;
 /** The core's quantum: the module renders in quanta, so a cap rounds up to one. */
 const QUANTUM = 128;
 /** The generate spec's version (`generate.rs`). */
@@ -77,27 +76,11 @@ export interface RenderedGenerator {
   readonly warnings: readonly string[];
 }
 
-const valueOf = (kind: GeneratorKind, values: readonly number[], name: string): number => {
-  const i = generatorParamIndex(kind, name);
-  return i >= 0 ? (values[i] ?? 0) : 0;
-};
-
 /**
- * The seconds a finite generator lasts at most (the module stops at its real end): a blip its sfxr envelope, an
- * oscillator or synth its `length` plus twice its release (the release falls to −60 dB at 1.5×), a silence its `length`.
+ * A finite render's reach past `generatorSeconds` (the module stops at the voice's real end): twice an oscillator's or
+ * synth's release (the release falls to −60 dB at 1.5×) and 10 ms more.
  */
-function finiteSeconds(kind: GeneratorKind, values: readonly number[]): number {
-  switch (kind) {
-    case "blip": {
-      const ticks = (p: number): number => Math.floor(Math.fround(Math.fround(p * p) * 100_000));
-      return (ticks(valueOf(kind, values, "attack")) + ticks(valueOf(kind, values, "sustain")) + ticks(valueOf(kind, values, "decay")) + 3) / SFXR_RATE;
-    }
-    case "silence":
-      return valueOf(kind, values, "length");
-    default:
-      return valueOf(kind, values, "length") + (2 * valueOf(kind, values, "release")) / 1000 + 0.01;
-  }
-}
+const RENDER_TAIL = { releaseScale: 2, margin: 0.01 } as const;
 
 /** The generate spec (`native/audio/crates/audio-offline/src/generate.rs`) for `pitch` and `lanes`. */
 function specOf(kind: GeneratorKind, pitch: number, lanes: readonly GeneratorLane[], warnings: string[]): Float64Array {
@@ -161,8 +144,7 @@ export async function renderResolvedGenerator(resolved: ResolvedGenerator, optio
   const rate = options.rate && options.rate > 0 ? options.rate : GENERATOR_RENDER_RATE;
   const pitch = options.pitch ?? 1;
   const warnings: string[] = [];
-  const params = Object.fromEntries(generatorSpec(kind).params.map((q, i) => [q.name, values[i] ?? q.default]));
-  const endless = generatorIsEndless(kind, params);
+  const endless = generatorValuesEndless(kind, values);
   const asked = options.seconds !== undefined && options.seconds > 0 ? Math.min(MAX_RENDER_SECONDS, options.seconds) : null;
   const spec = specOf(kind, pitch, options.lanes ?? [], warnings);
   const kindIndex = generatorKindIndex(kind);
@@ -177,7 +159,7 @@ export async function renderResolvedGenerator(resolved: ResolvedGenerator, optio
   }
   // A finite generator: to its end (the module trims there), capped. Slower pitches last no longer: a generator's
   // envelopes keep their times, so the cap needs no pitch term.
-  const seconds = Math.min(asked ?? MAX_RENDER_SECONDS, finiteSeconds(kind, values));
+  const seconds = Math.min(asked ?? MAX_RENDER_SECONDS, generatorSeconds(kind, values, RENDER_TAIL));
   const frames = Math.ceil((seconds * rate) / QUANTUM + 1) * QUANTUM;
   const raw = await generateOffline(kindIndex, values, seed, rate, frames, spec);
   return { pcm: raw.pcm, rate, frames: raw.frames, kind, values, seed, endless, loop: null, warnings };

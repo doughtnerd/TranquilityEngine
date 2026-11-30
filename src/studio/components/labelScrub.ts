@@ -10,7 +10,7 @@
 //   `change` on release (Escape: back to the start text, then `change`), so a screen's `onChange` commits once and its
 //   `onInput` follows live. Hovering such a label shows the ew-resize cursor and the tooltip.
 import { useRef } from "preact/hooks";
-import { SCRUB_DEAD_ZONE_PX, SCRUB_TOOLTIP, startTextScrub, textScrubValue, type ScrubMods, type TextScrub } from "./scrubModel";
+import { SCRUB_TOOLTIP, movePress, startTextScrub, textScrubValue, type ScrubMods, type TextScrub } from "./scrubModel";
 
 export { SCRUB_TOOLTIP } from "./scrubModel";
 
@@ -99,13 +99,18 @@ export function installLabelScrub(root: Document | HTMLElement): () => void {
     drag = { input, label: e.target as Element, scrub, x: e.clientX, id: e.pointerId, on: false, startText: input.value, last: input.value };
   };
   const onMove = (e: PointerEvent) => {
-    if (!drag || e.pointerId !== drag.id) return;
-    let dx = e.clientX - drag.x;
-    if (!drag.on) {
-      if (Math.abs(dx) < SCRUB_DEAD_ZONE_PX) return;
+    if (!drag) return;
+    const step = movePress(drag, e);
+    if (step.kind === "ignore") return;
+    if (step.kind === "release") {
+      drag = null;
+      return;
+    }
+    let dx = 0;
+    if (step.kind === "move") dx = step.dx;
+    else {
       drag.on = true;
-      drag.x = e.clientX;
-      dx = 0;
+      drag.x = step.press.x;
       try {
         (drag.label as HTMLElement).setPointerCapture?.(e.pointerId);
       } catch {
@@ -199,6 +204,7 @@ export function useLabelScrub(handlers: LabelScrubHandlers) {
       if (e.button !== 0) return;
       const start = h.current.begin();
       if (start === null) return;
+      drag.current?.stop(); // a press whose release was never seen
       const el = e.currentTarget as HTMLElement;
       const view = el.ownerDocument.defaultView ?? window;
       const onKey = (k: KeyboardEvent) => {
@@ -212,13 +218,19 @@ export function useLabelScrub(handlers: LabelScrubHandlers) {
     },
     onPointerMove(e: PointerEvent) {
       const d = drag.current;
-      if (!d || e.pointerId !== d.id) return;
-      let dx = e.clientX - d.x;
-      if (!d.on) {
-        if (Math.abs(dx) < SCRUB_DEAD_ZONE_PX) return;
+      if (!d) return;
+      const step = movePress(d, e);
+      if (step.kind === "ignore") return;
+      if (step.kind === "release") {
+        // The button came up away from the label before the scrub began: the press is over.
+        finish(e.currentTarget as Element, false);
+        return;
+      }
+      let dx = 0;
+      if (step.kind === "move") dx = step.dx;
+      else {
         d.on = true;
-        d.x = e.clientX;
-        dx = 0;
+        d.x = step.press.x;
         const el = e.currentTarget as HTMLElement;
         try {
           el.setPointerCapture(e.pointerId);

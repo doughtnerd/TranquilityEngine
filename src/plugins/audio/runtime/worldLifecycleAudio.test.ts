@@ -1,4 +1,4 @@
-// ADR 0590 ("Audio follows the lifecycle"): a World's lifecycle gates its sound through the `myco.audio` World service,
+// ADR 0615 ("Audio follows the lifecycle"): a World's lifecycle gates its sound through the `myco.audio` World service,
 // driven through the public handle (`pause`, `resume`, `activate`, `unload`) on audio-only Worlds over the fake backend,
 // which records what the service asks of the backend's World gate (`worlds`). What the gate does to voices is the
 // backends' own tests' (`core/worldGateLoopback.test.ts`, `babylonWorldGate.test.ts`).
@@ -42,7 +42,7 @@ const steps = (e: Engine, n: number) => {
 };
 const oceanPlays = () => fake.plays.filter((p) => p.path === "sea.wav");
 
-describe("audio follows the World lifecycle (ADR 0590)", () => {
+describe("audio follows the World lifecycle (ADR 0615)", () => {
   it("pausing a World gates its sound with the pause's fade; resuming lifts the gate", async () => {
     engine = await engineWith({ name: "Menu" });
     const menu = engine.findWorld("Menu")!;

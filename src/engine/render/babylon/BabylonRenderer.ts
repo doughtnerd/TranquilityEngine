@@ -248,17 +248,17 @@ export class BabylonRenderer {
           levelsApplied: () => ViewVisibility.applies(this.owner),
           describe: (m) => this.features.describe(m),
           lighting: () => this.lightingReadiness(),
-          recorder: () => (this.owner ? _warmRecorder(this.owner) : null), // ADR 0589 §3: misses go under its World's scene
+          recorder: () => (this.owner ? _warmRecorder(this.owner) : null), // ADR 0614 §3: misses go under its World's scene
         });
   }
 
-  // --- Warm-up (ADR 0080) and readiness (ADR 0589) ----------------------------------------------
+  // --- Warm-up (ADR 0080) and readiness (ADR 0614) ----------------------------------------------
 
   /**
    * Draw `meshes` once, hidden, in every pass the frame puts them in, so their pipelines exist before
    * they're shown. Resolves when they've drawn, or at once while no frames are being drawn (a World's
    * first scene, loaded before the engine starts): they're drawn over the first frames instead.
-   * `onProgress` gets its units done and in all (ADR 0589's shaders phase).
+   * `onProgress` gets its units done and in all (ADR 0614's shaders phase).
    */
   warmUp(set: WarmContent, onProgress?: (done: number, total: number) => void): Promise<void> {
     // Each feature builds its own warm items (ADR 0130); a lazy one that hasn't loaded is loaded first (ADR 0154).
@@ -266,12 +266,12 @@ export class BabylonRenderer {
     return this.readiness?.warm([...set.meshes, ...items], later, onProgress) ?? Promise.resolve(); // a thumbnail renderer draws nothing hidden
   }
 
-  /** ADR 0589 §1: after a load's swap, ready once the warm-up, lighting and a clean frame are done (`RenderSurface.loadReadiness`). */
+  /** ADR 0614 §1: after a load's swap, ready once the warm-up, lighting and a clean frame are done (`RenderSurface.loadReadiness`). */
   loadReadiness(world: World, report: ReadinessReport, deadlineAt: number): Promise<void> {
     return this.readiness?.ready({ what: `World "${world.name}"'s scene load`, deadlineAt, report, lighting: true, hidden: () => world._surfaceHidden }) ?? Promise.resolve();
   }
 
-  /** ADR 0589/0590: after activation's `start()` calls, warm what they made and wait for a clean frame (`RenderSurface.activationReadiness`). */
+  /** ADR 0614/0615: after activation's `start()` calls, warm what they made and wait for a clean frame (`RenderSurface.activationReadiness`). */
   activationReadiness(world: World, deadlineAt: number): Promise<void> {
     const readiness = this.readiness;
     if (!readiness || this.disposed) return Promise.resolve();
@@ -281,7 +281,7 @@ export class BabylonRenderer {
     return readiness.ready({ what: `World "${world.name}"'s activation`, deadlineAt, lighting: false, hidden: () => world._surfaceHidden });
   }
 
-  /** ADR 0589's lighting phase, as of the last sync: probe captures and readbacks, the environment map, the features' settling. */
+  /** ADR 0614's lighting phase, as of the last sync: probe captures and readbacks, the environment map, the features' settling. */
   private lightingReadiness(): LightingReadiness {
     const p = this.probes.readiness();
     const waiting: string[] = [];

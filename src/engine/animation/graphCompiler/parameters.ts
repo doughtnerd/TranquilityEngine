@@ -2,7 +2,7 @@
  * The graph compiler's parameter pass (ADR 0372): the `PARAMS` records in the source's order, with the replicate /
  * predicted / computed flags and the defaults, and the table later passes read parameters from.
  */
-import { GRAPH_LIMITS, GRAPH_PARAM_TYPES, type GraphParameter, type GraphParamType } from "../animGraph";
+import { GRAPH_LIMITS, GRAPH_PARAM_TYPES, isGraphInt, type GraphParameter, type GraphParamType } from "../animGraph";
 import { ByteWriter, f32Bits } from "../binaryWriter";
 import { NONE } from "../graphNodes";
 import { finiteF32, isNum, type CompileContext, type ParameterTable } from "./context";
@@ -44,7 +44,7 @@ function defaultWords(ctx: CompileContext, type: GraphParamType, v: unknown, at:
       return pad([0]);
     case "int":
       if (v === undefined || v === null) return pad([0]);
-      if (Number.isInteger(v) && Math.abs(v as number) <= 0x7fffffff) return pad([(v as number) >>> 0]);
+      if (isGraphInt(v)) return pad([v >>> 0]);
       ctx.error(at, "must be a whole number in the i32 range; using 0.");
       return pad([0]);
     case "bool":

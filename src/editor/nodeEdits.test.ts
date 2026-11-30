@@ -4,7 +4,8 @@
 // here, whose inner nodes are `pipe/top`, `pipe/bottom` and `pipe/gate`.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Engine, GameObject, Input } from "../engine";
-import { AddNode, SetField, type NodePath, type SceneFile } from "./document";
+import { AddNode, RemoveNode, SetField, type NodePath, type SceneFile } from "./document";
+import { isHidden, isLocked, setHidden, setLocked } from "./nodeVisibility";
 import {
   applyPrefabOverrides,
   createPrefabFrom,
@@ -284,6 +285,20 @@ describe("changing a node's id", () => {
     expect(doc.node("child").parent).toBe("bird");
     expect(doc.node("watcher").components![0].data).toMatchObject({ target: { $node: "bird" } });
     select([]);
+  });
+
+  it("hidden and locked flags follow a Change Id and leave with a deleted node (ADR 0604)", () => {
+    const { doc, stack } = scene();
+    setHidden("bird", true);
+    setLocked("ceiling", true);
+    expect(renameNodeId(scene(), "bird", "hero")).toBeNull();
+    expect(isHidden(doc, "hero")).toBe(true); // carried to the new id
+    expect(isHidden(doc, "bird")).toBe(false);
+
+    stack.execute(new RemoveNode("ceiling"));
+    stack.execute(new AddNode({ id: "ceiling", name: "Pasted" })); // a paste that takes the deleted node's id
+    expect(isLocked(doc, "ceiling")).toBe(false);
+    setHidden("hero", false);
   });
 
   it("changes nothing and reports why when the id isn't allowed", () => {

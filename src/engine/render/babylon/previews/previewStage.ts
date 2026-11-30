@@ -14,7 +14,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { appliedPixelRatio } from "../../RenderSurface";
 import { draggedOrbit, orbitPosition, wheeledOrbit, type Orbit } from "../../thumbnailMath";
 import { createEngine } from "../createEngine";
-import { addDefaultLights } from "../lighting";
+import { addDefaultLights } from "../defaultRig";
 import { aimCamera, createPreviewScene, renderFrame, renderFrameChecked } from "./common";
 
 /** A stage's perspective camera, orbiting a point. */

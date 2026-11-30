@@ -27,7 +27,7 @@ import { WorldData } from "./worldData";
 
 export type WorldKind = "runtime" | "editor" | "server";
 
-/** Idle-frame observer errors already logged (ADR 0590, 0582: once per World and message). */
+/** Idle-frame observer errors already logged (ADR 0615, 0582: once per World and message). */
 const loggedIdleErrors = new Set<string>();
 
 /** Reads a prefab into a World (set by `scene/SceneLoader.ts`, which the core can't import; ADR 0503). */
@@ -165,19 +165,19 @@ export class World {
   /** @internal Real time not yet consumed by fixed steps (ADR 0011, 0032): each World has its own. */
   _accumulator = 0;
   /**
-   * @internal ADR 0590: what the World does (held, activating, playing, paused, unloading, destroyed), its loads and
+   * @internal ADR 0615: what the World does (held, activating, playing, paused, unloading, destroyed), its loads and
    * their readiness. Only a playing World steps; the Engine gives the others an idle frame (`_idleFrame`).
    */
   readonly _lifecycle: WorldLifecycle;
-  /** @internal ADR 0590: the handle's `onChange` listeners, told after the observers and World services. */
+  /** @internal ADR 0615: the handle's `onChange` listeners, told after the observers and World services. */
   readonly _lifecycleListeners = new Set<(change: WorldChange) => void>();
   /**
-   * @internal The editor's debugger freeze (ADR 0590, the game view's per-World Pause): the Engine skips the World
+   * @internal The editor's debugger freeze (ADR 0615, the game view's per-World Pause): the Engine skips the World
    * entirely, without changing its state or calling its scripts. A debugger mustn't change what it observes.
    */
   _frozen = false;
   /**
-   * @internal ADR 0589/0590: the World's surface is hidden (a match World loading behind the menu, `Engine._prepareView`).
+   * @internal ADR 0614/0615: the World's surface is hidden (a match World loading behind the menu, `Engine._prepareView`).
    * It's drawn, but nobody sees it, so it isn't heard either. Set by the view allocator.
    */
   _surfaceHidden = false;
@@ -654,7 +654,7 @@ export class World {
    */
   advanceClock(dt: number): void {
     const time = this.time;
-    // ADR 0590: real time is the Engine's, the same in every World, paused or not; a World without one counts its own.
+    // ADR 0615: real time is the Engine's, the same in every World, paused or not; a World without one counts its own.
     time.realtimeSinceStartup = this._owner?._realtime ?? time.realtimeSinceStartup + dt;
     time.unscaledDeltaTime = Math.min(Math.max(dt, 0), this.settings.time.maxFrameTime);
     time.deltaTime = time.unscaledDeltaTime * time.timeScale;
@@ -676,7 +676,7 @@ export class World {
   }
 
   /**
-   * @internal ADR 0590: an Engine frame for a World that doesn't step (held, activating, paused). Observers pump its
+   * @internal ADR 0615: an Engine frame for a World that doesn't step (held, activating, paused). Observers pump its
    * network; an activating World runs a slice of its deferred `start()` calls within its budget; a held or activating
    * World with a surface is drawn without stepping (readiness frames). Game time stays frozen.
    */
@@ -728,7 +728,7 @@ export class World {
   /** An activation's readiness check (after its starts) is running. */
   private activationChecking = false;
 
-  /** ADR 0590: observers first, then World services, then the handle's listeners. */
+  /** ADR 0615: observers first, then World services, then the handle's listeners. */
   private lifecycleChanged(change: WorldChange): void {
     for (const o of _worldLifecycleObservers()) {
       try {

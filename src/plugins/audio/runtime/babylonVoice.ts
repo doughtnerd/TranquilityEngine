@@ -105,9 +105,9 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
   private attenuation: Attenuation | null;
   private position: Vec3Like | null;
   private paused = false;
-  /** ADR 0590: held by its World's gate (held, activating or paused World), apart from its own `pause()`. */
+  /** ADR 0615: held by its World's gate (held, activating or paused World), apart from its own `pause()`. */
   private gated = false;
-  /** ADR 0590: the gate's ramp to silence, then the pause. */
+  /** ADR 0615: the gate's ramp to silence, then the pause. */
   private gateTimer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
   private sound: Sound | null = null;
@@ -677,18 +677,18 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
     else this.start();
   }
 
-  /** @internal ADR 0590: the World key of the World that played it (0: none). */
+  /** @internal ADR 0615: the World key of the World that played it (0: none). */
   get world(): number {
     return this.req.world ?? 0;
   }
 
-  /** @internal ADR 0590: whether the voice is held in place (its own pause, or its World's gate). */
+  /** @internal ADR 0615: whether the voice is held in place (its own pause, or its World's gate). */
   get held(): boolean {
     return this.paused || this.gated;
   }
 
   /**
-   * @internal ADR 0590: its World's gate. Gating eases the sound to silence over `seconds`, then pauses it in place;
+   * @internal ADR 0615: its World's gate. Gating eases the sound to silence over `seconds`, then pauses it in place;
    * lifting it resumes the sound and eases back over `seconds`. A voice paused by itself stays paused either way, and
    * one not started yet waits.
    */

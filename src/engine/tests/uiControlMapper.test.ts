@@ -19,6 +19,7 @@ defineActions("test.uiControlMapper.Actions", {
   dash: button(chordOf("<Keyboard>/shift", "<Keyboard>/x"), chordOf("<Gamepad>/leftShoulder", "<Gamepad>/buttonWest")),
   look: vec2("<Pointer>/delta"),
 });
+defineActions("test.uiControlMapper.Touch", { poke: button("<Touch>/touch0") });
 
 const DT = 1 / 60;
 let engine: Engine;
@@ -134,6 +135,17 @@ describe("UIControlMapper (ADR 0337)", () => {
     expect(texts(m.node)).toEqual(expect.arrayContaining(["Controls", "Keyboard", "Gamepad", "Unbind", "Reset to defaults", "Save"]));
   });
 
+  it("names the gamepad column for the paired pad after a touch, not for the touchscreen", async () => {
+    const m = await mapper();
+    pad(5, "xbox");
+    Input.inject.touchStart(1, 2000, 2000);
+    step();
+    Input.inject.touchEnd(1, 2000, 2000);
+    step();
+    expect(InputPlayers.get(0)!.lastFamily).toBe("touch");
+    expect(row(m, "Jump").gamepad).toMatchObject({ label: "A", part: "control", adds: false });
+  });
+
   it("lists every action set but the engine's UI actions when `actions` is empty, and those only when named", async () => {
     const all = await mapper({ actions: "" });
     expect(all.rows.map((r) => r.action)).toEqual(expect.arrayContaining(["jump", "move", "bomb", "dash", "look"]));
@@ -183,6 +195,58 @@ describe("UIControlMapper (ADR 0337)", () => {
     step(2);
     expect(m.rebinding).toEqual({ action: "jump", device: "keyboard" });
     expect(m.status).toBe("Press a key… (Esc to cancel)");
+  });
+
+  it("cancels its rebind when hidden mid-wait, so the next press isn't bound unseen and it doesn't wait on when shown again", async () => {
+    const m = await mapper();
+    pointers[0].click(row(m, "Jump").keyboard!.button);
+    step(2);
+    expect(m.rebinding).toEqual({ action: "jump", device: "keyboard" });
+    m.node.setActive(false);
+    step();
+    tap("k"); // the game's press, with the screen hidden
+    expect(InputPlayers.get(0)!.prompt("jump", "keyboard")!.label).toBe("Space");
+    m.node.setActive(true);
+    step(2);
+    expect(m.rebinding).toBeNull();
+    expect(m.status).toBe("Canceled.");
+    pointers[0].click(row(m, "Jump").keyboard!.button);
+    step(2);
+    expect(m.rebinding).toEqual({ action: "jump", device: "keyboard" });
+    tap("k");
+    expect(row(m, "Jump").keyboard!.label).toBe("K");
+  });
+
+  it("cancels its rebind when it's set to show another player mid-wait", async () => {
+    const m = await mapper();
+    pointers[0].click(row(m, "Jump").keyboard!.button);
+    step(2);
+    expect(m.rebinding).not.toBeNull();
+    m.player = 1;
+    step();
+    expect(m.rebinding).toBeNull();
+    tap("k");
+    expect(InputPlayers.get(0)!.prompt("jump", "keyboard")!.label).toBe("Space");
+  });
+
+  it("cancels its rebind when removed mid-wait", async () => {
+    const m = await mapper();
+    pointers[0].click(row(m, "Jump").keyboard!.button);
+    step(2);
+    expect(m.rebinding).not.toBeNull();
+    m.node.removeBehavior(m);
+    step();
+    tap("k");
+    expect(InputPlayers.get(0)!.prompt("jump", "keyboard")!.label).toBe("Space");
+  });
+
+  it("lists an action named twice once, without a conflict with itself, and an unknown one with nothing to add", async () => {
+    const m = await mapper({ actions: "jump, test.uiControlMapper.Actions:jump, nope, bomb" });
+    expect(m.rows.map((r) => r.label)).toEqual(["Jump", "Nope", "Bomb"]);
+    expect(row(m, "Jump").keyboard).toMatchObject({ label: "Space", conflict: false });
+    expect(row(m, "Nope").keyboard).toMatchObject({ label: "—", part: null, adds: false });
+    expect(row(m, "Nope").gamepad!.button.interactable).toBe(false);
+    expect(row(m, "Bomb").gamepad).toMatchObject({ adds: true }); // an action that exists, with no pad binding, still adds
   });
 
   it("gives its first cell focus under a game's canvas, unless something on that canvas has it", async () => {

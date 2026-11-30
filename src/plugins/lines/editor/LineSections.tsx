@@ -4,11 +4,13 @@
 // 3D the sorting layer and order.
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { isGradient, whiteGradient, type Gradient } from "../../../engine/core/gradient";
-import type { Curve } from "../../../engine/core/curve";
-import { CurveField, GradientField, editor, sectionField, useFieldDrag, type InspectorSectionProps } from "../../../editor/sdk";
+import { CurveField, GradientField, editor, sectionField, storedCurve, useFieldDrag, type InspectorSectionProps } from "../../../editor/sdk";
 import "./lines.css";
 
 /** The fields each mode ignores. */
+/** A missing or empty width curve is a flat 1. */
+const FLAT_WIDTH: [number, number][] = [[0, 1], [1, 1]];
+
 const IGNORED: Record<"2d" | "3d", readonly string[]> = {
   "2d": ["material", "alignment", "castShadows", "receiveShadows"],
   "3d": ["sortingLayer", "orderInLayer"],
@@ -27,12 +29,6 @@ function greyRows(card: Element | null, titles: readonly string[], greyed: boole
   }
 }
 
-/** A curve field's keys as `[x, y]` pairs, or a flat 1. */
-function curveOf(v: unknown): [number, number][] {
-  if (!Array.isArray(v) || v.length === 0) return [[0, 1], [1, 1]];
-  return (v as Curve).map((k) => [Number(k[0]), Number(k[1])] as [number, number]);
-}
-
 export function RibbonSection({ scene, paths, info }: InspectorSectionProps) {
   const root = useRef<HTMLDivElement>(null);
   const mode = sectionField(info, "mode") === "2d" ? "2d" : "3d";
@@ -46,7 +42,7 @@ export function RibbonSection({ scene, paths, info }: InspectorSectionProps) {
   }, [mode]);
 
   const place = { scene, path: paths[0]!, type: info.type, index: info.index };
-  const curve = curveOf(sectionField(info, "widthCurve"));
+  const curve = storedCurve(sectionField(info, "widthCurve"), FLAT_WIDTH);
   const top = Math.max(1, ...curve.map((k) => k[1])) * 1.25;
   const stored = sectionField(info, "colorGradient");
   const gradient: Gradient = isGradient(stored) ? stored : whiteGradient();
@@ -57,7 +53,7 @@ export function RibbonSection({ scene, paths, info }: InspectorSectionProps) {
     <div class="lines-section" ref={root} aria-label="Ribbon width and colour">
       <div class="lines-field" {...curveDrag}>
         <h4 title={`The width multiplier along the ribbon, ${along}; Width is the width where it's 1.`}>Width over length</h4>
-        <CurveField curve={curve} xRange={[0, 1]} yRange={[0, top]} interpolation={false} label="Width curve" onChange={(c) => editor.scene.writeField(place, "widthCurve", c.map((k) => [k[0], k[1]]))} />
+        <CurveField curve={curve} xRange={[0, 1]} yRange={[0, top]} interpolation={false} label="Width curve" onChange={(c) => editor.scene.writeField(place, "widthCurve", c)} />
       </div>
       <div class="lines-field" {...gradientDrag}>
         <h4 title={`The colour and alpha along the ribbon, ${along}; Color multiplies it.`}>Colour over length</h4>

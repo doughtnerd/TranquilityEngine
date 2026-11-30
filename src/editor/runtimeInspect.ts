@@ -71,8 +71,11 @@ export interface LiveRow {
 }
 
 
-/** Every node of `world` below its root, parents first, with what it is. Nodes inside a collapsed node (by entity) are left out. */
-export function liveRows(world: World, collapsed: ReadonlySet<number> = new Set()): LiveRow[] {
+/**
+ * Every node of `world` below its root, parents first, with what it is. Nodes inside a collapsed node are left out;
+ * `collapsed` holds the nodes themselves, not their entity numbers, which the World hands out again after a destroy.
+ */
+export function liveRows(world: World, collapsed: { has(node: GameObject): boolean } = new Set()): LiveRow[] {
   const rows: LiveRow[] = [];
   let skipBelow = Infinity;
   for (const info of listNodes(world)) {
@@ -104,7 +107,7 @@ export function liveRows(world: World, collapsed: ReadonlySet<number> = new Set(
       detail = `Instantiated at runtime from ${prefab}`;
     }
     rows.push({ node, depth, name: info.name, children: info.children.length, inactive: !info.activeInHierarchy, kind, badge, detail });
-    if (collapsed.has(info.entity)) skipBelow = depth;
+    if (collapsed.has(node)) skipBelow = depth;
   }
   return rows;
 }

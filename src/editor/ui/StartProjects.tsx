@@ -6,18 +6,10 @@ import { startActions } from "../startActions";
 import { openNewProjectDialog } from "./NewProjectDialog";
 import "./projects.css";
 
-/** Each recent project's state, checked when the start screen shows (by entry id). */
-const states = signal<ReadonlyMap<string, RecentState>>(new Map());
 const busy = signal<string | null>(null);
 /** The recent entry whose location note is being typed (browser folders, ADR 0116). */
 const editingLabel = signal<string | null>(null);
 
-async function checkAll(list: readonly RecentProject[]): Promise<void> {
-  const fs = await projectFileSystem();
-  const out = new Map<string, RecentState>();
-  await Promise.all(list.map(async (e) => out.set(e.id, await recentProjects().check(e, fs))));
-  states.value = out;
-}
 
 const STATE_NOTE: Record<RecentState, string | null> = {
   ok: null,
@@ -40,7 +32,7 @@ export function StartProjects() {
   const can = canOpenFolders();
   const list = can ? recentProjects().list() : [];
   const ids = list.map((e) => e.id).join();
-  useEffect(() => void checkAll(list), [ids, version]);
+  useEffect(() => void (can && recentProjects().checkAll(projectFileSystem())), [ids, version]);
 
   const reopen = async (entry: RecentProject) => {
     busy.value = entry.id;
@@ -69,7 +61,7 @@ export function StartProjects() {
           <h3 class="start-subhead">Recent</h3>
           <ul class="recent-list" aria-label="Recent projects">
             {list.map((e) => {
-              const state = states.value.get(e.id) ?? "unknown";
+              const state = recentProjects().states.value.get(e.id) ?? "unknown";
               const note = STATE_NOTE[state];
               return (
                 <li key={e.id} class={`recent${state === "missing" ? " missing" : ""}`} data-state={state}>

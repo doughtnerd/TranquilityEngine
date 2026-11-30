@@ -92,8 +92,10 @@ export function setDefaultMaterial(p: AudioProject, name: string): EditResult<Au
   return { next: withMaterials(p, p.settings.occlusion.materials, name) };
 }
 
+/** "low-pass 1.2 kHz", "low-pass 800 Hz", or "no low-pass" at or above 20 kHz (a material's or an occlusion curve's). */
+export const lowpassText = (hz: number): string => (hz >= 20000 ? "no low-pass" : `low-pass ${hz >= 1000 ? `${(hz / 1000).toFixed(1)} kHz` : `${Math.round(hz)} Hz`}`);
+
 /** "−30 dB · low-pass 800 Hz": a material in a line (its per-hit level is heard down to −80 dB, so no −60 floor). */
 export function materialText(m: OccluderMaterial): string {
-  const lp = m.cutoffHz >= 20000 ? "no low-pass" : `low-pass ${m.cutoffHz >= 1000 ? `${(m.cutoffHz / 1000).toFixed(1)} kHz` : `${m.cutoffHz} Hz`}`;
-  return `${formatDb(m.transmissionDb, { ...NO_FLOOR, decimals: 0 })} · ${lp}`;
+  return `${formatDb(m.transmissionDb, { ...NO_FLOOR, decimals: 0 })} · ${lowpassText(m.cutoffHz)}`;
 }

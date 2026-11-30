@@ -1,4 +1,4 @@
-// A scene's recorded warm-up in the editor (ADR 0589 §3): when play stops, what the warm-up missed is merged into
+// A scene's recorded warm-up in the editor (ADR 0614 §3): when play stops, what the warm-up missed is merged into
 // `<scene>.warm.json` beside each played scene, through the project's own file writing; the Assets panel's
 // "Clear Recorded Warm-up" deletes the file. The file is an ordinary project file (ADR 0254): loads warm it
 // (`warmSet`), exports ship it.

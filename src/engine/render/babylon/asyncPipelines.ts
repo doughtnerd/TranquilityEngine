@@ -55,10 +55,10 @@ export class AsyncPipelines {
   private readonly restore: () => void;
   /** Draws skipped while their pipeline compiled that weren't the warmer's own (`shown()`): content a held first frame (`FirstFrames`) would have shown. */
   skippedShown = 0;
-  /** Asynchronous compiles started and finished so far (ADR 0589's shaders phase counts a finished one as a unit). */
+  /** Asynchronous compiles started and finished so far (ADR 0614's shaders phase counts a finished one as a unit). */
   started = 0;
   finished = 0;
-  /** Pipelines made blocking (`createRenderPipeline`) so far: a frame that made one stalled while it compiled (ADR 0589's frame phase). */
+  /** Pipelines made blocking (`createRenderPipeline`) so far: a frame that made one stalled while it compiled (ADR 0614's frame phase). */
   blocking = 0;
 
   private constructor(cache: PipelineCache, device: GPUDevice, engine: WebGPUInternals, active: () => boolean, shown: () => boolean) {
@@ -169,7 +169,7 @@ export class FirstFrames {
   }
 
   /**
-   * End the hold now: the World got ready behind the screen (ADR 0589 §2), so its frames have nothing left to hide when
+   * End the hold now: the World got ready behind the screen (ADR 0614 §2), so its frames have nothing left to hide when
    * it's shown.
    */
   finish(): void {

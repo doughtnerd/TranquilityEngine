@@ -126,6 +126,8 @@ export const GRAPH_NODE_KINDS = Object.freeze({
 /** @internal Parameter types, in `ParamType` id order. */
 export const GRAPH_PARAM_TYPES = ["float", "int", "bool", "vec2", "vec3", "quat", "node"] as const;
 export type GraphParamType = (typeof GRAPH_PARAM_TYPES)[number];
+/** @internal A value an `int` parameter holds: a whole number in the `i32` range (-2147483648 … 2147483647). */
+export const isGraphInt = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= -0x80000000 && (v as number) <= 0x7fffffff;
 /** @internal Comparison operators, in `CmpOp` id order. */
 export const CMP_OPS = ["==", "!=", "<", "<=", ">", ">="] as const;
 export type CmpOp = (typeof CMP_OPS)[number];
@@ -316,7 +318,7 @@ class GraphReader {
     if (d !== undefined) {
       const width = type === "vec2" ? 2 : type === "vec3" ? 3 : type === "quat" ? 4 : 0;
       const ok = type === "float" ? isFiniteNumber(d)
-        : type === "int" ? Number.isInteger(d) && Math.abs(d as number) <= 0x7fffffff
+        : type === "int" ? isGraphInt(d)
         : type === "bool" ? typeof d === "boolean"
         : type === "node" ? d === null || typeof d === "string"
         : Array.isArray(d) && d.length === width && d.every(isFiniteNumber);
@@ -377,7 +379,7 @@ class GraphReader {
       const o = op();
       const v = num();
       if (v === null) return null;
-      if (type === "int" && !Number.isInteger(v)) return r.problem(`${at}.value`, "must be a whole number for an int parameter; dropped."), null;
+      if (type === "int" && !isGraphInt(v)) return r.problem(`${at}.value`, "must be a whole number in the i32 range for an int parameter; dropped."), null;
       return { param: raw.param, op: o, value: v };
     }
     if (raw.operand !== undefined) {

@@ -311,9 +311,12 @@ export function createMixerSession(deps: MixerDeps): MixerSession {
         });
         if (!ok) return false;
       }
-      if (!commit(r, label)) return false;
+      // Made again from the document as it is now: anything edited while the confirm was open is kept.
+      if (!commit(users.length > 0 ? renameItem(project.peek(), from, to) : r, label)) return false;
       if (chosen.peek() === from) chosen.value = to;
       if (prefs.pins.peek().includes(from)) prefs.pins.value = prefs.pins.peek().map((n) => (n === from ? to : n));
+      const folds = session.collapsed.peek();
+      if (folds.has(from)) session.collapsed.value = new Set([...folds].map((n) => (n === from ? to : n)));
       if (users.length > 0 && deps.renameOutside) {
         const changed = await deps.renameOutside(from, to);
         if (changed.length > 0) deps.report("info", `Renamed ${from} to ${to} in ${changed.length} file${changed.length === 1 ? "" : "s"}.`);

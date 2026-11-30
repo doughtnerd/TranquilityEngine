@@ -63,6 +63,126 @@ describe("model assets (ADR 0044)", () => {
     expect(meshesIfLoaded("builtin:sphere")?.[0].name).toBe("sphere");
     expect(meshesIfLoaded("builtin:teapot")).toEqual([]);
   });
+
+  it("keeps an FBX material's emissive factor when it converts it to the default lit material", async () => {
+    // A quad with a Phong material glowing orange at EmissiveFactor 2 (ASCII FBX 7.4, written for this test).
+    const fbx = `; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+\tFBXHeaderVersion: 1003
+\tFBXVersion: 7400
+}
+Objects:  {
+\tGeometry: 10, "Geometry::Quad", "Mesh" {
+\t\tVertices: *12 {
+\t\t\ta: 0,0,0,1,0,0,1,1,0,0,1,0
+\t\t}
+\t\tPolygonVertexIndex: *4 {
+\t\t\ta: 0,1,2,-4
+\t\t}
+\t\tGeometryVersion: 124
+\t}
+\tModel: 20, "Model::Quad", "Mesh" {
+\t\tVersion: 232
+\t}
+\tMaterial: 30, "Material::Glow", "" {
+\t\tVersion: 102
+\t\tShadingModel: "phong"
+\t\tProperties70:  {
+\t\t\tP: "EmissiveColor", "Color", "", "A",1,1,0
+\t\t\tP: "EmissiveFactor", "Number", "", "A",2
+\t\t}
+\t}
+}
+Connections:  {
+\tC: "OO",20,0
+\tC: "OO",10,20
+\tC: "OO",30,20
+}
+`;
+    useAssets({ "models/glow.fbx": `data:application/octet-stream;base64,${Buffer.from(fbx).toString("base64")}` });
+    const [quad] = (await loadModel("models/glow.fbx")).meshes;
+    expect(quad.surfaces[0].name).toBe("Glow");
+    expect(quad.surfaces[0].emissive?.map((c) => +c.toFixed(4))).toEqual([2, 2, 0]);
+  });
+});
+
+describe("FBX names (ADR 0599)", () => {
+  // Two "Arm" groups side by side, each holding a quad; the left quad's material has no name, the right one's is
+  // called "Material 1" (ASCII FBX 7.4, written for this test).
+  const fbx = `; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+\tFBXHeaderVersion: 1003
+\tFBXVersion: 7400
+}
+Objects:  {
+\tGeometry: 10, "Geometry::Quad", "Mesh" {
+\t\tVertices: *12 {
+\t\t\ta: 0,0,0,1,0,0,1,1,0,0,1,0
+\t\t}
+\t\tPolygonVertexIndex: *4 {
+\t\t\ta: 0,1,2,-4
+\t\t}
+\t\tGeometryVersion: 124
+\t}
+\tModel: 40, "Model::Arm", "Null" {
+\t\tVersion: 232
+\t\tProperties70:  {
+\t\t\tP: "Lcl Translation", "Lcl Translation", "", "A",-2,0,0
+\t\t}
+\t}
+\tModel: 41, "Model::Arm", "Null" {
+\t\tVersion: 232
+\t\tProperties70:  {
+\t\t\tP: "Lcl Translation", "Lcl Translation", "", "A",2,0,0
+\t\t}
+\t}
+\tModel: 20, "Model::Left", "Mesh" {
+\t\tVersion: 232
+\t}
+\tModel: 21, "Model::Right", "Mesh" {
+\t\tVersion: 232
+\t}
+\tMaterial: 30, "Material::", "" {
+\t\tVersion: 102
+\t\tShadingModel: "phong"
+\t}
+\tMaterial: 31, "Material::Material 1", "" {
+\t\tVersion: 102
+\t\tShadingModel: "phong"
+\t}
+}
+Connections:  {
+\tC: "OO",40,0
+\tC: "OO",41,0
+\tC: "OO",20,40
+\tC: "OO",21,41
+\tC: "OO",10,20
+\tC: "OO",10,21
+\tC: "OO",30,20
+\tC: "OO",31,21
+}
+`;
+  beforeEach(() => useAssets({ "models/arms.fbx": `data:application/octet-stream;base64,${Buffer.from(fbx).toString("base64")}` }));
+
+  it("keeps sibling nodes that share a name apart: the first keeps it, the next gets a free one", async () => {
+    const model = await loadModel("models/arms.fbx");
+    expect(model.nodes?.map((n) => [n.name, n.path.join("/"), n.pose.position.map((v) => Math.round(v) + 0)])).toEqual([
+      ["Arm", "", [2, 0, 0]], // x mirrored into the engine's handedness (ADR 0164)
+      ["Arm_2", "", [-2, 0, 0]],
+    ]);
+    expect(model.meshes.map((m) => [m.name, m.path?.join("/")])).toEqual([
+      ["Left", "Arm"],
+      ["Right", "Arm_2"],
+    ]);
+  });
+
+  it("names an unnamed material with a Material N the file doesn't already use", async () => {
+    const model = await loadModel("models/arms.fbx");
+    const names = model.meshes.map((m) => m.surfaces[0].name);
+    expect(names[1]).toBe("Material 1"); // the file's own
+    expect(names[0]).toMatch(/^Material \d+$/);
+    expect(names[0]).not.toBe("Material 1");
+  });
 });
 
 describe("mesh lookup passes", () => {

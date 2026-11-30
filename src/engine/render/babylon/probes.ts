@@ -169,6 +169,8 @@ export class BabylonProbes {
       entry.box.size = { x: Math.abs(p.size.x), y: Math.abs(p.size.y), z: Math.abs(p.size.z) };
       entry.box.blendDistance = Math.max(0, p.blendDistance);
       entry.live = p.isActiveAndEnabled && !!resolution;
+      // Moved: capture where it is now. Checked before a disabled probe is skipped, whose move would be lost.
+      if (moved && entry.captured && p.refresh === "onLoad") entry.captured = false;
       if (!entry.live) continue;
       if (!entry.baking && this.syncBaked(p, entry)) {
         live.push([p, entry]);
@@ -185,7 +187,6 @@ export class BabylonProbes {
       }
       entry.probe.position = new Vector3(c.x, c.y, c.z);
       entry.probe.renderList = renderList;
-      if (moved && entry.captured && p.refresh === "onLoad") entry.captured = false; // moved: capture where it is now
       if (this.followEnvironment && p.refresh === "onLoad" && entry.environment !== this.scene.environmentTexture) entry.captured = false;
       live.push([p, entry]);
     }
@@ -387,7 +388,7 @@ export class BabylonProbes {
   }
 
   /**
-   * ADR 0589's lighting phase: the probes that capture now (enabled, on a tier with probes), how many of them have
+   * ADR 0614's lighting phase: the probes that capture now (enabled, on a tier with probes), how many of them have
    * finished capturing (or use a baked map), and how many captures' diffuse light is still being read back.
    */
   readiness(): { probes: number; captured: number; readingBack: number } {

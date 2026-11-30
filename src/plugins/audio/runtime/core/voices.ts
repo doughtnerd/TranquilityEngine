@@ -154,9 +154,9 @@ export class CoreVoices {
   private lastBusIndex = 0;
   /** ADR 0362 §1: stamped pauses and resumes the mirror takes when they land, and where held voices' holds began. */
   private readonly flips: PauseFlips;
-  /** ADR 0590: per World key, 1 while the World is gated (held, activating, paused). */
+  /** ADR 0615: per World key, 1 while the World is gated (held, activating, paused). */
   private readonly worldGate = new Uint8Array(256);
-  /** ADR 0590: per slot, 1 while the voice is paused by its World's gate (not by its own `pause()`). */
+  /** ADR 0615: per slot, 1 while the voice is paused by its World's gate (not by its own `pause()`). */
   private readonly gated: Uint8Array;
   /** `flips.land`'s callback (made once: the frame allocates nothing). */
   private readonly landFlip = (i: number, paused: boolean, frame: number): void => {
@@ -256,7 +256,7 @@ export class CoreVoices {
       t.setGenerator(i, genKind, gen.values, gen.seed, req.path, generatorVoiceCost(gen.kind, gen.values));
       if (gen.kind === "silence") t.flags[i] = t.flags[i]! | VoiceFlag.VIRTUAL_ONLY;
     }
-    // ADR 0590: a voice its gated World starts waits paused (on the core too, behind its PLAY) until the gate lifts.
+    // ADR 0615: a voice its gated World starts waits paused (on the core too, behind its PLAY) until the gate lifts.
     if (world > 0 && world < 256 && this.worldGate[world] !== 0) {
       t.flags[i] = t.flags[i]! | VoiceFlag.PAUSED;
       this.gated[i] = 1;
@@ -733,7 +733,7 @@ export class CoreVoices {
   setPaused(id: number, paused: boolean, at?: number): void {
     const i = this.slot(id);
     if (i < 0) return;
-    // ADR 0590: while its World's gate holds the voice, its own pause takes the hold over (it stays paused when the gate
+    // ADR 0615: while its World's gate holds the voice, its own pause takes the hold over (it stays paused when the gate
     // lifts) and its own resume waits for the gate.
     if (this.gated[i] !== 0) {
       if (paused) this.gated[i] = 0;
@@ -778,7 +778,7 @@ export class CoreVoices {
   }
 
   /**
-   * ADR 0590: gate World `world`'s voices (held, activating, paused) or lift its gate. Gating pauses every live voice of
+   * ADR 0615: gate World `world`'s voices (held, activating, paused) or lift its gate. Gating pauses every live voice of
    * the World that isn't paused already (by itself, or by its playlist's stamped pause on its way): at once, with the
    * core's 5 ms fade, or, when `rampSeconds` is longer and the voice is mixed, with a gain ramp to silence over
    * `rampSeconds` and a pause stamped where it ends (gain writes wait meanwhile). Lifting it resumes the voices the gate
@@ -812,7 +812,7 @@ export class CoreVoices {
     }
   }
 
-  /** ADR 0590: World `world` unloads: its live voices stop with a `seconds` fade on the core. */
+  /** ADR 0615: World `world` unloads: its live voices stop with a `seconds` fade on the core. */
   fadeOutWorld(world: number, seconds: number): void {
     if (!(world > 0 && world < 256)) return;
     const t = this.t;
@@ -1003,7 +1003,7 @@ export class CoreVoices {
       const y = t.dirY[i]!;
       const z = t.dirZ[i]!;
       this.refreshGain(i);
-      if (this.gated[i] !== 0) continue; // ADR 0590: held by its World's gate (its gain goes when the gate lifts)
+      if (this.gated[i] !== 0) continue; // ADR 0615: held by its World's gate (its gain goes when the gate lifts)
       if (Math.abs(t.gain[i]! - g) > GAIN_EPSILON || Math.abs(t.dirX[i]! - x) > DIR_EPSILON || Math.abs(t.dirY[i]! - y) > DIR_EPSILON || Math.abs(t.dirZ[i]! - z) > DIR_EPSILON) {
         const id = t.idAt(i);
         this.host.writer.setParams(id, SET_PARAMS_MASK_GAIN | SET_PARAMS_MASK_DIR, this.dryGain(i), 0, t.dirX[i]!, t.dirY[i]!, t.dirZ[i]!, 0, ramp);
@@ -1037,7 +1037,7 @@ export class CoreVoices {
 
   private sendGain(id: number, i: number): void {
     const t = this.t;
-    // ADR 0590: a voice its World's gate holds keeps the gate's ramp to silence; its gain goes again when the gate lifts.
+    // ADR 0615: a voice its World's gate holds keeps the gate's ramp to silence; its gain goes again when the gate lifts.
     if (this.gated[i] !== 0) return;
     // Only a mixed voice is heard; a virtual one gets its gain with SET_MIXED when it is promoted (A3.1).
     if (t.state[i] !== VoiceState.PLAYING) return;

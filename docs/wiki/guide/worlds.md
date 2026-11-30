@@ -194,7 +194,7 @@ A `WorldHandle` has:
 
 ## A World's lifecycle
 
-A World is always in one state (ADR 0590):
+A World is always in one state (ADR 0615):
 
 | State | Steps systems and scripts | New content's `start()` and play-on-awake | Sound |
 | --- | --- | --- | --- |

@@ -1,4 +1,4 @@
-// ADR 0590: a World's lifecycle (held, activating, playing, paused, unloading, destroyed), through the public handle.
+// ADR 0615: a World's lifecycle (held, activating, playing, paused, unloading, destroyed), through the public handle.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameBehavior, SceneManager, Time, defineSystem, type WorldChange, type WorldHandle } from "../index";
 import { _undefineSystem } from "../core/systems";
@@ -65,7 +65,7 @@ const steps = (engine: Engine, n: number) => {
   for (let i = 0; i < n; i++) engine.step(1 / 60);
 };
 
-describe("World lifecycle (ADR 0590)", () => {
+describe("World lifecycle (ADR 0615)", () => {
   it("holds a load at its swap: awake and onEnable run, start and the systems wait until activate()", async () => {
     const engine = await engineWith({ name: "Match" });
     const match = engine.findWorld("Match")!;

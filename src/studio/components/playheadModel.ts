@@ -36,8 +36,10 @@ export function playheadAt(run: PlayRun, now: number): PlayheadState {
     const t = run.from + elapsed;
     return t >= run.to ? { t: run.to, done: true, counting: false, pass: 0 } : { t, done: false, counting: false, pass: 0 };
   }
-  // Reach the loop's end once, then cycle.
+  // A set count ends at `to`, which may lie inside the last pass (the seam audition stops a little way into it).
   const toLoopEnd = loop.end - run.from;
+  if (loop.count !== 0 && elapsed >= toLoopEnd + (loop.count - 1) * len + (run.to - loop.end)) return { t: run.to, done: true, counting: false, pass: loop.count };
+  // Reach the loop's end once, then cycle.
   if (elapsed < toLoopEnd) return { t: run.from + elapsed, done: false, counting: false, pass: run.from >= loop.start ? 1 : 0 };
   const after = elapsed - toLoopEnd;
   const passes = Math.floor(after / len); // whole extra passes done
@@ -53,5 +55,5 @@ export function runSeconds(run: PlayRun): number {
   const loop = run.loop;
   if (!loop || loop.end <= loop.start || run.from >= loop.end) return pre + Math.max(0, run.to - run.from);
   if (loop.count === 0) return Infinity;
-  return pre + (loop.end - run.from) + (loop.count - 1) * (loop.end - loop.start) + Math.max(0, run.to - loop.end);
+  return pre + Math.max(0, loop.end - run.from + (loop.count - 1) * (loop.end - loop.start) + (run.to - loop.end));
 }

@@ -58,7 +58,7 @@ export interface BabylonBackendOptions {
   visibility?: VisibilitySource | null;
 }
 
-/** ADR 0590: the World gate's shortest ramp (5 ms, the core's pause fade). */
+/** ADR 0615: the World gate's shortest ramp (5 ms, the core's pause fade). */
 const GATE_RAMP_SECONDS = 0.005;
 
 /** The one warning a session gets the first time the fallback plays a generator (ADR 0360 §8). */
@@ -444,11 +444,11 @@ export class BabylonBackend implements AudioBackend, AudioClipCache, AudioLiveMi
     setParams: () => {},
   };
 
-  /** ADR 0590: the gated Worlds' keys (held, activating, paused). */
+  /** ADR 0615: the gated Worlds' keys (held, activating, paused). */
   private readonly gatedWorlds = new Set<number>();
 
   /**
-   * ADR 0590: the World gate. A gated World's voices ease to silence over the ramp (5 ms at least) and pause in place;
+   * ADR 0615: the World gate. A gated World's voices ease to silence over the ramp (5 ms at least) and pause in place;
    * those it starts meanwhile wait. The unload fade eases them out and stops them.
    */
   readonly worlds: AudioWorldGate = {
@@ -469,7 +469,7 @@ export class BabylonBackend implements AudioBackend, AudioClipCache, AudioLiveMi
   private playVoice(req: PlayRequest, music?: VoiceMusic): BabylonVoice | null {
     if (this.disposed) return null;
     const voice = new BabylonVoice(this.voiceHost, req, music);
-    if (req.world && this.gatedWorlds.has(req.world)) voice._gate(true, 0); // ADR 0590: it waits for its World's gate to lift
+    if (req.world && this.gatedWorlds.has(req.world)) voice._gate(true, 0); // ADR 0615: it waits for its World's gate to lift
     this.voices.add(voice);
     this.enforceCap(req.bus, voice);
     return voice;

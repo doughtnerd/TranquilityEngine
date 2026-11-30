@@ -2,7 +2,10 @@
 // reports `unsupported` (Animators stay at their bind pose); a failed instantiation is tried again on the next load;
 // this Node's WebAssembly passes the real feature check.
 import { describe, expect, it, vi } from "vitest";
+import { MEMORY_NEEDED, STATUS_OK } from "../wasm/wire/core";
+import type { AnimationWasm } from "./AnimationCore";
 import { createAnimationCoreLoader } from "./loader";
+import { encodeRecord } from "./records";
 import { supportsSimd128 } from "./simd";
 
 describe("loading the animation core", () => {
@@ -23,6 +26,24 @@ describe("loading the animation core", () => {
     await expect(load()).rejects.toThrow("offline");
     await expect(load()).rejects.toThrow("offline");
     expect(instantiate).toHaveBeenCalledTimes(2);
+  });
+
+  it("frees a bone-map guess's profile when the core traps on the guess (ADR 0610)", async () => {
+    const released: number[] = [];
+    const wasm = {
+      init: () => encodeRecord(MEMORY_NEEDED, { status: STATUS_OK, bytes: 1 << 16, pages: 1 }),
+      profile_decode: () => 7,
+      guess_bone_map: () => {
+        throw new WebAssembly.RuntimeError("unreachable");
+      },
+      release: (h: number) => void released.push(h),
+    } as unknown as AnimationWasm;
+    const memory = new WebAssembly.Memory({ initial: 1 });
+    const load = createAnimationCoreLoader({ supportsSimd: () => true, instantiate: () => Promise.resolve({ wasm, memory }), warn: vi.fn() });
+    const loaded = await load();
+    if (loaded.status !== "ready") throw new Error("the fake core starts");
+    expect(() => loaded.core.guessBoneMap(new Uint8Array(8), new Uint8Array(8))).toThrow(WebAssembly.RuntimeError);
+    expect(released).toEqual([7]);
   });
 
   it("detects simd128 in this runtime", () => {

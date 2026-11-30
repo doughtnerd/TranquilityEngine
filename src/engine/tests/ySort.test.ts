@@ -46,6 +46,16 @@ describe("y-sorted places", () => {
     expect(drawPlace(render, "Back", 2, -10)).toBe(2);
   });
 
+  it("let a sorting layer win over any order in layer, negative or past the range (ADR 0612)", () => {
+    const layers = ["Back", "World"];
+    expect(sortingOrder(layers, "Back", 9999)).toBeLessThan(sortingOrder(layers, "World", -1));
+    expect(sortingOrder(layers, "Back", 50_000)).toBeLessThan(sortingOrder(layers, "World", -50_000));
+    expect(drawPlace(render, "Back", 1e9, 0)).toBeLessThan(drawPlace(render, "World", -1e9, 1e9)); // with a height's offset too
+    expect(sortingOrder(layers, "Back", 40_000)).toBe(sortingOrder(layers, "Back", 32767)); // past the range: sorts with its end
+    expect(sortingOrder(layers, "Back", 2.5)).toBe(2.5); // fractional orders keep their place
+    expect(sortingOrder(layers, "World", Number.NaN)).toBe(sortingOrder(layers, "World", 0));
+  });
+
   it("warn about an unknown layer as sortingOrder does", () => {
     const warned: string[] = [];
     expect(drawPlace(render, "Nope", 1, 0, (l) => warned.push(l))).toBe(1);

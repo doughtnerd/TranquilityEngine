@@ -38,7 +38,7 @@ export class ClientClock {
   commandSlack = DEFAULT_COMMAND_SLACK_TICKS;
 
   private synced = false;
-  /** ADR 0590: the next round trip's offset replaces the estimate instead of nudging it (`resync`). */
+  /** ADR 0615: the next round trip's offset replaces the estimate instead of nudging it (`resync`). */
   private snapNext = false;
   /** Server tick position minus client tick position. */
   private offset = 0;
@@ -97,7 +97,7 @@ export class ClientClock {
     return true;
   }
 
-  /** ADR 0590: the World plays again after not stepping: ping at once, and take that sample's offset whole. */
+  /** ADR 0615: the World plays again after not stepping: ping at once, and take that sample's offset whole. */
   resync(nowMs: number): void {
     this.nextPingAt = nowMs;
     this.snapNext = true;

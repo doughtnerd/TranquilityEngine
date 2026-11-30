@@ -222,6 +222,8 @@ export function createSceneTabs(seams: SceneTabSeams): SceneTabs {
   /** Close one tab with no questions. */
   function closeNow(scene: OpenScene): boolean {
     if (!isOpen(scene)) return false;
+    // Play stops while the tab and its history are still live: values kept during play land in it (and its history).
+    if (openScene.peek() === scene) seams.beforeSwitch?.();
     const list = openScenes.peek();
     const at = list.indexOf(scene);
     const rest = list.filter((s) => s !== scene);
@@ -230,7 +232,6 @@ export function createSceneTabs(seams: SceneTabSeams): SceneTabs {
       show(rest, openScene.peek()); // an inactive tab has no nodes in the World
       return true;
     }
-    seams.beforeSwitch?.();
     scene.sync.dispose();
     const next = rest[Math.min(at, rest.length - 1)];
     if (next) bringBack(rest, next);
@@ -361,6 +362,10 @@ export function createSceneTabs(seams: SceneTabSeams): SceneTabs {
 
     async close(scenes) {
       const open = scenes.filter(isOpen);
+      // Closing the active tab stops play first, so values kept during play ("Keep values") are written
+      // into it before asking: they count as unsaved changes, and cancelling keeps them in the open tab.
+      const active = openScene.peek();
+      if (active && open.includes(active)) seams.beforeSwitch?.();
       const dirty = open.filter((s) => s.stack.dirty);
       if (dirty.length > 0) {
         const names = dirty.map((s) => s.path);

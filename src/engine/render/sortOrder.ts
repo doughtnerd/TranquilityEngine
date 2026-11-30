@@ -1,17 +1,29 @@
 /**
- * Draw order for 2D content (ADR 0014): a sorting layer's index × 10000 + the order in that layer.
- * Renderer-neutral, shared by sprites and the quad-batch host (tiles, ADR 0136), so tiles keep sorting
- * with sprites whichever plugins are on (ADR 0140).
+ * Draw order for 2D content (ADR 0014, 0612): a sorting layer's index × `ORDERS_PER_LAYER` + the order in that layer,
+ * clamped to `MIN_ORDER_IN_LAYER`..`MAX_ORDER_IN_LAYER` (Unity's 16-bit range), so a sorting layer always wins over an
+ * order in layer, negative ones included. Renderer-neutral, shared by sprites and the quad-batch host (tiles, ADR 0136),
+ * so tiles keep sorting with sprites whichever plugins are on (ADR 0140).
  */
 
-/** @internal The draw order of `order` in sorting layer `layer` of `layers` (bottom to top); an unknown layer counts as the first, and `warn` is told. */
+/** @internal How far apart two sorting layers' draw orders sit (ADR 0612). */
+export const ORDERS_PER_LAYER = 65536;
+/** @internal The lowest order in layer that sorts apart; lower ones sort with it (ADR 0612). */
+export const MIN_ORDER_IN_LAYER = -32768;
+/** @internal The highest order in layer that sorts apart; higher ones sort with it (ADR 0612). */
+export const MAX_ORDER_IN_LAYER = 32767;
+
+/**
+ * @internal The draw order of `order` in sorting layer `layer` of `layers` (bottom to top); an unknown layer counts as the
+ * first, and `warn` is told. `order` is clamped to the order-in-layer range (NaN: 0), so it never reaches another layer.
+ */
 export function sortingOrder(layers: readonly string[], layer: string, order: number, warn?: (layer: string) => void): number {
   let index = layers.indexOf(layer);
   if (index < 0) {
     warn?.(layer);
     index = 0;
   }
-  return index * 10000 + order;
+  const o = Number.isNaN(order) ? 0 : Math.max(MIN_ORDER_IN_LAYER, Math.min(order, MAX_ORDER_IN_LAYER));
+  return index * ORDERS_PER_LAYER + o;
 }
 
 /** @internal The warning for a sorting layer the project doesn't list (logged once per layer). */

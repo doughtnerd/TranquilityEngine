@@ -1,5 +1,5 @@
 /**
- * ADR 0589/0590: what a World shows now, as warm content: its enabled MeshRenderers and the particle effects its
+ * ADR 0614/0615: what a World shows now, as warm content: its enabled MeshRenderers and the particle effects its
  * ParticleSystems play. Activation warms what of it no warm-up drew yet: content that scripts made in `start()`
  * (the pirates sample's buoys), which no scene file names, so no load's warm set had it. No renderer types.
  */

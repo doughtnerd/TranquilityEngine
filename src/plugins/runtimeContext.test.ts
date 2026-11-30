@@ -87,6 +87,24 @@ describe("runtime plugin activation (ADR 0135)", () => {
     expect(getComponentClass("engine.Sky")).toBe(Sky);
   });
 
+  it("disables a reloaded half again: the new module's Components unregister too", () => {
+    // A script reload builds a new half (a new module) for a plugin that is still off (its dependency failed): the
+    // new module's decorators registered its classes again, and the new half's stub must unclaim them.
+    @component("test.rt.Reloaded")
+    class Before extends Component {}
+    const first = plugin("t.reload", {}, (ctx) => ctx.registerComponents([Before]));
+    runtimeActivator.disable!(first);
+    expect(getComponentClass("test.rt.Reloaded")).toBeUndefined();
+
+    @component("test.rt.Reloaded")
+    class After extends Component {}
+    expect(getComponentClass("test.rt.Reloaded")).toBe(After);
+    runtimeActivator.disable!(plugin("t.reload", {}, (ctx) => ctx.registerComponents([After])));
+    expect(getComponentClass("test.rt.Reloaded")).toBeUndefined();
+    runtimeActivator.disable!(plugin("t.reload", {}, (ctx) => ctx.registerComponents([After]))); // same classes: nothing changes
+    expect(getComponentClass("test.rt.Reloaded")).toBeUndefined();
+  });
+
   it("the Sky plugin registers the Sky component and its render feature, before the lights", async () => {
     for (const p of RUNTIME_PLUGINS) runtimeActivator.activate(p);
     expect(getComponentClass("engine.Sky")).toBe(Sky);

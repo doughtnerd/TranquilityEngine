@@ -101,7 +101,7 @@ describe("several Worlds per Engine (T1)", () => {
     engine.dispose();
   });
 
-  it("pauses one World without stopping the other; a server World can't pause (ADR 0590)", async () => {
+  it("pauses one World without stopping the other; a server World can't pause (ADR 0615)", async () => {
     const engine = await clientServer();
     const client = engine.findWorld("Client")!;
     client.pause();

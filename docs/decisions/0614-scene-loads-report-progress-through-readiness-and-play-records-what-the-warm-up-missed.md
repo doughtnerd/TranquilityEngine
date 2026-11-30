@@ -1,10 +1,10 @@
-# 0589. Scene loads report progress through to readiness, a match World loads behind the screen it replaces, and play records what the warm-up missed
+# 0614. Scene loads report progress through to readiness, a match World loads behind the screen it replaces, and play records what the warm-up missed
 
 - **Status:** Accepted
 - **Date:** 2026-11-30
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0068, 0080, 0120, 0240, 0254, 0542, 0590 (the World lifecycle this uses)
+- **Related:** 0068, 0080, 0120, 0240, 0254, 0542, 0615 (the World lifecycle this uses)
 
 ## Context
 
@@ -77,7 +77,7 @@ onProgress?: (progress: number, detail: LoadProgress) => void;
 `SceneManager.whenReady(): Promise<void>` resolves once the World's last load has reached the end of its **frame**
 phase: at once if nothing is loading, and it rejects if the load failed. For a World seen from another (a lobby's
 match World), `WorldHandle` gains `loadProgress` (a getter, `LoadProgress | null`) and `whenReady()`, with the same
-rules. ADR 0590 defines them with the rest of the handle. `LoadProgress` and
+rules. ADR 0615 defines them with the rest of the handle. `LoadProgress` and
 `LoadProgressCallback = (progress: number, detail: LoadProgress) => void` are exported from the public API.
 
 **Readiness never waits forever.**
@@ -89,11 +89,11 @@ rules. ADR 0590 defines them with the rest of the handle. `LoadProgress` and
 
 ### 2. A match World loads behind the screen it will replace
 
-**The view is handed over after activation, not at creation.** This uses ADR 0590's lifecycle:
+**The view is handed over after activation, not at creation.** This uses ADR 0615's lifecycle:
 - `LobbyClient.startMatch` creates the match client World with `WorldConfig.start: "held"` and a hidden surface the
   size of the main view. A new internal call, `Engine._prepareView(name)`, makes it; the view allocator keeps it
   hidden and draws it each frame.
-  - A hidden surface doesn't make the World heard (ADR 0590).
+  - A hidden surface doesn't make the World heard (ADR 0615).
 - **Before the swap,** the World plays. It holds only its connection and the lobby's systems, so stepping is cheap,
   and it has to step to receive `ArenaChosen` and start the load. Its frames draw only the warm-up's hidden batches.
 - **From the swap,** it is `held`:

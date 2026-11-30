@@ -122,7 +122,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
   /** The process globals this Engine registered (ADR 0319), released by `dispose`. */
   private context: ProjectContext | null = null;
   private lastTime = 0;
-  /** @internal ADR 0590: real seconds this Engine has stepped, every World's `Time.realtimeSinceStartup`. */
+  /** @internal ADR 0615: real seconds this Engine has stepped, every World's `Time.realtimeSinceStartup`. */
   _realtime = 0;
   private running = false;
   /** @internal Editor: gets timings while set (play mode's Stats); null costs one check per phase. */
@@ -225,14 +225,14 @@ export class Engine implements BootstrapEngine, WorldOwner {
     // Check everything before anything changes, so a bad config leaves the Engine as it was.
     const problems = validateBootstrap({ worlds: [c] }, listSystemCatalog()).map((p) => p.replace(/^bootstrap\.worlds\[0\]/, "World config"));
     if (this.list.some((w) => w.name === c.name)) problems.push(`There's already a World named "${c.name}" in this Engine.`);
-    if (c.start === "held" && (c.tags ?? DEFAULT_WORLD_TAGS).includes("server")) problems.push(`World config: start "held" isn't allowed on a server World; holding it would drop every client (ADR 0590).`);
+    if (c.start === "held" && (c.tags ?? DEFAULT_WORLD_TAGS).includes("server")) problems.push(`World config: start "held" isn't allowed on a server World; holding it would drop every client (ADR 0615).`);
     if (problems.length > 0) throw new BootstrapError(`Can't create the World "${c.name}"`, problems);
 
     const tags = c.tags ?? DEFAULT_WORLD_TAGS;
     const kind: WorldKind = tags.includes("editor") ? "editor" : tags.includes("server") ? "server" : "runtime";
     const world = new World(kind, this.settings, { name: c.name, tags });
     world._owner = this;
-    // ADR 0590: real time is the Engine's from the start, so a World made later doesn't see it jump on its first
+    // ADR 0615: real time is the Engine's from the start, so a World made later doesn't see it jump on its first
     // frame (its network session times handshakes and pings by it).
     world.time.realtimeSinceStartup = this._realtime;
     world._audioOnly = this.options.audioOnly === true;
@@ -348,7 +348,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
     if (!handle || index < 0) return;
     if (this.list.length === 1) throw new Error(`Can't destroy World "${world.name}": it's the Engine's last World. Dispose the Engine instead.`);
     handle._alive = false;
-    world._lifecycle.unload(); // ADR 0590: its pending loads and waits end now
+    world._lifecycle.unload(); // ADR 0615: its pending loads and waits end now
     this.list.splice(index, 1);
     this.handles.delete(world);
     if (this.defaultWorld === world) this.defaultWorld = this.list[0];
@@ -395,7 +395,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
 
   /**
    * @internal Give the World named `name` a hidden surface the size of the main view, drawn each frame
-   * (a lobby's match World loading behind the menu, ADR 0589): its frames, held and activating idle
+   * (a lobby's match World loading behind the menu, ADR 0614): its frames, held and activating idle
    * frames included, draw there while nobody sees it, and it isn't heard (`World._surfaceHidden`).
    * A later `_handView(name)` shows that surface instead of making one. It goes with the World.
    * Headless, there's no surface, but the World is still marked hidden.
@@ -472,7 +472,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
       if (world._frozen || !this.handles.has(world)) continue; // the editor's freeze, or destroyed earlier this frame
       const life = world._lifecycle;
       if (life.steps) this.stepWorld(world, dt);
-      else if (life.alive) world._idleFrame(dt, this.views.surfaceOf(world)); // ADR 0590: held, activating, paused
+      else if (life.alive) world._idleFrame(dt, this.views.surfaceOf(world)); // ADR 0615: held, activating, paused
     }
     if (this.defaultWorld) World.active = this.defaultWorld;
     for (const hook of [...this.frameHooks]) hook.end?.(dt);
@@ -503,7 +503,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
   }
 
   /**
-   * @internal Editor: freeze or unfreeze the World named `name` (the game view's per-World Pause, ADR 0590): a frozen
+   * @internal Editor: freeze or unfreeze the World named `name` (the game view's per-World Pause, ADR 0615): a frozen
    * World isn't stepped or given idle frames, its state doesn't change and its scripts aren't told.
    */
   _freezeWorld(name: string, frozen: boolean): void {
@@ -516,9 +516,9 @@ export class Engine implements BootstrapEngine, WorldOwner {
    */
   _stepWorld(name: string, dt: number): void {
     const world = this.requireWorld(name);
-    this._realtime += Math.max(0, dt); // a step is time passing: its real time too (ADR 0590)
+    this._realtime += Math.max(0, dt); // a step is time passing: its real time too (ADR 0615)
     // A World that doesn't step (held, activating, paused) gets its idle frame: a debugger's step mustn't start
-    // what's held (ADR 0590).
+    // what's held (ADR 0615).
     if (world._lifecycle.steps) this.stepWorld(world, dt);
     else if (world._lifecycle.alive) world._idleFrame(dt, this.views.surfaceOf(world));
     if (this.defaultWorld) World.active = this.defaultWorld;
@@ -559,7 +559,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
     for (const world of worlds) {
       this.handles.get(world)!._alive = false;
       World.active = world;
-      world._lifecycle.unload(); // ADR 0590: through unloading without the fade
+      world._lifecycle.unload(); // ADR 0615: through unloading without the fade
       world._destroyAll();
       world._lifecycle.destroyed();
     }

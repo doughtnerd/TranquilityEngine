@@ -64,8 +64,7 @@ export class MachineTables {
       else local.set(s.name, i);
     });
     // Conditions (programs) in state order then any-state, so each transition's problems come in source order.
-    type Built = { t: Transition; path: string; condition: number; ok: boolean };
-    const build = (t: Transition, path: string): Built => {
+    const build = (t: Transition, path: string): BuiltTransition => {
       let ok = true;
       if (!local.has(t.to)) {
         ctx.error(`${path}.to`, `${JSON.stringify(t.to)} isn't a state of this machine; the transition is dropped.`);
@@ -87,14 +86,16 @@ export class MachineTables {
     // Global indices: any-state first, then each state's list.
     const ids = new Map<string, number>();
     let next = transitions.length;
-    const assign = (list: Built[]) => list.filter((b) => b.ok).forEach((b) => {
-      if (b.t.id) ids.set(b.t.id, next);
+    const assign = (list: BuiltTransition[]) => list.filter((b) => b.ok).forEach((b) => {
+      if (b.t.id && ids.has(b.t.id)) ctx.error(`${b.path}.id`, `transition id "${b.t.id}" is used twice in this machine; interrupt lists name the first.`);
+      else if (b.t.id) ids.set(b.t.id, next);
       next++;
     });
     assign(anyList);
     stateLists.forEach(assign);
+    this.checkUnconditional(m.states.map((s) => s.name), local, stateLists, anyList);
 
-    const write = (b: Built) => {
+    const write = (b: BuiltTransition) => {
       const t = b.t;
       const rec: TransitionRecord = { target: local.get(t.to)!, condition: b.condition, when: 0, whenValue: 0, how: 0, duration: 0, shape: 0, bridge: NONE, mode: 0, first: 0, count: 0 };
       if (t.when === "exit") rec.when = 1;
@@ -183,4 +184,29 @@ export class MachineTables {
     });
     return { record: [statesFirst, m.states.length, entry, anyFirst, anyCount], names: m.states.map((s) => s.name) };
   }
+
+  /**
+   * Warnings for transitions with no condition that fire at once (`when: "now"`): one into its own state re-enters the
+   * state every time it can; an any-state one pulls the machine into its target from every other state; and in a
+   * state's list, the transitions after one only fire as interrupts or while travelling (one fires per update, the first
+   * that holds).
+   */
+  private checkUnconditional(names: readonly string[], local: ReadonlyMap<string, number>, stateLists: readonly (readonly BuiltTransition[])[], anyList: readonly BuiltTransition[]): void {
+    const always = (b: BuiltTransition) => b.ok && !b.t.if && b.t.when === "now";
+    for (const b of anyList) if (always(b)) this.ctx.warn(b.path, `an any-state transition with no condition and when "now" takes the machine to "${b.t.to}" from every other state as soon as it can.`);
+    stateLists.forEach((list, i) => {
+      const k = list.findIndex(always);
+      if (k < 0) return;
+      if (local.get(list[k].t.to) === i) this.ctx.warn(list[k].path, `a transition from "${names[i]}" to itself with no condition and when "now" re-enters the state every time it can.`);
+      for (const b of list.slice(k + 1)) if (b.ok) this.ctx.warn(b.path, `transition ${k} before it has no condition and fires at once (when "now"), so this one only fires as an interrupt or while travelling.`);
+    });
+  }
+}
+
+/** One source transition with its source path, condition program and whether it compiles. */
+interface BuiltTransition {
+  readonly t: Transition;
+  readonly path: string;
+  readonly condition: number;
+  readonly ok: boolean;
 }

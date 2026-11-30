@@ -89,11 +89,38 @@ export function setHidden(key: string, hidden: boolean): void {
   }
 }
 
+/**
+ * Carry the flags over a Change Id (ADR 0604): every key `moved` maps elsewhere (the node and the nodes inside it)
+ * keeps its hidden and locked flags under its new key.
+ */
+export function carryNodeFlags(moved: (key: string) => string): void {
+  const { hidden, locked } = nodeFlags.peek();
+  if (![...hidden, ...locked].some((k) => moved(k) !== k)) return;
+  update((f) => {
+    f.hidden = new Set([...f.hidden].map(moved));
+    f.locked = new Set([...f.locked].map(moved));
+  });
+}
+
 /** Lock or unlock the node at `key` against viewport picking. */
 export function setLocked(key: string, locked: boolean): void {
   if (nodeFlags.peek().locked.has(key) === locked) return;
   update((f) => (locked ? f.locked.add(key) : f.locked.delete(key)));
 }
+
+// Forget the flags of nodes no longer in the scene (deleted, ADR 0604), so a node that later takes a deleted node's
+// id (a paste, a new node) doesn't start hidden or locked. Only once the active scene's own flags are loaded.
+effect(() => {
+  docVersion.value;
+  const scene = openScene.value, flags = nodeFlags.value;
+  if (!scene || currentKey() !== loadedFor || (flags.hidden.size === 0 && flags.locked.size === 0)) return;
+  const live = (k: string) => scene.doc.has(rootOf(k));
+  if ([...flags.hidden, ...flags.locked].every(live)) return;
+  update((f) => {
+    f.hidden = new Set([...f.hidden].filter(live));
+    f.locked = new Set([...f.locked].filter(live));
+  });
+});
 
 // Keep hidden nodes switched off in the Editor World: after every edit (which may rebuild them)
 // and whenever the flags change. Only the Editor World's nodes; the document is untouched.

@@ -3,7 +3,8 @@
 // every viewport gizmo write through it, so they share one set of rules:
 // - a document write asks the edit gate first (ADR 0247: no scene, play mode), so during play the scene document is
 //   read-only everywhere, with one wording in the status bar;
-// - inside a prefab instance it is an override (`SetField` with a target path);
+// - inside a prefab instance it is an override (through the override writer, ADR 0287); the prefab's own value with
+//   no override in place writes nothing;
 // - a value equal to what is stored is skipped (a drag that moves without changing anything records nothing);
 // - a drag is one undo step in a document (opened through the gate), and its writes on a live node are put back when
 //   it is cancelled;
@@ -12,7 +13,8 @@
 import { untracked } from "@preact/signals";
 import { GameObject } from "../engine";
 import { listComponents, listNodes, writeField, type FieldValue } from "../engine/editor";
-import { SetField, type NodePath } from "./document";
+import type { NodePath } from "./document";
+import { writeProperty } from "./overrideWriter";
 import { editableNow, whyNotEdit } from "./editGate";
 import { fieldKind, type NodeIds } from "./fields/kinds";
 import type { OpenScene } from "./state";
@@ -133,8 +135,9 @@ export function writeComponentField(place: ComponentPlace, field: string, value:
     for (const interceptor of fieldWriteInterceptors.list()) if (interceptor.take(write)) return null;
   }
   if (deepEqual(stored, value)) return null;
-  const [id, ...target] = place.path;
-  place.scene.stack.execute(new SetField(id, place.type, field, value, { index, target }));
+  // The override writer (ADR 0287) decides where it lands; inside an instance, the prefab's own value with no override is no write.
+  const command = writeProperty(place.scene.doc, place.path, { kind: "field", type: place.type, index, field }, value);
+  if (command) place.scene.stack.execute(command);
   return null;
 }
 

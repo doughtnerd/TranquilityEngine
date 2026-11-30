@@ -133,7 +133,12 @@ describe("structure edits", () => {
     expect(planDelete({ kind: "entry", file: "audio/steps.playlist.json", parent: [], index: 0 }, "Switch 1", load, linkedBy)).toMatchObject({ children: 1, linkedBy: [] });
     const steps = project["audio/steps.playlist.json"]!;
     const up = ok(deleteEntry(steps, [], 0, "up", ctx));
-    expect(up.entries.map((e) => e.kind)).toEqual(["linked", "embedded"]);
+    // What was inside takes the deleted entry's place (it used to go to the end); a Switch's map follows its entries.
+    expect(up.entries.map((e) => e.kind)).toEqual(["embedded", "linked"]);
+    const sw: PlaylistBody = { ...of("switch", emb(of("queue", clipOf("c1.wav"), clipOf("c2.wav"))), clipOf("b.wav")), switch: { ...emptyPlaylistBody("switch").switch!, map: { A: 0, B: 1 } } };
+    const swUp = ok(deleteEntry(sw, [], 0, "up", ctx));
+    expect(swUp.entries.map((e) => (e.kind === "embedded" && e.embedded.entries[0]?.kind === "sample" ? e.embedded.entries[0].sample : e.kind))).toEqual(["c1.wav", "c2.wav", "b.wav"]);
+    expect(swUp.switch!.map).toEqual({ A: null, B: 2 });
     expect(ok(deleteEntry(steps, [], 0, "all", ctx)).entries).toHaveLength(1);
     expect(childrenToKeep(steps).map((c) => c.index)).toEqual([0]);
   });

@@ -208,7 +208,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
   };
 
   /**
-   * ADR 0590: the World gate. Selection skips a gated World's paused voices; the voices pause in place on the core (one
+   * ADR 0615: the World gate. Selection skips a gated World's paused voices; the voices pause in place on the core (one
    * SET_PAUSED each, all in this frame's one batch; a replay after a rebuild re-sends them), and the unload fade stops
    * them with a fade on the core.
    */

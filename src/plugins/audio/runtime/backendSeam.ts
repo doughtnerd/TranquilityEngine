@@ -761,14 +761,14 @@ export interface AudioBackend {
    */
   readonly generators?: AudioGenerators;
   /**
-   * ADR 0590 (another capability, 0179): the World gate and the unload fade. Both backends have it; the pending backend
+   * ADR 0615 (another capability, 0179): the World gate and the unload fade. Both backends have it; the pending backend
    * and a fake without it leave Worlds ungated (their voices go virtual, as before the record).
    */
   readonly worlds?: AudioWorldGate;
 }
 
 /**
- * ADR 0590: what the audio World service asks of the backend as a World's lifecycle changes. A World is named by its key
+ * ADR 0615: what the audio World service asks of the backend as a World's lifecycle changes. A World is named by its key
  * (`PlayRequest.world`); key 0 (no World) is never gated.
  */
 export interface AudioWorldGate {

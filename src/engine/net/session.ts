@@ -63,7 +63,7 @@
  *   sent at the start of the next frame's first receive.
  * All three do nothing in Worlds without a session.
  *
- * ## Worlds that don't step (ADR 0590)
+ * ## Worlds that don't step (ADR 0615)
  *
  * A held, activating or paused World runs none of its systems, so the session follows its lifecycle
  * (`_observeWorldLifecycle`, at the end of this file) instead. Each Engine frame, `idleFrame` pumps
@@ -169,7 +169,7 @@ export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5000;
 /**
  * A connection nothing has arrived on for this long is closed as lost (link option `idleTimeoutMs`).
  * Clients ping every 100 ms and servers answer, so a live link is never quiet this long. Held and
- * paused Worlds are pumped (ADR 0590), so they keep answering; a World frozen by the editor's
+ * paused Worlds are pumped (ADR 0615), so they keep answering; a World frozen by the editor's
  * debugger stops, so its peers time out after this.
  */
 export const DEFAULT_IDLE_TIMEOUT_MS = 15_000;
@@ -233,7 +233,7 @@ export class NetSession implements WorldNet {
   /** Which readers `readRpc` serves: fixedUpdate's (during fixed steps) or update's. */
   private phase: "fixed" | "frame" = "frame";
   private closedForGood = false;
-  /** ADR 0590: the World doesn't step; set by `idleFrame`, cleared by the next `receive`. */
+  /** ADR 0615: the World doesn't step; set by `idleFrame`, cleared by the next `receive`. */
   private idle = false;
   /** RPC rows received while idle, in order, delivered by the first receive pass once the World plays. */
   private readonly heldRpcs: { id: string; row: Readonly<Record<string, unknown>> }[] = [];
@@ -593,7 +593,7 @@ export class NetSession implements WorldNet {
   }
 
   /**
-   * @internal ADR 0590: an Engine frame of a World that doesn't step (held, activating, paused). Keeps
+   * @internal ADR 0615: an Engine frame of a World that doesn't step (held, activating, paused). Keeps
    * its connections alive both ways without running its systems: no tick advances. See the top of this file.
    */
   idleFrame(): void {
@@ -605,7 +605,7 @@ export class NetSession implements WorldNet {
     this.endFrame();
   }
 
-  /** @internal ADR 0590: the World entered `playing` from a state that doesn't step: resync the clock and rebase `time.network`. */
+  /** @internal ADR 0615: the World entered `playing` from a state that doesn't step: resync the clock and rebase `time.network`. */
   resumed(): void {
     if (this.role !== "client") return;
     this.clock.resync(this.nowMs());
@@ -885,7 +885,7 @@ function worldListenTarget(world: World, transportName: string, options: Record<
   return target;
 }
 
-// --- the World's lifecycle (ADR 0590) -------------------------------------------------------------
+// --- the World's lifecycle (ADR 0615) -------------------------------------------------------------
 
 _observeWorldLifecycle<World>({
   // Held, activating and paused Worlds: their systems don't run, so the session is pumped here, then what reads it.

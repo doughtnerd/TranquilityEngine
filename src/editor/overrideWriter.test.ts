@@ -224,6 +224,18 @@ describe("the writer and overrides it didn't write", () => {
     expect(doc.overrides("inst")).toEqual([{ target: ["kid"], addComponent: { type: C, worlds: ["client"], data: {} } }]);
   });
 
+  it("a field's inherited value written with no override in place writes nothing; one in place is kept", () => {
+    const p: OverrideProperty = { kind: "field", type: A, index: 0, field: "n" };
+    const path = ["inst", "nest"];
+    const inherited = inheritedValue(doc, path, p);
+    expect(inherited).not.toBeUndefined();
+    expect(writeProperty(doc, path, p, inherited)).toBeNull();
+    run(writeProperty(doc, path, p, 99));
+    run(writeProperty(doc, path, p, inherited));
+    expect(isOverridden(doc, path, p)).toBe(true);
+    expect(seen(path, p)).toEqual(inherited);
+  });
+
   it("writes nothing where the file doesn't have the component, or a plain node's order", () => {
     expect(writeProperty(doc, ["inst", "kid"], { kind: "enabled", type: A, index: 0 }, false)).toBeNull();
     expect(writeProperty(doc, ["plain"], { kind: "order" }, [B, A])).toBeNull();

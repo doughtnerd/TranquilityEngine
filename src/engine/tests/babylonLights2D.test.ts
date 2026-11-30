@@ -92,6 +92,31 @@ describe("the 2D lighting rig", () => {
     expect(rig.state()).toMatchObject({ shadowed: 6, unshadowed: 0 });
     expect(rig.layout()?.shadowTextures).toBe(2);
   });
+
+  it("frees a light texture's buffers when its batch stops using that blend style", async () => {
+    const w = await world();
+    const engine = nullEngine("glsl");
+    const made: unknown[] = [], freed = new Set<unknown>();
+    const create = engine.createIndexBuffer.bind(engine);
+    vi.spyOn(engine, "createIndexBuffer").mockImplementation((...args) => {
+      const b = create(...args);
+      made.push(b);
+      return b;
+    });
+    const release = engine._releaseBuffer.bind(engine);
+    vi.spyOn(engine, "_releaseBuffer").mockImplementation((b) => (freed.add(b), release(b)));
+    const rig = rigOn(new Scene(engine));
+    light({ type: "point" });
+    const rim = light({ type: "point", blendStyle: "Rim" });
+    rig.sync(w, LIGHTS_2D_QUALITY.high);
+    expect(rig.batch(0)?.styles).toEqual([0, 1]);
+    expect(made.length).toBe(2); // a texture per style
+    rim.enabled = false;
+    rig.sync(w, LIGHTS_2D_QUALITY.high);
+    expect(rig.batch(0)?.styles).toEqual([0]);
+    rig.dispose();
+    expect(made.filter((b) => !freed.has(b))).toEqual([]);
+  });
 });
 
 describe("accurate normal maps (ADR 0415)", () => {

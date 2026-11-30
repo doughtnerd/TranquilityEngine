@@ -12,7 +12,7 @@ import { Animator, Assets, Engine, GameObject, Skeleton2D, SpriteRenderer } from
 import { isFieldAnimatable } from "../../../../engine/core/registry";
 import { skeleton2D, sliceFrame } from "../../../../engine/animation/sprites/skeleton2d";
 import { memoryQuadHost, type MemoryQuadBatch } from "../../../../engine/tests/memoryQuadHost";
-import { drawPlace } from "../../../../engine/render/sortOrder";
+import { drawPlace, sortingOrder } from "../../../../engine/render/sortOrder";
 import { instanceForSkeleton } from "../skeletonInstances";
 import { claimsSkinnedSprite, SkinnedSprites } from "./sprites2d/skinnedSprites";
 import { compileRawClip, importedClipSkeleton } from "../../../../engine/animation/compile/rawClip";
@@ -252,7 +252,8 @@ describe("Skeleton2D and skinned sprites (ADR 0370, 0371)", () => {
     let drawn = order();
     expect(drawn.get(r.body)).toBe(drawPlace(RENDER, "Units", 4, 1));
     expect(drawn.get(r.arm)).toBe(drawPlace(RENDER, "Units", 4, -2));
-    for (const o of drawn.values()) expect(o >= 10004 && o < 10005).toBe(true);
+    const units = sortingOrder(RENDER.sortingLayers, "Units", 4);
+    for (const o of drawn.values()) expect(o >= units && o < units + 1).toBe(true);
     expect(drawn.get(r.arm)!).toBeGreaterThan(drawn.get(r.body)!);
 
     // The sort point is the sprite's node (not the skeleton's): moving the arm above the body puts it under.

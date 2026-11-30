@@ -116,7 +116,12 @@ export class PooledDecal implements DecalHandle {
       this.dead = true;
       return;
     }
-    if (!this.fading || this.fading.left > fadeOut) this.fading = { left: fadeOut, total: fadeOut };
+    if (!this.fading) this.fading = { left: fadeOut, total: fadeOut };
+    else if (this.fading.left > fadeOut) {
+      // Faster than the fade already running: carry on down from how much shows now, never back up to full.
+      const shows = this.fade();
+      this.fading = { left: fadeOut, total: fadeOut / shows };
+    }
   }
 
   /** @internal How much of it shows now from its fade-out (0..1). */
@@ -223,7 +228,7 @@ export class Decals {
   static project(options: DecalProjectOptions): DecalHandle {
     const world = World.require();
     const p = Vector3.from(options.position);
-    const q = options.rotation ? Quaternion.from(options.rotation) : new Quaternion();
+    const q = options.rotation ? Quaternion.from(options.rotation).normalize() : new Quaternion(); // a copy: unit, so the box isn't scaled or skewed
     const s = Vector3.from(options.size ?? [1, 1, 1]);
     const [sx, sy] = toVec2(options.uvScale, [1, 1]);
     const [ox, oy] = toVec2(options.uvOffset, [0, 0]);

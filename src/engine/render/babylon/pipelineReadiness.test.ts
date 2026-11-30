@@ -1,4 +1,4 @@
-// ADR 0589 §1: a load's readiness phases on Babylon's NullEngine, driven through PipelineReadiness as the renderer
+// ADR 0614 §1: a load's readiness phases on Babylon's NullEngine, driven through PipelineReadiness as the renderer
 // drives it (frames drawn, the lighting it reports): the lighting phase waits for the renderer's lighting, the frame
 // phase for a drawn frame that compiled nothing, and both end by their deadlines (fake timers).
 import { FreeCamera } from "@babylonjs/core/Cameras/freeCamera.js";
@@ -13,7 +13,7 @@ import { LOAD_DEADLINE_MS, PHASE_STALL_MS } from "../phaseRun";
 import { PipelineReadiness, type LightingReadiness } from "./pipelineReadiness";
 import type { WarmMaterials } from "./warmUp";
 
-describe("load readiness on Babylon (ADR 0589 §1)", () => {
+describe("load readiness on Babylon (ADR 0614 §1)", () => {
   let engine: NullEngine;
   let scene: Scene;
   let lighting: { done: number; total: number; captured: number; waitingOn: string };

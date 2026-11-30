@@ -1,4 +1,4 @@
-// ADR 0589 §1: a run through a load's phases, in order, with its deadlines (a phase stalled for 5 s counts as done;
+// ADR 0614 §1: a run through a load's phases, in order, with its deadlines (a phase stalled for 5 s counts as done;
 // the whole run ends by its deadline), on fake timers.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { LoadPhase } from "../core/loadProgress";
@@ -12,7 +12,7 @@ afterEach(() => {
 
 const step = (phase: LoadPhase, state: { done: number; total: number; complete: boolean; waitingOn?: string }) => ({ phase, check: () => ({ waitingOn: "", ...state }) });
 
-describe("PhaseRun (ADR 0589 §1)", () => {
+describe("PhaseRun (ADR 0614 §1)", () => {
   it("reports each phase as it begins and progresses, in order, and finishes when the last is complete", async () => {
     const lighting = { done: 0, total: 2, complete: false };
     const reports: string[] = [];

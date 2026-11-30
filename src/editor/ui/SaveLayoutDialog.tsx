@@ -1,6 +1,7 @@
 // Save Layout As… (ADR 0174): a name, and where to keep the layout: for you (per-user storage), in
 // the project (`.layouts/<name>.layout.json`, shared through version control), or both.
 import { useEffect, useRef, useState } from "preact/hooks";
+import { confirmsDialog } from "../widgets/dialogKeys";
 import { saveLayoutAsOpen } from "../layout/layoutDialogs";
 import { fileNameFor, LAYOUTS_FOLDER, type LayoutScope } from "../layout/saved";
 import { activeSaved, savedLayouts, saveLayoutAs, whyNoProjectLayouts } from "../layout/savedStore";
@@ -43,7 +44,7 @@ export function SaveLayoutDialog() {
           if (e.key === "Escape") {
             e.preventDefault();
             close(false);
-          } else if (e.key === "Enter" && canSave) {
+          } else if (confirmsDialog(e) && canSave) {
             e.preventDefault();
             close(true);
           }

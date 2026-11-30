@@ -15,7 +15,9 @@
 //   percentages to two decimals.
 // - The west and north handles move the left and top edges: on an absolutely positioned element
 //   placed by `left` (`top`) that offset moves with the edge; otherwise only the size changes and
-//   the layout decides where the box sits (a left-aligned flex item grows to the right).
+//   the layout decides where the box sits (a left-aligned flex item grows to the right). Likewise
+//   the east and south handles on one placed by `right` (`bottom`) and not by `left` (`top`): that
+//   offset moves with the edge, so the edge follows the pointer and the far edge stays (ADR 0603).
 // - Shift keeps the box's starting aspect ratio: a corner follows whichever side changed more, an
 //   edge handle scales the other side with it.
 // - Moving an absolutely positioned element changes `left`/`top`, or `right`/`bottom` when those
@@ -126,7 +128,7 @@ export function parseLength(v: unknown): Length {
   if (typeof v === "number") return Number.isFinite(v) ? { kind: "px", value: v } : { kind: "auto" };
   if (typeof v !== "string") return { kind: "auto" };
   const s = v.trim();
-  const pct = /^(-?\d+(?:\.\d+)?)%$/.exec(s);
+  const pct = /^([-+]?(?:\d+(?:\.\d*)?|\.\d+))%$/.exec(s);
   if (pct) return { kind: "%", value: Number(pct[1]) };
   const px = s.replace(/px$/, "");
   const n = Number(px);
@@ -156,6 +158,9 @@ export interface ResizeStart {
   readonly absolute: boolean;
   readonly left: unknown;
   readonly top: unknown;
+  /** The far offsets (absent: auto): they place it where `left`/`top` don't. */
+  readonly right?: unknown;
+  readonly bottom?: unknown;
   /** The parent's padding box in UI pixels (for percentages when the box is 0, and percent offsets). */
   readonly parentWidth: number;
   readonly parentHeight: number;
@@ -215,6 +220,10 @@ export function resizeAttributes(start: ResizeStart, id: HandleId, dx: number, d
     const left = parseLength(start.left), top = parseLength(start.top);
     if (sx < 0 && left.kind !== "auto") out.left = offsetText(left, w0 - w, start.parentWidth, snap);
     if (sy < 0 && top.kind !== "auto") out.top = offsetText(top, h0 - h, start.parentHeight, snap);
+    // Placed by its far edge (not its near one): that offset moves with the east (south) edge.
+    const right = parseLength(start.right), bottom = parseLength(start.bottom);
+    if (sx > 0 && left.kind === "auto" && right.kind !== "auto") out.right = offsetText(right, w0 - w, start.parentWidth, snap);
+    if (sy > 0 && top.kind === "auto" && bottom.kind !== "auto") out.bottom = offsetText(bottom, h0 - h, start.parentHeight, snap);
   }
   return out;
 }

@@ -2,7 +2,8 @@
 // its children into a prefab file plus an instance).
 import { Assets } from "../engine";
 import { isScenePath } from "../engine/scene/scenePath";
-import { foldNodes, type FoldAdapter, type NodeStep, type OverrideHome } from "../engine/scene/overrideFold";
+import { foldNodes, overrideComponent, type FoldAdapter, type FoldPath, type NodeStep, type OverrideHome, type OverrideProperty } from "../engine/scene/overrideFold";
+import { withOverrideValue } from "./overrideWriter";
 import { mapEntryNodeRefs, nodeRefId } from "../engine/scene/nodeReferences";
 import {
   AddComponent,
@@ -65,6 +66,23 @@ const applicable = (o: OverrideEntry) =>
   o.removeNode === true ||
   o.order !== undefined;
 
+/**
+ * The properties an override sets, with their values, when it sets nothing but properties (a name, active flag, tags,
+ * order, or a component's switch or Worlds); null for one that adds or removes something, or sets a field.
+ */
+function mergeable(o: OverrideEntry): [OverrideProperty, unknown][] | null {
+  if (o.field !== undefined || o.addComponent !== undefined || o.removeComponent !== undefined || o.addNodes !== undefined || o.removeNode !== undefined) return null;
+  const out: [OverrideProperty, unknown][] = [];
+  if (o.name !== undefined) out.push([{ kind: "name" }, o.name]);
+  if (o.active !== undefined) out.push([{ kind: "active" }, o.active]);
+  if (o.tags !== undefined) out.push([{ kind: "tags" }, o.tags]);
+  if (o.order !== undefined) out.push([{ kind: "order" }, o.order]);
+  const c = overrideComponent(o);
+  if (c && o.enabled !== undefined) out.push([{ kind: "enabled", ...c }, o.enabled]);
+  if (c && o.worlds !== undefined) out.push([{ kind: "worlds", ...c }, o.worlds]);
+  return out.length > 0 ? out : null;
+}
+
 /** Apply's stand-in for a sub-scene's own node, which isn't in the scene file (overrides on it stay on the instance). */
 const SCENE_NODE = "\0scene";
 
@@ -77,7 +95,13 @@ const SCENE_NODE = "\0scene";
 class ApplyToPrefab implements FoldAdapter<string, symbol> {
   /** One token per component entry of each node, in the document's order (the fold's handles). */
   private readonly tokens = new Map<string, symbol[]>();
+  /** What the fold skipped past (a target or component the prefab no longer has): nothing was written for those. */
+  readonly problems: { message: string; at: FoldPath }[] = [];
   constructor(private readonly prefab: SceneDocument) {}
+
+  problem(message: string, at: FoldPath): void {
+    this.problems.push({ message, at });
+  }
 
   load(path: string): SceneFile | undefined {
     return path === this.prefab.path ? this.prefab.toJSON() : undefined;
@@ -152,7 +176,12 @@ class ApplyToPrefab implements FoldAdapter<string, symbol> {
       if (o.active !== undefined) new SetActive(node, o.active).apply(this.prefab);
       if (o.tags !== undefined) new SetTags(node, o.tags).apply(this.prefab);
     } else {
-      new SetOverrides(node, "", [...(this.prefab.node(node).overrides ?? []), { ...(target.length > 0 ? { target: [...target] } : {}), ...rest }]).apply(this.prefab);
+      const list = this.prefab.node(node).overrides ?? [];
+      const props = mergeable(o);
+      // A property the nested instance already overrides goes into that override, as an Inspector edit would (ADR 0287);
+      // structural overrides (added or removed components and nodes) are appended.
+      const next = props ? props.reduce((acc, [p, value]) => withOverrideValue(acc, target, p, value), list) : [...list, { ...(target.length > 0 ? { target: [...target] } : {}), ...rest }];
+      new SetOverrides(node, "", next).apply(this.prefab);
     }
   }
 }
@@ -178,15 +207,25 @@ export function instancesOf(doc: SceneDocument, prefab: string): string[] {
   return doc.nodes.filter((n) => n.prefab === prefab).map((n) => n.id);
 }
 
+/** What Apply did: how many overrides it wrote into prefab files, and the ones it dropped, in words. */
+export interface ApplyOutcome {
+  readonly applied: number;
+  /**
+   * Overrides aimed at a node or component the prefab no longer has: nothing was written for them, and they're
+   * removed from the instance with the rest (a game stops on them). One message per problem.
+   */
+  readonly dropped: readonly string[];
+}
+
 /**
  * Apply an instance's overrides to its prefab file (field values, added and removed components
  * and nodes, components switched on or off or reordered, and inner nodes' names, active flags and
  * tags, ADR 0122; not the instance root's own name, active flag or tags): write them into the prefab, save it,
  * then remove them from the instance and refresh every instance of that prefab in the scene.
- * The scene change is one undo step; the prefab file itself stays as written. Returns how many
- * overrides were applied.
+ * The scene change is one undo step; the prefab file itself stays as written. Overrides the prefab
+ * has nothing for (a removed child, a missing component) are dropped, not counted as applied (ADR 0604).
  */
-async function applyOverrides(open: OpenScene, project: EditorProject, instance: string): Promise<number> {
+async function applyOverrides(open: OpenScene, project: EditorProject, instance: string): Promise<ApplyOutcome> {
   const entry = open.doc.node(instance);
   if (!entry.prefab) throw new Error(`"${instance}" is not a prefab instance.`);
   if (!project.canSave) throw new Error(readOnlyMessage(project, "apply overrides"));
@@ -195,15 +234,23 @@ async function applyOverrides(open: OpenScene, project: EditorProject, instance:
   const scene = isScenePath(entry.prefab);
   const fits = (o: OverrideEntry) => applicable(o) && !(scene && !o.target?.length);
   const overrides = (entry.overrides ?? []).filter(fits);
-  if (overrides.length === 0) return 0;
+  if (overrides.length === 0) return { applied: 0, dropped: [] };
 
   const prefab = new SceneDocument(Assets.json<SceneFile>(entry.prefab), entry.prefab);
-  foldNodes(new ApplyToPrefab(prefab), [{ id: instance, prefab: entry.prefab, overrides }], undefined, open.doc.path);
+  const adapter = new ApplyToPrefab(prefab);
+  foldNodes(adapter, [{ id: instance, prefab: entry.prefab, overrides }], undefined, open.doc.path);
   await writeSceneFile(project, entry.prefab, prefab.toJSON());
 
   const others = instancesOf(open.doc, entry.prefab).filter((id) => id !== instance);
   open.stack.execute(new RevertOverrides(instance, `Apply to ${entry.prefab.split("/").pop()}`, fits, others));
-  return overrides.length;
+  // Each problem is about the override whose target is where the fold stopped (the first such not yet counted).
+  const dropped = new Set<OverrideEntry>();
+  for (const p of adapter.problems) {
+    const where = p.at.join("/");
+    const o = overrides.find((x) => !dropped.has(x) && [instance, ...(x.target ?? [])].join("/") === where);
+    if (o) dropped.add(o);
+  }
+  return { applied: overrides.length - dropped.size, dropped: adapter.problems.map((p) => p.message) };
 }
 
 /** A file name from a node name: lower-case, dashes, safe characters only. */
@@ -346,9 +393,14 @@ export async function createPrefabFromNodes(scene: OpenScene, project: EditorPro
   return { path, instanceOverrides: overrides.length, droppedListItems: dropped };
 }
 
-/** Apply the overrides of several instances (one undo step each); returns how many overrides were applied in all. */
-export async function applyOverridesTo(open: OpenScene, project: EditorProject, instances: readonly string[]): Promise<number> {
-  let total = 0;
-  for (const id of instances) total += await applyOverrides(open, project, id);
-  return total;
+/** Apply the overrides of several instances (one undo step each): how many were applied in all, and what was dropped. */
+export async function applyOverridesTo(open: OpenScene, project: EditorProject, instances: readonly string[]): Promise<ApplyOutcome> {
+  let applied = 0;
+  const dropped: string[] = [];
+  for (const id of instances) {
+    const r = await applyOverrides(open, project, id);
+    applied += r.applied;
+    dropped.push(...r.dropped);
+  }
+  return { applied, dropped };
 }

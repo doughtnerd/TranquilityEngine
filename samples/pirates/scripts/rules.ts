@@ -14,7 +14,6 @@ import {
   FxKind,
   GHOST_SECONDS,
   LIGHTNING_DAMAGE,
-  LIGHTNING_EVERY,
   MATCH_SECONDS,
   PICKUP_PREFABS,
   PICKUP_REACH,
@@ -28,7 +27,9 @@ import {
   WIND_SECONDS,
   clouds,
   flag,
+  flagHolder,
   game,
+  lightningClock,
   pickLightningTarget,
   ranking,
   ships,
@@ -56,7 +57,7 @@ export function onMatchOver(handler: ((result: MatchResult) => "restart" | "hold
 
 /**
  * Whether a match World waiting for its first ship may start. Without a lobby, always; a lobby's match
- * World waits for its players' clients to be ready (lobby.ts, ADR 0589).
+ * World waits for its players' clients to be ready (lobby.ts, ADR 0614).
  */
 let startGate: ((world: object) => boolean) | null = null;
 export function setMatchStartGate(gate: ((world: object) => boolean) | null): void {
@@ -147,7 +148,7 @@ defineSystem({
     const p = f.node.transform!.position;
     f.data.cooldown = Math.max(0, f.data.cooldown - ctx.dt);
     if (f.data.carrier >= 0) {
-      const holder = all.find((s) => s.data.team === f.data.carrier);
+      const holder = flagHolder(all, f.data.carrier);
       if (!holder || holder.data.sunk > 0 || g.phase === Phase.over) {
         if (holder) holder.data.flag = 0;
         f.data.carrier = -1;
@@ -276,18 +277,18 @@ defineSystem({
   after: ["pirates.PowerUps"],
   run(_rows, ctx) {
     const g = game();
-    if (!g || g.storm <= 0) return;
+    const storming = !!g && g.storm > 0;
+    const clock = lightningClock(nextStrike.get(ctx.world), storming, ctx.dt, Math.random());
+    if (clock.left === undefined) nextStrike.delete(ctx.world);
+    else nextStrike.set(ctx.world, clock.left);
+    if (!g || !storming) return;
     g.storm = Math.max(0, g.storm - ctx.dt);
-    let t = (nextStrike.get(ctx.world) ?? LIGHTNING_EVERY[0]) - ctx.dt;
-    if (t <= 0) {
-      t = LIGHTNING_EVERY[0] + Math.random() * (LIGHTNING_EVERY[1] - LIGHTNING_EVERY[0]);
-      const target = pickLightningTarget(ships(), g.stormTeam, Math.random());
-      if (target) {
-        const p = target.node.transform!.position;
-        damage(target, LIGHTNING_DAMAGE);
-        Fx.send({ kind: FxKind.lightning, x: p.x, y: 0, z: p.z });
-      }
+    if (!clock.strike) return;
+    const target = pickLightningTarget(ships(), g.stormTeam, Math.random());
+    if (target) {
+      const p = target.node.transform!.position;
+      damage(target, LIGHTNING_DAMAGE);
+      Fx.send({ kind: FxKind.lightning, x: p.x, y: 0, z: p.z });
     }
-    nextStrike.set(ctx.world, t);
   },
 });

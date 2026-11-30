@@ -21,7 +21,7 @@ import { BabylonQuadBatches } from "../render/babylon/quadBatches";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 import { _registeredRenderFeatures } from "../render/renderFeatures";
 import { claimSprites } from "../render/spriteClaims";
-import { drawPlace } from "../render/sortOrder";
+import { drawPlace, sortingOrder } from "../render/sortOrder";
 
 /** A plugin's render feature spec, as its activation registered it. */
 const registeredSpec = (name: string) => _registeredRenderFeatures().find((f) => f.spec.name === name)!.spec;
@@ -235,6 +235,23 @@ describe("the sprite feature (ADR 0108, 0130)", () => {
     f.dispose();
   });
 
+  it("draws a batched sprite where it is when it is shown again without having moved", () => {
+    const f = make();
+    sprite("a", 0);
+    const b = sprite("b", 2);
+    f.sync(world, ctx);
+    b.enabled = false;
+    f.sync(world, ctx);
+    b.enabled = true;
+    f.sync(world, ctx);
+    const [batch] = batches(scene);
+    expect(batch!.thinInstanceCount).toBe(2);
+    // b's instance has its world matrix (x = 2, unit scale), not the zeros of a fresh one.
+    const matrices = [0, 1].map((i) => instance(batch!, "matrix", i, 16));
+    expect(matrices.map((m) => [m[0], m[12], m[15]])).toContainEqual([1, 2, 1]);
+    f.dispose();
+  });
+
   it("leaves sprites another feature claims to it (ADR 0371: skinned slices), in the same frame", () => {
     const f = make();
     sprite("a", 0);
@@ -305,7 +322,7 @@ describe("the sprite feature (ADR 0108, 0130)", () => {
     f.sync(world, ctx);
     const order = (r: SpriteRenderer) => [...f.drawn()].find((d) => d.component === r)?.order;
     expect(order(first)).toBe(5);
-    if (second) expect(order(second)).toBe(10005);
+    if (second) expect(order(second)).toBe(sortingOrder(layers, layers[1]!, 5));
     expect(order(unknown)).toBe(3); // an unknown layer counts as the first
     expect(warnings).toEqual(["layer|nope"]);
     expect([...f.drawn()].find((d) => d.component === sized)?.size).toEqual([2, 3]);

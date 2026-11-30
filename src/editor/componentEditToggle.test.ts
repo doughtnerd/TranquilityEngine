@@ -101,4 +101,14 @@ describe("a viewport tool's Edit toggle", () => {
     action!.onRemove!(card("t.Box", 0, "a"));
     expect(mode()).toBeNull();
   });
+
+  it("ends editing when Remove takes the edited component from several nodes, the edited one not the active one", () => {
+    activatePlugins([plugin]);
+    button(card("t.Box", 0, "a"))!.props.onClick(); // editing a's Box; then b joined the selection (the active node, last)
+    const [action] = actionsFor("t.Box");
+    action!.onRemove!(card("t.Box", 0, "c", "b")); // nodes without the edited one
+    expect(mode()).toEqual({ key: "a", type: "t.Box", index: 0 });
+    action!.onRemove!(card("t.Box", 0, "a", "b"));
+    expect(mode()).toBeNull();
+  });
 });

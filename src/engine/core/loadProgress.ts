@@ -1,9 +1,9 @@
 /**
- * ADR 0589: how far a scene load has come, from its first asset to the first frame after the swap that compiled
+ * ADR 0614: how far a scene load has come, from its first asset to the first frame after the swap that compiled
  * nothing. `SceneManager.load`'s `onProgress` and `WorldHandle.loadProgress` report it.
  */
 
-/** A load's phases, in order (ADR 0589 §1). */
+/** A load's phases, in order (ADR 0614 §1). */
 export type LoadPhase = "assets" | "shaders" | "lighting" | "frame";
 
 /** How far a load has come. */

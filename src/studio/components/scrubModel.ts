@@ -41,6 +41,37 @@ export function scrubNumber(start: number, step: number, dx: number, mods: Scrub
   return Number(v.toFixed(decimals));
 }
 
+/** A press on a scrubbable label: where it went down (or where the scrub began), by which pointer, and whether it is a scrub yet. */
+export interface ScrubPress {
+  readonly x: number;
+  readonly id: number;
+  readonly on: boolean;
+}
+
+/** A pointer move, as far as a press goes (`buttons` as the event gives it: 0 when none is held). */
+export interface ScrubPointer {
+  readonly pointerId: number;
+  readonly clientX: number;
+  readonly buttons: number;
+}
+
+/** What a pointer move does to a press (`movePress`). */
+export type PressMove = { readonly kind: "ignore" } | { readonly kind: "release" } | { readonly kind: "begin"; readonly press: ScrubPress } | { readonly kind: "move"; readonly dx: number };
+
+/**
+ * What a pointer move does to `press`: `ignore` (another pointer, or still inside the dead zone), `release` (no button
+ * is held while the press hasn't become a scrub: the button came up away from the label, so the press is over and a
+ * later hover must not scrub), `begin` (past the dead zone: the scrub starts here, at dx 0, and the label captures the
+ * pointer) or `move` (dx since the scrub began).
+ */
+export function movePress(press: ScrubPress, e: ScrubPointer): PressMove {
+  if (e.pointerId !== press.id) return { kind: "ignore" };
+  if (press.on) return { kind: "move", dx: e.clientX - press.x };
+  if ((e.buttons & 1) === 0) return { kind: "release" };
+  if (Math.abs(e.clientX - press.x) < SCRUB_DEAD_ZONE_PX) return { kind: "ignore" };
+  return { kind: "begin", press: { x: e.clientX, id: press.id, on: true } };
+}
+
 /** What kind of text a field holds, as far as scrubbing goes: a number input, a timecode, a plain decimal; null: not scrubbable. */
 export type ScrubKind = "number" | "timecode" | "decimal";
 

@@ -1,8 +1,10 @@
-// A list the user reorders (ADR 0433): drag a row by its handle (an accent line shows where it will land), or focus a
+// A list the user reorders (ADR 0433): drag a row by its handle (an accent line shows where it will land; Escape puts
+// it back), or focus a
 // handle and press Space to lift the row, ↑ ↓ to move it, Space to drop it, Escape to put it back. A live region says
 // each step. The logic is sortableListLogic.ts; the list reports one `onMove(from, to)` and the caller owns the order.
 import type { ComponentChildren } from "preact";
 import { useRef, useState } from "preact/hooks";
+import { startPointerDrag } from "../pointerDrag";
 import { dropSlot, dropTarget, liftKey, moveItem, type LiftState } from "./sortableListLogic";
 import "./sortable-list.css";
 
@@ -39,28 +41,21 @@ export function SortableList<T>(props: SortableListProps<T>) {
   const startDrag = (e: PointerEvent, from: number) => {
     if (e.button !== 0 || disabled) return;
     e.preventDefault();
-    const handle = e.currentTarget as HTMLElement;
-    handle.setPointerCapture(e.pointerId);
     let slot = from;
     const rows = () => [...(list.current?.querySelectorAll<HTMLElement>(":scope > .sortable-row") ?? [])].map((r) => r.getBoundingClientRect());
-    const move = (m: PointerEvent) => {
-      slot = dropSlot(rows(), m.clientY);
-      setDrag({ from, slot });
-    };
-    const end = (commit: boolean) => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", cancel);
-      setDrag(null);
-      const to = dropTarget(from, slot);
-      if (commit && to !== null) props.onMove(from, to);
-    };
-    const up = () => end(true);
-    const cancel = () => end(false);
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", cancel);
-    setDrag({ from, slot });
+    // The editor's one press-and-drag gesture (ADR 0455): a release drops; Escape, a cancelled pointer or the window
+    // losing focus put the row back.
+    startPointerDrag(e, {
+      move: (m) => {
+        slot = dropSlot(rows(), m.clientY);
+        setDrag({ from, slot });
+      },
+      end: (how) => {
+        setDrag(null);
+        const to = dropTarget(from, slot);
+        if (how === "drop" && to !== null) props.onMove(from, to);
+      },
+    });
   };
 
   const onKey = (e: KeyboardEvent, index: number) => {

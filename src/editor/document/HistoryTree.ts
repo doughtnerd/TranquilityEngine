@@ -252,7 +252,8 @@ export class HistoryTree {
   path(from: number, to: number): { up: number[]; down: number[] } {
     const up = this.pathToRoot(from);
     const down = this.pathToRoot(to);
-    const common = up.find((s) => down.includes(s))!;
+    const onDown = new Set(down);
+    const common = up.find((s) => onDown.has(s))!;
     return { up: up.slice(0, up.indexOf(common)), down: down.slice(0, down.indexOf(common)).reverse() };
   }
 

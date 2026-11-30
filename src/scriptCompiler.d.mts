@@ -31,5 +31,5 @@ export function compilerOptions(settings: ScriptSettings): {
   resolveJsonModule?: boolean;
 };
 
-/** The files a relative import whose target is `base` may name, best first: as written, `.ts` added, `.js` → `.ts`, `/index.ts`. */
+/** The files a relative import whose target is `base` may name, best first: as written, `.ts` added, `.js` → `.ts`, `/index.ts`; a `base` ending in `/` (a folder), only its `index.ts`. */
 export function relativeImportCandidates(base: string): string[];

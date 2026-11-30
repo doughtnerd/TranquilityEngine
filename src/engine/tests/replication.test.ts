@@ -224,7 +224,7 @@ describe("replication (T11)", () => {
     step(engine, 60);
     const client = world(engine, "P1");
     const ghost = [...ghosts(client).values()][0];
-    engine._freezeWorld("Server", true); // no more snapshots (a server World can't pause, ADR 0590; the editor's freeze stops it)
+    engine._freezeWorld("Server", true); // no more snapshots (a server World can't pause, ADR 0615; the editor's freeze stops it)
     step(engine, 60);
     const newest = clientReplication(client)!.ghosts.get(ghost.getBehavior(Replicated)!.ghostId)!.states.at(-1)!;
     const held = ghost.transform!.position.x;
@@ -585,7 +585,7 @@ describe("wave 3 review fixes", () => {
     expect(events.find((e) => e.kind === "close")).toMatchObject({ reason: expect.stringMatching(/handshake didn't finish/) });
     expect(link.state).toBe("closed");
     raw.close();
-    // The server stops answering (frozen by the editor's debugger, ADR 0590): the client gives up after the idle timeout.
+    // The server stops answering (frozen by the editor's debugger, ADR 0615): the client gives up after the idle timeout.
     engine._freezeWorld("Server", true);
     step(engine, 16 * 60);
     expect(netSession(world(engine, "P1"))!.closed.at(-1)?.reason).toMatch(/Nothing arrived/);

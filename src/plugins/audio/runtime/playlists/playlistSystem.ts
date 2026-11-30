@@ -99,9 +99,9 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
   private endsSeen = 0;
   /** Audio event paths already warned about (one warning each per session). */
   private refusedEvents = onceWarner({ prefix: "[myco] " });
-  /** ADR 0590: the gated Worlds' keys (held, activating, paused). */
+  /** ADR 0615: the gated Worlds' keys (held, activating, paused). */
   private readonly gatedWorlds = new Set<number>();
-  /** ADR 0590: instances their World's gate paused (not those paused by themselves). */
+  /** ADR 0615: instances their World's gate paused (not those paused by themselves). */
   private readonly gatedInstances = new Set<PlaylistInstance>();
 
   /**
@@ -143,7 +143,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     // ADR 0435: with the cause (the request, its node, the running behaviour hook and system) for "Why it played".
     if (taps.sink !== NULL_PROFILE_SINK) taps.sink.eventStart(group, path, playCause(options.trigger ?? "Audio.play", options.triggerNode));
     instance.start();
-    // ADR 0590: an instance its gated World starts holds at once, until the gate lifts.
+    // ADR 0615: an instance its gated World starts holds at once, until the gate lifts.
     if (this.gatedWorlds.has(world)) this.holdForGate(instance);
     // ADR 0357 §4: a playlist with a caption reports its instances' start and end (`Audio.onCaption`).
     if (asset.caption) watchCaption(instance, asset.caption);
@@ -199,7 +199,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
   }
 
   /**
-   * ADR 0590: World `world`'s gate. Gating pauses its playing instances (their voices hold and their timers wait, so the
+   * ADR 0615: World `world`'s gate. Gating pauses its playing instances (their voices hold and their timers wait, so the
    * playlist doesn't advance); lifting it resumes those, not instances paused by themselves.
    */
   gateWorld(world: number, gated: boolean): void {
@@ -217,7 +217,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     }
   }
 
-  /** ADR 0590: World `world` unloads: its instances stop with a `fadeSeconds` fade. */
+  /** ADR 0615: World `world` unloads: its instances stop with a `fadeSeconds` fade. */
   stopWorld(world: number, fadeSeconds: number): void {
     if (world <= 0) return;
     for (const i of [...this.live]) if (i.world === world) i.stop(fadeSeconds);

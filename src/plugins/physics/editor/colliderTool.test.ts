@@ -127,12 +127,13 @@ describe("the collider tool", () => {
     expect(points()).toHaveLength(5);
     expect(points()[1][0]).toBeGreaterThan(0.5); // added at the edge's middle, then dragged right
     expect(scene.stack.undoLabel).toBe("Add collider vertex");
-    pressHandle("vertex:1", { ctrl: true });
+    pressHandle("p:1", { ctrl: true });
     expect(points()).toHaveLength(4);
     expect(scene.stack.undoLabel).toBe("Remove collider vertex");
     expect(scene.stack.allStates.length).toBe(steps + 2);
-    pressHandle("vertex:2", { ctrl: true }); // (vertex 0 sits under the centre handle)
-    pressHandle("vertex:2", { ctrl: true });
+    pressHandle("p:0", { ctrl: true }); // vertex 0 sits on the centre handle, and the press reaches the vertex
+    expect(points()).toEqual([[1, 0], [1, 1], [0, 1]]);
+    pressHandle("p:0", { ctrl: true });
     expect(points()).toHaveLength(3);
     expect(scene.stack.allStates.length).toBe(steps + 3); // the last press was refused: a polygon keeps three points
   });

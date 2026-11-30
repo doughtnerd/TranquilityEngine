@@ -31,7 +31,7 @@ export interface BabylonParticleHost extends EffectHost {
    * The playback settings are part of it (ADR 0154): the player keeps no copy.
    */
   particlePreview(): ParticlePreview | null;
-  /** The quality tier's particle scale (`PARTICLE_SCALE[Graphics.tier.particles]`); multiplies emission and the particle limit. */
+  /** The quality tier's particle scale (`PARTICLE_SCALE[Graphics.tier.particles]`); multiplies emission rates and bursts (not the particle limit). */
   tierScale(): number;
   /**
    * Draw place for a sorting layer and order in layer (ADR 0014, 0415: 2D particles), as sprites have it, with the
@@ -99,7 +99,10 @@ export class BabylonParticles {
       this.instances.set(c, inst);
     }
     const player = inst.player;
-    if (!player) return;
+    if (!player) {
+      c._commands.length = 0; // nothing to play them on: dropped, not run all at once when the effect is back (ADR 0611)
+      return;
+    }
     player.seed = c.seed;
     player.scale = this.host.tierScale() * Math.max(0, c.emissionScale);
     const t = c.tint;
@@ -132,6 +135,7 @@ export class BabylonParticles {
       if (!shown && inst.shown) player.clear();
       inst.shown = shown;
       dt = shown && previewing.playing ? unscaledDeltaTime * previewing.speed : 0;
+      c._commands.length = 0; // preview ignores script commands (ADR 0057)
     } else {
       for (const cmd of c._commands.splice(0)) {
         if (cmd.op === "emit") player.emit(cmd.count);

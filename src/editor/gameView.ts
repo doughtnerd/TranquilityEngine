@@ -117,13 +117,13 @@ export function createGameView(container: HTMLElement): GameView {
     strip.replaceChildren(
       ...states.map((s) => {
         const isThin = thin.has(s.name);
-        // Marked when it doesn't run: frozen here, or paused by the game (ADR 0590). The button acts on the freeze only.
+        // Marked when it doesn't run: frozen here, or paused by the game (ADR 0615). The button acts on the freeze only.
         const item = div(`world-item${s.paused ? " paused" : ""}${isThin ? " thin" : ""}`);
         item.dataset.world = s.name;
         const name = Object.assign(document.createElement("span"), { className: "world-name", textContent: s.name });
         const note = Object.assign(document.createElement("span"), {
           className: "world-note",
-          // The editor's freeze (ADR 0590), then the World's own state when it isn't playing (a game paused or held it).
+          // The editor's freeze (ADR 0615), then the World's own state when it isn't playing (a game paused or held it).
           textContent: [isThin ? "thin client" : s.renders ? "" : "headless", s.frozen ? "paused" : "", s.state !== "playing" ? s.state : ""].filter(Boolean).join(", "),
         });
         const button = Object.assign(document.createElement("button"), { textContent: s.frozen ? "Resume" : "Pause" });

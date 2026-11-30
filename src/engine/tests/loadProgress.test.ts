@@ -1,4 +1,4 @@
-// ADR 0589 §1: a scene load reports its phases (assets, shaders, lighting, frame) in order with progress rising to 1,
+// ADR 0614 §1: a scene load reports its phases (assets, shaders, lighting, frame) in order with progress rising to 1,
 // counts models as assets, and is ready only once the World's surface says so; activation waits for the surface's
 // readiness after its start() calls. Through SceneManager and the World handle; the surface is a stand-in for the
 // renderer's (`RenderSurface`), since headless Worlds draw nothing.
@@ -83,7 +83,7 @@ function expectInOrder(details: LoadProgress[]): void {
   expect(details.at(-1)).toMatchObject({ phase: "frame", progress: 1 });
 }
 
-describe("scene load progress (ADR 0589 §1)", () => {
+describe("scene load progress (ADR 0614 §1)", () => {
   it("counts models as assets, and a World without a renderer is ready at the swap", async () => {
     const details: LoadProgress[] = [];
     const fractions: number[] = [];

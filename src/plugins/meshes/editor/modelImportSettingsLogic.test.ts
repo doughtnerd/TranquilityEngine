@@ -48,7 +48,10 @@ describe("level rows", () => {
 
   it("keep ratios inside 0.01–0.99 and falling, so the sidecar never drops a level", () => {
     expect(editLevel(DEFAULT_LOD_SETTINGS, 0, { ratio: 5 }).levels[0].ratio).toBe(0.99);
-    expect(editLevel(DEFAULT_LOD_SETTINGS, 0, { ratio: 0 }).levels[0].ratio).toBe(0.01);
+    const bottom = editLevel(DEFAULT_LOD_SETTINGS, 0, { ratio: 0 }); // the lowest it goes leaves room for the two after it
+    expect(bottom.levels.map((l) => l.ratio)).toEqual([0.03, 0.02, 0.01]);
+    expect(sidecarLod(bottom)).toEqual(bottom);
+    expect(editLevel(DEFAULT_LOD_SETTINGS, 2, { ratio: 0 }).levels[2].ratio).toBe(0.01);
     const raised = editLevel(DEFAULT_LOD_SETTINGS, 2, { ratio: 0.9 });
     expect(raised.levels[2].ratio).toBeLessThan(raised.levels[1].ratio);
     const lowered = editLevel(DEFAULT_LOD_SETTINGS, 0, { ratio: 0.1 }); // below the next two: they follow it down

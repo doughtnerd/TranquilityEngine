@@ -8,6 +8,7 @@
 // warnings go); `loadAnimationCore` is the page's loader over the real ones. The glue keeps one instance per page,
 // so only that loader starts the real module.
 import { onEngineLifecycle } from "../../../../engine/core/engineLifecycle";
+import { wasmModuleSource } from "../../../../engine/wasm/moduleSource";
 import { AnimationCore, DEFAULT_CORE_LIMITS, type AnimationCoreLimits, type AnimationWasm } from "./AnimationCore";
 import { supportsSimd128 } from "./simd";
 
@@ -66,15 +67,7 @@ async function start(deps: AnimationCoreLoaderDeps, limits: AnimationCoreLimits)
 /** @internal Instantiates the committed module: fetched in browsers, read from disk in Node (the dedicated server, tests). */
 async function instantiateCommittedCore(): Promise<InstantiatedCore> {
   const glue = await import("../wasm/myco_anim.js");
-  const url = new URL("../wasm/myco_anim_bg.wasm", import.meta.url);
-  let source: URL | Uint8Array = url;
-  if (url.protocol === "file:") {
-    // Node has no fetch for file URLs. A variable specifier keeps bundlers from pulling node:fs into web builds.
-    const fsModule = "node:fs/promises";
-    const { readFile } = (await import(/* @vite-ignore */ fsModule)) as { readFile(path: URL): Promise<Uint8Array> };
-    source = await readFile(url);
-  }
-  const out = await glue.default({ module_or_path: source });
+  const out = await glue.default({ module_or_path: await wasmModuleSource(new URL("../wasm/myco_anim_bg.wasm", import.meta.url)) });
   return { wasm: glue, memory: out.memory };
 }
 

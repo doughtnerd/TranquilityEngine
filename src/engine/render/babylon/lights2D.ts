@@ -357,7 +357,8 @@ export class BabylonLights2D {
         return { cpu: new CpuStream(LIGHT2D_SIZES), gpu: new GpuStream(engine, LIGHT2D_ATTRIBUTES, LIGHT2D_SIZES), sprites: [] };
       }),
     );
-    for (let bi = draws.length; bi < this.draws.length; bi++) this.draws[bi]?.forEach((d) => d.gpu.dispose());
+    // Textures no longer drawn (a batch gone, or a style a batch no longer has): their buffers go.
+    this.draws.forEach((row, bi) => row.forEach((d, si) => draws[bi]?.[si] !== d && d.gpu.dispose()));
     this.draws = draws;
     const byLight = new Map<Light2D, LightNow>(now.map((n) => [n.light, n]));
     const settings = world.settings.lighting2D;

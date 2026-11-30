@@ -17,17 +17,18 @@
 // An editor preview in a scene being edited (ADR 0026, D135) delivers nothing: no notifies, audio or control keys.
 //
 // Every Animator's records are decoded first and delivered after, so a behaviour that calls into the animation core
-// (a play, a new Animator) can't move the memory under the reader.
+// (a play, a new Animator) can't move the memory under the reader; and each Animator's records are copied out of the
+// core's memory before any is resolved (`core/trackRecords.ts`), since reading a clip's tables can call into the core too.
 import type { ControlAction } from "../../../../../engine/animation/tracks";
 import { CONTROL_ACTIONS } from "../../../../../engine/animation/tracks";
 import { NamedMessage } from "../../../../../engine/core/Component";
 import type { GameObject } from "../../../../../engine/core/GameObject";
 import { AnimationEvents, type AnimationEvent, type AnimationEventPhase } from "../../buffers";
-import { getRecord, recordOpcode } from "../../core/records";
+import { readTrackRecords, type TrackRecord } from "../../core/trackRecords";
 import type { AnimationFrame } from "../../stages/frame";
 import { inPass } from "../../stages/gather/playback";
 import { TRACK_HEADER, TRACK_RECORDS } from "../../wasm/wire/core";
-import { ACTIVATION_EDGE, AUDIO, CONTROL, EVENT, MARKER, NOTIFY_STATE, OUTPUT_HEADER, PHASE_BEGIN, PHASE_TICK, SUBCLIP_STATE } from "../../wasm/wire/tracks";
+import { OUTPUT_HEADER, PHASE_BEGIN, PHASE_TICK } from "../../wasm/wire/tracks";
 import { animatorsOf, inEditMode, type AnimatorRuntime } from "../instances";
 import { clipData, type ClipData } from "../properties/clipData";
 import { clipPathOf } from "../properties/scatter";
@@ -44,7 +45,6 @@ type Pending =
   | { readonly kind: "audio"; readonly asset: string; readonly params: unknown; readonly weight: number; readonly node: GameObject }
   | { readonly kind: "control"; readonly control: AnimationControl };
 
-const STRIDES = new Map<number, number>([EVENT, NOTIFY_STATE, ACTIVATION_EDGE, CONTROL, AUDIO, MARKER, SUBCLIP_STATE].map((l) => [l.opcode, l.stride]));
 const PHASES: readonly AnimationEventPhase[] = ["begin", "tick", "end"];
 
 /** Warned (clip, text) pairs: reserved method names and unreadable args, once each. */
@@ -64,6 +64,9 @@ function trackNode(data: ClipData, track: number, root: GameObject): GameObject 
   return (path && root.find(path)) || root;
 }
 
+/** One Animator's records, copied out of the core's memory (reused: emptied by each decode). */
+const scratch: TrackRecord[] = [];
+
 function decode(frame: AnimationFrame, rt: AnimatorRuntime, out: Pending[]): void {
   const core = frame.core.core;
   const view = core.views().tracks;
@@ -72,17 +75,14 @@ function decode(frame: AnimationFrame, rt: AnimatorRuntime, out: Pending[]): voi
   const count = view.getUint32(head + OUTPUT_HEADER.fields.recordCount.offset, true);
   if (count === 0) return;
   const bytes = view.getUint32(head + OUTPUT_HEADER.fields.recordBytes.offset, true);
+  // Resolving a record reads its clip's tables, which can call into the core and move its memory: copy them all first.
+  scratch.length = 0;
+  const records = readTrackRecords(core.views().data, view.byteOffset + row + TRACK_RECORDS, bytes, scratch, count);
   const node = rt.animator.node;
   const animator = rt.animator;
-  let at = row + TRACK_RECORDS;
-  const end = at + bytes;
-  for (let i = 0; i < count && at < end; i++) {
-    const opcode = recordOpcode(view, at);
-    const stride = STRIDES.get(opcode);
-    if (stride === undefined) return; // not this build's layout: stop rather than misread
-    if (opcode === EVENT.opcode || opcode === NOTIFY_STATE.opcode) {
-      const state = opcode === NOTIFY_STATE.opcode;
-      const r = state ? getRecord(view, at, NOTIFY_STATE) : getRecord(view, at, EVENT);
+  for (const rec of records) {
+    if (rec.kind === "event" || rec.kind === "notifyState") {
+      const r = rec.fields;
       const data = clipData(core, r.clip);
       const clip = clipPathOf(rt, r.clip);
       const method = data.tracks?.string(r.method) ?? "";
@@ -91,12 +91,12 @@ function decode(frame: AnimationFrame, rt: AnimatorRuntime, out: Pending[]): voi
       const message = NamedMessage.of(method);
       if (!message) warnOnce(`method\u0000${clip}\u0000${method}`, `[myco] ${node.name}: the clip "${clip}" names the notify method "${method}", which is reserved (a lifecycle hook or a built-in member); it isn't called.`);
       out.push({ kind: "event", event, message });
-    } else if (opcode === AUDIO.opcode) {
-      const r = getRecord(view, at, AUDIO);
+    } else if (rec.kind === "audio") {
+      const r = rec.fields;
       const data = clipData(core, r.clip);
       out.push({ kind: "audio", asset: data.tracks?.string(r.asset) ?? "", params: data.json(r.params).value, weight: r.weight, node: trackNode(data, r.track, node) });
-    } else if (opcode === CONTROL.opcode) {
-      const r = getRecord(view, at, CONTROL);
+    } else {
+      const r = rec.fields;
       const action: ControlAction | undefined = CONTROL_ACTIONS[r.control];
       if (action) {
         const data = clipData(core, r.clip);
@@ -114,7 +114,6 @@ function decode(frame: AnimationFrame, rt: AnimatorRuntime, out: Pending[]): voi
         out.push({ kind: "control", control });
       }
     }
-    at += stride;
   }
 }
 

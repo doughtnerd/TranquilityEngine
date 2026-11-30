@@ -6,7 +6,7 @@ import { memoryQuadHost } from "../../../engine/tests/memoryQuadHost";
 import { LineRenderer } from "./LineRenderer";
 import { PICK_ORDER, type DrawnNode, type DrawnShape } from "../../../engine/render/babylon/feature";
 import { LinesRenderer } from "./linesRenderer";
-import { drawPlace } from "../../../engine/render/sortOrder";
+import { drawPlace, sortingOrder } from "../../../engine/render/sortOrder";
 
 /** A drawn ribbon's polyline (ADR 0276). */
 const ribbon = (d: DrawnNode) => d.shape as Extract<DrawnShape, { kind: "polyline" }>;
@@ -106,8 +106,9 @@ describe("line and trail drawing (ADR 0396)", () => {
     expect(plain!.place).toBe(2); // "Back" isn't y-sorted
     const orders = [...lines.drawn()].map((d) => d.order);
     expect(orders).toEqual([ySorted!.place, 2]); // picked where drawn
-    expect(orders[0]).toBeGreaterThan(10002);
-    expect(orders[0]).toBeLessThan(10003);
+    const order2 = sortingOrder(engine.world.settings.render.sortingLayers, "Default", 2);
+    expect(orders[0]).toBeGreaterThan(order2);
+    expect(orders[0]).toBeLessThan(order2 + 1);
   });
 
   it("draws a 2D line as layered quads in its sorting layer, flat in the XY plane", async () => {

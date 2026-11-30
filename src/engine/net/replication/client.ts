@@ -18,7 +18,7 @@
  * `prediction.ts` (T13), which reads their received states; their other values take the newest
  * state. A ghost's first state is applied whole when its node is found or made.
  *
- * A held or activating World (ADR 0590) doesn't step: its idle frames read what arrived and show
+ * A held or activating World (ADR 0615) doesn't step: its idle frames read what arrived and show
  * every ghost at its newest state instead (`applyNewest`). A paused one reads nothing until it plays.
  *
  * When the connection to the server goes (or a new one replaces it), ghosts the client
@@ -245,7 +245,7 @@ export class ClientReplication {
   }
 
   /**
-   * ADR 0590: a held or activating World's idle frame, after `receive`: show every ghost at its newest
+   * ADR 0615: a held or activating World's idle frame, after `receive`: show every ghost at its newest
    * state and structure at once (no interpolation; the World's time is frozen), so a match loading
    * hidden has its ghosts in place. States the interpolation tick no longer needs are dropped as usual.
    */

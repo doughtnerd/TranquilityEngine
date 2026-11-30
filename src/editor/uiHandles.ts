@@ -11,7 +11,8 @@
 //
 // A handle or move drag is one undo step: `beginUIEdit`, `setUIElementAttributes` on each pointer
 // move (the file is rewritten as the drag goes and the view re-renders under it), `endUIEdit`;
-// Escape puts the files back (`cancelUIEdit`). A reorder is one `moveUIElement` on release. A press
+// Escape puts the files back (`cancelUIEdit`); a cancelled pointer or the window losing focus keeps what the drag wrote,
+// as ADR 0231 has it for every gesture (ADR 0603; the listeners are `pointerGesture.ts`'s). A reorder is one `moveUIElement` on release. A press
 // on the box that doesn't travel `MOVE_THRESHOLD` pixels is a click, which `viewportSelection.ts`
 // handles as before (select, click again to cycle). Handles show only where the element can be
 // edited (not in read-only projects, play mode, list rows or a button's label, nor the root); the
@@ -23,10 +24,11 @@ import { openScene } from "./state";
 import { boxMap, handleCursor, handlePoints, type DragOptions, type HandleId, type Point } from "./uiHandleMath";
 import { beginMove, beginResize, handleElement, whyNoHandles, type BoxOf, type HandleDrag } from "./uiHandleDrags";
 import { selectedUIViewRef, type UIViewRef } from "./uiViews";
+import { followPointer } from "./pointerGesture";
+import { viewportElements } from "./viewportElements";
 
 /** The selected UI element's ref (one a UIView rendered, ADR 0423 wave C). */
 const selectedRef = (): UIViewRef | null => selectedUIViewRef();
-import { viewportElements } from "./viewportElements";
 
 /** Pointer travel (CSS pixels) before a press on the box becomes a move (as a click's slop in `viewportSelection.ts`). */
 const MOVE_THRESHOLD = 4;
@@ -60,7 +62,7 @@ export function installUIHandles(engine: Engine): () => void {
   const handles = new Map<HandleId, SVGRectElement>();
   host.appendChild(svg);
 
-  let drag: { drag: HandleDrag; pointerId: number; target: Element } | null = null;
+  let drag: { drag: HandleDrag; pointerId: number; target: Element; unfollow: () => void } | null = null;
   /** A press on the box, until it travels far enough to move or is released as a click. */
   let pending: { ref: UIViewRef; x: number; y: number; pointerId: number } | null = null;
 
@@ -70,14 +72,12 @@ export function installUIHandles(engine: Engine): () => void {
   };
   const options = (e: PointerEvent): DragOptions => ({ keepAspect: e.shiftKey, snap: !e.altKey });
 
+  /** End the drag: Escape (`apply` false) puts the files back; anything else keeps what it wrote (ADR 0231, 0603). */
   const stop = (apply: boolean) => {
     const d = drag;
     drag = null;
-    window.removeEventListener("pointermove", onDragMove, true);
-    window.removeEventListener("pointerup", onDragUp, true);
-    window.removeEventListener("pointercancel", onDragCancel, true);
-    window.removeEventListener("keydown", onKey, true);
     if (!d) return;
+    d.unfollow();
     try {
       (d.target as Element & { releasePointerCapture?(id: number): void }).releasePointerCapture?.(d.pointerId);
     } catch {
@@ -87,33 +87,27 @@ export function installUIHandles(engine: Engine): () => void {
     else d.drag.cancel();
   };
   const startDrag = (d: HandleDrag, e: PointerEvent, target: Element) => {
-    drag = { drag: d, pointerId: e.pointerId, target };
     try {
       (target as Element & { setPointerCapture?(id: number): void }).setPointerCapture?.(e.pointerId);
     } catch {
       // the pointer may be gone
     }
-    window.addEventListener("pointermove", onDragMove, true);
-    window.addEventListener("pointerup", onDragUp, true);
-    window.addEventListener("pointercancel", onDragCancel, true);
-    window.addEventListener("keydown", onKey, true);
-  };
-  const onDragMove = (e: PointerEvent) => {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    e.stopPropagation();
-    drag.drag.update(local(e), options(e));
-  };
-  const onDragUp = (e: PointerEvent) => {
-    if (!drag || e.pointerId !== drag.pointerId) return;
-    drag.drag.update(local(e), options(e));
-    stop(true);
-  };
-  const onDragCancel = () => stop(false);
-  const onKey = (e: KeyboardEvent) => {
-    if (e.key !== "Escape" || !drag) return;
-    e.preventDefault();
-    e.stopPropagation();
-    stop(false);
+    const unfollow = followPointer(
+      window,
+      e.pointerId,
+      {
+        move: (m) => {
+          m.stopPropagation();
+          d.update(local(m), options(m));
+        },
+        end: (how, m) => {
+          if (how === "release") d.update(local(m!), options(m!));
+          stop(how !== "escape");
+        },
+      },
+      { capture: true },
+    );
+    drag = { drag: d, pointerId: e.pointerId, target, unfollow };
   };
 
   const onHandleDown = (id: HandleId) => (e: PointerEvent) => {

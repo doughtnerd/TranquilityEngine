@@ -1,4 +1,4 @@
-// ADR 0590: a networked World that doesn't step (held, activating, paused) stays connected, and comes back with fresh
+// ADR 0615: a networked World that doesn't step (held, activating, paused) stays connected, and comes back with fresh
 // state. Loopback on a fake clock that advances with `engine.step`, as in replication.test.ts.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameBehavior, GameObject, Replicated, behavior, defineRpc, defineSystem, i32, type BootstrapConfig } from "../index";
@@ -69,7 +69,7 @@ function ghost(w: World, name: string): GameObject {
   return w._componentsOfType(Replicated).find((r) => r.isGhost && r.node.isValid && r.node.name === name)!.node;
 }
 
-describe("networked Worlds across the lifecycle (ADR 0590)", () => {
+describe("networked Worlds across the lifecycle (ADR 0615)", () => {
   it("a client World created a minute into play still finishes its handshake (real time is the Engine's from its start)", async () => {
     const engine = await create([]);
     step(engine, 60 * 60); // a minute in the menu before the match World exists

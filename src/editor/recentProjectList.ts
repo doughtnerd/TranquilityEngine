@@ -66,6 +66,9 @@ const newId = () => `${Date.now().toString(36)}-${(counter++).toString(36)}${Mat
 
 export class RecentProjects {
   private readonly changes = signal(0);
+  private readonly checked = signal<ReadonlyMap<string, RecentState>>(new Map());
+  /** Counts `checkAll` calls: only the latest one publishes its states. */
+  private checkRun = 0;
 
   constructor(
     private readonly store: ListStore,
@@ -185,6 +188,24 @@ export class RecentProjects {
     } catch (err) {
       return err instanceof Error && (err.name === "NotFoundError" || err.name === "TypeMismatchError") ? "missing" : "unknown";
     }
+  }
+
+  /** Each listed project's state as of the latest `checkAll`, by entry id (an entry not checked yet is absent). */
+  get states(): ReadonlySignal<ReadonlyMap<string, RecentState>> {
+    return this.checked;
+  }
+
+  /**
+   * Check every listed project (`check`) and publish their states together in `states`. Only the latest call
+   * publishes: an older check that finishes after a newer one is dropped, so a slow first look can't bring back a
+   * "missing" the newer one replaced. `fs` may still be on its way (the projects screens pass the pending folder access).
+   */
+  async checkAll(fs: FileSystem | null | PromiseLike<FileSystem | null>): Promise<void> {
+    const run = ++this.checkRun;
+    const list = this.list();
+    const files = await fs;
+    const states = await Promise.all(list.map(async (e) => [e.id, await this.check(e, files)] as const));
+    if (run === this.checkRun) this.checked.value = new Map(states);
   }
 
   private save(list: RecentProject[]): void {

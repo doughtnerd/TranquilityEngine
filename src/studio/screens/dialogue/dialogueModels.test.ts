@@ -219,6 +219,14 @@ describe("batch import", () => {
     expect(create.rows[0]).toMatchObject({ status: "unknownKey", key: "nobody", dest: "audio/vo/fr/ch1/nobody.wav" });
     expect(next(rowsToCreate(fixtureTable(), create.rows, TABLE_PATH)).lines.at(-1)?.key).toBe("nobody");
     expect(copiedRows(create.rows)).toHaveLength(1);
+    // A key another table holds is never created again (keys are project-unique), nor written over as a new row.
+    const other = previewBatch(data, ["ch9/fr/intro_01.wav", "ch9/fr/nobody.wav"], "{table}/{lang}/{key}", { language: "en", createIn: TABLE_PATH });
+    if ("refused" in other) throw new Error(other.refused);
+    expect(other.rows.map((r) => [r.status, r.dest])).toEqual([["conflict", null], ["unknownKey", "audio/vo/fr/ch1/nobody.wav"]]);
+    expect(other.rows[0]!.note).toBe('"intro_01" is a line of ch1, not ch9 (line keys are unique across the project)');
+    // A language that isn't the project's names the language looked for.
+    const nolang = previewBatch(data, ["intro_02.wav"], "{key}", { language: "xx", createIn: null });
+    expect("rows" in nolang && nolang.rows[0]).toMatchObject({ status: "unknownLanguage", note: '"xx" isn\'t a project language' });
     // Without {lang}, the chosen language.
     const plain = previewBatch(data, ["intro_02.wav"], "{key}", { language: "de", createIn: null });
     expect("rows" in plain && plain.rows[0].dest).toBe("audio/vo/de/ch1/intro_02.wav");

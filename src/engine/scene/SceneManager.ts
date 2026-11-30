@@ -17,18 +17,18 @@ import { LOAD_DEADLINE_MS, phaseOf, type PhaseRunOptions } from "../render/phase
 export interface LoadSceneOptions {
   /** Keep already-loaded scene nodes instead of replacing them (ADR 0016). */
   additive?: boolean;
-  /** Called with 0..1 over the load, and the phase it's in (ADR 0589). */
+  /** Called with 0..1 over the load, and the phase it's in (ADR 0614). */
   onProgress?: LoadProgressCallback;
-  /** ADR 0590: enter `held` at the swap instead of going on playing (replacing loads only; not on server Worlds). */
+  /** ADR 0615: enter `held` at the swap instead of going on playing (replacing loads only; not on server Worlds). */
   hold?: boolean;
-  /** ADR 0590: aborting it before the swap rejects the load with an `AbortError` and leaves the old scene in place. */
+  /** ADR 0615: aborting it before the swap rejects the load with an `AbortError` and leaves the old scene in place. */
   signal?: AbortSignal;
 }
 
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const NOTHING_TO_WARM: WarmSet = { meshes: [], prefabs: [], effects: [], worldUI: false };
 
-/** A load's phases in order, and their progress weights until a recorded warm file gives their times (ADR 0589 §1). */
+/** A load's phases in order, and their progress weights until a recorded warm file gives their times (ADR 0614 §1). */
 const PHASES: readonly LoadPhase[] = ["assets", "shaders", "lighting", "frame"];
 const DEFAULT_WEIGHTS: Readonly<Record<LoadPhase, number>> = { assets: 0.35, shaders: 0.45, lighting: 0.15, frame: 0.05 };
 
@@ -45,7 +45,7 @@ function phaseWeights(times: Partial<Record<LoadPhase, number>> | undefined): Re
 }
 
 /**
- * One load's progress over its phases (ADR 0589 §1): phases only move forward (a report for a phase already over is
+ * One load's progress over its phases (ADR 0614 §1): phases only move forward (a report for a phase already over is
  * ignored), a phase with nothing to do counts as done, and the overall fraction never goes back.
  */
 class LoadMeter {
@@ -85,7 +85,7 @@ class LoadMeter {
 const loads = new WeakMap<LoadTicket, { meter: LoadMeter; deadlineAt: number }>();
 
 /**
- * ADR 0589: a World that draws gets ready through its surface. The hooks ask the World's surface when they run, since
+ * ADR 0614: a World that draws gets ready through its surface. The hooks ask the World's surface when they run, since
  * the surface can change between loads (a view handed from one World to another); a surface that can't tell (a test
  * surface, a renderer that failed to start) makes the World ready at once. Set once per World, unless set already.
  */
@@ -132,9 +132,9 @@ export class SceneManager {
   static async load(path: string, options: LoadSceneOptions = {}): Promise<GameObject> {
     const world = World.require();
     const life = world._lifecycle;
-    // ADR 0590: the World's lifecycle tracks every load (a replacing load replaces the one before; unloading cancels).
+    // ADR 0615: the World's lifecycle tracks every load (a replacing load replaces the one before; unloading cancels).
     const ticket = life.beginLoad(path, options);
-    // ADR 0589 §1: progress over the phases up to readiness, reported to the lifecycle and the caller; ready by 15 s at most.
+    // ADR 0614 §1: progress over the phases up to readiness, reported to the lifecycle and the caller; ready by 15 s at most.
     // Until the assets are in there's no deadline (a slow download must not swap the scene in without them); from then on
     // the load is ready within LOAD_DEADLINE_MS (`prepareAssets` gives the time).
     let deadlineAt = Date.now() + LOAD_DEADLINE_MS;
@@ -196,7 +196,7 @@ export class SceneManager {
       };
       world.atFrameEnd(op); // now, with this World current (after an await, another may be), or at the end of its frame
     });
-    // Ready once the renderer's readiness phases end (ADR 0589), at once without a renderer.
+    // Ready once the renderer's readiness phases end (ADR 0614), at once without a renderer.
     const ready = () => {
       if (life.alive) meter.complete();
       life.settle(ticket);
@@ -211,7 +211,7 @@ export class SceneManager {
   }
 
   /**
-   * Resolves when the current World has no load in flight and the latest reached readiness (ADR 0589): at once if
+   * Resolves when the current World has no load in flight and the latest reached readiness (ADR 0614): at once if
    * nothing is loading; rejects if that load failed or the World is unloaded first.
    */
   static whenReady(): Promise<void> {
@@ -255,7 +255,7 @@ export class SceneManager {
  * textures; then warm up `warm`'s meshes (ADR 0080) once textures are in, since a
  * texture that hasn't loaded gives a material a different shader variant.
  *
- * For a scene load, `phases` runs them as ADR 0589's assets phase (models and textures, one unit each) and shaders
+ * For a scene load, `phases` runs them as ADR 0614's assets phase (models and textures, one unit each) and shaders
  * phase (the warm-up's units), each with its deadlines: a phase that stops progressing for 5 s is left to finish
  * unwatched, and the load goes on.
  */

@@ -20,6 +20,7 @@ import {
   setInfos,
   unmappedActions,
 } from "./inputDialogModel";
+import { resolveActionRef } from "./inputContextModel";
 
 const player: ActionSetFile = { id: "game.Player", actions: [{ name: "jump", type: "button" }, { name: "move", type: "axis" }, { name: "dash", type: "button" }] };
 const engine: InputActionSetInfo[] = [
@@ -61,7 +62,17 @@ describe("the list's entries", () => {
       ["asset", true],
       ["code", true],
     ]);
-    expect(setInfos(unloaded).filter((s) => s.id === "game.Code")).toHaveLength(1);
+    expect(setInfos(unloaded, engine).filter((s) => s.id === "game.Code")).toHaveLength(1);
+  });
+
+  it("resolves a bare action name to the first set in the engine's definition order, not A to Z (ADR 0604)", () => {
+    // game.Player is defined before game.Code and both have `jump`: the game reads bare `jump` as game.Player's.
+    const infos = setInfos(setEntries([{ path: "input/player.actions.json", spec: player }], engine), engine);
+    expect(infos.map((s) => s.id)).toEqual(["engine.UIActions", "game.Player", "game.Code"]);
+    expect(resolveActionRef("jump", infos)).toEqual({ set: "game.Player", name: "jump" });
+    // An asset set the engine hasn't loaded comes after the loaded ones.
+    const later = setInfos(setEntries([{ path: "input/a.actions.json", spec: { id: "a.First", actions: [{ name: "jump", type: "button" }] } }], engine), engine);
+    expect(later.map((s) => s.id)).toEqual(["engine.UIActions", "game.Player", "game.Code", "a.First"]);
   });
 
   it("finds free set ids", () => {
@@ -70,7 +81,7 @@ describe("the list's entries", () => {
 });
 
 describe("where actions are mapped", () => {
-  const sets = setInfos(setEntries([{ path: "input/player.actions.json", spec: player }], engine.slice(0, 1)));
+  const sets = setInfos(setEntries([{ path: "input/player.actions.json", spec: player }], engine.slice(0, 1)), engine.slice(0, 1));
   const scripts = scriptMappings(engine);
 
   it("lists each action's contexts with their controls, scripts' defaults included", () => {
@@ -101,6 +112,27 @@ describe("where actions are mapped", () => {
     const changes = renameInContexts(contexts, { set: "game.Player", name: "jump" }, "hop", sets);
     expect(changes.find((c) => c.path === DEFAULT_CONTEXT_PATH)!.spec.mappings[0].action).toBe("game.Player:hop");
     expect(changes.find((c) => c.path === "input/vehicle.input.json")!.spec.mappings[0].triggers).toEqual([{ chord: { action: "game.Player:hop" } }]);
+  });
+
+  it("qualifies a bare reference renamed to a name another set has, so it keeps naming the same action", () => {
+    const two: InputActionSetInfo[] = [
+      { id: "game.A", source: "asset", actions: [{ name: "fire", kind: "button" }] },
+      { id: "game.B", source: "asset", actions: [{ name: "jump", kind: "button" }] },
+    ];
+    const ctx = contextEntries([{ path: "input/x.input.json", spec: { name: "x", mappings: [{ action: "jump", control: "<Keyboard>/space" }] } }]);
+    const [change] = renameInContexts(ctx, { set: "game.B", name: "jump" }, "fire", two);
+    expect(change.spec.mappings[0].action).toBe("game.B:fire"); // a bare "fire" would be game.A's
+  });
+
+  it("reads a chord's bare action in the mapping's own set, as the evaluator does", () => {
+    const two: InputActionSetInfo[] = [
+      { id: "game.A", source: "asset", actions: [{ name: "sprint", kind: "button" }] },
+      { id: "game.B", source: "asset", actions: [{ name: "jump", kind: "button" }, { name: "sprint", kind: "button" }] },
+    ];
+    const ctx = contextEntries([{ path: "input/x.input.json", spec: { name: "x", mappings: [{ action: "game.B:jump", control: "<Keyboard>/space", triggers: [{ chord: { action: "sprint" } }] }] } }]);
+    const [renamed] = renameInContexts(ctx, { set: "game.B", name: "sprint" }, "run", two);
+    expect(renamed?.spec.mappings[0].triggers).toEqual([{ chord: { action: "run" } }]); // game.B's sprint
+    expect(renameInContexts(ctx, { set: "game.A", name: "sprint" }, "dash", two)).toEqual([]); // game.A's isn't the chord's
   });
 
   it("renames a set's qualified references", () => {

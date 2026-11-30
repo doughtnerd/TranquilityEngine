@@ -84,6 +84,23 @@ describe("recent projects", () => {
     expect(await recent.check(a, failing)).toBe("unknown");
   });
 
+  it("publishes every project's state from the latest check only: an older, slower check can't bring back a stale Missing", async () => {
+    const s = stores();
+    const recent = new RecentProjects(s.list, s.handles);
+    const a = await recent.add({ name: "A", path: "C:\\Games\\a" });
+    let finishSlow!: () => void;
+    const slow = Object.assign(new MemoryFileSystem(), { exists: () => new Promise<boolean>((resolve) => (finishSlow = () => resolve(false))) });
+    const first = recent.checkAll(slow); // the folder looked gone (a drive not mounted yet), and the look is slow
+    await vi.waitFor(() => expect(finishSlow).toBeTypeOf("function"));
+    const now = new MemoryFileSystem();
+    now.files.set(joinPath("C:\\Games\\a", "project.json"), "{}");
+    await recent.checkAll(Promise.resolve(now)); // a newer check finds it
+    expect(recent.states.value.get(a.id)).toBe("ok");
+    finishSlow();
+    await first;
+    expect(recent.states.value.get(a.id)).toBe("ok");
+  });
+
   it("keeps browser folders as handles: matched by folder, checked for access and for being gone", async () => {
     const s = stores();
     const recent = new RecentProjects(s.list, s.handles);

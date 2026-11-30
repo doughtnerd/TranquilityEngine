@@ -1,5 +1,5 @@
 /**
- * ADR 0589 §3: one World's recording of what its warm-up missed, kept while editor play mode's variant report runs.
+ * ADR 0614 §3: one World's recording of what its warm-up missed, kept while editor play mode's variant report runs.
  * The report hands each missed item over (`miss`) and calls `frame` after each frame; items go under the scene the
  * World last loaded, with that load's phase times. The editor takes the records when play stops
  * (`takeWarmRecords` in the editor API) and merges them into the scenes' warm files (`warmRecording.ts`).
@@ -27,7 +27,7 @@ export interface SceneWarmRecord {
   readonly record: WarmRecord;
 }
 
-/** @internal One World's recording (ADR 0589 §3). */
+/** @internal One World's recording (ADR 0614 §3). */
 export class WarmRecorder {
   private readonly scenes = new Map<string, SceneItems>();
   /** The load being timed: its phase now, since when, and the phases it has finished. */

@@ -92,8 +92,12 @@ export function lightHandles(f: LightGizmoFields): Record<string, V2> {
   return {};
 }
 
-/** The field patch a handle drag to local point `p` makes, or null for a handle it doesn't know. */
-export function dragLight(f: LightGizmoFields, handle: string, p: V2): Record<string, unknown> | null {
+/**
+ * The field patch a handle drag to local point `p` makes, or null for a handle it doesn't know. `snap` (the scene view's
+ * grid snap) rounds a dragged radius before it is kept between its limits, so a snapped radius never ends up below the
+ * inner one, below zero, or above the outer one.
+ */
+export function dragLight(f: LightGizmoFields, handle: string, p: V2, snap: (v: number) => number = (v) => v): Record<string, unknown> | null {
   const d = Math.hypot(p[0], p[1]);
   // The angle from +Y, either side, as a full cone angle (0–360); within 5° of all round snaps to 360.
   const cone = () => {
@@ -102,9 +106,9 @@ export function dragLight(f: LightGizmoFields, handle: string, p: V2): Record<st
   };
   switch (handle) {
     case "outerRadius":
-      return { outerRadius: Math.max(d, f.innerRadius, 0.01) };
+      return { outerRadius: Math.max(snap(d), f.innerRadius, 0.01) };
     case "innerRadius":
-      return { innerRadius: Math.min(d, f.outerRadius) };
+      return { innerRadius: Math.max(0, Math.min(snap(d), f.outerRadius)) };
     case "outerAngle": {
       // Narrowing the cone past the inner one narrows the inner one with it.
       const a = cone();

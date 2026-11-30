@@ -11,6 +11,7 @@ import { cachedLods, lodHost, memoryLodCache, type LodHost } from "./lod/cache";
 import { lodSourceOf, meshWithLods } from "./lod/meshLods";
 import { bakeMeshes } from "./bake";
 import { BAKED_SUFFIX, decodeBakedModel, encodeBakedModel } from "./bakedModel";
+import { setImageSource } from "./imageSources";
 import { texturePaths } from "./surfaces";
 import { lib, loadThree, warnOnce } from "./three";
 import { isTextureMapStatement, materialLibraryFiles, readTextureMap, wavefrontStatements } from "./wavefront";
@@ -24,22 +25,30 @@ async function fetchBytes(url: string): Promise<ArrayBuffer> {
   return bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength ? (bytes.buffer as ArrayBuffer) : (bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer);
 }
 
-/** Textures a model names, found among the project's assets: beside the model, by name, or in a `textures/` folder there. */
-function textureUrl(modelPath: string, url: string): string {
-  if (/^(data|blob):/.test(url) || (/^[a-z]+:\/\//i.test(url) && Assets.has(url))) return url;
+/**
+ * A texture a model names, found among the project's assets: beside the model, by name, or in a `textures/` folder
+ * there. Its URL and project path; a `data:` or `blob:` URL (or a project URL) as it is, without a path; null (with a
+ * warning) when the project lacks it.
+ */
+function findTexture(modelPath: string, url: string): { url: string; path: string | null } | null {
+  if (/^(data|blob):/.test(url) || (/^[a-z]+:\/\//i.test(url) && Assets.has(url))) return { url, path: null };
   const name = url.replace(/\\/g, "/");
   const dir = folderOf(modelPath);
   const folder = dir ? `${dir}/` : "";
   const base = fileName(name);
   for (const candidate of [resolveRelative(modelPath, name), folder + base, `${folder}textures/${base}`, base]) {
-    if (candidate && Assets.has(candidate)) {
-      const resolved = Assets.url(candidate);
-      texturePaths.set(resolved, candidate);
-      return resolved;
-    }
+    if (candidate && Assets.has(candidate)) return { url: Assets.url(candidate), path: candidate };
   }
   warnOnce(`${modelPath} uses the texture "${url}", which isn't in the project; it draws white.`);
-  return WHITE_PIXEL;
+  return null;
+}
+
+/** A texture's URL for the loaders (white when missing), its project path noted for the decoded image (`surfaces.ts`). */
+function textureUrl(modelPath: string, url: string): string {
+  const found = findTexture(modelPath, url);
+  if (!found) return WHITE_PIXEL;
+  if (found.path) texturePaths.set(found.url, found.path);
+  return found.url;
 }
 
 /** A loading manager that also says when the textures it started have loaded (or failed). */
@@ -54,13 +63,13 @@ function manager(modelPath: string): ModelLoadingManager {
     // Headless: no image is decoded, but the texture keeps its URL and project path (a baked model refers to it, ADR 0090).
     const load = (url: string) => {
       const t = new (lib().Texture)();
-      const src = textureUrl(modelPath, url);
-      const path = texturePaths.get(src);
-      t.userData.mycoSource = !path && src === WHITE_PIXEL ? null : { src, mimeType: null, path };
+      const found = findTexture(modelPath, url);
+      setImageSource(t, found && { src: found.url, mimeType: null, ...(found.path ? { path: found.path } : {}) });
       return t;
     };
     const blank = { path: "", setPath() { return blank; }, setCrossOrigin() { return blank; }, load };
-    m.addHandler(/\.(png|jpe?g|gif|webp|bmp|tga|tiff?|dds)$/i, blank as never);
+    // Every texture, whatever its extension (`.exr`, `.avif`, none…): three's image loader needs a DOM.
+    m.addHandler(/(?:)/, blank as never);
   }
   // The loaders hand textures back at once and fill their images in later. The renderer-neutral
   // surfaces (`neutralMesh`) are a snapshot of them, so a model waits for its textures before it's

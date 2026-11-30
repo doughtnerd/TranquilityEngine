@@ -65,11 +65,17 @@ export function setEntries(assets: readonly { path: string; spec: ActionSetFile 
   return [...fromFiles, ...fromCode, ...shadowed].sort((a, b) => a.id.localeCompare(b.id) || (a.source === "asset" ? -1 : 1));
 }
 
-/** The sets as the action helpers read them (`InputActionSetInfo`), each id once (an asset over a code set). */
-export function setInfos(sets: readonly SetEntry[]): InputActionSetInfo[] {
+/**
+ * The sets as the action helpers read them (`InputActionSetInfo`), each id once (an asset over a code set), in the
+ * engine's definition order (`engine`, as `inputActionSets` gives it), so a bare action name resolves here to the set
+ * it names in the game (`findAction`, ADR 0549, 0604). Asset sets the engine hasn't loaded follow, A to Z.
+ */
+export function setInfos(sets: readonly SetEntry[], engine: readonly InputActionSetInfo[]): InputActionSetInfo[] {
+  const rank = new Map(engine.map((s, i) => [s.id, i]));
+  const order = (s: SetEntry) => rank.get(s.id) ?? engine.length;
   const seen = new Set<string>();
   const out: InputActionSetInfo[] = [];
-  for (const s of [...sets].sort((a, b) => (a.source === b.source ? 0 : a.source === "asset" ? -1 : 1))) {
+  for (const s of [...sets].sort((a, b) => order(a) - order(b) || (a.source === b.source ? 0 : a.source === "asset" ? -1 : 1))) {
     if (seen.has(s.id)) continue;
     seen.add(s.id);
     out.push({ id: s.id, actions: s.actions, source: s.source });

@@ -36,7 +36,7 @@ import { DEBUG_BYTES } from "../../wasm/wire/debug";
 import type { GraphMeta } from "../graph/asset";
 import { decodeParameter } from "../graph/parameters";
 import { graphInstanceOf, writtenParameters } from "../graph/runtime";
-import { animatorRuntime, type AnimatorRuntime } from "../instances";
+import { animatorRuntime, matricesChanged, type AnimatorRuntime } from "../instances";
 import type { AnimatorDebugFrame, DebugInput, DebugParamValue } from "./frame";
 import { readDebugReport } from "./report";
 
@@ -193,7 +193,7 @@ export class AnimatorRecorder {
     if (!this.shown) this.shown = { index, saved: row.slice(at, at + pose.length) };
     else this.shown.index = index;
     row.set(pose, at);
-    t.rt.version++;
+    matricesChanged(t.rt);
     return true;
   }
 
@@ -405,7 +405,7 @@ export class AnimatorRecorder {
     if (!s || !t || !t.ns.open) return;
     const core = t.ns.core;
     core.views().matrices.set(s.saved, core.matrixOffset(t.instance));
-    t.rt.version++;
+    matricesChanged(t.rt);
   }
 
   private dropScratch(): void {

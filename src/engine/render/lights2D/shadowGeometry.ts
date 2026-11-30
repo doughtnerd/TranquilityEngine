@@ -88,11 +88,16 @@ export function shadowFactor(lx: number, ly: number, px: number, py: number, cas
   return 1;
 }
 
-/** Whether segment p1–p2 properly crosses segment q1–q2 (touching at an end doesn't count). */
+/**
+ * Whether the light's ray p1–p2 crosses caster edge q1–q2. The ray's ends must lie strictly on opposite sides of the edge
+ * (a point on the caster's surface stays lit). The edge's ends are split half-open: an end exactly on the ray counts as
+ * on its non-positive side, so a ray through a corner shared by two edges is caught by exactly one of them when it passes
+ * into the caster (two edges touching the ray at their shared end used to both miss, leaking light through corners).
+ */
 function segmentsCross(p1x: number, p1y: number, p2x: number, p2y: number, q1x: number, q1y: number, q2x: number, q2y: number): boolean {
   const d1 = orient(q1x, q1y, q2x, q2y, p1x, p1y), d2 = orient(q1x, q1y, q2x, q2y, p2x, p2y);
   const d3 = orient(p1x, p1y, p2x, p2y, q1x, q1y), d4 = orient(p1x, p1y, p2x, p2y, q2x, q2y);
-  return d1 * d2 < 0 && d3 * d4 < 0;
+  return d1 * d2 < 0 && d3 > 0 !== d4 > 0;
 }
 
 const orient = (ax: number, ay: number, bx: number, by: number, cx: number, cy: number) => (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
