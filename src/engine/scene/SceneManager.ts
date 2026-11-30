@@ -93,7 +93,8 @@ function installReadiness(world: World): void {
     const surface = world.render;
     const load = loads.get(ticket);
     if (!surface?.loadReadiness || !load) return Promise.resolve();
-    return surface.loadReadiness(world, (phase, done, total) => load.meter.report(phase, done, total), load.deadlineAt);
+    // `?? resolve`: a surface stand-in may answer nothing; that's "ready".
+    return surface.loadReadiness(world, (phase, done, total) => load.meter.report(phase, done, total), load.deadlineAt) ?? Promise.resolve();
   };
   life.activationReadiness ??= () => world.render?.activationReadiness?.(world, Date.now() + LOAD_DEADLINE_MS) ?? Promise.resolve();
 }
