@@ -4,7 +4,7 @@
 - **Date:** 2026-11-30
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0068, 0080, 0120, 0240, 0254, 0542
+- **Related:** 0068, 0080, 0120, 0240, 0254, 0542, 0548
 
 ## Context
 
@@ -91,14 +91,15 @@ naming what it was waiting on. A World without a renderer is ready at the swap.
   - **Before the swap:** the World steps normally. It holds only its connection and the lobby's systems, so stepping
     is cheap, and it has to step to receive `ArenaChosen` and start the load. Its frames draw only the warm-up's
     hidden batches (the scene's content doesn't exist in the World before the swap).
-  - **From the swap until ready:** the World is **held**. Its systems, scripts and physics don't step, so the arena's
-    `onStart`, sounds and music don't begin, and its audio output is muted. The renderer draws it without stepping,
+  - **From the swap until ready:** the World is **held** (ADR 0548's `held` state; the lobby client creates it with
+    `WorldConfig.start: "held"`). Its systems, scripts and physics don't step, so the arena's `onStart`, sounds and
+    music don't begin, and no voices start. The renderer draws it without stepping,
     the way a paused World is redrawn (`World.redraw`), for the probe captures and the frame phase. Network messages
     wait in its transport.
-  - At readiness the hold is released and the World is handed the view in the same frame. The game starts there.
+  - At readiness the lobby client calls `play()` and hands the World the view in the same frame. The game starts there.
 - Readiness only counts frames that were drawn, and this World draws them, so it gets ready while hidden.
 - `takeScreen` runs on `whenReady()`, and `_handView` reuses the hidden surface.
-- While loading, the paused menu World isn't paused. It keeps drawing (its pipelines are already warm) and shows the
+- While loading, the menu World isn't paused yet. It keeps drawing (its pipelines are already warm) and shows the
   lobby client's state, which gains `matchLoading: LoadProgress | null`.
 - ADR 0120's first-frame hold still applies to a World shown at once (a game's first World, the editor). A World that
   becomes ready behind the screen is never held: it's ready before it's shown.
