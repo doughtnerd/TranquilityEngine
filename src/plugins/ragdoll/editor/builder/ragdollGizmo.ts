@@ -13,7 +13,8 @@ import { type ComponentEditMode, type ViewportToolContribution, editor, theme, v
 import { boneWorldMatrixOf } from "../../../animation/runtime";
 import type { SkeletonInfo } from "../../../animation/runtime";
 import { Ragdoll, type RagdollBone } from "../../runtime/Ragdoll";
-import { bodyHandles, bodyMatrix, dragPatch, handlesToWorld, invertAffine, jointLimitWire, shapeWire, transformPoint, wireToWorld } from "./gizmoGeometry";
+import { invertAffine } from "../../../../engine/core/math";
+import { bodyHandles, bodyMatrix, dragPatch, handlesToWorld, jointLimitWire, shapeWire, transformPoint, wireToWorld } from "./gizmoGeometry";
 import { editBone } from "./ragdollLogic";
 import { findRigSkeleton } from "./rigLookup";
 import { skeletonInfoIfLoaded } from "./skeletonInfo";
