@@ -3,7 +3,8 @@ import { Color } from "../../../engine";
 import { compileShaderGraph } from "../../../engine/render/shaderGraph/compile";
 import { MATERIAL_MAPS, colorHex, materialGraph, type MaterialAlphaMode, type MaterialInstancing, type MaterialMapKey, type MaterialSettings } from "../../../engine/scene/material";
 import { isShaderAssetPath, type ShaderAsset } from "../../../engine/scene/shaderAsset";
-import type { GraphProperty, GraphValue, ShaderGraph } from "../../../engine/scene/shaderGraph";
+import { propertyOverride, type GraphProperty, type GraphValue, type ShaderGraph } from "../../../engine/scene/shaderGraph";
+import { formatHex } from "../../../engine/core/colorSpace";
 import type { ShaderKeyword } from "../../../engine/scene/shaderKeywords";
 import { materialShaderFile, sameMaterial, withKeywordValue } from "./materialAssets";
 import { createMaterialForGraph } from "./shaderGraphAssets";
@@ -114,10 +115,13 @@ export function MaterialInspector(props: { path: string }) {
           <>
             {source?.properties.map((p) => {
               const own = settings.properties[p.name];
+              // What draws (ADR 0043): the override when it suits the property's type, else the default.
+              const fit = propertyOverride(p.type, own);
+              const shown = Array.isArray(fit) && p.type === "color" ? formatHex(fit, fit[3]) : (fit ?? p.value);
               const reset = () => set((now) => ({ properties: Object.fromEntries(Object.entries(now.properties).filter(([k]) => k !== p.name)) }));
               return (
                 <div key={p.name} class="import-row">
-                  <span title={own === undefined ? `The ${source?.what}'s default` : "Set by this material"}>
+                  <span title={own === undefined ? `The ${source?.what}'s default` : fit === null ? `Set by this material to a value that doesn't suit a ${p.type} property; the ${source?.what}'s default is used` : "Set by this material"}>
                     {p.name}
                     {own !== undefined && "*"}
                   </span>
@@ -125,7 +129,7 @@ export function MaterialInspector(props: { path: string }) {
                     <PropertyValue
                       name={p.name}
                       type={p.type}
-                      value={own ?? p.value}
+                      value={shown}
                       disabled={readOnly}
                       onValue={(v: GraphValue, drag) => set((now) => ({ properties: { ...now.properties, [p.name]: v } }), drag)}
                     />
