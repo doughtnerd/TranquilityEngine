@@ -110,7 +110,7 @@ When the user asks for an architecture round:
    e2e specs (audio e2e: only `audio-mix-smoke` and
    `studio`), plus the story tests of stories that import moved or changed components
    (`npx vitest run --config vitest.stories.config.mts <story files>`; `vitest related` doesn't cover them, and
-   they don't load from a worktree whose node_modules is a symlink). Slow e2e (`@slow`: exports, thumbnails, long
+   they don't load from a worktree whose node_modules is a symlink; `cp -al` of the main checkout's node_modules gives a real one quickly). Slow e2e (`@slow`: exports, thumbnails, long
    play sessions) likewise run once, at that point, and only when the round can affect them. Frame-time tripwires (`ui-css` "frame time") are wall-clock checks: under parallel load they swing
    several-fold, so judge a failure by rerunning it alone (`--workers 1`), and judge a suspected regression by
    counting work per frame headless, not by e2e timings. For the Pirates HUD that count is a test:
