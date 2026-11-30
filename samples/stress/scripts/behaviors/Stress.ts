@@ -1,6 +1,7 @@
 import { Audio, GameBehavior, Input, Time, behavior, field, type AudioHandle } from "myco";
 import { generateClips, releaseClips, type ClipSet } from "../clips";
 import { Hud, type Sample } from "../hud";
+import { Churn, LEAVES, leaf } from "../churn";
 
 /**
  * The audio core's stress test (ADR 0157, architecture 6.4 and 6.5). One node drives everything the scene's sources don't:
@@ -9,7 +10,7 @@ import { Hud, type Sample } from "../hud";
  *   "hits" at pitch 0.5 to 16 in a shuffled order that never repeats a clip until the deck is spent (cache-cold reads), and
  *   long quiet "beds" that keep thousands of voices alive. A quarter are spatial. Everything plays on the 27 leaf buses.
  *   The first seconds start beds faster to fill the logical voices, then the rates settle.
- * - **Churn:** bus volumes fade every 0.2 s, a leaf bus mutes now and then, and a snapshot comes and goes.
+ * - **Churn:** `scripts/churn.ts`. Bus volumes fade every 0.2 s, a leaf bus mutes now and then, and a snapshot comes and goes.
  * - **Readout and soak:** `hud.ts`. `Audio.debug()` counters on screen; `?soak=30` or the K key runs the 30-minute soak
  *   with a summary every minute and a report to copy at the end.
  *
@@ -56,10 +57,7 @@ export class Stress extends GameBehavior {
   private bedBudget = 0;
   private started = 0;
   private startedPlaying = 0;
-  private churnClock = 0;
-  private muteClock = 0;
-  private snapshotClock = 0;
-  private muted: { bus: string; until: number } | null = null;
+  private readonly churner = new Churn(Audio, () => this.rand(), () => this.setSnapshot(!this.snapshotOn));
   private sampleClock = 0;
   private lastFrameMs = 0;
 
@@ -73,6 +71,7 @@ export class Stress extends GameBehavior {
   onDestroy(): void {
     this.hud?.dispose();
     this.hud = null;
+    this.churner.stop();
     if (this.clips) releaseClips(this.clips);
     this.clips = null;
     (globalThis as unknown as { __stress?: unknown }).__stress = undefined;
@@ -90,7 +89,10 @@ export class Stress extends GameBehavior {
     if (Input.getKeyDown(this.soakKey)) hud.toggleSoak();
     if (Input.getKeyDown(this.pauseKey)) this.paused = !this.paused;
     if (Input.getKeyDown(this.rateKey)) this.rateScale = this.rateScale === 1 ? 0.5 : this.rateScale === 0.5 ? 0.25 : 1;
-    if (Input.getKeyDown(this.churnKey)) this.churning = !this.churning;
+    if (Input.getKeyDown(this.churnKey)) {
+      this.churning = !this.churning;
+      if (!this.churning) this.churner.stop(); // a bus muted for a moment would stay muted
+    }
     if (Input.getKeyDown(this.snapshotKey)) this.setSnapshot(!this.snapshotOn);
 
     switch (this.phase) {
@@ -110,7 +112,7 @@ export class Stress extends GameBehavior {
       case "running":
         this.stormTime += dt;
         if (!this.paused) this.storm(dt);
-        if (this.churning) this.churn(dt);
+        if (this.churning) this.churner.step(dt, this.stormTime);
         break;
     }
     this.sampleClock -= dt;
@@ -200,36 +202,6 @@ export class Stress extends GameBehavior {
     if (Audio.playOneShot(path, opts).playing) this.startedPlaying++;
   }
 
-  private churn(dt: number): void {
-    this.churnClock -= dt;
-    if (this.churnClock <= 0) {
-      this.churnClock = 0.2;
-      const name = this.rand() < 0.2 ? `Mix${Math.floor(this.rand() * 4)}` : leaf(Math.floor(this.rand() * LEAVES));
-      const target = 0.3 + this.rand() * 0.9;
-      // `fadeTo` sets the multiplier on the authored volume (leaves 0.8, Mix buses 1): divide so the heard level is `target`, as before.
-      const bus = Audio.bus(name);
-      bus.fadeTo(bus.authoredVolume > 0 ? target / bus.authoredVolume : target, 0.25);
-    }
-    this.muteClock -= dt;
-    if (this.muted && this.stormTime >= this.muted.until) {
-      Audio.bus(this.muted.bus).mute = false;
-      this.muted = null;
-    }
-    if (this.muteClock <= 0) {
-      this.muteClock = 1.5;
-      if (!this.muted) {
-        const bus = leaf(Math.floor(this.rand() * LEAVES));
-        Audio.bus(bus).mute = true;
-        this.muted = { bus, until: this.stormTime + 0.75 };
-      }
-    }
-    this.snapshotClock -= dt;
-    if (this.snapshotClock <= 0) {
-      this.snapshotClock = 9;
-      this.setSnapshot(!this.snapshotOn);
-    }
-  }
-
   private setSnapshot(on: boolean): void {
     this.snapshotOn = on;
     if (on) Audio.snapshot(this.rand() < 0.5 ? "Muffled" : "Quiet", 1.5);
@@ -267,8 +239,6 @@ export class Stress extends GameBehavior {
   }
 }
 
-const LEAVES = 27;
-const leaf = (i: number): string => `Bus${String(i % LEAVES).padStart(2, "0")}`;
 const logUniform = (r: () => number, lo: number, hi: number): number => lo * Math.pow(hi / lo, r());
 
 function seeded(seed: number): () => number {

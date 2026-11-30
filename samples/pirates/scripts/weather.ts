@@ -5,13 +5,16 @@ import { Audio, Camera, Fog, GameObject, Light, ParticleSystem, Time, WaterSurfa
 import { STORM_WAVES, game } from "./data";
 import { STORM_PARAMETER } from "./sounds";
 
-/** Per World: the storm's strength, eased 0..1, and each thing's calm value. */
+/**
+ * Per World: the storm's strength, eased 0..1, and each thing's calm value. Weak by component, so the scenes a World
+ * unloads (a match's arena, the menu's backdrop) don't stay alive in it.
+ */
 interface Calm {
   storm: number;
-  waves: Map<WaterSurface, number>;
-  fog: Map<Fog, { color: [number, number, number]; near: number; far: number }>;
-  lights: Map<Light, number>;
-  seas: Map<WaterSurface, { deep: [number, number, number]; shallow: [number, number, number] }>;
+  waves: WeakMap<WaterSurface, number>;
+  fog: WeakMap<Fog, { color: [number, number, number]; near: number; far: number }>;
+  lights: WeakMap<Light, number>;
+  seas: WeakMap<WaterSurface, { deep: [number, number, number]; shallow: [number, number, number] }>;
   flash: number;
   /** The storm last sent to the mix's `Storm` parameter. */
   heard: number;
@@ -21,7 +24,7 @@ const calm = new WeakMap<object, Calm>();
 function state(world: object): Calm {
   let c = calm.get(world);
   if (!c) {
-    c = { storm: 0, waves: new Map(), fog: new Map(), lights: new Map(), seas: new Map(), flash: 0, heard: -1 };
+    c = { storm: 0, waves: new WeakMap(), fog: new WeakMap(), lights: new WeakMap(), seas: new WeakMap(), flash: 0, heard: -1 };
     calm.set(world, c);
   }
   return c;

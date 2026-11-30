@@ -135,8 +135,6 @@ describe("UIControlMapper (ADR 0337)", () => {
     expect(texts(m.node)).toEqual(expect.arrayContaining(["Controls", "Keyboard", "Gamepad", "Unbind", "Reset to defaults", "Save"]));
   });
 
-  // Early in the file: after a test that clicked with the UI pointer, the next test's injected touch doesn't perform
-  // the touch action (a leak in the test harness's pointer, not the mapper's).
   it("names the gamepad column for the paired pad after a touch, not for the touchscreen", async () => {
     const m = await mapper();
     pad(5, "xbox");

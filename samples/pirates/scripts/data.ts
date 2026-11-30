@@ -335,6 +335,19 @@ export function pickLightningTarget<T extends { data: Pick<ShipView, "team" | "s
   return eligible.at(-1) ?? null;
 }
 
+/**
+ * The storm's lightning clock, one tick of `dt` seconds: `left` is the seconds to the next strike (undefined: no clock
+ * running). While `storming`, the clock starts at `LIGHTNING_EVERY[0]` and counts down; when it runs out lightning
+ * strikes and it restarts at a time in `LIGHTNING_EVERY` drawn with `random` (in [0, 1)). With no storm it stops, so the
+ * next storm's first strike comes the full first interval after it starts.
+ */
+export function lightningClock(left: number | undefined, storming: boolean, dt: number, random: number): { readonly left: number | undefined; readonly strike: boolean } {
+  if (!storming) return { left: undefined, strike: false };
+  const t = (left ?? LIGHTNING_EVERY[0]) - dt;
+  if (t > 0) return { left: t, strike: false };
+  return { left: LIGHTNING_EVERY[0] + random * (LIGHTNING_EVERY[1] - LIGHTNING_EVERY[0]), strike: true };
+}
+
 /** Ships ranked: score, then enemy ships sunk (the tiebreaker), then fewest times sunk. */
 export function ranking<T extends { data: ShipView }>(all: readonly T[]): T[] {
   return [...all].sort((a, b) => b.data.score - a.data.score || b.data.kills - a.data.kills || a.data.sinks - b.data.sinks || a.data.team - b.data.team);

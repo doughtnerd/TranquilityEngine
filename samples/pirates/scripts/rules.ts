@@ -14,7 +14,6 @@ import {
   FxKind,
   GHOST_SECONDS,
   LIGHTNING_DAMAGE,
-  LIGHTNING_EVERY,
   MATCH_SECONDS,
   PICKUP_PREFABS,
   PICKUP_REACH,
@@ -30,6 +29,7 @@ import {
   flag,
   flagHolder,
   game,
+  lightningClock,
   pickLightningTarget,
   ranking,
   ships,
@@ -265,18 +265,18 @@ defineSystem({
   after: ["pirates.PowerUps"],
   run(_rows, ctx) {
     const g = game();
-    if (!g || g.storm <= 0) return;
+    const storming = !!g && g.storm > 0;
+    const clock = lightningClock(nextStrike.get(ctx.world), storming, ctx.dt, Math.random());
+    if (clock.left === undefined) nextStrike.delete(ctx.world);
+    else nextStrike.set(ctx.world, clock.left);
+    if (!g || !storming) return;
     g.storm = Math.max(0, g.storm - ctx.dt);
-    let t = (nextStrike.get(ctx.world) ?? LIGHTNING_EVERY[0]) - ctx.dt;
-    if (t <= 0) {
-      t = LIGHTNING_EVERY[0] + Math.random() * (LIGHTNING_EVERY[1] - LIGHTNING_EVERY[0]);
-      const target = pickLightningTarget(ships(), g.stormTeam, Math.random());
-      if (target) {
-        const p = target.node.transform!.position;
-        damage(target, LIGHTNING_DAMAGE);
-        Fx.send({ kind: FxKind.lightning, x: p.x, y: 0, z: p.z });
-      }
+    if (!clock.strike) return;
+    const target = pickLightningTarget(ships(), g.stormTeam, Math.random());
+    if (target) {
+      const p = target.node.transform!.position;
+      damage(target, LIGHTNING_DAMAGE);
+      Fx.send({ kind: FxKind.lightning, x: p.x, y: 0, z: p.z });
     }
-    nextStrike.set(ctx.world, t);
   },
 });
