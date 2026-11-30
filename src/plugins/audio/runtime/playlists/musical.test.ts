@@ -196,6 +196,28 @@ describe("Stingers", () => {
     expect(playsOf("d.wav")).toEqual([2.1]);
   });
 
+  it("ifLate decides the last boundary too close to reach (no boundary after it), not the no-clock fallback", async () => {
+    const short = pla("sequence", [], {
+      stingers: [
+        { trigger: "skip", playlist: { sample: "c.wav" }, at: "bar", ifLate: "skip" },
+        { trigger: "next", playlist: { sample: "c.wav" }, at: "bar", ifLate: "nextGrid" },
+        { trigger: "now!", playlist: { sample: "d.wav" }, at: "bar", ifLate: "playNow" },
+      ],
+      sequence: { length: 3, tempo: { bpm: 120, meter: "4/4" }, tracks: [{ id: "t", kind: "audio", clips: [{ id: "c", sample: "a.wav", at: 0, length: 3, sync: true }] }] },
+    });
+    await kit.boot({ "s.playlist.json": short });
+    fake.durations.set("a.wav", 3);
+    const h = Audio.play("s.playlist.json"); // bars at 0 and 2; it ends at 3
+    fake.lookahead = 0.2;
+    at(1.9); // the bar at 2, its last, can't be stamped any more (the earliest start is 2.1)
+    expect(h.trigger("skip")).toBe(false);
+    expect(h.trigger("next")).toBe(false);
+    expect(playsOf("c.wav")).toEqual([]);
+    expect(h.trigger("now!")).toBe(true);
+    expect(playsOf("d.wav")).toEqual([2.1]);
+    expect(console.warn).not.toHaveBeenCalledWith(expect.stringContaining("no boundary to wait for"));
+  });
+
   it("with no musical clock a timed stinger plays at once, with one warning", async () => {
     await kit.boot({ "s.playlist.json": pla("clip", [sample("a.wav")], { stingers: [{ trigger: "x", playlist: { sample: "b.wav" }, at: "bar" }] }) });
     const h = Audio.play("s.playlist.json");

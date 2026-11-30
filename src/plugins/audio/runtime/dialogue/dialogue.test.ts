@@ -145,6 +145,31 @@ describe("priority and interruption", () => {
     expect(events.filter((e) => e.phase === "start").map((e) => e.key)).toEqual(["chat_01", "alarm_01", "ouch_01"]);
   });
 
+  it("an interruption doesn't start the channel's queue under the interrupting line (one line per channel)", async () => {
+    await boot();
+    const chat = Audio.say("chat"); // Ava, priority 20
+    const bark = Audio.say("bark", { channel: "Ava" }); // priority 10, interrupt never: queued behind chat
+    expect(bark.state).toBe("queued");
+    const alarm = Audio.say("alarm"); // priority 80, interrupt lower: cuts chat
+    await expect(chat.finished).resolves.toBe("interrupted");
+    expect(alarm.state).toBe("playing");
+    expect(bark.state).toBe("queued");
+    expect(voiceOf("bark_01") ?? voiceOf("bark_02")).toBeUndefined();
+    expect(Audio.debug().dialogue.channels.find((c) => c.channel === "Ava")!.queue.map((q) => q.event)).toEqual(["bark"]);
+  });
+
+  it("an interruption under maxVoices doesn't let another channel's queue take the freed voice first", async () => {
+    await boot(files({ dialogue: { maxVoices: 1 } }));
+    const chat = Audio.say("chat", { channel: "one" }); // priority 20
+    const bark = Audio.say("bark", { channel: "two" }); // waits for the voice
+    expect(bark.state).toBe("queued");
+    const alarm = Audio.say("alarm", { channel: "three" }); // cuts chat, the lowest speaking line
+    await expect(chat.finished).resolves.toBe("interrupted");
+    expect(alarm.state).toBe("playing");
+    expect(bark.state).toBe("queued");
+    expect(Audio.debug().dialogue.channels.filter((c) => c.speaking !== null).map((c) => c.channel)).toEqual(["three"]);
+  });
+
   it("interrupt 'never' queues instead; the queued say decides and starts when the channel frees", async () => {
     await boot();
     const alarm = Audio.say("alarm");

@@ -121,6 +121,8 @@ class DialogueSystem implements HostedRuntime {
   private readonly says = new WeakMap<LineHandle, SayRecord>();
   private readonly later: { at: number; run: () => void }[] = [];
   private seq = 0;
+  /** Above 0 while an interrupting say takes the place it cut (`say`): queues wait until it speaks. */
+  private holdPump = 0;
   refusals: Record<DialogueRefusal, number> = { busy: 0, cooldown: 0, chance: 0, silence: 0, noMatch: 0, unavailable: 0 };
 
   private channel(name: string): Channel {
@@ -219,9 +221,15 @@ class DialogueSystem implements HostedRuntime {
       return this.speak(handle, say, channel, d.key);
     }
     if (whenBusy !== "drop" && this.mayInterrupt(ev, blocker, handle.priority)) {
-      this.interrupt(blocker);
-      this.record(handle, say, args, "playing", picked, random);
-      return this.speak(handle, say, channel, d.key);
+      // The cut line's end frees its channel (and a voice under `maxVoices`); no queue may take that place before this say.
+      this.holdPump++;
+      try {
+        this.interrupt(blocker);
+        this.record(handle, say, args, "playing", picked, random);
+        this.speak(handle, say, channel, d.key);
+      } finally { this.holdPump--; }
+      this.pumpAll();
+      return handle;
     }
     if (whenBusy === "queue") {
       this.record(handle, say, args, "queued", null, random);
@@ -311,6 +319,7 @@ class DialogueSystem implements HostedRuntime {
   }
 
   private pumpAll(): void {
+    if (this.holdPump > 0) return;
     for (const c of this.channels.values()) this.pump(c);
   }
 
