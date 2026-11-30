@@ -18,8 +18,7 @@
  * sends the ack. Paused Worlds read nothing: the session keeps it until they play.
  */
 import { defineBuiltinSystem } from "../../core/systems";
-import type { World } from "../../core/World";
-import { _observeWorldLifecycle } from "../../core/worldLifecycle";
+import { _afterIdlePump } from "../idlePump";
 import { clientReplication } from "./client";
 import { serverReplication } from "./server";
 // Prediction (T13) works on ghosts, so it comes with replication: engine.PredictionTick and engine.PredictionSmooth.
@@ -47,15 +46,13 @@ defineBuiltinSystem({
   run: (world) => serverReplication(world)?.run(),
 });
 
-_observeWorldLifecycle<World>({
-  // After the session's own idle pump (`session.ts` registers first: this module imports it).
-  idleFrame: (world) => {
-    const state = world._lifecycle.state;
-    if (state !== "held" && state !== "activating") return;
-    const replication = clientReplication(world);
-    if (!replication) return;
-    replication.receive();
-    replication.applyNewest();
-    replication.session.flush(); // the ack, this frame
-  },
+// After the session's idle pump each frame, so it reads what the pump just received.
+_afterIdlePump((world) => {
+  const state = world._lifecycle.state;
+  if (state !== "held" && state !== "activating") return;
+  const replication = clientReplication(world);
+  if (!replication) return;
+  replication.receive();
+  replication.applyNewest();
+  replication.session.flush(); // the ack, this frame
 });

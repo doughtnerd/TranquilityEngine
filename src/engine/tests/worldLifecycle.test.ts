@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameBehavior, SceneManager, Time, defineSystem, type WorldChange, type WorldHandle } from "../index";
 import { _undefineSystem } from "../core/systems";
 import { registerComponent } from "../core/registry";
+import { _observeWorldLifecycle } from "../core/worldLifecycle";
 
 /** What every Probe saw, in order. */
 let log: string[];
@@ -275,6 +276,33 @@ describe("World lifecycle (ADR 0590)", () => {
     engine.step(1 / 60);
     expect(seen.time - before.time).toBeCloseTo(1 / 60, 5); // game time didn't run while paused
     expect(seen.real - before.real).toBeCloseTo(61 / 60, 5); // real time did
+    engine.dispose();
+  });
+
+  it("the editor's per-World Step gives a held World an idle frame: what's held doesn't start", async () => {
+    const engine = await engineWith({ name: "Match" });
+    const match = engine.findWorld("Match")!;
+    await match.load("scenes/one.scene.json", { hold: true });
+    engine._stepWorld("Match", 1 / 60);
+    expect(log).toEqual(["awake", "onEnable"]); // no start(), no update()
+    expect(match.state).toBe("held");
+    engine.dispose();
+  });
+
+  it("an idle-frame observer that throws is contained: the other Worlds still step", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const engine = await engineWith({ name: "Held" }, { name: "Later" });
+    const held = engine.findWorld("Held")!;
+    await held.load("scenes/empty.scene.json", { hold: true });
+    const off = _observeWorldLifecycle({ idleFrame: () => { throw new Error("boom"); } });
+    try {
+      const before = systemRuns.Later ?? 0;
+      steps(engine, 3);
+      expect(systemRuns.Later).toBe(before + 3); // created after the held World, still stepped
+      expect(error).toHaveBeenCalledTimes(1); // logged once per message
+    } finally {
+      off();
+    }
     engine.dispose();
   });
 

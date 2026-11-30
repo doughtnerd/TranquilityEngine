@@ -62,7 +62,7 @@ interface MatchWorld {
   bringing: boolean;
   /** It has the screen. */
   shown: boolean;
-  /** Its scene load has begun (`loading` seen), so a later playing, not-loading, not-ready World means it failed. */
+  /** Its holding scene load (the arena) has begun, so a later playing, not-loading, not-ready World means it failed. */
   loadBegan: boolean;
   /** Its load's last progress, for `matchLoading` between reports. */
   progress: LoadProgress | null;
@@ -383,7 +383,8 @@ class LobbyClient {
   /** The match World's lifecycle moved (at the end of its frame): bring it in once its scene is held, show it once it plays. */
   private matchChanged(engine: WorldOwner, match: MatchWorld, change: WorldChange): void {
     if (this.match !== match || !match.handle.alive) return;
-    if (change.loading) match.loadBegan = true;
+    // Only the holding load counts (the arena the server named), not another load a game script makes meanwhile.
+    if (change.loading) match.loadBegan ||= engine._world(match.handle.name)?._lifecycle.holdingLoad === true;
     else if (match.loadBegan && !change.ready && change.state === "playing" && !match.bringing && !match.shown) {
       // Its scene load failed before it swapped in (it never got held): nothing to show, so say so instead of loading forever.
       this.error = `The match couldn't load its arena; see the console.`;

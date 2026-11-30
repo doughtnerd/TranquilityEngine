@@ -515,7 +515,12 @@ export class Engine implements BootstrapEngine, WorldOwner {
    * Step), paused or not. Input isn't snapshotted again, so keys pressed meanwhile show next frame.
    */
   _stepWorld(name: string, dt: number): void {
-    this.stepWorld(this.requireWorld(name), dt);
+    const world = this.requireWorld(name);
+    this._realtime += Math.max(0, dt); // a step is time passing: its real time too (ADR 0590)
+    // A World that doesn't step (held, activating, paused) gets its idle frame: a debugger's step mustn't start
+    // what's held (ADR 0590).
+    if (world._lifecycle.steps) this.stepWorld(world, dt);
+    else if (world._lifecycle.alive) world._idleFrame(dt, this.views.surfaceOf(world));
     if (this.defaultWorld) World.active = this.defaultWorld;
   }
 

@@ -237,7 +237,13 @@ export function acquireProgram(gl: WebGL2RenderingContext, vs: string, fs: strin
   }
   if (!c) {
     const errors: string[] = [];
-    c = { program: linkProgram(gl, vs, fs, errors), errors, users: 0 };
+    const program = linkProgram(gl, vs, fs, errors);
+    // A program that didn't build isn't shared or kept: the next user tries again (a driver's failure may pass).
+    if (errors.length) {
+      let gone = false;
+      return { program, errors, release: () => void (!gone && ((gone = true), gl.deleteProgram(program))) };
+    }
+    c = { program, errors, users: 0 };
   }
   byText.delete(key); // re-inserted last: in use, or the most recently used idle one
   byText.set(key, c);

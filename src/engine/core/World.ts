@@ -27,6 +27,9 @@ import { WorldData } from "./worldData";
 
 export type WorldKind = "runtime" | "editor" | "server";
 
+/** Idle-frame observer errors already logged (ADR 0590, 0582: once per World and message). */
+const loggedIdleErrors = new Set<string>();
+
 /** Reads a prefab into a World (set by `scene/SceneLoader.ts`, which the core can't import; ADR 0503). */
 let prefabLoader: ((world: World, path: string, options: InstantiateOptions) => GameObject) | null = null;
 
@@ -682,7 +685,18 @@ export class World {
     if (this._owner?._realtime !== undefined) this.time.realtimeSinceStartup = this._owner._realtime;
     this.time.deltaTime = this.time.unscaledDeltaTime = 0;
     World._runIn(this, () => {
-      for (const o of _worldLifecycleObservers()) o.idleFrame?.(this, dt);
+      for (const o of _worldLifecycleObservers()) {
+        try {
+          o.idleFrame?.(this, dt);
+        } catch (err) {
+          // Contained like an engine system that throws (ADR 0582): logged once per message, the other Worlds still step.
+          const key = `${this.name}|${(err as Error)?.message ?? String(err)}`;
+          if (!loggedIdleErrors.has(key)) {
+            loggedIdleErrors.add(key);
+            console.error(`[myco] World "${this.name}": a lifecycle observer's idle frame threw:`, err);
+          }
+        }
+      }
       const activating = life.state === "activating";
       const startsDone = activating ? this.lifecycle.runPendingStarts(performance.now() + life.activationBudgetMs) : false;
       if (activating || life.state === "held") {

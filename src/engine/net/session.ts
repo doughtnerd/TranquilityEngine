@@ -124,6 +124,7 @@
  */
 import { World } from "../core/World";
 import { _observeWorldLifecycle } from "../core/worldLifecycle";
+import { _runAfterIdlePump } from "./idlePump";
 import { defineBuiltinSystem, type PredictedRun, type WorldNet } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
 import { handshakeSet, kindName, type RpcEntry } from "./catalogue";
@@ -887,8 +888,13 @@ function worldListenTarget(world: World, transportName: string, options: Record<
 // --- the World's lifecycle (ADR 0590) -------------------------------------------------------------
 
 _observeWorldLifecycle<World>({
-  // Held, activating and paused Worlds: their systems don't run, so the session is pumped here.
-  idleFrame: (world) => netSession(world)?.idleFrame(),
+  // Held, activating and paused Worlds: their systems don't run, so the session is pumped here, then what reads it.
+  idleFrame: (world) => {
+    const session = netSession(world);
+    if (!session) return;
+    session.idleFrame();
+    _runAfterIdlePump(world); // what reads the pump (`idlePump.ts`): replication's newest state for held Worlds
+  },
   onChange: (world, change) => {
     if (change.state === "playing" && change.previous !== "playing") netSession(world)?.resumed();
   },

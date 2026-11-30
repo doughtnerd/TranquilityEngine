@@ -97,7 +97,7 @@ function recordingDevice(lost?: Promise<unknown>): { device: GpuDevice; rec: Rec
 
 // --- a recording WebGL2 context -----------------------------------------------------------------------
 
-function recordingGl(): { gl: WebGL2RenderingContext; calls: [string, unknown[]][]; lose: () => void } {
+function recordingGl(): { gl: WebGL2RenderingContext; calls: [string, unknown[]][]; lose: () => void; failLinks: (fail: boolean) => void } {
   const calls: [string, unknown[]][] = [];
   let lost = false;
   const values: Record<string, unknown> = {
@@ -120,7 +120,7 @@ function recordingGl(): { gl: WebGL2RenderingContext; calls: [string, unknown[]]
       },
     },
   ) as WebGL2RenderingContext;
-  return { gl, calls, lose: () => (lost = true) };
+  return { gl, calls, lose: () => (lost = true), failLinks: (fail) => void (values.getProgramParameter = !fail) };
 }
 
 function trailDepthKernel() {
@@ -437,5 +437,21 @@ describe("GPU kernel executor: particles on it", () => {
     const other = recordingGl(); // another context compiles its own
     new WebGl2Run(other.gl, k).dispose();
     expect(other.calls.filter(([c]) => c === "linkProgram")).toHaveLength(2);
+  });
+
+  it("doesn't keep a program that failed to build: the next run links it again", () => {
+    const k = trailDepthKernel();
+    const { gl, calls, failLinks } = recordingGl();
+    const links = () => calls.filter(([c]) => c === "linkProgram").length;
+    failLinks(true);
+    const broken = new WebGl2Run(gl, k);
+    expect(broken.errors.length).toBeGreaterThan(0);
+    broken.dispose();
+    const before = links();
+    failLinks(false);
+    const fixed = new WebGl2Run(gl, k);
+    expect(links()).toBeGreaterThan(before); // linked again, not the failed one reused
+    expect(fixed.errors).toEqual([]);
+    fixed.dispose();
   });
 });
