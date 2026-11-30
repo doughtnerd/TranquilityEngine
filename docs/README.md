@@ -460,7 +460,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0475](decisions/0475-one-fnv-1a-hash.md) | One FNV-1a hash | Accepted |
 | [0476](decisions/0476-one-snap-to-step-rule.md) | One snap-to-step rule | Accepted |
 | [0477](decisions/0477-one-tile-animation-frame-rule.md) | One tile animation frame rule | Accepted |
-| [0478](decisions/0478-every-asset-format-header-goes-through-checkformat.md) | Every asset format header goes through checkFormat | Accepted |
+| [0478](decisions/0478-every-asset-format-header-goes-through-checkformat.md) | Every asset format header goes through checkFormat | Accepted, amended by 0587 |
 | [0479](decisions/0479-one-list-of-audio-file-extensions.md) | One list of audio file extensions | Accepted |
 | [0480](decisions/0480-one-mime-table.md) | One MIME table | Accepted |
 | [0481](decisions/0481-one-db-text-rule.md) | One dB text rule | Accepted |

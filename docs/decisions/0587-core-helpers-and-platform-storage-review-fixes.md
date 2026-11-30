@@ -4,7 +4,7 @@
 - **Date:** 2026-11-30
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0024, 0026, 0068, 0317, 0396, 0474, 0478, 0487, 0498
+- **Related:** 0024, 0026, 0068, 0317, 0396, 0474, 0478 (amended: newer versions refused under every policy), 0487, 0498
 
 ## Context
 
