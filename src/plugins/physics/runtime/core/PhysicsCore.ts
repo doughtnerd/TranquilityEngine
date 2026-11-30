@@ -20,6 +20,7 @@ import type { Transform } from "../../../../engine/core/Transform";
 import type { BackendBody, BackendCharacter, BodySettings, CharacterSettings, ColliderDesc, DimensionTypes, JointDesc, JointSettings, PhysicsCapabilities, PhysicsWorldBackend, Pose } from "../backend";
 import { bodyInertia, bodyMass, type BodyCommands } from "../bodyCommands";
 import type { BodyState, ColliderState, JointState } from "./state";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 /** @internal The RigidBody fields the core reads, in either dimension. */
 export interface BodyComponent<D extends DimensionTypes> extends Component {
@@ -97,7 +98,7 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
   readonly backend: PhysicsWorldBackend<D>;
   protected readonly colliderById = new Map<number, T["collider"]>();
   private readonly layers: LayerTable;
-  private readonly warned = new Set<string>();
+  protected readonly warnOnce = onceWarner({ prefix: "[myco] " });
   /** The last fixed step's length (joint breaks need it). */
   private dt = 0;
 
@@ -170,12 +171,6 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
   /** @internal Dispose: the backend world is freed. */
   free(): void {
     this.backend.free();
-  }
-
-  protected warnOnce(key: string, message: string): void {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    console.warn(`[myco] ${message}`);
   }
 
   /** A collider's collision groups on `layer` (ADR 0464: an unknown layer warns once and uses the first). */

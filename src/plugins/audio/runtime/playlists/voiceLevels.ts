@@ -10,6 +10,8 @@ import type { Curve } from "../../../../engine/core/curve";
 import type { AudioVoice, PlayRequest } from "../backend";
 import { MAX_BINDINGS, TimeParam, type AutomationSink, type Binding } from "../automation";
 import { warnOnce } from "../core/handle";
+// A voice's pitch ratio stays within what the backends play.
+import { MIN_VOICE_PITCH, clampVoicePitch } from "../core/voiceViews";
 import { anchorTimeCurves, coreTimeBindings, evalTimeCurves, staticPanBinding, type TimeCurve } from "./curves";
 import type { InstanceSpatial, CurvePlan } from "./instanceSpatial";
 import { shapedFade, type Ctx, type DynGain, type LoopRun, type PVoice } from "./liveNode";
@@ -17,8 +19,6 @@ import type { PauseClock } from "./pauseClock";
 import type { QuantizedLanes } from "./quantizedLanes";
 import { resendLoop } from "./sampleLoops";
 
-/** A voice's pitch ratio within what the backends play. */
-export const clampPitch = (p: number): number => Math.min(16, Math.max(0.0625, p));
 
 /** The play options the levels read. */
 export interface LevelOptions {
@@ -67,7 +67,7 @@ export class VoiceLevels {
 
   /** `voices`: the instance's record of every voice it started (`adopt` adds to it). */
   constructor(private readonly host: LevelsHost, private readonly voices: PVoice[], pitch: number | undefined) {
-    this.pitchOption = Math.max(0.0625, pitch ?? 1);
+    this.pitchOption = Math.max(MIN_VOICE_PITCH, pitch ?? 1);
   }
 
   /**
@@ -78,7 +78,7 @@ export class VoiceLevels {
     const host = this.host;
     const c = voiceControls(ctx.props);
     const staticVolume = (req.volume ?? 1) * dbToGain(c.gainDb) * Math.max(0, host.options.volume ?? 1);
-    const staticPitch = clampPitch(semitonesToRatio(c.pitchSt) * this.pitchOption);
+    const staticPitch = clampVoicePitch(semitonesToRatio(c.pitchSt) * this.pitchOption);
     // When it starts: its stamp, else the earliest exact start, else now (voice time and end estimates count from it).
     const start = host.startOf(ctx.at);
     // Time-keyed lanes read from the voice's start; pan and high-pass ones go to the core as voice-time bindings (ABI 4.4).
@@ -89,7 +89,7 @@ export class VoiceLevels {
     const curved = host.spatial.curvesFor(ctx.spatial, req);
     const dynList: readonly DynGain[] = curved ? [...ctx.dyn, curved.gain] : ctx.dyn;
     const dyn = product(dynList) * t.gain;
-    const base = { volume: staticVolume * dyn, pitch: clampPitch(staticPitch * t.pitch) };
+    const base = { volume: staticVolume * dyn, pitch: clampVoicePitch(staticPitch * t.pitch) };
     req.volume = base.volume;
     req.pitch = base.pitch;
     req.priority = host.options.priority ?? host.priority;
@@ -151,14 +151,14 @@ export class VoiceLevels {
    * next `apply`). False when nothing changed.
    */
   setPitch(ratio: number): boolean {
-    const next = Math.max(0.0625, Number.isFinite(ratio) ? ratio : 1);
+    const next = Math.max(MIN_VOICE_PITCH, Number.isFinite(ratio) ? ratio : 1);
     if (next === this.pitchOption) return false;
     const k = next / this.pitchOption;
     this.pitchOption = next;
     for (const v of this.voices) {
       if (!v.voice.playing || v.leaving) continue;
       const tree = this.treePitch.get(v);
-      (v as { staticPitch: number }).staticPitch = clampPitch(tree !== undefined ? tree * next : v.staticPitch * k);
+      (v as { staticPitch: number }).staticPitch = clampVoicePitch(tree !== undefined ? tree * next : v.staticPitch * k);
       v.appliedPitch = NaN;
     }
     return true;
@@ -178,7 +178,7 @@ export class VoiceLevels {
         v.appliedGain = gain;
         v.appliedPitch = pitch;
         v.base.volume = v.staticVolume * gain;
-        v.base.pitch = clampPitch(v.staticPitch * pitch);
+        v.base.pitch = clampVoicePitch(v.staticPitch * pitch);
         if (v.bindings.length > 0) this.rebind(v);
         else {
           if (gainMoved) v.voice.setVolume(v.base.volume);

@@ -155,26 +155,13 @@ export class Buoyancy extends Component {
     // The plane's normal in the heading frame, and the tilt that takes up to it.
     const nl = Math.hypot(b, 1, c);
     const nx = -b / nl, ny = 1 / nl, nz = -c / nl;
-    const tilt = fromAxisAngle(nz, 0, -nx, Math.acos(Math.min(1, ny)));
-    const heading = fromAxisAngle(0, 1, 0, yaw);
+    const tilt = Quaternion.axisAngle([nz, 0, -nx], Math.acos(Math.min(1, ny)));
+    const heading = Quaternion.rotateY(yaw);
     const target = heading.multiply(tilt).normalize();
     const k = this.follow > 0 ? 1 - Math.exp(-this.follow * dt) : 1;
     t.worldPosition = new Vector3(px, py + (meanH - py) * k, pz);
-    t.worldRotation = nlerp(t.worldRotation, target, k);
+    t.worldRotation = Quaternion.nlerp(t.worldRotation, target, k);
   }
-}
-
-function fromAxisAngle(x: number, y: number, z: number, angle: number): Quaternion {
-  const len = Math.hypot(x, y, z);
-  if (len < 1e-12 || Math.abs(angle) < 1e-12) return new Quaternion(0, 0, 0, 1);
-  const s = Math.sin(angle / 2) / len;
-  return new Quaternion(x * s, y * s, z * s, Math.cos(angle / 2));
-}
-
-/** Normalized lerp along the shorter arc. */
-function nlerp(a: Quaternion, b: Quaternion, t: number): Quaternion {
-  const sign = a.x * b.x + a.y * b.y + a.z * b.z + a.w * b.w < 0 ? -1 : 1;
-  return new Quaternion(a.x + (b.x * sign - a.x) * t, a.y + (b.y * sign - a.y) * t, a.z + (b.z * sign - a.z) * t, a.w + (b.w * sign - a.w) * t).normalize();
 }
 
 /** The downward pull of gravity: the 3D physics world's, else the project's. */

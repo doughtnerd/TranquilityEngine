@@ -541,6 +541,11 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0556](decisions/0556-the-camera-mesh-renderer-and-tilemap-runtime-are-composed-from-focused-parts.md) | The Camera, MeshRenderer and Tilemap runtime are composed from focused parts | Accepted |
 | [0557](decisions/0557-the-profiler-and-spatial-screens-list-their-panels-and-one-track-of-the-sequence-is-its-own-view.md) | The Profiler and Spatial screens list their panels, and one track of the Sequence is its own view | Accepted |
 | [0558](decisions/0558-a-camera-drawing-into-a-render-texture-works-on-the-textures-pixels.md) | A camera drawing into a render texture works on the texture's pixels, and the Camera owns the aspect it draws at | Accepted |
+| [0559](decisions/0559-component-names-warn-once-and-texture-sizes-get-one-owner-and-camera-wireframes-draw-at-the-cameras-aspect.md) | Component names, warn-once and authored texture sizes get one owner each, and the camera wireframe draws at the camera's aspect | Accepted |
+| [0560](decisions/0560-core-maths-and-the-zone-manager-are-composed-from-focused-parts.md) | Core maths and the zone manager are composed from focused parts | Accepted |
+| [0561](decisions/0561-the-babylon-ui-controls-and-the-audio-script-facade-are-composed-from-focused-parts.md) | The Babylon UI controls and the audio script facade are composed from focused parts | Accepted |
+| [0562](decisions/0562-the-playlist-panel-mixer-index-and-editor-session-hand-their-jobs-to-focused-app-modules.md) | The Playlist panel, the Mixer index and the editor session hand their jobs to focused app modules | Accepted |
+| [0563](decisions/0563-studio-replay-plays-each-snapshot-request-and-studio-readers-see-unsaved-sample-edits.md) | Take replay plays each snapshot request as recorded, and Studio readers see unsaved sample edits | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

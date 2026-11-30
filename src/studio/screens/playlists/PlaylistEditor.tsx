@@ -12,6 +12,7 @@ import { useState } from "preact/hooks";
 import type { TimeFormat } from "../../components/timeRulerModel";
 import { Icon } from "../../components/Icon";
 import { playlistBadge } from "../../components/typeBadgeModel";
+import { clipPickLabel } from "./addDialogModel";
 import { BlendView } from "./BlendView";
 import { ClipEditor, type ClipSource } from "./ClipEditor";
 import { EntryList, type EntryActions } from "./EntryList";
@@ -167,7 +168,7 @@ export function PlaylistEditor(props: PlaylistEditorProps) {
         <HistoryPopover none="Click into the playlist to undo its edits" />
         <span class="pl-flex" />
         {canAdd && (
-          <button type="button" class="pl-ib" aria-haspopup="dialog" aria-label={body.type === "clip" ? (n ? "Replace sample…" : "Choose sample…") : "Add…"} title={addTitle} disabled={!writable} onClick={props.onAdd}>
+          <button type="button" class="pl-ib" aria-haspopup="dialog" aria-label={body.type === "clip" ? `${clipPickLabel(body)}…` : "Add…"} title={addTitle} disabled={!writable} onClick={props.onAdd}>
             <Icon name="plus" size={13} />
           </button>
         )}

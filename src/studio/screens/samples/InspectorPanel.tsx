@@ -488,7 +488,8 @@ function SampleInspector(props: Part & { session: SampleSession }) {
   const uses = usesOf(session.path, project.files, (p) => project.assets.get(p));
   const changed = changedCount(e);
   const linked = e.markers.some((m) => m.file) || e.loops.some((l) => l.file);
-  const forks = project.files.filter((f) => f.toLowerCase().endsWith(".sample.json") && f !== session.path && (project.assets.get(f) as { lineage?: { parent?: string } } | undefined)?.lineage?.parent === session.path);
+  const lineageOf = (f: string) => readAsset<DerivedSampleAsset>(project, f, DERIVED_KIND).value.lineage; // unsaved edits included
+  const forks = project.files.filter((f) => f.toLowerCase().endsWith(".sample.json") && f !== session.path && lineageOf(f).parent === session.path);
   let parentChanged = false;
   if (derived?.lineage.kind === "fork" && derived.lineage.mode === "pin") {
     const parentEdits = sampleEditsFromSidecar(readAsset<ImportSettings>(project, sidecarPath(derived.lineage.parent), SIDECAR_KIND).value);
@@ -567,8 +568,8 @@ function SampleInspector(props: Part & { session: SampleSession }) {
         {forks.length > 0 && (
           <ul class="smp-forks">
             {forks.map((f) => {
-              const d = project.assets.get(f) as { lineage?: { kind?: string; mode?: string } } | undefined;
-              const badge = d?.lineage?.kind === "snippet" ? "Snippet" : d?.lineage?.mode === "pin" ? "Pinned" : "Follows";
+              const lineage = lineageOf(f);
+              const badge = lineage.kind === "snippet" ? "Snippet" : lineage.mode === "pin" ? "Pinned" : "Follows";
               return (
                 <li key={f}>
                   <span class="smp-badge">{badge}</span>

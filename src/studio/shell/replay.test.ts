@@ -24,7 +24,7 @@ function setup() {
     const n = made++;
     return {
       play: () => ({ playing: true, position: null, stop() {}, release() {}, setParameter() {}, trigger() {} }),
-      setGlobal() {}, busVolume() {}, snapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true,
+      setGlobal() {}, busVolume() {}, snapshot() {}, startSnapshot() {}, stopSnapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true,
       dispose: () => disposed.push(n),
     };
   };

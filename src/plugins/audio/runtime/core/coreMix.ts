@@ -9,7 +9,7 @@ import { FX_MEMORY_SECONDS } from "../wire.generated";
 import type { BedPlanner } from "./beds";
 import { BusIndex } from "./busIndex";
 import type { ClockMap } from "./clock";
-import type { WarnOnce } from "./codecs";
+import type { WarnOnce } from "../../../../engine/core/onceWarnings";
 import type { CommandWriter } from "./commandWriter";
 import type { CoreLink } from "./coreLink";
 import type { CoreAutomation } from "./coreAutomation";

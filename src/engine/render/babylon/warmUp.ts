@@ -37,6 +37,7 @@ import type { MaterialInstancing } from "../../scene/material";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*
 import { normalizeAssetPath } from "../../scene/assetPath";
+import { onceWarner } from "../../core/onceWarnings";
 
 /** The most Babylon meshes a warm batch makes when pipelines compile as Babylon makes them: each new one stalls its frame. */
 const BATCH = 6;
@@ -447,7 +448,7 @@ export class VariantReport {
   private readonly known = new WeakSet<Effect>();
   /** A known effect's defines per material name, to say what a new variant changed. */
   private readonly byMaterial = new Map<string, string>();
-  private readonly logged = new Set<string>();
+  private readonly warnOnce = onceWarner();
   private grew = false;
   private quietUntil = 0;
   private readonly restore: () => void;
@@ -512,9 +513,7 @@ export class VariantReport {
     if (!described) return; // not content (editor helpers)
     const change = prev === undefined ? "not warmed up" : definesChange(prev, effect.defines);
     const key = `${material}|${change}`;
-    if (this.logged.has(key)) return;
-    this.logged.add(key);
-    console.warn(variantWarning(described.what, material, change, described.prefab));
+    this.warnOnce(key, variantWarning(described.what, material, change, described.prefab));
   }
 }
 

@@ -5,19 +5,12 @@
 // Play mode, script reloads and plugin changes, and the work they defer to Stop, are the play
 // session's (playSession.ts, ADR 0237); this module creates the editor's one and forwards to it.
 import { errorStatus } from "./messages";
-import { Engine, GameObject } from "../engine";
-import { viewport } from "../engine/editor";
-import { pathKey } from "./document";
+import { Engine } from "../engine";
 import { confirmDiscard } from "./dialogs";
 import { editorPlatform, projectStorage } from "./projectPlace";
 import { historyLocation } from "./preferences";
 import { confirmInEditor } from "./confirm";
-import { installSceneView } from "./cameraPreview";
 import { installThumbnails } from "./thumbnails";
-import { installPlayGizmos } from "./playGizmos";
-import { installGizmo } from "./gizmo";
-import { installViewportTheme } from "./viewportTheme";
-import { OrbitCamera } from "./OrbitCamera";
 import { createPlaySession } from "./playSession";
 import type { PlaySession } from "./playMode";
 import { onUICodeWritten } from "./textFiles";
@@ -27,7 +20,7 @@ import { applyProjectPlugins } from "./plugins/editorPlugins";
 import { loadProjectCode, unloadThirdPartyPlugins } from "./plugins/thirdPartyEditor";
 import { editorSettings, useProjectAssets, type EditorProject } from "./projects";
 
-import { currentProject, docVersion, openScene, playing, sceneCamera, scriptProblems, scriptsVersion, status, viewMode, type OpenScene } from "./state";
+import { currentProject, docVersion, openScene, playing, scriptProblems, scriptsVersion, status, type OpenScene } from "./state";
 import { closeAllScripts } from "./code/codeBuffers";
 import { preloadCodeEditor } from "./code/codeState";
 import { prefetchEngine } from "./prefetch";
@@ -35,12 +28,9 @@ import { resetAssetBrowser } from "./assetSelection";
 import { replaceScripts } from "./scriptLoader";
 import { checkBeforePlay, syncPackageTypes } from "./scriptCheck";
 import { viewportElements } from "./viewportElements";
-import { watchScripts, writeScriptingFiles } from "./scriptingSetup";
+import { createProjectScripting } from "./projectScripting";
 import { startProjectWatch, stopProjectWatch, syncProjectFiles } from "./editorProjectWatch";
-import { installViewportSelection } from "./viewportSelection";
-import { installViewportTools } from "./viewportTools";
-import { installUIElementOutline } from "./uiOutline";
-import { installUIHandles } from "./uiHandles";
+import { installEditorWorldTools } from "./editorWorldTools";
 import { reloadGraphics } from "./graphicsPreview";
 
 let session: { engine: Engine; dispose(): void } | null = null;
@@ -66,25 +56,17 @@ const play = createPlaySession({
   gameView: () => ({ container: viewportElements().gameView, mountTools: (p) => mountPlayTools(p) }),
 });
 
-const message = (err: unknown) => (err instanceof Error ? err.message : String(err));
-
-/** Debug and end-to-end test hook: where a document node (by path key) is on the viewport canvas, or null. */
-function nodeRect(key: string): { left: number; top: number; right: number; bottom: number } | null {
-  const scene = openScene.peek(), root = scene?.sync.sceneNode;
-  if (!scene || !root) return null;
-  const rects = viewport(scene.sync.world).screenBounds(root)
-    .filter((b) => {
-      const path = scene.sync.pathOf(b.node);
-      return path !== null && pathKey(path) === key;
-    })
-    .map((b) => b.rect);
-  if (rects.length === 0) return null;
-  return {
-    left: Math.min(...rects.map((r) => r.left)),
-    top: Math.min(...rects.map((r) => r.top)),
-    right: Math.max(...rects.map((r) => r.right)),
-    bottom: Math.max(...rects.map((r) => r.bottom)),
-  };
+/**
+ * End the open project's Editor World: play stops (its queued work dropped), the scene tabs and code editors close and
+ * the asset browser resets. Loading another project and closing this one both start here.
+ */
+async function endWorld(): Promise<void> {
+  void play.stop({ discardQueued: true });
+  await tabs.closeAll();
+  session?.dispose();
+  session = null;
+  closeAllScripts();
+  resetAssetBrowser();
 }
 
 /** Asset thumbnails follow the open project (ADR 0061); installed with the first one. */
@@ -100,45 +82,32 @@ export async function loadProject(project: EditorProject): Promise<{ problem: bo
     thumbnailsInstalled = true;
     installThumbnails();
   }
-  void play.stop({ discardQueued: true }); // the old project's queued reload and plugin changes don't apply to the new one
-  await tabs.closeAll();
-  session?.dispose();
-  session = null;
+  await endWorld(); // the old project's queued reload and plugin changes don't apply to the new one
   docVersion.value++;
 
   useProjectAssets(project);
   void prefetchEngine(); // the renderer's chunks load while the scripts compile (ADR 0082)
-  // Project scripts register their types before any scene is built, replacing the previous
-  // project's (ADR 0030).
-  closeAllScripts();
-  resetAssetBrowser();
+  // Project scripts register their types before any scene is built, replacing the previous project's (ADR 0030).
   // The first-party plugins before the scripts and scenes: a disabled plugin's Components are gone (ADR 0133),
   // and the previous project's third-party plugins go. Problems are reported with the script problems below.
   applyProjectPlugins(project.settings.plugins?.disabled); // the panel layout stays as the session left it
   const scripts = await loadProjectCode(project); // scripts and third-party plugins, then first- and third-party applied together (ADR 0139, 0144)
   scriptProblems.value = scripts.problems;
   scriptsVersion.value++;
-  void setUpScripting(project);
+  void scripting.setUp(project);
   const engine = await Engine.create({ kind: "editor", container: viewportElements().viewport, project: editorSettings(project), storage: await projectStorage(project) });
   reloadGraphics(engine.settings.graphics); // the Quality menu lists the project's tiers
-  // Editor tools live under the World root, outside the edited scene, so they keep running (ADR 0026).
-  const orbit = OrbitCamera.create(GameObject.create("SceneCamera", { parent: engine.world.root }));
-  orbit.mode = viewMode.value;
-  sceneCamera.value = orbit;
-  const disposers = [installViewportSelection(engine, orbit), installGizmo(engine), installPlayGizmos(playing), installSceneView(engine), installViewportTheme(engine), installUIElementOutline(engine), installUIHandles(engine), installViewportTools(engine)]; // plugins' scene-view tools (ADR 0138)
+  const removeTools = installEditorWorldTools(engine); // the scene camera, the viewport's tools, the debug hooks
   session = {
     engine,
     dispose() {
-      for (const d of disposers) d();
+      removeTools();
       engine.dispose();
-      sceneCamera.value = null;
     },
   };
   currentProject.value = project;
   void startProjectWatch(project, () => reloadScripts()); // share the folder with the Audio Studio and other apps: the lock, outside changes, pending moves (ADR 0341)
   engine.start();
-  // Debug and end-to-end test hooks.
-  Object.assign(window, { engine, orbit, overlayHandles: () => viewport(engine.world).overlayHandles(), nodeRect });
   if (project.mainScene) await tabs.open(project.mainScene);
   const sceneFailed = project.mainScene !== null && openScene.peek()?.path !== project.mainScene; // the tab put why in the status line
   preloadCodeEditor(project); // so the first file opens without the wait
@@ -212,13 +181,9 @@ export function closeScenes(scenes: readonly OpenScene[]): Promise<number> {
 /** Close the project and go back to the start screen. */
 export async function closeProject(): Promise<void> {
   if (!currentProject.value || !(await confirmDiscard())) return;
-  void play.stop({ discardQueued: true });
-  await tabs.closeAll();
-  session?.dispose();
-  session = null;
-  closeAllScripts();
-  resetAssetBrowser();
+  await endWorld();
   currentProject.value = null;
+  scripting.stop();
   void stopProjectWatch();
   unloadThirdPartyPlugins();
   const scripts = await replaceScripts(new Map(), new Map());
@@ -259,33 +224,12 @@ export function togglePlaying(): void {
   play.toggle();
 }
 
-/** Stops watching the current project's scripts folder. */
-let stopWatchingScripts: (() => void) | null = null;
-
-/**
- * For a project folder (ADR 0030): write the `tsconfig.json` and engine declarations external
- * editors need, and watch `scripts/` to reload scripts edited outside the editor.
- */
-async function setUpScripting(project: EditorProject): Promise<void> {
-  stopWatchingScripts?.();
-  stopWatchingScripts = null;
-  const fs = project.fileSystem, root = project.root;
-  if (!fs || !root || !project.canSave) return;
-  try {
-    const { default: declarations } = await import("virtual:myco-types");
-    await writeScriptingFiles(fs, root, declarations);
-  } catch (err) {
-    console.warn(`[editor] couldn't write the project's tsconfig.json and engine types: ${message(err)}`);
-  }
-  if (currentProject.value !== project) return;
-  try {
-    const stop = await watchScripts(fs, root, () => void reloadScripts({ outside: true }));
-    if (currentProject.value === project) stopWatchingScripts = stop;
-    else stop?.();
-  } catch (err) {
-    console.warn(`[editor] can't watch scripts/ for changes: ${message(err)}`);
-  }
-}
+// The open project folder's tsconfig.json, engine declarations and scripts watch (ADR 0030).
+const scripting = createProjectScripting({
+  current: () => currentProject.peek(),
+  reload: () => void reloadScripts({ outside: true }),
+  declarations: () => import("virtual:myco-types").then((m) => m.default),
+});
 
 /**
  * Reload the project's scripts from disk (ADR 0030): compile and load them again, unregister

@@ -47,6 +47,8 @@ function fakeTarget(opts: { seeds?: boolean } = {}) {
     setGlobal: (n, value) => log.push(`global ${n}=${value}`),
     busVolume: (b, value, s) => log.push(`bus ${b}=${value}/${s}`),
     snapshot: (n, s) => log.push(`snapshot ${n}/${s}`),
+    startSnapshot: (n, s) => log.push(`start ${n}/${s}`),
+    stopSnapshot: (n, s) => log.push(`stop ${n}/${s}`),
     clearSnapshot: (s) => log.push(`clear/${s}`),
     masterVolume(value) {
       if (value !== undefined) { master = value; log.push(`master ${value}`); }
@@ -298,6 +300,36 @@ describe("TakeReplay (ADR 0348)", () => {
     const b = setup([], { ...META, seeded: false });
     b.replay.play();
     expect(b.log).not.toContain("seed 9");
+  });
+
+  it("stops only the named snapshot a handle stopped, and starts a handle's beside the others", () => {
+    // `Audio.snapshot("Cave").start()` and `Audio.snapshot("Pause").start(0.5)`, then `Audio.snapshot("Cave").stop()`:
+    // value 2 is a handle's start, seconds -1 "its own fade"; a named STOP is that snapshot's alone.
+    const { replay, at, log } = setup([
+      req({ kind: "mix", t: 0.1, op: "snapshotStart", target: "Cave", value: 2, seconds: -1 }),
+      req({ kind: "mix", t: 0.2, op: "snapshotStart", target: "Pause", value: 2, seconds: 0.5 }),
+      req({ kind: "mix", t: 0.3, op: "snapshotStop", target: "Cave", value: 0, seconds: -1 }),
+      req({ kind: "mix", t: 0.4, op: "snapshotStop", target: "", value: 0, seconds: 0.25 }),
+    ]);
+    replay.play();
+    log.length = 0;
+    at(0.35);
+    expect(log).toEqual(["start Cave/undefined", "start Pause/0.5", "stop Cave/undefined"]);
+    at(0.5);
+    expect(log.at(-1)).toBe("clear/0.25"); // `Audio.clearSnapshot` stops them all
+  });
+
+  it("puts back every snapshot on at a seek, without the ones stopped before it", () => {
+    const { replay, log } = setup([
+      req({ kind: "mix", t: 0.1, op: "snapshotStart", target: "Cave", value: 2, seconds: -1 }),
+      req({ kind: "mix", t: 0.2, op: "snapshotStart", target: "Pause", value: 2, seconds: 0 }),
+      req({ kind: "mix", t: 0.3, op: "snapshotStart", target: "Boss", value: 2, seconds: 0 }),
+      req({ kind: "mix", t: 0.4, op: "snapshotStop", target: "Cave", value: 0, seconds: -1 }),
+    ]);
+    replay.play();
+    log.length = 0;
+    replay.seek(1);
+    expect(log.filter((l) => /^(snapshot|start|stop|clear)/.test(l))).toEqual(["snapshot Pause/0", "start Boss/0"]);
   });
 
   it("puts the mix back when it closes", () => {

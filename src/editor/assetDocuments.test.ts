@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { deleteAssets } from "./assetDelete";
-import { focusedAssetDocument, openAssetDocument, type AssetDocument } from "./assetDocuments";
+import { computed, effect } from "@preact/signals";
+import { focusedAssetDocument, openAssetDocument, readAsset, type AssetDocument } from "./assetDocuments";
 import { moveAssets } from "./assetOps";
 import type { StorageBackend } from "../engine/platform/Storage";
 import { editorPlatform } from "./projectPlace";
@@ -78,6 +79,20 @@ describe("asset documents (ADR 0133)", () => {
     expect(open()).toBe(doc);
     expect(open("things/b.thing.json").problems.value).toEqual([{ message: "n isn't a number" }]);
     expect(() => openAssetDocument(project, PATH, "nope")).toThrow(/nope/);
+  });
+
+  it("moves a reader of the file to its document when one opens, so the first edit shows before the write lands", async () => {
+    const current = computed(() => readAsset<Thing>(project, PATH, "thing").value);
+    const seen: Thing[] = [];
+    const stop = effect(() => void seen.push(current.value));
+    expect(current.value).toEqual({ n: 1 });
+    const doc = open();
+    doc.edit({ n: 2 });
+    expect(onDisk(PATH)).toBe('{ "n": 1 }'); // not written yet: the reader follows the document
+    expect(current.value).toEqual({ n: 2 });
+    expect(seen.at(-1)).toEqual({ n: 2 });
+    await doc.flush();
+    stop();
   });
 
   it("writes an edit and bumps docVersion", async () => {

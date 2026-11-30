@@ -51,6 +51,7 @@ import type { UIViewportQueries } from "../../ui/draw/contract";
 import { BabylonProbes } from "./probes";
 import { ViewVisibility } from "./viewVisibility";
 import { BabylonRenderTextures } from "./renderTextures";
+import { authoredTextureSize } from "./authoredTextureSize";
 import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { Graphics } from "../Graphics";
 import { planFrame, type PlannedView } from "../framePlan";
@@ -60,8 +61,6 @@ import { BabylonFrame, type CameraView } from "./frameGraph";
 import { BabylonLighting } from "./lighting";
 import { BabylonLights2D } from "./lights2D";
 import { LIGHTS_2D_QUALITY } from "../../core/graphics";
-import { authoredSize } from "../../scene/importSettings";
-import { Assets } from "../../scene/Assets";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMaterials2D } from "./materials2D";
 import { eagerFeature, type BabylonFeatureHost, type FeatureSyncContext } from "./feature";
@@ -78,6 +77,7 @@ import { PipelineReadiness } from "./pipelineReadiness";
 import type { WarmContent } from "../../scene/warmUp";
 import { BabylonCameras } from "./cameraRig";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
+import { onceWarner } from "../../core/onceWarnings";
 
 /** How many shader effects `engine` has compiled and holds (Babylon keeps them by key). */
 function compiledEffects(engine: AbstractEngine): number {
@@ -109,7 +109,7 @@ export class BabylonRenderer {
   private readonly materials: BabylonMaterialLibrary;
   /** 2D materials (ADR 0418): sprites', quad batches' and 2D particles' materials, lit by the 2D lighting rig or not. */
   private readonly materials2D: BabylonMaterials2D;
-  private readonly warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   /** Time and drawing-buffer size, read by every graph material. */
   private readonly graphShared: GraphShared = { time: 0, resolution: [1, 1] }; // `mainLight` is the lighting's, set once it exists
   /** Warm-up, re-warms, the variant report and the held first frames (ADR 0080, 0120, 0240); null for a thumbnail renderer, which never draws through `render`. */
@@ -377,9 +377,7 @@ export class BabylonRenderer {
   /** A loaded texture asset's authored size in pixels (ADR 0119), or null while it isn't loaded. */
   textureSize(path: string): readonly [number, number] | null {
     const t = this.materials.loadedTexture(path);
-    if (!t) return null;
-    const base = t.getBaseSize();
-    return authoredSize(Assets.importSettings(path), base.width, base.height);
+    return t ? authoredTextureSize(path, t) : null;
   }
 
   /** Load textures ahead of time so sprites don't pop in. */
@@ -664,12 +662,6 @@ export class BabylonRenderer {
     };
     this.features.diagnose(out, features);
     return out;
-  }
-
-  private warnOnce(key: string, message: string): void {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    console.warn(`[myco] ${message}`);
   }
 }
 

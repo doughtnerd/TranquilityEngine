@@ -398,11 +398,15 @@ function dropAll(write: boolean): void {
   for (const doc of documents.values()) doc.drop(write);
   documents = new Map();
   documentsProject = null;
-  documentsDropped.value++;
+  documentsChanged.value++;
 }
 
-/** Bumped when documents are dropped or deleted, so `focusedAssetDocument` lets go of them. */
-const documentsDropped = signal(0);
+/**
+ * Bumped when a document opens, is dropped or is deleted: `readAsset` of a file with no document tracks it, so a reader
+ * follows the document from the moment it opens (its first edit shows at once, not once its write lands), and
+ * `focusedAssetDocument` takes up or lets go of documents.
+ */
+const documentsChanged = signal(0);
 
 /**
  * The asset document whose editor holds the editor focus (focus or the last press, in any editor
@@ -412,7 +416,7 @@ const documentsDropped = signal(0);
  * Clicks in the History panel and the menu bar keep it (KEEPS_HISTORY_FOCUS).
  */
 export const focusedAssetDocument: ReadonlySignal<AssetDocument<unknown> | null> = computed(() => {
-  documentsDropped.value;
+  documentsChanged.value;
   const host = editorFocus.value?.closest("[data-asset-document]");
   return (host && documents.get(host.getAttribute("data-asset-document") ?? "")) || null;
 });
@@ -454,11 +458,14 @@ function formatOf<T>(kindId: string): AssetFormat<T> {
 /**
  * The current value of the asset file at `path` (ADR 0233): its open document's value, edits not yet written
  * included, else what the file holds now, read with its kind's format (`kindId`, default the kind of `path`).
- * Reading an open document's value tracks it. Throws when the kind has no format.
+ * Reading an open document's value tracks it; reading a file with none tracks documents opening, so a reader moves to
+ * the document as soon as one opens and sees its edits at once (it needn't wait for a write to bump `docVersion`).
+ * Throws when the kind has no format.
  */
 export function readAsset<T>(project: EditorProject, path: string, kindId: string = assetKind(path)): AssetRead<T> {
   const doc = documentsProject === project ? (documents.get(path) as Document<T> | undefined) : undefined;
   if (doc) return { value: doc.value.value, problems: doc.problems.value };
+  void documentsChanged.value;
   return parseWith(formatOf<T>(kindId), project.assets.get(path), path);
 }
 
@@ -478,6 +485,7 @@ export function openAssetDocument<T>(project: EditorProject, path: string, kindI
   if (!doc) {
     doc = new Document<T>(project, path, format);
     documents.set(path, doc as Document<unknown>);
+    documentsChanged.value++; // readers of the file (`readAsset`) move to the document now
   }
   return doc;
 }
@@ -519,7 +527,7 @@ export function assetDocumentsDeleted(paths: readonly string[]): Promise<void> {
     doc.drop(false);
     documents.delete(path);
   }
-  documentsDropped.value++;
+  documentsChanged.value++;
   return project ? deleteAssetHistories(project, paths) : Promise.resolve(); // saved histories too, open or not
 }
 

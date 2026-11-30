@@ -3,7 +3,7 @@
 // and AAC (`.m4a`, `.mp4`, `.aac`) only when the project sets `audio.codecs.aac`, which makes the worker load the
 // larger AAC build of the decoder. With the setting off an AAC asset is refused before it is fetched; a file the
 // decoder can't open at all fails with a warning naming its format and the supported list. Each warns once per asset
-// (`WarnOnce`), however many times it is played or reloaded. The Babylon fallback is not involved: the browser
+// (a `WarnOnce`, `engine/core/onceWarnings.ts`), however many times it is played or reloaded. The Babylon fallback is not involved: the browser
 // decodes there.
 
 /** The decoder ABI's error codes for a file it can't read (`ERR_FORMAT`, `ERR_CODEC` in audio-decode's lib.rs). */
@@ -45,17 +45,4 @@ export function unsupportedFormat(path: string, aac: boolean, code: number | und
   const ext = extensionOf(path);
   const format = ext ? `.${ext}` : "a file without an extension";
   return `audio: "${path}" can't be decoded: its format (${format}) isn't one the audio core reads. Supported: ${supportedFormats(aac)}. (${detail})`;
-}
-
-/** @internal Warns at most once per key. */
-export type WarnOnce = (key: string, message: string) => void;
-
-/** @internal A `WarnOnce` over `warn` with its own set of keys. */
-export function createWarnOnce(warn: (message: string) => void = (m) => console.warn(m)): WarnOnce {
-  const warned = new Set<string>();
-  return (key, message) => {
-    if (warned.has(key)) return;
-    warned.add(key);
-    warn(message);
-  };
 }

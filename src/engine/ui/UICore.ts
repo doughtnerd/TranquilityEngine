@@ -35,6 +35,7 @@ import { UILaidOut } from "./coreResults";
 import { UIHitTester } from "./coreHitTest";
 import { UIEditableText } from "./coreEditing";
 import { UIPointerRouter } from "./corePointer";
+import { onceWarner } from "../core/onceWarnings";
 
 export { canvasScale, uiLength } from "./layout";
 
@@ -48,7 +49,7 @@ export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanva
   private readonly passive: boolean;
   /** In `relayout` (a mid-frame layout read): layout only. */
   private relayingOut = false;
-  private readonly warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   private world: World | null = null;
   private width = 0;
   private height = 0;
@@ -287,11 +288,5 @@ export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanva
     const entry = this.entries.entries.get(c);
     if (!entry || !this.tree) return null;
     return this.hits.cornersOf(entry);
-  }
-
-  private warnOnce(key: string, message: string): void {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    console.warn(`[myco] ${message}`);
   }
 }

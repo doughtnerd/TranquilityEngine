@@ -23,6 +23,7 @@ import { BUILTIN_MESHES, builtinMeshData, type BuiltinMesh } from "./builtinMesh
 import { Mat4 } from "../core/math";
 import { splitSpriteRef, type ImportSettings } from "./importSettings";
 import type { ModelLods } from "./lod/types";
+import { onceWarner } from "../core/onceWarnings";
 
 /** @internal True for a model file the engine imports. */
 export const isModelPath = (path: string): boolean => MODEL_EXTENSIONS.test(splitSpriteRef(path).path);
@@ -276,13 +277,11 @@ interface CacheEntry {
 }
 
 const cache = new Map<string, CacheEntry>();
-const warned = new Set<string>();
+const warnings = onceWarner({ prefix: "[myco] " });
 const builtins = new Map<BuiltinMesh, ModelData>();
 
 function warnOnce(message: string): void {
-  if (warned.has(message)) return;
-  warned.add(message);
-  console.warn(`[myco] ${message}`);
+  warnings(message, message);
 }
 
 /** @internal What reads model files into model data (ADR 0504): the model import pipeline, `engine/models/`. */
