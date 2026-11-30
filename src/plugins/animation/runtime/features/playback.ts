@@ -122,6 +122,11 @@ export function stop(animator: Animator, options: AnimatorStopOptions): void {
   const rt = animatorRuntime(animator);
   if (!rt) return;
   if (options.slot !== undefined || animator.graph) {
+    if (options.slot === undefined && options.layer !== undefined) {
+      // Layers name the implicit graph's plays; read as "everything" here, it would stop every slot.
+      warnOnce(`stoplayer:${animator.node.name}`, `[myco] ${animator.node.name}: Animator has a graph, so stop({ layer }) names nothing to stop (graph one-shots stop by { slot }); ignored.`);
+      return;
+    }
     queueSlotStop(animator, options.slot ?? null, Math.max(0, finite(options.fade, 0)));
     return;
   }

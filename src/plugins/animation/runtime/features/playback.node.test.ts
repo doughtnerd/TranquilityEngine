@@ -173,6 +173,24 @@ describe("Skeleton and Animator", () => {
     destroyAll();
   });
 
+  it("a play asked for while the Animator is disabled wins over defaultClip when it is enabled again", async () => {
+    const { node, anim } = await hero({ defaultClip: RUN });
+    await settle(anim);
+    anim.enabled = false;
+    const walk = anim.play(WALK); // waits for the next instance
+    let result: AnimationPlayResult | null = null;
+    void walk.then((r) => (result = r));
+    anim.enabled = true;
+    await vi.waitFor(() => expect(instanceForSkeleton(world, node)).not.toBe(0));
+    await settle(anim);
+    steps(3);
+    await tick();
+    expect(anim.state().name).toBe(WALK);
+    expect(anim.onFinished).toBe(walk);
+    expect(result).toBeNull(); // still playing: defaultClip didn't interrupt it
+    destroyAll();
+  });
+
   it("crossfades: matches anim-offline, and the replaced play resolves interrupted", async () => {
     const { node, anim } = await hero();
     const walk = anim.play(WALK);

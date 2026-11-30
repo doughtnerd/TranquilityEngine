@@ -9,8 +9,7 @@
 //   screen (no `targetTexture`) is disabled, so it becomes `Camera.main` (a hard cut, as Unity's Timeline cuts between
 //   cameras without Cinemachine). Render-texture cameras are left alone.
 // - `slotPlay`: the target's `Animator` plays `payload.clip` (required) with `slot`, `fade`, `section`, `speed` and
-//   `layer` from the payload (`Animator.play`). Slot plays are T32's: until it lands, a key with a `slot` gets one warning
-//   and doesn't play; without `slot` the clip plays on the implicit graph's layer.
+//   `layer` from the payload (`Animator.play`): in the graph slot `slot`, or without one on the implicit graph's layer.
 //
 // A missing target or component gives one warning per clip, action and target.
 import type { ControlAction } from "../../../../../engine/animation/tracks";
@@ -63,8 +62,6 @@ const cameraCut: AnimationControlHandler = (c) => {
   cam.enabled = true;
 };
 
-const slotWarned = new Set<string>();
-
 const slotPlay: AnimationControlHandler = (c) => {
   const n = targetNode(c);
   if (!n) return;
@@ -78,15 +75,7 @@ const slotPlay: AnimationControlHandler = (c) => {
   if (typeof o.section === "string") play.section = o.section;
   if (typeof o.speed === "number") play.speed = o.speed;
   if (typeof o.layer === "number" || typeof o.layer === "string") play.layer = o.layer;
-  try {
-    void anim.play(o.clip, play);
-  } catch (err) {
-    // Slot plays throw until T32 builds them (`notBuilt`).
-    const key = `${c.clip}\u0000${String(o.slot)}`;
-    if (slotWarned.has(key)) return;
-    slotWarned.add(key);
-    console.warn(`[myco] ${n.name}: the "slotPlay" key of "${c.clip}" can't play yet (${(err as Error).message}); skipped.`);
-  }
+  void anim.play(o.clip, play);
 };
 
 const HANDLERS: Readonly<Record<ControlAction, AnimationControlHandler>> = { particlePlay, particleStop, cameraCut, slotPlay };
