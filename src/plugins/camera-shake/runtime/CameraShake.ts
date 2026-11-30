@@ -8,14 +8,13 @@ import { Component } from "../../../engine/core/Component";
 import { Vector3 } from "../../../engine/core/math";
 import { component, field } from "../../../engine/core/registry";
 import { CAMERA_NOISE_PRESETS, IMPULSE_SHAPES, SHAKE_IMPULSE_PRESETS, type CameraNoisePreset, type ShakeImpulsePreset } from "./presets";
+import { startedThisFrame, type ShakeStart } from "./signal";
 
-/** A shake on one camera from `shake()`: no position, no falloff. @internal */
-export interface LocalShake {
+/** A shake on one camera from `shake()`: no position, no falloff. It starts on both clocks, as an impulse does. @internal */
+export interface LocalShake extends ShakeStart {
   readonly preset: ShakeImpulsePreset;
   readonly strength: number;
   readonly duration: number;
-  /** When it started, on the clock the camera's `timeMode` names. */
-  readonly start: number;
 }
 
 @component("engine.CameraShake")
@@ -64,7 +63,6 @@ export class CameraShake extends Component {
    */
   shake(preset: ShakeImpulsePreset = "bump", strength = 1, duration?: number): void {
     if (!SHAKE_IMPULSE_PRESETS.includes(preset)) throw new Error(`CameraShake.shake: unknown preset "${preset}" (${SHAKE_IMPULSE_PRESETS.join(", ")}).`);
-    const t = this._world.time;
-    this._local.push({ preset, strength, duration: duration ?? IMPULSE_SHAPES[preset].duration, start: this.timeMode === "unscaled" ? t.realtimeSinceStartup : t.time });
+    this._local.push({ preset, strength, duration: duration ?? IMPULSE_SHAPES[preset].duration, ...startedThisFrame(this._world.time) });
   }
 }

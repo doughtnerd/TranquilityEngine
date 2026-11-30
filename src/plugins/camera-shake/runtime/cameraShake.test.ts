@@ -154,6 +154,22 @@ describe("camera shake (ADR 0436)", () => {
     expect(unscaled.offsetPosition.x).not.toBe(u0);
   });
 
+  it("keeps a shake() running when the camera's timeMode changes, whatever the clocks' gap", async () => {
+    const engine = await headless();
+    const { shake } = camera();
+    // A three-second pause: the real clock is now three seconds ahead of the scaled one.
+    Time.timeScale = 0;
+    for (let i = 0; i < 30; i++) engine.step(0.1);
+    Time.timeScale = 1;
+    engine.step(0.1);
+    shake.shake("rumble", 2); // two seconds
+    engine.step(0.1);
+    expect(size(shake)).toBeGreaterThan(0);
+    shake.timeMode = "unscaled";
+    engine.step(0.1);
+    expect(size(shake)).toBeGreaterThan(0);
+  });
+
   it("gives orthographic cameras only movement across the screen and roll", async () => {
     const engine = await headless();
     const shake = camera("orthographic", { noise: "shake6D" }).shake;
@@ -206,5 +222,32 @@ describe("camera shake (ADR 0436)", () => {
       felt = size(cam) > 0;
     }
     expect(felt).toBe(true);
+  });
+
+  it("with minImpactSpeed 0, still scales a collision's force with the impact speed", async () => {
+    const engine = await headless({ physics: "3d" });
+    const floor = GameObject.create("floor");
+    floor.transform!.position.y = -1;
+    floor.addBehavior(BoxCollider).size.set(40, 1, 40);
+    // Two crates resting at y 0 once landed, dropped from 0.05 (about 1 unit/s at impact) and 0.5 (about 3 units/s),
+    // each heard by its own camera on its own channel.
+    const drop = (x: number, height: number, channel: string): CameraShake => {
+      const crate = GameObject.create(`crate-${channel}`);
+      crate.transform!.position.set(x, height, 0);
+      crate.addBehavior(RigidBody);
+      crate.addBehavior(BoxCollider);
+      crate.addBehavior(ShakeImpulseSource, { trigger: "collision", minImpactSpeed: 0, preset: "bump", channel });
+      return camera("perspective", { channels: [channel] }).shake;
+    };
+    const soft = drop(-10, 0.05, "soft");
+    const hard = drop(10, 0.5, "hard");
+    let softPeak = 0, hardPeak = 0;
+    for (let i = 0; i < 90; i++) {
+      engine.step(1 / 60);
+      softPeak = Math.max(softPeak, size(soft));
+      hardPeak = Math.max(hardPeak, size(hard));
+    }
+    expect(softPeak).toBeGreaterThan(0);
+    expect(hardPeak).toBeGreaterThan(softPeak * 1.5);
   });
 });
