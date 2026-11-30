@@ -87,8 +87,16 @@ naming what it was waiting on. A World without a renderer is ready at the swap.
 **The view is handed over at readiness, not at creation.**
 - `LobbyClient.startMatch` creates the match client World with a hidden surface the size of the main view (new
   internal `Engine._prepareView(name)`; the view allocator keeps it hidden and draws it each frame).
-- The World's scene loads, warms, captures and holds while hidden. Readiness only counts frames that were drawn, and
-  this World draws them, so it gets ready while hidden.
+- **What runs while it loads hidden:**
+  - **Before the swap:** the World steps normally. It holds only its connection and the lobby's systems, so stepping
+    is cheap, and it has to step to receive `ArenaChosen` and start the load. Its frames draw only the warm-up's
+    hidden batches (the scene's content doesn't exist in the World before the swap).
+  - **From the swap until ready:** the World is **held**. Its systems, scripts and physics don't step, so the arena's
+    `onStart`, sounds and music don't begin, and its audio output is muted. The renderer draws it without stepping,
+    the way a paused World is redrawn (`World.redraw`), for the probe captures and the frame phase. Network messages
+    wait in its transport.
+  - At readiness the hold is released and the World is handed the view in the same frame. The game starts there.
+- Readiness only counts frames that were drawn, and this World draws them, so it gets ready while hidden.
 - `takeScreen` runs on `whenReady()`, and `_handView` reuses the hidden surface.
 - While loading, the paused menu World isn't paused. It keeps drawing (its pipelines are already warm) and shows the
   lobby client's state, which gains `matchLoading: LoadProgress | null`.
@@ -162,8 +170,9 @@ today.
 - Progress counts the phases that take the time, not just textures.
 
 **Negative / costs**
-- Two rendering Worlds draw at once while a match loads (the menu and the hidden match World). This costs GPU time
-  during loading, never during play.
+- Two Worlds draw at once while a match loads: the menu, and the hidden match World's warm-up batches, captures and
+  readiness frames. The match World runs no game logic or audio meanwhile. This costs GPU time during loading, never
+  during play.
 - A match starts later by its load time. Before, that time was spent stuttering in play.
 - The warm files grow with content that playtests reach. A scene's file holds only what wasn't otherwise warmed, but
   is never pruned except of missing assets or by the clear command.
@@ -182,6 +191,8 @@ Nothing. The preload suggestion in the editor's message log stays for content th
   report only the phase and an indeterminate bar.
 - **Scene changes inside a World** already warm before the swap while the old scene draws. Should they wait for the
   lighting phase too before swapping, or swap and capture probes after as now?
+- **The menu while it waits:** redraw only its UI over its last scene picture instead of drawing its 3D scene, to
+  halve the GPU cost of loading. That needs a renderer mode that doesn't exist yet.
 - **Exported builds:** record in development exports too (writing the file needs a project folder), or only in the editor?
 - **Prune by use:** remember when each item was last needed and drop items unused for N playtests.
 
