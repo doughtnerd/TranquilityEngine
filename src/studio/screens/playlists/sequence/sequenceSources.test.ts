@@ -7,7 +7,7 @@ import { currentProject } from "../../../../editor/state";
 import { ROOT, useCoreAssetKinds } from "../../../../editor/testing";
 import type { SampleLoop } from "../../../../engine/audio/sample/types";
 import { sampleSession } from "../../samples/sampleSession";
-import type { Clip } from "./sequenceModel";
+import type { Clip } from "../../../../engine/audio/playlist/types";
 import { projectSampleTempo, projectSources } from "./sequenceSources";
 
 useCoreAssetKinds();
@@ -36,7 +36,7 @@ describe("the Sequence view's sample sources (ADR 0342)", () => {
     expect(before.loops).toEqual([]);
     const e = session.edits.peek();
     const loop: SampleLoop = { id: "l1", start: 0.6, end: 1.2, direction: "forward", crossfadeMs: 0, count: 0, active: "always", exit: "finish", exitFadeMs: 40, reentry: "ignore", file: null };
-    session.commit({ next: { ...e, trim: [0.5, 1.5], loops: [loop], tempo: { bpm: 96, meter: "4/4", map: [], source: "user" } as typeof e.tempo }, label: "Trim" });
+    session.commit({ next: { ...e, trim: [0.5, 1.5], loops: [loop], tempo: { bpm: 96, meter: "4/4", map: [], source: "set" } }, label: "Trim" });
     expect(fs.files.has(joinPath(ROOT, `${HORN}.meta.json`))).toBe(false); // the sidecar's write is still to come
     const after = projectSources()(clip(HORN))!;
     expect(after.start).toBe(0.5);
