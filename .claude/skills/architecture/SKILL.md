@@ -113,7 +113,7 @@ When the user asks for an architecture round:
    they don't load from a worktree whose node_modules is a symlink). Slow e2e (`@slow`: exports, thumbnails, long
    play sessions) likewise run once, at that point, and only when the round can affect them. Frame-time tripwires (`ui-css` "frame time") are wall-clock checks: under parallel load they swing
    several-fold, so judge a failure by rerunning it alone (`--workers 1`), and judge a suspected regression by
-   counting work per frame headless at both commits (ADR 0522), not by e2e timings. Then a PR to master, merge, sync the working branch, and **republish the dependency map** with the
+   counting work per frame headless at both commits (ADR 0522), not by e2e timings. Then a PR to master (`gh api -X POST repos/{owner}/{repo}/pulls` with the title and body in files, `-F body=@file`; merge with `gh api -X PUT .../pulls/{n}/merge -f sha=<head>`; if master moved meanwhile, merge it in, renumber any colliding ADRs, recheck), merge, sync the working branch, and **republish the dependency map** with the
    new graph (`npm run deps -- graph`), adding any new contracts to `CONTRACTS`.
 6. Keep going between batches and waves without asking; report at the end with the metrics deltas.
 
