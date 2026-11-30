@@ -154,6 +154,32 @@ today.
 
 **Clearing:** a "Clear recorded warm-up" command in the scene's context menu deletes the file.
 
+### As built (§1)
+
+- **Where readiness lives.** `PipelineReadiness.ready` (`render/babylon/pipelineReadiness.ts`) runs the phases after the
+  swap; the deadlines are `render/phaseRun.ts` (`PhaseRun`), shared with the scene loader. `SceneManager.load` sets the
+  World's `readiness` and `activationReadiness` hooks the first time a World with a surface loads. They ask the World's
+  surface when they run (`RenderSurface.loadReadiness`, `activationReadiness`), since a view can move to another World
+  between loads. A surface without them (a test surface, a renderer that failed to start) is ready at once.
+- **The deadlines cover every phase,** the assets and shaders phases before the swap too: a model or texture that stops
+  loading for 5 s is left to finish unwatched and the scene swaps in without it.
+- **The shaders phase can go on after the swap.** A warm-up started while no frames are drawn (a game's first scene)
+  resolves at once, so readiness first waits for the warm-up to drain, still as the shaders phase.
+- **Lighting units:** each live probe's capture, each capture's diffuse light readback in flight, the environment map
+  (as `BabylonLighting.settled()` sees it: the scene's environment is the map), and the render features settling (the
+  sky's bake, which already waits for its spherical polynomial). The phase also waits for the warm-up of the probes'
+  material copies, and for one drawn frame, so it sees the new scene's probes.
+- **A clean frame** made no effect that wasn't cached, made no WebGPU pipeline blocking (`device.createRenderPipeline`,
+  counted by `AsyncPipelines`), skipped no shown draw and wasn't held, and left no effect or pipeline compiling, with the
+  warm-up idle and the content loaded.
+- **Activation readiness** warms the World's enabled MeshRenderers and ParticleSystems that no warm-up drew yet
+  (`render/liveWarmContent.ts`; world UI isn't included), then waits for the shaders and frame phases, not lighting.
+- **ADR 0120's hold** ends when a load or activation becomes ready while the World's surface is hidden. A shown World's
+  hold is unchanged.
+- **Not verified headless:** the WebGPU parts (asynchronous pipeline units, blocking-creation counts, the probes'
+  asynchronous readbacks) and the first-frame hold's end behind the screen. The tests drive `PipelineReadiness` on
+  NullEngine and the scene loader with a stand-in surface.
+
 ## Alternatives considered
 
 - **Compile everything once on first launch after install (Unreal's bundled PSO cache).** WebGPU can't save

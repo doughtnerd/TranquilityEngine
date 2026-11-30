@@ -17,7 +17,7 @@ import type { World, WorldKind } from "../../core/World";
 import { CanvasCssSize } from "../canvasCssSize";
 import { fitCanvas } from "../canvasFit";
 import { ViewportHandle, type EditorViewport } from "../editorViewport";
-import { appliedPixelRatio, noRenderDiagnostics, type PixelGrid, type RenderDiagnostics, type RenderSurface } from "../RenderSurface";
+import { appliedPixelRatio, noRenderDiagnostics, type PixelGrid, type ReadinessReport, type RenderDiagnostics, type RenderSurface } from "../RenderSurface";
 import { GAME_POLICY, previewInset, type RenderPolicy, type RenderPolicyPort } from "../renderPolicy";
 import type { BabylonRenderer } from "./BabylonRenderer";
 
@@ -186,11 +186,22 @@ export class BabylonSurface implements RenderSurface {
     this.canvas.remove();
   }
 
-  async warmUp(set: WarmContent): Promise<void> {
+  async warmUp(set: WarmContent, onProgress?: (done: number, total: number) => void): Promise<void> {
     // Wait for the renderer to start; if it couldn't (the error is logged) or the surface was disposed,
     // there is nothing to warm, and the scene load carries on rather than waiting forever.
     await this.started;
-    await this.renderer?.warmUp(set);
+    await this.renderer?.warmUp(set, onProgress);
+  }
+
+  async loadReadiness(world: World, report: ReadinessReport, deadlineAt: number): Promise<void> {
+    // A renderer that couldn't start (logged), or a disposed surface, can't tell: ready now.
+    await this.started;
+    await this.renderer?.loadReadiness(world, report, deadlineAt);
+  }
+
+  async activationReadiness(world: World, deadlineAt: number): Promise<void> {
+    await this.started;
+    await this.renderer?.activationReadiness(world, deadlineAt);
   }
 
   _setVariantReport(on: boolean): void {

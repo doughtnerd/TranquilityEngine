@@ -9,6 +9,7 @@ import { Assets } from "./Assets";
 import { resolveScene } from "./resolvedScene";
 import { normalizeAssetPath } from "./assetPath";
 import { isPrefabPath } from "./scenePath";
+import type { LoadPhase } from "../core/loadProgress";
 export { scriptAssetRefs } from "./scriptAssetRefs";
 
 /** One mesh to warm: what a MeshRenderer with this data draws, in every pass the frame puts it in. */
@@ -41,6 +42,11 @@ export interface WarmSet {
   effects: WarmEffect[];
   /** Whether it has a world-space UI canvas (ADR 0076), drawn as a plane in the scene with the GUI's own material. */
   worldUI: boolean;
+  /**
+   * ADR 0547: milliseconds each load phase took in the last playtest (the scene's recorded warm file). When present,
+   * these times are the phases' progress weights.
+   */
+  phases?: Partial<Record<LoadPhase, number>>;
 }
 
 /** What a render surface draws to warm a set up (`RenderSurface.warmUp`). */

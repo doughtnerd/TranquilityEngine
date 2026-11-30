@@ -135,22 +135,48 @@ export interface WarmDeps {
   effectMs?(): number;
 }
 
-/** @internal A running total of the time `engine` spends in `createEffect` (shader preprocessing runs there). */
-export function effectClock(engine: AbstractEngine): { ms(): number; dispose(): void } {
+/** @internal What `effectClock` measures of `createEffect`. */
+export interface EffectClock {
+  /** Milliseconds spent in `createEffect` so far (shader preprocessing runs there). */
+  ms(): number;
+  /** Effects made so far that weren't Babylon's cached ones: each is a shader compile (ADR 0547's frame phase). */
+  created(): number;
+  /** Effects made that are still compiling (neither ready, failed nor disposed). */
+  compiling(): number;
+  dispose(): void;
+}
+
+/** @internal A running total of the time `engine` spends in `createEffect`, and of the effects it made (`EffectClock`). */
+export function effectClock(engine: AbstractEngine): EffectClock {
   let total = 0;
+  let created = 0;
+  const seen = new WeakSet<object>();
+  const pending = new Set<Effect>();
   const create = engine.createEffect;
   engine.createEffect = ((...args: Parameters<AbstractEngine["createEffect"]>) => {
     const t = performance.now();
+    let effect: Effect | undefined;
     try {
-      return create.apply(engine, args);
+      return (effect = create.apply(engine, args));
     } finally {
       total += performance.now() - t;
+      if (effect && !seen.has(effect)) {
+        seen.add(effect);
+        created++;
+        if (!effect.isReady()) pending.add(effect);
+      }
     }
   }) as AbstractEngine["createEffect"];
   return {
     ms: () => total,
+    created: () => created,
+    compiling: () => {
+      for (const e of pending) if (e.isReady() || e.getCompilationError() || e.isDisposed) pending.delete(e);
+      return pending.size;
+    },
     dispose: () => {
       if (engine.createEffect !== create) engine.createEffect = create;
+      pending.clear();
     },
   };
 }
@@ -169,6 +195,8 @@ interface Batch {
   casters: AbstractMesh[];
   frames: number;
   readyFrames: number;
+  /** Queued items it took (its meshes and parts may be more): units of ADR 0547's shaders phase. */
+  items: number;
   /** `effectMs()` when the batch was built, and how many meshes it was meant to take. */
   effectStart: number;
   size: number;
@@ -187,6 +215,9 @@ export class PipelineWarmer {
   onDrained: (() => void) | null = null;
   /** The next batch's size (`nextBatchSize`). */
   private size: number;
+  /** Items queued so far (each once while queued, `warmKey`) and drawn or given up on (ADR 0547's shaders phase). */
+  private queuedUnits = 0;
+  private doneUnits = 0;
 
   constructor(private readonly deps: WarmDeps) {
     this.size = deps.effectMs ? START_BATCH : this.maxBatch;
@@ -204,6 +235,24 @@ export class PipelineWarmer {
   /** Everything queued so far by key (`warmKey`), to warm again when the passes change (`rewarm`). */
   private readonly history = new Map<string, WarmItem>();
 
+  /** Items queued so far and drawn (or given up on) so far: what the warm-up has had to do and has done. */
+  get units(): { readonly done: number; readonly total: number } {
+    return { done: this.doneUnits, total: this.queuedUnits };
+  }
+
+  /**
+   * Queue the items of `items` no warm-up has drawn yet (by `warmKey`; a blended one still adds its blended variant):
+   * content made after its load warmed, such as what activation's `start()` calls build (ADR 0548).
+   */
+  addUnwarmed(items: readonly WarmItem[]): Promise<void> {
+    return this.add(
+      items.filter((w) => {
+        const had = this.history.get(warmKey(w));
+        return !had || (!isCustom(w) && w.blended && !(had as WarmMesh).blended);
+      }),
+    );
+  }
+
   /** Queue `items` (what's already queued, by `warmKey`, isn't queued twice); resolves when everything queued so far has been drawn. */
   add(items: readonly WarmItem[]): Promise<void> {
     // A blended mesh covers the unblended one (it draws both), not the other way round.
@@ -211,8 +260,10 @@ export class PipelineWarmer {
     for (const w of items) {
       const key = warmKey(w);
       const queued = this.queue.findIndex((q) => warmKey(q) === key);
-      if (queued < 0) this.queue.push(w);
-      else if (covers(w, this.queue[queued]!)) this.queue[queued] = w;
+      if (queued < 0) {
+        this.queue.push(w);
+        this.queuedUnits++;
+      } else if (covers(w, this.queue[queued]!)) this.queue[queued] = w;
       const had = this.history.get(key);
       if (!had || covers(w, had)) this.history.set(key, w);
     }
@@ -262,6 +313,7 @@ export class PipelineWarmer {
     if (b.readyFrames < 2 && b.frames < MAX_FRAMES) return;
     if (this.deps.effectMs) this.size = nextBatchSize(b.size, this.deps.effectMs() - b.effectStart, this.maxBatch, EFFECT_BUDGET_MS);
     this.drop(b);
+    this.doneUnits += b.items;
     this.batch = null;
     if (!this.queue.length) this.drained();
   }
@@ -270,6 +322,7 @@ export class PipelineWarmer {
     if (this.batch) this.drop(this.batch);
     this.batch = null;
     this.queue = [];
+    this.doneUnits = this.queuedUnits;
     this.drained();
   }
 
@@ -310,7 +363,7 @@ export class PipelineWarmer {
   }
 
   private build(camera: Camera): Batch {
-    const b: Batch = { meshes: [], parts: [], clones: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, effectStart: this.deps.effectMs?.() ?? 0, size: this.size };
+    const b: Batch = { meshes: [], parts: [], clones: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, effectStart: this.deps.effectMs?.() ?? 0, size: this.size };
     const forward = camera.getDirection(Vector3.Forward(this.deps.scene.useRightHandedSystem));
     const at = camera.globalPosition.add(forward.scale(Math.max(camera.minZ, 0.01) * 4));
     Matrix.ComposeToRef(new Vector3(WARM_SCALE, WARM_SCALE, WARM_SCALE), Quaternion.Identity(), at, this.matrix);
@@ -326,6 +379,7 @@ export class PipelineWarmer {
         const n = (this.retries.get(w) ?? 0) + 1;
         this.retries.set(w, n);
         if (n < MAX_RETRIES) later.push(w);
+        else this.doneUnits++; // given up on: the variant report names it if it's drawn
       };
       if (isCustom(w)) {
         const parts = w.build(this.matrix.clone(), at.clone(), camera);
@@ -334,6 +388,7 @@ export class PipelineWarmer {
           continue;
         }
         this.retries.delete(w);
+        b.items++;
         for (const m of parts.meshes) this.own(m, "_draw");
         b.parts.push(parts);
         taken += Math.max(1, parts.meshes.length);
@@ -345,6 +400,7 @@ export class PipelineWarmer {
         continue;
       }
       this.retries.delete(w);
+      b.items++;
       const mats = this.deps.materials;
       const base = w.material ? mats.material(w.material) : null;
       // What each model mesh draws with: its slots' materials (ADR 0089), one material or a multi-material.

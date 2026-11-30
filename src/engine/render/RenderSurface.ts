@@ -14,6 +14,10 @@ import type { GameObject } from "../core/GameObject";
 import type { Camera } from "./components";
 import type { EditorViewport } from "./editorViewport";
 import type { PostEffects, ToneMappingName } from "./postEffects";
+import type { LoadPhase } from "../core/loadProgress";
+
+/** @internal How a surface's readiness phases report their units (ADR 0547 §1). */
+export type ReadinessReport = (phase: LoadPhase, done: number, total: number) => void;
 
 /** @internal Particle preview controls (ADR 0057). */
 export interface ParticlePreviewSettings {
@@ -171,8 +175,21 @@ export interface RenderSurface {
    * Draw a warm set's meshes, particle effects and world-space UI once, hidden, in every pass the frame
    * would put them in, so their shader pipelines exist before they're shown (ADR 0080). Resolves once
    * they're drawn, or at once while the surface isn't drawing frames (they're drawn when it starts).
+   * `onProgress` gets the warm-up's units done and in all as they change (ADR 0547's shaders phase).
    */
-  warmUp(set: WarmContent): Promise<void>;
+  warmUp(set: WarmContent, onProgress?: (done: number, total: number) => void): Promise<void>;
+  /**
+   * ADR 0547 §1: after a load's swap, resolves once the World is ready: the warm-up has drained (`shaders`), probes have
+   * captured and the environment and sky have settled (`lighting`), and a frame drew that compiled and skipped nothing
+   * (`frame`). Each phase that makes no progress for 5 s counts as done; it resolves by `deadlineAt` (`Date.now()`
+   * time) whatever happens. Never rejects. Absent: the World is ready at the swap.
+   */
+  loadReadiness?(world: World, report: ReadinessReport, deadlineAt: number): Promise<void>;
+  /**
+   * ADR 0547/0548: after activation's `start()` calls, warm what they made that no warm-up drew yet, and resolve after a
+   * drawn frame that compiled nothing, with the same deadlines. Absent: at once.
+   */
+  activationReadiness?(world: World, deadlineAt: number): Promise<void>;
   /** @internal Editor play mode: log shader variants compiled after loading, naming their prefab (ADR 0080). */
   _setVariantReport?(on: boolean): void;
   /** The renderer's state now, as engine facts (tests, play mode's Stats). */
