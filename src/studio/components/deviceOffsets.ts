@@ -21,14 +21,14 @@ export const DEFAULT_DEVICE = "default";
 
 /** A device's offsets (zero when it has none; bad stored values read as zero). */
 export function offsetsFor(store: unknown, device: string): DeviceOffsets {
-  const entry = store !== null && typeof store === "object" ? (store as Record<string, unknown>)[device] : undefined;
+  const entry = isCalibrated(store, device) ? (store as Record<string, unknown>)[device] : undefined;
   if (!entry || typeof entry !== "object") return NO_OFFSETS;
   const e = entry as Record<string, unknown>;
   return { audio: clampOffset(e.audio), visual: clampOffset(e.visual) };
 }
 
 /** Whether `device` has been calibrated (any offset stored for it). */
-export const isCalibrated = (store: unknown, device: string): boolean => store !== null && typeof store === "object" && device in (store as object);
+export const isCalibrated = (store: unknown, device: string): boolean => store !== null && typeof store === "object" && Object.hasOwn(store, device);
 
 /** The store with `device`'s `kind` offset set (clamped to ±300 ms). */
 export function withOffset(store: unknown, device: string, kind: keyof DeviceOffsets, ms: number): OffsetStore {

@@ -238,6 +238,9 @@ describe("Studio audio runtime host", () => {
     expect(f.calls).toHaveLength(2);
     // Without a loop, a span that ends before it starts is nothing to play.
     expect(host.playClipSpan("a.wav", { from: 1.9, to: 1.1 })).toBeNull();
+    // Nor with a loop too short to cycle (under a millisecond): it plays straight through, and there is no run.
+    expect(host.playClipSpan("a.wav", { from: 1, to: 1, loop: { start: 1, end: 1.0005, count: 0, crossfadeMs: 0 } })).toBeNull();
+    expect(f.calls).toHaveLength(2); // no click started
   });
 
   it("crossfades a seam: the next pass starts a crossfade early, silent, and fades in", async () => {
