@@ -242,8 +242,9 @@ export function specOf(world: World, node: GameObject, rep: Replicated): LayoutS
 
 /**
  * Server: read a node's values in layout order. A value that isn't finite (a NaN position from a
- * physics blow-up, an infinite data field) is read as 0, as behavior fields always were: quantized
- * fields can't encode it, and one such value would otherwise stop every snapshot.
+ * physics blow-up, an infinite data field) is read as 0, as behavior fields always were, so peers
+ * never receive one, quantized or full-precision. (The codec also sends a quantized one as 0 rather
+ * than throwing, ADR 0582, the rule this follows.)
  */
 export function readState(layout: Layout, node: GameObject, rep: Replicated): GhostState {
   const world = node.world;

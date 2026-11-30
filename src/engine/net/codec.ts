@@ -4,7 +4,8 @@
  *
  * Per field type:
  * - `f32`: an IEEE float32 (32 bits). With `quantize`, rounded to the step and sent as a zigzag
- *   varint of the step count; step counts must stay within ±2^51, or `write` throws.
+ *   varint of the step count. A quantized value that isn't finite travels as 0, and step counts past ±2^51
+ *   saturate there (ADR 0582): game code writing NaN never makes `write` throw.
  * - `i32`: a zigzag varint (1 byte for -64..63, 5 at most for any int32).
  * - `u8`: 8 bits.
  * Values are coerced as the receiver's typed arrays would store them (`Math.fround`, `| 0`,
@@ -78,13 +79,13 @@ export interface RecordCodec<S extends Schema = Schema> {
   coerce(values: Readonly<Record<keyof S, number>>): Record<keyof S, number>;
   /**
    * Field `i`'s value as it travels and the receiver reads it: `Math.fround` (and rounded to the step
-   * when quantized), `| 0` or `& 0xff`. Throws, as `write` would, if a quantized value's step count
-   * is out of range.
+   * when quantized), `| 0` or `& 0xff`. A quantized value that isn't finite reads as 0; one past the
+   * step range saturates (ADR 0582).
    */
   coerceAt(i: number, value: number): number;
   /**
    * Whether two values of field `i` encode the same: a delta write sends no change for it. Quantized
-   * fields compare step counts (and throw, as `write` would, when out of range).
+   * fields compare step counts (non-finite as 0, saturated past the range, as `write` sends them).
    */
   sameAt(i: number, a: number, b: number): boolean;
 }
@@ -142,12 +143,11 @@ export function recordCodec<S extends Schema>(schema: S, encoding: Partial<Recor
   // Which fields changed, between write's two passes (writes are synchronous, so one is enough).
   const changed = new Uint8Array(count);
 
+  /** ADR 0582: a value that isn't finite counts as 0 steps, and one past ±MAX_STEPS saturates there; neither throws. */
   function stepCount(i: number, value: number): number {
+    if (!Number.isFinite(value)) return 0;
     const n = Math.round(value / steps[i]);
-    if (!(Math.abs(n) <= MAX_STEPS)) {
-      throw new RangeError(`recordCodec: field "${fields[i]}" value ${value} is out of range for quantize ${steps[i]}`);
-    }
-    return n;
+    return n > MAX_STEPS ? MAX_STEPS : n < -MAX_STEPS ? -MAX_STEPS : n;
   }
 
   function writeField(w: BitWriter, i: number, v: number, base: number | undefined): void {

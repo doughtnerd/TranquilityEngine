@@ -227,9 +227,20 @@ describe("recordCodec", () => {
   it("rejects quantize on non-f32 fields and non-positive steps", () => {
     expect(() => recordCodec({ n: i32 }, { n: { quantize: 1 } })).toThrow(/only f32/);
     expect(() => recordCodec({ x: f32 }, { x: { quantize: 0 } })).toThrow(/positive/);
+  });
+
+  it("sends a quantized value that isn't finite as 0, and saturates one past the step range (ADR 0582)", () => {
     const codec = recordCodec({ x: f32 }, { x: { quantize: 1e-6 } });
-    expect(() => codec.write(createBitWriter(), { x: 1e30 })).toThrow(/out of range/);
-    expect(() => codec.write(createBitWriter(), { x: NaN })).toThrow(/out of range/);
+    const max = Math.fround((2 ** 51 - 1) * 1e-6);
+    for (const bad of [NaN, Infinity, -Infinity]) {
+      expect(codec.read(createBitReader(encode(codec, { x: bad })))).toEqual({ x: 0 });
+      expect(codec.coerceAt(0, bad)).toBe(0);
+      expect(codec.read(createBitReader(encode(codec, { x: 5 }, { x: bad })), { x: bad })).toEqual({ x: Math.fround(5) });
+    }
+    expect(codec.read(createBitReader(encode(codec, { x: 1e30 })))).toEqual({ x: max });
+    expect(codec.read(createBitReader(encode(codec, { x: -1e30 })))).toEqual({ x: -max });
+    expect(codec.read(createBitReader(encode(codec, { x: -1e30 }, { x: 1e30 })), { x: 1e30 })).toEqual({ x: -max });
+    expect(codec.sameAt(0, NaN, 0)).toBe(true);
   });
 
   it("against an unchanged baseline, sends only the changed mask", () => {
@@ -352,7 +363,7 @@ describe("recordCodec", () => {
     expect(codec.coerceAt(0, 1.23456)).toBe(Math.fround(1.23));
     expect(codec.quantizeAt(0)).toBe(0.01);
     expect(codec.quantizeAt(1)).toBe(0);
-    expect(() => codec.coerceAt(0, 1e30)).toThrow(/out of range/); // as write would
+    expect(codec.coerceAt(0, 1e30)).toBe(codec.read(createBitReader(encode(codec, { ...values, x: 1e30 }))).x); // saturated, as write sends it
   });
 
   it("says whether two values encode the same, as a delta write decides", () => {
@@ -363,7 +374,7 @@ describe("recordCodec", () => {
     expect(codec.sameAt(1, 0, -0)).toBe(false); // different bits
     expect(codec.sameAt(3, 2.2, 2.9)).toBe(true); // i32
     expect(codec.sameAt(4, 1, 257)).toBe(true); // u8
-    expect(() => codec.sameAt(0, NaN, 0)).toThrow(/out of range/); // as write would
+    expect(codec.sameAt(0, NaN, 0)).toBe(true); // NaN is sent as 0 (ADR 0582)
     const base = { x: 1.001, y: 0.1, z: 0, hp: 2, team: 1 };
     const next = { x: 1.004, y: Math.fround(0.1), z: 0, hp: 2.9, team: 257 };
     expect(encode(codec, next, base).length).toBe(1); // nothing changed: the mask only
