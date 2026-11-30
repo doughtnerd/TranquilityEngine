@@ -23,10 +23,8 @@ import { SAMPLE_END_FADE, samplePass, samplePlan } from "./clipResolver";
 import { playlistHost, type HostedRuntime } from "./playlists/host";
 import type { LoopBehaviour } from "../../../engine/audio/playlist/types";
 import { loopBindingHolds } from "../../../engine/audio/playlist/loopBehaviour";
-
-/** The core's pitch range (`core/voices.ts`): a rate outside it plays at the bound. */
-const MIN_PITCH = 0.0625;
-const MAX_PITCH = 16;
+// The core's pitch range: a rate outside it plays at the bound.
+import { clampVoicePitch } from "./core/voiceViews";
 
 /**
  * A voice that stops at its trim's end, and where it is in the file: `pos` (file seconds) at heard time `at`, advancing at
@@ -105,7 +103,7 @@ function followed(voice: AudioVoice, k: Track): AudioVoice {
     setPitch(rate: number): void {
       if (Number.isFinite(rate)) {
         reanchor(k, now());
-        k.rate = Math.min(MAX_PITCH, Math.max(MIN_PITCH, rate));
+        k.rate = clampVoicePitch(rate);
       }
       voice.setPitch(rate);
     },
@@ -185,7 +183,7 @@ export function playSampleVoice(path: string, req: PlayRequest, skip = 0): Audio
   const trimEnd = pass.early && plan.trim ? plan.trim[1] : null;
   const stops = trimEnd !== null && (loop ? loop.behaviour.active === "held" : !req.loop);
   if (stops) {
-    const rate = req.pitch !== undefined && Number.isFinite(req.pitch) && req.pitch > 0 ? Math.min(MAX_PITCH, Math.max(MIN_PITCH, req.pitch)) : 1;
+    const rate = req.pitch !== undefined && Number.isFinite(req.pitch) && req.pitch > 0 ? clampVoicePitch(req.pitch) : 1;
     voice = followed(played, { voice: played, end: trimEnd, pos: pass.offset, at: start, rate, holdFrom: Infinity, loop: null });
   }
   if (loop) {

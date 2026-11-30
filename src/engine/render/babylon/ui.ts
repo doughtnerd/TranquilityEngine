@@ -32,8 +32,10 @@
 //
 // The drawing is split by responsibility: this module mirrors the core's canvases and elements into controls
 // (`BabylonUI`: where each sits and in what order, its clip and scrollbars); `uiPainter.ts` draws each element's paint
-// onto its controls (ADR 0527); `uiControls.ts` holds the GUI controls and how they draw (matrices, filters,
-// backdrops, inline text); `uiText.ts` measures text for the core; `uiWorldCanvas.ts` makes world canvases' planes.
+// onto its controls (ADR 0527); the GUI controls and how they draw are `uiDrawnControl.ts` (matrices, filters,
+// backdrops), `uiTextBlock.ts` (wrapped and inline text) and `uiControls.ts` (box and media controls, the per-control
+// value cache), ADR 0561; `uiTextureUpload.ts` uploads WebGPU redraws; `uiText.ts` measures text for the core;
+// `uiWorldCanvas.ts` makes world canvases' planes.
 import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { CreatePlaneVertexData } from "@babylonjs/core/Meshes/Builders/planeBuilder.js";
@@ -49,7 +51,9 @@ import { Color } from "../../core/math";
 import type { World } from "../../core/World";
 import type { UIAffine, UIDrawProvider, UIDrawSource, UIElementPaint, UILaidOutCanvas, UILaidOutElement } from "../../ui/draw/contract";
 import { applyAffine, decompose, invert, multiply } from "../../ui/draw/affine";
-import { type Last, DrawnRectangle, applyFilter, applyBackdrop, placeBox, quiet, put, colorKey, readableCanvas, uploadRedrawnPart } from "./uiControls";
+import { type Last, placeBox, quiet, put, colorKey } from "./uiControls";
+import { DrawnRectangle, applyFilter, applyBackdrop } from "./uiDrawnControl";
+import { readableCanvas, uploadRedrawnPart } from "./uiTextureUpload";
 import { BabylonUIPainter, type DrawnElement, type UIDrawExtra } from "./uiPainter";
 import { CANVAS_PREFIX, worldCanvasPlane } from "./uiWorldCanvas";
 
