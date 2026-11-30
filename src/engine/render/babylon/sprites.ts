@@ -169,7 +169,7 @@ export class BabylonSprites implements BabylonFeature {
     let texSize: { width: number; height: number } | null = null;
     if (entry.texture) {
       const settings = Assets.importSettings(image);
-      const [aw, ah] = authoredTextureSize(image, entry.texture); // a build may have shrunk the image (ADR 0119)
+      const [aw, ah] = authoredTextureSize(image, entry.texture, settings); // a build may have shrunk the image (ADR 0119)
       texSize = { width: aw, height: ah };
       frame = spriteFrame(settings, slice, texSize.width, texSize.height, { component: s.pixelsPerUnit, project: this.host.pixelsPerUnit() }, s.size);
       [w, h] = frame.size;

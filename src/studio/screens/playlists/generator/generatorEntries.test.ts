@@ -3,7 +3,7 @@
 // generator is replaced in place, and the Library lists generators with their kind.
 import { describe, expect, it } from "vitest";
 import { applyBlipPreset } from "../../../../engine/audio/generators/blipPresets";
-import { emptyGeneratorBody, formatGenerator } from "../../../../engine/audio/generators/format";
+import { emptyGeneratorBody, formatGenerator, parseGenerator } from "../../../../engine/audio/generators/format";
 import { emptyPlaylistBody } from "../../../../engine/audio/playlist/format";
 import type { PlaylistBody, SequenceSettings } from "../../../../engine/audio/playlist/types";
 import { addItems, entriesFor, filterCounts, filterItems } from "../addDialogModel";
@@ -85,9 +85,10 @@ describe("the Library's generators", () => {
       "audio/ui/zap.generator.json": JSON.parse(formatGenerator(emptyGeneratorBody("synth"))),
       "audio/ui/coin.generator.json": JSON.parse(formatGenerator(applyBlipPreset(emptyGeneratorBody("blip"), "coin", 1))),
     };
-    const rows = libraryGenerators(files, "", (p) => raw[p]);
+    const load = (p: string) => (raw[p] === undefined ? null : parseGenerator(raw[p]).generator);
+    const rows = libraryGenerators(files, "", load);
     expect(rows.map((r) => [r.name, r.kind, r.preset])).toEqual([["bad", null, null], ["coin", "blip", "coin"], ["zap", "synth", null]]);
-    expect(libraryGenerators(files, "ui z", (p) => raw[p]).map((r) => r.name)).toEqual(["zap"]);
+    expect(libraryGenerators(files, "ui z", load).map((r) => r.name)).toEqual(["zap"]);
     expect(generatorFromDrag(generatorDragText("a.generator.json"))).toBe("a.generator.json");
     expect(generatorFromDrag("sample:a.wav")).toBeNull();
   });

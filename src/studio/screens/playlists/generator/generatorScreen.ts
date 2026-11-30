@@ -25,7 +25,7 @@ import { editContext, editFile, editOpen, openBody, openPath, openPlaylist, targ
 import { onSequence } from "../sequence/sequenceModel";
 import { EMPTY_GATE, gatePress, gateRelease, gateReleaseAll, keySource, NOTE_KEYS, noteOfKey, type GateCommand, type GateState } from "./auditionGate";
 import { BAKE, bakeAvailability, defaultBakeOptions, type BakeOptions } from "./bakeModel";
-import { addGenerator, addGeneratorClip, clipGenerator, generatorClipLength, generatorName, setClipGenerator } from "./generatorEntries";
+import { addGenerator, addGeneratorClip, clipGenerator, generatorClipLength, generatorName, libraryGenerators, setClipGenerator, type GeneratorRow } from "./generatorEntries";
 import { toggleLock, type GeneratorEdit } from "./generatorModel";
 import { requestPreview, type PreviewPicture } from "./previewClient";
 
@@ -65,6 +65,17 @@ export function loadGenerator(path: string): GeneratorAsset | null {
   } catch {
     return null;
   }
+}
+
+/**
+ * The Library's generator rows for `query` (ADR 0567): each row's kind and preset as `loadGenerator` reads them, so an
+ * open generator's unsaved edits show at once; a file the project can't read (no saved value) has none. Tracks.
+ */
+export function libraryGeneratorRows(query: string): GeneratorRow[] {
+  const p = audioProject.value;
+  void docVersion.value;
+  if (!p) return [];
+  return libraryGenerators(p.files, query, (path) => (p.assets.get(path) === undefined ? null : loadGenerator(path)));
 }
 
 /** The document that holds the open generator (its file's, or the playlist file's for an embedded one). */

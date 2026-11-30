@@ -546,6 +546,10 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0561](decisions/0561-the-babylon-ui-controls-and-the-audio-script-facade-are-composed-from-focused-parts.md) | The Babylon UI controls and the audio script facade are composed from focused parts | Accepted |
 | [0562](decisions/0562-the-playlist-panel-mixer-index-and-editor-session-hand-their-jobs-to-focused-app-modules.md) | The Playlist panel, the Mixer index and the editor session hand their jobs to focused app modules | Accepted |
 | [0563](decisions/0563-studio-replay-plays-each-snapshot-request-and-studio-readers-see-unsaved-sample-edits.md) | Take replay plays each snapshot request as recorded, and Studio readers see unsaved sample edits | Accepted |
+| [0565](decisions/0565-array-quaternion-maths-and-the-take-snapshot-kinds-each-have-one-owner.md) | Array quaternion maths and the take's snapshot-start kinds each have one owner | Accepted |
+| [0566](decisions/0566-the-material-library-and-take-replay-are-composed-from-focused-parts.md) | The material library and take replay are composed from focused parts | Accepted |
+| [0567](decisions/0567-the-mixer-hands-its-op-pipeline-and-snapshot-segments-to-focused-parts-and-editor-readers-follow-the-owners.md) | The mixer hands its op pipeline and snapshot segments to focused parts, and editor readers follow the owners | Accepted |
+| [0568](decisions/0568-the-pirates-huds-frame-time-tripwire-counts-work-headless.md) | The Pirates HUD's frame-time tripwire counts work headless; the e2e check becomes a coarse smoke | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

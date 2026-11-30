@@ -9,7 +9,9 @@
 import { computed, effect, signal, type ReadonlySignal } from "@preact/signals";
 import type { Take } from "../../engine/audio/take/reader";
 import { currentProject } from "../../editor/state";
-import { performanceClock, studioReplayTarget, TakeReplay, type ReplayClock, type ReplayTarget } from "../runtime/takeReplay";
+import type { ReplayClock, ReplayTarget } from "../runtime/replayTarget";
+import { performanceClock, studioReplayTarget } from "../runtime/studioReplayTarget";
+import { TakeReplay } from "../runtime/takeReplay";
 import { studioReplayWorld } from "../runtime/takeWorld";
 import { setParameterHistogramSource, setParameterNowSource } from "../screens/curveInputs";
 import { audioHost } from "./studioServices";

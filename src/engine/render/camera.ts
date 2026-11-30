@@ -113,6 +113,16 @@ export class Camera extends Component {
   }
 
   /**
+   * The half-height the camera draws at on a canvas of `canvas` size (ADR 0567): `_effectiveOrthographicSize` for
+   * its rectangle's height on that canvas (its render texture's when it draws into one), so a pixel-perfect camera's
+   * whole-number zoom. The editor's camera wireframe passes the project's display, as for `_aspectOn`.
+   * @internal
+   */
+  _orthographicSizeOn(canvas: { readonly width: number; readonly height: number }): number {
+    return this._effectiveOrthographicSize(Math.round(this.pixelRect(this.pixelGrid(canvas)).height));
+  }
+
+  /**
    * The half-height the camera's maths uses: with `pixelPerfect` on (orthographic) the integer-zoom
    * size for a view `heightPx` device pixels tall (by default its viewport's height on the view's grid;
    * the editor's camera preview passes the inset's), else `orthographicSize`.

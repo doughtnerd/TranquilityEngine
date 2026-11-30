@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CaptureSource } from "../../../plugins/audio/editor/mix/profilerSource";
 import { inProcessWorker } from "../../../plugins/audio/editor/mix/tracks/cpuCountersTestSupport";
-import type { ReplayTarget } from "../../runtime/takeReplay";
+import type { ReplayTarget } from "../../runtime/replayTarget";
 import { ReplayStore } from "../../shell/replay";
 import { fixtureTake } from "../take/takeFixture";
 import { FIXTURE_SECONDS, fixtureCapture } from "./profilerFixture";

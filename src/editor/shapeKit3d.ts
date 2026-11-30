@@ -13,6 +13,7 @@
 //
 // Pure functions over plain arrays (only `pose3DOf` reads a node), so entries are tested without a renderer.
 import type { GameObject } from "../engine/core/GameObject";
+import { QuatArray } from "../engine/core/math";
 import { scaledCenter, type ShapeSize3D, type V3 } from "../engine/physics/shape3d";
 
 export type { V3 };
@@ -48,13 +49,10 @@ const AXIS: Record<string, 0 | 1 | 2> = { x: 0, y: 1, z: 2 };
 
 /** `v` turned by the unit quaternion `q`. */
 export function rotate(q: Quat, v: readonly number[]): V3 {
-  const [x, y, z, w] = q;
-  // t = 2 (q.xyz × v); v' = v + w t + q.xyz × t
-  const tx = 2 * (y * v[2] - z * v[1]), ty = 2 * (z * v[0] - x * v[2]), tz = 2 * (x * v[1] - y * v[0]);
-  return [v[0] + w * tx + (y * tz - z * ty), v[1] + w * ty + (z * tx - x * tz), v[2] + w * tz + (x * ty - y * tx)];
+  const out: V3 = [0, 0, 0];
+  QuatArray.rotate(out, 0, q, 0, v[0], v[1], v[2]);
+  return out;
 }
-
-const conj = (q: Quat): Quat => [-q[0], -q[1], -q[2], q[3]];
 
 /**
  * A node's world pose, whose T·R·S is the node's world matrix. A mirrored node (a negative determinant) gets a negative
@@ -85,7 +83,8 @@ export function poseMatrix(pose: Pose3D): number[] {
 
 /** A world-space move as a change of a shape's `center` (local units): turned back and unscaled. */
 export function centerDelta(pose: Pose3D, worldDelta: readonly number[]): V3 {
-  const local = rotate(conj(pose.rotation), worldDelta);
+  const local: V3 = [0, 0, 0];
+  QuatArray.rotate(local, 0, pose.rotation, 0, worldDelta[0], worldDelta[1], worldDelta[2], true);
   return [local[0] / (pose.scale[0] || 1), local[1] / (pose.scale[1] || 1), local[2] / (pose.scale[2] || 1)];
 }
 

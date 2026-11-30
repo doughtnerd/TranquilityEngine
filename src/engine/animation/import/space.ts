@@ -17,7 +17,7 @@
  *
  * Matrices are column-major 4×4 (`Mat4`, three.js's layout). Pure; no three.js. Internal: not public API.
  */
-import { Mat4 } from "../../core/math";
+import { Mat4, QuatArray } from "../../core/math";
 
 /** @internal A column-major 4×4 matrix. */
 export type Matrix = Float64Array;
@@ -78,8 +78,9 @@ export function decompose(m: Matrix): { t: [number, number, number]; q: [number,
 
 /** @internal `a ⊗ b` (Hamilton product, x, y, z, w). */
 export function quatMul(a: Quat, b: Quat): [number, number, number, number] {
-  const [ax, ay, az, aw] = a, [bx, by, bz, bw] = b;
-  return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
+  const out: [number, number, number, number] = [0, 0, 0, 1];
+  QuatArray.multiply(out, 0, a, 0, b, 0);
+  return out;
 }
 
 /** The rotation quaternion of an orthonormal 3×3 (column-major `r`), Shepperd's method. */

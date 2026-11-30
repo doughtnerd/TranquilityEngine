@@ -635,8 +635,14 @@ test("0430 filters and inline SVG: each filter function, a drop shadow, an SVG d
  * pointer over it) 3.1, 2.4 and 3.3 ms over three runs (World 8.1–8.8 ms with it, 4.7–5.7 without); the Pirates HUD in a
  * bot match 5.4, 2.3 and 5.0 ms (World 19.0–20.8 ms with it, 14.0–17.3 without; the match's own frame varies by a few ms).
  * The tripwires are about 2.5× the highest reading.
+ *
+ * ADR 0568: the Pirates HUD's 14 ms tripwire failed in almost every round without a regression (readings 3–26 ms at one
+ * commit, as the machine's load swung), so the HUD's work per frame is now pinned headless by
+ * `src/engine/tests/piratesHudSteadyFrame.test.ts` (restyles, style resolutions, selector matches, attribute writes),
+ * and here it is a coarse browser smoke: 60 ms, over twice the worst loaded reading, catches only a gross cost the
+ * headless test can't see (Babylon GUI's Canvas2D draw in Render, a view redrawn whole every frame).
  */
-const TRIPWIRE_MS = { mapper: 8, piratesHud: 14 };
+const TRIPWIRE_MS = { mapper: 8, piratesHud: 60 };
 /** How long each half of a measurement reads Stats. */
 const MEASURE_MS = 6_000;
 
