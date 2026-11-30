@@ -250,7 +250,10 @@ export interface ImportCell {
   flipX: boolean;
   /** Tiled gid bit 30, LDtk `f & 2`. */
   flipY: boolean;
-  /** Tiled gid bit 29 (anti-diagonal flip, applied first); always false from LDtk. */
+  /**
+   * Tiled gid bit 29 (anti-diagonal flip, applied first); always false from LDtk, and from Tiled's hexagonal maps, where
+   * the bit is a 60° turn (dropped with a warning).
+   */
   flipDiagonal: boolean;
 }
 

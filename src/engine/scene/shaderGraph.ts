@@ -231,6 +231,15 @@ export function checkPropertyValue(type: GraphPropertyType, value: unknown): Gra
   return Array.isArray(value) && value.length === n && value.every(isNum) ? [...value] : null;
 }
 
+/**
+ * The value a material's override gives a property of `type` (ADR 0043), as drawing reads it: the override when it
+ * suits the type (a colour also as 3 or 4 sRGB numbers 0–1, alpha 1 when left out), else null, and the property then
+ * draws with its own value. The Material Inspector shows the same.
+ */
+export function propertyOverride(type: GraphPropertyType, value: unknown): GraphValue | null {
+  if (type === "color" && Array.isArray(value) && (value.length === 3 || value.length === 4) && value.every(isNum)) return value.length === 3 ? [...value, 1] : [...value];
+  return value === undefined ? null : checkPropertyValue(type, value);
+}
 
 /** A `properties` list (graphs, sub-graphs and shader assets, ADR 0047 and 0106), leniently: bad entries are skipped and listed in `problems`. */
 export function parseGraphProperties(raw: unknown, where: string, problems: string[]): GraphProperty[] {

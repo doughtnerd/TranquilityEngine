@@ -413,7 +413,8 @@ export const defaultFunction = (): CustomFunction => ({ name: "myFunction", inpu
 
 /**
  * Change a Custom Function node's code. `renamed` maps old port names to new ones (inputs and
- * outputs), so connections follow; connections to ports that no longer fit go.
+ * outputs), so connections and the values typed into unconnected inputs follow; connections to ports that no longer
+ * fit go, and so do the values of inputs that are gone.
  */
 export function setFunction(graph: ShaderGraph, nodeId: string, fn: CustomFunction, renamed: Record<string, string> = {}): ShaderGraph {
   const g = clone(graph);
@@ -421,6 +422,17 @@ export function setFunction(graph: ShaderGraph, nodeId: string, fn: CustomFuncti
   if (!n) return graph;
   n.function = structuredClone(fn);
   if (!n.function.wgsl?.trim()) delete n.function.wgsl; // an empty WGSL body removes the key
+  if (n.inputs) {
+    const ports = new Set(n.function.inputs.map((p) => p.name));
+    const targets = new Set(Object.values(renamed));
+    const inputs: Record<string, InputValue> = {};
+    for (const [port, value] of Object.entries(n.inputs)) {
+      const to = renamed[port] ?? (targets.has(port) ? undefined : port); // a renamed port's value wins over a stale one
+      if (to !== undefined && ports.has(to)) inputs[to] = value;
+    }
+    if (Object.keys(inputs).length) n.inputs = inputs;
+    else delete n.inputs;
+  }
   for (const e of g.edges) {
     const from = splitPortRef(e.from), to = splitPortRef(e.to);
     if (from.node === nodeId && renamed[from.port]) e.from = portRef(nodeId, renamed[from.port]);

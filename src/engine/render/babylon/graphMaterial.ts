@@ -42,7 +42,7 @@ import { ShadowDepthWrapper } from "@babylonjs/core/Materials/shadowDepthWrapper
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
-import { checkPropertyValue, type GraphValue } from "../../scene/shaderGraph";
+import { propertyOverride, type GraphValue } from "../../scene/shaderGraph";
 import { useEngineLightFalloff } from "./materials";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections, type PbrCode, type PbrPoint } from "./pbrInjection";
@@ -104,10 +104,9 @@ fn mycoBabylonTangentFrame(n: vec3f, p: vec3f, uv: vec2f) -> mat3x3f {
 
 /** A property's value for a uniform, as numbers (linear for colours): the material's override if it suits the type, else the graph's default. */
 function uniformNumbers(u: CompiledUniform, overrides: Record<string, GraphValue>): number[] {
-  let v: GraphValue = u.value;
-  const own = u.property ? overrides[u.property] : undefined;
-  if (u.propertyType === "color" && Array.isArray(own) && own.length >= 3) return [srgbToLinear(own[0]), srgbToLinear(own[1]), srgbToLinear(own[2]), own[3] ?? 1];
-  if (u.property && u.propertyType && own !== undefined) v = checkPropertyValue(u.propertyType, own) ?? u.value;
+  const own = u.property && u.propertyType ? propertyOverride(u.propertyType, overrides[u.property]) : null;
+  if (u.propertyType === "color" && Array.isArray(own)) return [srgbToLinear(own[0]!), srgbToLinear(own[1]!), srgbToLinear(own[2]!), own[3] ?? 1];
+  const v: GraphValue = own ?? u.value;
   if (u.propertyType === "color") return linearColor(String(v));
   if (u.type === "float") return [typeof v === "number" ? v : 0];
   const a = Array.isArray(v) ? v : [];

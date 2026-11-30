@@ -567,7 +567,11 @@ class MapBuilder {
   private readonly templates = new Map<string, { object: Json; ranges: GidRange[] }>();
   private badGids = 0;
 
-  constructor(readonly ctx: Ctx) {}
+  /** `hexagonal`: on Tiled's hexagonal maps bit 29 is a 60° turn, not the anti-diagonal flip, and bit 28 a 120° one. */
+  constructor(
+    readonly ctx: Ctx,
+    private readonly hexagonal = false,
+  ) {}
 
   /** Loads the tileset refs of a map or template into gid ranges (sharing tilesets loaded before by path). */
   async ranges(refs: unknown, base: string): Promise<GidRange[]> {
@@ -590,7 +594,8 @@ class MapBuilder {
   }
 
   resolve(gid: number, ranges: GidRange[]): ImportObjectTile | null {
-    if (gid & HEX_ROT) warn(this.ctx, `${this.ctx.path.split("/").pop()}: hexagonal 120° rotations aren't supported; those tiles were imported unrotated.`);
+    const turned60 = this.hexagonal && (gid & FLIP_D) !== 0;
+    if (gid & HEX_ROT || turned60) warn(this.ctx, `${this.ctx.path.split("/").pop()}: hexagonal 60° and 120° rotations aren't supported; those tiles were imported unrotated.`);
     const id = gid & GID_MASK;
     let range: GidRange | undefined;
     for (const r of ranges) if (r.firstgid <= id) range = r;
@@ -598,7 +603,7 @@ class MapBuilder {
       this.badGids++;
       return null;
     }
-    return { tilesetIndex: range.index, tileIndex: id - range.firstgid, flipX: (gid & FLIP_X) !== 0, flipY: (gid & FLIP_Y) !== 0, flipDiagonal: (gid & FLIP_D) !== 0 };
+    return { tilesetIndex: range.index, tileIndex: id - range.firstgid, flipX: (gid & FLIP_X) !== 0, flipY: (gid & FLIP_Y) !== 0, flipDiagonal: !this.hexagonal && (gid & FLIP_D) !== 0 };
   }
 
   async template(path: string): Promise<{ object: Json; ranges: GidRange[] }> {
@@ -808,7 +813,7 @@ export async function parseTiledMap(text: string, path: string, read: ImportRead
     tileWidth: tw,
     tileHeight: th,
   };
-  const b = new MapBuilder(ctx);
+  const b = new MapBuilder(ctx, shape === "hexagonal");
   const ranges = await b.ranges(m.tilesets, path);
   const layers: ImportLayer[] = [];
   await buildLayers(m.layers, { prefix: "", visible: true, opacity: 1, offset: [0, 0], parallax: [1, 1], locked: false, tint: null }, b, ranges, m, layers);

@@ -218,6 +218,21 @@ describe("parseTiledMap: infinite maps and other orientations", () => {
     expect(tiles(map, "Hexes").cells.map((c) => [c.x, c.y, c.tileIndex])).toEqual([[0, 0, 0], [1, 0, 1]]);
     expect(map.warnings.some((w) => w.includes("120°"))).toBe(true);
   });
+
+  it("reads bit 29 on hexagonal maps as Tiled's 60° turn: dropped with a warning, not imported as a diagonal flip", async () => {
+    const hex = JSON.parse((await read()("tiled/hex.tmj"))!);
+    // Tile 1 turned 60°, and tile 2 mirrored left to right and turned 60°.
+    hex.layers[0] = { ...hex.layers[0], encoding: undefined, data: [0x20000001, 0xa0000002, 0, 0] };
+    const map = await parseTiledMap(JSON.stringify(hex), "tiled/hex.tmj", read());
+    const cells = tiles(map, "Hexes").cells.map((c) => [c.tileIndex, c.flipX, c.flipY, c.flipDiagonal]);
+    expect(cells).toEqual([[0, false, false, false], [1, true, false, false]]);
+    expect(map.warnings.some((w) => w.includes("60°"))).toBe(true);
+    // On other grids the bit is the anti-diagonal flip, as before.
+    const ortho = { ...hex, orientation: "orthogonal" };
+    const flat = await parseTiledMap(JSON.stringify(ortho), "tiled/ortho.tmj", read());
+    expect(tiles(flat, "Hexes").cells.map((c) => c.flipDiagonal)).toEqual([true, true]);
+    expect(flat.warnings.some((w) => w.includes("60°"))).toBe(false);
+  });
 });
 
 describe("two-colour Wang sets (ADR 0444)", () => {
