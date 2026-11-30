@@ -5,7 +5,7 @@ import { Assets, Camera, Color, Engine, GameObject, Quaternion, SceneManager, Sp
 import type { DecalBatch, DecalHost, DecalLook } from "../../../engine/render/decals";
 import type { QuadBatch } from "../../../engine/render/quadBatches";
 import { memoryQuadHost, type MemoryQuadBatch } from "../../../engine/tests/memoryQuadHost";
-import { drawPlace } from "../../../engine/render/sortOrder";
+import { drawPlace, sortingOrder } from "../../../engine/render/sortOrder";
 import { Decal2D, DecalProjector } from "./components";
 import { DecalRenderer } from "./decalRenderer";
 import { Decals } from "./Decals";
@@ -102,7 +102,7 @@ describe("decal drawing (ADR 0395)", () => {
     decals.sync(engine.world);
     expect(quads).toHaveLength(1);
     const q = quads[0]!;
-    expect([q.sortingLayer, q.place]).toEqual(["Default", 10002]);
+    expect([q.sortingLayer, q.place]).toEqual(["Default", sortingOrder(engine.world.settings.render.sortingLayers, "Default", 2)]);
     expect(q.material).toBe(""); // the default 2D material (Sprite Lit)
     expect(q.texture).toBe("splat.png");
     expect(Array.from(q.positions.subarray(0, 3))).toEqual([3.5, -0.25, 0]); // its own 1 × 0.5 quad around the node at x = 4
@@ -156,7 +156,8 @@ describe("2D decals in a y-sorted sorting layer (ADR 0440)", () => {
     let orders = pickOrders(decals);
     expect(orders.get("high")).toBe(drawPlace(RENDER, "Default", 2, 3));
     expect(orders.get("low")).toBe(drawPlace(RENDER, "Default", 2, -1));
-    for (const o of orders.values()) expect(o >= 10002 && o < 10003).toBe(true);
+    const order2 = sortingOrder(RENDER.sortingLayers, "Default", 2);
+    for (const o of orders.values()) expect(o >= order2 && o < order2 + 1).toBe(true);
     expect(orders.get("low")!).toBeGreaterThan(orders.get("high")!);
 
     low.node.transform!.position.y = 5; // now above the other: drawn under it

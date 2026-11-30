@@ -577,6 +577,8 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0605](decisions/0605-one-rule-decides-which-file-changes-reload-project-code.md) | One rule decides which file changes reload the project's code | Accepted |
 | [0610](decisions/0610-wasm-boundary-reads-copy-before-calling-back-and-committed-modules-load-through-one-source.md) | Wasm boundary reads copy records out before resolving them, commands leave the queue before they are applied, sequence views use unsigned lengths, fuel mode needs a page, and committed modules load through one wasmModuleSource | Accepted |
 | [0611](decisions/0611-follow-ups-curve-fields-model-uris-water-settings-particle-commands-and-mid-group-saves.md) | Curve fields keep their shapes, Code panel URIs are escaped, water and particles follow their documented rules, a mid-group save stays dirty | Accepted |
+| [0612](decisions/0612-sorting-layers-always-win-over-order-in-layer-and-2d-light-fixes.md) | Sorting layers sit 65536 apart with order in layer clamped to ±32767, sampleAt shadows rays through caster corners, the light rig frees dropped style buffers, light radius drags snap before clamping | Accepted |
+| [0613](decisions/0613-inspector-and-list-drags-use-the-one-gesture-and-form-dialogs-share-one-enter-rule.md) | Inspector and list reorder drags use the one gesture, and form dialogs share one Enter rule | Accepted |
 
 ## Working with decisions
 

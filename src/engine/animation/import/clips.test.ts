@@ -138,6 +138,15 @@ describe("clips from takes", () => {
     ]);
   });
 
+  it("never renames a repeat onto a name another clip was given", () => {
+    // Take "A" has "Walk"; take "B" has "Walk" (a repeat) and "Walk 2" (unique as written, referenced as `#Anim/Walk 2`).
+    const problems: string[] = [];
+    const settings = parseModelAnimation({ clips: { A: [{ name: "Walk" }], B: [{ name: "Walk" }, { name: "Walk 2", from: 1 }] } }, "animation", []);
+    const clips = clipsFromTakes([{ ...take, name: "A" }, { ...take, name: "B" }], settings, problems);
+    expect(clips.map((c) => [c.take, c.name, c.source.duration])).toEqual([["A", "Walk", 2], ["B", "Walk 3", 2], ["B", "Walk 2", 1]]);
+    expect(problems).toEqual(['animation: two clips are named "Walk"; the one from take "B" is "Walk 3".']);
+  });
+
   // ADR 0573: a cut inside a curve segment keeps the segment's shape, so the cut clip samples what the take did.
   describe("cutting curves", () => {
     const curveTake = (curves: Curve[]): ImportedTake => ({

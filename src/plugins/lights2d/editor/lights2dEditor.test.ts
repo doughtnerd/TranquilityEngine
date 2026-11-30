@@ -35,6 +35,15 @@ describe("the 2D light gizmo", () => {
     expect(dragLight(point({ outerAngle: 60 }), "innerAngle", [1, 0])).toEqual({ innerAngle: 60 });
   });
 
+  it("snaps a dragged radius before keeping it between its limits", () => {
+    const step = (v: number) => Math.round(v);
+    const f = point({ innerRadius: 1.2, outerRadius: 3 });
+    expect(dragLight(f, "outerRadius", [0, 1.4], step)).toEqual({ outerRadius: 1.2 }); // snaps to 1: not below the inner radius
+    expect(dragLight(point({ innerRadius: 0 }), "outerRadius", [0, 0.3], step)).toEqual({ outerRadius: 0.01 }); // never 0
+    expect(dragLight(point({ outerRadius: 2.6 }), "innerRadius", [2.55, 0], step)).toEqual({ innerRadius: 2.6 }); // snaps to 3: not past the outer
+    expect(dragLight(f, "outerRadius", [0, 4.4], step)).toEqual({ outerRadius: 4 });
+  });
+
   it("edits a freeform light's points, and draws its falloff band", () => {
     const f: LightGizmoFields = { ...point(), type: "freeform", shape: [[0, 0], [2, 0], [2, 2], [0, 2]] };
     expect(lightLines(f)).toHaveLength(2);

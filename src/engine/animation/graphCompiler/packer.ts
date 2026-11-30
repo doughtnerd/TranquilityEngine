@@ -277,6 +277,9 @@ class Packer implements NodePacker {
     const tags = this.env.poseDatabaseTags?.(db);
     const k = tags?.indexOf(t) ?? -1;
     if (k < 0) return this.problem(`entry ${i}: tag "${t}" ${tags ? "isn't one of the database's tags" : "needs the database's tag names"}; dropped.`, param), NONE;
+    // A database holds more tags than a node's masks have bits: a tag past them can't filter.
+    const max = this.s(param).max;
+    if (max !== undefined && k > max) return this.problem(`entry ${i}: tag "${t}" is the database's tag ${k}; this node filters on tags 0..${max} only; dropped.`, param), NONE;
     return k;
   }
 }

@@ -127,6 +127,17 @@ describe("device input through the DOM adapter", () => {
     expect(dom.window.listeners).toBe(0);
   });
 
+  it("forgets where the pointer was when detached, so the next attachment's UI isn't hovered by a pointer that left", () => {
+    let dom = DomInput.attach();
+    dom.moveTo(300, 200);
+    engine.step(DT);
+    expect(Input.mousePosition).toEqual(new Vector2(300, 200));
+    dom.detach();
+    dom = DomInput.attach();
+    engine.step(DT);
+    expect(Input.mousePosition).toEqual(new Vector2(0, 0));
+  });
+
   it("keeps held keys across a retarget: it's the same keyboard", () => {
     const dom = DomInput.attach();
     dom.keyDown("shift");

@@ -18,10 +18,12 @@ const AIM_TOLERANCE = 12;
 /** A bot detours for a power-up this close. */
 const PICKUP_SIGHT = 22;
 
-/** Each bot's wander point, by team. */
-const wander = new Map<number, { x: number; z: number }>();
+/** Each bot's wander point, by team, per World: a match's points stay in its own World and go with it. */
+const wanders = new WeakMap<object, Map<number, { x: number; z: number }>>();
 
-function wanderPoint(team: number, x: number, z: number): { x: number; z: number } {
+function wanderPoint(world: object, team: number, x: number, z: number): { x: number; z: number } {
+  let wander = wanders.get(world);
+  if (!wander) wanders.set(world, (wander = new Map()));
   let w = wander.get(team);
   if (!w || (w.x - x) ** 2 + (w.z - z) ** 2 < 100) {
     const a = Math.random() * Math.PI * 2, r = Math.random() * arenaRadius() * 0.6;
@@ -114,10 +116,10 @@ defineSystem({
       const knowsFlag = !!f && (holder < 0 || !!flagChartedBy(ship.team, { x: f.x, z: f.z, carrier: holder }, sea, clouds));
       let goal: { x: number; z: number };
       if (f && holder < 0) goal = { x: f.x, z: f.z };
-      else if (holder === ship.team) goal = wanderPoint(ship.team, p.x, p.z);
+      else if (holder === ship.team) goal = wanderPoint(ctx.world, ship.team, p.x, p.z);
       else {
         const near = pickups.find((q) => Math.hypot(q.x - p.x, q.z - p.z) < PICKUP_SIGHT);
-        goal = near ? { x: near.x, z: near.z } : target ? { x: target.x, z: target.z } : f && knowsFlag ? { x: f.x, z: f.z } : wanderPoint(ship.team, p.x, p.z);
+        goal = near ? { x: near.x, z: near.z } : target ? { x: target.x, z: target.z } : f && knowsFlag ? { x: f.x, z: f.z } : wanderPoint(ctx.world, ship.team, p.x, p.z);
       }
 
       ship.fire = 0;

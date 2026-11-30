@@ -139,7 +139,7 @@ describe("Apply writes names and active flags (ADR 0122)", () => {
     expect(byId("knob").name).toBe("Handle");
     expect(byId("frame").active).toBe(false);
     expect(byId("pp").name).toBe("Pipes");
-    expect(byId("pp").overrides).toEqual([{ target: ["top"], name: "Lid" }, { target: ["top"], name: "Cap" }]);
+    expect(byId("pp").overrides).toEqual([{ target: ["top"], name: "Cap" }]); // merged into the nested instance's own override
     expect(byId("door").active).toBeUndefined();
     expect(doc.overrides("d")).toEqual([{ active: false }]);
 

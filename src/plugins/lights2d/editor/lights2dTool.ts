@@ -156,10 +156,8 @@ function startDrag(view: ViewportToolContext<ComponentEditMode>, scene: OpenScen
   return view.gesture(label, {
     move: (m) => {
       const p = pointer(m);
-      const patch = p && dragLight(fieldsOf(light, engine), handle, p);
-      if (!patch) return;
-      for (const k of Object.keys(patch)) if (typeof patch[k] === "number" && k.endsWith("Radius")) patch[k] = Math.max(0, view.snap(patch[k] as number));
-      write(patch);
+      const patch = p && dragLight(fieldsOf(light, engine), handle, p, view.snap);
+      if (patch) write(patch);
     },
   });
 }

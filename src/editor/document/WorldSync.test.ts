@@ -75,10 +75,10 @@ describe("WorldSync through history moves", () => {
     expect(mapsEveryNode(s)).toBe(true);
   });
 
-  it("rebuilds a reparented node whose children come before it in the file", () => {
+  it("rebuilds a reparented node, which moves in the file with its children", () => {
     const s = open(scene([{ id: "a", name: "A" }, { id: "b", name: "B", parent: "a" }, { id: "e", name: "E" }]));
     s.stack.execute(new ReparentNode("a", "e"));
-    expect(s.doc.nodes.map((n) => n.id)).toEqual(["b", "e", "a"]); // only the node's own entry moves
+    expect(s.doc.nodes.map((n) => n.id)).toEqual(["e", "a", "b"]); // the subtree moves, parents before children
     s.stack.execute(new AddComponent("a", { type: "engine.Transform", data: { position: [5, 0, 0] } })); // rebuilds a
     expect(s.at("b")!.parent).toBe(s.at("a"));
     expect(s.at("a")!.parent).toBe(s.at("e"));

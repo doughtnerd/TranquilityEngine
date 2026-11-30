@@ -1,7 +1,6 @@
 // One component in the Inspector (ADR 0022, 0026, 0033 §3, 0131, 0142, 0243): its header (reorder grip, enabled
 // toggle, badges, script link, plugins' header controls, the Worlds menu, Remove) and its field rows and per-type
 // sections, shared by every selected node that has it.
-import { signal } from "@preact/signals";
 import { useRef, useState } from "preact/hooks";
 import type { GameObject } from "../../engine";
 import type { ComponentInfo } from "../../engine/editor";
@@ -19,6 +18,7 @@ import { currentProject, scriptsVersion, type OpenScene } from "../state";
 import { EmptyState } from "../widgets/EmptyState";
 import { MIXED } from "../widgets/NumberInput";
 import { usePopover } from "../widgets/popover";
+import { componentDrop, dragComponentCard, type CardBox } from "./componentCardDrag";
 import { FieldRows } from "./fieldRows";
 
 /** The header controls plugins add for a Component type (ADR 0142), and the Edit toggles viewport tools bring (ADR 0266). */
@@ -27,43 +27,25 @@ function headerActionsFor(type: string): ComponentHeaderActionContribution[] {
   return componentHeaderActions.list().filter((a) => (a.types instanceof Set ? a.types.has(type) : (a.types as readonly string[]).includes(type)));
 }
 
-/** Where a dragged component would land: next to the component `type`#`index`, before or after it. */
-const componentDrop = signal<{ type: string; index: number; after: boolean } | null>(null);
-
 /**
  * Drag a component by its grip to reorder it among the node's scripts and engine components
- * (data components and Transform stay put). A line shows where it will land.
+ * (data components and Transform stay put). A line shows where it will land; Escape puts it back.
  */
 function startReorder(e: PointerEvent, scene: OpenScene, path: NodePath, info: ComponentInfo, siblings: readonly ComponentInfo[]): void {
   if (e.button !== 0) return;
   e.preventDefault();
   const grip = e.currentTarget as HTMLElement;
-  grip.setPointerCapture(e.pointerId);
-  const self = grip.closest(".component");
-  const move = (m: PointerEvent) => {
-    // This Inspector's cards (its own document, its own body: there may be more than one, ADR 0174).
-    const cards = [...(grip.closest(".inspector-body") ?? grip.ownerDocument).querySelectorAll<HTMLElement>(".inspector-body .component[data-reorder]")];
-    let best: { card: HTMLElement; after: boolean; distance: number } | null = null;
-    for (const card of cards) {
+  // This Inspector's cards (its own document, its own body: there may be more than one, ADR 0174).
+  const cards = (): CardBox[] =>
+    [...(grip.closest(".inspector-body") ?? grip.ownerDocument).querySelectorAll<HTMLElement>(".inspector-body .component[data-reorder]")].map((card) => {
       const r = card.getBoundingClientRect();
-      const distance = m.clientY < r.top ? r.top - m.clientY : m.clientY > r.bottom ? m.clientY - r.bottom : 0;
-      if (!best || distance < best.distance) best = { card, after: m.clientY > r.top + r.height / 2, distance };
-    }
-    componentDrop.value = best && best.card !== self ? { type: best.card.dataset.type!, index: Number(best.card.dataset.index), after: best.after } : null;
-  };
-  const up = () => {
-    grip.removeEventListener("pointermove", move);
-    grip.removeEventListener("pointerup", up);
-    grip.removeEventListener("pointercancel", up);
-    const drop = componentDrop.value;
-    componentDrop.value = null;
-    const anchor = drop && siblings.find((c) => sameComponent(c, drop));
+      return { type: card.dataset.type!, index: Number(card.dataset.index), top: r.top, bottom: r.bottom };
+    });
+  dragComponentCard(e, info, cards, (drop) => {
+    const anchor = siblings.find((c) => sameComponent(c, drop));
     const node = scene.sync.nodeFor(path);
     if (anchor && node) moveComponent(scene, path, node, info, anchor, drop.after);
-  };
-  grip.addEventListener("pointermove", move);
-  grip.addEventListener("pointerup", up);
-  grip.addEventListener("pointercancel", up);
+  });
 }
 
 /**
@@ -161,7 +143,9 @@ export function ComponentCard(props: { scene: OpenScene; paths: NodePath[]; info
             title={notRemovable ? `Can't remove: ${notRemovable}` : paths.length > 1 ? `Remove ${title} from ${removable.length} nodes` : `Remove ${title}`}
             disabled={removable.length === 0}
             onClick={() => {
-              for (const a of actions) a.onRemove?.({ scene, paths, info });
+              // The nodes it actually goes from (a header action's onRemove, such as an Edit toggle's, checks each).
+              const from = removable.map((t) => t.path);
+              for (const a of actions) a.onRemove?.({ scene, paths: from, info });
               removeComponentFrom(scene, removable);
             }}
           >

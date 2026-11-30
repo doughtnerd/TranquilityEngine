@@ -461,6 +461,8 @@ class DeviceSnapshot implements DeviceEventSink {
     this.lastDown.clear();
     this.queue.length = 0;
     this.pressAt = null;
+    // The pointer that was here left with the adapter: a stale position would hover (and take touches for) the next one's UI.
+    this.pointer.set(0, 0);
     this.moved.set(0, 0);
     this.pendingMove.set(0, 0);
     this.scrolled.set(0, 0);

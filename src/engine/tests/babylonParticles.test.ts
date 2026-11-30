@@ -26,7 +26,7 @@ import { ParticleSystem } from "../render/components";
 import { nullEngine } from "./pbrShaderSource";
 import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
 import { loadPluginFeatures } from "../render/babylon/featureSet";
-import { drawPlace } from "../render/sortOrder";
+import { drawPlace, sortingOrder } from "../render/sortOrder";
 import { defaultEmitter, defaultRenderer, defaultShape, type ParticleEffect, type ParticleEmitterSettings, type ParticleRenderer, PARTICLES_FORMAT } from "../scene/particles";
 
 /** An effect as its `myco.particles@1` file's JSON object. */
@@ -544,7 +544,8 @@ describe("2D particle systems in a y-sorted sorting layer (ADR 0440)", () => {
     await settle("High", "Low");
     expect(new Set(places("High"))).toEqual(new Set([drawPlace(RENDER, "Units", 2, 3)]));
     expect(new Set(places("Low"))).toEqual(new Set([drawPlace(RENDER, "Units", 2, -1)]));
-    for (const p of [...places("High"), ...places("Low")]) expect(p >= 10002 && p < 10003).toBe(true);
+    const units = sortingOrder(RENDER.sortingLayers, "Units", 2);
+    for (const p of [...places("High"), ...places("Low")]) expect(p >= units && p < units + 1).toBe(true);
     expect(places("Low")[0]!).toBeGreaterThan(places("High")[0]!); // the lower system draws over the higher
 
     low.node.transform!.position.y = 5; // now above the other: drawn under it

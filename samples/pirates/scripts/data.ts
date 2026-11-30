@@ -262,6 +262,16 @@ export function flag(): { node: GameObject; data: FlagView } | null {
   return null;
 }
 
+/**
+ * The ship holding the flag: the one of the carrier's team (`FlagState.carrier`) that took it (`flag`
+ * set). A ship that has just taken over the team's slot (a player for a bot, a bot for a player who
+ * left) never took the flag, so it isn't the holder and the flag drops. Null for no carrier.
+ */
+export function flagHolder<T extends { data: Pick<ShipView, "team" | "flag"> }>(all: readonly T[], carrier: number): T | null {
+  if (carrier < 0) return null;
+  return all.find((s) => s.data.team === carrier && s.data.flag !== 0) ?? null;
+}
+
 /** The fog clouds in the current World. */
 export function clouds(): { node: GameObject; data: CloudView }[] {
   const out: { node: GameObject; data: CloudView }[] = [];
@@ -323,6 +333,19 @@ export function pickLightningTarget<T extends { data: Pick<ShipView, "team" | "s
     if (at < 0) return s;
   }
   return eligible.at(-1) ?? null;
+}
+
+/**
+ * The storm's lightning clock, one tick of `dt` seconds: `left` is the seconds to the next strike (undefined: no clock
+ * running). While `storming`, the clock starts at `LIGHTNING_EVERY[0]` and counts down; when it runs out lightning
+ * strikes and it restarts at a time in `LIGHTNING_EVERY` drawn with `random` (in [0, 1)). With no storm it stops, so the
+ * next storm's first strike comes the full first interval after it starts.
+ */
+export function lightningClock(left: number | undefined, storming: boolean, dt: number, random: number): { readonly left: number | undefined; readonly strike: boolean } {
+  if (!storming) return { left: undefined, strike: false };
+  const t = (left ?? LIGHTNING_EVERY[0]) - dt;
+  if (t > 0) return { left: t, strike: false };
+  return { left: LIGHTNING_EVERY[0] + random * (LIGHTNING_EVERY[1] - LIGHTNING_EVERY[0]), strike: true };
 }
 
 /** Ships ranked: score, then enemy ships sunk (the tiebreaker), then fewest times sunk. */

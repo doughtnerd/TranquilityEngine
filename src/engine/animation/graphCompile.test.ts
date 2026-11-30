@@ -227,6 +227,14 @@ describe("compileAnimGraph", () => {
     }
   });
 
+  it("refuses a tag name past the 128 bits a node's tag masks hold", () => {
+    const tags = Array.from({ length: 200 }, (_, i) => `t${i}`);
+    const g = graphOf([node("f", "matchTags", { params: { requiredTags: ["t127", "t130"] } })], "f");
+    const out = compileAnimGraph(g, { poseDatabaseTags: () => tags });
+    expect(errors(out)).toEqual([{ path: "nodes[0].params.requiredTags", severity: "error", message: 'entry 1: tag "t130" is the database\'s tag 130; this node filters on tags 0..127 only; dropped.' }]);
+    expect(decode(out.bytes!).nodes[0].words.slice(0, 4)).toEqual([0, 0, 0, 0x80000000]);
+  });
+
   it("puts words where the Rust modules read them", () => {
     const g = graphOf([
       node("a", "clipPlayer", { params: { clip: "asset:c.anim", speed: 2, loop: "once", start: 0.5, layer: 3 } }),
@@ -344,8 +352,41 @@ describe("compile problems", () => {
       { path: "nodes[3].machine.states[2]", severity: "warning", message: 'state "C" can\'t be reached from the entry state by any transition (only `jump` enters it).' },
     ]);
     // Any-state transitions reach their targets.
-    const viaAny = compileAnimGraph(graphOf([...base(), machine([state("A", "a"), state("B", "b")], [tr("B")])], "m"));
+    const viaAny = compileAnimGraph(graphOf([...base(), machine([state("A", "a"), state("B", "b")], [tr("B", { if: { request: "Hit", op: "==", value: true } })])], "m"));
     expect(warnings(viaAny)).toEqual([]);
+  });
+
+  it("warns about transitions with no condition that fire at once", () => {
+    const out = compileAnimGraph(graphOf([...base(), machine([
+      state("A", "a", [tr("B", { when: "exit" }), tr("A", { how: "cut" }), tr("B", { if: { request: "Go", op: "==", value: true } })]),
+      state("B", "b", [tr("A")]),
+    ], [tr("B"), tr("A", { when: 0.5 })])], "m"));
+    expect(errors(out)).toEqual([]);
+    expect(warnings(out)).toEqual([
+      { path: "nodes[2].machine.anyState[0]", severity: "warning", message: 'an any-state transition with no condition and when "now" takes the machine to "B" from every other state as soon as it can.' },
+      { path: "nodes[2].machine.states[0].transitions[1]", severity: "warning", message: 'a transition from "A" to itself with no condition and when "now" re-enters the state every time it can.' },
+      { path: "nodes[2].machine.states[0].transitions[2]", severity: "warning", message: 'transition 1 before it has no condition and fires at once (when "now"), so this one only fires as an interrupt or while travelling.' },
+    ]);
+  });
+
+  it("refuses a transition id used twice in a machine; interrupt lists name the first", () => {
+    const out = compileAnimGraph(graphOf([...base(), machine([
+      state("A", "a", [tr("B", { id: "go", if: { request: "Go", op: "==", value: true }, interrupt: ["back"] }), tr("B", { id: "back", if: { request: "X", op: "==", value: true } })]),
+      state("B", "b", [tr("A", { id: "back", if: { request: "Back", op: "==", value: true } })]),
+    ])], "m"));
+    expect(errors(out)).toEqual([{ path: "nodes[2].machine.states[1].transitions[0].id", severity: "error", message: 'transition id "back" is used twice in this machine; interrupt lists name the first.' }]);
+    expect(decode(out.bytes!).interrupts).toEqual([1]);
+  });
+
+  it("compares int parameters across the whole i32 range", () => {
+    const g = graphOf([...base(), machine([state("A", "a", [tr("B", { if: { param: "n", op: "==", value: -2147483648 } }), tr("B", { if: { param: "n", op: "==", value: 2147483648 } })]), state("B", "b")])], "m", {
+      parameters: [param("n", "int", { default: -2147483648 })],
+    });
+    const out = compileAnimGraph(g);
+    expect(errors(out).map((p) => p.path)).toEqual(["nodes[2].machine.states[0].transitions[1].if.value", "nodes[2].machine.states[0].transitions[1]"]);
+    const d = decode(out.bytes!);
+    expect(d.params[0].value[0]).toBe(0x80000000);
+    expect(d.conds[0].value).toBe(0x80000000);
   });
 
   it("type-checks conditions against the parameters, dropping the transition", () => {

@@ -1,5 +1,6 @@
 import { signal } from "@preact/signals";
 import { useLayoutEffect, useRef } from "preact/hooks";
+import { confirmsDialog } from "../widgets/dialogKeys";
 import type { FileSystem } from "../../engine/platform/FileSystem";
 import { describeError } from "../messages";
 import { PROJECT_TEMPLATES, whyNotProjectName, type ProjectTemplate } from "../newProject";
@@ -93,7 +94,7 @@ export function NewProjectDialog() {
           if (e.key === "Escape") {
             e.preventDefault();
             close();
-          } else if (e.key === "Enter" && canCreate && !(e.target instanceof HTMLButtonElement)) {
+          } else if (confirmsDialog(e) && canCreate) {
             e.preventDefault();
             void create();
           }

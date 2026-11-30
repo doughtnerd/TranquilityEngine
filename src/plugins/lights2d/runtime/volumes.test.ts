@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Color, Engine, GameObject, Light2D, SceneManager, Vector2 } from "../../../myco";
 import { memoryQuadHost } from "../../../engine/tests/memoryQuadHost";
 import { pointAttenuation } from "../../../engine/render/lights2D/lightShapes";
+import { MAX_ORDER_IN_LAYER, ORDERS_PER_LAYER } from "../../../engine/render/sortOrder";
 import { Lights2DVolumes } from "./volumeRenderer";
 import { spriteVolume, volumeLayer, volumeMesh, type VolumeLight } from "./volumes";
 
@@ -90,7 +91,7 @@ describe("light volume batches (ADR 0415)", () => {
     volumes.sync(engine.world);
     expect(batches).toHaveLength(1);
     const b = batches[0]!;
-    expect(b).toMatchObject({ blend: "additive", visible: true, sortingLayer: "Default", place: 19999, material: null }); // unlit, on top of its highest target layer (Default, the second)
+    expect(b).toMatchObject({ blend: "additive", visible: true, sortingLayer: "Default", place: ORDERS_PER_LAYER + MAX_ORDER_IN_LAYER, material: null }); // unlit, on top of its highest target layer (Default, the second)
     expect(b.matrix.slice(12, 14)).toEqual([3, 1]);
     const first = b.positions;
     volumes.sync(engine.world);
