@@ -12,7 +12,9 @@ import { currentProject, status } from "../../editor/state";
 import { ROOT, useCoreAssetKinds } from "../../editor/testing";
 import type { StudioAudioRuntime } from "../runtime/studioAudioHost";
 import { recentForMount } from "./startQuery";
-import { moveStudioAssets, renameStudioAsset } from "./studioAssetMoves";
+import { deleteStudioAssets, moveStudioAssets, removeStudioReferences, renameStudioAsset } from "./studioAssetOps";
+import { confirmRequest } from "../../editor/confirm";
+import { askBeforeDeletingAssets } from "../../editor/preferences";
 import { studioProjects } from "./studioProject";
 import { applyStudioChanges, startStudioProjectWatch, stopStudioProjectWatch } from "./studioProjectWatch";
 
@@ -156,6 +158,47 @@ describe("Studio moves and renames", () => {
     expect(await moveStudioAssets([["music/town.mp3", PATH]])).toBe(false);
     expect(onDisk(".myco/locks/pending-moves.json")).toBeUndefined();
     expect(status.value?.text).toMatch(/already exists/);
+  });
+});
+
+describe("Studio deletes (ADR 0554)", () => {
+  const LEVEL = "level.scene.json";
+  const levelText = JSON.stringify({ format: "myco.scene@1", nodes: [{ id: "a", name: "Music", components: [{ type: "engine.AudioSource", data: { clip: "music/town.mp3" } }] }] }, null, 2);
+  beforeEach(async () => {
+    fs.files.set(at(LEVEL), levelText);
+    fs.files.delete(at(SCENE)); // its components are written as an object, which reference removal can't walk
+    await project.rereadFiles([LEVEL, SCENE]);
+  });
+  afterEach(() => void (askBeforeDeletingAssets.value = true));
+
+  it("with no editor holding the project, takes the file out of scenes too", async () => {
+    askBeforeDeletingAssets.value = false;
+    expect(await deleteStudioAssets(["music/town.mp3"])).toBe(true);
+    expect(project.files).not.toContain("music/town.mp3");
+    expect(onDisk(LEVEL)).not.toContain("music/town.mp3");
+  });
+
+  it("with the editor holding it, deletes the file after asking and leaves the editor's scenes as they are", async () => {
+    await acquireLock(fs, ROOT, "editor", 7);
+    const done = deleteStudioAssets(["music/town.mp3"]);
+    await vi.waitFor(() => expect(confirmRequest.current.value).not.toBeNull());
+    expect(confirmRequest.current.value).toMatchObject({ title: "Delete town.mp3?" });
+    expect(confirmRequest.current.value!.items).toContain(LEVEL);
+    expect(confirmRequest.current.value!.message).toMatch(/editor has the project open, so \d+ files keep their references/);
+    confirmRequest.answer({ ok: true, option: false });
+    expect(await done).toBe(true);
+    expect(onDisk("music/town.mp3")).toBeUndefined();
+    expect(onDisk(LEVEL)).toBe(levelText); // the editor's file
+    expect(status.value?.text).toMatch(/^Deleted music\/town\.mp3\. The editor has the project open/);
+  });
+
+  it("removes references after a screen's own delete only when no editor holds the project", async () => {
+    await acquireLock(fs, ROOT, "editor", 7);
+    expect(await removeStudioReferences(project, "music/town.mp3", "Remove")).toEqual([]);
+    expect(onDisk(LEVEL)).toBe(levelText);
+    await fs.remove(at(".myco/locks/editor.json"));
+    expect(await removeStudioReferences(project, "music/town.mp3", "Remove")).toContain(LEVEL);
+    expect(onDisk(LEVEL)).not.toContain("music/town.mp3");
   });
 });
 

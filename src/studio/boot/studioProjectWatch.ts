@@ -3,7 +3,7 @@
 // `.myco/locks/studio.json` and follows outside changes to the project's files (`editor/projectShare.ts`, shared with
 // the editor; in the browser when the window gets the focus), so `Assets.onChanged` listeners, the Studio's audio
 // runtime among them, see them. The pending moves file is the editor's to apply, never the Studio's (the Studio
-// writes it: studioAssetMoves.ts).
+// writes it: studioAssetOps.ts).
 import type { EditorProject, FileChanges } from "../../editor/projects";
 import { processId, projectShare, readChangedFiles } from "../../editor/projectShare";
 import type { ProjectChanges } from "../../editor/projectWatch";

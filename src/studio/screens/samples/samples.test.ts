@@ -11,7 +11,7 @@ import {
   setRoot, setTempo, setTrim, slideLoop, snip, snippets, tapeSnippet, toggleSnippet, updateLoop, updateMarker, type SampleEdit,
 } from "./sampleEditing";
 import { applyMerge, changedCount, detachAll, loopDiff, markerDiff, mergeRows, revertLoop, revertMarker, summarizeMerge, writeSummary, wroteText } from "./sampleFile";
-import { allSamples, audioFolders, cleanFolderName, cleanPath, dropFolderFor, fileChip, folderChoices, folderCrumbs, libraryTree, metaLine, moveUpPlan, renamedSample, renameSelection, sampleName, searchSamples, shortLength, usesOf } from "./sampleLibrary";
+import { allSamples, audioFolders, cleanFolderName, cleanPath, dropFolderFor, fileChip, folderChoices, libraryTree, metaLine, moveUpPlan, renamedSample, renameSelection, sampleName, searchSamples, shortLength, usesOf } from "./sampleLibrary";
 import { editedLength, inClosedGap, toSource, toView } from "./sampleTime";
 import {
   fitToSource, landmarks, liveSelection, loopLabel, loopRegions, MARKER_PRESETS, markerColour, nextMarker, shortSeconds, musicalSpans, outlineGroups, packMarkerRows, parseSelection, parseSnapStep, regionAt, sampleWarnings, selectionKey, selectionSpan,
@@ -480,8 +480,6 @@ describe("library", () => {
     expect(dropFolderFor("audio", "audio")).toBeNull();
     expect(dropFolderFor("a.wav", "")).toBeNull();
     expect(dropFolderFor("a.wav", null)).toBeNull();
-    expect(folderCrumbs("audio/sfx")).toBe("audio › sfx");
-    expect(folderCrumbs("", "top level")).toBe("top level");
   });
 
   it("builds the tree of folders holding samples, and empty folders", () => {

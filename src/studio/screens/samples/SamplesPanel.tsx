@@ -26,7 +26,8 @@ import { Icon } from "../../components/Icon";
 import { toasts } from "../../shell/studioServices";
 import { copiedSample, copySample, deleteFolder, deleteSample, duplicateInto, editFolderColour, moveInto, renameSample, sampleMeta } from "./libraryActions";
 import { MiniWave } from "./MiniWave";
-import { allSamples, audioFolders, cleanFolderName, dropFolderFor, folderCrumbs, folderOf, libraryTree, nameOf, renamedSample, renameSelection, sampleName, searchSamples, type LibraryFolder } from "./sampleLibrary";
+import { folderCrumbs } from "../../folderCrumbs";
+import { allSamples, audioFolders, cleanFolderName, dropFolderFor, folderOf, libraryTree, nameOf, renamedSample, renameSelection, sampleName, searchSamples, type LibraryFolder } from "./sampleLibrary";
 import { SampleIcon } from "./sampleIcons";
 import { dialog, openSample, openSamplePath } from "./samplesState";
 

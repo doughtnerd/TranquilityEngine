@@ -1,9 +1,9 @@
-// The Samples panel's actions (ADR 0342, 0362, 0552): moving and renaming samples and folders (the engine's asset
+// The Samples panel's actions (ADR 0342, 0362, 0552, 0554): moving and renaming samples and folders (the Studio's asset
 // operations, then the samples' source versions and folder colours with them, and the open sample followed to its new
 // path), deleting a sample to the project's trash with Undo, deleting a folder by moving what's in it up, copying and
 // duplicating, and a row's meta line. `SamplesPanel.tsx` renders the tree and calls these.
 import { applyEdit } from "../../../editor/sdk/editResult";
-import { moveAssets, renameAsset } from "../../../editor/assetOps";
+import { moveStudioAssets, renameStudioAsset } from "../../boot/studioAssetOps";
 import { movedPath } from "../../../editor/assetReferences";
 import { confirmInEditor } from "../../../editor/confirm";
 import type { EditorProject } from "../../../editor/projects";
@@ -14,7 +14,8 @@ import { signal } from "@preact/signals";
 import { toasts } from "../../shell/studioServices";
 import { openMixDocument } from "../mixer/mixerDocument";
 import { moveFolderColours, setFolderColour } from "./folderColours";
-import { fileChip, folderCrumbs, folderOf, metaLine, moveUpPlan, nameOf, usesOf } from "./sampleLibrary";
+import { folderCrumbs } from "../../folderCrumbs";
+import { fileChip, folderOf, metaLine, moveUpPlan, nameOf, usesOf } from "./sampleLibrary";
 import { restoreSample, trashSample } from "./sampleTrash";
 import { lengthOf, sampleSession } from "./sampleSession";
 import { moveSourceVersions } from "./sampleVersions";
@@ -34,18 +35,18 @@ async function followMoves(project: EditorProject | null, moves: readonly Move[]
   if (now) openSample(now);
 }
 
-/** The engine's asset moves, then what follows them (`followMoves`); a folder moved with the open sample in it keeps it open. */
+/** The Studio's asset moves (the editor's lock decides who rewrites references, ADR 0341), then what follows them (`followMoves`); a folder moved with the open sample in it keeps it open. */
 export async function moveSamples(moves: readonly Move[], verb?: string): Promise<boolean> {
   const open = openSamplePath.peek(); // read first: once the files move, the old path is no longer a sample
-  const ok = await moveAssets(moves, verb);
+  const ok = await moveStudioAssets(moves, verb);
   if (ok) await followMoves(currentProject.peek(), moves, open);
   return ok;
 }
 
-/** The engine's rename of `entry` (a file, or a folder entry) to `name`; `from` → `to` are the project paths it changes. */
+/** The Studio's rename of `entry` (a file, or a folder entry) to `name`; `from` → `to` are the project paths it changes. */
 export async function renameSample(entry: string, name: string, from: string, to: string): Promise<boolean> {
   const open = openSamplePath.peek();
-  const ok = await renameAsset(entry, name);
+  const ok = await renameStudioAsset(entry, name);
   if (ok) await followMoves(currentProject.peek(), [[from, to]], open);
   return ok;
 }

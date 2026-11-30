@@ -13,6 +13,7 @@ import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
 import { TreeView, renameRow, type TreeRow } from "../../../editor/widgets/TreeView";
 import type { Snapshot } from "../../../engine/audio/project/types";
 import { Icon } from "../../components/Icon";
+import { crumbsTo, folderCrumbs } from "../../folderCrumbs";
 import { labelOn } from "./mixEdits";
 import type { MixerSession } from "./mixerScreen";
 import { MixFrame, undoEntry } from "./mixerViewParts";
@@ -143,7 +144,7 @@ export function SnapshotsPanel(props: { session: MixerSession }) {
       selected: isEditing,
       className: "mx-snap-row",
       dragging: drag?.started && drag.kind === "snapshot" && drag.id === s.name,
-      title: `${s.folder ? `${s.folder.split("/").join(" › ")} › ` : ""}${s.name} · ${triggerText(snap.start, p.parameters)} · drag onto a folder to move it · F2 to rename`,
+      title: `${crumbsTo(s.folder, s.name)} · ${triggerText(snap.start, p.parameters)} · drag onto a folder to move it · F2 to rename`,
       icon: (
         <>
           <Glyph />
@@ -193,7 +194,7 @@ export function SnapshotsPanel(props: { session: MixerSession }) {
       attrs: { "data-snap-folder": n.path },
       drop: canDrop(n.path) && drag?.over === n.path ? "into" : null,
       dragging: drag?.started && drag.kind === "folder" && drag.id === n.path,
-      title: `${n.path.split("/").join(" › ")} · double-click to rename · drop snapshots here`,
+      title: `${folderCrumbs(n.path)} · double-click to rename · drop snapshots here`,
       icon: <Icon name="folder" size={14} />,
       trailing: (
         <>
@@ -307,7 +308,7 @@ export function SnapshotsPanel(props: { session: MixerSession }) {
         />
       )}
       {matches ? (
-        matches.length === 0 ? <p class="mx-note">No matches</p> : <TreeView tree={TREE} label="Matching snapshots" rows={matches.map((m) => snapRow({ name: m.name, folder: m.folder }, m.folder ? `${m.folder.split("/").join(" › ")} · ${triggerSummary(snapOf(m.name)!.start, p.parameters)}` : undefined))} />
+        matches.length === 0 ? <p class="mx-note">No matches</p> : <TreeView tree={TREE} label="Matching snapshots" rows={matches.map((m) => snapRow({ name: m.name, folder: m.folder }, m.folder ? `${folderCrumbs(m.folder)} · ${triggerSummary(snapOf(m.name)!.start, p.parameters)}` : undefined))} />
       ) : (
         <TreeView tree={TREE} label="Snapshots" rows={[base, ...tree.map(row)]} />
       )}

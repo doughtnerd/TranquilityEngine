@@ -7,6 +7,7 @@
 // Pure: no DOM, no signals.
 import { AUDIO_SCENE_SUFFIX, type AudioTestScene } from "../../../engine/audio/spatial/testSceneTypes";
 import { uniqueName } from "../../../engine/core/uniqueName";
+import { crumbsTo } from "../../folderCrumbs";
 
 /** A scene file and the folder it says it is in. */
 export interface SceneEntry {
@@ -107,7 +108,7 @@ export function searchScenes(entries: readonly SceneEntry[], query: string): { p
   return entries
     .filter((e) => words.every((w) => `${normFolder(e.folder)}/${sceneName(e.path)}`.toLowerCase().includes(w)))
     .sort((a, b) => sceneName(a.path).localeCompare(sceneName(b.path)))
-    .map((e) => ({ path: e.path, label: normFolder(e.folder) ? `${normFolder(e.folder).split("/").join(" › ")} › ${sceneName(e.path)}` : sceneName(e.path) }));
+    .map((e) => ({ path: e.path, label: crumbsTo(normFolder(e.folder), sceneName(e.path)) }));
 }
 
 /** A folder change for one scene file. */
