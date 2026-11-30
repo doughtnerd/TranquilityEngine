@@ -156,7 +156,10 @@ export function standardMaterial(source: Material): Material {
     map?: Texture | null;
     normalMap?: Texture | null;
     emissive?: ThreeColor;
+    emissiveIntensity?: number;
     emissiveMap?: Texture | null;
+    aoMap?: Texture | null;
+    aoMapIntensity?: number;
     alphaMap?: Texture | null;
     shininess?: number;
     vertexColors?: boolean;
@@ -171,7 +174,11 @@ export function standardMaterial(source: Material): Material {
     map: m.map ?? null,
     normalMap: m.normalMap ?? null,
     emissive: m.emissive ? m.emissive.clone() : 0x000000,
+    // FBX's EmissiveFactor and Maya's ambient occlusion map (FBXLoader sets them on its Phong materials).
+    emissiveIntensity: m.emissiveIntensity ?? 1,
     emissiveMap: m.emissiveMap ?? null,
+    aoMap: m.aoMap ?? null,
+    aoMapIntensity: m.aoMapIntensity ?? 1,
     alphaMap: m.alphaMap ?? null,
     // Phong shininess (0..~1000) to roughness: shinier is smoother.
     roughness: typeof m.shininess === "number" ? Math.min(1, Math.max(0.05, Math.sqrt(2 / (m.shininess + 2)))) : 0.6,
