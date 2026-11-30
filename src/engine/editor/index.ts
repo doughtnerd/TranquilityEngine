@@ -39,6 +39,9 @@ export {
 /** Component #n of exactly a type on a node, numbered as `listComponents` numbers it (ADR 0551). */
 export { componentAt } from "../core/componentNumbering";
 
+/** How a component type is titled and shortened in the editor (ADR 0533, 0559). */
+export { componentShortName, componentTitle } from "../core/componentNames";
+
 export { componentCatalog, isDataComponent, isEditableComponent, type ComponentTypeInfo } from "./componentCatalog";
 
 export {

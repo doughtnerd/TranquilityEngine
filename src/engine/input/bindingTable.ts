@@ -16,6 +16,7 @@ import { compileModifier, type Modifier } from "./modifiers";
 import { ControlledBy } from "./players";
 import { profileMappings, profileOf, type InputAccessibility, type PlayerProfile } from "./profiles";
 import { compileTrigger, type CompiledTrigger } from "./triggers";
+import { onceWarner } from "../core/onceWarnings";
 
 /** The stick dead zone mappings that read a stick get when they have none of their own. */
 export const DEFAULT_STICK_DEADZONE = 0.15;
@@ -172,7 +173,7 @@ function playerOfContext(c: InputContext): number {
   return 0;
 }
 
-const warned = new Set<string>();
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 /** Player `index`'s table: `previous` when nothing it was compiled from changed, else compiled now (problems warned once each). */
 export function compileTable(world: World, index: number, previous: PlayerTable | undefined): PlayerTable {
@@ -203,11 +204,7 @@ export function compileTable(world: World, index: number, previous: PlayerTable 
     }
   }
   const { levelOf, levels } = orderActions(contexts, problems);
-  for (const p of problems) {
-    if (warned.has(p)) continue;
-    warned.add(p);
-    console.warn(`[myco] ${p}`);
-  }
+  for (const p of problems) warnOnce(p, p);
   return { signature, contexts, actionModifiers, problems, levelOf, levels };
 }
 

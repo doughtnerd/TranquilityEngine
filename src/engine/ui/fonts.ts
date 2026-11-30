@@ -20,6 +20,7 @@
 import { Locale, localeFonts } from "../localisation/Locale";
 import { registerLanguageParticipant } from "../localisation/runtime/participants";
 import { Assets, normalizeAssetPath } from "../scene/Assets";
+import { onceWarner } from "../core/onceWarnings";
 
 /** The bundled font's CSS family name. */
 export const BUNDLED_FONT_FAMILY = "Inter";
@@ -30,7 +31,6 @@ export const FONT_FILE = /\.(ttf|otf|woff2?)$/i;
 
 let epoch = 0;
 const listeners = new Set<() => void>();
-const warned = new Set<string>();
 
 /** Increases each time a font finishes loading (text measured before it is stale). */
 export function fontEpoch(): number {
@@ -60,11 +60,7 @@ function fontSet(): FontFaceSet | null {
   return document.fonts;
 }
 
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[myco] ${message}`);
-}
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 let bundled: Promise<void> | null = null;
 

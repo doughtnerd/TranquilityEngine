@@ -15,7 +15,8 @@ import { createDecoderClient, DecodeFailedError, type DecoderClient } from "../d
 import { hintFromName, type PackRef } from "../decoder/protocol";
 import { Assets } from "../../../../engine/scene/Assets";
 import { setFileLoopFrames, setFileLoopPoints } from "../loopPoints";
-import { aacRefusal, createWarnOnce, unsupportedFormat, type WarnOnce } from "./codecs";
+import { onceWarner, type WarnOnce } from "../../../../engine/core/onceWarnings";
+import { aacRefusal, unsupportedFormat } from "./codecs";
 import { clipPackRef } from "./packMedia";
 import { clipChunkBytes } from "./clipBytes";
 import { createClipWire } from "./clipWire";
@@ -210,7 +211,7 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
   const format = deps.clipFormat ?? ClipFormat.I16;
   const ceiling = deps.ceilingBytes ?? DEFAULT_CEILING_BYTES;
   const warn = deps.warn ?? ((m: string) => console.warn(m));
-  const warnOnce = deps.warnOnce ?? createWarnOnce(warn);
+  const warnOnce = deps.warnOnce ?? onceWarner({ log: warn });
   const aac = deps.aac === true;
   // ADR 0351 §7 (W12): by default the package registry answers (`packMedia.ts`); nothing loaded, nothing packaged.
   const packRef = deps.packRef ?? clipPackRef;

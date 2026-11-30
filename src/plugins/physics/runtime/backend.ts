@@ -16,6 +16,7 @@
 import type { BodyType } from "../../../engine/physics/types";
 import type { World } from "../../../engine/core/World";
 import type { ContributionPoint } from "../../runtimeContext";
+import { onceWarner, type WarnOnce } from "../../../engine/core/onceWarnings";
 
 // --- Neutral value types ------------------------------------------------------------------------
 
@@ -402,7 +403,7 @@ export function physicsBackends(dimension: PhysicsDimension): readonly PhysicsBa
 /** The physics backend contribution point (ADR 0137), for `context.contribute`. */
 export const PHYSICS_BACKENDS: ContributionPoint<PhysicsBackendRegistration> = { id: "myco.physics.backend", register: registerPhysicsBackend };
 
-const warnedChoice = new WeakMap<World, Set<string>>();
+const choiceWarnings = new WeakMap<World, WarnOnce>();
 
 /**
  * The backend a World uses for `dimension`: the one the project's `physics.backend2d`/`backend3d` names,
@@ -413,11 +414,9 @@ export function selectPhysicsBackend(world: World, dimension: PhysicsDimension):
   const physics = world.settings.physics as { backend2d?: unknown; backend3d?: unknown };
   const named = dimension === "2d" ? physics.backend2d : physics.backend3d;
   const warn = (message: string) => {
-    let seen = warnedChoice.get(world);
-    if (!seen) warnedChoice.set(world, (seen = new Set()));
-    if (seen.has(message)) return;
-    seen.add(message);
-    console.warn(`[myco] ${message}`);
+    let once = choiceWarnings.get(world);
+    if (!once) choiceWarnings.set(world, (once = onceWarner({ prefix: "[myco] " })));
+    once(message, message);
   };
   if (typeof named === "string" && named) {
     const found = all.find((r) => r.id === named);

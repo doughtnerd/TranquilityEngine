@@ -18,6 +18,7 @@ import { defineBuiltinSystem } from "../core/systems";
 import type { World } from "../core/World";
 import { Assets } from "../scene/Assets";
 import type { GameObject } from "../core/GameObject";
+import { onceWarner } from "../core/onceWarnings";
 
 /** The `HTMLMediaElement` members a UI media element uses (an `HTMLVideoElement` or `HTMLAudioElement` has them all). */
 export interface UIMediaSource {
@@ -79,11 +80,9 @@ export function mediaUrl(src: string): string {
   return s;
 }
 
-const warned = new Set<string>();
+const warnings = onceWarner({ prefix: "[myco] " });
 function warnOnce(message: string): void {
-  if (warned.has(message)) return;
-  warned.add(message);
-  console.warn(`[myco] ${message}`);
+  warnings(message, message);
 }
 
 /** A small event target for sources the engine makes itself. */

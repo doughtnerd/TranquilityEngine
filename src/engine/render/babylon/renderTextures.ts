@@ -19,6 +19,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { Assets } from "../../scene/Assets";
 import { parseRenderTexture, type RenderTextureSettings } from "../renderTexture";
 import { normalizeAssetPath } from "../../scene/assetPath";
+import { onceWarner } from "../../core/onceWarnings";
 
 interface Entry {
   raw: unknown;
@@ -42,7 +43,7 @@ export interface RenderTarget {
 /** @internal Render texture assets for one Babylon scene. */
 export class BabylonRenderTextures {
   private readonly entries = new Map<string, Entry>();
-  private readonly warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   /** Bumped whenever an entry's texture object is replaced (format change). */
   version = 0;
 
@@ -117,12 +118,6 @@ export class BabylonRenderTextures {
   dispose(): void {
     for (const e of this.entries.values()) e.texture.dispose();
     this.entries.clear();
-  }
-
-  private warnOnce(key: string, message: string): void {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    console.warn(`[myco] ${message}`);
   }
 }
 

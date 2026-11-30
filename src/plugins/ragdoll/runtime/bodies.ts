@@ -24,6 +24,7 @@ import { BallJoint, BoxCollider, CapsuleCollider, RigidBody, SphereCollider, phy
 import { generateRagdollBones, restRotation } from "./generate";
 import { jointConversion, jointTarget, type JointConversion } from "./jointTarget";
 import type { Ragdoll, RagdollBone, RagdollMode } from "./Ragdoll";
+import { onceWarner } from "../../../engine/core/onceWarnings";
 
 // ------------------------------------------------------------------------------------------------ connection
 
@@ -95,12 +96,7 @@ function stateOf(ragdoll: Ragdoll): RagdollState {
   return st;
 }
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 const UNREACHABLE: AnimatorTravelResult = Object.freeze({ reason: "unreachable" });
 

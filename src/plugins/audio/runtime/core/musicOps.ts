@@ -63,7 +63,7 @@ import { applyLoopChange, regionOf, type Segment, type StreamDecoderLike, type S
 import type { LoopRecord } from "./loopRegions";
 import { MAX_STAMPED, StampedKind, STAMPED_FLAG_STOP_AT_END, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
 import type { WorkletChannel } from "./workletChannel";
-import type { WarnOnce } from "./codecs";
+import type { WarnOnce } from "../../../../engine/core/onceWarnings";
 import type { SendGate } from "./session";
 import type { ClipInfo, ClipRegistry } from "./clipRegistry";
 import type { CorePlayRequest, CoreVoice } from "./coreVoice";

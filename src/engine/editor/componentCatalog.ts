@@ -1,5 +1,6 @@
 /** The component types the editor offers to add to a node (ADR 0022, 0548). */
 import { getDataComponentDef, listDataComponentIds } from "../core/data";
+import { componentShortName as name } from "../core/componentNames";
 import { listComponentIds } from "../core/registry";
 
 /** A component type the editor can add: its id, display name and group. */
@@ -21,7 +22,6 @@ export const isDataComponent = (id: string) => getDataComponentDef(id) !== undef
 
 /** Every component type that can be added to a node, grouped (Engine, Scripts, Data) and sorted by name. */
 export function componentCatalog(): ComponentTypeInfo[] {
-  const name = (id: string) => id.replace(/^[^.]*\./, "");
   const out: ComponentTypeInfo[] = [
     ...listComponentIds()
       .filter(isEditableComponent)

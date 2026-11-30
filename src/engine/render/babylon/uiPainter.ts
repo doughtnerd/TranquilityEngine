@@ -31,6 +31,7 @@ import { DrawnImage } from "./uiDrawnControl";
 import { LocalisedTextBlock, SELECTION_COLOR, NO_BOXES } from "./uiTextBlock";
 import { svgForRaster } from "../svgRaster";
 import { textSize } from "./uiText";
+import { onceWarner } from "../../core/onceWarnings";
 
 type LaidOutElement = UILaidOutElement<Component, Component>;
 
@@ -75,7 +76,7 @@ export interface DrawnElement {
 
 /** Draws elements' paint onto their controls. */
 export class BabylonUIPainter {
-  private readonly warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   private readonly spacings = new Map<string, number>();
   /** ADR 0429: inline images' pictures by texture path, and the text blocks waiting for each to load. */
   private readonly inlineImages = new Map<string, { picture: CanvasImageSource | null; waiting: Set<Control> }>();
@@ -645,11 +646,5 @@ export class BabylonUIPainter {
         else this.warnOnce(`img|${ref}`, `${what} "${ref}" has no URL to draw`);
       })
       .catch((err) => this.warnOnce(`img|${ref}`, `failed to load ${what} "${ref}": ${(err as Error).message}`));
-  }
-
-  private warnOnce(key: string, message: string): void {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    console.warn(`[myco] ${message}`);
   }
 }

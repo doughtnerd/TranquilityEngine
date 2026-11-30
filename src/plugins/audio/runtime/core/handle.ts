@@ -7,6 +7,7 @@ import type { VoiceTableHandleApi } from "./voiceTable";
 import type { AudioReason } from "../backend";
 import { onAudioSessionReleased } from "../audioSession";
 import { fadeDuration, fadeGain, stopFadeSeconds } from "../voiceArgs";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 export type { AudioReason };
 
@@ -147,17 +148,15 @@ export class AudioHandle {
   }
 }
 
-/** @internal Keys already warned about on this page (`warnOnce`). Grows by a handful of keys, never per call. */
-const warnedKeys = new Set<string>();
+/** @internal This audio session's warner (`warnOnce`): a fresh key space per session. Grows by a handful of keys, never per call. */
+let sessionWarnings = onceWarner({ prefix: "[myco] " });
 
 /**
  * @internal Warns once per `key` for the audio session (§1 "each clamps and warns once"), with the `[myco]` prefix as
  * `mixer.ts` does. A released session (ADR 0218: the project's Engines went) warns afresh.
  */
 export function warnOnce(key: string, message: string): void {
-  if (warnedKeys.has(key)) return;
-  warnedKeys.add(key);
-  console.warn(`[myco] ${message}`);
+  sessionWarnings(key, message);
 }
 
-onAudioSessionReleased(() => warnedKeys.clear());
+onAudioSessionReleased(() => (sessionWarnings = onceWarner({ prefix: "[myco] " })));

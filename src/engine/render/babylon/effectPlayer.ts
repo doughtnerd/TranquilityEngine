@@ -32,6 +32,7 @@ import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { cloneMaterial } from "./materialClone";
 import { createDotTexture, createDraw, type Draw, type DrawResources, type ParticleLayer2D } from "./particleDraw";
 import { placeInLayer } from "./layeredQuads";
+import { onceWarner, type WarnOnce } from "../../core/onceWarnings";
 
 /** What an effect player needs from where it draws: the scene, textures, material assets, ray queries. */
 export interface EffectHost {
@@ -79,7 +80,8 @@ const IDENTITY: readonly number[] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0
  * the kernel host, the plans, and warnings (each said once). It is what the draw factory draws with.
  */
 export class EffectResources implements DrawResources {
-  private readonly warned = new Set<string>();
+  /** Says each warning once, to the constructor's `warn`. */
+  readonly warnOnce: WarnOnce;
   private readonly textures = new Map<string, { tex: BaseTexture | null; failed: boolean }>();
   private readonly plans = new WeakMap<ParticleProgram, KernelPlan>();
   /** Model meshes' ids in build keys. */
@@ -92,17 +94,13 @@ export class EffectResources implements DrawResources {
   constructor(
     readonly host: EffectHost,
     /** Where warnings go (default: the console, prefixed). */
-    private readonly warn: (message: string) => void = (message) => console.warn(`[myco] ${message}`),
-  ) {}
+    warn: (message: string) => void = (message) => console.warn(`[myco] ${message}`),
+  ) {
+    this.warnOnce = onceWarner({ log: warn });
+  }
 
   get scene(): Scene {
     return this.host.scene;
-  }
-
-  warnOnce(key: string, message: string): void {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    this.warn(message);
   }
 
   // --- compiling ------------------------------------------------------------------------------------

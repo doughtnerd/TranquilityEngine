@@ -69,13 +69,15 @@ export class Camera extends Component {
    * pixels when it draws into one that is in the project, else the render surface's (the canvas's CSS
    * size, like `Input.mousePosition`, and the pixel ratio the surface applied), or without one (headless)
    * the project's reference resolution at ratio 1 (ADR 0073). The surface keeps the size up to date, so
-   * this doesn't force a layout each call. `texture` says whether it is a render texture's.
+   * this doesn't force a layout each call. `texture` says whether it is a render texture's. `canvas` stands in
+   * for the render surface (the editor's wireframe draws at the project's display, not the editor's canvas).
    */
-  private pixelGrid(): PixelGrid & { texture: boolean } {
+  private pixelGrid(canvas?: { readonly width: number; readonly height: number }): PixelGrid & { texture: boolean } {
     if (this.targetTexture) {
       const size = renderTextureSize(this.targetTexture);
       if (size) return { width: size.width, height: size.height, pixelRatio: 1, texture: true };
     }
+    if (canvas) return { width: canvas.width, height: canvas.height, pixelRatio: 1, texture: false };
     const render = this._world.render;
     if (render) {
       const grid = render.pixelGrid ? render.pixelGrid() : render.canvas ? { width: render.canvas.clientWidth, height: render.canvas.clientHeight, pixelRatio: 1 } : null;
@@ -96,6 +98,17 @@ export class Camera extends Component {
   /** Width / height of what the camera draws: its viewport rectangle on the canvas, or its render texture (ADR 0073, 0558). The renderer draws at this aspect. */
   get aspect(): number {
     const r = this.pixelRect();
+    return r.width / r.height;
+  }
+
+  /**
+   * The aspect the camera draws at on a canvas of `canvas` size (ADR 0559): its render texture's when it draws into
+   * one in the project, else its viewport rectangle's on that canvas. The editor's camera wireframe passes the
+   * project's display, since the camera's own render surface there is the editor's canvas.
+   * @internal
+   */
+  _aspectOn(canvas: { readonly width: number; readonly height: number }): number {
+    const r = this.pixelRect(this.pixelGrid(canvas));
     return r.width / r.height;
   }
 

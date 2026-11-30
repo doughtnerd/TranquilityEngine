@@ -44,6 +44,7 @@ import { buildChunkMeshes, writeTileQuad, type ChunkMesh, type TileFrame } from 
 import { Tilemap } from "./Tilemap";
 import { tileAnimationTiming, tileFrameAt, tileFrameRemaining, type TileAnimationTiming } from "./tileAnimation";
 import { tileAnchor, type TileDef, type Tileset } from "./tileset";
+import { onceWarner } from "../../../engine/core/onceWarnings";
 
 /** @internal The world position (x, y) of the camera that draws the view, or null when there is none (ADR 0441 parallax). */
 export type ViewPosition = (world: World) => readonly [number, number] | null;
@@ -129,12 +130,7 @@ interface MapEntry {
   clockAt: number;
 }
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[myco] ${message}`);
-}
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 /** @internal Tilemaps: the Tilemaps plugin's render feature. Syncs after sprites and before meshes (`after` constraints, ADR 0135). */
 export class TilemapRenderer implements BabylonFeature {
