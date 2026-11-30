@@ -315,6 +315,19 @@ describe("Audio public surface (api-and-models §1)", () => {
       Audio.clearSnapshot();
       expect(clear).toHaveBeenCalledWith(0.5);
     });
+
+    it("clearSnapshot checks its fade as the shorthand does: non-finite is 0.5 s, negative is 0 (ADR 0561)", () => {
+      const snapshot = vi.spyOn(mixer, "snapshot").mockImplementation(() => {});
+      const clear = vi.spyOn(mixer, "clearSnapshot").mockImplementation(() => {});
+      Audio.snapshot("Muffled", Number.NaN);
+      Audio.clearSnapshot(Number.NaN);
+      expect(clear).toHaveBeenLastCalledWith(0.5);
+      expect(snapshot).toHaveBeenLastCalledWith("Muffled", 0.5);
+      Audio.snapshot("Muffled", -1);
+      Audio.clearSnapshot(-1);
+      expect(clear).toHaveBeenLastCalledWith(0);
+      expect(snapshot).toHaveBeenLastCalledWith("Muffled", 0);
+    });
   });
 
   // ADR 0344: the runtime runs audio.json's mix; game code starts and stops snapshots, which blend, and parameters drive

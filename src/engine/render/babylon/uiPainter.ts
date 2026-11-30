@@ -26,7 +26,10 @@ import type {
   UITextRun,
   UIVideoPaint,
 } from "../../ui/draw/contract";
-import { DrawnImage, MediaImage, type Drawable, LocalisedTextBlock, SELECTION_COLOR, NO_BOXES, PaintedRectangle, babylonGradient, linearKey, applyShadow, placeBox, lasts, put, colorKey, svgForRaster } from "./uiControls";
+import { MediaImage, type Drawable, PaintedRectangle, babylonGradient, linearKey, applyShadow, placeBox, lasts, put, colorKey } from "./uiControls";
+import { DrawnImage } from "./uiDrawnControl";
+import { LocalisedTextBlock, SELECTION_COLOR, NO_BOXES } from "./uiTextBlock";
+import { svgForRaster } from "../svgRaster";
 import { textSize } from "./uiText";
 
 type LaidOutElement = UILaidOutElement<Component, Component>;
