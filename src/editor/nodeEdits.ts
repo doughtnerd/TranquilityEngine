@@ -7,11 +7,13 @@
 // say why it isn't allowed (`whyNot`), read-only projects included (`readOnly.ts`), and the prefab
 // actions report their outcome, or the refusal, in the status bar. Siblings: `fieldEdits.ts` (field
 // values), `componentEdits.ts` (components) and `inspectorEdits.ts` (Worlds and tags).
+import { batch } from "@preact/signals";
 import { RenameNodeId, RevertOverrides, type NodePath, type SceneDocument } from "./document";
 import { errorStatus } from "./messages";
 import { isOverridden, writeProperty } from "./overrideWriter";
 import { applyOverridesTo, createPrefab, createPrefabFromNodes } from "./prefabs";
 import { findInner } from "./nodeKey";
+import { carryNodeFlags } from "./nodeVisibility";
 import { openPrefabFrom } from "./prefabTabs";
 import type { EditorProject } from "./projects";
 import { whyReadOnly } from "./readOnly";
@@ -113,8 +115,12 @@ export function renameNodeId(scene: OpenScene, id: string, next: string): string
   const problem = nodeIdProblem(scene.doc, id, wanted);
   if (problem) return problem;
   if (wanted === id || !editableNow({ kind: "scene", scene })) return null;
-  scene.stack.execute(new RenameNodeId(id, wanted));
   const moved = (k: string) => (k === id || k.startsWith(`${id}/`) ? wanted + k.slice(id.length) : k);
+  // One batch: the hidden and locked flags move with the id before stale flags are forgotten (nodeVisibility.ts).
+  batch(() => {
+    scene.stack.execute(new RenameNodeId(id, wanted));
+    carryNodeFlags(moved);
+  });
   const keys = selectedKeys.peek();
   if (keys.some((k) => moved(k) !== k)) select(keys.map(moved), moved(keys[keys.length - 1]));
   return null;
