@@ -30,6 +30,14 @@ describe("shader keywords (ADR 0106)", () => {
     expect(problems.length).toBe(4);
   });
 
+  it("skips a keyword whose defines another keyword sets, as their defines would clash (ADR 0574)", () => {
+    const problems: string[] = [];
+    const list = parseKeywords([{ name: "A", values: ["B", "C"] }, { name: "A_B" }, { name: "A_C", values: ["D", "E"] }, { name: "A_C_D" }], "s", problems);
+    expect(list.map((k) => k.name)).toEqual(["A", "A_C"]);
+    expect(problems).toEqual([expect.stringMatching(/"A_B".*KW_A_B/), expect.stringMatching(/"A_C_D".*KW_A_C_D/)]);
+    expect(new Set(allKeywordDefines(list)).size).toBe(allKeywordDefines(list).length);
+  });
+
   it("resolves values to defaults and reports bad ones", () => {
     const problems: string[] = [];
     expect(resolveKeywords([RIM, QUALITY], { RIM: true, QUALITY: "ULTRA", NOPE: true }, (m) => problems.push(m))).toEqual({ RIM: true, QUALITY: "LOW" });
@@ -53,6 +61,17 @@ describe("shader keywords (ADR 0106)", () => {
     const big = warmKeywordVariants(many, {});
     expect(big.variants).toHaveLength(16);
     expect(big.capped).toBe(true);
+    // In order, the last keyword turning fastest.
+    expect(big.variants.slice(0, 4).map((v) => many.map((k) => (v[k.name] ? 1 : 0)).join(""))).toEqual(["00000", "00001", "00010", "00011"]);
+  });
+
+  it("caps warm-up variants while making them, so many 'all' keywords stay cheap", () => {
+    // 2⁶⁰ combinations: made in full before the cap, this would never finish.
+    const many = Array.from({ length: 60 }, (_, i): ShaderKeyword => ({ name: `K${i}`, variants: "all" }));
+    const { variants, capped } = warmKeywordVariants(many, { K0: true });
+    expect(variants).toHaveLength(16);
+    expect(variants[0].K0).toBe(true);
+    expect(capped).toBe(true);
   });
 
   it("declares WGSL constants chosen by the defines", () => {

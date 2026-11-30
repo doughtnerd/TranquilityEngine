@@ -33,6 +33,7 @@
 import { getDataComponentDef } from "../core/data";
 import type { ComponentEntry, NodeEntry, OverrideEntry, SceneFile } from "./SceneLoader";
 import { isScenePath } from "./scenePath";
+import { assetPathKey } from "./assetPath";
 
 /** A node's place in the fold: its id prefixed by the ids of the instances it sits in (`[instance, inner…]`). */
 export type FoldPath = readonly string[];
@@ -209,7 +210,7 @@ function arrange<T extends { type: string }>(list: readonly T[], order: readonly
 
 class Fold<N, C> {
   private prefix: string[] = [];
-  /** Files being expanded, outermost first (a prefab that contains itself is refused). */
+  /** Files being expanded, outermost first, by `assetPathKey` (a prefab that contains itself, however spelled, is refused). */
   private stack: string[] = [];
   /** `worlds` overrides by node path, component type and index (`a/b#type#0`); outer instances' are recorded first and win. */
   private readonly worldsOverrides = new Map<string, string[]>();
@@ -219,7 +220,7 @@ class Fold<N, C> {
   private readonly slots = new Map<N, Slot<C>[]>();
 
   constructor(private readonly a: FoldAdapter<N, C>, top: string) {
-    this.stack.push(top);
+    this.stack.push(assetPathKey(top));
   }
 
   private problem(message: string, at: FoldPath, component?: ComponentEntry): void {
@@ -285,7 +286,7 @@ class Fold<N, C> {
       const node = this.a.folded!(step);
       return { node, folded: true };
     }
-    if (this.stack.includes(prefabPath) || this.stack.length >= MAX_DEPTH) {
+    if (this.stack.includes(assetPathKey(prefabPath)) || this.stack.length >= MAX_DEPTH) {
       this.a.invalid?.(`${prefabPath}: a prefab can't contain itself (through "${step.source}").`);
       return undefined;
     }
@@ -304,7 +305,7 @@ class Fold<N, C> {
     }
     this.noteWorldsOverrides(entry, nodes, at, scene);
     this.prefix.push(entry.id);
-    this.stack.push(prefabPath);
+    this.stack.push(assetPathKey(prefabPath));
     let created: { roots: N[]; ids: Map<string, Inst<N>> };
     try {
       created = this.file(nodes, container ?? step.parent, prefabPath);

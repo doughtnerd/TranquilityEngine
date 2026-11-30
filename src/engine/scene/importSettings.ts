@@ -265,6 +265,11 @@ export interface ImportSettings {
   lod: LodSettings | null;
   /** Models (ADR 0543 §3): the occluder stand-in, beside `lod`. */
   occluder: OccluderSetting;
+  /**
+   * Top-level keys this engine doesn't know (a newer engine's, a tool's), kept as written so rewriting the sidecar
+   * doesn't lose them (ADR 0574); written back after the known keys. Absent when there are none.
+   */
+  unknownKeys?: Readonly<Record<string, unknown>>;
 }
 
 const DEFAULT_IMPORT_SETTINGS: Readonly<ImportSettings> = Object.freeze<ImportSettings>({
@@ -299,6 +304,9 @@ const DEFAULT_IMPORT_SETTINGS: Readonly<ImportSettings> = Object.freeze<ImportSe
   lod: null,
   occluder: "auto",
 });
+
+/** The top-level sidecar keys this engine reads: every setting's, and the format header. */
+const KNOWN_KEYS: ReadonlySet<string> = new Set(["format", ...Object.keys(DEFAULT_IMPORT_SETTINGS)]);
 
 /** A copy of the defaults (safe to change). */
 export const defaultImportSettings = (): ImportSettings => ({ ...DEFAULT_IMPORT_SETTINGS, pivot: [0.5, 0.5], sprites: [], secondaryTextures: {}, flipbooks: {} as ImportSectionValue<"flipbooks">, materials: {}, platforms: {} });
@@ -554,6 +562,8 @@ export function parseImportSettings(input: unknown, where = "import settings"): 
   }
   const flipbooks = readSection("flipbooks", raw.flipbooks, `${where}: flipbooks`, problems, settings, null);
   if (flipbooks) settings.flipbooks = flipbooks;
+  const unknown = Object.entries(raw).filter(([key]) => !KNOWN_KEYS.has(key));
+  if (unknown.length) settings.unknownKeys = structuredClone(Object.fromEntries(unknown));
   return { settings, problems };
 }
 
@@ -708,6 +718,7 @@ function importSettingsJSON(settings: ImportSettings): Record<string, unknown> {
   if (settings.normalMapGreen === "down") out.normalMapGreen = "down";
   const flipbooks = sectionJson("flipbooks", settings.flipbooks, d.flipbooks);
   if (flipbooks) out.flipbooks = flipbooks;
+  for (const [key, value] of Object.entries(settings.unknownKeys ?? {})) if (!KNOWN_KEYS.has(key)) out[key] = value;
   return out;
 }
 

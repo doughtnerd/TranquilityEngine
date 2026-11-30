@@ -142,6 +142,14 @@ describe("writing sidecars", () => {
     );
     expect(parseImportSettings(JSON.parse(text)).settings).toEqual(s);
   });
+
+  it("keeps top-level keys it doesn't know when the sidecar is rewritten (ADR 0574)", () => {
+    const file = { format: "myco.import@1", filter: "point", futureKey: { a: [1, 2] }, "tool.note": "hi" };
+    const { settings, problems } = parseImportSettings(file);
+    expect(problems).toEqual([]);
+    const edited = { ...settings, pixelsPerUnit: 16 };
+    expect(importSettingsJSON(edited)).toEqual({ format: "myco.import@1", pixelsPerUnit: 16, filter: "point", futureKey: { a: [1, 2] }, "tool.note": "hi" });
+  });
 });
 
 describe("Assets.importSettings", () => {

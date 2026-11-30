@@ -24,7 +24,7 @@ import {
   SHADER_GRAPH_FORMAT,
   parseShaderGraph,
 } from "../../../../engine/scene/shaderGraph";
-import { KEYWORD_NAME, type ShaderKeyword } from "../../../../engine/scene/shaderKeywords";
+import { KEYWORD_NAME, keywordClash, type ShaderKeyword } from "../../../../engine/scene/shaderKeywords";
 import { freeId, graphDocument, pasteProperties, type GraphWiringEdits } from "../../../../editor/sdk";
 import { uniqueName, type Numbering } from "../../../../engine/core/uniqueName";
 
@@ -201,7 +201,9 @@ export function addKeyword(graph: ShaderGraph): { graph: ShaderGraph; name: stri
 export function whyNotKeywordName(graph: ShaderGraph, from: string, name: string): string | null {
   if (!KEYWORD_NAME.test(name)) return "a keyword name is upper case: letters, digits and _, starting with a letter";
   if (name !== from && (graph.keywords ?? []).some((k) => k.name === name)) return `there's already a keyword named "${name}"`;
-  return null;
+  const keyword = graph.keywords?.find((k) => k.name === from);
+  const others = (graph.keywords ?? []).filter((k) => k.name !== from);
+  return keyword ? keywordClash(others, { ...keyword, name }) : null;
 }
 
 /** Rename a keyword, and the Keyword nodes reading it. */
@@ -234,6 +236,7 @@ export function setKeyword(graph: ShaderGraph, name: string, patch: { values?: s
     if (patch.values === null) delete k.values;
     else if (patch.values.length >= 2 && patch.values.every((v) => KEYWORD_NAME.test(v)) && new Set(patch.values).size === patch.values.length) k.values = [...patch.values];
     else return graph;
+    if (keywordClash(g.keywords!, k)) return graph; // a value whose define another keyword sets (ADR 0574)
   }
   if (patch.variants !== undefined) {
     if (patch.variants === "all") k.variants = "all";

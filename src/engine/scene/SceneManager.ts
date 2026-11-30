@@ -61,16 +61,22 @@ export class SceneManager {
       const op = () => {
         let sceneNode: GameObject | undefined;
         try {
-          if (!options.additive) {
-            for (const scene of world.sceneNodes) world._destroyNode(scene.entity);
-            world._flushDestroyed();
-          }
           // The World's first scene brings the project's autoloads, now that its preparation is done (Engine.createWorld).
           if (world._autoloadsPending) SceneManager.loadAutoloads(world);
-          const node = (sceneNode = world._createNode(sceneNodeName(path), world.root.entity, { transform: false }));
-          world.setSceneNode(node.entity);
-          world._batch(() => node.addBehavior(SceneInstance, { source: path }));
-          instantiateFile(world, file, node, path);
+          // Build the new scene first and swap only once it stands: a scene that fails half way (an unknown component
+          // type, a missing prefab, an override aimed at nothing) leaves the loaded scenes as they were (ADR 0574). One
+          // batch, so the new scene still wakes after the old ones are gone (their onDisable/onDestroy run first).
+          const node = world._batch(() => {
+            const made = (sceneNode = world._createNode(sceneNodeName(path), world.root.entity, { transform: false }));
+            made.addBehavior(SceneInstance, { source: path });
+            instantiateFile(world, file, made, path);
+            if (!options.additive) {
+              for (const scene of world.sceneNodes) world._destroyNode(scene.entity);
+              world._flushDestroyed();
+            }
+            world.setSceneNode(made.entity);
+            return made;
+          });
           resolve(node);
         } catch (err) {
           // A scene that fails to load leaves nothing of itself behind (its nodes are already taken back).

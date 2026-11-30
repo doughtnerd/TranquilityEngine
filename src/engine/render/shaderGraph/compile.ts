@@ -12,7 +12,7 @@ import type { ShaderLevel } from "../../core/graphics";
 import { parseHex, srgbToLinear } from "../../core/colorSpace";
 import { Assets, normalizeAssetPath } from "../../scene/Assets";
 import { projectFileKind } from "../../scene/projectFiles";
-import { keywordConstant, keywordConstantsWgsl, type ShaderKeyword } from "../../scene/shaderKeywords";
+import { keywordClash, keywordConstant, keywordConstantsWgsl, type ShaderKeyword } from "../../scene/shaderKeywords";
 import { OUTPUT_NODE_TYPE, portRef, splitPortRef, type GraphNode, type GraphPropertyType, type GraphValue, type InputValue, type ShaderGraph } from "../../scene/shaderGraph";
 import { OUTPUT_INPUTS, PORT_SIZE, canConnectTypes, nodeDef, nodePorts, type Builtin, type EmitContext, type PortDef, type ShaderStage, type ValueType } from "./nodes";
 import { HELPER_DEPS, HELPERS_WGSL, type HelperName } from "./wgslHelpers";
@@ -438,7 +438,15 @@ export function compileShaderGraph(graph: ShaderGraph, options: { shaderLevel?: 
           // The outer graph's keyword of that name wins; a sub-graph's own declaration is added to the shader's.
           const k = graph.keywords?.find((q) => q.name === name) ?? scope.graph.keywords?.find((q) => q.name === name);
           if (!k) return null;
-          if (!keywords.some((q) => q.name === k.name)) keywords.push(k);
+          if (!keywords.some((q) => q.name === k.name)) {
+            // A sub-graph's keyword whose defines another keyword sets would switch both (ADR 0574).
+            const clash = keywordClash(keywords, k);
+            if (clash) {
+              problem(clash);
+              return null;
+            }
+            keywords.push(k);
+          }
           return { constant: keywordConstant(k.name), values: k.values ? [...k.values] : null };
         },
         color: (hex) => literalOf(linearColor(hex), "vec4", false),
