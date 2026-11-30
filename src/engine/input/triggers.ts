@@ -104,7 +104,8 @@ export function compileTrigger(spec: TriggerSpec): CompiledTrigger {
         else t = 0;
         return t <= max ? 1 : 0;
       }
-      const r = before && t <= max ? 2 : 0;
+      // The press lasted until this frame: its time counts (as a hold's does), so a press that held isn't also a tap.
+      const r = before && t + dt <= max + 1e-9 ? 2 : 0;
       t = 0;
       return r;
     });
@@ -118,12 +119,17 @@ export function compileTrigger(spec: TriggerSpec): CompiledTrigger {
     return make(type("explicit"), (a, dt) => {
       const before = track(a);
       if (a) {
+        if (!before && taps > 0) {
+          // The gap since the last tap lasted until this press frame.
+          since += dt;
+          if (since > spacing + 1e-9) taps = 0;
+        }
         t = before ? t + dt : 0;
         if (t > max) taps = 0;
         return t <= max ? 1 : 0;
       }
       if (before) {
-        if (t <= max) {
+        if (t + dt <= max + 1e-9) {
           taps++;
           since = 0;
           if (taps >= count) {
@@ -133,7 +139,7 @@ export function compileTrigger(spec: TriggerSpec): CompiledTrigger {
         } else taps = 0;
       } else if (taps > 0) {
         since += dt;
-        if (since > spacing) taps = 0;
+        if (since > spacing + 1e-9) taps = 0;
       }
       return taps > 0 ? 1 : 0;
     });

@@ -220,6 +220,28 @@ describe("chord rebinding (ADR 0337)", () => {
     expect(p0().prompt("menu", "xbox")!.label).toBe("RB+X");
   });
 
+  it("leaves a stick nudged during a gamepad chord rebind out of the chord (a stick axis never reports its release)", async () => {
+    padIds.push(8);
+    Input.inject.gamepadConnected({ id: 8, name: "Pad", family: "xbox" });
+    step();
+    const pending = track(p0().rebind("menu", { device: "gamepad" }));
+    Input.inject.gamepadAxis(8, 0, 0.9); // the left stick pushed right and let go
+    step();
+    Input.inject.gamepadAxis(8, 0, 0);
+    step();
+    Input.inject.gamepadButton(8, 4, 1); // left shoulder
+    step();
+    Input.inject.gamepadButton(8, 1, 1); // east
+    step();
+    Input.inject.gamepadButton(8, 1, 0);
+    step();
+    await Promise.resolve();
+    expect(pending.result).toMatchObject({ canceled: false, chord: ["<Gamepad>/leftShoulder", "<Gamepad>/buttonEast"] });
+    Input.inject.gamepadButton(8, 4, 0);
+    step();
+    expect(p0().prompt("menu", "xbox")!.label).toBe("LB+B");
+  });
+
   it("is canceled by Escape and by a timeout, with the reason", async () => {
     const esc = p0().rebind("dash", { device: "keyboard" });
     down("shift");

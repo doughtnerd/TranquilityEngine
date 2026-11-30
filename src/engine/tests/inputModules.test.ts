@@ -66,6 +66,23 @@ describe("triggers", () => {
     expect(run({ tap: { max: 0.15 } }, [true, true, true, false])).toEqual([1, 1, 0, 0]);
   });
 
+  it("tap and hold measure a press on one clock: a press long enough to hold isn't also a tap", () => {
+    // Held through three frames (0.3 s from the press frame to the release frame).
+    const press = [true, true, true, false];
+    expect(run({ hold: { min: 0.25 } }, press)).toContain(2);
+    expect(run({ holdAndRelease: { min: 0.25 } }, press)).toEqual([1, 1, 1, 2]);
+    expect(run({ tap: { max: 0.25 } }, press)).not.toContain(2);
+    expect(run({ tap: { max: 0.3 } }, press)).toEqual([1, 1, 1, 2]);
+  });
+
+  it("multiTap: each tap's length counts its release frame, and the gap counts the next press frame", () => {
+    // Taps 0.2 s long (press frame to release frame) are over max 0.15.
+    expect(run({ multiTap: { count: 2, spacing: 1, max: 0.15 } }, [true, true, false, true, true, false])).not.toContain(2);
+    // A 0.4 s gap (release frame to the next press frame) is over spacing 0.35.
+    expect(run({ multiTap: { count: 2, spacing: 0.35 } }, [true, false, false, false, false, true, false])).not.toContain(2);
+    expect(run({ multiTap: { count: 2, spacing: 0.4 } }, [true, false, false, false, false, true, false])).toEqual([1, 1, 1, 1, 1, 1, 2]);
+  });
+
   it("pressed, released, holdAndRelease, multiTap", () => {
     expect(run({ pressed: true }, [true, true, false])).toEqual([2, 0, 0]);
     expect(run({ released: true }, [true, false])).toEqual([1, 2]);
