@@ -151,6 +151,22 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
     expect(byName("light:light ambient")!.getClassName()).toBe("HemisphericLight");
   });
 
+  it("keeps a light's last direction while its node is scaled to nothing (no zero direction reaches Babylon)", () => {
+    const sunLight = light({ type: "directional", castShadows: true }, [0, 5, 0], [90, 0, 0]);
+    light({ type: "spot" });
+    sync();
+    const sun = byName("light:light directional") as DirectionalLight;
+    const spot = byName("light:light spot") as SpotLight;
+    // Shrunk to nothing (an animation scaling them away): the node's +Z axis, the way they shine, is zero.
+    for (const n of World.require()._componentsOfType(Light)) n.node.transform!.scale.set(0, 0, 0);
+    sync();
+    expect(sun.direction.y).toBeCloseTo(-1);
+    expect(sun.direction.length()).toBeCloseTo(1);
+    expect(spot.direction.asArray()).toEqual([0, 0, 1]);
+    expect(lighting.lightDirection(sunLight)![1]).toBeCloseTo(-1);
+    expect(shadows.every((s) => Number.isFinite(s.light.position.x) && Number.isFinite(s.light.position.y))).toBe(true);
+  });
+
   it("follows every animatable field of a Light each frame, without making lights (ADR 0371, T24)", () => {
     const point = light({ type: "point", intensity: 1, range: 4 });
     const spot = light({ type: "spot", spotAngle: 40, spotSoftness: 0 });
@@ -295,7 +311,7 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
   it("centres and sizes the one skybox for each camera before it draws, inside that camera's far plane", () => {
     // The studio map can't load on NullEngine, so the box is put where `sync` keeps it.
     const box = CreateBox("myco.skybox", { size: 1 }, scene);
-    (lighting as unknown as { skybox: typeof box }).skybox = box;
+    (lighting as unknown as { environment: { skybox: typeof box } }).environment.skybox = box; // ADR 0589: the environment's
     const near = new TargetCamera("inset", new Vector3(3, 4, 5), scene);
     near.maxZ = 100;
     lighting.fit(near);

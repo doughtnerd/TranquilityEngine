@@ -46,7 +46,7 @@ import { propertyOverride, type GraphValue } from "../../scene/shaderGraph";
 import { useEngineLightFalloff } from "./materials";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections, type PbrCode, type PbrPoint } from "./pbrInjection";
-import { DEFAULT_RIG, DEFAULT_SUN_TOWARD } from "./lighting";
+import { DEFAULT_RIG, DEFAULT_SUN_TOWARD } from "./defaultRig";
 import { allKeywordDefines, keywordDefines, type KeywordValue } from "../../scene/shaderKeywords";
 import { srgbToLinear } from "../../core/colorSpace";
 import { linearColor, SHARED_UNIFORMS, type CompiledShaderGraph, type CompiledUniform, type PhysicalInput } from "../shaderGraph/compile";
