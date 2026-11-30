@@ -149,6 +149,12 @@ export function startRebind(world: World, player: GameObject, action: string, op
       own = ctx.own;
       if (found) break;
     }
+    // A named context the player doesn't have active (a vehicle's while on foot) is rebound as `unbindAction` removes from it.
+    if (!found && options.context) {
+      const ctx = knownContexts(world, index).find((c) => c.name === options.context);
+      found = ctx?.mappings.find((m) => m.set === target.set && m.action === target.action && mappingFits(m, fam)) ?? null;
+      own = ctx?.own ?? 0;
+    }
     if (!found) throw new Error(`rebind: action "${action}" has no ${group} mapping${options.context ? ` in context "${options.context}"` : ""} to rebind; add one with { add: true }.`);
     const parts = partsOf(found.spec);
     const part = options.part ?? (parts.includes("control") ? "control" : "");
