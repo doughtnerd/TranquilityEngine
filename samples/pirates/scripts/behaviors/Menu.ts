@@ -1,4 +1,4 @@
-import { Audio, GameBehavior, Lobby, Time, UIView, behavior, type LobbyRoom } from "myco";
+import { Audio, GameBehavior, Lobby, Time, UIView, behavior, type LoadPhase, type LobbyRoom } from "myco";
 import { TEAM_COLORS } from "../data";
 import { ARENAS, BOT_NAMES, MATCH_LENGTHS, SHIP_COUNTS, arenaOf, forgetLeftMatch, leftMatchEarly, shipsOf } from "../lobby";
 import { UI_CLICK } from "../sounds";
@@ -9,6 +9,14 @@ const SERVER_KEY = "pirates.server";
 const SLOTS = 8;
 /** Seconds an error stays up. */
 const ERROR_SECONDS = 8;
+
+/** What the loading panel says the match World is doing, by load phase (ADR 0547). */
+const LOAD_PHASES: Record<LoadPhase, string> = {
+  assets: "Loading the arena",
+  shaders: "Preparing the ships and the sea",
+  lighting: "Lighting the sea",
+  frame: "Setting sail",
+};
 
 /** A room setting the host steps through with < and >: one row of the settings list. */
 interface Setting {
@@ -57,6 +65,8 @@ interface MenuState {
   error: string;
   screen: "home" | "room" | null;
   sailing: boolean;
+  /** While the match World loads behind the menu: the bar's percent and what it's doing. */
+  loading: { percent: number; detail: string } | null;
   rooms: { code: string; label: string }[];
   showLocal: boolean;
   room: {
@@ -80,7 +90,8 @@ interface MenuState {
  * settings and the results); `fields`, the name, room code and server address fields (bound both
  * ways); and `on`, what the buttons do.
  *
- * While a match plays, the lobby pauses this World and the match World takes the screen; when the
+ * While a match loads, this World keeps playing and shows its progress (`Lobby.matchLoading`, ADR 0547);
+ * while it plays, the lobby pauses this World and the match World takes the screen; when the
  * match ends, this World resumes and shows the room with the results. Every button is focusable,
  * so the keyboard and a gamepad drive the menu as well as the mouse (`focusScreen`).
  */
@@ -181,10 +192,13 @@ export class Menu extends GameBehavior {
     const state = Lobby.state;
     const room = Lobby.room;
     const inRoom = (state === "room" || state === "starting") && room !== null;
+    const loading = Lobby.matchLoading;
     return {
       ...this.header(),
       screen: inRoom ? "room" : state !== "match" ? "home" : null,
       sailing: state === "match" || this.startWhenHost,
+      // Whole percents, so the view gets new props only when the bar moves.
+      loading: loading ? { percent: Math.round(loading.progress * 100), detail: LOAD_PHASES[loading.phase] } : null,
       rooms: inRoom ? [] : this.rooms(),
       showLocal: this.address !== "local",
       room: inRoom ? this.room(room!) : null,

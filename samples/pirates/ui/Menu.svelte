@@ -22,6 +22,8 @@
     /** The screen shown: home (play, rooms, servers) or the room; null while a match plays. */
     screen: "home" | "room" | null;
     sailing: boolean;
+    /** While the match World loads behind the menu (ADR 0547): the bar's percent and what it's doing. */
+    loading: { percent: number; detail: string } | null;
     rooms: { code: string; label: string }[];
     showLocal: boolean;
     room: {
@@ -55,7 +57,7 @@
   }
 
   // Before the script passes them (and in the editor's scene view): the home screen, with fields of its own.
-  const HOME: MenuState = { where: "", status: "", error: "", screen: "home", sailing: false, rooms: [], showLocal: false, room: null };
+  const HOME: MenuState = { where: "", status: "", error: "", screen: "home", sailing: false, loading: null, rooms: [], showLocal: false, room: null };
   const NOTHING = () => {};
   const IDLE: MenuActions = { quickMatch: NOTHING, practice: NOTHING, createRoom: NOTHING, joinCode: NOTHING, joinRoom: NOTHING, joinServer: NOTHING, local: NOTHING, ready: NOTHING, start: NOTHING, leave: NOTHING, step: NOTHING };
   let { menu = HOME, fields = { name: "", code: "", url: "" }, on = IDLE }: { menu?: MenuState; fields?: { name: string; code: string; url: string }; on?: MenuActions } = $props();
@@ -162,9 +164,19 @@
     </div>
   </div>
 
-  <!-- Over everything while the match World loads. -->
+  <!-- Over everything while the match starts and its World loads behind the menu. -->
   <div id="sailing" class:hidden={!menu.sailing}>
-    <span>Raising the sails...</span>
+    <span id="sailing-title" class:hidden={!!menu.loading}>Raising the sails...</span>
+    <div id="loading" class="card" class:hidden={!menu.loading}>
+      <span class="heading">Loading match</span>
+      <div id="loading-bar">
+        <div id="loading-fill" style:width={`${menu.loading?.percent ?? 0}%`}></div>
+      </div>
+      <div class="row">
+        <span id="loading-detail" class="muted grow" text={menu.loading?.detail ?? ""}></span>
+        <span id="loading-percent" text={`${menu.loading?.percent ?? 0}%`}></span>
+      </div>
+    </div>
   </div>
 
   <div id="footer">
@@ -341,8 +353,18 @@
     justify-content: center;
     align-items: center;
     background-color: var(--veil);
-    font-size: 40px;
-    font-weight: bold;
-    color: var(--gold);
   }
+  #sailing-title { font-size: 40px; font-weight: bold; color: var(--gold); }
+
+  #loading { width: 520px; gap: 14px; }
+  #loading-bar {
+    height: 18px;
+    border-radius: 9px;
+    background-color: var(--field);
+    border-width: 1px;
+    border-color: var(--field-border);
+  }
+  #loading-fill { height: 100%; border-radius: 9px; background-color: var(--primary); }
+  #loading-detail { font-size: 17px; }
+  #loading-percent { font-size: 17px; font-weight: bold; color: var(--gold); }
 </style>

@@ -36,6 +36,7 @@ function fakeOwner(prefix: string, config: WorldConfig | null = null, defaults: 
     _loopbackPrefix: prefix,
     _viewStates: () => [],
     _handView: unused,
+    _prepareView: unused,
   };
 }
 

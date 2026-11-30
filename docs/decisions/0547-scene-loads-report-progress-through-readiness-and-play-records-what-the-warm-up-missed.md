@@ -154,6 +154,23 @@ today.
 
 **Clearing:** a "Clear recorded warm-up" command in the scene's context menu deletes the file.
 
+### As built
+
+- **§2, loading behind the screen:**
+  - `ClientReady` is sent from the match client World's **first playing frame**, after activation, not before
+    `activate()`: a held World runs no systems, so the client has no frame to send it from until it plays. The pirates
+    client sends it once, from its first frame after the arena swapped in (`samples/pirates/scripts/lobby.ts`).
+  - `takeScreen` hands the view over first, then pauses the menu (`audioFadeMs: 300`), in the match World's `onChange`
+    listener that sees it enter `playing`, so both happen before the next frame.
+  - `Lobby.matchLoading` is non-null from the lobby starting the match until the hand-over: progress 0 while the
+    match World waits for the server to name its scene, then the load's own progress, and 1 while it activates.
+  - The match client World takes the screen only once its first replacing load is ready. A `clientTemplate` World that
+    never loads a scene stays hidden.
+  - Leaving a match that's still loading unloads its World (`unload()`); one on screen is torn down at once, so the
+    view and the menu come back that frame.
+  - `Engine._viewStates()` reports a prepared World with `hiddenView` (and `extraView`, so the editor's game view
+    doesn't tile it); it never takes input, even when focused.
+
 ## Alternatives considered
 
 - **Compile everything once on first launch after install (Unreal's bundled PSO cache).** WebGPU can't save

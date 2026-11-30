@@ -180,7 +180,27 @@ describe("the King of Pirates sample", () => {
     expect(Lobby.room).toMatchObject({ name: "Practice", public: false, settings: { arena: "bay", ships: "6", length: "300" } });
     const server = engine._world("Match 1")!, client = engine._world("Match 1 Client")!;
     expect(server && client).toBeTruthy();
+    // The match loads behind the menu (ADR 0547): the menu plays on and shows "Loading match" with a bar, and the
+    // server keeps the match waiting until this client, on screen and playing, says it's ready.
+    expect(engine.findWorld("Menu")!.paused).toBe(false);
+    expect(Lobby.matchLoading).not.toBeNull();
+    engine.step(STEP);
+    expect(shown(at(menuUI, "#loading"))).toBe(true);
+    expect(textOf(at(menuUI, "#loading .heading"))).toBe("Loading match");
+    const phase = () => dataIn(server, null, (n) => n.getData(Game) as GameView | null)?.phase ?? Phase.waiting;
+    const phasesWhileLoading = new Set<number>();
+    await stepUntil(
+      engine,
+      () => {
+        if (Lobby.matchLoading === null) return true;
+        phasesWhileLoading.add(phase()); // bots' ships are at sea by now: without the wait, the match would start
+        return false;
+      },
+      "the match on screen",
+    );
+    expect([...phasesWhileLoading]).toEqual([Phase.waiting]);
     expect(engine.findWorld("Menu")!.paused).toBe(true); // the match World has the screen
+    await stepUntil(engine, () => phase() === Phase.playing, "the match under way once the client is ready", 600);
     await stepUntil(engine, () => sceneOf(server) !== null && sceneOf(client) !== null, "the arena in both match Worlds");
     expect(sceneOf(server)).toBe("scenes/island-bay.scene.json");
     expect(sceneOf(client)).toBe("scenes/island-bay.scene.json");

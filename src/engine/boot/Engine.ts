@@ -391,6 +391,17 @@ export class Engine implements BootstrapEngine, WorldOwner {
   }
 
   /**
+   * @internal Give the World named `name` a hidden surface the size of the main view, drawn each frame
+   * (a lobby's match World loading behind the menu, ADR 0547): its frames, held and activating idle
+   * frames included, draw there while nobody sees it, and it isn't heard (`World._surfaceHidden`).
+   * A later `_handView(name)` shows that surface instead of making one. It goes with the World.
+   * Headless, there's no surface, but the World is still marked hidden.
+   */
+  _prepareView(name: string): void {
+    this.views.prepareView(this.requireWorld(name));
+  }
+
+  /**
    * @internal Editor: draw the World named `name` to a surface of its own in `element` (a tile of
    * the tiled game view), synced and rendered in that World's frame. Returns a function that
    * removes the surface; it also goes when the World is destroyed, takes the main view, or the
