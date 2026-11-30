@@ -123,12 +123,12 @@ test("a polygon collider's vertices drag, an edge's middle handle adds one, Ctrl
   await page.evaluate(() => (window as unknown as Hooks).orbit.focus([-4, 1, 0], 3));
   await card.locator(".edit-handles").click();
   let h = await handles(page);
-  expect(Object.keys(h).filter((k) => k.startsWith("vertex:"))).toHaveLength(4);
+  expect(Object.keys(h).filter((k) => k.startsWith("p:"))).toHaveLength(4);
 
   // Drag the top-right vertex to the right: one undo step.
-  await page.mouse.move(h["vertex:2"].x, h["vertex:2"].y);
+  await page.mouse.move(h["p:2"].x, h["p:2"].y);
   await page.mouse.down();
-  await page.mouse.move(h["vertex:2"].x + 40, h["vertex:2"].y, { steps: 8 });
+  await page.mouse.move(h["p:2"].x + 40, h["p:2"].y, { steps: 8 });
   await page.mouse.up();
   const dragged = (await nodeState(page, "bird")).points!;
   expect(dragged[2][0]).toBeGreaterThan(0.6);
@@ -142,7 +142,7 @@ test("a polygon collider's vertices drag, an edge's middle handle adds one, Ctrl
   // Ctrl+click a vertex: removed.
   h = await handles(page);
   await page.keyboard.down("Control");
-  await page.mouse.click(h["vertex:0"].x, h["vertex:0"].y);
+  await page.mouse.click(h["p:0"].x, h["p:0"].y);
   await page.keyboard.up("Control");
   await expect.poll(async () => (await nodeState(page, "bird")).points!.length).toBe(4);
 

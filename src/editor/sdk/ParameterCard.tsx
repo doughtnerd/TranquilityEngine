@@ -58,7 +58,7 @@ export function ParameterCard<H>(props: ParameterCardsProps<H> & { parameter: Pa
   return (
     <div class="param-card" role="group" aria-label={`Parameter ${name}`} data-parameter={name} data-kind={isLabelled(p) ? "labelled" : "numeric"}>
       <div class="param-head">
-        <TextField class="param-name" value={name} label={`Parameter ${name} name`} onCommit={(v) => apply(list.rename(holder, name, v), `Rename parameter ${name} to ${v.trim()}`)} />
+        <TextField class="param-name" value={name} label={`Parameter ${name} name`} readOnly={readOnly} onCommit={(v) => apply(list.rename(holder, name, v), `Rename parameter ${name} to ${v.trim()}`)} />
         {!props.fields && <select
           aria-label={`${name} kind`}
           value={isLabelled(p) ? "labelled" : "numeric"}
@@ -79,7 +79,7 @@ export function ParameterCard<H>(props: ParameterCardsProps<H> & { parameter: Pa
         <div class="param-fields">
           <label class="param-field param-wide" title="Comma-separated; the first is the default unless you pick another">
             <span>Labels</span>
-            <TextField value={p.labels.join(", ")} label={`${name} labels`} onCommit={(v) => apply(list.setLabels(holder, name, v), `Set ${name} labels`)} />
+            <TextField value={p.labels.join(", ")} label={`${name} labels`} readOnly={readOnly} onCommit={(v) => apply(list.setLabels(holder, name, v), `Set ${name} labels`)} />
           </label>
           <label class="param-field">
             <span>Default</span>

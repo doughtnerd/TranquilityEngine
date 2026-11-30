@@ -29,7 +29,7 @@ import {
   type Collider,
   type Collider2D,
 } from "../runtime";
-import { shapeKit3d } from "../../../editor/sdk";
+import { pointHandles, pressPoints, shapeKit3d } from "../../../editor/sdk";
 
 export type { V2 };
 
@@ -68,7 +68,11 @@ export interface ColliderShape2D<C extends Collider2D = Collider2D, F extends { 
   readonly dimension: "2d";
   /** The outline in world space, on the node's z plane (open for an edge collider). */
   outline(f: F, frame: Frame2D): { points: P3[]; closed: boolean };
-  /** The handles by id, in world space; `center` among them. */
+  /**
+   * The handles by id, in world space; `center` among them and first. The viewport picks the last of handles drawn at
+   * one spot, so a polygon's vertex on its centre (or the handles of a shape shrunk to nothing) stays pressable and the
+   * shape can grow again; the centre then moves through the Inspector. The 3D entries list `center` first too.
+   */
   handles(f: F, frame: Frame2D): Record<string, P3>;
   /** A press on `handle` (not `center`), with the fields as they are at the press; null when the handle does nothing. */
   press(f: F, frame: Frame2D, handle: string, mods: { ctrl: boolean }): Press2D | null;
@@ -140,7 +144,7 @@ const box2D = {
     const size = shapeSize2D(f, frame.scale);
     const [hx, hy] = size.kind === "box" ? size.halfExtents : [0, 0];
     const c = frameToWorld(frame, f.center);
-    return { left: along(frame, c, -hx, 0), right: along(frame, c, hx, 0), top: along(frame, c, 0, hy), bottom: along(frame, c, 0, -hy), center: c };
+    return { center: c, left: along(frame, c, -hx, 0), right: along(frame, c, hx, 0), top: along(frame, c, 0, hy), bottom: along(frame, c, 0, -hy) };
   },
   // The dragged edge follows the pointer and the opposite edge stays put (the centre moves by half), or with
   // Alt both edges move (the centre stays). It never passes the opposite edge.
@@ -232,7 +236,7 @@ const character2D = {
   },
   handles(f, frame) {
     const c = frameToWorld(frame, f.center), { radius: r, halfHeight: hh } = capsule2DSize(f, frame);
-    return { "radius-right": [c[0] + r, c[1], c[2]], "radius-left": [c[0] - r, c[1], c[2]], "height-top": [c[0], c[1] + hh + r, c[2]], "height-bottom": [c[0], c[1] - hh - r, c[2]], center: c };
+    return { center: c, "radius-right": [c[0] + r, c[1], c[2]], "radius-left": [c[0] - r, c[1], c[2]], "height-top": [c[0], c[1] + hh + r, c[2]], "height-bottom": [c[0], c[1] - hh - r, c[2]] };
   },
   // In local units the scale cancels: the radius is the pointer's distance across, the height twice its distance along (both ends move).
   press(f, _frame, handle) {
@@ -242,8 +246,11 @@ const character2D = {
   },
 } satisfies ColliderShape2D<CharacterController2D, CapsuleFields2D>;
 
-// Polygon and edge colliders (ADR 0039): each point offset by `center`, then placed by the frame. Handles: `vertex:i`
-// on each point, `insert:i` at the middle of the edge from point i to the next (the closing edge too when closed).
+// Polygon and edge colliders (ADR 0039): each point offset by `center`, then placed by the frame. Their handles and
+// presses are the editor's one point-editing rule (`pointHandles`, `pressPoints`, ADR 0439, shared with the Lights 2D
+// and tile collision editors; ADR 0596): `p:i` on each point, `insert:i` at the middle of the edge from point i to the
+// next (the closing edge too when closed); a press drags a point, inserts one mid-edge and drags it, or with Ctrl
+// removes one.
 
 /** `fromSprite`: a polygon following its sprite's outline (ADR 0415): drawn, but its points have no handles. */
 type PointsFields2D = { kind: "polygon" | "edge"; center: V2; points: V2[]; fromSprite?: boolean };
@@ -268,7 +275,8 @@ function pointsShape<C extends PolygonCollider2D | EdgeCollider2D, T extends str
   const name = closed ? "A polygon" : "An edge", fewest = closed ? 3 : 2;
   const read = read2D(kind);
   /** A drag moving point `index` of `points` to the pointer (snapped, in the collider's own space). */
-  const moving = (f: PointsFields2D, points: V2[], index: number) => (p: V2, _alt: boolean, snap: (n: number) => number) => ({ points: movePoint(points, index, [snap(p[0] - f.center[0]), snap(p[1] - f.center[1])]) });
+  const moving = (f: PointsFields2D, points: readonly V2[], index: number) => (p: V2, _alt: boolean, snap: (n: number) => number) => ({ points: movePoint(points, index, [snap(p[0] - f.center[0]), snap(p[1] - f.center[1])]) });
+  const editable = (points: readonly V2[]): [number, number][] => points.map((p) => [p[0], p[1]]);
   return {
     dimension: "2d",
     type,
@@ -281,31 +289,19 @@ function pointsShape<C extends PolygonCollider2D | EdgeCollider2D, T extends str
     },
     outline: (f, frame) => ({ points: f.points.map((p) => frameToWorld(frame, [f.center[0] + p[0], f.center[1] + p[1]])), closed }),
     handles(f, frame) {
-      const out: Record<string, P3> = {}, { points, center } = f;
-      if (f.fromSprite) return { center: frameToWorld(frame, center) };
-      const n = points.length, edges = closed ? n : n - 1;
-      points.forEach((p, i) => (out[`vertex:${i}`] = frameToWorld(frame, [center[0] + p[0], center[1] + p[1]])));
-      for (let i = 0; i < edges; i++) {
-        const a = points[i], b = points[(i + 1) % n];
-        out[`insert:${i}`] = frameToWorld(frame, [center[0] + (a[0] + b[0]) / 2, center[1] + (a[1] + b[1]) / 2]);
-      }
-      out.center = frameToWorld(frame, center);
+      const { center } = f, out: Record<string, P3> = { center: frameToWorld(frame, center) };
+      if (f.fromSprite) return out;
+      for (const [id, p] of Object.entries(pointHandles(editable(f.points), closed))) out[id] = frameToWorld(frame, [center[0] + p[0], center[1] + p[1]]);
       return out;
     },
     press(f, _frame, handle, mods) {
-      const m = /^(vertex|insert):(\d+)$/.exec(handle);
-      const index = m ? Number(m[2]) : -1;
-      if (!m || index >= f.points.length) return null;
-      if (m[1] === "vertex" && mods.ctrl) {
-        if (f.points.length <= fewest) return { refused: `${name} collider needs at least ${fewest} points.` };
-        return { label: "Remove collider vertex", edit: { points: f.points.filter((_, i) => i !== index) } };
-      }
-      if (m[1] === "vertex") return { label: "Move collider vertex", drag: moving(f, f.points, index) };
-      // A new point in the middle of the edge, then dragged.
-      const a = f.points[index], b = f.points[(index + 1) % f.points.length];
-      const points = f.points.map((q): V2 => [q[0], q[1]]);
-      points.splice(index + 1, 0, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]);
-      return { label: "Add collider vertex", start: { points }, drag: moving(f, points, index + 1) };
+      const action = pressPoints(editable(f.points), handle, mods.ctrl, fewest);
+      if (!action) return null;
+      if ("refused" in action) return { refused: `${name} collider needs at least ${fewest} points.` };
+      if ("removed" in action) return { label: "Remove collider vertex", edit: { points: action.removed } };
+      // A point inserted mid-edge is written as the drag begins, then dragged.
+      if (handle.startsWith("insert:")) return { label: "Add collider vertex", start: { points: action.points }, drag: moving(f, action.points, action.drag) };
+      return { label: "Move collider vertex", drag: moving(f, action.points, action.drag) };
     },
   };
 }
