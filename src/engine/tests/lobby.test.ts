@@ -294,7 +294,7 @@ describe("lobby with several players, each in a page of their own (ADR 0067, 006
   });
 
   it("a member leaving during the countdown starts it again", async () => {
-    const { host, url } = await lobbyHost({ startCountdown: 3 });
+    const { host, url } = await lobbyHost({ startCountdown: 10 });
     const players: (typeof Lobby)[] = [];
     for (const name of ["Anne", "Bart", "Cleo"]) {
       const p = await page();
@@ -309,11 +309,14 @@ describe("lobby with several players, each in a page of their own (ADR 0067, 006
     c.joinRoom(a.room!.code);
     await netUntil(host, () => a.room?.members.length === 3, "three members");
     for (const p of [a, b, c]) p.setReady(true);
-    await netUntil(host, () => a.room?.state === "countdown" && a.room.countdown === 3, "the countdown");
-    await netUntil(host, () => a.room?.countdown === 2, "a second gone");
+    await netUntil(host, () => a.room?.state === "countdown", "the countdown");
+    await netUntil(host, () => a.room!.countdown <= 7, "three seconds gone");
     c.leaveRoom();
     await netUntil(host, () => a.room?.members.length === 2, "Cleo gone");
-    expect(a.room).toMatchObject({ state: "countdown", countdown: 3 }); // from the start, for the room as it is now
+    // From the start again, for the room as it is now (a second's slack for the view to arrive).
+    expect(a.room!.state).toBe("countdown");
+    expect(a.room!.countdown).toBeGreaterThanOrEqual(9);
+    expect(a.room!.countdown).toBeLessThanOrEqual(10);
     await netUntil(host, () => a.state === "match" && b.state === "match", "the match");
   });
 

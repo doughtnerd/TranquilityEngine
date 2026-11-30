@@ -473,7 +473,8 @@ export class LobbyServer {
       maxPlayers: this.options.maxPlayers,
       minPlayers: this.options.minPlayers,
       state: room.state,
-      countdown: room.state === "countdown" ? Math.max(0, Math.ceil(room.countdownEndsAt - now)) : 0,
+      // Whole seconds left, rounded up; less a hair, so a 3 s countdown starts at 3 whatever rounding `now + 3 - now` does.
+      countdown: room.state === "countdown" ? Math.max(0, Math.ceil(room.countdownEndsAt - now - 1e-9)) : 0,
       settings: room.settings,
       members: room.slots.flatMap((m, slot) => (m ? [{ slot, name: m.client.name, ready: m.ready, host: slot === room.hostSlot }] : [])),
       results: room.results,
