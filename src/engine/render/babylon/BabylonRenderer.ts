@@ -172,7 +172,9 @@ export class BabylonRenderer {
     /** Thumbnails (ADR 0153): not a World's surface; null for every other renderer. */
     private readonly thumbnail: ThumbnailPolicy | null = null,
   ) {
-    this.draws.attach(engine);
+    // A thumbnail renderer shares its engine with every other thumbnail and never draws through `render`: wrapping the
+    // engine's draw calls once per thumbnail would stack a wrapper for each, kept after it is disposed.
+    if (!thumbnail) this.draws.attach(engine);
     const scene = new Scene(engine);
     scene.autoClear = true;
     this.clearColor = clearColorOf(settings.display.backgroundColor);

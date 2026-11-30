@@ -183,9 +183,8 @@ export class BabylonCameras {
     // Each camera renders into its own texture the size of its rectangle (frameGraph.ts), so its own viewport is the whole texture.
     camera.viewport = new Viewport(0, 0, 1, 1);
     entry.rect = viewportRect(c.viewportPosition, c.viewportSize);
-    const target = c.targetTexture ? this.deps.renderTextures.target(c.targetTexture) : null;
-    // A render texture's own shape (ADR 0109), else the camera's rectangle on the view's pixel grid, as its maths reads it (ADR 0154).
-    const aspect = target ? target.width / target.height : c.aspect;
+    // What the camera draws at, as its own maths reads it: a render texture's shape (ADR 0109), else its rectangle on the view's pixel grid (ADR 0154, 0558).
+    const aspect = c.aspect;
     if (c.projection === "orthographic") {
       camera.mode = BabylonCamera.ORTHOGRAPHIC_CAMERA;
       setOrthoSize(camera, c._effectiveOrthographicSize(), aspect); // a pixel-perfect camera's whole-number zoom (ADR 0108)

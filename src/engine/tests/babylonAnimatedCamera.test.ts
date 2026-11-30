@@ -5,7 +5,7 @@ import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../core/World";
-import { Assets, Camera, Engine, GameObject, SceneManager } from "../index";
+import { Assets, Camera, Engine, GameObject, SceneManager, Vector2 } from "../index";
 import { BabylonRenderer } from "../render/babylon/BabylonRenderer";
 
 describe("Camera fields on the Babylon backend (ADR 0371, T24)", () => {
@@ -15,7 +15,7 @@ describe("Camera fields on the Babylon backend (ADR 0371, T24)", () => {
 
   beforeEach(async () => {
     Assets.clearSources();
-    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] } }));
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "tv.rendertexture.json": { width: 300, height: 100 } }));
     engine = await Engine.create({ headless: true });
     await SceneManager.load("s.json");
     babylon = new NullEngine();
@@ -58,6 +58,19 @@ describe("Camera fields on the Babylon backend (ADR 0371, T24)", () => {
       expect(cam.orthoBottom).toBeCloseTo(-(5 + i));
       expect(cam.orthoRight).toBeCloseTo(-cam.orthoLeft!);
       expect(cam.minZ).toBeCloseTo(0.5 * i);
+    }
+  });
+
+  it("draws a camera into a render texture at the frustum its rays use (ADR 0558)", () => {
+    for (const pixelPerfect of [false, true]) {
+      const name = `tv${pixelPerfect}`;
+      const c = GameObject.create(name).addBehavior(Camera, { projection: "orthographic", orthographicSize: 5, pixelPerfect, targetTexture: "tv.rendertexture.json" });
+      renderer.sync(World.require());
+      const cam = babylonCamera(name);
+      const node = c.node.transform!.worldPosition;
+      expect(cam.orthoRight).toBeCloseTo(c.viewportPointToRay(new Vector2(1, 0.5)).origin.x - node.x);
+      expect(cam.orthoTop).toBeCloseTo(c.viewportPointToRay(new Vector2(0.5, 1)).origin.y - node.y);
+      expect(cam.orthoRight! / cam.orthoTop!).toBeCloseTo(3); // the texture's 300 x 100
     }
   });
 });

@@ -8,6 +8,7 @@ import { AssetRef, component, field } from "../core/registry";
 import { World } from "../core/World";
 import { pixelCenterOffset, pixelPerfectView } from "./pixelPerfect";
 import type { PixelGrid } from "./RenderSurface";
+import { renderTextureSize } from "./renderTextureAsset";
 import { viewportRect } from "./viewportRect";
 
 export type Projection = "orthographic" | "perspective";
@@ -45,6 +46,8 @@ export class Camera extends Component {
    * A render texture asset (`*.rendertexture.json`, ADR 0109) to draw into instead of the canvas.
    * Materials, sprites and UI images that name the same asset show what the camera sees (a frame
    * later: cameras drawing into textures draw after the ones on the canvas). Empty: the canvas.
+   * A camera drawing into a texture draws on the texture's pixels, ignoring its viewport rectangle: its
+   * aspect, rays and screen points are the texture's (pixels from its top-left), as in Unity (ADR 0558).
    */
   @field(AssetRef, { kind: "rendertexture" }) targetTexture = "";
   /**
@@ -62,29 +65,35 @@ export class Camera extends Component {
   }
 
   /**
-   * The device-pixel grid the camera's maths uses (ADR 0154): the render surface's (the canvas's CSS
-   * size, like `Input.mousePosition`, and the pixel ratio the surface applied), or without one
-   * (headless) the project's reference resolution at ratio 1 (ADR 0073). The surface keeps the size up
-   * to date, so this doesn't force a layout each call.
+   * The device-pixel grid the camera draws on and its maths uses (ADR 0154, 0558): a render texture's
+   * pixels when it draws into one that is in the project, else the render surface's (the canvas's CSS
+   * size, like `Input.mousePosition`, and the pixel ratio the surface applied), or without one (headless)
+   * the project's reference resolution at ratio 1 (ADR 0073). The surface keeps the size up to date, so
+   * this doesn't force a layout each call. `texture` says whether it is a render texture's.
    */
-  private pixelGrid(): PixelGrid {
+  private pixelGrid(): PixelGrid & { texture: boolean } {
+    if (this.targetTexture) {
+      const size = renderTextureSize(this.targetTexture);
+      if (size) return { width: size.width, height: size.height, pixelRatio: 1, texture: true };
+    }
     const render = this._world.render;
     if (render) {
       const grid = render.pixelGrid ? render.pixelGrid() : render.canvas ? { width: render.canvas.clientWidth, height: render.canvas.clientHeight, pixelRatio: 1 } : null;
-      if (grid && grid.width > 0 && grid.height > 0) return grid;
+      if (grid && grid.width > 0 && grid.height > 0) return { ...grid, texture: false };
     }
     const { width, height } = this._world.settings.display;
-    return { width, height, pixelRatio: 1 };
+    return { width, height, pixelRatio: 1, texture: false };
   }
 
-  /** The camera's rectangle in canvas pixels, origin top-left (ADR 0056). */
-  private pixelRect(grid: PixelGrid = this.pixelGrid()): { x: number; y: number; width: number; height: number } {
+  /** The camera's rectangle in pixels of the grid it draws on, origin top-left: a render texture's whole area, else its viewport rectangle on the canvas (ADR 0056). */
+  private pixelRect(grid = this.pixelGrid()): { x: number; y: number; width: number; height: number } {
     const { width: cw, height: ch } = grid;
+    if (grid.texture) return { x: 0, y: 0, width: cw, height: ch };
     const { x, y, width: w, height: h } = viewportRect(this.viewportPosition, this.viewportSize);
     return { x: x * cw, y: (1 - y - h) * ch, width: w * cw, height: h * ch };
   }
 
-  /** Width / height of the camera's viewport rectangle on the canvas (ADR 0073). */
+  /** Width / height of what the camera draws: its viewport rectangle on the canvas, or its render texture (ADR 0073, 0558). The renderer draws at this aspect. */
   get aspect(): number {
     const r = this.pixelRect();
     return r.width / r.height;
@@ -148,7 +157,7 @@ export class Camera extends Component {
 
   /**
    * The world ray through a canvas point in pixels, origin top-left, as `Input.mousePosition`
-   * (ADR 0073). Perspective rays start at the camera; orthographic rays are parallel to its view
+   * (ADR 0073); for a camera drawing into a render texture, a point in the texture's pixels (ADR 0558). Perspective rays start at the camera; orthographic rays are parallel to its view
    * direction and start on the camera's plane.
    */
   screenPointToRay(point: Vector2): Ray {
@@ -164,7 +173,8 @@ export class Camera extends Component {
   /**
    * A world point's place on the canvas: x and y in pixels (origin top-left, like
    * `Input.mousePosition`), z the distance in front of the camera along its view direction (negative
-   * means behind it, where x and y are mirrored and not meaningful) (ADR 0073).
+   * means behind it, where x and y are mirrored and not meaningful) (ADR 0073). A camera drawing into a
+   * render texture answers in the texture's pixels (ADR 0558).
    */
   worldToScreenPoint(p: Vector3): Vector3 {
     const { position, right, up, forward } = this.frame();

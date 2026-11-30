@@ -95,6 +95,20 @@ describe("thumbnails through the render features (ADR 0153)", () => {
     };
   }
 
+  it("leave the shared thumbnail engine's draw calls as they were: each thumbnail doesn't wrap them once more", async () => {
+    const engine = await Engine.create({ headless: true });
+    const shared = new NullEngine();
+    const drawElements = shared.drawElementsType, drawArrays = shared.drawArraysType;
+    try {
+      for (let i = 0; i < 3; i++) BabylonRenderer.forThumbnail(shared, World.require().settings, [], { studio: null }).dispose();
+      expect(shared.drawElementsType).toBe(drawElements);
+      expect(shared.drawArraysType).toBe(drawArrays);
+    } finally {
+      shared.dispose();
+      engine.dispose();
+    }
+  });
+
   it("sizes a sliced sprite and a sprite with its own pixels per unit as a World does", async () => {
     const thumbnails = new ThumbnailScenes(new NullEngine(), 64, { scenes: editorScenes, studio: false, readyTimeout: 500, settings: () => ({ render: { pixelsPerUnit: PROJECT_PPU } }) });
     const p = (await thumbnails.prepare("prefab", "sprites.prefab.json", false))!;
