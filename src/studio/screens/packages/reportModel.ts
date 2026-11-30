@@ -78,6 +78,11 @@ export function estimatedReport(plan: AudioPlan, facts: (path: string) => Source
     const bytes = est?.bytes ?? null;
     const memory = est?.memoryBytes ?? null;
     sounds.push({ path: s.path, profile: s.resolution.profiles[0]?.name ?? null, codec: est?.codec ?? s.codec, load: s.load, bytes, memoryBytes: memory, packages: s.packages, notes: s.notes });
+    // A package holds its sounds whether or not their size is known yet (the export's report counts them all).
+    for (const name of s.packages) {
+      const p = pk.get(name);
+      if (p) p.sounds++;
+    }
     if (bytes === null) continue;
     if (s.packages.length === 0) shipped += bytes;
     else {
@@ -88,7 +93,6 @@ export function estimatedReport(plan: AudioPlan, facts: (path: string) => Source
         if (!p) continue;
         p.bytes += s.load === "stream" ? head : bytes;
         p.memoryBytes += memory ?? 0;
-        p.sounds++;
       }
     }
   }
@@ -117,9 +121,14 @@ export function exactReport(r: AudioReport, config: EncodingConfig): PlatformRep
   };
 }
 
-/** A budget bar: the share of the budget used (may pass 1) and its words, or null without a budget. */
-export function budgetBar(bytes: number, mb: number | undefined): { share: number; text: string; over: boolean } | null {
+/**
+ * A budget bar: the share of the budget used (may pass 1), its words, and the share in words (`percent`: "40 % of the
+ * budget"; a zero budget with anything in it is "over a zero budget", never "Infinity %"), or null without a budget.
+ */
+export function budgetBar(bytes: number, mb: number | undefined): { share: number; text: string; percent: string; over: boolean } | null {
   if (mb === undefined) return null;
   const share = mb > 0 ? bytes / (mb * MB) : bytes > 0 ? Infinity : 0;
-  return { share, text: `${formatBytes(bytes)} of ${mb} MB`, over: share > 1 };
+  const over = share > 1;
+  const percent = Number.isFinite(share) ? `${Math.round(share * 100)} % of the budget${over ? ", over" : ""}` : "over a zero budget";
+  return { share, text: `${formatBytes(bytes)} of ${mb} MB`, percent, over };
 }
