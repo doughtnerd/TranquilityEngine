@@ -263,7 +263,7 @@ describe("monitor controls: state and calls", () => {
     expect(calls).toEqual([]);
   });
 
-  it("setBuses drops controls on a removed bus silently and keeps the rest", () => {
+  it("setBuses drops controls on a removed bus and keeps the rest (no call while a control is still on)", () => {
     const { model, calls } = setup();
     model.setMute("ui", true);
     model.setMute("hit", true);
@@ -273,6 +273,35 @@ describe("monitor controls: state and calls", () => {
     expect(model.isMuted("hit")).toBe(true);
     expect(model.taint("ui")).toEqual([]);
     expect(calls).toEqual([]);
+  });
+
+  it("removing (or renaming) the only controlled bus turns the monitor off: setMonitorActive(false)", () => {
+    const { model, calls } = setup();
+    model.setSolo("ui", true);
+    calls.length = 0;
+    model.setBuses(BUSES.map((b) => (b.name === "ui" ? { ...b, name: "menus" } : b)), METERED.map((n) => (n === "ui" ? "menus" : n)));
+    expect(model.active).toBe(false);
+    expect(model.isSoloed("menus")).toBe(false);
+    expect(calls).toEqual(["setMonitorActive false"]);
+  });
+
+  it("a root rename keeps the root's controls and marks, and tells the mixer under the new name", () => {
+    const { model, calls } = setup();
+    model.setMute("master", true);
+    model.setSolo("master", true);
+    calls.length = 0;
+    const renamed = BUSES.map((b) => (b.name === "master" ? { name: "main" } : b.parent === "master" ? { ...b, parent: "main" } : b));
+    model.setBuses(renamed, METERED.map((n) => (n === "master" ? "main" : n)));
+    expect(model.isMuted("main")).toBe(true);
+    expect(model.isSoloed("main")).toBe(true);
+    expect(model.active).toBe(true);
+    expect(model.audible("music")).toBe(false);
+    expect(model.taint("main")).toEqual([{ kind: "mute", bus: "main" }, { kind: "solo", bus: "main" }]);
+    expect(model.taint("music")).toEqual([{ kind: "solo", bus: "main" }]);
+    expect(calls).toEqual(['setMonitor main {"mute":true,"solo":true}']);
+    // The controls answer under the new name.
+    expect(model.setMute("main", false)).toBe(true);
+    expect(calls.at(-1)).toBe('setMonitor main {"mute":false}');
   });
 
   it("works with no host members (no Play Engine yet)", () => {

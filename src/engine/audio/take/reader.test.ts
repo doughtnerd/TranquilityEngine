@@ -40,6 +40,15 @@ describe("Take (ADR 0348)", () => {
     expect(take.duration).toBe(10);
   });
 
+  it("spans its last record of any kind: a picture or keyframe after the last request and META's duration counts", () => {
+    const short = { ...META, duration: 0 };
+    const pictures = new Take(short, [req({ kind: "play", t: 0.5, instance: 1, path: "a", emitter: null, options: {} }), { type: "frame", frame: { t: 4, width: 1, height: 1, jpeg: new Uint8Array(1) } }]);
+    expect(pictures.duration).toBe(4);
+    expect(pictures.frameAt(pictures.duration)?.t).toBe(4);
+    expect(new Take(short, [{ type: "keyframe", keyframe: { t: 3, instances: [], globals: {} } }]).duration).toBe(3);
+    expect(new Take(short, []).duration).toBe(0);
+  });
+
   it("seeks to the nearest keyframe and the requests after it up to the seek time", () => {
     const s = take.seek(1.9);
     expect(s.keyframe?.t).toBe(1);

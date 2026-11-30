@@ -58,7 +58,10 @@ export type TaintReason =
   | { readonly kind: "solo"; readonly bus: string };
 
 export interface MonitorModel {
-  /** Replace the tree (a bus added, removed or renamed); controls on vanished buses are dropped silently (no calls). */
+  /**
+   * Replace the tree (a bus added, removed or renamed). Controls on vanished buses are dropped, except the root's, which
+   * follow a root rename (`setMonitor` under the new name); `setMonitorActive(false)` when no control is left on.
+   */
   setBuses(buses: readonly MonitorBus[], metered?: Iterable<string>): void;
   /** Set a bus's monitor mute; false for an unknown bus. A no-change set makes no calls. */
   setMute(bus: string, on: boolean): boolean;
@@ -118,11 +121,28 @@ export function createMonitorModel(options: MonitorOptions): MonitorModel {
   };
 
   const configure = (buses: readonly MonitorBus[], meteredNames?: Iterable<string>) => {
+    const oldRoot = root();
+    const wasKnown = parentOf;
     order = buses.map((b) => b.name);
     parentOf = new Map(buses.map((b) => [b.name, b.parent ?? null]));
     metered = new Set(meteredNames ?? order);
+    // The root renamed (the mixer renames it in place, keeping its monitor controls, `diffOps`): its controls and marks
+    // move with it, and the mixer is told them under the new name (a no-op when it kept them, right when it rebuilt).
+    const newRoot = root();
+    if (oldRoot !== null && newRoot !== null && !known(oldRoot) && !wasKnown.has(newRoot)) {
+      const m = muted.delete(oldRoot), s = soloed.delete(oldRoot);
+      if (m) muted.add(newRoot);
+      if (s) soloed.add(newRoot);
+      for (const list of marks.values()) list.forEach((r, i) => { if (r.bus === oldRoot) list[i] = { ...r, bus: newRoot }; });
+      const own = marks.get(oldRoot);
+      marks.delete(oldRoot);
+      if (own && metered.has(newRoot)) marks.set(newRoot, own);
+      if (m || s) host.setMonitor?.(newRoot, { ...(m ? { mute: true } : {}), ...(s ? { solo: true } : {}) });
+    }
+    // Any other bus that left took its controls with it (the mixer removes the bus, or removes and re-adds a renamed one).
     for (const s of [muted, soloed]) for (const n of [...s]) if (!known(n)) s.delete(n);
     for (const n of [...marks.keys()]) if (!known(n)) marks.delete(n);
+    syncActive();
   };
   configure([], []);
 
