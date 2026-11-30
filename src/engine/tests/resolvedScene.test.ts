@@ -77,6 +77,16 @@ describe("resolved scene view", () => {
     expect(resolveScene("bad.json", { read: () => "not a scene" }).nodes).toEqual([]);
     expect(resolveScene("throws.json", { read: () => { throw new Error("x"); } }).nodes).toEqual([]);
   });
+  it("knows a prefab that contains itself under another spelling of its path (ADR 0574)", () => {
+    const F5 = "myco.scene@5";
+    Assets.addSource(Assets.fromObject({
+      "s.scene.json": { format: F5, nodes: [{ id: "loop", prefab: "asset:prefabs/loop.prefab.json" }] },
+      "prefabs/loop.prefab.json": { format: F5, nodes: [{ id: "r" }, { id: "again", parent: "r", prefab: "./prefabs/loop.prefab.json" }, { id: "more", parent: "r", prefab: "/Prefabs/Loop.prefab.json" }] },
+    }));
+    expect(resolveScene("s.scene.json").nodes.map((n) => n.id)).toEqual(["loop/r"]);
+    expect(resolveScene("prefabs/loop.prefab.json").nodes.map((n) => n.id)).toEqual(["r"]);
+    Assets.clearSources();
+  });
   it("removes nodes and their subtrees", () => {
     const f = { nodes: [{ id: "i", prefab: "p.json", overrides: [{ target: ["deep"], removeNode: true }] }] };
     const r = (p: string) => (p === "s.json" ? f : files[p]);
