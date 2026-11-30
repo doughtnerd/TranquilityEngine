@@ -16,19 +16,11 @@ import { openNewProjectDialog } from "../NewProjectDialog";
 import { UndoToasts, createToastQueue } from "../../widgets/UndoToast";
 import { openedWhen, removeFromList, searchRows, splitLatest } from "./appProjectsLogic";
 
-/** Each recent project's state, checked when the tab shows (by entry id). */
-const states = signal<ReadonlyMap<string, RecentState>>(new Map());
 /** The entry being opened, so its buttons say so and the others wait. */
 const busy = signal<string | null>(null);
 /** "Removed … from the list · Undo". */
 const toasts = createToastQueue();
 
-async function checkAll(list: readonly RecentProject[]): Promise<void> {
-  const fs = await projectFileSystem();
-  const out = new Map<string, RecentState>();
-  await Promise.all(list.map(async (e) => out.set(e.id, await recentProjects().check(e, fs))));
-  states.value = out;
-}
 
 const STATE_NOTE: Partial<Record<RecentState, string>> = { missing: "Missing", "needs-access": "Asks for access" };
 
@@ -50,7 +42,7 @@ export function ProjectsTab() {
   const can = canOpenFolders();
   const all = can ? recentProjects().list() : [];
   const ids = all.map((e) => e.id).join();
-  useEffect(() => void checkAll(all), [ids, version]);
+  useEffect(() => void (can && recentProjects().checkAll(projectFileSystem())), [ids, version]);
   const [query, setQuery] = useState("");
   const [menu, setMenu] = useState<{ entry: RecentProject; at: Element } | null>(null);
   const [labelling, setLabelling] = useState<string | null>(null);
@@ -60,7 +52,7 @@ export function ProjectsTab() {
   const searching = query.trim() !== "";
   const { latest, rest } = splitLatest(found, (e) => e.lastOpened);
   const listed = searching ? (latest ? [latest, ...rest] : []) : rest;
-  const stateOf = (e: RecentProject) => states.value.get(e.id) ?? "unknown";
+  const stateOf = (e: RecentProject) => recentProjects().states.value.get(e.id) ?? "unknown";
 
   /** Take `entry` off the list, then focus the ⋯ of the project now in its place (or the one before; the toolbar when none is left). */
   const forget = async (entry: RecentProject) => {

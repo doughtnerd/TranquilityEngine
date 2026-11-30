@@ -5,7 +5,8 @@ import type { BufferAttribute, BufferGeometry, Material, Matrix4, Mesh, Object3D
 import type { MeshData, ModelCamera, ModelData, ModelLight, ModelMesh, ModelNode, NodePose, SurfaceInfo } from "../scene/models";
 import type { ImportSettings } from "../scene/importSettings";
 import type { GltfAnimationSource } from "./gltf";
-import { ancestry, meshName, safeName } from "./names";
+import { ancestry, meshName, safeName, separateSiblingNames } from "./names";
+import { uniqueName } from "../core/uniqueName";
 import { importSkeleton, importTakes, markAnimatedTextureTransforms, meshMorphs, meshSkin, meshTangents } from "./rig";
 import { sharedSurface, standardMaterial } from "./surfaces";
 import { lib, warnOnce } from "./three";
@@ -74,6 +75,7 @@ export interface BakeOptions {
  */
 export function bakeMeshes(root: Object3D, settings: Pick<ImportSettings, "scale" | "upAxis" | "normals"> & Partial<Pick<ImportSettings, "facing" | "animation">>, options: BakeOptions = {}): ModelData {
   const { Matrix4 } = lib();
+  separateSiblingNames(root);
   root.updateMatrixWorld(true);
   const back = settings.facing === "back";
   const mirror = new Matrix4().makeScale(back ? 1 : -1, 1, back ? -1 : 1);
@@ -110,11 +112,19 @@ export function bakeMeshes(root: Object3D, settings: Pick<ImportSettings, "scale
     });
   };
   const variantNames = (root.userData.mycoVariants as string[] | undefined) ?? [];
+  // Material slots are keyed by name (ADR 0089): an unnamed material's `Material N` skips names the file gives its own.
+  const materialNames = new Set<string>();
+  root.traverse((o) => {
+    if ((o as Mesh).isMesh) for (const m of sourceMaterials(o as Mesh)) if (m.name) materialNames.add(m.name);
+  });
   const convert = (m: Material) => {
     let c = converted.get(m);
     if (!c) {
       converted.set(m, (c = standardMaterial(m)));
-      if (!c.name) c.name = `Material ${converted.size}`; // a name to key material slots by (ADR 0089)
+      if (!c.name) {
+        c.name = uniqueName("Material", materialNames, { format: (stem, n) => `${stem} ${n}`, first: converted.size, always: true });
+        materialNames.add(c.name);
+      }
     }
     return c;
   };
@@ -137,7 +147,7 @@ export function bakeMeshes(root: Object3D, settings: Pick<ImportSettings, "scale
     if (!mesh.isMesh || !mesh.geometry?.getAttribute("position")) return;
     const sources = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
     const variantSources = mesh.userData.mycoVariantMaterials as Record<string, (Material | null)[]> | undefined;
-    const allSources = variantSources ? [...sources, ...Object.values(variantSources).flatMap((list) => list.filter((m): m is Material => !!m))] : sources;
+    const allSources = sourceMaterials(mesh);
     // UV transforms (KHR_texture_transform) are baked into the copy's UVs, in the file's UV space.
     const uvTransforms = options.flipV ? uvTransformsOf(allSources.filter((m) => !m.userData.mycoAnimatedTextureTransform), mesh.name) : null;
     // EXT_mesh_gpu_instancing: every instance baked into one geometry.
@@ -206,6 +216,13 @@ export function bakeMeshes(root: Object3D, settings: Pick<ImportSettings, "scale
   const takes = importTakes(root, { meshes, nodes, meshObjects, rig, importMatrix, mirror, scale: settings.scale, gltf: options.gltf, warn: options.warn });
   const animation: ModelAnimation | undefined = rig || takes.length ? { skeleton: rig?.skeleton ?? null, takes, clips: [], boneMap: {}, boneMapSource: "none" } : undefined;
   return { meshes, ...(nodes.length ? { nodes } : {}), ...(variantNames.length ? { variants: [...variantNames] } : {}), ...(animation ? { animation } : {}) };
+}
+
+/** A mesh's materials, its variants' (KHR_materials_variants) included. */
+function sourceMaterials(mesh: Mesh): Material[] {
+  const sources = Array.isArray(mesh.material) ? mesh.material : mesh.material ? [mesh.material] : [];
+  const variants = mesh.userData.mycoVariantMaterials as Record<string, (Material | null)[]> | undefined;
+  return variants ? [...sources, ...Object.values(variants).flatMap((list) => list.filter((m): m is Material => !!m))] : sources;
 }
 
 /** A copy of a geometry with float attributes (quantized glTF meshes would lose precision when transformed in place). */
