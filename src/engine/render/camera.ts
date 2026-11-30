@@ -1,0 +1,198 @@
+/**
+ * The Camera component (ADR 0004, 0056, 0073, 0154): its fields and the projection maths scripts call (screen and
+ * viewport rays, world-to-screen), on the render surface's pixel grid. Re-exported by `components.ts` (ADR 0556).
+ */
+import { Component } from "../core/Component";
+import { Color, Quaternion, Ray, Vector2, Vector3 } from "../core/math";
+import { AssetRef, component, field } from "../core/registry";
+import { World } from "../core/World";
+import { pixelCenterOffset, pixelPerfectView } from "./pixelPerfect";
+import type { PixelGrid } from "./RenderSurface";
+import { viewportRect } from "./viewportRect";
+
+export type Projection = "orthographic" | "perspective";
+
+/** Renders the scene from its node's position, looking along +Z (left-handed, ADR 0164). */
+@component("engine.Camera")
+export class Camera extends Component {
+  @field(String, { choices: ["orthographic", "perspective"] }) projection: Projection = "orthographic";
+  /** Half the vertical view size in world units (orthographic). */
+  @field(Number) orthographicSize = 5;
+  /** Vertical field of view in degrees (perspective). */
+  @field(Number) fieldOfView = 60;
+  @field(Number) near = 0.1;
+  @field(Number) far = 1000;
+  /** Cameras render in ascending depth order. */
+  @field(Number) depth = 0;
+  /** Clear color; null uses the project's display background color. */
+  @field(Color) backgroundColor: Color | null = null;
+  /**
+   * The camera's rectangle on the canvas: the bottom-left corner as fractions of the canvas, like
+   * Unity's Viewport Rect (ADR 0056). The default 0,0 / 1,1 covers the whole canvas.
+   */
+  @field(Vector2) viewportPosition = new Vector2(0, 0);
+  /** The camera's rectangle on the canvas: its width and height as fractions of the canvas (ADR 0056). */
+  @field(Vector2) viewportSize = new Vector2(1, 1);
+  /**
+   * Orthographic only. Zooms the view by a whole number so each sprite texel covers an integer
+   * number of screen (device) pixels, and snaps the camera's position to that pixel grid (ADR 0014).
+   * `orthographicSize` becomes the minimum half-height wanted.
+   */
+  @field(Boolean) pixelPerfect = false;
+  /** With `pixelPerfect` on, sprites' world positions snap to the texel grid (1 / pixelsPerUnit units) when drawn. */
+  @field(Boolean) pixelSnapping = true;
+  /**
+   * A render texture asset (`*.rendertexture.json`, ADR 0109) to draw into instead of the canvas.
+   * Materials, sprites and UI images that name the same asset show what the camera sees (a frame
+   * later: cameras drawing into textures draw after the ones on the canvas). Empty: the canvas.
+   */
+  @field(AssetRef, { kind: "rendertexture" }) targetTexture = "";
+  /**
+   * Skip drawing objects hidden behind others (ADR 0543 §4). Takes effect for perspective cameras drawing to the canvas
+   * only: orthographic and render-texture cameras never occlusion-cull, and the quality tier can turn it off for every
+   * camera (`occlusionBuffer`).
+   */
+  @field(Boolean, { description: "Skip drawing objects hidden behind others. Perspective cameras drawing to the canvas only; the quality tier can turn it off." })
+  occlusionCulling = true;
+
+  /** The enabled camera with the lowest depth in the current World (ADR 0032). */
+  static get main(): Camera | null {
+    const cams = World.require()._componentsOfType(Camera).filter((c) => c.isActiveAndEnabled);
+    return cams.sort((a, b) => a.depth - b.depth)[0] ?? null;
+  }
+
+  /**
+   * The device-pixel grid the camera's maths uses (ADR 0154): the render surface's (the canvas's CSS
+   * size, like `Input.mousePosition`, and the pixel ratio the surface applied), or without one
+   * (headless) the project's reference resolution at ratio 1 (ADR 0073). The surface keeps the size up
+   * to date, so this doesn't force a layout each call.
+   */
+  private pixelGrid(): PixelGrid {
+    const render = this._world.render;
+    if (render) {
+      const grid = render.pixelGrid ? render.pixelGrid() : render.canvas ? { width: render.canvas.clientWidth, height: render.canvas.clientHeight, pixelRatio: 1 } : null;
+      if (grid && grid.width > 0 && grid.height > 0) return grid;
+    }
+    const { width, height } = this._world.settings.display;
+    return { width, height, pixelRatio: 1 };
+  }
+
+  /** The camera's rectangle in canvas pixels, origin top-left (ADR 0056). */
+  private pixelRect(grid: PixelGrid = this.pixelGrid()): { x: number; y: number; width: number; height: number } {
+    const { width: cw, height: ch } = grid;
+    const { x, y, width: w, height: h } = viewportRect(this.viewportPosition, this.viewportSize);
+    return { x: x * cw, y: (1 - y - h) * ch, width: w * cw, height: h * ch };
+  }
+
+  /** Width / height of the camera's viewport rectangle on the canvas (ADR 0073). */
+  get aspect(): number {
+    const r = this.pixelRect();
+    return r.width / r.height;
+  }
+
+  /**
+   * The half-height the camera's maths uses: with `pixelPerfect` on (orthographic) the integer-zoom
+   * size for a view `heightPx` device pixels tall (by default its viewport's height on the view's grid;
+   * the editor's camera preview passes the inset's), else `orthographicSize`.
+   * @internal
+   */
+  _effectiveOrthographicSize(heightPx?: number): number {
+    if (!this.pixelPerfect || this.projection !== "orthographic") return this.orthographicSize;
+    return pixelPerfectView(heightPx ?? this._devicePixelSize().height, this.orthographicSize, this._world.settings.render.pixelsPerUnit).orthographicSize;
+  }
+
+  /**
+   * The camera's rectangle in whole device pixels of the view's grid (ADR 0154: its CSS size times the
+   * pixel ratio the surface applied, render scale included): what pixel-perfect zoom and snapping count.
+   * @internal
+   */
+  _devicePixelSize(): { width: number; height: number } {
+    const grid = this.pixelGrid();
+    const r = this.pixelRect(grid);
+    return { width: Math.round(r.width * grid.pixelRatio), height: Math.round(r.height * grid.pixelRatio) };
+  }
+
+  /**
+   * Where a pixel-perfect orthographic camera's position snaps (ADR 0108, 0154): world units per device
+   * pixel, and the half-pixel offsets that keep texel edges on pixel edges for an odd pixel width or
+   * height. Null when it doesn't snap.
+   * @internal
+   */
+  _pixelSnap(): { unit: number; offsetX: number; offsetY: number } | null {
+    if (!this.pixelPerfect || this.projection !== "orthographic") return null;
+    const px = this._devicePixelSize();
+    const unit = (2 * this._effectiveOrthographicSize()) / Math.max(1, px.height);
+    return { unit, offsetX: pixelCenterOffset(px.width, unit), offsetY: pixelCenterOffset(px.height, unit) };
+  }
+
+  /** The camera's world position and axes (right, up, forward = the node's +Z), ignoring scale. */
+  private frame(): { position: Vector3; right: Vector3; up: Vector3; forward: Vector3 } {
+    const t = this.node.transform!;
+    const q = t.worldRotation;
+    return { position: t.worldPosition, right: rotate(q, 1, 0, 0), up: rotate(q, 0, 1, 0), forward: rotate(q, 0, 0, 1) };
+  }
+
+  /** The ray through normalized device coordinates (-1..1, +y up) of this camera's viewport. */
+  private ndcRay(nx: number, ny: number): Ray {
+    const { position, right, up, forward } = this.frame();
+    const aspect = this.aspect;
+    if (this.projection === "orthographic") {
+      const s = this._effectiveOrthographicSize();
+      const origin = position.clone().addScaled(right, nx * s * aspect).addScaled(up, ny * s);
+      return new Ray(origin, forward);
+    }
+    const tan = Math.tan((this.fieldOfView * Math.PI) / 360);
+    const dir = forward.clone().addScaled(right, nx * tan * aspect).addScaled(up, ny * tan);
+    return new Ray(position, dir);
+  }
+
+  /**
+   * The world ray through a canvas point in pixels, origin top-left, as `Input.mousePosition`
+   * (ADR 0073). Perspective rays start at the camera; orthographic rays are parallel to its view
+   * direction and start on the camera's plane.
+   */
+  screenPointToRay(point: Vector2): Ray {
+    const r = this.pixelRect();
+    return this.ndcRay(((point.x - r.x) / r.width) * 2 - 1, 1 - ((point.y - r.y) / r.height) * 2);
+  }
+
+  /** Like `screenPointToRay`, from viewport coordinates 0 to 1 with the origin bottom-left, as in Unity. */
+  viewportPointToRay(point: Vector2): Ray {
+    return this.ndcRay(point.x * 2 - 1, point.y * 2 - 1);
+  }
+
+  /**
+   * A world point's place on the canvas: x and y in pixels (origin top-left, like
+   * `Input.mousePosition`), z the distance in front of the camera along its view direction (negative
+   * means behind it, where x and y are mirrored and not meaningful) (ADR 0073).
+   */
+  worldToScreenPoint(p: Vector3): Vector3 {
+    const { position, right, up, forward } = this.frame();
+    const d = Vector3.sub(p, position);
+    const x = Vector3.dot(d, right), y = Vector3.dot(d, up), depth = Vector3.dot(d, forward);
+    const aspect = this.aspect;
+    let nx: number, ny: number;
+    if (this.projection === "orthographic") {
+      const s = this._effectiveOrthographicSize();
+      nx = x / (s * aspect);
+      ny = y / s;
+    } else {
+      const tan = Math.tan((this.fieldOfView * Math.PI) / 360);
+      const w = Math.abs(depth) < 1e-9 ? 1e-9 : depth;
+      nx = x / (w * tan * aspect);
+      ny = y / (w * tan);
+    }
+    const r = this.pixelRect();
+    return new Vector3(r.x + (nx * 0.5 + 0.5) * r.width, r.y + (0.5 - ny * 0.5) * r.height, depth);
+  }
+
+  override _onDetach(): void {
+    this._world.render?.release(this);
+  }
+}
+
+/** Rotate the vector (x, y, z) by `q`. */
+function rotate(q: Quaternion, x: number, y: number, z: number): Vector3 {
+  const tx = 2 * (q.y * z - q.z * y), ty = 2 * (q.z * x - q.x * z), tz = 2 * (q.x * y - q.y * x);
+  return new Vector3(x + q.w * tx + (q.y * tz - q.z * ty), y + q.w * ty + (q.z * tx - q.x * tz), z + q.w * tz + (q.x * ty - q.y * tx));
+}
