@@ -110,6 +110,28 @@ describe("the recorder", () => {
     expect(seams.write).not.toHaveBeenCalled();
   });
 
+  it("cancels a start still loading on Stop: nothing saved, and the late start doesn't come back as recording", async () => {
+    const named: unknown[] = [];
+    const { seams, capture } = recorderSeams({ nameReplay: (t) => named.push(t) });
+    let loaded!: () => void;
+    capture.start.mockImplementationOnce(() => new Promise<void>((res) => (loaded = res)));
+    const r = new CaptureRecorder(seams);
+    const starting = r.start();
+    expect(r.state.value.kind).toBe("starting");
+    await r.stop();
+    expect(capture.stop).toHaveBeenCalled();
+    expect(r.state.value).toEqual({ kind: "idle" });
+    loaded();
+    await starting;
+    expect(r.state.value).toEqual({ kind: "idle" });
+    expect(r.recording).toBe(false);
+    expect(seams.fileBytes).not.toHaveBeenCalled(); // no earlier take saved again under a new name
+    expect(seams.write).not.toHaveBeenCalled();
+    expect(named).toEqual([null, null]);
+    await r.start(); // and Record works again
+    expect(r.state.value.kind).toBe("recording");
+  });
+
   it("reports a start the core refused", async () => {
     const { seams } = recorderSeams();
     (seams.capture.start as ReturnType<typeof vi.fn>).mockRejectedValue(new Error("the core is unavailable"));
