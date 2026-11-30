@@ -240,7 +240,11 @@ export function specOf(world: World, node: GameObject, rep: Replicated): LayoutS
   return { transform: rep.replicateTransform && !!node.transform, data, behaviors };
 }
 
-/** Server: read a node's values in layout order. */
+/**
+ * Server: read a node's values in layout order. A value that isn't finite (a NaN position from a
+ * physics blow-up, an infinite data field) is read as 0, as behavior fields always were: quantized
+ * fields can't encode it, and one such value would otherwise stop every snapshot.
+ */
 export function readState(layout: Layout, node: GameObject, rep: Replicated): GhostState {
   const world = node.world;
   const e = node.entity;
@@ -250,24 +254,26 @@ export function readState(layout: Layout, node: GameObject, rep: Replicated): Gh
   for (const part of layout.parts) {
     let at = part.at;
     if (part.kind === "transform") {
-      for (let i = 0; i < 3; i++) out[at++] = world.tPos[e * 3 + i];
-      for (let i = 0; i < 4; i++) out[at++] = world.tRot[e * 4 + i];
-      for (let i = 0; i < 3; i++) out[at++] = world.tScl[e * 3 + i];
+      for (let i = 0; i < 3; i++) out[at++] = finite(world.tPos[e * 3 + i]);
+      for (let i = 0; i < 4; i++) out[at++] = finite(world.tRot[e * 4 + i]);
+      for (let i = 0; i < 3; i++) out[at++] = finite(world.tScl[e * 3 + i]);
     } else if (part.kind === "ignored") {
       continue; // only a client builds these
     } else if (part.kind === "data") {
       const view = node.getData(part.def) as Record<string, number> | null;
-      for (const f of part.fields) out[at++] = view ? view[f] : 0;
+      for (const f of part.fields) out[at++] = view ? finite(view[f]) : 0;
     } else {
       const c = componentAt(node, part.type as abstract new () => Component, part.index) as unknown as Record<string, unknown> | undefined;
       for (const f of part.fields) {
         const v = c?.[f.name];
-        out[at++] = f.boolean ? (v ? 1 : 0) : typeof v === "number" && Number.isFinite(v) ? v : 0;
+        out[at++] = f.boolean ? (v ? 1 : 0) : typeof v === "number" ? finite(v) : 0;
       }
     }
   }
   return out;
 }
+
+const finite = (v: number): number => (Number.isFinite(v) ? v : 0);
 
 /** Whether two states would encode the same: the layout's codec sees no changed field (`sameAt`). */
 export function sameState(layout: Layout, a: GhostState, b: GhostState): boolean {
