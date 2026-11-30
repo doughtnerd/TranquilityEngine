@@ -410,6 +410,10 @@ describe("the King of Pirates sample", () => {
     engine.step(STEP);
     expect(hud.leaving).toBe(false);
     expect(shown(dialog)).toBe(false);
+    // This captain holds the flag when they leave (as the server's flag rule would hand it over).
+    const theFlag = dataIn(server, null, (n) => n.getData(FlagState) as FlagView | null)!;
+    theFlag.carrier = myTeam;
+    mine.data.flag = 1;
     // Open it again and leave.
     hud.leaving = true;
     engine.step(STEP);
@@ -430,6 +434,10 @@ describe("the King of Pirates sample", () => {
     await stepUntil(engine, () => shipsIn(server).length === 6, "a bot in the slot", 600);
     const slot = shipsIn(server).find((s) => s.data.team === myTeam)!;
     expect(slot.data.bot).toBe(1);
+    // The flag drops where the leaver was: the bot that took the slot (same team) doesn't inherit it.
+    for (let i = 0; i < 10; i++) engine.step(STEP); // inside the flag's pickup cooldown
+    expect(theFlag.carrier).toBe(-1);
+    expect(slot.data.flag).toBe(0);
     expect(shipsIn(server).filter((s) => !s.data.bot).map((s) => s.data.team)).toEqual([anneTeam]);
     expect(engine.findWorld("Match 1")).not.toBeNull();
     expect(anne.state).toBe("match");

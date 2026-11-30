@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LIGHTNING_SCORE_SCALE, RAM_DAMAGE, SHIP_HP, SHIP_SPEED, STORM_SECONDS, lightningWeight, pickLightningTarget } from "../../../samples/pirates/scripts/data";
+import { LIGHTNING_SCORE_SCALE, RAM_DAMAGE, SHIP_HP, SHIP_SPEED, STORM_SECONDS, flagHolder, lightningWeight, pickLightningTarget } from "../../../samples/pirates/scripts/data";
 import { ramDamage } from "../../../samples/pirates/scripts/systems";
 import { heldHelm } from "../../../samples/pirates/scripts/client";
 
@@ -72,6 +72,23 @@ describe("King of Pirates: lightning", () => {
     expect(pickLightningTarget(fleet, -1, 0.49)!.data.team).toBe(1);
     expect(pickLightningTarget(fleet, -1, 0.51)!.data.team).toBe(2);
     expect(pickLightningTarget(fleet, -1, 0.999999)!.data.team).toBe(2);
+  });
+});
+
+describe("King of Pirates: the flag's holder", () => {
+  const sailing = (team: number, flag: number) => ({ data: { team, flag } });
+
+  it("is the carrier team's ship that took the flag", () => {
+    const fleet = [sailing(0, 0), sailing(2, 1), sailing(3, 0)];
+    expect(flagHolder(fleet, 2)).toBe(fleet[1]);
+    expect(flagHolder(fleet, -1)).toBeNull(); // nobody carries it
+  });
+
+  it("isn't a ship that has just taken over the carrier's slot, so the flag drops instead of jumping to its spawn point", () => {
+    // A joining player took a flag-holding bot's slot (or a bot took a leaving holder's) in one update: the newcomer
+    // sails the carrier's team but never picked the flag up.
+    const fleet = [sailing(1, 0), sailing(2, 0)];
+    expect(flagHolder(fleet, 2)).toBeNull();
   });
 });
 

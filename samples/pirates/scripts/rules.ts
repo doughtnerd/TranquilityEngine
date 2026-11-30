@@ -28,6 +28,7 @@ import {
   WIND_SECONDS,
   clouds,
   flag,
+  flagHolder,
   game,
   pickLightningTarget,
   ranking,
@@ -135,7 +136,7 @@ defineSystem({
     const p = f.node.transform!.position;
     f.data.cooldown = Math.max(0, f.data.cooldown - ctx.dt);
     if (f.data.carrier >= 0) {
-      const holder = all.find((s) => s.data.team === f.data.carrier);
+      const holder = flagHolder(all, f.data.carrier);
       if (!holder || holder.data.sunk > 0 || g.phase === Phase.over) {
         if (holder) holder.data.flag = 0;
         f.data.carrier = -1;

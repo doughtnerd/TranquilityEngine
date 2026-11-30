@@ -262,6 +262,16 @@ export function flag(): { node: GameObject; data: FlagView } | null {
   return null;
 }
 
+/**
+ * The ship holding the flag: the one of the carrier's team (`FlagState.carrier`) that took it (`flag`
+ * set). A ship that has just taken over the team's slot (a player for a bot, a bot for a player who
+ * left) never took the flag, so it isn't the holder and the flag drops. Null for no carrier.
+ */
+export function flagHolder<T extends { data: Pick<ShipView, "team" | "flag"> }>(all: readonly T[], carrier: number): T | null {
+  if (carrier < 0) return null;
+  return all.find((s) => s.data.team === carrier && s.data.flag !== 0) ?? null;
+}
+
 /** The fog clouds in the current World. */
 export function clouds(): { node: GameObject; data: CloudView }[] {
   const out: { node: GameObject; data: CloudView }[] = [];
