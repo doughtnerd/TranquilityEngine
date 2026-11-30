@@ -20,6 +20,7 @@ import {
   setInfos,
   unmappedActions,
 } from "./inputDialogModel";
+import { resolveActionRef } from "./inputContextModel";
 
 const player: ActionSetFile = { id: "game.Player", actions: [{ name: "jump", type: "button" }, { name: "move", type: "axis" }, { name: "dash", type: "button" }] };
 const engine: InputActionSetInfo[] = [
@@ -61,7 +62,17 @@ describe("the list's entries", () => {
       ["asset", true],
       ["code", true],
     ]);
-    expect(setInfos(unloaded).filter((s) => s.id === "game.Code")).toHaveLength(1);
+    expect(setInfos(unloaded, engine).filter((s) => s.id === "game.Code")).toHaveLength(1);
+  });
+
+  it("resolves a bare action name to the first set in the engine's definition order, not A to Z (ADR 0604)", () => {
+    // game.Player is defined before game.Code and both have `jump`: the game reads bare `jump` as game.Player's.
+    const infos = setInfos(setEntries([{ path: "input/player.actions.json", spec: player }], engine), engine);
+    expect(infos.map((s) => s.id)).toEqual(["engine.UIActions", "game.Player", "game.Code"]);
+    expect(resolveActionRef("jump", infos)).toEqual({ set: "game.Player", name: "jump" });
+    // An asset set the engine hasn't loaded comes after the loaded ones.
+    const later = setInfos(setEntries([{ path: "input/a.actions.json", spec: { id: "a.First", actions: [{ name: "jump", type: "button" }] } }], engine), engine);
+    expect(later.map((s) => s.id)).toEqual(["engine.UIActions", "game.Player", "game.Code", "a.First"]);
   });
 
   it("finds free set ids", () => {
@@ -70,7 +81,7 @@ describe("the list's entries", () => {
 });
 
 describe("where actions are mapped", () => {
-  const sets = setInfos(setEntries([{ path: "input/player.actions.json", spec: player }], engine.slice(0, 1)));
+  const sets = setInfos(setEntries([{ path: "input/player.actions.json", spec: player }], engine.slice(0, 1)), engine.slice(0, 1));
   const scripts = scriptMappings(engine);
 
   it("lists each action's contexts with their controls, scripts' defaults included", () => {
