@@ -18,6 +18,9 @@
  * `prediction.ts` (T13), which reads their received states; their other values take the newest
  * state. A ghost's first state is applied whole when its node is found or made.
  *
+ * A held or activating World (ADR 0548) doesn't step: its idle frames read what arrived and show
+ * every ghost at its newest state instead (`applyNewest`). A paused one reads nothing until it plays.
+ *
  * When the connection to the server goes (or a new one replaces it), ghosts the client
  * instantiated are destroyed and scene ghosts become ordinary nodes again.
  *
@@ -235,6 +238,26 @@ export class ClientReplication {
       else if (binding?.rep.isPredictedLocally) applyState(g.layout, binding, states[states.length - 1].values, true);
       else if (binding) applyState(g.layout, binding, this.sample(g, at, maxAhead));
       // Every ghost, shown or not: one waiting for its scene, or a predicted one, still gets a state each snapshot.
+      this.prune(g, at);
+    }
+    this.applyOrder();
+  }
+
+  /**
+   * ADR 0548: a held or activating World's idle frame, after `receive`: show every ghost at its newest
+   * state and structure at once (no interpolation; the World's time is frozen), so a match loading
+   * hidden has its ghosts in place. States the interpolation tick no longer needs are dropped as usual.
+   */
+  applyNewest(): void {
+    const net = this.world.time.network;
+    const at = net ? net.interpolationTick + net.interpolationFraction : Infinity;
+    for (const g of this.ghosts.values()) {
+      const states = g.states;
+      if (states.length === 0) continue;
+      if (g.binding?.node.isValid && g.applied !== g.structure) this.applyStructure(g);
+      const binding = g.binding;
+      if (binding && !binding.node.isValid) g.node = g.binding = null;
+      else if (binding) applyState(g.layout, binding, states[states.length - 1].values, binding.rep.isPredictedLocally);
       this.prune(g, at);
     }
     this.applyOrder();

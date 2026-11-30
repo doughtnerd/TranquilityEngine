@@ -37,6 +37,27 @@ export class MessageInbox {
     queue.push(message);
   }
 
+  /**
+   * ADR 0548: a message that arrived while its World doesn't step. Reliable ones are all kept, in
+   * order and uncapped (spawns, despawns, game messages must not be lost); of unreliable ones only
+   * the newest tick's (snapshot parts), so a World that plays again reads fresh state, not a backlog.
+   */
+  pushIdle(kind: number, message: NetMessage): void {
+    let queue = this.queues.get(kind);
+    if (!queue) this.queues.set(kind, (queue = []));
+    if (message.channel === "unreliable") {
+      let newest = -1;
+      for (const m of queue) if (m.channel === "unreliable" && m.tick > newest) newest = m.tick;
+      if (message.tick < newest) return;
+      if (message.tick > newest && newest >= 0) {
+        let kept = 0;
+        for (const m of queue) if (m.channel !== "unreliable") queue[kept++] = m;
+        queue.length = kept;
+      }
+    }
+    queue.push(message);
+  }
+
   /** Everything of `kind` since the last drain. */
   drain(kind: number): NetMessage[] {
     const queue = this.queues.get(kind);

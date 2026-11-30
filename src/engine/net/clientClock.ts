@@ -38,6 +38,8 @@ export class ClientClock {
   commandSlack = DEFAULT_COMMAND_SLACK_TICKS;
 
   private synced = false;
+  /** ADR 0548: the next round trip's offset replaces the estimate instead of nudging it (`resync`). */
+  private snapNext = false;
   /** Server tick position minus client tick position. */
   private offset = 0;
   private helloSentAt = 0;
@@ -95,6 +97,12 @@ export class ClientClock {
     return true;
   }
 
+  /** ADR 0548: the World plays again after not stepping: ping at once, and take that sample's offset whole. */
+  resync(nowMs: number): void {
+    this.nextPingAt = nowMs;
+    this.snapNext = true;
+  }
+
   /**
    * Update `time.network` for the World at `position` on its own tick timeline (a fixed step's own
    * tick, or the frame's position). Neither `serverTick` nor `interpolationTick` goes backwards.
@@ -137,8 +145,9 @@ export class ClientClock {
     this.time.rtt = this.synced ? this.time.rtt + (rtt - this.time.rtt) * RTT_SMOOTHING : rtt;
     // The server answered about RTT/2 ago, so it's that much further on now.
     const offset = serverPosition + rtt / 2 / this.tickMs - localPosition;
-    if (!this.synced || Math.abs(offset - this.offset) > OFFSET_SNAP_TICKS) this.offset = offset;
+    if (!this.synced || this.snapNext || Math.abs(offset - this.offset) > OFFSET_SNAP_TICKS) this.offset = offset;
     else this.offset += (offset - this.offset) * OFFSET_SMOOTHING;
     this.synced = true;
+    this.snapNext = false;
   }
 }
