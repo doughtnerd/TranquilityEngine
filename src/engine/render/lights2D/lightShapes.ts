@@ -104,26 +104,45 @@ export function freeformMesh(shape: readonly Point2[], falloffSize: number): Lig
   const indices: number[] = [];
   for (const [a, b, c] of tris) indices.push(a, b, c);
   if (band) {
-    for (let i = 0; i < n; i++) {
-      const p = ccw[(i + n - 1) % n]!, c = ccw[i]!, q = ccw[(i + 1) % n]!;
-      // Outward normals of the two edges (counter-clockwise: outward is to the right of the direction).
-      const n1 = outward(p, c), n2 = outward(c, q);
-      let mx = n1[0] + n2[0], my = n1[1] + n2[1];
-      const ml = Math.hypot(mx, my) || 1;
-      mx /= ml;
-      my /= ml;
-      const cos = mx * n1[0] + my * n1[1];
-      const scale = Math.min(cos > 1e-3 ? 1 / cos : 4, 4) * falloffSize;
-      positions[(n + i) * 2] = c[0] + mx * scale;
-      positions[(n + i) * 2 + 1] = c[1] + my * scale;
+    grown(ccw, falloffSize).forEach(([x, y], i) => {
+      positions[(n + i) * 2] = x;
+      positions[(n + i) * 2 + 1] = y;
       alpha[n + i] = 0;
-    }
+    });
     for (let i = 0; i < n; i++) {
       const j = (i + 1) % n;
       indices.push(i, n + i, n + j, i, n + j, j);
     }
   }
   return { positions, alpha, indices: Uint32Array.from(indices) };
+}
+
+/**
+ * The outer edge of a freeform light's falloff band (where its brightness reaches 0), counter-clockwise: its polygon
+ * with each corner pushed out `falloffSize` along its mitred normal, capped at 4× for sharp corners. Null when the
+ * polygon has fewer than three distinct points or there is no band.
+ */
+export function freeformFalloffOutline(shape: readonly Point2[], falloffSize: number): Point2[] | null {
+  const poly = dedupe(shape);
+  if (poly.length < 3 || !(falloffSize > 0)) return null;
+  return grown(signedArea(poly) > 0 ? poly : [...poly].reverse(), falloffSize);
+}
+
+/** A counter-clockwise polygon's corners pushed out by `by` along their mitred normals (capped at 4× `by`). */
+function grown(ccw: readonly Point2[], by: number): Point2[] {
+  const n = ccw.length;
+  return ccw.map((c, i): Point2 => {
+    const p = ccw[(i + n - 1) % n]!, q = ccw[(i + 1) % n]!;
+    // Outward normals of the two edges (counter-clockwise: outward is to the right of the direction).
+    const n1 = outward(p, c), n2 = outward(c, q);
+    let mx = n1[0] + n2[0], my = n1[1] + n2[1];
+    const ml = Math.hypot(mx, my) || 1;
+    mx /= ml;
+    my /= ml;
+    const cos = mx * n1[0] + my * n1[1];
+    const scale = Math.min(cos > 1e-3 ? 1 / cos : 4, 4) * by;
+    return [c[0] + mx * scale, c[1] + my * scale];
+  });
 }
 
 /** A local-space box: [minX, minY, maxX, maxY]. */

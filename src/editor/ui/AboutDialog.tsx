@@ -1,11 +1,8 @@
-import { signal } from "@preact/signals";
 import { useLayoutEffect, useRef } from "preact/hooks";
 import { art, PRODUCT_NAME, STUDIO_NAME, VERSION } from "../brand";
+import { aboutOpen } from "../dialogState";
 import { useLightLogo } from "../theme";
 import "./brand.css";
-
-/** Whether the About dialog is open. */
-export const aboutOpen = signal(false);
 
 /** About Myco Engine: the logo, version and credits (from the toolbar's icon, Settings or the start screen). */
 export function AboutDialog() {

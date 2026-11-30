@@ -681,6 +681,17 @@ describe("the panel catalog's facts (ADR 0182)", () => {
     expect(instancesOf(parseLayout(without, editor)!, "pinned")).toEqual([]); // a plain panel stays closed
   });
 
+  it("closing a detached window closes its panels but sends one that can't close back to the main window", async () => {
+    const { closeWindow } = await import("./model");
+    const pinned = catalogOf(PARTICLE_GRAPH, SHADER_GRAPH, TILE_PALETTE, { id: "pinned", title: "Pinned", beside: "assets", closable: false });
+    const { layout: d, windowId } = detachPanel(defaultLayout(pinned), "pinned", pinned);
+    const both = movePanel(d, "history", { kind: "tab", group: d.windows![0]!.docks[0]!.groups[0]!.id });
+    const closed = closeWindow(both, windowId!, pinned);
+    expect(closed.windows).toBeUndefined();
+    expect(instancesOf(closed, "history")).toEqual([]);
+    expect(where(closed, "pinned").groups[0]!.panels).toContain("assets"); // beside its neighbour again
+  });
+
   it("holds a hand-edited file to the single and detachable facts of any panel, not only the Scene view's", () => {
     const strict = catalogOf(PARTICLE_GRAPH, SHADER_GRAPH, TILE_PALETTE, { id: "solo", title: "Solo", beside: "assets", single: true, detachable: false });
     const l = defaultLayout(strict);

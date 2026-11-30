@@ -33,11 +33,11 @@ import { srgbToLinear } from "../../../core/colorSpace";
 import type { World } from "../../../core/World";
 import { Assets } from "../../../scene/Assets";
 import { readSkyAsset, type LiveSky } from "../../../sky/skyAsset";
-import { worldSkyPath } from "../../worldSky";
-import { skyPlacedBySun } from "../../sunLight";
+import { worldEnvironment, worldSkyPath } from "../../worldSky";
+import { skyInWorld, skyPlacedBySun } from "../../sunLight";
 import type { SkySettings } from "../../../sky/skyFormat";
 import { SkyBakeScheduler, skyLight } from "../../../sky/skyMath";
-import { Environment, Fog } from "../../components";
+import { Fog } from "../../components";
 import { SKY_BAKE_SHADER, SKY_SAMPLERS, SKY_SHADER, SKY_UNIFORMS } from "./skyShader";
 import { Graphics } from "../../Graphics";
 import type { BabylonFeature } from "../feature";
@@ -333,7 +333,7 @@ export class BabylonSky implements BabylonFeature {
       if (this.current || this.pending) this.dropBakes();
       return;
     }
-    const env = world._componentsOfType(Environment).find((e) => e.isActiveAndEnabled)!;
+    const env = worldEnvironment(world)!;
     const sky = this.liveSky(world);
     // A Light flagged sun places the sun, unless the sky runs its own clock (ADR 0539).
     const settings = skyPlacedBySun(world, sky ? sky.settings : readSkyAsset(this.path), sky?._timed ?? false);
@@ -350,8 +350,7 @@ export class BabylonSky implements BabylonFeature {
     this.drawable.update(this.drawnFrame);
 
     if (settings.lighting.driveSunLight) {
-      const rotated = env.rotation ? { ...settings, sun: { ...settings.sun, northOffset: settings.sun.northOffset + env.rotation } } : settings;
-      this.lighting.contribute({ sun: skyLight(rotated, time) });
+      this.lighting.contribute({ sun: skyLight(skyInWorld(world, settings), time) });
     }
 
     if (!settings.lighting.bake) {

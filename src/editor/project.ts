@@ -21,6 +21,7 @@ export async function writeSceneFile(project: EditorProject, path: string, file:
 export async function saveOpenScene(): Promise<void> {
   const scene = openScene.value, project = currentProject.value;
   if (!scene || !project) return;
+  const written = scene.stack.current; // edits made while the file is written stay unsaved
   await writeSceneFile(project, scene.path, scene.doc.toJSON());
-  scene.stack.markSaved();
+  scene.stack.markSaved(written);
 }

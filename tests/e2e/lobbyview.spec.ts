@@ -52,7 +52,7 @@ test("a lobby match takes the whole game view and input, and gives them back to 
     )
     .toBe(true);
   await page.evaluate(() => (globalThis as unknown as { __myco: Myco }).__myco.Lobby.start());
-  // It loads, warms and activates hidden behind the menu first (ADR 0547 §2), so it runs before it's shown: wait for
+  // It loads, warms and activates hidden behind the menu first (ADR 0589 §2), so it runs before it's shown: wait for
   // the hand-over itself.
   await expect(mainTile).toHaveAttribute("data-world", MATCH, { timeout: 120_000 });
   await expect.poll(() => frames(page, MATCH), { timeout: 30_000 }).toBeGreaterThan(5);

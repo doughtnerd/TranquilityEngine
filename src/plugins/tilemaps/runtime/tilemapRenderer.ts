@@ -38,12 +38,13 @@ import type { QuadBatch, QuadBatchHost } from "../../../engine/render/quadBatche
 import { Assets, sidecarValue } from "../../../engine/scene/Assets";
 import { findSlice, splitSpriteRef } from "../../../engine/scene/importSettings";
 import { ANIMATION_STREAM, cellRandom } from "./cellHash";
-import { CHUNK_SIZE, flagsOf, parseChunkKey, tileIdOf } from "./format";
+import { CHUNK_SIZE, chunkCellX, chunkCellY, flagsOf, parseChunkKey, tileIdOf } from "./format";
 import type { TileGrid } from "./grids";
 import { buildChunkMeshes, writeTileQuad, type ChunkMesh, type TileFrame } from "./mesh";
 import { Tilemap } from "./Tilemap";
 import { tileAnimationTiming, tileFrameAt, tileFrameRemaining, type TileAnimationTiming } from "./tileAnimation";
 import { tileAnchor, type TileDef, type Tileset } from "./tileset";
+import { onceWarner } from "../../../engine/core/onceWarnings";
 
 /** @internal The world position (x, y) of the camera that draws the view, or null when there is none (ADR 0441 parallax). */
 export type ViewPosition = (world: World) => readonly [number, number] | null;
@@ -129,12 +130,7 @@ interface MapEntry {
   clockAt: number;
 }
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[myco] ${message}`);
-}
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 /** @internal Tilemaps: the Tilemaps plugin's render feature. Syncs after sprites and before meshes (`after` constraints, ADR 0135). */
 export class TilemapRenderer implements BabylonFeature {
@@ -268,7 +264,7 @@ export class TilemapRenderer implements BabylonFeature {
   /** A chunk's batches, built from its cells now (their geometry is set by the caller). */
   private buildChunk(entry: MapEntry, map: Tilemap, li: number, chunk: { cx: number; cy: number; cells: Int32Array }, key: string, grid: TileGrid, ySorted: boolean, time: number | null): ChunkEntry {
     const { cx, cy, cells } = chunk;
-    const cellX = (i: number) => cx * CHUNK_SIZE + (i % CHUNK_SIZE), cellY = (i: number) => cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE);
+    const cellX = (i: number) => chunkCellX(cx, i), cellY = (i: number) => chunkCellY(cy, i);
     const square = grid.cellUnits;
     const ts = entry.tileset;
     const idOf = (n: number) => map._tileIdAt(li, n);

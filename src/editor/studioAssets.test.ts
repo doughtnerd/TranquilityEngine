@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { opensInAudioStudio, parseStudioHash, studioHash, studioScreenFor, studioUrl } from "./studioAssets";
+import { opensInAudioStudio, studioHash, studioScreenFor, studioUrl } from "./studioAssets";
 
 describe("which files the Audio Studio opens", () => {
   it("maps each audio format to its screen, compound suffixes first", () => {
@@ -34,12 +34,7 @@ describe("the Studio page's URL", () => {
     expect(studioHash({ project: null, asset: "music/town.mp3", screen: "take" })).toBe("#/take/music/town.mp3");
   });
 
-  it("reads back what it wrote, and ignores routes it doesn't know", () => {
-    const hash = studioHash({ project: null, asset: "sfx/50% hit#2.wav" });
-    expect(parseStudioHash(hash)).toEqual({ screen: "samples", asset: "sfx/50% hit#2.wav" });
-    expect(parseStudioHash("#/mixer")).toEqual({ screen: "mixer", asset: null });
-    expect(parseStudioHash("#/nowhere/x.wav")).toEqual({ screen: null, asset: null });
-    expect(parseStudioHash("")).toEqual({ screen: null, asset: null });
-    expect(parseStudioHash("#/samples/%E0%A4%A")).toEqual({ screen: "samples", asset: null });
+  it("encodes each path segment of the asset", () => {
+    expect(studioHash({ project: null, asset: "sfx/50% hit#2.wav" })).toBe("#/samples/sfx/50%25%20hit%232.wav");
   });
 });

@@ -1,6 +1,7 @@
 // ADR 0371: the model sidecar's `animation` section (lenient parse, limits once, only non-default values written, a
 // round trip through `myco.import@1`) and the clips it cuts from takes.
 import { describe, expect, it } from "vitest";
+import { evalCurve, type Curve } from "../../core/curve";
 import { formatImportSettings, parseImportSettings } from "../../scene/importSettings";
 import type { ImportedTake } from "./channels";
 import { ANIMATION_IMPORT_LIMITS, clipsFromTakes, defaultModelAnimationSettings, modelAnimationToJson, parseModelAnimation } from "./clips";
@@ -135,5 +136,60 @@ describe("clips from takes", () => {
       'animation.clips.Take 001: "Late" (5..end) is outside the take\'s 2 s; using the whole take.',
       'animation: two clips are named "Late"; the one from take "Late" is "Late 2".',
     ]);
+  });
+
+  // ADR 0573: a cut inside a curve segment keeps the segment's shape, so the cut clip samples what the take did.
+  describe("cutting curves", () => {
+    const curveTake = (curves: Curve[]): ImportedTake => ({
+      name: "T",
+      duration: 3,
+      tracks: curves.map((c, i) => ({ kind: "float", target: { nodePath: `N${i}`, component: "engine.Light", field: "intensity" }, name: "", curves: [c] })),
+    });
+    const cut = (curves: Curve[], from: number, to: number) => {
+      const settings = parseModelAnimation({ clips: { T: [{ name: "C", from, to }] } }, "animation", []);
+      const [clip] = clipsFromTakes([curveTake(curves)], settings, []);
+      return clip.source.tracks.map((t) => (t.kind === "float" ? t.curves[0] : []));
+    };
+    const expectSame = (original: Curve, piece: Curve, from: number, to: number) => {
+      for (let k = 0; k <= 60; k++) {
+        const t = ((to - from) * k) / 60;
+        expect(evalCurve(piece, t)).toBeCloseTo(evalCurve(original, from + t), 6);
+      }
+    };
+
+    const bezier: Curve = [
+      [0, 0, "bezier", { in: [0, 0], out: [0.4, 2] }],
+      [1, 1, "bezier", { in: [-0.3, 0.8], out: [0.5, -1] }],
+      [2.5, -1, "bezier", { in: [-0.2, -0.5], out: [0.1, 0] }],
+      [3, 0.5],
+    ];
+    const shapes: Curve[] = [
+      [[0, 0, "smooth"], [2, 4]],
+      [[0, 0, "easeIn"], [2, 4]],
+      [[0, 0, "easeOut"], [2, 4, "smooth"], [3, 1]],
+      [[0, 1, "easeIn"], [2, 3], [2.5, 0], [3, 2]], // ease-in into linear keys: their segments are redrawn as cubics
+      [[0, 1], [1, 2, "smooth"], [3, -2]],
+      [[0, 0, "bezier", { in: [0, 0], out: [0.8, 3] }], [1.5, 1], [3, 2]], // a Bézier segment into a plain key
+    ];
+
+    it("keeps Bézier segments when a clip starts and ends inside them", () => {
+      for (const [from, to] of [[0.3, 2.8], [1.2, 1.9], [0.5, 1]]) expectSame(bezier, cut([bezier], from, to)[0], from, to);
+    });
+
+    it("holds the value after a Bézier last key whose out-handle bends", () => {
+      const tail: Curve = [[0, 0, "bezier", { in: [0, 0], out: [0.4, 2] }], [2, 1, "bezier", { in: [-0.3, 0.8], out: [0.3, 1] }]];
+      expectSame(tail, cut([tail], 0.5, 3)[0], 0.5, 3);
+    });
+
+    it("keeps a key's handles when a clip starts or ends on it", () => {
+      const [piece] = cut([bezier], 1, 2.5);
+      expectSame(bezier, piece, 1, 2.5);
+      expect(piece).toEqual([[0, 1, "bezier", { in: [-0.3, 0.8], out: [0.5, -1] }], [1.5, -1, "bezier", { in: [-0.2, -0.5], out: [0.1, 0] }]]);
+    });
+
+    it("keeps smooth and ease segments, and the keys after them", () => {
+      const pieces = cut(shapes, 0.7, 2.6);
+      shapes.forEach((c, i) => expectSame(c, pieces[i], 0.7, 2.6));
+    });
   });
 });

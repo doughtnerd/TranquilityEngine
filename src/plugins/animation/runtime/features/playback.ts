@@ -13,19 +13,15 @@
 import type { Animator } from "../components/Animator";
 import type { AnimationPlayResult, AnimatorCrossfadeOptions, AnimatorLayer, AnimatorMusicTiming, AnimatorPlayOptions, AnimatorStateInfo, AnimatorStopOptions } from "../types";
 import { MAX_LAYERS } from "../wasm/wire/core";
-import { flushGraphQueue, graphMeta, graphState, latestSlotPlay, layerWeightIndex, queueLayerWeight, queueSlotPlay, queueSlotStop } from "./graph/runtime";
+import { layerWeightIndex } from "./graph/graphNames";
+import { flushGraphQueue, graphMeta, graphState, latestSlotPlay, queueLayerWeight, queueSlotPlay, queueSlotStop } from "./graph/runtime";
 import { animatorRuntime, clipEntry } from "./instances";
 import { forgetHeldPlay, holdPlay, latestHeldPlay, wantsMusic } from "./music";
 import { flushQueue, layerState, queueLayerMask, queuePlay, queueStop, stoppedPlay } from "./playback/plays";
 import { normalizeAssetPath } from "../../../../engine/scene/assetPath";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
-const warned = new Set<string>();
-
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 /** The implicit graph's layer index for `layer`, or -1 (with a warning) when it names none. */
 function layerIndex(animator: Animator, layer: AnimatorLayer | undefined): number {

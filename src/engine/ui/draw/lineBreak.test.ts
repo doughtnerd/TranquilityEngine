@@ -66,3 +66,20 @@ describe("line breaking: Thai and other scripts without spaces", () => {
     expect(lineSegments("ภาษาไทย")).toEqual(["ภาษา", "ไทย"]);
   });
 });
+
+describe("line breaking: invisible break controls and punctuation after spaces (ADR 0585)", () => {
+  it("breaks after a zero-width space, and never beside a word joiner", () => {
+    expect(lineSegments("long​word")).toEqual(["long​", "word"]);
+    expect(lines("abcdef​ghij", 7)).toEqual(["abcdef​", "ghij"]);
+    expect(lineSegments("日⁠本")).toEqual(["日⁠本"]);
+    expect(lineSegments("a ⁠b")).toEqual(["a ⁠b"]);
+  });
+
+  it("leaves no closing punctuation, ! or ? alone at a line's start after a space, nor an opening bracket at a line's end", () => {
+    expect(lineSegments("Prêt ! Oui ?")).toEqual(["Prêt ! ", "Oui ?"]);
+    expect(lines("Bonjour !", 8)).toEqual(["Bonjour !"]);
+    expect(lineSegments("a ( b ) c")).toEqual(["a ", "( b ) ", "c"]);
+    // A word after a space still starts a line.
+    expect(lineSegments("50 %")).toEqual(["50 ", "%"]);
+  });
+});

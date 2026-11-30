@@ -12,7 +12,9 @@ import { currentProject, status } from "../../editor/state";
 import { ROOT, useCoreAssetKinds } from "../../editor/testing";
 import type { StudioAudioRuntime } from "../runtime/studioAudioHost";
 import { recentForMount } from "./startQuery";
-import { moveStudioAssets, renameStudioAsset } from "./studioAssetMoves";
+import { deleteStudioAssets, moveStudioAssets, removeStudioReferences, renameStudioAsset } from "./studioAssetOps";
+import { confirmRequest } from "../../editor/confirm";
+import { askBeforeDeletingAssets } from "../../editor/preferences";
 import { studioProjects } from "./studioProject";
 import { applyStudioChanges, startStudioProjectWatch, stopStudioProjectWatch } from "./studioProjectWatch";
 
@@ -151,11 +153,72 @@ describe("Studio moves and renames", () => {
     expect(status.value?.text).toMatch(/^Renamed music\/town\.mp3 to music\/theme\.mp3\. .*The editor has the project open/);
   });
 
+  it("when a move fails partway, leaves the editor only the moves that happened (and what was already waiting)", async () => {
+    class FailingFs extends MemoryFileSystem {
+      async rename(from: string, to: string) {
+        if (from === at(PATH)) throw new Error("the disk said no");
+        return super.rename(from, to);
+      }
+    }
+    await openProject(new FailingFs());
+    await acquireLock(fs, ROOT, "editor", 7);
+    fs.files.set(at(".myco/locks/pending-moves.json"), '{ "moves": [{ "from": "x.wav", "to": "y.wav" }] }');
+    expect(await moveStudioAssets([["music/town.mp3", "audio/town.mp3"], [PATH, "things/b.thing.json"]])).toBe(false);
+    expect(onDisk("audio/town.mp3")).toBeDefined();
+    expect(onDisk(PATH)).toBeDefined(); // didn't move
+    expect(parsePendingMoves(onDisk(".myco/locks/pending-moves.json") as string).moves).toEqual([
+      { from: "x.wav", to: "y.wav" },
+      { from: "music/town.mp3", to: "audio/town.mp3" },
+    ]);
+    expect(status.value?.text).toMatch(/Couldn't move a\.thing\.json/);
+  });
+
   it("refuses a move onto an existing file, leaving nothing for the editor", async () => {
     await acquireLock(fs, ROOT, "editor", 7);
     expect(await moveStudioAssets([["music/town.mp3", PATH]])).toBe(false);
     expect(onDisk(".myco/locks/pending-moves.json")).toBeUndefined();
     expect(status.value?.text).toMatch(/already exists/);
+  });
+});
+
+describe("Studio deletes (ADR 0554)", () => {
+  const LEVEL = "level.scene.json";
+  const levelText = JSON.stringify({ format: "myco.scene@1", nodes: [{ id: "a", name: "Music", components: [{ type: "engine.AudioSource", data: { clip: "music/town.mp3" } }] }] }, null, 2);
+  beforeEach(async () => {
+    fs.files.set(at(LEVEL), levelText);
+    fs.files.delete(at(SCENE)); // its components are written as an object, which reference removal can't walk
+    await project.rereadFiles([LEVEL, SCENE]);
+  });
+  afterEach(() => void (askBeforeDeletingAssets.value = true));
+
+  it("with no editor holding the project, takes the file out of scenes too", async () => {
+    askBeforeDeletingAssets.value = false;
+    expect(await deleteStudioAssets(["music/town.mp3"])).toBe(true);
+    expect(project.files).not.toContain("music/town.mp3");
+    expect(onDisk(LEVEL)).not.toContain("music/town.mp3");
+  });
+
+  it("with the editor holding it, deletes the file after asking and leaves the editor's scenes as they are", async () => {
+    await acquireLock(fs, ROOT, "editor", 7);
+    const done = deleteStudioAssets(["music/town.mp3"]);
+    await vi.waitFor(() => expect(confirmRequest.current.value).not.toBeNull());
+    expect(confirmRequest.current.value).toMatchObject({ title: "Delete town.mp3?" });
+    expect(confirmRequest.current.value!.items).toContain(LEVEL);
+    expect(confirmRequest.current.value!.message).toMatch(/editor has the project open, so \d+ files keep their references/);
+    confirmRequest.answer({ ok: true, option: false });
+    expect(await done).toBe(true);
+    expect(onDisk("music/town.mp3")).toBeUndefined();
+    expect(onDisk(LEVEL)).toBe(levelText); // the editor's file
+    expect(status.value?.text).toMatch(/^Deleted music\/town\.mp3\. The editor has the project open/);
+  });
+
+  it("removes references after a screen's own delete only when no editor holds the project", async () => {
+    await acquireLock(fs, ROOT, "editor", 7);
+    expect(await removeStudioReferences(project, "music/town.mp3", "Remove")).toEqual([]);
+    expect(onDisk(LEVEL)).toBe(levelText);
+    await fs.remove(at(".myco/locks/editor.json"));
+    expect(await removeStudioReferences(project, "music/town.mp3", "Remove")).toContain(LEVEL);
+    expect(onDisk(LEVEL)).not.toContain("music/town.mp3");
   });
 });
 
@@ -201,5 +264,11 @@ describe("a browser folder handed over by path", () => {
     expect(recentForMount(recent, "/Racer (2)")?.id).toBe("new");
     expect(recentForMount([entry("s", "a/b", 1)], "/a_b")?.id).toBe("s");
     expect(recentForMount(recent, "/Missing")).toBeNull();
+  });
+
+  it("prefers a folder whose own name ends in (n) over a newer one the suffix would strip to", () => {
+    const recent = [entry("mix", "Mix", 9), entry("mix2", "Mix (2)", 1)];
+    expect(recentForMount(recent, "/Mix (2)")?.id).toBe("mix2");
+    expect(recentForMount(recent, "/Mix (3)")?.id).toBe("mix"); // a second mount of "Mix"
   });
 });

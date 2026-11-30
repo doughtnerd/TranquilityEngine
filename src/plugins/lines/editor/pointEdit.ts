@@ -1,6 +1,7 @@
 // The maths of editing a line's points in the scene view (ADR 0396), on plain numbers so it's tested without an
 // editor: where a pointer ray meets the plane a point moves in, which segment a canvas point is nearest, and
-// converting between a line's space (world, or its node's) and the world.
+// interpolating and tidying points. Converting between a line's space (world, or its node's) and the world is the core's
+// matrix maths (`Mat4.transformPoint`, `invertAffine`).
 
 export type V3 = [number, number, number];
 
@@ -31,31 +32,6 @@ export function nearestSegment(screen: readonly (readonly [number, number] | nul
     if (d <= reach && (!best || d < best.d)) best = { index: i, t, d };
   }
   return best ? { index: best.index, t: best.t } : null;
-}
-
-/** A point under a column-major 4×4 matrix. */
-export function transformPoint(m: ArrayLike<number>, p: readonly number[]): V3 {
-  return [m[0]! * p[0]! + m[4]! * p[1]! + m[8]! * p[2]! + m[12]!, m[1]! * p[0]! + m[5]! * p[1]! + m[9]! * p[2]! + m[13]!, m[2]! * p[0]! + m[6]! * p[1]! + m[10]! * p[2]! + m[14]!];
-}
-
-/** The inverse of an affine column-major 4×4 matrix, or null when it's singular (a zero scale). */
-export function invertAffine(m: ArrayLike<number>): number[] | null {
-  const a = m[0]!, b = m[1]!, c = m[2]!, d = m[4]!, e = m[5]!, f = m[6]!, g = m[8]!, h = m[9]!, i = m[10]!;
-  const A = e * i - f * h, B = -(d * i - f * g), C = d * h - e * g;
-  const det = a * A + b * B + c * C;
-  if (Math.abs(det) < 1e-12) return null;
-  const k = 1 / det;
-  const r = [
-    A * k, -(b * i - c * h) * k, (b * f - c * e) * k, 0,
-    B * k, (a * i - c * g) * k, -(a * f - c * d) * k, 0,
-    C * k, -(a * h - b * g) * k, (a * e - b * d) * k, 0,
-    0, 0, 0, 1,
-  ];
-  const t = transformPoint(r, [m[12]!, m[13]!, m[14]!]);
-  r[12] = -t[0];
-  r[13] = -t[1];
-  r[14] = -t[2];
-  return r;
 }
 
 /** The point halfway along `t` (0..1) from `a` to `b`. */

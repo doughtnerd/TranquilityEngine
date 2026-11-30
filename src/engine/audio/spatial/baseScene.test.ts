@@ -2,6 +2,7 @@
 // their references resolve (prefab instances, a mesh collider's renderer mesh, node references), where they are on the
 // plan, and the warning for a base that isn't there.
 import { describe, expect, it } from "vitest";
+import { Quaternion } from "../../core/math";
 import { importBaseScene, replaceKeyOf, unmatchedReplaceKeys } from "./baseScene";
 
 const T = (position: number[], extra: Record<string, unknown> = {}) => ({ type: "engine.Transform", data: { position, ...extra } });
@@ -96,6 +97,33 @@ describe("importBaseScene", () => {
     expect(at("Wind")).toMatchObject({ kind: "audioZone", sound: "audio/wind.playlist.json", box: { center: { x: 0, y: 0, z: -20 }, width: 6, depth: 4, yaw: 30, bottom: 0, top: 10 } });
     expect(at("Off").active).toBe(false);
     expect(at("Rock")).toMatchObject({ kind: "collider", box: null, radius: null });
+  });
+
+  const rotationScene = (nodes: unknown[]) => importBaseScene("scenes/rot.scene.json", { read: () => ({ format: "myco.scene@4", nodes }) });
+  const src = (clip: string) => ({ type: "engine.AudioSource", data: { clip, spatial: true } });
+
+  it("reads a rotation given as one number as the engine does: a 2D angle in degrees about +z", () => {
+    const b = rotationScene([
+      { id: "tilt", name: "Tilt", components: [T([0, 0, 0], { rotation: 90 })] },
+      { id: "drum", name: "Drum", parent: "tilt", components: [T([1, 0, 0]), src("drum.wav")] },
+    ]);
+    const at = (name: string) => b.objects.find((o) => o.name === name)!;
+    const drum = Quaternion.rotate(Quaternion.rotateZ(Math.PI / 2), [1, 0, 0]);
+    expect(at("Drum").position!.x).toBeCloseTo(drum.x, 6);
+    expect(at("Drum").position!.y).toBeCloseTo(drum.y, 6);
+    expect(Math.abs(drum.y)).toBeCloseTo(1, 6); // the turn moved it off +x
+  });
+
+  it("a zero quaternion turns by nothing, as the engine's world matrices: its children keep their own turns", () => {
+    const b = rotationScene([
+      { id: "null", name: "Null", components: [T([0, 0, 0], { rotation: [0, 0, 0, 0] })] },
+      { id: "gate", name: "Gate", parent: "null", components: [T([0, 0, 0], { rotation: yawQ(90) }), { type: "engine.BoxCollider", data: { size: [2, 2, 2] } }] },
+      { id: "bell", name: "Bell", parent: "gate", components: [T([0, 0, 5]), src("bell.wav")] },
+    ]);
+    const at = (name: string) => b.objects.find((o) => o.name === name)!;
+    expect(at("Gate").box!.yaw).toBeCloseTo(90, 6);
+    expect(at("Bell").position!.x).toBeCloseTo(5, 6);
+    expect(at("Bell").position!.z).toBeCloseTo(0, 6);
   });
 
   it("names replace keys and finds the ones that match nothing", () => {

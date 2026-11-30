@@ -9,7 +9,7 @@
 //   (`Match.current.end`): the players are back in their room, which shows the results.
 // - The match client World loads the arena the server names and puts the captains' names and
 //   "back to the harbour in…" on the HUD, and gives the HUD's "Leave the match?" dialog its Leave
-//   (`Lobby.leaveMatch()`). It loads behind the menu, held (ADR 0547): once it's ready the lobby
+//   (`Lobby.leaveMatch()`). It loads behind the menu, held (ADR 0589): once it's ready the lobby
 //   activates it and it takes the screen, and from its first playing frame it tells the server
 //   `ClientReady`. The match World keeps the match waiting until every player's client is ready, or
 //   for `READY_WAIT_SECONDS` at most; bots are always ready.
@@ -225,7 +225,7 @@ defineSystem({
     let st = clientMatches.get(ctx.world);
     if (!st) clientMatches.set(ctx.world, (st = { scene: "", names: new Map(), loaded: false, readySent: false }));
     // Once, from the first playing frame after the arena swapped in: the World was held until the lobby
-    // activated it, so this is after activation, with the match on screen (ADR 0547).
+    // activated it, so this is after activation, with the match on screen (ADR 0589).
     if (st.loaded && !st.readySent) {
       st.readySent = true;
       ClientReady.send({}, "server");

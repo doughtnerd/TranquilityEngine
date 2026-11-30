@@ -34,7 +34,7 @@ const LOBBY: LobbyOptions = {
   quickMatchWait: 2,
 };
 
-/** The match client World's scene: it loads behind the menu, held, and takes the screen once ready (ADR 0547). */
+/** The match client World's scene: it loads behind the menu, held, and takes the screen once ready (ADR 0589). */
 const ARENA = "scenes/arena.scene.json";
 const FILES = { [ARENA]: { format: "myco.scene@1", nodes: [] } };
 
@@ -56,8 +56,8 @@ async function create(config: BootstrapConfig): Promise<Engine> {
 }
 
 /** An Engine running a lobby World that listens over WebSocket, and its URL. */
-async function lobbyHost(): Promise<{ host: Engine; url: string }> {
-  const host = await create({ ...bootstrap(), worlds: [{ name: "Lobby", tags: ["server", "lobby"], lobby: LOBBY }] });
+async function lobbyHost(lobby: Partial<LobbyOptions> = {}): Promise<{ host: Engine; url: string }> {
+  const host = await create({ ...bootstrap(), worlds: [{ name: "Lobby", tags: ["server", "lobby"], lobby: { ...LOBBY, ...lobby } }] });
   const url = await host.findWorld("Lobby")!.listen("websocket", { address: "ws://127.0.0.1:0" });
   return { host, url };
 }
@@ -126,6 +126,9 @@ describe("lobby options (ADR 0068)", () => {
     expect(problems.join("\n")).toMatch(/settings\.arena must be a non-empty list/);
     expect(problems.join("\n")).toMatch(/unknown key "extra"/);
     expect(lobbyOptionProblems({ matchTemplate: "M", settings: { a: { choices: ["x", "y"], default: "z" } } })).toEqual([expect.stringMatching(/default must be one of its choices/)]);
+    // minPlayers is checked against the default room size when maxPlayers is left out, not cut to it silently.
+    expect(lobbyOptionProblems({ matchTemplate: "M", minPlayers: 10 })).toEqual(["lobby.minPlayers can't be more than maxPlayers (8 when left out)."]);
+    expect(lobbyOptionProblems({ matchTemplate: "M", minPlayers: 10, maxPlayers: 12 })).toEqual([]);
     const o = resolveLobbyOptions({ matchTemplate: "M", settings: { a: { choices: ["x", "y"], default: "y" } } });
     expect(o).toMatchObject({ maxPlayers: 8, minPlayers: 1, fillWithBots: false, startCountdown: 3, quickMatchWait: 10, joinTimeout: 30, settings: { a: ["y", "x"] } });
   });
@@ -195,7 +198,7 @@ describe("lobby with several players, each in a page of their own (ADR 0067, 006
     expect(a.room!.state).toBe("countdown");
     expect(a.room!.countdown).toBe(1); // 0.5 s, in whole seconds rounded up
     await netUntil(host, () => a.state === "match" && b.state === "match", "the match");
-    // Each match client World loads its scene behind the menu, then takes the screen (ADR 0547).
+    // Each match client World loads its scene behind the menu, then takes the screen (ADR 0589).
     await netUntil(host, () => [anne, bart].every((p) => p.Lobby.matchLoading === null && p.engine.findWorld("Menu")!.paused), "both match Worlds on screen");
     const server = host.findWorld("Match 1")!;
     expect(server.tags).toEqual(["server", "test-match"]);
@@ -297,6 +300,33 @@ describe("lobby with several players, each in a page of their own (ADR 0067, 006
     await netUntil(host, () => b.me?.host === true, "Bart hosts");
     expect(b.room!.hostSlot).toBe(1);
     expect(a.state).toBe("lobby");
+  });
+
+  it("a member leaving during the countdown starts it again", async () => {
+    const { host, url } = await lobbyHost({ startCountdown: 10 });
+    const players: (typeof Lobby)[] = [];
+    for (const name of ["Anne", "Bart", "Cleo"]) {
+      const p = await page();
+      p.connect(url, name);
+      players.push(p.Lobby);
+    }
+    const [a, b, c] = players;
+    await netUntil(host, () => [a, b, c].every((p) => p.state === "lobby"), "everyone in the lobby");
+    a.createRoom({ name: "Cove", public: false });
+    await netUntil(host, () => a.state === "room", "Anne's room");
+    b.joinRoom(a.room!.code);
+    c.joinRoom(a.room!.code);
+    await netUntil(host, () => a.room?.members.length === 3, "three members");
+    for (const p of [a, b, c]) p.setReady(true);
+    await netUntil(host, () => a.room?.state === "countdown", "the countdown");
+    await netUntil(host, () => a.room!.countdown <= 7, "three seconds gone");
+    c.leaveRoom();
+    await netUntil(host, () => a.room?.members.length === 2, "Cleo gone");
+    // From the start again, for the room as it is now (a second's slack for the view to arrive).
+    expect(a.room!.state).toBe("countdown");
+    expect(a.room!.countdown).toBeGreaterThanOrEqual(9);
+    expect(a.room!.countdown).toBeLessThanOrEqual(10);
+    await netUntil(host, () => a.state === "match" && b.state === "match", "the match");
   });
 
   it("players in other Engines join a lobby by URL, and their match shares the lobby's port by path", async () => {
@@ -448,8 +478,8 @@ describe("lobby over loopback (ADR 0068)", () => {
   });
 });
 
-// ADR 0547 §2: the match client World loads behind the menu, held, and takes the screen once it plays.
-describe("a match World loads behind the screen it will replace (ADR 0547)", () => {
+// ADR 0589 §2: the match client World loads behind the menu, held, and takes the screen once it plays.
+describe("a match World loads behind the screen it will replace (ADR 0589)", () => {
   /** A local room started with a client template that names no scene, so the test loads it when it chooses. */
   async function startMatch() {
     const engine = await create(bootstrap({}, []));
@@ -488,7 +518,7 @@ describe("a match World loads behind the screen it will replace (ADR 0547)", () 
     const states = seen.slice(held).map((s) => s.state).filter((s, i, all) => s !== all[i - 1]);
     expect(states).toEqual(["held", "activating", "playing"]);
     for (const s of seen.slice(held).filter((x) => x.state !== "playing")) expect(s).toMatchObject({ menu: "playing", handed: false });
-    // Held, the load goes on through its readiness phases after the swap (ADR 0547 §1); activating, it's done.
+    // Held, the load goes on through its readiness phases after the swap (ADR 0589 §1); activating, it's done.
     const loads = seen.slice(held).filter((x) => x.state === "held").map((x) => x.loading!);
     expect(loads, JSON.stringify(seen)).toSatisfy((ls: number[]) => ls.every((l, i) => l >= 0 && l <= 1 && (i === 0 || l >= ls[i - 1])));
     for (const s of seen.slice(held).filter((x) => x.state === "activating")) expect(s.loading).toBe(1);

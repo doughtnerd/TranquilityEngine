@@ -1,4 +1,4 @@
-// ADR 0547 §3 in the editor: play's records merge into each played scene's warm file through the project's file
+// ADR 0589 §3 in the editor: play's records merge into each played scene's warm file through the project's file
 // writing, and the Assets panel's "Clear Recorded Warm-up" deletes it.
 import { afterEach, describe, expect, it } from "vitest";
 import { joinPath, readOnlyProject } from "./projects";
@@ -19,7 +19,7 @@ const baseFiles: Record<string, string | Uint8Array> = {
 
 afterEach(() => closeTestProject());
 
-describe("saving play's warm-up records (ADR 0547 §3)", () => {
+describe("saving play's warm-up records (ADR 0589 §3)", () => {
   it("writes the scene's warm file, merging records from several Worlds, deduped, without items whose files are gone", async () => {
     const { project, fs } = await openTestProject(baseFiles);
     const gone = { ...cube, material: "asset:materials/gone.material.json" };
@@ -45,7 +45,7 @@ describe("saving play's warm-up records (ADR 0547 §3)", () => {
   });
 });
 
-describe("Clear Recorded Warm-up (ADR 0547 §3)", () => {
+describe("Clear Recorded Warm-up (ADR 0589 §3)", () => {
   it("is offered for a single scene, unavailable until something was recorded, and deletes the warm file", async () => {
     const { project, fs } = await openTestProject(baseFiles);
     const done: string[] = [];

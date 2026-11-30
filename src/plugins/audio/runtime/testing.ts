@@ -186,9 +186,9 @@ export interface FakeBackend extends AudioBackend, AudioClipCache, AudioClock, A
   capture: AudioCaptureSource | undefined;
   /** Every `play` request, in order (also those refused when `ready` is false). */
   readonly plays: PlayRequest[];
-  /** ADR 0548: every `worlds.setGated` call, in order. */
+  /** ADR 0590: every `worlds.setGated` call, in order. */
   readonly gates: { world: number; gated: boolean; rampSeconds: number }[];
-  /** ADR 0548: every `worlds.fadeOut` call, in order. */
+  /** ADR 0590: every `worlds.fadeOut` call, in order. */
   readonly fadeOuts: { world: number; seconds: number }[];
   /** Every voice handed out, in order. */
   readonly voices: FakeVoice[];
@@ -435,7 +435,7 @@ export function makeFakeBackend(): FakeBackend {
     plays,
     gates,
     fadeOuts,
-    // ADR 0548: records the gate and the unload fade (the backends' own tests check what they do to voices).
+    // ADR 0590: records the gate and the unload fade (the backends' own tests check what they do to voices).
     worlds: {
       setGated(world, gated, rampSeconds) {
         gates.push({ world, gated, rampSeconds });

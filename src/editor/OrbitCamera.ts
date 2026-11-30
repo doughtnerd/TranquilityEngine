@@ -3,6 +3,9 @@ import { Camera, DEG2RAD, GameBehavior, GameObject, Input, Mathf, Vector3, behav
 
 export type ViewMode = "3d" | "2d";
 
+/** How much room `frame` and `frameHeight` leave around what they show: 15% more than fits exactly. */
+const FRAME_MARGIN = 1.15;
+
 /**
  * Scene view camera (ADR 0022). Lives on the rig's root node, which sits at the focus point and
  * yaws; its "Arm" child pitches; the "Camera" child sits `distance` metres back along the arm (local -Z),
@@ -78,6 +81,27 @@ export class OrbitCamera extends GameBehavior {
     this.apply();
   }
 
+  /**
+   * Focus on the centre of `box` from far enough back that the sphere around it fits the view, with a margin
+   * (a box with no size keeps the distance); null focuses on the origin.
+   */
+  frame(box: { readonly min: readonly number[]; readonly max: readonly number[] } | null): void {
+    if (!box) return this.focus([0, 0, 0]);
+    const centre = [0, 1, 2].map((i) => (box.min[i]! + box.max[i]!) / 2);
+    const radius = Math.hypot(box.max[0]! - box.min[0]!, box.max[1]! - box.min[1]!, box.max[2]! - box.min[2]!) / 2;
+    this.focus(centre, radius > 0 ? (radius * FRAME_MARGIN) / Math.sin(this.halfFieldOfView) : undefined);
+  }
+
+  /** Focus on `point` from as far back as shows `halfHeight` metres above and below it, with a margin (an orthographic camera's size). */
+  frameHeight(point: Vec3Input, halfHeight: number): void {
+    this.focus(point, (halfHeight * FRAME_MARGIN) / Math.tan(this.halfFieldOfView));
+  }
+
+  /** Half the vertical field of view, radians. */
+  private get halfFieldOfView(): number {
+    return (this.fieldOfView * DEG2RAD) / 2;
+  }
+
   awake(): void {
     this.arm = this.gameObject.find("Arm");
     this.eye = this.gameObject.find("Arm/Camera");
@@ -117,7 +141,7 @@ export class OrbitCamera extends GameBehavior {
 
   /** World-space height visible at the focus point, in metres. */
   private get viewHeight(): number {
-    return 2 * this.distance * Math.tan((this.fieldOfView * DEG2RAD) / 2);
+    return 2 * this.distance * Math.tan(this.halfFieldOfView);
   }
 
   /** Drag the scene with the pointer: move the focus point against the drag, in the view plane. */

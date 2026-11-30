@@ -20,6 +20,8 @@
  *   override applies (after earlier `addComponent` and `removeComponent`), including entries an
  *   adapter left out (a per-World component, a missing script), so an index means the same in
  *   every World. `removeComponent` removes the first of its type; `addComponent` appends.
+ * - **Node order.** A node list is created in its order; an entry written before its parent is created right after
+ *   that parent, so siblings (and top-level nodes) keep the list's order wherever their parent is written.
  * - **Order.** An `order` override arranges the node's behaviours (scripts and engine components);
  *   Transform and data components keep their slots.
  * - **Within one override:** `addNodes`, then name, tags, active, `removeComponent`,
@@ -31,6 +33,7 @@
 import { getDataComponentDef } from "../core/data";
 import type { ComponentEntry, NodeEntry, OverrideEntry, SceneFile } from "./SceneLoader";
 import { isScenePath } from "./scenePath";
+import { assetPathKey } from "./assetPath";
 
 /** A node's place in the fold: its id prefixed by the ids of the instances it sits in (`[instance, inner…]`). */
 export type FoldPath = readonly string[];
@@ -207,7 +210,7 @@ function arrange<T extends { type: string }>(list: readonly T[], order: readonly
 
 class Fold<N, C> {
   private prefix: string[] = [];
-  /** Files being expanded, outermost first (a prefab that contains itself is refused). */
+  /** Files being expanded, outermost first, by `assetPathKey` (a prefab that contains itself, however spelled, is refused). */
   private stack: string[] = [];
   /** `worlds` overrides by node path, component type and index (`a/b#type#0`); outer instances' are recorded first and win. */
   private readonly worldsOverrides = new Map<string, string[]>();
@@ -217,41 +220,50 @@ class Fold<N, C> {
   private readonly slots = new Map<N, Slot<C>[]>();
 
   constructor(private readonly a: FoldAdapter<N, C>, top: string) {
-    this.stack.push(top);
+    this.stack.push(assetPathKey(top));
   }
 
   private problem(message: string, at: FoldPath, component?: ComponentEntry): void {
     this.a.problem?.(message, at, component);
   }
 
-  /** Create the nodes of `list` under `parent`. */
+  /**
+   * Create the nodes of `list` under `parent`, in list order. An entry written before its parent waits for it and is
+   * created right after it, so every node's children (and the top-level nodes) come in the order the list gives them,
+   * wherever the parent sits.
+   */
   file(list: readonly unknown[], parent: N | undefined, path: string, added = false): { roots: N[]; ids: Map<string, Inst<N>> } {
     const ids = new Map<string, Inst<N>>();
     const roots: N[] = [];
-    const pending = list.filter((n): n is NodeEntry => isObject(n) && typeof n.id === "string");
-    let progress = true;
-    while (pending.length && progress) {
-      progress = false;
-      for (let i = 0; i < pending.length; i++) {
-        const entry = pending[i];
-        const parentId = typeof entry.parent === "string" && entry.parent ? entry.parent : undefined;
-        if (parentId !== undefined && !ids.has(parentId)) continue; // parent not created yet
-        pending.splice(i--, 1);
-        progress = true;
-        if (ids.has(entry.id)) {
-          this.a.invalid?.(`${path}: duplicate node id "${entry.id}".`);
-          continue;
-        }
-        const step: NodeStep<N> = { entry, parent: parentId !== undefined ? ids.get(parentId)!.node : parent, at: [...this.prefix, entry.id], source: path, added };
-        const inst = this.node(step, ids);
-        if (!inst) continue;
-        inst.parent = step.parent;
-        ids.set(entry.id, inst);
-        this.a.placed?.(inst.node, step.at, step);
-        if (parentId === undefined) roots.push(inst.node);
+    const entries = list.filter((n): n is NodeEntry => isObject(n) && typeof n.id === "string");
+    /** Entries whose parent isn't created yet, by that parent's id, in list order. */
+    const waiting = new Map<string, NodeEntry[]>();
+    const create = (entry: NodeEntry): void => {
+      const parentId = typeof entry.parent === "string" && entry.parent ? entry.parent : undefined;
+      if (parentId !== undefined && !ids.has(parentId)) {
+        const early = waiting.get(parentId);
+        if (early) early.push(entry);
+        else waiting.set(parentId, [entry]);
+        return;
       }
-    }
-    if (pending.length) this.a.invalid?.(`${path}: node(s) ${pending.map((n) => `"${n.id}"`).join(", ")} reference a missing parent.`);
+      if (ids.has(entry.id)) return this.a.invalid?.(`${path}: duplicate node id "${entry.id}".`);
+      const step: NodeStep<N> = { entry, parent: parentId !== undefined ? ids.get(parentId)!.node : parent, at: [...this.prefix, entry.id], source: path, added };
+      const inst = this.node(step, ids);
+      if (!inst) return;
+      inst.parent = step.parent;
+      ids.set(entry.id, inst);
+      this.a.placed?.(inst.node, step.at, step);
+      if (parentId === undefined) roots.push(inst.node);
+      // Its children written before it, which precede the ones written after it.
+      const early = waiting.get(entry.id);
+      if (early) {
+        waiting.delete(entry.id);
+        early.forEach(create);
+      }
+    };
+    entries.forEach(create);
+    const orphans = new Set([...waiting.values()].flat());
+    if (orphans.size)this.a.invalid?.(`${path}: node(s) ${entries.filter((n) => orphans.has(n)).map((n) => `"${n.id}"`).join(", ")} reference a missing parent.`);
     return { roots, ids };
   }
 
@@ -274,7 +286,7 @@ class Fold<N, C> {
       const node = this.a.folded!(step);
       return { node, folded: true };
     }
-    if (this.stack.includes(prefabPath) || this.stack.length >= MAX_DEPTH) {
+    if (this.stack.includes(assetPathKey(prefabPath)) || this.stack.length >= MAX_DEPTH) {
       this.a.invalid?.(`${prefabPath}: a prefab can't contain itself (through "${step.source}").`);
       return undefined;
     }
@@ -293,7 +305,7 @@ class Fold<N, C> {
     }
     this.noteWorldsOverrides(entry, nodes, at, scene);
     this.prefix.push(entry.id);
-    this.stack.push(prefabPath);
+    this.stack.push(assetPathKey(prefabPath));
     let created: { roots: N[]; ids: Map<string, Inst<N>> };
     try {
       created = this.file(nodes, container ?? step.parent, prefabPath);

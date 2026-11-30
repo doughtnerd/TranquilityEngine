@@ -18,7 +18,7 @@
  * `prediction.ts` (T13), which reads their received states; their other values take the newest
  * state. A ghost's first state is applied whole when its node is found or made.
  *
- * A held or activating World (ADR 0548) doesn't step: its idle frames read what arrived and show
+ * A held or activating World (ADR 0590) doesn't step: its idle frames read what arrived and show
  * every ghost at its newest state instead (`applyNewest`). A paused one reads nothing until it plays.
  *
  * When the connection to the server goes (or a new one replaces it), ghosts the client
@@ -37,6 +37,7 @@ import { getDataComponentDef } from "../../core/data";
 import { getComponentClass, getComponentId, getComponentOptions, type ComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
 import { _componentAllowedIn, type GameObject } from "../../core/GameObject";
+import { componentAt, componentsOfExactly } from "../../core/componentNumbering";
 import type { BitReader } from "../codec";
 import { Replicated } from "../Replicated";
 import { replicationOf } from "../replication";
@@ -244,7 +245,7 @@ export class ClientReplication {
   }
 
   /**
-   * ADR 0548: a held or activating World's idle frame, after `receive`: show every ghost at its newest
+   * ADR 0590: a held or activating World's idle frame, after `receive`: show every ghost at its newest
    * state and structure at once (no interpolation; the World's time is frozen), so a match loading
    * hidden has its ghosts in place. States the interpolation tick no longer needs are dropped as usual.
    */
@@ -444,7 +445,7 @@ export class ClientReplication {
     const disabled = new Set(s.disabled.map((d) => `${d.id}#${d.index}`));
     for (const b of g.layout.spec.behaviors) {
       const type = getComponentClass(b.id);
-      const c = type ? (node.getBehaviors(type as abstract new () => Component)[b.index] as Component | undefined) : undefined;
+      const c = type ? componentAt(node, type as abstract new () => Component, b.index) : undefined;
       const enabled = !disabled.has(`${b.id}#${b.index}`);
       if (c && c.enabled !== enabled) c.enabled = enabled;
     }
@@ -694,7 +695,7 @@ function matchComponents(node: GameObject, spec: LayoutSpec, old: LayoutSpec | n
     const type = getComponentClass(id) as (ComponentClass & (new () => Component)) | undefined;
     if (!type || type === (Replicated as unknown) || !_componentAllowedIn(world, type)) continue;
     const want = count(spec, id);
-    const list = () => node.getBehaviors(type as abstract new () => Component) as Component[];
+    const list = () => componentsOfExactly(node, type as abstract new () => Component);
     for (let tries = want - list().length; tries > 0 && list().length < want; tries--) node.addBehavior(type);
     // Removal happens at the end of the frame, so count from one snapshot of the list.
     const have = list().filter((c) => !c._destroyed);

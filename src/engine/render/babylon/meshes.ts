@@ -471,7 +471,7 @@ export class BabylonMeshes implements BabylonFeature {
 
   /**
    * ADR 0154: a drawn mesh's node, for the variant report, and the warm item that draws what its MeshRenderer draws
-   * (ADR 0547 §3: content a script built from inline data is in no warm set until play records it).
+   * (ADR 0589 §3: content a script built from inline data is in no warm set until play records it).
    */
   describe(drawn: object): DrawnDescription | null {
     const owner = this.ownerOf(drawn);

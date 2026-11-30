@@ -223,11 +223,17 @@ export function setActiveListener(scene: AudioTestScene, id: string): EditResult
   return accept(scene.activeListener === id ? scene : { ...scene, activeListener: id });
 }
 
+/** Object `id` is the scene's only listener, which stays: a scene needs one. */
+export const isLastListener = (scene: AudioTestScene, id: string): boolean => scene.listeners.length <= 1 && scene.listeners.some((l) => l.id === id);
+
+/** Why object `id` can't be deleted, as its Delete buttons say it, else null (ADR 0557: one rule for every Delete). */
+export const whyNotDelete = (scene: AudioTestScene, id: string): string | null => (isLastListener(scene, id) ? "A scene needs a listener" : null);
+
 /** Object `id` deleted. The last listener stays; deleting the active one makes the first other one active. */
 export function deleteObject(scene: AudioTestScene, id: string): EditResult<AudioTestScene> {
   const found = findObject(scene, id);
   if (!found) return refuse("it isn't in the scene any more");
-  if (found.kind === "listener" && scene.listeners.length <= 1) return refuse("a scene needs a listener");
+  if (isLastListener(scene, id)) return refuse("a scene needs a listener");
   const key: ListKey = LISTS[found.kind];
   const next = { ...scene, [key]: (scene[key] as SceneObjectBase[]).filter((x) => x.id !== id) } as AudioTestScene;
   if (found.kind === "listener" && scene.activeListener === id) next.activeListener = next.listeners[0]!.id;

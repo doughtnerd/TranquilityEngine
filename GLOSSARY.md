@@ -229,6 +229,8 @@ User-facing guide: [docs/wiki/guide/animation.md](docs/wiki/guide/animation.md).
 - **Paint (UI):** `UIElementPaint`, an element's look this frame, resolved by the core from its component with hover, press and focus applied (ADR 0505).
 - **Wants to render:** whether a World's config asks for a view (`wantsToRender`, ADR 0034, 0526): its `renders`, else yes unless it's tagged `server`; the first such World gets the main view. _Avoid:_ "the first World renders".
 - **Lifecycle host:** the three-method port (`isNodeLive`, `inEditMode`, `treeOrder`) through which a World's behaviour lifecycle reads its tree (`LifecycleHost`, ADR 0528).
+- **Component number:** a component's index among the components on its node of exactly its class, not counting subclasses (`componentAt`, ADR 0551); "component #n of T".
+- **Contact pair:** two collider Components touching (or overlapping, for triggers), tracked across their backend colliders so Enter and Exit come in pairs (ADR 0571).
 
 ## UI (ADR 0076, 0271)
 

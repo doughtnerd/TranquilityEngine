@@ -2,7 +2,7 @@
 // physics plugin's joint maths), the handles, and handle drags as value patches kept inside the table's rules.
 import { describe, expect, it } from "vitest";
 import type { RagdollBone } from "../../runtime/Ragdoll";
-import { bodyHandles, bodyMatrix, dragPatch, extentOf, handlesToWorld, invertAffine, jointLimitWire, jointScaleOf, shapeWire, transformDirection, transformPoint, wireToWorld } from "./gizmoGeometry";
+import { bodyHandles, bodyMatrix, dragPatch, extentOf, handlesToWorld, jointLimitWire, jointScaleOf, shapeWire, transformDirection, transformPoint, wireToWorld } from "./gizmoGeometry";
 import { boneProblem, editBone } from "./ragdollLogic";
 
 type Shaped = Pick<RagdollBone, "shape" | "size" | "center" | "axis" | "swing" | "twist">;
@@ -91,13 +91,6 @@ describe("matrices", () => {
     close(transformPoint(m, [1, 0, 0]), [1, 3, 3]);
     close(transformDirection(m, [1, 0, 0]), [0, 1, 0]);
     expect(Math.hypot(...transformDirection([2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1], [1, 1, 0]))).toBeCloseTo(1, 10);
-  });
-
-  it("inverts an affine matrix, with scale", () => {
-    const scaled = [0, 2, 0, 0, -2, 0, 0, 0, 0, 0, 2, 0, 1, 2, 3, 1];
-    const inv = invertAffine(scaled)!;
-    close(transformPoint(inv, transformPoint(scaled, [0.3, -0.7, 1.1])), [0.3, -0.7, 1.1]);
-    expect(invertAffine(new Array(16).fill(0))).toBeNull();
   });
 
   it("turns the bone's frame by the body's frame rotation", () => {

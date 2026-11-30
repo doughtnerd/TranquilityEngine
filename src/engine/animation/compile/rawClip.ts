@@ -12,7 +12,7 @@
  * image's flipbook (`subAssetClips.ts`). Keys are read through `keySampling.ts`.
  *
  * - **Timing:** a rate that isn't a positive number is 30 Hz; a duration that isn't one is 0.
- * - **Frames:** `ceil(duration · rate) + 1` (at least 1), frame `i` at `min(i / rate, duration)` (`frames.ts`), so the
+ * - **Frames:** `ceil(duration · rate − 1e-6) + 1` (at least 1), frame `i` at `min(i / rate, duration)` (`frames.ts`), so the
  *   last frame always samples the clip's end.
  * - **Bone tracks** bind by name to `skeleton` (ADR 0371: "Bone tracks target a bone of the Animator's skeleton by
  *   name"): one track per named bone the skeleton has, its bone index the skeleton's. A channel with no keys holds the

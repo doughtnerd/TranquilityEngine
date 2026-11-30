@@ -103,6 +103,13 @@ describe("the take timeline", () => {
     expect(takeInstances(short).map((i) => [i.start, i.end])).toEqual([[0.2, 1], [1.5, null]]);
   });
 
+  it("keeps an instance alive before the take began (keyframes list it with a negative start) to the end, its span from 0", () => {
+    const meta = { ...take.meta, duration: 3 };
+    const listed = (t: number) => ({ type: "keyframe" as const, keyframe: { t, globals: {}, instances: [{ instance: 4, path: "amb/wind.playlist.json", started: -2.5, emitter: null, parameters: {} }] } });
+    const before = new Take(meta, [listed(0), listed(1), listed(2), listed(3)]);
+    expect(takeInstances(before).map((i) => [i.start, i.end])).toEqual([[0, null]]);
+  });
+
   it("thins pictures so thumbnails don't overlap, and names paths", () => {
     expect(visibleFrames([{ t: 0 }, { t: 0.5 }, { t: 2 }, { t: 3 }], (t) => t * 40, 64)).toEqual([0, 2]);
     expect(pathLabel("a/b/engine.playlist.json")).toBe("engine");

@@ -9,7 +9,7 @@ import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../core/World";
-import { Assets, Camera, Engine, GameObject, Light, SceneManager } from "../index";
+import { Assets, Camera, Engine, GameObject, Light, SceneManager, Vector2 } from "../index";
 import { ParticleSystem } from "../render/components";
 import type { BabylonEditorContext, EditorDrawn } from "../render/babylon/editorContext";
 import { PICK_ORDER } from "../render/babylon/feature";
@@ -294,6 +294,48 @@ describe("Babylon editor viewport drawing (ADR 0075 stage 8, 0128)", () => {
     step();
     expect(vp.pick(400, 300)).toEqual([]);
     expect(named(layer.utilityLayerScene, "myco.editor.cameraGizmo")).toHaveLength(2 - 1); // c1's icon is gone, c2's kept
+  });
+
+  it("draws each camera's frustum at its own aspect: a render texture's, or its viewport's on the display (ADR 0559)", () => {
+    Assets.addSource(Assets.fromObject({ "tv.rendertexture.json": { width: 400, height: 100 } }));
+    /** The widest the camera wireframe reaches from x = 0 (an orthographic camera of size 1 there: its aspect). */
+    const halfWidth = () => {
+      const wires = shown("myco.editor.cameraWires")[0] as Mesh;
+      const p = wires.getVerticesData(VertexBuffer.PositionKind)!;
+      let w = 0;
+      for (let i = 0; i < indices("myco.editor.cameraWires"); i++) w = Math.max(w, Math.abs(p[i * 3]));
+      return w;
+    };
+    const ortho = { projection: "orthographic" as const, orthographicSize: 1 };
+    const tv = editNode("tv", [0, 0, 5]);
+    tv.addBehavior(Camera, { ...ortho, targetTexture: "asset:tv.rendertexture.json" });
+    step();
+    expect(halfWidth()).toBeCloseTo(4); // the texture's 400 × 100, not the display's 800 × 600
+    GameObject.destroy(tv);
+    const left = editNode("left", [0, 0, 5]);
+    left.addBehavior(Camera, { ...ortho, viewportSize: new Vector2(0.5, 1) });
+    step();
+    expect(halfWidth()).toBeCloseTo(400 / 600); // half the display's width
+    GameObject.destroy(left);
+    editNode("full", [0, 0, 5]).addBehavior(Camera, ortho);
+    step();
+    expect(halfWidth()).toBeCloseTo(800 / 600);
+  });
+
+  it("draws a pixel-perfect camera's frustum at the size its whole-number zoom shows on the display (ADR 0567)", () => {
+    const halfHeight = () => {
+      const p = (shown("myco.editor.cameraWires")[0] as Mesh).getVerticesData(VertexBuffer.PositionKind)!;
+      let h = 0;
+      for (let i = 0; i < indices("myco.editor.cameraWires"); i++) h = Math.max(h, Math.abs(p[i * 3 + 1]));
+      return h;
+    };
+    // Wanting half-height 2 at 100 px per unit on the 600 px display: zoom 1 shows 600 / 200 = 3 units up and down.
+    const cam = editNode("pp", [0, 0, 5]).addBehavior(Camera, { projection: "orthographic", orthographicSize: 2, pixelPerfect: true });
+    step();
+    expect(halfHeight()).toBeCloseTo(3);
+    cam.pixelPerfect = false;
+    step();
+    expect(halfHeight()).toBeCloseTo(2);
   });
 
   it("draws a selected camera's frustum in the selection colour", () => {

@@ -218,6 +218,19 @@ export function escapeKey(): void {
 
 // --- camera ----------------------------------------------------------------------------------------------------------
 
+let measured = false;
+
+/**
+ * The Scene view measured its viewport. The first measure frames the open scene (it was framed for the default size);
+ * later ones keep the view, whatever the size (ADR 0557: a viewport of exactly the default size reframed on every resize).
+ */
+export function setViewportSize(size: Size): void {
+  const first = !measured;
+  measured = true;
+  viewportSize.value = size;
+  if (first) fit();
+}
+
 /** Frame the open scene. */
 export function fit(): void {
   const s = scene.peek();

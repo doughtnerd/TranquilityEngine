@@ -20,6 +20,11 @@ import {
   setPropertyType,
   setSetting,
   whyNotConnect,
+  addFunctionPort,
+  defaultFunction,
+  removeFunctionPort,
+  renameFunctionPort,
+  setFunction,
 } from "./graphEdit";
 import { inlineFields, nodeBox, portOffset, HEADER, ROW } from "./nodeLayout";
 
@@ -150,6 +155,22 @@ describe("shader graph edits", () => {
     expect(g.nodes.map((n) => n.id)).toEqual(["output"]);
   });
 
+  it("carries a Custom Function input's typed value through a rename and drops it with the port", () => {
+    let g = addNode(defaultShaderGraph(), "customFunction", [0, 0]).graph;
+    g = setFunction(g, "customFunction1", defaultFunction());
+    g = setInput(g, "customFunction1", "In", [1, 2, 3]);
+    const node = () => g.nodes.find((n) => n.id === "customFunction1")!;
+    const r = renameFunctionPort(node().function!, "inputs", "In", "Colour")!;
+    g = setFunction(g, "customFunction1", r.fn, r.renamed);
+    expect(node().inputs).toEqual({ Colour: [1, 2, 3] });
+    // A port removed takes its value along, so a port added later under that name starts at its default.
+    g = setFunction(g, "customFunction1", removeFunctionPort(node().function!, "inputs", "Colour"));
+    expect(node().inputs).toBeUndefined();
+    const added = addFunctionPort(node().function!, "inputs");
+    g = setFunction(g, "customFunction1", renameFunctionPort(added, "inputs", added.inputs[0]!.name, "Colour")!.fn);
+    expect(node().inputs).toBeUndefined();
+  });
+
   it("finds the port a new node connects through", () => {
     const g = defaultShaderGraph();
     expect(firstInputFor("multiply", "vec3", g)).toBe("a");
@@ -199,6 +220,18 @@ describe("shader graph keywords (ADR 0106)", () => {
     const r = renameKeyword(g, "KEYWORD", "RIM");
     expect(r.keywords?.[0].name).toBe("RIM");
     expect(r.nodes.find((n) => n.type === "keyword")?.settings?.keyword).toBe("RIM");
+  });
+
+  it("refuses a rename or values whose defines another keyword sets (ADR 0574)", () => {
+    let g = addKeyword(defaultShaderGraph()).graph; // KEYWORD
+    g = addKeyword(g).graph; // KEYWORD_2
+    g = renameKeyword(g, "KEYWORD_2", "QUALITY");
+    // A boolean QUALITY_HIGH and an enum QUALITY with value HIGH would both be KW_QUALITY_HIGH.
+    g = setKeyword(g, "QUALITY", { values: ["LOW", "HIGH"] });
+    expect(whyNotKeywordName(g, "KEYWORD", "QUALITY_HIGH")).toMatch(/KW_QUALITY_HIGH/);
+    expect(renameKeyword(g, "KEYWORD", "QUALITY_HIGH")).toBe(g);
+    g = renameKeyword(g, "KEYWORD", "QUALITY_MID");
+    expect(setKeyword(g, "QUALITY", { values: ["LOW", "MID"] })).toBe(g);
   });
 
   it("switches between on/off and enum, sets variants, and drops connections to ports that go", () => {

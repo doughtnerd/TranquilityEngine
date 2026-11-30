@@ -57,8 +57,11 @@ function ValueControl(props: { row: EncodingRow; disabled: boolean; onOverride: 
     <input class="enc-control" type="number" aria-label={label} disabled={props.disabled}
       min={0} max={quality ? 1 : 2000} step={quality ? 0.05 : 50} value={String(row.value)}
       onChange={(e) => {
-        const n = Number((e.currentTarget as HTMLInputElement).value);
+        const input = e.currentTarget as HTMLInputElement;
+        // An emptied field isn't 0 (Number("") is): it changes nothing and shows the value in force again.
+        const n = input.value.trim() === "" ? NaN : Number(input.value);
         if (Number.isFinite(n)) props.onOverride(row.key, n);
+        else input.value = String(row.value);
       }} />
   );
 }

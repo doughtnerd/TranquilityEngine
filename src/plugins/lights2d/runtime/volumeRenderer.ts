@@ -12,9 +12,7 @@ import type { Point2 } from "../../../engine/physics/polygon";
 import { Light2D } from "../../../engine/render/components";
 import type { BabylonFeature, BabylonFeatureFactory } from "../../../engine/render/babylon/feature";
 import type { QuadBatch, QuadBatchHost } from "../../../engine/render/quadBatches";
-import { spriteFrame } from "../../../engine/render/spriteFrame";
-import { Assets } from "../../../engine/scene/Assets";
-import { splitSpriteRef } from "../../../engine/scene/importSettings";
+import { spriteLightQuad } from "../../../engine/render/lights2D/spriteLight";
 import { spriteVolume, volumeLayer, volumeMesh, volumeStrength, type VolumeMesh } from "./volumes";
 
 /** What the volumes borrow from the renderer. */
@@ -82,14 +80,10 @@ export class Lights2DVolumes implements BabylonFeature {
       const mesh = volumeMesh({ ...fields(l), shape: l.shape.map((p): Point2 => [p.x, p.y]) });
       return mesh ? { mesh, texture: "", sig } : null;
     }
-    const { path, slice } = splitSpriteRef(l.sprite);
-    if (!path) return null;
-    const size = this.host.quads.textureSize(path, () => {}); // the next sync builds it once it has loaded
-    if (!size) return null;
-    const f = spriteFrame(Assets.importSettings(path), slice, size[0], size[1], { component: 0, project: world.settings.render.pixelsPerUnit });
-    const [w, h] = f.size, [px, py] = f.pivot;
-    const mesh = spriteVolume(l, [-px * w, -py * h, (1 - px) * w, (1 - py) * h], f.uv ?? [0, 0, 1, 1]);
-    return mesh ? { mesh, texture: path, sig: `${sig}|${size[0]}x${size[1]}` } : null;
+    // Null while the texture loads: the next sync builds it once it has.
+    const quad = spriteLightQuad(l.sprite, (path) => this.host.quads.textureSize(path, () => {}), world.settings.render.pixelsPerUnit);
+    const mesh = quad && spriteVolume(l, quad.box, quad.uv);
+    return quad && mesh ? { mesh, texture: quad.path, sig: `${sig}|${quad.box.join()}|${quad.uv.join()}` } : null;
   }
 
   /** Volumes drawn now. */

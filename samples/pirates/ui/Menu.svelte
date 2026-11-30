@@ -22,7 +22,7 @@
     /** The screen shown: home (play, rooms, servers) or the room; null while a match plays. */
     screen: "home" | "room" | null;
     sailing: boolean;
-    /** While the match World loads behind the menu (ADR 0547): the bar's percent and what it's doing. */
+    /** While the match World loads behind the menu (ADR 0589): the bar's percent and what it's doing. */
     loading: { percent: number; detail: string } | null;
     rooms: { code: string; label: string }[];
     showLocal: boolean;

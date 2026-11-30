@@ -24,6 +24,10 @@ describe("clock", () => {
   it("truncates when asked", () => {
     expect(clock(59.97, { round: "down" })).toBe("0:59");
     expect(clock(61, { round: "down" })).toBe("1:01");
+    // Float noise in t * 10^decimals doesn't cost a unit: 1.001 * 1000 is 1000.9999999999999, 0.29 * 100 is 28.999999999999996.
+    expect(clock(1.001, { decimals: 3, round: "down" })).toBe("0:01.001");
+    expect(clock(0.29, { decimals: 2, round: "down" })).toBe("0:00.29");
+    expect(clock(0.2999, { decimals: 2, round: "down" })).toBe("0:00.29");
   });
 
   it("signs negatives with a minus unless what shows is zero; not-a-number is 0", () => {

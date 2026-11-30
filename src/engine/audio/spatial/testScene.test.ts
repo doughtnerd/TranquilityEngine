@@ -81,6 +81,15 @@ describe("parseAudioTestScene", () => {
     expect(problems.filter((p) => !p.includes("has no id"))).toHaveLength(2);
   });
 
+  it("reads a box exactly the least height tall clean, so a repaired box saved and read back has no problem", () => {
+    const boxProblems = (box: Record<string, number>) => parseAudioTestScene({ format: AUDIO_SCENE_FORMAT, obstacles: [{ id: "o", name: "o", box, material: "" }] }).problems;
+    expect(boxProblems({ bottom: 0, top: AUDIO_SCENE_LIMITS.minHeight })).toEqual([]);
+    expect(boxProblems({ bottom: 0.1, top: 0.6 })).toEqual([]); // 0.6 - 0.1 is a hair under 0.5 in floating point
+    const repaired = parseAudioTestScene({ format: AUDIO_SCENE_FORMAT, obstacles: [{ id: "o", name: "o", box: { bottom: 0.1, top: 0.2 }, material: "" }] });
+    expect(repaired.problems).toHaveLength(1);
+    expect(parseAudioTestScene(audioTestSceneToJson(repaired.scene)).problems).toEqual([]);
+  });
+
   it("clamps values to the declared limits with a problem each, and defaults the rest", () => {
     const { scene, problems } = parseAudioTestScene({
       format: AUDIO_SCENE_FORMAT,

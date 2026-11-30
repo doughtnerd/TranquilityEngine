@@ -1,10 +1,10 @@
-# 0548. Worlds have one lifecycle (held, activating, playing, paused, unloading, destroyed), separate from loading and from whether they're shown or heard
+# 0590. Worlds have one lifecycle (held, activating, playing, paused, unloading, destroyed), separate from loading and from whether they're shown or heard
 
 - **Status:** Accepted
 - **Date:** 2026-11-30
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0032 (amended: see "Pausing a game is not pausing its World"), 0034, 0068, 0132, 0135, 0157, 0239, 0547
+- **Related:** 0032 (amended: see "Pausing a game is not pausing its World"), 0034, 0068, 0132, 0135, 0157, 0239, 0589
 
 ## Context
 
@@ -28,7 +28,7 @@ A World's lifetime is a few unrelated switches today:
 - **A paused World keeps sounding.** In the pirates sample, the lobby pauses the menu World when a match takes the
   screen (ADR 0068). The menu's looping ocean (`menu.scene.json`, `Ocean Sound`) stays a live voice for the whole
   match: a second ocean in the audio profiler, a held voice slot, and a playlist that keeps advancing.
-- **ADR 0547 needs a World that has loaded but mustn't start.** A match World loaded behind the menu would otherwise
+- **ADR 0589 needs a World that has loaded but mustn't start.** A match World loaded behind the menu would otherwise
   run the arena's scripts, physics and sounds while hidden, and be dropped by its server if it simply stopped stepping.
 - **Games can't ask a World what it's doing.** Scripts and the editor read `paused` and `alive` and guess the rest.
 
@@ -42,7 +42,7 @@ to a later record.
 
 - **Lifecycle (`state`):** whether the World steps, starts content and plays sound. This record.
 - **Loading (`loading`, `ready`, `loadProgress`):** whether a load is in flight and whether the last one reached
-  readiness (ADR 0547). A load never changes whether the World steps.
+  readiness (ADR 0589). A load never changes whether the World steps.
 - **Presentation:** whether it's shown (the view allocator) and heard (below).
 
 ### The states
@@ -70,7 +70,7 @@ export type WorldState = (typeof WORLD_STATES)[number];
   - replication applying the newest state (spawns and despawns, no interpolation);
   - asset loads and pipeline compiles (promises and GPU work);
   - transform propagation;
-  - drawing through `World.redraw` when the World has a surface (ADR 0547's readiness frames).
+  - drawing through `World.redraw` when the World has a surface (ADR 0589's readiness frames).
 
   Behaviours of content spawned meanwhile get `awake` and `onEnable` at once (as at a swap today), and `start` at
   activation.
@@ -78,7 +78,7 @@ export type WorldState = (typeof WORLD_STATES)[number];
   1. The World enters `activating`. Deferred `start`s run in creation order, in slices of at most
      `activationBudgetMs` per frame (default 4 ms, a `WorldConfig` field). Time stays frozen (`deltaTime` 0), and
      nothing steps.
-  2. Content those `start`s create, such as the buoys the pirates scripts build, is warmed and drawn hidden. ADR 0547's
+  2. Content those `start`s create, such as the buoys the pirates scripts build, is warmed and drawn hidden. ADR 0589's
      frame phase runs again.
   3. Then the World enters `playing`: the fixed-step accumulator is zeroed, the network clock resynced, play-on-awake
      voices start, and the first step runs next frame with `deltaTime` clamped by `maxFrameTime`.
@@ -121,7 +121,7 @@ interface WorldLoadOptions extends LoadSceneOptions {
   /** Cancel before the swap: rejects with an AbortError and leaves the old scene in place. */
   signal?: AbortSignal;
 }
-type LoadProgressCallback = (progress: number, detail: LoadProgress) => void; // exported with LoadProgress (ADR 0547)
+type LoadProgressCallback = (progress: number, detail: LoadProgress) => void; // exported with LoadProgress (ADR 0589)
 
 interface WorldChange { state: WorldState; previous: WorldState; loading: boolean; ready: boolean; holdPending: boolean }
 
@@ -215,7 +215,7 @@ interface WorldHandle {
 - **Unloading** fades over 50 ms on the audio thread. The World's resources aren't released before the fade ends,
   and the services' async `release()` is what `unload()` awaits.
 - **Heard** is redefined in presentation terms: a World is heard when it has a *visible* surface (the main view or an
-  editor tile) or is audio-only, and it's playing. Hidden surfaces (ADR 0547's surface for a World that loads behind
+  editor tile) or is audio-only, and it's playing. Hidden surfaces (ADR 0589's surface for a World that loads behind
   the menu) don't count.
 - **This fixes the menu's ocean:** the paused menu World's voices are paused, not virtual, and come back when the menu
   does.
@@ -310,7 +310,7 @@ debugger must not change what it observes.
 - Paused Worlds really stop, sound included: no duplicate ocean, no wasted voices or playlist steps behind a match.
 - Held and paused clients stay connected and come back with a resynced clock instead of stale snapshots.
 - Releasing a hold costs its `start`s spread over hidden frames, not one visible spike.
-- ADR 0547's loading behind the screen uses a public, tested state.
+- ADR 0589's loading behind the screen uses a public, tested state.
 
 **Negative / costs**
 - The network pump outside the World's systems, the activation step and the audio gate are new machinery in three

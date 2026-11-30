@@ -366,6 +366,25 @@ describe("where focus can go (ADR 0340)", () => {
     expect(resume.focused).toBe(true);
   });
 
+  it("gives an autoFocus canvas's focus back to its first element when the focused one is destroyed, so a gamepad isn't left with nothing to steer", async () => {
+    const menu = canvas({ autoFocus: true });
+    const slot1 = button("Slot1", menu, 20, 20);
+    const slot2 = button("Slot2", menu, 20, 100);
+    const back = button("Back", menu, 20, 180);
+    const p = await pointer();
+    step();
+    expect(slot1.focused).toBe(true);
+    press("arrowdown");
+    expect(slot2.focused).toBe(true);
+    GameObject.destroy(slot2.node); // the focused save slot is deleted (at the end of the frame)
+    step();
+    p.sync();
+    step();
+    expect(focusedName(slot1, back)).toBe("Slot1");
+    press("arrowdown"); // the menu still answers the arrows
+    expect(back.focused).toBe(true);
+  });
+
   it("traps focus in a modal canvas over a HUD: focus moves in, Tab stays in, clicks outside don't take it", async () => {
     const hud = canvas({}, "HUD");
     const shop = button("Shop", hud, 1100, 20);

@@ -38,7 +38,7 @@ export class MessageInbox {
   }
 
   /**
-   * ADR 0548: a message that arrived while its World doesn't step. Reliable ones are all kept, in
+   * ADR 0590: a message that arrived while its World doesn't step. Reliable ones are all kept, in
    * order and uncapped (spawns, despawns, game messages must not be lost); of unreliable ones only
    * the newest tick's (snapshot parts), so a World that plays again reads fresh state, not a backlog.
    */

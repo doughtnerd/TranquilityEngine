@@ -20,7 +20,7 @@
 import type { ShapeRect2D } from "../../../engine/physics/shapeSource2D";
 import { cancelEdges, cellEdges, chainEdgeLoops, chainEdges, greedyRectangles, loopCorners, pointKey, polygonCorners, rowRuns, type OutlineEdge } from "./cellRegions";
 import { mergeQuad, mergeSpace, sortTiles, type MergeSpace, type TileCell, type TileCollisionMode, type TileShapes } from "./collision";
-import { CHUNK_CELLS, CHUNK_SIZE, cellToChunk } from "./format";
+import { CHUNK_CELLS, cellToChunk, chunkCellX, chunkCellY } from "./format";
 import type { TileGrid } from "./grids";
 import type { TileCollision } from "./tileset";
 
@@ -210,7 +210,7 @@ function mergeChunk(key: string, cx: number, cy: number, k: string, layers: read
       const raw = c.cells[i];
       if (!raw) continue;
       const value = l.value(raw);
-      if (value) cells.push({ x: cx * CHUNK_SIZE + (i % CHUNK_SIZE), y: cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE), value });
+      if (value) cells.push({ x: chunkCellX(cx, i), y: chunkCellY(cy, i), value });
     }
   }
   const sorted = sortTiles(cells, collisionOf, placed);

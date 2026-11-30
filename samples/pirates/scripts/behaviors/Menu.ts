@@ -10,7 +10,7 @@ const SLOTS = 8;
 /** Seconds an error stays up. */
 const ERROR_SECONDS = 8;
 
-/** What the loading panel says the match World is doing, by load phase (ADR 0547). */
+/** What the loading panel says the match World is doing, by load phase (ADR 0589). */
 const LOAD_PHASES: Record<LoadPhase, string> = {
   assets: "Loading the arena",
   shaders: "Preparing the ships and the sea",
@@ -90,7 +90,7 @@ interface MenuState {
  * settings and the results); `fields`, the name, room code and server address fields (bound both
  * ways); and `on`, what the buttons do.
  *
- * While a match loads, this World keeps playing and shows its progress (`Lobby.matchLoading`, ADR 0547);
+ * While a match loads, this World keeps playing and shows its progress (`Lobby.matchLoading`, ADR 0589);
  * while it plays, the lobby pauses this World and the match World takes the screen; when the
  * match ends, this World resumes and shows the room with the results. Every button is focusable,
  * so the keyboard and a gamepad drive the menu as well as the mouse (`focusScreen`).

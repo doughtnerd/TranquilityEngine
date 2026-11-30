@@ -33,7 +33,7 @@ function source(extra: Partial<BuildSource> & { scriptFiles?: Record<string, str
 
 describe("file selection", () => {
   it("exports assets, data and sidecars, and leaves out sources, editor files, hidden and build folders", async () => {
-    const shipped = ["project.json", "scenes/main.scene.json", "images/bird.png", "images/bird.png.meta.json", "music/a.mp3", "data/levels.json", "lib/plain.js", "scripts/notes.json", "scenes/main.nav.bin", "scenes/main.warm.json"]; // a recorded warm-up ships as an ordinary project file (ADR 0547 §3)
+    const shipped = ["project.json", "scenes/main.scene.json", "images/bird.png", "images/bird.png.meta.json", "music/a.mp3", "data/levels.json", "lib/plain.js", "scripts/notes.json", "scenes/main.nav.bin", "scenes/main.warm.json"]; // a recorded warm-up ships as an ordinary project file (ADR 0589 §3)
     const left = ["scripts/Bird.ts", "scripts/types.d.ts", "tsconfig.json", "sample.json", ".myco/history.json", ".myco/thumbnails/0123456789abcdef0123.webp", ".myco/nav/scenes/main.nav.bin.json", "images/.DS_Store", "node_modules/x/index.js", "dist/web/index.html", "src-tauri/target/a"];
     const { copies } = await planWebBuild(source({ files: [...shipped, ...left, "levels/sample.json"] }));
     for (const path of shipped) expect(copies, path).toContain(path);
@@ -255,6 +255,23 @@ describe("a debug web build hosts the rendezvous (ADR 0403 'Rendezvous' 2 and 3)
     expect(plan.warnings?.join("\n")).toMatch(/no rendezvous\.mjs[\s\S]*npm run build:rendezvous/);
   });
 
+  it("serve.mjs refuses a port that isn't one with a message and exit code 2, not Node's stack trace", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "myco-serve-"));
+    try {
+      writeFileSync(join(dir, "serve.mjs"), SERVE_SCRIPT);
+      for (const bad of ["abc", "70000", "-1"]) {
+        const child = spawn(process.execPath, [join(dir, "serve.mjs"), bad], { stdio: ["ignore", "pipe", "pipe"] });
+        let err = "";
+        child.stderr.on("data", (d: Buffer) => (err += d));
+        const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
+        expect(code, bad).toBe(2);
+        expect(err, bad).toContain(`the port is a whole number from 0 to 65535 (got "${bad}")`);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   it("every flag combination writes a serve.mjs that runs: serves the page, mounts the rendezvous, prints the LAN", async () => {
     // A stand-in bundle: it is handed the server and the path, and answers /rendezvous-mounted over HTTP with the path.
     const bundle = 'export async function startRendezvous(server, path) { server.prependListener("request", (req, res) => { if (req.url === "/rendezvous-mounted") res.end(path); }); }\n';
@@ -406,6 +423,7 @@ describe("desktop project", () => {
     const config = JSON.parse(desktopProjectFiles({ name: "x", settings: { build: { identifier: "com.example.x", version: "1.2.3" } }, gamepadModule: "" }).get("tauri.conf.json")!);
     expect(config).toMatchObject({ identifier: "com.example.x", version: "1.2.3" });
     expect(() => desktopProjectFiles({ name: "x", settings: { build: { identifier: "not an id" } }, gamepadModule: "" })).toThrow(/reverse-DNS/);
+    expect(() => desktopProjectFiles({ name: "x", settings: { build: { version: "1.2" } }, gamepadModule: "" })).toThrow(ExportError); // the command line's exit 1, not a crash
     expect(slug("3D Racer!")).toBe("game-3d-racer");
   });
 });
@@ -526,6 +544,18 @@ describe("exportProject (Node)", () => {
     writeFileSync(join(project, "project.json"), JSON.stringify({ ...settings, build: { icon: "icon.jpg" } }));
     writeFileSync(join(project, "icon.jpg"), "not a png");
     await expect(exportProject({ projectDir: project, out: temp(), target: "desktop", tauriBuild: false, playerDir: fakePlayer() })).rejects.toThrow(/PNG or SVG/);
+  }, 60_000);
+
+  it("refuses a desktop package's bad identifier with an ExportError before writing anything", async () => {
+    const project = temp();
+    cpSync(join(SAMPLES, "arena"), project, { recursive: true });
+    const settings = JSON.parse(readFileSync(join(project, "project.json"), "utf8")) as Record<string, unknown>;
+    writeFileSync(join(project, "project.json"), JSON.stringify({ ...settings, build: { identifier: "not an id" } }));
+    const out = join(temp(), "package");
+    const refused = exportProject({ projectDir: project, out, target: "desktop", tauriBuild: false, playerDir: fakePlayer() });
+    await expect(refused).rejects.toThrow(ExportError);
+    await expect(refused).rejects.toThrow(/build\.identifier "not an id": .*reverse-DNS/);
+    expect(existsSync(out)).toBe(false); // the web build wasn't written first
   }, 60_000);
 
   it("refuses to write into the project", async () => {

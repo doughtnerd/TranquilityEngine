@@ -201,11 +201,11 @@ export interface LifecycleHooks {
    */
   onAudioMarker?(e: AudioMarkerEvent): void;
   /**
-   * The World was paused (ADR 0548, `WorldHandle.pause()`): it stops stepping, and its sounds pause. Called once, at
+   * The World was paused (ADR 0590, `WorldHandle.pause()`): it stops stepping, and its sounds pause. Called once, at
    * the transition; a paused World's scripts don't run until `onWorldResume`.
    */
   onWorldPause?(): void;
-  /** The World was resumed after `onWorldPause` (ADR 0548). Content that waited held gets only `start`, at activation. */
+  /** The World was resumed after `onWorldPause` (ADR 0590). Content that waited held gets only `start`, at activation. */
   onWorldResume?(): void;
 }
 

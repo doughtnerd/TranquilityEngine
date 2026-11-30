@@ -26,6 +26,7 @@ const mountBase = (name: string): string => `/${name.replace(/[\\/]/g, "_") || "
 export function recentForMount(recent: readonly RecentProject[], root: string): RecentProject | null {
   const path = root.replace(/[\\/]+$/, "");
   const base = path.replace(/ \(\d+\)$/, "");
-  const newest = [...recent].sort((a, b) => b.lastOpened - a.lastOpened);
-  return newest.find((e) => e.kind === "handle" && (mountBase(e.path) === path || mountBase(e.path) === base)) ?? null;
+  const handles = [...recent].filter((e) => e.kind === "handle").sort((a, b) => b.lastOpened - a.lastOpened);
+  // A folder whose own name ends in " (n)" first, before a newer one that stripping the suffix would also match.
+  return handles.find((e) => mountBase(e.path) === path) ?? handles.find((e) => mountBase(e.path) === base) ?? null;
 }

@@ -1,6 +1,6 @@
 // The Inspector's number box: commits on Enter or blur, reverts on Escape, accepts simple arithmetic.
 import { useDraftText } from "./draftText";
-import { parseNumber } from "../fieldValues";
+import { parseNumberText } from "./numberText";
 
 /** Shown for values that differ between the selected nodes. */
 export const MIXED = "—";
@@ -13,7 +13,7 @@ export function formatNumber(n: number, decimals = 3): string {
 }
 
 /**
- * A number that commits on Enter or blur. Accepts simple arithmetic (`2*3`, `pi/2`); invalid text reverts.
+ * A number that commits on Enter or blur. Reads text as `parseNumberText` does (arithmetic, `pi/2`, a decimal comma); invalid text reverts.
  * A null value (differs between the selected nodes) shows a dash until a number is typed. Leaving the
  * box without changing its text commits nothing, so a rounded display never rewrites the value.
  */
@@ -21,7 +21,7 @@ export function NumberInput(props: { value: number | null; integer?: boolean; de
   const shown = props.value === null ? MIXED : formatNumber(props.value, props.decimals);
   const { setDraft, input } = useDraftText(shown, (draft) => {
     if (draft === shown) return;
-    const n = parseNumber(draft);
+    const n = parseNumberText(draft);
     if (n === null) return setDraft(shown);
     const value = props.integer ? Math.round(n) : n;
     if (value !== props.value) props.onCommit(value);

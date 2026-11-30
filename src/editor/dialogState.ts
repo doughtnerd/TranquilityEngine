@@ -5,6 +5,9 @@ import { signal } from "@preact/signals";
 /** The Build / Export dialog is open (ADR 0041). */
 export const exportOpen = signal(false);
 
+/** Whether the About dialog is open (from the toolbar's icon, Help › About, Settings or the start screen). */
+export const aboutOpen = signal(false);
+
 /** Whether the Settings dialog is open. */
 export const settingsOpen = signal(false);
 

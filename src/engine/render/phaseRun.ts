@@ -1,5 +1,5 @@
 /**
- * ADR 0547 §1: a run through a load's phases, in order, with its deadlines. Each phase says how far it has come and
+ * ADR 0589 §1: a run through a load's phases, in order, with its deadlines. Each phase says how far it has come and
  * whether it's complete when asked (`check`); the run asks after each frame its owner draws (`tick`) and when a deadline
  * falls due (its own timer), so a World that stops drawing still gets ready.
  *
@@ -44,7 +44,7 @@ export interface PhaseRunOptions {
   readonly stall?: boolean;
 }
 
-/** @internal A run through phases with deadlines (ADR 0547 §1). Call `tick()` once to start it. */
+/** @internal A run through phases with deadlines (ADR 0589 §1). Call `tick()` once to start it. */
 export class PhaseRun {
   /** Resolves once every phase is complete or was ended by a deadline, or the run was cancelled. Never rejects. */
   readonly finished: Promise<void>;

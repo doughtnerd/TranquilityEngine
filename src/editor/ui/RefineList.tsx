@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { rangeBetween } from "../selectionModel";
-import { combineSelection } from "../selectMode";
+import { clickSelection } from "../selectMode";
 import { isSelected, refineList, selectedKeys } from "../state";
 import { select } from "../inspectorTarget";
 import { viewportOf } from "../windows/dom";
@@ -46,13 +45,9 @@ function Popup(props: NonNullable<typeof refineList.value>) {
     const key = keys[i];
     setFocus(i);
     ref.current?.focus({ preventScroll: true }); // keep the keys (Enter, Esc) going to the list after a click
-    if (mods.shift) {
-      const range = rangeBetween(keys, anchor.current ?? key, key);
-      select(mods.ctrl ? combineSelection(selectedKeys.peek(), range, "add") : range, key);
-      return;
-    }
-    anchor.current = key;
-    select(mods.ctrl ? combineSelection(selectedKeys.peek(), [key], "toggle") : [key], key);
+    const next = clickSelection(keys, selectedKeys.peek(), anchor.current, key, { shift: mods.shift, toggle: mods.ctrl });
+    anchor.current = next.anchor;
+    select(next.selected, key);
   };
 
   const onKeyDown = (e: KeyboardEvent) => {

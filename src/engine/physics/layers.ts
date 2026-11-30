@@ -36,6 +36,12 @@ function packGroups(membership: number, filter: number): number {
   return ((membership & 0xffff) << 16) | (filter & 0xffff);
 }
 
+/** A bit no layer is a member of (an unused index, or a repeated name's), or 0 when every bit is a layer's. */
+function spareBit(layers: readonly string[], indexOf: (name: string) => number): number {
+  for (let i = 0; i < MAX_PHYSICS_LAYERS; i++) if (i >= layers.length || indexOf(layers[i]) !== i) return 1 << i;
+  return 0;
+}
+
 /**
  * @internal The layer table of a project's physics settings. Throws on more than `MAX_PHYSICS_LAYERS` layers or a
  * collision matrix that names an unknown layer (the settings parse reports both). `warn(key, message)` gets unknown
@@ -62,7 +68,13 @@ export function layerTable(physics: LayerSettings, warn?: (key: string, message:
       }
     }
   }
-  const groups = layers.map((_, i) => packGroups(1 << i, filters[i]));
+  // Queries pass a collider only when their membership meets its filter, as collisions do (Rapier's one test). A layer
+  // the matrix leaves colliding with nothing would then be out of every query that names it, so each filter also holds
+  // a spare bit no collider is a member of (an index past the layers, or a repeated name's): it collides with nothing
+  // and queries (membership 0xffff) always meet it. With 16 distinct layers there is none, and such a layer stays
+  // unreachable by layer-filtered queries.
+  const spare = spareBit(layers, indexOf);
+  const groups = layers.map((_, i) => packGroups(1 << i, filters[i] | spare));
   return {
     names: layers,
     indexOf,

@@ -195,13 +195,16 @@ export function samplerCurves(s: Sampler, map: (v: number[]) => number[] = (v) =
   return curves;
 }
 
-/** The node-visibility ranges of a sampler (non-zero is visible): `[start, end]` pairs, the last ending at `duration`. */
+/**
+ * The node-visibility ranges of a sampler (non-zero is visible): `[start, end]` pairs, the last ending at `duration`.
+ * Before its first key a sampler holds that key's value (glTF), so a node visible at the first key is visible from 0.
+ */
 function visibleRanges(s: Sampler, duration: number): { time: number; end: number }[] {
   const out: { time: number; end: number }[] = [];
   let start: number | null = null;
   for (let i = 0; i < s.times.length; i++) {
     const on = valueAt(s, i)[0] !== 0;
-    if (on && start === null) start = s.times[i];
+    if (on && start === null) start = i === 0 ? 0 : s.times[i];
     if (!on && start !== null) {
       out.push({ time: start, end: s.times[i] });
       start = null;

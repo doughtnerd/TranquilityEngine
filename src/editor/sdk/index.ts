@@ -19,6 +19,8 @@ export type { SceneSurface, SelectionSurface, SelectedBone, PlayState, OpenScene
 export type { ViewportSurface } from "../viewportSurface";
 // Reading scene documents (ADR 0026): node paths and entries. Fields are written with `editor.scene.writeField` (ADR 0257).
 export { pathKey, type ComponentEntry, type NodePath, type NodeEntry, type SceneDocument } from "../document";
+// A component's short name in labels and messages, the type without its namespace (ADR 0533, 0555).
+export { componentShortName } from "../componentNames";
 // Writing a scene or prefab file a plugin makes (an import's prefab) as the editor saves scenes, so its first save in the
 // editor doesn't rewrite it (ADR 0013, 0500).
 export { formatSceneJSON } from "../document/format";
@@ -37,7 +39,7 @@ export { NameList, NumberField, ProblemList, Row, TextField } from "../widgets/s
 export { useDraftText, type DraftText, type DraftInputProps } from "../widgets/draftText";
 // ADR 0534: a controlled checkbox's or select's change through an edit that may refuse it; the control shows the
 // document's value again when it is refused.
-export { takeChecked, takeValue } from "../widgets/controlledInput";
+export { takeChecked, takeNumber, takeValue } from "../widgets/controlledInput";
 // ADR 0346: the one shared curve editor (a dialog over lanes, curves in units) and the inline curve field that opens
 // it (particles, audio, the Studio); ADR 0158 §7's generic key-list helpers (curves, gradients).
 export { CurveEditorDialog, type CurveEditorDialogProps } from "../widgets/curves/CurveEditorDialog";

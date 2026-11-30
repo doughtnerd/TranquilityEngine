@@ -9,7 +9,8 @@
  * back in the editor's layout; files already at the latest version aren't touched. `--dry-run`
  * reports what would change without writing; `--check` does the same and exits 1 if any file is outdated.
  *
- * Exits 0 on success, 1 if a file couldn't be migrated (or, with `--check`, is outdated), 2 for bad arguments.
+ * Exits 0 on success, 1 if a file couldn't be read, migrated or written (each is reported and the others are still
+ * rewritten) or, with `--check`, is outdated, 2 for bad arguments.
  */
 import { readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -80,18 +81,37 @@ export async function main(argv: readonly string[]): Promise<number> {
     console.error(`Can't read "${args.projectDir}": ${e instanceof Error ? e.message : e}`);
     return 1;
   }
+  // A file that can't be read or written is one error in the report; the others are still rewritten.
+  const reason = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const errors: { path: string; message: string }[] = [];
   const files = new Map<string, string>();
-  for (const p of paths) files.set(p, await readFile(join(args.projectDir, p), "utf8"));
+  for (const p of paths) {
+    try {
+      files.set(p, await readFile(join(args.projectDir, p), "utf8"));
+    } catch (e) {
+      errors.push({ path: p, message: reason(e) });
+    }
+  }
   const result = rewriteProjectFiles(files);
+  errors.push(...result.errors);
 
   const write = !args.check && !args.dryRun;
+  let changed = 0;
   for (const [path, text] of result.changed) {
-    if (write) await writeFile(join(args.projectDir, path), text);
+    if (write) {
+      try {
+        await writeFile(join(args.projectDir, path), text);
+      } catch (e) {
+        errors.push({ path, message: reason(e) });
+        continue;
+      }
+    }
+    changed++;
     console.log(`${write ? "rewrote" : "outdated"} ${path}`);
   }
-  for (const { path, message } of result.errors) console.error(`error ${path}: ${message}`);
+  for (const { path, message } of errors) console.error(`error ${path}: ${message}`);
   const verb = write ? "rewritten" : "outdated";
-  console.log(`${result.changed.size} ${verb}, ${result.unchanged.length} already latest, ${result.errors.length} errors.`);
-  if (result.errors.length) return 1;
-  return args.check && result.changed.size ? 1 : 0;
+  console.log(`${changed} ${verb}, ${result.unchanged.length} already latest, ${errors.length} errors.`);
+  if (errors.length) return 1;
+  return args.check && changed ? 1 : 0;
 }

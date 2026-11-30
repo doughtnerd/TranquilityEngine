@@ -63,10 +63,3 @@ export function withDescendants(doc: SceneDocument, keys: Iterable<string>): Hie
   }
   return out;
 }
-
-/** Keys from `anchor` to `to` inclusive in `order` (a Shift range); just `to` if the anchor isn't there. */
-export function rangeBetween(order: readonly string[], anchor: string | null, to: string): string[] {
-  const a = anchor === null ? -1 : order.indexOf(anchor), b = order.indexOf(to);
-  if (a < 0 || b < 0) return [to];
-  return order.slice(Math.min(a, b), Math.max(a, b) + 1);
-}

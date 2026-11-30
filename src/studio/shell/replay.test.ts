@@ -3,7 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { Take } from "../../engine/audio/take/reader";
 import type { TakeMeta } from "../../engine/audio/take/types";
-import type { ReplayTarget } from "../runtime/takeReplay";
+import type { ReplayTarget } from "../runtime/replayTarget";
 import type { ParameterDef } from "../../engine/audio/parameters";
 import { inputHistogram, parameterInputs } from "../screens/curveInputs";
 import { HISTOGRAM_BINS, ReplayStore } from "./replay";
@@ -24,7 +24,7 @@ function setup() {
     const n = made++;
     return {
       play: () => ({ playing: true, position: null, stop() {}, release() {}, setParameter() {}, trigger() {} }),
-      setGlobal() {}, busVolume() {}, snapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true,
+      setGlobal() {}, busVolume() {}, snapshot() {}, startSnapshot() {}, stopSnapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true,
       dispose: () => disposed.push(n),
     };
   };

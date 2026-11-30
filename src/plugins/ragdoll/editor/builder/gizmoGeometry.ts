@@ -7,6 +7,7 @@
 // Frames: a body's shape lives in the **body frame**: the bone's frame turned by the body's `frame` (identity by default).
 // Its joint sits at the frame's origin, with the twist axis along the frame's x and the swing axes along its y and z
 // (ADR 0375). `bodyMatrix` puts that frame in the world; everything here takes it as a column-major 4×4.
+import { Mat4 as Mat4Ops } from "../../../../engine/core/math";
 import type { shapeKit3d } from "../../../../editor/sdk";
 import type { RagdollBone } from "../../runtime/Ragdoll";
 import { RAGDOLL_LIMITS, type BonePatch } from "./ragdollLogic";
@@ -35,12 +36,8 @@ const TWIST_UNITS = ARC_RADIUS * 0.6;
 
 // --- matrices ----------------------------------------------------------------------------------------------------------
 
-/** `m` applied to the point `p`. */
-export const transformPoint = (m: Mat4, p: readonly number[]): V3 => [
-  m[0]! * p[0]! + m[4]! * p[1]! + m[8]! * p[2]! + m[12]!,
-  m[1]! * p[0]! + m[5]! * p[1]! + m[9]! * p[2]! + m[13]!,
-  m[2]! * p[0]! + m[6]! * p[1]! + m[10]! * p[2]! + m[14]!,
-];
+/** `m` applied to the point `p` (the core's `Mat4.transformPoint` on a point given as an array). */
+export const transformPoint = (m: Mat4, p: readonly number[]): V3 => Mat4Ops.transformPoint(m, 0, p[0]!, p[1]!, p[2]!);
 
 /** `m`'s rotation applied to the direction `d`, scale removed (a unit vector). */
 export function transformDirection(m: Mat4, d: readonly number[]): V3 {
@@ -49,41 +46,15 @@ export function transformDirection(m: Mat4, d: readonly number[]): V3 {
   return [x / n, y / n, z / n];
 }
 
-/** The inverse of an affine matrix (rotation, scale and translation; no projection). Null when singular. */
-export function invertAffine(m: Mat4): number[] | null {
-  const a = m[0]!, b = m[4]!, c = m[8]!, d = m[1]!, e = m[5]!, f = m[9]!, g = m[2]!, h = m[6]!, i = m[10]!;
-  const det = a * (e * i - f * h) - b * (d * i - f * g) + c * (d * h - e * g);
-  if (Math.abs(det) < 1e-18) return null;
-  const k = 1 / det;
-  const r = [(e * i - f * h) * k, (c * h - b * i) * k, (b * f - c * e) * k, (f * g - d * i) * k, (a * i - c * g) * k, (c * d - a * f) * k, (d * h - e * g) * k, (b * g - a * h) * k, (a * e - b * d) * k];
-  // r is the inverse 3×3 row-major; write column-major with the translation -R⁻¹ t.
-  const out = [r[0]!, r[3]!, r[6]!, 0, r[1]!, r[4]!, r[7]!, 0, r[2]!, r[5]!, r[8]!, 0, 0, 0, 0, 1];
-  const t = [m[12]!, m[13]!, m[14]!];
-  for (let row = 0; row < 3; row++) out[12 + row] = -(r[row * 3]! * t[0]! + r[row * 3 + 1]! * t[1]! + r[row * 3 + 2]! * t[2]!);
-  return out;
-}
-
 /** The body frame's matrix: the bone's world matrix times the rotation of the body's `frame` (identity when absent). */
 export function bodyMatrix(boneWorld: Mat4, frame?: RagdollBone["frame"]): number[] {
-  const out = Array.from({ length: 16 }, (_, i) => boneWorld[i]!);
-  if (!frame) return out;
+  if (!frame) return Array.from({ length: 16 }, (_, i) => boneWorld[i]!);
   const { x, y, z, w } = frame;
   const n = Math.hypot(x, y, z, w) || 1;
-  const qx = x / n, qy = y / n, qz = z / n, qw = w / n;
-  // The rotation's columns (the frame's x, y, z axes in the bone frame).
-  const r = [
-    1 - 2 * (qy * qy + qz * qz), 2 * (qx * qy + qz * qw), 2 * (qx * qz - qy * qw),
-    2 * (qx * qy - qz * qw), 1 - 2 * (qx * qx + qz * qz), 2 * (qy * qz + qx * qw),
-    2 * (qx * qz + qy * qw), 2 * (qy * qz - qx * qw), 1 - 2 * (qx * qx + qy * qy),
-  ];
-  for (let col = 0; col < 3; col++) {
-    for (let row = 0; row < 3; row++) {
-      let s = 0;
-      for (let k = 0; k < 3; k++) s += boneWorld[k * 4 + row]! * r[col * 3 + k]!;
-      out[col * 4 + row] = s;
-    }
-  }
-  return out;
+  const bone = Float64Array.from({ length: 16 }, (_, i) => boneWorld[i]!), turn = new Float64Array(16), out = new Float64Array(16);
+  Mat4Ops.compose(turn, 0, [0, 0, 0], 0, [x / n, y / n, z / n, w / n], 0, [1, 1, 1], 0);
+  Mat4Ops.multiplyAffine(out, 0, bone, 0, turn, 0);
+  return Array.from(out);
 }
 
 // --- shape wires -------------------------------------------------------------------------------------------------------

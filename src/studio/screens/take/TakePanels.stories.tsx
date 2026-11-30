@@ -6,7 +6,9 @@ import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useEffect, useMemo, useState } from "preact/hooks";
 import { expect, fn, userEvent, waitFor, within } from "storybook/test";
 import type { TakeNotes } from "../../../engine/audio/take/types";
-import { performanceClock, TakeReplay, type ReplayTarget } from "../../runtime/takeReplay";
+import type { ReplayTarget } from "../../runtime/replayTarget";
+import { performanceClock } from "../../runtime/studioReplayTarget";
+import { TakeReplay } from "../../runtime/takeReplay";
 import { addMarker, moveNote, type NotesEdit } from "./notesEdits";
 import { InstanceDetails, MixerStrip, NoteDetails, PlayheadValues, PropertyCards } from "./TakeInspector";
 import type { PropertyCard } from "./takePlaylists";
@@ -25,7 +27,7 @@ import "./take.css";
 
 /** A target that plays nothing (the stories have no audio runtime). */
 const silent: ReplayTarget = {
-  play: () => null, setGlobal() {}, busVolume() {}, snapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true,
+  play: () => null, setGlobal() {}, busVolume() {}, snapshot() {}, startSnapshot() {}, stopSnapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true,
 };
 
 function TimelineDemo(props: { start?: number; heatmap?: boolean }) {

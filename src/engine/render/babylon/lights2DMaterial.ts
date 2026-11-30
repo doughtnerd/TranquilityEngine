@@ -80,7 +80,7 @@ function vertexCode(wgsl: boolean): { [point: string]: string } {
 
 function fragmentCode(wgsl: boolean): { [point: string]: string } {
   const sampler = (n: string) => (wgsl ? `var ${n}Sampler: sampler;\nvar ${n}: texture_2d<f32>;` : `uniform sampler2D ${n};`);
-  const lod = (n: string, uv: string) => (wgsl ? `textureSampleLevel(${n}, ${n}Sampler, ${uv}, 0.0)` : `texture2D(${n}, ${uv})`);
+  const lod = (n: string, uv: string) => (wgsl ? `textureSampleLevel(${n}, ${n}Sampler, ${uv}, 0.0)` : `textureLod(${n}, ${uv}, 0.0)`);
   const tex = (n: string, uv: string) => (wgsl ? `textureSample(${n}, ${n}Sampler, ${uv})` : `texture2D(${n}, ${uv})`);
   const u = (n: string) => (wgsl ? `uniforms.${n}` : n);
   const v = (t: string) => (wgsl ? t.replace(/^vec(\d)$/, "vec$1f") : t);

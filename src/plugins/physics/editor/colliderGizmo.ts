@@ -19,7 +19,7 @@
 import type { ReadonlySignal } from "@preact/signals";
 import { GameObject, type Engine } from "../../../engine";
 import { Collider, Collider2D } from "../runtime";
-import { type EditorOverlay, viewport } from "../../../engine/editor";
+import { componentAt, type EditorOverlay, viewport } from "../../../engine/editor";
 import { frame2DOf, frameToLocal, upright2D, type Frame2D } from "../../../engine/core/frame2d";
 import { COLLIDER_SHAPES, colliderShapeFor, colliderShapeOf, type AnyColliderShape2D, type AnyColliderShape3D, type EditableColliderType, type FieldPatch, type V2 } from "./colliderShapes";
 import { type ComponentEditMode, type ComponentWireframeContribution, type ViewportDrag, type ViewportPointer, type ViewportToolContext, type ViewportToolContribution, editor, type OpenScene, shapeKit3d, theme, viewportColors } from "../../../editor/sdk";
@@ -61,7 +61,7 @@ function editedCollider(): Edited | null {
   const node = editor.scene.selection.node();
   if (!editing || !node?.transform || editor.scene.selection.active !== editing.key) return null;
   const shape = colliderShapeFor(editing.type);
-  const collider = shape && node.getBehaviors(shape.cls)[editing.index];
+  const collider = shape && componentAt(node, shape.cls, editing.index);
   const fields = collider && shape.read(collider);
   if (!shape || !fields) return null;
   return shape.dimension === "2d" ? { node, editing, dimension: "2d", shape, fields } : { node, editing, dimension: "3d", shape, fields };

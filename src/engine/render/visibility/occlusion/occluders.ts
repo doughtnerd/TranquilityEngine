@@ -17,6 +17,7 @@
 import { Assets } from "../../../scene/Assets";
 import { parseMaterial } from "../../../scene/material";
 import type { ModelMesh } from "../../../scene/models";
+import { maxScale } from "../bounds";
 import { edgeNeighbors, NO_NEIGHBOR } from "./neighbors";
 
 /** Most triangles a mesh occludes with itself, without an import-time stand-in (ADR 0543 §3). */
@@ -123,8 +124,3 @@ export function worldOccluder(geometries: readonly OccluderGeometry[], m: ArrayL
   return { triangles, errors, neighbors, count };
 }
 
-/** The largest axis scale of the matrix at `m[o]`. */
-function maxScale(m: ArrayLike<number>, o: number): number {
-  const sx = Math.hypot(m[o], m[o + 1], m[o + 2]), sy = Math.hypot(m[o + 4], m[o + 5], m[o + 6]), sz = Math.hypot(m[o + 8], m[o + 9], m[o + 10]);
-  return Math.max(sx, sy, sz);
-}

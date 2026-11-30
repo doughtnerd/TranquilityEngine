@@ -38,8 +38,9 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import { SHADOW_MAP_SIZE } from "../../core/graphics";
 import type { World } from "../../core/World";
 import { Assets } from "../../scene/Assets";
-import { Environment, Light } from "../components";
+import { Light } from "../components";
 import { worldSun } from "../sunLight";
+import { worldEnvironment } from "../worldSky";
 import { Graphics } from "../Graphics";
 import type { ShadowRequest } from "./frameGraph";
 
@@ -92,6 +93,7 @@ const tmpBack = new Vector3();
 import { createStudioTexture } from "./studioCube";
 import { cubemapReady, loadCubemap } from "./sky/cubemaps";
 import { normalizeAssetPath } from "../../scene/assetPath";
+import { onceWarner } from "../../core/onceWarnings";
 
 interface LightEntry {
   light: BabylonLight;
@@ -247,7 +249,7 @@ export class BabylonLighting implements LightingContributions {
   private studioShared = false;
   private skybox: Mesh | null = null;
   private skyMaterial: PBRMaterial | null = null;
-  private readonly warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   /** Whether the last sync asked for cascaded shadows (the lighting diagnostics). */
   private cascading = false;
   /** How many lights the last sync gave cascades (ADR 0110; the lighting diagnostics). */
@@ -587,7 +589,7 @@ export class BabylonLighting implements LightingContributions {
    * default rig's intensity (`DEFAULT_RIG.studio`) and there's no sky. `far` is the view camera's far plane, which the sky box fits inside.
    */
   private syncEnvironment(world: World, far: number): void {
-    const env = world._componentsOfType(Environment).find((e) => e.isActiveAndEnabled) ?? null;
+    const env = worldEnvironment(world);
     let path = env ? normalizeAssetPath(env.map) : "";
     const procedural = environmentKind(path) === "sky";
     if (procedural) path = ""; // drawn and baked by the sky (ADR 0112); its bake is contributed (`skyEnvironment`)
@@ -768,11 +770,5 @@ export class BabylonLighting implements LightingContributions {
     this.skyMaterial = null;
     this.requests = [];
     this.pending.sun = this.pending.skyEnvironment = this.resolved.sun = this.resolved.skyEnvironment = null;
-  }
-
-  private warnOnce(key: string, message: string): void {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    console.warn(`[myco] ${message}`);
   }
 }

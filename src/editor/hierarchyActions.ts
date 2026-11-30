@@ -10,10 +10,39 @@ import { kindAssetCreator, type NodeKind } from "./nodeKinds";
 import { copyNodes, cutNodes, nodeClipboardFromText, nodeClipboardPayload, whyNotCopyable, type NodeClipboard } from "./nodeClipboard";
 import { insertNodes, whyNotInsert, type InsertPlace } from "./nodeInsertion";
 import { openScene, sceneCamera, selectedKeys, selection, status, viewMode } from "./state";
-import { editableNow } from "./editGate";
+import { editableNow, whyNotEdit } from "./editGate";
 import { select } from "./inspectorTarget";
 import { selectedUIViewRef } from "./uiViews";
-import { duplicateUIViewElement } from "./uiViewEdits";
+import { duplicateUIViewElement, whyNotEditViewElement } from "./uiViewEdits";
+import { whyNotDeleteSelected } from "./deleteSelection";
+
+/** A command on the selected nodes, as the shortcuts, the Edit menu and the Hierarchy's menu offer it. */
+export type NodeCommandId = "cut" | "copy" | "paste" | "paste-child" | "duplicate" | "delete";
+
+/**
+ * Why the node command `id` can't act now, or null: the rule the command itself applies (the edit gate, then what it
+ * refuses), so the menus offering it say what running it would. Paste goes relative to the row `at` (the active
+ * selected node by default; null: the end of the scene). Duplicate and Delete act on a selected UI view element when
+ * there is one (ADR 0423 wave C), by its rule.
+ */
+export function whyNotNodeCommand(id: NodeCommandId, at: string | null = selection.value): string | null {
+  const scene = openScene.value;
+  const viewEl = selectedUIViewRef();
+  switch (id) {
+    case "copy":
+      return scene ? whyNotCopyable(scene.doc, selectedKeys.value) : "open a scene first";
+    case "cut":
+      return whyNotEdit({ kind: "scene" }, "cut nodes") ?? whyNotCopyable(scene!.doc, selectedKeys.value);
+    case "paste":
+    case "paste-child":
+      return whyNotPasteAt(at, id === "paste-child");
+    case "duplicate":
+      if (viewEl) return whyNotEditViewElement(scene, viewEl);
+      return whyNotEdit({ kind: "scene" }, "duplicate nodes") ?? whyNotCopyable(scene!.doc, selectedKeys.value);
+    case "delete":
+      return whyNotDeleteSelected();
+  }
+}
 
 /** The copied nodes, or null. */
 export const nodeClipboard = signal<NodeClipboard | null>(null);

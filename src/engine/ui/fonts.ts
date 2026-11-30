@@ -20,6 +20,7 @@
 import { Locale, localeFonts } from "../localisation/Locale";
 import { registerLanguageParticipant } from "../localisation/runtime/participants";
 import { Assets, normalizeAssetPath } from "../scene/Assets";
+import { onceWarner } from "../core/onceWarnings";
 
 /** The bundled font's CSS family name. */
 export const BUNDLED_FONT_FAMILY = "Inter";
@@ -30,7 +31,6 @@ export const FONT_FILE = /\.(ttf|otf|woff2?)$/i;
 
 let epoch = 0;
 const listeners = new Set<() => void>();
-const warned = new Set<string>();
 
 /** Increases each time a font finishes loading (text measured before it is stale). */
 export function fontEpoch(): number {
@@ -60,11 +60,7 @@ function fontSet(): FontFaceSet | null {
   return document.fonts;
 }
 
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[myco] ${message}`);
-}
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 let bundled: Promise<void> | null = null;
 
@@ -94,9 +90,20 @@ interface ProjectFont {
 
 const projectFonts = new Map<string, ProjectFont>();
 
-/** A CSS identifier for a font file's path (unquoted, so it's safe in a canvas font string). */
+/** Each generated family's font file path: one family per file. */
+const familyPaths = new Map<string, string>();
+
+/**
+ * A CSS identifier for a font file's path (unquoted, so it's safe in a canvas font string). ADR 0585: paths that read
+ * alike (`a/b.ttf` and `a-b.ttf`, or names in other scripts) get a numbered family each, never one shared family whose
+ * faces the browser would choose between.
+ */
 function familyFor(path: string): string {
-  return `myco-font-${path.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  const base = `myco-font-${path.replace(/[^A-Za-z0-9_-]/g, "-")}`;
+  let family = base;
+  for (let n = 2; familyPaths.has(family) && familyPaths.get(family) !== path; n++) family = `${base}-${n}`;
+  familyPaths.set(family, path);
+  return family;
 }
 
 /** The font entry of a file path (loading it on first use), or null when the path isn't a font file (warned once). */

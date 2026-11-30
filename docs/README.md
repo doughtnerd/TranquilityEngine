@@ -56,7 +56,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0029](decisions/0029-component-order-overrides.md) | Prefab overrides can reorder a node's components | Accepted |
 | [0030](decisions/0030-in-editor-scripting.md) | Write and run project scripts inside the editor | Accepted, amended by 0308 (Code panel tabs and unsaved text have one owner) |
 | [0031](decisions/0031-samples-ship-beside-the-engine.md) | Samples are projects that ship beside the engine, not inside it | Accepted |
-| [0032](decisions/0032-worlds-systems-and-bootstraps.md) | The Engine runs several isolated Worlds, each with its own systems and clock | Accepted; partly superseded by 0034 (the current World outside frames, rendering and input ownership), amended by 0062 and 0548 (pause menus use Time.timeScale) |
+| [0032](decisions/0032-worlds-systems-and-bootstraps.md) | The Engine runs several isolated Worlds, each with its own systems and clock | Accepted; partly superseded by 0034 (the current World outside frames, rendering and input ownership), amended by 0062 and 0590 (pause menus use Time.timeScale) |
 | [0033](decisions/0033-server-authoritative-netcode.md) | Server-authoritative netcode between client and server Worlds | Accepted, amended by 0062 (links apply whenever both Worlds exist), 0333 (client-to-server WebRTC rides the WebSocket transport, signalled over its socket), 0338 (input streams carry a local player index) |
 | [0034](decisions/0034-current-world-view-and-async.md) | Between frames the default World is current; the view passes between Worlds | Accepted |
 | [0035](decisions/0035-ws-for-the-node-websocket-server.md) | The Node WebSocket server uses the `ws` package | Accepted |
@@ -460,7 +460,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0475](decisions/0475-one-fnv-1a-hash.md) | One FNV-1a hash | Accepted |
 | [0476](decisions/0476-one-snap-to-step-rule.md) | One snap-to-step rule | Accepted |
 | [0477](decisions/0477-one-tile-animation-frame-rule.md) | One tile animation frame rule | Accepted |
-| [0478](decisions/0478-every-asset-format-header-goes-through-checkformat.md) | Every asset format header goes through checkFormat | Accepted |
+| [0478](decisions/0478-every-asset-format-header-goes-through-checkformat.md) | Every asset format header goes through checkFormat | Accepted, amended by 0587 |
 | [0479](decisions/0479-one-list-of-audio-file-extensions.md) | One list of audio file extensions | Accepted |
 | [0480](decisions/0480-one-mime-table.md) | One MIME table | Accepted |
 | [0481](decisions/0481-one-db-text-rule.md) | One dB text rule | Accepted |
@@ -529,8 +529,41 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0544](decisions/0544-auto-instanced-meshes-draw-through-per-pass-thin-buffers-while-levels-are-applied.md) | Auto-instanced meshes draw through per-pass thin buffers while levels are applied | Accepted |
 | [0545](decisions/0545-the-engine-owns-an-ecs-driven-render-scene-and-babylon-becomes-the-gpu-layer.md) | The engine owns an ECS-driven render scene, and Babylon becomes the GPU layer it draws through (direction, in stages) | Accepted |
 | [0546](decisions/0546-engine-meshes-and-native-cores-share-one-triangle-winding.md) | Engine meshes and native cores share one triangle winding (`scene/winding.ts`) | Accepted |
-| [0547](decisions/0547-scene-loads-report-progress-through-readiness-and-play-records-what-the-warm-up-missed.md) | Scene loads report progress to readiness (`whenReady`), a match World loads behind the menu, and play records what the warm-up missed in `<scene>.warm.json` | Accepted |
-| [0548](decisions/0548-worlds-have-one-lifecycle-held-activating-playing-paused-unloading.md) | Worlds have one lifecycle (`held`, `activating`, `playing`, `paused`, `unloading`, `destroyed`), separate from loading and presentation; non-stepping Worlds keep their network alive and gate their audio | Accepted |
+| [0547](decisions/0547-the-occlusion-budget-takes-a-clock-port-and-refusable-fields-read-through-takevalue.md) | The occlusion budget takes a clock port, and refusable text and number fields read through takeValue/takeNumber | Accepted |
+| [0548](decisions/0548-the-engines-editor-surface-is-one-interface-over-focused-parts.md) | The engine's editor surface is one interface over focused parts | Accepted |
+| [0549](decisions/0549-the-graph-runtime-and-input-evaluator-are-composed-from-focused-parts.md) | The graph runtime and the input evaluator are composed from focused parts | Accepted |
+| [0550](decisions/0550-the-assets-hierarchy-and-menu-bar-views-render-and-their-rules-live-in-app-modules.md) | The Assets, Hierarchy and menu bar views render, and their rules live in app modules | Accepted |
+| [0551](decisions/0551-components-are-numbered-by-exact-type-in-one-place.md) | Components are numbered by exact type in one place | Accepted |
+| [0552](decisions/0552-sky-turn-and-prefab-framing-get-one-owner-and-three-studio-views-separate-their-models.md) | The sky's turn and the scene view's framing get one owner each, and three Studio views separate their models | Accepted |
+| [0553](decisions/0553-the-visibility-stage-is-membership-selection-and-an-occlusion-pass-and-views-expire.md) | The visibility stage is membership, selection and an occlusion pass, and views expire | Accepted |
+| [0554](decisions/0554-every-studio-file-move-rename-and-delete-asks-the-editors-lock.md) | Every Studio file move, rename and delete asks the editor's lock | Accepted |
+| [0555](decisions/0555-copied-world-name-warning-and-vector-rules-get-one-owner-each.md) | Copied World, name, warning and vector rules get one owner each | Accepted |
+| [0556](decisions/0556-the-camera-mesh-renderer-and-tilemap-runtime-are-composed-from-focused-parts.md) | The Camera, MeshRenderer and Tilemap runtime are composed from focused parts | Accepted |
+| [0557](decisions/0557-the-profiler-and-spatial-screens-list-their-panels-and-one-track-of-the-sequence-is-its-own-view.md) | The Profiler and Spatial screens list their panels, and one track of the Sequence is its own view | Accepted |
+| [0558](decisions/0558-a-camera-drawing-into-a-render-texture-works-on-the-textures-pixels.md) | A camera drawing into a render texture works on the texture's pixels, and the Camera owns the aspect it draws at | Accepted |
+| [0559](decisions/0559-component-names-warn-once-and-texture-sizes-get-one-owner-and-camera-wireframes-draw-at-the-cameras-aspect.md) | Component names, warn-once and authored texture sizes get one owner each, and the camera wireframe draws at the camera's aspect | Accepted |
+| [0560](decisions/0560-core-maths-and-the-zone-manager-are-composed-from-focused-parts.md) | Core maths and the zone manager are composed from focused parts | Accepted |
+| [0561](decisions/0561-the-babylon-ui-controls-and-the-audio-script-facade-are-composed-from-focused-parts.md) | The Babylon UI controls and the audio script facade are composed from focused parts | Accepted |
+| [0562](decisions/0562-the-playlist-panel-mixer-index-and-editor-session-hand-their-jobs-to-focused-app-modules.md) | The Playlist panel, the Mixer index and the editor session hand their jobs to focused app modules | Accepted |
+| [0563](decisions/0563-studio-replay-plays-each-snapshot-request-and-studio-readers-see-unsaved-sample-edits.md) | Take replay plays each snapshot request as recorded, and Studio readers see unsaved sample edits | Accepted |
+| [0565](decisions/0565-array-quaternion-maths-and-the-take-snapshot-kinds-each-have-one-owner.md) | Array quaternion maths and the take's snapshot-start kinds each have one owner | Accepted |
+| [0566](decisions/0566-the-material-library-and-take-replay-are-composed-from-focused-parts.md) | The material library and take replay are composed from focused parts | Accepted |
+| [0567](decisions/0567-the-mixer-hands-its-op-pipeline-and-snapshot-segments-to-focused-parts-and-editor-readers-follow-the-owners.md) | The mixer hands its op pipeline and snapshot segments to focused parts, and editor readers follow the owners | Accepted |
+| [0568](decisions/0568-the-pirates-huds-frame-time-tripwire-counts-work-headless.md) | The Pirates HUD's frame-time tripwire counts work headless; the e2e check becomes a coarse smoke | Accepted |
+| [0570](decisions/0570-export-checks-desktop-build-settings-first-and-the-server-and-project-code-edges-are-fixed.md) | The export checks a desktop package's build settings first, through one rule; the server and project code edges are fixed | Accepted |
+| [0571](decisions/0571-contact-pairs-are-kept-per-collider-component-so-enter-and-exit-pair-up.md) | Contact pairs are kept per collider Component, so Enter and Exit pair up | Accepted |
+| [0573](decisions/0573-a-clip-cut-from-a-take-keeps-each-curve-segment-in-shape.md) | A clip cut from a take keeps each curve segment in shape | Accepted |
+| [0574](decisions/0574-scene-swaps-sidecar-keys-keyword-defines-and-prefab-cycles-fail-safe.md) | Scene swaps, sidecar keys, keyword defines and prefab cycles fail safe | Accepted |
+| [0577](decisions/0577-saves-mark-the-state-they-wrote-and-file-moves-hold-document-writes.md) | Saves mark the state they wrote, and file moves hold asset document writes | Accepted |
+| [0579](decisions/0579-animation-editor-edits-keep-spans-whole-and-refused-import-fields-put-back.md) | Animation editor edits keep spans whole, count condition terms as the parse does, and refused import fields go back | Accepted |
+| [0582](decisions/0582-engine-systems-that-throw-are-contained-and-quantized-non-finite-values-travel-as-0.md) | Engine systems that throw are contained, and quantized non-finite values travel as 0 | Accepted |
+| [0584](decisions/0584-editor-number-text-has-one-reading-and-settings-show-values-as-written.md) | Editor number text has one reading, and settings show values as written | Accepted |
+| [0585](decisions/0585-ui-css-readers-share-css-lexical-rules-and-line-breaks-follow-uax14-controls.md) | UI CSS readers share CSS's lexical rules, and line breaks follow UAX #14's controls | Accepted |
+| [0586](decisions/0586-story-tests-compile-game-ui-and-show-no-error-overlay.md) | Story tests compile game UI components and show no Vite error overlay | Accepted |
+| [0587](decisions/0587-core-helpers-and-platform-storage-review-fixes.md) | A newer format version is refused under every header policy, and core helpers and storage fix review bugs | Accepted |
+| [0588](decisions/0588-a-voice-setvolume-and-setpitch-and-a-playlist-fade-read-one-argument-rule.md) | A voice's setVolume and setPitch, and a playlist handle's fade, read one argument rule | Accepted |
+| [0589](decisions/0589-scene-loads-report-progress-through-readiness-and-play-records-what-the-warm-up-missed.md) | Scene loads report progress to readiness (`whenReady`), a match World loads behind the menu, and play records what the warm-up missed in `<scene>.warm.json` | Accepted |
+| [0590](decisions/0590-worlds-have-one-lifecycle-held-activating-playing-paused-unloading.md) | Worlds have one lifecycle (`held`, `activating`, `playing`, `paused`, `unloading`, `destroyed`), separate from loading and presentation; non-stepping Worlds keep their network alive and gate their audio | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

@@ -11,6 +11,7 @@ import { isKnownTag, PSEUDO, PSEUDO_ELEMENTS, selectorSpecificity, UI_TAGS, type
 import { parseMediaQueryList } from "./mediaQuery";
 import { parseCompoundText } from "./selectorQuery";
 import { problemAt } from "./sourceText";
+import { stripCssComments, unescapeCss } from "./cssTokens";
 import type { Combinator, Declaration, ParseStylesheet, Selector, SimpleSelector, SourceProblem, StyleRule, UIAttributeSelector, UIKeyframe, UIKeyframes, UIMediaQuery, UINthSelector, UIPseudo, UIPseudoElement } from "./types";
 
 export * from "./cascade";
@@ -49,7 +50,7 @@ export const parseStylesheet: ParseStylesheet = (source, file, firstOrder = 0) =
         }
         if (name === "media") {
           // ADR 0422 wave 5: `@media` on the canvas; its rules carry the query lists they're in.
-          const prelude = node.prelude?.loc ? source.slice(node.prelude.loc.start.offset, node.prelude.loc.end.offset) : "";
+          const prelude = node.prelude?.loc ? stripCssComments(source.slice(node.prelude.loc.start.offset, node.prelude.loc.end.offset)) : "";
           let list: UIMediaQuery[];
           try {
             list = parseMediaQueryList(prelude, true);
@@ -121,12 +122,21 @@ function parseKeyframes(node: CssNode, source: string, report: (start: number, e
       }
       const decl = d as CssDeclaration;
       if (decl.important) report(ds, de, `!important is ignored inside @keyframes.`);
-      const value = decl.value.type === "Raw" ? decl.value.value : source.slice(decl.value.loc?.start.offset ?? ds, decl.value.loc?.end.offset ?? de);
-      declarations.push({ property: decl.property, value: value.replace(/\s*!\s*important\s*$/i, "").trim(), span: { start: ds, end: de } });
+      declarations.push(declarationOf(decl, source, ds, de));
     }
     frames.push({ offsets, declarations, span: { start: cs, end: ce } });
   }
   return { name, frames, span: { start, end } };
+}
+
+/**
+ * A declaration as rule data: its property in lowercase (CSS property names are case-insensitive; a custom property's
+ * name is kept as written), its value with comments and `!important` taken out (ADR 0585).
+ */
+function declarationOf(decl: CssDeclaration, source: string, ds: number, de: number): Declaration {
+  const raw = decl.value.type === "Raw" ? decl.value.value : source.slice(decl.value.loc?.start.offset ?? ds, decl.value.loc?.end.offset ?? de);
+  const property = decl.property.startsWith("--") ? decl.property : decl.property.toLowerCase();
+  return { property, value: stripCssComments(raw).replace(/\s*!\s*important\s*$/i, "").trim(), span: { start: ds, end: de } };
 }
 
 function parseRule(node: CssRule, source: string, report: (start: number, end: number, message: string) => void): Omit<StyleRule, "order"> | null {
@@ -154,8 +164,7 @@ function parseRule(node: CssRule, source: string, report: (start: number, end: n
     }
     const decl = d as CssDeclaration;
     if (decl.important) report(ds, de, `!important isn't supported in UI stylesheets; "${decl.property}" is applied without it.`);
-    const value = decl.value.type === "Raw" ? decl.value.value : source.slice(decl.value.loc?.start.offset ?? ds, decl.value.loc?.end.offset ?? de);
-    declarations.push({ property: decl.property, value: value.replace(/\s*!\s*important\s*$/i, "").trim(), span: { start: ds, end: de } });
+    declarations.push(declarationOf(decl, source, ds, de));
   }
   if (selectors.length === 0) return null;
   return { selectors, declarations, selectorText, span: { start, end } };
@@ -243,19 +252,22 @@ function parseSelector(sel: CssSelector, source: string, report: Report, nested 
       break;
     }
     switch (n.type) {
-      case "TypeSelector":
-        if (n.name === "*") compound();
-        else if (isKnownTag(n.name)) compound().tag = n.name;
+      case "TypeSelector": {
+        // ADR 0585: css-tree keeps names as written; their escapes (`.a\:b`, `#\31 `) are undone here.
+        const tag = unescapeCss(n.name);
+        if (tag === "*") compound();
+        else if (isKnownTag(tag)) compound().tag = tag;
         else {
-          report(s, e, `Unknown element "${n.name}" in a selector. Elements are ${[...UI_TAGS].join(", ")}, or the HTML tags Svelte components write them as (div, span, button…).`);
+          report(s, e, `Unknown element "${tag}" in a selector. Elements are ${[...UI_TAGS].join(", ")}, or the HTML tags Svelte components write them as (div, span, button…).`);
           ok = false;
         }
         break;
+      }
       case "ClassSelector":
-        compound().classes.push(n.name);
+        compound().classes.push(unescapeCss(n.name));
         break;
       case "IdSelector":
-        compound().id = n.name;
+        compound().id = unescapeCss(n.name);
         break;
       case "AttributeSelector":
         readText(s, e);

@@ -10,7 +10,7 @@
 // Pure; no DOM.
 import type { CurveKey } from "../../../../engine/core/curve";
 import { CURVE_TRACK_WIDTH, type CurveTrackKind, type QuatKey, type Track, type TrackKind } from "../../../../engine/animation/tracks";
-import type { CurveEditKey as Key } from "../../../../editor/sdk";
+import { componentShortName, type CurveEditKey as Key } from "../../../../editor/sdk";
 
 /** Which keys of a track a row holds. */
 export type Channel =
@@ -53,7 +53,6 @@ const PART_LABEL = { translation: "Position", rotation: "Rotation", scale: "Scal
 const KEYED_LABEL: Partial<Record<TrackKind, string>> = { event: "Events", audio: "Audio", activation: "Active", subclip: "Subclips", control: "Control", marker: "Markers", quat: "", discrete: "" };
 
 const isCurveKind = (k: TrackKind): k is CurveTrackKind => k in CURVE_TRACK_WIDTH;
-const title = (type: string) => type.replace(/^[^.]*\./, "");
 const fmt = (t: number) => `${t.toFixed(2)} s`;
 
 /** A leaf row's id: its track and channel. */
@@ -217,7 +216,7 @@ export function trackRows(tracks: readonly Track[], options: RowsOptions = {}): 
     const byComponent = new Map<string, number[]>();
     for (const i of list) {
       const t = tracks[i]!;
-      const key = isCurveKind(t.kind) || t.kind === "quat" || t.kind === "discrete" ? (t.kind === "morph" ? "Morph targets" : title((t as { target: { component: string } }).target.component)) : "";
+      const key = isCurveKind(t.kind) || t.kind === "quat" || t.kind === "discrete" ? (t.kind === "morph" ? "Morph targets" : componentShortName((t as { target: { component: string } }).target.component)) : "";
       byComponent.set(key, [...(byComponent.get(key) ?? []), i]);
     }
     for (const [component, members] of byComponent) {

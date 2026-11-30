@@ -1,40 +1,15 @@
-// The editor's menu bar (File, Edit, Create, Window, Help). The items are data (menuBar.ts); this
-// reads the live state into them and draws them with the `.context-menu` look.
+// The editor's menu bar (File, Edit, Create, Window, Layouts, Help). The items are data (menuBar.ts) read from the
+// editor's live state (menuBarLive.ts, ADR 0550); this draws them with the `.context-menu` look and owns the focus and
+// keys of a menu bar.
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
-import { isTauri } from "../../engine/platform/FileSystem";
-import { activeHistory, redo, undo } from "../activeHistory";
-import { panelTarget, runAsset, whyNotAsset, type AssetCommandId } from "../assetActions";
-import { deleteSelected } from "../deleteSelection";
-import { copySelection, cutSelection, duplicateSelection, nodeClipboard, pasteClipboard, whyNotPasteHere } from "../hierarchyActions";
-import { isInnerKey } from "../nodeKey";
-import { layout, requestAddPanel, showPanel } from "../layout/store";
-import { typeOf, type PanelId } from "../layout/model";
-import { registeredPanels } from "../layout/registeredPanels";
-import { activeLayoutFile, applyDefaultLayout, applySavedLayout, layoutModified, savedLayouts, saveLayout, whyNoSave } from "../layout/savedStore";
-import { manageLayoutsOpen, saveLayoutAsOpen } from "../layout/layoutDialogs";
-import { scopeLabel, scopesOf } from "../layout/saved";
-import { buildMenus, DOCS_URL, type AssetClipboardReasons, type Menu, type MenuActions, type MenuState } from "../menuBar";
+import { liveMenus, type MenuBarHost } from "../menuBarLive";
 import type { MenuEntry } from "../menuEntry";
-import { logOpen, unseenErrors } from "../messages";
-import { createAsset } from "../assetKindHost";
-import { canOpenFolders } from "../projectFs";
-import { recentProjects } from "../recentProjects";
-import { openProject } from "../editorOpening";
-import { closeProject, reloadScripts, save } from "../session";
-import { openAudioStudioOnProject } from "../studioLaunch";
-import { isEditable } from "../shortcuts";
-import { currentProject, docVersion, openScene, selectedKeys, selectedUIElement } from "../state";
-import { whyNotEdit } from "../editGate";
-import { aboutOpen } from "./AboutDialog";
-import { exportOpen, openInputDialog, settingsOpen } from "../dialogState";
-import { createMenuItems } from "./HierarchyMenu";
+import { isEditable } from "../editable";
 import { openNewProjectDialog } from "./NewProjectDialog";
 import { usePopover } from "../widgets/popover";
 import "../widgets/contextMenu.css";
 import "./menubar.css";
-
-const RECENT_IN_MENU = 5;
 
 /** Whether a menu is open, so other Escape handlers (the message log) leave Escape to it. */
 export const menuOpen = signal(false);
@@ -59,145 +34,14 @@ function restoreFocus(): boolean {
   return true;
 }
 
-/** The focus is in the Assets panel, whose own keys copy, paste and delete files. */
-const inAssets = () => !!(document.activeElement as Element | null)?.closest?.(".asset-browser");
-
 /**
- * Run a clipboard command where its shortcut would go: in the Assets panel, the Assets command on
- * the last-used panel's selection (ADR 0241), otherwise on the Hierarchy's nodes.
+ * The live menus' view side: the New Project dialog, and whether the Assets panel had the focus the menu was opened
+ * from (`returnTo` while a menu is open; once an item runs the focus is back there).
  */
-function clipboardAction(command: AssetCommandId, nodes: () => void): () => void {
-  return () => {
-    const target = inAssets() ? panelTarget() : null;
-    if (target) void runAsset(command, target);
-    else nodes();
-  };
-}
-
-/** Why Edit's clipboard items can't act on the Assets panel's selection (the panel's own rules). */
-function assetReasons(): AssetClipboardReasons | null {
-  const target = panelTarget();
-  if (!target) return null;
-  return {
-    cut: whyNotAsset("cut", target),
-    copy: whyNotAsset("copy", target),
-    paste: whyNotAsset("paste", target),
-    duplicate: whyNotAsset("duplicate", target),
-    delete: whyNotAsset("delete", target),
-  };
-}
-
-async function openDocs(): Promise<void> {
-  if (isTauri()) {
-    try {
-      const opener = await import("@tauri-apps/plugin-opener");
-      await opener.openUrl(DOCS_URL);
-      return;
-    } catch (err) {
-      console.error(err);
-    }
-  }
-  window.open(DOCS_URL, "_blank", "noopener");
-}
-
-async function exit(): Promise<void> {
-  const { getCurrentWindow } = await import("@tauri-apps/api/window");
-  await getCurrentWindow().close(); // the close guard asks about unsaved changes
-}
-
-const ACTIONS: MenuActions = {
+const HOST: MenuBarHost = {
   newProject: openNewProjectDialog,
-  openProject: () => void openProject({ kind: "pick-folder" }),
-  openRecent: (id) => {
-    const entry = recentProjects().list().find((e) => e.id === id);
-    if (entry) void openProject({ kind: "recent", entry });
-  },
-  save: () => void save(),
-  newScene: () => void createAsset("scene"),
-  reloadScripts: () => void reloadScripts(),
-  exportBuild: () => (exportOpen.value = true),
-  openInput: () => openInputDialog(),
-  showPanel,
-  addPanel: () => requestAddPanel(),
-  resetLayout: applyDefaultLayout,
-  openAudioStudio: () => void openAudioStudioOnProject(),
-  applyLayout: (file) => (file === null ? applyDefaultLayout() : void applySavedLayout(file)),
-  saveLayout: () => void saveLayout(),
-  saveLayoutAs: () => (saveLayoutAsOpen.value = true),
-  manageLayouts: () => (manageLayoutsOpen.value = true),
-  closeProject: () => void closeProject(),
-  exit: () => void exit(),
-  undo: () => void undo(),
-  redo: () => void redo(),
-  cut: clipboardAction("cut", () => void cutSelection()),
-  copy: clipboardAction("copy", () => void copySelection()),
-  paste: clipboardAction("paste", () => void pasteClipboard(false)),
-  duplicate: clipboardAction("duplicate", () => void duplicateSelection()),
-  remove: clipboardAction("delete", () => void deleteSelected()),
-  openSettings: () => (settingsOpen.value = true),
-  openDocs: () => void openDocs(),
-  openLog: () => {
-    logOpen.value = true;
-    unseenErrors.value = 0;
-  },
-  openAbout: () => (aboutOpen.value = true),
+  assetsFocused: () => !!(returnTo ?? (document.activeElement as Element | null))?.closest?.(".asset-browser"),
 };
-
-/** The panel types showing now: the active tab of each group, in docks that aren't collapsed. */
-function visiblePanels(): Set<PanelId> {
-  const visible = new Set<PanelId>();
-  const current = layout.value;
-  for (const dock of current.docks) if (!dock.collapsed) for (const g of dock.groups) visible.add(typeOf(current, g.active));
-  return visible;
-}
-
-/** The Hierarchy's "+" menu: the Create tree (ADR 0383), and Child of Selection under the selection. */
-function createEntries(): readonly MenuEntry[] {
-  const scene = openScene.value;
-  return scene ? createMenuItems(scene) : [];
-}
-
-/** The menus for the editor's state right now (reads signals, so the bar redraws when they change). */
-function liveMenus(): Menu[] {
-  docVersion.value; // the undo stack and dirty flag change without a new scene
-  recentProjects().version.value;
-  nodeClipboard.value;
-  const project = currentProject.value;
-  const scene = openScene.value;
-  const stack = scene?.stack;
-  const history = activeHistory.value?.history;
-  const folders = canOpenFolders();
-  const state: MenuState = {
-    project: project ? { name: project.name, canSave: project.canSave, hasRoot: project.root != null } : null,
-    scene: scene && stack ? { path: scene.path, dirty: stack.dirty } : null,
-    history: history ? { undoLabel: history.undoLabel ?? null, redoLabel: history.redoLabel ?? null, canUndo: history.canUndo, canRedo: history.canRedo } : null,
-    sceneEditBlocked: whyNotEdit({ kind: "scene" }),
-    canOpenFolders: folders,
-    isDesktop: isTauri(),
-    recent: folders
-      ? recentProjects()
-          .list()
-          .filter((e) => e.path !== project?.root)
-          .slice(0, RECENT_IN_MENU)
-          .map((e) => ({ id: e.id, name: e.name, path: e.path }))
-      : [],
-    panels: registeredPanels(),
-    visiblePanels: visiblePanels(),
-
-    pasteBlocked: nodeClipboard.value ? whyNotPasteHere() : "nothing copied",
-    selectionInPrefab: selectedKeys.value.some(isInnerKey),
-    hasSelection: selectedKeys.value.length > 0 || selectedUIElement.value !== null,
-    assets: returnTo?.closest(".asset-browser") ? assetReasons() : null,
-    createItems: createEntries(),
-    layouts: {
-      saved: savedLayouts.value.map((l) => ({ file: l.file, name: l.name, scope: scopeLabel(scopesOf(l)) })),
-      active: activeLayoutFile.value !== null && savedLayouts.value.some((l) => l.file === activeLayoutFile.value) ? activeLayoutFile.value : null,
-      modified: layoutModified.value,
-      saveBlocked: whyNoSave(),
-    },
-  };
-  return buildMenus(state, ACTIONS);
-}
 
 /** The enabled item buttons directly inside a menu element. */
 const itemButtons = (menu: HTMLElement): HTMLButtonElement[] => Array.from(menu.querySelectorAll<HTMLButtonElement>(":scope > .menubar-entry > button:not(:disabled)"));
@@ -312,7 +156,7 @@ function Popup({ items, anchor, side, focus, close, closeAll }: { items: readonl
 
 /** The menu titles and the drop-down of the open one. */
 export function MenuBar() {
-  const menus = liveMenus();
+  const menus = liveMenus(HOST);
   const root = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState<{ index: number; focus: Focus } | null>(null);
   const titles = () => Array.from(root.current?.querySelectorAll<HTMLButtonElement>(":scope > .menubar-slot > .menubar-title") ?? []);

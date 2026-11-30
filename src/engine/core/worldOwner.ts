@@ -25,7 +25,7 @@ export interface WorldViewState {
   readonly mainView: boolean;
   /** It draws to a surface of its own besides the main view: an editor tile (`Engine._attachView`), or a hidden one (`hiddenView`). */
   readonly extraView: boolean;
-  /** It draws to a hidden surface, loading behind the screen (`_prepareView`, ADR 0547): drawn each frame, never shown, not heard. */
+  /** It draws to a hidden surface, loading behind the screen (`_prepareView`, ADR 0589): drawn each frame, never shown, not heard. */
   readonly hiddenView: boolean;
   /**
    * It handed the main view to another World (`_handView`, a lobby's match World): its surface is
@@ -36,9 +36,9 @@ export interface WorldViewState {
   readonly takesInput: boolean;
   /** It doesn't run: the editor froze it, or its state is `paused`. */
   readonly paused: boolean;
-  /** The editor's debugger froze it (`Engine._freezeWorld`, ADR 0548). */
+  /** The editor's debugger froze it (`Engine._freezeWorld`, ADR 0590). */
   readonly frozen: boolean;
-  /** Its lifecycle state (ADR 0548). */
+  /** Its lifecycle state (ADR 0590). */
   readonly state: import("./worldLifecycle").WorldState;
 }
 
@@ -77,9 +77,17 @@ export interface WorldOwner {
   _viewStates(): readonly WorldViewState[];
   /** Give the main view and input to the World named `name`; returns a function that hands them back (ADR 0068). */
   _handView(name: string): () => void;
-  /** Give the World named `name` a hidden surface, drawn each frame, that a later `_handView` shows (ADR 0547). */
+  /** Give the World named `name` a hidden surface, drawn each frame, that a later `_handView` shows (ADR 0589). */
   _prepareView(name: string): void;
-  /** ADR 0548: real seconds the owner has stepped, every World's `Time.realtimeSinceStartup`; undefined: each World counts its own. */
+  /** ADR 0590: real seconds the owner has stepped, every World's `Time.realtimeSinceStartup`; undefined: each World counts its own. */
   readonly _realtime?: number;
 }
 
+
+/**
+ * Every live World of `owner`, in its order (ADR 0548, 0555): the one rule the editor's play-mode tools, the debug link's
+ * topics and take sources read an Engine's Worlds by, over the slice of the owner they all see (the Engine, `TakeEngine`).
+ */
+export function liveWorlds(owner: Pick<WorldOwner, "worlds" | "_world">): World[] {
+  return owner.worlds().flatMap((h) => owner._world(h.name) ?? []);
+}

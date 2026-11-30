@@ -932,7 +932,7 @@ class Compiler {
       };
       return { ev: cmp[op], t: "b" };
     }
-    // Integers.
+    // Integers. Division by zero is WGSL's (GLSL leaves it undefined): `x / 0` is `x`, `x % 0` is 0.
     if (a.t === "i" || a.t === "u") {
       const shift = op === "<<" || op === ">>";
       if (shift ? b.t !== "u" && b.t !== "i" : a.t !== b.t) this.fail(`${a.t} ${op} ${b.t}`);
@@ -943,8 +943,8 @@ class Compiler {
             "-": (f) => (A(f) - B(f)) >>> 0,
             "*": (f) => Math.imul(A(f), B(f)) >>> 0,
             "/": (f) => {
-              const d = B(f);
-              return d === 0 ? 0 : Math.floor(A(f) / d) >>> 0;
+              const n = A(f), d = B(f);
+              return d === 0 ? n : Math.floor(n / d) >>> 0;
             },
             "%": (f) => {
               const d = B(f);
@@ -960,7 +960,10 @@ class Compiler {
             "+": (f) => (A(f) + B(f)) | 0,
             "-": (f) => (A(f) - B(f)) | 0,
             "*": (f) => Math.imul(A(f), B(f)),
-            "/": (f) => (A(f) / B(f)) | 0,
+            "/": (f) => {
+              const n = A(f), d = B(f);
+              return d === 0 ? n : (n / d) | 0; // (-2^31 / -1) | 0 wraps to -2^31, as WGSL gives
+            },
             "%": (f) => A(f) % B(f) | 0,
             "&": (f) => A(f) & B(f),
             "|": (f) => A(f) | B(f),
@@ -986,8 +989,8 @@ class Compiler {
       "-": (x, y) => x - y,
       "*": (x, y) => x * y,
       "/": (x, y) => x / y,
-      "%": (x, y) => x % y,
     };
+    if (op === "%") this.fail(`${a.t} % ${b.t}: GLSL ES has no float %; write x - y * floor(x / y) (or trunc, for WGSL's %)`);
     const fn = scalarOps[op];
     if (!fn) this.fail(`${a.t} ${op} ${b.t}`);
     const t = wider([a.t, b.t]);

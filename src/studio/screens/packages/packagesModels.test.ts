@@ -100,6 +100,13 @@ describe("package edits", () => {
     expect(ok(removeInclude(project(), "Core", "audio/ui/**")).packages![0]!.include).toEqual(["playlists/ui/**"]);
   });
 
+  it("take an entry written from the root (a leading /) as the sound's own: removable, and not listed twice", () => {
+    const p = project({ packages: [{ name: "Boss", include: ["/audio/music/boss.wav"] }] });
+    expect(packageView(p, "Boss", FILES, deps)!.rows.map((r) => r.path)).toEqual(["audio/music/boss.wav"]);
+    expect(ok(removeFromPackage(p, "Boss", "audio/music/boss.wav")).packages![0]!.include).toEqual([]);
+    expect(addToPackage(p, "Boss", "audio/music/boss.wav")).toEqual({ refused: 'audio/music/boss.wav is already listed in "Boss"' });
+  });
+
   it("set preload, the platforms (all of them is none written) and the project's strict rule", () => {
     expect(ok(setPreload(project(), "Forest", true)).packages![1]!.preload).toBe(true);
     const all = ok(setShipsOn(project(), "Boss", "android", true));
@@ -241,6 +248,8 @@ describe("report", () => {
     const r = estimatedReport(studioPlan(source(project()), "web"), (p) => ({ bytes: sources[p]?.bytes ?? 0, frames: null, rate: null, channels: null }));
     // WAV sounds convert to Vorbis (unknown until read); the Ogg ships as it is.
     expect(r.unknown).toBe(5);
+    // A package still holds the sounds being measured.
+    expect(r.packages.map((p) => [p.name, p.sounds])).toEqual([["Core", 2], ["Forest", 1], ["Boss", 1]]);
   });
 
   it("takes a Convert now's report as exact", () => {
@@ -251,10 +260,17 @@ describe("report", () => {
       totals: { files: 1, sourceBytes: 100_000, shippedBytes: 8_200, memoryBytes: 4_000 },
       budgets: { warnings: [] }, problems: [],
     };
-    const r = exactReport(report, configOfDoc(project({ encoding: { budgets: { android: { memoryMB: 0.001 } } } })));
+    const audio = project({ encoding: { profiles: { UI: { codec: "adpcm" } }, rules: [{ path: "audio/ui/**", profile: "UI" }], budgets: { android: { memoryMB: 0.001 } } } });
+    const r = exactReport(report, studioPlan(source(audio), "android"));
     expect(r).toMatchObject({ exact: true, platform: "android", overMemory: true, totals: report.totals });
     expect(r.sounds[0]!.bytes).toBe(4_000);
-    expect(budgetBar(512 * 1024, 1)).toEqual({ share: 0.5, text: "512 KB of 1 MB", over: false });
+    // The profile in force comes from the plan: the export's report doesn't name it, and "built-in" would be wrong.
+    expect(r.sounds[0]!.profile).toBe("UI");
+    expect(budgetBar(512 * 1024, 1)).toEqual({ share: 0.5, text: "512 KB of 1 MB", percent: "50 % of the budget", over: false });
+    expect(budgetBar(3 * 1024 * 1024, 2)!.percent).toBe("150 % of the budget, over");
     expect(budgetBar(1, undefined)).toBeNull();
+    // A zero budget (the lowest `audio.json` takes): over with anything in it, in words that aren't "Infinity %".
+    expect(budgetBar(1, 0)).toMatchObject({ over: true, percent: "over a zero budget" });
+    expect(budgetBar(0, 0)).toMatchObject({ over: false, percent: "0 % of the budget" });
   });
 });

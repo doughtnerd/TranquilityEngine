@@ -254,7 +254,8 @@ function box(r: LenientReader, raw: unknown, where: string): SceneBox {
     bottom: r.num(raw.bottom, `${where}.bottom`, DEFAULT_BOX.bottom, -L.coordinate, L.coordinate),
     top: r.num(raw.top, `${where}.top`, DEFAULT_BOX.top, -L.coordinate, L.coordinate),
   };
-  if (b.bottom >= b.top - L.minHeight) {
+  // Repaired only when the top moves: a box exactly `minHeight` tall (a repaired one read back) reads clean.
+  if (b.bottom + L.minHeight > b.top) {
     const top = b.bottom + L.minHeight;
     r.problem(where, `bottom (${b.bottom}) must be at least ${L.minHeight} m below top (${b.top}); using top ${top}.`);
     b.top = top;

@@ -8,7 +8,9 @@
 import type { Vec3Like } from "../../../../engine/core/math";
 import type { GridPoint, GridSpec, MusicEvent, MusicHandle, MusicKind, MusicPositionAt, MusicSeekResult } from "../../../../engine/core/musicEvents";
 import type { AudioMarkerEvent, AudioMarkerType, AudioPanner, AudioPlaylistHandle, AudioReason } from "../backend";
+import { warnOnce } from "../core/handle";
 import { getCalibration } from "../music/calibration";
+import { fadeDuration, fadeGain } from "../voiceArgs";
 import { audioTimeAt } from "../music/handle";
 import { STOP_FADE_SECONDS, type PlaylistInstance } from "./instance";
 import type { MusicalPosition } from "./musical";
@@ -66,7 +68,11 @@ class PlaylistHandle implements AudioPlaylistHandle {
   get panner(): AudioPanner | null { return this.instance.panner; }
   get occlusion(): number { return this.instance.occlusion; }
   stop(fadeSeconds?: number): void { this.instance.stop(fadeSeconds === undefined || !Number.isFinite(fadeSeconds) ? STOP_FADE_SECONDS : Math.max(0, fadeSeconds)); }
-  fade(to: number, seconds: number): void { this.instance.fade(Math.min(4, Math.max(0, to)), Math.max(0, seconds)); }
+  /** ADR 0588: the event handle's argument rules (`voiceArgs.ts`): a non-finite `to` is ignored, others clamped to 0..4, warned once. */
+  fade(to: number, seconds: number): void {
+    const gain = fadeGain(to, warnOnce);
+    if (gain !== null) this.instance.fade(gain, fadeDuration(seconds, warnOnce));
+  }
   setParameter(name: string, value: number | string): void { this.instance.setParameter(String(name), value); }
   getParameter(name: string): number | string | undefined { return this.instance.getParameter(String(name)); }
   release(): void { this.instance.release(); }

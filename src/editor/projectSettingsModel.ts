@@ -48,14 +48,32 @@ export function withSettings(text: string, draft: SettingsDraft, previous: Proje
 
 // --- reading values with defaults -----------------------------------------------------------------
 
-export const sortingLayersOf = (d: SettingsDraft): string[] => d.render?.sortingLayers ?? defaultSettings.render.sortingLayers;
-export const autoloadsOf = (d: SettingsDraft): string[] => d.autoload ?? [];
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+/** A section as written, if it's an object (a section of the wrong type reads as empty; `settingsProblems` reports it). */
+const sectionOf = (d: SettingsDraft, section: string): Record<string, unknown> | undefined => {
+  const value: unknown = d[section];
+  return isRecord(value) ? value : undefined;
+};
+
+/** The sorting layers as written, entry for entry (a bad entry stays, so entry `i` is the one `render.sortingLayers.i`'s problems are about); the defaults when there's no list. */
+export const sortingLayersOf = (d: SettingsDraft): string[] => {
+  const list: unknown = sectionOf(d, "render")?.sortingLayers;
+  return Array.isArray(list) ? (list as string[]) : [...defaultSettings.render.sortingLayers];
+};
+/** The autoloads as written, entry for entry (a bad entry stays, so entry `i` is the one `autoload.i`'s problems are about); none when there's no list. */
+export const autoloadsOf = (d: SettingsDraft): string[] => {
+  const list: unknown = d.autoload;
+  return Array.isArray(list) ? (list as string[]) : [];
+};
 /** The y-sorted sorting layers (ADR 0440), as written. */
-export const ySortedLayersOf = (d: SettingsDraft): string[] => (Array.isArray(d.render?.ySortedLayers) ? d.render.ySortedLayers : []);
+export const ySortedLayersOf = (d: SettingsDraft): string[] => {
+  const list: unknown = sectionOf(d, "render")?.ySortedLayers;
+  return Array.isArray(list) ? (list as string[]) : [];
+};
 
 /** Set one value in a section (undefined removes it, so the default applies); drops a section left empty. */
 export function setValue<S extends "display" | "time" | "physics" | "render" | "build" | "input">(draft: SettingsDraft, section: S, key: string, value: unknown): SettingsDraft {
-  const next: Record<string, unknown> = { ...(draft[section] ?? {}) };
+  const next: Record<string, unknown> = { ...sectionOf(draft, section) };
   if (value === undefined) delete next[key];
   else next[key] = value;
   return { ...draft, [section]: Object.keys(next).length > 0 ? next : undefined };

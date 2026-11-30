@@ -55,10 +55,17 @@ import { SortableList } from "./SortableList";
 import { PluginsSection } from "./PluginsSection";
 import { ProjectSectionToolbar } from "./ProjectSectionToolbar";
 import { lazyComponent, type LazyComponent } from "../widgets/lazy";
-import { NumberField, TextField } from "../widgets/settingsControls";
+import { ChoiceSelect, NumberField, TextField, type SettingChoice } from "../widgets/settingsControls";
 import { NameList, ProblemList, Row } from "../widgets/settingsControls";
 import "./projectSettings.css";
 import { EmptyState } from "../widgets/EmptyState";
+
+/** How the game canvas fills its window (ADR 0116). */
+const SCALE_MODES: readonly SettingChoice[] = [
+  { value: "fit", label: "Fit (keep aspect ratio)" },
+  { value: "stretch", label: "Stretch (fill the window)" },
+  { value: "pixel-perfect", label: "Pixel-perfect (whole multiples)" },
+];
 
 /** The panel's state for the open project: its project section's session (ADR 0151), kept outside the component. */
 type PanelState = ProjectSectionSession<SettingsDraft, SettingsProblem>;
@@ -125,18 +132,12 @@ export function ProjectSettingsPanel() {
                 <ColorField value={display.backgroundColor} fallback={defaultSettings.display.backgroundColor} onCommit={(v) => set("Set background colour", setValue(draft, "display", "backgroundColor", v))} />
               </Row>
               <Row label="Scaling" problems={problemsAt("display.scaleMode")}>
-                <select
-                  aria-label="Display scaling"
+                <ChoiceSelect
+                  label="Display scaling"
                   value={display.scaleMode ?? defaultSettings.display.scaleMode}
-                  onChange={(e) => {
-                    const v = (e.currentTarget as HTMLSelectElement).value;
-                    set("Set display scaling", setValue(draft, "display", "scaleMode", v === defaultSettings.display.scaleMode ? undefined : v));
-                  }}
-                >
-                  <option value="fit">Fit (keep aspect ratio)</option>
-                  <option value="stretch">Stretch (fill the window)</option>
-                  <option value="pixel-perfect">Pixel-perfect (whole multiples)</option>
-                </select>
+                  choices={SCALE_MODES}
+                  onChange={(v) => set("Set display scaling", setValue(draft, "display", "scaleMode", v === defaultSettings.display.scaleMode ? undefined : v))}
+                />
               </Row>
               <p class="project-settings-hint">The reference size above sets the aspect ratio; the scaling says how the game canvas fills its window.</p>
             </Section>
@@ -179,7 +180,7 @@ export function ProjectSettingsPanel() {
                 <input
                   type="checkbox"
                   aria-label="Record missed warm-up in play"
-                  title="When play stops, content whose shaders compiled mid-game is saved in the scene's .warm.json, and later loads warm it (ADR 0547)."
+                  title="When play stops, content whose shaders compiled mid-game is saved in the scene's .warm.json, and later loads warm it (ADR 0589)."
                   checked={render.recordWarmUp !== false}
                   onChange={(e) => {
                     const on = (e.currentTarget as HTMLInputElement).checked;
@@ -414,7 +415,7 @@ function Autoloads(props: { s: PanelState; draft: SettingsDraft; project: Editor
       <p class="project-settings-hint">Instanced under the World root at startup; they stay when scenes change.</p>
       {list.length === 0 && <p class="project-settings-none">None</p>}
       {list.map((path, i) => (
-        <div key={path} class={`project-settings-item${problems.some((p) => p.field === `autoload.${i}`) ? " invalid" : ""}`} data-autoload={path}>
+        <div key={`${i}:${path}`} class={`project-settings-item${problems.some((p) => p.field === `autoload.${i}`) ? " invalid" : ""}`} data-autoload={path}>
           <span class="project-settings-path">{path}</span>
           <button class="icon" aria-label={`Move ${path} up`} disabled={i === 0} onClick={() => set("Reorder autoloads", moveAutoload(draft, i, -1))}>
             ↑
@@ -466,20 +467,12 @@ function InputSettings(props: { s: PanelState; draft: SettingsDraft; project: Ed
   return (
     <>
       <Row label="Join" problems={at("input.join")}>
-        <select
-          aria-label="Input join"
+        <ChoiceSelect
+          label="Input join"
           value={input.join ?? defaults.join}
-          onChange={(e) => {
-            const v = (e.currentTarget as HTMLSelectElement).value;
-            set("Set input join", setValue(draft, "input", "join", v === defaults.join ? undefined : v));
-          }}
-        >
-          {INPUT_JOIN_POLICIES.map((p) => (
-            <option key={p} value={p}>
-              {p}
-            </option>
-          ))}
-        </select>
+          choices={INPUT_JOIN_POLICIES.map((p) => ({ value: p, label: p }))}
+          onChange={(v) => set("Set input join", setValue(draft, "input", "join", v === defaults.join ? undefined : v))}
+        />
       </Row>
       <Row label="Max players" problems={at("input.maxPlayers")}>
         <NumberField id="ps-maxplayers" label="Max players" value={input.maxPlayers} placeholder={String(defaults.maxPlayers)} onCommit={(v) => set("Set max players", setValue(draft, "input", "maxPlayers", v))} />

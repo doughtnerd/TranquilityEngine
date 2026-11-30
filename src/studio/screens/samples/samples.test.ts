@@ -11,7 +11,7 @@ import {
   setRoot, setTempo, setTrim, slideLoop, snip, snippets, tapeSnippet, toggleSnippet, updateLoop, updateMarker, type SampleEdit,
 } from "./sampleEditing";
 import { applyMerge, changedCount, detachAll, loopDiff, markerDiff, mergeRows, revertLoop, revertMarker, summarizeMerge, writeSummary, wroteText } from "./sampleFile";
-import { allSamples, audioFolders, cleanFolderName, cleanPath, fileChip, folderChoices, libraryTree, metaLine, moveUpPlan, sampleName, searchSamples, shortLength, usesOf } from "./sampleLibrary";
+import { allSamples, audioFolders, cleanFolderName, cleanPath, dropFolderFor, fileChip, folderChoices, libraryTree, metaLine, moveUpPlan, renamedSample, renameSelection, sampleName, searchSamples, shortLength, usesOf } from "./sampleLibrary";
 import { editedLength, inClosedGap, toSource, toView } from "./sampleTime";
 import {
   fitToSource, landmarks, liveSelection, loopLabel, loopRegions, MARKER_PRESETS, markerColour, nextMarker, shortSeconds, musicalSpans, outlineGroups, packMarkerRows, parseSelection, parseSnapStep, regionAt, sampleWarnings, selectionKey, selectionSpan,
@@ -89,6 +89,9 @@ describe("markers", () => {
     expect(label(updateMarker(skid(), "m1", { note: "Smoke" }))).toBe("Note on brake_lockup");
     expect(refusalOf(updateMarker(skid(), "m1", { color: 3 }))).toBe("only a note has its own colour");
     expect(refusalOf(convertMarker(skid(), "m1", LEN))).toBe("only a note can be a range");
+    // A sample shorter than the shortest range can't hold one (it would be a range no move could keep).
+    const tiny = next(addMarker({ ...skid(), markers: [] }, 0.002, 0.005));
+    expect(refusalOf(convertMarker(tiny, tiny.markers[0]!.id, 0.005))).toBe("a range needs at least 10 ms; the sample is shorter");
     expect(label(deleteMarker(skid(), "m2"))).toBe("Delete Lock-up");
   });
 });
@@ -155,6 +158,11 @@ describe("tempo, root, normalize", () => {
     expect(refusalOf(setNormalize(skid(), "loudness", -16, null))).toMatch(/measured/);
     expect(refusalOf(setNormalize(skid(), "peak", 3, measured))).toMatch(/-12 to 0/);
     expect(next(setNormalize(skid(), "off", undefined, null)).normalize.gainDb).toBe(0);
+    // A silent sample measures −∞: normalizing it is refused, not stored as a +0 dB gain that reaches no target.
+    const silent = { integrated: -Infinity, peak: -Infinity };
+    expect(refusalOf(setNormalize(skid(), "loudness", -16, silent))).toBe("the sample's loudness can't be measured (it is silent or too short)");
+    expect(refusalOf(setNormalize(skid(), "peak", -1, silent))).toBe("the sample's peak can't be measured (it is silent)");
+    expect(next(setNormalize(skid(), "off", undefined, silent)).normalize.mode).toBe("off");
     expect(clipAfterGain(-2, 3.5)).toBe(1.5);
     expect(clipAfterGain(-2, 1)).toBeNull();
   });
@@ -462,6 +470,26 @@ describe("import plan", () => {
 describe("library", () => {
   const files = ["audio/sfx/door.wav", "audio/sfx/door.wav.meta.json", "audio/music/hook.ogg", "audio/sfx/door_fork.sample.json", "scenes/main.scene.json", "a.wav"];
   const folders = ["audio", "audio/sfx", "audio/music", "scenes", "empty"];
+  it("renames a sample keeping its extension, selecting the name without it", () => {
+    expect(renameSelection("audio/sfx/door.wav")).toBe(4);
+    expect(renameSelection("audio/sfx/door_fork.sample.json")).toBe(9);
+    expect(renameSelection("noext")).toBe(5);
+    expect(renamedSample("audio/sfx/door.wav", "gate")).toEqual({ name: "gate.wav", to: "audio/sfx/gate.wav" });
+    expect(renamedSample("audio/sfx/door.wav", "gate.WAV")).toEqual({ name: "gate.WAV", to: "audio/sfx/gate.WAV" });
+    expect(renamedSample("door_fork.sample.json", "fork2")).toEqual({ name: "fork2.sample.json", to: "fork2.sample.json" });
+    expect(renamedSample("audio/sfx/door.wav", "door")).toBeNull();
+  });
+
+  it("drops a dragged row only where it moves, never into itself", () => {
+    expect(dropFolderFor("audio/sfx/door.wav", "audio/music")).toBe("audio/music");
+    expect(dropFolderFor("audio/sfx/door.wav", "")).toBe("");
+    expect(dropFolderFor("audio/sfx/door.wav", "audio/sfx")).toBeNull(); // where it is
+    expect(dropFolderFor("audio", "audio/sfx")).toBeNull(); // inside itself
+    expect(dropFolderFor("audio", "audio")).toBeNull();
+    expect(dropFolderFor("a.wav", "")).toBeNull();
+    expect(dropFolderFor("a.wav", null)).toBeNull();
+  });
+
   it("builds the tree of folders holding samples, and empty folders", () => {
     const t = libraryTree(files, folders);
     expect(t.samples).toEqual(["a.wav"]);

@@ -345,4 +345,15 @@ describe("a Light flagged sun places the sky's sun (ADR 0539)", () => {
     w = setUp({ timeOfDay: defaultSky().sun.timeOfDay }, { sun: true });
     close(w.sky.sunDirection.toArray(), w.assetSun);
   });
+
+  it("is in the World's frame, turned with the Environment's rotation as the renderer lights with it (ADR 0552)", () => {
+    // Flagged: the Environment's rotation doesn't move it off the light (ADR 0539).
+    let w = setUp({}, { sun: true }, 40);
+    close(w.sky.sunDirection.toArray(), toward(w.node));
+    close(w.sky.light.direction.toArray(), toward(w.node));
+    // The sky's own sun turns with the dome.
+    w = setUp({}, {}, 40);
+    const { elevation, azimuth } = anglesFromDirection(w.assetSun);
+    close(w.sky.sunDirection.toArray(), directionFromAngles(elevation, azimuth + 40));
+  });
 });

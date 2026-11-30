@@ -16,6 +16,10 @@ const chromiumPath = process.env.E2E_CHROMIUM ?? (existsSync("/opt/pw-browsers/c
 export default mergeConfig(
   componentViteConfig(),
   defineConfig({
+    // A server-side error (a module that fails to transform) is reported in the terminal, and the story that
+    // imported it sees the failed import; Vite's error overlay would also cover the page of every story running at that moment, so a story in
+    // another file that hit-tests with `elementFromPoint` or presses at a point failed at random under load.
+    server: { hmr: { overlay: false } },
     plugins: [storybookTest({ configDir: fileURLToPath(new URL("./.storybook", import.meta.url)) })],
     test: {
       name: "stories",

@@ -81,7 +81,7 @@ import { StatusReader } from "./statusReader";
 import { connectVoiceTable, VoiceFlag, VoiceTable } from "./voiceTable";
 import { reopenStamp } from "./streams";
 import { createPackHost } from "./packHost";
-import { createWarnOnce, type WarnOnce } from "./codecs";
+import { onceWarner, type WarnOnce } from "../../../../engine/core/onceWarnings";
 import { effectiveMixedCap, Selection } from "./selection";
 import type { ListenerFrame, StagedFrameHost } from "./spatial";
 import { KeyframeSource, type KeyframeHost } from "./keyframeSource";
@@ -208,7 +208,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
   };
 
   /**
-   * ADR 0548: the World gate. Selection skips a gated World's paused voices; the voices pause in place on the core (one
+   * ADR 0590: the World gate. Selection skips a gated World's paused voices; the voices pause in place on the core (one
    * SET_PAUSED each, all in this frame's one batch; a replay after a rebuild re-sends them), and the unload fade stops
    * them with a fade on the core.
    */
@@ -387,7 +387,7 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
     deps: CoreBackendDeps & { clock: HostClock; clips: ClipRegistry },
   ) {
     this.mixer = deps.mixer ?? defaultMixer;
-    this.warnOnce = deps.warnOnce ?? createWarnOnce();
+    this.warnOnce = deps.warnOnce ?? onceWarner();
     this.hostClock = deps.clock;
     this.clips = deps.clips;
     this.table = new VoiceTable(host.preset.maxLogical);
@@ -1253,7 +1253,7 @@ export function createCoreBackend(host: AudioHost, deps: CoreBackendDeps = {}): 
   const settings = (deps.mixer ?? defaultMixer).audioSettings;
   const link = host.link;
   // B4: one set of "can't decode" warnings for clips and streams alike.
-  const warnOnce = deps.warnOnce ?? createWarnOnce();
+  const warnOnce = deps.warnOnce ?? onceWarner();
   const clips = deps.clips ?? createPageClipRegistry(link, settings, warnOnce);
   const backendHost: CoreBackendHost = {
     link,

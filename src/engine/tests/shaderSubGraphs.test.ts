@@ -153,7 +153,7 @@ describe("shader sub-graphs", () => {
     const { graph: sub } = parseShaderGraph({ format: "myco.shadersubgraph@1", outputs: [{ name: "T", type: "texture" }], nodes: [{ id: "output", type: "output", position: [0, 0] }, { id: "a", type: "textureAsset", position: [0, 0], settings: { texture: "x.png" } }], edges: [{ from: "a.out", to: "output.T" }] });
     const c = compileShaderGraph(sub);
     expect(c.problems).toEqual([]);
-    expect(c.fragment.body).toContain("var mOut_base: vec3f = textureSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
+    expect(c.fragment.body).toContain("var mPreviewColor: vec3f = textureSample(uTex0, uTex0Sampler, fragmentInputs.vMycoUv).rgb;");
   });
 
   it("compile on their own as their first output, unlit", () => {
@@ -161,7 +161,7 @@ describe("shader sub-graphs", () => {
     const c = compileShaderGraph(sub);
     expect(c.target).toBe("unlit");
     expect(c.problems).toEqual([]);
-    expect(c.fragment.baseColor).toBe("mOut_base");
+    expect(c.fragment.baseColor).toBe("mPreviewColor");
     expect(c.uniforms.map((u) => u.property)).toEqual(["Scale"]);
   });
 });
@@ -172,7 +172,36 @@ describe("custom function nodes", () => {
     const c = compileShaderGraph(graph([node("t", "time"), node("f", "customFunction", { function: f })], [["t.time", "f.x"], ["f.y", "output.baseColor"]]));
     expect(c.problems).toEqual([]);
     expect(c.fragment.declarations).toContain("fn wave_2(x: f32) -> wave_2_Out {\n  var y: vec3f = vec3f(0.0);\ny = vec3f(sin(x));\n  return wave_2_Out(y);\n}");
-    expect(c.fragment.body).toContain("var m2_ret: wave_2_Out = wave_2(m1_time);\nvar m2_y: vec3f = m2_ret.y;");
+    expect(c.fragment.body).toContain("var m2ret: wave_2_Out = wave_2(m1_time);\nvar m2_y: vec3f = m2ret.y;");
+  });
+});
+
+/** Every local declared more than once in WGSL code (a redeclaration doesn't compile). */
+const redeclared = (code: string): string[] => {
+  const names = [...code.matchAll(/\bvar (\w+)\s*:/g)].map((m) => m[1]);
+  return names.filter((n, i) => names.indexOf(n) !== i);
+};
+
+describe("local names", () => {
+  it("don't collide for a custom function output named ret", () => {
+    const f = { name: "wave", inputs: [], outputs: [{ name: "ret", type: "vec3" as const }], wgsl: "ret = vec3f(1.0);" };
+    const c = compileShaderGraph(graph([node("f", "customFunction", { function: f })], [["f.ret", "output.baseColor"]]));
+    expect(c.problems).toEqual([]);
+    expect(redeclared(c.fragment.body)).toEqual([]);
+  });
+
+  it("don't collide for outputs whose names differ by a trailing underscore", () => {
+    const f = { name: "two", inputs: [], outputs: [{ name: "a", type: "float" as const }, { name: "a_", type: "float" as const }], wgsl: "a = 1.0; a_ = 2.0;" };
+    const c = compileShaderGraph(graph([node("f", "customFunction", { function: f }), node("v", "vector2")], [["f.a", "v.x"], ["f.a_", "v.y"], ["v.out", "output.baseColor"]]));
+    expect(c.problems).toEqual([]);
+    expect(redeclared(c.fragment.body)).toEqual([]);
+  });
+
+  it("don't collide in a sub-graph preview whose first output is named base", () => {
+    const { graph: sub } = parseShaderGraph(subgraph({ subgraph: { outputs: [{ name: "base", type: "vec4" }] }, edges: [{ from: "p.out", to: "m.a" }, { from: "m.out", to: "output.base" }] }));
+    const c = compileShaderGraph(sub);
+    expect(c.problems).toEqual([]);
+    expect(redeclared(c.fragment.body)).toEqual([]);
   });
 });
 
@@ -255,6 +284,30 @@ describe("keywords in sub-graphs", () => {
     const c = compileShaderGraph(user({ keywords: [{ name: "RIM", variants: "all" }] }));
     expect(c.problems).toEqual([]);
     expect(c.keywords).toEqual([{ name: "RIM", variants: "all" }]);
+  });
+
+  it("reports a sub-graph keyword whose define the outer graph's keywords set, and leaves it out (ADR 0574)", () => {
+    // The outer enum R with value IM sets KW_R_IM; so would the sub-graph's boolean R_IM.
+    const sub = subgraph({
+      keywords: [{ name: "R_IM" }],
+      nodes: [
+        { id: "output", type: "output", position: [0, 0] },
+        { id: "k", type: "keyword", position: [0, 0], settings: { keyword: "R_IM" }, inputs: { on: 1, off: 0 } },
+      ],
+      edges: [{ from: "k.out", to: "output.Out" }],
+    });
+    useAssets({ "shaders/rim.shadersubgraph.json": sub });
+    const c = compileShaderGraph(user({ keywords: [{ name: "R", values: ["IM", "X"] }] }));
+    expect(c.problems.join("\n")).toMatch(/KW_R_IM/);
+    expect(c.keywords.map((k) => k.name)).toEqual(["R"]);
+  });
+
+  it("reports an outer keyword whose values don't match the sub-graph's Keyword node, instead of emitting broken WGSL", () => {
+    // The sub-graph's RIM is on/off; the outer graph's RIM is an enum, so the node's ports (On, Off) aren't its values.
+    useAssets({ "shaders/rim.shadersubgraph.json": keyed() });
+    const c = compileShaderGraph(user({ keywords: [{ name: "RIM", values: ["A", "B"] }] }));
+    expect(c.problems.join("\n")).toMatch(/RIM/);
+    expect(c.fragment.body).not.toContain("undefined");
   });
 
   it("compiles a sub-graph with keywords on its own (its preview)", () => {

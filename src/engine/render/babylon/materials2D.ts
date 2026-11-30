@@ -27,7 +27,8 @@ import type { BabylonGraphMaterial } from "./graphMaterial";
 import { batchedSpriteMaterial, layeredQuadMaterial, lightLayeredQuads, QuadMaskPlugin } from "./layeredQuads";
 import { lights2DOf, type BabylonLights2D } from "./lights2D";
 import type { LitQuadSetup } from "./lights2DMaterial";
-import type { BabylonMaterialLibrary, SpriteGraph } from "./materialLibrary";
+import type { SpriteGraph } from "./assetMaterials";
+import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { spriteGraphKey, spriteGraphMaterial } from "./spriteGraphMaterial";
 import { normalizeAssetPath } from "../../scene/assetPath";
 

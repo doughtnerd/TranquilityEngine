@@ -125,7 +125,18 @@ export interface OcclusionEnvironment {
   readonly clockResolutionMs: number;
 }
 
-/** The finest step `performance.now()` shows, ms (sampled once). */
+/**
+ * ADR 0547: the pass's time source (R12). The ray-cost EMA and the overrun rule time the casts and the whole pass with
+ * it. The runtime's is `performanceOcclusionClock()`; a host with its own frame clock, or a test, passes another.
+ */
+export interface OcclusionClock {
+  /** Milliseconds, monotonic. */
+  now(): number;
+  /** The clock's resolution, ms (the EMA is measured only at ≤ `RAY_COST_CLOCK_MS`). */
+  readonly resolutionMs: number;
+}
+
+/** The finest step `now` shows, ms (sampled once). */
 function measureClockResolution(now: () => number): number {
   let best = Infinity;
   let last = now();
@@ -139,13 +150,26 @@ function measureClockResolution(now: () => number): number {
   return best;
 }
 
+let performanceClock: OcclusionClock | null = null;
+
+/** `performance.now()`, its resolution sampled once (shared). */
+export function performanceOcclusionClock(): OcclusionClock {
+  if (performanceClock) return performanceClock;
+  const now = (): number => performance.now();
+  performanceClock = { now, resolutionMs: measureClockResolution(now) };
+  return performanceClock;
+}
+
 let engineEnv: OcclusionEnvironment | null = null;
 
-/** The engine's environment: D0's ray query, the World's services, `AudioOccluder`s, `performance.now()`. */
-function engineOcclusionEnvironment(): OcclusionEnvironment {
-  if (engineEnv) return engineEnv;
-  const now = (): number => performance.now();
-  engineEnv = {
+/**
+ * The engine's environment: D0's ray query, the World's services, `AudioOccluder`s, timed by `clock` (default
+ * `performanceOcclusionClock()`; that environment is built once and shared).
+ */
+export function engineOcclusionEnvironment(clock?: OcclusionClock): OcclusionEnvironment {
+  if (!clock && engineEnv) return engineEnv;
+  const c = clock ?? performanceOcclusionClock();
+  const env: OcclusionEnvironment = {
     raycastInto,
     physicsLayers: (world) => layerTable(world.settings.physics),
     hasService: (world, id) => !!_worldServiceOf(world, id),
@@ -160,10 +184,11 @@ function engineOcclusionEnvironment(): OcclusionEnvironment {
     },
     nearestOccluder: (node) => nearestOccluder(node),
     childrenOf: (node) => node.children,
-    now,
-    clockResolutionMs: measureClockResolution(now),
+    now: () => c.now(),
+    clockResolutionMs: c.resolutionMs,
   };
-  return engineEnv;
+  if (!clock) engineEnv = env;
+  return env;
 }
 
 /** A World's occlusion state: its cache, its ray groups and its sources' exclusion sets. */
@@ -264,8 +289,8 @@ export class OcclusionPass {
   private readonly worlds = new WeakMap<World, WorldOcclusion>();
 
   /**
-   * `env` is the engine (D0's ray query, the World's services, `AudioOccluder`s) unless a test passes a fake; null leaves
-   * the pass inert (no rays, nothing handed back).
+   * `env` is the engine (D0's ray query, the World's services, `AudioOccluder`s: `engineOcclusionEnvironment`, which
+   * takes the budget's clock) unless a test passes a fake; null leaves the pass inert (no rays, nothing handed back).
    */
   constructor(
     readonly capacity: number,

@@ -6,23 +6,61 @@ import { askBeforeClearingReferences } from "./preferences";
 import { topmostKeys } from "./selectionModel";
 import { writeRemoveNode } from "./overrideWriter";
 import { openScene, selectedKeys, status } from "./state";
-import { editableNow } from "./editGate";
+import { editableNow, whyNotEdit } from "./editGate";
 import { select } from "./inspectorTarget";
 import { confirmInEditor } from "./confirm";
 import { selectedUIViewRef } from "./uiViews";
-import { deleteUIViewElement } from "./uiViewEdits";
+import { deleteUIViewElement, whyNotEditViewElement } from "./uiViewEdits";
+import type { SceneDocument } from "./document";
 import { undoStep } from "./undoStep";
+
+const TO_DO = "delete nodes";
+
+/** The selected nodes Delete acts on: only nodes still in the scene (an undo or a prefab edit can take selected inner nodes away); children go with their parents. */
+const deletedKeys = (doc: SceneDocument): string[] => topmostKeys(doc, liveKeys(doc, selectedKeys.value));
+
+/**
+ * Why the selected nodes can't be deleted together, or null: nodes inside prefab instances go as overrides (ADR 0086),
+ * only on their own; other nodes need to be in the scene.
+ */
+function whyNotDeleteKeys(doc: SceneDocument, keys: readonly string[]): string | null {
+  if (keys.length === 0) return "select something first";
+  if (keys.every(isInnerKey)) return null;
+  if (keys.some(isInnerKey)) return "can't delete nodes inside a prefab together with others";
+  for (const key of keys) {
+    const reason = whyNotDeletable(doc, key);
+    if (reason) return keys.length === 1 ? reason : `${key}: ${reason}`;
+  }
+  return null;
+}
+
+/**
+ * Why Delete can't act on the selection now, or null: the rule `deleteSelected` applies, which the Edit menu and the
+ * Hierarchy's menu show. A selected UI view element (ADR 0423 wave C) goes by its own rule.
+ */
+export function whyNotDeleteSelected(): string | null {
+  const viewEl = selectedUIViewRef();
+  const open = openScene.value;
+  if (viewEl) return whyNotEditViewElement(open, viewEl);
+  const gate = whyNotEdit({ kind: "scene" }, TO_DO);
+  if (gate || !open) return gate ?? "open a scene first";
+  return whyNotDeleteKeys(open.doc, deletedKeys(open.doc));
+}
 
 /** Delete the selected nodes (and their children) as one undo step. Returns true if they were deleted. */
 export async function deleteSelected(): Promise<boolean> {
   const viewEl = selectedUIViewRef();
   if (viewEl) return deleteUIViewElement(viewEl); // an element a UIView rendered (ADR 0423 wave C): from its .svelte source
   if (!openScene.value || selectedKeys.value.length === 0) return false;
-  const scene = editableNow({ kind: "scene" }, "delete nodes"); // not while playing (ADR 0247)
+  const scene = editableNow({ kind: "scene" }, TO_DO); // not while playing (ADR 0247)
   if (!scene) return false;
-  // Only nodes still in the scene (an undo or a prefab edit can take selected inner nodes away); children go with their parents.
-  const keys = topmostKeys(scene.doc, liveKeys(scene.doc, selectedKeys.value));
+  const keys = deletedKeys(scene.doc);
   if (keys.length === 0) return false;
+  const refused = whyNotDeleteKeys(scene.doc, keys);
+  if (refused) {
+    status.value = { kind: "info", text: `Can't delete: ${refused}.` };
+    return false;
+  }
   if (keys.every(isInnerKey)) {
     // Nodes inside prefab instances go as `removeNode` overrides (ADR 0086).
     undoStep(scene.stack, keys.length === 1 ? "Remove node" : `Remove ${keys.length} nodes`, () => {
@@ -31,14 +69,6 @@ export async function deleteSelected(): Promise<boolean> {
     select([]);
     status.value = { kind: "info", text: `Removed ${keys.length === 1 ? "the node" : `${keys.length} nodes`} from the prefab instance. Undo restores them.` };
     return true;
-  }
-  for (const key of keys) {
-    const reason = whyNotDeletable(scene.doc, key);
-    if (reason) {
-      const what = keys.length === 1 ? "that" : key;
-      status.value = { kind: "info", text: `Can't delete ${what}: ${reason}.` };
-      return false;
-    }
   }
   const name = keys.length === 1 ? (scene.doc.node(keys[0]).name ?? keys[0]) : `${keys.length} nodes`;
   const refs = referencesInto(scene.doc, keys);

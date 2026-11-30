@@ -40,9 +40,10 @@ export function upgradeOnlyServer(): Server {
 
 /**
  * `ws://host:port/path` for clients on this machine reaching a server bound at `bound`: wildcard hosts become
- * localhost, IPv6 hosts are bracketed, the path is percent-encoded, and "/" adds nothing.
+ * localhost, IPv6 hosts are bracketed, each path segment is percent-encoded (so a "?" or "#" in it stays part of the
+ * path `upgradePath` decodes, not a query or fragment), and "/" adds nothing.
  */
 export function localWsUrl(bound: AddressInfo, path: string): string {
   const host = bound.address === "0.0.0.0" || bound.address === "::" ? "localhost" : bound.family === "IPv6" ? `[${bound.address}]` : bound.address;
-  return `ws://${host}:${bound.port}${path === "/" ? "" : encodeURI(path)}`;
+  return `ws://${host}:${bound.port}${path === "/" ? "" : path.split("/").map(encodeURIComponent).join("/")}`;
 }

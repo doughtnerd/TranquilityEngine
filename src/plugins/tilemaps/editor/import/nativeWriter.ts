@@ -24,7 +24,7 @@ import { formatHex, parseHex } from "../../../../engine/core/colorSpace";
 import { randomUuid } from "../../../../engine/core/uuid";
 import { formatImportSettings, parseImportSettings, defaultImportSettings, sidecarPath, type ImportSettings } from "../../../../engine/scene/importSettings";
 import { CURRENT_FORMAT_VERSION, SCENE_FORMAT, type ComponentEntry, type NodeEntry, type SceneFile } from "../../../../engine/scene/SceneLoader";
-import { CHUNK_CELLS, FLIP_DIAGONAL, FLIP_X, FLIP_Y, TILEMAP_LAYER_VERSION, cellToChunk, cellValue, chunkKey, encodeChunk, type TilemapLayerData } from "../../runtime/format";
+import { CHUNK_CELLS, FLIP_DIAGONAL, FLIP_X, FLIP_Y, TILEMAP_LAYER_VERSION, cellToChunk, cellValue, chunkKey, encodeLayerCells, type TilemapLayerData } from "../../runtime/format";
 import { tiledCellToCell, tileGrid, type GridParams, type GridPoint } from "../../runtime/grids";
 import { TILESET_FORMAT, TILESET_SUFFIX, parseTileset, type TileCollision, type TileDef, type TilePolygon, type TilesetData, type TilesetPreviewGrid } from "../../runtime/tileset";
 import type {
@@ -393,15 +393,14 @@ function encodeLayer(
   order: number,
   cells: { x: number; y: number; uuid: string; flags: number }[],
 ): TilemapLayerData {
-  const palette: Record<string, string> = {};
   const numbers = new Map<string, number>();
+  const uuids: string[] = [];
   const chunks = new Map<string, Int32Array>();
   for (const c of cells) {
     let n = numbers.get(c.uuid);
     if (n === undefined) {
-      n = numbers.size + 1;
+      n = uuids.push(c.uuid);
       numbers.set(c.uuid, n);
-      palette[n] = c.uuid;
     }
     const { cx, cy, index } = cellToChunk(c.x, c.y);
     const key = chunkKey(cx, cy);
@@ -409,11 +408,6 @@ function encodeLayer(
     if (!chunk) chunks.set(key, (chunk = new Int32Array(CHUNK_CELLS)));
     chunk[index] = cellValue(n, c.flags);
   }
-  const sorted = [...chunks.keys()].sort((a, b) => {
-    const [ax, ay] = a.split(",").map(Number) as [number, number];
-    const [bx, by] = b.split(",").map(Number) as [number, number];
-    return ay - by || ax - bx;
-  });
   const { rgb, alpha } = splitColor(meta.tint);
   const layer: TilemapLayerData = {
     v: TILEMAP_LAYER_VERSION,
@@ -424,8 +418,7 @@ function encodeLayer(
     collision: true,
     tint: rgb,
     opacity: r(meta.opacity * alpha),
-    palette,
-    chunks: Object.fromEntries(sorted.map((k) => [k, encodeChunk(chunks.get(k)!)])),
+    ...encodeLayerCells(chunks, (n) => uuids[n - 1]),
   };
   if (Math.abs(meta.offset[0]) > 1e-9 || Math.abs(meta.offset[1]) > 1e-9) layer.offset = [r(meta.offset[0]), r(meta.offset[1])];
   if (meta.parallax[0] !== 1 || meta.parallax[1] !== 1) layer.parallax = [meta.parallax[0], meta.parallax[1]];

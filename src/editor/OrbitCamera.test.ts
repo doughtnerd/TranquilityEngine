@@ -113,6 +113,19 @@ describe("OrbitCamera (ADR 0022)", () => {
     expect(orbit.focusPoint.toArray()).toEqual([0, 0, 0]);
   });
 
+  it("frames a box: its centre, from far enough back that the sphere around it fits the view with a margin", () => {
+    orbit.frame({ min: [0, 0, 0], max: [4, 2, 4] });
+    expect(orbit.focusPoint.toArray()).toEqual([2, 1, 2]);
+    const half = (orbit.fieldOfView * Math.PI) / 360;
+    expect(orbit.distance * Math.sin(half)).toBeCloseTo(3 * 1.15, 5); // the sphere's radius is 3
+    orbit.frame({ min: [1, 1, 1], max: [1, 1, 1] }); // no size: the distance stays
+    expect(orbit.distance * Math.sin(half)).toBeCloseTo(3 * 1.15, 5);
+    orbit.frame(null);
+    expect(orbit.focusPoint.toArray()).toEqual([0, 0, 0]);
+    orbit.frameHeight([0, 1, 0], 5); // an orthographic camera's size: 5 above and below, with the margin
+    expect(orbit.distance * Math.tan(half)).toBeCloseTo(5 * 1.15, 5);
+  });
+
   it("2D mode looks along +Z orthographically from z = -distance, pans with right drag, and restores the 3D angles", () => {
     const camera = orbit.gameObject.find("Arm/Camera")!.getBehavior(Camera)!;
     orbit.mode = "2d";

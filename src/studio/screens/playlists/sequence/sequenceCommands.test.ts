@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import type { PlaylistBody, SequenceSettings } from "../../../../engine/audio/playlist/types";
 import type { MenuEntry, MenuItem } from "../../../../editor/widgets/ContextMenu";
-import { clipMenu, sequenceCommands, sequenceKey, trackMenu, type SequenceCommandContext, type SequenceKeyView } from "./sequenceCommands";
+import { clipMenu, pointMenu, sequenceCommands, sequenceKey, trackMenu, type SequenceCommandContext, type SequenceKeyView } from "./sequenceCommands";
 import { fixtureBody, fixtureSequence, fixtureSource } from "./sequenceFixture";
 import { DEFAULT_SNAP } from "./sequenceGrid";
 import type { BodyEdit } from "./sequenceModel";
@@ -101,6 +101,18 @@ describe("the Sequence view's menus", () => {
     en.run();
     expect(h.edits.map((e) => e.label)).toEqual(["Disable 2 clips"]);
     expect(h.edits[0]!.seq!.tracks.flatMap((t) => t.clips).filter((c) => c.enabled).map((c) => c.id)).toEqual(["c3", "c4"]);
+  });
+
+  it("ADR 0557: a point's menu on a lane whose id matches the selected lane of another owner shapes only that point", () => {
+    // The clip's volume lane and its track's pan lane are both "a1": points selected on the clip's lane aren't the track's.
+    const h = harness({ ...EMPTY_SELECTION, focus: "points", clips: ["c1"], track: "t1", points: { owner: { clip: "c1" }, automation: "a1", keys: [0, 1] } });
+    const m = pointMenu(h.ctx, h.cmd, { track: "t1" }, "a1", 1, "Skid", 6);
+    expect(m.entries[0]).toEqual({ kind: "group", label: "Segment shape" });
+    expect(h.selected.at(-1)?.points).toEqual({ owner: { track: "t1" }, automation: "a1", keys: [1] });
+    // On the clip's own lane the selection is kept and both points are shaped.
+    const same = harness(h.ctx.sel);
+    expect(pointMenu(same.ctx, same.cmd, { clip: "c1" }, "a1", 1, "brake_skid", 3).entries[0]).toEqual({ kind: "group", label: "Shape · 2 points" });
+    expect(same.selected).toEqual([]);
   });
 
   it("a track's menu can't move the first track up", () => {

@@ -1,20 +1,22 @@
 // The Playlists screen's file actions (ADR 0343, 0349, 0517): new playlist, sequence and folder, rename, duplicate,
 // move, make shared and unlink, the delete confirmations (a playlist with children or links, a folder keeping what's
-// inside) with their Undo, and the tree's drops. They go through the editor's asset operations, so references follow,
+// inside) with their Undo, and the tree's drops. Moves, renames and deletes go through the Studio's asset operations
+// (`boot/studioAssetOps.ts`, ADR 0341, 0554: the editor's lock decides who rewrites references), so references follow,
 // and the open path follows a moved file; refusals go to the status bar.
 import { audioProject } from "../../shell/audioProject";
 import { signal } from "@preact/signals";
 import { assetDocumentsDeleted } from "../../../editor/assetDocuments";
-import { deleteAssets, whyNotDeletable } from "../../../editor/assetDelete";
+import { whyNotDeletable } from "../../../editor/assetDelete";
 import { folderEntry } from "../../../editor/assetEntry";
-import { assetUsers, removeReferences } from "../../../editor/assetReferences";
+import { assetUsers, movedPath } from "../../../editor/assetReferences";
 import { splitExtension } from "../../../editor/freePath";
 import { errorStatus } from "../../../editor/messages";
 import { createAsset } from "../../../editor/assetKindHost";
-import { duplicateAssets, moveAssets, moveAssetsTo, newFolder, renameAsset } from "../../../editor/assetOps";
+import { duplicateAssets, newFolder } from "../../../editor/assetOps";
+import { deleteStudioAssets, moveStudioAssets, moveStudioAssetsTo, removeStudioReferences, renameStudioAsset, type AssetMove } from "../../boot/studioAssetOps";
 import { docVersion, status } from "../../../editor/state";
 import { isSidecarPath, sidecarAsset, sidecarPath } from "../../../engine/scene/importSettings";
-import { emptyPlaylist, emptyPlaylistBody, formatPlaylist } from "../../../engine/audio/playlist/format";
+import { defaultEntryUse, emptyPlaylist, emptyPlaylistBody, formatPlaylist } from "../../../engine/audio/playlist/format";
 import { PLAYLIST_FORMAT, type PlaylistAsset } from "../../../engine/audio/playlist/types";
 import { applyEdit } from "../../../editor/sdk/editResult";
 import { toasts } from "../../shell/studioServices";
@@ -37,7 +39,7 @@ export async function newPlaylist(folder: string | null, nested: boolean): Promi
   if (nested && body && body.type !== "clip" && body.type !== "sequence") {
     const name = target.peek() ? openName.peek() : "";
     const n = body.entries.length;
-    if (editOpen(`New playlist in ${name}`, (b) => insertEntries(b, [], n, [{ kind: "embedded", embedded: emptyPlaylistBody("queue"), volume: 0, pitch: 0, weight: 1, atZeroWeight: "stop", curves: {} }], editContext.peek()))) {
+    if (editOpen(`New playlist in ${name}`, (b) => insertEntries(b, [], n, [{ kind: "embedded", embedded: emptyPlaylistBody("queue"), ...defaultEntryUse() }], editContext.peek()))) {
       openPlaylist([...openPath.peek()!, { entry: n }]);
     }
     return;
@@ -63,7 +65,7 @@ export async function newPlaylistFromSamples(samples: readonly string[]): Promis
   toasts.show({
     text: `Created ${playlistTitle(path)} from ${what}.`,
     undo: () => {
-      void deleteAssets([path]).then((gone) => {
+      void deleteStudioAssets([path]).then((gone) => {
         if (gone && openPath.peek()?.some((s) => "file" in s && s.file === path)) openPath.value = null;
       });
     },
@@ -87,16 +89,19 @@ export async function renamePlaylistFile(path: string, name: string): Promise<vo
   const clean = name.trim().replace(/\.playlist\.json$/i, "");
   if (!clean) return;
   const next = `${folderOf(path) ? `${folderOf(path)}/` : ""}${clean}.playlist.json`;
-  if (await renameAsset(path, `${clean}.playlist.json`)) followMove(path, next);
+  if (await renameStudioAsset(path, `${clean}.playlist.json`)) followMoves([[path, next]]);
 }
 
+/** Rename a folder (references follow); an open playlist inside it follows. */
 export async function renameFolder(path: string, name: string): Promise<void> {
-  if (name.trim() && name !== path.slice(path.lastIndexOf("/") + 1)) await renameAsset(path, name.trim());
+  const clean = name.trim();
+  if (!clean || clean === path.slice(path.lastIndexOf("/") + 1)) return;
+  if (await renameStudioAsset(path, clean)) followMoves([[path, `${folderOf(path) ? `${folderOf(path)}/` : ""}${clean}`]]);
 }
 
+/** Move playlist files and folders into `folder` ("" the top level); the open playlist follows. */
 export async function moveToFolder(paths: readonly string[], folder: string): Promise<void> {
-  const before = paths.map((p) => [p, `${folder ? `${folder}/` : ""}${p.slice(p.lastIndexOf("/") + 1)}`] as const);
-  if (await moveAssetsTo(paths, folder)) for (const [from, to] of before) followMove(from, to);
+  followMoves(await moveStudioAssetsTo(paths, folder));
 }
 
 export async function duplicatePlaylistFiles(paths: readonly string[]): Promise<void> {
@@ -104,10 +109,12 @@ export async function duplicatePlaylistFiles(paths: readonly string[]): Promise<
   if (made.length === 1) openPlaylist(filePath(made[0]!));
 }
 
-function followMove(from: string, to: string): void {
+/** After `moves`: the open playlist's files follow (a file inside a moved folder moves with it), so it stays open. */
+function followMoves(moves: readonly AssetMove[]): void {
   const path = openPath.peek();
-  if (!path) return;
-  if (path.some((s) => "file" in s && s.file === from)) openPlaylist(path.map((s) => ("file" in s && s.file === from ? { file: to } : s)));
+  if (!path || moves.length === 0) return;
+  const moved = movedPath(moves);
+  if (path.some((s) => "file" in s && moved(s.file) !== null)) openPlaylist(path.map((s) => ("file" in s ? { file: moved(s.file) ?? s.file } : s)));
 }
 
 /** "Make shared": write an embedded entry's playlist to a file of its own beside its parent and link it there. */
@@ -200,7 +207,7 @@ export async function confirmDelete(plan: DeletePlan, children: ChildrenChoice, 
     return;
   }
   await assetDocumentsDeleted([t.path]);
-  const cleaned = await removeReferences(p, t.path, `Remove references to ${plan.name}`).catch(() => [] as string[]);
+  const cleaned = await removeStudioReferences(p, t.path, `Remove references to ${plan.name}`).catch(() => [] as string[]);
   docVersion.value++;
   const path = openPath.peek();
   if (path?.some((s) => "file" in s && s.file === t.path)) openPath.value = null;
@@ -263,8 +270,8 @@ export async function deleteFolderKeepingContents(folder: string): Promise<boole
     return false;
   }
   const moves = contentsUp(folder);
-  if (moves.length && !(await moveAssets(moves))) return false;
-  for (const [from, to] of moves) followMove(from, to);
+  if (moves.length && !(await moveStudioAssets(moves))) return false;
+  followMoves(moves);
   try {
     await p.deleteFolder(folder);
   } catch (err) {
@@ -293,7 +300,7 @@ async function restoreFolder(folder: string, moves: readonly (readonly [string, 
     return;
   }
   const back = moves.map(([from, to]) => [to, from] as const);
-  if (back.length && (await moveAssets(back, "Moved back"))) for (const [from, to] of back) followMove(from, to);
+  if (back.length && (await moveStudioAssets(back, "Moved back"))) followMoves(back);
   docVersion.value++;
 }
 
@@ -305,13 +312,13 @@ export async function runDrop(plan: DropPlan, label: string): Promise<void> {
       status.value = { kind: "info", text: `Can't ${label.charAt(0).toLowerCase()}${label.slice(1)}: ${plan.reason}.` };
       return;
     case "moveFolder":
-      await moveAssets([[plan.path, `${plan.to ? `${plan.to}/` : ""}${plan.path.slice(plan.path.lastIndexOf("/") + 1)}`]]);
+      await moveToFolder([plan.path], plan.to);
       return;
     case "moveFile":
       await moveToFolder([plan.path], plan.to);
       return;
     case "link":
-      editFile(plan.into.file, label, (r) => insertEntries(r, plan.into.indices, plan.at, [{ kind: "linked", playlist: plan.path, volume: 0, pitch: 0, weight: 1, atZeroWeight: "stop", curves: {} }], ctx));
+      editFile(plan.into.file, label, (r) => insertEntries(r, plan.into.indices, plan.at, [{ kind: "linked", playlist: plan.path, ...defaultEntryUse() }], ctx));
       return;
     case "moveEntry":
       if (plan.from.file === plan.into.file) {

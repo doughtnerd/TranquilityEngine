@@ -1,6 +1,6 @@
 // The rendezvous service over real WebSockets (plan task R3): two real clients signal through it.
 import { createServer } from "node:http";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { RendezvousClient } from "../engine/debugLink/rendezvous/client";
 import { RENDEZVOUS_PATH } from "../engine/debugLink/rendezvous/protocol";
 import { WebSocketTransport } from "../engine/net/transport/websocket";
@@ -66,5 +66,17 @@ describe("the rendezvous service", () => {
     const url = `ws://127.0.0.1:${running.address!.port}/my%20rendezvous`;
     await exchange(running, url);
     expect(running.url).toBe(url);
+  });
+
+  it("leaves nothing polling when its own port can't be bound", async () => {
+    const first = await startRendezvous({ port: 0, host: "127.0.0.1" });
+    cleanup.push(first);
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      await expect(startRendezvous({ port: first.address!.port, host: "127.0.0.1" })).rejects.toThrow(/EADDRINUSE/);
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

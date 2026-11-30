@@ -109,5 +109,8 @@ export function entriesFor(paths: readonly string[], items: readonly AddItem[], 
   return out;
 }
 
+/** A Clip's pick, by whether it plays a sample already: "Replace sample" / "Choose sample" (its button and dialog add "…"). */
+export const clipPickLabel = (b: Pick<PlaylistBody, "entries">): string => (b.entries.length ? "Replace sample" : "Choose sample");
+
 /** The undo label for adding `n` entries. */
 export const addLabel = (n: number): string => (n === 1 ? "Add entry" : `Add ${n} entries`);

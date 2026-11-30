@@ -1,11 +1,12 @@
 // The Spatial screen's scene files (ADR 0347, 0526): opening one (the route follows, and following the route opens one),
-// and making, renaming, duplicating, deleting and refoldering them through the engine's asset operations.
+// and making, renaming, duplicating, deleting and refoldering them (a rename is the Studio's, ADR 0341 and 0554).
 import { effect } from "@preact/signals";
 import { assetDocumentsDeleted } from "../../../editor/assetDocuments";
 import { whyNotDeletable } from "../../../editor/assetDelete";
 import { errorStatus } from "../../../editor/messages";
 import { createAsset } from "../../../editor/assetKindHost";
-import { duplicateAssets, renameAsset } from "../../../editor/assetOps";
+import { duplicateAssets } from "../../../editor/assetOps";
+import { renameStudioAsset } from "../../boot/studioAssetOps";
 import { currentProject, docVersion, status } from "../../../editor/state";
 import { AUDIO_SCENE_SUFFIX, type AudioTestScene } from "../../../engine/audio/spatial/testSceneTypes";
 import { openTakeFile } from "../../../plugins/audio/runtime/capture/takeFile";
@@ -108,7 +109,7 @@ export async function renameScene(path: string, name: string): Promise<void> {
   const clean = name.trim().replace(/\.audioscene\.json$/i, "");
   if (!clean || clean === sceneName(path)) return;
   const next = `${folderOfFile(path) ? `${folderOfFile(path)}/` : ""}${clean}${AUDIO_SCENE_SUFFIX}`;
-  if ((await renameAsset(path, `${clean}${AUDIO_SCENE_SUFFIX}`)) && openPath.peek() === path) openScene(next);
+  if ((await renameStudioAsset(path, `${clean}${AUDIO_SCENE_SUFFIX}`)) && openPath.peek() === path) openScene(next);
 }
 
 export async function duplicateScene(path: string): Promise<void> {

@@ -230,7 +230,7 @@ describe("pausing and stepping the play session", () => {
     expect([f1 - f0, s1 - s0]).toEqual([2, 2]);
     expect(ff1 - ff0).toBeGreaterThanOrEqual(1); // 60 Hz: about one per step
     expect(sf1 - sf0).toBeLessThanOrEqual(1); // 30 Hz: one every other step
-    play.engine._freezeWorld("Slow", true); // the game view's per-World Pause: a debugger's freeze (ADR 0548)
+    play.engine._freezeWorld("Slow", true); // the game view's per-World Pause: a debugger's freeze (ADR 0590)
     play.stepWorld("Slow");
     play.step(); // a frozen World sits out the session's step
     const [f2, s2] = counts();

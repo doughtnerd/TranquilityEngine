@@ -1,10 +1,14 @@
 // What the Playlists screen's panels read from the project beside the open playlist (ADR 0517): whether it can be saved,
-// a linked entry's facts and body, a sample's length. Each tracks the signals it reads.
+// a linked entry's facts and body, a sample's length, the open playlist's live levels and a Clip's source (0562). Each
+// tracks the signals it reads.
 import type { Entry, PlaylistBody } from "../../../engine/audio/playlist/types";
 import { audioProject } from "../../shell/audioProject";
-import { loadPlaylist } from "./playlistsScreen";
+import { shownNow, voiceTime } from "./auditionView";
+import { liveWeights } from "./blendViewModel";
+import { entryLevels } from "./liveModel";
+import { editContext, loadPlaylist, testValues } from "./playlistsScreen";
 import { factsOf } from "./playlistTree";
-import { projectSources } from "./sequence/sequenceSources";
+import { projectPeaks, projectSources } from "./sequence/sequenceSources";
 
 /** The project can be saved (edits are allowed). */
 export const writable = (): boolean => !!audioProject.value?.canSave;
@@ -29,4 +33,17 @@ export function sampleLength(): (sample: string) => number | null {
 export function sampleFacts(): (sample: string) => ReturnType<ReturnType<typeof projectSources>> {
   const of = projectSources();
   return (sample) => of({ sample } as never);
+}
+
+/** The open playlist's live level per entry, 0..1: a Blend's weights at the test values, else what the audition plays. */
+export function openEntryLevels(body: PlaylistBody): number[] {
+  return body.type === "blend" ? liveWeights(body, editContext.value.parameters, testValues.value, voiceTime() ?? 0) : entryLevels(body, shownNow(), loadPlaylist);
+}
+
+/** A Clip's sample for its lanes (peaks, playable start and length, loops); null for another type or with no sample. */
+export function clipSourceOf(body: PlaylistBody) {
+  const sample = body.type === "clip" && body.entries[0]?.kind === "sample" ? body.entries[0].sample : null;
+  if (!sample) return null;
+  const facts = sampleFacts()(sample);
+  return { peaks: projectPeaks(sample), start: facts?.start ?? 0, length: facts?.length ?? null, loops: facts?.loops ?? [] };
 }

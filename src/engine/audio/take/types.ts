@@ -74,6 +74,15 @@ export interface TakeSayOptions extends TakePlayOptions {
 
 /** Emitter id 0 is the listener. */
 export const LISTENER_EMITTER = 0;
+/** Poses are written at most this often, seconds (30 Hz), and only when they change: a longer gap means it stood still. */
+export const TAKE_POSE_INTERVAL = 1 / 30;
+
+/**
+ * ADR 0563, 0565: a `snapshotStart` mix request's `value`, the kind of start game code asked for. `shorthand`:
+ * `Audio.snapshot(name, seconds)`, fade to it and fade out the other snapshots game code started; `handle`:
+ * `Audio.snapshot(name).start(seconds)`, start it beside the others. Recorded as these numbers; never renumber.
+ */
+export const SnapshotStartKind = { shorthand: 1, handle: 2 } as const;
 
 /** Every second: what is alive, for seeking. */
 export interface TakeKeyframe {

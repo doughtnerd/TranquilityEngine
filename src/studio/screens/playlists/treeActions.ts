@@ -1,7 +1,7 @@
 // What the Playlists tree's rows do (ADR 0343, 0349, 0517): open a row's playlist, the file actions, deletes and drops,
 // wired to the screen's state (`playlistsScreen.ts`) and file actions (`playlistFiles.ts`). The tree view renders rows
 // and calls these; it holds none of the rules.
-import { deleteAssets } from "../../../editor/assetDelete";
+import { deleteStudioAssets } from "../../boot/studioAssetOps";
 import { openRoute } from "../../shell/studioServices";
 import type { TreeActions } from "./PlaylistTreeView";
 import { duplicateEntry, removeEntry } from "./playlistEdits";
@@ -73,7 +73,7 @@ export const treeActions: TreeActions = {
     const files = filesOf(nodes);
     const folders = nodes.flatMap((n) => (n.kind === "folder" ? [n.path] : [])).sort((a, b) => b.length - a.length); // inner ones first
     void (async () => {
-      if (files.length && !(await deleteAssets(files))) return;
+      if (files.length && !(await deleteStudioAssets(files))) return;
       for (const f of folders) await deleteFolderKeepingContents(f);
     })();
   },

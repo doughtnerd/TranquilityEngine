@@ -9,6 +9,7 @@
 import { stringsPathKind, parseStringTable } from "../strings/format";
 import { parseTranslation } from "../strings/translation";
 import { parseBuildStrings } from "./buildFile";
+import { onceWarner } from "../../core/onceWarnings";
 
 /** The messages `Locale` resolves keys in. */
 export interface LocaleStrings {
@@ -27,11 +28,9 @@ export interface LocaleStrings {
   keys(): Iterable<string>;
 }
 
-const warned = new Set<string>();
+const warnings = onceWarner({ prefix: "[myco] " });
 function warnOnce(message: string): void {
-  if (warned.has(message)) return;
-  warned.add(message);
-  console.warn(`[myco] ${message}`);
+  warnings(message, message);
 }
 
 interface KeyEntry {

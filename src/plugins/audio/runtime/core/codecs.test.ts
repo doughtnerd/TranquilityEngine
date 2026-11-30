@@ -8,7 +8,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { closeLoopbackAudio } from "../testing";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { aacRefusal, createWarnOnce, unsupportedFormat } from "./codecs";
+import { aacRefusal, unsupportedFormat } from "./codecs";
 import { rig } from "../../testing/streamRig";
 import { recordingSink } from "../mix/recordingSink";
 
@@ -40,15 +40,6 @@ describe("codecs.ts", () => {
     expect(unsupportedFormat("sfx/blob", true, -3 /* ERR_FORMAT */, "x")).toContain("and AAC (.m4a, .mp4, .aac)");
     expect(unsupportedFormat("sfx/a.wav", false, -5, "truncated")).toBeNull();
     expect(unsupportedFormat("sfx/a.wav", false, undefined, "worker died")).toBeNull();
-  });
-
-  it("createWarnOnce warns once per key", () => {
-    const seen: string[] = [];
-    const once = createWarnOnce((m) => seen.push(m));
-    once("a", "1");
-    once("a", "2");
-    once("b", "3");
-    expect(seen).toEqual(["1", "3"]);
   });
 });
 

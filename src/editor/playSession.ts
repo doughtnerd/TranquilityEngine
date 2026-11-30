@@ -209,7 +209,7 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
     if (options.discardQueued && !play) queued.scripts = queued.plugins = false; // a project switch with no game running
     if (!play) return;
     const keptValues = takeKept(); // "Keep values" from the live Inspector (runtimeInspect.ts)
-    const warmRecords = takeWarmRecords(play.engine); // what the warm-up missed, before the Engine goes (ADR 0547 §3)
+    const warmRecords = takeWarmRecords(play.engine); // what the warm-up missed, before the Engine goes (ADR 0589 §3)
     endLiveInspection();
     unmountTools();
     unmountTools = () => {};

@@ -49,6 +49,11 @@ keep its interface stable (move internals, not callers' names) and make what it 
 **No cycles.** Two folders that import each other are one module in disguise. Break the cycle by moving the shared
 piece down (into the more stable side, or a small new module both import), or by turning one direction into a port.
 
+**Splitting a view into components** (Preact with signals): a component whose props are unchanged isn't drawn
+again, and the project object and its lists change in place, so a child that reads project state (files, folders,
+nodes) must read the version signal that announces the change itself (`docVersion`, `scriptsVersion`…), as its
+parent did; otherwise it goes stale (ADR 0550's folder tree did). Check each split-out component for this.
+
 **Tests through the real interface** (CLAUDE.md): no test-only exports, members, flags or hooks. A pure helper that
 tests want goes in its own library module that the real code imports.
 
@@ -108,7 +113,10 @@ When the user asks for an architecture round:
    they don't load from a worktree whose node_modules is a symlink). Slow e2e (`@slow`: exports, thumbnails, long
    play sessions) likewise run once, at that point, and only when the round can affect them. Frame-time tripwires (`ui-css` "frame time") are wall-clock checks: under parallel load they swing
    several-fold, so judge a failure by rerunning it alone (`--workers 1`), and judge a suspected regression by
-   counting work per frame headless at both commits (ADR 0522), not by e2e timings. Then a PR to master, merge, sync the working branch, and **republish the dependency map** with the
+   counting work per frame headless, not by e2e timings. For the Pirates HUD that count is a test:
+   `src/engine/tests/piratesHudSteadyFrame.test.ts` (slow suite; restyles, style resolutions, selector matches and
+   attribute writes a frame in a seeded match, ADR 0568), run when a round touches the UI core, host, cascade or the
+   sample's HUD; the e2e HUD check is only a coarse 60 ms smoke now. Then a PR to master (`gh api -X POST repos/{owner}/{repo}/pulls` with the title and body in files, `-F body=@file`; merge with `gh api -X PUT .../pulls/{n}/merge -f sha=<head>`; if master moved meanwhile, merge it in, renumber any colliding ADRs, recheck), merge, sync the working branch, and **republish the dependency map** with the
    new graph (`npm run deps -- graph`), adding any new contracts to `CONTRACTS`.
 6. Keep going between batches and waves without asking; report at the end with the metrics deltas.
 

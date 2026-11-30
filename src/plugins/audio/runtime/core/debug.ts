@@ -110,7 +110,7 @@ const clamp01 = (v: number): number => (Number.isFinite(v) ? (v < 0 ? 0 : v > 1 
 
 /** A voice's state as the API names it (§1 `AudioReason`, plus "playing"). STOPPING and ENDING voices still read as playing. */
 function stateName(table: VoiceTable, i: number): VoiceStateName {
-  // ADR 0548: a voice held in place (its own pause, or its World's gate) reads as paused, not as playing or virtual.
+  // ADR 0590: a voice held in place (its own pause, or its World's gate) reads as paused, not as playing or virtual.
   if ((table.flags[i]! & VoiceFlag.PAUSED) !== 0 && (table.state[i] === VoiceState.PLAYING || table.state[i] === VoiceState.VIRTUAL)) return "paused";
   switch (table.state[i]) {
     case VoiceState.LOCKED:

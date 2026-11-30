@@ -1,4 +1,4 @@
-// ADR 0548 on the Babylon fallback: the World gate (`backend.worlds`). A gated World's voices ease to silence over the ramp
+// ADR 0590 on the Babylon fallback: the World gate (`backend.worlds`). A gated World's voices ease to silence over the ramp
 // and pause in place; voices it starts meanwhile wait; lifting the gate resumes them and eases back; a voice paused by
 // itself stays paused; the unload fade eases the World's voices out and stops them. Over the Babylon mocks.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,7 +41,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-describe("the World gate on the Babylon fallback (ADR 0548)", () => {
+describe("the World gate on the Babylon fallback (ADR 0590)", () => {
   it("eases a gated World's voices to silence and pauses them in place; lifting the gate resumes and eases back", async () => {
     const backend = rig();
     const own = backend.play(req(WORLD, { volume: 0.5 }))!;

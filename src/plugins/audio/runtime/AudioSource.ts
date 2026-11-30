@@ -42,7 +42,7 @@ const clampOr = (v: number, lo: number, hi: number, fallback: number): number =>
 
 /**
  * Whether the World has a surface, or plays sound without one (ADR 0341's audio-only World): only such a World starts
- * voices (ADR 0074). Whether they're heard is `worldHeard` (ADR 0548: playing, with a visible surface).
+ * voices (ADR 0074). Whether they're heard is `worldHeard` (ADR 0590: playing, with a visible surface).
  */
 export const worldPlays = (world: World | null): boolean => !!world && (!!world.render || world._audioOnly === true);
 
@@ -354,14 +354,14 @@ export class AudioSource extends Component implements AwakeWaiter {
 
   override _onActivate(): void {
     if (this.playOnAwake && this.voice === null && this.playlist === null) {
-      // ADR 0548: a held, activating or paused World starts it when it plays; an unloading one never.
+      // ADR 0590: a held, activating or paused World starts it when it plays; an unloading one never.
       const when = awakeIn(this._world);
       if (when === "now") this.play();
       else if (when === "wait") waitForPlaying(this._world!, this);
     } else this.resume();
   }
 
-  /** @internal ADR 0548: the World plays: the play-on-awake that waited starts. */
+  /** @internal ADR 0590: the World plays: the play-on-awake that waited starts. */
   _awakeNow(): void {
     if (this.playOnAwake && this.voice === null && this.playlist === null) this.play();
   }

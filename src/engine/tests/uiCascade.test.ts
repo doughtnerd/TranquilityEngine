@@ -88,3 +88,28 @@ describe("font size for em", () => {
     expect(values.get("padding")?.value).toBe(40);
   });
 });
+
+describe("CSS lexical rules: comments, property case, escapes (ADR 0585)", () => {
+  it("drops comments inside values and @media preludes, as CSS's tokenizer does", () => {
+    const { values, warnings } = cascade(`.c { color: #ff0000 /* brand */; } .c.x { padding: 1px /* top */ 2px; margin: 0/**/4px; } @media /* all */ all { .c { width: 3px; } }`, { component: UIText });
+    expect(values.get("color")?.value).toEqual(Color.from("#ff0000"));
+    expect(values.get("paddingTop")?.value).toBe(1);
+    expect(values.get("paddingRight")?.value).toBe(2);
+    expect(values.get("width")?.value).toBe("3");
+    expect(warnings).toEqual([]);
+  });
+
+  it("reads property names case-insensitively, keeping custom properties' case", () => {
+    const { values, warnings } = cascade(`.c { --Accent: #00ff00; --accent: #ff0000; } .c.x { COLOR: var(--Accent); Width: 10px; }`, { component: UIText });
+    expect(values.get("color")?.value).toEqual(Color.from("#00ff00"));
+    expect(values.get("width")?.value).toBe("10");
+    expect(warnings).toEqual([]);
+  });
+
+  it("undoes escapes in class and id selectors", () => {
+    const sheet = parseStylesheet(`.hover\\:bg { color: red; } #\\31 23 { color: red; } .w-1\\/2 { color: red; }`, "t.css");
+    expect(sheet.problems).toEqual([]);
+    expect(sheet.rules.map((r) => r.selectors[0].parts[0].selector)).toMatchObject([{ classes: ["hover:bg"] }, { id: "123" }, { classes: ["w-1/2"] }]);
+    expect(cascade(`.\\63 { height: 6px; }`).values.get("height")?.value).toBe("6");
+  });
+});

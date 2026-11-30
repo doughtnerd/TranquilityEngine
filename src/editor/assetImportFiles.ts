@@ -20,6 +20,12 @@ import { docVersion, scriptsVersion, status } from "./state";
 export interface IncomingFile {
   path: string;
   read(): Promise<Uint8Array>;
+  /**
+   * Where the dropped item it belongs to came from (the desktop's drop: the item's parent folder), if known. Items
+   * from different places that share a name stay apart (two dropped `sprites` folders never merge), and a dropped
+   * sidecar follows the file from its own place.
+   */
+  origin?: string;
 }
 
 const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
@@ -32,29 +38,52 @@ export function whyNotImportable(project: EditorProject | null): string | null {
   return null;
 }
 
+/** One dropped item of a top-level name: where it came from and the paths it holds (case-folded). */
+interface Instance {
+  origin: string | undefined;
+  held: Set<string>;
+}
+
 /**
  * Where each incoming file goes in `folder`: one project path per incoming file, in order. `isTaken`
  * says whether a project path is a file or folder already, ignoring case (Windows and macOS folders
  * can't hold two names that differ only in case). Top-level names that are taken are numbered; so is
  * a file's sidecar when its file is, and files inside a dropped folder follow the folder. Dropped
  * items with the same name (files from different folders, folders holding the same file) get names of
- * their own, so no file of an import lands on another.
+ * their own, so no file of an import lands on another; with origins known, items from different places
+ * never share a name, and a sidecar follows the file from its own place.
  */
-async function planImport(isTaken: (path: string) => Promise<boolean>, folder: string, incoming: readonly string[]): Promise<string[]> {
+async function planImport(isTaken: (path: string) => Promise<boolean>, folder: string, incoming: readonly { path: string; origin?: string }[]): Promise<string[]> {
   const fold = (s: string) => s.toLowerCase();
-  // Each top-level name's instances, each with the paths it holds (case-folded): a path an instance
-  // already holds goes to the next instance of that name, or starts one.
-  const instances = new Map<string, Set<string>[]>();
-  const placed = incoming.map((p) => {
+  // Each top-level name's instances: a path goes to the first instance of its name from the same origin
+  // that doesn't hold it yet, or starts one.
+  const instances = new Map<string, Instance[]>();
+  const placed = incoming.map(({ path: p, origin }) => {
     const slash = p.indexOf("/");
     const top = slash < 0 ? p : p.slice(0, slash);
     const list = instances.get(top) ?? [];
     instances.set(top, list);
-    let index = list.findIndex((held) => !held.has(fold(p)));
-    if (index < 0) index = list.push(new Set()) - 1;
-    list[index]!.add(fold(p));
+    let index = list.findIndex((i) => i.origin === origin && !i.held.has(fold(p)));
+    if (index < 0) index = list.push({ origin, held: new Set() }) - 1;
+    list[index]!.held.add(fold(p));
     return { top, index, rest: slash < 0 ? "" : p.slice(slash) };
   });
+  // Each dropped sidecar's file: the first instance of its asset's name from the same origin not taken by another sidecar.
+  const sidecarOf = new Map<Instance, number>();
+  const withSidecar = new Map<string, Set<number>>();
+  for (const [top, list] of instances) {
+    if (!isSidecarPath(top)) continue;
+    const assets = instances.get(sidecarAsset(top));
+    if (!assets) continue;
+    const used = new Set<number>();
+    for (const s of list) {
+      const k = assets.findIndex((a, i) => !used.has(i) && a.origin === s.origin);
+      if (k < 0) continue;
+      used.add(k);
+      sidecarOf.set(s, k);
+    }
+    withSidecar.set(sidecarAsset(top), used);
+  }
   const claimed = new Set<string>();
   const free = async (name: string) => !claimed.has(fold(name)) && !(await isTaken(join(folder, name)));
   const claim = async (name: string, alsoFree: (candidate: string) => string | null = () => null) => {
@@ -71,18 +100,19 @@ async function planImport(isTaken: (path: string) => Promise<boolean>, folder: s
   // Assets and folders first (a name free for the asset and its dropped sidecar), so sidecars can follow.
   for (const top of [...instances.keys()].sort()) {
     if (isSidecarPath(top) && instances.has(sidecarAsset(top))) continue;
-    const sidecars = instances.get(sidecarPath(top))?.length ?? 0;
+    const paired = withSidecar.get(top);
     const names: string[] = [];
-    for (let i = 0; i < instances.get(top)!.length; i++) names.push(await claim(top, (c) => (i < sidecars ? sidecarPath(c) : null)));
+    for (let i = 0; i < instances.get(top)!.length; i++) names.push(await claim(top, (c) => (paired?.has(i) ? sidecarPath(c) : null)));
     renamed.set(top, names);
   }
   for (const [top, list] of instances) {
     if (renamed.has(top)) continue;
     const assets = renamed.get(sidecarAsset(top))!;
     const names: string[] = [];
-    // The i-th sidecar follows the i-th file of its name; any beyond those are numbered on their own.
-    for (let i = 0; i < list.length; i++) {
-      const name = i < assets.length ? sidecarPath(assets[i]!) : await claim(top);
+    // A sidecar follows its file; any without one are numbered on their own.
+    for (const s of list) {
+      const k = sidecarOf.get(s);
+      const name = k !== undefined ? sidecarPath(assets[k]!) : await claim(top);
       claimed.add(fold(name));
       names.push(name);
     }
@@ -113,7 +143,7 @@ export async function importFiles(project: EditorProject, folder: string, incomi
   const known = new Set([...project.files, ...project.scripts.keys(), ...project.folders].map((p) => p.toLowerCase()));
   const fs = project.fileSystem, root = project.root;
   const taken = async (p: string) => known.has(p.toLowerCase()) || (!!fs && !!root && (await fs.exists(joinPath(root, p)).catch(() => false)));
-  const plan = await planImport(taken, folder, valid.map((f) => f.path));
+  const plan = await planImport(taken, folder, valid);
   let scripts = false;
   for (const [i, f] of valid.entries()) {
     const to = plan[i]!;
@@ -200,10 +230,17 @@ async function walkEntry(entry: FileSystemEntry, prefix: string, out: IncomingFi
 /** The base name of an absolute path, either separator. */
 export const baseName = (path: string) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() ?? path;
 
-/** The files at absolute `paths` of a file system (the desktop's drag-drop event), folders walked recursively; a path that can't be read is skipped. */
+/** The folder an absolute path is in (either separator), as written. */
+const parentOf = (path: string) => path.replace(/[\\/]+$/, "").replace(/[\\/][^\\/]*$/, "");
+
+/**
+ * The files at absolute `paths` of a file system (the desktop's drag-drop event), folders walked recursively, each
+ * with its dropped item's parent folder as its origin. A path that can't be listed is taken as a file (one that
+ * can't be read then fails to import).
+ */
 export async function filesOfPaths(fs: FileSystem, paths: readonly string[]): Promise<IncomingFile[]> {
   const out: IncomingFile[] = [];
-  const walk = async (path: string, prefix: string): Promise<void> => {
+  const walk = async (path: string, prefix: string, origin: string): Promise<void> => {
     let children: { name: string; isDirectory: boolean }[] | null = null;
     try {
       children = await fs.list(path);
@@ -212,11 +249,11 @@ export async function filesOfPaths(fs: FileSystem, paths: readonly string[]): Pr
     }
     const name = baseName(path);
     if (children === null) {
-      out.push({ path: prefix + name, read: () => fs.readBinary(path) });
+      out.push({ path: prefix + name, read: () => fs.readBinary(path), origin });
       return;
     }
-    for (const c of children) await walk(joinPath(path, c.name), `${prefix}${name}/`);
+    for (const c of children) await walk(joinPath(path, c.name), `${prefix}${name}/`, origin);
   };
-  for (const p of paths) await walk(p, "");
+  for (const p of paths) await walk(p, "", parentOf(p));
   return out;
 }

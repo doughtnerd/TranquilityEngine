@@ -129,7 +129,7 @@ export class BehaviourLifecycle {
 
   /**
    * Step 3: call start() on behaviours enabled since the last frame. With `deadline` (a `performance.now()` time, ADR
-   * 0548's activation), it stops once that has passed, keeps the rest for the next call, and also runs the starts of
+   * 0590's activation), it stops once that has passed, keeps the rest for the next call, and also runs the starts of
    * behaviours those starts enabled. Returns whether none is left.
    */
   runPendingStarts(deadline?: number): boolean {
@@ -151,7 +151,7 @@ export class BehaviourLifecycle {
     return this.pendingStart.length === 0;
   }
 
-  /** Call `hook` (no arguments) on every active behaviour that defines it, in execution order (ADR 0548's World callbacks). */
+  /** Call `hook` (no arguments) on every active behaviour that defines it, in execution order (ADR 0590's World callbacks). */
   broadcast(behaviours: readonly GameBehavior[], hook: "onWorldPause" | "onWorldResume"): void {
     for (const b of behaviours) if (b._active && !b._destroyed && typeof b[hook] === "function") this.invoke(b, hook);
   }

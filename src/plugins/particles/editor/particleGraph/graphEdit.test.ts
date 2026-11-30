@@ -215,6 +215,10 @@ describe("particle graph edits", () => {
     g = setNodeSetting(g, "n1", "gradient", { colors: [[0, "#ff0000"]], alphas: [] });
     expect(g.nodes[2].inputs).toEqual({ a: 4 });
     expect(g.nodes[0].settings?.gradient).toEqual({ colors: [[0, "#ff0000"]], alphas: [] });
+    // Setting what's already there is no edit (no undo step, no write).
+    expect(setNodeInput(g, "n3", "a", 4)).toBe(g);
+    expect(setNodeSetting(g, "n1", "gradient", { colors: [[0, "#ff0000"]], alphas: [] })).toBe(g);
+    expect(setNodeInput(g, "nope", "a", 1)).toBe(g);
   });
 
   it("exposes new properties, and renames and removes the Property nodes reading them", () => {

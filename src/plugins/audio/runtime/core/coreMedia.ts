@@ -7,7 +7,7 @@ import type { AudioSettings } from "../../../../engine/audio/settings";
 import { Assets } from "../../../../engine/scene/Assets";
 import { sharedDecoderClient, type DecoderClient } from "../decoder/decoderClient";
 import { createClipRegistry, type ClipRegistry } from "./clipRegistry";
-import type { WarnOnce } from "./codecs";
+import type { WarnOnce } from "../../../../engine/core/onceWarnings";
 import { DEFAULT_CLIP_CEILING_MB } from "./context";
 import type { CoreLink } from "./coreLink";
 import type { SpatialPrepare } from "./hrir";

@@ -14,7 +14,7 @@ import type { PrimeGroupOptions } from "../decoder/decoderClient";
 import type { MusicReply } from "../decoder/protocol";
 import { CommandWriter } from "./commandWriter";
 import { ClockMap } from "./clock";
-import { createWarnOnce } from "./codecs";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 import { batchRecords } from "./batchRecords";
 import { VoiceState, VoiceTable } from "./voiceTable";
 import { fakeDecoder } from "./fakeDecoder";
@@ -640,7 +640,7 @@ function opsRig(session: { maySend: boolean; mayQueue: boolean } = { maySend: tr
     session,
     musicRings: () => 0,
     sampleRate: () => 48_000,
-    warnOnce: createWarnOnce(() => {}),
+    warnOnce: onceWarner({ log: () => {} }),
     // As the backend's (`CoreVoices.setStemLevel`): the level into the table.
     setStemLevel: (i, level, at, now, ramp, shape) => table.setStemLevel(i, level, at, now, ramp, shape),
   });

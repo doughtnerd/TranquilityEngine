@@ -27,6 +27,7 @@ import { musicRowOf } from "./musicRows";
 import type { PlaylistAsset } from "../../../../engine/audio/playlist/types";
 import { watchCaption } from "../localisation/captions";
 import type { MusicDebugRow } from "../debugTypes";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 /** A row of `Audio.debug().events`: one playlist instance (`asset` is the playlist's path) and its late-start count. */
 export interface EventDebugRow {
@@ -97,10 +98,10 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
   private stingerTotals = emptyStingers();
   private endsSeen = 0;
   /** Audio event paths already warned about (one warning each per session). */
-  private readonly refusedEvents = new Set<string>();
-  /** ADR 0548: the gated Worlds' keys (held, activating, paused). */
+  private refusedEvents = onceWarner({ prefix: "[myco] " });
+  /** ADR 0590: the gated Worlds' keys (held, activating, paused). */
   private readonly gatedWorlds = new Set<number>();
-  /** ADR 0548: instances their World's gate paused (not those paused by themselves). */
+  /** ADR 0590: instances their World's gate paused (not those paused by themselves). */
   private readonly gatedInstances = new Set<PlaylistInstance>();
 
   /**
@@ -113,7 +114,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     host.syncSettings(); // the seed, globals and backend as the project has them now (the generator is seeded here)
     this.reapIfEnded();
     if (!given && isAudioEventPath(path)) {
-      if (!this.refusedEvents.has(path)) { this.refusedEvents.add(path); console.warn(`[myco] ${audioEventRefusal("Audio.play", path)}`); }
+      this.refusedEvents(path, audioEventRefusal("Audio.play", path));
       return this.refuse(path, world, "unsupported");
     }
     // `given`: a playlist the runtime made (ADR 0354 §5: a line's implicit Clip), played under `path` for the rows.
@@ -142,7 +143,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     // ADR 0435: with the cause (the request, its node, the running behaviour hook and system) for "Why it played".
     if (taps.sink !== NULL_PROFILE_SINK) taps.sink.eventStart(group, path, playCause(options.trigger ?? "Audio.play", options.triggerNode));
     instance.start();
-    // ADR 0548: an instance its gated World starts holds at once, until the gate lifts.
+    // ADR 0590: an instance its gated World starts holds at once, until the gate lifts.
     if (this.gatedWorlds.has(world)) this.holdForGate(instance);
     // ADR 0357 §4: a playlist with a caption reports its instances' start and end (`Audio.onCaption`).
     if (asset.caption) watchCaption(instance, asset.caption);
@@ -190,7 +191,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     this.lateStarts = 0;
     this.stingerTotals = emptyStingers();
     this.endsSeen = mixer.voicesEnded;
-    this.refusedEvents.clear();
+    this.refusedEvents = onceWarner({ prefix: "[myco] " });
   }
 
   forgetWorld(key: number): void {
@@ -198,7 +199,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
   }
 
   /**
-   * ADR 0548: World `world`'s gate. Gating pauses its playing instances (their voices hold and their timers wait, so the
+   * ADR 0590: World `world`'s gate. Gating pauses its playing instances (their voices hold and their timers wait, so the
    * playlist doesn't advance); lifting it resumes those, not instances paused by themselves.
    */
   gateWorld(world: number, gated: boolean): void {
@@ -216,7 +217,7 @@ export class PlaylistSystem implements HostedRuntime, InstanceSystem {
     }
   }
 
-  /** ADR 0548: World `world` unloads: its instances stop with a `fadeSeconds` fade. */
+  /** ADR 0590: World `world` unloads: its instances stop with a `fadeSeconds` fade. */
   stopWorld(world: number, fadeSeconds: number): void {
     if (world <= 0) return;
     for (const i of [...this.live]) if (i.world === world) i.stop(fadeSeconds);

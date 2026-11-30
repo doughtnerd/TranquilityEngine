@@ -63,12 +63,12 @@ import { applyLoopChange, regionOf, type Segment, type StreamDecoderLike, type S
 import type { LoopRecord } from "./loopRegions";
 import { MAX_STAMPED, StampedKind, STAMPED_FLAG_STOP_AT_END, VoiceReason, VoiceState, type VoiceTable } from "./voiceTable";
 import type { WorkletChannel } from "./workletChannel";
-import type { WarnOnce } from "./codecs";
+import type { WarnOnce } from "../../../../engine/core/onceWarnings";
 import type { SendGate } from "./session";
 import type { ClipInfo, ClipRegistry } from "./clipRegistry";
 import type { CorePlayRequest, CoreVoice } from "./coreVoice";
 import { dryGainBeforeStem, effectiveDryGain } from "./voiceViews";
-import { packGate, packShape, SET_PARAMS_MASK_GAIN, SET_PARAMS_MASK_LP_HZ, StreamEvent } from "../wire.generated";
+import { packGate, packShape, SET_PARAMS_MASK_GAIN, SET_PARAMS_MASK_LP_HZ, shapeStartPhase, StreamEvent } from "../wire.generated";
 import { hintFromName, MUSIC_ENCODED_BUDGET_MIB, type MusicReply, type PrimeGroupMember } from "../decoder/protocol";
 import type { StreamReply } from "../decoder/decoderClient";
 import { MUSIC_RINGS_PRESETS } from "../../../../engine/audio/settings";
@@ -530,7 +530,7 @@ export class CoreMusicOps implements MusicBackend {
     const now = clock.framesNow();
     const applyAt = stamp ?? now + clock.lookaheadFrames();
     // The level the ramp starts from (Z4: REPLAY restores it): the fade ramp's value at `applyAt` from the log.
-    const from = this.fadeLevelAt(i, applyAt);
+    const from = this.rampLevelAt(i, StampedKind.FADE, applyAt, t.fadeGain[i]!);
     // ADR 0294: logged and mirrored now; the FADE itself waits while the session may not send.
     const writer = this.host.writer;
     this.sendOrHold(id, () => writer.fadeShaped(id, to, seconds, law, u0, stamp, stopAtEnd));
@@ -571,27 +571,11 @@ export class CoreMusicOps implements MusicBackend {
     if (hasGain) {
       const now = clock.framesNow();
       const applyAt = stamp ?? now + clock.lookaheadFrames();
-      const from = this.gainLevelAt(i, applyAt, effectiveDryGain(t, i));
+      const from = this.rampLevelAt(i, StampedKind.GAIN, applyAt, effectiveDryGain(t, i));
       t.logStamped(id, StampedKind.GAIN, applyAt, clock.sampleRate, now, from, mult * dry, seconds, shape, 0);
       // Asap records apply on arrival, at about `framesNow` (the scheduler's asap rule), so that is where this lands.
       this.host.setStemLevel(i, mult, stamp, now, rampFrames, shape);
     }
-  }
-
-  /** The gain ramp's level at `at` from the log (`dry`, the voice's dry gain with its stem level, before any ramp). */
-  private gainLevelAt(i: number, at: number, dry: number): number {
-    const t = this.host.table;
-    for (let k = t.stampedCount[i]! - 1; k >= 0; k--) {
-      const e = i * MAX_STAMPED + k;
-      if (t.stampedKind[e] !== StampedKind.GAIN || t.stampedFrame[e]! > at) continue;
-      const start = t.stampedFrame[e]!;
-      const end = t.stampedEnd[e]!;
-      if (end <= at || end <= start) return t.stampedTo[e]!;
-      const from = t.stampedFrom[e]!;
-      const w = fadeLawWeight(fadeLawOfCode(t.stampedShape[e]!), (at - start) / (end - start));
-      return from + (t.stampedTo[e]! - from) * w;
-    }
-    return dry;
   }
 
   onStreamEvent(id: number, code: number): void {
@@ -884,31 +868,29 @@ export class CoreMusicOps implements MusicBackend {
     this.events.push({ kind, group: id, late, slipFrames, startFrame });
   }
 
-  /** The `fade` ramp's level at frame `at` from the voice's stamped log; with no entry the mirror's `fadeGain`. */
-  private fadeLevelAt(i: number, at: number): number {
+  /**
+   * The level at frame `at` of slot `i`'s latest stamped ramp of `kind` (`FADE`: the `fade` ramp; `GAIN`: the voice's
+   * gain) that began by then, from the log; `otherwise` with none. A ramp starts at its law's weight at the shape's
+   * start phase u0 (0 for gain ramps), so the covered share runs from law(u0) to 1.
+   */
+  private rampLevelAt(i: number, kind: typeof StampedKind.FADE | typeof StampedKind.GAIN, at: number, otherwise: number): number {
     const t = this.host.table;
-    const n = t.stampedCount[i]!;
-    let level = t.fadeGain[i]!;
-    for (let k = n - 1; k >= 0; k--) {
+    for (let k = t.stampedCount[i]! - 1; k >= 0; k--) {
       const e = i * MAX_STAMPED + k;
-      if (t.stampedKind[e] !== StampedKind.FADE || t.stampedFrame[e]! > at) continue;
+      if (t.stampedKind[e] !== kind || t.stampedFrame[e]! > at) continue;
       const start = t.stampedFrame[e]!;
       const end = t.stampedEnd[e]!;
       const from = t.stampedFrom[e]!;
       const to = t.stampedTo[e]!;
-      if (end <= at || end <= start) level = to;
-      else {
-        const shape = t.stampedShape[e]!;
-        const u0 = (shape >>> 16) / 65536;
-        const p = u0 + (1 - u0) * ((at - start) / (end - start));
-        // The ramp starts at law(u0): rescale so the covered share runs from law(u0) to 1.
-        const law = fadeLawOfCode(shape);
-        const w0 = fadeLawWeight(law, u0);
-        const w = fadeLawWeight(law, p);
-        level = from + (to - from) * (w0 >= 1 ? 1 : (w - w0) / (1 - w0));
-      }
-      break;
+      if (end <= at || end <= start) return to;
+      const shape = t.stampedShape[e]!;
+      const u0 = shapeStartPhase(shape) / 65536;
+      const p = u0 + (1 - u0) * ((at - start) / (end - start));
+      const law = fadeLawOfCode(shape);
+      const w0 = fadeLawWeight(law, u0);
+      const w = fadeLawWeight(law, p);
+      return from + (to - from) * (w0 >= 1 ? 1 : (w - w0) / (1 - w0));
     }
-    return level;
+    return otherwise;
   }
 }

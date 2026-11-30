@@ -126,7 +126,7 @@ describe("Engine._handView", () => {
   });
 });
 
-// ADR 0547: a lobby's match World loads behind the menu on a hidden surface the size of the main view,
+// ADR 0589: a lobby's match World loads behind the menu on a hidden surface the size of the main view,
 // drawn each frame, and `_handView` later shows that same surface.
 describe("Engine._prepareView", () => {
   type Canvas = { style: Record<string, string>; tabIndex?: number };

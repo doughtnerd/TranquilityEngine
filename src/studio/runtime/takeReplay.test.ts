@@ -5,7 +5,8 @@ import { describe, expect, it } from "vitest";
 import { Take } from "../../engine/audio/take/reader";
 import type { TakeRecord } from "../../engine/audio/take/records";
 import type { TakeMeta, TakeRequest } from "../../engine/audio/take/types";
-import { TakeReplay, UNSEEDED_NOTE, type ReplayHandle, type ReplayLineHandle, type ReplayPlayOptions, type ReplayPose, type ReplayTarget, type Vec3 } from "./takeReplay";
+import type { ReplayHandle, ReplayLineHandle, ReplayPlayOptions, ReplayPose, ReplayTarget, Vec3 } from "./replayTarget";
+import { TakeReplay, UNSEEDED_NOTE } from "./takeReplay";
 
 const META: TakeMeta = { project: "P", engine: "myco", audioHash: "h", seed: 9, device: "ua", started: new Date(0).toISOString(), duration: 10, emitters: { 0: "Listener", 1: "Bike" }, frames: false };
 const req = (q: TakeRequest): TakeRecord => ({ type: "request", requests: [q] });
@@ -47,6 +48,8 @@ function fakeTarget(opts: { seeds?: boolean } = {}) {
     setGlobal: (n, value) => log.push(`global ${n}=${value}`),
     busVolume: (b, value, s) => log.push(`bus ${b}=${value}/${s}`),
     snapshot: (n, s) => log.push(`snapshot ${n}/${s}`),
+    startSnapshot: (n, s) => log.push(`start ${n}/${s}`),
+    stopSnapshot: (n, s) => log.push(`stop ${n}/${s}`),
     clearSnapshot: (s) => log.push(`clear/${s}`),
     masterVolume(value) {
       if (value !== undefined) { master = value; log.push(`master ${value}`); }
@@ -300,6 +303,36 @@ describe("TakeReplay (ADR 0348)", () => {
     expect(b.log).not.toContain("seed 9");
   });
 
+  it("stops only the named snapshot a handle stopped, and starts a handle's beside the others", () => {
+    // `Audio.snapshot("Cave").start()` and `Audio.snapshot("Pause").start(0.5)`, then `Audio.snapshot("Cave").stop()`:
+    // value 2 is a handle's start, seconds -1 "its own fade"; a named STOP is that snapshot's alone.
+    const { replay, at, log } = setup([
+      req({ kind: "mix", t: 0.1, op: "snapshotStart", target: "Cave", value: 2, seconds: -1 }),
+      req({ kind: "mix", t: 0.2, op: "snapshotStart", target: "Pause", value: 2, seconds: 0.5 }),
+      req({ kind: "mix", t: 0.3, op: "snapshotStop", target: "Cave", value: 0, seconds: -1 }),
+      req({ kind: "mix", t: 0.4, op: "snapshotStop", target: "", value: 0, seconds: 0.25 }),
+    ]);
+    replay.play();
+    log.length = 0;
+    at(0.35);
+    expect(log).toEqual(["start Cave/undefined", "start Pause/0.5", "stop Cave/undefined"]);
+    at(0.5);
+    expect(log.at(-1)).toBe("clear/0.25"); // `Audio.clearSnapshot` stops them all
+  });
+
+  it("puts back every snapshot on at a seek, without the ones stopped before it", () => {
+    const { replay, log } = setup([
+      req({ kind: "mix", t: 0.1, op: "snapshotStart", target: "Cave", value: 2, seconds: -1 }),
+      req({ kind: "mix", t: 0.2, op: "snapshotStart", target: "Pause", value: 2, seconds: 0 }),
+      req({ kind: "mix", t: 0.3, op: "snapshotStart", target: "Boss", value: 2, seconds: 0 }),
+      req({ kind: "mix", t: 0.4, op: "snapshotStop", target: "Cave", value: 0, seconds: -1 }),
+    ]);
+    replay.play();
+    log.length = 0;
+    replay.seek(1);
+    expect(log.filter((l) => /^(snapshot|start|stop|clear)/.test(l))).toEqual(["snapshot Pause/0", "start Boss/0"]);
+  });
+
   it("puts the mix back when it closes", () => {
     const { replay, at, log } = setup([
       req({ kind: "mix", t: 0.1, op: "masterVolume", target: "", value: 0.3, seconds: 0 }),
@@ -404,6 +437,17 @@ describe("lane mute and solo (spec 4.5.4)", () => {
     replay.setMuted("music", false);
     const music = alive().find((h) => h.path === "music");
     expect(music?.options.offset).toBeCloseTo(2.5, 5);
+  });
+
+  it("leaves an instance whose sound ended on its own ended when another lane is muted or unmuted (ADR 0566)", () => {
+    const { replay, at, handles, log } = setup(records);
+    replay.play();
+    at(0.5);
+    handles.find((h) => h.path === "engine")!.stopped = 0; // a one-shot played out: the take records no stop for that
+    log.length = 0;
+    replay.setMuted("music", true);
+    replay.setMuted("music", false);
+    expect(log).toEqual(["stop music", "play music"]);
   });
 
   it("while a path is soloed only soloed paths sound", () => {

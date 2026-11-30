@@ -210,6 +210,8 @@ interface NavState {
   held: Map<number, Direction>;
   /** Players with a rebind pending at the last run: the press that finishes one is the rebind's, not the UI's. */
   rebinding: Set<GameObject>;
+  /** The element focused at the end of the last run and its canvas: a destroyed element's canvas can't be looked up any more. */
+  focus: { readonly comp: UIFocusableElement; readonly canvas: UICanvas | null } | null;
 }
 
 const states = new WeakMap<World, NavState>();
@@ -268,13 +270,14 @@ function run(world: World): void {
   if (!takesLocalInput(world)) return;
   const log = uiInteractions(world);
   let state = states.get(world);
-  if (!state) states.set(world, (state = { active: new Set(), pending: new Set(), held: new Map(), rebinding: new Set() }));
+  if (!state) states.set(world, (state = { active: new Set(), pending: new Set(), held: new Map(), rebinding: new Set(), focus: null }));
   const layout = new Layout(log.layout);
 
   // Focus on something that can't have it any more is lost (a script's doing: no events).
   const was = log.focused;
   if (was && !layout.keeps(was)) {
-    const canvas = was.node.isValid ? layout.canvasOf(was) : null;
+    // A destroyed element is in neither the layout nor the hierarchy: its canvas is the one it had at the last run.
+    const canvas = (was.node.isValid ? layout.canvasOf(was) : null) ?? (state.focus?.comp === was ? state.focus.canvas : null);
     log.focus(null, "script");
     if (canvas?.autoFocus) state.pending.add(canvas);
   }
@@ -342,6 +345,8 @@ function run(world: World): void {
   }
   // ADR 0427: what navigation focused shows: its scrolling ancestors scroll it into view.
   if (target && target !== before) uiScrollIntoView(world, target, { block: "nearest", inline: "nearest" });
+  const last = log.focused;
+  state.focus = last ? { comp: last, canvas: layout.canvasOf(last) } : null;
 }
 
 /**

@@ -180,7 +180,7 @@ describe("the King of Pirates sample", () => {
     expect(Lobby.room).toMatchObject({ name: "Practice", public: false, settings: { arena: "bay", ships: "6", length: "300" } });
     const server = engine._world("Match 1")!, client = engine._world("Match 1 Client")!;
     expect(server && client).toBeTruthy();
-    // The match loads behind the menu (ADR 0547): the menu plays on and shows "Loading match" with a bar, and the
+    // The match loads behind the menu (ADR 0589): the menu plays on and shows "Loading match" with a bar, and the
     // server keeps the match waiting until this client, on screen and playing, says it's ready.
     expect(engine.findWorld("Menu")!.paused).toBe(false);
     expect(Lobby.matchLoading).not.toBeNull();

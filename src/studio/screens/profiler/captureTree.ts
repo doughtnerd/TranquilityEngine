@@ -7,6 +7,7 @@ import { contentFolders } from "../../components/projectFolders";
 import { naturalOrder } from "../../../engine/core/naturalOrder";
 import { secondsText } from "../../../engine/core/timeText";
 import { uniqueName, type Numbering } from "../../../engine/core/uniqueName";
+import { folderCrumbs } from "../../folderCrumbs";
 
 /** ADR 0409: the one recording file type, for takes and captures alike (the header's take flag tells them apart). */
 export const RECORDING_SUFFIX = ".sporesample";
@@ -137,7 +138,7 @@ export function runMoveFolders(folders: readonly string[], files: readonly strin
 }
 
 /** The folders a search result's meta names: "HoverBike › Canyon" ("" at the top level). */
-export const folderTrail = (path: string): string => folderOf(path).split("/").filter(Boolean).join(" › ");
+export const folderTrail = (path: string): string => folderCrumbs(folderOf(path), "");
 
 /** A duration as the trees show it: "32.0 s" under a minute, else "1:05". */
 export function durationText(seconds: number): string {
@@ -147,7 +148,7 @@ export function durationText(seconds: number): string {
 
 /** A tree row's meta: its duration, and while searching its folders first ("HoverBike › Canyon · 41.0 s"). */
 export function rowMeta(path: string, duration: number | null, searching: boolean): string {
-  return [searching ? folderTrail(path) || "Top level" : "", duration === null ? "" : durationText(duration)].filter(Boolean).join(" · ");
+  return [searching ? folderCrumbs(folderOf(path)) : "", duration === null ? "" : durationText(duration)].filter(Boolean).join(" · ");
 }
 
 /** `capture_01`, `capture_02`…: a capture's file name, always numbered (ADR 0495). */

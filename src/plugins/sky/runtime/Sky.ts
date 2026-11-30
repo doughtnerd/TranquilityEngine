@@ -22,7 +22,7 @@ import { Vector3 } from "../../../engine/core/math";
 import { component, field } from "../../../engine/core/registry";
 import type { World } from "../../../engine/core/World";
 import { readSkyAsset } from "../../../engine/sky/skyAsset";
-import { skyPlacedBySun } from "../../../engine/render/sunLight";
+import { skyInWorld, skyPlacedBySun } from "../../../engine/render/sunLight";
 import { worldSkyPath } from "../../../engine/render/worldSky";
 import { cloneSky, type SkySettings } from "../../../engine/sky/skyFormat";
 import { bodyDirections, skyLight } from "../../../engine/sky/skyMath";
@@ -96,21 +96,21 @@ export class Sky extends Component {
     return this.hourAt(now);
   }
 
-  /** A unit vector towards the sun now. */
+  /** A unit vector towards the sun now, in the World (its Environment's rotation turns the sky). */
   get sunDirection(): Vector3 {
-    const d = bodyDirections(this.placed, this.currentTime).sun;
+    const d = bodyDirections(this.inWorld, this.currentTime).sun;
     return new Vector3(d[0], d[1], d[2]);
   }
 
-  /** A unit vector towards the moon now. */
+  /** A unit vector towards the moon now, in the World. */
   get moonDirection(): Vector3 {
-    const d = bodyDirections(this.placed, this.currentTime).moon;
+    const d = bodyDirections(this.inWorld, this.currentTime).moon;
     return new Vector3(d[0], d[1], d[2]);
   }
 
   /** The light the sky casts now: the sun, or the moon at night, with its colour (linear) and intensity. */
   get light(): { body: "sun" | "moon"; direction: Vector3; color: [number, number, number]; intensity: number } {
-    const l = skyLight(this.placed, this.currentTime);
+    const l = skyLight(this.inWorld, this.currentTime);
     return { body: l.body, direction: new Vector3(l.direction[0], l.direction[1], l.direction[2]), color: l.color, intensity: l.intensity };
   }
 
@@ -124,9 +124,12 @@ export class Sky extends Component {
     return this.timeOfDay >= 0 || this.daySpeed !== 0;
   }
 
-  /** The settings as drawn: the sun where a Light flagged sun puts it, unless the clock does. */
-  private get placed(): SkySettings {
-    return this._node ? skyPlacedBySun(this._world, this.settings, this._timed) : this.settings;
+  /**
+   * The settings in the World's frame, as the renderer lights with them: the sun where a Light flagged sun puts it
+   * (unless the clock does), turned with the Environment's rotation.
+   */
+  private get inWorld(): SkySettings {
+    return this._node ? skyInWorld(this._world, skyPlacedBySun(this._world, this.settings, this._timed)) : this.settings;
   }
 
   private baseHour(): number {

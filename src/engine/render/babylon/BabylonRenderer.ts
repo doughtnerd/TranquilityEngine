@@ -51,6 +51,7 @@ import type { UIViewportQueries } from "../../ui/draw/contract";
 import { BabylonProbes } from "./probes";
 import { ViewVisibility } from "./viewVisibility";
 import { BabylonRenderTextures } from "./renderTextures";
+import { authoredTextureSize } from "./authoredTextureSize";
 import type { PixelGrid, RenderDiagnostics, RenderFeatureDiagnostics } from "../RenderSurface";
 import { Graphics } from "../Graphics";
 import { planFrame, type PlannedView } from "../framePlan";
@@ -60,8 +61,6 @@ import { BabylonFrame, type CameraView } from "./frameGraph";
 import { BabylonLighting } from "./lighting";
 import { BabylonLights2D } from "./lights2D";
 import { LIGHTS_2D_QUALITY } from "../../core/graphics";
-import { authoredSize } from "../../scene/importSettings";
-import { Assets } from "../../scene/Assets";
 import { BabylonMaterialLibrary } from "./materialLibrary";
 import { BabylonMaterials2D } from "./materials2D";
 import { eagerFeature, type BabylonFeatureHost, type FeatureSyncContext } from "./feature";
@@ -81,6 +80,7 @@ import type { WarmContent } from "../../scene/warmUp";
 import { _warmRecorder } from "../../scene/warmRecorder";
 import { BabylonCameras } from "./cameraRig";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
+import { onceWarner } from "../../core/onceWarnings";
 
 /** How many shader effects `engine` has compiled and holds (Babylon keeps them by key). */
 function compiledEffects(engine: AbstractEngine): number {
@@ -112,7 +112,7 @@ export class BabylonRenderer {
   private readonly materials: BabylonMaterialLibrary;
   /** 2D materials (ADR 0418): sprites', quad batches' and 2D particles' materials, lit by the 2D lighting rig or not. */
   private readonly materials2D: BabylonMaterials2D;
-  private readonly warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   /** Time and drawing-buffer size, read by every graph material. */
   private readonly graphShared: GraphShared = { time: 0, resolution: [1, 1] }; // `mainLight` is the lighting's, set once it exists
   /** Warm-up, re-warms, the variant report and the held first frames (ADR 0080, 0120, 0240); null for a thumbnail renderer, which never draws through `render`. */
@@ -175,7 +175,9 @@ export class BabylonRenderer {
     /** Thumbnails (ADR 0153): not a World's surface; null for every other renderer. */
     private readonly thumbnail: ThumbnailPolicy | null = null,
   ) {
-    this.draws.attach(engine);
+    // A thumbnail renderer shares its engine with every other thumbnail and never draws through `render`: wrapping the
+    // engine's draw calls once per thumbnail would stack a wrapper for each, kept after it is disposed.
+    if (!thumbnail) this.draws.attach(engine);
     const scene = new Scene(engine);
     scene.autoClear = true;
     this.clearColor = clearColorOf(settings.display.backgroundColor);
@@ -246,17 +248,17 @@ export class BabylonRenderer {
           levelsApplied: () => ViewVisibility.applies(this.owner),
           describe: (m) => this.features.describe(m),
           lighting: () => this.lightingReadiness(),
-          recorder: () => (this.owner ? _warmRecorder(this.owner) : null), // ADR 0547 §3: misses go under its World's scene
+          recorder: () => (this.owner ? _warmRecorder(this.owner) : null), // ADR 0589 §3: misses go under its World's scene
         });
   }
 
-  // --- Warm-up (ADR 0080) and readiness (ADR 0547) ----------------------------------------------
+  // --- Warm-up (ADR 0080) and readiness (ADR 0589) ----------------------------------------------
 
   /**
    * Draw `meshes` once, hidden, in every pass the frame puts them in, so their pipelines exist before
    * they're shown. Resolves when they've drawn, or at once while no frames are being drawn (a World's
    * first scene, loaded before the engine starts): they're drawn over the first frames instead.
-   * `onProgress` gets its units done and in all (ADR 0547's shaders phase).
+   * `onProgress` gets its units done and in all (ADR 0589's shaders phase).
    */
   warmUp(set: WarmContent, onProgress?: (done: number, total: number) => void): Promise<void> {
     // Each feature builds its own warm items (ADR 0130); a lazy one that hasn't loaded is loaded first (ADR 0154).
@@ -264,12 +266,12 @@ export class BabylonRenderer {
     return this.readiness?.warm([...set.meshes, ...items], later, onProgress) ?? Promise.resolve(); // a thumbnail renderer draws nothing hidden
   }
 
-  /** ADR 0547 §1: after a load's swap, ready once the warm-up, lighting and a clean frame are done (`RenderSurface.loadReadiness`). */
+  /** ADR 0589 §1: after a load's swap, ready once the warm-up, lighting and a clean frame are done (`RenderSurface.loadReadiness`). */
   loadReadiness(world: World, report: ReadinessReport, deadlineAt: number): Promise<void> {
     return this.readiness?.ready({ what: `World "${world.name}"'s scene load`, deadlineAt, report, lighting: true, hidden: () => world._surfaceHidden }) ?? Promise.resolve();
   }
 
-  /** ADR 0547/0548: after activation's `start()` calls, warm what they made and wait for a clean frame (`RenderSurface.activationReadiness`). */
+  /** ADR 0589/0590: after activation's `start()` calls, warm what they made and wait for a clean frame (`RenderSurface.activationReadiness`). */
   activationReadiness(world: World, deadlineAt: number): Promise<void> {
     const readiness = this.readiness;
     if (!readiness || this.disposed) return Promise.resolve();
@@ -279,7 +281,7 @@ export class BabylonRenderer {
     return readiness.ready({ what: `World "${world.name}"'s activation`, deadlineAt, lighting: false, hidden: () => world._surfaceHidden });
   }
 
-  /** ADR 0547's lighting phase, as of the last sync: probe captures and readbacks, the environment map, the features' settling. */
+  /** ADR 0589's lighting phase, as of the last sync: probe captures and readbacks, the environment map, the features' settling. */
   private lightingReadiness(): LightingReadiness {
     const p = this.probes.readiness();
     const waiting: string[] = [];
@@ -411,9 +413,7 @@ export class BabylonRenderer {
   /** A loaded texture asset's authored size in pixels (ADR 0119), or null while it isn't loaded. */
   textureSize(path: string): readonly [number, number] | null {
     const t = this.materials.loadedTexture(path);
-    if (!t) return null;
-    const base = t.getBaseSize();
-    return authoredSize(Assets.importSettings(path), base.width, base.height);
+    return t ? authoredTextureSize(path, t) : null;
   }
 
   /** Load textures ahead of time so sprites don't pop in. */
@@ -698,12 +698,6 @@ export class BabylonRenderer {
     };
     this.features.diagnose(out, features);
     return out;
-  }
-
-  private warnOnce(key: string, message: string): void {
-    if (this.warned.has(key)) return;
-    this.warned.add(key);
-    console.warn(`[myco] ${message}`);
   }
 }
 

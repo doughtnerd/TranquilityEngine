@@ -7,8 +7,9 @@
  * States: `translated`, `needs-review-translation` (needs review) and `needs-translation` (missing, written with an
  * empty target). Reading also takes `final` and `signed-off` (translated), any other `needs-review-*`,
  * `needs-adaptation` and `needs-l10n` (needs review), and leaves out `new`, `needs-translation` and empty targets.
- * Inline markup inside a segment (`<g>`, `<x/>`, `<mrk>`) is read as its text. The reader never throws: malformed XML
- * reads what it can, with problems.
+ * Inline markup inside a segment (`<g>`, `<x/>`, `<mrk>`) is read as its text, and `<alt-trans>` (translation-memory
+ * suggestions CAT tools add beside the unit's own target) is ignored. The reader never throws: malformed XML reads what
+ * it can, with problems.
  *
  * Pure; no plugin, no DOM.
  */
@@ -73,6 +74,8 @@ export function readXliff(text: string): ImportRead {
   let unit: { id: string; state: string | undefined; source: string | null; target: string | null; approved: boolean } | null = null;
   /** The segment text being collected (`source` or `target`), and how deep inside it inline markup is. */
   let collecting: { into: "source" | "target"; text: string; depth: number } | null = null;
+  /** How deep inside `<alt-trans>` elements (their `<source>` and `<target>` are suggestions, not the unit's). */
+  let altTrans = 0;
   let sawXliff = false;
   let version: string | null = null;
   const local = (name: string) => name.slice(name.indexOf(":") + 1).toLowerCase();
@@ -84,6 +87,11 @@ export function readXliff(text: string): ImportRead {
           collecting.depth++;
           return;
         }
+        if (name === "alt-trans") {
+          altTrans++;
+          return;
+        }
+        if (altTrans > 0) return;
         if (name === "xliff") {
           sawXliff = true;
           version = attrs.version ?? null;
@@ -113,6 +121,11 @@ export function readXliff(text: string): ImportRead {
           collecting = null;
           return;
         }
+        if (name === "alt-trans") {
+          altTrans = Math.max(0, altTrans - 1);
+          return;
+        }
+        if (altTrans > 0) return;
         if (name === "trans-unit" && unit) {
           const u = unit as { id: string; state: string | undefined; source: string | null; target: string | null; approved: boolean };
           unit = null;

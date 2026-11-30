@@ -24,7 +24,7 @@ import {
   SHADER_GRAPH_FORMAT,
   parseShaderGraph,
 } from "../../../../engine/scene/shaderGraph";
-import { KEYWORD_NAME, type ShaderKeyword } from "../../../../engine/scene/shaderKeywords";
+import { KEYWORD_NAME, keywordClash, type ShaderKeyword } from "../../../../engine/scene/shaderKeywords";
 import { freeId, graphDocument, pasteProperties, type GraphWiringEdits } from "../../../../editor/sdk";
 import { uniqueName, type Numbering } from "../../../../engine/core/uniqueName";
 
@@ -201,7 +201,9 @@ export function addKeyword(graph: ShaderGraph): { graph: ShaderGraph; name: stri
 export function whyNotKeywordName(graph: ShaderGraph, from: string, name: string): string | null {
   if (!KEYWORD_NAME.test(name)) return "a keyword name is upper case: letters, digits and _, starting with a letter";
   if (name !== from && (graph.keywords ?? []).some((k) => k.name === name)) return `there's already a keyword named "${name}"`;
-  return null;
+  const keyword = graph.keywords?.find((k) => k.name === from);
+  const others = (graph.keywords ?? []).filter((k) => k.name !== from);
+  return keyword ? keywordClash(others, { ...keyword, name }) : null;
 }
 
 /** Rename a keyword, and the Keyword nodes reading it. */
@@ -234,6 +236,7 @@ export function setKeyword(graph: ShaderGraph, name: string, patch: { values?: s
     if (patch.values === null) delete k.values;
     else if (patch.values.length >= 2 && patch.values.every((v) => KEYWORD_NAME.test(v)) && new Set(patch.values).size === patch.values.length) k.values = [...patch.values];
     else return graph;
+    if (keywordClash(g.keywords!, k)) return graph; // a value whose define another keyword sets (ADR 0574)
   }
   if (patch.variants !== undefined) {
     if (patch.variants === "all") k.variants = "all";
@@ -410,7 +413,8 @@ export const defaultFunction = (): CustomFunction => ({ name: "myFunction", inpu
 
 /**
  * Change a Custom Function node's code. `renamed` maps old port names to new ones (inputs and
- * outputs), so connections follow; connections to ports that no longer fit go.
+ * outputs), so connections and the values typed into unconnected inputs follow; connections to ports that no longer
+ * fit go, and so do the values of inputs that are gone.
  */
 export function setFunction(graph: ShaderGraph, nodeId: string, fn: CustomFunction, renamed: Record<string, string> = {}): ShaderGraph {
   const g = clone(graph);
@@ -418,6 +422,17 @@ export function setFunction(graph: ShaderGraph, nodeId: string, fn: CustomFuncti
   if (!n) return graph;
   n.function = structuredClone(fn);
   if (!n.function.wgsl?.trim()) delete n.function.wgsl; // an empty WGSL body removes the key
+  if (n.inputs) {
+    const ports = new Set(n.function.inputs.map((p) => p.name));
+    const targets = new Set(Object.values(renamed));
+    const inputs: Record<string, InputValue> = {};
+    for (const [port, value] of Object.entries(n.inputs)) {
+      const to = renamed[port] ?? (targets.has(port) ? undefined : port); // a renamed port's value wins over a stale one
+      if (to !== undefined && ports.has(to)) inputs[to] = value;
+    }
+    if (Object.keys(inputs).length) n.inputs = inputs;
+    else delete n.inputs;
+  }
   for (const e of g.edges) {
     const from = splitPortRef(e.from), to = splitPortRef(e.to);
     if (from.node === nodeId && renamed[from.port]) e.from = portRef(nodeId, renamed[from.port]);

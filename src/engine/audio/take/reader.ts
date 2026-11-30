@@ -48,10 +48,13 @@ export class Take {
     this.frameTimes = Float64Array.from(frames, (f) => f.t);
   }
 
-  /** Seconds the take spans: META's duration, or the last request's time when that is later. */
+  /**
+   * Seconds the take spans: META's duration, or the time of its last record (a request, a keyframe or a picture) when
+   * that is later, as the take assembler counts a running take's (a picture after the last request stays on the timeline).
+   */
   get duration(): number {
-    const last = this.requestTimes.length > 0 ? this.requestTimes[this.requestTimes.length - 1]! : 0;
-    return Math.max(this.meta.duration, last);
+    const last = (times: Float64Array): number => (times.length > 0 ? times[times.length - 1]! : 0);
+    return Math.max(this.meta.duration, last(this.requestTimes), last(this.keyframeTimes), last(this.frameTimes));
   }
 
   /** The requests in `[from, to)`, in order. */

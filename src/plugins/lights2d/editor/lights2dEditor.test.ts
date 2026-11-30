@@ -43,6 +43,18 @@ describe("the 2D light gizmo", () => {
     expect(handles["insert:3"]).toEqual([0, 1]);
     expect(dragLight(f, "p:1", [3, -1])).toEqual({ shape: [[0, 0], [3, -1], [2, 2], [0, 2]] });
   });
+
+  it("draws the falloff band where the light's own falloff ends, a repeated point included", () => {
+    // A point placed twice (an inserted point not yet dragged): the light skips it, so the band is the square's.
+    const f: LightGizmoFields = { ...point(), type: "freeform", shape: [[0, 0], [2, 0], [2, 0], [2, 2], [0, 2]], falloffSize: 0.5 };
+    const band = lightLines(f)[1]!;
+    expect(band.dim).toBe(true);
+    expect(band.points).toHaveLength(4);
+    // Each corner pushed out along its mitre: 0.5 from both edges it joins.
+    const expected: [number, number][] = [[-0.5, -0.5], [2.5, -0.5], [2.5, 2.5], [-0.5, 2.5]];
+    for (const p of band.points) expect(Math.min(...expected.map((q) => Math.hypot(p[0] - q[0], p[1] - q[1])))).toBeCloseTo(0);
+    expect(lightLines({ ...f, falloffSize: 0 })).toHaveLength(1);
+  });
 });
 
 describe("the Light2D Inspector's fields by type", () => {

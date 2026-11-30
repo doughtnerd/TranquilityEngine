@@ -10,32 +10,18 @@
  * - a language tag `Intl` refuses falls back to the runtime's default locale; options it refuses (an unknown currency)
  *   fall back to plain formatting.
  *
- * `Intl` objects are cached per tag and options.
+ * `Intl` objects are cached per tag and options (`intl.ts`).
  *
  * Pure; no plugin, no DOM.
  */
 import type { MessageNode, OptionNode, PluralNode } from "./ast";
-import { numberStyleOptions } from "./numberStyle";
+import { cachedIntl as intl } from "./intl";
+import { DATE_STYLES, numberStyleOptions } from "./numberStyle";
 import { parseMessage } from "./parse";
 
 /** A value a message argument takes. Objects (a `LocalText`, ADR 0356 §6) format as their `toString()`. */
 export type MessageArg = string | number | bigint | boolean | Date | null | undefined | { toString(): string };
 export type MessageArgs = Readonly<Record<string, MessageArg>>;
-
-const cache = new Map<string, unknown>();
-
-/** A cached `Intl` object; the default locale when `tag` is refused, plain options when `options` are. */
-function intl<T>(kind: string, make: (tag: string | undefined, options: object) => T, tag: string, options: object = {}): T {
-  const key = `${kind}|${tag}|${JSON.stringify(options)}`;
-  let v = cache.get(key) as T | undefined;
-  if (v === undefined) {
-    for (const [t, o] of [[tag, options], [undefined, options], [tag, {}], [undefined, {}]] as const) {
-      try { v = make(t, o); break; } catch { /* next */ }
-    }
-    cache.set(key, v);
-  }
-  return v!;
-}
 
 const numberFormat = (tag: string, options?: Intl.NumberFormatOptions) => intl("n", (t, o) => new Intl.NumberFormat(t, o), tag, options);
 const pluralRules = (tag: string, ordinal: boolean) => intl("p", (t, o) => new Intl.PluralRules(t, o), tag, { type: ordinal ? "ordinal" : "cardinal" });
@@ -99,7 +85,7 @@ function formatNodes(nodes: readonly MessageNode[], ctx: Context, pound: string 
             break;
           }
           case "date": case "time": {
-            const style = (["short", "medium", "long", "full"] as const).find((s) => s === node.style) ?? "medium";
+            const style = DATE_STYLES.find((s) => s === node.style) ?? "medium";
             const d = value instanceof Date ? value : typeof value === "number" ? value : NaN;
             out += typeof d === "number" && Number.isNaN(d) ? plain(value, ctx.tag) : formatDate(d, ctx.tag, node.type === "date" ? { dateStyle: style } : { timeStyle: style });
             break;

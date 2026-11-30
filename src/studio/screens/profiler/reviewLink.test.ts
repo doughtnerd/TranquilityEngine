@@ -3,7 +3,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { CaptureSource } from "../../../plugins/audio/editor/mix/profilerSource";
 import { inProcessWorker } from "../../../plugins/audio/editor/mix/tracks/cpuCountersTestSupport";
-import type { ReplayTarget } from "../../runtime/takeReplay";
+import type { ReplayTarget } from "../../runtime/replayTarget";
 import { ReplayStore } from "../../shell/replay";
 import { fixtureTake } from "../take/takeFixture";
 import { FIXTURE_SECONDS, fixtureCapture } from "./profilerFixture";
@@ -22,7 +22,7 @@ function setup() {
     open: (bytes) => CaptureSource.openFile(bytes, { worker: inProcessWorker() }),
     readFile: async (path) => files[path]!.slice().buffer,
   });
-  const silent: ReplayTarget = { play: () => null, setGlobal() {}, busVolume() {}, snapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true };
+  const silent: ReplayTarget = { play: () => null, setGlobal() {}, busVolume() {}, snapshot() {}, startSnapshot() {}, stopSnapshot() {}, clearSnapshot() {}, masterVolume: () => 1, listener() {}, seed: () => true };
   const replay = new ReplayStore({ target: () => silent, clock: { now: () => 0 }, frame: () => () => {} });
   const unlink = linkReview(profiler, replay);
   return { profiler, replay, unlink };

@@ -2,7 +2,7 @@
 // for empty start-up Worlds, teardown in reverse, and failures that undo what was done.
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, type AssetSource, type Bootstrap, type BootstrapConfig } from "../index";
-import { _scriptAssetRefs, _setScriptAssetRefs } from "../scene/warmUp";
+import { _setScriptAssetRefs, warmSet } from "../scene/warmUp";
 import { launchGame, type GameLaunchOptions, type LaunchedGame } from "../launch";
 import { _registerWorldService } from "../core/worldServices";
 
@@ -33,7 +33,10 @@ afterEach(() => {
 describe("launchGame", () => {
   it("registers the assets, sets the script refs, loads scripts, activates plugins, then creates the Engine", async () => {
     const steps: string[] = [];
-    const assets = files();
+    const assets = Assets.fromObject({
+      [ENTRY]: { format: "myco.scene@1", nodes: [{ id: "floor", name: "Floor" }] },
+      "prefabs/enemy.prefab.json": { format: "myco.scene@1", nodes: [{ id: "e", name: "Enemy" }] },
+    });
     const bootstrap: Bootstrap = (engine) => {
       steps.push("bootstrap");
       engine.createWorld({ name: "Game" });
@@ -42,12 +45,12 @@ describe("launchGame", () => {
       assets,
       scriptAssetRefs: ["asset:prefabs/enemy.prefab.json"],
       async loadScripts() {
-        steps.push(`scripts (assets ${Assets.has(ENTRY) ? "registered" : "missing"}, refs ${_scriptAssetRefs().join()})`);
+        steps.push(`scripts (assets ${Assets.has(ENTRY) ? "registered" : "missing"}, warms ${warmSet(null).prefabs.join()})`);
       },
       activatePlugins: () => void steps.push("plugins"),
       bootstrap,
     });
-    expect(steps).toEqual(["scripts (assets registered, refs prefabs/enemy.prefab.json)", "plugins", "bootstrap"]);
+    expect(steps).toEqual(["scripts (assets registered, warms prefabs/enemy.prefab.json)", "plugins", "bootstrap"]);
     expect(running.engine.isRunning).toBe(false); // the host owns the loop
     expect(scenesByWorld(running.engine)).toEqual({ Game: ["main"] });
   });

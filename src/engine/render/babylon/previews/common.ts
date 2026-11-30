@@ -23,6 +23,7 @@ import type { GraphShared } from "../graphMaterial";
 import { useDefaultStudio } from "../lighting";
 import { lookAtRotation } from "../lookAt";
 import { BabylonMaterialLibrary } from "../materialLibrary";
+import { onceWarner } from "../../../core/onceWarnings";
 
 /** A scene in Babylon's default left-handed mode (the engine's convention, ADR 0164) that clears to transparent. */
 export function createPreviewScene(engine: AbstractEngine): Scene {
@@ -109,7 +110,7 @@ export function aimCamera(camera: TargetCamera, eye: readonly number[], target: 
 
 // --- materials and textures ------------------------------------------------------------------------
 
-const warned = new Set<string>();
+const warnOnce = onceWarner({ prefix: "[myco] preview: " });
 
 /**
  * A preview scene's material library (ADR 0127): the World renderer's materials and textures, built the
@@ -121,9 +122,7 @@ export function previewMaterials(scene: Scene, shared: GraphShared, quiet = fals
     shared,
     scriptMaterials: false,
     warn: (key, message) => {
-      if (quiet || warned.has(key)) return;
-      warned.add(key);
-      console.warn(`[myco] preview: ${message}`);
+      if (!quiet) warnOnce(key, message);
     },
   });
 }

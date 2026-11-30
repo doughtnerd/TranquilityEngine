@@ -23,10 +23,10 @@
  *
  * Pure: no plugin, no DOM; reads files only through `read` (default: the engine's scene file reader over `Assets`).
  */
-import { Quaternion, DEG2RAD } from "../../core/math";
+import { QuatArray } from "../../core/math";
 import { mapFieldNodeRefs } from "../../scene/nodeReferences";
 import { resolveScene, type ResolvedComponent, type ResolvedNode } from "../../scene/resolvedScene";
-import { CURRENT_FORMAT_VERSION, SCENE_FORMAT, type ComponentEntry, type NodeEntry } from "../../scene/SceneLoader";
+import { CURRENT_FORMAT_VERSION, rotationFromFile, SCENE_FORMAT, type ComponentEntry, type NodeEntry } from "../../scene/SceneLoader";
 import type { SceneBox, Vec3 } from "./testSceneTypes";
 import { normalizeAssetPath } from "../../scene/assetPath";
 
@@ -103,10 +103,12 @@ export interface BaseSceneOptions {
 
 // --- poses -----------------------------------------------------------------------------------------------------------
 
+type Quat = [number, number, number, number];
+
 interface Pose {
   readonly p: Vec3;
   /** Rotation quaternion x, y, z, w. */
-  readonly q: readonly [number, number, number, number];
+  readonly q: Quat;
   readonly s: Vec3;
 }
 
@@ -115,29 +117,31 @@ const isRecord = (v: unknown): v is Record<string, unknown> => !!v && typeof v =
 const num = (v: unknown, d: number): number => (typeof v === "number" && Number.isFinite(v) ? v : d);
 const vec = (v: unknown, d: Vec3): Vec3 => (Array.isArray(v) ? { x: num(v[0], d.x), y: num(v[1], d.y), z: num(v[2], d.z) } : d);
 
-/** A Transform's rotation as a scene file writes it: a quaternion `[x, y, z, w]`, or Euler degrees `[x, y, z]` (ZXY). */
-function quat(raw: unknown): [number, number, number, number] {
-  if (!Array.isArray(raw)) return [0, 0, 0, 1];
-  if (raw.length >= 4) {
-    const [x, y, z, w] = [num(raw[0], 0), num(raw[1], 0), num(raw[2], 0), num(raw[3], 1)];
-    const l = Math.hypot(x, y, z, w) || 1;
-    return [x / l, y / l, z / l, w / l];
+/**
+ * A Transform's rotation as the engine reads a scene file's (`rotationFromFile`): a quaternion `[x, y, z, w]`, Euler
+ * degrees `[x, y, z]` (ZXY) or one number (a 2D angle, degrees). A quaternion of no length turns by nothing, as the
+ * engine's world matrices do.
+ */
+function quat(raw: unknown): Quat {
+  const out: Quat = [0, 0, 0, 1];
+  if (Array.isArray(raw) && raw.length >= 4) QuatArray.normalize(out, 0, [num(raw[0], 0), num(raw[1], 0), num(raw[2], 0), num(raw[3], 1)], 0);
+  else if (Array.isArray(raw) || typeof raw === "number") {
+    const q = rotationFromFile(Array.isArray(raw) ? [num(raw[0], 0), num(raw[1], 0), num(raw[2], 0)] : num(raw, 0));
+    [out[0], out[1], out[2], out[3]] = [q.x, q.y, q.z, q.w];
   }
-  const q = Quaternion.euler(num(raw[0], 0) * DEG2RAD, num(raw[1], 0) * DEG2RAD, num(raw[2], 0) * DEG2RAD);
-  return [q.x, q.y, q.z, q.w];
+  return out;
 }
 
-function qmul(a: readonly number[], b: readonly number[]): [number, number, number, number] {
-  const [ax, ay, az, aw] = a as [number, number, number, number];
-  const [bx, by, bz, bw] = b as [number, number, number, number];
-  return [aw * bx + ax * bw + ay * bz - az * by, aw * by - ax * bz + ay * bw + az * bx, aw * bz + ax * by - ay * bx + az * bw, aw * bw - ax * bx - ay * by - az * bz];
+function qmul(a: Quat, b: Quat): Quat {
+  const out: Quat = [0, 0, 0, 1];
+  QuatArray.multiply(out, 0, a, 0, b, 0);
+  return out;
 }
 
-function rotate(q: readonly number[], v: Vec3): Vec3 {
-  const [x, y, z, w] = q as [number, number, number, number];
-  // v + 2w(q×v) + 2q×(q×v)
-  const tx = 2 * (y * v.z - z * v.y), ty = 2 * (z * v.x - x * v.z), tz = 2 * (x * v.y - y * v.x);
-  return { x: v.x + w * tx + (y * tz - z * ty), y: v.y + w * ty + (z * tx - x * tz), z: v.z + w * tz + (x * ty - y * tx) };
+function rotate(q: Quat, v: Vec3): Vec3 {
+  const r = [0, 0, 0];
+  QuatArray.rotate(r, 0, q, 0, v.x, v.y, v.z);
+  return { x: r[0]!, y: r[1]!, z: r[2]! };
 }
 
 const mulv = (a: Vec3, b: Vec3): Vec3 => ({ x: a.x * b.x, y: a.y * b.y, z: a.z * b.z });

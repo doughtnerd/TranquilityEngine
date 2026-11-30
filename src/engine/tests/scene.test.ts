@@ -201,6 +201,44 @@ describe("a load that fails half way (B4)", () => {
   });
 });
 
+describe("a scene swap that fails (ADR 0574)", () => {
+  const log: string[] = [];
+  @behavior("test.failedSwap.Logger")
+  class Logger extends GameBehavior {
+    awake() { log.push(`awake ${this.node.name}`); }
+    onDestroy() { log.push(`destroy ${this.node.name}`); }
+  }
+  const assets = {
+    "good.scene.json": { format: "myco.scene@5", nodes: [{ id: "g", name: "Good", components: [{ type: "test.failedSwap.Logger" }] }] },
+    "next.scene.json": { format: "myco.scene@5", nodes: [{ id: "n", name: "Next", components: [{ type: "test.failedSwap.Logger" }] }] },
+    "badtype.scene.json": { format: "myco.scene@5", nodes: [{ id: "b", components: [{ type: "nope.Missing" }] }] },
+    "badprefab.scene.json": { format: "myco.scene@5", nodes: [{ id: "p", prefab: "prefabs/gone.prefab.json" }] },
+  };
+
+  it("keeps the loaded scenes when the new one fails to build, and reports why", async () => {
+    log.length = 0;
+    const engine = await Engine.create({ headless: true, assets: Assets.fromObject(assets) });
+    const good = await SceneManager.load("good.scene.json");
+    await expect(SceneManager.load("badtype.scene.json")).rejects.toThrow(/nope.Missing/);
+    await expect(SceneManager.load("badprefab.scene.json")).rejects.toThrow(/gone.prefab.json/);
+    await expect(SceneManager.load("missing.scene.json")).rejects.toThrow();
+    expect(good.isValid).toBe(true);
+    expect(SceneManager.scenes).toEqual([good]);
+    expect(SceneManager.activeScene).toBe(good);
+    expect(engine.world.root.children.map((c) => c.name)).toEqual(["good"]);
+    expect(log).toEqual(["awake Good"]);
+  });
+
+  it("still takes the old scenes down before the new one wakes", async () => {
+    log.length = 0;
+    await Engine.create({ headless: true, assets: Assets.fromObject(assets) });
+    await SceneManager.load("good.scene.json");
+    const next = await SceneManager.load("next.scene.json");
+    expect(log).toEqual(["awake Good", "destroy Good", "awake Next"]);
+    expect(SceneManager.scenes).toEqual([next]);
+  });
+});
+
 describe("a subclass redeclaring a field (B42)", () => {
   @behavior("test.redeclare.Base")
   class Base extends GameBehavior {

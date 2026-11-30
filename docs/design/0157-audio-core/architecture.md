@@ -426,7 +426,7 @@ sequenceDiagram
   H->>S: BATCH per frame, flushed by the audible owner's step
   P->>H: view passes to another World
   H->>H: old owner inaudible (playing, no visible surface), its voices forced virtual
-  P->>H: a World is held, activating or paused (ADR 0548)
+  P->>H: a World is held, activating or paused (ADR 0590)
   H->>S: its voices gated: SET_PAUSED in place, in one batch
   P->>H: Stop, releaseWorld for each play World
   H->>S: STOP its voices with 10 ms fades
@@ -435,7 +435,7 @@ sequenceDiagram
   Note over H,S: the context and core stay alive for the page
 ```
 
-**Heard, virtual and gated (ADR 0548).** A World is heard when it is playing and has a visible surface (the main view or an editor tile) or is audio-only. A playing World without a visible surface (no surface, or a hidden one loading behind the menu, ADR 0547) goes virtual: its voices keep time in silence, so the editor World beside play mode stays in time. Held, activating and paused Worlds are gated: their voices pause in place with a 5 ms ramp (or the pause's `audioFadeMs`), their playheads and playlist instances stop, `Audio.debug()` reads them as "paused", and selection skips them once their pause has landed. The gate lifts when the World plays again, and an unloading World's voices fade out over 50 ms before its share is released (`worldLifecycleAudio.ts`, the `myco.audio` service's `onWorldState` and `release`).
+**Heard, virtual and gated (ADR 0590).** A World is heard when it is playing and has a visible surface (the main view or an editor tile) or is audio-only. A playing World without a visible surface (no surface, or a hidden one loading behind the menu, ADR 0589) goes virtual: its voices keep time in silence, so the editor World beside play mode stays in time. Held, activating and paused Worlds are gated: their voices pause in place with a 5 ms ramp (or the pause's `audioFadeMs`), their playheads and playlist instances stop, `Audio.debug()` reads them as "paused", and selection skips them once their pause has landed. The gate lifts when the World plays again, and an unloading World's voices fade out over 50 ms before its share is released (`worldLifecycleAudio.ts`, the `myco.audio` service's `onWorldState` and `release`).
 
 Worlds exist only on main (the voice table's `owner`); the core has no namespaces. Other owners' records ride the next flush. When no Engine steps, the host flushes on a 50 ms `setTimeout`. `Engine.ts:176` reconfigures the one mixer for both Engines. BUS_CONFIG with live voices remaps each voice's bus by name, and unknown names go to the root [API §3]. That's a listed improvement over today, where playing sounds keep their old routing.
 

@@ -1,5 +1,5 @@
 /**
- * ADR 0548: a World's lifecycle. One instance per World owns:
+ * ADR 0590: a World's lifecycle. One instance per World owns:
  * - its state (`held`, `activating`, `playing`, `paused`, `unloading`, `destroyed`) and the transition rules;
  * - `holdPending` (`WorldConfig.start: "held"`, or a `hold` load still preparing);
  * - the loads in flight (replacing loads: last wins; `unload()` cancels them all), and with them `loading`, `ready`,
@@ -15,7 +15,7 @@
 import type { LoadProgress } from "./loadProgress";
 
 export const WORLD_STATES = ["held", "activating", "playing", "paused", "unloading", "destroyed"] as const;
-/** What a World does (ADR 0548): whether it steps, starts content and sounds. */
+/** What a World does (ADR 0590): whether it steps, starts content and sounds. */
 export type WorldState = (typeof WORLD_STATES)[number];
 
 /** One change of a World's state or loading flags (`WorldHandle.onChange`). */
@@ -113,7 +113,7 @@ export interface LifecycleOptions {
 
 const DEFAULT_ACTIVATION_BUDGET_MS = 4;
 
-/** @internal A World's lifecycle (ADR 0548). */
+/** @internal A World's lifecycle (ADR 0590). */
 export class WorldLifecycle {
   private current: WorldState = "playing";
   /** The state once every queued transition has applied: calls are checked against it. */
@@ -133,11 +133,11 @@ export class WorldLifecycle {
   private lastFlags = "";
 
   /**
-   * ADR 0547: resolves when a load that has swapped in is ready (the renderer's readiness phases); null: ready at the
+   * ADR 0589: resolves when a load that has swapped in is ready (the renderer's readiness phases); null: ready at the
    * swap (headless Worlds, and until a renderer sets it).
    */
   readiness: ((ticket: LoadTicket) => Promise<void>) | null = null;
-  /** ADR 0547/0548: after activation's `start()` calls, resolves when what they made is ready; null: at once. */
+  /** ADR 0589/0590: after activation's `start()` calls, resolves when what they made is ready; null: at once. */
   activationReadiness: (() => Promise<void>) | null = null;
 
   constructor(private readonly host: LifecycleHost) {}
@@ -145,7 +145,7 @@ export class WorldLifecycle {
   /** The World's config: whether its first replacing load holds, and activation's budget. */
   configure(options: LifecycleOptions): void {
     if (options.start === "held") {
-      if (this.host.isServer) throw new Error(`World "${this.host.name}" is a server World: it can't start held, because holding it would drop every client (ADR 0548).`);
+      if (this.host.isServer) throw new Error(`World "${this.host.name}" is a server World: it can't start held, because holding it would drop every client (ADR 0590).`);
       this.startHeld = true;
     }
     if (options.activationBudgetMs !== undefined) this.budgetMs = options.activationBudgetMs;
@@ -195,7 +195,7 @@ export class WorldLifecycle {
 
   pause(options: { audioFadeMs?: number } = {}): void {
     this.mustBeAlive("pause()");
-    if (this.host.isServer) throw new Error(`World "${this.host.name}" is a server World: pausing it would drop every client, so it can't be paused (ADR 0548).`);
+    if (this.host.isServer) throw new Error(`World "${this.host.name}" is a server World: pausing it would drop every client, so it can't be paused (ADR 0590).`);
     const t = this.target;
     if (t === "paused") return;
     if (t === "activating") this.illegal("pause()", "held, playing or paused", "Await activate() first.");
@@ -260,7 +260,7 @@ export class WorldLifecycle {
     if (this.target === "activating") this.illegal(call, "held, playing or paused", "Await activate() first.");
     const additive = !!options.additive;
     if (options.hold && additive) throw new Error(`${call} with { additive: true, hold: true }: only a replacing load can hold World "${this.host.name}".`);
-    if (options.hold && this.host.isServer) throw new Error(`${call} with { hold: true }: World "${this.host.name}" is a server World, and holding it would drop every client (ADR 0548).`);
+    if (options.hold && this.host.isServer) throw new Error(`${call} with { hold: true }: World "${this.host.name}" is a server World, and holding it would drop every client (ADR 0590).`);
     if (options.signal?.aborted) throw abortError(`The load of "${path}" was aborted before it began.`);
     const ticket = new Ticket(path, additive, !additive && (!!options.hold || this.startHeld), options.signal);
     if (!additive) {
@@ -373,7 +373,7 @@ export class WorldLifecycle {
   }
 }
 
-/** Follows every World's lifecycle: the network session and the view allocator (ADR 0548). */
+/** Follows every World's lifecycle: the network session and the view allocator (ADR 0590). */
 export interface WorldLifecycleObserver<W = unknown> {
   /** After each change of a World's state or loading flags. */
   onChange?(world: W, change: WorldChange): void;

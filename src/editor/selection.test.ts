@@ -8,7 +8,7 @@ import { writeRemoveNode } from "./overrideWriter";
 import { OrbitCamera } from "./OrbitCamera";
 import { openSceneFile } from "./project";
 import { editorSettings, useProjectAssets } from "./projects";
-import { ancestorKeys, hierarchyEntries, rangeBetween, topmostKeys, withDescendants } from "./selectionModel";
+import { ancestorKeys, hierarchyEntries, topmostKeys, withDescendants } from "./selectionModel";
 import { openScene, sceneCamera, selectedKeys, selectedNodes, selection } from "./state";
 import { select } from "./inspectorTarget";
 import { boxBetween, colliderBounds, colliderHits, idsInBox, keysNear } from "./viewportPicks";
@@ -38,15 +38,6 @@ describe("the selection", () => {
     const before = selectedKeys.value;
     select(["a", "b"]);
     expect(selectedKeys.value).toBe(before);
-  });
-});
-
-describe("combining a gesture with the selection", () => {
-  it("takes Shift ranges in row order, either direction", () => {
-    const order = ["a", "b", "c", "d"];
-    expect(rangeBetween(order, "b", "d")).toEqual(["b", "c", "d"]);
-    expect(rangeBetween(order, "d", "b")).toEqual(["b", "c", "d"]);
-    expect(rangeBetween(order, null, "c")).toEqual(["c"]);
   });
 });
 

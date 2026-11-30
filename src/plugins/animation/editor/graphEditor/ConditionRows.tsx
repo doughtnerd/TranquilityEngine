@@ -3,7 +3,7 @@
 // operators its type takes and a typed value. Used by the transition list and the chooser table. Each edit is
 // `conditionLogic.ts`'s refused-or-next result, handed to `apply` (one undo step, or the refusal reported).
 import type { AnimGraph, CmpOp, Condition } from "../../../../engine/animation/animGraph";
-import { mapEdit, type EditResult, takeValue } from "../../../../editor/sdk";
+import { mapEdit, type EditResult, takeNumber, takeValue } from "../../../../editor/sdk";
 import {
   addRow, booleanValue, conditionRows, conditionText, isGroup, operatorsFor, removeRow, requestLive, rowSubject, rowsCondition, setJoin, setRequestLive, setRowOp, setRowSubject, setRowValue, subjectChoices,
   type ConditionJoin, type ConditionRows as Rows, type RowSubject,
@@ -59,7 +59,7 @@ export function ConditionRows(props: ConditionRowsProps) {
         const n = i + 1;
         return (
           <div class="ag-condition-row" key={i} data-row={i}>
-            <select aria-label={`Condition ${n} subject of ${label}`} value={subjectValue(subject)} disabled={readOnly} onChange={(e) => pickSubject(i, (e.currentTarget as HTMLSelectElement).value, subject)}>
+            <select aria-label={`Condition ${n} subject of ${label}`} value={subjectValue(subject)} disabled={readOnly} onChange={(e) => pickSubject(i, takeValue(e, subjectValue(subject)), subject)}>
               {subject.kind === "param" && !choices.some((c) => c.value === subjectValue(subject)) && <option value={subjectValue(subject)}>{subject.name} (missing)</option>}
               {choices.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
               <option value="curve">Curve…</option>
@@ -72,7 +72,7 @@ export function ConditionRows(props: ConditionRowsProps) {
                 aria-label={`Condition ${n} ${subject.kind} name of ${label}`}
                 value={subject.name}
                 disabled={readOnly}
-                onChange={(e) => apply(setRowSubject(graph, rows, i, { kind: subject.kind, name: (e.currentTarget as HTMLInputElement).value }), "Change condition")}
+                onChange={(e) => apply(setRowSubject(graph, rows, i, { kind: subject.kind, name: takeValue(e, subject.name) }), "Change condition")}
               />
             )}
             {subject.kind !== "request" && (
@@ -103,7 +103,7 @@ export function ConditionRows(props: ConditionRowsProps) {
                 value={r.value as number}
                 disabled={readOnly}
                 onChange={(e) => {
-                  const v = (e.currentTarget as HTMLInputElement).valueAsNumber;
+                  const v = takeNumber(e, r.value as number);
                   if (Number.isFinite(v)) apply(setRowValue(graph, rows, i, v), "Change condition value");
                 }}
               />

@@ -1,7 +1,7 @@
 // The Profiler screen's services over the real page (ADR 0348): its one store and recorder, made on first use over the
 // open project, the capture Worker and the Studio's audio runtime (`audioHost().audio.capture`, the public API, and the
 // recorder's live ring through the `LiveHost` seam the editor's Profiler panel uses), and the captures' file actions
-// through the engine's asset operations (import, delete) and the Studio's moves (rename, move: studioAssetMoves.ts, which
+// through the engine's asset operations (import, delete) and the Studio's moves (rename, move: studioAssetOps.ts, which
 // leave the editor the references it owns while it has the project open; `runFileActions.ts`, given `captureFileKind`).
 // The panels call these; the models are elsewhere.
 import { signal } from "@preact/signals";

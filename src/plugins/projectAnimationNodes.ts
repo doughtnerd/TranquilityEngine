@@ -13,6 +13,7 @@
 import { loadAnimationCompiler } from "./animation/editor/compile/compiler";
 import { loadNodeModule, setNodeModuleMeter, unloadNodeModule } from "./animation/runtime/features/nodes/loader";
 import { pluginModulePath, type FoundPlugin } from "./thirdParty";
+import { onceWarner } from "../engine/core/onceWarnings";
 
 /** The plan's part this needs. */
 export interface AnimationNodePlan {
@@ -22,7 +23,7 @@ export interface AnimationNodePlan {
 
 /** Module paths this loaded for the open project. */
 let declared = new Set<string>();
-const warned = new Set<string>();
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 const meter = async (bytes: Uint8Array): Promise<Uint8Array> => {
   const out = (await loadAnimationCompiler()).meterNodeModule(bytes);
@@ -39,11 +40,7 @@ export async function applyProjectAnimationNodes(plan: AnimationNodePlan): Promi
   const next = new Set<string>();
   for (const p of plan.plugins) {
     for (const line of p.warnings ?? []) {
-      const key = `${p.where}: ${line}`;
-      if (!warned.has(key)) {
-        warned.add(key);
-        console.warn(`[myco] ${p.where}: ${line}`);
-      }
+      warnOnce(`${p.where}: ${line}`, `${p.where}: ${line}`);
     }
     if (p.source.kind !== "project" || !plan.enabled.has(p.manifest.name)) continue;
     for (const m of p.manifest.animationNodes ?? []) next.add(pluginModulePath(p, m.module));

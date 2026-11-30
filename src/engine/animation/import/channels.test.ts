@@ -54,6 +54,11 @@ describe("takes", () => {
       { kind: "activation", target: { nodePath: "Fx", component: "", field: "" }, keys: [{ time: 0.5, end: 2 }] },
     ]);
   });
+
+  it("shows a node from the start when it is visible at a first key after 0 (glTF holds the first value)", () => {
+    const take = buildTake("T", [{ target: { kind: "activation", nodePath: "Fx" }, sampler: { times: [0.4, 1, 1.5], values: [1, 0, 1], width: 1, interpolation: "STEP" } }]);
+    expect(take.tracks).toEqual([{ kind: "activation", target: { nodePath: "Fx", component: "", field: "" }, keys: [{ time: 0, end: 1 }, { time: 1.5, end: 1.5 }] }]);
+  });
 });
 
 describe("space maps", () => {

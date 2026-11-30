@@ -7,8 +7,6 @@ import type { MenuEntry } from "./menuEntry";
 // Why menu items are disabled, as the menus say it.
 const NO_SCENE = "open a scene first";
 const READ_ONLY = "this project is read-only; open a project folder to save";
-const STOP_PLAYING = "stop playing to edit the scene";
-const NOTHING_SELECTED = "nothing selected";
 
 const noop = () => {};
 const actions = (): MenuActions => {
@@ -26,16 +24,12 @@ const state = (over: Partial<MenuState> = {}): MenuState => ({
   project: null,
   scene: null,
   history: over.scene ? history : null,
-  sceneEditBlocked: over.scene ? null : NO_SCENE,
   canOpenFolders: true,
   isDesktop: false,
   recent: [],
   panels,
   visiblePanels: new Set(PANELS),
-
-  pasteBlocked: null,
-  selectionInPrefab: false,
-  hasSelection: true,
+  nodes: { cut: null, copy: null, paste: null, duplicate: null, delete: null },
   assets: null,
   createItems: [{ label: "Empty", run: noop }],
   layouts: { saved: [], active: null, modified: false, saveBlocked: "the Default layout can't be changed; use Save Layout As…" },
@@ -47,18 +41,19 @@ const menu = (menus: Menu[], id: string) => menus.find((m) => m.id === id)!;
 const item = (menus: Menu[], id: string, label: string): MenuEntry => menu(menus, id).items.find((i) => i.label === label)!;
 
 describe("menu bar", () => {
-  it("Edit's clipboard items need a selection (Paste aside), and none work while playing", () => {
-    const none = buildMenus(state({ project, scene, hasSelection: false }), actions());
-    for (const l of ["Cut", "Copy", "Duplicate", "Delete"]) expect(item(none, "edit", l).disabled, l).toBe(NOTHING_SELECTED);
-    expect(item(none, "edit", "Paste").disabled).toBeNull();
-    const playing = buildMenus(state({ project, scene, sceneEditBlocked: STOP_PLAYING }), actions());
-    for (const l of ["Cut", "Paste", "Duplicate", "Delete"]) expect(item(playing, "edit", l).disabled, l).toBe(STOP_PLAYING);
+  it("Edit's clipboard items say why each node command can't act (the commands' own rule, hierarchyActions.test.ts)", () => {
+    const a = actions();
+    const nodes = { cut: "stop playing to cut nodes", copy: null, paste: "nothing copied", duplicate: "select something first", delete: null };
+    const m = buildMenus(state({ project, scene, nodes }), a);
+    expect(["Cut", "Copy", "Paste", "Duplicate", "Delete"].map((l) => item(m, "edit", l).disabled)).toEqual(["stop playing to cut nodes", null, "nothing copied", "select something first", null]);
+    item(m, "edit", "Delete").run!();
+    expect(a.remove).toHaveBeenCalled();
   });
 
   it("with the Assets panel focused, Edit's clipboard items act on assets, with the Assets commands' reasons", () => {
     const a = actions();
     const assets = { cut: null, copy: null, paste: "nothing copied", duplicate: null, delete: "it's open in another scene tab; close that tab first" };
-    const m = buildMenus(state({ project, scene, hasSelection: false, assets }), a);
+    const m = buildMenus(state({ project, scene, nodes: { cut: "x", copy: "x", paste: "x", duplicate: "x", delete: "x" }, assets }), a);
     for (const l of ["Cut", "Copy", "Duplicate"]) expect(item(m, "edit", l).disabled, l).toBeFalsy();
     expect(item(m, "edit", "Paste").disabled).toBe("nothing copied");
     expect(item(m, "edit", "Delete").disabled).toMatch(/another scene tab/);
@@ -132,17 +127,9 @@ describe("menu bar", () => {
     expect(item(m, "edit", "Redo Edit").disabled).toBeNull();
   });
 
-  it("editing commands need a scene, and not while playing", () => {
+  it("Undo and Redo need a history", () => {
     const none = buildMenus(state(), actions());
-    for (const l of ["Undo", "Redo", "Cut", "Copy", "Paste", "Duplicate", "Delete"]) expect(item(none, "edit", l).disabled, l).toBe(NO_SCENE);
-    const playing = buildMenus(state({ project, scene, sceneEditBlocked: STOP_PLAYING }), actions());
-    for (const l of ["Cut", "Duplicate", "Delete"]) expect(item(playing, "edit", l).disabled, l).toMatch(/stop playing/);
-    expect(item(playing, "edit", "Copy").disabled).toBeFalsy();
-  });
-
-  it("Paste follows the clipboard", () => {
-    const m = buildMenus(state({ project, scene, pasteBlocked: "nothing copied" }), actions());
-    expect(item(m, "edit", "Paste").disabled).toBe("nothing copied");
+    for (const l of ["Undo", "Redo"]) expect(item(none, "edit", l).disabled, l).toBe(NO_SCENE);
   });
 
   it("Create is disabled without a scene, and is the Hierarchy's list with one", () => {

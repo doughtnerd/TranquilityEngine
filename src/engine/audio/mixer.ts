@@ -30,13 +30,14 @@
  * bus, re-sent on every frame a ramp moves.
  */
 import { defaultAudioSettings, MASTER, type AudioSettings, type BusEffect, type BusSettings } from "./settings";
-import { applyOpToSettings, diffOps, isProjectOp, opClass, opRefusal, type MixOp, type ApplyResult, type OpClass } from "./mixOps";
-import { applyOpToProject, projectOpRefusal, type ProjectMixOp } from "./projectOps";
-import { liveRuleAnswer, unsupportedAnswer, type LiveCaps, type SentClass } from "./busCapability";
+import { applyOpToSettings, type MixOp, type ApplyResult } from "./mixOps";
+import { applyOpToProject } from "./projectOps";
+import { applyMixOp, type MixOpModel, type MixOpTarget } from "./mixOpPipeline";
 import { LoudnessView, EMPTY_BUS_LOUDNESS, type BusLoudness, type LoudnessSource } from "./loudnessTypes";
 import { isLabelled, parameterDefault } from "./parameters";
 import { engineSettingsOf, projectOfMix } from "./project/format";
-import { dbToGain, levelDbOf, MIN_DB } from "./project/gain";
+import { dbToGain, levelDbOf } from "./project/gain";
+import { planSnapshotSegment, type SnapshotBase } from "./snapshotSegment";
 import { fromLegacySection, mergeLegacyIntoProject } from "./project/legacy";
 import { isCarrier, param as effectParam } from "./project/legacyEffects";
 import { coreSectionOf, sectionReturnsOf, sendLevelOf, vcaOffsetDb } from "./project/runtimeView";
@@ -49,6 +50,7 @@ import { audibleUnderSolo, chainOf, type SoloTree } from "./soloRule";
 import { estimateEffectAutomation, type EffectAutomationEstimate } from "./effectAutomationEstimate";
 import { liveEffectsOf, liveSendsOf, NO_SENDS, type LiveBusSend } from "./liveBusChain";
 import { presenceDuckStep, presenceRules } from "./presenceDuck";
+import { onceWarner } from "../core/onceWarnings";
 
 export { rampAt, type Ramp, type RampLaw } from "./mixRamp";
 export type { LiveBusSend } from "./liveBusChain";
@@ -82,14 +84,8 @@ export const DRAG_RAMP_MS = 10;
 /** A live edit of an active snapshot's definition retargets its lane over this long (architecture §4.7). */
 export const SNAPSHOT_EDIT_MS = 20;
 
-/**
- * ADR 0344: how often the blend is re-planned while a snapshot fades: the gain lane is one ramp linear in dB to the
- * fade's next break (ABI 4.8's `Decibel` law), and the carrier low-pass and the effect overrides follow the blend in
- * steps of at most this long.
- */
-export const SNAPSHOT_SEGMENT_MS = 50;
-/** Seconds before a fade's break where the gain lane's ramp aims (the blend's value as the break is reached, not after it). */
-const BREAK_EPSILON = 1e-9;
+/** ADR 0344: how often the blend is re-planned while a snapshot fades (`snapshotSegment.ts`). */
+export { SNAPSHOT_SEGMENT_MS } from "./snapshotSegment";
 
 /**
  * Lane ids: the wire's `LANE_*` constants (api-and-models §4.1), and `vca` (ADR 0344), a main-side lane the wire
@@ -184,22 +180,7 @@ export interface MixerTap {
   monitor(muted: number, soloed: number): void;
 }
 
-/**
- * What `mixer.apply` sends a checked op to (ADR 0175): the backend's live path (`AudioBackend.mix.mixOpTarget`, ADR 0179: the core's
- * `LiveMix`, the fallback's `sendOp`). The Mixer does the rest: the refusal, the class, a no-op, the bus capability
- * rules against `liveCaps`, and the answer for a feature the target doesn't run.
- */
-export interface MixOpTarget {
-  /** What the target runs (`busCapability.ts`: `CORE_LIVE_CAPS`, `FALLBACK_LIVE_CAPS`). */
-  readonly liveCaps: LiveCaps;
-  /**
-   * Send one op the Mixer has checked against this mixer's settings: not refused, changing something, of class `cls`,
-   * within the target's capability rules. The target changes the model (`_applyLive`) and sends what moved.
-   */
-  sendOp(op: MixOp, cls: SentClass): ApplyResult;
-  /** An op the Mixer refused or kept for the next Play without sending it (the core's `liveRefused` counter). */
-  notSent?(r: ApplyResult): void;
-}
+export type { MixOpTarget } from "./mixOpPipeline";
 
 /** A bus, as game code sees it: `Audio.bus("Music").volume = 0.5`. A return is reached the same way. Unknown names give an inert bus. */
 export class Bus {
@@ -263,7 +244,7 @@ export class Mixer {
   private lifting = true;
   private listeners = new Set<() => void>();
   private changed = true;
-  private warned = new Set<string>();
+  private readonly warnOnce = onceWarner({ prefix: "[myco] " });
   private clock: MixerClock | null = null;
   /**
    * Dp1 (Mx2's timing note): the heard time a stamped ramp written now starts at on the backend (the lane writer's stamp,
@@ -363,7 +344,7 @@ export class Mixer {
   get currentSnapshot(): string | null { return this.player.latestCode(); }
   get snapshotNames(): string[] { return this.project.snapshots.map((s) => s.name); }
   /** Q21: the unknown parameter labels already warned about (`setParameter`), one warning each. */
-  private readonly warnedLabels = new Set<string>();
+  private readonly labelWarnings = onceWarner({ prefix: "[myco] " });
 
   /** The heard clock ramps are evaluated on: the registered clock, else the mixer's own (`update`'s `dt` summed). */
   get time(): number {
@@ -423,87 +404,37 @@ export class Mixer {
 
   /**
    * Apply an edit while the project plays (§6): the editor's and the Studio's live path. Unlike `configure` it keeps
-   * every script value. The pipeline (ADR 0175), in order: no target answers `noLiveBackend` (the edit is saved and
-   * applies at the next Play); an op `opRefusal` (or, for the mix model's own ops, `projectOpRefusal`) refuses answers
-   * `{ ok: false, class: "none" }`; one that changes nothing `{ ok: true, class: "none" }`; one past a capability rule
-   * of the target (`liveRuleAnswer`) is kept for the next Play; anything else goes to the target's `sendOp`, which
-   * changes this model through `_applyLive` (authored values, rules, snapshots; runtime state stays) and sends what
-   * moved (Ma1, `core/liveMix.ts`). A sent op the target can't run (`unsupportedAnswer`: a level ducking rule on the
-   * fallback) is kept in the model and answers its reason.
-   *
-   * ADR 0344: a project op (`projectOps.ts`: returns, VCAs, mute, sends, snapshot edits) changes the mix model here; what
-   * it changes of the backends' view goes to the target as the old ops (`diffOps`), each through the steps above; what
-   * runs on main (VCA and return lanes, snapshots, live effects) follows at once. It answers the first refusal or
-   * next-Play answer of those ops, else `{ ok: true }` with the strongest class sent (`direct` when none was).
+   * every script value. The pipeline (ADR 0175, `mixOpPipeline.ts`) checks the op against this mixer's settings and the
+   * target's capability rules and sends it to the target, which changes this model through `_applyLive` (authored values,
+   * rules, snapshots; runtime state stays) and sends what moved. ADR 0344: a project op changes the mix model here; what
+   * runs on main (VCA and return lanes, snapshots, live effects) follows at once (`setProject`).
    */
   apply(op: MixOp): ApplyResult {
-    const target = this.opTarget;
-    if (!target) return { ok: false, class: "none", reason: "noLiveBackend" };
-    if (isProjectOp(op)) return this.applyProject(target, op);
-    return this.applyOld(target, op);
+    return applyMixOp(this.opModel, this.opTarget, op);
   }
 
-  private applyOld(target: MixOpTarget, op: MixOp): ApplyResult {
-    const before = this.settings;
-    if (opRefusal(before, op) !== null) return this.notSent(target, { ok: false, class: "none" });
-    // ADR 0344/0345: the old shared-reverb send effect is retired; a bus sends into a return (`setSend`).
-    if (op.op === "addEffect" && op.effect?.type === "reverb") return this.notSent(target, { ok: false, class: "none" });
-    const cls = opClass(op, before);
-    if (cls === "none") return { ok: true, class: "none" };
-    const later = liveRuleAnswer(before, op, target.liveCaps);
-    if (later !== null) return this.notSent(target, { ok: false, class: cls, reason: later });
-    const r = target.sendOp(op, cls);
-    const unsupported = r.ok && r.class !== "none" ? unsupportedAnswer(op, target.liveCaps) : null;
-    return unsupported === null ? r : { ok: false, class: r.class, reason: unsupported };
-  }
-
-  private applyProject(target: MixOpTarget, op: ProjectMixOp): ApplyResult {
-    const before = this.project;
-    if (projectOpRefusal(before, op) !== null) return this.notSent(target, { ok: false, class: "none" });
-    const next = applyOpToProject(before, op);
-    if (next === before) return { ok: true, class: "none" };
-    if (op.op === "setOcclusionCurves") {
-      // ADR 0362 item 6: an engine setting the occlusion pass reads from these settings every frame; nothing to send.
-      this.project = next;
-      const { curves: _drop, ...occ } = this.settings.occlusion;
+  /** What the op pipeline reads and commits of this mixer. */
+  private readonly opModel: MixOpModel = ((m: Mixer): MixOpModel => ({
+    get settings() { return m.settings; },
+    get project() { return m.project; },
+    hasBus: (name) => m.buses.has(name),
+    setOcclusionCurves: (next) => {
+      m.project = next;
+      const { curves: _drop, ...occ } = m.settings.occlusion;
       const curves = next.settings.occlusion.curves;
-      this.settings = { ...this.settings, occlusion: curves ? { ...occ, curves } : occ };
-      this._dirty();
-      return { ok: true, class: "config" };
-    }
-    // A send past the core's sends a bus (`sendsPerBus`): kept for the next Play, as an effect past its chain's limit.
-    const later = liveRuleAnswer(this.settings, op, target.liveCaps);
-    if (later !== null) return this.notSent(target, { ok: false, class: "direct", reason: later });
-    let answer: ApplyResult | null = null;
-    let strongest: OpClass = "direct";
-    const rank: Readonly<Record<OpClass, number>> = { none: 0, direct: 1, smoothed: 2, config: 3, dip: 4 };
-    const send = (sub: MixOp) => {
-      const r = this.applyOld(target, sub);
-      if (!r.ok && answer === null) answer = r;
-      if (r.class !== "none" && rank[r.class] > rank[strongest]) strongest = r.class;
-    };
-    this.lifting = false;
-    try {
-      // A renamed return keeps its slot and state (the old op `renameBus`), as a renamed bus does.
-      if (op.op === "setReturn" && op.ret !== null && op.from !== undefined && op.from !== op.name && this.buses.has(op.from)) send({ op: "renameBus", from: op.from, to: op.name });
-      const view = coreSectionOf(next);
-      // The view lists the returns after the buses; a bus added live went to the end of this mixer's list. Compared in
-      // this mixer's order (the slots don't care), so a bus added after a return isn't taken for a move (removed and
-      // added again).
-      const at = new Map(this.settings.buses.map((b, i) => [b.name, i]));
-      const ordered = view.buses.map((b, i) => ({ b, k: i === 0 ? -1 : (at.get(b.name) ?? this.settings.buses.length + i) })).sort((x, y) => x.k - y.k).map((x) => x.b);
-      for (const sub of diffOps(this.settings, { ...this.settings, ...view, buses: ordered, mix: this.settings.mix }).ops) send(sub);
-    } finally {
-      this.lifting = true;
-    }
-    this.setProject(next, op.op === "setSnapshotDef" && op.from !== undefined ? new Map([[op.from, op.name]]) : undefined);
-    return answer ?? { ok: true, class: strongest };
-  }
-
-  private notSent(target: MixOpTarget, r: ApplyResult): ApplyResult {
-    target.notSent?.(r);
-    return r;
-  }
+      m.settings = { ...m.settings, occlusion: curves ? { ...occ, curves } : occ };
+      m._dirty();
+    },
+    commitProject: (next, renames, send) => {
+      m.lifting = false;
+      try {
+        send();
+      } finally {
+        m.lifting = true;
+      }
+      m.setProject(next, renames);
+    },
+  }))(this);
 
   /**
    * @internal Ma1 (§6.2, architecture §4.7): the main-side half of a live op the backend accepted. The settings become
@@ -668,10 +599,7 @@ export class Mixer {
     if (this.buses.has(name)) return name;
     const to = this.aliases.get(name);
     if (to === undefined || !this.buses.has(to)) return name;
-    if (!this.warned.has(`alias:${name}`)) {
-      this.warned.add(`alias:${name}`);
-      console.warn(`[myco] audio bus "${name}" was renamed to "${to}" while playing; "${name}" reaches it until the next Play.`);
-    }
+    this.warnOnce(`alias:${name}`, `audio bus "${name}" was renamed to "${to}" while playing; "${name}" reaches it until the next Play.`);
     return to;
   }
 
@@ -801,10 +729,7 @@ export class Mixer {
   }
 
   bus(name: string = MASTER): Bus {
-    if (!this.buses.has(name) && !this.buses.has(this._currentName(name)) && !this.warned.has(name)) {
-      this.warned.add(name);
-      console.warn(`[myco] unknown audio bus "${name}". Buses: ${this.order.join(", ")}.`);
-    }
+    if (!this.buses.has(name) && !this.buses.has(this._currentName(name))) this.warnOnce(name, `unknown audio bus "${name}". Buses: ${this.order.join(", ")}.`);
     return new Bus(this, name);
   }
   /** Whether the project has a bus with this name (a sound can play on it; a return can't: it is fed by sends only). */
@@ -888,11 +813,8 @@ export class Mixer {
     if (typeof value === "string" && !Number.isFinite(v)) {
       // Q21 (ADR 0386): an unknown label is ignored, with one warning per parameter and label.
       const key = `${name}\u0000${value}`;
-      if (!this.warnedLabels.has(key)) {
-        this.warnedLabels.add(key);
-        const labels = isLabelled(def) ? def.labels.map((l) => `"${l}"`).join(", ") : "none (it takes a number)";
-        console.warn(`[myco] audio parameter "${name}" has no label "${value}"; ignored. Labels: ${labels}.`);
-      }
+      const labels = isLabelled(def) ? def.labels.map((l) => `"${l}"`).join(", ") : "none (it takes a number)";
+      this.labelWarnings(key, `audio parameter "${name}" has no label "${value}"; ignored. Labels: ${labels}.`);
       return;
     }
     if (!Number.isFinite(v)) return;
@@ -917,37 +839,20 @@ export class Mixer {
    */
   private planSnapshots(now: number, minSeconds: number, force: boolean, fromBlend = false): void {
     if (!force && now < this.segmentEnd) return;
-    this.player.prune(now);
-    const brk = this.player.nextBreak(now);
-    const end = brk === Number.POSITIVE_INFINITY ? now : Math.min(brk, now + SNAPSHOT_SEGMENT_MS / 1000);
-    this.segmentEnd = brk === Number.POSITIVE_INFINITY ? Number.POSITIVE_INFINITY : end;
-    const seconds = Math.max(end - now, minSeconds);
-    const base = (owner: string, id: string, p: string) => this.baseParam(owner, id, p);
-    const mix = this.player.resolveAt(end, base);
-    // A segment that ended between two frames: main's estimate of the next one starts from the blend now, not from
-    // where the last segment stopped (the core ramps from wherever its lane is; only main's getters read `from`).
-    const at = fromBlend && seconds > 0 ? this.player.resolveAt(now, base) : null;
-    const gainOf = (db: number) => (db <= MIN_DB ? 0 : Math.min(MAX_LANE_GAIN, dbToGain(db)));
-    // ABI 4.8: the gain lane is one ramp linear in dB to the fade's next break (the core's `Decibel` law), not a
-    // segment: re-planning on the way finds it already heading there.
-    const gEnd = brk === Number.POSITIVE_INFINITY ? end : brk;
-    const gSeconds = Math.max(gEnd - now, minSeconds);
-    // At the break, or just before it where the blend steps there (a fade out of 0 s at a hold's end): the next plan
-    // writes that step.
-    const gAt = brk === Number.POSITIVE_INFINITY ? mix : this.player.resolveAt(gEnd, base);
-    const gBefore = brk === Number.POSITIVE_INFINITY ? mix : this.player.resolveAt(gEnd - BREAK_EPSILON, base);
-    const write = (name: string, s: BusState) => {
+    const seg = planSnapshotSegment(this.player, now, minSeconds, fromBlend, this.base, MAX_LANE_GAIN);
+    this.segmentEnd = seg.end;
+    for (const [name, s] of this.buses) {
       // A lane already heading for its value keeps its ramp (an edit of a snapshot not in force moves nothing).
-      const atBreak = gainOf(gAt.levels[name] ?? 0), before = gainOf(gBefore.levels[name] ?? 0);
-      const g = Math.abs(atBreak - before) < 1e-6 ? atBreak : before;
-      if (s.snapshot.to !== g) this.lane(name, Lane.snapshot, s.snapshot, g, gSeconds, true, "db");
-      const hz = this.carrierCutoff(name, mix.effects[name]);
-      if (s.lp.to !== hz) this.retarget(s.lp, hz, seconds);
-      if (at && s.snapshot.start === now) s.snapshot.from = gainOf(at.levels[name] ?? 0);
-      if (at && s.lp.start === now) s.lp.from = this.carrierCutoff(name, at.effects[name]);
-    };
-    for (const [name, s] of this.buses) write(name, s);
-    this.overrides = mix.effects;
+      const g = seg.gain(name);
+      if (s.snapshot.to !== g) this.lane(name, Lane.snapshot, s.snapshot, g, seg.gainSeconds, true, "db");
+      const hz = this.carrierCutoff(name, seg.effects[name]);
+      if (s.lp.to !== hz) this.retarget(s.lp, hz, seg.seconds);
+      // Planned from the blend: main's estimate starts from the blend now (only main's getters read `from`).
+      const gNow = seg.gainNow(name);
+      if (gNow !== null && s.snapshot.start === now) s.snapshot.from = gNow;
+      if (seg.effectsNow && s.lp.start === now) s.lp.from = this.carrierCutoff(name, seg.effectsNow[name]);
+    }
+    this.overrides = seg.effects;
     this.effectsDirty = true;
     this._dirty();
   }
@@ -975,6 +880,7 @@ export class Mixer {
   }
 
   /** An effect parameter's base value (what an override blends from): main's estimate of its automation, else the project's. */
+  private readonly base: SnapshotBase = (owner, id, p) => this.baseParam(owner, id, p);
   private baseParam(owner: string, id: string, p: string): number | undefined {
     const auto = this.autoFx.get(owner)?.get(id)?.get(p);
     if (auto !== undefined) return auto;

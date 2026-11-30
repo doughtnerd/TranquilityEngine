@@ -10,12 +10,10 @@ import { srgbToLinear } from "../../core/colorSpace";
 import { Color } from "../../core/math";
 import type { World } from "../../core/World";
 import type { Point2 } from "../../physics/polygon";
-import { Assets } from "../../scene/Assets";
-import { splitSpriteRef } from "../../scene/importSettings";
 import { CompositeShadowCaster2D, Light2D, ShadowCaster2D } from "../components";
-import { spriteFrame } from "../spriteFrame";
 import { casterGroups, casterOutline, type TextureSizeOf } from "./casterOutlines";
 import { freeformAttenuation, pointAttenuation } from "./lightShapes";
+import { SPRITE_LIGHT_FALLBACK, spriteLightQuad } from "./spriteLight";
 import { blendStyleIndex, masksOverlap } from "./settings";
 import { outlineSegments, shadowFactor, unionSegments, type WorldCaster } from "./shadowGeometry";
 
@@ -72,12 +70,8 @@ export function sampleLights2D(world: World, x: number, y: number, sortingLayer:
 }
 
 function insideSpriteLight(world: World, light: Light2D, x: number, y: number, textureSize: TextureSizeOf): boolean {
-  const { path, slice } = splitSpriteRef(light.sprite);
-  const size = path ? textureSize(path) : null;
-  if (!path || !size) return Math.abs(x) <= 0.5 && Math.abs(y) <= 0.5;
-  const f = spriteFrame(Assets.importSettings(path), slice, size[0], size[1], { component: 0, project: world.settings.render.pixelsPerUnit });
-  const [w, h] = f.size, [px, py] = f.pivot;
-  return x >= -px * w && x <= (1 - px) * w && y >= -py * h && y <= (1 - py) * h;
+  const [x0, y0, x1, y1] = spriteLightQuad(light.sprite, textureSize, world.settings.render.pixelsPerUnit)?.box ?? SPRITE_LIGHT_FALLBACK;
+  return x >= x0 && x <= x1 && y >= y0 && y <= y1;
 }
 
 /** Every enabled caster (or composite, ADR 0415) that shadows `sortingLayer`, in world XY. */

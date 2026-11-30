@@ -10,7 +10,7 @@ import type { EditResult } from "../editResult";
 import type { ParameterKind, ParameterList } from "./parameterList";
 import "./parameters.css";
 import { EmptyState } from "../widgets/EmptyState";
-import { takeValue } from "../widgets/controlledInput";
+import { takeNumber, takeValue } from "../widgets/controlledInput";
 
 export interface ParameterCardsProps<H> {
   list: ParameterList<H>;
@@ -33,7 +33,7 @@ export interface ParameterCardsProps<H> {
   fields?(p: ParameterDef): ComponentChildren;
 }
 
-/** A number input committing on change; non-numbers and the same value are ignored. */
+/** A number input committing on change; non-numbers and the same value are ignored, and a refused edit shows the value again. */
 function Num(props: { label: string; value: number; min?: number; disabled?: boolean; onCommit: (n: number) => void }) {
   return (
     <input
@@ -45,7 +45,7 @@ function Num(props: { label: string; value: number; min?: number; disabled?: boo
       min={props.min}
       disabled={props.disabled}
       onChange={(e) => {
-        const n = (e.currentTarget as HTMLInputElement).valueAsNumber;
+        const n = takeNumber(e, props.value);
         if (Number.isFinite(n) && n !== props.value) props.onCommit(n);
       }}
     />

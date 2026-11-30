@@ -18,8 +18,8 @@ export interface RowEditorProps {
 /** The track kinds that have a row editor. */
 export const ROW_EDITOR_KINDS: ReadonlySet<Track["kind"]> = new Set(["event", "marker", "audio", "activation"]);
 
-const value = (e: Event) => (e.currentTarget as HTMLInputElement).value;
-const num = (e: Event) => Number(value(e));
+/** A number field read through `takeValue` (ADR 0534; empty is 0, as the edits have always taken it). */
+const num = (e: Event, shown: number) => Number(takeValue(e, String(shown)));
 
 export function RowEditor(props: RowEditorProps) {
   const { clip, track: ti, index: ki, onApply } = props;
@@ -44,15 +44,15 @@ export function RowEditor(props: RowEditorProps) {
         {head("Notify")}
         <label>
           Method
-          <input type="text" value={k.method} spellcheck={false} onChange={(e) => onApply(setEventKey(clip, ti, ki, { method: value(e) }), "Set notify method")} />
+          <input type="text" value={k.method} spellcheck={false} onChange={(e) => onApply(setEventKey(clip, ti, ki, { method: takeValue(e, k.method) }), "Set notify method")} />
         </label>
         <label>
           Args (JSON)
-          <input type="text" value={jsonText(k.args)} spellcheck={false} placeholder="none" onChange={(e) => onApply(setEventKey(clip, ti, ki, { args: value(e) }), "Set notify args")} />
+          <input type="text" value={jsonText(k.args)} spellcheck={false} placeholder="none" onChange={(e) => onApply(setEventKey(clip, ti, ki, { args: takeValue(e, jsonText(k.args)) }), "Set notify args")} />
         </label>
         <label title="The notify fires only while its clip's weight is at least this (0–1).">
           Weight threshold
-          <input type="number" min={0} max={1} step={0.05} value={k.threshold} onChange={(e) => onApply(setEventKey(clip, ti, ki, { threshold: num(e) }), "Set notify threshold")} />
+          <input type="number" min={0} max={1} step={0.05} value={k.threshold} onChange={(e) => onApply(setEventKey(clip, ti, ki, { threshold: num(e, k.threshold) }), "Set notify threshold")} />
         </label>
         <label class="aw-check" title="Fire even when the clip's weight is under the threshold.">
           <input type="checkbox" checked={k.always} onChange={(e) => onApply(setEventKey(clip, ti, ki, { always: takeChecked(e) }), "Set notify always")} />
@@ -60,7 +60,7 @@ export function RowEditor(props: RowEditorProps) {
         </label>
         <label title="A notify state runs from its time to its end; empty: an instant notify.">
           End (s)
-          <input type="text" inputMode="decimal" value={k.end === undefined ? "" : String(k.end)} placeholder="instant" onChange={(e) => onApply(setEventKey(clip, ti, ki, { end: value(e).trim() === "" ? null : num(e) }), "Set notify end")} />
+          <input type="text" inputMode="decimal" value={k.end === undefined ? "" : String(k.end)} placeholder="instant" onChange={(e) => { const t = takeValue(e, k.end === undefined ? "" : String(k.end)).trim(); onApply(setEventKey(clip, ti, ki, { end: t === "" ? null : Number(t) }), "Set notify end"); }} />
         </label>
         {remove}
       </div>
@@ -83,7 +83,7 @@ export function RowEditor(props: RowEditorProps) {
         </label>
         <label>
           Name
-          <input type="text" value={k.name ?? ""} placeholder="none" onChange={(e) => onApply(setMarkerKey(clip, ti, ki, { name: value(e) }), "Rename marker")} />
+          <input type="text" value={k.name ?? ""} placeholder="none" onChange={(e) => onApply(setMarkerKey(clip, ti, ki, { name: takeValue(e, k.name ?? "") }), "Rename marker")} />
         </label>
         {remove}
       </div>
@@ -96,11 +96,11 @@ export function RowEditor(props: RowEditorProps) {
         {head("Audio")}
         <label>
           Audio
-          <input type="text" value={assetRefTarget(k.audio)} spellcheck={false} onChange={(e) => onApply(setAudioKey(clip, ti, ki, { audio: value(e) }), "Set audio")} />
+          <input type="text" value={assetRefTarget(k.audio)} spellcheck={false} onChange={(e) => onApply(setAudioKey(clip, ti, ki, { audio: takeValue(e, assetRefTarget(k.audio)) }), "Set audio")} />
         </label>
         <label>
           Params (JSON)
-          <input type="text" value={jsonText(k.params)} spellcheck={false} placeholder="none" onChange={(e) => onApply(setAudioKey(clip, ti, ki, { params: value(e) }), "Set audio params")} />
+          <input type="text" value={jsonText(k.params)} spellcheck={false} placeholder="none" onChange={(e) => onApply(setAudioKey(clip, ti, ki, { params: takeValue(e, jsonText(k.params)) }), "Set audio params")} />
         </label>
         {remove}
       </div>
@@ -112,11 +112,11 @@ export function RowEditor(props: RowEditorProps) {
       {head("On")}
       <label>
         From (s)
-        <input type="number" min={0} max={clip.duration} step={1 / clip.rate} value={k.time} onChange={(e) => onApply(setActivationRange(clip, ti, ki, { time: num(e) }), "Set activation start")} />
+        <input type="number" min={0} max={clip.duration} step={1 / clip.rate} value={k.time} onChange={(e) => onApply(setActivationRange(clip, ti, ki, { time: num(e, k.time) }), "Set activation start")} />
       </label>
       <label>
         To (s)
-        <input type="number" min={0} max={clip.duration} step={1 / clip.rate} value={k.end} onChange={(e) => onApply(setActivationRange(clip, ti, ki, { end: num(e) }), "Set activation end")} />
+        <input type="number" min={0} max={clip.duration} step={1 / clip.rate} value={k.end} onChange={(e) => onApply(setActivationRange(clip, ti, ki, { end: num(e, k.end) }), "Set activation end")} />
       </label>
       {remove}
     </div>

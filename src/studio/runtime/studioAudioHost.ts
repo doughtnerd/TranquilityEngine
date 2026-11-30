@@ -26,6 +26,15 @@ export type StudioAudioState =
   /** The core couldn't start, or stopped: why, for the status bar and the screens. */
   | { readonly kind: "failed"; readonly reason: string };
 
+/**
+ * Why a screen's Play is blocked in `state` (ADR 0557): the failure's reason, or that the runtime isn't running (no
+ * project). Null while it starts or runs (a play then waits for it).
+ */
+export function whyNotPlayable(state: StudioAudioState): string | null {
+  if (state.kind === "failed") return state.reason;
+  return state.kind === "idle" ? "The audio runtime isn't running." : null;
+}
+
 /** Starts the Studio's Engine for a project's settings; resolves to its stop. */
 export interface RuntimeStarter {
   start(settings: ProjectSettingsInput): Promise<{ stop(): void }>;

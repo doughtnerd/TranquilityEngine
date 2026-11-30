@@ -13,7 +13,7 @@ import { _releaseWorldServices } from "../core/worldServices";
 import type { WorldOwner } from "../core/worldOwner";
 import { _registerWorldHandle } from "../core/worldHandles";
 
-/** One warning a page about pausing the World the player is looking at (ADR 0548). */
+/** One warning a page about pausing the World the player is looking at (ADR 0590). */
 let warnedPause = false;
 
 /** @internal One per World, made by its Engine. */
@@ -178,7 +178,7 @@ export class WorldHandleImpl implements WorldHandle {
     world._lifecycle.pause(options);
     if (!warnedPause && this.#owner._viewStates().some((v) => v.name === world.name && v.mainView && v.takesInput)) {
       warnedPause = true;
-      console.warn(`[myco] Pausing World "${world.name}" stops its input and UI too. For a pause menu, set Time.timeScale = 0 instead; pause() is for a World nobody is looking at (ADR 0548).`);
+      console.warn(`[myco] Pausing World "${world.name}" stops its input and UI too. For a pause menu, set Time.timeScale = 0 instead; pause() is for a World nobody is looking at (ADR 0590).`);
     }
   }
 

@@ -6,7 +6,7 @@
  *
  * When the lobby starts a match, the client makes a match client World from the lobby's
  * `clientTemplate`, named `Match <id> Client`, and connects it to the match World with its ticket.
- * It loads behind the screen (ADR 0547): it's created with `start: "held"` and a hidden surface the
+ * It loads behind the screen (ADR 0589): it's created with `start: "held"` and a hidden surface the
  * size of the main view (`Engine._prepareView`), so its first scene swaps in held, gets ready while
  * hidden, and meanwhile the menu keeps playing and shows `matchLoading`. Once that scene is ready the
  * client activates the World, and when it's playing the Engine hands it the main view and input
@@ -131,7 +131,7 @@ class LobbyClient {
 
   /**
    * How far the match client World has loaded, from the lobby starting the match until it takes the
-   * screen (ADR 0547); null otherwise. Progress 0 until its scene load begins (the server names the
+   * screen (ADR 0589); null otherwise. Progress 0 until its scene load begins (the server names the
    * scene), then the load's own progress, and 1 while it activates.
    */
   get matchLoading(): LoadProgress | null {
@@ -353,7 +353,7 @@ class LobbyClient {
     const name = freeWorldName(engine, `Match ${m.matchId} Client`);
     try {
       // Held at its first scene's swap: it gets ready behind the screen, and plays until then so it can
-      // hear which scene to load (ADR 0547, 0548).
+      // hear which scene to load (ADR 0589, 0590).
       handle = engine.createWorld({ ...templateConfig(engine._declaredBootstrap ?? undefined, m.clientTemplate), name, start: "held" });
     } catch (err) {
       this.error = `Couldn't create the match client World from template "${m.clientTemplate}": ${(err as Error).message}`;
@@ -460,7 +460,7 @@ class LobbyClient {
     // The Engine hands its main view, and local input with it, to the match World (an Engine draws
     // one World per surface, ADR 0032): it fills the screen as the menu did, in the editor's game
     // view and the player alike. The view comes back when the match World goes. It's handed over
-    // before the menu pauses: by then nobody is looking at the menu (ADR 0548).
+    // before the menu pauses: by then nobody is looking at the menu (ADR 0590).
     if (states.find((s) => s.name === match.name)?.renders) {
       try {
         this.detachView = engine._handView(match.name);
@@ -471,7 +471,7 @@ class LobbyClient {
     for (const s of states) {
       const handle = engine.findWorld(s.name);
       if (!handle || handle === match || handle.hasTag(LOBBY_CLIENT_TAG) || !s.renders || s.state !== "playing" || handle.hasTag("server")) continue;
-      handle.pause({ audioFadeMs: 300 }); // its sounds fade and pause, its network stays connected (ADR 0548)
+      handle.pause({ audioFadeMs: 300 }); // its sounds fade and pause, its network stays connected (ADR 0590)
       this.paused.push(handle);
     }
   }
@@ -588,7 +588,7 @@ export class Lobby {
   }
 
   /**
-   * While a match loads behind the menu (ADR 0547): how far it has come (`progress` 0..1, `phase`), for a
+   * While a match loads behind the menu (ADR 0589): how far it has come (`progress` 0..1, `phase`), for a
    * loading bar. Non-null from the lobby starting the match until the match World takes the screen.
    */
   static get matchLoading(): LoadProgress | null {

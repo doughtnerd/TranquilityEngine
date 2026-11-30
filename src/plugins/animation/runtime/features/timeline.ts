@@ -75,15 +75,11 @@ import { bindClip, bindingsValid, type BindingTable } from "./properties/binding
 import { clipData, type ClipColumn, type ClipData } from "./properties/clipData";
 import type { ClipTrack, ClipTracks } from "./properties/clipTracks";
 import { resolveTweenTarget, type TweenBinding } from "./tweens/target";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 const ACTIVATION = TRACK_KINDS.indexOf("activation");
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 // ------------------------------------------------------------------------------------------------ loading
 

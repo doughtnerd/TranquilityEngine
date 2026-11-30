@@ -277,6 +277,8 @@ export class LobbyServer {
     if (!room) return;
     const slot = room.slots.findIndex((m) => m?.client === client);
     if (slot >= 0) room.slots[slot] = null;
+    // A countdown is for the room as it was: it starts again (from its full length) for the members left.
+    if (room.state === "countdown") room.state = "waiting";
     const left = members(room);
     if (left.length === 0 && !room.match) this.rooms.delete(room.id);
     else if (room.hostSlot === slot && left.length > 0) room.hostSlot = room.slots.findIndex((m) => m !== null); // the host passes on
@@ -471,7 +473,8 @@ export class LobbyServer {
       maxPlayers: this.options.maxPlayers,
       minPlayers: this.options.minPlayers,
       state: room.state,
-      countdown: room.state === "countdown" ? Math.max(0, Math.ceil(room.countdownEndsAt - now)) : 0,
+      // Whole seconds left, rounded up; less a hair, so a 3 s countdown starts at 3 whatever rounding `now + 3 - now` does.
+      countdown: room.state === "countdown" ? Math.max(0, Math.ceil(room.countdownEndsAt - now - 1e-9)) : 0,
       settings: room.settings,
       members: room.slots.flatMap((m, slot) => (m ? [{ slot, name: m.client.name, ready: m.ready, host: slot === room.hostSlot }] : [])),
       results: room.results,

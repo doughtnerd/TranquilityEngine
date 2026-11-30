@@ -1,6 +1,6 @@
 // ADR 0343: instance lifecycle (oneShot, untilStopped, release vs stop), continuous Queues, voice curves, the handle,
 // debug rows and profile taps, and AudioSource with a playlist — through the public API on the fake backend.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { Audio, AudioSource, type AudioEventHandle } from "../index";
 import { NULL_PROFILE_SINK } from "../mix/profileSink";
 import { taps } from "../mix/profileTaps";
@@ -255,5 +255,38 @@ describe("AudioSource", () => {
     source.stop();
     expect(fake.voices[0]!.stopped).toBe(true);
     expect(source.isPlaying).toBe(false);
+  });
+
+  it("a NaN volume leaves the playlist's level where it was (ADR 0588)", async () => {
+    await kit.boot({ "src.playlist.json": pla("clip", [sample("a.wav")]) });
+    const source = GameObject.create("n").addBehavior(AudioSource, { clip: "src.playlist.json", playOnAwake: false, volume: 0.5 });
+    source.play();
+    kit.frame();
+    source.volume = Number.NaN;
+    kit.frame();
+    expect(fake.voices[0]!.volume).toBeCloseTo(0.5, 6);
+    source.volume = 0.25;
+    kit.frame();
+    expect(fake.voices[0]!.volume).toBeCloseTo(0.25, 6);
+  });
+});
+
+describe("the playlist handle's fade (ADR 0588)", () => {
+  it("ignores a non-finite target, as the event handle does, and a later fade ramps from the kept level", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await kit.boot({ "f.playlist.json": pla("clip", [sample("a.wav")]) });
+    const h = Audio.play("f.playlist.json");
+    h.fade(0.5, 0);
+    kit.frame();
+    expect(fake.voices[0]!.volume).toBeCloseTo(0.5, 6);
+    h.fade(Number.NaN, 0);
+    kit.frame();
+    expect(fake.voices[0]!.volume).toBeCloseTo(0.5, 6);
+    h.fade(1, 1);
+    kit.setTime(0.5);
+    kit.frame();
+    expect(fake.voices[0]!.volume).toBeCloseTo(0.75, 6);
+    expect(warn).toHaveBeenCalled();
+    warn.mockRestore();
   });
 });

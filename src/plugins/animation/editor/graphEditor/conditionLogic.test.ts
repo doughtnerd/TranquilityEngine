@@ -2,7 +2,7 @@
 // the parse reads them back (a bool compares == or != a boolean, an int a whole number, vectors don't compare), with a
 // refused-or-next result for each mistake; the conditions they make round-trip and compile.
 import { describe, expect, it } from "vitest";
-import { emptyAnimGraph, formatAnimGraph, parseAnimGraph, type AnimGraph, type Condition } from "../../../../engine/animation/animGraph";
+import { GRAPH_LIMITS, emptyAnimGraph, formatAnimGraph, parseAnimGraph, type AnimGraph, type Condition } from "../../../../engine/animation/animGraph";
 import { refusalOf, type EditResult } from "../../../../editor/sdk";
 import { addNode } from "./graphEditLogic";
 import { addState, addTransition, setTransitionCondition, transitionsOf } from "./machineLogic";
@@ -19,6 +19,17 @@ const graph: AnimGraph = { ...emptyAnimGraph(), parameters: [param("speed", "flo
 const none: ConditionRows = conditionRows(null);
 
 describe("condition rows (T51)", () => {
+  it("counts the term limit as the parse does: the group a second row makes is a term too", () => {
+    // One nested group of 62 comparisons is 63 terms; a second row adds itself and the join's group: 65, over the limit.
+    const cmp: Condition = { param: "speed", op: ">", value: 0 };
+    const nested: ConditionRows = { join: "all", rows: [{ any: Array.from({ length: GRAPH_LIMITS.conditionTerms - 2 }, () => cmp) }] };
+    expect(refusalOf(addRow(graph, nested))).toBe(`a condition has at most ${GRAPH_LIMITS.conditionTerms} terms`);
+    // An "any" join is a group even with one row: 62 comparisons and the group fill the 64.
+    const fits: ConditionRows = { join: "any", rows: Array.from({ length: GRAPH_LIMITS.conditionTerms - 2 }, () => cmp) };
+    const full = ok(addRow(graph, fits));
+    expect(full.rows).toHaveLength(GRAPH_LIMITS.conditionTerms - 1);
+    expect(refusalOf(addRow(graph, full))).toBe(`a condition has at most ${GRAPH_LIMITS.conditionTerms} terms`);
+  });
   it("adds rows starting from the first comparable parameter; one row is the condition itself, more are a group", () => {
     const one = ok(addRow(graph, none));
     expect(rowsCondition(one)).toEqual({ param: "speed", op: ">", value: 0 });

@@ -12,7 +12,8 @@ import { graphInstanceOf } from "../graph/runtime";
 import { animatorRuntime } from "../instances";
 import { ANIM_FRAME, ANIM_KEY, ANIM_RAW, ANIM_SELECT, ANIM_TARGET, encodeFrameRecord } from "./frameRecord";
 import { AnimatorRecorder, type RecordedEntry } from "./animatorRecorder";
-import { graphAnimators,} from "./targets";
+import { graphAnimators } from "./targets";
+import { liveWorlds } from "../../../../../engine/core/worldOwner";
 import { RawEncoder, TAKE_MAX_TARGETS, encodeKey, encodeSelect, encodeTarget, graphHash } from "./takeRecords";
 import { normalizeAssetPath } from "../../../../../engine/scene/assetPath";
 
@@ -31,7 +32,7 @@ interface Followed {
 export const animationTakeSource: TakeSource = {
   start(host: TakeSourceHost): TakeSourceRun {
     const followed = new Map<Animator, Followed>();
-    const worlds = () => host.engine.worlds().flatMap((h) => host.engine._world(h.name) ?? []);
+    const worlds = () => liveWorlds(host.engine);
     let current = -1;
     let nextId = 0;
     let stopped = false;

@@ -16,8 +16,7 @@ import { editorUIRuntimeSource, packageSourceFor } from "./projectPackages";
 import { ExportError, isOutputInsideProject, planWebBuild, type BuildOptions, type WebBuildPlan } from "../export/webBuild";
 import { jsonFiles, uiFiles, type EditorProject } from "./projects";
 import { DEFAULT_DEBUG_LINK_PORT } from "../engine/debugLink/config";
-import { DEBUG_LISTENER_CRATES, DEBUG_MULTICAST_PLUGIN, DEFAULT_ICON_SVG, ICON_SOURCES, desktopProjectFiles, desktopReadme, type BuildSettings } from "../export/desktop";
-import { buildSettingsProblems } from "../engine/core/buildSettings";
+import { DEBUG_LISTENER_CRATES, DEBUG_MULTICAST_PLUGIN, DEFAULT_ICON_SVG, ICON_SOURCES, checkDesktopBuild, desktopProjectFiles, desktopReadme, type BuildSettings } from "../export/desktop";
 // ADR 0335: exported games' gamepad module is the editor shell's, copied verbatim (as the command line's exporter does).
 import GAMEPAD_MODULE from "../../src-tauri/src/gamepad.rs?raw";
 
@@ -86,11 +85,9 @@ export function exportProjectBuild(project: EditorProject, fs: FileSystem, out: 
  */
 export async function exportDesktopProject(project: EditorProject, fs: FileSystem, out: string, progress?: (done: number, total: number) => void, options: BuildOptions = {}): Promise<WebBuildPlan> {
   const settings = project.settings as typeof project.settings & { build?: BuildSettings };
-  // ADR 0446, 0490: the icon rule the Project panel and the command line's exporter use; an empty one means the default.
-  const written: unknown = settings.build?.icon;
-  const icon = typeof written === "string" ? written.replace(/^\.?\//, "") : undefined;
-  const bad = written !== undefined && icon !== "" ? buildSettingsProblems({ icon: written }).find((p) => p.field === "build.icon") : undefined;
-  if (bad) throw new ExportError(`project.json's build.icon "${String(written)}": ${bad.message}`);
+  // ADR 0446, 0490: the build settings rules the Project panel and the command line's exporter use, checked before
+  // anything is written; an empty icon means the default.
+  const { icon } = checkDesktopBuild(settings.build, project.files);
   const iconSource = icon ? await projectFiles(project).read(icon).catch(() => { throw new ExportError(`project.json's build.icon "${icon}" isn't in the project.`); }) : DEFAULT_ICON_SVG;
   const plan = await writeBuild(project, fs, out, "desktop", progress, options);
   const folder = fileSystemFolder(fs, out);

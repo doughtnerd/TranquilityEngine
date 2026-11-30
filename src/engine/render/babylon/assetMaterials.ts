@@ -1,0 +1,163 @@
+/**
+ * @internal Material assets' builds (ADR 0127, 0566): each material asset (or shader graph or shader asset named
+ * directly) resolved by `materialResolution.ts` and built once, as a graph material (ADR 0047, 0106) or a PBR material
+ * whose textures arrive as they load (ADR 0043, 0052), rebuilt when it goes stale; and 2D materials' sprite graphs
+ * (ADR 0415), resolved the same way.
+ */
+import type { Material as BabylonMaterial } from "@babylonjs/core/Materials/material.js";
+import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import { normalizeAssetPath } from "../../scene/assetPath";
+import type { MaterialSettings } from "../../scene/material";
+import type { GraphValue } from "../../scene/shaderGraph";
+import type { KeywordValue } from "../../scene/shaderKeywords";
+import type { CompiledShaderGraph } from "../shaderGraph/compile";
+import type { ShaderLevel } from "../../core/graphics";
+import { Graphics } from "../Graphics";
+import { isStampCurrent, resolveMaterial, type AssetRead, type MaterialStamp, type MaterialWarning, type ResolvedMaterial } from "../materialResolution";
+import type { BabylonGraphMaterial, LoadGraphTexture } from "./graphMaterial";
+import type { MaterialCopies } from "./materialCopies";
+import { applyBuiltinSettings, builtinTextureSlots, pbr, tiledTexture } from "./materials";
+
+/** @internal A 2D material's sprite shader graph (`BabylonMaterialLibrary.spriteGraph`, ADR 0415). */
+export interface SpriteGraph {
+  compiled: CompiledShaderGraph;
+  properties: Record<string, GraphValue>;
+  keywords: Record<string, KeywordValue>;
+  /** Changes whenever the graph or its values do (what 2D draws key their materials on). */
+  key: string;
+}
+
+/** What an asset's build is checked and rebuilt against. */
+export interface AssetMaterialsDeps {
+  readonly scene: Scene;
+  readonly read: AssetRead;
+  readonly copies: MaterialCopies;
+  /** A colour texture for a built-in material's slot. */
+  loadTexture(image: string): Promise<Texture>;
+  readonly loadGraphTexture: LoadGraphTexture;
+  warn(w: MaterialWarning): void;
+}
+
+interface AssetEntry {
+  resolved: ResolvedMaterial;
+  material: BabylonMaterial | null;
+  graph?: BabylonGraphMaterial;
+  /** Tiled texture copies it owns. */
+  owned: Texture[];
+  /** The texture paths it loaded (no `asset:`): a render texture among them replaced means a rebuild (ADR 0109). */
+  uses: Set<string>;
+  /** A shared Material's texture value was taken back: rebuild next time (ADR 0107). */
+  rebuild?: boolean;
+}
+
+/** @internal */
+export class AssetMaterials {
+  private readonly assets = new Map<string, AssetEntry>();
+  /** 2D materials' sprite graphs, by material path. */
+  private readonly spriteGraphs = new Map<string, { stamp: MaterialStamp; graph: SpriteGraph | null }>();
+
+  constructor(private readonly deps: AssetMaterialsDeps) {}
+
+  /** A material asset's build, without its shared script Material: rebuilt when stale; null for none. */
+  get(path: string): BabylonMaterial | null {
+    if (!path) return null;
+    const level = Graphics.tier.shaderLevel;
+    const cached = this.assets.get(path);
+    if (cached && !cached.rebuild && isStampCurrent(cached.resolved.stamp, path, level, this.deps.read)) return cached.material;
+    if (cached) this.disposeEntry(cached);
+    const resolved = this.resolve(path, level);
+    const entry: AssetEntry = { resolved, material: null, owned: [], uses: new Set() };
+    this.assets.set(path, entry);
+    if (resolved.kind === "graph") {
+      const load = (p: string, linear: boolean) => {
+        entry.uses.add(normalizeAssetPath(p));
+        return this.deps.loadGraphTexture(p, linear);
+      };
+      const graph = this.deps.copies.register(this.deps.copies.graph(`graph:${normalizeAssetPath(resolved.graph!)}`, resolved.compiled!, resolved.properties, resolved.keywords, load));
+      entry.graph = graph;
+      entry.material = graph.material;
+    } else if (resolved.kind === "builtin") {
+      entry.material = this.builtin(path, resolved.settings!, entry);
+    }
+    if (entry.material && !resolved.fog) this.deps.copies.markFogless(entry.material);
+    return entry.material;
+  }
+
+  /** How the asset at `path` resolved when last built, or null (not built). */
+  resolved(path: string): ResolvedMaterial | null {
+    return this.assets.get(path)?.resolved ?? null;
+  }
+
+  /** Build `path` afresh next time (its own texture has to load onto a new build, ADR 0107). */
+  rebuild(path: string): void {
+    const e = this.assets.get(path);
+    if (e) e.rebuild = true;
+  }
+
+  /** Rebuild next time every build that loaded `image` or whose material `names` it (a replaced render texture). */
+  rebuildUsing(image: string, names: (m: BabylonMaterial, graph: BabylonGraphMaterial | undefined) => boolean): void {
+    for (const e of this.assets.values()) if (e.uses.has(image) || (e.material && names(e.material, e.graph))) e.rebuild = true;
+  }
+
+  /**
+   * A 2D material's sprite shader graph: the compiled graph and its values, when `path` is a material shaded by (or
+   * itself is) a graph with a sprite target compiled for WGSL, else null. Resolved again when stale.
+   */
+  spriteGraph(path: string): SpriteGraph | null {
+    if (!path) return null;
+    const level = Graphics.tier.shaderLevel;
+    let cached = this.spriteGraphs.get(path);
+    if (!cached || !isStampCurrent(cached.stamp, path, level, this.deps.read)) {
+      const resolved = this.resolve(path, level);
+      const c = resolved.kind === "graph" ? resolved.compiled : null;
+      const graph = c && c.target.startsWith("sprite-") && !c.noWgsl && this.webGPU() ? { compiled: c, properties: resolved.properties, keywords: resolved.keywords, key: `${c.key}|${JSON.stringify(resolved.properties)}|${JSON.stringify(resolved.keywords)}` } : null;
+      this.spriteGraphs.set(path, (cached = { stamp: resolved.stamp, graph }));
+    }
+    return cached.graph;
+  }
+
+  dispose(): void {
+    for (const e of this.assets.values()) this.disposeEntry(e);
+    this.assets.clear();
+  }
+
+  private webGPU(): boolean {
+    return this.deps.scene.getEngine().isWebGPU;
+  }
+
+  /** `path` resolved for this renderer's shader language and tier, its warnings shown. */
+  private resolve(path: string, level: ShaderLevel): ResolvedMaterial {
+    const resolved = resolveMaterial(path, { shaderLevel: level, target: this.webGPU() ? "wgsl" : "glsl", read: this.deps.read });
+    for (const w of resolved.warnings) this.deps.warn(w);
+    return resolved;
+  }
+
+  private disposeEntry(e: AssetEntry): void {
+    if (e.graph) e.graph.dispose();
+    else e.material?.dispose();
+    for (const t of e.owned) t.dispose();
+  }
+
+  /** A lit, unlit or physical material asset as a PBR material; its textures arrive as they load. */
+  private builtin(path: string, settings: MaterialSettings, entry: AssetEntry): PBRMaterial {
+    const m = pbr(`material:${path}`, this.deps.scene);
+    applyBuiltinSettings(m, settings);
+    for (const slot of builtinTextureSlots(m, settings)) {
+      const image = normalizeAssetPath(slot.image);
+      if (!image) continue;
+      entry.uses.add(image);
+      this.deps
+        .loadTexture(image)
+        .then((shared) => {
+          if (this.assets.get(path) !== entry) return; // replaced meanwhile
+          const { texture, owned } = tiledTexture(shared, settings.tiling);
+          if (owned) entry.owned.push(texture);
+          slot.apply(texture);
+        })
+        .catch((err) => console.error(`[myco] failed to load texture "${image}" for ${path}:`, err));
+    }
+    return m;
+  }
+}

@@ -8,6 +8,7 @@
 import { formatJson } from "../engine/core/jsonText";
 import type { ProjectSettingsInput } from "../engine";
 import { buildSettingsProblems, type BuildSettings } from "../engine/core/buildSettings";
+import { ExportError } from "./exportError";
 
 export type { BuildSettings };
 
@@ -111,10 +112,25 @@ export function slug(name: string): string {
   return /^[a-z]/.test(s) ? s : `game-${s || "app"}`;
 }
 
-/** Throws `build`'s problem with `field`, if it has one (ADR 0446: the rules the Project panel shows before export). */
-function refuseBad(build: BuildSettings | undefined, field: "identifier" | "version"): void {
-  const problem = buildSettingsProblems(build).find((p) => p.field === `build.${field}`);
-  if (problem) throw new Error(`project.json's build.${field} ${JSON.stringify(build?.[field])}: ${problem.message}`);
+/** Throws an `ExportError` for `build`'s problem with `field`, if it has one (ADR 0446: the rules the Project panel shows before export). */
+function refuseBad(build: unknown, field: "identifier" | "version" | "icon", files?: readonly string[]): void {
+  const problem = buildSettingsProblems(build, files).find((p) => p.field === `build.${field}` || p.field === "build");
+  if (problem) throw new ExportError(`project.json's build${problem.field === "build" ? "" : `.${field} "${String((build as Record<string, unknown>)[field])}"`}: ${problem.message}`);
+}
+
+/**
+ * Check a desktop package's `build` settings (ADR 0446) before anything is written, so a bad one stops the export
+ * before the web build rather than after it: throws an `ExportError` for a bad identifier, version or icon (`files`:
+ * the project's files, which the icon must be one of). Resolves the icon's project path; undefined (no icon, or an
+ * empty one) means the default icon.
+ */
+export function checkDesktopBuild(build: unknown, files: readonly string[]): { readonly icon?: string } {
+  refuseBad(build, "identifier");
+  refuseBad(build, "version");
+  const written = (build as BuildSettings | undefined)?.icon;
+  if (written === undefined || written === "") return {};
+  refuseBad(build, "icon", files);
+  return { icon: written.replace(/^\.?\//, "") };
 }
 
 /** The app identifier: `build.identifier`, else `com.myco.game.<slug>`. */

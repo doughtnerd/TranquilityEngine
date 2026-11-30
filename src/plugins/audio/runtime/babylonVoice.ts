@@ -15,9 +15,10 @@ import { encodeVoiceId } from "./core/ids";
 import { warnOnce } from "./core/handle";
 import { loadFileLoopPoints, onLoopPoints } from "./loopPoints";
 import { fadeLawWeight } from "./fadeLaw";
-import { fadeDuration, fadeGain, stopFadeSeconds } from "./voiceArgs";
+import { fadeDuration, fadeGain, stopFadeSeconds, voicePitch, voiceVolume } from "./voiceArgs";
 import { ambisonicW, busNode, generatorBuffer, staticBuffer, type Live, type Sound } from "./babylonLive";
 import type { ViewRows, ViewVoice } from "./babylonSpatialView";
+import { onceWarner } from "../../../engine/core/onceWarnings";
 
 /** What a voice needs of the backend (`BabylonBackend` provides it). */
 export interface BabylonVoiceHost {
@@ -48,15 +49,13 @@ export interface BabylonVoiceHost {
 const RAMP = "linear" as AudioParameterRampShape;
 /** Ids of voices past the slot table (no Doppler or occlusion for them): generation 0, so no pass binds them. */
 let overflowId = 1;
-const warnedFlatStream = new Set<string>();
+const flatStreamWarnings = onceWarner({ prefix: "[myco] " });
 /**
  * The fallback plays a `stream` clip as HTML5 audio (a `StreamingSound`), which it keeps flat: its position and
  * attenuation are dropped, with one warning per asset. (On the core a streamed clip is a full voice: spatial too.)
  */
 export function warnFlatStream(path: string): void {
-  if (warnedFlatStream.has(path)) return;
-  warnedFlatStream.add(path);
-  console.warn(`[myco] "${path}" streams, which the Babylon audio fallback plays as HTML5 audio and can't make spatial; it plays flat. Turn off "stream" in its import settings for positional sound there.`);
+  flatStreamWarnings(path, `"${path}" streams, which the Babylon audio fallback plays as HTML5 audio and can't make spatial; it plays flat. Turn off "stream" in its import settings for positional sound there.`);
 }
 
 /**
@@ -106,9 +105,9 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
   private attenuation: Attenuation | null;
   private position: Vec3Like | null;
   private paused = false;
-  /** ADR 0548: held by its World's gate (held, activating or paused World), apart from its own `pause()`. */
+  /** ADR 0590: held by its World's gate (held, activating or paused World), apart from its own `pause()`. */
   private gated = false;
-  /** ADR 0548: the gate's ramp to silence, then the pause. */
+  /** ADR 0590: the gate's ramp to silence, then the pause. */
   private gateTimer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
   private sound: Sound | null = null;
@@ -518,9 +517,11 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
     if (this.sound && !this.ended) this.sound.outBus = busNode(live, this.bus);
   }
 
+  /** ADR 0588: by the seam's rule (`voiceArgs.ts`): a non-finite volume is ignored, a negative one is 0. */
   setVolume(v: number): void {
-    if (this.ended) return;
-    this.volume = v;
+    const volume = voiceVolume(v);
+    if (this.ended || volume === null) return;
+    this.volume = volume;
     this.applyVolume();
   }
   /** Ease the gain to `to` times the voice's volume; the arguments are read by the handle's rules (`voiceArgs.ts`, ADR 0508). */
@@ -543,10 +544,11 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
   }
   /** Streamed clips have no playback rate in Babylon; their pitch stays 1. */
   setPitch(rate: number): void {
-    if (this.ended) return;
-    this.pitch = rate;
+    const pitch = voicePitch(rate); // ADR 0588: a non-finite rate is ignored, others clamped to the voice pitch range
+    if (this.ended || pitch === null) return;
+    this.pitch = pitch;
     const sound = this.sound;
-    if (sound && !this.stream) (sound as StaticSound).playbackRate = dopplerPlaybackRate(rate, this.dopplerFactor);
+    if (sound && !this.stream) (sound as StaticSound).playbackRate = dopplerPlaybackRate(pitch, this.dopplerFactor);
   }
 
   // --- ADR 0162 (K0, K4, §8): main's occlusion and Doppler results, and the source's velocity ---
@@ -675,18 +677,18 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
     else this.start();
   }
 
-  /** @internal ADR 0548: the World key of the World that played it (0: none). */
+  /** @internal ADR 0590: the World key of the World that played it (0: none). */
   get world(): number {
     return this.req.world ?? 0;
   }
 
-  /** @internal ADR 0548: whether the voice is held in place (its own pause, or its World's gate). */
+  /** @internal ADR 0590: whether the voice is held in place (its own pause, or its World's gate). */
   get held(): boolean {
     return this.paused || this.gated;
   }
 
   /**
-   * @internal ADR 0548: its World's gate. Gating eases the sound to silence over `seconds`, then pauses it in place;
+   * @internal ADR 0590: its World's gate. Gating eases the sound to silence over `seconds`, then pauses it in place;
    * lifting it resumes the sound and eases back over `seconds`. A voice paused by itself stays paused either way, and
    * one not started yet waits.
    */
