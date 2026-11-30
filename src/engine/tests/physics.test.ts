@@ -112,6 +112,47 @@ describe("2D physics on Rapier (ADR 0005)", () => {
     expect(rb.velocity.y).toBe(0); // triggers don't push bodies
   });
 
+  it("pairs trigger Enter and Exit when a touching collider is rebuilt, disabled or destroyed (ADR 0571)", async () => {
+    const engine = await setup({ physics: { gravity: [0, 0], layers: ["Default"] } });
+    const seen: string[] = [];
+    class Zone extends GameBehavior {
+      onTriggerEnter(o: Collider2D) { seen.push(`enter:${o.node.name}`); }
+      onTriggerExit(o: Collider2D) { seen.push(`exit:${o.node.name}`); }
+    }
+    const zone = GameObject.create("zone");
+    zone.addBehavior(BoxCollider2D, { isTrigger: true }).size.set(4, 4);
+    zone.addBehavior(Zone);
+    const ball = GameObject.create("ball");
+    ball.addBehavior(RigidBody2D, { bodyType: "kinematic" });
+    const circle = ball.addBehavior(CircleCollider2D, { radius: 0.5 });
+    steps(engine, 3);
+    expect(seen).toEqual(["enter:ball"]);
+    // Resizing and scaling rebuild the collider: still inside, so no second Enter.
+    circle.radius = 0.6;
+    steps(engine, 2);
+    ball.transform!.scale.x = 2;
+    steps(engine, 2);
+    expect(seen).toEqual(["enter:ball"]);
+    // Rebuilt to no longer overlap: Exit.
+    ball.transform!.position.x = 2.6;
+    steps(engine, 2);
+    circle.radius = 0.2;
+    steps(engine, 2);
+    expect(seen).toEqual(["enter:ball", "exit:ball"]);
+    // Disabling a collider on a body ends its pairs as disabling a static one does: Exit, then Enter when enabled again.
+    ball.transform!.position.x = 0;
+    steps(engine, 2);
+    circle.enabled = false;
+    steps(engine, 2);
+    circle.enabled = true;
+    steps(engine, 2);
+    expect(seen.slice(2)).toEqual(["enter:ball", "exit:ball", "enter:ball"]);
+    // Destroyed: no hook receives a dead collider.
+    GameObject.destroy(ball);
+    steps(engine, 3);
+    expect(seen.slice(5)).toEqual([]);
+  });
+
   it("teleports a dynamic body when a script moves its Transform", async () => {
     const engine = await setup();
     const ball = GameObject.create("ball");
@@ -153,6 +194,17 @@ describe("physics layers through the layer table (ADR 0464)", () => {
     } finally {
       warn.mockRestore();
     }
+  });
+
+  it("a raycast naming a layer that collides with nothing hits that layer's colliders", async () => {
+    const engine = await setup({ physics: { gravity: [0, 0], layers: ["Default", "Player", "Ghost"], collisionMatrix: { Player: ["Default"] } } });
+    const ghost = GameObject.create("ghost");
+    ghost.transform!.position.x = 4;
+    ghost.addBehavior(BoxCollider2D, { layer: "Ghost" });
+    steps(engine, 1);
+    expect(Physics2D.raycast({ x: 0, y: 0 }, { x: 1, y: 0 }, 100)?.collider.node.name).toBe("ghost");
+    expect(Physics2D.raycast({ x: 0, y: 0 }, { x: 1, y: 0 }, 100, ["Ghost"])?.collider.node.name).toBe("ghost");
+    expect(Physics2D.raycast({ x: 0, y: 0 }, { x: 1, y: 0 }, 100, ["Player"])).toBeNull();
   });
 
   it("a repeated layer name is its first layer, so the collision matrix applies to it", async () => {

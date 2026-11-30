@@ -40,6 +40,22 @@ describe("layerTable", () => {
     expect(interact(walls, t.groupsOf("Default"))).toBe(false);
   });
 
+  it("a query naming a layer the matrix leaves colliding with nothing still finds its colliders", () => {
+    const t = layerTable({ layers: ["Default", "Player", "Ghost"], collisionMatrix: { Player: ["Default"] } });
+    // Queries meet a collider through the same two-way test as collisions.
+    expect(interact(t.queryGroups(["Ghost"])!, t.groupsOf("Ghost"))).toBe(true);
+    expect(interact(t.queryGroups(["Ghost"])!, t.groupsOf("Player"))).toBe(false);
+    // The spare filter bit adds no collision: Ghost still collides with nothing, Player only with Default.
+    for (const a of ["Default", "Player", "Ghost"]) for (const b of ["Ghost"]) expect(interact(t.groupsOf(a), t.groupsOf(b))).toBe(false);
+    expect(interact(t.groupsOf("Player"), t.groupsOf("Default"))).toBe(true);
+    expect(interact(t.groupsOf("Default"), t.groupsOf("Default"))).toBe(false);
+    // A repeated name's index is spare too.
+    const full = Array.from({ length: MAX_PHYSICS_LAYERS - 1 }, (_, i) => `L${i}`);
+    const rep = layerTable({ layers: [...full, "L0"], collisionMatrix: { L1: ["L2"] } });
+    expect(interact(rep.queryGroups(["L0"])!, rep.groupsOf("L0"))).toBe(true);
+    expect(interact(rep.groupsOf("L0"), rep.groupsOf("L1"))).toBe(false);
+  });
+
   it("a collider on an unknown layer warns and uses the first layer", () => {
     const warnings: string[] = [];
     const t = layerTable({ layers: ["Default", "Walls"] }, (key, message) => warnings.push(`${key}|${message}`));
