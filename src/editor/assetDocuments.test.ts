@@ -287,6 +287,56 @@ describe("asset documents (ADR 0133)", () => {
     expect(onDisk("stuff/a.thing.json")).toBe('{"n":3}\n');
   });
 
+  it("lands a write in flight when its file is moved before the move, so no file comes back at the old path", async () => {
+    const doc = open();
+    const write = project.writeText.bind(project);
+    project.writeText = async (path, text) => {
+      await new Promise((r) => setTimeout(r, 5)); // a slow disk
+      await write(path, text);
+    };
+    doc.edit({ n: 2 });
+    expect(await moveAssets([[PATH, "things/c.thing.json"]])).toBe(true);
+    await doc.flush();
+    expect(onDisk(PATH)).toBeUndefined();
+    expect(onDisk("things/c.thing.json")).toBe('{"n":2}\n');
+  });
+
+  it("writes an edit made while its file is being moved at the new path", async () => {
+    const doc = open();
+    const move = project.move.bind(project);
+    let moved!: () => void;
+    const onDiskNow = new Promise<void>((r) => (moved = r));
+    let finish!: () => void;
+    const gate = new Promise<void>((r) => (finish = r));
+    project.move = async (from, to) => {
+      await move(from, to);
+      moved();
+      await gate; // the move's other work still going
+    };
+    const moving = moveAssets([[PATH, "things/c.thing.json"]]);
+    await onDiskNow;
+    doc.edit({ n: 3 });
+    await new Promise((r) => setTimeout(r, 5));
+    finish();
+    expect(await moving).toBe(true);
+    await doc.flush();
+    expect(onDisk(PATH)).toBeUndefined();
+    expect(onDisk("things/c.thing.json")).toBe('{"n":3}\n');
+  });
+
+  it("lands a write in flight when its file is deleted before deleting it, so the file doesn't come back", async () => {
+    const doc = open();
+    const write = project.writeText.bind(project);
+    project.writeText = async (path, text) => {
+      await new Promise((r) => setTimeout(r, 5));
+      await write(path, text);
+    };
+    doc.edit({ n: 2 });
+    expect(await deleteAssets([PATH])).toBe(true);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(onDisk(PATH)).toBeUndefined();
+  });
+
   it("is dropped with its history when its file is deleted", async () => {
     const doc = open();
     doc.edit({ n: 2 });

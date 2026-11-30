@@ -50,14 +50,15 @@ export function readClipboard<T extends ClipboardPayload>(text: string, format: 
 
 /**
  * What a paste takes: the payload `read` finds in the system clipboard's `text`, unless this editor
- * wrote that text itself or its last copy never reached the system clipboard (the text is then
- * older than `memory`), in which case `memory`, the copier's own last copy. Either one when the
- * other is missing. So text copied in another editor process since this one's last copy wins.
+ * wrote that text itself or its last copy hasn't reached the system clipboard (it never did, or its
+ * write is still pending: the text is then older than `memory`), in which case `memory`, the copier's
+ * own last copy. Either one when the other is missing. So text copied in another editor process
+ * since this one's last copy wins.
  */
 export function clipboardForPaste<T>(text: string | null, memory: T | null, read: (text: string) => T | null): T | null {
   const parsed = text ? read(text) : null;
   if (!parsed) return memory;
-  if (memory && written && (written.text === text || written.reached === false)) return memory;
+  if (memory && written && (written.text === text || written.reached !== true)) return memory;
   return parsed;
 }
 

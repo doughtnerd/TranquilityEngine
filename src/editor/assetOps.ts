@@ -11,7 +11,7 @@
 import { signal } from "@preact/signals";
 import { isSidecarPath, sidecarAsset } from "../engine/scene/importSettings";
 import { fileName, folderOf } from "./projectPath";
-import { assetDocumentsMoved } from "./assetDocuments";
+import { assetDocumentsMoved, holdAssetDocuments } from "./assetDocuments";
 import { rewriteReferences } from "./assetReferences";
 import { filesIn, openScenePaths, whyNotDeletableAsset, whyNotDeletableFolder } from "./assetDelete";
 import { entryPath, folderEntry, isFolderEntry } from "./assetEntry";
@@ -98,6 +98,7 @@ export async function moveAssets(moves: readonly (readonly [string, string])[], 
 
   const movedScripts = moves.some(([from]) => [...project.scripts.keys()].some((s) => isWithin(s, from)));
   const done: [string, string][] = [];
+  const release = await holdAssetDocuments(moves.map(([from]) => from)); // no document write lands mid-move
   try {
     for (const [from, to] of moves) {
       await project.move(from, to);
@@ -106,13 +107,16 @@ export async function moveAssets(moves: readonly (readonly [string, string])[], 
   } catch (err) {
     status.value = errorStatus(`Couldn't move ${fileName(moves[done.length][0])}`, err);
     const histories = assetDocumentsMoved(done);
+    release();
     codeBuffersMoved(done);
     if (done.length > 0) await updateReferences(project, done);
     await histories;
     docVersion.value++;
     return false;
   }
-  await followMoves(project, done, movedScripts, verb);
+  const histories = assetDocumentsMoved(done); // open asset documents and their undo follow their files
+  release();
+  await followMoves(project, done, movedScripts, verb, histories);
   return true;
 }
 
@@ -129,13 +133,15 @@ export async function followMovedAssets(moves: readonly (readonly [string, strin
   if (!project || moves.length === 0) return false;
   const movedScripts = moves.some(([from]) => [...project.scripts.keys()].some((s) => isWithin(s, from)));
   for (const [from, to] of moves) await project.followMove(from, to);
-  await followMoves(project, moves, movedScripts, `${by} moved`);
+  await followMoves(project, moves, movedScripts, `${by} moved`, assetDocumentsMoved(moves));
   return true;
 }
 
-/** What follows moves made on disk: documents, buffers and references follow, then the status bar says what happened. */
-async function followMoves(project: EditorProject, done: readonly (readonly [string, string])[], movedScripts: boolean, verb: string): Promise<void> {
-  const histories = assetDocumentsMoved(done); // open asset documents and their undo follow their files
+/**
+ * What follows moves made on disk, once open asset documents and their undo have followed them (`histories`, from
+ * `assetDocumentsMoved`): buffers and references follow, then the status bar says what happened.
+ */
+async function followMoves(project: EditorProject, done: readonly (readonly [string, string])[], movedScripts: boolean, verb: string, histories: Promise<void>): Promise<void> {
   codeBuffersMoved(done); // so do Code panel tabs and unsaved text, before references are rewritten in them
   const { updated: cleaned, notRewritten } = await updateReferences(project, done);
   docVersion.value++;

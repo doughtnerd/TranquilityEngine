@@ -81,6 +81,26 @@ describe("saving (ADR 0026)", () => {
     expect(text).toBe(Object.entries(raw).find(([k]) => k.endsWith("main.scene.json"))![1].replace(/\r\n/g, "\n"));
   });
 
+  it("keeps an edit made while the file is written unsaved", async () => {
+    const { stack } = openScene.value!;
+    stack.execute(new SetField("ceiling", "engine.Transform", "position", [0, 12, 0]));
+    const write = project.writeText.bind(project);
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    project.writeText = async (path, text) => {
+      await gate;
+      await write(path, text);
+    };
+    const saving = saveOpenScene();
+    await Promise.resolve();
+    stack.execute(new SetField("ceiling", "engine.Transform", "position", [0, 11, 0])); // typed while it was written
+    release();
+    await saving;
+    expect(stack.dirty).toBe(true);
+    stack.undo(); // back to what was written
+    expect(stack.dirty).toBe(false);
+  });
+
   it("keeps CRLF line endings", async () => {
     const path = joinPath(ROOT, "scenes/main.scene.json");
     const crlf = (fs.files.get(path) as string).replace(/\r?\n/g, "\r\n");

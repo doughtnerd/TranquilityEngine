@@ -269,9 +269,12 @@ export class CommandStack {
     return [...up, ...down].some((s) => !emptyPatch(this.tree.state(s).redo));
   }
 
-  /** Record the current state as saved (call after writing the file). */
-  markSaved(): void {
-    this.tree.markSaved();
+  /**
+   * Record a state as saved: `seq`, the state whose document was written (take `current` before starting the write, so
+   * an edit made while it was written stays unsaved), or the current state.
+   */
+  markSaved(seq = this.tree.current): void {
+    this.tree.markSaved(seq);
     this.emit({ reason: "save", label: "Save", changes: [] });
   }
 
