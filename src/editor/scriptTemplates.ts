@@ -12,6 +12,17 @@ export const SCRIPT_KINDS: readonly { kind: ScriptKind; label: string; hint: str
   { kind: "system", label: "System", hint: "Code that runs every frame over every node with the components it asks for." },
 ];
 
+/**
+ * The names each template's code refers to (its imports, and the globals it uses), which a new script of that kind can't
+ * take: its class or constant would shadow them, so `GameBehavior` wouldn't load (the import is declared twice) and
+ * `Number` would load with its `@field(Number)` field untyped. A system declares no name of its own.
+ */
+const TEMPLATE_NAMES: Readonly<Record<ScriptKind, readonly string[]>> = {
+  behavior: ["GameBehavior", "behavior", "field", "Number"],
+  data: ["defineComponent", "f32"],
+  system: [],
+};
+
 /** The id a script named `name` registers. */
 export const scriptId = (name: string) => `game.${name}`;
 
@@ -72,15 +83,18 @@ export function scriptName(typed: string): string {
 }
 
 /**
- * Why a script can't be called `name` in `folder` (a folder under `scripts/`), or null if it can:
- * it must be a valid identifier, its file must not exist, and no other script may register the
- * same id.
+ * Why a script of `kind` can't be called `name` in `folder` (a folder under `scripts/`), or null if it can: it must be
+ * a valid identifier that the kind's template doesn't use itself, its file must not exist (ignoring case: on Windows
+ * and macOS `scripts/enemy.ts` is `scripts/Enemy.ts`, so writing one would overwrite the other), and no other script
+ * may register the same id.
  */
-export function whyNotScriptName(name: string, folder: string, scripts: ReadonlyMap<string, string>): string | null {
+export function whyNotScriptName(name: string, folder: string, scripts: ReadonlyMap<string, string>, kind: ScriptKind): string | null {
   if (!name) return "Type a name.";
   if (!/^[A-Za-z_$][\w$]*$/.test(name)) return "Use letters, digits and _ only, not starting with a digit.";
+  if (TEMPLATE_NAMES[kind].includes(name)) return `A new ${SCRIPT_KINDS.find((k) => k.kind === kind)!.label.toLowerCase()} uses ${name} itself; choose another name.`;
   const path = `${folder}/${name}.ts`;
-  if (scripts.has(path)) return `${path} already exists.`;
+  const existing = [...scripts.keys()].find((p) => p.toLowerCase() === path.toLowerCase());
+  if (existing) return `${existing} already exists.`;
   const other = scriptFor(scripts, scriptId(name));
   if (other) return `${other} already defines ${scriptId(name)}.`;
   return null;
