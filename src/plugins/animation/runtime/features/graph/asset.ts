@@ -29,6 +29,7 @@ import { readJsonAsset } from "./jsonAsset";
 import { acquireMask, type MaskRig } from "./masks";
 import { subAssetClip } from "../subAssetClips";
 import { normalizeAssetPath } from "../../../../../engine/scene/assetPath";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
 /** @internal A state machine of a graph, as the host names it. */
 export interface MachineMeta {
@@ -95,12 +96,7 @@ export type GraphRig = (MaskRig & { readonly retargetSource?: string }) | null;
 /** Linked graphs nested deeper than this are refused (a cycle of links). */
 const MAX_DEPTH = 4;
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 // ------------------------------------------------------------------------------------------------ meta
 

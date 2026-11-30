@@ -13,6 +13,7 @@ import { contentFolders } from "../../components/projectFolders";
 // A file the Samples panel lists is a sample (`isSamplePath`, ADR 0479); a flattened render is listed under its sample (E-06).
 import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { secondsText } from "../../../engine/core/timeText";
+import { folderCrumbs } from "../../folderCrumbs";
 
 /**
  * The folders the Samples tree and its folder pickers (Move to…, Import's Into folder, Fork's and Save snippet's
@@ -25,8 +26,6 @@ export const folderOf = (p: string): string => (p.includes("/") ? p.slice(0, p.l
 export const nameOf = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 /** A sample as the tree names it: its file name, a derived sample's without `.sample.json` ("brake_skid_fork"). */
 export const sampleName = (p: string): string => nameOf(p).replace(/\.sample\.json$/i, "");
-/** A folder as a breadcrumb ("sfx › cars"); `top` names the top level. */
-export const folderCrumbs = (folder: string, top = "Top level"): string => (folder ? folder.split("/").join(" › ") : top);
 
 /** The extension a rename keeps: `.sample.json` for a derived sample, else the file's last one ("" without one). */
 const keptExtension = (name: string): string => name.match(/(\.sample\.json|\.[^.]+)$/i)?.[0] ?? "";

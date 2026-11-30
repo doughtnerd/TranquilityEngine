@@ -16,6 +16,7 @@ import { Camera, PostProcessing } from "../components";
 import { canvasCameras, type FrameCamera, type PlannedView, type Rgb, type ViewRect } from "../framePlan";
 import { snapToGrid } from "../pixelPerfect";
 import type { PixelGrid } from "../RenderSurface";
+import { viewportRect } from "../viewportRect";
 import type { CameraView } from "./frameGraph";
 import type { BabylonRenderTextures } from "./renderTextures";
 
@@ -179,15 +180,11 @@ export class BabylonCameras {
       this.cameras.set(c, entry);
     }
     const { camera } = entry;
-    const clamp = (n: number) => Math.min(1, Math.max(0, n));
-    const x = clamp(c.viewportPosition.x), y = clamp(c.viewportPosition.y);
-    const w = Math.max(0.001, Math.min(clamp(c.viewportSize.x), 1 - x)), h = Math.max(0.001, Math.min(clamp(c.viewportSize.y), 1 - y));
     // Each camera renders into its own texture the size of its rectangle (frameGraph.ts), so its own viewport is the whole texture.
     camera.viewport = new Viewport(0, 0, 1, 1);
-    entry.rect = { x, y, width: w, height: h };
-    const target = c.targetTexture ? this.deps.renderTextures.target(c.targetTexture) : null;
-    // A render texture's own shape (ADR 0109), else the camera's rectangle on the view's pixel grid, as its maths reads it (ADR 0154).
-    const aspect = target ? target.width / target.height : c.aspect;
+    entry.rect = viewportRect(c.viewportPosition, c.viewportSize);
+    // What the camera draws at, as its own maths reads it: a render texture's shape (ADR 0109), else its rectangle on the view's pixel grid (ADR 0154, 0558).
+    const aspect = c.aspect;
     if (c.projection === "orthographic") {
       camera.mode = BabylonCamera.ORTHOGRAPHIC_CAMERA;
       setOrthoSize(camera, c._effectiveOrthographicSize(), aspect); // a pixel-perfect camera's whole-number zoom (ADR 0108)

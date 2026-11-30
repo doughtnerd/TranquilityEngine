@@ -27,13 +27,9 @@ import { loadSkeletonBytes, resolveSkeleton } from "../clipSources";
 import { readJsonAsset } from "../graph/jsonAsset";
 import type { MaskRig } from "../graph/masks";
 import { normalizeAssetPath } from "../../../../../engine/scene/assetPath";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 /** `retarget_map_create` flag: align each chain's rest direction with the source's (`anim-wasm`'s `MAP_ALIGN`, D47). */
 const MAP_ALIGN = 1;

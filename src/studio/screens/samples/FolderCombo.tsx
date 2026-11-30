@@ -8,7 +8,8 @@ import { FloatingPortal } from "../../../editor/widgets/FloatingPortal";
 import { usePopover } from "../../../editor/widgets/popover";
 import { Icon } from "../../components/Icon";
 import { SampleIcon } from "./sampleIcons";
-import { folderChoices, folderCrumbs as crumbs } from "./sampleLibrary";
+import { folderCrumbs as crumbs } from "../../folderCrumbs";
+import { folderChoices } from "./sampleLibrary";
 
 export function FolderCombo(props: { value: string; folders: readonly string[]; label: string; onChange(folder: string): void }) {
   const [open, setOpen] = useState(false);

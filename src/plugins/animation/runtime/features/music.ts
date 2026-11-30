@@ -26,6 +26,7 @@ import type { AnimationPlayResult, AnimatorMusicTiming, AnimatorTravelResult } f
 import { readClipCues, readClipHits, sectionRange } from "./graph/clipCues";
 import { animatorRuntime, clipUsers, type AnimatorRuntime, type ClipEntry } from "./instances";
 import { boundaryAtOrAfter, boundaryPeriod, hitLead, isDue, startShift } from "./music/musicTimingLogic";
+import { onceWarner } from "../../../../engine/core/onceWarnings";
 
 // Audio is an optional dependency (ADR 0374), so its module is loaded with `import()` when it's active, never statically
 // (ADR 0133/0136: a value import would need it in the manifest's hard dependencies). Only `Audio.time` is read from it.
@@ -52,13 +53,7 @@ export function setMusicTiming(on: boolean): void {
   }
 }
 
-const warned = new Set<string>();
-
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 /** What a play aligned on its hit needs: its clip and where (clip seconds) and how fast it starts. */
 export interface HitClip {

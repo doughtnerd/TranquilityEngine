@@ -5,6 +5,7 @@
 // moves on). Pure.
 import type { SequenceLoop, SequenceSettings, Track } from "../../../../engine/audio/playlist/types";
 import { clipPlan, loopBand } from "./clipGeometry";
+import { loopHolds, type LoopState } from "./loopActivity";
 import { clipLength, type SourceOf } from "./sequenceModel";
 
 /** A sequence loop's name as the timeline and the Inspector show it: "Loop N", or "Hold N" for a hold point. */
@@ -76,4 +77,15 @@ export function voicePosition(c: Parameters<typeof clipPlan>[0], src: Parameters
   }
   if (looping && band && span <= 0 && elapsed >= band.start) return band.start;
   return elapsed < plan.length ? elapsed : null;
+}
+
+/**
+ * Where clip `c`'s voice on track `t` is drawn while the sequence plays, `elapsed` seconds past the clip's start (ADR
+ * 0557): only an enabled Async sample clip on an enabled track has one, and it cycles its loop's last pass while that
+ * loop is active (`loopHolds`: a parameter loop only while its condition holds). Else null.
+ */
+export function clipVoice(t: Pick<Track, "enabled">, c: Parameters<typeof clipPlan>[0], src: Parameters<typeof clipPlan>[1], elapsed: number, st: LoopState): number | null {
+  if (c.sync || !c.enabled || !t.enabled || c.sample === undefined) return null;
+  const loop = clipPlan(c, src).loop;
+  return voicePosition(c, src, elapsed, !!loop && loopHolds(loop, st));
 }

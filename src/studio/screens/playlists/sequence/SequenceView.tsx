@@ -8,8 +8,7 @@
 // marquee, envelope and ADSR points, loops, markers, the sequence's end, track reorder, copy and paste, the keyboard.
 // Each gesture is one labelled edit through `onEdit` (a drag previews locally and commits once on release); a refusal
 // shows as a toast. The selection, playhead and modes live in `sequenceState.ts`, shared with the Inspector and the
-// transport.
-import { markerColourCss } from "./markerLook";
+// transport. One track's rows are drawn by `TrackBlock.tsx` and the guides over them by `TimelineGuides.tsx` (ADR 0557).
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ParameterDef } from "../../../../engine/audio/parameters";
 import type { PlaylistLint } from "../../../../engine/audio/playlist/lint";
@@ -23,10 +22,8 @@ import { useElementWidth } from "../../../components/useElementWidth";
 import type { Pcm } from "../../samples/seam";
 import { sampleFromDrag } from "../libraryModel";
 import type { AdsrHandle } from "./adsrModel";
-import { isTimeInput, parameterLaneRange, shownCurve as shownCurveOf, targetSpec, type AutomationOwner } from "./automationEdits";
-import { liveAutomationValue, type LiveInputs } from "./automationLive";
-import { AutomationLaneRow } from "./AutomationLaneRow";
-import { clipFollows, clipPlan, loopBand } from "./clipGeometry";
+import { parameterLaneRange, shownCurve as shownCurveOf, targetSpec, type AutomationOwner } from "./automationEdits";
+import { clipFollows } from "./clipGeometry";
 import { ClipHoverCard } from "./ClipHoverCard";
 import { yToValue } from "./CurveOverlay";
 import { beginDrag } from "./pointerDrag";
@@ -35,17 +32,16 @@ import { sequenceReadout } from "./readoutModel";
 import { clipMenu as clipMenuOf, laneMenu as laneMenuOf, loopMenu as loopMenuOf, markerMenu as markerMenuOf, pointMenu as pointMenuOf, sequenceCommands, sequenceKey, trackMenu as trackMenuOf, type SequenceCommandContext, type SequenceMenu } from "./sequenceCommands";
 import { adsrDrag, clipDrag, dropHint, endDrag, loopDrag, loopRowDrag, markerDrag, playlistDrop, pointDrag, razorSplit, sampleDrop, volumeDrag, type Gesture } from "./sequenceGestures";
 import { snapSpan, snapTime, timeContextOf } from "./sequenceGrid";
-import { clipLength, clipName, findClip, sequenceLength, type BodyEdit, type SourceOf } from "./sequenceModel";
+import { clipLength, findClip, sequenceLength, type BodyEdit, type SourceOf } from "./sequenceModel";
 import { sequenceRunner } from "./sequenceRunner";
 import { clickClip, clickPoint, EMPTY_SELECTION, marqueeSelect, pressClip, selectionSpan, selectLoop, selectMarker, selectTrack, type SeqSelection } from "./sequenceSelection";
 import { bindSequence, playback, seqAudioView, seqOpenLanes, seqPlayhead, seqRazor, seqSelection, seqShownCurve, seqSnap, seqTimeFormat, seqTransport, seqView, seqWrite, seqWriting, touchWrite, transportMessage } from "./sequenceState";
 import { SequenceRuler, SequenceToolbar, TimeDisplay } from "./SequenceToolbar";
-import { TimelineClip } from "./TimelineClip";
-import { crossfadeZones, voicePosition } from "./timelineOverlays";
+import { TimelineGuides, type Marquee } from "./TimelineGuides";
 import { LoopsRow, MarkersRow } from "./TimelineRows";
 import { TimelineZoomStrip } from "./TimelineZoomStrip";
 import { clampTimeline, fitTimeline, followView, HEADER_WIDTH, pxToTime, rowAt, scrollLimit, snapEdges, timeToPx, trackIndexAt, trackRows, wheelTimeline, zoomTimeline, zoomToSpan } from "./timelineLayout";
-import { TrackHeader } from "./TrackHeader";
+import { TrackBlock, type Ghost, type TrackBlockActions } from "./TrackBlock";
 import "./sequence.css";
 
 export interface SequenceViewProps {
@@ -86,19 +82,6 @@ export interface SequenceViewProps {
 interface Draft {
   readonly seq: SequenceSettings;
 }
-interface Ghost {
-  readonly ti: number | "new";
-  readonly at: number;
-  readonly length: number;
-  readonly ok: boolean;
-  readonly text: string;
-}
-interface Marquee {
-  readonly t0: number;
-  readonly t1: number;
-  readonly r0: number;
-  readonly r1: number;
-}
 
 /** A clip of `sample` to ask `sourceOf` about before it exists. */
 const probeClip = (sample: string): Clip => ({ id: "", sample, at: 0, length: 0, offset: 0, gain: 0, pitch: 0, pan: 0, reverse: false, sync: false, enabled: true, loops: {}, hiddenMarkers: [], effects: [], automation: [] });
@@ -137,7 +120,7 @@ export function SequenceView(props: SequenceViewProps) {
   const [dragging, setDragging] = useState(false);
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const values = props.parameterValues ?? {};
-  const live: LiveInputs = { playhead, values, parameters: props.parameters };
+  const live = { playhead, values, parameters: props.parameters };
   const rawFormat = seqTimeFormat.value;
   const timeCtx = timeContextOf(s.tempo);
   const format = effectiveFormat(rawFormat, timeCtx);
@@ -533,13 +516,42 @@ export function SequenceView(props: SequenceViewProps) {
   // --- drawing -------------------------------------------------------------------------------------------------------
 
   const hoverClipAt = hover && !dragging && !menu && !seqRazor.value ? findClip(s, hover.clip) : null;
-  const shownTrackLane = (trackId: string, automation: string): readonly number[] => sel.points && "track" in sel.points.owner && sel.points.owner.track === trackId && sel.points.automation === automation ? sel.points.keys : [];
   const endX = toPx(length);
   const visible = (a: number, b: number) => b >= view.start && a <= view.end;
+  const phInView = visible(playhead, playhead);
   const anySolo = s.tracks.some((t) => t.solo);
   const readout = sequenceReadout(s, sourceOf, playhead, length, props.body.playback.plays, { playing: !!playing, released: !!playing?.released, writing: seqWrite.value && (!!playing || seqWriting.value), values });
   const audioView = seqAudioView.value;
-  const elapsedNow = playing ? playhead : null;
+  /** What one track's rows report: the view's gestures for that track. */
+  const trackActions = (trackId: string, ti: number): TrackBlockActions => ({
+    pressHeader: (e) => pressHeader(e, ti),
+    trackMenu: (e) => trackMenu(e, trackId),
+    toggle: (field) => cmd.toggleTrack(trackId, field),
+    toggleLanes: () => cmd.toggleLanes(trackId),
+    volume: (v, d) => onVolume(trackId, v, d),
+    deleteTrack: () => cmd.deleteTrack(trackId),
+    pressLane: (e) => pressLane(e, ti),
+    laneMenu: (e) => laneMenu(e, ti),
+    laneMove: (e) => seqRazor.value && setRazorAt(snapAt(timeAt(e), e)),
+    laneLeave: () => setRazorAt(null),
+    pressClip: pressOnClip,
+    dblClickClip,
+    clipMenu,
+    hoverClip,
+    pressAdsr,
+    selectClip: (clipId, add) => select(clickClip(sel, clipId, trackId, { ctrl: add })),
+    pressPoint,
+    removePoints: (owner, automation, keys) => cmd.removePoints(owner, automation, keys),
+    pointMenu,
+    editLaneCurve: (automation) => {
+      const t = s.tracks.find((x) => x.id === trackId);
+      const a = t?.automation.find((x) => x.id === automation);
+      if (t && a) openCurves({ track: trackId }, length, t.name, a.target);
+    },
+    removeLane: (automation) => cmd.removeLane({ track: trackId }, automation),
+    drivenBy: (automation, label, input, min, max) => cmd.drivenBy({ track: trackId }, automation, label, input, min, max),
+    addLanePoint: (e, automation) => dblClickLane(e, trackId, automation),
+  });
 
   return (
     <div class={`sq-view${seqRazor.value ? " razor-mode" : ""}`} ref={rootRef} tabIndex={0} onKeyDown={onKeyDown} aria-label={`Sequence ${props.title}`}>
@@ -586,7 +598,7 @@ export function SequenceView(props: SequenceViewProps) {
                   cmd.nudgeEnd(e.key === "ArrowLeft" ? -1 : 1, e.shiftKey);
                 }} />
             )}
-            {playhead >= view.start && playhead <= view.end && (
+            {phInView && (
               <>
                 <div class="sq-ph-line" style={{ left: `${toPx(playhead)}px` }} aria-hidden="true" />
                 <div class="sq-ph-tri" style={{ left: `${toPx(playhead)}px` }} aria-hidden="true" />
@@ -604,111 +616,14 @@ export function SequenceView(props: SequenceViewProps) {
           </div>
         )}
         <div class="sq-rows" ref={rowsRef}>
-          {rows.map((r) => {
-            const t = r.track;
-            const silent = t.mute || (anySolo && !t.solo);
-            const vol = t.automation.find((a) => a.target === "volume" && !a.bypass);
-            const zones = crossfadeZones(t, sourceOf);
-            return (
-              <div key={t.id} class={`sq-track-block${reorder?.from === r.ti ? " dragging" : ""}${reorder && reorder.to === r.ti && reorder.from !== r.ti ? (reorder.to > reorder.from ? " drop-after" : " drop-before") : ""}`}>
-                <div class="sq-row" style={{ height: `${r.h}px` }}>
-                  <TrackHeader
-                    track={t}
-                    selected={(sel.focus === "track" && sel.track === t.id) || sel.clips.some((id) => findClip(s, id)?.track.id === t.id)}
-                    writable={writable}
-                    lanesOpen={seqOpenLanes.value.has(t.id)}
-                    height={r.h}
-                    volumeNow={vol ? { value: liveAutomationValue(vol, live), by: isTimeInput(vol.input) ? "the timeline" : (vol.input as { parameter: string }).parameter } : null}
-                    onPress={(e) => pressHeader(e, r.ti)}
-                    onMenu={(e) => trackMenu(e, t.id)}
-                    onToggle={(field) => cmd.toggleTrack(t.id, field)}
-                    onToggleLanes={() => cmd.toggleLanes(t.id)}
-                    onVolume={(v, d) => onVolume(t.id, v, d)}
-                    onDelete={() => cmd.deleteTrack(t.id)}
-                  />
-                  <div class={`sq-lane${t.enabled ? "" : " disabled"}`} onPointerDown={(e) => pressLane(e, r.ti)} onContextMenu={(e) => laneMenu(e, r.ti)}
-                    onPointerMove={(e) => seqRazor.value && setRazorAt(snapAt(timeAt(e), e))} onPointerLeave={() => setRazorAt(null)}>
-                    {t.clips.map((c) => {
-                      const src = sourceOf(c);
-                      const len = clipLength(c, src);
-                      if (!visible(c.at, c.at + len)) return null;
-                      const x = toPx(c.at);
-                      const shown = shownCurve(c.id);
-                      const plan = clipPlan(c, src);
-                      const band = loopBand(plan);
-                      const looping = !!band && (band.active === "always" || (band.active === "held" && !playing?.released) || band.active === "parameter");
-                      const voice = elapsedNow !== null && !c.sync && c.enabled && t.enabled && c.sample !== undefined ? voicePosition(c, src, elapsedNow - c.at, looping) : null;
-                      return (
-                        <TimelineClip
-                          key={c.id}
-                          clip={c}
-                          track={t}
-                          src={src}
-                          peaks={c.sample !== undefined && audioView.wave ? props.peaksOf(c.sample) : null}
-                          pcm={c.sample !== undefined && audioView.spec && props.pcmOf ? props.pcmOf(c.sample) : null}
-                          view={audioView}
-                          left={x}
-                          width={toPx(c.at + len) - x}
-                          height={r.h - 6}
-                          selected={sel.clips.includes(c.id)}
-                          silent={silent}
-                          follows={!!clipFollows(s, c.id, sourceOf)}
-                          razor={seqRazor.value}
-                          playingHere={!!playing && playhead >= c.at && playhead < c.at + len}
-                          voice={voice}
-                          playlistType={typeof c.playlist === "string" ? props.loadPlaylist(c.playlist)?.type ?? null : typeof c.playlist === "object" ? c.playlist.type : null}
-                          playlistCount={typeof c.playlist === "object" ? c.playlist.entries.length : null}
-                          curve={shown ? { ...shown, keys: sel.points && "clip" in sel.points.owner && sel.points.owner.clip === c.id && sel.points.automation === shown.automation.id ? sel.points.keys : [] } : null}
-                          onPress={(e, part) => pressOnClip(e, c.id, part)}
-                          onDoubleClick={(e) => dblClickClip(e, c.id)}
-                          onMenu={(e) => clipMenu(e, c.id)}
-                          onHover={(e) => hoverClip(e, c.id)}
-                          onPointPress={(i, e) => shown && pressPoint(e, { clip: c.id }, shown.automation.id, i, r.h - 6)}
-                          onPointDoubleClick={(i) => shown && cmd.removePoints({ clip: c.id }, shown.automation.id, [i])}
-                          onPointMenu={(i, e) => shown && pointMenu(e, { clip: c.id }, shown.automation.id, i, clipName(c), len)}
-                          onAdsrPress={(h, e, box) => pressAdsr(e, c.id, h, box)}
-                          onKeySelect={(add) => select(clickClip(sel, c.id, t.id, { ctrl: add }))}
-                        />
-                      );
-                    })}
-                    {zones.map((z) => visible(z.from, z.to) && (
-                      <div key={`${z.a}-${z.b}`} class="sq-xfade" style={{ left: `${toPx(z.from)}px`, width: `${Math.max(2, toPx(z.to) - toPx(z.from))}px` }}
-                        title={`Crossfade ${Math.round((z.to - z.from) * 1000)} ms: ${clipName(t.clips.find((c) => c.id === z.a)!)} → ${clipName(t.clips.find((c) => c.id === z.b)!)}`}>
-                        <svg viewBox="0 0 10 10" preserveAspectRatio="none" aria-hidden="true"><path d="M0 0L10 10M10 0L0 10" vector-effect="non-scaling-stroke" /></svg>
-                      </div>
-                    ))}
-                    {ghost && ghost.ti === r.ti && <div class={`sq-ghost${ghost.ok ? "" : " refused"}`} style={{ left: `${toPx(ghost.at)}px`, width: `${Math.max(8, toPx(ghost.at + ghost.length) - toPx(ghost.at))}px` }}>{ghost.text}</div>}
-                  </div>
-                </div>
-                {r.lanes.map((lane) => (
-                  <AutomationLaneRow key={lane.automation} track={t} automation={t.automation.find((x) => x.id === lane.automation)!} height={lane.h} width={width} toX={toPx} fromX={toT}
-                    inputs={live} length={length} writable={writable} selected={shownTrackLane(t.id, lane.automation)}
-                    onEditCurve={() => openCurves({ track: t.id }, length, t.name, t.automation.find((x) => x.id === lane.automation)!.target)}
-                    onDelete={() => cmd.removeLane({ track: t.id }, lane.automation)}
-                    onDrivenBy={(label, input, min, max) => cmd.drivenBy({ track: t.id }, lane.automation, label, input, min, max)}
-                    onAddPoint={(e) => dblClickLane(e, t.id, lane.automation)}
-                    onPointPress={(i, e, xScale) => pressPoint(e, { track: t.id }, lane.automation, i, lane.h, xScale)}
-                    onPointDoubleClick={(i) => cmd.removePoints({ track: t.id }, lane.automation, [i])}
-                    onPointMenu={(i, e) => pointMenu(e, { track: t.id }, lane.automation, i, t.name, length)} />
-                ))}
-              </div>
-            );
-          })}
-          <div class="sq-overlay" style={{ left: `${HEADER_WIDTH}px`, height: `${Math.max(height, 1)}px` }}>
-            {s.loops.map((l) => visible(l.start, l.end) && (l.start === l.end
-              ? <div key={l.id} class={`sq-g-hold${sel.loop === l.id ? " on" : ""}`} style={{ left: `${toPx(l.start)}px` }} />
-              : <div key={l.id} class={`sq-g-loop${sel.loop === l.id ? " on" : ""}`} style={{ left: `${toPx(l.start)}px`, width: `${toPx(l.end) - toPx(l.start)}px` }} />))}
-            {s.markers.map((m) => visible(m.at, m.at) && <div key={m.id} class={`sq-g-marker ${m.type ?? "note"}`} style={{ left: `${toPx(m.at)}px`, ...(m.colour ? { borderColor: markerColourCss(m) } : {}) }} />)}
-            {endX <= width && <div class="sq-pastend" style={{ left: `${Math.max(0, endX)}px` }} />}
-            {playhead >= view.start && playhead <= view.end && <div class={`sq-ph-line${playing ? " playing" : ""}`} style={{ left: `${toPx(playhead)}px` }} />}
-            {seqRazor.value && razorAt !== null && <div class="sq-razor-line" style={{ left: `${toPx(razorAt)}px` }} />}
-            {marquee && (() => {
-              const [a, b] = marquee.t0 <= marquee.t1 ? [marquee.t0, marquee.t1] : [marquee.t1, marquee.t0];
-              const [lo, hi] = marquee.r0 <= marquee.r1 ? [marquee.r0, marquee.r1] : [marquee.r1, marquee.r0];
-              const top = rows[lo]?.y ?? 0, bottom = (rows[hi]?.y ?? 0) + (rows[hi]?.h ?? 0);
-              return <div class="sq-marquee" style={{ left: `${toPx(a)}px`, width: `${toPx(b) - toPx(a)}px`, top: `${top}px`, height: `${bottom - top}px` }} />;
-            })()}
-          </div>
+          {rows.map((r) => (
+            <TrackBlock key={r.track.id} row={r} s={s} sel={sel} writable={writable} anySolo={anySolo} lanesOpen={seqOpenLanes.value.has(r.track.id)} razor={seqRazor.value}
+              width={width} toPx={toPx} toT={toT} visible={visible} length={length} playhead={playhead} playing={playing} live={live} audioView={audioView}
+              sourceOf={sourceOf} peaksOf={props.peaksOf} pcmOf={props.pcmOf} loadPlaylist={props.loadPlaylist} shownCurve={shownCurve} reorder={reorder} ghost={ghost}
+              actions={trackActions(r.track.id, r.ti)} />
+          ))}
+          <TimelineGuides s={s} rows={rows} height={height} width={width} toPx={toPx} visible={visible} selectedLoop={sel.loop} length={length}
+            playhead={phInView ? playhead : null} playing={!!playing} razorAt={seqRazor.value ? razorAt : null} marquee={marquee} />
         </div>
         <div class={`sq-fill${fillOver ? " over" : ""}`} title="Drop a sample here to add it on a new track" onPointerDown={(e) => e.button === 0 && select({ ...EMPTY_SELECTION })}>
           <div class="sq-fill-head">

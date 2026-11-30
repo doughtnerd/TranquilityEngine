@@ -8,13 +8,9 @@ import { graphMeta } from "../graph/runtime";
 import { animatorsOf } from "../instances";
 import { rigState } from "../ik/state";
 import { existingWarpState, type WarpGoal } from "./state";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 /** The target's world position and rotation, or null for a destroyed node. */
 function resolve(goal: Exclude<WarpGoal, null>, character: { position: ArrayLike<number>; rotation: ArrayLike<number> }): number[] | null {

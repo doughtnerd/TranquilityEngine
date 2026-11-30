@@ -8,13 +8,9 @@
 import { Assets, normalizeAssetPath } from "../../../../../engine/scene/Assets";
 import type { AnimationWorldCore } from "../../core/AnimationWorldCore";
 import { resolveClip, type AnimatorSkeleton } from "../clipSources";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 /** The most clips a database lists (`CLIPS` entries; `posedb_clip` answers "" past the last). */
 const MAX_CLIPS = 4096;

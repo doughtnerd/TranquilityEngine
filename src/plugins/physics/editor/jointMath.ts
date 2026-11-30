@@ -2,6 +2,7 @@
 // world space. Pure functions over plain arrays, so they're tested without a renderer.
 import type { shapeKit3d } from "../../../editor/sdk";
 import type { JointKind } from "../../../engine/physics/types";
+import { perpendicular } from "../../../engine/core/math";
 
 type V3 = shapeKit3d.V3;
 
@@ -25,13 +26,6 @@ const length = (a: readonly number[]) => Math.hypot(a[0], a[1], a[2]);
 export function normalize(a: readonly number[]): V3 {
   const l = length(a);
   return l < 1e-9 ? [1, 0, 0] : [a[0] / l, a[1] / l, a[2] / l];
-}
-
-/** A unit vector perpendicular to `axis`: the reference direction angles are measured from. */
-export function perpendicular(axis: readonly number[]): V3 {
-  const a = normalize(axis);
-  const helper: V3 = Math.abs(a[0]) <= Math.abs(a[1]) && Math.abs(a[0]) <= Math.abs(a[2]) ? [1, 0, 0] : Math.abs(a[1]) <= Math.abs(a[2]) ? [0, 1, 0] : [0, 0, 1];
-  return normalize(cross(a, helper));
 }
 
 /** Three short lines along the world axes through `c`. */

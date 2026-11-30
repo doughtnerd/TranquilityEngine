@@ -21,7 +21,7 @@ import { FIELDS, bottomValue, fieldValue, topValue, zoneState, type FieldId } fr
 import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { editLabel } from "./pointerModel";
 import {
-  activeListener, aKind, findObject, setBaseScene, moveObjectTo, patchAudioZone, patchEmitter, patchListener, patchObstacle, patchReverbZone, patchSound2d, positionOf, renameObject, setBox, setBoxHeights, setHeight, type EditResult, type SceneObject,
+  activeListener, aKind, findObject, setBaseScene, moveObjectTo, patchAudioZone, patchEmitter, patchListener, patchObstacle, patchReverbZone, patchSound2d, positionOf, renameObject, setBox, setBoxHeights, setHeight, whyNotDelete, type EditResult, type SceneObject,
 } from "./sceneEdits";
 import { dopplerRatioText, liveDistanceText, livePlace, speedText } from "./liveMotion";
 import { distanceText, occlusionText, RENDERED_LABEL } from "./voicesTable";
@@ -353,7 +353,7 @@ function ObjectInspector(props: InspectorProps & { o: SceneObject }) {
       )}
 
       <div class="sp-row-actions end">
-        <button type="button" class="sp-small danger" disabled={ro || (o.kind === "listener" && scene.listeners.length <= 1)} title={o.kind === "listener" && scene.listeners.length <= 1 ? "A scene needs a listener" : undefined} onClick={() => props.onDelete(id)}>
+        <button type="button" class="sp-small danger" disabled={ro || whyNotDelete(scene, id) !== null} title={whyNotDelete(scene, id) ?? undefined} onClick={() => props.onDelete(id)}>
           <Icon name="trash" size={14} /> Delete {aKind(o.kind).replace(/^an? /, "")}
         </button>
       </div>

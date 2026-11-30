@@ -31,7 +31,7 @@ describe("Camera screen points (ADR 0073)", () => {
   let engine: Engine;
   beforeEach(async () => {
     Assets.clearSources();
-    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", settings: { physics: "3d" }, nodes: [] } }));
+    Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", settings: { physics: "3d" }, nodes: [] }, "tv.rendertexture.json": { width: 300, height: 100 } }));
     engine = await Engine.create({ headless: true, project: { display: { width: 800, height: 400 } } });
     await SceneManager.load("s.json");
   });
@@ -101,6 +101,22 @@ describe("Camera screen points (ADR 0073)", () => {
     const corner = cam.worldToScreenPoint(new Vector3(5, 5, 0));
     expect(corner.x).toBeCloseTo(800);
     expect(corner.y).toBeCloseTo(0);
+  });
+
+  it("works on a render texture's pixels for a camera drawing into one, at the aspect the renderer draws it (ADR 0558)", () => {
+    // The canvas (here the 800 x 400 reference) and the viewport rectangle don't matter: the texture is 300 x 100.
+    const cam = camera({ projection: "orthographic", orthographicSize: 5, targetTexture: "asset:tv.rendertexture.json", viewportSize: new Vector2(0.5, 1) });
+    expect(cam.aspect).toBeCloseTo(3);
+    expect(cam.viewportPointToRay(new Vector2(1, 0)).origin.x).toBeCloseTo(15); // 5 * aspect 3
+    const corner = cam.screenPointToRay(new Vector2(300, 100)); // the texture's bottom-right pixel corner
+    expect(corner.origin.x).toBeCloseTo(15);
+    expect(corner.origin.y).toBeCloseTo(-5);
+    expect(cam.worldToScreenPoint(new Vector3(0, 0, 0)).toArray().slice(0, 2)).toEqual([150, 50]);
+    const perspective = camera({ projection: "perspective", fieldOfView: 90, targetTexture: "tv.rendertexture.json" });
+    const right = perspective.screenPointToRay(new Vector2(300, 50));
+    expect(right.direction.x / right.direction.z).toBeCloseTo(3); // tan(45) * aspect 3
+    // A texture that isn't in the project: the camera draws nowhere, its maths stays on the canvas.
+    expect(camera({ targetTexture: "missing.rendertexture.json" }).aspect).toBeCloseTo(2);
   });
 
   it("feeds Physics.raycast, which takes a Ray", () => {

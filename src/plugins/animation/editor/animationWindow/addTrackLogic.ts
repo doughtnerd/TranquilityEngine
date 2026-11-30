@@ -6,6 +6,7 @@
 import type { AnimSource } from "../../../../engine/animation/animSource";
 import { fieldPathValue } from "../../../../engine/animation/bindingPath";
 import type { Binding } from "../../../../engine/animation/tracks";
+import { componentShortName } from "../../../../editor/sdk";
 import { findTrack } from "./clipEditLogic";
 import { animatedPaths } from "./fieldTracksLogic";
 
@@ -25,7 +26,6 @@ export interface PropertyChoice {
   readonly value: unknown;
 }
 
-const title = (type: string) => type.replace(/^[^.]*\./, "");
 
 /** The fields of `nodes` that can get a track in `clip`, in node, component and field order. */
 export function propertyChoices(clip: AnimSource, nodes: readonly NodeFields[], rootName = "Self"): PropertyChoice[] {
@@ -36,7 +36,7 @@ export function propertyChoices(clip: AnimSource, nodes: readonly NodeFields[], 
         for (const path of animatedPaths(c.type, f.name)) {
           const binding = { nodePath: node.path, component: c.type, field: path };
           if (findTrack(clip, binding) >= 0) continue;
-          out.push({ binding, label: `${node.path || rootName} › ${title(c.type)}.${path}`, value: fieldPathValue(f.value, path) });
+          out.push({ binding, label: `${node.path || rootName} › ${componentShortName(c.type)}.${path}`, value: fieldPathValue(f.value, path) });
         }
       }
     }

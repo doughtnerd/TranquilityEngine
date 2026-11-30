@@ -535,6 +535,12 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0550](decisions/0550-the-assets-hierarchy-and-menu-bar-views-render-and-their-rules-live-in-app-modules.md) | The Assets, Hierarchy and menu bar views render, and their rules live in app modules | Accepted |
 | [0551](decisions/0551-components-are-numbered-by-exact-type-in-one-place.md) | Components are numbered by exact type in one place | Accepted |
 | [0552](decisions/0552-sky-turn-and-prefab-framing-get-one-owner-and-three-studio-views-separate-their-models.md) | The sky's turn and the scene view's framing get one owner each, and three Studio views separate their models | Accepted |
+| [0553](decisions/0553-the-visibility-stage-is-membership-selection-and-an-occlusion-pass-and-views-expire.md) | The visibility stage is membership, selection and an occlusion pass, and views expire | Accepted |
+| [0554](decisions/0554-every-studio-file-move-rename-and-delete-asks-the-editors-lock.md) | Every Studio file move, rename and delete asks the editor's lock | Accepted |
+| [0555](decisions/0555-copied-world-name-warning-and-vector-rules-get-one-owner-each.md) | Copied World, name, warning and vector rules get one owner each | Accepted |
+| [0556](decisions/0556-the-camera-mesh-renderer-and-tilemap-runtime-are-composed-from-focused-parts.md) | The Camera, MeshRenderer and Tilemap runtime are composed from focused parts | Accepted |
+| [0557](decisions/0557-the-profiler-and-spatial-screens-list-their-panels-and-one-track-of-the-sequence-is-its-own-view.md) | The Profiler and Spatial screens list their panels, and one track of the Sequence is its own view | Accepted |
+| [0558](decisions/0558-a-camera-drawing-into-a-render-texture-works-on-the-textures-pixels.md) | A camera drawing into a render texture works on the texture's pixels, and the Camera owns the aspect it draws at | Accepted |
 | [0362](decisions/0362-the-ui-fidelity-pass-adds-playback-pause-clip-envelopes-reverse-second-input-curves-occlusion-curves-and-studio-format-fields.md) | The UI fidelity pass adds `pause()`/`resume()` on playback handles, the Amp envelope on clips, reverse clips, sequence marker colour and note, second-input ("And by") curves on voice curves and automation, occlusion curves, Studio fields in `audio.json`, and new loudness target defaults | Accepted |
 
 ## Working with decisions

@@ -12,6 +12,7 @@ import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
 import { TreeView, renameRow, type TreeRow } from "../../../editor/widgets/TreeView";
 import { Icon, type IconName } from "../../components/Icon";
+import { folderCrumbs } from "../../folderCrumbs";
 import "./runFileTree.css";
 import { captureTitle, captureTree, folderTrail, rowMeta, searchCaptures, treeFolders, type CaptureNode } from "./captureTree";
 
@@ -195,7 +196,7 @@ export function RunFileTree(props: RunFileTreeProps) {
       selected: folderSel === n.path,
       className: "rft-folder",
       attrs: { "data-drop-folder": n.path },
-      title: `${n.path.split("/").join(" › ")}${readOnly ? "" : ` · double-click to rename · drop ${noun}s here`}`,
+      title: `${folderCrumbs(n.path)}${readOnly ? "" : ` · double-click to rename · drop ${noun}s here`}`,
       icon: <Icon name="folder" size={14} class="rft-icon" />,
       trailing: (
         <span class="rft-meta">

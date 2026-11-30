@@ -8,6 +8,7 @@ import { defaultSampleEdits } from "../../../engine/audio/sample/format";
 import type { SampleEdits, SampleKind } from "../../../engine/audio/sample/types";
 import type { WavMetadata } from "../../../engine/audio/sample/wavChunks";
 import { sampleEditsFromWav } from "../../../engine/audio/sample/wavSample";
+import { folderCrumbs } from "../../folderCrumbs";
 import { detectedEdit, detectionNeeded } from "./sampleDetectModel";
 
 export type MetadataKind = "cues" | "regions" | "loops" | "root" | "tempo" | "timecode" | "detect";
@@ -124,5 +125,5 @@ export const isWavPath = (p: string): boolean => /\.wave?$/i.test(p);
 
 /** "Imported 3 samples into Audio › Footsteps". */
 export function importedMessage(count: number, into: string): string {
-  return `Imported ${count} sample${count === 1 ? "" : "s"} into ${into ? into.split("/").join(" › ") : "the project"}`;
+  return `Imported ${count} sample${count === 1 ? "" : "s"} into ${folderCrumbs(into, "the project")}`;
 }

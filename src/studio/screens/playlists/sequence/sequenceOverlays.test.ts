@@ -12,7 +12,7 @@ import { keepTaps, snapLabel, snapPresets, tapTempo, toggleSnap, DEFAULT_SNAP } 
 import { findClip } from "./sequenceModel";
 import { parameterUses, useChip } from "./parameterUses";
 import { spectrogramBands } from "./spectrogramModel";
-import { activeText, crossfadeZones, loopName, voicePosition } from "./timelineOverlays";
+import { activeText, clipVoice, crossfadeZones, loopName, voicePosition } from "./timelineOverlays";
 
 const seq = fixtureSequence();
 const c = (id: string) => findClip(seq, id)!.clip;
@@ -63,6 +63,21 @@ describe("overlays", () => {
     expect(voicePosition(music, fixtureSource(music), 3.5, true)).toBeCloseTo(1.5);
     expect(voicePosition(music, fixtureSource(music), 3.5, false)).toBe(3.5);
     expect(voicePosition(music, fixtureSource(music), 4.2, false)).toBeNull();
+  });
+
+  it("ADR 0557: an Async voice cycles a parameter loop only while its condition holds, as the readout says", () => {
+    // brake_skid's loop runs while brake > 0.1; its band ends at 1.9 s, so at 2.2 s a looping voice is back in its last pass.
+    const skid = { ...c("c1"), sync: false };
+    const src = fixtureSource(skid);
+    const track = seq.tracks[0]!;
+    expect(clipVoice(track, skid, src, 2.2, { released: false, values: { brake: 0.6 } })).toBeCloseTo(1.7);
+    // The condition fails: the readout says the loop leaves, and the voice goes on into the tail (it looped before).
+    expect(sequenceReadout(seq, fixtureSource, 1.0, 6, "oneShot", { ...idle, values: { brake: 0 } }).tracks[0]!.state).toContain("leaves");
+    expect(clipVoice(track, skid, src, 2.2, { released: false, values: { brake: 0 } })).toBeCloseTo(2.2);
+    // Sync, disabled, or on a disabled track: no voice cursor.
+    expect(clipVoice(track, { ...skid, sync: true }, src, 2.2, { released: false, values: {} })).toBeNull();
+    expect(clipVoice(track, { ...skid, enabled: false }, src, 2.2, { released: false, values: {} })).toBeNull();
+    expect(clipVoice({ enabled: false }, skid, src, 2.2, { released: false, values: {} })).toBeNull();
   });
 
   it("ADR 0362: places a reversed Async voice from the clip's start through the mirrored tail, cycling the pass after it", () => {

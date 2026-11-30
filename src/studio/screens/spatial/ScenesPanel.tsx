@@ -9,6 +9,7 @@ import { useRef, useState } from "preact/hooks";
 import { ContextMenu, SEPARATOR, type MenuEntry } from "../../../editor/widgets/ContextMenu";
 import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { Icon } from "../../components/Icon";
+import { crumbsTo, folderCrumbs } from "../../folderCrumbs";
 import { MoveToDialog } from "../../../editor/widgets/MoveToDialog";
 import { TreeView, renameRow, type TreeRow } from "../../../editor/widgets/TreeView";
 import { NEW_SCENE_MENU, type NewSceneKind } from "./newScene";
@@ -80,7 +81,7 @@ export function ScenesPanel(props: ScenesPanelProps) {
     open: false,
     selected: props.openPath === n.path,
     className: "sp-scene-row",
-    title: `${n.folder ? `${n.folder.split("/").join(" › ")} › ` : ""}${n.name}${ro ? "" : " · F2 to rename"}`,
+    title: `${crumbsTo(n.folder, n.name)}${ro ? "" : " · F2 to rename"}`,
     icon: <Icon name="scene" size={14} class="sp-scene-icon" />,
     trailing: meta ? <span class="sp-row-meta">{meta}</span> : undefined,
     setOpen: () => {},
@@ -226,7 +227,7 @@ export function ScenesPanel(props: ScenesPanelProps) {
         ) : (
           <TreeView tree={TREE} label="Matching scenes" class="tree sp-scene-tree" indent={12} rows={matches.map((m) => {
             const e = entryOf(m.path);
-            return sceneRow({ path: m.path, name: sceneName(m.path), folder: e?.folder ?? "" }, sceneName(m.path), e?.folder ? e.folder.split("/").join(" › ") : e?.note);
+            return sceneRow({ path: m.path, name: sceneName(m.path), folder: e?.folder ?? "" }, sceneName(m.path), e?.folder ? folderCrumbs(e.folder) : e?.note);
           })} />
         )
       ) : (

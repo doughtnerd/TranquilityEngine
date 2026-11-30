@@ -17,6 +17,7 @@ import { Quaternion, Vector3 } from "../../../../../engine/core/math";
 import type { Component } from "../../../../../engine/core/Component";
 import type { GameObject } from "../../../../../engine/core/GameObject";
 import type { AnimatorRuntime } from "../instances";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
 let physicsActive = false;
 
@@ -31,13 +32,7 @@ export function setRootMotionPhysics(active: boolean): void {
  */
 export const rootMotionHooks: { suppressed?(rt: AnimatorRuntime): boolean } = {};
 
-const warned = new Set<string>();
-
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 /** The physics component `id` on `node`, when the physics plugin is on and registered it. */
 function physicsComponent(node: GameObject, id: string): Component | null {

@@ -6,8 +6,10 @@
 // delete). Moves and renames are the Studio's asset moves (references follow, ADR 0341); copies are the engine's.
 import { duplicateAssets, newFolder, whyNotValidName } from "../../../editor/assetOps";
 import { importFiles, whyNotImportable } from "../../../editor/assetImportFiles";
+import { movedPath } from "../../../editor/assetReferences";
 import { currentProject, docVersion, status } from "../../../editor/state";
-import { moveStudioAssets, renameStudioAsset } from "../../boot/studioAssetMoves";
+import { moveStudioAssets } from "../../boot/studioAssetOps";
+import { folderCrumbs } from "../../folderCrumbs";
 import { toasts } from "../../shell/studioServices";
 import { moveUpPlan } from "../samples/sampleLibrary";
 import { captureTitle } from "./captureTree";
@@ -38,15 +40,6 @@ const folderOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")
 const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 const fail = (text: string) => void (status.value = { kind: "info", text });
 
-/** Where a moved path is now, given the moves (a file inside a moved folder moves with it); itself when it didn't. */
-export function movedTo(path: string, moves: readonly (readonly [string, string])[]): string {
-  for (const [from, to] of moves) {
-    if (path === from) return to;
-    if (path.startsWith(`${from}/`)) return to + path.slice(from.length);
-  }
-  return path;
-}
-
 /** The moves that move `items` (files and folders) into `folder`; each file takes its companions with it. */
 export function moveIntoPlan(kind: Pick<RunFileKind, "companions">, files: readonly string[], folders: readonly string[], items: readonly string[], folder: string): [string, string][] {
   const out: [string, string][] = [];
@@ -66,10 +59,8 @@ async function applyMoves(kind: RunFileKind, moves: readonly [string, string][],
   if (moves.length === 0) return false;
   const open = kind.openPath();
   if (!(await moveStudioAssets(moves, verb))) return false;
-  if (open) {
-    const to = movedTo(open, moves);
-    if (to !== open) kind.moved(open, to);
-  }
+  const to = open ? movedPath(moves)(open) : null; // a file inside a moved folder moves with it
+  if (open && to && to !== open) kind.moved(open, to);
   return true;
 }
 
@@ -78,7 +69,7 @@ export async function moveItems(kind: RunFileKind, items: readonly string[], fol
   const project = currentProject.peek();
   if (!project) return false;
   const ok = await applyMoves(kind, moveIntoPlan(kind, project.files, project.folders, items, folder));
-  if (ok) toasts.show({ text: `${items.length === 1 ? nameOf(items[0]!) : `${items.length} items`} → ${folder ? folder.split("/").join(" › ") : "top level"}` });
+  if (ok) toasts.show({ text: `${items.length === 1 ? nameOf(items[0]!) : `${items.length} items`} → ${folderCrumbs(folder, "top level")}` });
   return ok;
 }
 
@@ -100,14 +91,7 @@ export async function renameFolder(kind: RunFileKind, folder: string, name: stri
   if (!clean || clean === nameOf(folder)) return false;
   const bad = whyNotValidName(clean);
   if (bad) return (fail(`Can't rename: ${bad}.`), false);
-  const open = kind.openPath();
-  const to = join(folderOf(folder), clean);
-  if (!(await renameStudioAsset(folder, clean))) return false;
-  if (open) {
-    const now = movedTo(open, [[folder, to]]);
-    if (now !== open) kind.moved(open, now);
-  }
-  return true;
+  return applyMoves(kind, [[folder, join(folderOf(folder), clean)]], "Renamed");
 }
 
 /** New folder inside `parent` ("" = the top level); resolves to its path. */

@@ -6,7 +6,7 @@ import { joinPath, openFolderProject, type EditorProject } from "../../../editor
 import { currentProject } from "../../../editor/state";
 import { MemoryFileSystem, ROOT } from "../../../editor/testing";
 import { captureTree, durationText, isCaptureFile, isTakePath, rowMeta, runMoveFolders, runTreeFolders, whyNotCaptureFile } from "./captureTree";
-import { moveIntoPlan, movedTo } from "./runFileActions";
+import { moveIntoPlan, moveItems, renameFolder, type RunFileKind } from "./runFileActions";
 import { restoreFiles, trashFiles } from "../../projectTrash";
 import { takeDeletion } from "../take/takeFiles";
 
@@ -68,11 +68,44 @@ describe("moves", () => {
     expect(moveIntoPlan(kind, files, folders, ["recordings/b.sporesample"], "recordings")).toEqual([]);
     expect(moveIntoPlan(kind, files, folders, ["recordings"], "recordings/Boss")).toEqual([]);
   });
+});
 
-  it("the open file follows a move of its folder", () => {
-    expect(movedTo("recordings/Boss/c.sporesample", [["recordings/Boss", "Boss"]])).toBe("Boss/c.sporesample");
-    expect(movedTo("recordings/a.sporesample", [["recordings/a.sporesample", "x/a.sporesample"]])).toBe("x/a.sporesample");
-    expect(movedTo("recordings/b.sporesample", [["recordings/Boss", "Boss"]])).toBe("recordings/b.sporesample");
+describe("the open file", () => {
+  let open: string | null;
+  const kind: RunFileKind = {
+    noun: "take",
+    defaultFolder: "recordings",
+    whyNotFile: () => null,
+    companions: takeDeletion,
+    openPath: () => open,
+    open: (p) => void (open = p),
+    moved: (_from, to) => void (open = to),
+    closed: () => void (open = null),
+  };
+
+  beforeEach(async () => {
+    const fs = new MemoryFileSystem();
+    fs.files.set(joinPath(ROOT, "project.json"), "{}");
+    fs.files.set(joinPath(ROOT, "recordings/Boss/c.sporesample"), new Uint8Array([1]));
+    fs.files.set(joinPath(ROOT, "recordings/b.sporesample"), new Uint8Array([2]));
+    currentProject.value = await openFolderProject(fs, ROOT);
+  });
+  afterEach(() => {
+    currentProject.value = null;
+  });
+
+  it("follows a move or rename of the folder holding it", async () => {
+    open = "recordings/Boss/c.sporesample";
+    expect(await moveItems(kind, ["recordings/Boss"], "")).toBe(true);
+    expect(open).toBe("Boss/c.sporesample");
+    expect(await renameFolder(kind, "Boss", "Finale")).toBe(true);
+    expect(open).toBe("Finale/c.sporesample");
+  });
+
+  it("stays where it is when another folder moves", async () => {
+    open = "recordings/b.sporesample";
+    expect(await moveItems(kind, ["recordings/Boss"], "")).toBe(true);
+    expect(open).toBe("recordings/b.sporesample");
   });
 });
 

@@ -17,31 +17,16 @@ import { Component } from "../../../engine/core/Component";
 import { defineBuffer } from "../../../engine/core/data";
 import { Vector2, Vector3, type Vec2Like, type Vec3Like } from "../../../engine/core/math";
 import { AssetRef, PlainObject, component, field } from "../../../engine/core/registry";
-import type { CollisionCellChunk2D, CollisionCellGroup2D, CollisionCells2D, CollisionShapeOptions2D, CollisionShapes2D, CollisionShapeSource2D, ShapeMerge2D } from "../../../engine/physics/shapeSource2D";
+import type { CollisionCells2D, CollisionShapeOptions2D, CollisionShapes2D, CollisionShapeSource2D, ShapeMerge2D } from "../../../engine/physics/shapeSource2D";
 import type { ShadowShapes2D, ShadowShapeSource2D } from "../../../engine/render/shadowShapeSource2D";
-import { Assets } from "../../../engine/scene/Assets";
-import type { TileShapes } from "./collision";
 import { paintTerrain, retileTerrain, type CellAccess } from "./autotile";
 import { cellRandom, RANDOM_BRUSH_STREAM } from "./cellHash";
 import { gridKey, tileGrid, type GridParams, type TileGrid } from "./grids";
-import {
-  CHUNK_CELLS,
-  CHUNK_SIZE,
-  cellToChunk,
-  cellValue,
-  chunkIsEmpty,
-  chunkKey,
-  decodeChunk,
-  encodeChunk,
-  flagsOf,
-  migrateLayer,
-  newLayer,
-  parseChunkKey,
-  tileIdOf,
-  type TilemapLayerData,
-} from "./format";
-import { Tileset, parseTileset, pickWeighted, type TileCollision, type TileDef } from "./tileset";
-import { TileShapeCache, type ShapeLayer } from "./tileShapeCache";
+import { CHUNK_CELLS, cellToChunk, cellValue, chunkKey, flagsOf, newLayer, tileIdOf, type TilemapLayerData } from "./format";
+import { loadTileset, warnOnce } from "./loadedTilesets";
+import { decodeLayers, layerData, newVersion, paletteNumber, storedCells, tileIdFor, type RuntimeLayer } from "./runtimeLayers";
+import { pickWeighted, type Tileset, type TileDef } from "./tileset";
+import { TilemapShapes } from "./tilemapShapes";
 
 /** One changed cell, in `TilemapChanges` and `onTileChanged` listeners. */
 export interface TileChange {
@@ -57,86 +42,10 @@ export interface TileChange {
 /** Cells changed by scripts this frame, for systems (ADR 0017). Cleared at the end of the frame. */
 export const TilemapChanges = defineBuffer<TileChange>("engine.TilemapChanges");
 
-/** @internal A decoded chunk. `version` goes up on every change, so the renderer and colliders know what to rebuild. */
-export interface RuntimeChunk {
-  cx: number;
-  cy: number;
-  cells: Int32Array;
-  version: number;
-}
-
-/** @internal A decoded layer. */
-export interface RuntimeLayer {
-  meta: TilemapLayerData;
-  /** The cells' tile numbers (`RuntimeChunk.cells`), not tileset ids: `palette` names each one's tile (ADR 0392). */
-  chunks: Map<string, RuntimeChunk>;
-  /** Goes up whenever any chunk is added, removed or changed. */
-  version: number;
-  /** Tile number → tile uuid. */
-  palette: Map<number, string>;
-  /** Tile uuid → tile number. */
-  numbers: Map<string, number>;
-  /** The number the next new palette entry gets. */
-  nextNumber: number;
-  /** Tile number → tileset id (0: no such tile), for the tileset `resolvedFor`. */
-  resolved: Map<number, number>;
-  resolvedFor: Tileset | null | undefined;
-}
-
-function runtimeLayer(meta: TilemapLayerData, version: number): RuntimeLayer {
-  const palette = new Map<number, string>();
-  const numbers = new Map<string, number>();
-  let nextNumber = 1;
-  for (const [k, uuid] of Object.entries(meta.palette)) {
-    const n = Number(k);
-    palette.set(n, uuid);
-    if (!numbers.has(uuid)) numbers.set(uuid, n);
-    nextNumber = Math.max(nextNumber, n + 1);
-  }
-  return { meta, chunks: new Map(), version, palette, numbers, nextNumber, resolved: new Map(), resolvedFor: undefined };
-}
-
-/** True if `prev` names every number of `next` the same tile (a saved palette is the runtime's, pruned to the used numbers). */
-function paletteAgrees(prev: ReadonlyMap<number, string>, next: ReadonlyMap<number, string>): boolean {
-  for (const [n, uuid] of next) if (prev.get(n) !== uuid) return false;
-  return true;
-}
-
-const parsedTilesets = new WeakMap<object, Tileset>();
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(`[myco] ${message}`);
-}
-
-/** The tileset asset at `path`, parsed once per version of its JSON, or null (warning once) if missing or bad. */
-function loadTileset(path: string): Tileset | null {
-  if (!path) return null;
-  if (!Assets.has(path)) {
-    warnOnce(`missing|${path}`, `tileset "${path}" not found.`);
-    return null;
-  }
-  const raw = Assets.json<object>(path);
-  let ts = parsedTilesets.get(raw);
-  if (!ts) {
-    try {
-      const { tileset, problems } = parseTileset(raw, path);
-      for (const p of problems) warnOnce(p, p);
-      ts = new Tileset(tileset);
-    } catch (err) {
-      warnOnce(`bad|${path}`, (err as Error).message);
-      return null;
-    }
-    parsedTilesets.set(raw, ts);
-  }
-  return ts;
-}
 
 /** ADR 0437: a Tilemap's cell layout. */
 export type TileGridShape = "square" | "isometric" | "staggered" | "hexagonal";
 
-let nextVersion = 1;
 
 @component("engine.Tilemap")
 export class Tilemap extends Component implements CollisionShapeSource2D, ShadowShapeSource2D {
@@ -172,62 +81,30 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
   private grid: { key: string; grid: TileGrid } | null = null;
   /** ADR 0441: view-only opacity factors by layer index (`_setViewOpacity`). */
   private readonly viewOpacity = new Map<number, number>();
-  /** ADR 0439: tile shapes merged per chunk. */
-  private shapeCache = new TileShapeCache();
-  /** The last shapes put together per merge mode (and "shadow"), with the key they were made for. */
-  private shapeResults = new Map<string, { key: string; shapes: CollisionShapes2D | ShadowShapes2D }>();
-  /** ADR 0444: the last whole cells offered, with the key they were made for, and each group's chunks (kept between calls). */
-  private cellResult: { key: string; cells: CollisionCells2D } | null = null;
-  private cellChunks = new Map<string, Map<string, { chunk: CollisionCellChunk2D; solid: boolean }>>();
+  /** ADR 0105, 0439, 0444: the 2D collision and shadow shapes, cached. */
+  private readonly shapes = new TilemapShapes({
+    layers: () => this._layers(),
+    grid: () => this._grid(),
+    gridKey: () => this._gridKey(),
+    cellSize: () => this.cellSize,
+    tilesetPath: () => this.tileset,
+    tileset: () => this.tilesetAsset,
+    tileId: (l, n) => this.resolve(l, n),
+  });
   /** @internal Goes up when anything about the cells or layers changes. */
   _version = 0;
 
-  // --- runtime model -------------------------------------------------------------------------
+  // --- runtime model (runtimeLayers.ts) --------------------------------------------------------
 
   /** @internal The decoded layers, refreshed from `layers` when that field was replaced (scene load, editor edits). */
   _layers(): RuntimeLayer[] {
-    if (this.source !== this.layers) this.decode();
+    if (this.source !== this.layers) {
+      const { layers, changed } = decodeLayers(this.layers, this.runtime, (i) => `${this.node.name}: Tilemap layer ${i}`);
+      if (changed) this._version = newVersion();
+      this.runtime = layers;
+      this.source = this.layers;
+    }
     return this.runtime;
-  }
-
-  private decode(): void {
-    const raw = Array.isArray(this.layers) ? this.layers : [];
-    const old = this.runtime;
-    const next: RuntimeLayer[] = [];
-    raw.forEach((r, i) => {
-      let meta: TilemapLayerData;
-      try {
-        meta = migrateLayer(r, `${this.node.name}: Tilemap layer ${i}`);
-      } catch (err) {
-        warnOnce(`layer|${(err as Error).message}`, (err as Error).message);
-        meta = newLayer(`Layer ${i}`);
-      }
-      const prev = old[i];
-      const layer = runtimeLayer(meta, prev?.version ?? nextVersion++);
-      // The same numbers may name other tiles under another palette, so no chunk is kept then.
-      const keep = !!prev && paletteAgrees(prev.palette, layer.palette);
-      let changed = !keep;
-      for (const [key, text] of Object.entries(meta.chunks)) {
-        const [cx, cy] = parseChunkKey(key)!;
-        const cells = decodeChunk(text);
-        if (chunkIsEmpty(cells)) continue;
-        const p = keep ? prev.chunks.get(key) : undefined;
-        if (p && sameCells(p.cells, cells)) layer.chunks.set(key, p);
-        else {
-          layer.chunks.set(key, { cx, cy, cells, version: nextVersion++ });
-          changed = true;
-        }
-      }
-      if (prev) for (const key of prev.chunks.keys()) if (!layer.chunks.has(key)) changed = true;
-      if (prev && !samePair(prev.meta.offset, meta.offset, 0)) changed = true; // collision follows the offset (ADR 0441)
-      if (changed) layer.version = nextVersion++;
-      meta.chunks = {}; // the runtime arrays hold the cells now
-      meta.palette = {}; // and the runtime maps the palette
-      next.push(layer);
-    });
-    if (old.length !== next.length || next.some((l, i) => l !== old[i])) this._version = nextVersion++;
-    this.runtime = next;
-    this.source = this.layers;
   }
 
   /**
@@ -235,44 +112,15 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
    * cells as its tile numbers, and its palette with the numbers its cells use (unused entries pruned).
    */
   toLayerData(): TilemapLayerData[] {
-    return this._layers().map((l) => {
-      const chunks: Record<string, string> = {};
-      const used = new Set<number>();
-      const keys = [...l.chunks.keys()].sort(compareChunkKeys);
-      for (const k of keys) {
-        const c = l.chunks.get(k)!;
-        if (chunkIsEmpty(c.cells)) continue;
-        chunks[k] = encodeChunk(c.cells);
-        for (const v of c.cells) if (v) used.add(tileIdOf(v));
-      }
-      const palette: Record<string, string> = {};
-      for (const n of [...used].sort((a, b) => a - b)) {
-        const uuid = l.palette.get(n);
-        if (uuid) palette[n] = uuid;
-      }
-      return { ...l.meta, palette, chunks };
-    });
+    return this._layers().map(layerData);
   }
 
   /** The tileset id tile number `n` of a layer names now: through the palette to a uuid, then the tileset (0 if none). */
   private resolve(l: RuntimeLayer, n: number): number {
-    const ts = this.tilesetAsset;
-    if (l.resolvedFor !== ts) {
-      l.resolved.clear();
-      l.resolvedFor = ts;
-    }
-    let id = l.resolved.get(n);
-    if (id === undefined) {
-      const uuid = l.palette.get(n);
-      const tile = uuid !== undefined ? ts?.tileByUuid(uuid) : undefined;
-      id = tile?.id ?? 0;
-      if (!tile && ts) {
-        const what = uuid !== undefined ? `tile ${uuid}, which the tileset ${this.tileset} no longer has` : `tile number ${n}, which isn't in the layer's palette`;
-        warnOnce(`gone|${this.tileset}|${l.meta.name}|${uuid ?? n}`, `${this.node.name}: Tilemap layer "${l.meta.name}" has cells of ${what}; they draw nothing.`);
-      }
-      l.resolved.set(n, id);
-    }
-    return id;
+    return tileIdFor(l, n, this.tilesetAsset, (uuid) => {
+      const what = uuid !== undefined ? `tile ${uuid}, which the tileset ${this.tileset} no longer has` : `tile number ${n}, which isn't in the layer's palette`;
+      warnOnce(`gone|${this.tileset}|${l.meta.name}|${uuid ?? n}`, `${this.node.name}: Tilemap layer "${l.meta.name}" has cells of ${what}; they draw nothing.`);
+    });
   }
 
   /** A stored cell as a tileset cell value (tileset id plus flip flags), 0 when empty or its tile is gone. */
@@ -289,15 +137,9 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
     const ts = this.tilesetAsset;
     const tile = ts?.tile(id);
     if (!tile) throw new Error(ts ? `Tilemap "${this.node.name}": the tileset ${this.tileset} has no tile ${id}.` : `Tilemap "${this.node.name}": can't paint tile ${id} without its tileset (${this.tileset ? `"${this.tileset}" isn't loaded` : "none is set"}).`);
-    let n = l.numbers.get(tile.uuid);
-    if (n === undefined) {
-      n = l.nextNumber++;
-      l.palette.set(n, tile.uuid);
-      l.numbers.set(tile.uuid, n);
-      l.resolved.delete(n);
-    }
-    return cellValue(n, flagsOf(value));
+    return cellValue(paletteNumber(l, tile.uuid), flagsOf(value));
   }
+
 
   /** @internal The tileset id a layer's stored tile number names (the renderer's lookup), 0 if none. */
   _tileIdAt(layer: number, n: number): number {
@@ -329,13 +171,11 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
     return gridKey(this.gridParams());
   }
 
-  // --- 2D collision and shadow shapes (ADR 0105, 0136, 0439, 0441) ------------------------------
+  // --- 2D collision and shadow shapes (tilemapShapes.ts; ADR 0105, 0136, 0439, 0441, 0444) -----------
 
   /** @internal The 2D shape source signature: changes with the grid, the tileset and the colliding layers' cells and offsets. */
   collisionSignature(): string {
-    const layers = this._layers().map((l) => `${l.version}:${l.meta.collision}:${offsetKey(l)}`).join(",");
-    const shape = this._grid().cellUnits ? [] : [this._gridKey()];
-    return [this.cellSize.x, this.cellSize.y, ...shape, this.tileset, this.tilesetAsset ? "ts" : "", layers].join("|");
+    return this.shapes.collisionSignature();
   }
 
   /**
@@ -346,16 +186,7 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
    * With `withoutCells` on a square grid, the whole-cell ("full") tiles `collisionCells` offers are left out (ADR 0444).
    */
   collisionShapes(merge: ShapeMerge2D, options?: CollisionShapeOptions2D): CollisionShapes2D | null {
-    const ts = this.tilesetAsset;
-    if (!ts) return null;
-    const withoutCells = !!options?.withoutCells && this._grid().cellUnits;
-    const key = `${this.collisionSignature()}|${tilesetToken(ts)}`;
-    const slot = withoutCells ? `${merge}|withoutCells` : merge;
-    const cached = this.shapeResults.get(slot);
-    if (cached?.key === key) return cached.shapes as CollisionShapes2D;
-    const shapes = this.mergedShapes("collision", merge, (l) => l.meta.collision, (id) => ts.tile(id)?.collision, ts, withoutCells);
-    this.shapeResults.set(slot, { key, shapes });
-    return shapes;
+    return this.shapes.collisionShapes(merge, options);
   }
 
   /**
@@ -364,62 +195,7 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
    * version changes only when its cells there or the tileset change. Null on other grids or while the tileset is missing.
    */
   collisionCells(): CollisionCells2D | null {
-    const ts = this.tilesetAsset;
-    if (!ts || !this._grid().cellUnits) return null;
-    const token = tilesetToken(ts);
-    const key = `${this.collisionSignature()}|${token}`;
-    if (this.cellResult?.key === key) return this.cellResult.cells;
-    const unit = { x: this.cellSize.x, y: this.cellSize.y };
-    const layerGroups = new Map<string, { offset: [number, number]; layers: [number, RuntimeLayer][] }>();
-    this._layers().forEach((l, i) => {
-      if (!l.meta.collision) return;
-      const ok = offsetKey(l);
-      let g = layerGroups.get(ok);
-      if (!g) layerGroups.set(ok, (g = { offset: layerOffsetOf(l), layers: [] }));
-      g.layers.push([i, l]);
-    });
-    const kept = new Map<string, Map<string, { chunk: CollisionCellChunk2D; solid: boolean }>>();
-    const groups: CollisionCellGroup2D[] = [];
-    for (const [ok, g] of layerGroups) {
-      const prev = this.cellChunks.get(ok);
-      const next = new Map<string, { chunk: CollisionCellChunk2D; solid: boolean }>();
-      const chunks: CollisionCellChunk2D[] = [];
-      for (const [, l] of g.layers) {
-        for (const [k, c] of l.chunks) {
-          if (next.has(k)) continue;
-          let version = `${token}`;
-          for (const [i, o] of g.layers) {
-            const oc = o.chunks.get(k);
-            if (oc) version += `|${i}:${oc.version}`;
-          }
-          let entry = prev?.get(k);
-          if (entry?.chunk.version !== version) {
-            const solid = new Uint8Array(CHUNK_CELLS);
-            let any = false;
-            for (const [, o] of g.layers) {
-              const cells = o.chunks.get(k)?.cells;
-              if (!cells) continue;
-              for (let i = 0; i < CHUNK_CELLS; i++) {
-                const raw = cells[i];
-                if (!raw || solid[i]) continue;
-                const id = this.resolve(o, tileIdOf(raw));
-                if (id && ts.tile(id)?.collision === "full") solid[i] = 1, any = true;
-              }
-            }
-            entry = { chunk: { cx: c.cx, cy: c.cy, version, solid }, solid: any };
-          }
-          next.set(k, entry);
-          if (entry.solid) chunks.push(entry.chunk);
-        }
-      }
-      kept.set(ok, next);
-      // Offsets are in local units; cells are in cell units.
-      groups.push({ key: ok, offset: { x: unit.x ? g.offset[0] / unit.x : 0, y: unit.y ? g.offset[1] / unit.y : 0 }, chunks });
-    }
-    this.cellChunks = kept;
-    const cells: CollisionCells2D = { unit, chunkSize: CHUNK_SIZE, groups };
-    this.cellResult = { key, cells };
-    return cells;
+    return this.shapes.collisionCells();
   }
 
   /**
@@ -427,8 +203,7 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
    * cells and offsets (a layer's collision flag doesn't gate its shadows).
    */
   shadowSignature(): string {
-    const layers = this._layers().map((l) => `${l.version}:${offsetKey(l)}`).join(",");
-    return [this._gridKey(), this.tileset, this.tilesetAsset ? "ts" : "", layers].join("|");
+    return this.shapes.shadowSignature();
   }
 
   /**
@@ -438,45 +213,7 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
    * layer casts, whatever its collision flag. Null while the tileset is missing.
    */
   shadowShapes(): ShadowShapes2D | null {
-    const ts = this.tilesetAsset;
-    if (!ts) return null;
-    const key = `${this.shadowSignature()}|${tilesetToken(ts)}`;
-    const cached = this.shapeResults.get("shadow");
-    if (cached?.key === key) return cached.shapes as ShadowShapes2D;
-    const s = this.mergedShapes("shadow", "outline", () => true, (id) => occluderShapes(ts.tile(id)), ts);
-    const ux = s.unit.x, uy = s.unit.y;
-    const local = (pts: [number, number][]) => (ux === 1 && uy === 1 ? pts : pts.map(([x, y]): [number, number] => [x * ux, y * uy]));
-    const shapes: ShadowShapes2D = { loops: s.loops.map(local), polygons: s.polygons.map(local) };
-    this.shapeResults.set("shadow", { key, shapes });
-    return shapes;
-  }
-
-  /** Every `include`d layer's tiles merged (layers with the same offset together, through the per-chunk cache), each offset group moved by its offset. */
-  private mergedShapes(purpose: string, mode: ShapeMerge2D, include: (l: RuntimeLayer) => boolean, collisionOf: (id: number) => TileCollision | undefined, ts: Tileset, withoutWholeCells = false): CollisionShapes2D {
-    const grid = this._grid();
-    const unit = grid.cellUnits ? { x: this.cellSize.x, y: this.cellSize.y } : { x: 1, y: 1 };
-    const groups = new Map<string, { offset: [number, number]; layers: ShapeLayer[] }>();
-    this._layers().forEach((l, i) => {
-      if (!include(l)) return;
-      const ok = offsetKey(l);
-      let g = groups.get(ok);
-      if (!g) groups.set(ok, (g = { offset: layerOffsetOf(l), layers: [] }));
-      g.layers.push({ id: i, chunks: l.chunks, value: (stored) => this.valueOf(l, stored) });
-    });
-    const context = `${tilesetToken(ts)}|${this._gridKey()}`;
-    const prefix = `${purpose}|${mode}|`;
-    const used = new Set<string>();
-    const out: CollisionShapes2D = { unit, boxes: [], loops: [], polygons: [], oneWay: [], oneWayPolygons: [] };
-    for (const [ok, g] of groups) {
-      const slot = prefix + ok;
-      used.add(slot);
-      const s = this.shapeCache.shapes(slot, g.layers, collisionOf, mode, grid, context, withoutWholeCells);
-      // Offsets are in local units; square-grid shapes are in cell units.
-      const dx = unit.x ? g.offset[0] / unit.x : 0, dy = unit.y ? g.offset[1] / unit.y : 0;
-      appendShapes(out, dx || dy ? movedShapes(s, dx, dy) : s);
-    }
-    this.shapeCache.retain(prefix, used);
-    return out;
+    return this.shapes.shadowShapes();
   }
 
   // --- layers --------------------------------------------------------------------------------
@@ -525,8 +262,8 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
     if (was[0] === x && was[1] === y) return;
     if (x === 0 && y === 0) delete l.meta.offset;
     else l.meta.offset = [x, y];
-    l.version = nextVersion++; // collision follows the offset (ADR 0441)
-    this._version = nextVersion++;
+    l.version = newVersion(); // collision follows the offset (ADR 0441)
+    this._version = newVersion();
   }
 
   /** ADR 0441: how much a layer moves with the view camera, per axis ((1, 1) moves with the map; for a missing layer too). */
@@ -547,7 +284,7 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
     if (was[0] === x && was[1] === y) return;
     if (x === 1 && y === 1) delete l.meta.parallax;
     else l.meta.parallax = [x, y];
-    this._version = nextVersion++;
+    this._version = newVersion();
   }
 
   /**
@@ -624,9 +361,9 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
     value = this.valueOf(l, stored);
     if (!chunk) l.chunks.set(key, (chunk = { cx, cy, cells: new Int32Array(CHUNK_CELLS), version: 0 }));
     chunk.cells[index] = stored;
-    chunk.version = nextVersion++;
-    l.version = nextVersion++;
-    this._version = nextVersion++;
+    chunk.version = newVersion();
+    l.version = newVersion();
+    this._version = newVersion();
     const change: TileChange = { tilemap: this, layer: li, x, y, previous, value };
     this._world._buffer(TilemapChanges).push(change);
     for (const f of [...this.listeners]) {
@@ -679,7 +416,10 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
   clearAll(layer?: number | string): void {
     const layers = layer === undefined ? this._layers().map((_, i) => i) : [this.indexOf(layer)];
     // Every stored cell, those whose tile the tileset no longer has included.
-    for (const li of layers) for (const { x, y } of this.storedCells(li)) this.setCell(x, y, 0, li);
+    for (const li of layers) {
+      const l = this._layers()[li];
+      if (l) for (const { x, y } of storedCells(l)) this.setCell(x, y, 0, li);
+    }
   }
 
   /**
@@ -720,21 +460,9 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
   *tiles(layer: number | string = 0): Generator<{ x: number; y: number; value: number; id: number; flags: number }> {
     const l = this.layerAt(layer);
     if (!l) return;
-    for (const { x, y, stored } of this.storedCells(layer)) {
+    for (const { x, y, stored } of storedCells(l)) {
       const v = this.valueOf(l, stored);
       if (v) yield { x, y, value: v, id: tileIdOf(v), flags: flagsOf(v) };
-    }
-  }
-
-  /** Every cell of a layer holding something, as stored (palette numbers). */
-  private *storedCells(layer: number | string): Generator<{ x: number; y: number; stored: number }> {
-    const l = this.layerAt(layer);
-    if (!l) return;
-    for (const c of [...l.chunks.values()]) {
-      for (let i = 0; i < CHUNK_CELLS; i++) {
-        const v = c.cells[i];
-        if (v) yield { x: c.cx * CHUNK_SIZE + (i % CHUNK_SIZE), y: c.cy * CHUNK_SIZE + Math.floor(i / CHUNK_SIZE), stored: v };
-      }
     }
   }
 
@@ -815,70 +543,4 @@ export class Tilemap extends Component implements CollisionShapeSource2D, Shadow
     this._world.render?.release(this);
     this.listeners.length = 0;
   }
-}
-
-/** A Tileset's number, so caches keyed by it notice a reloaded tileset (a new Tileset object). */
-const tilesetTokens = new WeakMap<Tileset, number>();
-let nextTilesetToken = 1;
-function tilesetToken(ts: Tileset): number {
-  let t = tilesetTokens.get(ts);
-  if (t === undefined) tilesetTokens.set(ts, (t = nextTilesetToken++));
-  return t;
-}
-
-/** ADR 0441: a layer's offset in local units. */
-function layerOffsetOf(l: RuntimeLayer): [number, number] {
-  const o = l.meta.offset;
-  return o && Number.isFinite(o[0]) && Number.isFinite(o[1]) ? [o[0], o[1]] : [0, 0];
-}
-
-function offsetKey(l: RuntimeLayer): string {
-  const [x, y] = layerOffsetOf(l);
-  return `${x},${y}`;
-}
-
-/**
- * ADR 0439: what a tile casts shadows with, as a collision the shape merge reads (`TileCollision`): its occluder, or its
- * collision for `"collision"` (one-way parts land among the one-way shapes, which cast nothing). Occluder shapes are
- * never one-way.
- */
-const solidOccluders = new WeakMap<object, TileCollision>();
-function occluderShapes(tile: Readonly<TileDef> | undefined): TileCollision | undefined {
-  if (!tile) return undefined;
-  const o = tile.occluder ?? "collision";
-  if (o === "collision") return tile.collision;
-  if (typeof o === "string") return o;
-  let solid = solidOccluders.get(o);
-  if (!solid) solidOccluders.set(o, (solid = { shapes: o.shapes.map((s) => ({ polygon: s.polygon })) }));
-  return solid;
-}
-
-/** Shapes moved by (dx, dy) shape units. */
-function movedShapes(s: TileShapes, dx: number, dy: number): TileShapes {
-  const move = (pts: [number, number][]) => pts.map(([x, y]): [number, number] => [x + dx, y + dy]);
-  const rect = (r: { x: number; y: number; w: number; h: number }) => ({ x: r.x + dx, y: r.y + dy, w: r.w, h: r.h });
-  return { boxes: s.boxes.map(rect), loops: s.loops.map(move), polygons: s.polygons.map(move), oneWay: s.oneWay.map(rect), oneWayPolygons: s.oneWayPolygons.map(move) };
-}
-
-function appendShapes(out: TileShapes, s: TileShapes): void {
-  for (const b of s.boxes) out.boxes.push(b);
-  for (const l of s.loops) out.loops.push(l);
-  for (const p of s.polygons) out.polygons.push(p);
-  for (const r of s.oneWay) out.oneWay.push(r);
-  for (const p of s.oneWayPolygons) out.oneWayPolygons.push(p);
-}
-
-function sameCells(a: Int32Array, b: Int32Array): boolean {
-  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
-  return true;
-}
-
-/** Whether two optional pairs are the same, an absent one reading as (`missing`, `missing`). */
-function samePair(a: readonly [number, number] | undefined, b: readonly [number, number] | undefined, missing: number): boolean {
-  return (a?.[0] ?? missing) === (b?.[0] ?? missing) && (a?.[1] ?? missing) === (b?.[1] ?? missing);
-}
-
-function compareChunkKeys(a: string, b: string): number {
-  const [ax, ay] = parseChunkKey(a)!, [bx, by] = parseChunkKey(b)!;
-  return ay - by || ax - bx;
 }

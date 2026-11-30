@@ -61,6 +61,7 @@ import { cameraViews, type CameraViews } from "../playback/view";
 import { CharacterFrame } from "./frame";
 import { rigPhysics } from "./physics";
 import { RAY_FLOATS, rigState, type GoalTarget, type RigState } from "./state";
+import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
 /** A jump farther than this in one gather is a teleport (metres)… */
 const TELEPORT_METRES = 2;
@@ -69,12 +70,7 @@ const TELEPORT_SPEED = 50;
 /** The rig LOD level past `rigCullDistance`: every node with a `lodSkip` switches off. */
 const RIG_LOD_OFF = 0xffffffff;
 
-const warned = new Set<string>();
-function warnOnce(key: string, message: string): void {
-  if (warned.has(key)) return;
-  warned.add(key);
-  console.warn(message);
-}
+const warnOnce = onceWarner();
 
 /** Whether `rt` takes part in `frame` (it has an instance in this World, and its update mode matches the pass). */
 const inPass = (frame: AnimationFrame, rt: AnimatorRuntime): boolean => rt.instance !== 0 && rt.ns === frame.core && (rt.animator.updateMode === "fixed") === frame.fixed;

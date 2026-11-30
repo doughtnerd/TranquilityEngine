@@ -202,3 +202,36 @@ export function chunkIsEmpty(cells: ArrayLike<number>): boolean {
   for (let i = 0; i < cells.length; i++) if (cells[i] !== 0) return false;
   return true;
 }
+
+/** The x of cell `index` of a chunk in column `cx` (`cellToChunk` the other way). */
+export const chunkCellX = (cx: number, index: number): number => cx * CHUNK_SIZE + (index % CHUNK_SIZE);
+
+/** The y of cell `index` of a chunk in row `cy` (`cellToChunk` the other way). */
+export const chunkCellY = (cy: number, index: number): number => cy * CHUNK_SIZE + Math.floor(index / CHUNK_SIZE);
+
+/** The order chunks are saved in: by row, then column (bottom-left first). Both keys must be chunk keys. */
+export function compareChunkKeys(a: string, b: string): number {
+  const [ax, ay] = parseChunkKey(a)!, [bx, by] = parseChunkKey(b)!;
+  return ay - by || ax - bx;
+}
+
+/**
+ * A layer's cells as scene data (ADR 0392): its non-empty chunks run-length encoded in saved order, and its palette
+ * with only the tile numbers those cells use (each named by `uuidOf`; a number it doesn't know is left out).
+ */
+export function encodeLayerCells(chunks: ReadonlyMap<string, ArrayLike<number>>, uuidOf: (n: number) => string | undefined): Pick<TilemapLayerData, "palette" | "chunks"> {
+  const out: Record<string, string> = {};
+  const used = new Set<number>();
+  for (const k of [...chunks.keys()].sort(compareChunkKeys)) {
+    const cells = chunks.get(k)!;
+    if (chunkIsEmpty(cells)) continue;
+    out[k] = encodeChunk(cells);
+    for (let i = 0; i < cells.length; i++) if (cells[i]) used.add(tileIdOf(cells[i]));
+  }
+  const palette: Record<string, string> = {};
+  for (const n of [...used].sort((a, b) => a - b)) {
+    const uuid = uuidOf(n);
+    if (uuid) palette[n] = uuid;
+  }
+  return { palette, chunks: out };
+}

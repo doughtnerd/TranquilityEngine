@@ -72,3 +72,11 @@ export interface WorldOwner {
   _handView(name: string): () => void;
 }
 
+
+/**
+ * Every live World of `owner`, in its order (ADR 0548, 0555): the one rule the editor's play-mode tools, the debug link's
+ * topics and take sources read an Engine's Worlds by, over the slice of the owner they all see (the Engine, `TakeEngine`).
+ */
+export function liveWorlds(owner: Pick<WorldOwner, "worlds" | "_world">): World[] {
+  return owner.worlds().flatMap((h) => owner._world(h.name) ?? []);
+}
