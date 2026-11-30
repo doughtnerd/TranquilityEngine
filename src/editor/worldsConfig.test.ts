@@ -237,6 +237,23 @@ describe("lobby links (ADR 0068)", () => {
     ]);
   });
 
+  const piratesModel = () => {
+    const view = readBootstrap(pirates);
+    if (view.kind !== "graph") throw new Error("expected a graph");
+    return view.model;
+  };
+  const keyOf = (m: ReturnType<typeof piratesModel>, key: string) => ({ kind: "template" as const, index: m.templates.findIndex((t) => t.key === key) });
+
+  it("renaming a template keeps the lobby naming it; removing it is a problem", () => {
+    let m = piratesModel();
+    m = rename(m, keyOf(m, "Match"), "Arena");
+    m = rename(m, keyOf(m, "MatchClient"), "ArenaClient");
+    expect(m.templates.find((t) => t.key === "Lobby")!.config.lobby).toEqual({ matchTemplate: "Arena", clientTemplate: "ArenaClient" });
+    expect(modelProblems(m, CATALOG)).toEqual([]);
+    const g = groupProblems(modelProblems(remove(m, keyOf(m, "Arena")), CATALOG));
+    expect(g.templates.get("Lobby")).toEqual(['lobby.matchTemplate names "Arena", but no template has that name.']);
+  });
+
   it("leaves out pairs a declared link covers, missing templates, and projects without a lobby", () => {
     const view = readBootstrap({ ...pirates, links: [{ from: "Menu", to: "Lobby", transport: "loopback" }], templates: { ...pirates.templates, Lobby: { ...pirates.templates.Lobby, lobby: { matchTemplate: "Nope" } } } });
     if (view.kind !== "graph") throw new Error("expected a graph");

@@ -5,6 +5,7 @@
 import type { BootstrapConfig, LinkConfig, ReplicationSettings, SystemSelection, WorldConfig, WorldTag } from "../engine";
 import { validateBootstrap } from "../engine/core/settings";
 import type { SystemCatalogEntry } from "../engine/core/systems";
+import type { LobbyOptions } from "../engine/core/lobbyOptions";
 import { DEFAULT_WORLD_NAME, DEFAULT_WORLD_TAGS, worldsMatch } from "../engine/core/worlds";
 import { bootstrapTopology, isServerConfig, wantsToRender } from "../engine/core/bootstrapTopology";
 import { uniqueName } from "../engine/core/uniqueName";
@@ -102,7 +103,25 @@ export function modelProblems(model: WorldsModel, catalog: readonly SystemCatalo
     seen.add(t.key);
   }
   model.links.forEach((l, i) => problems.push(...linkOptionProblems(l, `bootstrap.links[${i}]`)));
+  problems.push(...lobbyTemplateProblems(model));
   return problems;
+}
+
+/**
+ * A lobby's `matchTemplate` naming no template (ADR 0068): the lobby makes match Worlds from this bootstrap's
+ * templates, so it would fail when a match starts. (`clientTemplate` is made by each player's Engine, which may run
+ * another project's bootstrap, so it isn't checked.)
+ */
+function lobbyTemplateProblems(model: WorldsModel): string[] {
+  const keys = new Set(model.templates.map((t) => t.key));
+  const out: string[] = [];
+  const check = (lobby: LobbyOptions | undefined, where: string) => {
+    const name = lobby?.matchTemplate;
+    if (typeof name === "string" && name.trim() !== "" && !keys.has(name)) out.push(`${where}: lobby.matchTemplate names "${name}", but no template has that name.`);
+  };
+  model.worlds.forEach((w, i) => check(w.lobby, `bootstrap.worlds[${i}] ("${w.name}")`));
+  model.templates.forEach((t) => check(t.config.lobby, `bootstrap.templates["${t.key}"]`));
+  return out;
 }
 
 /** Problems sorted by what they're about, with the location prefix removed: per World (by index), template (by name) and link (by index), and the rest. */
@@ -283,8 +302,11 @@ export function rename(model: WorldsModel, ref: WorldRef, name: string): WorldsM
     const entry = model.templates[ref.index];
     if (!entry || entry.key === name) return model;
     const renamed = { ...entry, key: name };
-    const templates = model.templates.map((t, i) => (i === ref.index ? renamed : t));
-    return { ...model, templates, links: followLinks(model, spawnableName(entry), spawnableName(renamed), (n) => model.worlds.some((w) => w.name === n) || model.templates.some((t, i) => i !== ref.index && spawnableName(t) === n)) };
+    // Lobbies name templates by key (ADR 0068): they follow, unless another template still has the old key.
+    const follows = !model.templates.some((t, i) => i !== ref.index && t.key === entry.key);
+    const templates = model.templates.map((t, i) => (i === ref.index ? renamed : t)).map((t) => (follows ? { ...t, config: followLobby(t.config, entry.key, name) } : t));
+    const worlds = follows ? model.worlds.map((w) => followLobby(w, entry.key, name)) : model.worlds;
+    return { ...model, worlds, templates, links: followLinks(model, spawnableName(entry), spawnableName(renamed), (n) => model.worlds.some((w) => w.name === n) || model.templates.some((t, i) => i !== ref.index && spawnableName(t) === n)) };
   }
   const old = model.worlds[ref.index]?.name;
   if (old === undefined || old === name) return model;
@@ -294,6 +316,13 @@ export function rename(model: WorldsModel, ref: WorldRef, name: string): WorldsM
     // With two Worlds of the old name (an invalid draft), links keep pointing at the other.
     links: followLinks(model, old, name, (n) => model.worlds.some((w, i) => i !== ref.index && w.name === n)),
   };
+}
+
+/** `config` with its lobby's template keys `old` renamed to `key` (the same object when it names none). */
+function followLobby<T extends { lobby?: LobbyOptions }>(config: T, old: string, key: string): T {
+  const lobby = config.lobby;
+  if (!lobby || (lobby.matchTemplate !== old && lobby.clientTemplate !== old)) return config;
+  return { ...config, lobby: { ...lobby, ...(lobby.matchTemplate === old ? { matchTemplate: key } : {}), ...(lobby.clientTemplate === old ? { clientTemplate: key } : {}) } };
 }
 
 /** Links naming `old` renamed to `name`, unless another World still has the old name (`shared`). */
