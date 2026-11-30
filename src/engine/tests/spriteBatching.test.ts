@@ -21,7 +21,7 @@ import { BabylonQuadBatches } from "../render/babylon/quadBatches";
 import { nullEngine, shaderText } from "./pbrShaderSource";
 import { _registeredRenderFeatures } from "../render/renderFeatures";
 import { claimSprites } from "../render/spriteClaims";
-import { drawPlace } from "../render/sortOrder";
+import { drawPlace, sortingOrder } from "../render/sortOrder";
 
 /** A plugin's render feature spec, as its activation registered it. */
 const registeredSpec = (name: string) => _registeredRenderFeatures().find((f) => f.spec.name === name)!.spec;
@@ -322,7 +322,7 @@ describe("the sprite feature (ADR 0108, 0130)", () => {
     f.sync(world, ctx);
     const order = (r: SpriteRenderer) => [...f.drawn()].find((d) => d.component === r)?.order;
     expect(order(first)).toBe(5);
-    if (second) expect(order(second)).toBe(10005);
+    if (second) expect(order(second)).toBe(sortingOrder(layers, layers[1]!, 5));
     expect(order(unknown)).toBe(3); // an unknown layer counts as the first
     expect(warnings).toEqual(["layer|nope"]);
     expect([...f.drawn()].find((d) => d.component === sized)?.size).toEqual([2, 3]);
