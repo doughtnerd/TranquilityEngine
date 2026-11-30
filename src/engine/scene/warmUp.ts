@@ -9,6 +9,8 @@ import { Assets } from "./Assets";
 import { resolveScene } from "./resolvedScene";
 import { normalizeAssetPath } from "./assetPath";
 import { isPrefabPath } from "./scenePath";
+import { isMaterialPath } from "./material";
+import { isParticleEffectPath } from "./particles";
 export { scriptAssetRefs } from "./scriptAssetRefs";
 
 /** One mesh to warm: what a MeshRenderer with this data draws, in every pass the frame puts it in. */
@@ -51,18 +53,14 @@ export function warmSetEmpty(set: WarmContent): boolean {
   return !set.meshes.length && !set.effects.length && !set.worldUI;
 }
 
-const ASSET_FILE = /\.(prefab|material|particles)\.json$/;
+/** The files a warm set can be asked for by path (a preload list, scripts, `SceneManager.preload`): prefabs, materials and particle effects, endings in any case. */
+const isWarmableFile = (p: string): boolean => isPrefabPath(p) || isMaterialPath(p) || isParticleEffectPath(p);
 /** Prefab, material and particle effect files the loaded scripts name (`scriptAssetRefs`), set by whoever loads them. */
 let scriptRefs: readonly string[] = [];
 
 /** @internal Editor and player script loading: the prefab and material files the project's scripts name. */
 export function _setScriptAssetRefs(paths: readonly string[]): void {
   scriptRefs = [...new Set(paths.map((p) => normalizeAssetPath(p)))];
-}
-
-/** @internal Tests and the warm-up: the files the loaded scripts name. */
-export function _scriptAssetRefs(): readonly string[] {
-  return scriptRefs;
 }
 
 const has = (p: string) => Assets.has(p) || Assets.has(`asset:${p}`);
@@ -94,11 +92,11 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
     if (seen.has(p)) return;
     seen.add(p);
     if (!has(p)) return;
-    if (p.endsWith(".particles.json")) {
+    if (isParticleEffectPath(p)) {
       effects.set(p, p);
       return;
     }
-    if (p.endsWith(".material.json")) {
+    if (isMaterialPath(p)) {
       // A material on its own: what it looks like on a sphere (the layout of most built-in meshes).
       addMesh({ mesh: "builtin:sphere", material: `asset:${p}`, castShadows: true, receiveShadows: true, blended: true });
       return;
@@ -145,7 +143,7 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
   const settings = root ? resolveScene(root).raw.get(root)?.settings : undefined;
   const listed = settings && typeof settings === "object" ? (settings as { preload?: unknown }).preload : undefined;
   for (const p of [...(Array.isArray(listed) ? listed : []), ...extra, ...scriptRefs]) {
-    if (typeof p === "string" && ASSET_FILE.test(p)) walkFile(p);
+    if (typeof p === "string" && isWarmableFile(p)) walkFile(p);
   }
   return { meshes: [...meshes.values()], prefabs: [...prefabs], effects: [...effects.values()], worldUI };
 }
