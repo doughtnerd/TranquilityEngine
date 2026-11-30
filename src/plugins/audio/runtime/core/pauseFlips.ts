@@ -37,6 +37,11 @@ export class PauseFlips {
     this.flipAt[i] = at;
   }
 
+  /** Whether slot `i` has a stamped pause or resume on its way. */
+  has(i: number): boolean {
+    return this.flipTo[i] !== FLIP_NONE;
+  }
+
   /** Slot `i`'s pending change, if any, is dropped (a newer pause or resume replaces it). */
   drop(i: number): void {
     if (this.flipTo[i] === FLIP_NONE) return;

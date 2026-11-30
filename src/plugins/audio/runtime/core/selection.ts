@@ -228,6 +228,12 @@ export class Selection {
   /** 1 while World key `k` is audible (has the view); key 0 (no World) is always audible. All audible until set. */
   readonly worldAudible = new Uint8Array(256).fill(1);
   /**
+   * ADR 0548: 1 while World key `k` is gated (held, activating or paused): its voices are paused in place. A gated voice
+   * whose pause has landed (`PAUSED`) leaves the frame's work once virtual; one still on its way to the pause (a long
+   * `audioFadeMs` ramp) keeps its mixed voice until then, whatever the World's audibility.
+   */
+  readonly worldGated = new Uint8Array(256);
+  /**
    * Mixed voices after the last `run`, plus those `admit` mixed since, each weighed by its `capWeight` (1, so a count,
    * unless generator voices play: ADR 0360).
    */
@@ -280,13 +286,24 @@ export class Selection {
     if (key > 0 && key < 256) this.worldAudible[key] = audible ? 1 : 0;
   }
 
+  /** ADR 0548: World `key` is gated (held, activating, paused) or not. Key 0 can't be gated. */
+  setWorldGated(key: WorldKey, gated: boolean): void {
+    if (!(key > 0 && key < 256)) return;
+    this.worldGated[key] = gated ? 1 : 0;
+    if (gated) return;
+    // Its voices sat out the frames (their dwell didn't count): settled, they may be promoted at once as they resume.
+    const t = this.table;
+    for (let i = 0; i < t.capacity; i++) if (t.state[i] !== S_FREE && t.world[i] === key) this.dwell[i] = DWELL_FRAMES;
+  }
+
   /**
    * Slot `i`'s audibility (see the header), also stored in `table.audibility[i]`. 0 for a voice of an inaudible
    * World or a paused voice (forced virtual).
    */
   audibilityOf(i: number): number {
     const t = this.table;
-    const forced = this.worldAudible[t.world[i]!] === 0 || (t.flags[i]! & F_FORCED) !== 0;
+    const w = t.world[i]!;
+    const forced = (this.worldGated[w] === 0 && this.worldAudible[w] === 0) || (t.flags[i]! & F_FORCED) !== 0;
     const a0 = forced ? 0 : t.gain[i]! * t.fadeGain[i]! * t.autoGain[i]! * t.stemGain[i]! * this.busGain[t.bus[i]!]! * PRIORITY_WEIGHTS[t.priority[i]!]!;
     t.audibility0[i] = a0;
     // ADR 0162 C20: audibility = audibility0 × occGain (1 without occlusion, so M2's values are unchanged).
@@ -358,6 +375,7 @@ export class Selection {
     const occGain = t.occGain;
     const busGain = this.busGain;
     const worldAudible = this.worldAudible;
+    const worldGated = this.worldGated;
     const weight = PRIORITY_WEIGHTS;
     const n = t.capacity;
     const slotKey = this.slotKey;
@@ -370,8 +388,15 @@ export class Selection {
     for (let i = 0; i < n; i++) {
       const s = state[i]!;
       if (s === S_FREE) continue;
-      // `audibilityOf`, inlined (the hot loop: 4,096 voices per frame).
-      const forced = worldAudible[world[i]!] === 0 || (flags[i]! & F_FORCED) !== 0;
+      const w = world[i]!;
+      // ADR 0548: a gated World's voice, paused and virtual, leaves the frame's work (nothing to rank, score or send).
+      if (worldGated[w] !== 0 && s === S_VIRTUAL && (flags[i]! & F_PAUSED) !== 0) {
+        slotKey[i] = NO_KEY;
+        continue;
+      }
+      // `audibilityOf`, inlined (the hot loop: 4,096 voices per frame). A gated World's voice isn't forced by the World's
+      // audibility: until its pause lands (`PAUSED`) it fades out mixed, then the pause forces it virtual.
+      const forced = (worldGated[w] === 0 && worldAudible[w] === 0) || (flags[i]! & F_FORCED) !== 0;
       const a0 = forced ? 0 : gain[i]! * fadeGain[i]! * autoGain[i]! * stemGain[i]! * busGain[bus[i]!]! * weight[priority[i]!]!;
       audibility0[i] = a0;
       const a = a0 * occGain[i]!; // ADR 0162 C20
@@ -542,6 +567,8 @@ export class Selection {
   /** Rc3 (§5.6 `voiceVirtual`): why selection leaves slot `i` virtual, at audibility `a`. A forced reason wins; else the cap or silence. */
   private whyVirtual(i: number, a: number): ProfileVirtualReason {
     const t = this.table;
+    // ADR 0548: a gated World's voices are paused, not inaudible.
+    if (this.worldGated[t.world[i]!] !== 0 && (t.flags[i]! & F_PAUSED) !== 0) return "paused";
     if (this.worldAudible[t.world[i]!] === 0) return "worldInaudible";
     if ((t.flags[i]! & F_PAUSED) !== 0) return "paused";
     return a < MIN_AUDIBILITY ? "belowAudibility" : "capDemoted";

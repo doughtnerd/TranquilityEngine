@@ -251,6 +251,14 @@ debugger must not change what it observes.
   - Core imports neither.
 - **`load()` never throws.** It rejects instead, including for illegal calls (loading while activating, `hold` with
   `additive`, `hold` on a server World), so callers handle one failure path.
+- **The audio gate needs no new core command.** Gating a World writes one SET_PAUSED per live voice of the World,
+  all in that frame's one batch (the per-voice pause the core already has, with its 5 ms fade; a rebuild's replay
+  re-sends them). Selection skips a gated World's paused virtual voices, which is the record's point. A longer
+  `audioFadeMs` is a gain ramp to silence with the pause stamped where it ends. Playlist instances of a gated World
+  pause (their timers wait), so playlists don't advance. On the Babylon fallback, Worlds without a host share take a
+  World key of their own (counted down from 255) so their voices can be gated.
+- **Play-on-awake also waits while a World is paused, or while a holding load instantiates** (`holdPending`: the scene
+  is instantiated before the swap enters `held`), and starts when the World plays.
 - **Cancellation is noticed at the load's next step.** A cancelled load stops after its current wait (the scene
   file's services, its assets) and never swaps. Its promise rejects then, not at the moment of cancelling.
 
