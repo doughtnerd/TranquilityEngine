@@ -21,7 +21,7 @@ import { setTestValue } from "./playlistAudition";
 import { PlaylistHistoryScope } from "./PlaylistHistoryScope";
 import { PlaylistInspector } from "./PlaylistInspector";
 import { childPath, effectiveOutput, filePath, whereOf } from "./playlistPaths";
-import { allParameters, busNames, busPaths, editContext, editOpen, linkedBy, loadPlaylist, openBody, openDoc, openFile, openLints, openName, openPath, openPlaylist, selectedEntry, target, testValues } from "./playlistsScreen";
+import { allParameters, busNames, busPaths, editContext, editOpen, loadPlaylist, openBody, openDoc, openFile, openLinkedIn, openLints, openName, openPath, openPlaylist, selectedEntry, target, testValues } from "./playlistsScreen";
 import { SequenceInspectorPanel, SequenceParametersPanel } from "./sequence/SequencePanel";
 
 export function InspectorPanel() {
@@ -38,7 +38,7 @@ export function InspectorPanel() {
       </Panel>
     );
   }
-  const linkedIn = t.indices.length ? [] : (linkedBy.value.get(t.file) ?? []);
+  const linkedIn = openLinkedIn.value;
   const captions = project ? captionTable(project) : null; // ADR 0357 §6: the Caption field's keys
   const name = openName.value;
   const canEdit = writable() && !doc.readOnly;

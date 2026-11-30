@@ -164,3 +164,9 @@ export const linkedBy = computed(() => {
   const p = project();
   return p ? linkedByIndex(p.files, (f) => loadPlaylist(f)) : new Map<string, string[]>();
 });
+
+/** The playlist files that link the open playlist (none for an embedded one, which nothing links). */
+export const openLinkedIn = computed<readonly string[]>(() => {
+  const t = target.value;
+  return t && t.indices.length === 0 ? (linkedBy.value.get(t.file) ?? []) : [];
+});

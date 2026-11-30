@@ -1,117 +1,25 @@
-// The Mixer screen's panels (ADR 0344, 0341 "The shell"; the prototype's layout): Snapshots and Gain lanes (left),
+// The Mixer screen's panels (ADR 0344, 0341 "The shell", 0562; the prototype's layout): Snapshots and Gain lanes (left),
 // Buses (the fixed panel), the Inspector, Game parameters (test values) and Global parameters (their definitions) on the
-// right, Loudness (bottom) and History on demand. They
-// share one session over `audio.json`'s document (`mixerScreen.ts`), made here for the open project with the real
-// confirm dialog, toasts, status bar, project-wide renames and the Studio's runtime (`mixerRuntime.ts`).
-import { audioProject } from "../../shell/audioProject";
-import { effect, signal, type Signal } from "@preact/signals";
+// right, Loudness (bottom) and History on demand. They share one session over `audio.json`'s document
+// (`mixerScreen.ts`), made for the open project by `mixerSessionHost.ts`.
 import { useEffect } from "preact/hooks";
-import type { AssetDocument } from "../../../editor/assetDocuments";
-import { persisted } from "../../../editor/preferences";
-import { editProjectFiles, projectFileUsers } from "../../../editor/projectFileEdits";
-import { status } from "../../../editor/state";
-import { confirmInEditor } from "../../../editor/confirm";
 import { EmptyState } from "../../../editor/widgets/EmptyState";
 import { Panel } from "../../../editor/widgets/panel/Panel";
-import { AUDIO_PROJECT_FILE, type AudioProject } from "../../../engine/audio/project/types";
 import { Icon } from "../../components/Icon";
 import type { StudioPanel } from "../../shell/studioPanels";
-import { replayStore } from "../../shell/replay";
-import { recordedBus } from "./recordedBus";
-import { studioRouter, toasts } from "../../shell/studioServices";
 import { historyPanel } from "../placeholder";
 import { BusesPanel } from "./BusesPanel";
-import { DEFAULT_PINS } from "./boardModel";
-import { MixerInspector } from "./MixerInspector";
-import { openMixDocument } from "./mixerDocument";
-import { studioBuild } from "../../debugLink/studioLink";
-import { createRemoteMix } from "./remoteMix";
-import { auditionSnapshot, liveMixHost, readBus, readLoudness, resetLoudness, setLoudnessTarget, setRuntimeParameter } from "./mixerRuntime";
-import { createMixerSession, type MixerSession } from "./mixerScreen";
-import { busRenameEdit } from "./renameReferences";
-import { GainLanesPanel, LoudnessPanel, ParametersPanel } from "./SidePanels";
 import { GlobalParametersPanel } from "./GlobalParametersPanel";
 import { sessionParametersHost } from "./globalParametersHost";
 import { renameParameterOutside } from "./globalParametersPanels";
+import { MixerInspector } from "./MixerInspector";
+import type { MixerSession } from "./mixerScreen";
+import { mixerSession } from "./mixerSessionHost";
+import { NewGlobalParameterHost } from "./newGlobalParameter";
+import { GainLanesPanel, LoudnessPanel, ParametersPanel } from "./SidePanels";
 import { SnapshotsPanel } from "./SnapshotsPanel";
 import { TriggerDialogHost } from "./TriggerDialog";
-import { NewGlobalParameterHost } from "./newGlobalParameter";
 import "./mixer.css";
-
-/** Per user: whether the live board is open, and List or Strips. */
-const prefs = {
-  boardOpen: persisted<boolean>("myco.studio.mixer.board", false),
-  view: persisted<"list" | "strips">("myco.studio.mixer.view", "list"),
-};
-/** Per user and project (its folder, else its name): the live board's pins, which name that project's buses. */
-const pinsByProject = persisted<Record<string, string[]>>("myco.studio.mixer.pinsByProject", {});
-
-/** The pins of the project keyed `key`, as a signal that writes back to the preference (until `stop`). */
-function projectPins(key: string): { pins: Signal<string[]>; stop: () => void } {
-  const pins = signal<string[]>(pinsByProject.peek()[key] ?? [...DEFAULT_PINS]);
-  const stop = effect(() => {
-    const now = pins.value;
-    const all = pinsByProject.peek();
-    if (all[key] === now) return;
-    if (now.length === 0 && !(key in all)) return;
-    pinsByProject.value = { ...all, [key]: now };
-  });
-  return { pins, stop };
-}
-
-let cached: { doc: AssetDocument<AudioProject>; session: MixerSession; stopRoute: () => void } | null = null;
-
-/** The session for the open project's `audio.json` (one per document; a new project makes a new one). */
-function mixerSession(): MixerSession | null {
-  const project = audioProject.value;
-  const doc = openMixDocument(project);
-  if (!doc || !project) {
-    if (cached) { cached.stopRoute(); cached.session.dispose(); cached = null; }
-    return null;
-  }
-  if (cached?.doc === doc) return cached.session;
-  if (cached) { cached.stopRoute(); cached.session.dispose(); }
-  const pinned = projectPins(project.root ?? project.name);
-  const session = createMixerSession({
-    doc,
-    path: AUDIO_PROJECT_FILE,
-    confirm: (q) => confirmInEditor(q).then((r) => r.ok),
-    toast: (t) => void toasts.show(t),
-    report: (kind, text) => void (status.value = { kind, text }),
-    usersOf: (name) => projectFileUsers(project, busRenameEdit(name, `${name}\u0000`)),
-    renameOutside: (from, to) => editProjectFiles(project, busRenameEdit(from, to), `Rename bus ${from} to ${to}`),
-    live: liveMixHost,
-    remote: createRemoteMix({ build: () => studioBuild.peek(), report: (kind, text) => void (status.value = { kind, text }) }),
-    readBus,
-    recordedBus,
-    readLoudness,
-    setParameter: setRuntimeParameter,
-    auditionSnapshot,
-    setLoudnessTarget,
-    resetLoudness,
-    takeReplay: () => {
-      const store = replayStore();
-      const open = store.open.value;
-      return open ? { take: open.path, duration: open.take.duration, time: store.time.value, playing: store.playing.value } : null;
-    },
-    sessionLive: () => replayStore().playing.value,
-    openFile: (path) => studioRouter().open({ screen: "playlists", asset: path }),
-    prefs: { ...prefs, pins: pinned.pins },
-  });
-  // The route's selection (a hand-off from Playlists, "#/mixer?select=Music") picks the bus.
-  let stopRoute = pinned.stop;
-  try {
-    const stopSelect = effect(() => {
-      const r = studioRouter().route.value;
-      if (r.screen === "mixer" && r.select) session.select(r.select);
-    });
-    stopRoute = () => { stopSelect(); pinned.stop(); };
-  } catch {
-    // no router (a story)
-  }
-  cached = { doc, session, stopRoute };
-  return session;
-}
 
 function NoProject() {
   return <EmptyState compact icon={<Icon name="mixer" size={28} />} title="No project open" body="Open a project to mix its buses, returns, VCAs and snapshots." />;
