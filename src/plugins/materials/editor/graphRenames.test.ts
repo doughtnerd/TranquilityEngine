@@ -122,6 +122,27 @@ describe("following a shader graph's renames (ADR 0618)", () => {
     expect(status.value).toBeNull();
   });
 
+  it("lists the clips and timelines still animating a renamed property on a MeshRenderer, not rewriting them (ADR 0661)", async () => {
+    const track = (component: string, field: string) => ({ kind: "color", target: { nodePath: "Body", component, field }, curves: [[[0, 1]], [], [], []] });
+    put("anim/pulse.anim.json", { format: "myco.anim-source@1", name: "Pulse", duration: 1, tracks: [track("engine.MeshRenderer", "material.Tint")] });
+    put("anim/slot.anim.json", { format: "myco.anim-source@1", name: "Slot", duration: 1, tracks: [track("engine.MeshRenderer", "materials[1].Tint")] });
+    put("anim/show.timeline.json", { format: "myco.timeline@1", name: "Show", duration: 1, tracks: [track("engine.MeshRenderer", "material.Tint")] });
+    put("anim/other.anim.json", { format: "myco.anim-source@1", name: "Other", duration: 1, tracks: [track("engine.MeshRenderer", "material.Tinted"), track("game.Light", "material.Tint")] });
+    project = await openFolderProject(fs, ROOT);
+    currentProject.value = project;
+    await followGraphRename(project, GRAPH, { what: "property", from: "Tint", to: "Colour" });
+    expect(status.value?.text).toBe('Renamed property Tint to Colour in a.material.json using a.shadergraph.json. 3 animations may still animate property "Tint": animations aren\'t renamed.');
+    expect(status.value?.detail).toBe("materials/a.material.json\nanim/pulse.anim.json\nanim/show.timeline.json\nanim/slot.anim.json");
+    expect(status.value?.action?.label).toBe("Open");
+    expect(json("anim/pulse.anim.json").tracks[0].target.field).toBe("material.Tint");
+    // Keywords aren't animatable, and a sub-graph's input is no material property.
+    status.value = null;
+    await followGraphRename(project, GRAPH, { what: "keyword", from: "Tint", to: "X" });
+    expect(status.value).toBeNull();
+    await followGraphRename(project, SUB, { what: "property", from: "Tint", to: "Other" });
+    expect(status.value).toBeNull();
+  });
+
   it("changes nothing for a rename to the same name or one no file uses", async () => {
     expect(await followGraphRename(project, GRAPH, { what: "property", from: "Tint", to: "Tint" })).toEqual([]);
     expect(await followGraphRename(project, GRAPH, { what: "property", from: "Missing", to: "Found" })).toEqual([]);
