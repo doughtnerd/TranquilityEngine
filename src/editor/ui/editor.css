@@ -521,6 +521,7 @@ button.primary:hover:not(:disabled) { background: var(--accent-hover); border-co
 .code-tab.active { color: var(--text-strong); background: var(--active); box-shadow: inset 0 -2px 0 var(--accent); }
 .code-tab-dirty { color: var(--accent); font-size: var(--fs-xs); }
 .code-tab-gone { color: var(--danger); font-size: var(--fs-sm); }
+.code-tab-changed { color: var(--warning); font-size: var(--fs-sm); }
 .code-tab-close { padding: 0 4px; border: none; background: transparent; color: var(--muted); font-size: var(--fs-lg); line-height: 1; }
 .code-tab-close:hover { color: var(--text); background: var(--button-hover); }
 .code-readonly { margin-left: auto; align-self: center; padding: 0 10px; color: var(--muted); font-size: var(--fs-sm); }
@@ -565,7 +566,7 @@ button:disabled.primary { opacity: 0.5; }
 .add-component-menu .new-script-item { margin: 0; border: none; border-top: 1px solid var(--border); border-radius: 0 0 4px 4px; background: transparent; text-align: left; padding: 6px 12px; color: var(--accent); }
 .add-component-menu .new-script-item:hover:not(:disabled) { background: var(--button-hover); }
 .code-external { align-self: center; margin: 0 6px 0 auto; padding: 1px 8px; font-size: var(--fs-sm); }
-.code-readonly + .code-external { margin-left: 0; }
+.code-readonly + .code-external, .code-external + .code-external { margin-left: 0; }
 
 /* The status bar and message log. */
 .status-bar { cursor: pointer; user-select: none; }

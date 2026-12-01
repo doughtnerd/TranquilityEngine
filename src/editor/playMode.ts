@@ -17,7 +17,7 @@ import { signal } from "@preact/signals";
 import type { AssetSource, Bootstrap, Engine } from "../engine";
 import { redrawEngine, resumeEditorWorld, stepEngineWorld } from "../engine/editor";
 import { launchGame, type LaunchedGame } from "../engine/launch";
-import { applyPlayLanguage, previewLanguage, projectLanguages } from "./playLanguage";
+import { applyPlayLanguage, keepEditLanguage, previewLanguage, projectLanguages } from "./playLanguage";
 import { projectStorage } from "./projectPlace";
 import { STEP_SECONDS, createGameView, type GameView } from "./gameView";
 import { applyNetConditions, conditionsOff, createThinInput, playBootstrap, withConditions, type NetConditionValues, type NetPlayBootstrap, type NetPlayOptions, type ThinInput, type ThinInputMode } from "./netPlay";
@@ -93,6 +93,7 @@ export async function startPlay({ editor, scene, project, container, netPlay: ne
   const bootstrap = withConditions(netPlay ? netPlay.bootstrap : project.settings.bootstrap, conditions);
   const settings = bootstrap === project.settings.bootstrap ? project.settings : { ...project.settings, bootstrap };
   const editorWasRunning = editor.isRunning;
+  const restoreLanguage = keepEditLanguage(); // the preview language is Play's only (ADR 0651)
   editor.stop();
   let game: LaunchedGame | null = null;
   let runtime: Engine | null = null;
@@ -123,6 +124,7 @@ export async function startPlay({ editor, scene, project, container, netPlay: ne
     view?.dispose();
     if (!resumeEditor) return;
     resumeEditorWorld(editor.world);
+    restoreLanguage();
     if (editorWasRunning) editor.start();
   };
   try {

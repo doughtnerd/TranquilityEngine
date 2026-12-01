@@ -14,6 +14,7 @@ const MONACO_URI = "monaco-editor/base/common/uri.js";
 const { URI } = (await import(/* @vite-ignore */ MONACO_URI)) as { URI: typeof Uri };
 import {
   activeScript,
+  bufferRewrites,
   bufferText,
   changedUnderBuffer,
   closeAllScripts,
@@ -28,6 +29,7 @@ import {
   dirtyScripts,
   editBuffer,
   openScripts,
+  reloadBuffer,
   saveBuffer,
   showScript,
   unsavedWithin,
@@ -160,6 +162,22 @@ describe("unsaved text", () => {
     editBuffer("data/level.json", `{ "speed": 6 }\n`);
     expect(changedUnderBuffer("data/level.json")).toBe(false);
     expect(await saveBuffer("data/level.json", write)).toBe(true);
+  });
+
+  it("reloads from disk, dropping the unsaved text for the file's changed text (ADR 0651)", async () => {
+    openScript("data/level.json");
+    editBuffer("data/level.json", `{ "speed": 5 }\n`);
+    fs.files.set(joinPath(ROOT, "data/level.json"), `{ "speed": 7 }\n`);
+    await project.rereadFiles(["data/level.json"]);
+    expect(changedUnderBuffer("data/level.json")).toBe(true);
+    const rewrites = bufferRewrites.value;
+    expect(reloadBuffer("data/level.json")).toBe(true);
+    expect(bufferText("data/level.json")).toBe(`{ "speed": 7 }\n`);
+    expect(dirtyScripts.value.size).toBe(0);
+    expect(changedUnderBuffer("data/level.json")).toBe(false);
+    expect(bufferRewrites.value).toBe(rewrites + 1); // the model takes the disk's text
+    expect(openScripts.value).toContain("data/level.json"); // the tab stays open
+    expect(reloadBuffer("data/level.json")).toBe(false); // nothing unsaved left to drop
   });
 });
 

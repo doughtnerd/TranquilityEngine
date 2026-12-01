@@ -4,10 +4,10 @@ import { effect } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type * as Monaco from "monaco-editor";
 import { fileName } from "../projectPath";
-import { activeScript, bufferRewrites, bufferTexts, closeScript, codeFilePath, codeFiles, dirtyScripts, editBuffer, openScripts, revealAt, saveBuffer, showScript } from "../code/codeBuffers";
+import { activeScript, bufferRewrites, bufferTexts, changedUnderBuffer, closeScript, codeFilePath, codeFiles, dirtyScripts, editBuffer, openScripts, reloadBuffer, revealAt, saveBuffer, showScript } from "../code/codeBuffers";
 import { loadMonaco } from "../code/codeState";
 import { openScriptExternally, saveCodeFile } from "../codeFiles";
-import { currentProject, scriptsVersion, status } from "../state";
+import { currentProject, docVersion, scriptsVersion, status } from "../state";
 import { codeAppearance } from "../theme";
 import { isScriptPath } from "../projectPaths";
 import { confirmInEditor } from "../confirm";
@@ -17,7 +17,8 @@ import { EmptyState } from "../widgets/EmptyState";
  * The Code panel (ADR 0030): project scripts, JSON, JavaScript and TypeScript modules (such as
  * a project's Node tools, `tools/*.mjs`), Markdown and text files in tabs, edited with Monaco,
  * which loads the first time the panel shows. Ctrl/Cmd+S saves (a script, or JSON a script
- * imports, reloads scripts); a dot marks unsaved edits. Read-only projects open files read-only.
+ * imports, reloads scripts); a dot marks unsaved edits, and "changed on disk" a file another app changed underneath
+ * them, with Reload from disk (ADR 0651). Read-only projects open files read-only.
  * A view of the Code buffers (code/codeBuffers.ts, ADR 0308), which own the tabs and unsaved text.
  */
 export function CodePanel() {
@@ -26,6 +27,7 @@ export function CodePanel() {
   const active = activeScript.value;
   const dirty = dirtyScripts.value;
   scriptsVersion.value; // the tabs follow reloads (a deleted script)
+  docVersion.value; // and outside changes to text files (the "changed on disk" marker)
   if (!project) return <Panel><EmptyState compact title="No project open" /></Panel>;
   const files = codeFiles(project);
   if (tabs.length === 0) {
@@ -56,7 +58,15 @@ export function CodePanel() {
                   ●
                 </span>
               )}
-              {!files.has(path) && <span class="code-tab-gone">(deleted)</span>}
+              {!files.has(path) ? (
+                <span class="code-tab-gone">(deleted)</span>
+              ) : (
+                changedUnderBuffer(path) && (
+                  <span class="code-tab-changed" title={`${path} changed on disk (another app or git) after you started editing it.`}>
+                    changed on disk
+                  </span>
+                )
+              )}
               <button
                 class="code-tab-close"
                 aria-label={`Close ${fileName(path)}`}
@@ -70,6 +80,11 @@ export function CodePanel() {
             </div>
           ))}
           {!project.canSave && <span class="code-readonly">read-only</span>}
+          {active && files.has(active) && changedUnderBuffer(active) && (
+            <button class="code-external" title={`Replace your unsaved changes to ${active} with its text on disk. Undo in the editor brings them back.`} onClick={() => reloadFromDisk(active)}>
+              Reload from disk
+            </button>
+          )}
           {active && project.fileSystem?.openExternally && (
             <button
               class="code-external"
@@ -102,6 +117,11 @@ async function closeTab(path: string): Promise<void> {
     if (!answer.ok) return;
   }
   closeScript(path);
+}
+
+/** Reload from disk (ADR 0651): the buffer takes the file's text on disk; Undo in the editor brings the unsaved text back. */
+function reloadFromDisk(path: string): void {
+  if (reloadBuffer(path)) status.value = { kind: "info", text: `Reloaded ${fileName(path)} from disk. Undo in the editor brings your changes back.` };
 }
 
 /**

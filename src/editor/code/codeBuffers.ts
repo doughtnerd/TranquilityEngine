@@ -161,6 +161,19 @@ export function changedUnderBuffer(path: string): boolean {
   return unsaved.has(path) && bases.get(path) !== diskText(path);
 }
 
+/**
+ * Reload from disk (ADR 0651): drop the buffer's unsaved text, so it holds the file's text on disk again, and keep
+ * its tab open. The models take the disk's text as one edit (code/monaco.ts), so Undo in the editor brings the
+ * unsaved text back. False when the buffer had no unsaved text.
+ */
+export function reloadBuffer(path: string): boolean {
+  if (!unsaved.delete(path)) return false;
+  bases.delete(path);
+  updateDirty();
+  rewrites.value++;
+  return true;
+}
+
 /** The buffer's text: its unsaved text, else the file's on disk. */
 export function bufferText(path: string): string | undefined {
   return unsaved.get(path) ?? diskText(path);
