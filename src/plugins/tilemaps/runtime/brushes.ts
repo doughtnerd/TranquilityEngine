@@ -31,7 +31,8 @@ export function lineCells(ax: number, ay: number, bx: number, by: number): Cell[
 /**
  * The 4-connected region of cells with the same value as the start cell (or connected through `neighbours`, the cells
  * sharing a side with a cell on the map's grid, ADR 0437). An empty region is bounded by `bounds` (the area searched),
- * so filling empty space stops instead of running forever; at most `limit` cells are returned.
+ * so filling empty space stops instead of running forever. Null when the region has more than `limit` cells: a part of
+ * it would be a ragged patch (the search's order, not the region's shape), so a caller fills all of it or nothing.
  */
 export function floodCells(
   sx: number,
@@ -40,18 +41,19 @@ export function floodCells(
   bounds: { minX: number; minY: number; maxX: number; maxY: number },
   limit = 100_000,
   neighbours?: (x: number, y: number) => readonly (readonly [number, number])[],
-): Cell[] {
+): Cell[] | null {
   const target = valueAt(sx, sy);
   const seen = new Set<string>();
   const out: Cell[] = [];
   const stack: Cell[] = [[sx, sy]];
-  while (stack.length && out.length < limit) {
+  while (stack.length) {
     const [x, y] = stack.pop()!;
     if (x < bounds.minX || x > bounds.maxX || y < bounds.minY || y > bounds.maxY) continue;
     const k = `${x},${y}`;
     if (seen.has(k)) continue;
     seen.add(k);
     if (valueAt(x, y) !== target) continue;
+    if (out.length >= limit) return null;
     out.push([x, y]);
     if (neighbours) for (const [nx, ny] of neighbours(x, y)) stack.push([nx, ny]);
     else stack.push([x + 1, y], [x - 1, y], [x, y + 1], [x, y - 1]);

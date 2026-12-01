@@ -237,6 +237,19 @@ describe("painting a tilemap in the editor (ADR 0103)", () => {
     }
   });
 
+  it("fills an area larger than a fill's limit not at all, instead of a ragged part of it", () => {
+    const { map } = newMap();
+    map.setTile(0, 0, 3);
+    map.setTile(400, 400, 3); // the empty area between them: about 160 000 cells
+    stroke(map, "fill", [200, 200]);
+    expect([...map.tiles()]).toHaveLength(2);
+    // A smaller one fills whole: here every empty cell of the 3 × 3 tiles plus the margin.
+    map.clearTile(400, 400);
+    map.setTile(2, 2, 3);
+    stroke(map, "fill", [1, 1]);
+    expect([...map.tiles()]).toHaveLength(25);
+  });
+
   it("paints stamps, fills, erases, picks and paints terrains", () => {
     const { map } = newMap();
     brushStamp.value = { width: 2, height: 2, values: [1, 2, 2, 1] };
