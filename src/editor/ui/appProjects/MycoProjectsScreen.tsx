@@ -7,7 +7,7 @@ import { useEffect } from "preact/hooks";
 import { formatBytes } from "../../../engine/core/byteSize";
 import { launcherArt, PRODUCT_NAME, VERSION } from "../../brand";
 import { canOpenFolders } from "../../projectFs";
-import { listSamples, type SampleInfo } from "../../samples";
+import { listSamplesForScreen, type SampleInfo, type SampleListing } from "../../samples";
 import { startActions } from "../../startActions";
 import { AppProjectsLayout } from "./AppProjectsLayout";
 import { ProjectsTab } from "./ProjectsTab";
@@ -16,8 +16,8 @@ import { ProjectTabs, TabPanel } from "./ProjectTabs";
 type Tab = "projects" | "samples";
 
 const tab = signal<Tab>("projects");
-/** The samples served beside the editor, once listed (null while loading). */
-const samples = signal<SampleInfo[] | null>(null);
+/** The samples served beside the editor, once listed (null while listing; why not, when listing failed). */
+const samples = signal<SampleListing>(null);
 /** The sample being opened or copied, so its buttons say so. */
 const busy = signal<string | null>(null);
 
@@ -36,6 +36,7 @@ function SamplesTab() {
   const list = samples.value;
   const desktop = canOpenFolders();
   if (list === null) return <p class="ap-note">Looking for samples…</p>;
+  if (!Array.isArray(list)) return <p class="ap-note" role="alert">Couldn't list the samples: {list.failed}</p>;
   if (list.length === 0) return <p class="ap-note">No samples ship with this editor.</p>;
   return (
     <div class="ap-stack ap-tight">
@@ -79,11 +80,12 @@ export interface MycoProjectsScreenProps {
 
 export function MycoProjectsScreen(props: MycoProjectsScreenProps) {
   useEffect(() => {
-    if (samples.value === null) void listSamples().then((list) => (samples.value = list));
+    // A failed listing is tried again the next time the screen shows.
+    if (samples.value === null || !Array.isArray(samples.value)) void listSamplesForScreen().then((list) => (samples.value = list));
   }, []);
   const tabs = [
     { id: "projects" as const, label: "Projects" },
-    { id: "samples" as const, label: "Samples", ...(samples.value ? { badge: samples.value.length } : {}) },
+    { id: "samples" as const, label: "Samples", ...(Array.isArray(samples.value) ? { badge: samples.value.length } : {}) },
   ];
   return (
     <AppProjectsLayout app={PRODUCT_NAME} logo={launcherArt.mycoSplash} tagline="2D & 3D game engine and editor" back={props.back} footer={`${PRODUCT_NAME} ${VERSION}`} note={props.note} chrome={props.chrome}>

@@ -26,16 +26,27 @@ async function fetchOk(url: string): Promise<Response> {
   return res;
 }
 
-/** The samples served beside the editor; none if there's no list (it failed to load, or none ship). */
+/**
+ * The samples served beside the editor: none when there's no list (none ship: the editor serves no
+ * `samples/index.json`). Rejects, saying why, when the list couldn't be read (the network, a server error, a broken
+ * list), so the start screens say so rather than that none ship or that they're still looking.
+ */
 export async function listSamples(): Promise<SampleInfo[]> {
-  try {
-    const res = await fetch(new URL("samples/index.json", document.baseURI).href);
-    if (!res.ok) return [];
-    return ((await res.json()) as { samples: SampleInfo[] }).samples;
-  } catch {
-    return [];
-  }
+  const url = new URL("samples/index.json", document.baseURI).href;
+  const res = await fetch(url);
+  if (res.status === 404) return [];
+  if (!res.ok) throw new Error(`Couldn't read ${url}: HTTP ${res.status}`);
+  const list = ((await res.json()) as { samples?: unknown } | null)?.samples;
+  if (!Array.isArray(list)) throw new Error(`${url} has no list of samples`);
+  return list as SampleInfo[];
 }
+
+/** What a start screen's sample list shows: the samples, why they couldn't be listed, or null while listing. */
+export type SampleListing = SampleInfo[] | { readonly failed: string } | null;
+
+/** List the samples for a start screen, as a `SampleListing` (never rejects). */
+export const listSamplesForScreen = (): Promise<Exclude<SampleListing, null>> =>
+  listSamples().catch((err: unknown) => ({ failed: err instanceof Error ? err.message : String(err) }));
 
 /** A sample by id, or an error naming the ones there are. */
 export async function findSample(id: string): Promise<SampleInfo> {

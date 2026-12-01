@@ -5,8 +5,11 @@ import { isTauri } from "../engine/platform/FileSystem";
 import { dirtyScripts } from "./code/codeBuffers";
 import { openScene, openScenes } from "./state";
 
-/** Files with unsaved changes: open scenes (every tab, and the active one), then the Code panel's buffers. */
-function unsavedFiles(): string[] {
+/**
+ * Files with unsaved changes: open scenes (every tab, and the active one), then the Code panel's buffers. Reading it in
+ * a component tracks them. What closing asks about, and what an export says isn't in the build.
+ */
+export function unsavedFiles(): string[] {
   const all = new Set(openScenes.value);
   if (openScene.value) all.add(openScene.value);
   return [...[...all].filter((s) => s.stack.dirty).map((s) => s.path), ...dirtyScripts.value];
