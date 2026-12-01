@@ -187,6 +187,7 @@ User-facing guide: [docs/wiki/guide/animation.md](docs/wiki/guide/animation.md).
 - **Binding path:** a track's or tween's target: a node path (child names joined by "/", first match per step, "" the root) relative to the Animator's or director's node, plus a field path (a field, an optional dotted sub-path, or "material.<name>" / "materials[N].<name>" on a MeshRenderer). Owned by engine/animation/bindingPath.ts (ADR 0452).
 - **Frame clock:** a clip's time-to-frame mapping (`anim_format::frames`, TS `compile/frames.ts`; ADR 0451): frame i sits at min(i / rate, duration), so a clip whose duration isn't a whole number of frames ends on a last frame placed at its duration.
 - **Curve cache:** the reference-counted set of loaded curve assets, by content, that tween users hold (`CurveCache`, ADR 0470); a refused load is not remembered.
+- **Preview hold:** the component a window's preview shows on and the fields it wrote; released (stopped and restored) when the preview stops or the binding changes (ADR 0633).
 
 ## Tilemaps (ADR 0103)
 
