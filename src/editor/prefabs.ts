@@ -29,6 +29,7 @@ import {
   pathKey,
 } from "./document";
 import { writeSceneFile } from "./sceneFileWrite";
+import { followInSceneTab } from "./sceneTabEdits";
 import type { EditorProject } from "./projects";
 import type { OpenScene } from "./state";
 import { readOnlyMessage } from "./readOnly";
@@ -236,13 +237,20 @@ async function applyOverrides(open: OpenScene, project: EditorProject, instance:
   const overrides = (entry.overrides ?? []).filter(fits);
   if (overrides.length === 0) return { applied: 0, dropped: [] };
 
-  const prefab = new SceneDocument(Assets.json<SceneFile>(entry.prefab), entry.prefab);
-  const adapter = new ApplyToPrefab(prefab);
-  foldNodes(adapter, [{ id: instance, prefab: entry.prefab, overrides }], undefined, open.doc.path);
+  const fold = (file: SceneFile) => {
+    const prefab = new SceneDocument(file, entry.prefab);
+    const adapter = new ApplyToPrefab(prefab);
+    foldNodes(adapter, [{ id: instance, prefab: entry.prefab!, overrides }], undefined, open.doc.path);
+    return { prefab, adapter };
+  };
+  const { prefab, adapter } = fold(Assets.json<SceneFile>(entry.prefab));
   await writeSceneFile(project, entry.prefab, prefab.toJSON());
+  // The prefab open in a tab takes the same change (its unsaved edits kept), or its next save would write over it.
+  const label = `Apply to ${entry.prefab.split("/").pop()}`;
+  followInSceneTab(entry.prefab, (file) => fold(file).prefab.toJSON(), `${label} from ${open.path.split("/").pop()}`);
 
   const others = instancesOf(open.doc, entry.prefab).filter((id) => id !== instance);
-  open.stack.execute(new RevertOverrides(instance, `Apply to ${entry.prefab.split("/").pop()}`, fits, others));
+  open.stack.execute(new RevertOverrides(instance, label, fits, others));
   // Each problem is about the override whose target is where the fold stopped (the first such not yet counted).
   const dropped = new Set<OverrideEntry>();
   for (const p of adapter.problems) {
