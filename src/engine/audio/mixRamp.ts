@@ -39,10 +39,10 @@ export function rampMoves(r: Ramp, a: number, b: number): boolean {
   return r.from !== r.to && r.seconds > 0 && r.start < b && r.start + r.seconds > a;
 }
 
-/** Move `r`'s anchor from clock reading `now` to `at` (a clock swap), keeping its value and remaining length. */
+/**
+ * Move `r`'s anchor from clock reading `now` to `at` (a clock swap), keeping its value now, what is left of it and, for
+ * a ramp stamped to start later (the backend's lookahead), the wait before it starts: the whole record shifts.
+ */
 export function rebaseRamp(r: Ramp, now: number, at: number): void {
-  const remaining = r.seconds > 0 ? Math.max(0, r.start + r.seconds - now) : 0;
-  r.from = rampAt(r, now);
-  r.start = at;
-  r.seconds = remaining;
+  if (Number.isFinite(at - now)) r.start += at - now;
 }

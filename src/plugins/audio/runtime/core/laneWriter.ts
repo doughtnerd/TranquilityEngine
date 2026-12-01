@@ -150,8 +150,9 @@ export class LaneWriter {
     const full = this.full;
     this.full = false;
     const live = this.liveBuses();
-    // The monitor lane: recomputed over the tree only when a solo or monitor switch moved (or on a full send).
-    let switched = full;
+    // The monitor lane: recomputed over the tree only when a solo or monitor switch moved, or the tree itself (a bus
+    // moved, added or removed: a new settings object, which `readParents` below takes), or on a full send.
+    let switched = full || mixer.audioSettings !== this.parentsFrom;
     for (const name of live) {
       const l = mixer._lanes(name)!;
       const b = l.slot;
