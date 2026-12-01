@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Engine, Input } from "../index";
+import { Engine, GameObject, Input } from "../index";
 import { UIButton, UIInputField, UIPanel } from "../ui/components";
 import type { UIHostElement, UIHostEvent } from "../ui/host/UIHost";
 import { World } from "../core/World";
@@ -188,6 +188,27 @@ describe("pointer events (ADR 0426)", () => {
     expect(seen).toEqual(["leave one", "over@list two from one", "enter two"]);
   });
 
+  it("moves hover to the parent of a removed element: the ancestors the pointer never left get no second enter", async () => {
+    const doc = list();
+    const seen: string[] = [];
+    for (const id of ["list", "two"]) {
+      const el = doc.query(`#${id}`)!;
+      el.on("pointerenter", () => seen.push(`enter ${id}`));
+      el.on("pointerleave", () => seen.push(`leave ${id}`));
+    }
+    const p = await pointer();
+    const one = uiAs(doc.query("#one")!, UIButton);
+    const two = uiAs(doc.query("#two")!, UIButton);
+    p.hover(one);
+    step();
+    seen.length = 0;
+    GameObject.destroy(one.node); // removed under the pointer (at the end of the frame)
+    step();
+    p.hover(two);
+    step();
+    expect(seen).toEqual(["enter two"]);
+  });
+
   it("sends contextmenu with a right press, and doesn't click a button that isn't interactable", async () => {
     const doc = list();
     const seen: string[] = [];
@@ -292,5 +313,41 @@ describe("drags between UI elements (ADR 0426)", () => {
     p.dom.pointerUp(0);
     step();
     expect(seen).toEqual(["dragstart", "dragenter from -", "drop apple", "dragend"]);
+  });
+
+  it("keeps a drag going when the element under it is removed: the next one gets dragenter, the drop still lands", async () => {
+    const doc = buildUI(`<Canvas>
+  <div id="src" draggable="true" width="100" height="100" background-color="#ff0000"/>
+  <div id="bin" width="100" height="100" margin-left="50" background-color="#0000ff">
+    <div id="slot" width="100" height="50" background-color="#00ff00"/>
+  </div>
+</Canvas>`);
+    const seen: string[] = [];
+    const src = doc.query("#src")!;
+    const bin = doc.query("#bin")!;
+    const slot = uiAs(doc.query("#slot")!, UIPanel);
+    src.on("dragstart", (e) => (seen.push("dragstart"), e.dataTransfer!.setData("text", "apple")));
+    src.on("dragend", () => seen.push("dragend"));
+    bin.on("dragenter", (e) => seen.push(`dragenter ${e.element.id}`));
+    bin.on("dragover", (e) => e.preventDefault());
+    bin.on("drop", (e) => seen.push(`drop on ${e.element.id} ${e.dataTransfer!.getData("text/plain")}`));
+    const p = await pointer();
+    const from = p.pointIn(uiAs(src, UIPanel));
+    const to = p.pointIn(slot);
+    p.dom.moveTo(from.x, from.y);
+    p.dom.pointerDown(0);
+    step();
+    p.dom.moveTo(from.x + 10, from.y);
+    step(); // dragstart
+    p.dom.moveTo(to.x, to.y);
+    step(); // over the slot
+    GameObject.destroy(slot.node);
+    step(); // removed at the end of that frame
+    p.sync(); // the renderer lays out again: the slot is released
+    p.dom.moveTo(to.x, to.y + 1);
+    step(); // over the bin now
+    p.dom.pointerUp(0);
+    step();
+    expect(seen).toEqual(["dragstart", "dragenter slot", "dragenter bin", "drop on bin apple", "dragend"]);
   });
 });
