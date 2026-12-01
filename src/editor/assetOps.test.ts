@@ -10,7 +10,7 @@ import { openSceneFile } from "./project";
 import { editorSettings, joinPath, openFolderProject, useProjectAssets, type EditorProject } from "./projects";
 import { replaceScripts } from "./scriptLoader";
 import { reloadScripts } from "./session";
-import { currentProject, openScene, sceneCamera, status } from "./state";
+import { currentProject, openScene, sceneCamera, scriptsVersion, status } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder, useCoreAssetKinds } from "./testing";
 
 useCoreAssetKinds();
@@ -111,6 +111,34 @@ describe("renaming and moving", () => {
     expect(onDisk("music/background.png")).toEqual(new Uint8Array([7]));
     expect(onDisk("prefabs/background.png")).toBeUndefined();
     expect(status.value?.text).toBe("Can't move: two items would be prefabs/background.png.");
+  });
+
+  it("compares names in any letter case, as Windows and macOS folders do (ADR 0639)", async () => {
+    // Moved beside a file whose name differs only in case: refused up front, before anything moves.
+    fs.files.set(joinPath(ROOT, "music/Background.png"), new Uint8Array([7]));
+    await project.rereadFiles(["music/Background.png"]);
+    expect(await moveAssetsTo(["music/Background.png"], "images")).toBe(false);
+    expect(status.value?.text).toBe("Can't move: images/Background.png already exists.");
+    expect(onDisk("music/Background.png")).toEqual(new Uint8Array([7]));
+    expect(await renameAsset("images/PipeUp.png", "pipedown.png")).toBe(false);
+    expect(status.value?.text).toMatch(/already exists/);
+    // Two items bound for names that differ only in case.
+    expect(await moveAssetsTo(["images/background.png", "music/Background.png"], "prefabs")).toBe(false);
+    expect(status.value?.text).toBe("Can't move: two items would be prefabs/Background.png.");
+    expect(project.files).toContain("images/background.png");
+    // Changing the case of an item's own name is a rename like any other.
+    expect(await renameAsset("images/PipeUp.png", "pipeup.png")).toBe(true);
+    expect(project.files).toContain("images/pipeup.png");
+  });
+
+  it("reloads the project's code when a move that moved a script stops partway", async () => {
+    await project.writeScript("scripts/Other.ts", "export const x = 1;\n");
+    const rename = fs.rename.bind(fs);
+    fs.rename = async (from, to) => (from.includes("Other") ? Promise.reject(new Error("locked")) : rename(from, to));
+    const before = scriptsVersion.value;
+    expect(await moveAssetsTo(["scripts/Spinner.ts", "scripts/Other.ts"], "scripts/sub")).toBe(false);
+    expect(project.scripts.has("scripts/sub/Spinner.ts")).toBe(true);
+    expect(scriptsVersion.value).toBeGreaterThan(before); // the Assets panel and the code follow the script that moved
   });
 });
 
