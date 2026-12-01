@@ -4,10 +4,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { Component } from "../engine/core/Component";
 import { component, getComponentClass, listComponentIds } from "../engine/core/registry";
-import { listSystemCatalog } from "../engine/core/systems";
+import { _undefineSystem, defineSystem, listSystemCatalog } from "../engine/core/systems";
 import { _worldServiceIds } from "../engine/core/worldServices";
 import { _registeredRenderFeatures } from "../engine/render/renderFeatures";
 import type { PluginManifest } from "./manifest";
+import { createPluginSet } from "./pluginSet";
 import { RUNTIME_PLUGINS } from "./runtime";
 import { isRuntimePluginActive, runtimeActivator, type RuntimePlugin } from "./runtimeContext";
 import { Sky, skyRuntimePlugin } from "./sky/runtime";
@@ -75,6 +76,19 @@ describe("runtime plugin activation (ADR 0135)", () => {
     expect(listSystemCatalog().map((s) => s.name)).not.toContain("t.bad.System");
   });
 
+  it("a contribution whose undo throws (another plugin's point) leaves nothing else registered, and the error comes back", () => {
+    const point = { id: "t.point", register: () => () => { throw new Error("owner stuck"); } };
+    runtimeActivator.activate(plugin("t.undo", {}, (ctx) => {
+      ctx.registerComponents([Thing]);
+      ctx.registerSystems([{ name: "t.undo.System", phase: "update", run: () => {} }]);
+      ctx.contribute(point, 1);
+    }));
+    expect(() => runtimeActivator.deactivate("t.undo")).toThrow("owner stuck");
+    expect(isRuntimePluginActive("t.undo")).toBe(false);
+    expect(listSystemCatalog().map((s) => s.name)).not.toContain("t.undo.System");
+    expect(getComponentClass("test.rt.Thing")).toBeUndefined();
+  });
+
   it("disables a plugin by unregistering its Components, until it's activated", () => {
     runtimeActivator.deactivate("myco.sky");
     runtimeActivator.disable!(skyRuntimePlugin);
@@ -103,6 +117,30 @@ describe("runtime plugin activation (ADR 0135)", () => {
     expect(getComponentClass("test.rt.Reloaded")).toBeUndefined();
     runtimeActivator.disable!(plugin("t.reload", {}, (ctx) => ctx.registerComponents([After]))); // same classes: nothing changes
     expect(getComponentClass("test.rt.Reloaded")).toBeUndefined();
+  });
+
+  it("a half that fails to activate leaves its Components missing, whether or not it was off before (ADR 0647)", () => {
+    // Its system's name clashes with one already defined, so the real activation throws before it claims its
+    // Components (the stub, which registers no systems, gets through).
+    @component("test.rt.Clashing")
+    class Clashing extends Component {}
+    defineSystem({ name: "t.clash.System", phase: "update", run: () => {} });
+    try {
+      const p = plugin("t.clash", {}, (ctx) => {
+        ctx.registerSystems([{ name: "t.clash.System", phase: "update", run: () => {} }]);
+        ctx.registerComponents([Clashing]);
+      });
+      const set = createPluginSet<RuntimePlugin>({ runtime: runtimeActivator });
+      expect(getComponentClass("test.rt.Clashing")).toBe(Clashing); // its decorator registered it
+      expect(set.apply({ plugins: [{ manifest: p.manifest, runtime: p }] }).problems.map((x) => x.where)).toEqual(["runtime"]);
+      expect(getComponentClass("test.rt.Clashing")).toBeUndefined();
+      // Off, then on again (activation registers its Components back first), and failing again.
+      set.apply({ plugins: [{ manifest: p.manifest, runtime: p }], disabled: ["t.clash"] });
+      expect(set.apply({ plugins: [{ manifest: p.manifest, runtime: p }] }).problems).toHaveLength(1);
+      expect(getComponentClass("test.rt.Clashing")).toBeUndefined();
+    } finally {
+      _undefineSystem("t.clash.System");
+    }
   });
 
   it("the Sky plugin registers the Sky component and its render feature, before the lights", async () => {

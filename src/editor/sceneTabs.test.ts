@@ -11,6 +11,8 @@ import { sceneOpenMigrations } from "./contributions";
 import { createSceneTabs, tabsToClose, type SceneTabs } from "./sceneTabs";
 import { openScene, openScenes, sceneCamera, selectedKeys, status, type OpenScene } from "./state";
 import { select } from "./inspectorTarget";
+import { HierarchyView } from "./hierarchyView";
+import { setMember } from "./signalSets";
 import { DEMO_SCENE, demoAssets, demoSettings, sampleProject } from "./testing";
 import type { ConfirmOptions } from "./confirm";
 
@@ -110,6 +112,21 @@ describe("scene tabs (ADR 0026, 0027)", () => {
     await sceneTabs.open("prefabs/ground.prefab.json"); // its node sits at y = -13
     expect(orbit.focusPoint.y).toBeCloseTo(-13);
     expect(orbit.focusPoint.x).toBeCloseTo(0);
+  });
+
+  it("keeps each tab's Hierarchy rows open or closed on their own", async () => {
+    const view = new HierarchyView();
+    await sceneTabs.open(DEMO_SCENE);
+    setMember(view.collapsed, "pair", true);
+    setMember(view.expanded, "pipe", true);
+    await sceneTabs.open(PREFAB);
+    // Another scene's nodes of the same ids aren't closed or opened by the first tab's rows.
+    expect(view.collapsed.value.has("pair")).toBe(false);
+    expect(view.expanded.value.has("pipe")).toBe(false);
+    setMember(view.collapsed, "top", true);
+    await sceneTabs.open(DEMO_SCENE);
+    expect([...view.collapsed.value]).toEqual(["pair"]);
+    expect([...view.expanded.value]).toEqual(["pipe"]);
   });
 
   it("opens, switches between, closes and closes all tabs, each keeping its view", async () => {

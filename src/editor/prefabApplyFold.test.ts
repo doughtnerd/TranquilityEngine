@@ -8,7 +8,8 @@ import { FORMAT, PREFAB, expectCase, observeResolved, overrideCases, prefabFiles
 import { AddNode } from "./document";
 import { OrbitCamera } from "./OrbitCamera";
 import { applyOverridesTo } from "./prefabs";
-import { openSceneFile, writeSceneFile } from "./project";
+import { openSceneFile } from "./project";
+import { writeSceneFile } from "./sceneFileWrite";
 import { editorSettings, joinPath, openFolderProject, useProjectAssets, type EditorProject } from "./projects";
 import { currentProject, openScene, sceneCamera } from "./state";
 import { MemoryFileSystem, ROOT, demoFolder } from "./testing";

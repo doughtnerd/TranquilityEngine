@@ -7,7 +7,7 @@
 import svelteTypes from "../../../node_modules/svelte/types/index.d.ts?raw"; // not in the package's exports, so by path
 import svelteElements from "../../../node_modules/svelte/elements.d.ts?raw";
 import svelteShims from "../../../node_modules/svelte2tsx/svelte-shims-v4.d.ts?raw";
-import { decodeMappings, generatedPosition, originalPosition, type DecodedMappings } from "./sourceMaps";
+import { decodeMappings, generatedPosition, originalPosition, type DecodedMappings } from "../../projectCode/sourceMaps";
 
 /**
  * What the HTML elements of generated components accept: Svelte's HTML typings (`svelte/elements`), as

@@ -78,9 +78,19 @@ function syncModels(buffers: ReadonlyMap<string, string>): void {
   }
   for (const [path, text] of buffers) {
     const model = modelFor(path, text);
-    if (model.getValue() !== text) model.setValue(text);
+    if (model.getValue() !== text) replaceText(model, text);
   }
   syncJsonLibs(buffers);
+}
+
+/**
+ * Give `model` the text `text` as one undoable edit of its own (not `setValue`, which clears the undo history): Undo
+ * after Reload from disk (ADR 0651), a revert or a project-wide rewrite brings the text before it back.
+ */
+function replaceText(model: monaco.editor.ITextModel, text: string): void {
+  model.pushStackElement();
+  model.pushEditOperations([], [{ range: model.getFullModelRange(), text }], () => null);
+  model.pushStackElement();
 }
 
 /** JSON files the TypeScript service has, by path, with their text. */

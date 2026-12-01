@@ -1,27 +1,29 @@
 // Saving scenes (ADR 0026). Opening them is the scene tabs' (sceneTabs.ts); `openSceneFile` is
-// re-exported here for the headless tests and tools that open one scene.
-import type { SceneFile } from "./document";
-import { formatSceneJSON, originalLayout } from "./document/format";
-import type { EditorProject } from "./projects";
+// re-exported here for the headless tests and tools that open one scene. Writing the file is `sceneFileWrite.ts`.
+import { idChangesBetween } from "./document";
+import { followIdChanges } from "./instanceIdChanges";
+import { writeSceneFile } from "./sceneFileWrite";
 import { currentProject, openScene } from "./state";
 
 export { openSceneFile } from "./sceneTabs";
 
 /**
- * Write a scene or prefab file in `project`, keeping an existing file's layout (unchanged nodes
- * keep their text) and line endings (Windows checkouts often have CRLF).
+ * Write the open scene to its file in the current project. Node ids changed since the file was last saved (Change Id)
+ * are then followed into the overrides of its instances in other scenes and prefabs (ADR 0648). Returns the files that
+ * took them, a tab's as "<path> (unsaved)".
  */
-export async function writeSceneFile(project: EditorProject, path: string, file: SceneFile): Promise<void> {
-  const original = project.textOf(path);
-  const text = formatSceneJSON(file, original ? originalLayout(original.replace(/\r\n/g, "\n")) : {});
-  await project.writeText(path, original?.includes("\r\n") ? text.replace(/\n/g, "\r\n") : text);
-}
-
-/** Write the open scene to its file in the current project. */
-export async function saveOpenScene(): Promise<void> {
+export async function saveOpenScene(): Promise<string[]> {
   const scene = openScene.value, project = currentProject.value;
-  if (!scene || !project) return;
+  if (!scene || !project) return [];
+  const since = scene.stack.saved;
   const written = scene.stack.current; // edits made while the file is written stay unsaved
   await writeSceneFile(project, scene.path, scene.doc.toJSON());
   scene.stack.markSaved(written);
+  const ids = idChangesBetween(scene.stack.allStates, since, written);
+  if (ids.size === 0) return [];
+  try {
+    return await followIdChanges(project, scene.path, ids);
+  } catch (err) {
+    throw new Error(`${scene.path} was saved, but its instances elsewhere still use the old ids: ${err instanceof Error ? err.message : String(err)}`);
+  }
 }

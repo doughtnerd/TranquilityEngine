@@ -40,13 +40,19 @@ export async function compileScript(path: string, source: string, options: { sou
 
 /**
  * TypeScript `source` (a script, or a Svelte rune module before Svelte compiles it, ADR 0423) as JavaScript with the
- * engine's emit settings, an inline source map when `sourceMap`; its first syntax error, with its line, as a problem.
+ * engine's emit settings; its first syntax error, with its line, as a problem. `sourceMap`: `true` puts an inline source
+ * map in the code (the debugger), `"separate"` gives the map's `mappings` beside it (what a later step's error positions
+ * map back through, ADR 0650), `false` none.
  */
-export function transpileTS(ts: TS, path: string, source: string, sourceMap: boolean): { readonly code: string } | ScriptProblem {
+export function transpileTS(ts: TS, path: string, source: string, sourceMap: boolean | "separate"): { readonly code: string; readonly mappings?: string } | ScriptProblem {
   const out = ts.transpileModule(source, {
     fileName: path,
     reportDiagnostics: true,
-    compilerOptions: { ...compilerOptions(SCRIPT_EMIT), ...(sourceMap && { inlineSourceMap: true, inlineSources: true }) },
+    compilerOptions: {
+      ...compilerOptions(SCRIPT_EMIT),
+      ...(sourceMap === true && { inlineSourceMap: true, inlineSources: true }),
+      ...(sourceMap === "separate" && { sourceMap: true }),
+    },
   });
   const error = out.diagnostics?.find((d) => d.category === ts.DiagnosticCategory.Error);
   if (error) {
@@ -54,7 +60,9 @@ export function transpileTS(ts: TS, path: string, source: string, sourceMap: boo
     const text = ts.flattenDiagnosticMessageText(error.messageText, "\n");
     return { path, message: where ? `line ${where.line + 1}: ${text}` : text };
   }
-  return { code: out.outputText };
+  if (sourceMap !== "separate" || !out.sourceMapText) return { code: out.outputText };
+  // The emitted `//# sourceMappingURL=` comment names a file no host has: dropped.
+  return { code: out.outputText.replace(/\n?\/\/# sourceMappingURL=\S*\s*$/, "\n"), mappings: (JSON.parse(out.sourceMapText) as { mappings: string }).mappings };
 }
 
 /**

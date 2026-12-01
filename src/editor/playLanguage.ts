@@ -68,6 +68,19 @@ export async function applyPlayLanguage(stored: string | null, s: LanguageSettin
   await Locale.setLanguage(code).catch(() => undefined);
 }
 
+/**
+ * The preview language is Play's only (ADR 0356 §6, 0651): edit mode keeps the language `Locale` has when Play starts
+ * (the Editor World's start language). Call before Play starts; the function it returns, called once Play has stopped,
+ * switches `Locale` back to that language when Play left it in another (the game's Engine configured it, the preview
+ * language or the game switched it). The switch is asynchronous; a refused one leaves the language as it is.
+ */
+export function keepEditLanguage(): () => void {
+  const code = Locale.language;
+  return () => {
+    if (Locale.language !== code || Locale.pendingLanguage !== null) void Locale.setLanguage(code).catch(() => undefined);
+  };
+}
+
 /** The menu's choice: remember it, and switch the running game when playing (`playing`). */
 export function choosePlayLanguage(code: string, s: LanguageSettings, playing: boolean): Promise<void> {
   previewLanguage.value = code;

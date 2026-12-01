@@ -67,6 +67,11 @@ const tabs = signal<readonly string[]>([]);
 const active = signal<string | null>(null);
 /** Unsaved text, by path: only buffers whose text differs from the file on disk. */
 const unsaved = new Map<string, string>();
+/**
+ * The file's text on disk each unsaved buffer was edited from (undefined: no file), by path: when the disk no longer
+ * holds it, the file changed underneath the buffer (another app, git), and a save would overwrite that (ADR 0650).
+ */
+const bases = new Map<string, string | undefined>();
 const dirty = signal<ReadonlySet<string>>(new Set());
 const rewrites = signal(0);
 
@@ -104,6 +109,7 @@ export function closeScript(path: string): void {
   const rest = tabs.value.filter((p) => p !== path);
   tabs.value = rest;
   if (active.value === path) active.value = rest[Math.min(at, rest.length - 1)] ?? null;
+  bases.delete(path);
   if (unsaved.delete(path)) {
     updateDirty();
     rewrites.value++; // the model goes back to the file's text
@@ -116,6 +122,7 @@ export function closeAllScripts(): void {
   active.value = null;
   if (unsaved.size > 0) rewrites.value++;
   unsaved.clear();
+  bases.clear();
   updateDirty();
 }
 
@@ -135,9 +142,36 @@ function updateDirty(): void {
 
 /** Hold `text` as the buffer's (the view reports typing): unsaved while it differs from the file on disk. */
 export function editBuffer(path: string, text: string): void {
-  if (text === diskText(path)) unsaved.delete(path);
-  else unsaved.set(path, text);
+  const disk = diskText(path);
+  if (text === disk) {
+    unsaved.delete(path);
+    bases.delete(path);
+  } else {
+    if (!unsaved.has(path)) bases.set(path, disk);
+    unsaved.set(path, text);
+  }
   updateDirty();
+}
+
+/**
+ * Whether the file changed on disk underneath the buffer's unsaved text (ADR 0650): the disk no longer holds what the
+ * edits started from (another app or git wrote or deleted it). Saving then overwrites that change.
+ */
+export function changedUnderBuffer(path: string): boolean {
+  return unsaved.has(path) && bases.get(path) !== diskText(path);
+}
+
+/**
+ * Reload from disk (ADR 0651): drop the buffer's unsaved text, so it holds the file's text on disk again, and keep
+ * its tab open. The models take the disk's text as one edit (code/monaco.ts), so Undo in the editor brings the
+ * unsaved text back. False when the buffer had no unsaved text.
+ */
+export function reloadBuffer(path: string): boolean {
+  if (!unsaved.delete(path)) return false;
+  bases.delete(path);
+  updateDirty();
+  rewrites.value++;
+  return true;
 }
 
 /** The buffer's text: its unsaved text, else the file's on disk. */
@@ -152,13 +186,18 @@ export function unsavedWithin(paths: readonly string[]): string[] {
 
 /**
  * Write the buffer's text with `write` (the session's save), then compare again: the buffer is saved unless the user
- * typed while it was written.
+ * typed while it was written. When the file changed on disk underneath the unsaved text (`changedUnderBuffer`), it is
+ * written only if `overwrite` says yes (no `overwrite`: not written). Resolves to whether it was written.
  */
-export async function saveBuffer(path: string, write: (path: string, text: string) => Promise<void>): Promise<void> {
+export async function saveBuffer(path: string, write: (path: string, text: string) => Promise<void>, overwrite?: () => Promise<boolean>): Promise<boolean> {
   const text = bufferText(path);
-  if (text === undefined) return;
+  if (text === undefined) return false;
+  if (changedUnderBuffer(path) && !(await overwrite?.())) return false;
   await write(path, text);
+  // Typing during the write keeps the newer text unsaved, edited now from what was written.
+  if (unsaved.has(path)) bases.set(path, diskText(path));
   editBuffer(path, unsaved.get(path) ?? text);
+  return true;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -176,8 +215,13 @@ export function codeBuffersMoved(moves: readonly (readonly [string, string])[]):
   if (reveal) revealAt.value = { ...reveal, path: rename(reveal.path) };
   const moved = [...unsaved].filter(([p]) => rename(p) !== p);
   if (moved.length === 0) return;
-  for (const [p] of moved) unsaved.delete(p);
+  const movedBases = moved.map(([p]) => [rename(p), bases.get(p)] as const);
+  for (const [p] of moved) {
+    unsaved.delete(p);
+    bases.delete(p);
+  }
   for (const [p, text] of moved) unsaved.set(rename(p), text);
+  for (const [p, base] of movedBases) bases.set(p, base);
   updateDirty();
   rewrites.value++;
 }
@@ -217,6 +261,8 @@ export function codeBufferOwner(project: EditorProject, path: string): CodeBuffe
       const next = change(json);
       if (next === null) return false;
       editBuffer(path, formatJson(next));
+      // The file's owner wrote the same change to the disk first: the buffer is edited from that now.
+      if (unsaved.has(path)) bases.set(path, diskText(path));
       rewrites.value++;
       return true;
     },

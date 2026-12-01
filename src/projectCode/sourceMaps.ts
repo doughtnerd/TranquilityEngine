@@ -1,7 +1,7 @@
 // Reading a source map (version 3) back: which original position a generated one came from, and the reverse. Used to map type errors
 // in a Svelte component's generated TypeScript back to the component, and the Code panel's caret into that TypeScript
-// for hover and completion (ADR 0432, `svelteCheck.ts`). Generic: one map,
-// one source, no names.
+// for hover and completion (ADR 0432, `editor/code/svelteCheck.ts`), and a rune module's compile error in the JavaScript
+// TypeScript emitted back to its line in the module (`compileUI.ts`, ADR 0650). Generic: one map, one source, no names.
 
 /** A source map's `mappings` decoded: per generated line, its segments as [generated column, original line, original column], 0-based. */
 export type DecodedMappings = readonly (readonly (readonly [number, number, number])[])[];

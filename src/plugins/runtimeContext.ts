@@ -188,7 +188,11 @@ function activateRuntimePlugin(plugin: RuntimePlugin, plugins: PluginsView = { i
   try {
     plugin.activate(context);
   } catch (err) {
-    deactivateRuntimePlugin(name);
+    try {
+      deactivateRuntimePlugin(name);
+    } catch {
+      // The activation's own error is the one to report.
+    }
     throw err;
   }
 }
@@ -196,13 +200,22 @@ function activateRuntimePlugin(plugin: RuntimePlugin, plugins: PluginsView = { i
 /**
  * Undo everything a runtime half registered: its Components are unregistered (scenes load them as
  * missing), its systems leave the catalog, its World services are disposed where they run, and its
- * render features are left out of renderers created from now on.
+ * render features are left out of renderers created from now on. An undo that throws (another plugin's contribution
+ * point) doesn't stop the others; the first error is rethrown after.
  */
 function deactivateRuntimePlugin(name: string): void {
   const undo = active.get(name);
   if (!undo) return;
   active.delete(name);
-  for (const u of undo.reverse()) u();
+  let first: { err: unknown } | undefined;
+  for (const u of undo.reverse()) {
+    try {
+      u();
+    } catch (err) {
+      first ??= { err };
+    }
+  }
+  if (first) throw first.err;
 }
 
 /** True once any runtime half has been activated or disabled: a host has chosen the plugin set. */

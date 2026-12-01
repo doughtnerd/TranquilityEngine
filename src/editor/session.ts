@@ -61,7 +61,7 @@ const play = createPlaySession({
  * the asset browser resets. Loading another project and closing this one both start here.
  */
 async function endWorld(): Promise<void> {
-  void play.stop({ discardQueued: true });
+  await play.stop({ discardQueued: true }); // and a script reload still loading the old project's code
   await tabs.closeAll();
   session?.dispose();
   session = null;
@@ -212,8 +212,9 @@ export async function save(): Promise<void> {
     return;
   }
   try {
-    await saveOpenScene();
-    status.value = { kind: "info", text: `Saved ${scene.path}` };
+    const followed = await saveOpenScene();
+    const also = followed.length === 0 ? "" : `; its changed ids followed into ${followed.length === 1 ? followed[0] : `${followed.length} files`}`;
+    status.value = { kind: "info", text: `Saved ${scene.path}${also}` };
   } catch (err) {
     status.value = errorStatus(`Couldn't save ${scene.path}`, err);
   }

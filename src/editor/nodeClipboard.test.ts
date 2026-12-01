@@ -19,12 +19,13 @@ import { sampleProject } from "./testing";
 const sceneOf = (doc: SceneDocument) => ({ doc, stack: new CommandStack(doc) }) as unknown as OpenScene;
 
 let scene: OpenScene;
+let engine: Engine;
 
 beforeEach(async () => {
   Input.reset();
   const project = sampleProject();
   useProjectAssets(project);
-  const engine = await Engine.create({ headless: true, kind: "editor", project: editorSettings(project) });
+  engine = await Engine.create({ headless: true, kind: "editor", project: editorSettings(project) });
   sceneCamera.value = OrbitCamera.create(GameObject.create("SceneCamera", { parent: engine.world.root }));
   openSceneFile(engine, project.mainScene!);
   scene = openScene.value!;
@@ -127,6 +128,18 @@ describe("moving several nodes", () => {
     win.dispatchEvent(pointer("pointercancel", 0));
     expect(nodeDrag.value).toBeNull();
     expect(subtreeRoots(doc, ["bird-sprite", "bird"])).toEqual(["bird"]);
+
+    // The open scene changing mid-drag: the dragged keys name the first scene's nodes, so nothing moves in the other.
+    select(["ceiling"]);
+    startNodeDrag(pointer("pointerdown", middleOf("ceiling")) as unknown as PointerEvent, "ceiling");
+    win.dispatchEvent(pointer("pointermove", middleOf("bird")));
+    expect(nodeDrag.value?.problem).toBeNull();
+    openSceneFile(engine, "scenes/main.scene.json"); // the same file again: another tab's document, same ids
+    const other = openScene.value!;
+    win.dispatchEvent(pointer("pointermove", middleOf("bird")));
+    expect(nodeDrag.value?.problem).toMatch(/another scene/);
+    win.dispatchEvent(pointer("pointerup", middleOf("bird")));
+    expect(other.doc.parentOf("ceiling")).not.toBe("bird");
   });
 });
 

@@ -93,8 +93,12 @@ async function boot(): Promise<void> {
       }
     },
     // The plugin set (ADR 0144): first-party runtime halves (ADR 0135) and the third-party ones, minus what
-    // project.json turns off (ADR 0133). A plugin that fails to activate stops the game, like a broken script.
-    activatePlugins: () => activateGamePlugins(thirdParty, { disabled: settings.plugins?.disabled }),
+    // project.json turns off (ADR 0133). A plugin that fails to activate stops the game, like a broken script. The
+    // apply's notices (an optional dependency missing or out of range) go to the console, as the server logs them
+    // (ADR 0651): the page has no overlay for warnings (`player-message` is for a game that couldn't start).
+    activatePlugins: () => {
+      for (const n of activateGamePlugins(thirdParty, { disabled: settings.plugins?.disabled })) console.warn(`[myco] ${n.message}.`);
+    },
     project: settings,
     async loadScript(path: string): Promise<Bootstrap> {
       const module = moduleOf(path);

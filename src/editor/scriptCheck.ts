@@ -7,7 +7,7 @@ import { bufferTexts } from "./code/codeBuffers";
 import { openScript } from "./openScript";
 import { loadMonaco, loadedMonaco } from "./code/codeState";
 import type { ScriptDiagnostic } from "./code/monaco";
-import { packageTypes } from "../projectCode/packages";
+import { packagesKey, packageTypes } from "../projectCode/packages";
 import { isUISourcePath } from "../projectCode/uiModules";
 import { checkScriptsBeforePlay } from "./preferences";
 import { packageSourceFor } from "./projectPackages";
@@ -21,18 +21,20 @@ export type { ScriptDiagnostic };
 /** At most this many errors are listed in the dialog. */
 const MAX_LISTED = 50;
 
-/** The package declarations the TypeScript service was last given, by specifiers and project. */
+/** The package declarations the TypeScript service was last given, by project, specifiers and installed packages. */
 let packageTypesKey: string | null = null;
 
 /**
  * Give Monaco's TypeScript service the declarations of the npm packages the loaded scripts import
- * (ADR 0125), when they changed (or the last read of them failed). Monaco must be loaded.
+ * (ADR 0125), when they or the installed packages changed (or the last read of them failed). Monaco must be loaded.
  */
 export async function refreshPackageTypes(project: EditorProject): Promise<void> {
   const m = await loadMonaco();
   const specifiers = loadedPackageSpecifiers();
   const source = packageSourceFor(project);
-  const key = `${project.root ?? project.name}\n${specifiers.join("\n")}`;
+  // The installed packages are in the key (npm's lock, as the bundle's cache has them): after an npm install, a package
+  // that was untyped (not installed yet) or has new declarations is read again though the imports didn't change.
+  const key = source ? await packagesKey(specifiers, source) : `${project.root ?? project.name}\n${specifiers.join("\n")}`;
   if (key === packageTypesKey) return;
   packageTypesKey = key;
   if (!source || specifiers.length === 0) return m.setPackageTypes(new Map(), []);
