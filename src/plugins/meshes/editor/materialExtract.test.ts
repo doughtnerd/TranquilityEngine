@@ -70,5 +70,14 @@ describe("extracting a model's materials (ADR 0089)", () => {
     const glass = parseMaterial(project.assets.get("models/lamp Materials/Glass.material.json")).settings;
     expect(glass.color.a).toBeCloseTo(0.3, 2);
     expect(editor.assets.importSettings(project, "models/lamp.glb").settings.materials).toEqual(result.materials);
+    expect(result.kept).toEqual([]);
+
+    // Extracting again keeps the material assets already there (edited since), mapping them as before.
+    await project.writeText("models/lamp Materials/Metal.material.json", '{ "format": "myco.material@1", "metalness": 0.25 }');
+    await project.deleteFile("models/lamp Materials/Bulb.material.json");
+    const again = await extractModelMaterials(project, "models/lamp.glb");
+    expect(again.materials).toEqual(result.materials);
+    expect(again.kept).toEqual(["models/lamp Materials/Stone.material.json", "models/lamp Materials/Metal.material.json", "models/lamp Materials/Glass.material.json"]); // Bulb, deleted, is written again
+    expect(parseMaterial(project.assets.get("models/lamp Materials/Metal.material.json")).settings.metalness).toBe(0.25);
   });
 });

@@ -20,6 +20,7 @@ import { projectSettings } from "../projectSettingsInstance";
 import type { SettingsDraft } from "../projectSettingsModel";
 import { createAsset, createProjectFile, openAsset, openIn, refuseReadOnly, type CreateAssetOptions, type CreateFileOptions } from "../assetKindHost";
 import { readAsset, type AssetRead } from "../assetDocuments";
+import { editProjectFiles } from "../projectFileEdits";
 
 export type { AssetKind, EditorProject, SectionChange, SettingsDraft, AssetRead, CreateAssetOptions, CreateFileOptions };
 
@@ -191,6 +192,22 @@ export interface AssetsSurface {
   open(path: string): boolean;
   /** The file opened in the panel `panel` (a kind's `panel`) in the open project, or null. Tracks. */
   openIn(panel: string): string | null;
+  /**
+   * Change asset files across the project (ADR 0618), the way moves and renamed settings names are followed: each
+   * JSON file (not scenes, prefabs or project.json) whose text `edit.mentioned` accepts is parsed and handed to
+   * `edit.json` with its path, which returns the new JSON, or null for no change. Each file's owner applies it
+   * (ADR 0302): an open asset document in every state of its history (no undo step of its own), else the kind's
+   * format; unsaved text in the Code panel follows (ADR 0308). Resolves to the files changed.
+   */
+  rewrite(project: EditorProject, edit: AssetRewrite): Promise<string[]>;
+}
+
+/** A change `assets.rewrite` applies across the project's asset files (ADR 0618). */
+export interface AssetRewrite {
+  /** Only files whose text this accepts are parsed (a quick check: the change may still leave a file alone). */
+  mentioned(text: string): boolean;
+  /** The file's new JSON, or null to leave it as it is. Also called on each state of an open document's history. */
+  json(json: unknown, path: string): unknown;
 }
 
 export const assets: AssetsSurface = {
@@ -210,4 +227,5 @@ export const assets: AssetsSurface = {
   read: (project, path) => readAsset(project, path),
   open: openAsset,
   openIn,
+  rewrite: (project, edit) => editProjectFiles(project, { mentioned: (text) => edit.mentioned(text), json: (json, path) => edit.json(json, path), scene: () => null, settings: () => null }, ""),
 };
