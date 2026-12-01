@@ -133,10 +133,12 @@ class WaterDepthMaps {
         continue;
       }
       const url = ref === "" ? null : urlOf(ref);
+      // Only take back a map this service gave: a surface first seen with no file keeps whatever it has.
+      const gaveOne = t !== undefined && t.ref !== "";
       if (!t) this.tracked.set(surface, (t = { ref, url, seen: pass }));
       else Object.assign(t, { ref, url, seen: pass });
       if (url === null) {
-        setSurfaceDepthMap(surface, null);
+        if (gaveOne || ref !== "") setSurfaceDepthMap(surface, null);
         continue;
       }
       if (decoded.has(url)) {
