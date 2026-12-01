@@ -246,7 +246,14 @@ describe("resetting one action (ADR 0656)", () => {
     await fireKey;
     expect(p0().unbind("crouch", { device: "keyboard" })).toBe(true);
 
+    // What a per-action Reset would drop (ADR 0661): an override or addition (jump, fire), a removal (crouch).
+    expect(["jump", "fire", "crouch"].map((a) => p0().hasBindingChanges(a))).toEqual([true, true, true]);
+    expect(p0().hasBindingChanges()).toBe(true);
+    expect(() => p0().hasBindingChanges("nope")).toThrow(/no action "nope"/);
+
     expect(p0().resetBindings("jump")).toBe(true);
+    expect(p0().hasBindingChanges("test.inputProfiles.Actions:jump")).toBe(false);
+    expect(p0().hasBindingChanges("fire")).toBe(true);
     step();
     expect(p0().prompt("jump", "keyboard")!.label).toBe("Space");
     expect(p0().prompt("jump", "xbox")).toBeNull();
@@ -255,6 +262,7 @@ describe("resetting one action (ADR 0656)", () => {
     expect(p0().prompt("crouch", "keyboard")).toBeNull();
     expect(p0().resetBindings("test.inputProfiles.Actions:jump")).toBe(false); // nothing left to drop
     expect(p0().resetBindings("crouch")).toBe(true);
+    expect(p0().hasBindingChanges("crouch")).toBe(false);
     step();
     expect(p0().prompt("crouch", "keyboard")!.label).toBe("C");
     expect(() => p0().resetBindings("nope")).toThrow(/no action "nope"/);
