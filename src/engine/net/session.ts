@@ -102,7 +102,7 @@
  *   client's connection queued before its handshake completes wait for it.
  * - `session.drain(kind): NetMessage[]`: everything received of that kind since the last drain,
  *   in arrival order, each with its `peer`, connection `node`, `tick` (the sender's), `channel`,
- *   `data` (the body) and `reader()`. Undrained queues are capped at `MAX_QUEUED` (oldest dropped).
+ *   `data` (the body) and `reader()`. Undrained queues are capped at `MAX_QUEUED` (the oldest unreliable message dropped first, ADR 0629).
  * - `session.openPeers()`, `session.peerOf(node)`, `session.isServer`, `session.isClient`,
  *   `session.tick`, `session.tickRate`; per peer, `id`, `node`, `rtt` and `lastAckedTick` (whose
  *   setter also writes the node's `Connection`).
