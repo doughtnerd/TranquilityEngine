@@ -12,7 +12,7 @@ import { formatJson } from "../engine/core/jsonText";
 import { assetFileOwner } from "./assetDocuments";
 import { codeBufferOwner } from "./code/codeBuffers";
 import type { SceneFile } from "./document";
-import { wouldNest } from "./prefabNesting";
+import { showsPrefab } from "./prefabNesting";
 import { editSceneTab, sceneTabsByPath } from "./sceneTabEdits";
 import { writeSceneFile } from "./sceneFileWrite";
 import { PROJECT_FILE } from "./projectPaths";
@@ -63,8 +63,9 @@ function fileChanges(project: EditorProject, edit: ProjectFileEdit, scene: OpenS
         path,
         write: async () => {
           await writeSceneFile(project, path, next);
-          // Instances of a changed prefab in the open scene show its new contents, those of prefabs nesting it too.
-          if (scene) scene.sync.apply(scene.doc.nodes.filter((n) => n.prefab !== undefined && wouldNest(n.prefab, path)).map((n) => ({ kind: "rebuild", node: n.id }) as const));
+          // Instances of a changed prefab in the open scene show its new contents: those of prefabs nesting it too, and
+          // instances whose overrides add one (ADR 0656).
+          if (scene) scene.sync.apply(scene.doc.nodes.filter((n) => showsPrefab(n, path)).map((n) => ({ kind: "rebuild", node: n.id }) as const));
           return true;
         },
       });

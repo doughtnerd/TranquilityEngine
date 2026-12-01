@@ -106,4 +106,26 @@ describe("a project file edit of a prefab on disk", () => {
       engine.dispose();
     }
   });
+
+  it("refreshes instances whose overrides add an instance of it (ADR 0656)", async () => {
+    const { project, engine, tabs } = await setup();
+    await project.writeText("prefabs/holder.prefab.json", file([{ id: "holder", name: "Holder" }]));
+    await project.writeText("scenes/h.scene.json", file([{ id: "h", prefab: "prefabs/holder.prefab.json", overrides: [{ target: [], addNodes: [{ id: "added", prefab: PIPE }] }] }]));
+    try {
+      await tabs.open("scenes/h.scene.json");
+      const scene = openScene.value!;
+      expect(scene.sync.nodeFor(["h", "added", "top"])!.name).toBe("Top");
+      const rename: ProjectFileEdit = {
+        mentioned: (text) => text.includes('"Top"'),
+        scene: (f) => (f.nodes.some((n) => n.name === "Top") ? { ...f, nodes: f.nodes.map((n) => (n.name === "Top" ? { ...n, name: "Upper" } : n)) } : null),
+        settings: () => null,
+        json: () => null,
+      };
+      expect(await editProjectFiles(project, rename, "Rename")).toEqual([PIPE]);
+      expect(scene.sync.nodeFor(["h", "added", "top"])!.name).toBe("Upper");
+    } finally {
+      await tabs.closeAll();
+      engine.dispose();
+    }
+  });
 });
