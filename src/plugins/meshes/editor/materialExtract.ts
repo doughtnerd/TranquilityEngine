@@ -20,11 +20,14 @@ export interface ExtractResult {
   images: string[];
   /** What some materials lost, one line per material. */
   lost: string[];
+  /** Material assets already there from an earlier extract (in any letter case), kept as they are and mapped. */
+  kept: string[];
 }
 
 /**
  * Extract every material of the model at `modelPath` into `<folder>/<model> Materials/`, and point
- * the model's import settings at them (existing mappings are replaced). Throws for a model that
+ * the model's import settings at them (existing mappings are replaced). A material asset already at its path (an earlier
+ * extract, perhaps edited since) is kept and mapped, not written over. Throws for a model that
  * doesn't load, or when a write fails (a read-only project refuses its writes; callers refuse first,
  * `editor.project.refuseReadOnly`).
  */
@@ -45,12 +48,19 @@ export async function extractModelMaterials(project: EditorProject, modelPath: s
   }
   const images: string[] = [];
   const written = new Map<string, string>();
-  const result: ExtractResult = { materials: {}, images, lost: [] };
+  const result: ExtractResult = { materials: {}, images, lost: [], kept: [] };
   const used = new Set<string>();
   for (const slot of slots) {
     let name = safe(slot.name);
     for (let n = 2; used.has(name.toLowerCase()); n++) name = `${safe(slot.name)} ${n}`;
     used.add(name.toLowerCase());
+    const path = `${folder}/${name}.material.json`;
+    const existing = project.files.find((f) => f.toLowerCase() === path.toLowerCase());
+    if (existing) {
+      result.materials[slot.name] = `asset:${existing}`;
+      result.kept.push(existing);
+      continue;
+    }
     // Textures: kept as the project file they are, or written out once from the model's bytes.
     const pending: Promise<void>[] = [];
     const textureFor = (role: string) => (info: TextureInfo): string => {
@@ -63,19 +73,18 @@ export async function extractModelMaterials(project: EditorProject, modelPath: s
       if (done) return `asset:${done}`;
       if (!info.bytes && !/^(data|blob):/.test(src)) return "";
       const ext = (info.mimeType?.startsWith("image/") ? extensionOfMime(info.mimeType) : undefined) ?? "png";
-      const path = `${folder}/${name} ${role}.${ext}`;
-      written.set(src, path);
+      const image = `${folder}/${name} ${role}.${ext}`;
+      written.set(src, image);
       pending.push(
         (info.bytes ? Promise.resolve(info.bytes) : fetch(src).then(async (r) => new Uint8Array(await r.arrayBuffer())))
-          .then((b) => project.writeBinary(path, b))
-          .then(() => void images.push(path)),
+          .then((b) => project.writeBinary(image, b))
+          .then(() => void images.push(image)),
       );
-      return `asset:${path}`;
+      return `asset:${image}`;
     };
     const surface = slot.surface;
     const { settings: color, lost } = materialFromSurface(surface, (info, role) => textureFor(role)(info));
     await Promise.all(pending);
-    const path = `${folder}/${name}.material.json`;
     await project.writeText(path, formatMaterial(color));
     result.materials[slot.name] = `asset:${path}`;
     if (lost.length) result.lost.push(`${slot.name}: ${lost.join(", ")}`);

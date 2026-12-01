@@ -90,9 +90,10 @@ function ModelMaterialRows(props: { path: string; materials: Record<string, stri
     try {
       const result = await extractModelMaterials(project, path);
       editor.project.changed();
-      const count = Object.keys(result.materials).length;
+      const count = Object.keys(result.materials).length - result.kept.length;
       const lost = result.lost.length ? ` Not kept: ${result.lost.join("; ")}.` : "";
-      editor.messages.info(`Extracted ${count} material${count === 1 ? "" : "s"} from ${editor.assets.fileName(path)}.${lost}`);
+      const kept = result.kept.length ? ` Kept ${result.kept.length} already extracted: ${result.kept.map((f) => editor.assets.fileName(f)).join(", ")}.` : "";
+      editor.messages.info(`Extracted ${count} material${count === 1 ? "" : "s"} from ${editor.assets.fileName(path)}.${kept}${lost}`);
     } catch (err) {
       editor.messages.failed(`Couldn't extract the materials of ${editor.assets.fileName(path)}`, err);
     } finally {

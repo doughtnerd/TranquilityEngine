@@ -27,11 +27,12 @@ import {
   type FunctionSide,
 } from "./shaderGraph/graphEdit";
 import { PropertyValue } from "./ShaderPropertyValue";
+import type { GraphRename } from "./graphRenames";
 import { editor } from "../../../editor/sdk";
 
 const PROPERTY_LABELS: Record<GraphPropertyType, string> = { float: "Float", vector2: "Vector 2", vector3: "Vector 3", vector4: "Vector 4", color: "Color", texture: "Texture" };
 
-export function Blackboard(props: { sub: boolean; graph: ShaderGraph; readOnly: boolean; commit(g: ShaderGraph, drag?: boolean): void; placeNode(name: string): void }) {
+export function Blackboard(props: { sub: boolean; graph: ShaderGraph; readOnly: boolean; commit(g: ShaderGraph, drag?: boolean): void; renamed(r: GraphRename): void; placeNode(name: string): void }) {
   const { graph, readOnly, commit } = props;
   return (
     <div class="sg-blackboard" aria-label="Properties">
@@ -70,7 +71,10 @@ export function Blackboard(props: { sub: boolean; graph: ShaderGraph; readOnly: 
                 if (why) {
                   editor.messages.error(`Can't rename ${p.name}: ${why}.`);
                   (e.currentTarget as HTMLInputElement).value = p.name;
-                } else commit(shaderGraphEdits.renameProperty(graph, p.name, name));
+                } else {
+                  commit(shaderGraphEdits.renameProperty(graph, p.name, name));
+                  props.renamed({ what: "property", from: p.name, to: name });
+                }
               }}
             />
             <select aria-label={`${p.name} type`} disabled={readOnly} value={p.type} onChange={(e) => commit(setPropertyType(graph, p.name, (e.currentTarget as HTMLSelectElement).value as GraphPropertyType))}>
@@ -105,7 +109,7 @@ export function Blackboard(props: { sub: boolean; graph: ShaderGraph; readOnly: 
 }
 
 /** The graph's keywords (ADR 0106; a sub-graph's too): on/off or enum switches materials set, each compiling its own variant. */
-export function KeywordList(props: { graph: ShaderGraph; readOnly: boolean; commit(g: ShaderGraph): void }) {
+export function KeywordList(props: { graph: ShaderGraph; readOnly: boolean; commit(g: ShaderGraph): void; renamed(r: GraphRename): void }) {
   const { graph, readOnly, commit } = props;
   const keywords = graph.keywords ?? [];
   const sub = !!graph.subgraph;
@@ -133,7 +137,10 @@ export function KeywordList(props: { graph: ShaderGraph; readOnly: boolean; comm
                 if (why) {
                   editor.messages.error(`Can't rename the keyword: ${why}.`);
                   input.value = k.name;
-                } else commit(renameKeyword(graph, k.name, name));
+                } else {
+                  commit(renameKeyword(graph, k.name, name));
+                  props.renamed({ what: "keyword", from: k.name, to: name });
+                }
               }}
             />
             <select
@@ -237,7 +244,7 @@ function PortList(props: {
 }
 
 /** A sub-graph's outputs: the Sub Graph node's outputs, and its output node's ports. */
-export function SubGraphOutputs(props: { graph: ShaderGraph; readOnly: boolean; commit(g: ShaderGraph): void }) {
+export function SubGraphOutputs(props: { graph: ShaderGraph; readOnly: boolean; commit(g: ShaderGraph): void; renamed(r: GraphRename): void }) {
   const { graph, commit } = props;
   return (
     <div class="sg-side-card">
@@ -248,7 +255,10 @@ export function SubGraphOutputs(props: { graph: ShaderGraph; readOnly: boolean; 
         readOnly={props.readOnly}
         onAdd={() => commit(addSubGraphOutput(graph))}
         whyNotName={(from, to) => whyNotPortName(to, graph.subgraph!.outputs.map((o) => o.name).filter((n) => n !== from))}
-        onRename={(a, b) => commit(renameSubGraphOutput(graph, a, b))}
+        onRename={(a, b) => {
+          commit(renameSubGraphOutput(graph, a, b));
+          props.renamed({ what: "output", from: a, to: b });
+        }}
         onType={(n, t) => commit(setSubGraphOutputType(graph, n, t))}
         onRemove={(n) => commit(removeSubGraphOutput(graph, n))}
       />

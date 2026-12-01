@@ -10,6 +10,7 @@ import { addNode, addSearchedNode, disconnect, moveNodes, setGraphPreviewMesh, s
 import { HEADER, PREVIEW, nodeBox, portOffset, type NodeBox } from "./shaderGraph/nodeLayout";
 import { SHADER_GRAPH_PANEL, shaderGraphDocument } from "./shaderGraphAssets";
 import { shaderFindItems } from "./shaderGraph/graphSearch";
+import { followGraphRename, type GraphRename } from "./graphRenames";
 import { editor, type EditorProject, NO_DRAG, NO_PAN, NoteView, Minimap, SelectionBox, GraphFindBox, WireRefusal, groupFrame, px, toGraph, useGraphCanvas, useGraphFind, useGraphSearch, useGraphSelection, useGraphWiring, usePreviewCardSize, GraphPreviewCard, wirePath, type CanvasNode, type Point, Panel, EmptyState } from "../../../editor/sdk";
 import { cssType, NodeView } from "./ShaderNodeView";
 import { NodeSearch } from "./ShaderNodeSearch";
@@ -137,6 +138,9 @@ function GraphEditor(props: { project: EditorProject; path: string }) {
     if (next === doc.value.peek()) return;
     doc.edit(next, drag ? { coalesce: true } : undefined);
   };
+
+  /** A property, keyword or sub-graph output renamed: the materials and graphs naming it follow (ADR 0618). */
+  const renamed = (r: GraphRename) => void followGraphRename(project, path, r);
 
   const undo = () => doc.undo();
   const redo = () => doc.redo();
@@ -300,14 +304,15 @@ function GraphEditor(props: { project: EditorProject; path: string }) {
             graph={graph}
             readOnly={readOnly}
             commit={commit}
+            renamed={renamed}
             placeNode={(name) => {
               const made = addNode(graph, "property", [toGraph(paneCenter(), view).x - 80, toGraph(paneCenter(), view).y], { property: name });
               commit(made.graph);
               setSelection(new Set([made.id]));
             }}
           />
-          <KeywordList graph={graph} readOnly={readOnly} commit={commit} />
-          {sub && <SubGraphOutputs graph={graph} readOnly={readOnly} commit={commit} />}
+          <KeywordList graph={graph} readOnly={readOnly} commit={commit} renamed={renamed} />
+          {sub && <SubGraphOutputs graph={graph} readOnly={readOnly} commit={commit} renamed={renamed} />}
           {selectedNode?.type === "customFunction" && <FunctionEditor key={selectedNode.id} node={selectedNode} graph={graph} wgslFiles={project.files.filter((x) => x.toLowerCase().endsWith(".wgsl"))} readOnly={readOnly} commit={commit} />}
         </aside>
         <div
