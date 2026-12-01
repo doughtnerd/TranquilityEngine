@@ -1,6 +1,6 @@
 # 0657. Water reacts to what is in it: colliders press into the wake field, a baked depth map turns waves into surf, and impacts throw spray
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-01
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

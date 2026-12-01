@@ -618,7 +618,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0654](decisions/0654-a-test-scene-keeps-an-empty-set-of-its-own-occlusion-curves-and-profiler-plots-stay-small-on-long-captures.md) | A test scene keeps an empty set of its own occlusion curves, and Profiler plots stay small on long captures | Accepted |
 | [0655](decisions/0655-open-pose-ranges-run-to-the-clip-end-graph-ints-stay-in-one-word-and-caster-edges-are-worked-out-once.md) | Open pose ranges run to the clip's end, graph ints stay in one word, caster edges worked out once | Accepted |
 | [0656](decisions/0656-rebind-cancels-with-escape-or-the-gamepad-back-button-and-resets-one-action.md) | Rebinding cancels with Escape or the gamepad's back button, players reset one action, and drafts follow flipbook renames | Accepted |
-| [0657](decisions/0657-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md) | Water reacts to what is in it: moving colliders press into the wake field, a baked depth map shoals waves into surf and shore foam, splashes and wall/hull impact spray are particles, cost follows a `water` graphics tier | Proposed |
+| [0657](decisions/0657-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md) | Water reacts to what is in it: moving colliders press into the wake field, a baked depth map shoals waves into surf and shore foam, splashes and wall/hull impact spray are particles, cost follows a `water` graphics tier | Accepted |
 
 ## Working with decisions
 
