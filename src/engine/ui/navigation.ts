@@ -13,6 +13,8 @@
  *   run a script yet, so every script phase of the frame sees them.
  * - Canvases trap focus (`modal`), take it when they become active (`autoFocus`, `firstSelected`), and
  *   name the player whose actions drive them (`player`).
+ * - ADR 0653: a screen canvas nested in a screen canvas (a `UIView`'s under a game's canvas) is navigated with it, and
+ *   is inside the outer one's trap.
  * - ADR 0427: an element scrolled out of its scrolling ancestors' view is still found (by where it is), and focus it
  *   moves to is scrolled into view (`nearest`, smoothly where `scroll-behavior` says so).
  */
@@ -119,22 +121,56 @@ function focusableOn(node: GameObject | null): UIFocusableElement | null {
   return isFocusableUI(c) ? c : null;
 }
 
-/** The last layout, indexed: what navigation searches. */
+/** The canvas a canvas is nested in (the nearest above its node), or null. */
+const outerCanvas = (canvas: UICanvas): UICanvas | null => (canvas.owner.parent ? canvasAbove(canvas.owner.parent) : null);
+
+/** True when `canvas` is `outer` or nested in it (at any depth). */
+function within(canvas: UICanvas | null, outer: UICanvas): boolean {
+  for (let c = canvas; c; c = outerCanvas(c)) if (c === outer) return true;
+  return false;
+}
+
+/**
+ * The last layout, indexed: what navigation searches. ADR 0653: a screen canvas nested in a screen canvas (a `UIView`'s
+ * under a game's canvas, the control mapper's) is in the outer one's navigation space: navigation moves between their
+ * elements, and a modal canvas's trap holds the canvases nested in it.
+ */
 class Layout {
   readonly byComp = new Map<UIFocusableElement, UILaidOutElement>();
-  /** Focusable elements by canvas, in tree order (as `elements()` lists them; `zIndex` changes only the draw order). */
-  readonly candidates = new Map<UICanvas, UILaidOutElement[]>();
+  /** Focusable elements by navigation space (its outermost canvas): an outer canvas's before those nested in it, each in tree order (as `elements()` lists them; `zIndex` changes only the draw order). */
+  private readonly spaces = new Map<UICanvas, UILaidOutElement[]>();
+  /** Screen canvases' CSS pixels per UI pixel: nested canvases' boxes are compared in CSS pixels. */
+  private readonly scales = new Map<UICanvas, number>();
+  private trapped: UICanvas | null | undefined;
+  private readonly spaceCache = new Map<UICanvas, { root: UICanvas; depth: number }>();
 
   constructor(readonly source: UILayoutSource | null) {
     if (!source) return;
+    for (const c of source.canvases()) this.scales.set(c.comp, c.scale);
+    const depth = new Map<UILaidOutElement, number>();
     for (const e of source.elements()) {
       if (!isFocusableComp(e.comp)) continue;
       this.byComp.set(e.comp, e);
       if (!e.visible || !canFocus(e.comp) || clippedAway(e)) continue;
-      let list = this.candidates.get(e.canvas);
-      if (!list) this.candidates.set(e.canvas, (list = []));
+      const { root, depth: d } = this.spaceOf(e.canvas);
+      let list = this.spaces.get(root);
+      if (!list) this.spaces.set(root, (list = []));
       list.push(e);
+      depth.set(e, d);
     }
+    // Stable: tree order within each canvas, an outer canvas's elements first.
+    for (const list of this.spaces.values()) if (list.some((e) => depth.get(e))) list.sort((a, b) => depth.get(a)! - depth.get(b)!);
+  }
+
+  /** A canvas's navigation space (its outermost screen canvas, through screen canvases only; a world canvas is its own) and how deep it's nested there. */
+  private spaceOf(canvas: UICanvas): { root: UICanvas; depth: number } {
+    let space = this.spaceCache.get(canvas);
+    if (space) return space;
+    let root = canvas;
+    let depth = 0;
+    if (canvas.mode === "screen") for (let c = outerCanvas(canvas); c && c.mode === "screen"; c = outerCanvas(c), depth++) root = c;
+    this.spaceCache.set(canvas, (space = { root, depth }));
+    return space;
   }
 
   /** The active canvases, ascending sortOrder. */
@@ -153,23 +189,46 @@ class Layout {
     return !laid || laid.visible;
   }
 
-  list(canvas: UICanvas | null): UILaidOutElement[] {
-    return (canvas && this.candidates.get(canvas)) || [];
+  /** The focusable elements of a canvas and those nested in it. */
+  private inside(canvas: UICanvas): UILaidOutElement[] {
+    return (this.spaces.get(this.spaceOf(canvas).root) ?? []).filter((e) => within(e.canvas, canvas));
   }
 
-  /** The canvas's `firstSelected` if it's focusable there, else its first focusable element. */
+  /** What navigation from an element on `canvas` moves among: its space's elements, inside the trap while there's one. */
+  list(canvas: UICanvas | null): UILaidOutElement[] {
+    if (!canvas) return [];
+    const trap = this.trap();
+    const space = this.spaces.get(this.spaceOf(canvas).root) ?? [];
+    return trap && within(canvas, trap) ? space.filter((e) => within(e.canvas, trap)) : space;
+  }
+
+  /** True when focus on `canvas` is allowed: no trap, or it's inside the trap. */
+  allows(canvas: UICanvas | null): boolean {
+    const trap = this.trap();
+    return !trap || within(canvas, trap);
+  }
+
+  /** An element's drawn box in CSS pixels, so nested canvases' boxes compare. */
+  boxOf(e: UILaidOutElement): UIRect {
+    const r = shownBox(e);
+    const k = this.scales.get(e.canvas) ?? 1;
+    return k === 1 ? r : { x: r.x * k, y: r.y * k, width: r.width * k, height: r.height * k };
+  }
+
+  /** The canvas's `firstSelected` if it's focusable there, else its (or a canvas nested in it's) first focusable element. */
   initialOf(canvas: UICanvas): UIFocusableElement | null {
-    const list = this.list(canvas);
+    const list = this.inside(canvas);
     const first = focusableOn(canvas.firstSelected);
     if (first && list.some((e) => e.comp === first)) return first;
     return (list[0]?.comp as UIFocusableElement | undefined) ?? null;
   }
 
-  /** The highest-sortOrder active modal canvas that has a focusable element: focus can't leave it. */
+  /** The highest-sortOrder active modal canvas that has a focusable element (its own or a nested canvas's): focus can't leave it. */
   trap(): UICanvas | null {
+    if (this.trapped !== undefined) return this.trapped;
     let best: UICanvas | null = null;
-    for (const c of this.activeCanvases()) if (c.modal && this.list(c).length) best = c;
-    return best;
+    for (const c of this.activeCanvases()) if (c.modal && this.inside(c).length) best = c;
+    return (this.trapped = best);
   }
 }
 
@@ -181,7 +240,7 @@ class Layout {
 export function pointerFocus(layout: UILayoutSource, c: UIFocusableElement | null): { readonly focus: boolean; readonly trapped: boolean } {
   const l = new Layout(layout);
   const trap = l.trap();
-  return { focus: !!c && canFocus(c) && (!trap || l.canvasOf(c) === trap), trapped: trap !== null };
+  return { focus: !!c && canFocus(c) && l.allows(l.canvasOf(c)), trapped: trap !== null };
 }
 
 // --- The ui context ---------------------------------------------------------------------------
@@ -299,7 +358,7 @@ function run(world: World): void {
 
   // A modal canvas keeps focus.
   const trap = layout.trap();
-  if (trap && (!log.focused || layout.canvasOf(log.focused) !== trap)) log.focus(layout.initialOf(trap), "navigation");
+  if (trap && (!log.focused || !layout.allows(layout.canvasOf(log.focused)))) log.focus(layout.initialOf(trap), "navigation");
 
   // The canvas navigation acts in: the focused element's, else the trap, else the top screen canvas with a focusable element.
   const focused = log.focused;
@@ -423,7 +482,7 @@ function move(log: UIInteractions, layout: Layout, canvas: UICanvas | null, dir:
   if (from.navigation !== "auto") return;
   const origin = layout.byComp.get(from);
   if (!origin) return;
-  const best = search(origin, list, dir);
+  const best = search(origin, list, dir, (e) => layout.boxOf(e));
   if (best) log.focus(best.comp as UIFocusableElement, "navigation");
 }
 
@@ -434,17 +493,17 @@ function move(log: UIInteractions, layout: Layout, canvas: UICanvas | null, dir:
  * distance from the edge to its centre along the direction, plus a penalty for how far its centre is
  * off the origin's span across it. Lowest wins; ties go to the earlier in tree order.
  */
-function search(origin: UILaidOutElement, list: readonly UILaidOutElement[], dir: Direction): UILaidOutElement | null {
+function search(origin: UILaidOutElement, list: readonly UILaidOutElement[], dir: Direction, boxOf: (e: UILaidOutElement) => UIRect): UILaidOutElement | null {
   const horizontal = dir === "left" || dir === "right";
   const sign = dir === "right" || dir === "down" ? 1 : -1;
   // Along: the direction's axis; across: the other. Spans as [min, max].
-  // The drawn part of each box (ADR 0422: clipped by `overflow: hidden` ancestors).
+  // The drawn part of each box (ADR 0422: clipped by `overflow: hidden` ancestors), in CSS pixels (ADR 0653).
   const along = (el: UILaidOutElement): [number, number] => {
-    const e = shownBox(el);
+    const e = boxOf(el);
     return horizontal ? [e.x, e.x + e.width] : [e.y, e.y + e.height];
   };
   const across = (el: UILaidOutElement): [number, number] => {
-    const e = shownBox(el);
+    const e = boxOf(el);
     return horizontal ? [e.y, e.y + e.height] : [e.x, e.x + e.width];
   };
   const [oa0, oa1] = along(origin);

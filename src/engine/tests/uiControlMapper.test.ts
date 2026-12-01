@@ -678,5 +678,84 @@ describe("UIControlMapper (ADR 0337)", () => {
       expect(setting(m, "Stick dead zone").value).toBe("15 %");
       expect(texts(m.node)).toEqual(expect.arrayContaining(["Barrierefreiheit", "Aus"]));
     });
+
+    it("never steps a setting the wrong way when the player's value lies outside the stepper's range", async () => {
+      step();
+      // Set by a script or loaded from a saved profile: past the steppers' ends.
+      InputPlayers.get(0)!.accessibility = { sensitivity: { look: 8 }, deadzone: 0.95 };
+      const m = await mapper({ actions: "jump", showAccessibility: true, sensitivityActions: "look" });
+      const p = pointers[0];
+      p.click(setting(m, "Stick dead zone").increase!);
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.deadzone).toBe(0.95); // "+" doesn't lower it to the stepper's 90%
+      p.click(setting(m, "Stick dead zone").decrease!);
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.deadzone).toBe(0.9);
+      p.click(setting(m, "Look: Sensitivity").increase!);
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.sensitivity).toEqual({ look: 8 });
+      InputPlayers.get(0)!.accessibility = { sensitivity: { look: 0.05 } };
+      step();
+      p.click(setting(m, "Look: Sensitivity").decrease!);
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.sensitivity).toEqual({ look: 0.05 }); // "−" doesn't raise it to 0.1
+    });
+  });
+
+  it("follows a change of language in its status line, not only in what it shows next", async () => {
+    const m = await mapper();
+    tap("enter"); // Jump's keyboard cell
+    expect(m.status).toBe("Press a key… (Esc to cancel)");
+    Object.assign(m.text, { waitingKey: "Taste drücken… ({cancel} bricht ab)", canceled: "Abgebrochen.", conflict: "{control} gehört auch zu {actions}." });
+    step();
+    expect(m.status).toBe("Taste drücken… (Esc bricht ab)");
+    expect(texts(m.node)).toContain("Taste drücken… (Esc bricht ab)");
+    tap("b"); // Bomb's key
+    expect(m.status).toBe("B gehört auch zu Bomb.");
+    m.actionLabels = { bomb: "Bombe" };
+    step();
+    expect(m.status).toBe("B gehört auch zu Bombe.");
+    expect(texts(m.node)).toContain("B gehört auch zu Bombe.");
+  });
+
+  describe("focus and layout", () => {
+    it("works under a modal game canvas with buttons of its own: focus reaches and stays in its cells", async () => {
+      const ui = buildUI(`<Canvas id="Menu" modal><button id="Back"/></Canvas>`);
+      const canvas = byId(ui, "Menu", UICanvas);
+      const back = byId(ui, "Back", UIButton);
+      const m = GameObject.create("Controls", { parent: canvas.node }).addBehavior(UIControlMapper, { actions: "jump, bomb" } as never);
+      step();
+      await pointer();
+      step(3);
+      pointers[0].click(row(m, "Bomb").keyboard!.button);
+      step(2);
+      tap("escape"); // the click started a rebind
+      expect(focused(m)).toBe("Bomb/keyboard");
+      tap("arrowup");
+      expect(focused(m)).toBe("Jump/keyboard");
+      expect(back.focused).toBe(false);
+    });
+
+    it("scrolls its rows when they don't fit, so navigation brings the last row on screen and the buttons stay there", async () => {
+      const many: Record<string, ReturnType<typeof button>> = {};
+      for (let i = 0; i < 24; i++) many[`act${i}`] = button(`<Keyboard>/f${(i % 12) + 1}`);
+      defineActions("test.uiControlMapper.Many", many);
+      const canvas = byId(buildUI(`<Canvas id="Canvas"/>`), "Canvas", UICanvas);
+      const m = GameObject.create("Controls", { parent: canvas.node }).addBehavior(UIControlMapper, { actions: Object.keys(many).join(", ") } as never);
+      step();
+      const p = await pointer(600);
+      step(2);
+      expect(focused(m)).toBe("Act0/keyboard");
+      for (let i = 0; i < 23; i++) tap("arrowdown");
+      expect(focused(m)).toBe("Act23/keyboard");
+      p.sync(1);
+      // On screen (the viewport is 600 pixels tall) and hit there.
+      for (const b of [row(m, "Act23").keyboard!.button, m.saveButton!]) {
+        const r = p.core.rectOf(b)!;
+        expect(r.y).toBeGreaterThanOrEqual(0);
+        expect(r.y + r.height).toBeLessThanOrEqual(600);
+        expect(() => p.centreOf(b)).not.toThrow();
+      }
+    });
   });
 });

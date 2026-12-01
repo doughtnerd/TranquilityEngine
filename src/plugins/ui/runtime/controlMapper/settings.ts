@@ -133,9 +133,12 @@ export function changedSettings(cur: InputAccessibility, row: Pick<SettingState,
     ...(cur.repeat && { repeat: { ...cur.repeat } }),
   };
   const round = (v: number) => Math.round(v * 100) / 100;
+  // Within the stepper's range, never the wrong way: a value past an end (a script's, a saved file's) stays put on a
+  // step further out, and the step back in lands in range.
   const stepped = (kind: keyof typeof STEPPERS, value: number) => {
     const { step, min, max } = STEPPERS[kind];
-    return round(Math.max(min, Math.min(max, value + (op === "increase" ? step : -step))));
+    if (op === "increase") return value >= max ? value : round(Math.max(min, Math.min(max, value + step)));
+    return value <= min ? value : round(Math.min(max, Math.max(min, value - step)));
   };
   let memory = repeatMemory;
   switch (row.setting) {

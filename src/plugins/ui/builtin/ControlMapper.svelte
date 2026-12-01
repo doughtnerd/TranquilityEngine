@@ -55,34 +55,37 @@
       {#if model.headers.keyboard !== null}<span class="column muted">{model.headers.keyboard}</span>{/if}
       {#if model.headers.gamepad !== null}<span class="column muted">{model.headers.gamepad}</span>{/if}
     </div>
-    <div id="rows" class="list">
-      {#each model.rows as r (r.key)}
-        <div class="row">
-          <span class="name">{r.label}</span>
-          {#if r.keyboard}{@render cell(r.keyboard)}{/if}
-          {#if r.gamepad}{@render cell(r.gamepad)}{/if}
-        </div>
-      {/each}
-    </div>
-    {#if model.accessibility !== null}
-      <span id="accessibility" class="title" style:font-size={`${Math.round(look.fontSize * 1.2)}px`}>{model.accessibility}</span>
-      <div id="settings" class="list">
-        {#each model.settings as s (s.key)}
+    <!-- The rows and settings scroll when they don't fit on screen; navigation scrolls the focused one into view (ADR 0427). -->
+    <div id="body" class="body">
+      <div id="rows" class="list">
+        {#each model.rows as r (r.key)}
           <div class="row">
-            <span class="name">{s.label}</span>
-            {#if s.toggle}
-              <button id={s.toggle.id} class="toggle" interactable={String(s.toggle.interactable)} height={height}>
-                <span class:muted={!s.enabled}>{s.value}</span>
-              </button>
-            {:else if s.decrease && s.increase}
-              {@render side(s.decrease, model.decrease, s.enabled)}
-              <span class="value" class:muted={!s.enabled}>{s.value}</span>
-              {@render side(s.increase, model.increase, s.enabled)}
-            {/if}
+            <span class="name">{r.label}</span>
+            {#if r.keyboard}{@render cell(r.keyboard)}{/if}
+            {#if r.gamepad}{@render cell(r.gamepad)}{/if}
           </div>
         {/each}
       </div>
-    {/if}
+      {#if model.accessibility !== null}
+        <span id="accessibility" class="title" style:font-size={`${Math.round(look.fontSize * 1.2)}px`}>{model.accessibility}</span>
+        <div id="settings" class="list">
+          {#each model.settings as s (s.key)}
+            <div class="row">
+              <span class="name">{s.label}</span>
+              {#if s.toggle}
+                <button id={s.toggle.id} class="toggle" interactable={String(s.toggle.interactable)} height={height}>
+                  <span class:muted={!s.enabled}>{s.value}</span>
+                </button>
+              {:else if s.decrease && s.increase}
+                {@render side(s.decrease, model.decrease, s.enabled)}
+                <span class="value" class:muted={!s.enabled}>{s.value}</span>
+                {@render side(s.increase, model.increase, s.enabled)}
+              {/if}
+            </div>
+          {/each}
+        </div>
+      {/if}
+    </div>
     {#if model.status}
       <span id="status" class={model.statusWarning ? "warning" : "muted"}>{model.status}</span>
     {/if}
@@ -109,6 +112,14 @@
     border-radius: 12px;
     background-color: var(--background);
     color: var(--text);
+    max-height: 100%;
+  }
+  .body {
+    flex-direction: column;
+    gap: 10px;
+    flex-shrink: 1;
+    min-height: 0;
+    overflow-y: auto;
   }
   .title {
     font-weight: bold;

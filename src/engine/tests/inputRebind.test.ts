@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Engine, Input, InputPlayers, RebindResults, button, chordOf, defineActions, type RebindResult } from "../index";
+import { Engine, Input, InputPlayers, RebindResults, button, chordOf, defineActions, dpad, vec2, type RebindResult } from "../index";
 
 // ADR 0337: chord rebinding, driven through Input.inject and read through the player's results,
 // prompts and actions.
@@ -11,6 +11,7 @@ defineActions("test.inputRebind.Actions", {
   menu: button(chordOf("<Gamepad>/leftShoulder", "<Gamepad>/buttonNorth")),
   quicksave: button(chordOf(["<Keyboard>/control", "<Keyboard>/shift"], "<Keyboard>/s")),
   crouch: button(chordOf("<Keyboard>/control", "<Keyboard>/c")),
+  walk: vec2(dpad("<Keyboard>/i", "<Keyboard>/k", "<Keyboard>/j", "<Keyboard>/l")),
 });
 
 const DT = 1 / 60;
@@ -151,6 +152,21 @@ describe("chord rebinding (ADR 0337)", () => {
     up("b");
     expect(await plain).toMatchObject({ canceled: false, conflicts: [] }); // bomb's plain B isn't one: the chord claims B
     up("shift");
+  });
+
+  it("reports a conflict with another part of the same mapping: a composite part or a chord's modifier on a control the mapping already reads", async () => {
+    const part = p0().rebind("walk", { device: "keyboard", part: "up" });
+    down("k"); // walk's down
+    expect(await part).toMatchObject({ canceled: false, control: "<Keyboard>/k", conflicts: ["default: walk"] });
+    up("k");
+    const modifier = p0().rebind("dash", { device: "keyboard", part: "modifier0" });
+    down("b"); // dash's main key
+    expect(await modifier).toMatchObject({ canceled: false, conflicts: ["default: dash", "default: bomb"] });
+    up("b");
+    const fine = p0().rebind("walk", { device: "keyboard", part: "up" });
+    down("i");
+    expect(await fine).toMatchObject({ canceled: false, conflicts: [] });
+    up("i");
   });
 
   it("rebinds one modifier of a chord with part: modifier0, as a single press", async () => {
