@@ -582,6 +582,10 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0614](decisions/0614-save-layout-as-overwrites-a-same-named-layout-and-an-invalid-condition-drops-its-transition.md) | Save Layout As overwrites a same-named layout, and an invalid condition drops its transition | Accepted |
 | [0615](decisions/0615-worlds-have-one-lifecycle-held-activating-playing-paused-unloading.md) | Worlds have one lifecycle (`held`, `activating`, `playing`, `paused`, `unloading`, `destroyed`), separate from loading and presentation; non-stepping Worlds keep their network alive and gate their audio | Accepted |
 | [0616](decisions/0616-scene-loads-report-progress-through-readiness-and-play-records-what-the-warm-up-missed.md) | Scene loads report progress to readiness (`whenReady`), a match World loads behind the menu, and play records what the warm-up missed in `<scene>.warm.json` | Accepted |
+| [0617](decisions/0617-a-tool-link-connect-is-cancellable-and-a-stopped-link-stays-stopped.md) | A tool link's connect is cancellable (dialog close, link restart), a stop during listen stays stopped, refuse turns away duplicates, Studio multi-moves can't overwrite | Accepted |
+| [0618](decisions/0618-shader-graph-renames-follow-into-materials-and-sub-graph-users.md) | Renaming a shader graph property, keyword or sub-graph output follows into the materials and graphs naming it, through a new `editor.assets.rewrite` (`myco/editor`) over the project file loop | Accepted |
+| [0619](decisions/0619-a-failed-replacing-load-stays-failed-loads-are-timed-on-their-own-and-a-gate-holds-a-stamped-resume.md) | A failed replacing load keeps a World unready, each load's phase times go under its own scene, and a World gate holds a stamped resume | Accepted |
+| [0620](decisions/0620-particle-property-renames-follow-into-particle-system-overrides.md) | Particle property renames follow into ParticleSystem overrides (`assets.rewrite` gains `scene`/`label`); editor search folds accents (`searchText.ts`) | Accepted |
 
 ## Working with decisions
 
