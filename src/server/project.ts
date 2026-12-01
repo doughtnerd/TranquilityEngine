@@ -39,13 +39,14 @@ const target = new MemoryTarget(engine);
 
 /**
  * Load the project's scripts and its enabled third-party plugins' runtime halves (ADR 0139), minus
- * plugins marked `server: false`, and return those halves for the server to activate (registrations
+ * plugins marked `server: false` and those that need one (`notices` says which of these, ADR 0647), and return those
+ * halves for the server to activate (registrations
  * replace any with the same id, so loading again, in tests, is fine). Any problem is a `ServerError`
  * listing them: a refused plugin, a script that fails, a plugin entry that can't be bundled, or an
  * entry that exports no `activate`. A server missing a system or RPC would run the wrong game, or
  * reject every client in the handshake.
  */
-export async function loadProjectCode(project: ProjectFolder): Promise<{ loaded: readonly string[]; plugins: RuntimePlugin[] }> {
+export async function loadProjectCode(project: ProjectFolder): Promise<{ loaded: readonly string[]; plugins: RuntimePlugin[]; notices: readonly string[] }> {
   const packages = nodePackageSource(project.root, "production");
   const plan = await planPluginCode({ json: project.json, code: project.scripts, packages: packages.files, disabled: project.settings.plugins?.disabled, assets: project.files }, { editor: false, server: true });
   if (plan.problems.length > 0) throw new ServerError(`Some plugins in "${project.root}" can't load:\n${describeProblems(plan.problems.map((p) => ({ path: p.where, message: p.message })))}`);
@@ -64,7 +65,7 @@ export async function loadProjectCode(project: ProjectFolder): Promise<{ loaded:
       throw new ServerError(`The plugin ${p.manifest.name} (${p.where}) didn't load: ${(err as Error).message}`);
     }
   }
-  return { loaded, plugins };
+  return { loaded, plugins, notices: plan.notices.map((n) => `${n.message} (${n.where})`) };
 }
 
 /** A loaded script's exports (for a code bootstrap's `bootstrap` function). */

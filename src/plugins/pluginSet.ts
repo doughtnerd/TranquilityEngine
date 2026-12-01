@@ -5,7 +5,7 @@
 // which plugins are enabled, orders them by dependencies, diffs against what is active, and activates
 // or deactivates halves, under one failure policy. Plugins never see the set: they see only their
 // per-half context (ADR 0134, 0135). Host-neutral: no editor imports, so the player and the server use it.
-import { resolveEnabledPlugins } from "./enabled";
+import { resolveEnabledPlugins, serverOffMessage, serverOffPlugins } from "./enabled";
 import { pluginTitle, type PluginManifest } from "./manifest";
 import { orderPlugins } from "./order";
 import { satisfies } from "./semver";
@@ -51,7 +51,7 @@ export interface SetPlugin<R extends PluginHalf = PluginHalf, E extends PluginHa
 
 /** What kind of host applies the set. */
 export interface HostTraits {
-  /** The dedicated server: runtime halves whose manifest says `server: false` are off. */
+  /** The dedicated server: runtime halves whose manifest says `server: false`, and those of plugins that need one, are off (ADR 0647). */
   readonly server?: boolean;
   /** The editor: editor halves are active (needs an editor activator). */
   readonly editor?: boolean;
@@ -89,7 +89,10 @@ export interface ApplyResult {
   /** Plugins with at least one active half, in activation order. */
   readonly active: readonly string[];
   readonly problems: readonly PluginSetProblem[];
-  /** Optional dependencies that failed or are outside their version range, one entry per plugin and dependency. */
+  /**
+   * Optional dependencies that failed or are outside their version range, one entry per plugin and dependency; on the
+   * server, plugins left off because they need a drawing-only one (ADR 0647).
+   */
   readonly notices: readonly PluginSetNotice[];
 }
 
@@ -170,10 +173,11 @@ export function createPluginSet<R extends PluginHalf = PluginHalf, E extends Plu
     const plugins = merge(input.plugins);
     const byName = new Map(plugins.map((p) => [p.manifest.name, p]));
     const enabled = resolveEnabledPlugins(plugins.map((p) => p.manifest), input.disabled);
+    const serverOff = host.server ? serverOffPlugins(plugins.map((p) => p.manifest)) : new Map<string, string>();
 
     const wants = (p: Merged | undefined, half: Half): boolean => {
       if (!p || !p.halves[half] || !activatorOf(half) || !enabled.has(p.manifest.name)) return false;
-      if (half === "runtime") return !(host.server && p.manifest.server === false);
+      if (half === "runtime") return !serverOff.has(p.manifest.name);
       return !!host.editor;
     };
     const touches = (half: Half) => half === "editor" || !keepRuntime;
@@ -250,6 +254,9 @@ export function createPluginSet<R extends PluginHalf = PluginHalf, E extends Plu
             failed.add(name);
             report(name, half, `${name} failed to activate: ${messageOf(err)}`);
             restart = fail(name, half);
+            // Its Components (registered by their decorators, or again because it was off) go missing, as an off
+            // plugin's do. A stub that throws too says nothing new.
+            if (half === "runtime") disableRuntime(p, () => {});
             if (restart) break passes;
           }
         }
@@ -257,7 +264,10 @@ export function createPluginSet<R extends PluginHalf = PluginHalf, E extends Plu
     }
 
     // 4. Optional dependencies a plugin runs without although they are on: one that failed, or one outside its version range.
+    // On the server, plugins off only because they need a drawing-only one (ADR 0647).
     for (const p of on) {
+      const cause = serverOff.get(p.manifest.name);
+      if (cause !== undefined && cause !== p.manifest.name && p.halves.runtime) notice(p.manifest.name, serverOffMessage(p.manifest.name, cause));
       if (!active.has(p.manifest.name)) continue;
       for (const [dep, range] of Object.entries(p.manifest.optionalDependencies ?? {})) {
         const d = byName.get(dep);

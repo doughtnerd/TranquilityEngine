@@ -73,8 +73,9 @@ export interface RunningServer {
 export async function startServer(options: ServerOptions): Promise<RunningServer> {
   const log = options.log ?? ((line: string) => console.log(line));
   const project = await readServerProject(options.projectDir);
-  const { loaded, plugins: thirdParty } = await loadProjectCode(project); // scripts and third-party runtime halves (ADR 0139)
+  const { loaded, plugins: thirdParty, notices } = await loadProjectCode(project); // scripts and third-party runtime halves (ADR 0139)
   log(`[server] Project "${project.settings.name ?? project.root}" (${project.root}): ${loaded.length} script${loaded.length === 1 ? "" : "s"} loaded.`);
+  for (const notice of notices) log(`[server] ${notice}.`); // plugins left out because they need a drawing-only one (ADR 0647)
 
   const plan = await serverBootstrap(project);
   let game: LaunchedGame;
@@ -85,7 +86,10 @@ export async function startServer(options: ServerOptions): Promise<RunningServer
       // The plugin set (ADR 0144): first-party runtime halves (ADR 0135) and the third-party ones (ADR 0139),
       // minus drawing-only (`server: false`) and the project's disabled ones (ADR 0133). A plugin that fails
       // to activate stops the server, like a broken script.
-      activatePlugins: () => activateGamePlugins(thirdParty, { disabled: project.settings.plugins?.disabled, server: true }),
+      // Its notices (an optional dependency it runs without, a plugin left off with a drawing-only one) are logged.
+      activatePlugins: () => {
+        for (const n of activateGamePlugins(thirdParty, { disabled: project.settings.plugins?.disabled, server: true })) log(`[server] ${n.message}.`);
+      },
       project: project.settings,
       bootstrap: plan.bootstrap,
       // A dedicated server runs a project folder, not a build: it has no main scene, so empty server Worlds stay

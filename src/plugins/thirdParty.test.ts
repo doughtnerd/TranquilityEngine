@@ -399,4 +399,24 @@ describe("the dedicated server", () => {
     const build = await planPluginCode({ json, code }, { editor: false });
     expect(build.runtime.map((p) => p.manifest.name)).toEqual(["acme.spinner"]);
   });
+
+  it("leaves out, with a notice, plugins that need a server: false one, first- or third-party (ADR 0647)", async () => {
+    const { json, code } = projectOf([
+      manifest({ name: "acme.draw", server: false }),
+      manifest({ name: "acme.trail", dependencies: { "acme.draw": "^1.0.0" } }),
+      manifest({ name: "acme.clouds", dependencies: { "myco.sky": "^1.0.0" } }),
+      manifest({ name: "acme.sim", optionalDependencies: { "acme.draw": "^1.0.0" } }),
+    ]);
+    const server = await planPluginCode({ json, code }, { editor: false, server: true });
+    expect(server.problems).toEqual([]);
+    expect(server.runtime.map((p) => p.manifest.name)).toEqual(["acme.sim"]);
+    expect([...server.code.keys()]).toEqual(["plugins/acme.sim/runtime/index.ts"]);
+    expect(server.notices).toEqual([
+      { plugin: "acme.clouds", where: "plugins/acme.clouds/plugin.json", message: "acme.clouds doesn't run on the dedicated server: it needs myco.sky, which is drawing-only (server: false)" },
+      { plugin: "acme.trail", where: "plugins/acme.trail/plugin.json", message: "acme.trail doesn't run on the dedicated server: it needs acme.draw, which is drawing-only (server: false)" },
+    ]);
+    const build = await planPluginCode({ json, code }, { editor: false });
+    expect(build.runtime).toHaveLength(4);
+    expect(build.notices).toEqual([]);
+  });
 });

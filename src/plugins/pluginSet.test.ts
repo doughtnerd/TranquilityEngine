@@ -136,10 +136,25 @@ describe("the plugin set", () => {
     expect(log).toEqual(["off draw", "+runtime sim"]);
   });
 
-  it("a plugin needing a server: false plugin still activates on the server (the dependency is only off there)", () => {
-    const { set } = setUp();
-    const result = set.apply({ plugins: [plugin("draw", [], { halves: ["runtime"], extra: { server: false } }), plugin("acme.x", ["draw"], { halves: ["runtime"] })], host: { server: true } });
-    expect(result).toEqual({ active: ["acme.x"], problems: [], notices: [] });
+  it("on the server, a plugin needing a server: false plugin is off with it, directly or not, and says so (ADR 0647)", () => {
+    const { log, set } = setUp();
+    const plugins = [
+      plugin("draw", [], { halves: ["runtime"], extra: { server: false } }),
+      plugin("acme.x", ["draw"], { halves: ["runtime"] }),
+      plugin("acme.y", ["acme.x"], { halves: ["runtime"] }),
+      plugin("acme.z", [], { halves: ["runtime"], extra: { optionalDependencies: { draw: "1.0.0" } } }),
+    ];
+    const result = set.apply({ plugins, host: { server: true } });
+    expect(result.active).toEqual(["acme.z"]); // an optional dependency never takes a plugin off
+    expect(result.problems).toEqual([]);
+    expect(result.notices).toEqual([
+      { plugin: "acme.x", message: "acme.x doesn't run on the dedicated server: it needs draw, which is drawing-only (server: false)" },
+      { plugin: "acme.y", message: "acme.y doesn't run on the dedicated server: it needs draw, which is drawing-only (server: false)" },
+    ]);
+    expect(log).toEqual(["off draw", "off acme.x", "off acme.y", "+runtime acme.z"]); // their Components unclaimed
+    // Elsewhere they all run, without a notice.
+    const player = setUp().set.apply({ plugins });
+    expect(player).toEqual({ active: ["draw", "acme.x", "acme.y", "acme.z"], problems: [], notices: [] });
   });
 
   it("rolls back both halves of a plugin that throws and skips its dependents, without throwing", () => {
@@ -159,11 +174,18 @@ describe("the plugin set", () => {
     expect(log).toContain("off c"); // the skipped ones' Components are unclaimed
   });
 
-  it("a runtime half that throws skips the plugin's editor half", () => {
+  it("a runtime half that throws skips the plugin's editor half and runs as off, so its Components go missing", () => {
     const { log, set } = setUp({ runtime: ["a"] });
     const result = set.apply({ plugins: [plugin("a")], host: editorHost });
     expect(result.problems).toEqual([{ plugin: "a", where: "runtime", message: "a failed to activate: runtime boom" }]);
-    expect(log).toEqual([]);
+    expect(log).toEqual(["off a"]);
+  });
+
+  it("a stub that throws after a failed activation adds no second problem", () => {
+    const log: string[] = [];
+    const runtime = { ...fakeActivator("runtime", log, { throws: new Set(["a"]) }), disable: () => { throw new Error("stub boom"); } };
+    const result = createPluginSet({ runtime }).apply({ plugins: [plugin("a")] });
+    expect(result.problems).toEqual([{ plugin: "a", where: "runtime", message: "a failed to activate: runtime boom" }]);
   });
 
   it("never throws: cycles and throwing deactivations come back as problems", () => {
