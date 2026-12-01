@@ -10,7 +10,8 @@
 //   the blip's sfxr attack–sustain–punch–decay, linear, in sfxr's own ticks; a silence's flat zero.
 // - `previewBase` and `peaksFromBase` turn the samples into the kit's waveform peaks; `generatorSoundSeconds` is how
 //   long a finite generator sounds (a sequence clip's default length).
-import { generatorParamIndex, generatorSpec } from "../../../../engine/audio/generators/catalogue";
+import { generatorParamIndex, generatorSpec, generatorWireValues } from "../../../../engine/audio/generators/catalogue";
+import { generatorSeconds } from "../../../../engine/audio/generators/duration";
 import { renderGenerator } from "../../../../engine/audio/generators/generatorRender";
 import { mulberry32 } from "../../../../engine/core/random";
 import type { GeneratorBody, GeneratorKind } from "../../../../engine/audio/generators/types";
@@ -53,26 +54,18 @@ function valueIn(kind: GeneratorKind, values: readonly number[], name: string): 
   return i >= 0 ? (values[i] ?? generatorSpec(kind).params[i]!.default) : 0;
 }
 
-/** `body`'s parameter `name` as stored, or its default. */
-function stored(body: GeneratorBody, name: string): number {
-  const v = body.params[name];
-  if (typeof v === "number" && Number.isFinite(v)) return v;
-  return generatorSpec(body.kind).params.find((p) => p.name === name)?.default ?? 0;
-}
-
-/** sfxr's stage ticks for an envelope parameter (`floor(p² × 100,000)`, as the kernel counts them). */
+/** sfxr's stage ticks for an envelope parameter (`floor(p² × 100,000)`, as the kernel counts them), for the overlay. */
 const sfxrTicks = (p: number): number => Math.floor(Math.fround(Math.fround(p * p) * 100_000));
 
-/** How long a finite generator sounds, seconds: to the end of its release, its sfxr envelope, or its `length`. */
+/** How the preview pads an oscillator's or synth's release: to −60 dB, where its picture ends. */
+const PREVIEW_TAIL = { releaseScale: RELEASE_TO_END, margin: 0 } as const;
+
+/**
+ * How long a finite generator sounds, seconds: to the end of its release (−60 dB), its sfxr envelope, or its `length`
+ * (the one duration model, `generators/duration.ts`, over the stored patch).
+ */
 export function generatorSoundSeconds(body: GeneratorBody): number {
-  switch (body.kind) {
-    case "silence":
-      return stored(body, "length");
-    case "blip":
-      return (sfxrTicks(stored(body, "attack")) + sfxrTicks(stored(body, "sustain")) + sfxrTicks(stored(body, "decay"))) / SFXR_RATE;
-    default:
-      return stored(body, "length") + (RELEASE_TO_END * stored(body, "release")) / 1000;
-  }
+  return generatorSeconds(body.kind, generatorWireValues(body.kind, body.params), PREVIEW_TAIL);
 }
 
 /** Points of a piecewise-linear envelope up to `seconds` (the last point at `seconds`). */

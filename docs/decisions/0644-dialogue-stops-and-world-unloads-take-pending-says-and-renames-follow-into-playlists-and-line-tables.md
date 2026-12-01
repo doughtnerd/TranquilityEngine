@@ -45,6 +45,11 @@ runtimes found four bugs:
 - **One link rule.** `addDialogModel.ts`'s `whyNotLink(target, path, load)` is the Add dialog's rule;
   `linkablePlaylists(files, target, load)` filters by it for the Switch transition pickers (`EditorPanel`).
 
+- **The preview reads the one duration model.** `previewRender.ts`'s `generatorSoundSeconds` (a generator clip's
+  default length) now calls `generatorSeconds` (ADR 0598) with a −60 dB release tail instead of its own copy of the
+  sfxr maths; a blip gains the kernel's tick per stage (about 68 µs) and stored values are clamped as a trigger
+  clamps them. The overlay still counts sfxr ticks to draw the envelope's corners.
+
 ## Alternatives considered
 
 - **A dialogue system per World** (as ADR 0355 §4 words it) — the right end state, but channels, `maxVoices` and the
