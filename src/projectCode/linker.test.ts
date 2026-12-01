@@ -103,6 +103,40 @@ describe("linking into both targets", () => {
   });
 });
 
+describe("JSON imports with import attributes", () => {
+  // `with { type: "json" }` is how standard JavaScript imports JSON, and the Code panel's checker accepts it; the linker
+  // emits a JSON file as a JavaScript module, which a host refuses to load under that attribute, so it drops it.
+  const code = new Map([
+    ["scripts/stat.ts", `import levels from "../data/levels.json" with { type: "json" };\nexport { default as again } from "../data/levels.json" assert { type: "json" };\nexport const count = levels.length;\n`],
+    ["scripts/dyn.ts", `export const load = () => import("../data/levels.json", { with: { type: "json" } }).then((m) => m.default.length);\n`],
+  ]);
+
+  it("load in the memory target and write no attribute into the build", async () => {
+    const { memory, build, target } = await both({ code, json: JSON_FILES });
+    for (const linked of [memory, build]) {
+      expect(linked.problems).toEqual([]);
+      expect(linked.loaded).toEqual(["scripts/dyn.ts", "scripts/stat.ts"]);
+    }
+    const stat = await target.scriptModule("scripts/stat.ts");
+    expect(stat.count).toBe(3);
+    expect(stat.again).toEqual([1, 2, 3]);
+    expect(await ((await target.scriptModule("scripts/dyn.ts")).load as () => Promise<number>)()).toBe(3);
+    const written = build.output.get("code/scripts/stat.js")!;
+    expect(written).toContain('from "../data/levels.json.js";');
+    expect(written).not.toMatch(/with \{|assert \{/);
+    expect(build.output.get("code/scripts/dyn.js")).toContain('import("../data/levels.json.js")');
+  });
+
+  it("keep their attributes on imports that aren't the project's JSON", () => {
+    const src = `import a from "./a.json" with { type: "json" };\nimport b from "data:x" with { type: "json" };\n`;
+    const sites = [
+      { specifier: "./a.json", start: src.indexOf("./a.json"), end: src.indexOf("./a.json") + 8, attributes: { start: src.indexOf("./a.json") + 9, end: src.indexOf("}") + 1 } },
+      { specifier: "data:x", start: src.indexOf("data:x"), end: src.indexOf("data:x") + 6, attributes: { start: src.indexOf("data:x") + 7, end: src.lastIndexOf("}") + 1 } },
+    ];
+    expect(rewriteImports(src, sites, (s) => (s === "./a.json" ? "./a.json.js" : s), (s) => s === "./a.json")).toBe(`import a from "./a.json.js";\nimport b from "data:x" with { type: "json" };\n`);
+  });
+});
+
 describe("the memory target", () => {
   it("imports each module after its imports, sharing the host's engine; the last link's modules stay loadable", async () => {
     const target = new MemoryTarget(engine);

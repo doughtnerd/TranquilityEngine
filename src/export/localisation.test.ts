@@ -131,6 +131,28 @@ async function exportBuild(files: Record<string, string | Uint8Array>, options: 
   return { plan: written, file, json: json2, bytes, lines, manifest: json2("game.json") as GameManifest };
 }
 
+describe("the main scene of a build with language folders", () => {
+  const plan = (files: Record<string, string | Uint8Array>, options: BuildOptions = {}) => {
+    const json = new Map(Object.entries(files).filter(([p]) => p.endsWith(".json")).map(([p, v]) => [p, v as string]));
+    return planWebBuild({ name: "loc", settings: JSON.parse(files["project.json"] as string), files: Object.keys(files), scripts: new Map(), json }, options);
+  };
+  // Every scene is in a language folder: the first one by path is German, which doesn't ship.
+  const levels = () => {
+    const files: Record<string, string | Uint8Array> = { ...project(), "images/loc/de/a.scene.json": "{}", "images/loc/en/b.scene.json": "{}" };
+    delete files["scenes/main.scene.json"];
+    return files;
+  };
+
+  it("is picked among the scenes the build ships", async () => {
+    expect((await plan(levels())).manifest.mainScene).toBe("images/loc/en/b.scene.json");
+  });
+
+  it("is refused when --scene names one the build leaves out, or a file that isn't a scene", async () => {
+    await expect(plan(levels(), { mainScene: "images/loc/de/a.scene.json" })).rejects.toThrow(/isn't in this build: it's in the folder of a language the build leaves out/);
+    await expect(plan(project(), { mainScene: "images/plain.png" })).rejects.toThrow(/There's no scene "images\/plain\.png" in the project/);
+  });
+});
+
 describe("string files (ADR 0356 §11, T8)", () => {
   it("writes one complete strings/<code>.json per shipped language with fallbacks resolved, and warns about keys that fell back", async () => {
     const { json, file, lines } = await exportBuild(project());

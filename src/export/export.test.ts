@@ -144,6 +144,19 @@ describe("planWebBuild", () => {
     const none = await planWebBuild({ ...source(), files: ["project.json"], json: new Map([["project.json", "{}"]]), settings: {} });
     expect(none.manifest).toMatchObject({ name: "folder", mainScene: null });
   });
+
+  it("warns about build paths that differ only in case, which Windows and macOS can't hold side by side", async () => {
+    const plan = await planWebBuild(source({ files: ["images/A.png"], scriptFiles: { "scripts/Enemy.ts": "export {};\n", "scripts/enemy.ts": "export {};\n" } }));
+    expect(plan.warnings).toEqual([
+      expect.stringMatching(/^project\/images\/A\.png and project\/images\/a\.png differ only in case: on Windows and macOS/),
+      expect.stringMatching(/^code\/scripts\/Enemy\.js and code\/scripts\/enemy\.js differ only in case/),
+    ]);
+    // A file the build both copies and rewrites (project.json, marking the language --languages leaves out) is one path, not a clash.
+    const languages = { list: [{ code: "en", name: "English" }, { code: "de", name: "Deutsch" }], reference: "en" };
+    const rewritten = await planWebBuild(source({ jsonFiles: { "project.json": JSON.stringify({ name: "Test Game", languages }) } }), { languages: ["en"] });
+    expect(rewritten.generated.has("project/project.json")).toBe(true);
+    expect(rewritten.warnings ?? []).toEqual([]);
+  });
 });
 
 describe("the audio capture option", () => {
@@ -266,6 +279,48 @@ describe("a debug web build hosts the rendezvous (ADR 0403 'Rendezvous' 2 and 3)
         const code = await new Promise<number | null>((resolve) => child.on("exit", resolve));
         expect(code, bad).toBe(2);
         expect(err, bad).toContain(`the port is a whole number from 0 to 65535 (got "${bad}")`);
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("serve.mjs answers byte ranges, which Safari needs to play a video or a streamed sound", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "myco-serve-"));
+    try {
+      writeFileSync(join(dir, "serve.mjs"), SERVE_SCRIPT);
+      writeFileSync(join(dir, "clip.mp4"), "0123456789");
+      const server = spawn(process.execPath, [join(dir, "serve.mjs"), "0"], { stdio: ["ignore", "pipe", "pipe"] });
+      try {
+        const port = await new Promise<number>((resolve, reject) => {
+          let out = "";
+          server.on("exit", (code) => reject(new Error(`serve.mjs exited ${code}`)));
+          server.stdout.on("data", (d: Buffer) => {
+            out += d;
+            const m = /http:\/\/127\.0\.0\.1:(\d+)\//.exec(out);
+            if (m) resolve(Number(m[1]));
+          });
+        });
+        const url = `http://127.0.0.1:${port}/clip.mp4`;
+        const get = (range?: string) => fetch(url, range ? { headers: { Range: range } } : {});
+        const whole = await get();
+        expect(whole.status).toBe(200);
+        expect(whole.headers.get("accept-ranges")).toBe("bytes");
+        expect(await whole.text()).toBe("0123456789");
+        for (const [range, body, header] of [["bytes=2-5", "2345", "bytes 2-5/10"], ["bytes=7-", "789", "bytes 7-9/10"], ["bytes=-3", "789", "bytes 7-9/10"], ["bytes=0-99", "0123456789", "bytes 0-9/10"], ["bytes=0-1", "01", "bytes 0-1/10"]] as const) {
+          const res = await get(range);
+          expect(res.status, range).toBe(206);
+          expect(res.headers.get("content-range"), range).toBe(header);
+          expect(await res.text(), range).toBe(body);
+        }
+        const beyond = await get("bytes=10-");
+        expect(beyond.status).toBe(416);
+        expect(beyond.headers.get("content-range")).toBe("bytes */10");
+        // A range it doesn't take (several at once, or another unit) gets the whole file, as HTTP allows.
+        for (const range of ["bytes=0-1,4-5", "lines=1-2"]) expect(await (await get(range)).text(), range).toBe("0123456789");
+      } finally {
+        server.removeAllListeners("exit");
+        server.kill();
       }
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -425,6 +480,18 @@ describe("desktop project", () => {
     expect(() => desktopProjectFiles({ name: "x", settings: { build: { identifier: "not an id" } }, gamepadModule: "" })).toThrow(/reverse-DNS/);
     expect(() => desktopProjectFiles({ name: "x", settings: { build: { version: "1.2" } }, gamepadModule: "" })).toThrow(ExportError); // the command line's exit 1, not a crash
     expect(slug("3D Racer!")).toBe("game-3d-racer");
+  });
+
+  it("gives Tauri a product name it accepts, whatever the game's name holds; the window keeps the name as written", () => {
+    // Tauri refuses a productName with a character no file name can hold (its config schema's pattern); `tauri build` then fails.
+    const schema = JSON.parse(readFileSync(join(__dirname, "..", "..", "node_modules", "@tauri-apps", "cli", "config.schema.json"), "utf8")) as { properties: { productName: { pattern: string } } };
+    const accepted = new RegExp(schema.properties.productName.pattern);
+    for (const [name, product] of [["Space: The Game?", "Space The Game"], ["AC/DC <Live>", "AC DC Live"], ["Flappy Bird", "Flappy Bird"], ['"*|\\', "Game"], ["ゲーム", "ゲーム"]]) {
+      const config = JSON.parse(desktopProjectFiles({ name, settings: {}, gamepadModule: "" }).get("tauri.conf.json")!);
+      expect(config.productName, name).toBe(product);
+      expect(accepted.test(config.productName), name).toBe(true);
+      expect(config.app.windows[0].title, name).toBe(name);
+    }
   });
 });
 
