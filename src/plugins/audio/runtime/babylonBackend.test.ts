@@ -830,6 +830,17 @@ describe("BabylonBackend maxVoices", () => {
     expect(mixer.bus("Music").activeVoices).toBe(0);
     await flush();
   });
+
+  it("a mover older than the bus's voices still brings the bus down to its cap", async () => {
+    const { backend } = rig();
+    const m = backend.play(req({ bus: "Music" }))!;
+    const a = backend.play(req())!;
+    const b = backend.play(req())!;
+    m.setBus("SFX");
+    expect([m.playing, a.playing, b.playing]).toEqual([true, false, true]);
+    expect(mixer.bus("SFX").activeVoices).toBe(2);
+    await flush();
+  });
 });
 
 describe("BabylonBackend debug and housekeeping", () => {
