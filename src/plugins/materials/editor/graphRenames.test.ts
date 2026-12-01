@@ -88,6 +88,40 @@ describe("following a shader graph's renames (ADR 0618)", () => {
     ]);
   });
 
+  it("keeps the values of a sub-graph's renamed keyword in materials drawn with graphs taking it, through nested sub-graphs (ADR 0659)", async () => {
+    const MID = "shaders/mid.shadersubgraph.json";
+    put(SUB, { ...json(SUB), keywords: [{ name: "GLOW" }] });
+    put(MID, { format: "myco.shadersubgraph@1", outputs: [{ name: "Out", type: "vec4" }], nodes: [{ id: "output", type: "output", position: [0, 0] }, { id: "s", type: "subgraph", position: [0, 0], settings: { subgraph: `asset:${SUB}` } }], edges: [] });
+    put("shaders/nested.shadergraph.json", { format: "myco.shadergraph@1", nodes: [{ id: "output", type: "output", position: [0, 0] }, { id: "m", type: "subgraph", position: [0, 0], settings: { subgraph: `asset:${MID}` } }], edges: [] });
+    // A graph declaring GLOW itself: its own keyword wins, so its materials' GLOW isn't the sub-graph's.
+    put("shaders/own.shadergraph.json", { ...json("shaders/user.shadergraph.json"), keywords: [{ name: "GLOW" }] });
+    put("materials/user.material.json", { format: "myco.material@1", shader: "asset:shaders/user.shadergraph.json", keywords: { GLOW: true } });
+    put("materials/nested.material.json", { format: "myco.material@1", shader: "asset:shaders/nested.shadergraph.json", keywords: { GLOW: true } });
+    put("materials/own.material.json", { format: "myco.material@1", shader: "asset:shaders/own.shadergraph.json", keywords: { GLOW: true } });
+    project = await openFolderProject(fs, ROOT);
+    currentProject.value = project;
+    const changed = await followGraphRename(project, SUB, { what: "keyword", from: "GLOW", to: "SHINE" });
+    expect(changed.sort()).toEqual(["materials/nested.material.json", "materials/user.material.json"]);
+    expect(json("materials/user.material.json").keywords).toEqual({ SHINE: true });
+    expect(json("materials/nested.material.json").keywords).toEqual({ SHINE: true });
+    expect(json("materials/own.material.json").keywords).toEqual({ GLOW: true });
+  });
+
+  it("lists the script lines still naming a renamed property or keyword, and none for a sub-graph's input (ADR 0659)", async () => {
+    fs.files.set(joinPath(ROOT, "scripts/glow.ts"), ['import { Behaviour } from "myco";', "export class Glow extends Behaviour {", '  start() { this.renderer.setMaterialProperty("Tint", "#fff"); }', "  update() { this.mat.setKeyword('RIM', true); this.mat.setFloat(`Tint`, 1); }", '  other() { log("Tint"); }', "}"].join("\n"));
+    project = await openFolderProject(fs, ROOT);
+    currentProject.value = project;
+    await followGraphRename(project, GRAPH, { what: "property", from: "Tint", to: "Colour" });
+    expect(status.value?.text).toBe('Renamed property Tint to Colour in a.material.json using a.shadergraph.json. 2 script lines still name property "Tint": scripts aren\'t renamed.');
+    expect(status.value?.detail).toBe("materials/a.material.json\nscripts/glow.ts:3\nscripts/glow.ts:4");
+    expect(status.value?.action?.label).toBe("Open");
+    await followGraphRename(project, GRAPH, { what: "keyword", from: "RIM", to: "EDGE" });
+    expect(status.value?.text).toContain('scripts/glow.ts:4 still names keyword "RIM"');
+    status.value = null;
+    await followGraphRename(project, SUB, { what: "property", from: "Tint", to: "Other" });
+    expect(status.value).toBeNull();
+  });
+
   it("changes nothing for a rename to the same name or one no file uses", async () => {
     expect(await followGraphRename(project, GRAPH, { what: "property", from: "Tint", to: "Tint" })).toEqual([]);
     expect(await followGraphRename(project, GRAPH, { what: "property", from: "Missing", to: "Found" })).toEqual([]);
