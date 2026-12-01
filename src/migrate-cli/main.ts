@@ -9,10 +9,11 @@
  * rewritten, and the old file moves to `.myco/migrated/`. `--dry-run` reports what would change and writes nothing.
  * The driver is `migrateProjectAudio` (`src/engine/audio/migrate/project.ts`); this file gives it the disk.
  *
- * Exits 0 on success, 1 if the project can't be read or written, 2 for bad arguments.
+ * Exits 0 on success, 1 if the project can't be read or written (a run that stops part way lists the files it had
+ * already changed; running it again finishes), 2 for bad arguments.
  */
 import { mkdir, readdir, readFile, rename, stat, writeFile } from "node:fs/promises";
-import { migrateProjectAudio, type AudioMigrationReport, type MigrationFileSystem } from "../engine/audio/migrate/project";
+import { AudioMigrationError, changedAnything, migrateProjectAudio, type AudioMigrationReport, type MigrationFileSystem } from "../engine/audio/migrate/project";
 import { SIDECAR_SUFFIX } from "../engine/scene/importSettings";
 
 export const USAGE = `Usage: npm run audio:migrate -- <projectDir> [options]
@@ -107,6 +108,12 @@ export async function main(argv: readonly string[]): Promise<number> {
   try {
     report = await migrateProjectAudio(nodeFileSystem, args.projectDir, { dryRun: args.dryRun });
   } catch (e) {
+    // Stopped part way (ADR 0634): say which files it had already changed, and that running it again finishes.
+    if (e instanceof AudioMigrationError && !args.dryRun && changedAnything(e.report)) {
+      for (const line of reportLines(e.report, false).slice(0, -1)) console.log(line);
+      console.error(`Stopped part way through "${args.projectDir}": ${e.message}\nThe files above were changed. Fix the cause and run it again to finish the migration.`);
+      return 1;
+    }
     console.error(`Can't migrate "${args.projectDir}": ${e instanceof Error ? e.message : e}`);
     return 1;
   }

@@ -552,6 +552,7 @@ export function parseLayout(value: unknown, catalog: PanelCatalog): Layout | nul
       if (!d || !["left", "right", "bottom"].includes(d.side) || typeof d.size !== "number" || !Array.isArray(d.groups) || !Array.isArray(d.fractions)) return null;
       if (d.groups.length !== d.fractions.length || d.groups.length === 0) return null;
       if (d.collapsed !== undefined && typeof d.collapsed !== "boolean") delete (d as { collapsed?: unknown }).collapsed;
+      d.fractions = savedShares(d.fractions);
       for (const g of d.groups) {
         if (!g || typeof g.id !== "string" || !Array.isArray(g.panels) || g.panels.length === 0) return null;
         for (const p of g.panels) if (typeof p !== "string" || seen.includes(p)) return null;
@@ -590,10 +591,32 @@ export function parseLayout(value: unknown, catalog: PanelCatalog): Layout | nul
     const missing = [...catalog.keys()].filter((p) => !held.has(p) && !isOnDemand(catalog, p) && !result.known.includes(p));
     for (const p of missing) insertInstance(result, p, catalog);
     for (const p of [...catalog.keys(), ...held]) if (!result.known.includes(p)) result.known.push(p);
-    return withPanelInfo(normalize(result), catalog);
+    return withPanelInfo(withDrawableSizes(normalize(result)), catalog);
   } catch {
     return null;
   }
+}
+
+/**
+ * A saved dock's group shares, each one positive (ADR 0634): a share that isn't a finite positive number (0, negative,
+ * a string or null in a hand-edited or merged file) would draw its group with no room, or none of them, so it gets
+ * `MIN_FRACTION`, and the shares are scaled to sum to 1. Shares the editor wrote come back as they were.
+ */
+function savedShares(raw: readonly unknown[]): number[] {
+  const finite = raw.map((f) => (typeof f === "number" && Number.isFinite(f) && f > 0 ? f : 0));
+  const total = finite.reduce((s, f) => s + f, 0);
+  if (total <= 0) return even(raw.length);
+  const lifted = finite.map((f) => Math.max(f / total, Math.min(MIN_FRACTION, 1 / raw.length)));
+  const sum = lifted.reduce((s, f) => s + f, 0);
+  return lifted.map((f) => f / sum);
+}
+
+/** Every dock but each window's filling one at least `MIN_DOCK` thick, as `resizeDock` keeps it (ADR 0634): a saved size of 0 or less drew it as nothing. */
+function withDrawableSizes(layout: Layout): Layout {
+  const fix = (docks: Dock[]) => docks.map((d, i) => (i < docks.length - 1 && !(d.size >= MIN_DOCK) ? { ...d, size: MIN_DOCK } : d));
+  const out: Layout = { ...layout, docks: fix(layout.docks) };
+  if (layout.windows) out.windows = layout.windows.map((w) => ({ ...w, docks: fix(w.docks) }));
+  return out;
 }
 
 // --- geometry -----------------------------------------------------------------------------------

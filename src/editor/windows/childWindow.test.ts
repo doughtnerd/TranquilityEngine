@@ -66,6 +66,23 @@ describe("detached panel windows (ADR 0174)", () => {
     expect(features({ w: 0, h: Number.NaN, x: 5 })).toBe("popup,left=5");
   });
 
+  it("open on the editor's screen when saved off it or bigger than it, unless the OS reports several screens", () => {
+    const features = (bounds: object, screen: object) => {
+      const main = Object.assign(fakeMain(() => null), { screen });
+      openChildWindow({ title: "Inspector", bounds }, main);
+      return main.open.mock.calls[0][2];
+    };
+    const laptop = { availLeft: 0, availTop: 25, availWidth: 1440, availHeight: 875 };
+    // Saved on a second monitor that's gone: pulled back onto the screen, at its right edge.
+    expect(features({ x: 2600, y: 300, w: 520, h: 600 }, laptop)).toBe("popup,width=520,height=600,left=920,top=300");
+    // Saved on a bigger screen: shrunk to fit, inside the menu bar's margin.
+    expect(features({ x: -400, y: 0, w: 2000, h: 1200 }, laptop)).toBe("popup,width=1440,height=875,left=0,top=25");
+    // Already on screen: as saved.
+    expect(features({ x: 100, y: 100, w: 520, h: 600 }, laptop)).toBe("popup,width=520,height=600,left=100,top=100");
+    // Several screens: the window may be on another one, so as saved.
+    expect(features({ x: 2600, y: 300, w: 520, h: 600 }, { ...laptop, isExtended: true })).toBe("popup,width=520,height=600,left=2600,top=300");
+  });
+
   it("return null and say why when the pop-up is blocked", () => {
     const onRefused = vi.fn();
     expect(openChildWindow({ title: "Inspector", onRefused }, fakeMain(() => null))).toBeNull();

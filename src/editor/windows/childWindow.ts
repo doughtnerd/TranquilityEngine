@@ -32,7 +32,7 @@ export interface WindowBounds {
 export interface ChildWindowOptions {
   /** The window's title (the document's: Tauri titles its window from it). */
   title: string;
-  /** Where to open it; the browser or OS places it when left out (or for missing fields). */
+  /** Where to open it, moved onto the editor's screen when it's off it (`onScreen`); the browser or OS places it when left out (or for missing fields). */
   bounds?: Partial<WindowBounds>;
   /** Called with a user-facing reason when the window couldn't be opened (pop-up blocked), for a status message. */
   onRefused?: (reason: string) => void;
@@ -74,6 +74,25 @@ function windowFeatures(bounds?: Partial<WindowBounds>): string {
   return parts.join(",");
 }
 
+/** The part of `Screen` placing a window reads; `availLeft`/`availTop` and `isExtended` aren't in every engine. */
+type ScreenArea = Pick<Screen, "availWidth" | "availHeight"> & { availLeft?: number; availTop?: number; isExtended?: boolean };
+
+/**
+ * Where a window saved at `bounds` opens now (ADR 0634): inside `screen`, the editor window's screen, shrunk to fit
+ * it, so a layout saved with a window on a monitor that's gone, or on a bigger screen, doesn't open it out of reach
+ * (Tauri places a window where it's told, off-screen included). Unchanged when the OS reports more than one screen
+ * (`isExtended`: the window may be on another), when the screen isn't known, or when the bounds aren't all given.
+ */
+function onScreen(bounds: Partial<WindowBounds> | undefined, screen: ScreenArea | undefined): Partial<WindowBounds> | undefined {
+  if (!bounds || !screen || screen.isExtended === true) return bounds;
+  const { x, y, w, h } = bounds;
+  const area = { x: screen.availLeft ?? 0, y: screen.availTop ?? 0, w: screen.availWidth, h: screen.availHeight };
+  if (![x, y, w, h, area.x, area.y, area.w, area.h].every((n) => typeof n === "number" && Number.isFinite(n)) || area.w <= 0 || area.h <= 0) return bounds;
+  const width = Math.min(w!, area.w), height = Math.min(h!, area.h);
+  const clamp = (v: number, lo: number, room: number) => Math.min(Math.max(v, lo), lo + room);
+  return { x: clamp(x!, area.x, area.w - width), y: clamp(y!, area.y, area.h - height), w: width, h: height };
+}
+
 /** A window's bounds as `windowFeatures` takes them (outer position, inner size). */
 function boundsOf(win: Pick<Window, "screenX" | "screenY" | "innerWidth" | "innerHeight">): WindowBounds {
   return { x: win.screenX, y: win.screenY, w: win.innerWidth, h: win.innerHeight };
@@ -111,7 +130,7 @@ function closeChildrenWithPage(main: Window): void {
 export function openChildWindow(options: ChildWindowOptions, main: Window = window): Promise<ChildWindowHandle> | null {
   let child: Window | null = null;
   try {
-    child = main.open(new URL(PANEL_WINDOW_PAGE, main.location.href).href, "_blank", windowFeatures(options.bounds));
+    child = main.open(new URL(PANEL_WINDOW_PAGE, main.location.href).href, "_blank", windowFeatures(onScreen(options.bounds, (main as { screen?: ScreenArea }).screen)));
   } catch {
     child = null;
   }

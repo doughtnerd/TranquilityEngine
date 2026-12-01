@@ -60,18 +60,25 @@ export function migrateProjectAudioEvents(files: ReadonlyMap<string, string>, op
   const paths = [...files.keys()].filter(isAudioEventPath).sort();
   for (const path of paths) {
     const to = playlistPathFor(path);
-    if (files.has(to)) {
-      out.notes.push(`${path}: ${to} already exists; not migrated.`);
-      continue;
-    }
+    const taken = files.get(to);
     let raw: unknown;
     try {
       raw = JSON.parse(files.get(path)!);
     } catch (e) {
-      out.notes.push(`${path}: not valid JSON (${e instanceof Error ? e.message : String(e)}); not migrated.`);
+      out.notes.push(taken !== undefined ? `${path}: ${to} already exists; not migrated.` : `${path}: not valid JSON (${e instanceof Error ? e.message : String(e)}); not migrated.`);
       continue;
     }
     const { value, problems } = parseAudioEvent(raw);
+    // A playlist already at its path is left alone, unless it's exactly what this event migrates to: an earlier run
+    // that stopped before moving the event wrote it (ADR 0634), and this run finishes that one.
+    if (taken !== undefined) {
+      const trial = new SampleLoopPlanner(files, options.fileLoops);
+      const again = migrateAudioEvent(value, path, { sampleSeconds: options.sampleSeconds, placeLoop: (r) => trial.place(r, path) });
+      if (writePlaylistText(again.playlist) !== taken) {
+        out.notes.push(`${path}: ${to} already exists; not migrated.`);
+        continue;
+      }
+    }
     for (const p of problems) out.notes.push(`${path}: ${p}`);
     const migrated = migrateAudioEvent(value, path, { sampleSeconds: options.sampleSeconds, placeLoop: (r) => planner.place(r, path) });
     out.writes.set(to, writePlaylistText(migrated.playlist));

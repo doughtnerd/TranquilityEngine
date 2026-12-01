@@ -286,6 +286,34 @@ describe("saved layouts", () => {
   });
 });
 
+describe("saved layouts with sizes that draw nothing (ADR 0634)", () => {
+  it("gives every group of a dock room when its saved shares are 0, negative, null or text", () => {
+    const saved = JSON.parse(JSON.stringify(movePanel(defaultLayout(), "assets", { kind: "split", dock: "left", index: 0 })));
+    const left = saved.docks.find((d: { id: string }) => d.id === "left");
+    for (const shares of [[0, 1], [-1, 2], [null, 1], ["0.5", 0.5], [0, 0]]) {
+      left.fractions = shares;
+      const l = parseLayout(structuredClone(saved))!;
+      const fractions = where(l, "assets").fractions;
+      expect(fractions.every((f) => Number.isFinite(f) && f > 0), JSON.stringify(shares)).toBe(true);
+      expect(fractions.reduce((a, b) => a + b, 0)).toBeCloseTo(1);
+      const dock = computeGeometry(l, bounds).docks.find((d) => d.dock.id === "left")!;
+      for (const g of dock.groups) expect(g.rect.h, JSON.stringify(shares)).toBeGreaterThan(HEADER_HEIGHT);
+    }
+    left.fractions = [0.3, 0.7]; // what the editor wrote comes back as it was
+    expect(where(parseLayout(structuredClone(saved))!, "assets").fractions).toEqual([0.3, 0.7]);
+  });
+
+  it("draws a side dock saved 0 or less thick at the smallest size a dock is resized to", () => {
+    const saved = JSON.parse(JSON.stringify(defaultLayout()));
+    saved.docks.find((d: { id: string }) => d.id === "left").size = -50;
+    saved.docks.find((d: { id: string }) => d.id === "right").size = 0;
+    const l = parseLayout(saved)!;
+    expect(l.docks.find((d) => d.id === "left")!.size).toBe(resizeDock(l, "left", 0).docks.find((d) => d.id === "left")!.size);
+    expect(l.docks.find((d) => d.id === "right")!.size).toBeGreaterThan(0);
+    expect(l.docks.at(-1)!.size).toBe(0); // the filling dock has no size of its own
+  });
+});
+
 describe("layouts saved before a panel existed", () => {
   it("adds missing panels as tabs beside the Inspector, and the scene view as the filling dock", () => {
     const old = {

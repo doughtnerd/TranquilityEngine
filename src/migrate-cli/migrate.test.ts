@@ -71,4 +71,17 @@ describe("audio:migrate CLI", () => {
     expect(run().status).toBe(2);
     expect(run(join(dir, "missing")).status).toBe(1);
   }, 60_000); // six runs of node, each loading the engine's TypeScript
+
+  it("a run that stops part way lists the files it changed and exits 1 (ADR 0634)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "myco-audio-migrate-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, "audio"));
+    writeFileSync(join(dir, "audio", "a.audioevent.json"), JSON.stringify({ format: "myco.audioevent@1", root: { type: "clip", clip: "audio/a.wav" } }));
+    writeFileSync(join(dir, ".myco"), "a file where the folder for the old events goes"); // moving them fails
+    const stopped = run(dir);
+    expect(stopped.status).toBe(1);
+    expect(stopped.stdout).toContain("wrote audio/a.playlist.json");
+    expect(stopped.stderr).toMatch(/Stopped part way through .*\nThe files above were changed/);
+    expect(existsSync(join(dir, "audio", "a.playlist.json"))).toBe(true);
+  }, 30_000);
 });
