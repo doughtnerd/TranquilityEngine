@@ -1,9 +1,17 @@
 // Opening a project applies its plugins (ADR 0133, 0144) without touching the panel layout the session
 // has made: only the editor's boot reads the saved layout from storage.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// The editor's module graph, loaded once while the file is collected (outside any test's time): each test then imports
+// it afresh (`vi.resetModules`), which evaluates the modules again but no longer transforms them.
+import "../corePanels";
+import "./editorBoot";
+import "../../plugins/catalogue";
 
 const KEY = "myco.editor.layout";
 
+beforeEach(() => {
+  vi.resetModules();
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();

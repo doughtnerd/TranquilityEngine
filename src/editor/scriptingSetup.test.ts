@@ -59,8 +59,13 @@ line.color = new Color(1, 1, 1, 0.5);
 line.setPositions([[0, 0, 0], [1, 0, 0]]);
 export const width: number = line.width + (node.getComponent(TrailRenderer)?.width ?? 0);
 `);
-    const fileExists = (f: string) => files.has(f) || ts.sys.fileExists(f);
-    const readFile = (f: string) => files.get(f) ?? ts.sys.readFile(f);
+    // The project is all in memory: a path under it is answered from the map alone (module resolution asks for many
+    // candidates per import), and only TypeScript's own files are looked for on disk.
+    const inProject = (f: string) => f === dir || f.startsWith(`${dir}/`);
+    const fileExists = (f: string) => files.has(f) || (!inProject(f) && ts.sys.fileExists(f));
+    const readFile = (f: string) => files.get(f) ?? (inProject(f) ? undefined : ts.sys.readFile(f));
+    const dirs = new Set<string>();
+    for (const f of files.keys()) for (let i = f.lastIndexOf("/"); i > 0; i = f.lastIndexOf("/", i - 1)) dirs.add(f.slice(0, i));
 
     const config = ts.parseJsonConfigFileContent(
       JSON.parse(files.get(`${dir}/tsconfig.json`)!),
@@ -71,7 +76,7 @@ export const width: number = line.width + (node.getComponent(TrailRenderer)?.wid
     Object.assign(host, {
       fileExists,
       readFile,
-      directoryExists: (d: string) => [...files.keys()].some((f) => f.startsWith(`${d}/`)) || ts.sys.directoryExists(d),
+      directoryExists: (d: string) => dirs.has(d) || (!inProject(d) && ts.sys.directoryExists(d)),
       getCurrentDirectory: () => dir,
       getSourceFile: (f: string, version: ts.ScriptTarget) => {
         const text = readFile(f);
@@ -82,7 +87,9 @@ export const width: number = line.width + (node.getComponent(TrailRenderer)?.wid
     const errors = ts.getPreEmitDiagnostics(program).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
     expect(config.fileNames).toHaveLength(6);
     expect(errors).toEqual([]);
-  });
+    // A whole program over the engine's declarations the scripts reach and TypeScript's libs (some 400 files, 3.8 MB) parsed and
+    // checked, about 1.7 s on an idle machine. That work is the check, so the budget is sized for it on a loaded one.
+  }, 30_000);
 });
 
 describe("watching scripts", () => {
