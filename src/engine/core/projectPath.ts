@@ -16,6 +16,9 @@ export const folderOf = (path: string): string => {
   return slash < 0 ? "" : path.slice(0, slash);
 };
 
+/** The path of `name` inside `folder`: `images` + `bird.png` → `images/bird.png`; the root (`""`) + `project.json` → `project.json`. */
+export const pathIn = (folder: string, name: string): string => (folder ? `${folder}/${name}` : name);
+
 /** How `resolveRelative` reads a path. */
 export interface ResolveOptions {
   /**

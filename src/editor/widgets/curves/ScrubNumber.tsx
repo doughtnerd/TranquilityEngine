@@ -3,6 +3,7 @@
 // Enter or blur, Escape restores the shown value.
 import { stepDecimals } from "../../../engine/core/snap";
 import { useEffect, useRef, useState } from "preact/hooks";
+import { parseNumberText } from "../numberText";
 
 export interface ScrubNumberProps {
   readonly label: string;
@@ -42,7 +43,7 @@ export function ScrubNumber(props: ScrubNumberProps) {
   };
   useEffect(() => () => finish(false), []);
   const commitText = (text: string) => {
-    const n = text.trim() === "" ? NaN : Number(text);
+    const n = parseNumberText(text) ?? NaN;
     if (Number.isFinite(n) && n !== value) props.onCommit(n);
     else setDraft(shown);
   };

@@ -25,7 +25,7 @@ import * as act from "./sampleActions";
 import { detectInto } from "./sampleDetect";
 import { diskChange } from "./sampleDisk";
 import { isHold, sourceTime, viewTime, type SampleEdit } from "./sampleEditing";
-import { nameOf } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { lengthOf, pcmNow, pcmOf, peaksFailure, peaksOf, type SampleSession } from "./sampleSession";
 import { dialog, openSession, playheadTime, razorOn, savedColours, select, selection, snapSetting, timeFormat, viewSpan } from "./samplesState";
 import { editedLength, trimOf } from "./sampleTime";
@@ -79,7 +79,7 @@ function Timeline(props: { session: SampleSession }) {
   if (length === null) {
     return (
       <Panel bodyClass="studio-panel-body">
-        <EmptyState compact title={nameOf(session.path)} body={failed ? `Couldn't read the audio: ${failed}` : "Reading the audio…"} />
+        <EmptyState compact title={fileName(session.path)} body={failed ? `Couldn't read the audio: ${failed}` : "Reading the audio…"} />
       </Panel>
     );
   }
@@ -184,7 +184,7 @@ function Timeline(props: { session: SampleSession }) {
 
   return (
     <Panel class="smp-timeline" toolbar={<TimelineToolbar session={session} edits={e} length={length} commit={(r) => commit(r)} detect={detect} />}>
-      <div class="smp-tl" data-asset-document={session.documentPath} data-keyscope="samples-timeline" tabIndex={0} aria-label={`${nameOf(session.path)} timeline`}
+      <div class="smp-tl" data-asset-document={session.documentPath} data-keyscope="samples-timeline" tabIndex={0} aria-label={`${fileName(session.path)} timeline`}
         onKeyDown={(ev) => {
           if (ev.key === "Escape" && razorOn.value) {
             razorOn.value = false;
@@ -194,7 +194,7 @@ function Timeline(props: { session: SampleSession }) {
         {disk && (
           <div class="smp-banner" role="status">
             <Icon name="warning" />
-            <b>{nameOf(source)} changed on disk.</b>
+            <b>{fileName(source)} changed on disk.</b>
             <span class="smp-banner-text">{disk.summary ? disk.summary.charAt(0).toUpperCase() + disk.summary.slice(1) : ""}</span>
             <button type="button" class="smp-sm2" onClick={() => (dialog.value = { kind: "merge" })}>Review changes…</button>
             <button type="button" class="smp-sm2" title="Keep everything as it is in the project" onClick={() => (diskChange.value = null)}>Ignore</button>

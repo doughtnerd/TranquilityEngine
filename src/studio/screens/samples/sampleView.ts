@@ -1,6 +1,7 @@
 // What the Samples timeline, Outline and readout derive from a sample block (the prototype's rules): the loop row's
 // regions (Pickup, Loop N, Link, Tail), the selection model, marker rows packed by label width, the warnings stack,
 // the Outline's groups, snapping and the region under the playhead. Times are source seconds. Pure.
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { naturalOrder } from "../../../engine/core/naturalOrder";
 import { markColourCss, seriesColourCss } from "../../../engine/audio/markColour";
 import type { ReservedRange } from "../../../engine/audio/sample/types";
@@ -208,7 +209,7 @@ export function sampleWarnings(e: SampleEdits, sourceLength: number, seams: Seam
     const jump = seams.get(l.id);
     if (jump === undefined || l.direction === "pingPong" || isHold(l)) return;
     if (Math.abs(jump) > SEAM_WARN_DB && l.crossfadeMs < SEAM_WARN_CROSSFADE_MS) {
-      out.push({ id: `seam:${l.id}`, text: `Loop ${i + 1} seam jumps ${jump > 0 ? "+" : ""}${jump.toFixed(1)} dB · may click · crossfade ${l.crossfadeMs} ms`, select: { kind: "loop", id: l.id }, actions: ["select", "crossfade50"] });
+      out.push({ id: `seam:${l.id}`, text: `Loop ${i + 1} seam jumps ${formatDb(jump, NO_FLOOR)} · may click · crossfade ${l.crossfadeMs} ms`, select: { kind: "loop", id: l.id }, actions: ["select", "crossfade50"] });
     }
   });
   const past = [...e.markers.filter((m) => (m.end ?? m.at) > sourceLength + 1e-6).map((m) => m.id), ...e.loops.filter((l) => l.end > sourceLength + 1e-6).map((l) => l.id)];

@@ -14,7 +14,7 @@ import { joinPath } from "../../../editor/projectPaths";
 import { docVersion } from "../../../editor/state";
 import { isFlatRender } from "../../../engine/audio/audioFiles";
 import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
-import { nameOf } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { projectRenderStore, renderInBackground } from "./sampleRenderClient";
 import type { SampleSession } from "./sampleSession";
 
@@ -31,7 +31,7 @@ export const flatNumber = (path: string): number | null => {
 export function flatPathFor(files: readonly string[], source: string): string {
   const slash = source.lastIndexOf("/");
   const folder = slash >= 0 ? source.slice(0, slash + 1) : "";
-  const stem = nameOf(source).replace(/\.[^.]+$/, "").replace(/\.flat\d+$/i, "");
+  const stem = fileName(source).replace(/\.[^.]+$/, "").replace(/\.flat\d+$/i, "");
   const taken = new Set(files.map((f) => f.toLowerCase()));
   return `${uniqueName(`${folder}${stem}.flat`, (p) => taken.has(`${p}.wav`.toLowerCase()), NUMBERED)}.wav`;
 }
@@ -98,7 +98,7 @@ export async function flattenSample(session: SampleSession, source: FlattenSourc
   await project.writeBinary(path, out.bytes);
   docVersion.value++;
   const flattened = session.edits.peek().source !== undefined;
-  session.commit({ next: { ...session.edits.peek(), source: path }, label: flattened ? `Re-flatten · ${nameOf(path)}` : `Flatten · ${nameOf(path)}` });
+  session.commit({ next: { ...session.edits.peek(), source: path }, label: flattened ? `Re-flatten · ${fileName(path)}` : `Flatten · ${fileName(path)}` });
   return { path, hit: out.hit, unchanged: false, warnings: out.warnings };
 }
 

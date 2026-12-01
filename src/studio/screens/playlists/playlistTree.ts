@@ -9,6 +9,7 @@ import { referencedPaths } from "../../../engine/audio/playlist/references";
 import type { PlaylistBody, PlaylistType } from "../../../engine/audio/playlist/types";
 import { entryName, playlistTitle } from "./playlistPaths";
 import { matchesSearch, searchWords } from "../../../editor/searchText";
+import { fileName, folderOf } from "../../../editor/projectPath";
 
 /** What a playlist row shows of its playlist. */
 export interface PlaylistFacts {
@@ -38,8 +39,6 @@ export const folderKey = (path: string): string => `f:${path}`;
 export const fileKey = (path: string): string => `p:${path}`;
 export const entryKey = (file: string, indices: readonly number[]): string => `e:${file}#${indices.join(".")}`;
 
-const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
-const folderOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 export const factsOf = (b: PlaylistBody): PlaylistFacts => ({ type: b.type, axes: b.blend?.axes.length === 2 ? 2 : 1, output: b.output });
 
@@ -101,12 +100,12 @@ export function playlistTree(files: readonly string[], folders: readonly string[
     });
 
   const build = (folder: string): PlaylistNode[] => {
-    const dirs = [...shown].filter((d) => folderOf(d) === folder).sort((a, b) => naturalOrder(nameOf(a), nameOf(b)));
-    const here = playlists.filter((p) => folderOf(p) === folder).sort((a, b) => naturalOrder(nameOf(a), nameOf(b)));
+    const dirs = [...shown].filter((d) => folderOf(d) === folder).sort((a, b) => naturalOrder(fileName(a), fileName(b)));
+    const here = playlists.filter((p) => folderOf(p) === folder).sort((a, b) => naturalOrder(fileName(a), fileName(b)));
     return [
       ...dirs.map((d): PlaylistNode => {
         const children = build(d);
-        return { kind: "folder", key: folderKey(d), path: d, name: nameOf(d), count: countFiles(children), children };
+        return { kind: "folder", key: folderKey(d), path: d, name: fileName(d), count: countFiles(children), children };
       }),
       ...here.map((p): PlaylistNode => {
         const b = load(p);

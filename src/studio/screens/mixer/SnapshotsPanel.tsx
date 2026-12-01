@@ -20,13 +20,12 @@ import { MixFrame, undoEntry } from "./mixerViewParts";
 import { startHolds, triggerSummary, triggerText } from "./snapshotBlend";
 import { deleteFolder, duplicateSnapshot, renameSnapshot, followFolder, moveFolder, moveSnapshot, renameFolder, searchSnapshots, snapshotFolders, snapshotTree, type SnapshotNode } from "./snapshotTree";
 import { openTriggerDialog } from "./TriggerDialog";
+import { fileName, folderOf } from "../../../editor/projectPath";
 
 const TREE = "mixer-snapshots";
 const BASE_KEY = "\u0000base";
 const folderKey = (path: string) => `folder:${path}`;
 const snapKey = (name: string) => `snap:${name}`;
-const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /** What is being dragged (a snapshot by name, or a folder by path) and the folder it's over ("" = the top level). */
 type SnapDrag = { kind: "snapshot" | "folder"; id: string; over: string | null; started: boolean } | null;
@@ -68,12 +67,12 @@ export function SnapshotsPanel(props: { session: MixerSession }) {
     setClosed((c) => new Set([...c].map((f) => followFolder(f, from, to))));
   };
   const removeFolder = (path: string) => {
-    if (session.commit(deleteFolder(session.project.peek(), path), labelOn("Delete folder", leaf(path)))) followSelection(path, parentOf(path));
+    if (session.commit(deleteFolder(session.project.peek(), path), labelOn("Delete folder", fileName(path)))) followSelection(path, folderOf(path));
   };
   const moveFolderTo = (path: string, into: string) => {
     const r = moveFolder(session.project.peek(), path, into);
     if ("refused" in r) return session.refuse("Move folder", r.refused);
-    if (session.commit({ next: r.next.project }, labelOn("Move folder", leaf(path)))) followSelection(path, r.next.path);
+    if (session.commit({ next: r.next.project }, labelOn("Move folder", fileName(path)))) followSelection(path, r.next.path);
   };
   const moveSnapTo = (name: string, into: string) => session.commit(moveSnapshot(session.project.peek(), name, into), labelOn("Move snapshot", name));
   const newSnap = (inFolder: string) => {
@@ -119,7 +118,7 @@ export function SnapshotsPanel(props: { session: MixerSession }) {
       if (into === null) return;
       if (kind === "snapshot") {
         if (snapOf(id)?.folder !== into) moveSnapTo(id, into);
-      } else if (into !== id && parentOf(id) !== into) moveFolderTo(id, into);
+      } else if (into !== id && folderOf(id) !== into) moveFolderTo(id, into);
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
@@ -129,7 +128,7 @@ export function SnapshotsPanel(props: { session: MixerSession }) {
   const canDrop = (path: string): boolean => {
     if (!drag?.started) return false;
     if (drag.kind === "snapshot") return snapOf(drag.id)?.folder !== path;
-    return path !== drag.id && !path.startsWith(`${drag.id}/`) && parentOf(drag.id) !== path;
+    return path !== drag.id && !path.startsWith(`${drag.id}/`) && folderOf(drag.id) !== path;
   };
 
   const snapRow = (s: { name: string; folder: string }, meta?: string): TreeRow => {
@@ -300,7 +299,7 @@ export function SnapshotsPanel(props: { session: MixerSession }) {
           entries={[
             { id: "snap", label: "New snapshot", note: "in the selected folder", run: () => newSnap(folder) },
             SEPARATOR,
-            { id: "folder", label: "New folder", note: folder ? `inside ${leaf(folder)}` : "at the top level", run: () => newFolder(folder) },
+            { id: "folder", label: "New folder", note: folder ? `inside ${fileName(folder)}` : "at the top level", run: () => newFolder(folder) },
           ]}
           at={chevron.current}
           label="New"

@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { fileName, folderOf, resolveRelative } from "./projectPath";
+import { fileName, folderOf, pathIn, resolveRelative } from "./projectPath";
 
 describe("project paths at runtime (ADR 0466)", () => {
   it("splits a path into its folder and file name", () => {
     expect(fileName("models/hero.gltf")).toBe("hero.gltf");
     expect(folderOf("models/hero.gltf")).toBe("models");
     expect(folderOf("hero.gltf")).toBe("");
+    expect(pathIn("models", "hero.gltf")).toBe("models/hero.gltf");
+    expect(pathIn("", "project.json")).toBe("project.json");
   });
 
   it("resolves a path relative to the file that names it, folding . and .. and reading backslashes as /", () => {

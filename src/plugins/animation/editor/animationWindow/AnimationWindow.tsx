@@ -21,9 +21,9 @@ import { addRowKey } from "./rowEditorsLogic";
 import { leafKeysOf, parseKeyId, parseRowId, summarySelected, trackRows, type TrackRow } from "./trackRowsLogic";
 import "./animationWindow.css";
 import { clipRefKind } from "../../../../engine/animation/compile/keys";
+import { fileName } from "../../../../engine/core/projectPath";
 
 const seconds = (t: number) => `${t.toFixed(2)} s`;
-const fileName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 /** The panel: the window bound to what the session finds, or how to bind it. */
 export function AnimationWindow() {

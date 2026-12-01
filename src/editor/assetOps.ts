@@ -10,7 +10,7 @@
 // it (projects.ts), and references to its slices (`<file>#<slice>`) are updated like the file's.
 import { signal } from "@preact/signals";
 import { isSidecarPath, sidecarAsset } from "../engine/scene/importSettings";
-import { fileName, folderOf } from "./projectPath";
+import { fileName, folderOf, pathIn } from "./projectPath";
 import { assetDocumentsMoved, holdAssetDocuments } from "./assetDocuments";
 import { rewriteReferences } from "./assetReferences";
 import { filesIn, openScenePaths, whyNotDeletableAsset, whyNotDeletableFolder } from "./assetDelete";
@@ -30,7 +30,6 @@ export { freePath, splitExtension } from "./freePath";
 /** Files and folders copied or cut in the Assets panel (selection entries: folders end in "/"). */
 export const assetClipboard = signal<{ entries: string[]; cut: boolean } | null>(null);
 
-const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 
 /** Why `name` can't be a file or folder name, or null if it can. */
 export function whyNotValidName(name: string): string | null {
@@ -205,7 +204,7 @@ export async function renameAsset(entry: string, name: string): Promise<boolean>
     status.value = { kind: "info", text: `Can't rename ${fileName(path)}: ${reason}.` };
     return false;
   }
-  return moveAssets([[path, join(folderOf(path), name)]], "Renamed");
+  return moveAssets([[path, pathIn(folderOf(path), name)]], "Renamed");
 }
 
 /** Move selection entries into `folder` (project-relative, "" = the root). */
@@ -213,7 +212,7 @@ export function moveAssetsTo(entries: readonly string[], folder: string): Promis
   // Entries inside another moved folder go with it.
   const paths = entries.map(entryPath);
   const top = paths.filter((p) => !paths.some((q) => q !== p && isWithin(p, q)));
-  return moveAssets(top.filter((p) => folderOf(p) !== folder).map((p) => [p, join(folder, fileName(p))] as const));
+  return moveAssets(top.filter((p) => folderOf(p) !== folder).map((p) => [p, pathIn(folder, fileName(p))] as const));
 }
 
 /** Why `folder` can't be a drop target for `entries`, or null if it can. */
@@ -317,5 +316,5 @@ export async function pasteAssets(folder: string): Promise<string[]> {
   if (!clip.cut) return copyAssets(clip.entries, folder);
   if (!(await moveAssetsTo(clip.entries, folder))) return [];
   assetClipboard.value = null;
-  return clip.entries.map((e) => (isFolderEntry(e) ? folderEntry(join(folder, fileName(entryPath(e)))) : join(folder, fileName(e))));
+  return clip.entries.map((e) => (isFolderEntry(e) ? folderEntry(pathIn(folder, fileName(entryPath(e)))) : pathIn(folder, fileName(e))));
 }

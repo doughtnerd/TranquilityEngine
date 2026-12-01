@@ -12,6 +12,7 @@ import type { ProfileSource } from "../../../plugins/audio/editor/mix/profilerSo
 import type { CaptureReplayOf } from "../../../plugins/audio/runtime/capture/reader";
 import { nextCapturePath } from "./captureTree";
 import type { ProfilerStore } from "./profilerStore";
+import { fileName } from "../../../editor/projectPath";
 
 export type RecorderState =
   | { readonly kind: "idle" }
@@ -43,7 +44,6 @@ export interface RecorderSeams {
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e));
 
 /** A take's file name from its project path. */
-export const takeName = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
 export class CaptureRecorder {
   readonly state = signal<RecorderState>({ kind: "idle" });
@@ -98,7 +98,7 @@ export class CaptureRecorder {
         if (!m.source) return;
         if (m.source !== this.shown) {
           this.shown = m.source;
-          void this.seams.store.openLive(m.source, this.replay ? `Recording the replay of ${takeName(this.replay.path)}` : "Recording the Studio");
+          void this.seams.store.openLive(m.source, this.replay ? `Recording the replay of ${fileName(this.replay.path)}` : "Recording the Studio");
         } else void this.seams.store.refreshLive();
       },
     });
@@ -155,7 +155,7 @@ export function recorderStatus(state: RecorderState, seconds: number, replayOf: 
     case "starting":
       return "Starting a capture…";
     case "recording":
-      return `● ${replayOf ? `Recording the replay of ${takeName(replayOf.path).replace(/\.sporesample$/i, "")}` : "Recording a new capture"} · ${seconds.toFixed(1)} s`;
+      return `● ${replayOf ? `Recording the replay of ${fileName(replayOf.path).replace(/\.sporesample$/i, "")}` : "Recording a new capture"} · ${seconds.toFixed(1)} s`;
     case "saving":
       return "Saving the capture…";
     case "saved":

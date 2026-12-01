@@ -16,6 +16,7 @@ import type { EditResult } from "../../../editor/editResult";
 import { isAudioPath } from "../../../engine/audio/audioFiles";
 import { isRecord, mapObjects } from "../../jsonObjects";
 import { deepEqual } from "../../../engine/core/deepEqual";
+import { uniqueName } from "../../../engine/core/uniqueName";
 
 /** What `audio.json` holds of packages. */
 export type PackagesDoc = Pick<AudioProject, "packages" | "packaging">;
@@ -145,9 +146,7 @@ const editDef = (p: AudioProject, name: string, change: (d: PackageDef) => EditR
 
 /** A name for a new package: `base`, else `base 2`, `base 3`… */
 export function freshPackageName(doc: PackagesDoc, base = "Package"): string {
-  const names = new Set(defsOf(doc).map((d) => d.name));
-  if (!names.has(base)) return base;
-  for (let n = 2; ; n++) if (!names.has(`${base} ${n}`)) return `${base} ${n}`;
+  return uniqueName(base, defsOf(doc).map((d) => d.name));
 }
 
 export function addPackage(p: AudioProject, name = freshPackageName(p)): EditResult<AudioProject> {

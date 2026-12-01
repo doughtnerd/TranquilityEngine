@@ -218,6 +218,10 @@ describe("board", () => {
     expect(b.lanes.find((l) => l.key === "duck")!.db).toBeCloseTo(-6.02, 2);
     expect(gainBreakdown(gainInputs(p, null, "Music", {}), "UI")!.totalDb).toBe(-Infinity);
   });
+  it("reads a runtime gain that isn't a number as silence, never a NaN lane (the shared gainToDb)", () => {
+    const inputs = gainInputs(mixerFixture(), null, null, {}, (n) => (n === "Music" ? { volume: Number.NaN, duckGain: 1, peak: 0, activeVoices: 0 } : null));
+    expect(inputs.live?.Music?.runtime).toBe(-Infinity);
+  });
   it("the snapshot lane blends the snapshots on with the test values when the base mix is edited", () => {
     const p = mixerFixture();
     expect(snapshotLane(p, null, {})).toEqual({ name: "Gameplay", buses: {} });

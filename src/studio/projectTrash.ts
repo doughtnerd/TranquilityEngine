@@ -11,6 +11,7 @@ import { openScenePaths, whyNotDeletableAsset } from "../editor/assetDelete";
 import { joinPath } from "../editor/projectPaths";
 import type { EditorProject } from "../editor/projects";
 import { docVersion } from "../editor/state";
+import { fileName, folderOf } from "../editor/projectPath";
 
 /** The project's trash, under its per-machine folder. */
 export const TRASH_FOLDER = ".myco/trash";
@@ -25,8 +26,6 @@ export interface TrashedFiles {
   readonly files: readonly { readonly path: string; readonly trashed: string }[];
 }
 
-const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
-const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 function disk(project: EditorProject): { fs: NonNullable<EditorProject["fileSystem"]>; root: string } | null {
   return project.canSave && project.fileSystem && project.root ? { fs: project.fileSystem, root: project.root } : null;
@@ -59,7 +58,7 @@ export async function trashFiles(project: EditorProject, paths: readonly string[
   const folder = `${TRASH_FOLDER}/${n}`;
   const files = paths.map((p) => ({ path: p, trashed: `${folder}/${p}` }));
   for (const f of files) {
-    await fs.mkdir(joinPath(root, dirOf(f.trashed)));
+    await fs.mkdir(joinPath(root, folderOf(f.trashed)));
     await fs.rename(joinPath(root, f.path), joinPath(root, f.trashed));
   }
   await assetDocumentsDeleted(paths);
@@ -75,11 +74,11 @@ export async function restoreFiles(project: EditorProject, t: TrashedFiles): Pro
   if (!d) return { refused: "the project can't be saved to" };
   const { fs, root } = d;
   for (const f of t.files) {
-    if (project.files.includes(f.path) || (await fs.exists(joinPath(root, f.path)))) return { refused: `${nameOf(f.path)} is there again` };
-    if (!(await fs.exists(joinPath(root, f.trashed)))) return { refused: `${nameOf(f.path)} is no longer in the trash` };
+    if (project.files.includes(f.path) || (await fs.exists(joinPath(root, f.path)))) return { refused: `${fileName(f.path)} is there again` };
+    if (!(await fs.exists(joinPath(root, f.trashed)))) return { refused: `${fileName(f.path)} is no longer in the trash` };
   }
   for (const f of t.files) {
-    const folder = dirOf(f.path);
+    const folder = folderOf(f.path);
     if (folder) await fs.mkdir(joinPath(root, folder));
     await fs.rename(joinPath(root, f.trashed), joinPath(root, f.path));
   }

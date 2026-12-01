@@ -336,6 +336,8 @@ describe("timeline structure", () => {
     expect(w.map((x) => x.text)).toEqual(["1 marker outside the trim won't play"]); // a 35 ms crossfade hides the seam
     const thin = { ...e, loops: [{ ...e.loops[0], crossfadeMs: 10 }] };
     expect(sampleWarnings(thin, LEN, new Map([["l1", 4.2]])).map((x) => x.id)).toEqual(["outside", "seam:l1"]);
+    // The dB text rule (ADR 0481), as the Seam panel writes it: a true minus sign.
+    expect(sampleWarnings(thin, LEN, new Map([["l1", -4.2]])).find((x) => x.id === "seam:l1")!.text).toBe("Loop 1 seam jumps −4.2 dB · may click · crossfade 10 ms");
     expect(trimHoldingMarkers(e, LEN)).toEqual([0.3, 2.5]);
     expect(sampleWarnings(skid(), 1.6).map((x) => x.id)).toEqual(["past"]);
     expect(fitToSource(skid(), 1.6).markers.map((m) => m.id)).toEqual(["m1", "m2"]);

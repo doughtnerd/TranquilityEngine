@@ -11,6 +11,7 @@ import type { EditResult } from "../../../editor/editResult";
 import { allLines, keyIndex, referenceText, stringsPathOf, textThrough, type DialogueData, type LineRef } from "./dialogueData";
 import { languageCells, type LanguageCell } from "./lineStatus";
 import { matchesSearch, searchWords } from "../../../editor/searchText";
+import { UNDERSCORED, uniqueName, type Numbering } from "../../../engine/core/uniqueName";
 
 export interface LineRowView {
   readonly ref: LineRef;
@@ -97,11 +98,12 @@ const refuse = (refused: string) => ({ refused });
 /** Keys used anywhere in the project. */
 export const usedKeys = (data: DialogueData): Set<string> => new Set(keyIndex(data).keys.keys());
 
+/** `key_2`, `key_3`…, renumbering `key_2` rather than extending it; a bare number names a line (`_2` → `line_2`). */
+const KEY_NUMBERING: Numbering = { ...UNDERSCORED, format: (stem, n) => `${stem || "line"}_${n}`, suffix: /_\d+$/ };
+
 /** `base`, else `base_2`, `base_3`… the first not in `used`. */
 export function freeKey(base: string, used: ReadonlySet<string>): string {
-  const stem = base.replace(/_\d+$/, "") || "line";
-  if (!used.has(base)) return base;
-  for (let i = 2; ; i++) if (!used.has(`${stem}_${i}`)) return `${stem}_${i}`;
+  return uniqueName(base, used, KEY_NUMBERING);
 }
 
 function withLine(t: LineTable, key: string, change: (l: LineRow) => LineRow | null): EditResult<LineTable> {

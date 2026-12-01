@@ -29,7 +29,8 @@ import { toasts } from "../../shell/studioServices";
 import { effectCategories, effectEdits, effectSummary, freezeEdit, searchEffects } from "./sampleEffects";
 import { flattenSample, renderPathOf } from "./sampleFlatten";
 import { SampleIcon } from "./sampleIcons";
-import { nameOf, shortLength } from "./sampleLibrary";
+import { shortLength } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { previewOf } from "./samplePreview";
 import { bytesOf, lengthOf, pcmOf, peaksOf, type SampleSession } from "./sampleSession";
 import { levelLanes, waveformFromPeaks } from "../../../editor/widgets/curves/waveBackdrop";
@@ -50,7 +51,7 @@ function automate(session: SampleSession, f: Effect, commit: (r: SampleEdit) => 
     waveform: peaks ? waveformFromPeaks(peaks, { levelLanes: levelLanes(spec.lanes) }) : undefined,
     title: "Time curves",
     target: effectSpec(f.type).label,
-    context: `${nameOf(session.path)} · ${effectSpec(f.type).label} · automation over the sample's time (rendered into the audio)`,
+    context: `${fileName(session.path)} · ${effectSpec(f.type).label} · automation over the sample's time (rendered into the audio)`,
     onCancel: () => {},
     onApply(result) {
       const r = applyAutomationResult(session.edits.peek(), f.id, result);
@@ -255,8 +256,8 @@ export function EditsPanel() {
       const project = s.project, src = s.source.peek();
       const r = await flattenSample(s, { bytes: await bytesOf(project, src), pcm: () => pcmOf(project, src) });
       if ("refused" in r) toasts.show({ text: `Can't flatten: ${r.refused}.` });
-      else if (r.unchanged) toasts.show({ text: `${nameOf(r.path)} is up to date: the edits haven't changed since it was rendered` });
-      else toasts.show({ text: [`Flattened into ${nameOf(r.path)}${r.hit ? " (from the render cache)" : ""} · Undo brings the effects back`, ...r.warnings].join(" · "), undo: () => s.undo() });
+      else if (r.unchanged) toasts.show({ text: `${fileName(r.path)} is up to date: the edits haven't changed since it was rendered` });
+      else toasts.show({ text: [`Flattened into ${fileName(r.path)}${r.hit ? " (from the render cache)" : ""} · Undo brings the effects back`, ...r.warnings].join(" · "), undo: () => s.undo() });
     } catch (err) {
       toasts.show({ text: `Can't flatten: ${err instanceof Error ? err.message : String(err)}`, kind: "error" });
     } finally {
@@ -291,7 +292,7 @@ export function EditsPanel() {
         <li class="smp-fxr root" title="The imported audio is never changed; every edit below is stored as data">
           <SampleIcon name="lock" size={12} />
           <b>Source</b>
-          <span class="smp-muted smp-ellipsis">{nameOf(s.source.value)}{length !== null ? ` · ${shortLength(length)}` : ""}{render ? ` · plays ${nameOf(render)}` : ""}</span>
+          <span class="smp-muted smp-ellipsis">{fileName(s.source.value)}{length !== null ? ` · ${shortLength(length)}` : ""}{render ? ` · plays ${fileName(render)}` : ""}</span>
           <span class="smp-flex" />
           <Chip title="The imported audio is never changed; every edit below is stored as data">Read-only</Chip>
         </li>

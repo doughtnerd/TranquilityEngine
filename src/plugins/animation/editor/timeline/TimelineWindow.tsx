@@ -25,13 +25,13 @@ import {
   addCameraCut, addItem, addPropertyTrack, addTrack, asClip, assetDropKind, blendToOverlap, deleteItems, dragEdit, dragLabel, dropAssets, duplicateItems, keyProperty, moveTrack, rebindGroup, removeTrack,
   setBinding, setDuration, setLoop, splitItem, type AddableKind, type DragPart, type ItemsResult,
 } from "./timelineEditLogic";
-import { bindingProblem, parseItemId, refName, timelineRows, trackNodePath, type TimelineRow } from "./timelineModelLogic";
+import { bindingProblem, parseItemId, timelineRows, trackNodePath, type TimelineRow } from "./timelineModelLogic";
 import { timelineSession as s, type TimelineTarget } from "./timelineSession";
 import "./timelineWindow.css";
 import { clipRefKind } from "../../../../engine/animation/compile/keys";
+import { fileName } from "../../../../engine/core/projectPath";
 
 const seconds = (t: number) => `${t.toFixed(2)} s`;
-const fileName = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 /** The panel: the window bound to what the session finds, or how to bind it. */
 export function TimelineWindow() {
@@ -245,7 +245,7 @@ function TimelineEditor(props: { target: Exclude<TimelineTarget, { kind: "none" 
       accepts: (assets) => !latest.current.readOnly && assets.length > 0 && assets.every((a) => assetDropKind(a) !== null),
       label: (assets, pt) => {
         const r = place(assets, pt.x, pt.y);
-        return "refused" in r ? null : `Add ${assets.length > 1 ? `${assets.length} items` : refName(assets[0]!)} at ${seconds(at(pt.x, pt.y).time)}`;
+        return "refused" in r ? null : `Add ${assets.length > 1 ? `${assets.length} items` : fileName(assets[0]!)} at ${seconds(at(pt.x, pt.y).time)}`;
       },
       drop: (assets, pt) => applyItems(place(assets, pt.x, pt.y), "Drop on timeline"),
     });

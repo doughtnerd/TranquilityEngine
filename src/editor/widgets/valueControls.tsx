@@ -13,6 +13,7 @@ import { Color } from "../../engine";
 import { parseHex } from "../../engine/core/colorSpace";
 import { hexWithAlpha } from "../colorMath";
 import { MIXED } from "./NumberInput";
+import { parseNumberText } from "./numberText";
 import "./valueControls.css";
 
 /** How a control reports a value: `drag` while a gesture is under way, false for the value that closes it (see the file comment). */
@@ -23,7 +24,7 @@ const formatNumber = (n: number) => String(+n.toFixed(4));
 /** A typed number from an input's text, or null when it doesn't read as one. */
 function typedNumber(e: Event): number | null {
   const text = (e.currentTarget as HTMLInputElement).value;
-  const n = text.trim() === "" ? NaN : Number(text);
+  const n = parseNumberText(text) ?? NaN;
   return Number.isFinite(n) ? n : null;
 }
 

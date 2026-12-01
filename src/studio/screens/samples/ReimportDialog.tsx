@@ -8,7 +8,7 @@ import type { SourceVersions } from "../../../engine/audio/sample/sourceVersions
 import { status } from "../../../editor/state";
 import { SegmentedControl } from "../../../editor/widgets/SegmentedControl";
 import { toasts } from "../../shell/studioServices";
-import { nameOf } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { lengthOf } from "./sampleSession";
 import { audioLength, readSourceVersions, reimportSample, restoreSourceVersion, type ReimportResult } from "./sampleVersions";
 import { dialog, openSession } from "./samplesState";
@@ -106,7 +106,7 @@ export function ReimportDialog() {
     try {
       done(await work(), verb);
     } catch (err) {
-      status.value = { kind: "error", text: `Couldn't re-import ${nameOf(session.path)}: ${err instanceof Error ? err.message : String(err)}` };
+      status.value = { kind: "error", text: `Couldn't re-import ${fileName(session.path)}: ${err instanceof Error ? err.message : String(err)}` };
     } finally {
       setBusy(false);
     }
@@ -115,7 +115,7 @@ export function ReimportDialog() {
   return (
     <>
       <ReimportReview
-        name={nameOf(session.path)}
+        name={fileName(session.path)}
         length={lengthOf(session.project, session.source.value)}
         versions={versions}
         picked={picked}

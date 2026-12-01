@@ -15,6 +15,7 @@ import { playlistBadge, sampleBadge, type BadgeCode } from "../../components/typ
 import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { playlistTitle, sampleTitle } from "./playlistPaths";
 import { matchesSearch, searchWords } from "../../../editor/searchText";
+import { folderOf } from "../../../editor/projectPath";
 
 export type AddFilter = "all" | "samples" | "playlists" | "sequences" | "generators";
 
@@ -30,7 +31,6 @@ export interface AddItem {
   readonly disabled: string | null;
 }
 
-const folderOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /** Every sample and playlist of the project as items for adding to the playlist file `target` (of type `targetType`). */
 export function addItems(files: readonly string[], target: string, targetType: PlaylistBody["type"], load: (path: string) => PlaylistBody | null, loadGenerator?: (path: string) => GeneratorBody | null): AddItem[] {

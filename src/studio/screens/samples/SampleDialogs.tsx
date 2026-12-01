@@ -12,7 +12,8 @@ import { ReimportDialog } from "./ReimportDialog";
 import { applyMerge, writeSummary, wroteText, type MergeChoice, type MergeRow, type WriteSummaryRow } from "./sampleFile";
 import { diskChange } from "./sampleDisk";
 import { snippets } from "./sampleEditing";
-import { audioFolders, folderOf, nameOf } from "./sampleLibrary";
+import { audioFolders } from "./sampleLibrary";
+import { fileName, folderOf } from "../../../editor/projectPath";
 import { lengthOf, wavMetadataOf } from "./sampleSession";
 import { deriveSample, freeSamplePath, stemOf, writeDerived, writeToFile, type DeriveKind } from "./sampleWrites";
 import { dialog, openSample, openSession } from "./samplesState";
@@ -136,7 +137,7 @@ function DeriveDialog(props: { kind: DeriveKind; snippet?: number }) {
   const count = e.markers.length + e.loops.length + e.effects.length + (e.trim ? 1 : 0);
   return (
     <DeriveForm
-      kind={props.kind} parentName={nameOf(session.path)} name={name} folder={folder} folders={audioFolders(project.folders, project.files)} mode={mode} edits={count}
+      kind={props.kind} parentName={fileName(session.path)} name={name} folder={folder} folders={audioFolders(project.folders, project.files)} mode={mode} edits={count}
       onName={setName} onFolder={setFolder} onMode={setMode} onCancel={close}
       onCreate={async () => {
         const length = lengthOf(project, session.source.peek()) ?? 0;
@@ -150,7 +151,7 @@ function DeriveDialog(props: { kind: DeriveKind; snippet?: number }) {
           return;
         }
         close();
-        toasts.show({ text: props.kind === "fork" ? `Forked ${nameOf(session.path)} as ${nameOf(path)} (${mode === "follow" ? "follows the parent" : "pinned"})` : `Created ${nameOf(path)}` });
+        toasts.show({ text: props.kind === "fork" ? `Forked ${fileName(session.path)} as ${fileName(path)} (${mode === "follow" ? "follows the parent" : "pinned"})` : `Created ${fileName(path)}` });
         openSample(path);
       }}
     />
@@ -173,15 +174,15 @@ export function SampleDialogs() {
     const meta = wavMetadataOf(session.project, session.source.value);
     const s = writeSummary(session.edits.value, meta ? { loops: meta.loops.length, tempo: !!meta.tempo } : undefined);
     return (
-      <WriteReview name={nameOf(session.source.value)} rows={s.rows} keptInSidecar={s.keptInSidecar} busy={busy} onCancel={close}
+      <WriteReview name={fileName(session.source.value)} rows={s.rows} keptInSidecar={s.keptInSidecar} busy={busy} onCancel={close}
         onWrite={async () => {
           setBusy(true);
           try {
             const r = await writeToFile(session);
-            toasts.show({ text: wroteText(nameOf(session.source.peek()), r) });
+            toasts.show({ text: wroteText(fileName(session.source.peek()), r) });
             close();
           } catch (err) {
-            status.value = { kind: "error", text: `Couldn't write ${nameOf(session.source.peek())}: ${err instanceof Error ? err.message : String(err)}` };
+            status.value = { kind: "error", text: `Couldn't write ${fileName(session.source.peek())}: ${err instanceof Error ? err.message : String(err)}` };
           } finally {
             setBusy(false);
           }
@@ -191,9 +192,9 @@ export function SampleDialogs() {
   const change = diskChange.value;
   if (d.kind === "merge" && change) {
     return (
-      <MergeReview name={nameOf(change.path)} rows={change.rows} onLater={close}
+      <MergeReview name={fileName(change.path)} rows={change.rows} onLater={close}
         onApply={(rows) => {
-          if (session.commit(applyMerge(session.edits.peek(), rows, nameOf(change.path)))) toasts.show({ text: `Merged changes from ${nameOf(change.path)}` });
+          if (session.commit(applyMerge(session.edits.peek(), rows, fileName(change.path)))) toasts.show({ text: `Merged changes from ${fileName(change.path)}` });
           diskChange.value = null;
           close();
         }} />

@@ -261,6 +261,9 @@ describe("inspector fields", () => {
     expect(fieldValue("volume", "-3,5")).toEqual({ next: -3.5 });
     expect(fieldValue("volume", "loud")).toEqual({ refused: "Volume is a number of dB" });
     expect(fieldValue("volume", " ")).toEqual({ refused: "Volume needs a value" });
+    // Typed text reads by the editor's number rule (ADR 0584): `−` as the readouts write it, arithmetic.
+    expect(fieldValue("volume", "−3")).toEqual({ next: -3 });
+    expect(fieldValue("volume", "-6/2")).toEqual({ next: -3 });
     expect(fieldValue("priority", 0)).toEqual({ next: 1 });
     expect(fieldValue("priority", 2.6)).toEqual({ next: 3 });
   });
