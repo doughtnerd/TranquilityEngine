@@ -63,6 +63,17 @@ scales its entry splash, (3)), `impactSpray` (0–1, default 0: hull spray, (3))
 The field takes the nearest `disturbers` footprints to the camera's focus (the tier's count, (4)); the rest are
 skipped for the frame.
 
+**As built (waves 1–2):**
+- **The cap counts bodies:** the nearest `disturbers` bodies, not footprints, so a four-point raft counts as one.
+- **Buoyancy pushes once a frame**, in a lateUpdate system (`engine.BuoyancyWater`), not inside its fixed step. A frame
+  with no fixed step would otherwise drop its footprints, so the water would fill back in and the body splash again.
+- **Colliders** are read in the Water plugin's `water.Disturbers` system (lateUpdate). It reads the public collider
+  classes' shape fields; Physics is loaded with `import()` only when active. Box slices become an ellipse of equal
+  area. A collider wholly under water pushes nothing.
+- **Volume is spread** into open cells within 0.75 m of each changed cell, so the total is kept exactly. Deep inside a
+  body wider than about 1.5 m there is no open water in reach, and the rim makes the waves.
+- A `WaterDisturber` without a collider uses 0.5 m when `radius` is 0.
+
 ### 2. A baked depth map for shores and static obstacles
 
 **The map.** Each `WaterSurface` gets a `depthMap` asset (`AssetRef`, kind `waterDepth`): a two-channel 16-bit float
@@ -70,6 +81,13 @@ texture over the surface, `shoreResolution` texels a side (default 256, so 0.4 m
 channels are the depth from rest level to the ground (negative inside solid ground or walls) and the signed distance
 to the shore line (the 0-depth contour). The asset also lists **impact points**: one every metre along the shore
 line wherever the ground rises steeply (over 60°, a wall rather than a beach), each with its outward normal.
+
+**As built (wave 2), baking:**
+- **The rays** go through `EditorViewport.castRaysDown`. The maths is in `render/downRays.ts`, which rasterises each
+  triangle onto the ray grid, and the Babylon side in `babylon/downRayCast.ts`.
+- **A ray starts inside solid** when the surface just below it faces down or the surface just above it faces up.
+- **The file** is saved to `<scene>.water/<node>.waterdepth`.
+- **Loading** is a World service in every World, servers included. A scene load waits for its maps.
 
 **Baking** is an editor action on the surface's inspector ("Bake shoreline"), in the Water plugin's editor half. It
 casts rays down through the surface's area against **static render geometry** (nodes without a dynamic or
@@ -89,6 +107,16 @@ other. For each wave, where depth `d` is less than half its wavelength:
 
 Wavelength shortening and refraction (waves turning to meet the shore) are left out of this record: changing the
 wave number by place breaks the phase sum and needs a baked phase channel.
+
+**As built (wave 1):**
+- **Steepness** rises toward 1 / the number of waves, not 1, and never past 2 × the wave's vertical amplitude:
+  several waves each heading to 1 would fold the mesh over itself.
+- **Crests don't lean shoreward:** the steepening is symmetric.
+- **Breaking** is the waves' summed excess over the cap divided by 0.39·d, clamped to 0–1.
+- **The vertex shader** reads the depth at the rest position. The fragment shader reads depth and shore distance
+  again per pixel, so shore lines are sharper than the grid's vertex spacing.
+- **The map's file** is `.waterdepth`: a small header, the impact points, then the depth and shore grids as 16-bit
+  halfs (`depthMap.ts`).
 
 **White water**, in the water shader:
 - **Surf:** foam on the crest's front face where the breaking amount is above zero, broken by the existing foam
