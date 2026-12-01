@@ -9,7 +9,7 @@ import type { EditResult } from "./busTree";
 import { createLiveMix, liveOps } from "./liveMix";
 import { addDucking, addSend, baseGhost, clearOffset, clearOverride, doubleDucks, editEffects, editSend, levelGhosts, levelLabel, overridesOn, removeSend, setAutomation, setLevel, setMute, setTrigger, shownEffects, shownLevel } from "./mixEdits";
 import { emptyMix, mixerFixture } from "./mixerFixture";
-import { busRenameEdit, busUsers, renameBusInPlaylist, renameBusInScene } from "./renameReferences";
+import { busRenameEdit, renameBusInPlaylist, renameBusInScene } from "./renameReferences";
 import { gainBreakdown } from "../../components/gainLanesModel";
 
 const ok = <T>(r: EditResult<T>): T => {
@@ -162,7 +162,14 @@ describe("references outside audio.json", () => {
     expect(edit.json({ buses: [] }, "audio.json")).toBeNull();
     expect(edit.json(playlist, "a/b.playlist.json")).toMatchObject({ output: "Effects" });
     expect(edit.mentioned('{"output":"SFX"}')).toBe(true);
-    expect(busUsers([{ path: "a.playlist.json", json: playlist }, { path: "s.scene.json", json: scene }, { path: "audio.json", json: {} }], "SFX")).toEqual(["a.playlist.json", "s.scene.json"]);
+    expect(edit.scene(scene as never)).not.toBeNull();
+  });
+
+  it("line tables' output follows a rename (ADR 0354 §5: it used to keep the old name, so its lines played on a bus that was gone)", () => {
+    const table = { format: "myco.lines@1", output: "Voice", lines: [{ key: "intro_01", speaker: "Ava" }] };
+    const edit = busRenameEdit("Voice", "Dialogue");
+    expect(edit.json(table, "audio/vo/ch1.lines.json")).toEqual({ ...table, output: "Dialogue" });
+    expect(busRenameEdit("SFX", "Effects").json(table, "audio/vo/ch1.lines.json")).toBeNull();
   });
 });
 

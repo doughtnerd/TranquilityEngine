@@ -26,27 +26,33 @@ describe("pressing a graph item", () => {
   });
 });
 
-/** Nodes 10×10 at x = 0, 20, 40 (ids a, b, c) on a pane at the origin, view unpanned and unzoomed. */
-function boxDrag(selection: string[], mods: Parameters<typeof keys>[0], to: { x: number; y: number }): string[][] {
-  const listeners = new Map<string, (e: unknown) => void>();
-  const pane = {
-    getBoundingClientRect: () => ({ left: 0, top: 0 }),
-    setPointerCapture: () => {},
-    addEventListener: (type: string, f: (e: unknown) => void) => listeners.set(type, f),
-    removeEventListener: (type: string) => listeners.delete(type),
-  } as unknown as HTMLElement;
+/** A pointer event of pointer 1 in `win` (the press's window, which the box follows). */
+const pointer = (type: string, x: number, y: number, win: EventTarget, extra: object = {}) =>
+  Object.assign(new Event(type), { clientX: x, clientY: y, pointerId: 1, view: win, ...extra }) as unknown as PointerEvent;
+
+/** Start a box drag at (-5, -5) over nodes 10×10 at x = 0, 20, 40 (ids a, b, c) on a pane at the origin, view unpanned and unzoomed. */
+function startBox(selection: string[], mods: Parameters<typeof keys>[0]) {
+  const win = new EventTarget();
+  const pane = { getBoundingClientRect: () => ({ left: 0, top: 0 }) } as unknown as HTMLElement;
   const nodes = ["a", "b", "c"].map((id, i) => ({ id, x: i * 20, y: 0, width: 10, height: 10 }) as CanvasNode);
   const seen: string[][] = [];
-  startBoxSelect({ clientX: -5, clientY: -5, pointerId: 1, ...keys(mods) } as PointerEvent, {
+  const boxes: unknown[] = [];
+  startBoxSelect(pointer("pointerdown", -5, -5, win, keys(mods)), {
     pane,
     view: () => ({ x: 0, y: 0, zoom: 1 }),
     nodes: () => nodes,
     selection: new Set(selection),
     onSelection: (ids) => seen.push([...ids]),
-    onBox: () => {},
+    onBox: (b) => boxes.push(b),
   });
-  listeners.get("pointermove")!({ clientX: to.x, clientY: to.y });
-  listeners.get("pointerup")!({});
+  return { win, seen, boxes };
+}
+
+/** The selections a box drag to `to`, released there, reports. */
+function boxDrag(selection: string[], mods: Parameters<typeof keys>[0], to: { x: number; y: number }): string[][] {
+  const { win, seen } = startBox(selection, mods);
+  win.dispatchEvent(pointer("pointermove", to.x, to.y, win));
+  win.dispatchEvent(pointer("pointerup", to.x, to.y, win));
   return seen;
 }
 
@@ -62,5 +68,28 @@ describe("box selecting on a graph canvas", () => {
   it("Ctrl/Cmd toggles each boxed item, as in the scene view", () => {
     expect(boxDrag(["b", "c"], { ctrl: true }, { x: 25, y: 15 }).at(-1)).toEqual(["c", "a"]);
     expect(boxDrag(["a"], { meta: true }, { x: 25, y: 15 }).at(-1)).toEqual(["b"]);
+  });
+});
+
+describe("ending a box select (ADR 0603's endings, ADR 0645)", () => {
+  it("Escape puts the selection back as it was and claims the key", () => {
+    const { win, seen, boxes } = startBox(["c"], {});
+    win.dispatchEvent(pointer("pointermove", 25, 15, win));
+    const key = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
+    win.dispatchEvent(key);
+    expect(seen.at(-1)).toEqual(["c"]);
+    expect(boxes.at(-1)).toBeNull();
+    expect(key.defaultPrevented).toBe(true);
+  });
+
+  it("a cancelled pointer or the window losing focus keeps the box's selection and stops following the pointer", () => {
+    for (const end of ["pointercancel", "blur"]) {
+      const { win, seen, boxes } = startBox([], {});
+      win.dispatchEvent(pointer("pointermove", 25, 15, win));
+      win.dispatchEvent(end === "blur" ? new Event("blur") : pointer(end, 0, 0, win));
+      win.dispatchEvent(pointer("pointermove", 100, 100, win));
+      expect(seen.at(-1)).toEqual(["a", "b"]);
+      expect(boxes.at(-1)).toBeNull();
+    }
   });
 });

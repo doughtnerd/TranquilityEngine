@@ -6,7 +6,7 @@
 // Engine's mixer reconfigure (`Engine._onAudioConfigured`).
 import { mixer } from "../../../../engine/audio/mixer";
 import type { World } from "../../../../engine/core/World";
-import { _worldServiceOf, _worldServiceStarting, type WorldServiceDef } from "../../../../engine/core/worldServices";
+import { _startWorldService, _worldServiceIds, _worldServiceOf, _worldServiceStarting, type WorldServiceDef } from "../../../../engine/core/worldServices";
 import type { WorldChange } from "../../../../engine/core/worldLifecycle";
 import { noteCoreUnavailable, registerCoreBackend } from "../backend";
 import { capturePlayStopped } from "../capture/capture";
@@ -159,6 +159,18 @@ export function audioWorldKey(world: World | null): WorldKey {
   earlyKeys.set(world, { key, destroyed });
   w._lifecycleListeners?.add(destroyed);
   return key;
+}
+
+/**
+ * @internal ADR 0646: the World's key for a play no component of it makes (a say, a line): when the World's service isn't
+ * running or starting, asks for it first (as an AudioSource attached in code does, ADR 0626), so the play carries the key
+ * the service takes and the World's unload, gate and release reach it. 0 for no World or one that doesn't run the service.
+ */
+export function claimAudioWorldKey(world: World | null): WorldKey {
+  if (world && !_worldServiceOf(world, AUDIO) && !_worldServiceStarting(world, AUDIO) && _worldServiceIds().includes(AUDIO)) {
+    _startWorldService(world, AUDIO).catch((err: unknown) => console.error(`[myco] World service "${AUDIO}" couldn't load:`, err));
+  }
+  return audioWorldKey(world);
 }
 
 /** ADR 0615: a gated hostless World torn down without `unload()` stops its voices with the host's World-release fade. */

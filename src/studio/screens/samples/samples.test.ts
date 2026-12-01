@@ -15,7 +15,7 @@ import { allSamples, audioFolders, cleanFolderName, cleanPath, dropFolderFor, fi
 import { editedLength, inClosedGap, toSource, toView } from "./sampleTime";
 import {
   fitToSource, landmarks, liveSelection, loopLabel, loopRegions, MARKER_PRESETS, markerColour, nextMarker, shortSeconds, musicalSpans, outlineGroups, packMarkerRows, parseSelection, parseSnapStep, regionAt, sampleWarnings, selectionKey, selectionSpan,
-  snapTime, snippetMenu, snippetUnder, trimHoldingMarkers,
+  snapTime, snippetMenu, snippetUnder, timeFieldText, trimHoldingMarkers, typedSourceTime,
 } from "./sampleView";
 import { nearestZeroCrossing, seamJump, seamStrip, seamWindow } from "./seam";
 import { addTap, tapDots, tapResult } from "./tapTempo";
@@ -56,6 +56,17 @@ describe("source and timeline time", () => {
     expect(editedLength(LEN, gaps)).toBeCloseTo(2.1, 9);
     expect(inClosedGap(1.2, gaps)).toBe(true);
     expect(inClosedGap(1, gaps)).toBe(false);
+  });
+
+  it("the Inspector's time fields show timeline time and read what is typed back as source time", () => {
+    const e = { closedGaps: gaps };
+    const ctx = { rate: 48000 };
+    // Source 2 s plays at 1.5 s once the half second at 1 s is closed: the field shows that, and typing it back is a no-op.
+    const shown = timeFieldText(e, 2, "timecode", ctx);
+    expect(shown).toBe(timeFieldText({ closedGaps: [] }, 1.5, "timecode", ctx));
+    expect(typedSourceTime(e, shown, "timecode", ctx)).toBeCloseTo(2, 9);
+    expect(typedSourceTime(e, timeFieldText({ closedGaps: [] }, 0.5, "timecode", ctx), "timecode", ctx)).toBeCloseTo(0.5, 9); // before the gap
+    expect(typedSourceTime(e, "nonsense", "timecode", ctx)).toBeNull();
   });
 });
 
@@ -134,6 +145,19 @@ describe("trim", () => {
     expect(refusalOf(setTrim(skid(), 0, 1.55, LEN))).toBe("The trim end has to be after the last loop");
     expect(refusalOf(setTrim(defaultSampleEdits(), 1, 1.005, LEN))).toBe("The trim needs some length");
     expect(next(setTrim(skid(), -1, 9, LEN)).trim).toBeNull();
+  });
+
+  it("an end at the file's own end cuts nothing, so a loop reaching that end doesn't block trimming the other", () => {
+    // A loop that ends at the clip's end (allowed with no trim) still lets the start be trimmed, and one from 0 the end.
+    const toEnd = { ...skid(), loops: [loop("l1", 1, LEN)] };
+    expect(next(setTrim(toEnd, 0.5, LEN, LEN)).trim).toEqual([0.5, LEN]);
+    expect(refusalOf(setTrim(toEnd, 0.5, 2.5, LEN))).toBe("The trim end has to be after the last loop");
+    const fromStart = { ...skid(), loops: [loop("l1", 0, 1)] };
+    expect(next(setTrim(fromStart, 0, 2, LEN)).trim).toEqual([0, 2]);
+    // Under such a trim the loop keeps reaching the file's end, as with none.
+    const trimmed = next(setTrim(toEnd, 0.5, LEN, LEN));
+    expect(next(moveLoop(trimmed, "l1", 1, LEN, LEN)).loops[0].end).toBe(LEN);
+    expect(loopGaps(trimmed, LEN)).toEqual([[0.51, 0.99]]);
   });
 });
 

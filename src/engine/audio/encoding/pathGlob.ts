@@ -22,6 +22,16 @@ export function hasWildcard(pattern: string): boolean {
   return /(^|[^\\])[*?[]/.test(pattern);
 }
 
+/**
+ * The one project path a pattern without wildcards names, as `compileGlob` reads it (trimmed, a leading `/` dropped,
+ * each `\` escape resolved: `a\*.wav` names `a*.wav`); null for a pattern with a wildcard or a trailing `/` (a folder).
+ */
+export function literalPath(pattern: string): string | null {
+  const p = pattern.trim();
+  if (hasWildcard(p) || p.endsWith("/")) return null;
+  return p.replace(/^\/+/, "").replace(/\\(.)/g, "$1");
+}
+
 const escape = (c: string): string => c.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
 
 /** One segment (no `/`) as a regular expression source. */

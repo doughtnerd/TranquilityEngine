@@ -26,6 +26,7 @@
  * Pure: the caller passes the width of a string in a run's font (`RunMeasure`).
  */
 import { lineSegments, type LineBreakMode } from "../draw/lineBreak";
+import { graphemes } from "../../localisation/graphemes";
 import type { UIInlineBox, UIInlineRun, UITextWrap } from "../uiCoreTypes";
 import type { UIInlineBoxPart, UIInlineFragment, UIInlineLayout, UIInlineLine } from "../draw/contract";
 import { INLINE_ASCENT, INLINE_DESCENT, INLINE_OBJECT } from "../draw/inlineFont";
@@ -429,7 +430,7 @@ export function indexAt(layout: UIInlineLayout, runs: readonly UIInlineRun[], x:
   if (r.image || r.atom) return into < best.width / 2 ? best.start : best.end;
   // Walk the graphemes for the nearest boundary.
   let prev = 0, at = best.start;
-  const chars = [...best.text];
+  const chars = graphemes(best.text);
   for (const ch of chars) {
     const next = measure(best.text.slice(0, at - best.start + ch.length), r);
     if (into < (prev + next) / 2) return at;

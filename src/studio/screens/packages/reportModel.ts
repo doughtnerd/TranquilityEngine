@@ -9,6 +9,7 @@ import type { PackCodec } from "../../../engine/audio/packaging/format";
 import type { ImportPlatform } from "../../../engine/scene/importSettings";
 import type { AudioPlan, AudioReport } from "../../../export/audio";
 import { formatBytes } from "../../../engine/core/byteSize";
+import { audioBudgetWarnings, audioMemoryBound } from "../../../engine/audio/packaging/budget";
 import { estimateShipped, runtimeMemory, type SourceFacts } from "../../encoding/estimate";
 
 const MB = 1024 * 1024;
@@ -51,20 +52,6 @@ export interface PlatformReport {
   readonly problems: readonly string[];
 }
 
-/** The budget warnings of `shipped` and `memory` bytes against `budget` (the export's words). */
-export function budgetWarnings(platform: ImportPlatform, budget: AudioBudget, shipped: number, memory: number): { warnings: string[]; overDownload: boolean; overMemory: boolean } {
-  const warnings: string[] = [];
-  const overDownload = budget.downloadMB !== undefined && shipped > budget.downloadMB * MB;
-  const overMemory = budget.memoryMB !== undefined && memory > budget.memoryMB * MB;
-  if (overDownload) warnings.push(`audio download ${(shipped / MB).toFixed(1)} MB is over the ${platform} budget of ${budget.downloadMB} MB.`);
-  if (overMemory) warnings.push(`audio memory ${(memory / MB).toFixed(1)} MB (preload packages plus the largest other package) is over the ${platform} budget of ${budget.memoryMB} MB.`);
-  return { warnings, overDownload, overMemory };
-}
-
-/** The static memory bound: the preload packages plus the largest other package. */
-export const memoryBound = (packages: readonly Pick<ReportPackage, "preload" | "memoryBytes">[]): number =>
-  packages.filter((p) => p.preload).reduce((n, p) => n + p.memoryBytes, 0) + packages.filter((p) => !p.preload).reduce((m, p) => Math.max(m, p.memoryBytes), 0);
-
 /** The report estimated from `plan` and each sound's source facts. */
 export function estimatedReport(plan: AudioPlan, facts: (path: string) => SourceFacts): PlatformReport {
   const sounds: ReportSound[] = [];
@@ -98,12 +85,12 @@ export function estimatedReport(plan: AudioPlan, facts: (path: string) => Source
   }
   const packages: ReportPackage[] = plan.packages.map((p) => ({ name: p.def.name, preload: p.def.preload, ...pk.get(p.def.name)!, problems: p.problems }));
   shipped += packages.reduce((n, p) => n + p.bytes, 0);
-  const memory = memoryBound(packages);
+  const memory = audioMemoryBound(packages);
   const budget = plan.config.budgets[plan.platform] ?? {};
   return {
     platform: plan.platform, exact: false, sounds, packages,
     totals: { files: sounds.length, sourceBytes: source, shippedBytes: shipped, memoryBytes: memory },
-    unknown, budget, ...budgetWarnings(plan.platform, budget, shipped, memory), problems: plan.problems,
+    unknown, budget, ...audioBudgetWarnings(plan.platform, budget, shipped, memory), problems: plan.problems,
   };
 }
 
@@ -121,7 +108,7 @@ export function exactReport(r: AudioReport, plan: Pick<AudioPlan, "config" | "so
   const packages: ReportPackage[] = r.packages.map((p) => ({ name: p.name, preload: p.preload, bytes: p.bytes, memoryBytes: p.memoryBytes, sounds: p.sounds.length, problems: p.problems }));
   return {
     platform: r.platform, exact: true, sounds, packages, totals: r.totals, unknown: 0, budget,
-    ...budgetWarnings(r.platform, budget, r.totals.shippedBytes, r.totals.memoryBytes), problems: r.problems,
+    ...audioBudgetWarnings(r.platform, budget, r.totals.shippedBytes, r.totals.memoryBytes), problems: r.problems,
   };
 }
 

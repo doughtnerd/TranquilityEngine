@@ -107,6 +107,23 @@ describe("package edits", () => {
     expect(addToPackage(p, "Boss", "audio/music/boss.wav")).toEqual({ refused: 'audio/music/boss.wav is already listed in "Boss"' });
   });
 
+  it("take an entry with an escaped wildcard (a\\*.wav) as the sound's own: removable, and not listed twice", () => {
+    const files = [...FILES, "audio/sfx/a*.wav", "audio/sfx/ab.wav"];
+    const p = project({ packages: [{ name: "Boss", include: ["audio/sfx/a\\*.wav"] }] });
+    const rows = packageView(p, "Boss", files, deps)!.rows;
+    expect(rows.map((r) => [r.path, r.include])).toEqual([["audio/sfx/a*.wav", "audio/sfx/a\\*.wav"]]);
+    expect(ok(removeFromPackage(p, "Boss", "audio/sfx/a*.wav")).packages![0]!.include).toEqual([]);
+    expect(addToPackage(p, "Boss", "audio/sfx/a*.wav")).toEqual({ refused: 'audio/sfx/a*.wav is already listed in "Boss"' });
+  });
+
+  it("store a typed entry trimmed, so the sound it catches stays its own (removable, not listed twice)", () => {
+    const p = ok(addToPackage(project({ packages: [{ name: "Boss", include: [] }] }), "Boss", " audio/music/boss.wav "));
+    expect(p.packages![0]!.include).toEqual(["audio/music/boss.wav"]);
+    expect(packageView(p, "Boss", FILES, deps)!.rows.find((r) => r.path === "audio/music/boss.wav")!.include).toBe("audio/music/boss.wav");
+    expect(addToPackage(p, "Boss", "audio/music/boss.wav ")).toEqual({ refused: 'audio/music/boss.wav is already listed in "Boss"' });
+    expect(ok(removeFromPackage(p, "Boss", "audio/music/boss.wav")).packages![0]!.include).toEqual([]);
+  });
+
   it("set preload, the platforms (all of them is none written) and the project's strict rule", () => {
     expect(ok(setPreload(project(), "Forest", true)).packages![1]!.preload).toBe(true);
     const all = ok(setShipsOn(project(), "Boss", "android", true));

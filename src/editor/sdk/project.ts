@@ -199,8 +199,9 @@ export interface AssetsSurface {
    * `edit.json` with its path, which returns the new JSON, or null for no change. Each file's owner applies it
    * (ADR 0302): an open asset document in every state of its history (no undo step of its own), else the kind's
    * format; unsaved text in the Code panel follows (ADR 0308). With `edit.scene`, scenes and prefabs change too
-   * (ADR 0620): written keeping their layout, instances of a changed prefab in the open scene rebuilt, and the open
-   * scene as one undo step labelled `edit.label`. Resolves to the files changed (the open scene as "<path> (unsaved)").
+   * (ADR 0620): written keeping their layout, instances of a changed prefab in the open scene rebuilt, and a scene open
+   * in a tab (the active one or one put aside, ADR 0645) as one undo step of its document labelled `edit.label`.
+   * Resolves to the files changed (a tab's scene as "<path> (unsaved)").
    */
   rewrite(project: EditorProject, edit: AssetRewrite): Promise<string[]>;
 }

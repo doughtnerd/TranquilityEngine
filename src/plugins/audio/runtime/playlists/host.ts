@@ -63,6 +63,8 @@ export interface HostedRuntime {
   release(): void;
   /** A World's state goes (the World went away, or its key was reused). */
   forgetWorld(key: number): void;
+  /** ADR 0615: World `key` unloads: what plays in it stops with a `fadeSeconds` fade, and what waits to play in it goes. */
+  stopWorld?(key: number, fadeSeconds: number): void;
   /** Instance groups ran short: retire finished instances now. */
   sweep(): void;
 }
@@ -208,6 +210,12 @@ export class PlaylistHost {
     this.worlds.delete(key);
     this.worldRefs.delete(key);
     for (const h of this.hosted) h.forgetWorld(key);
+  }
+
+  /** ADR 0615: World `key` unloads: every hosted runtime stops what plays in it (a `fadeSeconds` fade) and drops what waits for it. */
+  stopWorld(key: number, fadeSeconds: number): void {
+    if (!(key > 0)) return;
+    for (const h of this.hosted) h.stopWorld?.(key, fadeSeconds);
   }
 
   /** Forget every World's state but those in `live` and key 0 (the audio system passes the keys the host still lists). */

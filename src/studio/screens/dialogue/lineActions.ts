@@ -1,7 +1,8 @@
 // What the Lines tab and the Line inspector do (ADR 0354 §9, 0530): add, duplicate, delete and rename lines (a rename
-// follows into every dialogue file), the speaker and the per-line settings, and the text in a language. Each is one
-// labelled step of its document; the models are `linesModel.ts`'s.
+// follows into every dialogue file and every playlist's line entries), the speaker and the per-line settings, and the
+// text in a language. Each is one labelled step of its document; the models are `linesModel.ts`'s.
 import { status } from "../../../editor/state";
+import { editProjectFiles } from "../../../editor/projectFileEdits";
 import type { LineTable } from "../../../engine/audio/localisation/types";
 import type { EditResult } from "../../../editor/editResult";
 import { applyEdit } from "../../../editor/sdk/editResult";
@@ -10,6 +11,7 @@ import { applyDocEdit, commitTo, dialogueDocs } from "./dialogueProject";
 import { dialogueDoc, editLine, linesDoc, type DialogueScreen } from "./dialogueScreen";
 import { linesQuery, selectedLine } from "./dialogueState";
 import { renameLineInDialogue } from "./events/eventsModel";
+import { lineRenameEdit } from "./playlistLineRefs";
 import { addLine, deleteLine, duplicateLine, renameLine, setSpeaker, textEdit, usedKeys } from "./linesModel";
 
 /** The table Add line adds to: the Lines filter's table, else the selected line's, else the first. */
@@ -37,16 +39,22 @@ export function deleteLineOf(s: DialogueScreen, key: string): void {
 
 export const setSpeakerOf = (s: DialogueScreen, key: string, speaker: string): boolean => editLine(s, key, `Speaker of ${key}`, (t) => setSpeaker(t, key, speaker));
 
-/** Rename line `key` to `to` in its table, and in every dialogue file that names it (one step each). */
-export function renameEverywhere(s: DialogueScreen, key: string, to: string): void {
-  if (!editLine(s, key, `Rename line ${key} to ${to}`, (t) => renameLine(t, key, to, usedKeys(s.data)))) return;
+/**
+ * Rename line `key` to `to` in its table, in every dialogue file that names it and in every playlist whose line entries
+ * play it (ADR 0354 §1; one step each). Resolves once the playlists are written.
+ */
+export async function renameEverywhere(s: DialogueScreen, key: string, to: string): Promise<void> {
+  const label = `Rename line ${key} to ${to}`;
+  if (!editLine(s, key, label, (t) => renameLine(t, key, to, usedKeys(s.data)))) return;
   if (selectedLine.peek() === key) selectedLine.value = to;
   let files = 0;
   for (const d of dialogueDocs(s.project)) {
     const next = renameLineInDialogue(d.asset, key, to);
-    if (next) { dialogueDoc(s, d.path).edit(next, { label: `Rename line ${key} to ${to}` }); files++; }
+    if (next) { dialogueDoc(s, d.path).edit(next, { label }); files++; }
   }
-  if (files) status.value = { kind: "info", text: `Renamed ${key} to ${to} in ${files} dialogue file${files === 1 ? "" : "s"}.` };
+  const playlists = (await editProjectFiles(s.project, lineRenameEdit(key, to), label)).length;
+  const where = [files ? `${files} dialogue file${files === 1 ? "" : "s"}` : "", playlists ? `${playlists} playlist${playlists === 1 ? "" : "s"}` : ""].filter(Boolean);
+  if (where.length) status.value = { kind: "info", text: `Renamed ${key} to ${to} in ${where.join(" and ")}.` };
 }
 
 /** Write `key`'s subtitle text in `code` (the string table, or the translation it creates). */

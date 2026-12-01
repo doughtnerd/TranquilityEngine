@@ -6,10 +6,10 @@ import { useEffect } from "preact/hooks";
 import { audioProject } from "../../shell/audioProject";
 import { docVersion } from "../../../editor/state";
 import { Panel } from "../../../editor/widgets/panel/Panel";
-import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { openRoute } from "../../shell/studioServices";
 import { timeFormat } from "../samples/samplesState";
 import { AddDialog } from "./AddDialog";
+import { linkablePlaylists } from "./addDialogModel";
 import { AutomateMenu } from "./AutomateMenu";
 import { addSample, editCurves, editWeightCurve, removeAt } from "./entryActions";
 import { GeneratorPanel } from "./generator/GeneratorPanel";
@@ -23,7 +23,7 @@ import { confirmDelete, deleting, makeShared, renamePlaylistFile, unlink } from 
 import { PlaylistHistoryScope } from "./PlaylistHistoryScope";
 import { PlaylistNothingOpen } from "./PlaylistNothingOpen";
 import { childPath, playlistTitle, whereOf } from "./playlistPaths";
-import { adding, editContext, editOpen, lastChange, openBody, openCrumbs, openDoc, openLinkedIn, openLints, openName, openPath, openPlaylist, renamingOpen, selectedEntry, target, testValues } from "./playlistsScreen";
+import { adding, editContext, editOpen, lastChange, loadPlaylist, openBody, openCrumbs, openDoc, openLinkedIn, openLints, openName, openPath, openPlaylist, renamingOpen, selectedEntry, target, testValues } from "./playlistsScreen";
 import { showPlaylistsScreen } from "./screenShown";
 
 export function EditorPanel() {
@@ -70,7 +70,7 @@ export function EditorPanel() {
           where={whereOf(t.indices)}
           selected={selectedEntry.value}
           values={testValues.value}
-          playlists={files.filter((f) => isPlaylistPath(f) && f !== t.file)}
+          playlists={linkablePlaylists(files, t.file, loadPlaylist)}
           facts={factsOfEntry}
           bodyOf={bodyOfEntry}
           lengthOf={sampleLength()}

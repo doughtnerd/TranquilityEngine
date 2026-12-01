@@ -34,25 +34,25 @@ export const configOf = (audio: StudioPlanSource["audio"]): EncodingConfig => au
 /** The packages `source` defines. */
 export const packagesOf = (audio: StudioPlanSource["audio"]): readonly PackageDef[] => audio?.packages ?? [];
 
-/** The facts the planner needs of one audio file's sidecar. */
-function sidecarFacts(source: StudioPlanSource, path: string): AudioSidecarFacts | null {
-  let s: ImportSettings | null | undefined = source.sidecar?.(path);
-  if (s === undefined) {
-    const raw = source.json(sidecarPath(path));
-    s = isRecord(raw) ? parseImportSettings(raw, sidecarPath(path)).settings : null;
-  }
-  return s ? { encoding: s.encoding, legacyStream: s.stream, ambisonic: s.ambisonic !== null } : null;
+/** An audio file's sidecar settings: the open document's when the source has one, else the saved JSON's (null: none). */
+function sidecarSettings(source: StudioPlanSource, path: string): ImportSettings | null {
+  const s = source.sidecar?.(path);
+  if (s !== undefined) return s;
+  const raw = source.json(sidecarPath(path));
+  return isRecord(raw) ? parseImportSettings(raw, sidecarPath(path)).settings : null;
 }
 
+/** The facts the planner needs of one audio file's sidecar. */
+const sidecarFacts = (s: ImportSettings | null): AudioSidecarFacts | null => (s ? { encoding: s.encoding, legacyStream: s.stream, ambisonic: s.ambisonic !== null } : null);
+
 /** The render each sample names (a sidecar's or derived sample's `sample.source`), mapped to the sample it belongs to. */
-function renderOwners(source: StudioPlanSource, facts: (p: string) => AudioSidecarFacts | null): Map<string, EncodingSubject & { ambisonic: boolean }> {
+function renderOwners(source: StudioPlanSource, settings: (p: string) => ImportSettings | null, facts: (p: string) => AudioSidecarFacts | null): Map<string, EncodingSubject & { ambisonic: boolean }> {
   const out = new Map<string, EncodingSubject & { ambisonic: boolean }>();
   const files = new Set(source.files);
   const renderPath = (src: string, name: string) => flatRenderPath(src, name, (f) => files.has(f));
   for (const p of source.files) {
     if (isAudioPath(p)) {
-      const raw = source.json(sidecarPath(p));
-      const name = isRecord(raw) && isRecord(raw.sample) && typeof raw.sample.source === "string" ? raw.sample.source : "";
+      const name = settings(p)?.sample?.source ?? "";
       if (!name) continue;
       const f = facts(p);
       out.set(renderPath(p, name), { path: p, encoding: f?.encoding ?? null, legacyStream: f?.legacyStream ?? false, ambisonic: f?.ambisonic ?? false });
@@ -76,12 +76,17 @@ function renderOwners(source: StudioPlanSource, facts: (p: string) => AudioSidec
 
 /** The planner's input for `platform` (`convert`: false plans every sound as its source, `--no-audio-convert`). */
 export function studioPlanInput(source: StudioPlanSource, platform: ImportPlatform, convert = true): AudioPlanInput {
-  const cache = new Map<string, AudioSidecarFacts | null>();
-  const facts = (p: string) => {
-    if (!cache.has(p)) cache.set(p, sidecarFacts(source, p));
-    return cache.get(p)!;
+  const settingsCache = new Map<string, ImportSettings | null>();
+  const settings = (p: string) => {
+    if (!settingsCache.has(p)) settingsCache.set(p, sidecarSettings(source, p));
+    return settingsCache.get(p)!;
   };
-  const owners = renderOwners(source, facts);
+  const factsCache = new Map<string, AudioSidecarFacts | null>();
+  const facts = (p: string) => {
+    if (!factsCache.has(p)) factsCache.set(p, sidecarFacts(settings(p)));
+    return factsCache.get(p)!;
+  };
+  const owners = renderOwners(source, settings, facts);
   const fileSet = new Set(source.files);
   return {
     platform,

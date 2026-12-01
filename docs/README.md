@@ -603,6 +603,11 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0638](decisions/0638-root-motion-follows-the-characters-scale-and-attachments-drop-a-destroyed-skeleton-node.md) | Root motion follows the character's scale, and attachments drop a destroyed skeleton node | Accepted |
 | [0639](decisions/0639-asset-moves-compare-names-in-any-case-and-imports-keep-what-files-hold.md) | Asset moves compare names in any case, and imports keep what files hold | Accepted |
 | [0641](decisions/0641-failed-frame-graph-builds-retry-with-backoff-water-clocks-wrap-seamlessly.md) | Failed frame-graph builds retry with a doubling wait; water clocks wrap seamlessly; a missing generator says so | Accepted |
+| [0642](decisions/0642-ui-css-units-fonts-and-text-entry-follow-css-and-graphemes.md) | UI CSS math, font lists and state restyles follow CSS; text entry and hit-testing keep graphemes whole | Accepted |
+| [0643](decisions/0643-audio-budget-rules-have-one-owner-and-studio-sample-edits-keep-their-time-base.md) | Audio budget rules have one owner; Studio sample edits keep their time base and their render | Accepted |
+| [0644](decisions/0644-dialogue-stops-and-world-unloads-take-pending-says-and-renames-follow-into-playlists-and-line-tables.md) | Dialogue stops and World unloads take pending says; renames follow into playlists and line tables | Accepted |
+| [0645](decisions/0645-project-file-edits-follow-every-scene-tab-and-graph-drags-end-the-editors-way.md) | Project file edits follow every scene tab; graph drags end the editor's way; read-only graph keys keep the selection | Accepted |
+| [0646](decisions/0646-says-and-lines-belong-to-their-world-and-ask-for-its-audio-key.md) | Says and lines belong to their World and ask for its audio key | Accepted |
 
 ## Working with decisions
 

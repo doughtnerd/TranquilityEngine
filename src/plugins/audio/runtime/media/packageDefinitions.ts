@@ -8,7 +8,7 @@
 // package name, `whyNotPackageName`).
 import { audioDependencies, defaultPackagingOptions, packageContents, shipsOn, type PackageDef, type PackagingOptions } from "../../../../engine/audio/packaging/definitions";
 import { defaultEncodingConfig } from "../../../../engine/audio/encoding/format";
-import { compileGlob, hasWildcard } from "../../../../engine/audio/encoding/pathGlob";
+import { compileGlob, hasWildcard, literalPath } from "../../../../engine/audio/encoding/pathGlob";
 import type { EncodingConfig } from "../../../../engine/audio/encoding/types";
 import { parseAudioProject } from "../../../../engine/audio/project/format";
 import { AUDIO_PROJECT_FILE } from "../../../../engine/audio/project/types";
@@ -88,7 +88,10 @@ function sourceHolds(def: PackageDef): (path: string) => boolean {
 function sourceContents(def: PackageDef): Set<string> {
   const deps = audioDependencies(readAsset, (p) => Assets.has(p));
   const files = new Set(Assets.paths());
-  for (const inc of def.include) if (!hasWildcard(inc) && Assets.has(inc.replace(/^\/+/, ""))) files.add(inc.replace(/^\/+/, ""));
+  for (const inc of def.include) {
+    const exact = literalPath(inc);
+    if (exact !== null && Assets.has(exact)) files.add(exact);
+  }
   for (;;) {
     const c = packageContents(def, [...files], deps);
     const unlisted = c.missing.filter((m) => !files.has(m.path) && Assets.has(m.path));

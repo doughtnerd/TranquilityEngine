@@ -6,7 +6,8 @@
 // reverts; a release, a cancelled pointer and a lost focus keep what was done.
 //
 // Used by the editor's press-and-drag (`pointerDrag.ts`, ADR 0455), the scene view's UI handles (`uiHandles.ts`) and
-// its selection box (`viewportSelection.ts`). Plugins reach it through the editor SDK as `followPress` (ADR 0636): the
+// its selection box (`viewportSelection.ts`), and the graph canvas's group, note and box drags (`graph/canvas.tsx`,
+// ADR 0645). Plugins reach it through the editor SDK as `followPress` (ADR 0636): the
 // tile shape editor's drags, the blend-space editor's points, the particle graph's block drags and gestures.
 import { eventWindow } from "./windows/dom";
 

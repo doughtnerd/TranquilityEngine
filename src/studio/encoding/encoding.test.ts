@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { parseAudioProject } from "../../engine/audio/project/format";
 import type { AssetSource } from "../../engine/scene/Assets";
+import { parseImportSettings } from "../../engine/scene/importSettings";
 import { AUDIO_CACHE_DIR, type AudioCacheStore, type DecodeAudio } from "../../export/audio";
 import type { AudioEncoder, EncodeRequest } from "../../export/audioEncoder";
 import { createConversions } from "./conversion";
@@ -38,6 +39,22 @@ const planSource = (raw: Record<string, unknown> = {}): StudioPlanSource => ({
   files: FILES,
   audio: parseAudioProject({ format: "myco.audio@1", ...raw }).project,
   json: () => undefined,
+});
+
+describe("the Studio's plan", () => {
+  it("finds a sample's render through its open sidecar document, not the saved JSON", () => {
+    const files = ["audio.json", "audio/fx/boom.wav", "audio/fx/boom.wav.meta.json", "audio/fx/boom.flat.wav", "audio/fx/boom.old.wav"];
+    const saved = { format: "myco.import@1", sample: { source: "boom.old.wav" } };
+    const open = parseImportSettings({ format: "myco.import@1", encoding: { quality: 0.9 }, sample: { source: "boom.flat.wav" } }, "audio/fx/boom.wav.meta.json").settings;
+    const source: StudioPlanSource = { files, audio: null, json: (p) => (p === "audio/fx/boom.wav.meta.json" ? saved : undefined), sidecar: (p) => (p === "audio/fx/boom.wav" ? open : undefined) };
+    const plan = studioPlan(source, "web");
+    expect(plannedSound(plan, "audio/fx/boom.flat.wav")).toMatchObject({ renderOf: "audio/fx/boom.wav" });
+    expect(plannedSound(plan, "audio/fx/boom.flat.wav")!.resolution.settings.quality).toBe(0.9);
+    expect(plannedSound(plan, "audio/fx/boom.old.wav")?.renderOf ?? null).toBeNull();
+    // Without an open document the saved JSON names the render.
+    const savedPlan = studioPlan({ ...source, sidecar: undefined }, "web");
+    expect(plannedSound(savedPlan, "audio/fx/boom.old.wav")).toMatchObject({ renderOf: "audio/fx/boom.wav" });
+  });
 });
 
 describe("conversions", () => {
@@ -75,6 +92,20 @@ describe("conversions", () => {
     expect(opus.codec).toBe("vorbis");
     expect(opus.notes).toEqual(["Opus takes mono and stereo only; this 4-channel file ships as Vorbis."]);
   });
+
+  it("keep the Opus-to-Vorbis note on a disk-cache hit in a new session", async () => {
+    const cache = memoryCache();
+    const seams = { read: async () => SOURCE, decode: async () => ({ pcm: new Float32Array(400), channels: 4, sampleRate: 48_000 }), cache };
+    // Mono: the cached Vorbis has one channel, but the note names the source's four.
+    const sound = plannedSound(studioPlan(planSource({ encoding: { profiles: { V: { codec: "opus", channels: "mono" } }, default: "V" } }), "web"), "audio/step.wav")!;
+    const first = await createConversions({ ...seams, encoder: () => fakeEncoder() }).convert(sound);
+    const encoder2 = fakeEncoder();
+    const hit = await createConversions({ ...seams, encoder: () => encoder2 }).convert(sound);
+    expect(encoder2.requests).toHaveLength(0);
+    expect(hit).toMatchObject({ cached: true, codec: "vorbis", channels: 1 });
+    expect(hit.notes).toEqual(first.notes);
+    expect(hit.notes).toEqual(["Opus takes mono and stereo only; this 4-channel file ships as Vorbis."]);
+  });
 });
 
 /** Hear as over fakes: the asset sources it adds, the URLs it makes (to their bytes) and what changed. */
@@ -86,7 +117,9 @@ function hearAsRig(raw: Record<string, unknown> = {}) {
   const changed: string[] = [];
   const wavs: string[] = [];
   let n = 0;
-  const source = planSource(raw);
+  let source = planSource(raw);
+  /** `audio.json` edited (the Encoding section or the Profiles tab). */
+  const replan = (next: Record<string, unknown>) => void (source = planSource(next));
   const hear = createHearAs({
     planned: (path, platform) => plannedSound(studioPlan(source, platform), path),
     convert: (s) => conv.convert(s),
@@ -99,7 +132,7 @@ function hearAsRig(raw: Record<string, unknown> = {}) {
     const s = sources.find((x) => x.has(path));
     return s ? urls.get(s.get(path) as string)! : "project";
   };
-  return { hear, encoder, served, changed, wavs, sources };
+  return { hear, encoder, served, changed, wavs, sources, replan };
 }
 
 describe("Hear as", () => {
@@ -152,6 +185,21 @@ describe("Hear as", () => {
     hear.set("source");
     expect(await late).toBe(false);
     expect(served("audio/step.wav")).toBe("project");
+  });
+
+  it("converts again when the sound's settings change while a platform is heard", async () => {
+    const { hear, encoder, served, replan } = hearAsRig();
+    hear.set("web");
+    await hear.prepare(["audio/step.wav"]);
+    expect(encoder.requests).toHaveLength(1);
+    await hear.prepare(["audio/step.wav"]); // unchanged: what is served stands
+    expect(encoder.requests).toHaveLength(1);
+    replan({ encoding: { profiles: { Pcm: { codec: "pcm" } }, default: "Pcm" } });
+    await hear.prepare(["audio/step.wav"]);
+    expect(encoder.requests).toHaveLength(2);
+    expect(encoder.requests[1]).toMatchObject({ codec: "pcm" });
+    expect(served("audio/step.wav")).toEqual(ENCODED.pcm);
+    expect(hear.served.value.get("audio/step.wav")).toBe("pcm");
   });
 
   it("words its chip", () => {

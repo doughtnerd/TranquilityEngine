@@ -50,10 +50,10 @@ export { CurveField, CurvePreview, type CurveFieldProps } from "../widgets/curve
 // ADR 0611: a stored curve field read whole (shapes and handles kept), so a card's graph edit writes every key back.
 export { storedCurve } from "../widgets/curves/storedCurve";
 export { addKey as addCurveKey, moveKey as moveCurveKey, removeKey as removeCurveKey, setKeyInterp as setCurveKeyInterp, type Key as CurveEditKey } from "../widgets/curves/keyList";
-// ADR 0373: the dope sheet's grid (ruler, rows of keys, box select) and the key-list edits of several keys at once, shared
-// by the curve editor's dope sheet and the Animation window.
 // ADR 0468: the editor's one selection rule (Shift adds, Ctrl/Cmd toggles, a plain press on a selected item keeps the selection).
 export { combineSelection, pressSelection, selectModeFor, type SelectMode } from "../selectMode";
+// ADR 0373: the dope sheet's grid (ruler, rows of keys, box select) and the key-list edits of several keys at once, shared
+// by the curve editor's dope sheet and the Animation window.
 export { DopeSheetGrid, type DopeBar, type DopeBarPart, type DopeKey, type DopeRow, type DopeSelectMode, type DopeSheetGridProps, type DopeSpan } from "../widgets/curves/DopeSheetGrid";
 export { copyKeysAt, fitYRange, pasteKeys, removeKeys, rippleKeys, scaleKeys, shiftKeys, SAME_X, type CopiedKeys, type KeysEdit } from "../widgets/curves/keyList";
 export { withEnds as withCurveEnds } from "../widgets/curves/curveEditorModel";

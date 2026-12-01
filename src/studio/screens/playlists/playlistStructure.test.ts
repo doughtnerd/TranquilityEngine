@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { defaultEntryUse, emptyPlaylistBody } from "../../../engine/audio/playlist/format";
 import type { Entry, PlaylistBody } from "../../../engine/audio/playlist/types";
-import { addItems, entriesFor, filterCounts, filterItems, pickRange, togglePick, addLabel } from "./addDialogModel";
+import { addItems, entriesFor, filterCounts, filterItems, linkablePlaylists, pickRange, togglePick, addLabel } from "./addDialogModel";
 import { libraryGroups, sampleDragText, sampleFromDrag } from "./libraryModel";
 import { ancestorKeys, entryKey, fileKey, findNode, folderKey, linkedByIndex, nodePath, playlistTree, searchTree } from "./playlistTree";
 import { childrenToKeep, countLinks, deleteEntry, moveAcrossFiles, moveWithinFile, planDelete, replaceLinks, shiftAfterRemoval } from "./structureEdits";
@@ -153,6 +153,11 @@ describe("add dialog", () => {
     expect(items.find((i) => i.path === "audio/steps.playlist.json")!.disabled).toBe("steps already contains dirt");
     expect(items.find((i) => i.path === "music/engine.playlist.json")!.disabled).toBeNull();
     expect(addItems(files, "music/engine.playlist.json", "clip", load).filter((i) => i.kind !== "sample").every((i) => i.disabled)).toBe(true);
+  });
+
+  it("a Switch's transition clips offer neither the file itself nor a playlist that contains it (that link made a cycle that played nothing)", () => {
+    expect(linkablePlaylists(files, "audio/dirt.playlist.json", load)).toEqual(["music/engine.playlist.json"]);
+    expect(linkablePlaylists(files, "audio/steps.playlist.json", load)).toEqual(["audio/dirt.playlist.json", "music/engine.playlist.json"]);
   });
 
   it("filters with counts and picks one or several", () => {

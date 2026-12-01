@@ -12,6 +12,12 @@
  *   its event's `onInterrupted` is said after the fade (same arguments and channel, never chained further); else queue
  *   (`whenBusy: "queue"`: at most 4 per channel, by priority then age, the lowest dropped when full, dropped after
  *   `maxWait`; decided again when it starts, so cooldowns and the language are current); else drop (`busy`).
+ * - **Stopping** (ADR 0644): `Audio.dialogue.stop` also cancels the `onInterrupted` says waiting to speak on the
+ *   channels it stops; a World's unload (ADR 0615, `stopWorld` through the playlist host) stops the lines said in it and
+ *   drops its queued and pending says, so none speaks in the World that plays next.
+ * - **Worlds** (ADR 0646): a say belongs to the World it was said in (its node's, else `World.active`), asking that
+ *   World's audio service to start so it has a key; its picks draw from that World's generator, and a queued say or a
+ *   pending `onInterrupted` starts in that World whichever World frees its channel.
  * - **Priority** 0..100: `options.priority`, else the event's, else the line's table priority.
  * - **Memory** (`memory.ts`): event cooldowns and histories, line cooldowns and once-lines; `Audio.dialogue.memory()` and
  *   `restore()` save and load it as plain JSON.
@@ -27,7 +33,7 @@ import type { TakeSayOptions, TakeSayPick } from "../../../../engine/audio/take/
 import type { AudioReason } from "../backend";
 import { warnOnce } from "../core/handle";
 import { onAudioSessionReleased } from "../audioSession";
-import { worldKeyOf } from "../AudioSource";
+import { claimAudioWorldKey } from "../core/service";
 import { takePlayOptions, takeTap, type TakeEmitter } from "../capture/takeTap";
 import { playlistHost, type HostedRuntime } from "../playlists/host";
 import { dialogueEvent, lineLocation } from "../localisation/lineRegistry";
@@ -52,7 +58,10 @@ export interface SayOptions extends LineOptions {
 export interface AudioDialogue {
   /** Whether a line speaks on `channel` now. */
   speaking(channel: string): boolean;
-  /** Stops the line speaking on `channel` and clears its queue (every channel when omitted). */
+  /**
+   * Stops the line speaking on `channel` and clears its queue, and an interrupted line's `onInterrupted` waiting to be
+   * said there (every channel when omitted).
+   */
   stop(channel?: string, fadeSeconds?: number): void;
   /** The dialogue memory as plain JSON (cooldown times relative to now, histories, once-lines). */
   memory(): DialogueMemory;
@@ -94,11 +103,27 @@ export function dialogueSettings(): DialogueSettings {
   return value;
 }
 
-/** A say's facts the system keeps: its event, the arguments it was given, its options and whether it was an `onInterrupted`. */
+/**
+ * A say's facts the system keeps: its event, the arguments it was given, its options, whether it was an `onInterrupted`,
+ * the World it was said in and that World's key (its World's unload stops it, `stopWorld`).
+ */
 interface SayRecord {
   readonly ev: DialogueEvent;
   readonly options: SayOptions;
   readonly chained: boolean;
+  readonly scene: World | null;
+  readonly world: number;
+}
+
+/** The World a say belongs to: its node's, else the active one (the calling script's). */
+const sayWorld = (options: SayOptions): World | null => (options.node && options.node.isValid ? options.node.world : World.active);
+
+/** An `onInterrupted` say waiting for its cut line's fade: its channel and World (a stop of either cancels it). */
+interface Later {
+  readonly at: number;
+  readonly channel: string | null;
+  readonly world: number;
+  readonly run: () => void;
 }
 
 interface Queued {
@@ -119,7 +144,7 @@ const clampPriority = (p: number): number => Math.min(100, Math.max(0, Math.roun
 class DialogueSystem implements HostedRuntime {
   private readonly channels = new Map<string, Channel>();
   private readonly says = new WeakMap<LineHandle, SayRecord>();
-  private readonly later: { at: number; run: () => void }[] = [];
+  private readonly later: Later[] = [];
   private seq = 0;
   /** Above 0 while an interrupting say takes the place it cut (`say`): queues wait until it speaks. */
   private holdPump = 0;
@@ -132,8 +157,8 @@ class DialogueSystem implements HostedRuntime {
   }
 
   private now(): number { return playlistHost().clock(); }
-  private world(): number { return worldKeyOf(World.active); }
-  private rng = (): number => playlistHost().random(this.world());
+  /** World `world`'s generator, as `decideEvent` draws from it. */
+  private rngOf(world: number): () => number { return () => playlistHost().random(world); }
 
   /** Lines speaking now across channels. */
   private speakingLines(): LineHandle[] {
@@ -176,8 +201,8 @@ class DialogueSystem implements HostedRuntime {
     sink.say(handle, { event: say.ev.name, args, options, state, picked, random, emitter });
   }
 
-  /** `Audio.say(event, options)`. Never throws. */
-  say(name: string, options: SayOptions = {}, chained = false): AudioLineHandle {
+  /** `Audio.say(event, options)` (`world`: the World it is said in). Never throws. */
+  say(name: string, options: SayOptions = {}, chained = false, world: World | null = sayWorld(options)): AudioLineHandle {
     const handle = new LineHandle("", String(name));
     const found = dialogueEvent(String(name));
     if (!found) {
@@ -185,10 +210,11 @@ class DialogueSystem implements HostedRuntime {
       return handle.refuse("unknownEvent");
     }
     const ev = found.event;
-    const say: SayRecord = { ev, options, chained };
+    const say: SayRecord = { ev, options, chained, scene: world, world: claimAudioWorldKey(world) };
     this.says.set(handle, say);
+    const rng = this.rngOf(say.world);
     const now = this.now();
-    const random = playlistHost().randomState(this.world());
+    const random = playlistHost().randomState(say.world);
     const given = options.args ?? {};
     // Cooldown and chance first: a say refused by them draws nothing from the generator but the chance roll.
     const since = dialogueMemory.sinceEvent(ev.name, now);
@@ -196,11 +222,11 @@ class DialogueSystem implements HostedRuntime {
       this.record(handle, say, { ...given }, "refused", { none: "cooldown" }, random);
       return this.refuse(handle, "cooldown");
     }
-    if (ev.chance < 1 && !(this.rng() < ev.chance)) {
+    if (ev.chance < 1 && !(rng() < ev.chance)) {
       this.record(handle, say, { ...given }, "refused", { none: "chance" }, random);
       return this.refuse(handle, "chance");
     }
-    const d = decideEvent(ev, options.args, this.rng);
+    const d = decideEvent(ev, options.args, rng);
     const args = this.resolvedArgs(d);
     if ("none" in d) {
       this.record(handle, say, args, "refused", { none: d.none }, random);
@@ -254,7 +280,7 @@ class DialogueSystem implements HostedRuntime {
     // Same arguments: the ones it was given (the event's own arguments decide again from them).
     for (const [k, v] of Object.entries(said.options.args ?? {})) args[k] = v;
     const opts: SayOptions = { ...said.options, args, ...(h.channel !== null ? { channel: h.channel } : {}) };
-    this.later.push({ at: this.now() + fade, run: () => { this.say(next, opts, true); } });
+    this.later.push({ at: this.now() + fade, channel: h.channel, world: said.world, run: () => { this.say(next, opts, true, said.scene); } });
     playlistHost().host(this);
   }
 
@@ -264,7 +290,7 @@ class DialogueSystem implements HostedRuntime {
     const o = say.options;
     const node = !o.position && !o.node && loc.line.speaker !== null ? nearestSpeaker(loc.line.speaker) : null;
     dialogueMemory.spoke(say.ev.name, key, this.now(), loc.line.once);
-    startLine(handle, loc, node ? { ...o, node } : o, `Audio.say("${say.ev.name}")`);
+    startLine(handle, loc, node ? { ...o, node } : o, `Audio.say("${say.ev.name}")`, say.scene);
     if (handle.state !== "playing") return handle;
     channel.speaking = handle;
     handle.onEnd = () => {
@@ -303,10 +329,10 @@ class DialogueSystem implements HostedRuntime {
       const now = this.now();
       if (now - q.asked > q.say.ev.maxWait) { this.drop(q); continue; }
       const ev = q.say.ev;
-      const random = playlistHost().randomState(this.world());
+      const random = playlistHost().randomState(q.say.world);
       const since = dialogueMemory.sinceEvent(ev.name, now);
       if (ev.cooldown > 0 && since !== null && since < ev.cooldown) { this.drop(q, "cooldown", { none: "cooldown" }, random); continue; }
-      const d = decideEvent(ev, q.say.options.args, this.rng);
+      const d = decideEvent(ev, q.say.options.args, this.rngOf(q.say.world));
       if ("none" in d) { this.drop(q, d.none, { none: d.none }, random); continue; }
       const loc = lineLocation(d.key)!;
       q.handle.path = d.path;
@@ -362,15 +388,38 @@ class DialogueSystem implements HostedRuntime {
     return this.channels.get(String(channel))?.speaking?.state === "playing";
   }
 
+  /** Stops `channel`'s line and queue (every channel when omitted), and the `onInterrupted` says waiting to speak there. */
   stop(channel?: string, fadeSeconds?: number): void {
-    const list = channel === undefined ? [...this.channels.values()] : [this.channels.get(String(channel))].filter((c): c is Channel => !!c);
-    for (const c of list) {
-      const queue = c.queue;
-      c.queue = [];
-      for (const q of queue) { q.handle.onEnd = null; q.handle.stop(); }
-      const s = c.speaking;
+    const name = channel === undefined ? undefined : String(channel);
+    this.dropLater((l) => name === undefined || l.channel === name);
+    const list = name === undefined ? [...this.channels.values()] : [this.channels.get(name)].filter((c): c is Channel => !!c);
+    for (const c of list) this.stopIn(c, () => true, fadeSeconds);
+  }
+
+  /**
+   * ADR 0615: World `world` unloads: its speaking lines stop with `fadeSeconds`, its queued says and pending
+   * `onInterrupted` says go, so none of them speaks in the World that plays next.
+   */
+  stopWorld(world: number, fadeSeconds: number): void {
+    this.dropLater((l) => l.world === world);
+    const of = (h: LineHandle): boolean => this.says.get(h)?.world === world;
+    for (const c of this.channels.values()) this.stopIn(c, of, fadeSeconds);
+  }
+
+  private dropLater(which: (l: Later) => boolean): void {
+    for (let i = this.later.length - 1; i >= 0; i--) if (which(this.later[i]!)) this.later.splice(i, 1);
+  }
+
+  /** Stops `c`'s queued says and speaking line that `which` picks (without starting what waits behind them). */
+  private stopIn(c: Channel, which: (h: LineHandle) => boolean, fadeSeconds?: number): void {
+    const gone = c.queue.filter((q) => which(q.handle));
+    c.queue = c.queue.filter((q) => !which(q.handle));
+    for (const q of gone) { q.handle.onEnd = null; q.handle.stop(); }
+    const s = c.speaking;
+    if (s && which(s)) {
       c.speaking = null;
-      if (s) { s.onEnd = null; s.stop(fadeSeconds); }
+      s.onEnd = null;
+      s.stop(fadeSeconds);
     }
   }
 

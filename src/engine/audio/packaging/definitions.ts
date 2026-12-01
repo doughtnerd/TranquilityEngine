@@ -20,7 +20,7 @@
  */
 import type { ImportPlatform } from "../../scene/importSettings";
 import { ENCODING_PLATFORMS } from "../encoding/defaults";
-import { compileGlob, hasWildcard } from "../encoding/pathGlob";
+import { compileGlob, literalPath } from "../encoding/pathGlob";
 import { isPlaylistPath, parsePlaylistBody } from "../playlist/format";
 import { referencedPaths } from "../playlist/references";
 import { isDerivedSamplePath, parseDerivedSample } from "../sample/format";
@@ -159,9 +159,9 @@ export function packageContents(def: PackageDef, files: readonly string[], depen
   const found = new Set<string>();
   const unmatched: string[] = [];
   for (const inc of def.include) {
-    const exact = inc.replace(/^\/+/, "");
+    const exact = literalPath(inc);
     let hits = 0;
-    if (!hasWildcard(inc) && exists.has(exact)) {
+    if (exact !== null && exists.has(exact)) {
       found.add(exact);
       hits = 1;
     } else {

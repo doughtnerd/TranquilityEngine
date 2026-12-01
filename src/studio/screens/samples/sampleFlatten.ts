@@ -15,6 +15,7 @@ import { docVersion } from "../../../editor/state";
 import { isFlatRender } from "../../../engine/audio/audioFiles";
 import { flatRenderPath } from "../../../engine/audio/sample/renderPath";
 import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
+import { deepEqual } from "../../../engine/core/deepEqual";
 import { fileName } from "../../../editor/projectPath";
 import { projectRenderStore, renderInBackground } from "./sampleRenderClient";
 import type { SampleSession } from "./sampleSession";
@@ -85,7 +86,13 @@ export async function flattenSample(session: SampleSession, source: FlattenSourc
   const edits = withoutSource(session.edits.peek());
   if (!hasRenderableEdits(edits)) return { refused: "nothing to flatten: the sample plays its source as it is" };
   const project = session.project;
+  const audio = session.source.peek();
   const out = await cachedRender(source.store ?? projectRenderStore(project), source.bytes, edits, source.pcm, source.render ?? renderInBackground);
+  // The render is of the edits as Flatten began: an edit (or an undo) made while it ran would be pointed at a render
+  // that doesn't hold it, so it is refused instead (the render stays cached; Flatten again is quick when undone).
+  if (session.source.peek() !== audio || !deepEqual(withoutSource(session.edits.peek()), edits)) {
+    return { refused: "the sample changed while it rendered; Flatten again to render it as it is now" };
+  }
   const current = renderPathOf(project.files, session.source.peek(), session.edits.peek());
   if (current && project.files.includes(current)) {
     const fs = project.fileSystem, root = project.root;

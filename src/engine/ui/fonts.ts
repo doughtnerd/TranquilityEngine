@@ -13,6 +13,9 @@
  *   unification: Japanese and Chinese share code points, not glyph shapes). They load as a language
  *   participant: `Locale.setLanguage` (and the start language at boot) waits for them, at most 3 s.
  *
+ * A project font that failed to load (missing, unreadable) is tried again on the first request after a wait that
+ * doubles with each failure in a row (1 s up to 60 s), and at once when its file changes (`Assets.onChanged`).
+ *
  * Text measured before a font arrives uses the fallback; each arrival bumps `fontEpoch()` and calls
  * the `onFontLoaded` listeners, so the UI core measures its text again and the drawing layer redraws.
  * Without the FontFace API (Node, tests) nothing loads, and the family names are still returned.
@@ -83,9 +86,31 @@ export function loadBundledFont(): Promise<void> {
 }
 
 interface ProjectFont {
+  readonly path: string;
   readonly family: string;
   /** Settles once the face loaded (true) or failed (false); resolved at once without the FontFace API. */
   ready: Promise<boolean>;
+  /**
+   * After a failed load: when (`Date.now()`) the next request tries again (Infinity while that try runs), and the wait
+   * that set it; null when the font loaded or its first try is still running.
+   */
+  retry: { at: number; wait: number } | null;
+}
+
+/** The wait before retrying a failed project font, doubled per failure in a row up to the last. */
+const FONT_RETRY_FIRST_MS = 1000;
+const FONT_RETRY_MAX_MS = 60_000;
+
+/** Load (or load again) `entry`'s face; a failure schedules the next try. */
+function startLoad(entry: ProjectFont): void {
+  if (entry.retry) entry.retry = { at: Infinity, wait: entry.retry.wait };
+  const ready = loadProjectFont(entry.path, entry.family);
+  entry.ready = ready;
+  void ready.then((ok) => {
+    if (entry.ready !== ready) return; // a newer try took over
+    const wait = entry.retry ? Math.min(entry.retry.wait * 2, FONT_RETRY_MAX_MS) : FONT_RETRY_FIRST_MS;
+    entry.retry = ok ? null : { at: Date.now() + wait, wait };
+  });
 }
 
 const projectFonts = new Map<string, ProjectFont>();
@@ -109,14 +134,16 @@ function familyFor(path: string): string {
 /** The font entry of a file path (loading it on first use), or null when the path isn't a font file (warned once). */
 function projectFont(path: string, what: string): ProjectFont | null {
   let entry = projectFonts.get(path);
+  if (entry?.retry && Date.now() >= entry.retry.at) startLoad(entry);
   if (!entry) {
     if (!FONT_FILE.test(path)) {
       warnOnce(`ext|${path}`, `${what} "${path}" isn't a font file (.ttf, .otf, .woff or .woff2); the text uses Inter.`);
       return null;
     }
     const family = familyFor(path);
-    entry = { family, ready: loadProjectFont(path, family) };
+    entry = { path, family, ready: Promise.resolve(false), retry: null };
     projectFonts.set(path, entry);
+    startLoad(entry);
   }
   return entry;
 }
@@ -142,7 +169,7 @@ const GENERIC_FAMILIES: Readonly<Record<string, string>> = {
 
 /** ADR 0429: true for a CSS generic family name a `font` field may hold (not a font file). */
 export function isGenericFontFamily(name: string): boolean {
-  return Object.hasOwn(GENERIC_FAMILIES, name.trim());
+  return Object.hasOwn(GENERIC_FAMILIES, name.trim().toLowerCase());
 }
 
 /**
@@ -152,7 +179,7 @@ export function isGenericFontFamily(name: string): boolean {
  * `<code>` takes by default, is the system's font of that kind. Anything else warns once and is left out.
  */
 export function fontFamilyOf(font: string | null | undefined): string {
-  if (font && isGenericFontFamily(font)) return `${GENERIC_FAMILIES[font.trim()]}, ${languageFamilies()}`;
+  if (font && isGenericFontFamily(font)) return `${GENERIC_FAMILIES[font.trim().toLowerCase()]}, ${languageFamilies()}`;
   let path = font ? normalizeAssetPath(font.trim()) : "";
   if (path) {
     const replace = localeFonts().fontReplace;
@@ -206,6 +233,14 @@ function loadLanguageFonts(code: string): Promise<void> {
   });
   return Promise.race([Promise.all(ready).then(() => undefined), timeout]).finally(() => clearTimeout(timer));
 }
+
+// A failed font whose file changed is tried again now, its wait starting over.
+Assets.onChanged((path) => {
+  const entry = projectFonts.get(path);
+  if (!entry?.retry || entry.retry.at === Infinity) return;
+  entry.retry = null;
+  startLoad(entry);
+});
 
 // Language switches wait for the language's fonts (ADR 0356 §5): registered with the UI, which is what draws text.
 registerLanguageParticipant({ name: "fonts", prepare: loadLanguageFonts });

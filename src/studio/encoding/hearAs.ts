@@ -38,6 +38,8 @@ export interface HearAsSeams {
 /** What a path serves while a platform is chosen. */
 interface Served {
   readonly platform: ImportPlatform;
+  /** What the plan ships it as (`plannedAs`): a change of its settings converts it again. */
+  readonly planned: string;
   /** The converted bytes' URL; null when the sound ships as its source (the project's file is what it ships). */
   readonly url: string | null;
   readonly codec: string;
@@ -61,6 +63,9 @@ export interface HearAsService {
   /** Serve the project's files again and drop the asset source. */
   dispose(): void;
 }
+
+/** What a planned sound's conversion depends on besides its bytes: the codec placed, the resolved settings, ambisonic. */
+const plannedAs = (s: PlannedSound): string => JSON.stringify([s.codec, s.ambisonic, s.resolution.settings]);
 
 export function createHearAs(seams: HearAsSeams): HearAsService {
   const choice = signal<HearAsChoice>("source");
@@ -92,15 +97,17 @@ export function createHearAs(seams: HearAsSeams): HearAsService {
   };
 
   const prepareOne = async (path: string, platform: ImportPlatform, mine: number): Promise<boolean> => {
-    if (servedMap.get(path)?.platform === platform) return true;
     const sound = seams.planned(path, platform);
     if (!sound) return false;
+    const planned = plannedAs(sound);
+    const now = servedMap.get(path);
+    if (now?.platform === platform && now.planned === planned) return true;
     const converted = await seams.convert(sound);
     const bytes = converted.codec === "source" ? null : converted.codec === "adpcm" ? await seams.toWav(converted, path) : converted.bytes;
     if (mine !== generation) return false; // the choice changed meanwhile
     const before = servedMap.get(path);
     if (before?.url) seams.urls.revoke(before.url);
-    servedMap.set(path, { platform, url: bytes ? seams.urls.make(bytes) : null, codec: converted.codec });
+    servedMap.set(path, { platform, planned, url: bytes ? seams.urls.make(bytes) : null, codec: converted.codec });
     publish();
     install();
     seams.assets.notifyChanged(path);
