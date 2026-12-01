@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameBehavior, GameObject, Input, SceneManager, Time, defineSystem, type WorldConfig } from "../index";
 import { _undefineSystem } from "../core/systems";
+import { onEngineLifecycle } from "../core/engineLifecycle";
 import { World } from "../core/World";
 import { _worldOf } from "../core/worldHandles";
 import { DomInput } from "./domInput";
@@ -347,7 +348,7 @@ describe("wave 1 review fixes", () => {
   });
 });
 
-describe("the requestAnimationFrame loop (ADR 0635)", () => {
+describe("the Engine frame loop (ADR 0635)", () => {
   /** Stands in for the browser's frame callbacks: each `frame()` runs the ones waiting. */
   function fakeFrames() {
     const waiting = new Map<number, (now: number) => void>();
@@ -392,6 +393,22 @@ describe("the requestAnimationFrame loop (ADR 0635)", () => {
       errors.mockRestore();
       vi.unstubAllGlobals();
     }
+  });
+
+  it("doesn't run a frame hook or tell an Engine lifecycle listener that an earlier one removed", async () => {
+    const ran: string[] = [];
+    let offSecond: () => void = () => {};
+    const offFirst = onEngineLifecycle((event) => (ran.push(`first ${event}`), offSecond()));
+    offSecond = onEngineLifecycle((event) => ran.push(`second ${event}`));
+    const engine = await Engine.create({ headless: true });
+    offFirst();
+    let removeB: () => void = () => {};
+    const removeA = engine._addFrameHook({ begin: () => (ran.push("hook A"), removeB()) });
+    removeB = engine._addFrameHook({ begin: () => ran.push("hook B") });
+    engine.step(1 / 60);
+    removeA();
+    engine.dispose();
+    expect(ran).toEqual(["first created", "hook A"]);
   });
 
   it("runs one loop after stop() and start() inside a frame, not two", async () => {

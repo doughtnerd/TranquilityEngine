@@ -19,7 +19,7 @@ import type { NetworkTime } from "./networkTime";
 import type { WorldTag } from "./worlds";
 import type { WorldOwner } from "./worldOwner";
 import { _disposeWorldServices, _interpolateWorldServices, _notifyWorldServices, _onComponentAttached, _setWorldServiceLookup, _worldServiceOf } from "./worldServices";
-import { WorldLifecycle, _worldLifecycleObservers, type WorldChange } from "./worldLifecycle";
+import { WorldLifecycle, _forEachWorldLifecycleObserver, type WorldChange } from "./worldLifecycle";
 import { BehaviourLifecycle } from "./behaviourLifecycle";
 import { ComponentIndex } from "./componentIndex";
 import { ScriptSwap } from "./scriptSwap";
@@ -713,7 +713,7 @@ export class World {
     if (this._owner?._realtime !== undefined) this.time.realtimeSinceStartup = this._owner._realtime;
     this.time.deltaTime = this.time.unscaledDeltaTime = 0;
     World._runIn(this, () => {
-      for (const o of _worldLifecycleObservers()) {
+      _forEachWorldLifecycleObserver((o) => {
         try {
           o.idleFrame?.(this, dt);
         } catch (err) {
@@ -724,7 +724,7 @@ export class World {
             console.error(`[myco] World "${this.name}": a lifecycle observer's idle frame threw:`, err);
           }
         }
-      }
+      });
       const activating = life.state === "activating";
       const startsDone = activating ? this.lifecycle.runPendingStarts(performance.now() + life.activationBudgetMs) : false;
       if (activating || life.state === "held") {
@@ -758,15 +758,16 @@ export class World {
 
   /** ADR 0615: observers first, then World services, then the handle's listeners. */
   private lifecycleChanged(change: WorldChange): void {
-    for (const o of _worldLifecycleObservers()) {
+    _forEachWorldLifecycleObserver((o) => {
       try {
         o.onChange?.(this, change);
       } catch (err) {
         console.error(`[myco] A World lifecycle observer failed on World "${this.name}":`, err);
       }
-    }
+    });
     _notifyWorldServices(this, change);
     for (const listener of [...this._lifecycleListeners]) {
+      if (!this._lifecycleListeners.has(listener)) continue; // unsubscribed by an earlier listener (ADR 0635)
       try {
         listener(change);
       } catch (err) {

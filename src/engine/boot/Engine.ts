@@ -482,7 +482,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
     this.links.beginFrame();
     // 2. Input snapshot: once per Engine frame, shared by the Worlds that take input
     Input.beginFrame();
-    for (const hook of [...this.frameHooks]) hook.begin?.(dt);
+    for (const hook of [...this.frameHooks]) if (this.frameHooks.includes(hook)) hook.begin?.(dt); // one removed meanwhile isn't run (ADR 0635)
     this._realtime += Math.max(0, dt);
     for (const world of [...this.list]) {
       if (world._frozen || !this.handles.has(world)) continue; // the editor's freeze, or destroyed earlier this frame
@@ -491,7 +491,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
       else if (life.alive) world._idleFrame(dt, this.views.surfaceOf(world)); // ADR 0615: held, activating, paused
     }
     if (this.defaultWorld) World.active = this.defaultWorld;
-    for (const hook of [...this.frameHooks]) hook.end?.(dt);
+    for (const hook of [...this.frameHooks]) if (this.frameHooks.includes(hook)) hook.end?.(dt);
     timing?.frame(dt * 1000, performance.now() - begun);
   }
 
