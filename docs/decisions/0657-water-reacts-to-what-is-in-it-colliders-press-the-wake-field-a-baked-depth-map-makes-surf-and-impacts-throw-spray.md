@@ -154,12 +154,20 @@ high.
 | Field | 128² over 64 m (0.5 m cells) | 192² over 80 m (0.42 m) | 256² over 96 m (0.375 m) |
 | Field step + pack (scaled from 0459's 1.2 ms) | ≈ 0.3 ms | ≈ 0.7 ms | ≈ 1.2 ms |
 | Disturbers stamped | 8 | 16 | 32 |
+| Far wakes (trail LOD beyond the field) | 8 | 12 | 16 |
 | Contact foam from scene depth | off | on | on |
 | Wall impact points checked a frame | 16 | 32 | 64 |
 
 Hull impacts are checked on every tier. Splash and spray particles are scaled by the tier's particle budget (ADR
 0057) as well. Shoaling and shore foam from the map are the same at every tier: they cost one texture read, and buoyancy must not
 change with a player's settings.
+
+**Far wakes: the trail is the field's distance LOD** (amended 2026-12-01, while building). The field covers only
+64–96 m around the camera, so a distant ship would leave no wake. 0459's trail mode stays as the far level: each frame
+the field is stepped around the focus *and* up to `farWakes` wakes (the tier's count, nearest the focus) whose bounds
+reach outside the field are packed as trails. `mycoWakeAt` uses the field inside, crossfades to the trail across the
+field's outer fade band, and uses the trail alone beyond it, so a wake crossing the edge neither doubles nor shows a
+seam. `WaterSurface.farWakes` (default true) turns the far trail off for a surface.
 
 **`WaterSurface.interaction`**: `"auto"` (default: the tier's `water`), `"off"`, `"low"`, `"medium"`, `"high"`. It
 replaces 0459's `wakeMode`. A scene migration maps `wakeMode: "off"` to `"off"` and `"trail"` or `"field"` to
@@ -199,6 +207,7 @@ and contact foam follow it; shoaling never does.
 - The shore needs an editor bake, and a stale map gives the wrong surf until it is baked again (the inspector warns).
 - Shoaling changes buoyancy near shores on purpose. Scenes tuned against open-sea waves may float differently in
   shallow water once a map is baked.
+- The trail code stays, now as the far LOD: one extra texture and shader path to maintain.
 - More surface area: two lifecycle hooks and their event types, one component, a tier field, five `WaterSurface` fields (`interaction`, `depthMap`,
   `shoreResolution`, `shoreFoam`, `contactFoam`) and two effect fields (`splashEffect`, `impactEffect`), a new asset
   kind, a `Buoyancy` field, and a water → physics optional dependency.
@@ -210,8 +219,8 @@ and contact foam follow it; shoaling never does.
 
 ## Deprecates
 
-- **0459's trail mode**: `wakeTrail.ts`'s shader path, the trail texture and its sampler, the `"trail"` choice.
-  `WakePath` stays only if hull speed measuring still needs it. Removed in this build; 0459 is amended to field mode.
+- **0459's choice between modes**: the `"trail"`/`"field"` switch goes. Both stay: the field near the camera, the
+  trail as its far LOD (section 4). 0459 is amended to say so.
 - **`WaterSurface.wakeMode`**: replaced by `interaction`, migrated as above.
 - **The Pirates "V" key** switching trail and field: removed.
 
