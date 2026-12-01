@@ -65,6 +65,9 @@ export interface RawDeviceEvent {
   readonly time: number;
 }
 
+/** A movement or sensor reading that isn't a finite number reads 0 (a NaN would stick in summed deltas and smoothing). */
+const finiteOr0 = (v: number): number => (Number.isFinite(v) ? v : 0);
+
 const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
 
 /** What an adapter reports. Positions and movement are in CSS pixels, the pointer relative to the canvas. */
@@ -226,15 +229,16 @@ class DeviceSnapshot implements DeviceEventSink {
   }
 
   pointerAt(x: number, y: number): void {
-    this.pointer.set(x, y);
+    // A position that isn't a number is no report: the pointer stays where it was.
+    if (Number.isFinite(x) && Number.isFinite(y)) this.pointer.set(x, y);
   }
 
   move(dx: number, dy: number): void {
-    this.pendingMove.set(this.pendingMove.x + dx, this.pendingMove.y + dy);
+    this.pendingMove.set(this.pendingMove.x + finiteOr0(dx), this.pendingMove.y + finiteOr0(dy));
   }
 
   scroll(dx: number, dy: number): void {
-    this.pendingScroll.set(this.pendingScroll.x + dx, this.pendingScroll.y + dy);
+    this.pendingScroll.set(this.pendingScroll.x + finiteOr0(dx), this.pendingScroll.y + finiteOr0(dy));
   }
 
   releaseAll(): void {
@@ -267,7 +271,7 @@ class DeviceSnapshot implements DeviceEventSink {
   }
 
   gamepadSensor(id: number, sensor: "gyro" | "accel", x: number, y: number, z: number): void {
-    this.pads.sensor(id, sensor, x, y, z, now());
+    this.pads.sensor(id, sensor, finiteOr0(x), finiteOr0(y), finiteOr0(z), now());
   }
 
   gamepadTouch(id: number, finger: number, down: boolean, x: number, y: number): void {

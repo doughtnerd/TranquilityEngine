@@ -85,12 +85,15 @@ export class Pen {
     for (; applied < this.queue.length; applied++) {
       const ev = this.queue[applied];
       if (ev.kind === "at") {
+        // A position that isn't a number keeps the last one (it would make every later delta NaN).
+        const x = Number.isFinite(ev.x) ? ev.x : v.x;
+        const y = Number.isFinite(ev.y) ? ev.y : v.y;
         if (v.inRange) {
-          v.deltaX += ev.x - v.x;
-          v.deltaY += ev.y - v.y;
+          v.deltaX += x - v.x;
+          v.deltaY += y - v.y;
         }
-        v.x = ev.x;
-        v.y = ev.y;
+        v.x = x;
+        v.y = y;
         v.pressure = clampFinite(ev.pressure, 0, 1);
         v.tiltX = clampFinite(ev.tiltX / 90, -1, 1);
         v.tiltY = clampFinite(ev.tiltY / 90, -1, 1);

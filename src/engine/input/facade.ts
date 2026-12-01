@@ -17,7 +17,7 @@ import { devices } from "./devices";
 import { resolveAction } from "./actionNames";
 import { knownContexts } from "./bindingTable";
 import { ControlledBy, InputPlayer, createPlayer, familyName, playerNode, playerNodes, removePlayer } from "./players";
-import { clearBindings, profileData, profileOf, readProfile, type InputAccessibility } from "./profiles";
+import { checkAccessibility, clearBindings, profileData, profileOf, readProfile, type InputAccessibility } from "./profiles";
 import { promptFor, type InputPrompt } from "./prompts";
 import { startRebind, unbindAction, type RebindOptions, type RebindResult, type UnbindOptions } from "./rebind";
 import type { TriggerEffect } from "./triggerEffects";
@@ -190,14 +190,10 @@ export class PlayerInput {
   }
 
   set accessibility(value: InputAccessibility) {
-    const rep = value?.repeat;
-    if (rep !== undefined) {
-      if (!(typeof rep.delay === "number" && rep.delay >= 0)) throw new Error(`input.accessibility: repeat.delay (${rep.delay}) must be a number of at least 0 seconds.`);
-      if (!(typeof rep.interval === "number" && rep.interval > 0)) throw new Error(`input.accessibility: repeat.interval (${rep.interval}) must be a number of seconds above 0.`);
-      if (rep.actions !== undefined && !Array.isArray(rep.actions)) throw new Error("input.accessibility: repeat.actions must be a list of action names.");
-    }
+    const { settings, problems } = checkAccessibility((value ?? {}) as Readonly<Record<string, unknown>>);
+    if (problems.length) throw new Error(`input.accessibility: ${problems[0]}`);
     const p = profileOf(this.world, this.requireIndex("accessibility"));
-    p.accessibility = { ...value };
+    p.accessibility = settings;
     p.version++;
   }
 
