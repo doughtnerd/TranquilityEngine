@@ -153,10 +153,15 @@ high.
 |---|---|---|---|
 | Field | 128² over 64 m (0.5 m cells) | 192² over 80 m (0.42 m) | 256² over 96 m (0.375 m) |
 | Field step + pack (scaled from 0459's 1.2 ms) | ≈ 0.3 ms | ≈ 0.7 ms | ≈ 1.2 ms |
+| Footprints, worst case (measured at 256²: 32 large moving bodies) | ≈ +0.15 ms | ≈ +0.3 ms | ≈ +0.6 ms |
 | Disturbers stamped | 8 | 16 | 32 |
 | Far wakes (trail LOD beyond the field) | 8 | 12 | 16 |
 | Contact foam from scene depth | off | on | on |
 | Wall impact points checked a frame | 16 | 32 | 64 |
+
+**Budget raised (as built):** many large moving bodies add up to ≈ 0.6 ms on high, over the ≈ 1.2 ms first
+planned (wave 1 measurement: footprint work scales with the area bodies cover; small Buoyancy discs add ≈ 0.05–0.2 ms).
+Accepted rather than trimmed: it's the high tier, and fewer stamped bodies on lower tiers already scale it down.
 
 Hull impacts are checked on every tier. Splash and spray particles are scaled by the tier's particle budget (ADR
 0057) as well. Shoaling and shore foam from the map are the same at every tier: they cost one texture read, and buoyancy must not
