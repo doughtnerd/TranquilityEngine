@@ -28,7 +28,8 @@ mainly waves against **static things in the water** (rock walls, piers), and aga
 ## Decision
 
 Four parts: moving colliders disturb the field (1), a baked depth map gives shorelines surf, foam and wave
-reflection (2), splashes and impact spray are particles (3), and a tier setting sizes it all (4).
+reflection (2), splashes and impact spray are particles that scripts also hear about (3), and a tier setting sizes
+it all (4).
 
 ### 1. Moving colliders press into the wake field
 
@@ -126,6 +127,22 @@ and out along the normal. The size goes with the impact squared × the wave's he
 before it can fire again. Calm water throws nothing; a storm (`waveScale` up, steep waves) throws spray all along
 walls and up hull sides, with no extra setup.
 
+**Script events**, so games can play sounds or cue effects of their own. Two new lifecycle hooks (`LifecycleHooks`
+in `core/Component.ts`), delivered like `onMusicBeat`: defining the hook is the subscription, the event object is
+reused (read it during the call), and the water's render feature delivers them in late update, on the frame the
+burst plays.
+- **`onWaterSplash(e: WaterSplashEvent)`** goes to the node that entered the water. `e` has `position` (on the
+  water), `speed` (downward, m/s), `size` (the burst's scale, 0–1+) and `surface` (the `WaterSurface`).
+- **`onWaterImpact(e: WaterImpactEvent)`** goes to the hull's node for hull impacts and to the surface's node for
+  wall impacts. `e` has `kind` (`"wall"` or `"hull"`), `position`, `normal`, `strength` (the impact speed, m/s),
+  `waveHeight` (m), `size` and `surface`.
+
+Events don't depend on the graphics tier: detection runs on every tier unless `interaction` is `"off"`, and the
+tier only scales the particles and how many wall points are checked. A sound shouldn't drop out on low settings.
+Like the rest of this record, events are visual feedback: they fire only where water is drawn (never on a server),
+near the camera, so gameplay must not depend on them; `Buoyancy.submerged` and the physics triggers remain the
+gameplay signals.
+
 ### 4. Quality follows the graphics tier, with an override on the surface
 
 **`QualityTier.water`**: `"low" | "medium" | "high"` (`graphics.ts`, `WATER_QUALITY` table). It is edited in
@@ -138,9 +155,10 @@ high.
 | Field step + pack (scaled from 0459's 1.2 ms) | ≈ 0.3 ms | ≈ 0.7 ms | ≈ 1.2 ms |
 | Disturbers stamped | 8 | 16 | 32 |
 | Contact foam from scene depth | off | on | on |
-| Wall impact points a frame / hull spray | 0 / off | 32 / on | 64 / on |
+| Wall impact points checked a frame | 16 | 32 | 64 |
 
-Shoaling and shore foam from the map are the same at every tier: they cost one texture read, and buoyancy must not
+Hull impacts are checked on every tier. Splash and spray particles are scaled by the tier's particle budget (ADR
+0057) as well. Shoaling and shore foam from the map are the same at every tier: they cost one texture read, and buoyancy must not
 change with a player's settings.
 
 **`WaterSurface.interaction`**: `"auto"` (default: the tier's `water`), `"off"`, `"low"`, `"medium"`, `"high"`. It
@@ -173,6 +191,7 @@ and contact foam follow it; shoaling never does.
 - Shores look like shores: waves rise, break into surf and foam against rocks; ripples bounce off walls. Buoyancy
   agrees with the shoaled waves.
 - Storms throw spray against walls and hull sides out of the existing wave settings.
+- Scripts hear splashes and impacts (`onWaterSplash`, `onWaterImpact`) for sounds, the same on every tier.
 - Cost follows the graphics tier, from ≈ 0.3 ms on low, with a per-surface override.
 - Still visual only: no network state, and servers keep no field, spray or contact foam.
 
@@ -180,11 +199,13 @@ and contact foam follow it; shoaling never does.
 - The shore needs an editor bake, and a stale map gives the wrong surf until it is baked again (the inspector warns).
 - Shoaling changes buoyancy near shores on purpose. Scenes tuned against open-sea waves may float differently in
   shallow water once a map is baked.
-- More surface area: one component, a tier field, five `WaterSurface` fields (`interaction`, `depthMap`,
+- More surface area: two lifecycle hooks and their event types, one component, a tier field, five `WaterSurface` fields (`interaction`, `depthMap`,
   `shoreResolution`, `shoreFoam`, `contactFoam`) and two effect fields (`splashEffect`, `impactEffect`), a new asset
   kind, a `Buoyancy` field, and a water → physics optional dependency.
 - The field stays one per World, around the camera: disturbances beyond its 64–96 m leave no ripple, and split
   screen gets one field (as in 0459).
+- The events aren't deterministic or networked: a game that drives gameplay from them breaks on servers and differs
+  between players. Their docs say so.
 - Contact foam needs the scene depth pass. On medium and high tiers it turns on for any scene with water.
 
 ## Deprecates
@@ -196,9 +217,6 @@ and contact foam follow it; shoaling never does.
 
 ## Open questions
 
-- **Script events.** Should a splash or impact raise an event on the node or the surface (`"waterSplash"` with
-  speed and size) so games can play sounds? That's useful for audio and not gameplay, but it is public API: decide
-  before the build.
 - **Refraction and wavelength shortening** near shore (a baked phase channel).
 - **Exit splashes and drips** when something leaves the water fast.
 - **A GPU field** if the CPU field is over budget in a profile.
