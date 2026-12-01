@@ -35,6 +35,7 @@ The grid is a square of `size` units centred on the node, in the node's XZ plane
 | `farWakes` | Draw wakes beyond the wake field as trails (default on). |
 | `depthMap` | The baked shore map (a `.waterdepth` file): how deep the water is under each point and where the shore runs. Made by **Bake shoreline** (see [Shorelines](#shorelines)); empty is open water. |
 | `shoreResolution` | Texels a side when the shore map is baked (default 256: 0.4 m on a 100 m surface). |
+| `splashEffect`, `impactEffect` | The particle effects played where something falls in and where waves strike a wall or a hull. Empty (default): the engine's own. See [Splashes and spray](#splashes-and-spray). |
 
 Choosing waves: a wave's height is `steepness × wavelength / 2π`. The steepnesses of all waves should add up to well under 1, or crests fold over themselves and loop. Spread directions over 90° or so, and use wavelengths that aren't multiples of each other, so the pattern doesn't visibly repeat.
 
@@ -101,7 +102,7 @@ The graphics tier's water quality (Project settings > Graphics > Water), or the 
 | CPU a frame (about) | 0.3 ms | 0.7 ms | 1.2 ms |
 | Trails beyond the field | 8 | 12 | 16 |
 
-Spray (water thrown off the surface) is not part of the water: use a particle effect at the bow, as the pirates sample does. Wakes are only for the eye. `Water.sample` and buoyancy don't see them, and servers keep none.
+Bow spray while a boat moves is not part of the wake: use a particle effect at the bow, as the pirates sample does. Spray from waves striking the hull is: see [Splashes and spray](#splashes-and-spray). Wakes are only for the eye. `Water.sample` and buoyancy don't see them, and servers keep none.
 
 ## Shorelines
 
@@ -116,6 +117,40 @@ To bake one, select the water node and press **Bake shoreline** under the `Water
 The map remembers what it was baked from. Move a static mesh, change the surface's size, transform, waves or `shoreResolution`, and the Inspector says **Shoreline out of date — bake again**. It doesn't notice edits inside a mesh file: bake again by hand after changing a model.
 
 Every World loads the map when its scene loads, the dedicated server included, so buoyancy floats things on the same shoaled waves that are drawn. A missing or broken file logs one warning and the surface behaves as open water.
+
+## Splashes and spray
+
+The water throws two kinds of one-shot particle bursts by itself ([ADR 0657](../../decisions/0657-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md) §3):
+
+- **Splashes**: anything that disturbs the water (a `Buoyancy` body, a dynamic or kinematic collider, a `WaterDisturber`) splashes when it goes in falling faster than 1.5 m/s: a crown of droplets thrown up and out, and a little mist. Faster and bigger bodies splash bigger; `WaterDisturber.splash` scales it (0: none).
+- **Impact spray**: a wave crest rising against an obstacle hard enough throws a tall sheet of spray up and out from it that breaks into droplets and mist. The obstacles are the **walls** of a baked shore map (steep shores, cliffs, piers; see [Shorelines](#shorelines)) within 60 m of the camera's focus, and the **hull sides** of every `WaterWake` there, and of every `WaterDisturber` with `impactSpray` above 0. A `WaterWake` throws spray at full size unless its node also has a `WaterDisturber`, whose `impactSpray` then scales it (0: none). Each point fires at most every 0.6 s. Calm water throws nothing; raise `waveScale` for a storm and spray flies along walls and up hull sides with no other setup.
+
+Bursts scale with how hard the hit was (more particles, faster and bigger, within limits) and with the graphics tier's particle budget, like any particle effect. The water quality decides how many wall points are checked a frame (16, 32 or 64, taking turns) and at most 32 bursts play at once; `interaction` `"off"` turns it all off. Set `splashEffect` or `impactEffect` to a `.particles.json` of your own to replace the look: its +Y is thrown upward (for impacts, up and out from the obstacle, with X along the wall), and the effect's emission rates and bursts are scaled by the hit. Give it a number property named `burstSize` and it is set to the burst's size scale (0.6 to 1.8), for start sizes; the engine's own effects multiply their start sizes by it. Use world space for the systems, so gravity pulls straight down.
+
+### Hearing splashes and impacts in scripts
+
+Two lifecycle hooks tell scripts about them, for a sound or an effect of their own. Define the method and the node hears them; nothing to subscribe:
+
+- `onWaterSplash(e: WaterSplashEvent)` on the node that fell in: `e.position` (where it went in, on the water), `e.speed` (downward, m/s), `e.size` (about 1 for a 1 m² body at 5 m/s) and `e.surface`.
+- `onWaterImpact(e: WaterImpactEvent)` on the hull's node for `e.kind` `"hull"`, and on the water's node for `"wall"`: `e.position`, `e.normal` (out from the obstacle into the water), `e.strength` (how fast the water hit, m/s), `e.waveHeight` (m), `e.size` and `e.surface`.
+
+```ts
+import { Audio, GameBehavior, Mathf, type WaterImpactEvent, type WaterSplashEvent } from "myco";
+
+export class HullSounds extends GameBehavior {
+  onWaterImpact(e: WaterImpactEvent): void {
+    Audio.playOneShot("sfx/wave-slap.wav", { position: e.position, volume: Mathf.clamp(e.size, 0.2, 1), bus: "SFX" });
+  }
+
+  onWaterSplash(e: WaterSplashEvent): void {
+    Audio.playOneShot("sfx/splash.wav", { position: e.position, volume: Mathf.clamp(0.3 + e.size * 0.5, 0, 1) });
+  }
+}
+```
+
+They arrive in late update, after the scripts' own `lateUpdate`, on the frame the burst plays. The event object is reused: read it during the call and don't keep it. They are the same on every graphics tier, so a sound doesn't drop out on low settings.
+
+They are **visual feedback only**. They fire only where water is drawn (never on a dedicated server), only near the camera, and aren't networked or deterministic: two players can hear different impacts. Never drive gameplay from them; use `Buoyancy.submerged` or physics triggers for that.
 
 ## Storms
 

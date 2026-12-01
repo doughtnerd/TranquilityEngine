@@ -2,6 +2,7 @@ import type { GameObject, InstantiateOptions } from "./GameObject";
 import type { Transform } from "./Transform";
 import type { AudioMarkerEvent } from "./audioMarkers";
 import type { MusicEvent } from "./musicEvents";
+import type { WaterImpactEvent, WaterSplashEvent } from "./waterEvents";
 import type { TimeState, World } from "./World";
 import type { WorldHandle } from "./worlds";
 
@@ -201,6 +202,25 @@ export interface LifecycleHooks {
    */
   onAudioMarker?(e: AudioMarkerEvent): void;
   /**
+   * This node fell into the water fast enough to splash (ADR 0657 §3): a body (a `Buoyancy`, a moving collider, a
+   * `WaterDisturber`) whose footprint appeared on a `WaterSurface` while falling faster than 1.5 m/s. Delivered by the
+   * Water plugin (late update) on the frame the splash burst plays, the same on every graphics tier (it stops only when
+   * the surface's `interaction` is "off"). Defining the hook is the subscription. `e` is reused: read it during the
+   * call, don't keep it.
+   *
+   * Visual feedback, for a sound or an effect of your own: it fires only where water is drawn (never on a server), for
+   * bodies the water near the camera reacts to, and isn't networked or deterministic. Never drive gameplay from it; use
+   * `Buoyancy.submerged` or physics triggers for that.
+   */
+  onWaterSplash?(e: WaterSplashEvent): void;
+  /**
+   * A wave struck this node hard enough to throw spray (ADR 0657 §3): `e.kind` "hull" on a node with a `WaterWake`
+   * (or a `WaterDisturber` with `impactSpray` above 0), "wall" on a `WaterSurface`'s node for its baked depth map's
+   * walls near the camera. Delivered as `onWaterSplash` is, with the same caveats: client-only, near the camera,
+   * visual feedback only, never for gameplay. `e` is reused.
+   */
+  onWaterImpact?(e: WaterImpactEvent): void;
+  /**
    * The World was paused (ADR 0615, `WorldHandle.pause()`): it stops stepping, and its sounds pause. Called once, at
    * the transition; a paused World's scripts don't run until `onWorldResume`.
    */
@@ -228,6 +248,7 @@ const LIFECYCLE_HOOK_NAMES: ReadonlySet<string> = new Set(
     awake: 1, onEnable: 1, start: 1, fixedUpdate: 1, update: 1, lateUpdate: 1, onDisable: 1, onDestroy: 1,
     onTriggerEnter: 1, onTriggerStay: 1, onTriggerExit: 1, onCollisionEnter: 1, onCollisionStay: 1, onCollisionExit: 1,
     onJointBreak: 1, onControllerColliderHit: 1, onMusicBeat: 1, onMusicBar: 1, onMusicCue: 1, onAudioMarker: 1,
+    onWaterSplash: 1, onWaterImpact: 1,
     onWorldPause: 1, onWorldResume: 1,
   } satisfies Record<keyof LifecycleHooks, 1>),
 );

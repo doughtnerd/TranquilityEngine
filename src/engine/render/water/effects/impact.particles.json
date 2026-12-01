@@ -1,0 +1,824 @@
+{
+  "format": "myco.particles@2",
+  "properties": [
+    {
+      "name": "burstSize",
+      "type": "number",
+      "value": 1,
+      "exposed": true
+    }
+  ],
+  "systems": [
+    {
+      "id": "sheet",
+      "name": "Sheet",
+      "position": [
+        0,
+        0
+      ],
+      "settings": {
+        "space": "world",
+        "capacity": 220
+      },
+      "spawn": {
+        "settings": {
+          "duration": 0.2,
+          "looping": false,
+          "startDelay": 0,
+          "prewarm": false
+        },
+        "blocks": [
+          {
+            "id": "sheetb1",
+            "type": "spawn.burst",
+            "inputs": {
+              "time": 0,
+              "count": 70,
+              "probability": 1
+            }
+          }
+        ]
+      },
+      "initialize": {
+        "blocks": [
+          {
+            "id": "sheetb2",
+            "type": "init.lifetime",
+            "inputs": {
+              "lifetime": {
+                "random": [
+                  0.7,
+                  1.2
+                ]
+              }
+            }
+          },
+          {
+            "id": "sheetb3",
+            "type": "init.velocity",
+            "inputs": {
+              "speed": {
+                "random": [
+                  5.0,
+                  8.5
+                ]
+              }
+            }
+          },
+          {
+            "id": "sheetb4",
+            "type": "init.size",
+            "inputs": {
+              "size": {
+                "random": [
+                  0.12,
+                  0.24
+                ]
+              }
+            }
+          },
+          {
+            "id": "sheetb5",
+            "type": "init.rotation",
+            "inputs": {
+              "rotation": {
+                "random": [
+                  0,
+                  360
+                ]
+              }
+            }
+          },
+          {
+            "id": "sheetb6",
+            "type": "init.color",
+            "inputs": {
+              "color": {
+                "random": [
+                  "#f4fafcf0",
+                  "#d9eaf0e0"
+                ]
+              }
+            }
+          },
+          {
+            "type": "init.positionRectangle",
+            "inputs": {
+              "thickness": 1,
+              "mode": "random",
+              "spread": 0,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ],
+              "width": 2.4,
+              "height": 0.3
+            },
+            "id": "sheetb7"
+          }
+        ]
+      },
+      "update": {
+        "blocks": [
+          {
+            "id": "sheetb8",
+            "type": "update.gravity",
+            "inputs": {
+              "strength": 1.0
+            }
+          },
+          {
+            "id": "sheetb11",
+            "type": "update.speedOverLife",
+            "inputs": {
+              "speed": {
+                "curve": [
+                  [
+                    0,
+                    1
+                  ],
+                  [
+                    1,
+                    0.75
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "sheetb9",
+            "type": "update.sizeOverLife",
+            "inputs": {
+              "size": {
+                "curve": [
+                  [
+                    0,
+                    0.8
+                  ],
+                  [
+                    1,
+                    1.4
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "sheetb10",
+            "type": "update.colorOverLife",
+            "inputs": {
+              "color": {
+                "gradient": {
+                  "colors": [
+                    [
+                      0,
+                      "#ffffff"
+                    ],
+                    [
+                      1,
+                      "#ffffff"
+                    ]
+                  ],
+                  "alphas": [
+                    [
+                      0,
+                      0.95
+                    ],
+                    [
+                      0.7,
+                      0.8
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "stretched",
+        "settings": {
+          "material": "",
+          "texture": "",
+          "blending": "alpha",
+          "renderOrder": 0,
+          "mesh": "builtin:cube",
+          "speedScale": 0.05,
+          "lengthScale": 1.4,
+          "trailLength": 20
+        },
+        "blocks": []
+      }
+    },
+    {
+      "id": "droplets",
+      "name": "Droplets",
+      "position": [
+        320,
+        0
+      ],
+      "settings": {
+        "space": "world",
+        "capacity": 200
+      },
+      "spawn": {
+        "settings": {
+          "duration": 0.2,
+          "looping": false,
+          "startDelay": 0,
+          "prewarm": false
+        },
+        "blocks": [
+          {
+            "id": "dropletsb1",
+            "type": "spawn.burst",
+            "inputs": {
+              "time": 0,
+              "count": 56,
+              "probability": 1
+            }
+          }
+        ]
+      },
+      "initialize": {
+        "blocks": [
+          {
+            "id": "dropletsb2",
+            "type": "init.lifetime",
+            "inputs": {
+              "lifetime": {
+                "random": [
+                  0.8,
+                  1.4
+                ]
+              }
+            }
+          },
+          {
+            "id": "dropletsb3",
+            "type": "init.velocity",
+            "inputs": {
+              "speed": {
+                "random": [
+                  3.5,
+                  7.0
+                ]
+              }
+            }
+          },
+          {
+            "id": "dropletsb4",
+            "type": "init.size",
+            "inputs": {
+              "size": {
+                "random": [
+                  0.05,
+                  0.1
+                ]
+              }
+            }
+          },
+          {
+            "id": "dropletsb5",
+            "type": "init.rotation",
+            "inputs": {
+              "rotation": {
+                "random": [
+                  0,
+                  360
+                ]
+              }
+            }
+          },
+          {
+            "id": "dropletsb6",
+            "type": "init.color",
+            "inputs": {
+              "color": {
+                "random": [
+                  "#f4fafcf2",
+                  "#d6e8eee6"
+                ]
+              }
+            }
+          },
+          {
+            "type": "init.positionCone",
+            "inputs": {
+              "thickness": 1,
+              "mode": "random",
+              "spread": 0,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ],
+              "arc": 360,
+              "radius": 0.9,
+              "angle": 32
+            },
+            "id": "dropletsb7"
+          }
+        ]
+      },
+      "update": {
+        "blocks": [
+          {
+            "id": "dropletsb8",
+            "type": "update.gravity",
+            "inputs": {
+              "strength": 1.0
+            }
+          },
+          {
+            "id": "dropletsb9",
+            "type": "update.sizeOverLife",
+            "inputs": {
+              "size": {
+                "curve": [
+                  [
+                    0,
+                    1
+                  ],
+                  [
+                    1,
+                    0.6
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "dropletsb10",
+            "type": "update.colorOverLife",
+            "inputs": {
+              "color": {
+                "gradient": {
+                  "colors": [
+                    [
+                      0,
+                      "#ffffff"
+                    ],
+                    [
+                      1,
+                      "#ffffff"
+                    ]
+                  ],
+                  "alphas": [
+                    [
+                      0,
+                      0.95
+                    ],
+                    [
+                      0.7,
+                      0.8
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "stretched",
+        "settings": {
+          "material": "",
+          "texture": "",
+          "blending": "alpha",
+          "renderOrder": 0,
+          "mesh": "builtin:cube",
+          "speedScale": 0.06,
+          "lengthScale": 1.2,
+          "trailLength": 20
+        },
+        "blocks": []
+      }
+    },
+    {
+      "id": "mist",
+      "name": "Mist",
+      "position": [
+        640,
+        0
+      ],
+      "settings": {
+        "space": "world",
+        "capacity": 48
+      },
+      "spawn": {
+        "settings": {
+          "duration": 0.2,
+          "looping": false,
+          "startDelay": 0,
+          "prewarm": false
+        },
+        "blocks": [
+          {
+            "id": "mistb1",
+            "type": "spawn.burst",
+            "inputs": {
+              "time": 0,
+              "count": 14,
+              "probability": 1
+            }
+          }
+        ]
+      },
+      "initialize": {
+        "blocks": [
+          {
+            "id": "mistb2",
+            "type": "init.lifetime",
+            "inputs": {
+              "lifetime": {
+                "random": [
+                  1.2,
+                  2.0
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb3",
+            "type": "init.velocity",
+            "inputs": {
+              "speed": {
+                "random": [
+                  1.5,
+                  3.5
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb4",
+            "type": "init.size",
+            "inputs": {
+              "size": {
+                "random": [
+                  0.6,
+                  1.2
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb5",
+            "type": "init.rotation",
+            "inputs": {
+              "rotation": {
+                "random": [
+                  0,
+                  360
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb6",
+            "type": "init.color",
+            "inputs": {
+              "color": {
+                "random": [
+                  "#ffffff99",
+                  "#e6f1f480"
+                ]
+              }
+            }
+          },
+          {
+            "type": "init.positionCone",
+            "inputs": {
+              "thickness": 1,
+              "mode": "random",
+              "spread": 0,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ],
+              "arc": 360,
+              "radius": 0.8,
+              "angle": 40
+            },
+            "id": "mistb7"
+          }
+        ]
+      },
+      "update": {
+        "blocks": [
+          {
+            "id": "mistb8",
+            "type": "update.gravity",
+            "inputs": {
+              "strength": 0.08
+            }
+          },
+          {
+            "id": "mistb11",
+            "type": "update.speedOverLife",
+            "inputs": {
+              "speed": {
+                "curve": [
+                  [
+                    0,
+                    1
+                  ],
+                  [
+                    1,
+                    0.15
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb9",
+            "type": "update.sizeOverLife",
+            "inputs": {
+              "size": {
+                "curve": [
+                  [
+                    0,
+                    0.6
+                  ],
+                  [
+                    1,
+                    2.4
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb10",
+            "type": "update.colorOverLife",
+            "inputs": {
+              "color": {
+                "gradient": {
+                  "colors": [
+                    [
+                      0,
+                      "#ffffff"
+                    ],
+                    [
+                      1,
+                      "#ffffff"
+                    ]
+                  ],
+                  "alphas": [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0.15,
+                      0.45
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "quad",
+        "settings": {
+          "material": "",
+          "texture": "",
+          "blending": "alpha",
+          "renderOrder": 0,
+          "mesh": "builtin:cube",
+          "speedScale": 0.0,
+          "lengthScale": 1.0,
+          "trailLength": 20
+        },
+        "blocks": []
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "sheetn1",
+      "type": "particle.random",
+      "position": [
+        -420,
+        300
+      ],
+      "settings": {
+        "seed": 4
+      }
+    },
+    {
+      "id": "sheetn2",
+      "type": "lerp",
+      "position": [
+        -300,
+        300
+      ],
+      "inputs": {
+        "a": 0.12,
+        "b": 0.24
+      }
+    },
+    {
+      "id": "sheetn3",
+      "type": "property",
+      "position": [
+        -300,
+        420
+      ],
+      "settings": {
+        "name": "burstSize"
+      }
+    },
+    {
+      "id": "sheetn4",
+      "type": "multiply",
+      "position": [
+        -160,
+        340
+      ]
+    },
+    {
+      "id": "dropletsn1",
+      "type": "particle.random",
+      "position": [
+        -100,
+        300
+      ],
+      "settings": {
+        "seed": 5
+      }
+    },
+    {
+      "id": "dropletsn2",
+      "type": "lerp",
+      "position": [
+        20,
+        300
+      ],
+      "inputs": {
+        "a": 0.05,
+        "b": 0.1
+      }
+    },
+    {
+      "id": "dropletsn3",
+      "type": "property",
+      "position": [
+        20,
+        420
+      ],
+      "settings": {
+        "name": "burstSize"
+      }
+    },
+    {
+      "id": "dropletsn4",
+      "type": "multiply",
+      "position": [
+        160,
+        340
+      ]
+    },
+    {
+      "id": "mistn1",
+      "type": "particle.random",
+      "position": [
+        220,
+        300
+      ],
+      "settings": {
+        "seed": 6
+      }
+    },
+    {
+      "id": "mistn2",
+      "type": "lerp",
+      "position": [
+        340,
+        300
+      ],
+      "inputs": {
+        "a": 0.6,
+        "b": 1.2
+      }
+    },
+    {
+      "id": "mistn3",
+      "type": "property",
+      "position": [
+        340,
+        420
+      ],
+      "settings": {
+        "name": "burstSize"
+      }
+    },
+    {
+      "id": "mistn4",
+      "type": "multiply",
+      "position": [
+        480,
+        340
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "sheetn1.out",
+      "to": "sheetn2.t"
+    },
+    {
+      "from": "sheetn2.out",
+      "to": "sheetn4.a"
+    },
+    {
+      "from": "sheetn3.out",
+      "to": "sheetn4.b"
+    },
+    {
+      "from": "sheetn4.out",
+      "to": "sheet.sheetb4.size"
+    },
+    {
+      "from": "dropletsn1.out",
+      "to": "dropletsn2.t"
+    },
+    {
+      "from": "dropletsn2.out",
+      "to": "dropletsn4.a"
+    },
+    {
+      "from": "dropletsn3.out",
+      "to": "dropletsn4.b"
+    },
+    {
+      "from": "dropletsn4.out",
+      "to": "droplets.dropletsb4.size"
+    },
+    {
+      "from": "mistn1.out",
+      "to": "mistn2.t"
+    },
+    {
+      "from": "mistn2.out",
+      "to": "mistn4.a"
+    },
+    {
+      "from": "mistn3.out",
+      "to": "mistn4.b"
+    },
+    {
+      "from": "mistn4.out",
+      "to": "mist.mistb4.size"
+    }
+  ],
+  "events": [],
+  "notes": [
+    {
+      "id": "note1",
+      "position": [
+        0,
+        -220
+      ],
+      "size": [
+        460,
+        120
+      ],
+      "text": "Water impact spray (ADR 0657 \u00a73): played where waves strike a wall or a hull, on a WaterSurface without an impactEffect. Its +Y is thrown up and out along the obstacle's normal, its X runs along the wall. Space is world."
+    }
+  ],
+  "groups": []
+}

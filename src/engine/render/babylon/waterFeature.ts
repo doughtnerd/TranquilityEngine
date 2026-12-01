@@ -5,24 +5,31 @@ import type { World } from "../../core/World";
 import { WaterSurface } from "../water/WaterSurface";
 import { PICK_ORDER, type BabylonFeature, type DrawnNode, type FeatureSyncContext } from "./feature";
 import { BabylonWater, type BabylonWaterProbe } from "./water";
+import { WaterBursts, type WaterBurstHost, type WaterBurstStats } from "./waterBursts";
 
 declare module "../RenderSurface" {
   interface RenderFeatureDiagnostics {
     /** The Water plugin's surfaces (ADR 0140), once its feature has loaded. */
-    water?: { surfaces: number };
+    water?: { surfaces: number; bursts?: WaterBurstStats };
   }
 }
 
-/** @internal Water surfaces over `BabylonWater`. */
+/**
+ * @internal Water surfaces over `BabylonWater`, and their splash and impact bursts (ADR 0657 §3, `WaterBursts`) when
+ * given a host to play particles with.
+ */
 export class WaterFeature implements BabylonFeature {
   readonly water: BabylonWater;
+  private readonly bursts: WaterBursts | null;
 
-  constructor(scene: Scene, probeLookup: BabylonWaterProbe) {
+  constructor(scene: Scene, probeLookup: BabylonWaterProbe, bursts?: WaterBurstHost) {
     this.water = new BabylonWater(scene, probeLookup);
+    this.bursts = bursts ? new WaterBursts(bursts) : null;
   }
 
   sync(world: World, ctx?: FeatureSyncContext): void {
     this.water.sync(world, world._componentsOfType(WaterSurface), ctx?.viewCamera ?? null);
+    this.bursts?.sync(world);
   }
 
   release(c: Component): void {
@@ -35,11 +42,12 @@ export class WaterFeature implements BabylonFeature {
   }
 
   /** `RenderDiagnostics.features.water` (ADR 0154). */
-  diagnostics(): { surfaces: number } {
-    return this.water.state();
+  diagnostics(): { surfaces: number; bursts?: WaterBurstStats } {
+    return this.bursts ? { ...this.water.state(), bursts: this.bursts.state() } : this.water.state();
   }
 
   dispose(): void {
     this.water.dispose();
+    this.bursts?.dispose();
   }
 }

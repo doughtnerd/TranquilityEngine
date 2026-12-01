@@ -121,10 +121,10 @@ describe("the public myco module", () => {
     expect(banned).toEqual([]);
   });
 
-  it("types what domains merge into the core for a script (ADR 0509): settings sections, `input`, music and marker hooks", () => {
+  it("types what domains merge into the core for a script (ADR 0509): settings sections, `input`, music, marker and water hooks", () => {
     const script = `/script/check.ts`;
     const source = [
-      `import { GameBehavior, type ProjectSettings, type MusicEvent, type AudioMarkerEvent } from "../types/myco";`,
+      `import { GameBehavior, type ProjectSettings, type MusicEvent, type AudioMarkerEvent, type WaterSplashEvent, type WaterImpactEvent } from "../types/myco";`,
       `export class Check extends GameBehavior {`,
       `  read(s: ProjectSettings): unknown[] {`,
       `    return [s.languages.list[0]!.code, s.subtitles.defaults.size, s.lighting2D.blendStyles[0]!.name, s.navigation.agentTypes.length, s.display.width];`,
@@ -132,6 +132,8 @@ describe("the public myco module", () => {
       `  update(): void { this.input.vector2("move").x.toFixed(); this.input.performed("jump") satisfies boolean; }`,
       `  onMusicBeat(e: MusicEvent): void { e.bar.toFixed(); }`,
       `  onAudioMarker(e: AudioMarkerEvent): void { e.name.trim(); }`,
+      `  onWaterSplash(e: WaterSplashEvent): void { e.position.x.toFixed(); e.surface.waveScale.toFixed(); }`,
+      `  onWaterImpact(e: WaterImpactEvent): void { e.normal.y.toFixed(); e.surface.waveScale.toFixed(); e.kind satisfies "wall" | "hull"; }`,
       `}`,
     ].join("\n");
     const program = declarationProgram([`${ROOT}/myco.d.ts`, script], new Map([[script, source]]));

@@ -11,6 +11,7 @@ import type { RuntimePlugin } from "../../runtimeContext";
 import { waterManifest } from "../manifest";
 import { WATER_DEPTH_MAPS_SERVICE, WATER_DEPTH_MAPS_SYSTEM } from "./depthMapLoading";
 import { setWaterPhysics, WATER_DISTURBERS_SYSTEM } from "./disturbers";
+import { WATER_EVENTS_SYSTEM } from "./events";
 
 export * from "./public";
 
@@ -25,7 +26,8 @@ export const waterRuntimePlugin: RuntimePlugin = {
     context.registerWorldService(WATER_DEPTH_MAPS_SERVICE);
     // Moving colliders disturb the water when Physics is on (ADR 0657, 0374); WaterDisturber nodes always do.
     setWaterPhysics(context.plugins.isActive("myco.physics"));
-    context.registerEngineSystems([WATER_DEPTH_MAPS_SYSTEM, WATER_DISTURBERS_SYSTEM]);
+    // Splashes and impacts reach scripts in late update, on the frame their bursts play (ADR 0657 §3).
+    context.registerEngineSystems([WATER_DEPTH_MAPS_SYSTEM, WATER_DISTURBERS_SYSTEM, WATER_EVENTS_SYSTEM]);
     context.registerRenderFeature({ spec: WATER_SPEC, load: () => import("./waterFeature").then((m) => m.createWaterFeature) });
   },
 };
