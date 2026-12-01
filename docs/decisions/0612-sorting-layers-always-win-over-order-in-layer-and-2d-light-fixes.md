@@ -1,6 +1,6 @@
 # 0612. Sorting layers always win over order in layer, and 2D light fixes
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0657
 - **Date:** 2026-11-30
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

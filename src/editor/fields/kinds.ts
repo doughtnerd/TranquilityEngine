@@ -200,7 +200,7 @@ function scalarKind(field: FieldValue): FieldKind {
   const t = field.type as unknown;
   if (field.options?.choices !== undefined) return FIELD_KINDS.choice;
   if (t === Quaternion) return FIELD_KINDS.quaternion;
-  if (t === Number) return FIELD_KINDS.number;
+  if (t === Number) return field.options?.integer ? FIELD_KINDS.integer : FIELD_KINDS.number; // ADR 0657
   if (t === Boolean) return FIELD_KINDS.boolean;
   if (t === String) return FIELD_KINDS.string;
   if (t === AssetRef) return FIELD_KINDS.asset;

@@ -27,7 +27,7 @@ export class SpriteRenderer extends Component {
   @field(Boolean) flipY = false;
   /** Sorting layer name from project settings (back to front). */
   @field(String, { choices: (s) => s.render.sortingLayers }) sortingLayer = "Default";
-  @field(Number) orderInLayer = 0;
+  @field(Number, { integer: true }) orderInLayer = 0;
   /**
    * A sprite material asset (ADR 0399: shader `"sprite-lit"` or `"sprite-unlit"`). Empty: the default, Sprite Lit, which
    * draws unlit while the World has no 2D lights.
@@ -404,7 +404,7 @@ export class ParticleSystem extends Component {
    */
   @field(String, { choices: (s) => ["", ...s.render.sortingLayers], description: "The sorting layer its particles draw on as 2D content (lit by 2D lights). Empty: 3D particles." }) sortingLayer = "";
   /** With a `sortingLayer`: the order within it (higher draws on top), as a SpriteRenderer's. */
-  @field(Number) orderInLayer = 0;
+  @field(Number, { integer: true }) orderInLayer = 0;
   /**
    * With a `sortingLayer`: a 2D material asset (`"sprite-lit"`, the default when empty, or `"sprite-unlit"`) saying
    * whether 2D lights light the particles. Their colours and textures stay their outputs'.
