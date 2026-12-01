@@ -15,7 +15,7 @@ import { openAssetDocument, type AssetDocument } from "./assetDocuments";
 import { deleteAssets } from "./assetDelete";
 import { moveAssets } from "./assetOps";
 import { askBeforeDeletingAssets } from "./preferences";
-import { openScene, sceneCamera, status } from "./state";
+import { openScene, openScenes, sceneCamera, status } from "./state";
 import { closeTestProject, openTestProject, ROOT, useCoreAssetKinds, type MemoryFileSystem } from "./testing";
 
 useCoreAssetKinds();
@@ -60,6 +60,7 @@ async function open(withScene = false) {
 afterEach(() => {
   openScene.value?.sync.dispose();
   openScene.value = null;
+  openScenes.value = []; // a tab left over would be one of the next test's tabs
   closeTestProject();
 });
 

@@ -201,10 +201,24 @@ export interface DragOptions {
   onEnd(positions: Map<string, Point>): void;
 }
 
-/** Make a node element draggable; dragging a selected node moves every selected node. */
+/**
+ * Make a node element draggable; dragging a selected node moves every selected node. Each drag reports its own moves
+ * and ends once: released, or aborted by xyflow (the node removed mid-drag, a second touch) at the positions reached.
+ */
 export function createNodeDrag(el: HTMLElement, nodeId: string, o: DragOptions): { destroy(): void } {
+  /** This drag's latest positions: empty until it moves, so a drag released before its first move commits nothing old. */
   let last = new Map<string, Point>();
+  let dragging = false;
+  const end = () => {
+    if (!dragging) return;
+    dragging = false;
+    o.onEnd(last);
+  };
   const drag: XYDragInstance = XYDrag({
+    onDragStart: () => {
+      last = new Map();
+      dragging = true;
+    },
     getStoreItems: () => {
       const v = o.view();
       return {
@@ -227,13 +241,15 @@ export function createNodeDrag(el: HTMLElement, nodeId: string, o: DragOptions):
         nodeDragThreshold: 2,
         panBy: ({ x, y }) => o.panBy(x, y),
         unselectNodesAndEdges: () => undefined,
-        updateNodePositions: (items) => {
+        updateNodePositions: (items, moving) => {
           last = new Map([...items].map(([id, item]) => [id, { x: item.position.x, y: item.position.y }]));
-          o.onMove(last);
+          // `false` comes as the drag ends, or as xyflow aborts it (then no stop follows).
+          if (moving === false) end();
+          else o.onMove(last);
         },
       };
     },
-    onDragStop: () => o.onEnd(last),
+    onDragStop: end,
   });
   drag.update({ domNode: el, nodeId, noDragClassName: NO_DRAG, isSelectable: true });
   return { destroy: () => drag.destroy() };

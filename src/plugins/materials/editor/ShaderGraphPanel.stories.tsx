@@ -153,6 +153,24 @@ export const CopyPasteDuplicate: Story = {
       await p.pick("output");
       await userEvent.keyboard("{Control>}d{/Control}");
       expect(p.nodeIds()).toHaveLength(before);
+      expect(p.selected()).toEqual(["output"]); // and the selection stays
+    });
+  },
+};
+
+export const ReadOnlyKeys: Story = {
+  parameters: { editor: { files: { [GRAPH]: water }, panels: [SHADER_GRAPH_PANEL], readOnly: true } satisfies EditorStoryParameters },
+  play: async ({ canvasElement, step }) => {
+    const p = await openGraph(canvasElement);
+    await step("in a read-only file, Duplicate, Cut and Delete change nothing, and the selection stays as it was", async () => {
+      await p.pick("lerp1");
+      await userEvent.keyboard("{Control>}d{/Control}");
+      expect(p.nodeIds()).toEqual(["output", "shallow", "deep", "lerp1"]);
+      expect(p.selected()).toEqual(["lerp1"]);
+      await userEvent.keyboard("{Control>}x{/Control}");
+      await userEvent.keyboard("{Delete}");
+      expect(p.nodeIds()).toEqual(["output", "shallow", "deep", "lerp1"]);
+      expect(p.selected()).toEqual(["lerp1"]);
     });
   },
 };

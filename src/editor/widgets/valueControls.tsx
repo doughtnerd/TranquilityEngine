@@ -14,6 +14,7 @@ import { parseHex } from "../../engine/core/colorSpace";
 import { hexWithAlpha } from "../colorMath";
 import { MIXED } from "./NumberInput";
 import { parseNumberText } from "./numberText";
+import { takeValue } from "./controlledInput";
 import "./valueControls.css";
 
 /** How a control reports a value: `drag` while a gesture is under way, false for the value that closes it (see the file comment). */
@@ -21,9 +22,8 @@ export type ValueReport<T> = (value: T, drag: boolean) => void;
 
 const formatNumber = (n: number) => String(+n.toFixed(4));
 
-/** A typed number from an input's text, or null when it doesn't read as one. */
-function typedNumber(e: Event): number | null {
-  const text = (e.currentTarget as HTMLInputElement).value;
+/** A number from an input's text, or null when it doesn't read as one. */
+function typedNumber(text: string): number | null {
   const n = parseNumberText(text) ?? NaN;
   return Number.isFinite(n) ? n : null;
 }
@@ -48,7 +48,7 @@ export interface SliderFieldProps {
 export function SliderField(props: SliderFieldProps) {
   const { value, min, max, step, label, disabled } = props;
   const slid = (drag: boolean) => (e: Event) => {
-    const n = typedNumber(e);
+    const n = typedNumber((e.currentTarget as HTMLInputElement).value);
     if (n !== null) props.onValue(n, drag);
   };
   return (
@@ -63,12 +63,10 @@ export function SliderField(props: SliderFieldProps) {
         value={formatNumber(value)}
         disabled={disabled}
         onChange={(e) => {
-          const n = typedNumber(e);
-          if (n === null) {
-            (e.currentTarget as HTMLInputElement).value = formatNumber(value);
-            return;
-          }
-          props.onValue(props.clamp ? Math.min(max, Math.max(min, n)) : n, false);
+          // The box shows the value again (ADR 0534): text that isn't a number, a typed value clamped to the one it
+          // holds or a refused edit leaves nothing to re-render it; an accepted new value re-renders it.
+          const n = typedNumber(takeValue(e, formatNumber(value)));
+          if (n !== null) props.onValue(props.clamp ? Math.min(max, Math.max(min, n)) : n, false);
         }}
       />
     </span>
@@ -116,12 +114,9 @@ export function ColorField(props: ColorFieldProps) {
           value={props.mixed ? "" : formatNumber(+a.toFixed(3))}
           disabled={disabled}
           onChange={(e) => {
-            const n = typedNumber(e);
-            if (n === null) {
-              (e.currentTarget as HTMLInputElement).value = formatNumber(+a.toFixed(3));
-              return;
-            }
-            props.onValue(hexWithAlpha(opaque, Math.min(1, Math.max(0, n))), false);
+            // As the slider's box: shown again unless an accepted new value re-renders it.
+            const n = typedNumber(takeValue(e, props.mixed ? "" : formatNumber(+a.toFixed(3))));
+            if (n !== null) props.onValue(hexWithAlpha(opaque, Math.min(1, Math.max(0, n))), false);
           }}
         />
       )}

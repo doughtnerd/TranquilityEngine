@@ -4,6 +4,7 @@
 // graph.css.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { combineSelection, selectModeFor } from "../selectMode";
+import { followPress } from "../pointerGesture";
 import { frameView } from "./frameView";
 import { matchesSearch, searchWords } from "../searchText";
 import { NO_DRAG, NO_PAN, NO_WHEEL, createNodeDrag, createPane, toGraph, type CanvasNode, type DraftWire, type Pane, type Point, type View } from "./xyflow";
@@ -121,15 +122,18 @@ export interface BoxSelectOptions {
   onBox(box: { a: Point; b: Point } | null): void;
 }
 
-/** Start dragging a selection rectangle from a pointer-down on the empty pane. */
+/**
+ * Start dragging a selection rectangle from a pointer-down on the empty pane. It follows the press to its end the
+ * editor's way (`followPress`, ADR 0603): Escape puts the selection back as it was; a release, a cancelled pointer or
+ * the window losing focus keeps the box's (the scene view's box, `viewportSelection.ts`, does the same).
+ */
 export function startBoxSelect(e: PointerEvent, o: BoxSelectOptions): void {
   const rect = o.pane.getBoundingClientRect();
   const a = { x: e.clientX - rect.left, y: e.clientY - rect.top };
   const mode = selectModeFor(e);
   const before = [...o.selection];
   if (mode === "replace") o.onSelection(new Set());
-  const el = o.pane;
-  el.setPointerCapture(e.pointerId);
+  o.pane.setPointerCapture?.(e.pointerId);
   const move = (m: PointerEvent) => {
     const b = { x: m.clientX - rect.left, y: m.clientY - rect.top };
     o.onBox({ a, b });
@@ -138,13 +142,13 @@ export function startBoxSelect(e: PointerEvent, o: BoxSelectOptions): void {
     const hits = o.nodes().filter((n) => n.x < g1.x && n.x + n.width > g0.x && n.y < g1.y && n.y + n.height > g0.y).map((n) => n.id);
     o.onSelection(new Set(combineSelection(before, hits, mode)));
   };
-  const up = () => {
-    o.onBox(null);
-    el.removeEventListener("pointermove", move);
-    el.removeEventListener("pointerup", up);
-  };
-  el.addEventListener("pointermove", move);
-  el.addEventListener("pointerup", up);
+  followPress(e, {
+    move,
+    end: (how) => {
+      if (how === "escape") o.onSelection(new Set(before));
+      o.onBox(null);
+    },
+  });
 }
 
 /** The selection rectangle, in pane pixels. */
@@ -155,26 +159,30 @@ export function SelectionBox(props: { box: { a: Point; b: Point } }) {
 
 /**
  * Drag something by an element that took the pointer-down (a group title, a note bar): reports
- * the offset in graph units (screen pixels over the zoom) as it moves and where it ended.
+ * the offset in graph units (screen pixels over the zoom) as it moves and where it ended. It follows the press to its
+ * end the editor's way (`followPress`, ADR 0603): Escape ends it where it started (offset 0, no change); a release, a
+ * cancelled pointer or the window losing focus ends it where it was moved to.
  */
 export function startPointerDrag(e: PointerEvent, o: { zoom(): number; onMove(dx: number, dy: number): void; onEnd(dx: number, dy: number): void }): void {
   e.stopPropagation();
   const start = { x: e.clientX, y: e.clientY };
-  const target = e.currentTarget as HTMLElement;
-  target.setPointerCapture(e.pointerId);
+  (e.currentTarget as HTMLElement | null)?.setPointerCapture?.(e.pointerId);
   let last = { dx: 0, dy: 0 };
-  const move = (m: PointerEvent) => {
+  const at = (m: PointerEvent) => {
     const z = o.zoom();
     last = { dx: (m.clientX - start.x) / z, dy: (m.clientY - start.y) / z };
-    o.onMove(last.dx, last.dy);
   };
-  const up = () => {
-    target.removeEventListener("pointermove", move);
-    target.removeEventListener("pointerup", up);
-    o.onEnd(last.dx, last.dy);
-  };
-  target.addEventListener("pointermove", move);
-  target.addEventListener("pointerup", up);
+  followPress(e, {
+    move: (m) => {
+      at(m);
+      o.onMove(last.dx, last.dy);
+    },
+    end: (how, up) => {
+      if (how === "escape") last = { dx: 0, dy: 0 };
+      else if (up) at(up);
+      o.onEnd(last.dx, last.dy);
+    },
+  });
 }
 
 /** What a draggable canvas item needs (`useGraphSelection` gives it): xyflow drags the selected items together. */
