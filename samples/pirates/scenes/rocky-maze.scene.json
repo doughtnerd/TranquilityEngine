@@ -96,6 +96,7 @@
         {
           "type": "engine.WaterSurface",
           "data": {
+            "depthMap": "asset:scenes/rocky-maze.water/sea.waterdepth",
             "size": 315.0,
             "resolution": 200,
             "waveScale": 0.7

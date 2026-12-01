@@ -172,6 +172,17 @@ burst plays.
   wall impacts. `e` has `kind` (`"wall"` or `"hull"`), `position`, `normal`, `strength` (the impact speed, m/s),
   `waveHeight` (m), `size` and `surface`.
 
+**As built (wave 3):**
+- **Wall water is sampled 1 m out** along the normal (`WALL_SAMPLE_OFFSET`). On the shore line itself the waves are
+  capped to nothing, so sampling there never fired.
+- **Hulls** more than 60 m from the focus are skipped, as walls are.
+- **Events arrive one frame after detection.** Detection runs at render time, after late update. The Water plugin's
+  `water.Events` system delivers the events, then plays their bursts, in the next frame's late update. A script
+  hears an event on the frame its burst plays.
+- **Bursts** come from pooled effect players: at most 32 at once and 24 of one effect, and any over that are dropped.
+  `""` or `builtin:water/{splash,impact}.particles.json` play the engine's own effects. The event types are in
+  `core/waterEvents.ts`.
+
 Events don't depend on the graphics tier: detection runs on every tier unless `interaction` is `"off"`, and the
 tier only scales the particles and how many wall points are checked. A sound shouldn't drop out on low settings.
 Like the rest of this record, events are visual feedback: they fire only where water is drawn (never on a server),
