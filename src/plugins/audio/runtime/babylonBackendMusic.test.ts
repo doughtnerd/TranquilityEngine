@@ -166,6 +166,17 @@ describe("Babylon fallback: every voice takes ramps and seeks (ADR 0264)", () =>
     v.seek(0.5);
     expect(s.currentTime).toBe(0.5);
   });
+
+  it("a seek past a looping region's end wraps into the region (as the core does), a plain loop into the clip", async () => {
+    const v = backend.play(plain({ loop: true }))!; // the mock's buffer lasts 1 s
+    await flush();
+    const s = sounds()[0]!;
+    v.seek(1.25);
+    expect(s.currentTime).toBeCloseTo(0.25, 9);
+    v.setLoop(0.25, 0.5, true);
+    v.seek(0.9); // 0.25 + (0.9 - 0.25) mod 0.25
+    expect(s.currentTime).toBeCloseTo(0.4, 9);
+  });
 });
 
 describe("Babylon fallback music: fades", () => {

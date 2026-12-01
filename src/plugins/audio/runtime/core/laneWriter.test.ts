@@ -181,6 +181,27 @@ describe("LaneWriter.sync: one BUS_RAMP per lane that moved", () => {
     expect(r.take()).toMatchObject([{ bus: 2, lane: LANE_MONITOR, gain: 1, frames: RAMP }]);
   });
 
+  it("solo follows the tree: a bus moved under the soloed one is heard again; removing the soloed bus releases the rest", () => {
+    const r = rig();
+    r.mixer.bus("Music").solo = true;
+    r.lanes.sync();
+    expect(r.take()).toMatchObject([{ bus: 2, lane: LANE_MONITOR, gain: 0 }]);
+    // No switch moved, but SFX now lies under the soloed Music: heard (the Babylon path's `resolve` agrees).
+    expect(r.mixer._applyLive({ op: "moveBus", bus: "SFX", parent: "Music" })).toBe(true);
+    r.lanes.sync();
+    expect(r.take().filter((c) => c.lane === LANE_MONITOR)).toMatchObject([{ bus: 2, gain: 1 }]);
+    expect(r.mixer.resolve("SFX")!.gain).toBeGreaterThan(0);
+    // Back to the root: silenced again.
+    r.mixer._applyLive({ op: "moveBus", bus: "SFX", parent: "Master" });
+    r.lanes.sync();
+    expect(r.take().filter((c) => c.lane === LANE_MONITOR)).toMatchObject([{ bus: 2, gain: 0 }]);
+    // The soloed bus leaves: nothing is soloed, so SFX is heard.
+    r.mixer._applyLive({ op: "removeBus", bus: "Music" });
+    r.lanes.sync();
+    expect(r.take().filter((c) => c.lane === LANE_MONITOR)).toMatchObject([{ bus: 2, gain: 1 }]);
+    expect(r.mixer.resolve("SFX")!.gain).toBeGreaterThan(0);
+  });
+
   it("monitor mute and monitor solo (the Mixer panel) write the monitor lane asap", () => {
     const r = rig();
     r.mixer.setMonitor("Music", { mute: true });

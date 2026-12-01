@@ -403,11 +403,9 @@ export class BabylonBackend implements AudioBackend, AudioClipCache, AudioLiveMi
   private enforceCap(bus: string, keep: BabylonVoice): void {
     const cap = this.cap(bus);
     if (cap === null) return;
-    const onBus = [...this.voices].filter((v) => v.busName === bus);
-    for (let i = 0; onBus.length - i > cap; i++) {
-      const v = onBus[i]!;
-      if (v !== keep) v._stolenBy(keep);
-    }
+    const victims = [...this.voices].filter((v) => v.busName === bus && v !== keep);
+    // `keep` counts towards the cap wherever it sits in age (a mover may be older than the bus's voices).
+    for (let i = 0, over = victims.length + 1 - cap; i < over; i++) victims[i]!._stolenBy(keep);
   }
 
   // --- Sounds and the spatial passes ------------------------------------------------------------------------------

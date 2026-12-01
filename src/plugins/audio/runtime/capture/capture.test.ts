@@ -313,6 +313,19 @@ describe("start, stop, mark and save", () => {
     await expect(Audio.capture.save()).rejects.toThrow("nothing recorded: call Audio.capture.start() first");
   });
 
+  it("start, stop, start while the chunk loads: the second start records (the abandoned one doesn't free its ring)", async () => {
+    const r = rig();
+    const first = Audio.capture.start();
+    Audio.capture.stop();
+    const second = Audio.capture.start();
+    await Promise.all([first, second]);
+    expect(Audio.capture.state).toBe("recording");
+    expect(r.fb.recorderTap).not.toBeNull();
+    expect(captureDebug()?.state).toBe("recording");
+    Audio.capture.stop();
+    expect(Audio.capture.state).toBe("stopped");
+  });
+
   it("the Babylon fallback (no recorder tap, capture mainSideOnly) records main-side events and says so in the header", async () => {
     const r = rig();
     delete (r.fb as { recorderTap?: unknown }).recorderTap;

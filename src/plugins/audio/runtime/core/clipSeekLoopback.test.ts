@@ -91,4 +91,22 @@ describe("seek on a clip voice on the loopback host (B3b)", () => {
     expect(once.playing).toBe(false);
     backend.dispose();
   });
+
+  it("a voice looping a region wraps the target into the region, as the replay and the playhead do", async (ctx) => {
+    const r = await rig();
+    if (!r) return ctx.skip();
+    const { backend, step, out } = r;
+    const voice = backend.play({ path: "ramp.wav", url: "ramp.wav", loop: true, stream: false, bus: "SFX" })!;
+    backend.automation!.setLoop(voice, 0.5, 1.0, true); // frames 24,000..48,000 of 96,000
+    await step(6);
+    const mark = out.length;
+    voice.seek(1.75); // past the region's end: 0.5 + (1.75 - 0.5) mod 0.5 = 0.75 s, frame 36,000 (not the tail's 84,000)
+    await step(8);
+    expect(out.slice(mark).some((s) => s !== 0)).toBe(true);
+    const t0 = frameAt(out.slice(-600), 0);
+    expect(t0).toBeGreaterThanOrEqual(36_000);
+    expect(t0).toBeLessThan(48_000);
+    expect(voice.playing).toBe(true);
+    backend.dispose();
+  });
 });
