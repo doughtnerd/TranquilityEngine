@@ -11,6 +11,8 @@ import { _registerWorldService, _startWorldService } from "../../../../engine/co
 import { applyTestPlugins } from "../../../testPlugins";
 import { worldKeyOf } from "../AudioSource";
 import { Unlock, type UnlockContext } from "./unlock";
+import { setAudioBackend } from "../backend";
+import { makeFakeBackend } from "../testing";
 
 /** The host the service's `load` starts (`startAudioHost`), set by a test; the probe answers "supported" (Node has no worklet). */
 const started = vi.hoisted(() => ({ host: null as unknown }));
@@ -387,6 +389,23 @@ describe("a World's key while its service starts (ADR 0626)", () => {
     const next = await viewWorld();
     void _startWorldService(next, AUDIO);
     expect(worldKeyOf(next)).toBe(early);
+  });
+
+  it("a World destroyed before its service starts fades out what its early key played (ADR 0660)", async () => {
+    const fake = makeFakeBackend();
+    setAudioBackend(fake);
+    try {
+      const { unregister } = startable();
+      restore = unregister;
+      const world = await viewWorld();
+      void _startWorldService(world, AUDIO);
+      const early = worldKeyOf(world); // a voice played now carries it
+      fake.fadeOuts.length = 0;
+      engines.pop()!.dispose();
+      expect(fake.fadeOuts.map((f) => f.world)).toContain(early);
+    } finally {
+      setAudioBackend(null);
+    }
   });
 });
 
