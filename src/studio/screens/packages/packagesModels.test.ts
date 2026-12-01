@@ -107,6 +107,14 @@ describe("package edits", () => {
     expect(addToPackage(p, "Boss", "audio/music/boss.wav")).toEqual({ refused: 'audio/music/boss.wav is already listed in "Boss"' });
   });
 
+  it("store a typed entry trimmed, so the sound it catches stays its own (removable, not listed twice)", () => {
+    const p = ok(addToPackage(project({ packages: [{ name: "Boss", include: [] }] }), "Boss", " audio/music/boss.wav "));
+    expect(p.packages![0]!.include).toEqual(["audio/music/boss.wav"]);
+    expect(packageView(p, "Boss", FILES, deps)!.rows.find((r) => r.path === "audio/music/boss.wav")!.include).toBe("audio/music/boss.wav");
+    expect(addToPackage(p, "Boss", "audio/music/boss.wav ")).toEqual({ refused: 'audio/music/boss.wav is already listed in "Boss"' });
+    expect(ok(removeFromPackage(p, "Boss", "audio/music/boss.wav")).packages![0]!.include).toEqual([]);
+  });
+
   it("set preload, the platforms (all of them is none written) and the project's strict rule", () => {
     expect(ok(setPreload(project(), "Forest", true)).packages![1]!.preload).toBe(true);
     const all = ok(setShipsOn(project(), "Boss", "android", true));

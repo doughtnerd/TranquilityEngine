@@ -86,7 +86,9 @@ function hearAsRig(raw: Record<string, unknown> = {}) {
   const changed: string[] = [];
   const wavs: string[] = [];
   let n = 0;
-  const source = planSource(raw);
+  let source = planSource(raw);
+  /** `audio.json` edited (the Encoding section or the Profiles tab). */
+  const replan = (next: Record<string, unknown>) => void (source = planSource(next));
   const hear = createHearAs({
     planned: (path, platform) => plannedSound(studioPlan(source, platform), path),
     convert: (s) => conv.convert(s),
@@ -99,7 +101,7 @@ function hearAsRig(raw: Record<string, unknown> = {}) {
     const s = sources.find((x) => x.has(path));
     return s ? urls.get(s.get(path) as string)! : "project";
   };
-  return { hear, encoder, served, changed, wavs, sources };
+  return { hear, encoder, served, changed, wavs, sources, replan };
 }
 
 describe("Hear as", () => {
@@ -152,6 +154,21 @@ describe("Hear as", () => {
     hear.set("source");
     expect(await late).toBe(false);
     expect(served("audio/step.wav")).toBe("project");
+  });
+
+  it("converts again when the sound's settings change while a platform is heard", async () => {
+    const { hear, encoder, served, replan } = hearAsRig();
+    hear.set("web");
+    await hear.prepare(["audio/step.wav"]);
+    expect(encoder.requests).toHaveLength(1);
+    await hear.prepare(["audio/step.wav"]); // unchanged: what is served stands
+    expect(encoder.requests).toHaveLength(1);
+    replan({ encoding: { profiles: { Pcm: { codec: "pcm" } }, default: "Pcm" } });
+    await hear.prepare(["audio/step.wav"]);
+    expect(encoder.requests).toHaveLength(2);
+    expect(encoder.requests[1]).toMatchObject({ codec: "pcm" });
+    expect(served("audio/step.wav")).toEqual(ENCODED.pcm);
+    expect(hear.served.value.get("audio/step.wav")).toBe("pcm");
   });
 
   it("words its chip", () => {

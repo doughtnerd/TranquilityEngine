@@ -32,6 +32,7 @@ import { PACK_EXTENSION, writeAudioPack, type PackCodec, type PackInput } from "
 import { audioDependencies, packageContents, shipsOn, type PackageDef } from "../engine/audio/packaging/definitions";
 import { flatRenderPath } from "../engine/audio/sample/renderPath";
 import { soundMemoryBytes } from "../engine/audio/packaging/memory";
+import { audioBudgetWarnings, audioMemoryBound } from "../engine/audio/packaging/budget";
 import { parseAudioProject } from "../engine/audio/project/format";
 import { isAudioPath } from "../engine/audio/audioFiles";
 import { AUDIO_PROJECT_FILE } from "../engine/audio/project/types";
@@ -681,13 +682,9 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
   const streamed = results.filter((r) => r.sound.packages.length > 0 && r.sound.load === "stream").reduce((n, r) => n + r.bytes.length, 0);
   const shippedBytes = shippedLoose + streamed + manifestPackages.reduce((n, p) => n + p.bytes + Object.values(p.languages ?? {}).reduce((m, l) => m + l.bytes, 0), 0);
   const sourceBytes = reportSounds.reduce((n, s) => n + s.sourceBytes, 0);
-  const preloadMemory = reportPackages.filter((p) => p.preload).reduce((n, p) => n + (loadedMemory.get(p.name) ?? p.memoryBytes), 0);
-  const largestOther = reportPackages.filter((p) => !p.preload).reduce((m, p) => Math.max(m, loadedMemory.get(p.name) ?? p.memoryBytes), 0);
-  const memoryBytes = preloadMemory + largestOther;
+  const memoryBytes = audioMemoryBound(reportPackages.map((p) => ({ preload: p.preload, memoryBytes: loadedMemory.get(p.name) ?? p.memoryBytes })));
   const budget = config.budgets[options.platform] ?? {};
-  const warnings: string[] = [];
-  if (budget.downloadMB !== undefined && shippedBytes > budget.downloadMB * MB) warnings.push(`audio download ${(shippedBytes / MB).toFixed(1)} MB is over the ${options.platform} budget of ${budget.downloadMB} MB.`);
-  if (budget.memoryMB !== undefined && memoryBytes > budget.memoryMB * MB) warnings.push(`audio memory ${(memoryBytes / MB).toFixed(1)} MB (preload packages plus the largest other package) is over the ${options.platform} budget of ${budget.memoryMB} MB.`);
+  const { warnings } = audioBudgetWarnings(options.platform, budget, shippedBytes, memoryBytes);
   const report: AudioReport = {
     format: AUDIO_REPORT_FORMAT,
     platform: options.platform,

@@ -6,11 +6,23 @@ import { naturalOrder } from "../../../engine/core/naturalOrder";
 import { markColourCss, seriesColourCss } from "../../../engine/audio/markColour";
 import type { ReservedRange } from "../../../engine/audio/sample/types";
 import type { SampleEdits, SampleLoop, SampleMarker } from "../../../engine/audio/sample/types";
-import { effectiveFormat, type TimeContext } from "../../components/timeRulerModel";
+import { effectiveFormat, formatTime, parseTime, type TimeContext, type TimeFormat } from "../../components/timeRulerModel";
 import { closeGap, isHold, loopName, MARKER_TYPE_NAMES, refusalOf, snippets, tapeSnippet, type Snippet } from "./sampleEditing";
-import { trimOf } from "./sampleTime";
+import { toSource, toView, trimOf } from "./sampleTime";
 import { secondsText } from "../../../engine/core/timeText";
 import { matchesSearch, searchWords } from "../../../editor/searchText";
+
+// --- typed times -----------------------------------------------------------------------------------------------------
+
+/** A source second as the Inspector's time fields write it: on the timeline, where closed gaps are gone (`toView`). */
+export const timeFieldText = (e: Pick<SampleEdits, "closedGaps">, source: number, format: TimeFormat, ctx: TimeContext): string =>
+  formatTime(toView(source, e.closedGaps), format, ctx);
+
+/** A time typed in such a field (timeline time), as the source second it names (`toSource`); null when it isn't one. */
+export function typedSourceTime(e: Pick<SampleEdits, "closedGaps">, text: string, format: TimeFormat, ctx: TimeContext): number | null {
+  const t = parseTime(text, format, ctx);
+  return t === null ? null : toSource(t, e.closedGaps);
+}
 
 // --- selection -------------------------------------------------------------------------------------------------------
 

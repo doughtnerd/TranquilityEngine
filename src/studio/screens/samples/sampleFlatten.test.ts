@@ -111,6 +111,18 @@ describe("flatten", () => {
     expect(cacheFiles()).toHaveLength(2);
   });
 
+  it("refuses a render the sample's edits outran, pointing the sample at nothing", async () => {
+    const session = sampleSession(project, WAV);
+    const gain = (db: number) => [{ ...defaultEffect("gain", "fx1"), params: { gain: db } }];
+    session.commit({ next: { ...session.edits.peek(), effects: gain(6) }, label: "Add Gain" });
+    // An edit lands while the source decodes for the render (the render is of the +6 dB chain).
+    const racing = { bytes: wav(), pcm: async () => (session.commit({ next: { ...session.edits.peek(), effects: gain(-6) }, label: "Edit Gain" }), pcm) };
+    expect(await flattenSample(session, racing)).toEqual({ refused: "the sample changed while it rendered; Flatten again to render it as it is now" });
+    expect(session.edits.value.source).toBeUndefined();
+    expect(project.files).not.toContain("audio/brake_skid.flat1.wav");
+    expect(session.edits.value.effects[0]!.params).toEqual({ gain: -6 });
+  });
+
   it("refuses when nothing would be baked", async () => {
     const session = sampleSession(project, "audio/other.wav");
     expect(await flattenSample(session, src)).toEqual({ refused: "nothing to flatten: the sample plays its source as it is" });

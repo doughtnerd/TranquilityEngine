@@ -178,16 +178,25 @@ export function deleteMarker(e: SampleEdits, id: string): SampleEdit {
 
 // --- loops -----------------------------------------------------------------------------------------------------------
 
+/**
+ * Where loops may lie: inside the trim, `LOOP_GAP` from each of its ends that lies inside the file. An end of the trim at
+ * an end of the file cuts nothing there, so a loop may reach that end of the file, as it may with no trim at all.
+ */
+function loopRoom(e: SampleEdits, sourceLength: number): [number, number] {
+  const [ta, tb] = trimOf(e, sourceLength);
+  return [ta > 0 ? ta + LOOP_GAP : 0, tb < sourceLength ? tb - LOOP_GAP : sourceLength];
+}
+
 /** The free spans inside the trim where a loop can go (between loops, keeping `LOOP_GAP` from each). */
 export function loopGaps(e: SampleEdits, sourceLength: number): [number, number][] {
-  const [ta, tb] = trimOf(e, sourceLength);
+  const [lo, hi] = loopRoom(e, sourceLength);
   const out: [number, number][] = [];
-  let from = e.trim ? ta + LOOP_GAP : ta;
+  let from = lo;
   for (const l of e.loops) {
     out.push([from, l.start - LOOP_GAP]);
     from = l.end + LOOP_GAP;
   }
-  out.push([from, e.trim ? tb - LOOP_GAP : tb]);
+  out.push([from, hi]);
   return out.filter(([a, b]) => b > a);
 }
 
@@ -209,9 +218,9 @@ export function addLoop(e: SampleEdits, sourceLength: number, at?: number): Samp
 /** The room a loop may move in: after the previous loop, before the next, inside the trim. */
 export function loopBounds(e: SampleEdits, id: string, sourceLength: number): [number, number] {
   const i = e.loops.findIndex((l) => l.id === id);
-  const [ta, tb] = trimOf(e, sourceLength);
-  const lo = i > 0 ? e.loops[i - 1].end + LOOP_GAP : e.trim ? ta + LOOP_GAP : 0;
-  const hi = i < e.loops.length - 1 ? e.loops[i + 1].start - LOOP_GAP : e.trim ? tb - LOOP_GAP : sourceLength;
+  const [first, last] = loopRoom(e, sourceLength);
+  const lo = i > 0 ? e.loops[i - 1].end + LOOP_GAP : first;
+  const hi = i < e.loops.length - 1 ? e.loops[i + 1].start - LOOP_GAP : last;
   return [lo, hi];
 }
 
@@ -258,13 +267,16 @@ export function removeLoop(e: SampleEdits, id: string): SampleEdit {
 
 // --- trim ------------------------------------------------------------------------------------------------------------
 
-/** Set the trim (source seconds). It must contain every loop with `LOOP_GAP` to spare; the whole file is no trim. */
+/**
+ * Set the trim (source seconds). It must contain every loop with `LOOP_GAP` to spare at each end that cuts the file (an
+ * end at the file's own end cuts nothing, `loopRoom`); the whole file is no trim.
+ */
 export function setTrim(e: SampleEdits, start: number, end: number, sourceLength: number): SampleEdit {
   const a = clamp(start, 0, sourceLength), b = clamp(end, 0, sourceLength);
   if (b - a < MIN_SPAN) return no("The trim needs some length");
   const first = e.loops[0], last = e.loops[e.loops.length - 1];
-  if (first && a > first.start - LOOP_GAP) return no("The trim start has to be before the first loop");
-  if (last && b < last.end + LOOP_GAP) return no("The trim end has to be after the last loop");
+  if (first && a > 0 && a > first.start - LOOP_GAP) return no("The trim start has to be before the first loop");
+  if (last && b < sourceLength && b < last.end + LOOP_GAP) return no("The trim end has to be after the last loop");
   const whole = a <= 0 && b >= sourceLength;
   return ok({ ...e, trim: whole ? null : [r6(a), r6(b)] }, "Trim");
 }

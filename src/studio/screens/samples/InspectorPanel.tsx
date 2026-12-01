@@ -21,7 +21,7 @@ import { NumberField } from "../../components/NumberField";
 import { SampleEncoding } from "./SampleEncoding";
 import { SampleProvenance } from "../playlists/generator/GeneratedProvenance";
 import { sidecarPath, type ImportSettings } from "../../../engine/scene/importSettings";
-import { formatTime, parseTime, type TimeContext } from "../../components/timeRulerModel";
+import { formatTime, type TimeContext } from "../../components/timeRulerModel";
 import { openRoute, toasts } from "../../shell/studioServices";
 import { LipsyncField } from "./LipsyncField";
 import * as act from "./sampleActions";
@@ -36,7 +36,7 @@ import { usesOf } from "./sampleLibrary";
 import { fileName } from "../../../editor/projectPath";
 import { DERIVED_KIND, lengthOf, loudnessOf, SIDECAR_KIND, wavMetadataOf, type SampleSession } from "./sampleSession";
 import { trimOf } from "./sampleTime";
-import { liveSelection, loopRegions, MARKER_PRESETS, markerColour, RANGE_PRESETS, rangeLook, trimHoldingMarkers } from "./sampleView";
+import { liveSelection, loopRegions, MARKER_PRESETS, markerColour, RANGE_PRESETS, rangeLook, timeFieldText, trimHoldingMarkers, typedSourceTime } from "./sampleView";
 import { markColourOf, seriesColourCss, seriesColourOf } from "../../../engine/audio/markColour";
 import { dialog, openSample, openSession, savedColours, select, selection, timeFormat } from "./samplesState";
 
@@ -50,9 +50,10 @@ const TYPE_TIPS: Record<SampleMarker["type"], string> = {
   cue: "Cue: sends this cue name to the game when playback passes it",
 };
 
-function TimeField(props: { label: string; value: number; ctx: TimeContext; disabled?: boolean; onCommit(t: number): void }) {
+/** A typed time: shows source second `value` on the timeline (closed gaps gone) and commits what is typed as a source second. */
+function TimeField(props: { label: string; e: Pick<SampleEdits, "closedGaps">; value: number; ctx: TimeContext; disabled?: boolean; onCommit(t: number): void }) {
   const fmt = timeFormat.value;
-  const shown = formatTime(props.value, fmt, props.ctx);
+  const shown = timeFieldText(props.e, props.value, fmt, props.ctx);
   const [text, setText] = useState<string | null>(null);
   return (
     <input
@@ -72,7 +73,7 @@ function TimeField(props: { label: string; value: number; ctx: TimeContext; disa
         }
       }}
       onChange={(e) => {
-        const t = parseTime((e.currentTarget as HTMLInputElement).value, fmt, props.ctx);
+        const t = typedSourceTime(props.e, (e.currentTarget as HTMLInputElement).value, fmt, props.ctx);
         if (t !== null) props.onCommit(t);
         setText(null); // invalid input reverts
       }}
@@ -205,9 +206,9 @@ export function InspectorPanel() {
         <div class="smp-insp-body">
           <Row label="Range" title="Non-destructive: audio outside never plays">
             <span class="smp-range-fields">
-              <TimeField label="Trim start" value={viewTime(e, a)} ctx={ctx} disabled={ro} onCommit={(v) => commit(setTrim(e, v, b, length))} />
+              <TimeField label="Trim start" e={e} value={a} ctx={ctx} disabled={ro} onCommit={(v) => commit(setTrim(e, v, b, length))} />
               <span class="smp-faint">–</span>
-              <TimeField label="Trim end" value={viewTime(e, b)} ctx={ctx} disabled={ro} onCommit={(v) => commit(setTrim(e, a, v, length))} />
+              <TimeField label="Trim end" e={e} value={b} ctx={ctx} disabled={ro} onCommit={(v) => commit(setTrim(e, a, v, length))} />
               <button type="button" class="smp-ibtn smp-plain" aria-label="Reset to full length" title="Reset to full length" disabled={ro || !e.trim} onClick={() => commit(resetTrim(e))}>
                 <SampleIcon name="reset" size={12} />
               </button>
@@ -318,11 +319,11 @@ function MarkerInspector(props: Part & { m: SampleMarker }) {
         )}
         <Row label={m.end !== undefined ? "Range" : "At"}>
           <span class="smp-range-fields">
-            <TimeField label={m.end !== undefined ? "Range start" : "At"} value={viewTime(e, m.at)} ctx={ctx} disabled={ro} onCommit={(v) => commit(moveMarker(e, m.id, v, length, m.end))} />
+            <TimeField label={m.end !== undefined ? "Range start" : "At"} e={e} value={m.at} ctx={ctx} disabled={ro} onCommit={(v) => commit(moveMarker(e, m.id, v, length, m.end))} />
             {m.end !== undefined && (
               <>
                 <span class="smp-faint">–</span>
-                <TimeField label="Range end" value={viewTime(e, m.end)} ctx={ctx} disabled={ro} onCommit={(v) => commit(moveMarker(e, m.id, m.at, length, v))} />
+                <TimeField label="Range end" e={e} value={m.end} ctx={ctx} disabled={ro} onCommit={(v) => commit(moveMarker(e, m.id, m.at, length, v))} />
               </>
             )}
           </span>
@@ -395,9 +396,9 @@ function LoopInspector(props: Part & { l: SampleLoop }) {
       <div class="smp-insp-body">
         <Row label="Range" title={hold ? "A hold point: the playhead parks here while the loop is active" : undefined}>
           <span class="smp-range-fields">
-            <TimeField label="Loop start" value={viewTime(e, l.start)} ctx={ctx} disabled={ro} onCommit={(v) => commit(moveLoop(e, l.id, v, l.end, length))} />
+            <TimeField label="Loop start" e={e} value={l.start} ctx={ctx} disabled={ro} onCommit={(v) => commit(moveLoop(e, l.id, v, l.end, length))} />
             <span class="smp-faint">–</span>
-            <TimeField label="Loop end" value={viewTime(e, l.end)} ctx={ctx} disabled={ro} onCommit={(v) => commit(moveLoop(e, l.id, l.start, v, length))} />
+            <TimeField label="Loop end" e={e} value={l.end} ctx={ctx} disabled={ro} onCommit={(v) => commit(moveLoop(e, l.id, l.start, v, length))} />
           </span>
         </Row>
         <Row label="Repeats">

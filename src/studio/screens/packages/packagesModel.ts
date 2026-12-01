@@ -171,9 +171,11 @@ export function deletePackage(p: AudioProject, name: string): EditResult<AudioPr
 }
 
 /** Add `path` (a sound, a derived sample, a playlist, or a glob) to package `name`'s includes. */
-export function addToPackage(p: AudioProject, name: string, path: string): EditResult<AudioProject> {
+export function addToPackage(p: AudioProject, name: string, typed: string): EditResult<AudioProject> {
+  // Stored as matched: the glob reading trims an entry, so an untrimmed one would match a sound it can't name as its own.
+  const path = typed.trim();
   return editDef(p, name, (d) => {
-    if (path.trim() === "") return { refused: "name a sound, a playlist or a glob" };
+    if (path === "") return { refused: "name a sound, a playlist or a glob" };
     if (ownEntry(d, path) !== null) return { refused: `${path} is already listed in "${name}"` };
     if (d.include.length >= PACKAGE_LIMITS.includes) return { refused: `a package lists at most ${PACKAGE_LIMITS.includes} entries` };
     if (!hasWildcard(path) && !isPackable(path)) return { refused: "only sounds, derived samples and playlists go in a package" };
