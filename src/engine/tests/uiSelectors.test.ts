@@ -204,6 +204,20 @@ describe("variables set by an element's own attributes", () => {
   });
 });
 
+describe("font-family fallback lists (wave 32)", () => {
+  const fontOf = (decl: string) => {
+    const sheet = parseStylesheet(`span { ${decl} }`, "ui/t.css");
+    return resolveStyle(target("span"), { tag: "Text", attributes: [], file: "ui/t.css" }, UIText, [sheet], null, () => {}).get("font")?.value;
+  };
+
+  it("takes the first family the UI can use, past names it can't (system fonts), generic names in any case", () => {
+    expect(fontOf("font-family: Roboto, Monospace;")).toBe("monospace");
+    expect(fontOf("font-family: 'Fira Code', \"fonts/fira.woff2\", serif;")).toBe("asset:fonts/fira.woff2");
+    expect(fontOf("font-family: SERIF;")).toBe("serif");
+    expect(fontOf("font-family: fonts/a.ttf, monospace;")).toBe("asset:fonts/a.ttf");
+  });
+});
+
 describe("wave 5 values: calc(), min(), max(), clamp()", () => {
   const panel = (decls: string, vars = "") => {
     const warnings: string[] = [];
@@ -228,6 +242,21 @@ describe("wave 5 values: calc(), min(), max(), clamp()", () => {
     expect(values.get("width")!.value).toBe("calc(100% + -24px)");
     expect(values.get("maxWidth")!.value).toBe("calc(100% + 20px)");
     expect(values.get("left")!.value).toBe("20%");
+  });
+
+  it("adds and compares angles and times written in different units (wave 32)", () => {
+    const { values, warnings } = panel("transition-duration: calc(1s + 500ms); rotate: calc(90deg + 0.25turn); transition-delay: min(1s, 200ms);");
+    expect(warnings).toEqual([]);
+    const trans = values.get("@transition")?.value as readonly { duration: number; delay: number }[] | undefined;
+    expect(trans?.[0]).toMatchObject({ duration: 1.5, delay: 0.2 });
+    expect(values.get("rotate")?.value).toBe(180);
+  });
+
+  it("refuses a result too large to be a number, and substitutes var() written in any case (wave 32)", () => {
+    const { values, warnings } = panel("width: calc(1e300px * 1e300); height: VAR(--h);", ":root { --h: 12px; }");
+    expect(values.has("width")).toBe(false);
+    expect(warnings.join("\n")).toMatch(/too large/);
+    expect(values.get("height")!.value).toBe("12");
   });
 
   it("refuses what doesn't work out, with a warning", () => {

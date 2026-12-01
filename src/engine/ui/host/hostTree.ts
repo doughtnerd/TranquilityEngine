@@ -129,7 +129,7 @@ export class UIHostTree {
     if (!el._alive) return;
     if (sameAttributes(el._attributes, attributes) && sameAttributes(el._written, written ?? attributes)) return;
     this.applyAttributes(el, attributes, written);
-    this.styler.restyleLater(lastSheets().structure && el._parent ? el._parent : el);
+    this.styler.restyleWithSiblings(el);
     this.styler.hasChanged(el);
     noteHostChange();
   }
@@ -331,7 +331,7 @@ export class UIHostTree {
       const s = el._target.state;
       if (!samePseudoState(state, s)) {
         el._target.state = state;
-        if (sheets.pseudo) styler.restyleLater(el);
+        if (sheets.pseudo) styler.restyleWithSiblings(el);
         styler.hasChanged(el); // `:has(:hover)`
       }
     });

@@ -13,6 +13,7 @@
  *
  * A line that is wider than the width with no place to break overflows, as on the web. Pure; no DOM.
  */
+import { graphemes } from "../../localisation/graphemes";
 
 export type LineBreakMode = "normal" | "anywhere";
 
@@ -72,11 +73,6 @@ function segmenter(locale: string | undefined, granularity: "grapheme" | "word")
   return s;
 }
 
-/** A text's graphemes (user-perceived characters), or its code points without `Intl.Segmenter`. */
-export function graphemes(text: string): string[] {
-  const s = segmenter(undefined, "grapheme");
-  return s ? Array.from(s.segment(text), (g) => g.segment) : [...text];
-}
 
 const segmentedLocale = (g: string): string | null => {
   for (const [re, locale] of SEGMENTED) if (re.test(g)) return locale;

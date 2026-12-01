@@ -50,6 +50,14 @@ export class UIHostStyler {
     this.dirty.add(el);
   }
 
+  /**
+   * Something sibling selectors can see about `el` changed (its attributes, classes or pseudo-class state): restyle it,
+   * and with sibling combinators or structural selectors its parent's subtree (`.a:hover + .b`, `:nth-child(of .on)`).
+   */
+  restyleWithSiblings(el: UIHostElement): void {
+    this.dirty.add(lastSheets().structure && el._parent ? el._parent : el);
+  }
+
   /** `el` was just made. */
   created(el: UIHostElement): void {
     const sheets = lastSheets();
@@ -67,6 +75,7 @@ export class UIHostStyler {
   clear(): void {
     this.dirty.clear();
     this.hasDirty.clear();
+    this.fresh.clear();
   }
 
   /** `parent`'s children were added, removed or reordered: with structural selectors, it restyles with them (ADR 0422 wave 5). */

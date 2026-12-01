@@ -257,7 +257,7 @@ export function isKnownTag(name: string): boolean {
 
 /** Tags match case-insensitively, as HTML tags do. */
 export function sameTag(a: string, b: string): boolean {
-  return a === b || a.toLowerCase() === b.toLowerCase();
+  return a === b || (a.length === b.length && a.toLowerCase() === b.toLowerCase());
 }
 
 export function groupSpecificity(g: SelectorGroup): readonly [number, number, number] {

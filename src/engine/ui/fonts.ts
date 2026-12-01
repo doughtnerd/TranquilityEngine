@@ -142,7 +142,7 @@ const GENERIC_FAMILIES: Readonly<Record<string, string>> = {
 
 /** ADR 0429: true for a CSS generic family name a `font` field may hold (not a font file). */
 export function isGenericFontFamily(name: string): boolean {
-  return Object.hasOwn(GENERIC_FAMILIES, name.trim());
+  return Object.hasOwn(GENERIC_FAMILIES, name.trim().toLowerCase());
 }
 
 /**
@@ -152,7 +152,7 @@ export function isGenericFontFamily(name: string): boolean {
  * `<code>` takes by default, is the system's font of that kind. Anything else warns once and is left out.
  */
 export function fontFamilyOf(font: string | null | undefined): string {
-  if (font && isGenericFontFamily(font)) return `${GENERIC_FAMILIES[font.trim()]}, ${languageFamilies()}`;
+  if (font && isGenericFontFamily(font)) return `${GENERIC_FAMILIES[font.trim().toLowerCase()]}, ${languageFamilies()}`;
   let path = font ? normalizeAssetPath(font.trim()) : "";
   if (path) {
     const replace = localeFonts().fontReplace;

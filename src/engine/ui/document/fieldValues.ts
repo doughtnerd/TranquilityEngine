@@ -6,7 +6,7 @@
 import { Color, Vector2 } from "../../core/math";
 import { AssetRef, getFields, type FieldInfo } from "../../core/registry";
 import { resolveRelative } from "../../core/projectPath";
-import { isGenericFontFamily } from "../fonts";
+import { FONT_FILE, isGenericFontFamily } from "../fonts";
 import { matrixText, type UIAffine } from "../transform2d";
 import { parseColor } from "./cssColor";
 import { parsePercent, parsePx, parseRatio } from "./cssNumbers";
@@ -79,11 +79,14 @@ export function convertValue(raw: string, info: FieldInfo, file: string): unknow
     return parts.length === 2 && parts[0] !== undefined && parts[1] !== undefined ? new Vector2(parts[0], parts[1]) : undefined;
   }
   if (type === AssetRef) {
-    // ADR 0429: `font-family` names a font file or a CSS generic family (`monospace`); of a list, the first.
+    // ADR 0429: `font-family` names a font file or a CSS generic family (`monospace`, any case). Of a list, the first
+    // the UI can use, as a browser falls back past the families it doesn't have (`Roboto, monospace` is `monospace`);
+    // else the first (which warns where it's used).
     if (info.name === "font") {
-      const first = unquote((v.split(",")[0] ?? "").trim());
-      if (isGenericFontFamily(first)) return first;
-      if (!/^url\(/.test(v) && v.includes(",")) return convertValue(first, info, file);
+      const names = /^url\(/i.test(v) ? [v] : v.split(",").map((n) => unquote(n.trim()));
+      const usable = names.find((n) => isGenericFontFamily(n) || FONT_FILE.test(n) || /^url\(/i.test(n)) ?? names[0] ?? "";
+      if (isGenericFontFamily(usable)) return usable.trim().toLowerCase();
+      if (names.length > 1) return convertValue(usable, info, file);
     }
     const url = /^url\((.*)\)$/.exec(v);
     const path = unquote(url ? url[1] : v);
