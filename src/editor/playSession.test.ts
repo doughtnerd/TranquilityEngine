@@ -275,6 +275,29 @@ describe("script reloads in edit (ADR 0649)", () => {
     expect(status.value?.text).toBe("Reloaded 1 script."); // not quiet: the third ask wasn't
   });
 
+  it("a project switch drops the reloads folded in, and its Stop resolves once the running one is done", async () => {
+    const real = thirdPartyEditor.loadProjectCode;
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    let finished = false;
+    const load = vi.spyOn(thirdPartyEditor, "loadProjectCode").mockImplementation(async (...args) => {
+      await gate; // the code takes a while to load
+      const result = await real(...args);
+      finished = true;
+      return result;
+    });
+    fs.files.set(file("scripts/Wheel.ts"), wheel(`@field(Number) power = 5;`));
+    void play.reloadScripts();
+    void play.reloadScripts(); // folded: dropped by the switch
+    await vi.waitFor(() => expect(load).toHaveBeenCalledTimes(1));
+    const stopped = play.stop({ discardQueued: true });
+    release();
+    await stopped;
+    expect(finished).toBe(true); // resolved after the old project's code was in, so it can't overtake the next one's
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(load).toHaveBeenCalledTimes(1);
+  });
+
   it("Play asked during folded reloads starts once the last one is in", async () => {
     fs.files.set(file("scripts/Wheel.ts"), wheel(`@field(Number) power = 5;`));
     void play.reloadScripts();

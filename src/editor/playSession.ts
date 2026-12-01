@@ -32,7 +32,8 @@ export interface PlayController {
   /**
    * Leave play mode and run the work deferred to Stop, in order: kept values (one undo step), plugin
    * settings, script reload. `discardQueued` drops the queued plugin and script work (a project switch or
-   * close). Resolves once the queued work is done. Asked while the game is still starting, the game ends as soon as
+   * close) and the reloads folded in meanwhile; it then resolves once a reload already running is done (its code is
+   * the old project's). Otherwise resolves once the queued work is done. Asked while the game is still starting, the game ends as soon as
    * it's up (Play never lands on a scene or project that was left meanwhile).
    */
   stop(options?: { discardQueued?: boolean }): Promise<void>;
@@ -75,6 +76,8 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
   let reloading: Promise<void> | null = null;
   /** Reloads asked while one ran, folded into one more run after it (ADR 0649). */
   let reloadAgain: ReloadOptions | null = null;
+  /** Bumped by a Stop that drops the queued work (a project switch or close): a running drain ends after its current reload. */
+  let reloadEpoch = 0;
   const takeStopWhileStarting = () => {
     const asked = stopWhileStarting;
     stopWhileStarting = null;
@@ -117,8 +120,9 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
 
   async function drainReloads(first: ReloadOptions): Promise<void> {
     let failure: { err: unknown } | null = null;
+    const epoch = reloadEpoch;
     try {
-      for (let next: ReloadOptions | null = first; next; next = reloadAgain, reloadAgain = null) {
+      for (let next: ReloadOptions | null = first; next && epoch === reloadEpoch; next = reloadAgain, reloadAgain = null) {
         try {
           await reloadOnce(next);
         } catch (err) {
@@ -290,6 +294,16 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
   }
 
   async function stop(options: { discardQueued?: boolean } = {}): Promise<void> {
+    if (!options.discardQueued) return stopGame(options);
+    // The project is going: drop the reloads asked meanwhile, and resolve once the one running is done, so its code
+    // (the old project's) can't land after the next project's.
+    reloadEpoch++;
+    reloadAgain = null;
+    await stopGame(options);
+    while (reloading) await reloading.catch(() => {});
+  }
+
+  async function stopGame(options: { discardQueued?: boolean }): Promise<void> {
     if (options.discardQueued && !play) queued.scripts = queued.plugins = false; // a project switch with no game running
     if (!play) {
       // Still starting: the start ends the game as soon as it's up (see `start`).
