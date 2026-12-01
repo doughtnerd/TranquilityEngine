@@ -96,12 +96,29 @@ export class WorldSync {
    */
   private settleOrder(parent: string | null): void {
     if (parent !== null && !this.doc.has(parent)) return;
-    if (!(parent === null ? this.sceneNode : this.nodeFor([parent]))) return;
-    let index = 0;
+    const parentNode = parent === null ? this.sceneNode : this.nodeFor([parent]);
+    if (!parentNode) return;
+    let index = this.innerChildren(parentNode);
     for (const id of this.doc.children(parent)) {
       const node = this.nodeFor([id]);
       if (node) setSiblingIndex(node, index++);
     }
+  }
+
+  /**
+   * How many of a World node's children come from a prefab instance rather than the document (a prefab instance
+   * root's own nodes and the ones its overrides add). A build puts them first, before the document children the
+   * instance has (scene nodes moved into it), so a document child's World index is this plus its document index.
+   */
+  private innerChildren(parent: GameObject): number {
+    let count = 0;
+    for (const child of parent.children) if ((this.pathOf(child)?.length ?? 0) > 1) count++;
+    return count;
+  }
+
+  /** The World index of document node `id` among its parent's World children (`parent`, the node `parentId` maps to). */
+  private worldIndex(parent: GameObject, parentId: string | null, id: string): number {
+    return this.innerChildren(parent) + this.doc.children(parentId).indexOf(id);
   }
 
   /** The World node for a document path (`[id]`, or `[instanceId, …target]`), or null. */
@@ -144,10 +161,18 @@ export class WorldSync {
   private name(id: string): void {
     const node = this.nodeFor([id]);
     const entry = this.doc.node(id);
-    if (!node) return this.rebuild(id);
+    if (!node || this.rootOverride(id, "name")) return this.rebuild(id);
     if (entry.name !== undefined) node.name = entry.name;
     else if (entry.prefab) this.rebuild(id); // back to the prefab root's own name
     else node.name = entry.id;
+  }
+
+  /**
+   * Whether prefab instance `id` has an override naming its own root that sets `key`: applied after the entry's own
+   * name or flag, it wins over them (as a build has it), so only a rebuild shows the right value.
+   */
+  private rootOverride(id: string, key: "name" | "active"): boolean {
+    return this.doc.isPrefabInstance(id) && this.doc.overrides(id).some((o) => setsProperty(o, { kind: key }) && sameTarget(o.target, []));
   }
 
   /**
@@ -167,7 +192,7 @@ export class WorldSync {
   private active(id: string): void {
     const node = this.nodeFor([id]);
     const entry = this.doc.node(id);
-    if (!node || (entry.prefab && entry.active === undefined)) return this.rebuild(id);
+    if (!node || (entry.prefab && entry.active === undefined) || this.rootOverride(id, "active")) return this.rebuild(id);
     node.setActive(entry.active !== false);
   }
 
@@ -176,7 +201,7 @@ export class WorldSync {
     const parentId = this.doc.parentOf(id);
     const parent = parentId === null ? this.sceneNode : this.nodeFor([parentId]);
     if (!node || !parent) return this.rebuild(id);
-    moveNode(node, parent, this.doc.children(parentId).indexOf(id));
+    moveNode(node, parent, this.worldIndex(parent, parentId, id));
   }
 
   private remove(id: string): void {
@@ -205,7 +230,7 @@ export class WorldSync {
         onProblem: this.onProblem,
       });
       const root = this.nodeFor([id]);
-      if (root) setSiblingIndex(root, this.doc.children(parentId).indexOf(id));
+      if (root) setSiblingIndex(root, this.worldIndex(parent, parentId, id));
       for (const i of ids) removed.add(i);
     }
     this.repointReferences(removed);
