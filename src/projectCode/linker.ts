@@ -160,14 +160,15 @@ export async function link<Output>(input: LinkInput, target: LinkTarget<Output>)
     }
   }
 
-  const specifiers = [...new Set([...packageSpecifiers(compiled.values()), ...extraEntries])].sort();
+  const imported = packageImports(compiled.values());
+  const specifiers = [...new Set([...imported.keys(), ...extraEntries])].sort();
   const packageProblems = new Map<string, string | undefined>();
   let entries: ReadonlyMap<string, string> = new Map();
   if (specifiers.length > 0 && !input.packages) for (const s of specifiers) packageProblems.set(s, NO_PACKAGES);
   else if (specifiers.length > 0 && input.packages) {
     const source = input.packages;
     try {
-      const emitted = await out.packages(await packagesKey(specifiers, source), () => bundlePackages(specifiers, source));
+      const emitted = await out.packages(await packagesKey(specifiers, source, imported), () => bundlePackages(specifiers, source, imported));
       entries = emitted.entries;
       for (const s of specifiers) packageProblems.set(s, entries.has(s) ? undefined : (emitted.bundle.problems.get(s) ?? "it wasn't bundled"));
     } catch (err) {
@@ -233,9 +234,16 @@ export async function link<Output>(input: LinkInput, target: LinkTarget<Output>)
   return { loaded, problems, assetRefs, specifiers, entries, output: await out.close(loaded) };
 }
 
-/** The package specifiers `scripts` import (ADR 0125). */
-function packageSpecifiers(scripts: Iterable<CompiledScript>): string[] {
-  const out = new Set<string>();
-  for (const s of scripts) for (const imp of s.imports) if (isPackageSpecifier(imp.specifier)) out.add(imp.specifier);
-  return [...out];
+/** The package specifiers `scripts` import (ADR 0125), each with the names they import from it by name (ADR 0650). */
+function packageImports(scripts: Iterable<CompiledScript>): Map<string, Set<string>> {
+  const out = new Map<string, Set<string>>();
+  for (const s of scripts) {
+    for (const imp of s.imports) {
+      if (!isPackageSpecifier(imp.specifier)) continue;
+      let names = out.get(imp.specifier);
+      if (!names) out.set(imp.specifier, (names = new Set()));
+      for (const name of imp.names ?? []) names.add(name);
+    }
+  }
+  return out;
 }

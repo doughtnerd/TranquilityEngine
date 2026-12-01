@@ -3,7 +3,7 @@ import { getComponentClass } from "../engine";
 import { planWebBuild } from "../export/webBuild";
 import { PackageResolver, packageName } from "./packageResolver";
 import { bundlePackages, isPackageSpecifier, packagesKey, packageTypes, type PackageFiles, type PackageSource } from "./packages";
-import { loadScripts, replaceScripts } from "../editor/scriptLoader";
+import { loadedScriptModule, loadScripts, replaceScripts } from "../editor/scriptLoader";
 import { nodePackageSource } from "../node/packages";
 
 /** A project folder's files in memory. */
@@ -155,6 +155,32 @@ export class UsesPackages extends GameBehavior {
     expect(instance.sum).toBe(25);
     expect(instance.label).toBe("hi browser nested dep false");
   }, 30_000);
+
+  it("gives a CommonJS package's exports names: scripts import them by name, and the default stays module.exports (ADR 0650)", async () => {
+    const files = {
+      ...NODE_MODULES,
+      // A Babel-style module (`__esModule`, `exports.default`) and a plain one, imported from each other's entries.
+      "node_modules/babel-pkg/package.json": pkg({ name: "babel-pkg", main: "index.js" }),
+      "node_modules/babel-pkg/index.js": `Object.defineProperty(exports, "__esModule", { value: true });\nexports.default = "the default";\nexports.version = 3;\n`,
+    };
+    const scripts = new Map([
+      [
+        "scripts/Named.ts",
+        `import cjs, { twice, env } from "cjs-pkg";\nimport { version } from "babel-pkg";\nimport babel from "babel-pkg";\nimport { add } from "esm-pkg";\nexport { twice as again } from "cjs-pkg";\nexport const result = [twice(4), env, version, typeof babel === "object" && babel.version, cjs.twice === twice, add(1, 1)];\n`,
+      ],
+    ]);
+    const result = await loadScripts(scripts, new Map(), source(files));
+    expect(result.problems).toEqual([]);
+    const module = await loadedScriptModule("scripts/Named.ts");
+    expect(module.result).toEqual([8, "development", 3, 3, true, 2]);
+    expect((module.again as (x: number) => number)(5)).toBe(10);
+  }, 30_000);
+
+  it("keys a bundle by the names imported, so importing one more name from a CommonJS package bundles again", async () => {
+    const one = await packagesKey(["cjs-pkg"], source(), new Map([["cjs-pkg", new Set(["twice"])]]));
+    expect(one).toBe(await packagesKey(["cjs-pkg"], source(), new Map([["cjs-pkg", new Set(["twice"])]])));
+    expect(one).not.toBe(await packagesKey(["cjs-pkg"], source(), new Map([["cjs-pkg", new Set(["twice", "env"])]])));
+  });
 
   it("says packages need a project folder when there's no package source", async () => {
     const result = await loadScripts(new Map([["scripts/A.ts", `import mitt from "mitt";\nexport const m = mitt;\n`]]));

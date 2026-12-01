@@ -19,6 +19,23 @@ export interface ImportSite {
    * ` with { type: "json" }` (or a dynamic import's `, { with: … }` options argument), so a rewrite can drop them.
    */
   readonly attributes?: { readonly start: number; readonly end: number };
+  /**
+   * The names it imports by name (`import { a, b as c }`, `export { a } from`: `a`, `b`), when it does: what a CommonJS
+   * package's bundle must export by name (ADR 0650). `default` isn't among them.
+   */
+  readonly names?: readonly string[];
+}
+
+/** The names an import or export-from declaration imports by name (see `ImportSite.names`). */
+function namedImports(ts: TS, node: import("typescript").ImportDeclaration | import("typescript").ExportDeclaration): string[] {
+  const bindings = ts.isImportDeclaration(node) ? node.importClause?.namedBindings : node.exportClause;
+  if (!bindings || !(ts.isNamedImports(bindings) || ts.isNamedExports(bindings))) return [];
+  const names: string[] = [];
+  for (const element of bindings.elements) {
+    const name = (element.propertyName ?? element.name).text;
+    if (name !== "default") names.push(name);
+  }
+  return names;
 }
 
 /** Imports, export-froms and dynamic imports with a literal specifier in JavaScript `code`, with their positions. */
@@ -27,13 +44,19 @@ export function importSites(ts: TS, code: string): ImportSite[] {
   // finds none of the imports after it, which were then left unrewritten.
   const file = ts.createSourceFile("module.js", code, ts.ScriptTarget.Latest, false, ts.ScriptKind.JS);
   const sites: ImportSite[] = [];
-  const add = (literal: import("typescript").Node | undefined, attributes?: import("typescript").Node): void => {
+  const add = (literal: import("typescript").Node | undefined, attributes?: import("typescript").Node, names: readonly string[] = []): void => {
     if (!literal || !ts.isStringLiteralLike(literal)) return;
     // The specifier's text sits between the literal's quotes.
-    sites.push({ specifier: literal.text, start: literal.getStart(file) + 1, end: literal.end - 1, ...(attributes && { attributes: { start: literal.end, end: attributes.end } }) });
+    sites.push({
+      specifier: literal.text,
+      start: literal.getStart(file) + 1,
+      end: literal.end - 1,
+      ...(attributes && { attributes: { start: literal.end, end: attributes.end } }),
+      ...(names.length > 0 && { names }),
+    });
   };
   const visit = (node: import("typescript").Node): void => {
-    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) add(node.moduleSpecifier, node.attributes);
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) add(node.moduleSpecifier, node.attributes, namedImports(ts, node));
     else if (ts.isImportEqualsDeclaration(node) && ts.isExternalModuleReference(node.moduleReference)) add(node.moduleReference.expression);
     else if (ts.isCallExpression(node) && node.arguments.length >= 1) {
       const callee = node.expression;
