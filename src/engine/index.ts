@@ -34,7 +34,7 @@ export { defineSystem, type Phase, type Row, type SystemContext, type SystemDef 
 export type { Rows } from "./core/rows";
 export { defineWorldService, worldService, type WorldServiceKey } from "./core/worldServices";
 export type { InputJoinPolicy, ProjectSettings, ProjectSettingsInput, ScaleMode } from "./core/settings";
-export type { AntialiasMode, GraphicsSettings, OcclusionBufferQuality, ParticleQuality, QualityTier, ShaderLevel, ShadowQuality } from "./core/graphics";
+export type { AntialiasMode, GraphicsSettings, OcclusionBufferQuality, ParticleQuality, QualityTier, ShaderLevel, ShadowQuality, WaterQuality, WaterQualityLimits } from "./core/graphics";
 export { Graphics } from "./render/Graphics";
 
 export { GameObject, type InstantiateOptions } from "./core/GameObject";

@@ -31,7 +31,8 @@ The grid is a square of `size` units centred on the node, in the node's XZ plane
 | `normalDetail` | Strength of two layers of scrolling ripples on top of the waves. |
 | `roughness`, `reflectivity` | How blurry and how strong the Fresnel reflection of the sky and reflection probes is. |
 | `opacity` | Below 1 the water is drawn transparent. |
-| `wakeMode` | How the water draws the wakes of `WaterWake` nodes: `"trail"` (default), `"field"` or `"off"`. See [Wakes](#wakes). |
+| `interaction` | How much the water reacts to what is in it: `"auto"` (default: the graphics tier's water quality), `"low"`, `"medium"`, `"high"` or `"off"` (no wakes). See [Wakes](#wakes). |
+| `farWakes` | Draw wakes beyond the wake field as trails (default on). |
 
 Choosing waves: a wave's height is `steepness × wavelength / 2π`. The steepnesses of all waves should add up to well under 1, or crests fold over themselves and loop. Spread directions over 90° or so, and use wavelengths that aren't multiples of each other, so the pattern doesn't visibly repeat.
 
@@ -81,14 +82,22 @@ Put a `WaterWake` on a moving node, such as a boat, and the water draws its wake
 | --- | --- |
 | `strength` | 0–1, scales the whole wake. Set it to 0 (or disable the component) to hide the wake at once, for example while the boat is hidden or sunk. |
 | `fullSpeed` | Speed (m/s) at which the wake is full size. Below 0.5 m/s there is none. |
-| `width` | Width of the foam trail at the stern (m). |
-| `life` | How long churned water lasts behind the boat (s). |
+| `width` | Width of the wake at the stern (m); the hull pressed into the field is a little over half as wide. |
+| `life` | How long the far trail lasts behind the boat (s). |
 | `bow`, `stern` | Where the stem and the stern are along the node's +Z (m; the stern is usually negative). |
-| `foam`, `ripples` | 0–1: how white the wake is, and how strongly its waves bend the surface. |
+| `foam`, `ripples` | 0–1: how white the wake is, and how strongly the far trail's waves bend the surface. |
 
-The surface's `wakeMode` picks how wakes are drawn (ADR 0459 compares the two; one will stay):
-- `"trail"`: foam, Kelvin ripples and a bow wave worked out per pixel along the path each stern took (up to 16 wakes, the nearest to the camera). Cheap on the CPU.
-- `"field"`: a simulated wave height field, 96 m across, around the point the camera looks at. Hulls press into it, and heap a ridge along each side of the bow (at the bow's flare) that rises and travels out as a V. The waves spread, cross and fade on their own. It also raises and lowers the surface. It costs about 1 ms of CPU a frame.
+Wakes are drawn two ways by distance (ADR 0459), blended over the edge between them:
+- **Near the camera, a simulated wave height field** around the point the camera looks at. Hulls press into it, and heap a ridge along each side of the bow (at the bow's flare) that rises and travels out as a V. The waves spread, cross and fade on their own. It also raises and lowers the surface.
+- **Beyond it, trails**: foam, Kelvin ripples and a bow wave worked out per pixel along the path each stern took, for the wakes nearest the camera.
+
+The graphics tier's water quality (Project settings > Graphics > Water), or the surface's `interaction`, sets the size (ADR 0657):
+
+| | low | medium | high |
+| --- | --- | --- | --- |
+| Field | 128 cells over 64 m | 192 over 80 m | 256 over 96 m |
+| CPU a frame (about) | 0.3 ms | 0.7 ms | 1.2 ms |
+| Trails beyond the field | 8 | 12 | 16 |
 
 Spray (water thrown off the surface) is not part of the water: use a particle effect at the bow, as the pirates sample does. Wakes are only for the eye. `Water.sample` and buoyancy don't see them, and servers keep none.
 

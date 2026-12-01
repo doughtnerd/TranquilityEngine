@@ -14,11 +14,12 @@
  * - fragment: ripple normals after `pbrBlockNormalFinal`, deep/shallow/foam colour at
  *   CUSTOM_FRAGMENT_UPDATE_ALPHA, roughness (rougher under foam) into `reflectivityBlock`.
  *
- * Wakes (ADR 0459): `wakes.ts` packs the World's `WaterWake`s once a frame, as trails or as a
- * simulated height field around the view camera's focus on the water; two float textures carry them
- * (`mycoWakeTrail`, `mycoWakeField`) and `WAKE_SHADER` reads them: the slope bends the normal after the
- * ripples, the foam joins the crest foam, its height lightens crests as the waves' own does, and in
- * "field" mode the vertex rises by the field's height.
+ * Wakes (ADR 0459, 0657): `wakes.ts` packs the World's `WaterWake`s once a frame, as a simulated
+ * height field around the view camera's focus on the water (sized by the active tier's water quality,
+ * or the first surface's `interaction`) and as trails for the wakes beyond it; two float textures carry
+ * them (`mycoWakeTrail`, `mycoWakeField`) and `WAKE_SHADER` reads them: the slope bends the normal after
+ * the ripples, the foam joins the crest foam, its height lightens crests as the waves' own does, and the
+ * vertex rises by the field's height.
  *
  * Waves are packed into vec4 uniforms (UBO arrays are avoided, `waveUniforms`): `mycoWave0..7` hold
  * (direction x, direction z, wave number, amplitude) per wave and `mycoPhase0/1` the eight phases
@@ -47,8 +48,9 @@ import { shaderSource, type ShaderDialect } from "../shaderSource/shaderSource";
 import { GERSTNER_SHADER, PHASE_UNIFORMS, WAVE_UNIFORMS, maxAmplitude, waveUniforms } from "../water/gerstner";
 import { waterTime, type WaterSurface } from "../water/WaterSurface";
 import { RIPPLE_SHADER, rippleTime } from "../water/ripples";
-import { WAKE_SHADER, WAKE_TEXTURES, wakeModeNumber, wakeTimes } from "../water/wakeShader";
-import { MAX_WAKES, TRAIL_TEXELS, updateWakes, type WakeFrame, type WaterWakeMode } from "../water/wakes";
+import { WAKE_SHADER, WAKE_TEXTURES, wakeTimes } from "../water/wakeShader";
+import { MAX_WAKES, TRAIL_TEXELS, updateWakes, type WakeFrame } from "../water/wakes";
+import { waterLimits } from "../water/waterQuality";
 import { useEngineLightFalloff } from "./materials";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
@@ -364,18 +366,19 @@ export class BabylonWater {
   }
 
   /**
-   * The World's wakes for this frame (ADR 0459), in the first surface's `wakeMode` (every surface draws
-   * them that way), uploaded to the wake textures when they changed.
+   * The World's wakes for this frame (ADR 0459, 0657), at the limits the first surface's `interaction` and `farWakes`
+   * give on the active tier (every surface draws them that way), uploaded to the wake textures when they changed.
    */
   private syncWakes(world: World, surface: WaterSurface, camera: TargetCamera | null): WakeFrame {
-    const mode: WaterWakeMode = surface.wakeMode === "field" || surface.wakeMode === "off" ? surface.wakeMode : "trail";
-    const frame = updateWakes(world, mode, this.focus(camera, surface));
+    const limits = waterLimits(surface.interaction, Graphics.tier.water, surface.farWakes !== false);
+    const frame = updateWakes(world, limits, this.focus(camera, surface));
     if (frame.version === this.wakeVersion) return frame;
     this.wakeVersion = frame.version;
-    if (frame.mode === "trail") {
+    if (frame.trailCount > 0) {
       this.wakeTrail ??= RawTexture.CreateRGBATexture(new Float32Array(TRAIL_TEXELS * MAX_WAKES * 4), TRAIL_TEXELS, MAX_WAKES, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
       this.wakeTrail.update(frame.trail);
-    } else if (frame.mode === "field" && frame.field) {
+    }
+    if (frame.field) {
       const n = frame.fieldResolution;
       if (this.wakeFieldResolution !== n) {
         this.wakeField?.dispose();
@@ -399,13 +402,13 @@ export class BabylonWater {
 
   private applyWakes(entry: WaterEntry, frame: WakeFrame | null, time: number): void {
     const s = entry.state;
-    const mode = frame ? wakeModeNumber(frame.mode) : 0;
-    s.wake = [mode, frame?.trailCount ?? 0, ...wakeTimes(time)];
-    s.wakeArea = frame ? [frame.fieldOrigin[0], frame.fieldOrigin[1], frame.fieldSize, frame.fieldResolution] : [0, 0, 1, 1];
+    const field = !!frame?.field && !!this.wakeField;
+    const trails = field && this.wakeTrail ? frame!.trailCount : 0;
+    s.wake = [field ? 1 : 0, trails, ...wakeTimes(time)];
+    s.wakeArea = frame && field ? [frame.fieldOrigin[0], frame.fieldOrigin[1], frame.fieldSize, frame.fieldResolution] : [0, 0, 1, 1];
     this.wakeBlank ??= RawTexture.CreateRGBATexture(new Float32Array(4), 1, 1, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
-    s.wakeTrail = mode === 1 && this.wakeTrail ? this.wakeTrail : this.wakeBlank;
-    s.wakeField = mode === 2 && this.wakeField ? this.wakeField : this.wakeBlank;
-    if (mode === 2 && !this.wakeField) s.wake[0] = 0;
+    s.wakeTrail = trails > 0 ? this.wakeTrail : this.wakeBlank;
+    s.wakeField = field ? this.wakeField : this.wakeBlank;
   }
 
   private entry(w: WaterSurface): WaterEntry {

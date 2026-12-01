@@ -17,7 +17,10 @@ import { GERSTNER_SHADER, MAX_WAVES, gerstner } from "../render/water/gerstner";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { WaterWake } from "../render/water/WaterWake";
 import { WAKE_SHADER } from "../render/water/wakeShader";
-import { MAX_WAKES, TRAIL_TEXELS, WAKE_FIELD_RESOLUTION, WAKE_FIELD_SIZE } from "../render/water/wakes";
+import { MAX_WAKES, TRAIL_TEXELS } from "../render/water/wakes";
+import { WATER_QUALITY } from "../core/graphics";
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { waterTime } from "../render/water/WaterSurface";
 import { nullEngine, shaderText, type ShaderText } from "./pbrShaderSource";
 
@@ -337,15 +340,16 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
     return out;
   }
 
-  it("binds the World's wakes (ADR 0459): the trail texture in trail mode, the height field and its area in field mode, nothing off", () => {
+  it("binds the World's wakes (ADR 0459, 0657): the field sized by the tier's water quality or the surface's interaction, trails beyond it, nothing off", () => {
     const sea = GameObject.create("sea").addBehavior(WaterSurface);
     const boat = GameObject.create("boat");
     boat.addComponent(WaterWake, { fullSpeed: 6 });
+    let camera: TargetCamera | null = null;
     const sail = (seconds: number) => {
       for (let t = 0; t < seconds; t += 1 / 60) {
         boat.transform!.position.z += 0.1;
         engine.step(1 / 60);
-        water.sync(world(), [sea]);
+        water.sync(world(), [sea], camera);
       }
     };
     sail(1);
@@ -353,26 +357,45 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
     const samplers: string[] = [];
     plugin.getSamplers(samplers);
     expect(samplers).toEqual(["mycoWakeTrail", "mycoWakeField"]);
+    // "auto" on the default (High) tier: the high field, centred near the boat (no camera: on the first wake); the
+    // wake is inside the field, so no trail.
+    const high = WATER_QUALITY[Graphics.tier.water];
     let tex: Record<string, BaseTexture> = {};
     let u = bound(waterMeshes()[0].material as PBRMaterial, tex);
-    expect([u.mycoWake.x, u.mycoWake.y]).toEqual([1, 1]);
-    expect(tex.mycoWakeTrail.getSize()).toEqual({ width: TRAIL_TEXELS, height: MAX_WAKES });
-    expect(tex.mycoWakeField.getSize()).toEqual({ width: 1, height: 1 });
+    expect([u.mycoWake.x, u.mycoWake.y]).toEqual([1, 0]);
+    expect(tex.mycoWakeField.getSize()).toEqual({ width: high.fieldResolution, height: high.fieldResolution });
+    expect([u.mycoWakeArea.z, u.mycoWakeArea.w]).toEqual([high.fieldSize, high.fieldResolution]);
+    expect(Math.abs(u.mycoWakeArea.y + high.fieldSize / 2 - boat.transform!.position.z)).toBeLessThan(high.fieldSize / 8);
 
-    sea.wakeMode = "field";
-    sail(0.5);
+    // A fixed quality resizes the field and its texture.
+    sea.interaction = "low";
+    sail(0.2);
     tex = {};
     u = bound(waterMeshes()[0].material as PBRMaterial, tex);
-    expect(u.mycoWake.x).toBe(2);
-    expect(tex.mycoWakeField.getSize()).toEqual({ width: WAKE_FIELD_RESOLUTION, height: WAKE_FIELD_RESOLUTION });
-    expect([u.mycoWakeArea.z, u.mycoWakeArea.w]).toEqual([WAKE_FIELD_SIZE, WAKE_FIELD_RESOLUTION]);
-    // The field is centred near the boat (no camera here: on the first wake).
-    expect(Math.abs(u.mycoWakeArea.y + WAKE_FIELD_SIZE / 2 - boat.transform!.position.z)).toBeLessThan(WAKE_FIELD_SIZE / 8);
+    expect(tex.mycoWakeField.getSize()).toEqual({ width: WATER_QUALITY.low.fieldResolution, height: WATER_QUALITY.low.fieldResolution });
+    expect([u.mycoWakeArea.z, u.mycoWakeArea.w]).toEqual([WATER_QUALITY.low.fieldSize, WATER_QUALITY.low.fieldResolution]);
 
-    sea.wakeMode = "off";
+    // The camera looking at water 300 m away: the field goes there and the boat's wake is drawn as a trail.
+    camera = new TargetCamera("cam", new Vector3(0, 50, 300), scene);
+    camera.setTarget(new Vector3(0, 0, 301));
+    sail(1);
+    tex = {};
+    u = bound(waterMeshes()[0].material as PBRMaterial, tex);
+    expect([u.mycoWake.x, u.mycoWake.y]).toEqual([1, 1]);
+    expect(tex.mycoWakeTrail.getSize()).toEqual({ width: TRAIL_TEXELS, height: MAX_WAKES });
+    // The surface's farWakes off: no trail.
+    sea.farWakes = false;
     sail(0.1);
     u = bound(waterMeshes()[0].material as PBRMaterial);
-    expect(u.mycoWake.x).toBe(0);
+    expect(u.mycoWake.y).toBe(0);
+
+    sea.interaction = "off";
+    sail(0.1);
+    tex = {};
+    u = bound(waterMeshes()[0].material as PBRMaterial, tex);
+    expect([u.mycoWake.x, u.mycoWake.y]).toEqual([0, 0]);
+    expect(tex.mycoWakeField.getSize()).toEqual({ width: 1, height: 1 });
+    camera.dispose();
   });
 
   it("adds the wave plugin on the WebGL2 (GLSL) material too, not only on WebGPU", () => {
