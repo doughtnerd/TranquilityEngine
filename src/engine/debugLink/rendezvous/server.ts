@@ -8,6 +8,7 @@
 import type { Transport, TransportConnection } from "../../net/Transport";
 import type { EndpointKind } from "../protocol";
 import {
+  RENDEZVOUS_MAX_CONNECTIONS,
   RENDEZVOUS_MAX_ROOMS,
   RENDEZVOUS_VERSION,
   ROOM_EXPIRY_MS,
@@ -89,7 +90,10 @@ export class RendezvousServer {
     if (this.closed) return;
     for (const event of this.transport.poll()) {
       if (event.kind === "open") {
-        this.sessions.set(event.connection, { connection: event.connection, since: this.now(), room: null, seat: null });
+        const session: Session = { connection: event.connection, since: this.now(), room: null, seat: null };
+        const full = this.sessions.size >= RENDEZVOUS_MAX_CONNECTIONS;
+        this.sessions.set(event.connection, session);
+        if (full) this.refuse(session, "full", `This rendezvous holds ${RENDEZVOUS_MAX_CONNECTIONS} connections and they're all in use. Try again in a few minutes.`);
       } else if (event.kind === "close") {
         const session = this.sessions.get(event.connection);
         if (session) this.leave(session, true);

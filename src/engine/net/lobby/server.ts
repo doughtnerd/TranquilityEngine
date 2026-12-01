@@ -31,6 +31,21 @@ import { uniqueName } from "../../core/uniqueName";
 import { parseListenAddress } from "../listenTarget";
 
 const CODE_LETTERS = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+/** Letters in a room code. */
+const CODE_LENGTH = 5;
+/** Random bytes at or above this (the largest multiple of the 24 letters that fits a byte) are drawn again. */
+const CODE_BYTE_LIMIT = 256 - (256 % CODE_LETTERS.length);
+
+/** A random room code, every letter equally likely: bytes past `CODE_BYTE_LIMIT` are rejected, not folded in by `%`. */
+function randomCode(): string {
+  let code = "";
+  const bytes = new Uint8Array(CODE_LENGTH);
+  while (code.length < CODE_LENGTH) {
+    globalThis.crypto.getRandomValues(bytes);
+    for (const b of bytes) if (b < CODE_BYTE_LIMIT && code.length < CODE_LENGTH) code += CODE_LETTERS[b % CODE_LETTERS.length];
+  }
+  return code;
+}
 
 interface Client {
   readonly peer: NetPeer;
@@ -242,9 +257,7 @@ export class LobbyServer {
   private newCode(): string {
     const taken = new Set([...this.rooms.values()].map((r) => r.code));
     for (;;) {
-      const bytes = new Uint8Array(5);
-      globalThis.crypto.getRandomValues(bytes);
-      const code = [...bytes].map((b) => CODE_LETTERS[b % CODE_LETTERS.length]).join("");
+      const code = randomCode();
       if (!taken.has(code)) return code;
     }
   }

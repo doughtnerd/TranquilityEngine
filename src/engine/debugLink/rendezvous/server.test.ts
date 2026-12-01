@@ -5,6 +5,7 @@ import "../../net/transport/loopback";
 import type { WebRtcSignal } from "../../net/transport/webrtc";
 import { RendezvousClient } from "./client";
 import {
+  RENDEZVOUS_MAX_CONNECTIONS,
   RENDEZVOUS_MAX_ROOMS,
   ROOM_EXPIRY_MS,
   ROOM_MAX_BYTES,
@@ -172,6 +173,23 @@ describe("the rendezvous", () => {
     waiting[0].close();
     pump(server, ...waiting);
     const again = waiter(address, 100, 5);
+    pump(server, again);
+    expect(again.joined).toBe(true);
+  });
+
+  it("holds RENDEZVOUS_MAX_CONNECTIONS connections at once and answers full to the next, until one leaves", async () => {
+    const { server, address } = await start();
+    const held = Array.from({ length: RENDEZVOUS_MAX_CONNECTIONS }, () => raw(address));
+    pump(server, ...held);
+    expect(held.some((c) => c.closed)).toBe(false);
+    const extra = raw(address);
+    pump(server, extra);
+    expect(extra.received).toContainEqual(expect.objectContaining({ t: "error", reason: "full" }));
+    expect(extra.closed).toBe(true);
+    expect(held.some((c) => c.closed)).toBe(false);
+    clock = RENDEZVOUS_JOIN_TIMEOUT_MS; // the silent ones time out, freeing their places
+    pump(server, ...held);
+    const again = waiter(address);
     pump(server, again);
     expect(again.joined).toBe(true);
   });

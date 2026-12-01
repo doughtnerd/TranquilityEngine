@@ -362,6 +362,27 @@ describe("lobby with several players, each in a page of their own (ADR 0067, 006
 });
 
 describe("lobby over loopback (ADR 0068)", () => {
+  it("draws room codes with every letter equally likely: random bytes past the last whole set of 24 letters are drawn again", async () => {
+    const engine = await create(bootstrap());
+    const a = playLocal(engine, "Anne");
+    await stepUntil([engine], () => a.state === "lobby", "lobby");
+    // 256 = 10·24 + 16: folding bytes 240–255 in by % would make A–R likelier than S–Z.
+    const draws = [
+      [255, 250, 240, 7, 0],
+      [1, 2, 3, 4, 5],
+    ];
+    const real = globalThis.crypto.getRandomValues.bind(globalThis.crypto);
+    vi.spyOn(globalThis.crypto, "getRandomValues").mockImplementation(<T extends ArrayBufferView | null>(array: T): T => {
+      const next = array instanceof Uint8Array && array.length === 5 ? draws.shift() : undefined;
+      if (next) (array as Uint8Array).set(next);
+      else real(array as Uint8Array);
+      return array;
+    });
+    a.createRoom({ name: "Fair" });
+    await stepUntil([engine], () => a.state === "room", "room");
+    expect(a.room!.code).toBe("HABCD"); // 255, 250 and 240 rejected; 7 is H, 0 A, then 1–3 B C D
+  });
+
   it("the host starts early; a quick-match room fills its empty slots with bots after quickMatchWait", async () => {
     const engine = await create(bootstrap({ fillWithBots: true, quickMatchWait: 1, minPlayers: 2 }));
     const a = playLocal(engine, "Anne");
