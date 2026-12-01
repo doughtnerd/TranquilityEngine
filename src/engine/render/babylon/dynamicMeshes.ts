@@ -15,6 +15,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import type { DynamicGeometry, DynamicMesh, DynamicMeshHost } from "../dynamicMeshes";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { MycoRibbonPlugin, RIBBON_EXTENT, RIBBON_TANGENT } from "./ribbonPlugin";
+import { linearRgba } from "./linearColor";
 import { SharedLooks, type SharedLook } from "./sharedLooks";
 
 /** What the dynamic meshes borrow from the renderer. */
@@ -127,7 +128,7 @@ class BabylonDynamicMesh implements DynamicMesh {
       mesh.updateVerticesData(VertexBuffer.PositionKind, g.positions);
       mesh.updateVerticesData(VertexBuffer.UVKind, g.uvs);
       mesh.updateVerticesData(VertexBuffer.NormalKind, g.normals ?? flatNormals(vertices));
-      if (g.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, linear(g.colors));
+      if (g.colors) mesh.updateVerticesData(VertexBuffer.ColorKind, linearRgba(g.colors));
       if (g.ribbon) {
         mesh.updateVerticesData(RIBBON_TANGENT, g.ribbon.tangents);
         mesh.updateVerticesData(RIBBON_EXTENT, g.ribbon.extents);
@@ -144,7 +145,7 @@ class BabylonDynamicMesh implements DynamicMesh {
     mesh.setVerticesData(VertexBuffer.UVKind, g.uvs, true, 2);
     mesh.setVerticesData(VertexBuffer.NormalKind, g.normals ?? flatNormals(vertices), true, 3);
     if (g.colors) {
-      mesh.setVerticesData(VertexBuffer.ColorKind, linear(g.colors), true, 4);
+      mesh.setVerticesData(VertexBuffer.ColorKind, linearRgba(g.colors), true, 4);
       mesh.hasVertexAlpha = true;
     }
     if (g.ribbon) {
@@ -253,16 +254,4 @@ function flatNormals(vertices: number): Float32Array {
   const n = new Float32Array(vertices * 3);
   for (let i = 2; i < n.length; i += 3) n[i] = 1;
   return n;
-}
-
-/** sRGB RGBA to linear RGB with alpha as it is (what the PBR albedo multiplies). */
-function linear(rgba: Float32Array): Float32Array {
-  const out = new Float32Array(rgba.length);
-  for (let i = 0; i < rgba.length; i += 4) {
-    out[i] = Math.pow(rgba[i]!, 2.2);
-    out[i + 1] = Math.pow(rgba[i + 1]!, 2.2);
-    out[i + 2] = Math.pow(rgba[i + 2]!, 2.2);
-    out[i + 3] = rgba[i + 3]!;
-  }
-  return out;
 }

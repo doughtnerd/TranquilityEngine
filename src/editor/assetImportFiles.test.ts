@@ -79,6 +79,48 @@ describe("importFiles never overwrites", () => {
   });
 });
 
+describe("importFiles when some files fail", () => {
+  it("doesn't leave a dropped sidecar behind when its file couldn't be imported, wherever it comes in the drop", async () => {
+    const broken: IncomingFile = { path: "a.png", read: async () => Promise.reject(new Error("locked")) };
+    const sidecar = file("a.png.meta.json", '{"format":"myco.import@1"}');
+    const result = await importFiles(project, "", [sidecar, broken, file("b.png")]);
+    expect(result.imported).toEqual(["b.png"]);
+    expect(result.failed.map((f) => f.path).sort()).toEqual(["a.png", "a.png.meta.json"]);
+    expect(onDisk("a.png.meta.json")).toBeUndefined();
+    expect(project.files).not.toContain("a.png.meta.json");
+    // A later file of that name doesn't adopt someone else's settings.
+    const later = await importFiles(project, "", [file("a.png")]);
+    expect(later.imported).toEqual(["a.png"]);
+  });
+
+  it("keeps the drop's order in what it reports, sidecars included", async () => {
+    const result = await importFiles(project, "", [file("a.png.meta.json", '{"format":"myco.import@1"}'), file("a.png")]);
+    expect(result.imported).toEqual(["a.png.meta.json", "a.png"]);
+  });
+});
+
+describe("importFiles keeps what files hold", () => {
+  const latin1 = new Uint8Array([0x63, 0x61, 0x66, 0xe9, 0x0a]); // "café\n" in Latin-1: not UTF-8
+
+  it("copies a text file that isn't UTF-8 byte for byte", async () => {
+    const result = await importFiles(project, "", [{ path: "notes.txt", read: async () => latin1 }]);
+    expect(result.imported).toEqual(["notes.txt"]);
+    expect(onDisk("notes.txt")).toEqual(latin1);
+  });
+
+  it("still reads UTF-8 text assets as text", async () => {
+    await importFiles(project, "", [file("notes.md", "café")]);
+    expect(project.textOf("notes.md")).toBe("café");
+  });
+
+  it("refuses a script that isn't UTF-8 rather than mangle it", async () => {
+    const result = await importFiles(project, "scripts", [{ path: "Old.ts", read: async () => latin1 }]);
+    expect(result.imported).toEqual([]);
+    expect(result.failed[0]?.error).toMatch(/isn't UTF-8/);
+    expect(onDisk("scripts/Old.ts")).toBeUndefined();
+  });
+});
+
 describe("filesOfPaths", () => {
   it("walks folders on the file system", async () => {
     fs.files.set(joinPath(ROOT, "pack/a.png"), bytes("1"));

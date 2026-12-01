@@ -292,7 +292,7 @@ A KD-tree is the default search (`bruteForce` gives the same result). **Not buil
 
 ## Root motion and networking
 
-`Animator.rootMotion` says where a clip's extracted root motion goes: `"none"`, `"transform"` (the node), `"characterController"` or `"rigidBody"` (kinematic; both need Physics). Every mode fills the `RootMotion` buffer, so a system can apply it itself:
+`Animator.rootMotion` says where a clip's extracted root motion goes: `"none"`, `"transform"` (the node), `"characterController"` or `"rigidBody"` (kinematic; both need Physics). The move is scaled by the node's scale, so a character scaled 2× covers twice the ground per stride, as its pose does. Every mode fills the `RootMotion` buffer (the raw delta in the character's own frame and units), so a system can apply it itself:
 
 ```ts
 lateUpdate() { for (const r of RootMotion.read()) if (r.node === this.node) this.velocity = r.delta.position; }

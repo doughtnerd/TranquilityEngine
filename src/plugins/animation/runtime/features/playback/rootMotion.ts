@@ -3,7 +3,9 @@
 // `RootMotion` buffer; then, by `Animator.rootMotion`:
 //
 // - `none`: nothing more (the clip's root movement stays in the pose, as Unity's `applyRootMotion = false`);
-// - `transform`: the Animator's node moves by the delta, turned into world space by its world rotation;
+// - `transform`: the Animator's node moves by the delta, turned into world space by its world scale and rotation
+//   (`rootDeltaToWorld`: a character scaled 2× covers twice the ground per stride, as its scaled pose does, so its
+//   feet don't slide; ADR 0638);
 // - `characterController` (physics on): `CharacterController.move` with that world delta (it slides and stops at
 //   obstacles), and the turn on the Transform;
 // - `rigidBody` (physics on): a kinematic body's Transform moves (the physics push turns that into a velocity-aware
@@ -16,6 +18,7 @@ import { getComponentClass } from "../../../../../engine/core/registry";
 import { Quaternion, Vector3 } from "../../../../../engine/core/math";
 import type { Component } from "../../../../../engine/core/Component";
 import type { GameObject } from "../../../../../engine/core/GameObject";
+import type { Transform } from "../../../../../engine/core/Transform";
 import type { AnimatorRuntime } from "../instances";
 import { onceWarner } from "../../../../../engine/core/onceWarnings";
 
@@ -52,6 +55,16 @@ interface RigidBodyLike extends Component {
 }
 
 /**
+ * @internal A root translation in the character's frame (the node's own axes and units) turned into a world-space
+ * move: scaled by the node's world scale, then turned by its world rotation (Unity scales root motion by the
+ * character's scale too). The predicted root motion of networked characters (`../network/predicted.ts`) uses it as well.
+ */
+export function rootDeltaToWorld(transform: Transform, x: number, y: number, z: number): Vector3 {
+  const s = transform.worldScale;
+  return Quaternion.rotate(transform.worldRotation, new Vector3(x * s.x, y * s.y, z * s.z));
+}
+
+/**
  * @internal Applies one step's root delta (`t` translation, `q` rotation, in the character's frame) to `rt`'s node by
  * its `rootMotion` mode. `dt` is the step's seconds (a dynamic body's velocity).
  */
@@ -62,7 +75,7 @@ export function applyRootDelta(rt: AnimatorRuntime, t: Vector3, q: Quaternion, d
   const transform = node.transform;
   if (!transform) return;
   const heading = transform.worldRotation;
-  const world = Quaternion.rotate(heading, t);
+  const world = rootDeltaToWorld(transform, t.x, t.y, t.z);
   if (mode === "transform") {
     transform.worldPosition = transform.worldPosition.add(world);
     transform.worldRotation = heading.multiply(q).normalize();

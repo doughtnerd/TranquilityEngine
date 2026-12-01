@@ -56,6 +56,8 @@ import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import type { Color4 } from "@babylonjs/core/Maths/math.color.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { ThinDepthOfFieldEffectBlurLevel } from "@babylonjs/core/PostProcesses/thinDepthOfFieldEffect.js";
+import { FrameBackoff } from "../../core/frameBackoff";
+import { onceWarner } from "../../core/onceWarnings";
 import { refillIfChanged } from "../changeDetection";
 import { AO_SETTINGS, type PostEffects, type ToneMappingName } from "../postEffects";
 import { planCameraPasses, type CameraPassPlan } from "../passPlan";
@@ -364,6 +366,10 @@ export class BabylonFrame {
   private building = false;
   /** Disposed: a graph whose build finishes now is freed, not installed. */
   private disposed = false;
+  /** ADR 0641: a build that failed is tried again for the same layout, after 30 frames, then 60, 120… (up to 1,920). */
+  private readonly retry = new FrameBackoff();
+  /** ADR 0641: each distinct build error is logged once per frame graph, not on every retry. */
+  private readonly logError = onceWarner({ log: (m) => console.error(m) });
   private views: ViewTasks[] = [];
   /** The views of the frame being drawn (`beforeView` hands each its own). */
   private current: CameraView[] = [];
@@ -479,7 +485,12 @@ export class BabylonFrame {
       shadows: shadows.map((s) => [s.light.uniqueId, s.cascaded, s.mapSize, s.numCascades]),
       views: views.map((v, i) => [v.camera.uniqueId, this.viewSize(v), v.clear ? "clear" : "over", plans[i].key, !!v.overlay && !!this.overlay, !!v.ui && !!this.ui, !!v.previewUI && !!this.previewUI, v.target?.key ?? "", !!v.backdrop]),
     });
-    if (key !== this.key && !this.building) this.rebuild(key, views, plans, shadows, samples);
+    if (!this.building) {
+      if (key !== this.key) {
+        this.retry.reset(); // a new layout is a new try
+        this.rebuild(key, views, plans, shadows, samples);
+      } else if (this.retry.due()) this.rebuild(key, views, plans, shadows, samples); // ADR 0641
+    }
     if (!this.graph || this.building) return;
     this.update(views, shadows);
     this.scene.render();
@@ -495,6 +506,56 @@ export class BabylonFrame {
     this.overlayTask = null;
     if (!views.length) return;
     const graph = new FrameGraph(this.scene, false);
+    try {
+      this.addTasks(graph, views, plans, shadows, samples);
+    } catch (err) {
+      try {
+        graph.dispose();
+      } catch {
+        // a half-made graph may not dispose cleanly; the retry makes a new one
+      }
+      this.views = [];
+      this.shadowTasks = [];
+      this.overlayTask = null;
+      this.buildFailed(err);
+      return;
+    }
+    this.building = true;
+    graph
+      .buildAsync()
+      .then(() => {
+        this.building = false;
+        if (this.disposed || this.key !== key) return graph.dispose(); // disposed or replaced meanwhile
+        this.retry.reset();
+        this.graph = graph;
+        this.scene.frameGraph = graph;
+        this.scene.cameraToUseForPointers = views[0].camera; // the frame graph clears scene.activeCamera
+      })
+      .catch((err) => {
+        this.building = false;
+        try {
+          graph.dispose(); // what the failed build allocated; a retry makes a new graph
+        } catch {
+          // a half-built graph may not dispose cleanly; the retry doesn't need it
+        }
+        if (this.disposed || this.key !== key) return; // a newer layout builds instead
+        this.buildFailed(err);
+      });
+  }
+
+  /**
+   * ADR 0641: a build that failed (making its tasks, or Babylon's build) is retried for the same layout with a doubling
+   * wait, since nothing else would rebuild it until the layout changed and the screen would stay undrawn; each distinct
+   * error is logged once.
+   */
+  private buildFailed(err: unknown): void {
+    this.retry.failed();
+    const text = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+    this.logError(text, `[myco] the Babylon frame graph couldn't build (retrying with a growing wait; logged once per error): ${text}`);
+  }
+
+  /** Adds every task of the layout to `graph` (ADR 0075 stage 3). */
+  private addTasks(graph: FrameGraph, views: CameraView[], plans: CameraPassPlan[], shadows: ShadowRequest[], samples: number): void {
     // The lit 2D material samples the 2D light textures in the render pass, behind the graph's back (ADR 0399): don't
     // let the graph reuse their memory for a texture made after the light pass.
     if (plans.some((p) => p.lights2D)) graph.optimizeTextureAllocation = false;
@@ -525,20 +586,6 @@ export class BabylonFrame {
       }
       return tasks;
     });
-    this.building = true;
-    graph
-      .buildAsync()
-      .then(() => {
-        this.building = false;
-        if (this.disposed || this.key !== key) return graph.dispose(); // disposed or replaced meanwhile
-        this.graph = graph;
-        this.scene.frameGraph = graph;
-        this.scene.cameraToUseForPointers = views[0].camera; // the frame graph clears scene.activeCamera
-      })
-      .catch((err) => {
-        this.building = false;
-        console.error("[myco] the Babylon frame graph couldn't build:", err);
-      });
   }
 
   private shadowTask(graph: FrameGraph, s: ShadowRequest, i: number, camera: TargetCamera): FrameGraphShadowGeneratorTask {

@@ -12,6 +12,7 @@ import { mixer, type AudioReason, type AudioVoice, type Attenuation, type Listen
 import { dopplerPlaybackRate, filterIsActive, occludedVolume, spatialParams, spatialSoundOptions, webAudioVector } from "./babylonMapping";
 import { DEFAULT_ROLLOFF_ATTENUATION, spatialViewFlags, type DistanceEffect } from "./core/spatial";
 import { encodeVoiceId } from "./core/ids";
+import { wrapPosition } from "./core/loopRegions";
 import { warnOnce } from "./core/handle";
 import { loadFileLoopPoints, onLoopPoints } from "./loopPoints";
 import { fadeLawWeight } from "./fadeLaw";
@@ -629,12 +630,14 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
   }
   /**
    * ADR 0264: move to `seconds` of the sound. Before the sound has started it starts there; after, the sound restarts at
-   * the offset (`currentTime`). A looping sound wraps the time, otherwise it clamps to the clip's end.
+   * the offset (`currentTime`). A looping sound wraps the time into its loop region, otherwise it clamps to the clip's end.
    */
   seek(seconds: number): void {
     if (this.ended || !Number.isFinite(seconds)) return;
     let t = Math.max(0, seconds);
-    if (Number.isFinite(this.duration) && this.duration > 0) t = this.looping ? t % this.duration : Math.min(t, this.duration);
+    // A loop wraps into its region (the core's rule, `wrapPosition`; a stream loops whole here), else the end clamps.
+    const region = this.looping && !this.stream ? this.region : null;
+    if (Number.isFinite(this.duration) && this.duration > 0) t = this.looping ? wrapPosition(t, region?.start ?? 0, region?.end ?? 0, this.duration) : Math.min(t, this.duration);
     const sound = this.sound;
     if (sound && this.started) sound.currentTime = t;
     else this.startOffset = t;

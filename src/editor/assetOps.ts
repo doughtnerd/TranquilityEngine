@@ -23,7 +23,7 @@ import { isScriptPath } from "./scriptLoader";
 import { reloadScripts } from "./session";
 import { currentProject, docVersion, scriptsVersion, status } from "./state";
 import { whyNotEdit } from "./editGate";
-import { freePath, taken } from "./freePath";
+import { freePath, taken, takenInAnyCase } from "./freePath";
 
 export { freePath, splitExtension } from "./freePath";
 
@@ -75,13 +75,23 @@ function whyNotScriptMove(project: EditorProject, moves: readonly (readonly [str
 }
 
 /**
- * Why moves can't go ahead because two of them are bound for one path (`a/x.ogg` and `b/x.ogg` dropped into one
- * folder: the second rename would replace the first file on disk), or null. The rule `moveAssets` and the Studio's
- * moves (`moveStudioAssets`) share.
+ * Why `moves` can't go where they are bound, or null (ADR 0639): two of them bound for one path (`a/x.ogg` and
+ * `b/X.ogg` dropped into one folder: the second rename would fail partway, or replace the first file), a folder bound
+ * for a place inside itself, or a path a file or folder has already. Paths are compared in any letter case, as Windows
+ * and macOS folders see them (ADR 0465), so a project never comes to hold two names that differ only in case; the one
+ * exception is an item changing the case of its own name (`bird.png` to `Bird.png`). The rule `moveAssets` and the
+ * Studio's moves (`moveStudioAssets`) share.
  */
-export function whyMovesClash(moves: readonly (readonly [string, string])[]): string | null {
-  const clash = moves.find(([, to], i) => moves.findIndex(([, other]) => other === to) !== i);
-  return clash ? `two items would be ${clash[1]}` : null;
+export function whyNotMoveTo(project: EditorProject, moves: readonly (readonly [string, string])[]): string | null {
+  const fold = (p: string) => p.toLowerCase();
+  const clash = moves.find(([, to], i) => moves.findIndex(([, other]) => fold(other) === fold(to)) !== i);
+  if (clash) return `two items would be ${clash[1]}`;
+  const anyCase = takenInAnyCase([...project.files, ...project.folders, ...project.scripts.keys()]);
+  for (const [from, to] of moves) {
+    if (isWithin(to, from)) return `${fileName(from)} can't go into itself`;
+    if (taken(project, to) || (anyCase(to) && fold(to) !== fold(from))) return `${to} already exists`;
+  }
+  return null;
 }
 
 /**
@@ -97,18 +107,18 @@ export async function moveAssets(moves: readonly (readonly [string, string])[], 
     status.value = { kind: "info", text };
     return false;
   };
-  const clash = whyMovesClash(moves);
-  if (clash) return fail(`Can't move: ${clash}.`);
-  for (const [from, to] of moves) {
+  for (const [from] of moves) {
     const reason = whyNotMovableEntry(project, project.folders.includes(from) ? folderEntry(from) : from);
     if (reason) return fail(`Can't move ${fileName(from)}: ${reason}.`);
-    if (isWithin(to, from)) return fail(`Can't move ${fileName(from)} into itself.`);
-    if (taken(project, to)) return fail(`Can't move ${fileName(from)}: ${to} already exists.`);
   }
+  const target = whyNotMoveTo(project, moves);
+  if (target) return fail(`Can't move: ${target}.`);
   const scriptProblem = whyNotScriptMove(project, moves);
   if (scriptProblem) return fail(`Can't move: ${scriptProblem}.`);
 
-  const movedCode = changesProjectCode(project, moves.map(([from]) => from)); // asked before the move, of the old paths
+  // Asked before the move, of the old paths: of each move, so a move that stops partway knows whether what moved was code.
+  const codeMoves = moves.map(([from]) => changesProjectCode(project, [from]));
+  const movedCode = codeMoves.some(Boolean);
   const done: [string, string][] = [];
   const release = await holdAssetDocuments(moves.map(([from]) => from)); // no document write lands mid-move
   try {
@@ -124,6 +134,9 @@ export async function moveAssets(moves: readonly (readonly [string, string])[], 
     if (done.length > 0) await updateReferences(project, done);
     await histories;
     docVersion.value++;
+    // The moves made stay made: scripts among them now load from their new paths.
+    scriptsVersion.value++;
+    if (codeMoves.slice(0, done.length).some(Boolean)) await reloadScripts();
     return false;
   }
   const histories = assetDocumentsMoved(done); // open asset documents and their undo follow their files

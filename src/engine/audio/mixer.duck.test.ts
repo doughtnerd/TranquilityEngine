@@ -126,4 +126,20 @@ describe("the mixer's duck lane (Dp1)", () => {
     m3.update(0.5);
     expect(m3.bus("Music").volume).toBeCloseTo(0.5, 9); // started at the own clock's time, not at 99
   });
+
+  it("a clock swap keeps a stamped fade's delay: nothing moves before its start, then it runs its own length", () => {
+    const m = new Mixer(defaultAudioSettings());
+    let now = 1;
+    m.setClock(() => now, () => now + 0.1); // stamped 100 ms ahead
+    m.bus("SFX").fadeTo(0, 1); // heard from 1.1 to 2.1
+    let other = 10;
+    m.setClock(() => other, () => other + 0.1);
+    expect(m.bus("SFX").volume).toBe(1);
+    other = 10.1;
+    expect(m.bus("SFX").volume).toBe(1);
+    other = 10.6;
+    expect(m.bus("SFX").volume).toBeCloseTo(0.5, 9);
+    other = 11.1;
+    expect(m.bus("SFX").volume).toBe(0);
+  });
 });

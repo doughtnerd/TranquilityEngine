@@ -178,6 +178,8 @@ class Capture implements AudioCapture {
   private startFlight: Promise<void> | null = null;
   /** Bumped by `stop` and a release: a start that finds a different value was abandoned. */
   private startToken = 0;
+  /** The token of the newest `doStart` (only the newest settles a ring an abandoned start made). */
+  private latestStart = 0;
   /** Rings being made (the chunk loading): `state` reads "loading" while a start waits for one. */
   private loading = 0;
   private takeActive = false;
@@ -351,6 +353,7 @@ class Capture implements AudioCapture {
 
   private async doStart(): Promise<void> {
     const token = ++this.startToken;
+    this.latestStart = token;
     const loads = this.rec === null;
     if (loads) this.loading++;
     try {
@@ -359,7 +362,9 @@ class Capture implements AudioCapture {
       if (loads) this.loading--;
     }
     if (token !== this.startToken) {
-      this.settle(); // stopped while the chunk loaded: no take, so a ring nobody owns goes
+      // Stopped while the chunk loaded: no take, so a ring nobody owns goes, unless a later start waits on the same
+      // ring (start, stop, start while loading): that one runs after this and takes it (or settles it, if stale too).
+      if (this.latestStart === token) this.settle();
       return;
     }
     const rec = this.rec!;

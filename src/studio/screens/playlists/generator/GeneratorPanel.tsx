@@ -4,12 +4,15 @@
 import { audioProject } from "../../../shell/audioProject";
 import { useEffect } from "preact/hooks";
 import { docVersion } from "../../../../editor/state";
+import { EmptyState } from "../../../../editor/widgets/EmptyState";
+import { Icon } from "../../../components/Icon";
+import { playlistTitle } from "../playlistPaths";
 import { BakeDialog } from "./BakeDialog";
 import { GeneratorEditor } from "./GeneratorEditor";
 import { GeneratorLibrary } from "./GeneratorLibrary";
 import {
-  addGeneratorToOpen, auditionState, libraryGeneratorRows, bake, bakeDefaults, bakeState, baking, editGenerator, followLiveEdits, followPreview, gate, generatorBody, generatorDoc, generatorTarget, generatorTitle, installGeneratorKeys,
-  newEmbeddedGenerator, newGenerator, libraryAddTarget, openGeneratorFile, openLocks, pressGate, preview, previewBusy, previewError, releaseGate, toggleGeneratorLock,
+  addGeneratorToOpen, auditionState, closeGeneratorFile, libraryGeneratorRows, bake, bakeDefaults, bakeState, baking, editGenerator, followLiveEdits, followPreview, gate, generatorBody, generatorDoc, generatorTarget, generatorTitle, installGeneratorKeys,
+  missingGenerator, newEmbeddedGenerator, newGenerator, libraryAddTarget, openGeneratorFile, openLocks, pressGate, preview, previewBusy, previewError, releaseGate, toggleGeneratorLock,
 } from "./generatorScreen";
 
 /** The Generator editor for the open generator (null when none is open). */
@@ -20,6 +23,18 @@ export function GeneratorPanel() {
   }, []);
   void docVersion.value;
   const t = generatorTarget.value;
+  const missing = missingGenerator.value;
+  // ADR 0641: a generator the project doesn't hold (a typed URL, a stale hand-off, a Clip whose file went) says so.
+  if (t?.kind === "file" && missing) {
+    return (
+      <EmptyState
+        title="Generator not found"
+        icon={<Icon name="playlists" size={28} />}
+        body={<p>{t.via ? `${playlistTitle(t.via.file)} plays ${missing}, which isn't in this project: it was moved, renamed or deleted.` : `${missing} isn't in this project: it was moved, renamed or deleted, or the link was another project's.`}</p>}
+        action={t.via ? undefined : { label: "Close", run: closeGeneratorFile }}
+      />
+    );
+  }
   const body = generatorBody.value;
   const doc = generatorDoc.value;
   if (!t || !body || !doc) return null;

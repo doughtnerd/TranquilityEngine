@@ -13,7 +13,7 @@ import { registerStudioAssetKinds } from "../../../../plugins/audio/editor/studi
 import type { StudioAudioRuntime } from "../../../runtime/studioAudioHost";
 import { createRouter } from "../../../shell/route";
 import { provideStudio } from "../../../shell/studioServices";
-import { libraryGeneratorRows } from "./generatorScreen";
+import { closeGeneratorFile, followGeneratorRoute, generatorTarget, libraryGeneratorRows, missingGenerator } from "./generatorScreen";
 
 const plugin: EditorPlugin = { manifest: { name: "studio-generator-rows-test", version: "1.0.0" } as EditorPlugin["manifest"], activate: registerStudioAssetKinds };
 beforeAll(() => activatePlugins([plugin]));
@@ -35,6 +35,30 @@ beforeEach(async () => {
 
 afterEach(() => {
   currentProject.value = null;
+});
+
+describe("a generator the route names (ADR 0641)", () => {
+  // A typed URL (or a stale hand-off) can name a generator the open project lacks: the editor used to stay blank.
+  it("is 'not found' when the project doesn't hold it, and Close drops it from the route", () => {
+    let hash = "#/playlists?asset=audio%2Fgone.generator.json";
+    const router = createRouter({ get: () => hash, set: (h) => void (hash = h), listen: () => () => {} });
+    provideStudio({ router, runtime: {} as StudioAudioRuntime });
+    const stop = followGeneratorRoute(router.route);
+    try {
+      expect(generatorTarget.value).toEqual({ kind: "file", path: "audio/gone.generator.json", via: null });
+      expect(missingGenerator.value).toBe("audio/gone.generator.json");
+      closeGeneratorFile();
+      expect(router.route.value.asset).toBeUndefined();
+      expect(generatorTarget.value).toBeNull();
+      expect(missingGenerator.value).toBeNull();
+      router.open({ asset: ZAP }); // one the project holds opens as before
+      expect(generatorTarget.value).toEqual({ kind: "file", path: ZAP, via: null });
+      expect(missingGenerator.value).toBeNull();
+    } finally {
+      stop();
+      closeGeneratorFile();
+    }
+  });
 });
 
 describe("the Library's generator rows", () => {

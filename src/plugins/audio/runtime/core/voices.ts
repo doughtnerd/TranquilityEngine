@@ -421,8 +421,8 @@ export class CoreVoices {
   }
 
   /**
-   * Slot `i`'s start offset (`PlayRequest.offset`) in frames of its ready clip, taken once: wrapped into the clip for a
-   * looping voice, clamped to its end otherwise (the voice then ends at once). A span clip (C14) counts from the span's
+   * Slot `i`'s start offset (`PlayRequest.offset`) in frames of its ready clip, taken once: wrapped into its loop region
+   * (`wrapPlayhead`: a SET_LOOP region, else the whole clip) for a looping voice, clamped to its end otherwise (the voice then ends at once). A span clip (C14) counts from the span's
    * first frame.
    */
   private offsetFrames(i: number, clip: number): number {
@@ -435,7 +435,7 @@ export class CoreVoices {
     // ADR 0362: a reversed voice counts its positions from the clip's end (it starts at source second `offset`).
     if ((this.t.flags2[i]! & VoiceFlag2.REVERSE) !== 0 && info.frames > 0) frame = Math.max(0, info.frames - frame);
     if (info.frames <= 0) return frame;
-    return (this.t.flags[i]! & VoiceFlag.LOOP) !== 0 ? frame % info.frames : Math.min(frame, info.frames);
+    return Math.min(this.wrapPlayhead(i, frame), info.frames);
   }
 
   /**
@@ -877,7 +877,8 @@ export class CoreVoices {
     const info = host.clips.info(t.clip[i]!);
     if (!info || info.sampleRate <= 0) return;
     let frame = Math.round(time * info.sampleRate);
-    if (info.frames > 0) frame = (t.flags[i]! & VoiceFlag.LOOP) !== 0 ? frame % info.frames : Math.min(frame, info.frames);
+    // A loop wraps into its SET_LOOP region (the whole clip for a plain loop); otherwise the end clamps (the voice ends).
+    if (info.frames > 0) frame = Math.min(this.wrapPlayhead(i, frame), info.frames);
     host.writer.seek(id, frame, 0);
     this.reanchorSeek(id, frame);
   }

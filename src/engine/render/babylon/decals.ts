@@ -37,6 +37,7 @@ import type { Scene } from "@babylonjs/core/scene.js";
 import type { DecalBatch, DecalBlend, DecalHost, DecalLook } from "../decals";
 import { requestSceneDepth, sceneDepth } from "./frameGraph";
 import { placeDecal } from "./layeredQuads";
+import { linearRgba } from "./linearColor";
 import { SharedLooks, type SharedLook } from "./sharedLooks";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
@@ -365,22 +366,21 @@ class BabylonDecalBatch implements DecalBatch {
         mesh.thinInstanceSetBuffer(ATTR.ang, b.ang, 4, false);
       }
       const b = this.buffers!;
+      // In place, no arrays per decal (a decal plugin hands every decal again each frame).
+      b.matrix.set(count * 16 < matrices.length ? matrices.subarray(0, count * 16) : matrices);
+      b.uv.set(count * 4 < uvs.length ? uvs.subarray(0, count * 4) : uvs);
+      linearRgba(colors, b.color, count);
       for (let i = 0; i < count; i++) {
-        b.matrix.set(matrices.subarray(i * 16, i * 16 + 16), i * 16);
         Matrix.FromArrayToRef(matrices as unknown as number[], i * 16, tmp);
         tmp.invertToRef(inv);
         // Babylon's matrices are row-vector (p' = p · M), so the column-vector rows of the inverse are its columns.
-        const m = inv.m;
-        b.r0.set([m[0]!, m[4]!, m[8]!, m[12]!], i * 4);
-        b.r1.set([m[1]!, m[5]!, m[9]!, m[13]!], i * 4);
-        b.r2.set([m[2]!, m[6]!, m[10]!, m[14]!], i * 4);
-        b.color[i * 4] = Math.pow(colors[i * 4]!, 2.2);
-        b.color[i * 4 + 1] = Math.pow(colors[i * 4 + 1]!, 2.2);
-        b.color[i * 4 + 2] = Math.pow(colors[i * 4 + 2]!, 2.2);
-        b.color[i * 4 + 3] = colors[i * 4 + 3]!;
-        b.uv.set(uvs.subarray(i * 4, i * 4 + 4), i * 4);
-        const start = angles[i * 2]!, end = Math.min(angles[i * 2 + 1]!, start - 1e-4);
-        b.ang.set([start, end, 0, 0], i * 4);
+        const m = inv.m, o = i * 4;
+        b.r0[o] = m[0]!, b.r0[o + 1] = m[4]!, b.r0[o + 2] = m[8]!, b.r0[o + 3] = m[12]!;
+        b.r1[o] = m[1]!, b.r1[o + 1] = m[5]!, b.r1[o + 2] = m[9]!, b.r1[o + 3] = m[13]!;
+        b.r2[o] = m[2]!, b.r2[o + 1] = m[6]!, b.r2[o + 2] = m[10]!, b.r2[o + 3] = m[14]!;
+        const start = angles[i * 2]!;
+        b.ang[o] = start;
+        b.ang[o + 1] = Math.min(angles[i * 2 + 1]!, start - 1e-4);
       }
       mesh.thinInstanceCount = count;
       for (const kind of ["matrix", "instanceColor", ATTR.r0, ATTR.r1, ATTR.r2, ATTR.uv, ATTR.ang]) mesh.thinInstanceBufferUpdated(kind);

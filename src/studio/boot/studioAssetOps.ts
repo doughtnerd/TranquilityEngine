@@ -17,7 +17,7 @@ import { fileName, folderOf } from "../../editor/projectPath";
 import { assetDocumentsDeleted, assetDocumentsMoved } from "../../editor/assetDocuments";
 import { deleteAssets, filesIn, whyNotDeletable } from "../../editor/assetDelete";
 import { entryPath, folderEntry, isFolderEntry } from "../../editor/assetEntry";
-import { moveAssets, whyMovesClash, whyNotMovable, whyNotValidName } from "../../editor/assetOps";
+import { moveAssets, whyNotMovable, whyNotMoveTo, whyNotValidName } from "../../editor/assetOps";
 import { assetUsers, movedPath, removeReferences } from "../../editor/assetReferences";
 import { confirmInEditor } from "../../editor/confirm";
 import { askBeforeDeletingAssets } from "../../editor/preferences";
@@ -27,7 +27,6 @@ import { editProjectFiles } from "../../editor/projectFileEdits";
 import { otherAppHolds, PENDING_MOVES_FILE, recordPendingMoves } from "../../editor/projectLocks";
 import { isWithin, joinPath, type EditorProject } from "../../editor/projects";
 import { currentProject, docVersion, status } from "../../editor/state";
-import { taken } from "../../editor/freePath";
 
 /** A move: a project path (a file or a folder) and its new path. */
 export type AssetMove = readonly [from: string, to: string];
@@ -54,14 +53,10 @@ async function editorHolds(project: EditorProject): Promise<boolean> {
 /** The editor holds the project: leave it the moves, move the files, rewrite only the Studio's own files. */
 async function moveLeavingEditor(project: EditorProject, moves: readonly AssetMove[], verb: string): Promise<boolean> {
   const fail = (text: string) => ((status.value = { kind: "info", text }), false);
-  const clash = whyMovesClash(moves); // `moveAssets` makes this check itself
-  if (clash) return fail(`Can't move: ${clash}.`);
   const refused = whyNotMovable(project, moves.map(([from]) => (project.folders.includes(from) ? folderEntry(from) : from)));
   if (refused) return fail(`Can't move: ${refused}.`);
-  for (const [from, to] of moves) {
-    if (isWithin(to, from)) return fail(`Can't move ${fileName(from)} into itself.`);
-    if (taken(project, to)) return fail(`Can't move ${fileName(from)}: ${to} already exists.`);
-  }
+  const target = whyNotMoveTo(project, moves); // `moveAssets` makes this check itself
+  if (target) return fail(`Can't move: ${target}.`);
   const fs = project.fileSystem!, root = project.root!;
   const pendingPath = joinPath(root, PENDING_MOVES_FILE);
   // What was already waiting for the editor, to put back if a move fails partway.
