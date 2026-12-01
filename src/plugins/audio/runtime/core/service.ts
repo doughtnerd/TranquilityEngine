@@ -154,6 +154,8 @@ export function audioWorldKey(world: World | null): WorldKey {
   const destroyed = (change: WorldChange): void => {
     if (change.state !== "destroyed" || earlyKeys.get(world)?.key !== key) return;
     earlyKeys.delete(world);
+    // ADR 0660: what the World played under its early key stops before the key goes back (no service will release it).
+    void fadeOutWorldAudio(key, LOCAL_RELEASE_FADE_SECONDS);
     localKeys.delete(key);
   };
   earlyKeys.set(world, { key, destroyed });

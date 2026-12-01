@@ -151,6 +151,18 @@ describe("World services (ADR 0135)", () => {
     expect(log).toEqual([]);
   });
 
+  it("an unload while a service is starting releases it once started, before the World is torn down (ADR 0660)", async () => {
+    const { def, loads } = fakeService("t.unloadStarting", { components: ["test.ws.Needy"] }, log);
+    register({ ...def, release: async (f) => void log.push(`release ${f.world.name}`) });
+    const handle = engine.createWorld({ name: "Second" });
+    World._runIn(_worldOf(handle)!, () => GameObject.create("w").addComponent(Needy)); // starts it; the load waits
+    const unloaded = handle.unload();
+    await tick();
+    loads[0]!.resolve("L");
+    await unloaded;
+    expect(log).toEqual(["create t.unloadStarting L", "release Second", "dispose t.unloadStarting"]);
+  });
+
   it("retries a failed load at the next need", async () => {
     const { def, loads } = fakeService("t.retry", { components: ["test.ws.Needy"] }, log);
     register(def);

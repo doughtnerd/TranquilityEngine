@@ -197,7 +197,8 @@ export interface WorldHandle {
   /**
    * Pausing a World stops its input and UI too: for a pause menu, set `Time.timeScale = 0` instead. `pause()` is for a
    * World nobody is looking at (the menu behind a match): it stops stepping, its sounds pause (faded over
-   * `audioFadeMs`, default a few milliseconds), and its network stays connected (ADR 0615). Server Worlds can't pause.
+   * `audioFadeMs`, default a few milliseconds), and its network stays connected (ADR 0615). Server Worlds can't pause,
+   * and an activating World throws (await `activate()` first). A held World paused resumes held.
    */
   pause(options?: { audioFadeMs?: number }): void;
   /** Undo `pause()`: back to `playing`, or to `held` if it was held. */
@@ -210,8 +211,9 @@ export interface WorldHandle {
   /** @deprecated Use `unload()`. Tears down at once, without the audio fade. */
   destroy(): void;
   /**
-   * Called after each change of `state`, `loading`, `ready` or `holdPending`, at the end of a frame. A change asked for
-   * inside a listener waits until the listeners have run. Returns the unsubscribe; listeners go when the World does.
+   * Called after each change of `state`, `loading`, `ready` or `holdPending`. A state change is reported at the end of the
+   * World's frame (at once between frames); the loading flags when a load begins or settles. A change asked for inside a
+   * listener waits until the listeners have run. Returns the unsubscribe; listeners go when the World does.
    */
   onChange(listener: (change: WorldChange) => void): () => void;
 }

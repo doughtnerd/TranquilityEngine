@@ -370,15 +370,26 @@ export function _notifyWorldServices(world: World, change: WorldChange): void {
 /** How long `unload()` waits for the services' `release` (ADR 0615). */
 const RELEASE_LIMIT_MS = 1000;
 
-/** @internal ADR 0615: `WorldHandle.unload()` waits for the World's running services to release, up to a second. */
+/**
+ * @internal ADR 0615: `WorldHandle.unload()` waits for the World's running services to release, up to a second. A service
+ * still starting is released once it has started (ADR 0660), within the same second.
+ */
 export async function _releaseWorldServices(world: World): Promise<void> {
   const s = states.get(world);
   if (!s) return;
   const pending: Promise<void>[] = [];
+  const failed = (id: string) => (err: unknown) => console.error(`[myco] World service "${id}" failed to release:`, err);
   for (const id of s.order) {
     const def = services.get(id)?.def;
     if (!def?.release) continue;
-    pending.push(def.release(s.instances.get(id)).catch((err: unknown) => console.error(`[myco] World service "${id}" failed to release:`, err)));
+    pending.push(def.release(s.instances.get(id)).catch(failed(id)));
+  }
+  // ADR 0660: a service still starting may already own work (audio voices carry the early key its instance takes, 0626):
+  // it is released once it has started, within the same limit. A start that fails or yields nothing has nothing to release.
+  for (const [id, starting] of s.starting) {
+    const def = services.get(id)?.def;
+    if (!def?.release) continue;
+    pending.push(starting.then((instance) => (instance === null || instance === undefined ? undefined : def.release!(instance)), () => undefined).catch(failed(id)));
   }
   if (!pending.length) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
