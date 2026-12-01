@@ -1,5 +1,5 @@
 // CharacterController and CharacterController2D on Rapier's kinematic character controller (ADR 0091).
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   Assets,
   BoxCollider,
@@ -178,6 +178,35 @@ describe("CharacterController2D (ADR 0091)", () => {
     expect(player.transform!.position.x).toBeLessThan(2.05);
     expect(player.transform!.position.x).toBeGreaterThan(1.8);
     expect(cc.collisionFlags.sides).toBe(true);
+  });
+});
+
+describe("a disabled character controller (ADR 0631)", () => {
+  it("doesn't move, in either dimension, and says so once; enabled again it collides", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    for (const mode of ["3d", "2d"] as const) {
+      const engine = await setup(mode);
+      const wall = GameObject.create("wall");
+      wall.transform!.position.set(3, 1, 0);
+      if (mode === "3d") wall.addBehavior(BoxCollider).size.set(1, 4, 10);
+      else wall.addBehavior(BoxCollider2D).size.set(1, 4);
+      const player = GameObject.create("player");
+      player.transform!.position.y = 1;
+      const cc = mode === "3d" ? player.addBehavior(CharacterController) : player.addBehavior(CharacterController2D);
+      steps(engine, 1);
+      cc.enabled = false;
+      steps(engine, 1);
+      cc.move({ x: 10, y: 0, z: 0 });
+      cc.move({ x: 10, y: 0, z: 0 });
+      expect(player.transform!.position.x).toBe(0);
+      cc.enabled = true;
+      steps(engine, 1);
+      cc.move({ x: 10, y: 0, z: 0 });
+      expect(player.transform!.position.x).toBeLessThan(2.5); // the wall stops it
+      engine.dispose();
+    }
+    expect(warn.mock.calls.filter(([m]) => /CharacterController(2D)?\.move: "player" is disabled/.test(String(m)))).toHaveLength(2);
+    warn.mockRestore();
   });
 });
 

@@ -175,14 +175,17 @@ export class SceneManager {
           // type, a missing prefab, an override aimed at nothing) leaves the loaded scenes as they were (ADR 0574). One
           // batch, so the new scene still wakes after the old ones are gone (their onDisable/onDestroy run first).
           const node = world._batch(() => {
+            const old = options.additive ? null : world.sceneNodes;
             const made = (sceneNode = world._createNode(sceneNodeName(path), world.root.entity, { transform: false }));
             made.addBehavior(SceneInstance, { source: path });
             instantiateFile(world, file, made, path);
-            if (!options.additive) {
-              for (const scene of world.sceneNodes) world._destroyNode(scene.entity);
+            // The new scene is the active one before the old ones go: what their onDisable/onDestroy create without a
+            // parent lands in it, not under the World root, where it would persist (ADR 0630).
+            world.setSceneNode(made.entity);
+            if (old) {
+              for (const scene of old) world._destroyNode(scene.entity);
               world._flushDestroyed();
             }
-            world.setSceneNode(made.entity);
             return made;
           });
           life.swapped(ticket); // a holding load enters held now

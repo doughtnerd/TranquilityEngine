@@ -5,6 +5,8 @@
  *
  * - **Node paths** are child names joined by `/`; "" is the root itself and empty parts are skipped. Each step takes the
  *   **first** child with that name (siblings sharing a name are an ambiguity the Timeline window flags, not an error).
+ *   A node whose name, or an ancestor's below the root, is empty or holds a `/` has no path (ADR 0630): no path string
+ *   reaches it, so `nodePathOf` gives null for it, as for a node outside the root, and editors don't offer it.
  * - **Field paths** are a declared field (`head`) optionally followed by a dotted sub-path into a plain-object value
  *   (`drive.targetRotation`, D86). Two forms name a MeshRenderer's material property instead: `material.<name>` (the
  *   renderer's override) and `materials[N].<name>` (slot N's override, the form model imports emit); whether the
@@ -38,11 +40,15 @@ export function resolveNodePath<N extends PathNode<N>>(root: N, path: string, st
   return node;
 }
 
-/** `node`'s path relative to `root` ("" for `root` itself), or null when it isn't under it. */
+/**
+ * `node`'s path relative to `root` ("" for `root` itself), or null when it has none: it isn't under `root`, or a name on
+ * the way is empty or holds a `/` (`resolveNodePath` couldn't read it back).
+ */
 export function nodePathOf<N extends PathNode<N>>(root: N, node: N): string | null {
   const names: string[] = [];
   for (let n: N | null = node; n; n = n.parent) {
     if (n === root) return names.reverse().join("/");
+    if (n.name === "" || n.name.includes("/")) return null;
     names.push(n.name);
   }
   return null;

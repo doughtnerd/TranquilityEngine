@@ -24,6 +24,7 @@ import { BehaviourLifecycle } from "./behaviourLifecycle";
 import { ComponentIndex } from "./componentIndex";
 import { ScriptSwap } from "./scriptSwap";
 import { WorldData } from "./worldData";
+import { onceWarner } from "./onceWarnings";
 
 export type WorldKind = "runtime" | "editor" | "server";
 
@@ -255,6 +256,10 @@ export class World {
   private readonly data = new WorldData(0);
   /** Nodes flagged as scenes, alive (so `activeScene` needn't look when there are none). */
   private sceneNodeCount = 0;
+  /** Scene nodes whose subtree `reallyDestroyNode` is taking down, innermost last (`_defaultParent`). */
+  private readonly scenesTearingDown: number[] = [];
+  private readonly warnTeardown = onceWarner({ prefix: "[myco] " });
+  private tearingDownWorld = false;
 
   constructor(kind: WorldKind = "runtime", settings: ProjectSettingsInput | ProjectSettings = {}, identity: WorldIdentity = {}) {
     this.kind = kind;
@@ -388,6 +393,23 @@ export class World {
     return this.childEntities(this.handle(0).entity)
       .filter((c) => this.isLiveScene(c))
       .map((c) => this.handle(c));
+  }
+
+  /**
+   * @internal Where a node made without a parent goes (`GameObject.create`, `instantiate`): the active scene, else, while
+   * the World's last scene is being torn down, that scene (so what its onDisable/onDestroy create goes with it, ADR
+   * 0631, with a warning), else the World root.
+   */
+  _defaultParent(): GameObject {
+    const scene = this.activeScene;
+    if (scene) return scene;
+    const dying = this.scenesTearingDown[this.scenesTearingDown.length - 1];
+    if (dying !== undefined) {
+      const name = this.names[dying];
+      if (!this.tearingDownWorld) this.warnTeardown(name, `"${name}" was unloaded with no other scene loaded, and its teardown (onDisable/onDestroy) created nodes without a parent: they are destroyed with it. Give them a persistent parent (GameObject.makePersistent) to keep them.`);
+      return this.handle(dying);
+    }
+    return this.root;
   }
 
   /** The most recently loaded scene node, or null. */
@@ -654,9 +676,11 @@ export class World {
    */
   advanceClock(dt: number): void {
     const time = this.time;
+    // A frame of NaN or negative seconds counts as 0 (ADR 0631): NaN would make game time NaN for good.
+    const real = dt > 0 ? dt : 0;
     // ADR 0615: real time is the Engine's, the same in every World, paused or not; a World without one counts its own.
-    time.realtimeSinceStartup = this._owner?._realtime ?? time.realtimeSinceStartup + dt;
-    time.unscaledDeltaTime = Math.min(Math.max(dt, 0), this.settings.time.maxFrameTime);
+    time.realtimeSinceStartup = this._owner?._realtime ?? time.realtimeSinceStartup + Math.min(real, Number.MAX_VALUE);
+    time.unscaledDeltaTime = Math.min(real, this.settings.time.maxFrameTime);
     time.deltaTime = time.unscaledDeltaTime * time.timeScale;
     time.time += time.deltaTime;
     time.frameCount++;
@@ -780,8 +804,13 @@ export class World {
    * onDisable/onDestroy, audio stops, renderers release) and free the physics world.
    */
   _destroyAll(): void {
-    for (const e of this.childEntities(0)) this._destroyNode(e);
-    this._flushDestroyed();
+    this.tearingDownWorld = true; // what scenes' teardown creates goes with them, unannounced: the whole World is going
+    try {
+      for (const e of this.childEntities(0)) this._destroyNode(e);
+      this._flushDestroyed();
+    } finally {
+      this.tearingDownWorld = false;
+    }
     _disposeWorldServices(this); // reverse start order; a load finishing later starts nothing (ADR 0135)
     // Its connections and listen addresses go with it (a loopback address is page-wide).
     for (const t of this._transports) t.close();
@@ -1005,16 +1034,22 @@ export class World {
 
   private reallyDestroyNode(e: number): void {
     this.structureVersion++;
-    // Until none are left: an onDisable/onDestroy may add a child or a component to the node going away.
-    while (this.firstChild[e] !== NONE || this.components.of(e).length) {
-      for (const child of this.childEntities(e)) this.reallyDestroyNode(child);
-      for (let comps = this.components.of(e); comps.length; comps = this.components.of(e)) {
-        const c = comps[comps.length - 1];
-        if (c._destroyed) this.components.remove(c);
-        else this.reallyRemoveComponent(c);
+    const scene = this.isSceneNode(e);
+    if (scene) this.scenesTearingDown.push(e);
+    try {
+      // Until none are left: an onDisable/onDestroy may add a child or a component to the node going away.
+      while (this.firstChild[e] !== NONE || this.components.of(e).length) {
+        for (const child of this.childEntities(e)) this.reallyDestroyNode(child);
+        for (let comps = this.components.of(e); comps.length; comps = this.components.of(e)) {
+          const c = comps[comps.length - 1];
+          if (c._destroyed) this.components.remove(c);
+          else this.reallyRemoveComponent(c);
+        }
       }
+    } finally {
+      if (scene) this.scenesTearingDown.pop();
     }
-    if (this.isSceneNode(e)) this.sceneNodeCount--;
+    if (scene) this.sceneNodeCount--;
     this.data.remove(e);
     this.unlink(e);
     this.alive[e] = 0;

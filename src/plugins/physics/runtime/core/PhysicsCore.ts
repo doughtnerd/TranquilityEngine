@@ -16,6 +16,7 @@ import type { World } from "../../../../engine/core/World";
 import { layerTable, type LayerTable } from "../../../../engine/physics/layers";
 import type { BodyType, CollisionFlags } from "../../../../engine/physics/types";
 import { GameObject } from "../../../../engine/core/GameObject";
+import { DEG2RAD } from "../../../../engine/core/math";
 import type { Transform } from "../../../../engine/core/Transform";
 import type { BackendBody, BackendCharacter, BodySettings, CharacterSettings, ColliderDesc, DimensionTypes, JointDesc, JointSettings, PhysicsCapabilities, PhysicsWorldBackend, Pose } from "../backend";
 import { bodyInertia, bodyMass, type BodyCommands } from "../bodyCommands";
@@ -141,7 +142,8 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
   protected abstract jointDesc(j: T["joint"], p1: Pose<D>, p2: Pose<D>, connected: T["body"] | null): { desc: Omit<JointDesc<D>, "body1" | "body2" | "contacts">; local1: D["vec"]; local2: D["vec"]; restAngle: number };
   /** The settings to apply to a live joint, or null when it has none. */
   protected abstract jointSettings(j: T["joint"], st: JointState<D, T["body"]>): JointSettings | null;
-  protected abstract characterSettings(cc: T["character"]): CharacterSettings;
+  /** A character controller's radius in world units (its steps must be at least half as wide). */
+  protected abstract characterRadius(cc: T["character"]): number;
   /** Move a character's node by `movement` from its shape's position `start`. */
   protected abstract moveNode(cc: T["character"], start: D["vec"], movement: D["vec"]): void;
   /** Where point `p` goes when a body moves from pose `from` to `to`, less `p`. */
@@ -283,13 +285,11 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
     const version = this.world.tVersion[e];
     if (rb.node.transform && version !== st.syncedVersion) {
       const pose = this.nodePose(rb.node);
-      if (rb.bodyType === "kinematic") {
-        body.moveKinematic(pose);
-      } else {
-        // A static body moved, or a script teleported a dynamic one.
-        body.teleport(pose);
-        st.prev = st.curr = null; // teleported: nothing to blend from
-      }
+      if (rb.bodyType === "kinematic") body.moveKinematic(pose);
+      else body.teleport(pose); // a static body moved, or a script teleported a dynamic one
+      // Nothing to blend from: a teleport jumps, and a kinematic move leaves the poses of a dynamic past (made dynamic
+      // again, the body would blend from where it last was dynamic).
+      st.prev = st.curr = null;
       st.interpolated = false;
       st.syncedVersion = version;
     }
@@ -588,6 +588,18 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
   // --- character controllers and moving platforms (ADR 0091) ---------------------------------------
 
   private readonly controllers = new Map<T["character"], { kcc: BackendCharacter<D>; settings: string }>();
+
+  /** A character controller's tuning as the backend takes it, in either dimension (ADR 0091). */
+  private characterSettings(cc: T["character"]): CharacterSettings {
+    return {
+      offset: Math.max(cc.skinWidth, 1e-4),
+      slopeLimit: cc.slopeLimit * DEG2RAD,
+      autostep: cc.stepOffset > 0 ? { height: cc.stepOffset, minWidth: Math.max(Math.abs(this.characterRadius(cc)) * 0.5, 0.01) } : null,
+      snapToGround: cc.snapToGround > 0 ? cc.snapToGround : null,
+      pushBodies: cc.pushBodies,
+      mass: Math.max(cc.mass, 1e-4),
+    };
+  }
 
   /** @internal Move a character controller by `motion`, sliding along what it hits; null before its collider exists. */
   moveCharacter(cc: T["character"], motion: D["vec"]): { movement: T["movement"]; flags: CollisionFlags; hits: T["hit"][] } | null {

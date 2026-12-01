@@ -171,6 +171,16 @@ describe("tween()", () => {
     await expect(t).resolves.toEqual({ reason: "stopped" });
   });
 
+  it("loops forever for a count past what the core can count, rather than wrapping to one cycle", async () => {
+    const { light } = lamp();
+    const t = tween(light, "intensity", 1, { duration: 1, from: 0, ease: "linear", loops: 2 ** 32 + 1 });
+    go(2.5);
+    expect(t.isPlaying).toBe(true);
+    expect(light.intensity).toBeCloseTo(0.5, TOL);
+    t.stop();
+    await expect(t).resolves.toEqual({ reason: "stopped" });
+  });
+
   it("follows unscaled time when asked, and scaled time by default", () => {
     const a = lamp("A").light, b = lamp("B").light;
     tween(a, "intensity", 1, { duration: 1, from: 0, ease: "linear" });

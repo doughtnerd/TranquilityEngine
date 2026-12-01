@@ -144,4 +144,24 @@ describe("interpolation (ADR 0093)", () => {
     steps(engine, 1);
     expect(a.transform!.position.y).toBeGreaterThan(99);
   });
+
+  it("2D: a body made dynamic again after moving as kinematic blends from where it is, not from where it was dynamic", async () => {
+    const engine = await setup("2d");
+    const a = GameObject.create("a");
+    a.transform!.position.y = 10;
+    const rb = a.addBehavior(RigidBody2D);
+    a.addBehavior(BoxCollider2D);
+    steps(engine, 5);
+    rb.bodyType = "kinematic";
+    for (let i = 1; i <= 5; i++) {
+      a.transform!.position.x = 10 * i; // a script moves the kinematic body
+      steps(engine, 1);
+    }
+    rb.bodyType = "dynamic";
+    steps(engine, 1);
+    const sim = a.transform!.position.x;
+    expect(sim).toBeGreaterThanOrEqual(50);
+    physics2DOf(engine.world)!.interpolate(0);
+    expect(a.transform!.position.x).toBe(sim); // nothing older to blend from (it showed x = 0 before)
+  });
 });

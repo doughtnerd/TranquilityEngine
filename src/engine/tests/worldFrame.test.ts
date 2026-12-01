@@ -175,6 +175,16 @@ describe("World.redraw and advanceClock", () => {
     world.advanceClock(0);
     expect(world.time.deltaTime).toBe(0);
   });
+
+  it("counts a frame of NaN or negative seconds as 0, so game and real time recover (ADR 0631)", () => {
+    world.step(0.1);
+    world.step(Number.NaN);
+    expect(world.time).toMatchObject({ deltaTime: 0, unscaledDeltaTime: 0, frameCount: 2 });
+    world.step(-1);
+    world.step(0.1);
+    expect(world.time.time).toBeCloseTo(0.2);
+    expect(world.time.realtimeSinceStartup).toBeCloseTo(0.2);
+  });
 });
 
 describe("World._afterPropagation (ADR 0370's frame order, step 7: BoneAttachments)", () => {

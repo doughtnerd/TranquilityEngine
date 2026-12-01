@@ -3,6 +3,7 @@ import { Vector3, type Vec3Like } from "../../../engine/core/math";
 import { component, field } from "../../../engine/core/registry";
 import type { GameObject } from "../../../engine/core/GameObject";
 import { Collider } from "./Collider";
+import { refusesMove } from "./characterMoveGate";
 import type { RigidBody } from "./RigidBody";
 
 import type { ShapeFields3D } from "../../../engine/physics/shape3d";
@@ -84,9 +85,11 @@ export class CharacterController extends Collider {
    * Move by `motion` (world units), sliding along walls, climbing slopes and steps, and stopping at
    * obstacles. The node moves at once. Returns which sides it touched; `onControllerColliderHit`
    * runs on the node's behaviors for each collider it hit. Before 3D physics has created the
-   * controller (its first fixed step), the node moves unobstructed.
+   * controller (its first fixed step), the node moves unobstructed. A disabled controller (or one on an inactive node)
+   * doesn't move, with one warning (ADR 0631).
    */
   move(motion: Vec3Like): CollisionFlags {
+    if (refusesMove(this, "CharacterController")) return this._flags;
     const physics = physics3DOf(this._world);
     const result = physics?.moveCharacter(this, motion);
     const t = this.node.transform;
@@ -107,6 +110,7 @@ export class CharacterController extends Collider {
    * World's gravity when not grounded. Returns `isGrounded`.
    */
   simpleMove(speed: Vec3Like): boolean {
+    if (refusesMove(this, "CharacterController")) return this.isGrounded; // its fall doesn't gather speed while it can't move
     const dt = this._world.time.deltaTime;
     const g = physics3DOf(this._world)?.gravity.y ?? -9.81;
     this._fallSpeed = this.isGrounded ? Math.min(0, g * dt) : this._fallSpeed + g * dt;

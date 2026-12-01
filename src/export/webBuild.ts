@@ -9,7 +9,7 @@
 // build writes it as a file under `code/` (`projectCode/buildTarget.ts`).
 import { formatJson } from "../engine/core/jsonText";
 import type { ProjectSettingsInput } from "../engine";
-import { pickMainScene } from "../engine/scene/scenePath";
+import { isScenePath, pickMainScene } from "../engine/scene/scenePath";
 import type { PackageSource } from "../projectCode/packages";
 import { isProjectFile, skipsFolder } from "../engine/scene/projectFiles";
 import { MIME_TYPES } from "../engine/core/mimeTypes";
@@ -207,8 +207,7 @@ export async function planWebBuild(source: BuildSource, options: BuildOptions = 
   if (typeof bootstrap === "string" && !source.scripts.has(bootstrap.replace(/^\.?\//, ""))) {
     throw new ExportError(`project.json's bootstrap is the script "${bootstrap}", which the project doesn't have.`);
   }
-  const mainScene = options.mainScene ?? pickMainScene(copies);
-  if (options.mainScene !== undefined && !copies.includes(options.mainScene)) throw new ExportError(`There's no scene "${options.mainScene}" in the project.`);
+  if (options.mainScene !== undefined && (!copies.includes(options.mainScene) || !isScenePath(options.mainScene))) throw new ExportError(`There's no scene "${options.mainScene}" in the project.`);
 
   // Third-party plugins (ADR 0139): the enabled ones' runtime halves build with the scripts; a refused plugin stops the build.
   const pluginPlan = await planPluginCode(
@@ -226,6 +225,9 @@ export async function planWebBuild(source: BuildSource, options: BuildOptions = 
   const localisation = planLocalisation(source.json, copies, { languages: options.languages, pseudo: options.pseudo }, copiedPath("project.json"));
   if (localisation.error) throw new ExportError(localisation.error);
   copies = [...localisation.copies];
+  // The main scene is one the build ships: a scene in another language's folder (`languages.assetRoots`) stays out.
+  if (options.mainScene !== undefined && !copies.includes(options.mainScene)) throw new ExportError(`The scene "${options.mainScene}" isn't in this build: it's in the folder of a language the build leaves out.`);
+  const mainScene = options.mainScene ?? pickMainScene(copies);
   // ADR 0354 §6: the line index the runtime finds line tables and dialogue files by, and the tables without their notes.
   const lineFiles = planLineIndex(source.json, copies);
   const shippedFiles = lineFiles.size > 0 && !copies.includes(LINE_INDEX_PATH) ? [...copies, LINE_INDEX_PATH].sort() : copies;
@@ -285,15 +287,31 @@ export async function planWebBuild(source: BuildSource, options: BuildOptions = 
     if (rendezvous) generated.set(RENDEZVOUS_FILE, options.rendezvousBundle!);
     else serveWarnings.push(`This debug build has no ${RENDEZVOUS_FILE}, so its serve.mjs can't host the rendezvous: pages it serves can't pair by room code through it (run npm run build:rendezvous, then export again).`);
   }
+  const caseClashes = caseClashWarnings([...new Set([...copies.map(copiedPath), ...generated.keys()])]);
   generated.set("README.txt", webReadme(name, debugLink !== null && options.rendezvousBundle !== undefined, debugLink !== null && options.debugLan === true));
   return {
     manifest, copies, generated,
     ...(audioEffects.modules.length > 0 && { audioEffects: audioEffects.modules }),
     ...(animationNodes.modules.length > 0 && { animationNodes: animationNodes.modules }),
     languages: localisation.languages,
-    ...(localisation.warnings.length + animationNodes.skipped.length + serveWarnings.length > 0 && { warnings: [...localisation.warnings, ...animationNodes.skipped, ...serveWarnings] }),
+    ...(localisation.warnings.length + animationNodes.skipped.length + serveWarnings.length + caseClashes.length > 0 && { warnings: [...localisation.warnings, ...animationNodes.skipped, ...serveWarnings, ...caseClashes] }),
     offlineRender: projectMayUseGenerators(shipped, source.json),
   };
+}
+
+/**
+ * One warning per set of build paths that differ only in case (`project/Player.png`, `project/player.png`): a build
+ * written on, or copied to, Windows or macOS, whose folders don't tell them apart, keeps only one of them.
+ */
+function caseClashWarnings(paths: readonly string[]): string[] {
+  const byFolded = new Map<string, string[]>();
+  for (const path of paths) {
+    const folded = path.toLowerCase();
+    byFolded.set(folded, [...(byFolded.get(folded) ?? []), path]);
+  }
+  return [...byFolded.values()]
+    .filter((same) => same.length > 1)
+    .map((same) => `${same.join(" and ")} differ only in case: on Windows and macOS, which don't tell them apart, one replaces the other. Rename one of them.`);
 }
 
 /** Model files the build bakes (ADR 0090; the same extensions as `scene/models.ts`, which isn't imported here). */
@@ -411,7 +429,25 @@ const server = createServer(async (req, res) => {
     if (!file.startsWith(root.endsWith(sep) ? root : root + sep)) throw new Error("outside");
     if (!(await stat(file)).isFile()) throw new Error("not a file");
     const body = await readFile(file);
-    res.writeHead(200, { "Content-Type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache" });
+    const headers = { "Content-Type": TYPES[extname(file).toLowerCase()] ?? "application/octet-stream", "Cache-Control": "no-cache", "Accept-Ranges": "bytes" };
+    // One byte range (bytes=a-b, a- or -n), which Safari asks for to play a video or a streamed sound; any other gets the whole file.
+    const range = /^bytes=(\\d*)-(\\d*)$/.exec(req.headers.range ?? "");
+    if (range && (range[1] || range[2])) {
+      const size = body.length;
+      const start = range[1] ? Number(range[1]) : Math.max(0, size - Number(range[2]));
+      const end = range[1] && range[2] ? Math.min(Number(range[2]), size - 1) : size - 1;
+      if (start >= size) {
+        res.writeHead(416, { "Content-Range": \`bytes */\${size}\` });
+        res.end();
+        return;
+      }
+      if (start <= end) {
+        res.writeHead(206, { ...headers, "Content-Range": \`bytes \${start}-\${end}/\${size}\` });
+        res.end(body.subarray(start, end + 1));
+        return;
+      }
+    }
+    res.writeHead(200, headers);
     res.end(body);
   } catch {
     res.writeHead(404, { "Content-Type": "text/plain; charset=utf-8" });

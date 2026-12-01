@@ -78,6 +78,31 @@ describe("removeNode and the removed node's descendants (B5)", () => {
   });
 });
 
+describe("removeNode aimed at the prefab's root id", () => {
+  // `["r"]` is the instance's root by its alias: removing it would leave the scene's id "i" naming a destroyed node.
+  const inner = { format: FORMAT, nodes: [{ id: "r", name: "R" }, { id: "a", parent: "r", name: "A" }] };
+  const scene = { format: FORMAT, nodes: [{ id: "keep", name: "Keep" }, { id: "i", prefab: "inner.prefab.json", overrides: [{ target: ["r"], removeNode: true }] }] };
+
+  it("stops a game's load, as an empty target does", async () => {
+    await Engine.create({ headless: true, assets: Assets.fromObject({ "inner.prefab.json": inner, "s.scene.json": scene }) });
+    await expect(SceneManager.load("s.scene.json")).rejects.toThrow(/can't remove the instance's own root/);
+  });
+
+  it("is reported and skipped in the editor, keeping the instance", async () => {
+    const engine = await Engine.create({ headless: true, assets: Assets.fromObject({ "inner.prefab.json": inner }) });
+    const problems: string[] = [];
+    const root = instantiateDocument(engine.world, scene as never, "s.scene.json", { onProblem: (message) => problems.push(message) });
+    expect(problems).toEqual([expect.stringMatching(/can't remove the instance's own root/)]);
+    expect(root.children.map((c) => `${c.name}:${c.isValid}`)).toEqual(["Keep:true", "R:true"]);
+  });
+
+  it("resolved view keeps the instance's nodes", () => {
+    const files: Record<string, unknown> = { "inner.prefab.json": inner, "s.scene.json": scene };
+    const { nodes } = resolveScene("s.scene.json", { read: (p) => files[p] });
+    expect(nodes.map((n) => n.name)).toEqual(["Keep", "R", "A"]);
+  });
+});
+
 describe("a node written before its parent", () => {
   // "a" comes before its parent "p", "b" after it: siblings keep the list's order, and so do the top-level nodes.
   const scene = {

@@ -13,7 +13,7 @@
  *   proportion to their characters; each page shows at least its reading time, and the last lingers past the audio
  *   when the text is long.
  * - **Rows:** a new line replaces its speaker's row; rows stack oldest first, at most `maxStack`; when full a caption
- *   is dropped before speech, then the oldest row.
+ *   is dropped before speech, then the oldest row; at least one row (a `maxStack` below 1 or NaN keeps one).
  *
  * Pure; no plugin, no DOM.
  */
@@ -208,7 +208,8 @@ export interface SubtitleRow {
 export function pushRow<R extends SubtitleRow>(rows: readonly R[], row: R, maxStack: number): R[] {
   const out = rows.filter((r) => !(row.kind === "speech" && row.speaker !== null && r.kind === "speech" && r.speaker === row.speaker));
   out.push(row);
-  const limit = Math.max(1, Math.floor(maxStack));
+  // At least one row; NaN (a bad field value) is the least, never "no limit" (every comparison with NaN is false).
+  const limit = Number.isNaN(maxStack) ? 1 : Math.max(1, Math.floor(maxStack));
   while (out.length > limit) {
     const caption = out.findIndex((r) => r.kind === "caption" && r !== row);
     out.splice(caption >= 0 ? caption : 0, 1);

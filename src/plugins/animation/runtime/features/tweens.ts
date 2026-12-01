@@ -204,7 +204,8 @@ class Leaf extends Item {
   }
   get loops(): number {
     const n = this.options.loops ?? 1;
-    return n < 0 || n === Infinity ? LOOPS_INFINITE : Math.max(1, Math.floor(n) || 1);
+    // The core counts cycles in a u32: a count past it would wrap (to a few cycles, or 0 read as 1), so it loops forever.
+    return n < 0 || n >= LOOPS_INFINITE ? LOOPS_INFINITE : Math.max(1, Math.floor(n) || 1);
   }
   get duration(): number {
     const d = this.options.duration;

@@ -17,7 +17,7 @@ import { devices } from "./devices";
 import { resolveAction } from "./actionNames";
 import { knownContexts } from "./bindingTable";
 import { ControlledBy, InputPlayer, createPlayer, familyName, playerNode, playerNodes, removePlayer } from "./players";
-import { clearBindings, profileData, profileOf, readProfile, type InputAccessibility } from "./profiles";
+import { checkAccessibility, clearBindings, profileData, profileOf, readProfile, type InputAccessibility } from "./profiles";
 import { promptFor, type InputPrompt } from "./prompts";
 import { startRebind, unbindAction, type RebindOptions, type RebindResult, type UnbindOptions } from "./rebind";
 import type { TriggerEffect } from "./triggerEffects";
@@ -190,14 +190,10 @@ export class PlayerInput {
   }
 
   set accessibility(value: InputAccessibility) {
-    const rep = value?.repeat;
-    if (rep !== undefined) {
-      if (!(typeof rep.delay === "number" && rep.delay >= 0)) throw new Error(`input.accessibility: repeat.delay (${rep.delay}) must be a number of at least 0 seconds.`);
-      if (!(typeof rep.interval === "number" && rep.interval > 0)) throw new Error(`input.accessibility: repeat.interval (${rep.interval}) must be a number of seconds above 0.`);
-      if (rep.actions !== undefined && !Array.isArray(rep.actions)) throw new Error("input.accessibility: repeat.actions must be a list of action names.");
-    }
+    const { settings, problems } = checkAccessibility((value ?? {}) as Readonly<Record<string, unknown>>);
+    if (problems.length) throw new Error(`input.accessibility: ${problems[0]}`);
     const p = profileOf(this.world, this.requireIndex("accessibility"));
-    p.accessibility = { ...value };
+    p.accessibility = settings;
     p.version++;
   }
 
@@ -217,13 +213,18 @@ export class PlayerInput {
     return Storage.save(`input.${profile ?? `player${index}`}.json`, profileData(profileOf(this.world, index)), "settings");
   }
 
-  /** Load what `saveBindings` saved (a format 1 file is upgraded); false if nothing was saved. */
+  /**
+   * Load what `saveBindings` saved (a format 1 file is upgraded); false if nothing was saved, or the file is from a
+   * newer Myco (refused with a warning, the bindings unchanged).
+   */
   async loadBindings(profile?: string): Promise<boolean> {
     const index = this.requireIndex("loadBindings");
-    const data = await Storage.load<Record<string, unknown>>(`input.${profile ?? `player${index}`}.json`, "settings");
+    const file = `input.${profile ?? `player${index}`}.json`;
+    const data = await Storage.load<Record<string, unknown>>(file, "settings");
     if (!data || typeof data !== "object" || Array.isArray(data)) return false;
-    readProfile(profileOf(this.world, index), data);
-    return true;
+    const refused = readProfile(profileOf(this.world, index), data);
+    if (refused !== null) console.warn(`[myco] ${file} ${refused}`);
+    return refused === null;
   }
 
   /** The device nodes paired with this player. */

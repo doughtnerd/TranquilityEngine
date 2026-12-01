@@ -218,6 +218,10 @@ export async function link<Output>(input: LinkInput, target: LinkTarget<Output>)
       if (!jsonAddresses.has(target)) jsonAddresses.set(target, out.json(target, parsed.get(target)));
       if (actionSetModules.has(target)) return out.specifier(path, { address: actionSetModules.get(target)! });
       return out.specifier(path, { address: jsonAddresses.get(target)! });
+    }, (spec) => {
+      // A JSON file is emitted as a JavaScript module, which no host loads under `with { type: "json" }`.
+      const target = isEngineModule(spec) || spec === EDITOR_MODULE || isPackageSpecifier(spec) ? null : resolveScript(path, spec, known);
+      return target !== null && parsed.has(target);
     });
     try {
       addresses.set(path, await out.script(path, rewritten));

@@ -43,7 +43,7 @@ export class GameObject {
    */
   static create(name = "GameObject", options: { parent?: GameObject | null; transform?: boolean } = {}): GameObject {
     const world = options.parent?.world ?? World.require();
-    const parent = options.parent ?? world.activeScene ?? world.root;
+    const parent = options.parent ?? world._defaultParent();
     return world._createNode(name, parent.entity, { transform: options.transform ?? true });
   }
 
@@ -63,8 +63,13 @@ export class GameObject {
     else if (target.isValid) target.world._destroyNode(target.entity);
   }
 
-  /** Move a node directly under the World root so it survives scene loads (ADR 0016). */
+  /**
+   * Move a node directly under the World root so it survives scene loads (ADR 0016). Throws for a scene node (a loaded
+   * scene or a sub-scene, ADR 0630): under the root a scene node is a loaded scene, which the next replacing load
+   * destroys; make the nodes inside it persistent, or list the scene as an autoload.
+   */
   static makePersistent(node: GameObject): void {
+    if (node.isSceneNode) throw new Error(`GameObject.makePersistent: "${node.name}" is a scene node, and scenes don't persist; make the nodes inside it persistent, or list the scene as an autoload.`);
     node.setParent(node.world.root);
   }
 

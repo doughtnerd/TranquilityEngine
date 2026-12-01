@@ -395,6 +395,11 @@ describe("bindings resolve against the director's node", () => {
   it("lists the nodes a binding can pick, depth first", () => {
     expect(nodeChoices(director).map((c) => c.path)).toEqual(["", "Hero", "Hero/Trail", "Hero/Sword", "Lamp"]);
   });
+
+  it("leaves out nodes no path reaches: a name that is empty or holds a slash, and what's under it", () => {
+    const odd = node("Odd/Root", node("A/B", node("Under")), node(""), node("Fine", node("Kid")));
+    expect(nodeChoices(odd).map((c) => c.path)).toEqual(["", "Fine", "Fine/Kid"]);
+  });
 });
 
 describe("nested timelines", () => {

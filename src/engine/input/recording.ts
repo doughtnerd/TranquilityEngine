@@ -114,6 +114,24 @@ function badReportData(r: InputRecording): string | null {
   return at < 0 ? null : `event ${at}`;
 }
 
+/**
+ * The first event replay couldn't play in order, as what's wrong with it; null when all can. Replay plays events up to
+ * a time in file order, so one out of order would hold back every event after it; a HID event must name a listed device.
+ */
+function badEvent(r: InputRecording): string | null {
+  let last = 0;
+  for (let i = 0; i < r.events.length; i++) {
+    const e = r.events[i] as Partial<Record<"time" | "hid" | "native" | "web", unknown>> | null;
+    if (!e || typeof e !== "object") return `event ${i} isn't an object`;
+    if (typeof e.time !== "number" || !Number.isFinite(e.time) || e.time < last) return `event ${i} has time ${String(e.time)}, before the event ahead of it or not a number`;
+    last = e.time;
+    if ("hid" in e) {
+      if (!(Number.isInteger(e.hid) && (e.hid as number) >= 0 && (e.hid as number) < r.hid.length)) return `event ${i} names HID device ${String(e.hid)}, which the recording doesn't list`;
+    } else if (!("native" in e ? Array.isArray(e.native) : "web" in e && Array.isArray(e.web))) return `event ${i} is no HID report, native batch or Gamepad API reading`;
+  }
+  return null;
+}
+
 // --- the registry the adapters tap ---------------------------------------------------------------
 
 const now = (): number => (typeof performance !== "undefined" ? performance.now() : Date.now());
@@ -343,6 +361,8 @@ export function parseInputRecording(json: unknown): InputRecording {
   const r = header.fields as Partial<InputRecording>;
   if (r.version !== RECORDING_VERSION) throw new Error(`Input recording version ${String(r.version)} isn't supported (this engine reads version ${RECORDING_VERSION}).`);
   if (!Array.isArray(r.events) || !Array.isArray(r.hid)) throw new Error("The input recording has no events or hid list.");
+  const misplaced = badEvent(r as InputRecording);
+  if (misplaced !== null) throw new Error(`The input recording's ${misplaced}.`);
   const bad = badReportData(r as InputRecording);
   if (bad !== null) throw new Error(`The input recording's ${bad} hold data that isn't hex.`);
   return r as InputRecording;

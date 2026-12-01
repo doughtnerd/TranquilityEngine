@@ -593,6 +593,8 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0625](decisions/0625-one-flattened-render-path-rule-and-packages-bring-a-following-forks-parent.md) | One flattened-render path rule (engine/audio/sample/renderPath.ts); packages bring a following fork's parent | Accepted |
 | [0626](decisions/0626-a-world-has-its-audio-key-before-its-audio-service-starts.md) | A World has its audio key while its audio service starts (early key, adopted by the share or local key) | Accepted |
 | [0629](decisions/0629-client-clock-trusts-only-short-round-trips-and-the-inbox-cap-drops-unreliable-first.md) | The client clock trusts only short round trips, and the inbox cap drops unreliable messages first | Accepted |
+| [0630](decisions/0630-scene-teardown-persistence-and-node-path-rules.md) | Scenes don't persist, teardown spawns land in the new scene, removeNode never takes the instance root, unnameable nodes have no path | Accepted |
+| [0631](decisions/0631-the-last-scenes-teardown-spawns-go-with-it-and-wave-29-follow-up-fixes.md) | The last scene's teardown spawns go with it, disabled character controllers don't move, and wave 29 follow-up fixes | Accepted |
 
 ## Working with decisions
 

@@ -26,7 +26,7 @@ export function BindingPicker(props: BindingPickerProps) {
     const node = editor.scene.selection.node();
     if (!root || !node) return editor.messages.error("Can't bind the track: select a node under the director first");
     const rel = nodePathOf(root, node);
-    if (rel === null) return editor.messages.error(`Can't bind the track: ${node.name} is outside ${root.name} (the director's node); a track binds nodes under it`);
+    if (rel === null) return editor.messages.error(`Can't bind the track: ${node.name} has no path from ${root.name} (the director's node); a track binds nodes under it whose names on the way aren't empty and have no "/"`);
     props.onPick(rel);
   };
   return (

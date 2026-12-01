@@ -336,6 +336,28 @@ describe("a RigidBody2D's commands before its body exists (ADR 0283)", () => {
     expect(frozen.rb.angularVelocity).toBe(0);
     engine.dispose();
   });
+
+  it("an early impulse on a body of mass 0 or NaN changes its velocity as the body's own mass rule does", async () => {
+    const engine = await setup();
+    const make = async (name: string, mass: number) => {
+      const b = await body(engine, name);
+      b.rb.mass = mass;
+      return b;
+    };
+    const early0 = await make("early0", 0), earlyNaN = await make("earlyNaN", NaN);
+    early0.rb.addForce({ x: 1, y: 0 }, "impulse");
+    earlyNaN.rb.addForce({ x: 1, y: 0 }, "impulse");
+    step(engine);
+    const late0 = await make("late0", 0), lateNaN = await make("lateNaN", NaN);
+    step(engine);
+    late0.rb.addForce({ x: 1, y: 0 }, "impulse");
+    lateNaN.rb.addForce({ x: 1, y: 0 }, "impulse");
+    expect(late0.rb.velocity.x).toBeCloseTo(1e4); // the smallest mass a body simulates with
+    expect(early0.rb.velocity.x).toBeCloseTo(late0.rb.velocity.x, 6);
+    expect(lateNaN.rb.velocity.x).toBe(1); // NaN simulates as the default mass 1, never as NaN
+    expect(earlyNaN.rb.velocity.x).toBe(1);
+    engine.dispose();
+  });
 });
 
 describe("with no physics backend enabled (ADR 0137)", () => {

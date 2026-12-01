@@ -14,7 +14,7 @@
 //   window was opened on to the one shown, at most the runtime's depth.
 //
 // Pure; no DOM, no plugin. Edits are in `timelineEditLogic.ts`.
-import { resolveNodePath, trackBinding, type PathNode } from "../../../../engine/animation/bindingPath";
+import { nodePathOf, resolveNodePath, trackBinding, type PathNode } from "../../../../engine/animation/bindingPath";
 import type { Binding, SubclipTrack, Track, TrackKind } from "../../../../engine/animation/tracks";
 import type { Timeline } from "../../../../engine/animation/timeline";
 import { accept, refuse, type EditResult, assetRefTarget, componentShortName } from "../../../../editor/sdk";
@@ -259,14 +259,19 @@ export function bindingProblem<N extends NodeLike<N>>(root: N, path: string): st
   return problem;
 }
 
-/** The nodes a binding can pick: `root` and every descendant, depth first, with their relative paths. */
+/**
+ * The nodes a binding can pick: `root` and every descendant with a path (`nodePathOf`: a node named "" or with a "/", and
+ * what's under it, has none), depth first, with their relative paths.
+ */
 export function nodeChoices<N extends NodeLike<N>>(root: N): { path: string; depth: number; name: string }[] {
   const out: { path: string; depth: number; name: string }[] = [];
-  const walk = (n: N, path: string, depth: number) => {
+  const walk = (n: N, depth: number) => {
+    const path = nodePathOf(root, n);
+    if (path === null) return;
     out.push({ path, depth, name: n.name });
-    for (const c of n.children) walk(c, path ? `${path}/${c.name}` : c.name, depth + 1);
+    for (const c of n.children) walk(c, depth + 1);
   };
-  walk(root, "", 0);
+  walk(root, 0);
   return out;
 }
 

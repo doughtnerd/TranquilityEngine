@@ -13,7 +13,8 @@
  * - **Root aliasing.** A prefab's root is created at `[instance, rootId]` but addressed as
  *   `[instance]`; `worlds` overrides, which must be known before components exist, are matched
  *   through that alias.
- * - **`removeNode` / `addNodes` scope.** Removing a node drops it from its instance's id map; added
+ * - **`removeNode` / `addNodes` scope.** Removing a node drops it from its instance's id map (never the instance's own
+ *   root, by an empty target or by the root's alias: that is a problem); added
  *   nodes join the id map of the instance their target node belongs to, so later overrides of that
  *   instance can target them, and their ids must be new there.
  * - **Component index.** `index` counts the node's entries of that type as they stand when the
@@ -378,6 +379,8 @@ class Fold<N, C> {
     const next = inst.nested?.get(first);
     if (!next || (rest.length > 0 && !next.nested && !next.folded)) return this.problem(`${source}: override target "${target.join("/")}" not found in prefab instance.`, at);
     if (rest.length === 0 && o.removeNode === true) {
+      // The prefab's root id is an alias of the instance (root aliasing): removing it would remove the instance itself.
+      if (next.node === inst.node) return this.problem(`${source}: a removeNode override can't remove the instance's own root ("${target.join("/")}").`, at);
       this.a.removeNode?.(next.node);
       dropSubtree(inst.nested!, first);
       return;

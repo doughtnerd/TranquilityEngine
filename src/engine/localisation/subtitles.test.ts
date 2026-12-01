@@ -31,6 +31,10 @@ describe("reading speed and time", () => {
     for (const [text, rule, want] of table) expect(readingTime(text, rule), text).toBeCloseTo(want, 9);
     expect(characterCount("👩‍👩‍👧 é")).toBe(3);
     expect(characterCount("two\nlines")).toBe(8);
+    // Bidirectional marks and isolates (an RLM a translator adds, an isolate round a name) aren't characters a reader reads.
+    expect(characterCount("\u200Fשלום\u200F")).toBe(4);
+    expect(characterCount("\u2067سلام\u2069 \u202Bab\u202C\u061C")).toBe(7);
+    expect(readingTime("\u200E".repeat(30) + "x", { speed: 1, minDisplay: 0 })).toBe(1);
     expect(charactersPerSecond("x".repeat(42), 2)).toBe(21);
   });
 });
@@ -110,6 +114,14 @@ describe("rows", () => {
     expect(pushRow([row(1, "speech", "Ava"), row(2, "caption"), row(3, "speech", "Guard")], row(4, "speech", "Sniper"), 3).map((r) => r.id)).toEqual([1, 3, 4]);
     expect(pushRow([row(1, "speech", "Ava"), row(2, "speech", "Guard"), row(3, "speech", "Bob")], row(4, "caption"), 3).map((r) => r.id)).toEqual([2, 3, 4]);
     expect(pushRow([row(1, "caption")], row(2, "caption"), 1).map((r) => r.id)).toEqual([2]);
+  });
+
+  it("keeps at least one row whatever maxStack is, and no limit only for Infinity", () => {
+    const three = [row(1, "speech", "Ava"), row(2, "speech", "Guard"), row(3, "speech", "Bob")];
+    expect(pushRow(three, row(4, "speech", "Sniper"), NaN).map((r) => r.id)).toEqual([4]);
+    expect(pushRow(three, row(4, "speech", "Sniper"), 0).map((r) => r.id)).toEqual([4]);
+    expect(pushRow(three, row(4, "speech", "Sniper"), -Infinity).map((r) => r.id)).toEqual([4]);
+    expect(pushRow(three, row(4, "speech", "Sniper"), Infinity).map((r) => r.id)).toEqual([1, 2, 3, 4]);
   });
 });
 
