@@ -42,6 +42,11 @@ export class PauseFlips {
     return this.flipTo[i] !== FLIP_NONE;
   }
 
+  /** The context frame slot `i`'s stamped resume lands at, or null when no resume is on its way. */
+  resumeAt(i: number): number | null {
+    return this.flipTo[i] === FLIP_RESUME ? this.flipAt[i]! : null;
+  }
+
   /** Slot `i`'s pending change, if any, is dropped (a newer pause or resume replaces it). */
   drop(i: number): void {
     if (this.flipTo[i] === FLIP_NONE) return;

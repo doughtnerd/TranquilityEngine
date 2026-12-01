@@ -212,7 +212,8 @@ export class SceneManager {
 
   /**
    * Resolves when the current World has no load in flight and the latest reached readiness (ADR 0616): at once if
-   * nothing is loading; rejects if that load failed or the World is unloaded first.
+   * nothing is loading; rejects if that load failed, if the newest replacing load failed (a later additive load doesn't
+   * hide it, ADR 0619), or if the World is unloaded first.
    */
   static whenReady(): Promise<void> {
     return World.require()._lifecycle.whenReady();

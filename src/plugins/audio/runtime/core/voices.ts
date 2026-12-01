@@ -795,6 +795,11 @@ export class CoreVoices {
       if (s === VoiceState.FREE || s === VoiceState.STOPPING || s === VoiceState.ENDING || t.world[i] !== world) continue;
       const id = t.idAt(i);
       if (gated) {
+        const resumeAt = this.flips.resumeAt(i);
+        if (resumeAt !== null) {
+          this.holdStampedResume(id, i, resumeAt);
+          continue;
+        }
         if ((t.flags[i]! & VoiceFlag.PAUSED) !== 0 || this.flips.has(i)) continue;
         if (longFrames > 0 && s === VoiceState.PLAYING && clock.framesNow() > 0) {
           this.host.writer.setParams(id, SET_PARAMS_MASK_GAIN, 0, 0, 0, 0, 0, 0, longFrames);
@@ -810,6 +815,23 @@ export class CoreVoices {
         this.sendGain(id, i); // a long ramp's silence ends (a mixed voice; a virtual one gets its gain when promoted)
       }
     }
+  }
+
+  /**
+   * ADR 0615: a paused voice whose stamped resume (a script's `resume(at)`) is on its way when its World is gated. The
+   * core keeps that stamped SET_PAUSED, so a pause stamped at the same frame goes after it (the core's pending queue is
+   * stable within a frame): it resumes and holds again on one frame, silent (a held voice is virtual on the core, so it
+   * renders nothing between them). The mirror never takes the resume; the gate holds the voice, and lifting it
+   * resumes it, as the script asked, once the World plays. A frame already reached goes as soon as possible: the core
+   * resumed it virtual (selection promotes only once the mirror takes a resume), so nothing was heard.
+   */
+  private holdStampedResume(id: number, i: number, resumeAt: number): void {
+    const clock = this.host.clockMap;
+    const stamp = clock.stampFor(resumeAt);
+    this.flips.drop(i);
+    this.host.writer.setPaused(id, true, stamp);
+    this.flips.heldFrom(i, true, stamp ?? clock.framesNow());
+    this.gated[i] = 1;
   }
 
   /** ADR 0615: World `world` unloads: its live voices stop with a `seconds` fade on the core. */
