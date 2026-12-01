@@ -53,7 +53,12 @@ export type ConnectFailure =
   | { readonly kind: "bad-code"; readonly message: string }
   | { readonly kind: "refused"; readonly message: string }
   | { readonly kind: "unreachable"; readonly message: string }
-  | { readonly kind: "needs-rendezvous"; readonly message: string };
+  | { readonly kind: "needs-rendezvous"; readonly message: string }
+  /** The connect's `signal` aborted (the dialog closed, the link restarted) before a build paired. */
+  | { readonly kind: "cancelled"; readonly message: string };
+
+/** The sentence for a connect stopped before a build paired. */
+export const CANCELLED_MESSAGE = "The connect was cancelled.";
 
 /** How long one candidate gets to answer and pair before the next is tried (a person waits, so a few seconds). */
 export const CANDIDATE_TIMEOUT_MS = 4000;
@@ -74,8 +79,11 @@ function fail(failure: ConnectFailure): never {
  * A code is decoded: an address code's candidates are tried one after another with its token; a room code's
  * rendezvous candidates likewise, joining its room (above); a typed address is connected to directly, with no token. A
  * build's refusal (wrong, used or expired code, locked) ends the flow at once, since another candidate can't fix it.
+ *
+ * Aborting `signal` (the dialog closed, the link restarted) cancels the attempt in flight at once, so no build pairs
+ * after it; no further candidate is tried, and the promise rejects with `cancelled`. A build that paired first stays.
  */
-export async function connectToBuild(target: ConnectTarget, host: ConnectHost): Promise<void> {
+export async function connectToBuild(target: ConnectTarget, host: ConnectHost, signal?: AbortSignal): Promise<void> {
   let token: number | undefined;
   /** What each attempt connects to, and how it is named in messages (a room address holds the token: never shown). */
   let tries: { address: string; shown: string }[];
@@ -120,7 +128,9 @@ export async function connectToBuild(target: ConnectTarget, host: ConnectHost): 
 
   const why: string[] = [];
   let noRoom = false;
+  const cancelled = (): never => fail({ kind: "cancelled", message: CANCELLED_MESSAGE });
   for (const { address, shown } of tries) {
+    if (signal?.aborted) cancelled();
     let attempt: ConnectAttempt;
     try {
       attempt = connector.connect(address, token);
@@ -129,8 +139,20 @@ export async function connectToBuild(target: ConnectTarget, host: ConnectHost): 
       continue;
     }
     const finished = () => attempt.state === "paired" || attempt.state === "refused" || attempt.state === "failed";
-    await host.waitFor(finished, timeoutMs);
+    const abort = () => {
+      if (attempt.state !== "paired") attempt.cancel();
+    };
+    signal?.addEventListener("abort", abort);
+    try {
+      await host.waitFor(() => signal?.aborted === true || finished(), timeoutMs);
+    } finally {
+      signal?.removeEventListener("abort", abort);
+    }
     if (attempt.state === "paired") return;
+    if (signal?.aborted) {
+      attempt.cancel();
+      cancelled();
+    }
     if (attempt.state === "refused") {
       const message = attempt.refusal?.message ?? pairRefusalMessage("declined");
       attempt.cancel();

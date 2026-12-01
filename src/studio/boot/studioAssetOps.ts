@@ -40,6 +40,13 @@ export async function moveStudioAssets(moves: readonly AssetMove[], verb = "Move
   const project = currentProject.peek();
   moves = moves.filter(([from, to]) => from !== to);
   if (!project || moves.length === 0) return false;
+  // Two items bound for one path (`a/x.ogg` and `b/x.ogg` dropped into one folder): the second would replace the first
+  // on disk (a rename overwrites), so nothing moves.
+  const clash = moves.find(([, to], i) => moves.findIndex(([, other]) => other === to) !== i);
+  if (clash) {
+    status.value = { kind: "info", text: `Can't move: two items would be ${clash[1]}.` };
+    return false;
+  }
   if (!(await editorHolds(project))) return moveAssets(moves, verb);
   return moveLeavingEditor(project, moves, verb);
 }

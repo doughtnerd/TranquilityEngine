@@ -36,7 +36,7 @@ export function StudioConnectDialog() {
   const link = studioLink.value;
   if (!link || !connectOpen.value) return null;
   return (
-    <ConnectDialog onConnect={(target) => link.connect(target)} onClose={() => (connectOpen.value = false)}>
+    <ConnectDialog onConnect={(target, signal) => link.connect(target, { signal })} onClose={() => (connectOpen.value = false)}>
       {/* ADR 0408: with no project open, recordings from the build go to the takes folder (a project keeps its own). */}
       {(!currentProject.value || isTakesFolder(currentProject.value)) && <RecordingsFolderField />}
       <BuildAudioOption />

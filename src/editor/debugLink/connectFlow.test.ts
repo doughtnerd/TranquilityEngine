@@ -13,7 +13,7 @@ import { FakeNet, fakePeers, flushPeers } from "../../engine/debugLink/fakePeers
 import { RendezvousServer } from "../../engine/debugLink/rendezvous/server";
 import { ROOM_EXPIRY_MS } from "../../engine/debugLink/rendezvous/protocol";
 import { RoomJoinTransport } from "../../engine/debugLink/rooms";
-import { NO_ROOM_MESSAGE, connectToBuild, type ConnectFailure, type ConnectHost, type ConnectTarget } from "./connectFlow";
+import { CANCELLED_MESSAGE, NO_ROOM_MESSAGE, connectToBuild, type ConnectFailure, type ConnectHost, type ConnectTarget } from "./connectFlow";
 
 const undo: (() => void)[] = [];
 afterEach(() => {
@@ -209,6 +209,22 @@ describe("connectToBuild", () => {
     expect(waits).toEqual([4000]);
     expect(timeouts).toEqual([]);
     expect(peers).toHaveLength(0);
+  });
+
+  it("an abort (the dialog closed) cancels the attempt in flight: nothing pairs later and no other candidate is tried", async () => {
+    const { build, peers, tried, host } = await setup();
+    const controller = new AbortController();
+    const real = host({ interfaces: () => BUILD_LAN, reaches: [BUILD_URL] });
+    // The person closes the dialog while the first candidate is still connecting.
+    const failure = await failureOf(connectToBuild(codeFor(build), { ...real, waitFor: async (done) => (controller.abort(), done()) }, controller.signal));
+    expect(failure).toEqual({ kind: "cancelled", message: CANCELLED_MESSAGE });
+    expect(tried).toEqual([BUILD_URL]);
+    await real.waitFor(() => false, 1000); // the build and the tool keep running: the cancelled attempt never pairs
+    expect(peers).toHaveLength(0);
+    expect(build.tools).toEqual([]);
+    // An already aborted signal tries nothing.
+    expect((await failureOf(connectToBuild(codeFor(build), real, controller.signal))).kind).toBe("cancelled");
+    expect(tried).toEqual([BUILD_URL]);
   });
 });
 
