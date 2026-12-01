@@ -225,6 +225,14 @@ class WebSocketConnection implements TransportConnection {
     return this.lane?.state === "open" && this.rtc ? this.rtc.maxDatagramBytes - SEQUENCE_BYTES : undefined;
   }
 
+  /** The socket's send buffer, plus frames sent while connecting (ADR 0661). Reliable data never takes the lane. */
+  get bufferedBytes(): number {
+    if (this.state === "closed") return 0;
+    let pending = 0;
+    for (const frame of this.pending) pending += frame.byteLength;
+    return pending + (this.socket.bufferedAmount ?? 0);
+  }
+
   send(channel: Channel, data: Uint8Array): void {
     if (this.state === "closed") throw new Error(`Can't send on closed connection ${this.id} (${this.remote}).`);
     const sequenced = channel === "unreliable" && this.negotiated;

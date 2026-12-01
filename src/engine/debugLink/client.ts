@@ -441,7 +441,7 @@ export class ToolConnector {
     try {
       connection = this.transport.connect(address);
     } catch (err) {
-      const failed = new Attempt(address, { id: -1, remote: address, state: "closed", send() {}, close() {} }, token, () => {});
+      const failed = new Attempt(address, { id: -1, remote: address, state: "closed", bufferedBytes: 0, send() {}, close() {} }, token, () => {});
       failed.state = "failed";
       failed.reason = `Couldn't connect to ${address} (${(err as Error)?.message ?? err}).`;
       return failed;

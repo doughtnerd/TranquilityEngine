@@ -10,6 +10,8 @@ import { saveOpenScene } from "./project";
 import { editorSettings, useProjectAssets, type EditorProject } from "./projects";
 import { createSceneTabs } from "./sceneTabs";
 import { editProjectFiles, type ProjectFileEdit } from "./projectFileEdits";
+import { historyLocation } from "./preferences";
+import { editorPlatform } from "./projectPlace";
 import { openScene, sceneCamera } from "./state";
 import { closeTestProject, openTestProject } from "./testing";
 
@@ -28,13 +30,15 @@ afterEach(() => {
   sceneCamera.value = null;
 });
 
-async function setup() {
+async function setup(withHistory = false) {
   const { project } = await openTestProject(FILES);
   useProjectAssets(project);
   Input.reset();
   const engine = await Engine.create({ headless: true, kind: "editor", project: editorSettings(project) });
   sceneCamera.value = OrbitCamera.create(GameObject.create("SceneCamera", { parent: engine.world.root }));
-  const tabs = createSceneTabs({ world: () => engine.world, confirm: async () => ({ ok: true }) });
+  // With history: kept as the session keeps it (the editor's platform: the project's own folder here).
+  const history = withHistory ? { project: () => project, location: historyLocation, platform: editorPlatform } : undefined;
+  const tabs = createSceneTabs({ world: () => engine.world, confirm: async () => ({ ok: true }), history });
   return { project, engine, tabs };
 }
 
@@ -76,6 +80,37 @@ describe("Apply into a prefab open in a tab", () => {
       // Undoing it in the tab is an unsaved change: saving would take the applied name back out of the file.
       expect(prefab.stack.undo()).toBe(true);
       expect(prefab.stack.dirty).toBe(true);
+    } finally {
+      await tabs.closeAll();
+      engine.dispose();
+    }
+  });
+});
+
+describe("a project file edit of a closed scene (ADR 0661)", () => {
+  it("keeps the scene's saved history: the next open adopts it, with the edit as its last step", async () => {
+    const { project, engine, tabs } = await setup(true);
+    const A = "scenes/a.scene.json";
+    try {
+      await tabs.open(A);
+      openScene.value!.stack.execute(new SetField("i", "engine.Transform", "position", [0, 2, 0]));
+      await saveOpenScene();
+      await tabs.closeAll();
+      await tabs.settled();
+      const rename: ProjectFileEdit = {
+        mentioned: (text) => text.includes('"A"'),
+        scene: (f) => (JSON.stringify(f).includes('"name":"A"') ? (JSON.parse(JSON.stringify(f).replace('"name":"A"', '"name":"B"')) as SceneFile) : null),
+        settings: () => null,
+        json: () => null,
+      };
+      expect(await editProjectFiles(project, rename, "Rename A")).toContain(A);
+      await tabs.open(A);
+      const scene = openScene.value!;
+      expect(scene.stack.dirty).toBe(false);
+      expect(scene.stack.undoLabel).toBe("Rename A");
+      expect(scene.stack.undo()).toBe(true);
+      expect(JSON.stringify(scene.doc.toJSON())).toContain('"name":"A"');
+      expect(scene.stack.undoLabel).not.toBeNull(); // the position edit before it is still there
     } finally {
       await tabs.closeAll();
       engine.dispose();

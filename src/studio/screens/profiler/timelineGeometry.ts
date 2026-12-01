@@ -1,9 +1,11 @@
 // The Profiler timeline's drawing maths (ADR 0348): a line track's SVG path in a fixed box (`BOX_W` x `BOX_H`, stretched
-// to the track by the view), reduced to at most one min/max pair per bucket through the editor profiler's
-// `downsampleMinMax`, so a ten-minute capture costs as much to draw as a ten-second one; a step path for a parameter
+// to the track by the view) over a span of the capture (the whole of it, or the zoomed view, ADR 0661), reduced to at
+// most one min/max pair per bucket through the editor profiler's `downsampleMinMax`, so a ten-minute capture costs as
+// much to draw as a ten-second one; a step path for a parameter
 // (held until its next change); and where a time sits as a share of the capture. Pure.
 import { downsampleMinMax } from "../../../plugins/audio/editor/mix/timelineModel";
 import { clock } from "../../../engine/core/timeText";
+import { firstAtOrAfter } from "../../../engine/core/sortedSearch";
 
 export const BOX_W = 1000;
 export const BOX_H = 100;
@@ -24,55 +26,89 @@ export const pct = (t: number, duration: number): number => (duration > 0 ? clam
 /** The y of `v` on a scale from `min` (bottom) to `max` (top), in the box. */
 export const yOf = (v: number, min: number, max: number): number => BOX_H - clamp01((v - min) / (max - min || 1)) * BOX_H;
 
-/** The line's path over the whole capture (`duration` seconds) on the scale [min, max]; "" with no samples. */
-export function linePath(line: LineInput, duration: number, min: number, max: number, buckets = LINE_BUCKETS): string {
-  if (!(duration > 0) || line.times.length === 0) return "";
-  // The window is half-open, so it ends a hair past the capture: the sample at its very end is drawn too.
-  const b = downsampleMinMax(line.times, line.values, { start: 0, end: duration * (1 + 1e-9) + 1e-9, followLive: false }, buckets);
+/** The seconds a path is drawn over: the whole capture (`0..duration`) or a zoomed view of it (ADR 0661). */
+export interface PathSpan {
+  readonly start: number;
+  readonly end: number;
+}
+
+/** The whole capture as a span. */
+export const wholeCapture = (duration: number): PathSpan => ({ start: 0, end: duration });
+
+/** The x of time `t` in the box for `span` (outside 0..BOX_W for a time outside the span). */
+const xOf = (t: number, span: PathSpan): number => ((t - span.start) / (span.end - span.start)) * BOX_W;
+
+/** One past the last sample a path over `span` draws: its window is half-open, so it ends a hair past the span. */
+const pastEnd = (line: LineInput, span: PathSpan): number => firstAtOrAfter(line.times, span.end * (1 + 1e-9) + 1e-9);
+
+/**
+ * The line's path over `span` (the whole capture, or the zoomed view: reduced again for it, so a view far into a long
+ * capture shows its own detail, not one bucket of the whole stretched across it) on the scale [min, max]; "" with no
+ * samples. The last sample before the span and the first after it are joined on past the box's edges, so a line runs
+ * on across a view that falls between two of its samples.
+ */
+export function linePath(line: LineInput, span: PathSpan, min: number, max: number, buckets = LINE_BUCKETS): string {
+  const n = line.times.length;
+  if (!(span.end > span.start) || n === 0) return "";
+  const end = span.end * (1 + 1e-9) + 1e-9;
+  const b = downsampleMinMax(line.times, line.values, { start: span.start, end, followLive: false }, buckets);
   const parts: string[] = [];
-  let pen = false;
+  const point = (i: number) => `${fmt(xOf(line.times[i]!, span))} ${fmt(yOf(line.values[i]!, min, max))}`;
+  const before = firstAtOrAfter(line.times, span.start) - 1;
+  if (before >= 0) parts.push(`M${point(before)}`);
   for (let i = 0; i < buckets; i++) {
     if (!b.filled[i]) continue; // a bucket with no sample: the line runs on to the next one
     const x = fmt(((i + 0.5) / buckets) * BOX_W);
     const lo = yOf(b.min[i]!, min, max);
     const hi = yOf(b.max[i]!, min, max);
-    parts.push(`${pen ? "L" : "M"}${x} ${fmt(hi)}`);
+    parts.push(`${parts.length > 0 ? "L" : "M"}${x} ${fmt(hi)}`);
     if (lo !== hi) parts.push(`L${x} ${fmt(lo)}`);
-    pen = true;
   }
-  return parts.join(" ");
+  const after = pastEnd(line, span);
+  if (after < n && parts.length > 0) parts.push(`L${point(after)}`);
+  return parts.length > 1 ? parts.join(" ") : parts.length === 1 && before < 0 ? parts[0]! : "";
 }
 
 /**
- * A held value's path: flat from each change to the next, and to the capture's end after the last. Past two changes a
- * bucket on average (a parameter set every frame of a long capture: hundreds of thousands), each bucket with changes is
- * drawn as one upright stroke over the values it held, ending at its last, so the path stays as small as a line's.
+ * A held value's path over `span` (the whole capture or the zoomed view, ADR 0661): flat from each change to the next,
+ * and to the span's end after the last; a view starting after a change starts on the value in force there. Past two
+ * changes a bucket on average within the span (a parameter set every frame of a long capture: hundreds of thousands),
+ * each bucket with changes is drawn as one upright stroke over the values it held, ending at its last, so the path
+ * stays as small as a line's.
  */
-export function stepPath(line: LineInput, duration: number, min: number, max: number, buckets = LINE_BUCKETS): string {
-  const n = line.times.length;
-  if (!(duration > 0) || n === 0) return "";
-  if (n > 2 * buckets) return bucketedStepPath(line, duration, min, max, buckets);
+export function stepPath(line: LineInput, span: PathSpan, min: number, max: number, buckets = LINE_BUCKETS): string {
+  if (!(span.end > span.start) || line.times.length === 0) return "";
+  // The changes inside the span, after the value in force at its start (when a change came before it).
+  const from = firstAtOrAfter(line.times, span.start);
+  const to = pastEnd(line, span);
+  const held = from > 0 ? line.values[from - 1]! : null;
+  if (held === null && from >= to) return "";
+  if (to - from > 2 * buckets) return bucketedStepPath(line, from, to, held, span, min, max, buckets);
+  const xAt = (t: number) => fmt(clamp01(xOf(t, span) / BOX_W) * BOX_W);
   const parts: string[] = [];
-  for (let i = 0; i < n; i++) {
-    const x0 = fmt(clamp01(line.times[i]! / duration) * BOX_W);
-    const x1 = fmt(i + 1 < n ? clamp01(line.times[i + 1]! / duration) * BOX_W : BOX_W);
+  if (held !== null) {
+    const y = fmt(yOf(held, min, max));
+    parts.push(`M0 ${y}`, `L${from < to ? xAt(line.times[from]!) : BOX_W} ${y}`);
+  }
+  for (let i = from; i < to; i++) {
     const y = fmt(yOf(line.values[i]!, min, max));
-    parts.push(`${i === 0 ? "M" : "L"}${x0} ${y}`, `L${x1} ${y}`);
+    parts.push(`${parts.length === 0 ? "M" : "L"}${xAt(line.times[i]!)} ${y}`, `L${i + 1 < to ? xAt(line.times[i + 1]!) : BOX_W} ${y}`);
   }
   return parts.join(" ");
 }
 
-function bucketedStepPath(line: LineInput, duration: number, min: number, max: number, buckets: number): string {
-  const n = line.times.length;
+function bucketedStepPath(line: LineInput, from: number, to: number, held: number | null, span: PathSpan, min: number, max: number, buckets: number): string {
+  const bucketOf = (t: number) => Math.min(buckets - 1, Math.floor(clamp01(xOf(t, span) / BOX_W) * buckets));
   const parts: string[] = [];
-  let i = 0;
-  let last = NaN;
-  while (i < n) {
-    const b = Math.min(buckets - 1, Math.floor(clamp01(line.times[i]! / duration) * buckets));
+  if (held !== null) parts.push(`M0 ${fmt(yOf(held, min, max))}`);
+  let i = from;
+  let last = held ?? NaN;
+  while (i < to) {
+    const b = bucketOf(line.times[i]!);
     const x = fmt((b / buckets) * BOX_W);
     let lo = line.values[i]!, hi = lo, end = lo;
     const first = lo;
-    for (i++; i < n && Math.min(buckets - 1, Math.floor(clamp01(line.times[i]! / duration) * buckets)) === b; i++) {
+    for (i++; i < to && bucketOf(line.times[i]!) === b; i++) {
       const v = line.values[i]!;
       if (v < lo) lo = v;
       if (v > hi) hi = v;

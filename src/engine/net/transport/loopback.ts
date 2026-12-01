@@ -82,6 +82,11 @@ class LoopbackConnection implements TransportConnection {
     return this.ownConditions ?? this.transport.conditions;
   }
 
+  /** A loopback send is queued for delivery at once: nothing ever waits to be sent (ADR 0661). */
+  get bufferedBytes(): number {
+    return 0;
+  }
+
   /** Override the transport's conditions for this end's sends. `undefined` goes back to the transport's. */
   setConditions(conditions: LinkConditions | undefined): void {
     this.ownConditions = conditions && { ...this.transport.conditions, ...conditions };

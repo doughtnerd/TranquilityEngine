@@ -7,7 +7,7 @@ import "../net/transport/loopback";
 import { DebugLinkListener, type DebugLinkPeer } from "./client";
 import type { LinkRecord } from "./records";
 import { DEBUG_LINK_VERSION, EnvelopeKind, decodeEnvelope, encodeEnvelope, jsonPayload, readJsonPayload } from "./protocol";
-import { DebugLinkSession, RELIABLE_SAMPLES_PER_FRAME } from "./session";
+import { DebugLinkSession, LINK_SEND_HIGH_WATER_BYTES, RELIABLE_SAMPLES_PER_FRAME } from "./session";
 import type { DebugTopic } from "./topics";
 
 let address = 0;
@@ -47,7 +47,8 @@ function testTopic(log: string[], rate = 10): DebugTopic & { samples: number } {
   return topic;
 }
 
-async function link(topic: DebugTopic, buildConditions: { loss?: number } = {}) {
+/** `buffered` stands in for the bytes the build's connection has waiting to send (a real socket's `bufferedAmount`). */
+async function link(topic: DebugTopic, buildConditions: { loss?: number } = {}, buffered?: () => number) {
   let t = 0;
   const now = () => t;
   const tool: Transport = createTransport("loopback", { now });
@@ -58,7 +59,9 @@ async function link(topic: DebugTopic, buildConditions: { loss?: number } = {}) 
   await listener.listen(at);
   const build: Transport = createTransport("loopback", { now, random: () => 0.5, ...buildConditions });
   const logged: string[] = [];
-  const session = new DebugLinkSession({ transport: build, connection: build.connect(at), hello: { name: "Game", platform: "web", topics: ["test"] }, topics: new Map([["test", topic]]), log: (l) => logged.push(l) });
+  const connection = build.connect(at);
+  if (buffered) Object.defineProperty(connection, "bufferedBytes", { get: buffered });
+  const session = new DebugLinkSession({ transport: build, connection, hello: { name: "Game", platform: "web", topics: ["test"] }, topics: new Map([["test", topic]]), log: (l) => logged.push(l) });
   open.push(listener, build);
   /** One build frame of `dt`, then the tool's poll. */
   const frame = (dt = 1 / 60) => {
@@ -236,8 +239,8 @@ describe("a topic's channel", () => {
     };
   }
 
-  async function subscribed(topic: DebugTopic, loss: number) {
-    const l = await link(topic, { loss });
+  async function subscribed(topic: DebugTopic, loss: number, buffered?: () => number) {
+    const l = await link(topic, { loss }, buffered);
     l.frame();
     l.peers[0]!.accept();
     l.frame();
@@ -260,6 +263,47 @@ describe("a topic's channel", () => {
     const sent = perFrame.flat();
     expect(sent).toEqual(Array.from({ length: 20 }, (_, i) => i));
     expect(Math.max(...perFrame.map((f) => f.length))).toBe(RELIABLE_SAMPLES_PER_FRAME);
+  });
+
+  it("holds a reliable topic back while the connection's send buffer is over the high-water mark, then goes on (ADR 0661)", async () => {
+    let buffered = 0;
+    const { frame, perFrame } = await subscribed(queueTopic(20, "reliable"), 0, () => buffered);
+    buffered = LINK_SEND_HIGH_WATER_BYTES + 1;
+    frame(); // the subscribe reaches the build: due, but held
+    frame();
+    expect(perFrame.flat()).toEqual([]);
+    buffered = LINK_SEND_HIGH_WATER_BYTES;
+    frame();
+    frame();
+    frame();
+    expect(perFrame.flat()).toEqual(Array.from({ length: 20 }, (_, i) => i));
+  });
+
+  it("stops a reliable topic's burst once the buffer passes the high-water mark mid-frame (ADR 0661)", async () => {
+    let buffered = 0;
+    let sent = 0;
+    const counting: DebugTopic = {
+      rate: 60,
+      channel: "reliable",
+      subscribe: () => ({
+        sample: (out, frame) => {
+          out.write(0x42, sent, frame, new Uint8Array([sent++]));
+          buffered += 512 * 1024; // each message waits in the socket
+        },
+        close: () => {},
+      }),
+    };
+    const { frame, perFrame } = await subscribed(counting, 0, () => buffered);
+    frame();
+    frame();
+    // 512 KiB, 1 MiB (not over), 1.5 MiB: the third crossed the mark and the burst stopped.
+    expect(perFrame.flat()).toEqual([0, 1, 2]);
+  });
+
+  it("doesn't hold an unreliable topic back for the send buffer", async () => {
+    const { frame, perFrame } = await subscribed(queueTopic(20), 0, () => LINK_SEND_HIGH_WATER_BYTES * 4);
+    for (let i = 0; i < 3; i++) frame();
+    expect(perFrame.map((f) => f.length)).toEqual([1, 1, 1]);
   });
 
   it("sends an unreliable topic's samples once a due frame, on the unreliable channel (the default)", async () => {
