@@ -79,8 +79,22 @@ describe("graph parameters (T51, ADR 0304)", () => {
     free = ok(setParameterDefault(free, "Parameter", [1, 2, 3]));
     free = ok(setParameterType(free, "Parameter", "int"));
     expect(refusalOf(setParameterDefault(free, "Parameter", 0.5))).toMatch(/whole number/);
+    // Past the i32 range the parse would put the default back to 0: refused here too.
+    expect(refusalOf(setParameterDefault(free, "Parameter", 2 ** 31))).toMatch(/whole number from -2147483648 to 2147483647/);
     free = ok(setParameterDefault(free, "Parameter", 3));
     roundTrip(free);
+  });
+
+  it("turns a compared parameter into an int only when every comparison holds a whole number in the i32 range", () => {
+    let g = ok(graphParameters.add(emptyAnimGraph()));
+    g = ok(addNode(g, "logic", "stateMachine", [0, 0])).graph;
+    g = ok(addState(g, "stateMachine", [0, 0], "A")).graph;
+    g = ok(addTransition(g, "stateMachine", "A", "A"));
+    const compare = (value: number) => ok(setTransitionCondition(g, "stateMachine", { from: "A", index: 0 }, { param: "Parameter", op: ">", value }));
+    expect(refusalOf(setParameterType(compare(0.5), "Parameter", "int"))).toMatch(/type mismatch/);
+    // 2^31 is whole but past an int: the parse would drop the condition and with it the transition (ADR 0614).
+    expect(refusalOf(setParameterType(compare(2 ** 31), "Parameter", "int"))).toMatch(/past an int's range/);
+    roundTrip(ok(setParameterType(compare(2 ** 31 - 1), "Parameter", "int")));
   });
 
   it("predicts only replicated parameters", () => {

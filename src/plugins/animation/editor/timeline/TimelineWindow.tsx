@@ -163,8 +163,8 @@ function TimelineEditor(props: { target: Exclude<TimelineTarget, { kind: "none" 
     });
     return () => cancelAnimationFrame(frame);
   }, [playing]);
-  // The preview shows the timeline at the playhead whenever either changes.
-  useEffect(() => effect(() => (s.playhead.time.value, s.document.value?.value.value, s.previewing.value, s.show())), []);
+  // The preview shows the timeline at the playhead whenever either changes, or the window binds something else.
+  useEffect(() => effect(() => (s.target.value, s.playhead.time.value, s.document.value?.value.value, s.previewing.value, s.show())), []);
 
   const apply = (result: EditResult<Timeline>, label: string) => s.apply(result, label);
   const applyItems = (result: EditResult<ItemsResult>, label: string) => {

@@ -144,4 +144,30 @@ describe("the Timeline window's session (ADR 0373)", () => {
     expect(JSON.stringify(scene.doc.toJSON())).toBe(saved);
     warn.mockRestore();
   });
+
+  it("puts the director and the scene back when the window binds something else while previewing (ADR 0633)", async () => {
+    editor.scene.selection.set(["lamp"]);
+    const t = s.target.value;
+    if (t.kind !== "director") throw new Error("not bound");
+    const light = scene.sync.nodeFor(["lamp"])!.getComponent(Light)!;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    s.setPreview(true);
+    s.seek(0.2);
+    s.show();
+    await vi.waitFor(() => {
+      engine.step(0);
+      expect(light.intensity).toBeCloseTo(0.4, 4);
+    });
+    expect(t.director.timeline).toContain(".animation-preview/");
+
+    // The selection moves to a node outside the director, then the preview stops: the director it showed on has its own
+    // timeline back and the lamp is the scene's again.
+    editor.scene.selection.set(["loose"]);
+    expect(s.target.value.kind).toBe("none");
+    s.setPreview(false);
+    expect(t.director.timeline.replace(/^asset:/, "")).toBe(FILE);
+    expect(t.director.playOnStart).toBe(true);
+    expect(light.intensity).toBe(1);
+    warn.mockRestore();
+  });
 });

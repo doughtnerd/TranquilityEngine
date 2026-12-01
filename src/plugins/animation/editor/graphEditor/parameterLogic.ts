@@ -7,7 +7,7 @@
 // The list sees each parameter as a numeric `ParameterDef` (its range unused); a parameter it adds ("Parameter",
 // "Parameter 2"…) becomes a float parameter with a valid graph name ("Parameter", "Parameter2"…).
 import {
-  GRAPH_LIMITS, GRAPH_PARAM_TYPES, defaultParamValue,
+  GRAPH_LIMITS, GRAPH_PARAM_TYPES, defaultParamValue, isGraphInt,
   type AnimGraph, type GraphNode, type GraphParamType, type GraphParamValue, type GraphParameter, type Transition,
 } from "../../../../engine/animation/animGraph";
 import type { ParameterDef } from "../../../../engine/audio/parameters";
@@ -160,24 +160,24 @@ export function setParameterType(g: AnimGraph, name: string, type: GraphParamTyp
   if (compared) {
     const numeric = (t: GraphParamType) => t === "float" || t === "int";
     if (!(numeric(p.type) && numeric(type))) return refuse(`type mismatch: ${compared} condition${compared === 1 ? " compares" : "s compare"} it as a ${p.type}`);
-    if (type === "int" && !intOnly(g, name)) return refuse("type mismatch: a condition compares it with a fraction; an int compares whole numbers");
+    if (type === "int" && !intOnly(g, name)) return refuse("type mismatch: a condition compares it with a fraction or a number past an int's range; an int compares whole numbers from -2147483648 to 2147483647");
   }
   return accept(mapParam(g, name, (q) => ({ ...q, type, default: defaultParamValue(type) })));
 }
 
-/** Whether every comparison of `name` uses a whole number. */
+/** Whether every comparison of `name` uses a whole number an int holds (`isGraphInt`). */
 function intOnly(g: AnimGraph, name: string): boolean {
   const walk = (c: unknown): boolean => {
     if (!c || typeof c !== "object") return true;
     const o = c as Record<string, unknown>;
     if (Array.isArray(o.all)) return o.all.every(walk);
     if (Array.isArray(o.any)) return o.any.every(walk);
-    return o.param !== name || Number.isInteger(o.value);
+    return o.param !== name || isGraphInt(o.value);
   };
   return conditions(g).every(walk);
 }
 
-/** Parameter `name`'s default, typed by the parameter (a whole number for int, true/false for bool, n numbers for vectors, a node path or null for node). */
+/** Parameter `name`'s default, typed by the parameter (a whole number in the i32 range for int, true/false for bool, n numbers for vectors, a node path or null for node). */
 export function setParameterDefault(g: AnimGraph, name: string, value: GraphParamValue): EditResult<AnimGraph> {
   const p = parameterOf(g, name);
   if (!p) return refuse(`there's no parameter named "${name}"`);
@@ -185,13 +185,15 @@ export function setParameterDefault(g: AnimGraph, name: string, value: GraphPara
   const len = p.type === "vec2" ? 2 : p.type === "vec3" ? 3 : p.type === "quat" ? 4 : 0;
   const ok =
     p.type === "float" ? n(value)
-    : p.type === "int" ? n(value) && Number.isInteger(value)
+    : p.type === "int" ? isGraphInt(value)
     : p.type === "bool" ? typeof value === "boolean"
     : p.type === "node" ? value === null || typeof value === "string"
     : Array.isArray(value) && value.length === len && value.every(n);
-  if (!ok) return refuse(`type mismatch: ${name} is ${p.type === "int" ? "an int (a whole number)" : `a ${p.type}`}`);
-  if (deepEqual(p.default, value)) return accept(g);
-  return accept(mapParam(g, name, (q) => ({ ...q, default: value })));
+  if (!ok) return refuse(`type mismatch: ${name} is ${p.type === "int" ? "an int (a whole number from -2147483648 to 2147483647)" : `a ${p.type}`}`);
+  // The parse reads an empty node path as none.
+  const v = p.type === "node" && value === "" ? null : value;
+  if (deepEqual(p.default, v)) return accept(g);
+  return accept(mapParam(g, name, (q) => ({ ...q, default: v })));
 }
 
 /** A parameter flag: replicated to clients, predicted, or computed (filled by `anim.compute`). */

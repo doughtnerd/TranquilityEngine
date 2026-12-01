@@ -50,6 +50,12 @@ describe("condition rows (T51)", () => {
     rows = ok(setRowSubject(graph, rows, 0, { kind: "param", name: "weapon" }));
     expect(rows.rows[0]).toEqual({ param: "weapon", op: ">", value: 0 });
     expect(refusalOf(setRowValue(graph, rows, 0, 1.5))).toBe("type mismatch: weapon is an int parameter; compare a whole number");
+    // An int holds an i32: a whole number past it is refused, as the parse would drop the condition (and its transition).
+    expect(refusalOf(setRowValue(graph, rows, 0, 2 ** 31))).toBe("weapon is an int parameter; compare a whole number from -2147483648 to 2147483647");
+    expect(ok(setRowValue(graph, rows, 0, 2 ** 31 - 1)).rows[0]).toEqual({ param: "weapon", op: ">", value: 2 ** 31 - 1 });
+    // A float row past the range moved onto the int keeps the nearest value the int holds.
+    const big = ok(setRowValue(graph, ok(setRowSubject(graph, rows, 0, { kind: "param", name: "speed" })), 0, 1e12));
+    expect(ok(setRowSubject(graph, big, 0, { kind: "param", name: "weapon" })).rows[0]).toEqual({ param: "weapon", op: ">", value: 2 ** 31 - 1 });
     rows = ok(setRowValue(graph, rows, 0, 2));
     rows = ok(setRowOp(graph, rows, 0, "<="));
     expect(refusalOf(setRowSubject(graph, rows, 0, { kind: "param", name: "aim" }))).toMatch(/a vec2 parameter isn't comparable/);
