@@ -20,6 +20,25 @@ type Terms = Map<string, number>;
 const VALUE = new RegExp(`^(${NUMBER})(%|[a-zA-Z]+)?`);
 
 const UNITS: ReadonlySet<string> = new Set(["", "px", "%", "deg", "rad", "grad", "turn", "s", "ms"]);
+
+/** Angle and time units as multiples of their family's base (`deg`, `s`), so `1s + 500ms` and `min(90deg, 0.5turn)` work out. */
+const IN_BASE: ReadonlyMap<string, readonly [base: string, factor: number]> = new Map([
+  ["deg", ["deg", 1]],
+  ["rad", ["deg", 180 / Math.PI]],
+  ["grad", ["deg", 0.9]],
+  ["turn", ["deg", 360]],
+  ["s", ["s", 1]],
+  ["ms", ["s", 0.001]],
+]);
+
+/** Values of one angle or time family but different units, written in the family's base unit (others unchanged). */
+function inOneUnit(values: Terms[]): Terms[] {
+  const units = new Set(values.flatMap((t) => [...t.keys()]));
+  if (units.size < 2) return values;
+  const bases = new Set([...units].map((u) => IN_BASE.get(u)?.[0]));
+  if (bases.size !== 1 || bases.has(undefined)) return values;
+  return values.map((t) => new Map([...t].map(([u, v]) => [IN_BASE.get(u)![0], v * IN_BASE.get(u)![1]])));
+}
 const FUNCTION = /(?<![\w-])(calc|min|max|clamp)\(/i;
 
 /** True when a value has a math function to work out. */
@@ -167,9 +186,10 @@ function readFunction(r: Reader): Terms {
     return args[0];
   }
   if (name === "clamp" && args.length !== 3) throw new Error("clamp() takes a minimum, a value and a maximum");
-  const unit = singleUnit(args[0], name);
-  for (const a of args) if (singleUnit(a, name) !== unit) throw new Error(`${name}() compares values of one unit`);
-  const n = args.map((a) => a.get(unit) ?? 0);
+  const same = inOneUnit(args);
+  const unit = singleUnit(same[0], name);
+  for (const a of same) if (singleUnit(a, name) !== unit) throw new Error(`${name}() compares values of one unit`);
+  const n = same.map((a) => a.get(unit) ?? 0);
   const result = name === "min" ? Math.min(...n) : name === "max" ? Math.max(...n) : Math.max(n[0], Math.min(n[1], n[2]));
   return new Map([[unit, result]]);
 }
@@ -242,7 +262,8 @@ function scale(t: Terms, k: number): Terms {
 }
 
 /** `a + sign·b`: numbers with numbers, lengths with lengths (px and % mix), angles and times each with their own. */
-function add(a: Terms, b: Terms, sign: number): Terms {
+function add(x: Terms, y: Terms, sign: number): Terms {
+  const [a, b] = inOneUnit([x, y]);
   const kind = (t: Terms) => [...t.keys()].map((u) => (u === "px" || u === "%" ? "length" : u === "" ? "number" : u)).join();
   const ka = new Set([...a.keys()].map((u) => (u === "px" || u === "%" ? "length" : u)));
   const kb = new Set([...b.keys()].map((u) => (u === "px" || u === "%" ? "length" : u)));
@@ -255,6 +276,7 @@ function add(a: Terms, b: Terms, sign: number): Terms {
 const round = (n: number) => tidy(n, 6);
 
 function format(t: Terms): string {
+  for (const v of t.values()) if (!Number.isFinite(v)) throw new Error("the result is too large");
   const px = t.get("px");
   const pct = t.get("%");
   if (px !== undefined && pct !== undefined) {

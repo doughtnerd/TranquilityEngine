@@ -126,6 +126,21 @@ describe("input fields through a text entry in memory (ADR 0449)", () => {
     expect(field.typing).toBe(true);
   });
 
+  it("keeps a commit past maxLength within it without cutting an emoji or an accent in half (wave 32)", async () => {
+    const canvas = node("Canvas", null, UICanvas);
+    const field = node("Name", canvas.node, UIInputField, { width: 300, height: 40, value: "ab", maxLength: 3 } as Partial<UIInputField>);
+    const { p, entry } = await typing();
+    field.focused = true;
+    p.sync();
+    entry.box.commit("😀");
+    expect(field.value).toBe("ab"); // "ab\uD83D" would be a lone surrogate
+    expect(entry.box.value).toBe("ab");
+    field.maxLength = 4;
+    p.sync();
+    entry.box.commit("éx");
+    expect(field.value).toBe("abé"); // the accent stays with its letter
+  });
+
   it("moves focus to the next field on Tab, keeping the box's own focus change from happening", async () => {
     const canvas = node("Canvas", null, UICanvas);
     const a = node("A", canvas.node, UIInputField, { width: 300, height: 40 } as Partial<UIInputField>);

@@ -96,6 +96,17 @@ describe("inline layout: caret, hit-testing and selection", () => {
     expect(indexAt(laid, runs, 1.2, 15, measure)).toBe(7);
   });
 
+  it("never puts the caret inside a grapheme: a combining accent or an emoji ZWJ sequence (wave 32)", () => {
+    // Each grapheme one unit wide, as a font draws them.
+    const byGrapheme = (s: string) => [...new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)].length;
+    const accent = [run("aéb")];
+    const a = layoutInline(accent, opts(), byGrapheme);
+    expect(indexAt(a, accent, 1.8, 1, byGrapheme)).toBe(3); // after "é", not between "e" and its accent
+    const family = [run("a\u{1F468}‍\u{1F469}‍\u{1F467}b")];
+    const f = layoutInline(family, opts(), byGrapheme);
+    expect([0.4, 1.2, 1.7, 2.9].map((x) => indexAt(f, family, x, 1, byGrapheme))).toEqual([0, 1, 9, 10]);
+  });
+
   it("selects across a line break as one rectangle per line", () => {
     const rects = selectionRects(laid, runs, 1, 8, measure);
     expect(rects).toHaveLength(2);

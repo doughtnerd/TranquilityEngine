@@ -10,6 +10,10 @@ import type { ResolvedValue } from "./types";
 /** A custom property's key in a resolved map: `--name` (variables inherit, like the text properties). */
 export const isVariable = (key: string): boolean => key.startsWith("--");
 
+/** `var(` as a function (any case, as CSS function names are), not the end of another name (`myvar(`). */
+const VAR = /(?<![\w-])var\(/gi;
+const hasVar = (value: string): boolean => /(?<![\w-])var\(/i.test(value);
+
 /** A variable `substitute`'s lookup found in a cycle: the whole value is invalid, whatever its fallbacks. */
 const CYCLE = Symbol("cycle");
 
@@ -18,11 +22,12 @@ const CYCLE = Symbol("cycle");
  * value is invalid, so the fallback applies); undefined when one has neither.
  */
 function substitute(value: string, lookup: (name: string) => string | undefined | typeof CYCLE): string | undefined {
-  if (!value.includes("var(")) return value;
+  if (!hasVar(value)) return value;
   let out = "";
   let i = 0;
   while (i < value.length) {
-    const at = value.indexOf("var(", i);
+    VAR.lastIndex = i;
+    const at = VAR.exec(value)?.index ?? -1;
     if (at < 0) {
       out += value.slice(i);
       break;
@@ -55,7 +60,7 @@ function substitute(value: string, lookup: (name: string) => string | undefined 
  * can't be substituted) and has no fallback.
  */
 export function substituteVars(value: string, vars: ReadonlyMap<string, string>, depth = 0): string | undefined {
-  if (!value.includes("var(")) return value;
+  if (!hasVar(value)) return value;
   if (depth > 8) return undefined;
   return substitute(value, (name) => {
     const declared = vars.get(name);

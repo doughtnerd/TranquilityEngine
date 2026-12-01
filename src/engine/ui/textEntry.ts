@@ -13,6 +13,7 @@ import type { UIComponentType, UIInputField, UIText } from "./components";
 import { uiEventRecord } from "./events";
 import { uiInteractions } from "./interactions";
 import { applyInlineEdit } from "./text/inlineEdit";
+import { graphemes } from "../localisation/graphemes";
 import type { UITextRun } from "./uiCoreTypes";
 
 /** A key pressed in a text box, as the platform reports it. */
@@ -208,7 +209,7 @@ export class UITextEntryBridge {
     if (!c) return;
     let v = el.value;
     if (c.maxLength > 0 && v.length > c.maxLength) {
-      v = v.slice(0, c.maxLength);
+      v = withinLength(v, c.maxLength);
       el.value = v;
     }
     if (v === c.value) return;
@@ -330,4 +331,18 @@ export class UITextEntryBridge {
       }
     }
   }
+}
+
+/**
+ * The longest start of `text` at most `maxLength` UTF-16 code units long (what HTML's `maxlength` counts, so the browser's
+ * own limit and this one agree) that ends between graphemes: an emoji, a surrogate pair or a letter with its combining
+ * marks is kept whole or dropped whole, never cut into a lone surrogate or a bare accent.
+ */
+function withinLength(text: string, maxLength: number): string {
+  let n = 0;
+  for (const g of graphemes(text)) {
+    if (n + g.length > maxLength) break;
+    n += g.length;
+  }
+  return text.slice(0, n);
 }

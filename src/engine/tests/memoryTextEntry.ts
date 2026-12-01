@@ -67,6 +67,14 @@ export class MemoryTextBox implements UITextBox {
     this.replace(s, e, t);
   }
 
+  /**
+   * An IME commits `text` at the caret, past `maxLength` (browsers don't all hold a composition to `maxlength`; the core
+   * keeps the field within it).
+   */
+  commit(text: string): void {
+    this.replace(this.selectionStart, this.selectionEnd, text);
+  }
+
   /** The player presses `key` (the DOM's `KeyboardEvent.key`): the core hears it, then its default edits the box unless prevented. */
   press(key: string, options: { shift?: boolean; composing?: boolean } = {}): void {
     let prevented = false;
