@@ -337,6 +337,20 @@ export function requestSceneDepth(scene: Scene, consumer: object): () => void {
   return frames.get(scene)?.requestSceneDepth(consumer) ?? (() => {});
 }
 
+/** Meshes the scene depth leaves out though their materials write depth (ADR 0657). */
+const outOfSceneDepth = new WeakSet<AbstractMesh>();
+
+/**
+ * @internal ADR 0657: keep `mesh` out of the scene depth (`out` true) or put it back. For a surface that reads the
+ * depth behind itself while it draws (water's contact foam): in the depth it would only find itself. Materials that
+ * don't write depth are left out already. Effects that read the depth (ambient occlusion, depth of field, decals, soft
+ * particles) then see what is behind the mesh, as they do for transparent meshes that don't write depth.
+ */
+export function keepOutOfSceneDepth(mesh: AbstractMesh, out: boolean): void {
+  if (out) outOfSceneDepth.add(mesh);
+  else outOfSceneDepth.delete(mesh);
+}
+
 /**
  * @internal ADR 0109: the depth `camera` drew this frame (see `SceneDepth`), or null when nobody asked
  * for it, the graph is rebuilding, or the camera isn't drawn. Call it each frame, while drawing (an
@@ -680,6 +694,11 @@ export class BabylonFrame {
         { type: Constants.PREPASS_DEPTH_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_R },
       ];
       if (plan.geometry.normals) geometry.textureDescriptions.push({ type: Constants.PREPASS_NORMAL_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
+      // ADR 0657: meshes kept out of the scene depth are skipped as Babylon skips materials that don't write depth
+      // (ready while pre-warming, so they don't hold the pass back).
+      const renderer = geometry.objectRenderer;
+      const ready = renderer.customIsReadyFunction;
+      renderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (outOfSceneDepth.has(mesh) ? !!preWarm : ready ? ready(mesh, refreshRate, preWarm) : mesh.isReady(!!preWarm || refreshRate === 0));
       graph.addTask(geometry);
     }
 
