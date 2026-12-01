@@ -8,7 +8,7 @@
  */
 import { GameObject, type InstantiateOptions } from "./GameObject";
 import { Transform } from "./Transform";
-import { Component, type FrameHook, type MessageHook, type MessageArgs, type NamedMessage, type PendingWait } from "./Component";
+import { Component, GameBehavior, type FrameHook, type MessageHook, type MessageArgs, type NamedMessage, type PendingWait } from "./Component";
 import type { BufferDef, DataComponentDef, DataStore } from "./data";
 import { Mat4 } from "./math";
 import { QueryRows, type Rows } from "./rows";
@@ -18,13 +18,17 @@ import { resolveSettings, type ProjectSettings, type ProjectSettingsInput } from
 import type { NetworkTime } from "./networkTime";
 import type { WorldTag } from "./worlds";
 import type { WorldOwner } from "./worldOwner";
-import { _disposeWorldServices, _interpolateWorldServices, _onComponentAttached, _setWorldServiceLookup, _worldServiceOf } from "./worldServices";
+import { _disposeWorldServices, _interpolateWorldServices, _notifyWorldServices, _onComponentAttached, _setWorldServiceLookup, _worldServiceOf } from "./worldServices";
+import { WorldLifecycle, _worldLifecycleObservers, type WorldChange } from "./worldLifecycle";
 import { BehaviourLifecycle } from "./behaviourLifecycle";
 import { ComponentIndex } from "./componentIndex";
 import { ScriptSwap } from "./scriptSwap";
 import { WorldData } from "./worldData";
 
 export type WorldKind = "runtime" | "editor" | "server";
+
+/** Idle-frame observer errors already logged (ADR 0615, 0582: once per World and message). */
+const loggedIdleErrors = new Set<string>();
 
 /** Reads a prefab into a World (set by `scene/SceneLoader.ts`, which the core can't import; ADR 0503). */
 let prefabLoader: ((world: World, path: string, options: InstantiateOptions) => GameObject) | null = null;
@@ -160,8 +164,23 @@ export class World {
   _takesInput = true;
   /** @internal Real time not yet consumed by fixed steps (ADR 0011, 0032): each World has its own. */
   _accumulator = 0;
-  /** @internal A paused World skips its frames (`WorldHandle.pause`). */
-  _paused = false;
+  /**
+   * @internal ADR 0615: what the World does (held, activating, playing, paused, unloading, destroyed), its loads and
+   * their readiness. Only a playing World steps; the Engine gives the others an idle frame (`_idleFrame`).
+   */
+  readonly _lifecycle: WorldLifecycle;
+  /** @internal ADR 0615: the handle's `onChange` listeners, told after the observers and World services. */
+  readonly _lifecycleListeners = new Set<(change: WorldChange) => void>();
+  /**
+   * @internal The editor's debugger freeze (ADR 0615, the game view's per-World Pause): the Engine skips the World
+   * entirely, without changing its state or calling its scripts. A debugger mustn't change what it observes.
+   */
+  _frozen = false;
+  /**
+   * @internal ADR 0616/0615: the World's surface is hidden (a match World loading behind the menu, `Engine._prepareView`).
+   * It's drawn, but nobody sees it, so it isn't heard either. Set by the view allocator.
+   */
+  _surfaceHidden = false;
   /** @internal The surface this World draws to; none: it runs without drawing. */ render: WorldSurface | null = null;
   /**
    * @internal ADR 0341: the World plays sound with no view (an Engine created with `audioOnly`, the Audio Studio's
@@ -255,6 +274,19 @@ export class World {
       realtimeSinceStartup: 0,
     };
     this.scheduler = new Scheduler(this);
+    const world = this;
+    this._lifecycle = new WorldLifecycle({
+      get name() {
+        return world.name;
+      },
+      isServer: this.worldTags.includes("server"),
+      atFrameEnd: (op) => this.atFrameEnd(op),
+      broadcast: (hook) => World._runIn(this, () => this.lifecycle.broadcast(this._componentsOfType(GameBehavior), hook)),
+      enteringPlaying: () => {
+        this._accumulator = 0;
+      },
+      changed: (change) => this.lifecycleChanged(change),
+    });
     this.grow(256);
     const root = this.allocate(kind === "runtime" ? "Runtime" : kind === "editor" ? "Editor" : "Server", false);
     this.inWorld[root] = 1;
@@ -622,7 +654,8 @@ export class World {
    */
   advanceClock(dt: number): void {
     const time = this.time;
-    time.realtimeSinceStartup += dt;
+    // ADR 0615: real time is the Engine's, the same in every World, paused or not; a World without one counts its own.
+    time.realtimeSinceStartup = this._owner?._realtime ?? time.realtimeSinceStartup + dt;
     time.unscaledDeltaTime = Math.min(Math.max(dt, 0), this.settings.time.maxFrameTime);
     time.deltaTime = time.unscaledDeltaTime * time.timeScale;
     time.time += time.deltaTime;
@@ -640,6 +673,79 @@ export class World {
       surface.sync(this);
       surface.render(this);
     });
+  }
+
+  /**
+   * @internal ADR 0615: an Engine frame for a World that doesn't step (held, activating, paused). Observers pump its
+   * network; an activating World runs a slice of its deferred `start()` calls within its budget; a held or activating
+   * World with a surface is drawn without stepping (readiness frames). Game time stays frozen.
+   */
+  _idleFrame(dt: number, surface: WorldSurface | null): void {
+    const life = this._lifecycle;
+    if (this._owner?._realtime !== undefined) this.time.realtimeSinceStartup = this._owner._realtime;
+    this.time.deltaTime = this.time.unscaledDeltaTime = 0;
+    World._runIn(this, () => {
+      for (const o of _worldLifecycleObservers()) {
+        try {
+          o.idleFrame?.(this, dt);
+        } catch (err) {
+          // Contained like an engine system that throws (ADR 0582): logged once per message, the other Worlds still step.
+          const key = `${this.name}|${(err as Error)?.message ?? String(err)}`;
+          if (!loggedIdleErrors.has(key)) {
+            loggedIdleErrors.add(key);
+            console.error(`[myco] World "${this.name}": a lifecycle observer's idle frame threw:`, err);
+          }
+        }
+      }
+      const activating = life.state === "activating";
+      const startsDone = activating ? this.lifecycle.runPendingStarts(performance.now() + life.activationBudgetMs) : false;
+      if (activating || life.state === "held") {
+        this.propagateTransforms();
+        this.runAfterPropagation();
+        if (surface) {
+          surface.sync(this);
+          surface.render(this);
+        }
+      }
+      this._flushDestroyed();
+      if (startsDone && !this.activationChecking) {
+        const check = life.activationReadiness;
+        if (!check) life.activated();
+        else {
+          this.activationChecking = true;
+          check().then(
+            () => life.activated(),
+            (err: unknown) => {
+              console.error(`[myco] World "${this.name}": the readiness check after activation failed; it plays anyway.`, err);
+              life.activated();
+            },
+          ).finally(() => (this.activationChecking = false));
+        }
+      }
+    });
+  }
+
+  /** An activation's readiness check (after its starts) is running. */
+  private activationChecking = false;
+
+  /** ADR 0615: observers first, then World services, then the handle's listeners. */
+  private lifecycleChanged(change: WorldChange): void {
+    for (const o of _worldLifecycleObservers()) {
+      try {
+        o.onChange?.(this, change);
+      } catch (err) {
+        console.error(`[myco] A World lifecycle observer failed on World "${this.name}":`, err);
+      }
+    }
+    _notifyWorldServices(this, change);
+    for (const listener of [...this._lifecycleListeners]) {
+      try {
+        listener(change);
+      } catch (err) {
+        console.error(`[myco] A listener of World "${this.name}"'s changes threw:`, err);
+      }
+    }
+    if (change.state === "destroyed") this._lifecycleListeners.clear();
   }
 
   /** @internal True while this World's frame runs: structural changes made now wait for its end. */

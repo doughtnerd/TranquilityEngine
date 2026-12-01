@@ -55,6 +55,15 @@ export function onMatchOver(handler: ((result: MatchResult) => "restart" | "hold
   matchOver = handler;
 }
 
+/**
+ * Whether a match World waiting for its first ship may start. Without a lobby, always; a lobby's match
+ * World waits for its players' clients to be ready (lobby.ts, ADR 0616).
+ */
+let startGate: ((world: object) => boolean) | null = null;
+export function setMatchStartGate(gate: ((world: object) => boolean) | null): void {
+  startGate = gate;
+}
+
 /** How long a match lasts; the lobby's settings can change it. */
 let matchLength = MATCH_SECONDS;
 export function setMatchLength(seconds: number): void {
@@ -89,7 +98,10 @@ function startMatch(world: object): void {
   for (const c of clouds()) GameObject.destroy(c.node);
 }
 
-/** The clock: a match starts when the first ship is on the water, ends when time runs out, and (without a lobby) restarts. */
+/**
+ * The clock: a match starts when the first ship is on the water (and, in a lobby, once its players' clients are
+ * ready or have had 20 s, `setMatchStartGate`), ends when time runs out, and (without a lobby) restarts.
+ */
 defineSystem({
   name: "pirates.Match",
   phase: "fixedUpdate",
@@ -101,7 +113,7 @@ defineSystem({
     const f = flag();
     if (f && !flagHome.has(ctx.world)) flagHome.set(ctx.world, { x: f.node.transform!.position.x, z: f.node.transform!.position.z });
     if (g.phase === Phase.waiting) {
-      if (ships().length > 0) startMatch(ctx.world);
+      if (ships().length > 0 && (startGate?.(ctx.world) ?? true)) startMatch(ctx.world);
       return;
     }
     if (g.phase === Phase.playing) {

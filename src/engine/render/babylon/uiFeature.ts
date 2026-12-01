@@ -158,7 +158,7 @@ export class BabylonUIFeature<D extends Driver = Driver> implements BabylonFeatu
   /** ADR 0154: a world-space canvas's plane, for the variant report. */
   describe(drawn: object): DrawnDescription | null {
     const name = (drawn as { name?: unknown }).name;
-    return typeof name === "string" && name.startsWith(CANVAS_PREFIX) ? { what: `The world-space UI canvas "${name.slice(CANVAS_PREFIX.length)}"` } : null;
+    return typeof name === "string" && name.startsWith(CANVAS_PREFIX) ? { what: `The world-space UI canvas "${name.slice(CANVAS_PREFIX.length)}"`, warm: { worldUI: true } } : null;
   }
 
   dispose(): void {

@@ -178,6 +178,12 @@ describe("the pirates menu (a Svelte component)", () => {
     click(ui.query("#practice")!);
     await stepUntil(engine, () => Lobby.state === "match", "the practice match");
     expect(Lobby.room).toMatchObject({ name: "Practice", public: false, settings: { arena: "bay", ships: "6", length: "300" } });
+    // It loads behind the menu (ADR 0616), which plays on and shows "Loading match" with its bar.
+    expect(engine.findWorld("Menu")!.paused).toBe(false);
+    engine.step(1 / 60);
+    expect(shown(ui.query("#loading"))).toBe(true);
+    expect(shown(ui.query("#sailing-title"))).toBe(false);
+    await stepUntil(engine, () => Lobby.matchLoading === null, "the match loaded");
     expect(engine.findWorld("Menu")!.paused).toBe(true); // the match World has the screen
   });
 });

@@ -31,7 +31,7 @@ import { FALLBACK_LIVE_CAPS, type SentClass } from "../../../engine/audio/busCap
 import { BABYLON_CPU_REASON, babylonCpuDebug, babylonMixDebug } from "./mix/mixDebug";
 import { NULL_PROFILE_SINK, type ProfileSink } from "./mix/profileSink";
 import { wirePageTaps } from "./mix/profileTaps";
-import { mixer, registerDefaultBackend, resolveBackendKind, zeroCounters, type AudioBackend, type AudioBackground, type AudioCaptureSource, type AudioClipCache, type AudioDebugInfo, type AudioGenerators, type AudioLiveMix, type AudioMixCaps, type ClipSpanHold, type RecorderTap, type AudioStatus, type AudioVoice, type ListenerPose, type MusicBackend, type AudioOutputDevice, type BackendKeyframe, type PlayRequest } from "./backend";
+import { mixer, registerDefaultBackend, resolveBackendKind, zeroCounters, type AudioBackend, type AudioBackground, type AudioCaptureSource, type AudioClipCache, type AudioDebugInfo, type AudioGenerators, type AudioWorldGate, type AudioLiveMix, type AudioMixCaps, type ClipSpanHold, type RecorderTap, type AudioStatus, type AudioVoice, type ListenerPose, type MusicBackend, type AudioOutputDevice, type BackendKeyframe, type PlayRequest } from "./backend";
 import { listenerQuaternion, webAudioVector } from "./babylonMapping";
 import type { SpatialPassHost, SpatialVoiceView } from "./core/spatial";
 import type { VisibilitySource } from "./core/background";
@@ -57,6 +57,9 @@ export interface BabylonBackendOptions {
   /** The page's visibility, for `audio.background` (A3.4b). Default: `document`; null never hides. */
   visibility?: VisibilitySource | null;
 }
+
+/** ADR 0615: the World gate's shortest ramp (5 ms, the core's pause fade). */
+const GATE_RAMP_SECONDS = 0.005;
 
 /** The one warning a session gets the first time the fallback plays a generator (ADR 0360 §8). */
 const GENERATOR_RENDER_WARNING =
@@ -441,10 +444,32 @@ export class BabylonBackend implements AudioBackend, AudioClipCache, AudioLiveMi
     setParams: () => {},
   };
 
+  /** ADR 0615: the gated Worlds' keys (held, activating, paused). */
+  private readonly gatedWorlds = new Set<number>();
+
+  /**
+   * ADR 0615: the World gate. A gated World's voices ease to silence over the ramp (5 ms at least) and pause in place;
+   * those it starts meanwhile wait. The unload fade eases them out and stops them.
+   */
+  readonly worlds: AudioWorldGate = {
+    setGated: (world, gated, rampSeconds) => {
+      if (!(world > 0) || this.gatedWorlds.has(world) === gated) return;
+      if (gated) this.gatedWorlds.add(world);
+      else this.gatedWorlds.delete(world);
+      const ramp = gated && Number.isFinite(rampSeconds) && rampSeconds > GATE_RAMP_SECONDS ? rampSeconds : GATE_RAMP_SECONDS;
+      for (const v of [...this.voices]) if (v.world === world) v._gate(gated, ramp);
+    },
+    fadeOut: (world, seconds) => {
+      if (!(world > 0)) return;
+      for (const v of [...this.voices]) if (v.world === world) v.stop(seconds);
+    },
+  };
+
   /** `play`, with a music member's extras. */
   private playVoice(req: PlayRequest, music?: VoiceMusic): BabylonVoice | null {
     if (this.disposed) return null;
     const voice = new BabylonVoice(this.voiceHost, req, music);
+    if (req.world && this.gatedWorlds.has(req.world)) voice._gate(true, 0); // ADR 0615: it waits for its World's gate to lift
     this.voices.add(voice);
     this.enforceCap(req.bus, voice);
     return voice;
@@ -609,7 +634,7 @@ export class BabylonBackend implements AudioBackend, AudioClipCache, AudioLiveMi
       counters: this.spatial.writeCounters({ ...zeroCounters(), mixedVoices: n, logicalVoices: n }),
       buses: (this.mixerRef?.resolveAll() ?? []).map((b) => ({ name: b.name, gain: b.gain, effectiveGain: b.effectiveGain, peakL: 0, peakR: 0, voices: counts.get(b.name) ?? 0, maxVoices: this.cap(b.name) })),
       // Existing tests (and architecture 8 for this fallback) expect an empty list for plain voices: only event voices get rows.
-      voices: [...this.voices].filter((v) => v.event !== null).map((v) => ({ id: v.id, clip: v.row.clip, bus: v.row.bus, world: null, state: "playing" as const, priority: 0, gain: v.row.gain, pitch: v.row.pitch, audibility: 1, playheadSeconds: null, owner: null, event: v.event })),
+      voices: [...this.voices].filter((v) => v.event !== null).map((v) => ({ id: v.id, clip: v.row.clip, bus: v.row.bus, world: null, state: v.held ? ("paused" as const) : ("playing" as const), priority: 0, gain: v.row.gain, pitch: v.row.pitch, audibility: 1, playheadSeconds: null, owner: null, event: v.event })),
       // ADR 0162 §1.6 (D5): what applies here. Beds, zones, ambisonic voices and the ladder don't exist on this fallback.
       occlusion: this.occlusion.debug(),
       // G7b: `currentFrame` is the audio clock in frames (the context's time at its rate): the fallback has no STATUS, so this is

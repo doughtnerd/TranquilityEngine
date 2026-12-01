@@ -124,6 +124,7 @@ export interface GlKernelSpec {
 export class GlKernel {
   /** Shader compile or link errors (empty when it built); `run` does nothing while there are any. */
   readonly errors: string[] = [];
+  private readonly shared: SharedProgram;
   private readonly program: WebGLProgram;
   private readonly vao: WebGLVertexArrayObject;
   private readonly loc = new Map<string, WebGLUniformLocation | null>();
@@ -134,7 +135,9 @@ export class GlKernel {
     private readonly gl: WebGL2RenderingContext,
     readonly spec: GlKernelSpec,
   ) {
-    this.program = linkProgram(gl, spec.vertex ?? FULLSCREEN_VERTEX, spec.fragment, this.errors);
+    this.shared = acquireProgram(gl, spec.vertex ?? FULLSCREEN_VERTEX, spec.fragment);
+    this.program = this.shared.program;
+    this.errors.push(...this.shared.errors);
     this.vao = gl.createVertexArray()!;
     for (const name of spec.uniforms) this.loc.set(name, gl.getUniformLocation(this.program, name));
     this.binder = {
@@ -188,9 +191,86 @@ export class GlKernel {
   }
 
   dispose(): void {
-    this.gl.deleteProgram(this.program);
+    this.shared.release();
     this.gl.deleteVertexArray(this.vao);
   }
+}
+
+/** A linked program shared by everything on one context with the same shader text (`acquireProgram`). */
+export interface SharedProgram {
+  readonly program: WebGLProgram;
+  /** Compile or link errors (empty when it built). */
+  readonly errors: readonly string[];
+  /** This user is done with it: kept a while for the next user (`IDLE_PROGRAMS`), then deleted. */
+  release(): void;
+}
+
+interface CachedProgram {
+  program: WebGLProgram;
+  errors: string[];
+  users: number;
+}
+
+/**
+ * Programs nobody uses that a context keeps for the next user, oldest deleted first. Compiling and linking
+ * blocks the frame (its status is read at once), and particle runs come and go with their effects (a fog
+ * cloud, a ship's bow spray, the warm-up's run): kept, a new run of the same kernel links nothing.
+ */
+const IDLE_PROGRAMS = 32;
+
+/** Programs per context by shader text (Map order: the idle ones' least recently released first). */
+const programCache = new WeakMap<WebGL2RenderingContext, Map<string, CachedProgram>>();
+
+/**
+ * The program for vertex `vs` and fragment `fs` on `gl`, compiled and linked the first time and shared
+ * after: every user sets the uniforms it reads before each draw (uniforms are program state). Give it
+ * back with `release`.
+ */
+export function acquireProgram(gl: WebGL2RenderingContext, vs: string, fs: string): SharedProgram {
+  let byText = programCache.get(gl);
+  if (!byText) programCache.set(gl, (byText = new Map()));
+  const key = `${vs}\u0000${fs}`;
+  let c = byText.get(key);
+  if (c && !gl.isProgram(c.program)) {
+    byText.delete(key); // made before the context was lost and restored: gone with it
+    c = undefined;
+  }
+  if (!c) {
+    const errors: string[] = [];
+    const program = linkProgram(gl, vs, fs, errors);
+    // A program that didn't build isn't shared or kept: the next user tries again (a driver's failure may pass).
+    if (errors.length) {
+      let gone = false;
+      return { program, errors, release: () => void (!gone && ((gone = true), gl.deleteProgram(program))) };
+    }
+    c = { program, errors, users: 0 };
+  }
+  byText.delete(key); // re-inserted last: in use, or the most recently used idle one
+  byText.set(key, c);
+  c.users++;
+  const entry = c;
+  const cache = byText;
+  let released = false;
+  return {
+    program: entry.program,
+    errors: entry.errors,
+    release: () => {
+      if (released) return;
+      released = true;
+      if (--entry.users > 0) return;
+      cache.delete(key);
+      cache.set(key, entry);
+      let idle = 0;
+      for (const e of cache.values()) if (e.users === 0) idle++;
+      for (const [k, e] of cache) {
+        if (idle <= IDLE_PROGRAMS) break;
+        if (e.users > 0) continue;
+        gl.deleteProgram(e.program);
+        cache.delete(k);
+        idle--;
+      }
+    },
+  };
 }
 
 /**

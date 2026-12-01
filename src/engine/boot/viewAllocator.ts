@@ -29,7 +29,10 @@ export interface ViewWish {
 export interface ViewState {
   readonly renders: boolean;
   readonly mainView: boolean;
+  /** It draws to a surface of its own besides the main view: an editor tile, or a hidden prepared surface (`hiddenView`). */
   readonly extraView: boolean;
+  /** It draws to a hidden surface the size of the main view (`prepareView`, ADR 0616): drawn each frame, never shown. */
+  readonly hiddenView: boolean;
   readonly viewHanded: boolean;
   /** It receives local input (ADR 0034): it's the focused World or has the view, or its config says so. */
   readonly takesInput: boolean;
@@ -53,10 +56,14 @@ interface HandOver {
  *   had always had it; the old surface is kept hidden until it's handed back. They nest, and unwind
  *   innermost first; destroying the World given the view hands it back; destroying the World that gave
  *   it up lets the other keep it.
+ * - **Prepared views** (`prepareView`, a match World loading behind the menu, ADR 0616): a hidden
+ *   surface in the Engine's container, the size of the main view, that the World draws to each frame
+ *   while nobody sees it. A later `handView` to that World shows that surface instead of making one.
  * - **Input** goes to the World `focusInput` picked while it lives, else the main view's, except
- *   Worlds whose config sets `input`; it listens to that World's canvas.
+ *   Worlds whose config sets `input`; it listens to that World's canvas. A World with a prepared view
+ *   never takes input: its canvas is hidden.
  *
- * It sets `world.render` (the surface components release into) and `world._takesInput`.
+ * It sets `world.render` (the surface components release into), `world._takesInput` and `world._surfaceHidden`.
  */
 export class ViewAllocator {
   /** Candidates for the view and input, in creation order. */
@@ -65,6 +72,8 @@ export class ViewAllocator {
   private mainWorld: World | null = null;
   private main: RenderSurface | null = null;
   private readonly tiles = new Map<World, RenderSurface>();
+  /** Hidden surfaces of Worlds loading behind the screen (null when headless: no surfaces, still hidden). */
+  private readonly prepared = new Map<World, RenderSurface | null>();
   /** Innermost last. */
   private readonly handOvers: HandOver[] = [];
   private inputWorld: World | null = null;
@@ -95,6 +104,7 @@ export class ViewAllocator {
     this.wishes.delete(world);
     this.tiles.get(world)?.dispose();
     this.tiles.delete(world);
+    this.dropPrepared(world);
     if (world === this.inputWorld) this.inputWorld = null;
     for (const h of this.handOvers) {
       if (h.from !== world) continue;
@@ -112,9 +122,9 @@ export class ViewAllocator {
     this.assign();
   }
 
-  /** The surface `world` draws to: the main view or its tile; null if it's on no screen. */
+  /** The surface `world` draws to: the main view, its tile or its hidden prepared surface; null if it has none. */
   surfaceOf(world: World): RenderSurface | null {
-    return world === this.mainWorld ? this.main : (this.tiles.get(world) ?? null);
+    return world === this.mainWorld ? this.main : (this.tiles.get(world) ?? this.prepared.get(world) ?? null);
   }
 
   /** Whether `world` asked to render. */
@@ -126,7 +136,8 @@ export class ViewAllocator {
     return {
       renders: this.renders(world),
       mainView: world === this.mainWorld,
-      extraView: this.tiles.has(world),
+      extraView: this.tiles.has(world) || this.prepared.has(world),
+      hiddenView: this.prepared.has(world),
       viewHanded: this.handOvers.some((h) => h.from === world),
       takesInput: world._takesInput,
     };
@@ -141,6 +152,9 @@ export class ViewAllocator {
     if (world === this.mainWorld) return () => {};
     if (this.handOvers.some((h) => h.from === world)) throw new Error(`World "${world.name}" handed its view to another World; hand that one back first.`);
     this.dropTile(world); // Input moves off its canvas below, keeping what's held
+    const ready = this.prepared.get(world) ?? null;
+    this.prepared.delete(world);
+    world._surfaceHidden = false;
     const from = this.mainWorld;
     let surface: RenderSurface | null = null;
     if (from) {
@@ -152,6 +166,11 @@ export class ViewAllocator {
     const handOver: HandOver = { from, surface, to: world };
     this.handOvers.push(handOver);
     this.mainWorld = world;
+    if (ready) {
+      // The surface it loaded behind the screen with: its pipelines and captures are warm (ADR 0616).
+      show(ready);
+      this.main = ready;
+    }
     this.claimMain(world);
     this.inputWorld = null; // input follows the view
     this.applyInput();
@@ -162,6 +181,32 @@ export class ViewAllocator {
   }
 
   /**
+   * Give `world` a hidden surface in the Engine's container, the size of the main view, which it draws to
+   * each frame while nobody sees it (a match World loading behind the menu, ADR 0616): it's what
+   * `surfaceOf` returns, so held and activating Worlds' idle frames draw to it too. It sets
+   * `world._surfaceHidden`, and `handView` to `world` later shows this surface instead of making one.
+   * It goes when the World is released, takes the main view some other way, or on `dispose`.
+   * Headless, there's no surface, but the World is still marked hidden.
+   */
+  prepareView(world: World): void {
+    if (!this.renders(world)) throw new Error(`World "${world.name}" doesn't render, so it can't have a view.`);
+    if (world === this.mainWorld) throw new Error(`World "${world.name}" has the main view already.`);
+    if (this.tiles.has(world)) throw new Error(`World "${world.name}" has a view already.`);
+    if (this.handOvers.some((h) => h.from === world)) throw new Error(`World "${world.name}" handed its view to another World.`);
+    if (this.prepared.has(world)) return;
+    let surface: RenderSurface | null = null;
+    if (this.options.container) {
+      surface = this.newSurface(this.options.container, world);
+      hide(surface);
+      world.render = surface;
+    }
+    this.prepared.set(world, surface);
+    world._surfaceHidden = true;
+    if (world === this.inputWorld) this.inputWorld = null; // its canvas is hidden: input goes back to the main view
+    this.applyInput();
+  }
+
+  /**
    * Draw `world` to a surface of its own in `element` (an editor tile). Returns a function that removes
    * it; it also goes when the World is destroyed or takes the main view, or on `dispose`.
    */
@@ -169,6 +214,7 @@ export class ViewAllocator {
     if (world === this.mainWorld) throw new Error(`World "${world.name}" has the main view already.`);
     if (this.handOvers.some((h) => h.from === world)) throw new Error(`World "${world.name}" handed its view to another World.`);
     if (this.tiles.has(world)) throw new Error(`World "${world.name}" has a view already.`);
+    if (this.prepared.has(world)) throw new Error(`World "${world.name}" has a hidden view: it's loading behind the screen.`);
     const surface = this.newSurface(element, world);
     this.tiles.set(world, surface);
     world.render = surface;
@@ -196,6 +242,7 @@ export class ViewAllocator {
     this.variantReport = on;
     this.main?._setVariantReport?.(on);
     for (const s of this.tiles.values()) s._setVariantReport?.(on);
+    for (const s of this.prepared.values()) s?._setVariantReport?.(on);
   }
 
   /** Dispose every surface, hidden ones included, and stop listening to input. */
@@ -204,6 +251,11 @@ export class ViewAllocator {
     this.wishes.clear();
     for (const s of this.tiles.values()) s.dispose();
     this.tiles.clear();
+    for (const [w, s] of this.prepared) {
+      s?.dispose();
+      w._surfaceHidden = false;
+    }
+    this.prepared.clear();
     for (const h of this.handOvers.splice(0)) h.surface?.dispose();
     this.main?.dispose();
     this.main = null;
@@ -220,6 +272,7 @@ export class ViewAllocator {
       this.mainWorld = next;
       if (next) {
         this.dropTile(next); // a tiled World gives its tile up for the main view
+        this.dropPrepared(next); // and a hidden one its hidden surface
         this.claimMain(next);
       }
     }
@@ -231,6 +284,17 @@ export class ViewAllocator {
     if (!this.options.container) return;
     this.main ??= this.newSurface(this.options.container, world);
     world.render = this.main;
+  }
+
+  private dropPrepared(world: World): void {
+    if (!this.prepared.has(world)) return;
+    const surface = this.prepared.get(world);
+    this.prepared.delete(world);
+    world._surfaceHidden = false;
+    if (surface) {
+      if (world.render === surface) world.render = null;
+      surface.dispose();
+    }
   }
 
   private dropTile(world: World): void {
@@ -257,7 +321,8 @@ export class ViewAllocator {
   }
 
   private applyInput(): void {
-    const target = this.inputWorld ?? this.mainWorld;
+    const focused = this.inputWorld && !this.prepared.has(this.inputWorld) ? this.inputWorld : null;
+    const target = focused ?? this.mainWorld;
     for (const world of this.worlds) world._takesInput = this.wishes.get(world)?.input ?? world === target;
     const canvas = target ? this.surfaceOf(target)?.canvas : undefined;
     if (canvas && canvas !== this.inputCanvas) {
@@ -272,4 +337,20 @@ export class ViewAllocator {
     if (this.variantReport) surface._setVariantReport?.(true);
     return surface;
   }
+}
+
+/** Keep a surface's canvas laid out at its size (so it draws at the main view's size) but unseen and out of input's way. */
+function hide(surface: RenderSurface): void {
+  const canvas = surface.canvas;
+  Object.assign(canvas.style, { position: "fixed", left: "0", top: "0", visibility: "hidden", pointerEvents: "none" });
+  canvas.tabIndex = -1;
+  canvas.setAttribute?.("aria-hidden", "true");
+}
+
+/** Undo `hide`: the canvas takes the main view's place in the container. */
+function show(surface: RenderSurface): void {
+  const canvas = surface.canvas;
+  Object.assign(canvas.style, { position: "", left: "", top: "", visibility: "", pointerEvents: "", display: "block" });
+  canvas.tabIndex = 0;
+  canvas.removeAttribute?.("aria-hidden");
 }

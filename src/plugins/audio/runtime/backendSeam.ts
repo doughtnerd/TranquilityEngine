@@ -760,6 +760,27 @@ export interface AudioBackend {
    * play to the core at the hand-over.
    */
   readonly generators?: AudioGenerators;
+  /**
+   * ADR 0615 (another capability, 0179): the World gate and the unload fade. Both backends have it; the pending backend
+   * and a fake without it leave Worlds ungated (their voices go virtual, as before the record).
+   */
+  readonly worlds?: AudioWorldGate;
+}
+
+/**
+ * ADR 0615: what the audio World service asks of the backend as a World's lifecycle changes. A World is named by its key
+ * (`PlayRequest.world`); key 0 (no World) is never gated.
+ */
+export interface AudioWorldGate {
+  /**
+   * Gate (`gated`) or release the gate on World `world`'s voices: gated voices pause in place (playheads stop, the debug
+   * view reads "paused"), leave the per-frame selection work, and voices the World starts meanwhile start paused. The
+   * pause ramps over `rampSeconds` (at least the backend's own short fade); the resume ramps back over the short fade. A
+   * voice paused by its own `pause()` stays paused when the gate lifts.
+   */
+  setGated(world: number, gated: boolean, rampSeconds: number): void;
+  /** Fade World `world`'s voices out over `seconds` on the audio thread and stop them (the World is unloading). */
+  fadeOut(world: number, seconds: number): void;
 }
 
 /**

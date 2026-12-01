@@ -17,6 +17,7 @@ import { errorStatus } from "./messages";
 import { joinPath } from "./projects";
 import { sceneCamera, selection, status } from "./state";
 import { studioAssetItems } from "./studioLaunch";
+import { warmUpAssetItems } from "./sceneWarmRecording";
 
 /**
  * One Assets panel's view state (ADR 0174): its browsing (folder, Back/Forward, search, the images whose
@@ -82,6 +83,10 @@ function createSubmenu(target: AssetTarget): MenuEntry {
   return { label: "Create", submenu };
 }
 
+/** "Clear Recorded Warm-up" finished (ADR 0616 §3): say so in the status bar. */
+const clearedWarmUp = (err: unknown | null, scene: string) =>
+  (status.value = err ? errorStatus(`Couldn't clear the recorded warm-up of ${scene}`, err) : { kind: "info", text: `Cleared the recorded warm-up of ${scene}.` });
+
 /**
  * The menu for `target.entries` (empty: the background of `target.folder`, by default the folder showing): Create,
  * Paste and Show in File Manager; for a selection, Create (in a folder), Open and plugins' actions, the clipboard,
@@ -93,7 +98,7 @@ export function assetMenuItems(target: AssetTarget): MenuEntry[] {
   const reveal = (path: string) => () => void fs!.reveal!(joinPath(project.root!, path)).catch((err) => (status.value = errorStatus(`Couldn't show ${path}`, err)));
   const canReveal = !!fs?.reveal && project.root !== null;
   if (entries.length === 0) return [createSubmenu(target), SEPARATOR, commandItem("paste", target), ...(canReveal ? [SEPARATOR, { label: "Show in File Manager", run: reveal(targetFolder(target)) }] : [])];
-  const plugins = toMenuItems([...studioAssetItems(target), ...assetPluginItems(target)]); // Open in Audio Studio first (ADR 0341)
+  const plugins = toMenuItems([...studioAssetItems(target), ...assetPluginItems(target), ...warmUpAssetItems(project, entries, clearedWarmUp)]); // Open in Audio Studio first (ADR 0341)
   if (entries.every(isSliceEntry)) return [commandItem("open", target), ...plugins];
   const files = fileEntries(entries);
   const single = files.length === 1 ? files[0] : null;

@@ -309,12 +309,16 @@ describe("AudioWorldService", () => {
     expect(host.worldShare(other.key)).toBe(other);
   });
 
-  it("without a host (core didn't load) it holds no share and key is 0", () => {
+  it("without a host (core didn't load) it holds no share, and a key of its own from the top of the range (ADR 0615)", () => {
     const service = new AudioWorldService({} as World, { ready: false, reason: "no probe" });
+    const second = new AudioWorldService({} as World, { ready: false, reason: "no probe" });
 
     expect(service.share).toBeNull();
-    expect(service.key).toBe(0);
+    expect(service.key).toBe(255);
+    expect(second.key).toBe(254);
     expect(() => service.dispose()).not.toThrow();
+    expect(service.key).toBe(0);
+    second.dispose();
   });
 });
 

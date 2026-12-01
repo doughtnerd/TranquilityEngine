@@ -186,6 +186,10 @@ export interface FakeBackend extends AudioBackend, AudioClipCache, AudioClock, A
   capture: AudioCaptureSource | undefined;
   /** Every `play` request, in order (also those refused when `ready` is false). */
   readonly plays: PlayRequest[];
+  /** ADR 0615: every `worlds.setGated` call, in order. */
+  readonly gates: { world: number; gated: boolean; rampSeconds: number }[];
+  /** ADR 0615: every `worlds.fadeOut` call, in order. */
+  readonly fadeOuts: { world: number; seconds: number }[];
   /** Every voice handed out, in order. */
   readonly voices: FakeVoice[];
   /** Every `setListener` pose, in order. */
@@ -419,6 +423,8 @@ export function makeFakeBackend(): FakeBackend {
   const plays: PlayRequest[] = [];
   const voices: FakeVoice[] = [];
   const listeners: ListenerPose[] = [];
+  const gates: FakeBackend["gates"] = [];
+  const fadeOuts: FakeBackend["fadeOuts"] = [];
   // ADR 0286: the one clock. `time` and the rAF time move together; the frame map is a context started at `contextAt`.
   let time = 0;
   let rafMs = 0;
@@ -427,6 +433,17 @@ export function makeFakeBackend(): FakeBackend {
   const backend: FakeBackend = {
     name: "fake",
     plays,
+    gates,
+    fadeOuts,
+    // ADR 0615: records the gate and the unload fade (the backends' own tests check what they do to voices).
+    worlds: {
+      setGated(world, gated, rampSeconds) {
+        gates.push({ world, gated, rampSeconds });
+      },
+      fadeOut(world, seconds) {
+        fadeOuts.push({ world, seconds });
+      },
+    },
     voices,
     listeners,
     get listener() {
@@ -525,6 +542,8 @@ export function makeFakeBackend(): FakeBackend {
       plays.length = 0;
       voices.length = 0;
       listeners.length = 0;
+      gates.length = 0;
+      fadeOuts.length = 0;
       backend.durations.clear();
       backend.lookahead = null;
       backend.music?.clear();

@@ -138,7 +138,7 @@ export async function play(page: Page): Promise<void> {
 /** A node of a World's tree, as specs walk it (`root`, `children`): the public node's shape. */
 export type HookNode = { name: string; children: HookNode[]; transform: { position: { x: number; y: number; z: number } } | null; isValid: boolean };
 /** A World as specs find it through the hooks: its name, tree and clock. */
-export type HookWorld = { name: string; paused: boolean; root: HookNode; time: { frameCount: number }; destroy(): void };
+export type HookWorld = { name: string; paused: boolean; state: string; root: HookNode; time: { frameCount: number }; destroy(): void };
 /** An Engine as specs find it through the hooks (the editor's, or the play session's). */
 export type HookEngine = { world: HookWorld; worlds(): HookWorld[]; findWorld(name: string): HookWorld | null; createWorld(config: object): HookWorld };
 /** A gizmo handle of the scene view, at canvas CSS pixels. */

@@ -70,6 +70,11 @@ export interface CoreProjectSettings {
      * the oldest. Placed decal Components don't count. Optional in `project.json`: 1000.
      */
     maxDecals: number;
+    /**
+     * Whether editor play mode records the content whose shaders the warm-up missed into the scene's warm file
+     * (`<scene>.warm.json`, ADR 0616 §3), which later loads warm. Optional in `project.json`: true.
+     */
+    recordWarmUp: boolean;
   };
   /** Graphics quality tiers (ADR 0050). Omitted: Low, Medium, High and Ultra, defaulting to High. */
   graphics: GraphicsSettings;
@@ -221,7 +226,7 @@ const nameListValue = (list: unknown, fallback: string[]): string[] => (isString
 const DEFAULT_DISPLAY: ProjectSettings["display"] = { width: 1280, height: 720, backgroundColor: "#000000", scaleMode: "fit" };
 const DEFAULT_TIME: ProjectSettings["time"] = { fixedDeltaTime: 1 / 60, maxSubSteps: 5, maxFrameTime: 0.25 };
 const DEFAULT_PHYSICS: ProjectSettings["physics"] = { gravity: [0, -9.81], layers: ["Default"] };
-const DEFAULT_RENDER: ProjectSettings["render"] = { sortingLayers: ["Default"], ySortedLayers: [], pixelsPerUnit: 100, maxDecals: 1000 };
+const DEFAULT_RENDER: ProjectSettings["render"] = { sortingLayers: ["Default"], ySortedLayers: [], pixelsPerUnit: 100, maxDecals: 1000, recordWarmUp: true };
 const DEFAULT_INPUT: ProjectSettings["input"] = { join: "single", maxPlayers: 4, actionSets: [] };
 
 function parseName(written: unknown): Parsed<"name"> {
@@ -291,7 +296,7 @@ function parsePhysics(written: unknown): Parsed<"physics"> {
 
 function parseRender(written: unknown): Parsed<"render"> {
   const problems: SettingsIssue[] = [];
-  const value = fieldsOver("render", written, DEFAULT_RENDER, { pixelsPerUnit: [isPositive, "Pixels per unit must be above 0."], maxDecals: [isPositiveInt, "Max decals must be a whole number above 0."] }, problems);
+  const value = fieldsOver("render", written, DEFAULT_RENDER, { pixelsPerUnit: [isPositive, "Pixels per unit must be above 0."], maxDecals: [isPositiveInt, "Max decals must be a whole number above 0."], recordWarmUp: [(v) => typeof v === "boolean", "Record warm-up must be true or false."] }, problems);
   const layers = isRecord(written) ? written.sortingLayers : undefined;
   if (layers !== undefined) {
     nameListProblems(layers, "render.sortingLayers", "Sorting layers", problems);
@@ -621,7 +626,7 @@ export function projectSettingsIssues(draft: ProjectSettingsDraft, check: Projec
 }
 
 const BOOTSTRAP_KEYS = ["worlds", "links", "templates"];
-const WORLD_KEYS = ["name", "tags", "tickRate", "timeScale", "renders", "input", "scenes", "systems", "lobby", "replication"];
+const WORLD_KEYS = ["name", "tags", "tickRate", "timeScale", "renders", "input", "scenes", "systems", "lobby", "replication", "start", "activationBudgetMs"];
 const LINK_KEYS = ["from", "to", "transport", "options"];
 
 /**
@@ -716,6 +721,10 @@ function worldProblems(world: unknown, where: string, nameRequired: boolean, kno
     if (world[key] !== undefined && typeof world[key] !== "boolean") problems.push(`${where}: ${key} must be true or false (got ${describe(world[key])}).`);
   }
   if (world.scenes !== undefined && !isStringList(world.scenes)) problems.push(`${where}: scenes must be a list of scene paths (got ${describe(world.scenes)}).`);
+  // ADR 0615: how the World starts, and how much of a frame activation's start() calls may take.
+  if (world.start !== undefined && world.start !== "playing" && world.start !== "held") problems.push(`${where}: start must be "playing" or "held" (got ${describe(world.start)}).`);
+  const budget = world.activationBudgetMs;
+  if (budget !== undefined && !(typeof budget === "number" && Number.isFinite(budget) && budget > 0)) problems.push(`${where}: activationBudgetMs must be a positive number of milliseconds (got ${describe(budget)}).`);
   if (world.lobby !== undefined) problems.push(...lobbyOptionProblems(world.lobby, `${where}: lobby`)); // ADR 0068
   if (world.replication !== undefined) replicationProblems(world.replication, `${where}: replication`, problems); // ADR 0101
 

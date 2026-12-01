@@ -24,6 +24,7 @@ import type { PlaylistInstance } from "./playlists/instance";
 import { playlistHandleOf } from "./playlists/handle";
 import { takePlayOptions, takeTap, type TakeEmitter } from "./capture/takeTap";
 import { normalizeAssetPath } from "../../../engine/scene/assetPath";
+import { awakeIn, stopWaiting, waitForPlaying, type AwakeWaiter } from "./worldLifecycleAudio";
 
 
 export type { Rolloff } from "./backend";
@@ -39,7 +40,10 @@ const clamp255 = (p: number): number => (Number.isFinite(p) ? Math.min(255, Math
 /** Clamps `v` to lo..hi; a non-finite value gives `fallback`. */
 const clampOr = (v: number, lo: number, hi: number, fallback: number): number => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : fallback);
 
-/** Whether the active World has the view, or plays sound without one (ADR 0341's audio-only World): only it plays sound (ADR 0074). */
+/**
+ * Whether the World has a surface, or plays sound without one (ADR 0341's audio-only World): only such a World starts
+ * voices (ADR 0074). Whether they're heard is `worldHeard` (ADR 0615: playing, with a visible surface).
+ */
 export const worldPlays = (world: World | null): boolean => !!world && (!!world.render || world._audioOnly === true);
 
 /** @internal The World's key on the core (its `myco.audio` share, architecture §3.9), or 0 while it has none. A play carries it so selection knows whose voice it is. */
@@ -53,7 +57,7 @@ export function worldKeyOf(world: World | null): number {
  * fading with distance from the World's AudioListener (ADR 0074).
  */
 @component("engine.AudioSource")
-export class AudioSource extends Component {
+export class AudioSource extends Component implements AwakeWaiter {
   /**
    * What to play: a clip (an audio file) or a playlist (`*.playlist.json`, ADR 0343). For a playlist, `loop` and `spatial`
    * come from the asset and `minDistance`/`maxDistance` stretch its attenuation; `volume` and `pitch` still apply on top.
@@ -349,15 +353,26 @@ export class AudioSource extends Component {
   }
 
   override _onActivate(): void {
-    if (this.playOnAwake && this.voice === null) this.play();
-    else this.resume();
+    if (this.playOnAwake && this.voice === null && this.playlist === null) {
+      // ADR 0615: a held, activating or paused World starts it when it plays; an unloading one never.
+      const when = awakeIn(this._world);
+      if (when === "now") this.play();
+      else if (when === "wait") waitForPlaying(this._world!, this);
+    } else this.resume();
+  }
+
+  /** @internal ADR 0615: the World plays: the play-on-awake that waited starts. */
+  _awakeNow(): void {
+    if (this.playOnAwake && this.voice === null && this.playlist === null) this.play();
   }
 
   override _onDeactivate(): void {
+    stopWaiting(this._world, this);
     this.pause();
   }
 
   override _onDetach(): void {
+    stopWaiting(this._world, this);
     this.stop();
   }
 }

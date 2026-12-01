@@ -9,6 +9,11 @@ import type { MaterialCopies } from "./materialCopies";
 import { onOwnerDisposed } from "./materialClone";
 import { MycoProbeBlendPlugin } from "./probeBlend";
 import type { ProbeHit } from "./probes";
+import type { MaterialPropertyValue } from "../components";
+import { applySlotOverrides } from "./materials";
+
+/** No slot overrides: `applySlotOverrides` with it gives a copy its base's values. */
+const NO_OVERRIDES: ReadonlyMap<string, MaterialPropertyValue> = new Map();
 
 /** @internal */
 export class ProbeCopies {
@@ -16,6 +21,8 @@ export class ProbeCopies {
   /** The blended copies a sync made, each with whether a renderer drew it this sync. */
   private readonly synced = new Map<PBRMaterial, boolean>();
   private syncing = false;
+  /** Each copy's base stamp when it last took its base's values: a copy of a copy changed in place (a renderer's overrides) follows it. */
+  private readonly baseStamps = new WeakMap<PBRMaterial, number>();
 
   constructor(private readonly copies: MaterialCopies) {}
 
@@ -62,6 +69,16 @@ export class ProbeCopies {
     } else if (this.synced.has(m)) {
       if (this.syncing) this.synced.set(m, true);
       else this.synced.delete(m); // the warm-up's too now: kept
+    }
+    // The base changed in place since the copy was taken (a renderer's or slot's overrides set again, a script
+    // Material's values): the copy takes its values again, as the base took them from its own asset.
+    const stamp = this.copies.stamp(base);
+    if (this.baseStamps.get(m) !== stamp) {
+      if (this.baseStamps.has(m)) {
+        applySlotOverrides(m, base, NO_OVERRIDES);
+        if (m.albedoTexture !== base.albedoTexture) m.albedoTexture = base.albedoTexture; // a `texture` value
+      }
+      this.baseStamps.set(m, stamp);
     }
     m.environmentIntensity = hit.intensity;
     if (b) {

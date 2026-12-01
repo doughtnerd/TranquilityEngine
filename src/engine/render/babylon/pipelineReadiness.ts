@@ -4,6 +4,9 @@
  * and ADR 0120 (hold a World's first frames while their pipelines compile asynchronously), behind the few
  * calls the renderer makes around each frame. A World's renderer has one; a thumbnail renderer has none
  * (it never draws through `render`, and its engine is shared, so it's never hooked).
+ *
+ * ADR 0616 §1: it also says when a load is ready (`ready`): the warm-up has drained, the lighting has settled and a
+ * frame drew that compiled and skipped nothing, each phase with its units and deadlines (`phaseRun.ts`).
  */
 import type { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
@@ -12,11 +15,24 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { pipelineTierKey } from "../../core/graphics";
 import { Graphics } from "../Graphics";
+import { PhaseRun, PhaseRuns, type PhaseState, type PhaseStep } from "../phaseRun";
+import type { ReadinessReport } from "../RenderSurface";
 import { AsyncPipelines, FirstFrames } from "./asyncPipelines";
-import { effectClock, PipelineWarmer, VariantReport, type WarmItem, type WarmMaterials } from "./warmUp";
+import { effectClock, PipelineWarmer, VariantReport, type DescribedDraw, type EffectClock, type WarmItem, type WarmMaterials, type WarmRecordSink } from "./warmUp";
 
 /** A warm-up only waits for its draws while frames are being drawn (one within this long). */
 const DRAWING_MS = 500;
+
+/** @internal ADR 0616's lighting phase as the renderer sees it. */
+export interface LightingReadiness {
+  /** Units done and in all: probe captures and readbacks, the environment map, the render features' settling (a sky's bake). */
+  readonly done: number;
+  readonly total: number;
+  /** How many probes have captured (`probesCaptured`'s count): their copies are warmed before the phase ends. */
+  readonly captured: number;
+  /** What's left, for a deadline's warning. */
+  readonly waitingOn: string;
+}
 
 /** @internal What the renderer gives readiness for its scene. */
 export interface ReadinessDeps {
@@ -27,17 +43,35 @@ export interface ReadinessDeps {
   /** Whether the World applies levels per view (`WarmDeps.levelsApplied`). */
   levelsApplied?(): boolean;
   /** What a drawn object is, for the variant report. */
-  describe(drawn: AbstractMesh): { what: string; prefab?: string } | null;
+  describe(drawn: AbstractMesh): DescribedDraw | null;
+  /** ADR 0616's lighting phase, as of the last sync; absent: nothing to wait for. */
+  lighting?(): LightingReadiness;
+  /** Where the variant report records what the warm-up missed (ADR 0616 §3), or null. */
+  recorder?(): WarmRecordSink | null;
 }
 
-/** @internal ADR 0080 and 0120 for one World's renderer (ADR 0240). */
+/** @internal How a load or an activation waits for readiness (`PipelineReadiness.ready`). */
+export interface ReadyOptions {
+  /** What is getting ready, for the deadlines' warnings. */
+  readonly what: string;
+  /** It's ready by then (`Date.now()` time) whatever its phases do. */
+  readonly deadlineAt: number;
+  /** Each phase's units as they change. */
+  readonly report?: ReadinessReport;
+  /** Wait for the lighting phase (a load; an activation draws in the lighting its load waited for). */
+  readonly lighting: boolean;
+  /** Whether nobody sees the World's frames: once it's ready, ADR 0120's first-frame hold has nothing left to hide. */
+  readonly hidden?: () => boolean;
+}
+
+/** @internal ADR 0080 and 0120 for one World's renderer (ADR 0240), and ADR 0616's readiness. */
 export class PipelineReadiness {
   /** ADR 0080: draws queued meshes once, hidden, so their shader pipelines exist before they're shown. */
   private readonly warmer: PipelineWarmer;
   /** WebGPU: missing pipelines compile asynchronously while the warmer draws or a first frame runs; null elsewhere. */
   private readonly asyncPipelines: AsyncPipelines | null;
-  /** Time spent creating effects, which sizes the warm-up's batches. */
-  private readonly effects: { ms(): number; dispose(): void };
+  /** Time spent creating effects, which sizes the warm-up's batches, and the effects made (a frame that made one compiled). */
+  private readonly effects: EffectClock;
   /** A World's first frames, held while their pipelines compile asynchronously (ADR 0120). */
   private readonly firstFrames = new FirstFrames();
   /** True while the frame graph runs in a held first frame: every missing pipeline compiles asynchronously then. */
@@ -51,6 +85,20 @@ export class PipelineReadiness {
   /** When a frame was last drawn. */
   private lastFrameAt = -Infinity;
   private disposed = false;
+  /** ADR 0616: the readiness runs in progress, looked at after each drawn frame. */
+  private readonly runs = new PhaseRuns();
+  /** Warm-ups reporting their units (`warm`'s `onProgress`), told after each drawn frame. */
+  private readonly progress = new Set<() => void>();
+  /** Frames drawn so far, and the last that compiled and skipped nothing (ADR 0616's frame phase). */
+  private framesDrawn = 0;
+  private cleanFrame = -1;
+  /** Why the last frame wasn't clean, for a deadline's warning. */
+  private dirty = "a frame to draw";
+  /** The effect, blocking-pipeline and skipped-draw counts after the last drawn frame. */
+  private counts = { effects: 0, blocking: 0, skipped: 0 };
+  /** Whether the last frame's content had loaded and whether it was held (`drawFrame`). */
+  private lastLoaded = true;
+  private lastHeld = false;
 
   /** Readiness for `scene` on `engine`, which it hooks (the WebGPU pipeline cache, effect creation) until disposed. */
   constructor(
@@ -79,17 +127,81 @@ export class PipelineReadiness {
    * Draw `items`, and what `later` gives (lazy features' items once loaded), once each, hidden, so their
    * pipelines exist before they're shown. Resolves when they've drawn, or at once while no frames are
    * being drawn (a World's first scene, loaded before the engine starts): they're drawn over the first frames.
+   * `onProgress` gets the units done and in all since the call (warm items, and on WebGPU asynchronous
+   * pipeline compiles) after each drawn frame until they've drawn (ADR 0616's shaders phase).
    */
-  warm(items: readonly WarmItem[], later: readonly Promise<readonly WarmItem[] | null>[] = []): Promise<void> {
+  warm(items: readonly WarmItem[], later: readonly Promise<readonly WarmItem[] | null>[] = [], onProgress?: (done: number, total: number) => void): Promise<void> {
+    const base = this.shaderUnits();
+    // A load's warm-up: its readiness (`ready`) goes on counting from here, so the shaders phase's units carry across the swap.
+    if (onProgress) this.loadBase = base;
     const done = Promise.all([this.warmer.add(items), ...later.map((p) => p.then((more) => (more && !this.disposed ? this.warmer.add(more) : undefined)))]).then(() => undefined);
+    if (onProgress) {
+      const tell = () => {
+        const u = unitsSince(this.shaderUnits(), base);
+        onProgress(u.done, u.total);
+      };
+      this.progress.add(tell);
+      tell();
+      void done.then(() => {
+        tell();
+        this.progress.delete(tell);
+      });
+    }
     return performance.now() - this.lastFrameAt < DRAWING_MS ? done : Promise.resolve();
+  }
+
+  /**
+   * Warm what `items` and `later` hold that no warm-up has drawn yet: content made after its load warmed (what
+   * activation's `start()` calls build, ADR 0615). Resolves when they've drawn; `ready` waits for them too.
+   */
+  warmUnwarmed(items: readonly WarmItem[], later: readonly Promise<readonly WarmItem[] | null>[] = []): Promise<void> {
+    return Promise.all([this.warmer.addUnwarmed(items), ...later.map((p) => p.then((more) => (more && !this.disposed ? this.warmer.addUnwarmed(more) : undefined)))]).then(() => undefined);
+  }
+
+  /**
+   * ADR 0616 §1: resolves once the World is ready: the warm-up has drained (shaders), then, for a load, the lighting
+   * has settled and the warm-up has covered the probes' copies (lighting), then a frame drew that compiled and skipped
+   * nothing (frame). A phase without progress for 5 s counts as done, and it resolves by `deadlineAt`, with warnings.
+   * Never rejects. Phases are looked at after each drawn frame and when a deadline falls due.
+   */
+  ready(options: ReadyOptions): Promise<void> {
+    if (this.disposed) return Promise.resolve();
+    // After a load's warm-up, count from where it began (one shaders phase across the swap); else from now.
+    const base = (options.lighting && this.loadBase) || this.shaderUnits();
+    this.loadBase = null;
+    const start = this.framesDrawn;
+    const steps: PhaseStep[] = [
+      {
+        phase: "shaders",
+        check: () => {
+          const u = unitsSince(this.shaderUnits(), base);
+          const busy = this.shadersBusy();
+          return { done: u.done, total: u.total, complete: !busy, waitingOn: busy ? this.shadersWaitingOn() : "" };
+        },
+      },
+    ];
+    if (options.lighting) steps.push({ phase: "lighting", check: () => this.lightingState(start) });
+    let mark = -1;
+    steps.push({
+      phase: "frame",
+      check: () => {
+        if (mark < 0) mark = this.framesDrawn; // a frame drawn from now on
+        const clean = this.cleanFrame > mark;
+        return { done: clean ? 1 : 0, total: 1, complete: clean, waitingOn: `a drawn frame that compiles and skips nothing (${this.framesDrawn > mark ? `the last one had ${this.dirty}` : "none drawn yet"})` };
+      },
+    });
+    const run = new PhaseRun(steps, { what: options.what, deadlineAt: options.deadlineAt, ...(options.report ? { report: options.report } : {}) });
+    return this.runs.start(run).then(() => {
+      // Ready behind the screen (ADR 0616 §2): its first frames have nothing left to hide when it's shown.
+      if (!this.disposed && options.hidden?.()) this.firstFrames.finish();
+    });
   }
 
   /** Editor play mode: log shader variants compiled after loading (ADR 0080). */
   setVariantReport(on: boolean): void {
     if (on === !!this.report || this.disposed) return;
     this.report?.dispose();
-    this.report = on ? new VariantReport(this.engine, this.scene, (m) => this.deps.describe(m)) : null;
+    this.report = on ? new VariantReport(this.engine, this.scene, (m) => this.deps.describe(m), () => this.deps.recorder?.() ?? null) : null;
   }
 
   /** Probes capture after the scene loads, after its warm-up: warm their material copies once more of them exist. */
@@ -126,24 +238,89 @@ export class PipelineReadiness {
     } finally {
       this.firstFrameDrawing = false;
     }
-    return first && ready ? this.firstFrames.end(pipelines!.skippedShown > skipped, loaded(), performance.now()) : false;
+    this.lastLoaded = loaded();
+    this.lastHeld = first && ready ? this.firstFrames.end(pipelines!.skippedShown > skipped, this.lastLoaded, performance.now()) : false;
+    return this.lastHeld;
   }
 
-  /** After a frame the graph drew: the warmer's batch and the report move on. */
+  /** After a frame the graph drew: the warmer's batch and the report move on, and readiness looks at the frame. */
   afterFrame(): void {
     this.warmer.afterRender();
     this.report?.afterRender();
     this.lastFrameAt = performance.now();
+    this.framesDrawn++;
+    const p = this.asyncPipelines;
+    const was = this.counts;
+    const now = { effects: this.effects.created(), blocking: p?.blocking ?? 0, skipped: p?.skippedShown ?? 0 };
+    this.counts = now;
+    for (const tell of this.progress) tell();
+    if (!this.runs.active) return;
+    const why: string[] = [];
+    if (now.effects > was.effects) why.push(`${now.effects - was.effects} shader(s) compiled`);
+    if (now.blocking > was.blocking) why.push(`${now.blocking - was.blocking} pipeline(s) made while it waited`);
+    if (now.skipped > was.skipped || this.lastHeld) why.push("draws skipped while their pipelines compiled");
+    const compiling = this.effects.compiling() + (p?.compiling ?? 0);
+    if (compiling) why.push(`${compiling} shader(s) or pipeline(s) still compiling`);
+    if (this.warmer.busy) why.push("the warm-up still drawing");
+    if (!this.lastLoaded) why.push("content still loading");
+    if (why.length) this.dirty = why.join(", ");
+    else this.cleanFrame = this.framesDrawn;
+    this.runs.tick();
   }
 
-  /** Unhook the engine and drop what's queued. */
+  /** Unhook the engine and drop what's queued; readiness runs in progress end. */
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.runs.cancel();
+    this.progress.clear();
     this.warmer.dispose();
     this.report?.dispose();
     this.report = null;
     this.asyncPipelines?.dispose();
     this.effects.dispose();
   }
+
+  /** The warm-up's units so far: its items, and on WebGPU its asynchronous pipeline compiles. */
+  /** The shader units when the current load's warm-up began (`warm` with progress), for its readiness to count on from. */
+  private loadBase: { done: number; total: number } | null = null;
+
+  private shaderUnits(): { done: number; total: number } {
+    const w = this.warmer.units;
+    const p = this.asyncPipelines;
+    return { done: w.done + (p?.finished ?? 0), total: w.total + (p?.started ?? 0) };
+  }
+
+  private shadersBusy(): boolean {
+    return this.warmer.busy || (this.asyncPipelines?.compiling ?? 0) > 0;
+  }
+
+  private shadersWaitingOn(): string {
+    const w = this.warmer.units;
+    const parts: string[] = [];
+    if (this.warmer.busy) parts.push(`${Math.max(1, w.total - w.done)} warm-up draw(s)`);
+    const compiling = this.asyncPipelines?.compiling ?? 0;
+    if (compiling) parts.push(`${compiling} pipeline compile(s)`);
+    return parts.join(" and ");
+  }
+
+  /** The lighting phase: looked at once a frame has drawn since readiness began, so the renderer has seen the new scene's probes. */
+  private lightingState(start: number): PhaseState {
+    const l = this.deps.lighting?.();
+    if (!l) return { done: 0, total: 0, complete: true, waitingOn: "" };
+    const drawn = this.framesDrawn > start;
+    const copies = l.captured <= this.warmedProbes && !this.shadersBusy();
+    const complete = drawn && l.done >= l.total && copies;
+    const waiting = [l.waitingOn, copies ? "" : "the warm-up of the probes' material copies", drawn ? "" : "a frame to draw"].filter(Boolean).join(", ");
+    return { done: l.done, total: l.total, complete, waitingOn: waiting };
+  }
+}
+
+/**
+ * The shader units of the work outstanding at `base` plus everything queued since: done counts from `base.done`, and so
+ * does the total, so work queued before `base` and finished after it counts on both sides (never "29 of 3").
+ */
+function unitsSince(now: { done: number; total: number }, base: { done: number; total: number }): { done: number; total: number } {
+  const total = Math.max(0, now.total - base.done);
+  return { done: Math.min(total, Math.max(0, now.done - base.done)), total };
 }

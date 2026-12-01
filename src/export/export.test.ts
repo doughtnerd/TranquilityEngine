@@ -33,7 +33,7 @@ function source(extra: Partial<BuildSource> & { scriptFiles?: Record<string, str
 
 describe("file selection", () => {
   it("exports assets, data and sidecars, and leaves out sources, editor files, hidden and build folders", async () => {
-    const shipped = ["project.json", "scenes/main.scene.json", "images/bird.png", "images/bird.png.meta.json", "music/a.mp3", "data/levels.json", "lib/plain.js", "scripts/notes.json", "scenes/main.nav.bin"];
+    const shipped = ["project.json", "scenes/main.scene.json", "images/bird.png", "images/bird.png.meta.json", "music/a.mp3", "data/levels.json", "lib/plain.js", "scripts/notes.json", "scenes/main.nav.bin", "scenes/main.warm.json"]; // a recorded warm-up ships as an ordinary project file (ADR 0616 §3)
     const left = ["scripts/Bird.ts", "scripts/types.d.ts", "tsconfig.json", "sample.json", ".myco/history.json", ".myco/thumbnails/0123456789abcdef0123.webp", ".myco/nav/scenes/main.nav.bin.json", "images/.DS_Store", "node_modules/x/index.js", "dist/web/index.html", "src-tauri/target/a"];
     const { copies } = await planWebBuild(source({ files: [...shipped, ...left, "levels/sample.json"] }));
     for (const path of shipped) expect(copies, path).toContain(path);

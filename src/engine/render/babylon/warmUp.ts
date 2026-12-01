@@ -29,6 +29,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { meshesIfLoaded, type ModelMesh } from "../../scene/models";
 import type { WarmMesh } from "../../scene/warmUp";
+import type { WarmMiss } from "../../scene/warmRecording";
 import { nextBatchSize } from "../batchSize";
 import { Graphics } from "../Graphics";
 import { addLodFade, canFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
@@ -136,22 +137,48 @@ export interface WarmDeps {
   effectMs?(): number;
 }
 
-/** @internal A running total of the time `engine` spends in `createEffect` (shader preprocessing runs there). */
-export function effectClock(engine: AbstractEngine): { ms(): number; dispose(): void } {
+/** @internal What `effectClock` measures of `createEffect`. */
+export interface EffectClock {
+  /** Milliseconds spent in `createEffect` so far (shader preprocessing runs there). */
+  ms(): number;
+  /** Effects made so far that weren't Babylon's cached ones: each is a shader compile (ADR 0616's frame phase). */
+  created(): number;
+  /** Effects made that are still compiling (neither ready, failed nor disposed). */
+  compiling(): number;
+  dispose(): void;
+}
+
+/** @internal A running total of the time `engine` spends in `createEffect`, and of the effects it made (`EffectClock`). */
+export function effectClock(engine: AbstractEngine): EffectClock {
   let total = 0;
+  let created = 0;
+  const seen = new WeakSet<object>();
+  const pending = new Set<Effect>();
   const create = engine.createEffect;
   engine.createEffect = ((...args: Parameters<AbstractEngine["createEffect"]>) => {
     const t = performance.now();
+    let effect: Effect | undefined;
     try {
-      return create.apply(engine, args);
+      return (effect = create.apply(engine, args));
     } finally {
       total += performance.now() - t;
+      if (effect && !seen.has(effect)) {
+        seen.add(effect);
+        created++;
+        if (!effect.isReady()) pending.add(effect);
+      }
     }
   }) as AbstractEngine["createEffect"];
   return {
     ms: () => total,
+    created: () => created,
+    compiling: () => {
+      for (const e of pending) if (e.isReady() || e.getCompilationError() || e.isDisposed) pending.delete(e);
+      return pending.size;
+    },
     dispose: () => {
       if (engine.createEffect !== create) engine.createEffect = create;
+      pending.clear();
     },
   };
 }
@@ -170,6 +197,8 @@ interface Batch {
   casters: AbstractMesh[];
   frames: number;
   readyFrames: number;
+  /** Queued items it took (its meshes and parts may be more): units of ADR 0616's shaders phase. */
+  items: number;
   /** `effectMs()` when the batch was built, and how many meshes it was meant to take. */
   effectStart: number;
   size: number;
@@ -188,6 +217,9 @@ export class PipelineWarmer {
   onDrained: (() => void) | null = null;
   /** The next batch's size (`nextBatchSize`). */
   private size: number;
+  /** Items queued so far (each once while queued, `warmKey`) and drawn or given up on (ADR 0616's shaders phase). */
+  private queuedUnits = 0;
+  private doneUnits = 0;
 
   constructor(private readonly deps: WarmDeps) {
     this.size = deps.effectMs ? START_BATCH : this.maxBatch;
@@ -205,6 +237,24 @@ export class PipelineWarmer {
   /** Everything queued so far by key (`warmKey`), to warm again when the passes change (`rewarm`). */
   private readonly history = new Map<string, WarmItem>();
 
+  /** Items queued so far and drawn (or given up on) so far: what the warm-up has had to do and has done. */
+  get units(): { readonly done: number; readonly total: number } {
+    return { done: this.doneUnits, total: this.queuedUnits };
+  }
+
+  /**
+   * Queue the items of `items` no warm-up has drawn yet (by `warmKey`; a blended one still adds its blended variant):
+   * content made after its load warmed, such as what activation's `start()` calls build (ADR 0615).
+   */
+  addUnwarmed(items: readonly WarmItem[]): Promise<void> {
+    return this.add(
+      items.filter((w) => {
+        const had = this.history.get(warmKey(w));
+        return !had || (!isCustom(w) && w.blended && !(had as WarmMesh).blended);
+      }),
+    );
+  }
+
   /** Queue `items` (what's already queued, by `warmKey`, isn't queued twice); resolves when everything queued so far has been drawn. */
   add(items: readonly WarmItem[]): Promise<void> {
     // A blended mesh covers the unblended one (it draws both), not the other way round.
@@ -212,8 +262,10 @@ export class PipelineWarmer {
     for (const w of items) {
       const key = warmKey(w);
       const queued = this.queue.findIndex((q) => warmKey(q) === key);
-      if (queued < 0) this.queue.push(w);
-      else if (covers(w, this.queue[queued]!)) this.queue[queued] = w;
+      if (queued < 0) {
+        this.queue.push(w);
+        this.queuedUnits++;
+      } else if (covers(w, this.queue[queued]!)) this.queue[queued] = w;
       const had = this.history.get(key);
       if (!had || covers(w, had)) this.history.set(key, w);
     }
@@ -263,6 +315,7 @@ export class PipelineWarmer {
     if (b.readyFrames < 2 && b.frames < MAX_FRAMES) return;
     if (this.deps.effectMs) this.size = nextBatchSize(b.size, this.deps.effectMs() - b.effectStart, this.maxBatch, EFFECT_BUDGET_MS);
     this.drop(b);
+    this.doneUnits += b.items;
     this.batch = null;
     if (!this.queue.length) this.drained();
   }
@@ -271,6 +324,7 @@ export class PipelineWarmer {
     if (this.batch) this.drop(this.batch);
     this.batch = null;
     this.queue = [];
+    this.doneUnits = this.queuedUnits;
     this.drained();
   }
 
@@ -311,7 +365,7 @@ export class PipelineWarmer {
   }
 
   private build(camera: Camera): Batch {
-    const b: Batch = { meshes: [], parts: [], clones: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, effectStart: this.deps.effectMs?.() ?? 0, size: this.size };
+    const b: Batch = { meshes: [], parts: [], clones: [], disposers: [], blends: [], watched: [], casters: [], frames: 0, readyFrames: 0, items: 0, effectStart: this.deps.effectMs?.() ?? 0, size: this.size };
     const forward = camera.getDirection(Vector3.Forward(this.deps.scene.useRightHandedSystem));
     const at = camera.globalPosition.add(forward.scale(Math.max(camera.minZ, 0.01) * 4));
     Matrix.ComposeToRef(new Vector3(WARM_SCALE, WARM_SCALE, WARM_SCALE), Quaternion.Identity(), at, this.matrix);
@@ -327,6 +381,7 @@ export class PipelineWarmer {
         const n = (this.retries.get(w) ?? 0) + 1;
         this.retries.set(w, n);
         if (n < MAX_RETRIES) later.push(w);
+        else this.doneUnits++; // given up on: the variant report names it if it's drawn
       };
       if (isCustom(w)) {
         const parts = w.build(this.matrix.clone(), at.clone(), camera);
@@ -335,6 +390,7 @@ export class PipelineWarmer {
           continue;
         }
         this.retries.delete(w);
+        b.items++;
         for (const m of parts.meshes) this.own(m, "_draw");
         b.parts.push(parts);
         taken += Math.max(1, parts.meshes.length);
@@ -346,6 +402,7 @@ export class PipelineWarmer {
         continue;
       }
       this.retries.delete(w);
+      b.items++;
       const mats = this.deps.materials;
       const base = w.material ? mats.material(w.material) : null;
       // What each model mesh draws with: its slots' materials (ADR 0089), one material or a multi-material.
@@ -439,10 +496,29 @@ export class PipelineWarmer {
 }
 
 /**
+ * @internal What a drawn object is, for the variant report: words naming it, the prefab (or asset) to preload, and
+ * the warm item that would have warmed it (ADR 0616 §3: a MeshRenderer's mesh, a particle effect, world UI).
+ */
+export interface DescribedDraw {
+  what: string;
+  prefab?: string;
+  warm?: WarmMiss;
+}
+
+/** @internal Where the variant report records what the warm-up missed (ADR 0616 §3, `WarmRecorder`). */
+export interface WarmRecordSink {
+  /** A missed item. */
+  miss(item: WarmMiss): void;
+  /** After each frame (the recorder follows the load's phases). */
+  frame(): void;
+}
+
+/**
  * @internal Editor play mode (ADR 0080): logs, once each, the shader variants a mesh draws with that
  * weren't warmed up, naming the node and its prefab and what differs from a variant that was, so a
  * remaining hitch points at its fix. Quiet for a moment after a warm-up drains or the World starts,
- * while loaded content draws for the first time.
+ * while loaded content draws for the first time. Each miss's warm item also goes to the recorder
+ * (ADR 0616 §3), a mesh marked blended when its material blended.
  */
 export class VariantReport {
   private readonly known = new WeakSet<Effect>();
@@ -460,7 +536,9 @@ export class VariantReport {
      * The node a mesh draws for (and the prefab it came from), or null for what isn't content (editor
      * helpers). Given a renderer's mesh, a particle draw's mesh, or a world canvas's plane.
      */
-    private readonly describe: (drawn: AbstractMesh) => { what: string; prefab?: string } | null,
+    private readonly describe: (drawn: AbstractMesh) => DescribedDraw | null,
+    /** Where misses are recorded, asked each time (null: nowhere; ADR 0616 §3). */
+    private readonly recorder: () => WarmRecordSink | null = () => null,
   ) {
     const effects = (engine as unknown as { _compiledEffects: Record<string, Effect> })._compiledEffects;
     const count = () => Object.keys(effects).length;
@@ -485,6 +563,7 @@ export class VariantReport {
 
   /** After a frame: look for meshes drawing with an effect compiled since the last look. */
   afterRender(): void {
+    this.recorder()?.frame();
     if (!this.grew) return;
     this.grew = false;
     this.scan(performance.now() < this.quietUntil);
@@ -497,13 +576,14 @@ export class VariantReport {
   private scan(silent: boolean): void {
     for (const mesh of this.scene.meshes) {
       for (const sub of mesh.subMeshes ?? []) {
-        const material = sub.getMaterial()?.name.replaceAll(WARM_PREFIX, "").replace(/:blend(?=:probe$|$)/, "") ?? "(no material)";
-        for (const effect of passEffects(sub)) this.check(effect, material, mesh, silent);
+        const drawnWith = sub.getMaterial();
+        const material = drawnWith?.name.replaceAll(WARM_PREFIX, "").replace(/:blend(?=:probe$|$)/, "") ?? "(no material)";
+        for (const effect of passEffects(sub)) this.check(effect, material, mesh, silent, drawnWith);
       }
     }
   }
 
-  private check(effect: Effect, material: string, drawn: AbstractMesh, silent: boolean): void {
+  private check(effect: Effect, material: string, drawn: AbstractMesh, silent: boolean, drawnWith: BabylonMaterial | null): void {
     if (this.known.has(effect)) return;
     this.known.add(effect);
     const prev = this.byMaterial.get(material);
@@ -511,6 +591,12 @@ export class VariantReport {
     if (silent || drawn.name.startsWith(WARM_PREFIX)) return;
     const described = this.describe(drawn);
     if (!described) return; // not content (editor helpers)
+    if (described.warm) {
+      const w = described.warm;
+      // A script fading the renderer blends its material: warm the blended variant too.
+      const blended = !!drawnWith && drawnWith.needAlphaBlendingForMesh(drawn);
+      this.recorder()?.miss("mesh" in w ? { mesh: { ...w.mesh, blended: w.mesh.blended || blended } } : w);
+    }
     const change = prev === undefined ? "not warmed up" : definesChange(prev, effect.defines);
     const key = `${material}|${change}`;
     this.warnOnce(key, variantWarning(described.what, material, change, described.prefab));

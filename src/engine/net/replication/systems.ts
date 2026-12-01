@@ -12,8 +12,13 @@
  *   a server reads acks and sends one snapshot per connection with the state the tick's game
  *   simulation (fixedUpdate, update and lateUpdate scripts and systems before it) left. Then
  *   `engine.NetSend` sends it, and the client's ack, at the end of the same frame.
+ *
+ * Held and activating client Worlds (ADR 0615) don't step: after the session's idle pump, their idle
+ * frame reads what arrived, applies ghosts' newest state at once (spawns and despawns included), and
+ * sends the ack. Paused Worlds read nothing: the session keeps it until they play.
  */
 import { defineBuiltinSystem } from "../../core/systems";
+import { _afterIdlePump } from "../idlePump";
 import { clientReplication } from "./client";
 import { serverReplication } from "./server";
 // Prediction (T13) works on ghosts, so it comes with replication: engine.PredictionTick and engine.PredictionSmooth.
@@ -39,4 +44,15 @@ defineBuiltinSystem({
   after: ["engine.LateUpdateScripts"],
   before: ["engine.NetSend"],
   run: (world) => serverReplication(world)?.run(),
+});
+
+// After the session's idle pump each frame, so it reads what the pump just received.
+_afterIdlePump((world) => {
+  const state = world._lifecycle.state;
+  if (state !== "held" && state !== "activating") return;
+  const replication = clientReplication(world);
+  if (!replication) return;
+  replication.receive();
+  replication.applyNewest();
+  replication.session.flush(); // the ack, this frame
 });

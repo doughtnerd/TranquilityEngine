@@ -133,6 +133,8 @@ export class BabylonProbes {
   /** Maps on their way out (`retire`). */
   private retiring: { map: { dispose(): void }; syncs: number }[] = [];
   private readonly copier: CubeCopier;
+  /** Captures whose diffuse light is still being read back (asynchronous on WebGPU). */
+  private readingBack = 0;
   /**
    * Capture `onLoad` probes again when the scene's environment changes (a sky edited and baked again, another map).
    * The editor's scene view does; a game's probes keep what they captured until `capture()`.
@@ -331,7 +333,11 @@ export class BabylonProbes {
     this.scene.activeCamera = previous;
     for (const e of this.toRender) {
       if (e.pending > 0 && --e.pending === 0) {
-        e.probe?.refreshDiffuse();
+        const read = e.probe?.refreshDiffuse();
+        if (read) {
+          this.readingBack++;
+          void read.finally(() => this.readingBack--);
+        }
         for (const done of e.onCaptured.splice(0)) done();
       }
     }
@@ -379,6 +385,20 @@ export class BabylonProbes {
       intensity: hit.intensity,
       blend: other ? { texture: other.texture, intensity: other.intensity, weight: pick.weight, box: other.projected ? other.box : null } : null,
     };
+  }
+
+  /**
+   * ADR 0616's lighting phase: the probes that capture now (enabled, on a tier with probes), how many of them have
+   * finished capturing (or use a baked map), and how many captures' diffuse light is still being read back.
+   */
+  readiness(): { probes: number; captured: number; readingBack: number } {
+    let probes = 0, captured = 0;
+    for (const e of this.entries.values()) {
+      if (!e.live) continue;
+      probes++;
+      if (e.baked?.texture?.isReady() || (e.captured && e.pending === 0)) captured++;
+    }
+    return { probes, captured, readingBack: this.readingBack };
   }
 
   /** How many probes have captured, how many there are, and (set by the renderer) how many meshes reflect one (the probe diagnostics). */

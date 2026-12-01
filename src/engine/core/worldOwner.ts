@@ -23,8 +23,10 @@ export interface WorldViewState {
   readonly renders: boolean;
   /** It has the Engine's main view (ADR 0034). */
   readonly mainView: boolean;
-  /** It draws to a surface of its own besides the main view (`Engine._attachView`). */
+  /** It draws to a surface of its own besides the main view: an editor tile (`Engine._attachView`), or a hidden one (`hiddenView`). */
   readonly extraView: boolean;
+  /** It draws to a hidden surface, loading behind the screen (`_prepareView`, ADR 0616): drawn each frame, never shown, not heard. */
+  readonly hiddenView: boolean;
   /**
    * It handed the main view to another World (`_handView`, a lobby's match World): its surface is
    * kept, hidden, until the view comes back. It's on no screen meanwhile.
@@ -32,7 +34,12 @@ export interface WorldViewState {
   readonly viewHanded: boolean;
   /** Local input reaches it. */
   readonly takesInput: boolean;
+  /** It doesn't run: the editor froze it, or its state is `paused`. */
   readonly paused: boolean;
+  /** The editor's debugger froze it (`Engine._freezeWorld`, ADR 0615). */
+  readonly frozen: boolean;
+  /** Its lifecycle state (ADR 0615). */
+  readonly state: import("./worldLifecycle").WorldState;
 }
 
 /** @internal The owner of a set of Worlds (ADR 0032, 0281). */
@@ -70,6 +77,10 @@ export interface WorldOwner {
   _viewStates(): readonly WorldViewState[];
   /** Give the main view and input to the World named `name`; returns a function that hands them back (ADR 0068). */
   _handView(name: string): () => void;
+  /** Give the World named `name` a hidden surface, drawn each frame, that a later `_handView` shows (ADR 0616). */
+  _prepareView(name: string): void;
+  /** ADR 0615: real seconds the owner has stepped, every World's `Time.realtimeSinceStartup`; undefined: each World counts its own. */
+  readonly _realtime?: number;
 }
 
 

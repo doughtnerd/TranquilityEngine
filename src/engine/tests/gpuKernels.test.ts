@@ -16,6 +16,7 @@ import type { ParticleGraph } from "../scene/particleGraph";
 import { newGraphId, systemTemplate } from "../scene/particleGraphFormat";
 import { WebGpuRun } from "../render/particles/gpu/webgpuRun";
 import { WebGl2Run } from "../render/particles/gpu/webgl2Run";
+import { WebGl2Sorter } from "../render/particles/gpu/sort";
 
 /** A trivial kernel: moves each point by a uniform scale and offset, and writes its index. */
 const MOVE: ItemKernelSpec = {
@@ -96,7 +97,7 @@ function recordingDevice(lost?: Promise<unknown>): { device: GpuDevice; rec: Rec
 
 // --- a recording WebGL2 context -----------------------------------------------------------------------
 
-function recordingGl(): { gl: WebGL2RenderingContext; calls: [string, unknown[]][]; lose: () => void } {
+function recordingGl(): { gl: WebGL2RenderingContext; calls: [string, unknown[]][]; lose: () => void; failLinks: (fail: boolean) => void } {
   const calls: [string, unknown[]][] = [];
   let lost = false;
   const values: Record<string, unknown> = {
@@ -119,7 +120,7 @@ function recordingGl(): { gl: WebGL2RenderingContext; calls: [string, unknown[]]
       },
     },
   ) as WebGL2RenderingContext;
-  return { gl, calls, lose: () => (lost = true) };
+  return { gl, calls, lose: () => (lost = true), failLinks: (fail) => void (values.getProgramParameter = !fail) };
 }
 
 function trailDepthKernel() {
@@ -413,5 +414,44 @@ describe("GPU kernel executor: particles on it", () => {
     expect(named("uniform1i")).toContainEqual([{ uniform: "kdepth" }, 9]);
     expect(named("drawArrays")).toHaveLength(2);
     run.dispose();
+  });
+
+  it("WebGL2 runs and sorters of one kernel share their programs on a context, kept a while after the last goes", () => {
+    // Compiling and linking blocks the frame: a fog cloud or a ship's bow spray spawning, or the warm-up's run, linked
+    // its programs again each time.
+    const k = trailDepthKernel();
+    const { gl, calls } = recordingGl();
+    const links = () => calls.filter(([c]) => c === "linkProgram").length;
+    const deletes = () => calls.filter(([c]) => c === "deleteProgram").length;
+    const first = [new WebGl2Run(gl, k), new WebGl2Sorter(gl, k.capacity)];
+    const linked = links();
+    expect(linked).toBe(4); // the simulation, the trail history, the sort's keys and its steps
+    const second = [new WebGl2Run(gl, k), new WebGl2Sorter(gl, 4096)];
+    expect(links()).toBe(linked);
+    for (const r of [...first, ...second]) r.dispose();
+    expect(deletes()).toBe(0); // idle, kept for the next run
+    const again = new WebGl2Run(gl, k);
+    expect(links()).toBe(linked);
+    expect(again.errors).toEqual([]);
+    again.dispose();
+    const other = recordingGl(); // another context compiles its own
+    new WebGl2Run(other.gl, k).dispose();
+    expect(other.calls.filter(([c]) => c === "linkProgram")).toHaveLength(2);
+  });
+
+  it("doesn't keep a program that failed to build: the next run links it again", () => {
+    const k = trailDepthKernel();
+    const { gl, calls, failLinks } = recordingGl();
+    const links = () => calls.filter(([c]) => c === "linkProgram").length;
+    failLinks(true);
+    const broken = new WebGl2Run(gl, k);
+    expect(broken.errors.length).toBeGreaterThan(0);
+    broken.dispose();
+    const before = links();
+    failLinks(false);
+    const fixed = new WebGl2Run(gl, k);
+    expect(links()).toBeGreaterThan(before); // linked again, not the failed one reused
+    expect(fixed.errors).toEqual([]);
+    fixed.dispose();
   });
 });

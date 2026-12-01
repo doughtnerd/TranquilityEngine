@@ -17,7 +17,7 @@ import { _registeredRenderFeatures, byPhase, ownerOf, specNeeded, type RenderFea
 import type { EditorDrawn } from "./editorContext";
 import { describeDrawn, eagerFeature, lazyFeature, type BabylonFeatureFactory, type BabylonFeatureHost, type BabylonWarmFactory, type FeatureSlot, type FeatureSyncContext, type FeatureView, type ViewDrawing } from "./feature";
 import type { VisibilityResult } from "../visibility/types";
-import type { WarmItem } from "./warmUp";
+import type { DescribedDraw, WarmItem } from "./warmUp";
 
 /** A plugin's render feature (ADR 0135): an eager one's factory is loaded before the renderer starts; a lazy one's on first need. */
 export interface PluginFeature {
@@ -167,7 +167,7 @@ export class RenderFeatureSet {
   }
 
   /** What drew `drawn` (a material or mesh), for the variant report (ADR 0080, 0154 `describe`). */
-  describe(drawn: object): { what: string; prefab?: string } | null {
+  describe(drawn: object): DescribedDraw | null {
     return describeDrawn(this.slots.map((s) => s.feature), drawn);
   }
 

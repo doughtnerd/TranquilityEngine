@@ -64,7 +64,7 @@
 // `onFree` for members, `reopenStreams` (music voices skipped, then `musicOps.reopenGroups`), and `musicOps` on the
 // `DebugSource` (P10).
 import { mixer as defaultMixer, type Mixer, type MixOpTarget, type ResolvedBus } from "../../../../engine/audio/mixer";
-import type { AudioBackend, AudioBackground, AudioCaptureSource, AudioCodecs, AudioGenerators, AudioOutputDevice, AudioPacks, BackendKeyframe, AudioClipCache, AudioClock, AudioCpuDebug, AudioFrameMap, AudioLiveMix, AudioMixCaps, AudioMixDebug, AudioStatus, ClipSpanHold, ListenerPose, MusicBackend, RecorderTap, ZoneIrService } from "../backend";
+import type { AudioBackend, AudioBackground, AudioCaptureSource, AudioCodecs, AudioGenerators, AudioWorldGate, AudioOutputDevice, AudioPacks, BackendKeyframe, AudioClipCache, AudioClock, AudioCpuDebug, AudioFrameMap, AudioLiveMix, AudioMixCaps, AudioMixDebug, AudioStatus, ClipSpanHold, ListenerPose, MusicBackend, RecorderTap, ZoneIrService } from "../backend";
 import { readStatus, type BusConfigBuses } from "../wire.generated";
 import type { ClockMap } from "./clock";
 import { CommandWriter } from "./commandWriter";
@@ -205,6 +205,19 @@ class CoreBackend implements AudioBackend, AudioClipCache, AudioClock, AudioLive
    */
   readonly generators: AudioGenerators = {
     setParams: (voice, params, seconds) => this.voices.setGeneratorParams(voice.id, params, seconds),
+  };
+
+  /**
+   * ADR 0615: the World gate. Selection skips a gated World's paused voices; the voices pause in place on the core (one
+   * SET_PAUSED each, all in this frame's one batch; a replay after a rebuild re-sends them), and the unload fade stops
+   * them with a fade on the core.
+   */
+  readonly worlds: AudioWorldGate = {
+    setGated: (world, gated, rampSeconds) => {
+      this.selection.setWorldGated(world, gated);
+      this.voices.gateWorld(world, gated, rampSeconds);
+    },
+    fadeOut: (world, seconds) => this.voices.fadeOutWorld(world, seconds),
   };
 
   /**

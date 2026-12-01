@@ -6,9 +6,13 @@
  *
  * When the lobby starts a match, the client makes a match client World from the lobby's
  * `clientTemplate`, named `Match <id> Client`, and connects it to the match World with its ticket.
- * Meanwhile the page's other Worlds that render are paused (not destroyed), and the Engine hands
- * the match World its main view and input (`Engine._handView`); when the match ends (or the player leaves it), the match client World is
- * destroyed and the paused Worlds resume.
+ * It loads behind the screen (ADR 0616): it's created with `start: "held"` and a hidden surface the
+ * size of the main view (`Engine._prepareView`), so its first scene swaps in held, gets ready while
+ * hidden, and meanwhile the menu keeps playing and shows `matchLoading`. Once that scene is ready the
+ * client activates the World, and when it's playing the Engine hands it the main view and input
+ * (`Engine._handView`, reusing the hidden surface) and the page's other Worlds that render are paused
+ * (not destroyed), before the next frame. When the match ends (or the player leaves it, loaded or
+ * not), the match client World goes and the paused Worlds resume.
  *
  * `LobbyClient` is the one instance behind `Lobby`: a page plays one player (tests play several from
  * several pages, each importing the engine afresh).
@@ -16,6 +20,9 @@
 import { World } from "../../core/World";
 import { _worldOf } from "../../core/worldHandles";
 import type { WorldHandle } from "../../core/worlds";
+import type { WorldChange } from "../../core/worldLifecycle";
+import type { LoadProgress } from "../../core/loadProgress";
+import { templateConfig } from "../../core/bootstrap";
 import { defineBuiltinSystem } from "../../core/systems";
 import { createBitWriter, type BitWriter } from "../codec";
 import { netSession } from "../session";
@@ -46,6 +53,31 @@ export const LOBBY_CLIENT_TAG = "lobby-client";
 
 const clients = new WeakMap<World, LobbyClient>();
 
+/** The match client World, from the lobby's `match` message until it goes. */
+interface MatchWorld {
+  readonly handle: WorldHandle;
+  readonly id: number;
+  wasOpen: boolean;
+  /** Activation has begun (its scene swapped in held). */
+  bringing: boolean;
+  /** It has the screen. */
+  shown: boolean;
+  /** Its holding scene load (the arena) has begun, so a later playing, not-loading, not-ready World means it failed. */
+  loadBegan: boolean;
+  /** Its load's last progress, for `matchLoading` between reports. */
+  progress: LoadProgress | null;
+  unwatch: (() => void) | null;
+}
+
+/** `matchLoading` before the match World's scene load reports anything (it waits for the server to name the scene). */
+const LOAD_STARTING: LoadProgress = Object.freeze({ progress: 0, phase: "assets", done: 0, total: 0 });
+
+/** A promise that ended because its World went or its load was replaced: expected, not an error. */
+function endedByLeaving(err: unknown): boolean {
+  const name = (err as Error | null)?.name;
+  return name === "WorldUnloadedError" || name === "AbortError";
+}
+
 /** One player's connection to a lobby: the page-wide one behind `Lobby`. */
 class LobbyClient {
   private currentState: LobbyState = "offline";
@@ -62,7 +94,7 @@ class LobbyClient {
   private address = "";
   private transport = "";
   private wasOpen = false;
-  private match: { handle: WorldHandle; id: number; wasOpen: boolean } | null = null;
+  private match: MatchWorld | null = null;
   /** Worlds paused while a match plays, resumed after. */
   private paused: WorldHandle[] = [];
   private detachView: (() => void) | null = null;
@@ -95,6 +127,23 @@ class LobbyClient {
   /** The match client World while a match plays, else null. */
   get matchWorld(): WorldHandle | null {
     return this.match?.handle.alive ? this.match.handle : null;
+  }
+
+  /**
+   * How far the match client World has loaded, from the lobby starting the match until it takes the
+   * screen (ADR 0616); null otherwise. Progress 0 until its scene load begins (the server names the
+   * scene), then the load's own progress, and 1 while it activates.
+   */
+  get matchLoading(): LoadProgress | null {
+    const m = this.match;
+    if (!m || m.shown || !m.handle.alive) return null;
+    const h = m.handle;
+    const now = h.loadProgress;
+    if (now) m.progress = now;
+    else if (!h.loading && (h.state === "held" || h.state === "activating")) {
+      if (m.progress?.progress !== 1) m.progress = Object.freeze({ progress: 1, phase: "frame", done: m.progress?.total ?? 0, total: m.progress?.total ?? 0 });
+    }
+    return m.progress ?? LOAD_STARTING;
   }
 
   /**
@@ -301,13 +350,27 @@ class LobbyClient {
       return;
     }
     let handle: WorldHandle;
+    const name = freeWorldName(engine, `Match ${m.matchId} Client`);
     try {
-      handle = engine._createFromTemplate(m.clientTemplate, freeWorldName(engine, `Match ${m.matchId} Client`));
+      // Held at its first scene's swap: it gets ready behind the screen, and plays until then so it can
+      // hear which scene to load (ADR 0616, 0615).
+      handle = engine.createWorld({ ...templateConfig(engine._declaredBootstrap ?? undefined, m.clientTemplate), name, start: "held" });
     } catch (err) {
       this.error = `Couldn't create the match client World from template "${m.clientTemplate}": ${(err as Error).message}`;
       return;
     }
-    this.match = { handle, id: m.matchId, wasOpen: false };
+    const match: MatchWorld = { handle, id: m.matchId, wasOpen: false, bringing: false, shown: false, loadBegan: false, progress: null, unwatch: null };
+    this.match = match;
+    const view = engine._viewStates().find((s) => s.name === name);
+    // No other World had the main view, so it took it at creation: it's on screen already, nothing to hide behind.
+    if (view?.renders && !view.mainView) {
+      try {
+        engine._prepareView(name); // drawn hidden, at the main view's size, until it takes the screen
+      } catch (err) {
+        console.warn(`[myco] The match World couldn't get a hidden view: ${(err as Error).message}`);
+      }
+    }
+    match.unwatch = handle.onChange((change) => this.matchChanged(engine, match, change));
     try {
       handle.connect(this.matchAddress(m), m.transport, { ticket: m.ticket });
     } catch (err) {
@@ -315,7 +378,47 @@ class LobbyClient {
       this.leaveMatchWorld();
       return;
     }
-    this.takeScreen(engine, handle);
+  }
+
+  /** The match World's lifecycle moved (at the end of its frame): bring it in once its scene is held, show it once it plays. */
+  private matchChanged(engine: WorldOwner, match: MatchWorld, change: WorldChange): void {
+    if (this.match !== match || !match.handle.alive) return;
+    // Only the holding load counts (the arena the server named), not another load a game script makes meanwhile.
+    if (change.loading) match.loadBegan ||= engine._world(match.handle.name)?._lifecycle.holdingLoad === true;
+    else if (match.loadBegan && !change.ready && change.state === "playing" && !match.bringing && !match.shown) {
+      // Its scene load failed before it swapped in (it never got held): nothing to show, so say so instead of loading forever.
+      this.error = `The match couldn't load its arena; see the console.`;
+      console.warn(`[myco] ${this.error}`);
+      this.leaveMatchWorld();
+      return;
+    }
+    if (change.state === "held" && !match.bringing) {
+      match.bringing = true;
+      void this.bringIn(match);
+    } else if (change.state === "playing" && change.previous === "activating" && !match.shown) {
+      match.shown = true;
+      this.takeScreen(engine, match.handle); // in this listener, so before the next frame
+    }
+  }
+
+  /** Wait for the held match World's readiness (shaders, lighting, a clean frame), then activate it. */
+  private async bringIn(match: MatchWorld): Promise<void> {
+    const handle = match.handle;
+    try {
+      try {
+        await handle.whenReady();
+      } catch (err) {
+        if (endedByLeaving(err)) throw err;
+        // Its scene swapped in; what didn't get ready compiles when first drawn. Better shown than stuck.
+        console.warn(`[myco] The match World "${handle.name}" didn't get ready: ${(err as Error).message}. Showing it anyway.`);
+      }
+      if (this.match !== match || !handle.alive) return;
+      await handle.activate(); // the screen changes hands in `matchChanged`, when it's playing
+    } catch (err) {
+      if (this.match !== match || endedByLeaving(err)) return; // left or cancelled mid-load
+      this.error = `The match couldn't start: ${(err as Error).message}`;
+      console.warn(`[myco] ${this.error}`);
+    }
   }
 
   /** The match's address from here: over a URL, the lobby's URL with the match's path (so proxies and wss:// carry over). */
@@ -352,32 +455,41 @@ class LobbyClient {
     }
   }
 
-  /** Pause the page's other rendering Worlds and give the match World the screen. */
+  /** Give the match World the screen, then pause the page's other rendering Worlds, fading their sound out. */
   private takeScreen(engine: WorldOwner, match: WorldHandle): void {
     const states = engine._viewStates();
-    for (const s of states) {
-      const handle = engine.findWorld(s.name);
-      if (!handle || handle === match || handle.hasTag(LOBBY_CLIENT_TAG) || !s.renders || s.paused) continue;
-      handle.pause();
-      this.paused.push(handle);
-    }
     // The Engine hands its main view, and local input with it, to the match World (an Engine draws
     // one World per surface, ADR 0032): it fills the screen as the menu did, in the editor's game
-    // view and the player alike. The view comes back when the match World goes.
-    if (!states.find((s) => s.name === match.name)?.renders) return;
-    try {
-      this.detachView = engine._handView(match.name);
-    } catch (err) {
-      console.warn(`[myco] The match World couldn't take the screen: ${(err as Error).message}`);
+    // view and the player alike. The view comes back when the match World goes. It's handed over
+    // before the menu pauses: by then nobody is looking at the menu (ADR 0615).
+    if (states.find((s) => s.name === match.name)?.renders) {
+      try {
+        this.detachView = engine._handView(match.name);
+      } catch (err) {
+        console.warn(`[myco] The match World couldn't take the screen: ${(err as Error).message}`);
+      }
+    }
+    for (const s of states) {
+      const handle = engine.findWorld(s.name);
+      if (!handle || handle === match || handle.hasTag(LOBBY_CLIENT_TAG) || !s.renders || s.state !== "playing" || handle.hasTag("server")) continue;
+      handle.pause({ audioFadeMs: 300 }); // its sounds fade and pause, its network stays connected (ADR 0615)
+      this.paused.push(handle);
     }
   }
 
   private leaveMatchWorld(): void {
     const match = this.match;
     this.match = null;
+    match?.unwatch?.();
     this.detachView?.();
     this.detachView = null;
-    if (match?.handle.alive) match.handle.destroy();
+    if (match?.handle.alive) {
+      // Still loading behind the screen: unload it (its pending load, readiness and activation reject with
+      // WorldUnloadedError, which `bringIn` expects). On screen: tear it down now, so the view and the menu
+      // come back this frame.
+      if (match.shown) match.handle.destroy();
+      else void match.handle.unload().catch((err: unknown) => console.warn(`[myco] The match World couldn't unload: ${(err as Error).message}`));
+    }
     for (const h of this.paused.splice(0)) if (h.alive) h.resume();
   }
 
@@ -474,6 +586,14 @@ export class Lobby {
   /** The match client World while a match plays, else null. */
   static get matchWorld(): WorldHandle | null {
     return Lobby.client.matchWorld;
+  }
+
+  /**
+   * While a match loads behind the menu (ADR 0616): how far it has come (`progress` 0..1, `phase`), for a
+   * loading bar. Non-null from the lobby starting the match until the match World takes the screen.
+   */
+  static get matchLoading(): LoadProgress | null {
+    return Lobby.client.matchLoading;
   }
 
   static quickMatch(settings?: Readonly<Record<string, string>>): void {

@@ -81,6 +81,7 @@ export class RendererCopies {
           const m = entry.material as PBRMaterial;
           applyBuiltinOverrides(m, base, values);
           textures.apply(m, base, values);
+          copies.bump(m); // its probe copies follow (a splash fading inside a probe's box)
         }
       }
     }
@@ -172,6 +173,7 @@ export class RendererCopies {
         e.graph.setKeywords(baseGraph.keywords);
       } else if (e.material instanceof PBRMaterial && base instanceof PBRMaterial) {
         applySlotOverrides(e.material, base, values);
+        this.deps.copies.bump(e.material); // its probe copies follow
         if (!hasLiveTextureTransform(base) && [...values.keys()].some((k) => k.startsWith("textureTransform."))) {
           this.deps.warn({ key: `slotTransform|${base.name}`, message: `"${r.node.name}" animates the texture transform of slot ${slot}, but its material keeps none live (only a glTF material whose transform an animation drives does); the animation is ignored.` });
         }

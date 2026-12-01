@@ -26,6 +26,7 @@ type GPURenderPipelineDescriptor = object;
 type GPUPrimitiveTopology = string;
 interface GPUDevice {
   createRenderPipelineAsync(descriptor: GPURenderPipelineDescriptor): Promise<GPURenderPipeline>;
+  createRenderPipeline(descriptor: GPURenderPipelineDescriptor): GPURenderPipeline;
 }
 
 /** Thrown from the pipeline lookup to skip a draw whose pipeline is compiling. */
@@ -54,10 +55,22 @@ export class AsyncPipelines {
   private readonly restore: () => void;
   /** Draws skipped while their pipeline compiled that weren't the warmer's own (`shown()`): content a held first frame (`FirstFrames`) would have shown. */
   skippedShown = 0;
+  /** Asynchronous compiles started and finished so far (ADR 0616's shaders phase counts a finished one as a unit). */
+  started = 0;
+  finished = 0;
+  /** Pipelines made blocking (`createRenderPipeline`) so far: a frame that made one stalled while it compiled (ADR 0616's frame phase). */
+  blocking = 0;
 
   private constructor(cache: PipelineCache, device: GPUDevice, engine: WebGPUInternals, active: () => boolean, shown: () => boolean) {
     const lookupOriginal = cache.getRenderPipeline;
     const drawOriginal = engine._draw!;
+    const createOriginal = device.createRenderPipeline;
+    if (typeof createOriginal === "function") {
+      device.createRenderPipeline = (descriptor) => {
+        this.blocking++;
+        return createOriginal.call(device, descriptor);
+      };
+    }
     // Only a mesh draw (`_draw`) can be skipped. Babylon asks the cache from elsewhere too (the clear
     // quad that clears a viewport inside a pass): a skip thrown there escaped mid-clear and broke the
     // frame graph for good (the view stayed black).
@@ -72,6 +85,7 @@ export class AsyncPipelines {
         // Built now, while the cache holds this draw's state.
         const descriptor = cache._buildRenderPipelineDescriptor(effect, cache.constructor._GetTopology(fillMode), samples);
         const param = { token, pipeline: null as GPURenderPipeline | null };
+        this.started++;
         const done = device
           .createRenderPipelineAsync(descriptor)
           .then((pipeline) => {
@@ -79,7 +93,10 @@ export class AsyncPipelines {
             cache._setRenderPipeline(param);
           })
           .catch((err: Error) => console.warn(`[myco] a warm-up pipeline didn't compile: ${err.message}`))
-          .finally(() => this.pending.delete(token));
+          .finally(() => {
+            this.pending.delete(token);
+            this.finished++;
+          });
         this.pending.set(token, done);
       }
       if (shown()) this.skippedShown++;
@@ -98,6 +115,7 @@ export class AsyncPipelines {
     this.restore = () => {
       cache.getRenderPipeline = lookupOriginal;
       engine._draw = drawOriginal;
+      if (typeof createOriginal === "function") device.createRenderPipeline = createOriginal;
     };
   }
 
@@ -108,6 +126,11 @@ export class AsyncPipelines {
     if (!engine.isWebGPU || !cache || !e._device || typeof e._draw !== "function") return null;
     if (typeof cache._lookupRenderPipeline !== "function" || typeof cache._buildRenderPipelineDescriptor !== "function" || typeof cache._setRenderPipeline !== "function") return null;
     return new AsyncPipelines(cache, e._device, e, active, shown);
+  }
+
+  /** Compiles started and not finished. */
+  get compiling(): number {
+    return this.pending.size;
   }
 
   /** Resolves once every compile started so far has finished. */
@@ -143,6 +166,14 @@ export class FirstFrames {
     if (this.over) return false;
     if (this.started < 0) this.started = now;
     return graphReady;
+  }
+
+  /**
+   * End the hold now: the World got ready behind the screen (ADR 0616 §2), so its frames have nothing left to hide when
+   * it's shown.
+   */
+  finish(): void {
+    this.over = true;
   }
 
   /**

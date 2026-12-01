@@ -13,6 +13,7 @@
  * - `netTools`: the Network and Worlds panels' view of networking.
  * - `inputDebug`: the input debugger and context assets.
  * - `thumbnails`: asset thumbnails and previews.
+ * - `warmRecords`: what play recorded that the warm-up missed, for each scene's warm file.
  */
 
 export {
@@ -107,6 +108,9 @@ export {
   type NetTrafficInfo,
   type NetWorldInfo,
 } from "./netTools";
+
+export { takeWarmRecords, type SceneWarmRecord } from "./warmRecords";
+export { readWarmFile, mergeWarmFile, warmFileOf, WARM_FILE_FORMAT, type WarmFile, type WarmRecord } from "../scene/warmRecording";
 
 export {
   canonicalControlPath,

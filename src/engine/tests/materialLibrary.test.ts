@@ -501,6 +501,20 @@ describe("the Babylon material library (ADR 0127)", () => {
       expect(scene.materials).toContain(b);
     });
 
+    it("keeps a probe copy of a renderer's override copy following it as the script changes it (a splash fading inside a probe's box)", () => {
+      const r = box("splash");
+      const map = new Texture(null, scene);
+      r.setMaterialProperty("color", [1, 1, 1, 0.9]);
+      const own = drawn(r) as PBRMaterial;
+      const copy = lib.probeCopy(own, hit(map));
+      expect(copy.alpha).toBeCloseTo(0.9);
+      r.setMaterialProperty("color", [1, 1, 1, 0.2]); // the next frame's fade
+      expect(drawn(r)).toBe(own); // updated in place
+      expect(lib.probeCopy(own, hit(map))).toBe(copy); // the same copy, not a new clone
+      expect(copy.alpha).toBeCloseTo(0.2);
+      expect(copy.reflectionTexture).toBe(map);
+    });
+
     it("keeps a copy asked for outside a sync (the warm-up's) after later syncs", () => {
       const base = lib.material(RED) as PBRMaterial;
       const map = new Texture(null, scene);

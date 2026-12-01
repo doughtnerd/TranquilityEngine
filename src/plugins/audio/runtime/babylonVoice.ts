@@ -105,6 +105,10 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
   private attenuation: Attenuation | null;
   private position: Vec3Like | null;
   private paused = false;
+  /** ADR 0615: held by its World's gate (held, activating or paused World), apart from its own `pause()`. */
+  private gated = false;
+  /** ADR 0615: the gate's ramp to silence, then the pause. */
+  private gateTimer: ReturnType<typeof setTimeout> | null = null;
   private started = false;
   private sound: Sound | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
@@ -217,6 +221,8 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
     if (!this.stolen) this.host.profile.voiceStop(this.id, reason);
     if (this.startTimer !== null) clearTimeout(this.startTimer);
     this.startTimer = null;
+    if (this.gateTimer !== null) clearTimeout(this.gateTimer);
+    this.gateTimer = null;
     for (const t of this.shapedTimers) clearTimeout(t);
     this.shapedTimers.clear();
     for (const t of this.paramTimers) clearTimeout(t);
@@ -311,7 +317,7 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
     });
     if (this.position) this.applyPosition();
     if (this.region || this.looping !== this.req.loop) this.applyLoop();
-    if (!this.paused) this.start();
+    if (!this.paused && !this.gated) this.start();
     if (this.gain !== this.appliedGain || this.param !== this.appliedParam || this.occGain !== this.appliedOcc) this.applyVolume(this.rampSeconds);
   }
 
@@ -660,14 +666,59 @@ export class BabylonVoice implements AudioVoice, ViewVoice {
   pause(): void {
     if (this.ended || this.paused) return;
     this.paused = true;
+    if (this.gated) return; // already held by its World's gate
     if (this.sound && this.started) this.sound.pause();
   }
   resume(): void {
     if (this.ended || !this.paused) return;
     this.paused = false;
-    if (!this.sound) return;
+    if (this.gated || !this.sound) return; // its World's gate still holds it
     if (this.started) this.sound.resume();
     else this.start();
+  }
+
+  /** @internal ADR 0615: the World key of the World that played it (0: none). */
+  get world(): number {
+    return this.req.world ?? 0;
+  }
+
+  /** @internal ADR 0615: whether the voice is held in place (its own pause, or its World's gate). */
+  get held(): boolean {
+    return this.paused || this.gated;
+  }
+
+  /**
+   * @internal ADR 0615: its World's gate. Gating eases the sound to silence over `seconds`, then pauses it in place;
+   * lifting it resumes the sound and eases back over `seconds`. A voice paused by itself stays paused either way, and
+   * one not started yet waits.
+   */
+  _gate(gated: boolean, seconds: number): void {
+    if (this.ended || gated === this.gated) return;
+    this.gated = gated;
+    if (this.gateTimer !== null) clearTimeout(this.gateTimer);
+    this.gateTimer = null;
+    if (this.paused) return;
+    const sound = this.sound;
+    if (!sound) return; // still loading: the load starts it only once the gate lifts
+    if (gated) {
+      if (!this.started) return;
+      if (!(seconds > 0)) {
+        sound.pause();
+        return;
+      }
+      sound.setVolume(0, { duration: seconds, shape: RAMP });
+      this.gateTimer = setTimeout(() => {
+        this.gateTimer = null;
+        if (!this.ended && this.gated && !this.paused) sound.pause();
+      }, seconds * 1000);
+      return;
+    }
+    if (!this.started) {
+      this.start();
+      return;
+    }
+    sound.resume();
+    this.applyVolume(seconds);
   }
   stop(fadeSeconds = 0): void {
     if (this.ended) return;

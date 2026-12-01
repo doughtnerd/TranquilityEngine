@@ -63,6 +63,19 @@
  *   sent at the start of the next frame's first receive.
  * All three do nothing in Worlds without a session.
  *
+ * ## Worlds that don't step (ADR 0615)
+ *
+ * A held, activating or paused World runs none of its systems, so the session follows its lifecycle
+ * (`_observeWorldLifecycle`, at the end of this file) instead. Each Engine frame, `idleFrame` pumps
+ * it: sends what's queued, polls (handshakes, pings and pongs, so the clock stays read), times out
+ * quiet connections, updates `time.network`, and pings. Meanwhile received RPC rows are held in
+ * order, and registered-kind messages queue in the inbox: reliable ones all, in order (uncapped);
+ * unreliable ones only the newest tick's (`MessageInbox.pushIdle`). Held and activating client
+ * Worlds have replication drain and apply the newest state each idle frame (`replication/systems.ts`);
+ * paused ones keep it for when they play. Entering `playing` resyncs the clock (a ping at once; its
+ * sample replaces the offset) and rebases `time.network` on it; the first receive pass, before the
+ * first fixed step's systems, delivers the held RPC rows.
+ *
  * ## The internal message API (for replication, T11, and inputs, T12)
  *
  * ```ts
@@ -110,6 +123,8 @@
  *   answers `Interest.isRelevant`.
  */
 import { World } from "../core/World";
+import { _observeWorldLifecycle } from "../core/worldLifecycle";
+import { _runAfterIdlePump } from "./idlePump";
 import { defineBuiltinSystem, type PredictedRun, type WorldNet } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
 import { handshakeSet, kindName, type RpcEntry } from "./catalogue";
@@ -153,8 +168,9 @@ export { DEFAULT_COMMAND_SLACK_TICKS, DEFAULT_INTERPOLATION_MS, PING_INTERVAL_MS
 export const DEFAULT_HANDSHAKE_TIMEOUT_MS = 5000;
 /**
  * A connection nothing has arrived on for this long is closed as lost (link option `idleTimeoutMs`).
- * Clients ping every 100 ms and servers answer, so a live link is never quiet this long; a
- * paused World (the editor's Pause) stops answering, so its peers time out after this.
+ * Clients ping every 100 ms and servers answer, so a live link is never quiet this long. Held and
+ * paused Worlds are pumped (ADR 0615), so they keep answering; a World frozen by the editor's
+ * debugger stops, so its peers time out after this.
  */
 export const DEFAULT_IDLE_TIMEOUT_MS = 15_000;
 /** Connections a server accepts at once, counting ones still in their handshake (listen option `maxConnections`). */
@@ -217,6 +233,10 @@ export class NetSession implements WorldNet {
   /** Which readers `readRpc` serves: fixedUpdate's (during fixed steps) or update's. */
   private phase: "fixed" | "frame" = "frame";
   private closedForGood = false;
+  /** ADR 0615: the World doesn't step; set by `idleFrame`, cleared by the next `receive`. */
+  private idle = false;
+  /** RPC rows received while idle, in order, delivered by the first receive pass once the World plays. */
+  private readonly heldRpcs: { id: string; row: Readonly<Record<string, unknown>> }[] = [];
 
   // Client timeline (ADR 0311): what prediction reports.
   private predictedPass: PredictedRun = NO_PREDICTED_PASS;
@@ -565,8 +585,42 @@ export class NetSession implements WorldNet {
   receive(fixed: boolean): void {
     if (fixed) this.tick++;
     this.phase = fixed ? "fixed" : "frame";
+    if (this.idle) this.wake();
     this.flush();
     this.rpcs.prune();
+    this.poll();
+    this.updateTime(fixed);
+  }
+
+  /**
+   * @internal ADR 0615: an Engine frame of a World that doesn't step (held, activating, paused). Keeps
+   * its connections alive both ways without running its systems: no tick advances. See the top of this file.
+   */
+  idleFrame(): void {
+    this.idle = true;
+    this.phase = "frame";
+    this.flush();
+    this.poll();
+    this.updateTime(false);
+    this.endFrame();
+  }
+
+  /** @internal ADR 0615: the World entered `playing` from a state that doesn't step: resync the clock and rebase `time.network`. */
+  resumed(): void {
+    if (this.role !== "client") return;
+    this.clock.resync(this.nowMs());
+    this.updateTime(false);
+  }
+
+  /** The World steps again: the RPC rows held meanwhile go to this pass's readers, in order. */
+  private wake(): void {
+    this.idle = false;
+    for (const { id, row } of this.heldRpcs) this.rpcs.push(id, row, this.phase === "fixed");
+    this.heldRpcs.length = 0;
+  }
+
+  /** Read every transport, then time out stalled and quiet connections. */
+  private poll(): void {
     // A connection whose node was destroyed is closed before anything more is read from it: a
     // server kicks a client this way, and nothing that client sent may arrive after the kick.
     for (const peer of [...this.peers.values()]) {
@@ -588,7 +642,6 @@ export class NetSession implements WorldNet {
       if (peer.state === "handshake" && now - peer.openedAt > this.handshakeTimeoutMs) this.drop(peer, `The handshake didn't finish within ${this.handshakeTimeoutMs} ms.`);
       else if (peer.state === "open" && now - peer.heardAt > this.idleTimeoutMs) this.drop(peer, `Nothing arrived for ${this.idleTimeoutMs} ms; the connection is lost.`);
     }
-    this.updateTime(fixed);
   }
 
   /** @internal End of frame (`engine.NetSend`): pings, then everything queued. */
@@ -663,13 +716,17 @@ export class NetSession implements WorldNet {
         const { index, values } = decodeRpc(body);
         const entry = peer.rpcIn[index];
         if (!entry) throw new Error(`unknown RPC number ${index}`);
-        this.rpcs.push(entry.id, { ...entry.decode(values), connection: peer.node }, this.phase === "fixed");
+        const row = { ...entry.decode(values), connection: peer.node };
+        if (this.idle) this.heldRpcs.push({ id: entry.id, row });
+        else this.rpcs.push(entry.id, row, this.phase === "fixed");
         return;
       }
       default: {
         const local = peer.kindIn[kind - FIRST_REGISTERED];
         if (local === undefined) throw new Error(`unknown message kind ${kind}`);
-        this.messages.push(local, { peer, node: peer.node!, tick, channel, data: body, reader: () => createBitReader(body) });
+        const message: NetMessage = { peer, node: peer.node!, tick, channel, data: body, reader: () => createBitReader(body) };
+        if (this.idle) this.messages.pushIdle(local, message);
+        else this.messages.push(local, message);
       }
     }
   }
@@ -827,6 +884,21 @@ function worldListenTarget(world: World, transportName: string, options: Record<
   if (!target) throw new Error(`World "${world.name}" can't listen over "${transportName}" without an address: give the link options.port or options.address.`);
   return target;
 }
+
+// --- the World's lifecycle (ADR 0615) -------------------------------------------------------------
+
+_observeWorldLifecycle<World>({
+  // Held, activating and paused Worlds: their systems don't run, so the session is pumped here, then what reads it.
+  idleFrame: (world) => {
+    const session = netSession(world);
+    if (!session) return;
+    session.idleFrame();
+    _runAfterIdlePump(world); // what reads the pump (`idlePump.ts`): replication's newest state for held Worlds
+  },
+  onChange: (world, change) => {
+    if (change.state === "playing" && change.previous !== "playing") netSession(world)?.resumed();
+  },
+});
 
 // --- built-in systems ---------------------------------------------------------------------------
 

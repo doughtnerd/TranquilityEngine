@@ -469,10 +469,23 @@ export class BabylonMeshes implements BabylonFeature {
     return null;
   }
 
-  /** ADR 0154: a drawn mesh's node, for the variant report. */
+  /**
+   * ADR 0154: a drawn mesh's node, for the variant report, and the warm item that draws what its MeshRenderer draws
+   * (ADR 0616 §3: content a script built from inline data is in no warm set until play records it).
+   */
   describe(drawn: object): DrawnDescription | null {
     const owner = this.ownerOf(drawn);
-    return owner ? { node: owner.node, what: `"${owner.node.name}"` } : null;
+    if (!owner) return null;
+    const slots = owner.materials.map((m) => m || "");
+    const mesh = {
+      mesh: owner.mesh,
+      material: owner.material,
+      ...(slots.some(Boolean) ? { materials: slots } : {}),
+      castShadows: owner.castShadows,
+      receiveShadows: owner.receiveShadows,
+      blended: false, // the report sets it from the material drawn
+    };
+    return { node: owner.node, what: `"${owner.node.name}"`, warm: { mesh } };
   }
 
   /**
