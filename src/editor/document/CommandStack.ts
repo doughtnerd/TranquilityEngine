@@ -54,9 +54,12 @@ export class CommandStack {
   private filesBefore: Map<string, string | null> | null = null;
   /** Where commands' text files are read and written; null refuses commands that write files. */
   files: TextFileHost | null = null;
+  /** The state whose document was last written to the file, even when an open group's edits went with it (see `written`). */
+  private writtenSeq: number;
 
   constructor(readonly doc: SceneDocument, readonly limit = HISTORY_LIMIT) {
     this.tree = new HistoryTree(hashFile(doc.toJSON()), limit);
+    this.writtenSeq = this.tree.root;
   }
 
   /** Listen for changes. Returns an unsubscribe function. */
@@ -297,12 +300,14 @@ export class CommandStack {
   markSaved(seq = this.tree.current): void {
     const midGroup = this.groupDepth > 0 && seq === this.tree.current && this.stepBefore !== null && diffFiles(this.doc.toJSON(), this.stepBefore) !== null;
     this.tree.markSaved(midGroup ? -1 : seq);
+    this.writtenSeq = seq;
     this.emit({ reason: "save", label: "Save", changes: [] });
   }
 
   /** Forget all history: the current document becomes the root, counted as saved. */
   clear(): void {
     this.tree.reset(hashFile(this.doc.toJSON()));
+    this.writtenSeq = this.tree.root;
     this.stepBefore = null;
     this.filesBefore = null;
     this.groupDepth = 0;
@@ -319,6 +324,15 @@ export class CommandStack {
 
   get saved(): number {
     return this.tree.saved;
+  }
+
+  /**
+   * The state last written to the file (`markSaved`'s), or -1 once it is pruned. Unlike `saved` it stays a state when
+   * the write took an open group's edits too (ADR 0611): those edits are the next step, so what changed in the file
+   * since this state (node ids followed into instances on save, ADR 0648) is still read from the history.
+   */
+  get written(): number {
+    return this.tree.has(this.writtenSeq) ? this.writtenSeq : -1;
   }
 
   get root(): number {
@@ -345,6 +359,7 @@ export class CommandStack {
   load(file: HistoryFile, options?: AgeOptions): { matched: number; lastCurrent: number } | null {
     const result = this.tree.load(file, hashFile(this.doc.toJSON()), options);
     if (!result) return null;
+    this.writtenSeq = result.matched;
     this.stepBefore = null;
     this.filesBefore = null;
     this.groupDepth = 0;

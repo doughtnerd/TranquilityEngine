@@ -107,4 +107,30 @@ describe("Change Id in a prefab, saved", () => {
       engine.dispose();
     }
   });
+
+  it("follows an id changed after a save made while a gesture was open", async () => {
+    const { project } = await openTestProject(FILES);
+    useProjectAssets(project);
+    Input.reset();
+    const engine = await Engine.create({ headless: true, kind: "editor", project: editorSettings(project) });
+    sceneCamera.value = OrbitCamera.create(GameObject.create("SceneCamera", { parent: engine.world.root }));
+    const tabs = createSceneTabs({ world: () => engine.world, confirm: async () => ({ ok: true }) });
+    try {
+      await tabs.open(PIPE);
+      const prefab = openScene.value!;
+      // Saved mid-drag (ADR 0611): the file matches no state, so the scene stays dirty.
+      prefab.stack.beginGroup("Drag");
+      prefab.stack.execute(new SetField("bottom", "engine.Transform", "position", [0, 2, 0]));
+      expect(await saveOpenScene()).toEqual([]);
+      prefab.stack.endGroup();
+      expect(prefab.stack.dirty).toBe(true);
+
+      renameNodeId(prefab, "top", "upper");
+      expect(await saveOpenScene()).toContain("scenes/a.scene.json");
+      expect(targets(onDisk(project, "scenes/a.scene.json"), "i")).toEqual([["upper"], ["bottom"], []]);
+    } finally {
+      await tabs.closeAll();
+      engine.dispose();
+    }
+  });
 });

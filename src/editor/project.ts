@@ -15,7 +15,7 @@ export { openSceneFile } from "./sceneTabs";
 export async function saveOpenScene(): Promise<string[]> {
   const scene = openScene.value, project = currentProject.value;
   if (!scene || !project) return [];
-  const since = scene.stack.saved;
+  const since = scene.stack.written; // not `saved`, which a save made mid-gesture leaves at no state
   const written = scene.stack.current; // edits made while the file is written stay unsaved
   await writeSceneFile(project, scene.path, scene.doc.toJSON());
   scene.stack.markSaved(written);
