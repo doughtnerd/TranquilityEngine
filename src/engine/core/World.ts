@@ -177,7 +177,7 @@ export class World {
    */
   _frozen = false;
   /**
-   * @internal ADR 0614/0615: the World's surface is hidden (a match World loading behind the menu, `Engine._prepareView`).
+   * @internal ADR 0616/0615: the World's surface is hidden (a match World loading behind the menu, `Engine._prepareView`).
    * It's drawn, but nobody sees it, so it isn't heard either. Set by the view allocator.
    */
   _surfaceHidden = false;

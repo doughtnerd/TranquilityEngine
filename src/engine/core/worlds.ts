@@ -149,11 +149,11 @@ export interface WorldHandle {
   readonly state: WorldState;
   /** A load is in flight, from its first asset to its readiness (additive loads into a playing World included). */
   readonly loading: boolean;
-  /** No load is in flight and the latest reached readiness (ADR 0614). True before any load. */
+  /** No load is in flight and the latest reached readiness (ADR 0616). True before any load. */
   readonly ready: boolean;
   /** The next replacing load will hold: `WorldConfig.start: "held"`, or a `hold` load still preparing. */
   readonly holdPending: boolean;
-  /** How far the current load has come (ADR 0614), or null while nothing is loading. */
+  /** How far the current load has come (ADR 0616), or null while nothing is loading. */
   readonly loadProgress: LoadProgress | null;
   /** @deprecated Use `state === "paused"`. */
   readonly paused: boolean;

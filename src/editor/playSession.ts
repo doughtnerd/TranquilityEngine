@@ -261,7 +261,7 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
       return;
     }
     const keptValues = takeKept(); // "Keep values" from the live Inspector (runtimeInspect.ts)
-    const warmRecords = takeWarmRecords(play.engine); // what the warm-up missed, before the Engine goes (ADR 0614 §3)
+    const warmRecords = takeWarmRecords(play.engine); // what the warm-up missed, before the Engine goes (ADR 0616 §3)
     endLiveInspection();
     unmountTools();
     unmountTools = () => {};

@@ -579,8 +579,9 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0611](decisions/0611-follow-ups-curve-fields-model-uris-water-settings-particle-commands-and-mid-group-saves.md) | Curve fields keep their shapes, Code panel URIs are escaped, water and particles follow their documented rules, a mid-group save stays dirty | Accepted |
 | [0612](decisions/0612-sorting-layers-always-win-over-order-in-layer-and-2d-light-fixes.md) | Sorting layers sit 65536 apart with order in layer clamped to ±32767, sampleAt shadows rays through caster corners, the light rig frees dropped style buffers, light radius drags snap before clamping | Accepted |
 | [0613](decisions/0613-inspector-and-list-drags-use-the-one-gesture-and-form-dialogs-share-one-enter-rule.md) | Inspector and list reorder drags use the one gesture, and form dialogs share one Enter rule | Accepted |
-| [0614](decisions/0614-scene-loads-report-progress-through-readiness-and-play-records-what-the-warm-up-missed.md) | Scene loads report progress to readiness (`whenReady`), a match World loads behind the menu, and play records what the warm-up missed in `<scene>.warm.json` | Accepted |
+| [0614](decisions/0614-save-layout-as-overwrites-a-same-named-layout-and-an-invalid-condition-drops-its-transition.md) | Save Layout As overwrites a same-named layout, and an invalid condition drops its transition | Accepted |
 | [0615](decisions/0615-worlds-have-one-lifecycle-held-activating-playing-paused-unloading.md) | Worlds have one lifecycle (`held`, `activating`, `playing`, `paused`, `unloading`, `destroyed`), separate from loading and presentation; non-stepping Worlds keep their network alive and gate their audio | Accepted |
+| [0616](decisions/0616-scene-loads-report-progress-through-readiness-and-play-records-what-the-warm-up-missed.md) | Scene loads report progress to readiness (`whenReady`), a match World loads behind the menu, and play records what the warm-up missed in `<scene>.warm.json` | Accepted |
 
 ## Working with decisions
 

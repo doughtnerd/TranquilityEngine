@@ -14,7 +14,7 @@ const DWELL_FRAMES = 3;
 
 interface FakeWorld {
   render: object | null;
-  /** ADR 0614/0615: the surface is hidden (a World loading behind the menu). */
+  /** ADR 0616/0615: the surface is hidden (a World loading behind the menu). */
   _surfaceHidden?: boolean;
   _componentsOfType(): never[];
 }

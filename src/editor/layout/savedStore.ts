@@ -24,6 +24,7 @@ import {
   newLayoutFile,
   parseLayoutFile,
   restoreVersion,
+  saveAsTarget,
   scopesOf,
   type LayoutFile,
   type LayoutScope,
@@ -206,14 +207,24 @@ export async function saveLayout(label = "Saved"): Promise<void> {
   }
 }
 
-/** Save the working layout as a new layout called `name`, in `scopes`; it becomes the active one. Returns its file name. */
+/** Where Save Layout As… would write a layout called `name` now: a new file, or over the saved layout with that name (ADR 0614). */
+export const saveAsTargetFor = (name: string) => saveAsTarget(name, savedLayouts.value);
+
+/**
+ * Save the working layout as a layout called `name`, in `scopes`; it becomes the active one. Returns its file name.
+ * When a saved layout already has that name, it is overwritten in place (ADR 0614): a new version in its own file,
+ * written to `scopes` and to every place it's already kept that can be written, so its copies stay mirrored.
+ */
 export async function saveLayoutAs(name: string, scopes: readonly LayoutScope[]): Promise<string | null> {
   const trimmed = name.trim();
   if (!trimmed || scopes.length === 0) return null;
-  const file = fileNameFor(trimmed, new Set(savedLayouts.peek().map((s) => s.file)));
+  const { file, replaces } = saveAsTarget(trimmed, savedLayouts.peek());
   captureWindowBounds();
   try {
-    await writeTo(file, newLayoutFile(trimmed, layout.peek()), scopes);
+    if (replaces) {
+      const where = [...new Set([...scopes, ...writableScopes(replaces)])];
+      await writeTo(file, addVersion(replaces.newest, layout.peek(), Date.now(), "Saved"), where);
+    } else await writeTo(file, newLayoutFile(trimmed, layout.peek()), scopes);
     activeLayoutFile.value = file;
     status.value = { kind: "info", text: `Saved the layout “${trimmed}”.` };
     return file;

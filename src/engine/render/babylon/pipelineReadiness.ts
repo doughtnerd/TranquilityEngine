@@ -5,7 +5,7 @@
  * calls the renderer makes around each frame. A World's renderer has one; a thumbnail renderer has none
  * (it never draws through `render`, and its engine is shared, so it's never hooked).
  *
- * ADR 0614 §1: it also says when a load is ready (`ready`): the warm-up has drained, the lighting has settled and a
+ * ADR 0616 §1: it also says when a load is ready (`ready`): the warm-up has drained, the lighting has settled and a
  * frame drew that compiled and skipped nothing, each phase with its units and deadlines (`phaseRun.ts`).
  */
 import type { Camera as BabylonCamera } from "@babylonjs/core/Cameras/camera.js";
@@ -23,7 +23,7 @@ import { effectClock, PipelineWarmer, VariantReport, type DescribedDraw, type Ef
 /** A warm-up only waits for its draws while frames are being drawn (one within this long). */
 const DRAWING_MS = 500;
 
-/** @internal ADR 0614's lighting phase as the renderer sees it. */
+/** @internal ADR 0616's lighting phase as the renderer sees it. */
 export interface LightingReadiness {
   /** Units done and in all: probe captures and readbacks, the environment map, the render features' settling (a sky's bake). */
   readonly done: number;
@@ -44,9 +44,9 @@ export interface ReadinessDeps {
   levelsApplied?(): boolean;
   /** What a drawn object is, for the variant report. */
   describe(drawn: AbstractMesh): DescribedDraw | null;
-  /** ADR 0614's lighting phase, as of the last sync; absent: nothing to wait for. */
+  /** ADR 0616's lighting phase, as of the last sync; absent: nothing to wait for. */
   lighting?(): LightingReadiness;
-  /** Where the variant report records what the warm-up missed (ADR 0614 §3), or null. */
+  /** Where the variant report records what the warm-up missed (ADR 0616 §3), or null. */
   recorder?(): WarmRecordSink | null;
 }
 
@@ -64,7 +64,7 @@ export interface ReadyOptions {
   readonly hidden?: () => boolean;
 }
 
-/** @internal ADR 0080 and 0120 for one World's renderer (ADR 0240), and ADR 0614's readiness. */
+/** @internal ADR 0080 and 0120 for one World's renderer (ADR 0240), and ADR 0616's readiness. */
 export class PipelineReadiness {
   /** ADR 0080: draws queued meshes once, hidden, so their shader pipelines exist before they're shown. */
   private readonly warmer: PipelineWarmer;
@@ -85,11 +85,11 @@ export class PipelineReadiness {
   /** When a frame was last drawn. */
   private lastFrameAt = -Infinity;
   private disposed = false;
-  /** ADR 0614: the readiness runs in progress, looked at after each drawn frame. */
+  /** ADR 0616: the readiness runs in progress, looked at after each drawn frame. */
   private readonly runs = new PhaseRuns();
   /** Warm-ups reporting their units (`warm`'s `onProgress`), told after each drawn frame. */
   private readonly progress = new Set<() => void>();
-  /** Frames drawn so far, and the last that compiled and skipped nothing (ADR 0614's frame phase). */
+  /** Frames drawn so far, and the last that compiled and skipped nothing (ADR 0616's frame phase). */
   private framesDrawn = 0;
   private cleanFrame = -1;
   /** Why the last frame wasn't clean, for a deadline's warning. */
@@ -128,7 +128,7 @@ export class PipelineReadiness {
    * pipelines exist before they're shown. Resolves when they've drawn, or at once while no frames are
    * being drawn (a World's first scene, loaded before the engine starts): they're drawn over the first frames.
    * `onProgress` gets the units done and in all since the call (warm items, and on WebGPU asynchronous
-   * pipeline compiles) after each drawn frame until they've drawn (ADR 0614's shaders phase).
+   * pipeline compiles) after each drawn frame until they've drawn (ADR 0616's shaders phase).
    */
   warm(items: readonly WarmItem[], later: readonly Promise<readonly WarmItem[] | null>[] = [], onProgress?: (done: number, total: number) => void): Promise<void> {
     const base = this.shaderUnits();
@@ -159,7 +159,7 @@ export class PipelineReadiness {
   }
 
   /**
-   * ADR 0614 §1: resolves once the World is ready: the warm-up has drained (shaders), then, for a load, the lighting
+   * ADR 0616 §1: resolves once the World is ready: the warm-up has drained (shaders), then, for a load, the lighting
    * has settled and the warm-up has covered the probes' copies (lighting), then a frame drew that compiled and skipped
    * nothing (frame). A phase without progress for 5 s counts as done, and it resolves by `deadlineAt`, with warnings.
    * Never rejects. Phases are looked at after each drawn frame and when a deadline falls due.
@@ -192,7 +192,7 @@ export class PipelineReadiness {
     });
     const run = new PhaseRun(steps, { what: options.what, deadlineAt: options.deadlineAt, ...(options.report ? { report: options.report } : {}) });
     return this.runs.start(run).then(() => {
-      // Ready behind the screen (ADR 0614 §2): its first frames have nothing left to hide when it's shown.
+      // Ready behind the screen (ADR 0616 §2): its first frames have nothing left to hide when it's shown.
       if (!this.disposed && options.hidden?.()) this.firstFrames.finish();
     });
   }

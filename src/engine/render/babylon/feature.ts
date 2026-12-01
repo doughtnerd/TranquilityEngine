@@ -85,7 +85,7 @@ export interface DrawnDescription {
   what: string;
   node?: GameObject;
   asset?: string;
-  /** The warm item that would have warmed it (ADR 0614 §3), recorded when the warm-up missed it. */
+  /** The warm item that would have warmed it (ADR 0616 §3), recorded when the warm-up missed it. */
   warm?: WarmMiss;
 }
 

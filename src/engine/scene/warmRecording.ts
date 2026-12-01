@@ -1,5 +1,5 @@
 /**
- * ADR 0614 §3: a scene's recorded warm-up, `<scene>.warm.json` beside the scene. Editor play mode records the
+ * ADR 0616 §3: a scene's recorded warm-up, `<scene>.warm.json` beside the scene. Editor play mode records the
  * content whose shader variants the warm-up missed (`WarmRecorder`), the editor merges it into the file when play
  * stops, and `warmSet` warms what the file lists on every later load. The items are the ones `warmSet` produces
  * (meshes, particle effects, world UI), not pipeline state, so the warm-up derives the variants for whatever tier,
@@ -12,7 +12,7 @@ import type { WarmMesh } from "./warmUp";
 /** The file's `format`. */
 export const WARM_FILE_FORMAT = "myco.warm@1";
 
-/** A load's phase times in milliseconds (ADR 0614 §1 uses them as the progress weights). */
+/** A load's phase times in milliseconds (ADR 0616 §1 uses them as the progress weights). */
 export type WarmPhases = Partial<Record<LoadPhase, number>>;
 
 /** What a warm file holds. */
@@ -29,7 +29,7 @@ export interface WarmFile {
 /** What was recorded for one scene: the items missed and the last load's phase times. */
 export type WarmRecord = Omit<WarmFile, "format">;
 
-/** One missed item, as the variant report describes a drawn node (ADR 0614 §3). */
+/** One missed item, as the variant report describes a drawn node (ADR 0616 §3). */
 export type WarmMiss = { readonly mesh: WarmMesh } | { readonly effect: string } | { readonly worldUI: true };
 
 const PHASES: readonly LoadPhase[] = ["assets", "shaders", "lighting", "frame"];

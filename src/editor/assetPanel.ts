@@ -83,7 +83,7 @@ function createSubmenu(target: AssetTarget): MenuEntry {
   return { label: "Create", submenu };
 }
 
-/** "Clear Recorded Warm-up" finished (ADR 0614 §3): say so in the status bar. */
+/** "Clear Recorded Warm-up" finished (ADR 0616 §3): say so in the status bar. */
 const clearedWarmUp = (err: unknown | null, scene: string) =>
   (status.value = err ? errorStatus(`Couldn't clear the recorded warm-up of ${scene}`, err) : { kind: "info", text: `Cleared the recorded warm-up of ${scene}.` });
 

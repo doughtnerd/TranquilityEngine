@@ -133,11 +133,11 @@ export class WorldLifecycle {
   private lastFlags = "";
 
   /**
-   * ADR 0614: resolves when a load that has swapped in is ready (the renderer's readiness phases); null: ready at the
+   * ADR 0616: resolves when a load that has swapped in is ready (the renderer's readiness phases); null: ready at the
    * swap (headless Worlds, and until a renderer sets it).
    */
   readiness: ((ticket: LoadTicket) => Promise<void>) | null = null;
-  /** ADR 0614/0615: after activation's `start()` calls, resolves when what they made is ready; null: at once. */
+  /** ADR 0616/0615: after activation's `start()` calls, resolves when what they made is ready; null: at once. */
   activationReadiness: (() => Promise<void>) | null = null;
 
   constructor(private readonly host: LifecycleHost) {}

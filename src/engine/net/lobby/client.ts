@@ -6,7 +6,7 @@
  *
  * When the lobby starts a match, the client makes a match client World from the lobby's
  * `clientTemplate`, named `Match <id> Client`, and connects it to the match World with its ticket.
- * It loads behind the screen (ADR 0614): it's created with `start: "held"` and a hidden surface the
+ * It loads behind the screen (ADR 0616): it's created with `start: "held"` and a hidden surface the
  * size of the main view (`Engine._prepareView`), so its first scene swaps in held, gets ready while
  * hidden, and meanwhile the menu keeps playing and shows `matchLoading`. Once that scene is ready the
  * client activates the World, and when it's playing the Engine hands it the main view and input
@@ -131,7 +131,7 @@ class LobbyClient {
 
   /**
    * How far the match client World has loaded, from the lobby starting the match until it takes the
-   * screen (ADR 0614); null otherwise. Progress 0 until its scene load begins (the server names the
+   * screen (ADR 0616); null otherwise. Progress 0 until its scene load begins (the server names the
    * scene), then the load's own progress, and 1 while it activates.
    */
   get matchLoading(): LoadProgress | null {
@@ -353,7 +353,7 @@ class LobbyClient {
     const name = freeWorldName(engine, `Match ${m.matchId} Client`);
     try {
       // Held at its first scene's swap: it gets ready behind the screen, and plays until then so it can
-      // hear which scene to load (ADR 0614, 0615).
+      // hear which scene to load (ADR 0616, 0615).
       handle = engine.createWorld({ ...templateConfig(engine._declaredBootstrap ?? undefined, m.clientTemplate), name, start: "held" });
     } catch (err) {
       this.error = `Couldn't create the match client World from template "${m.clientTemplate}": ${(err as Error).message}`;
@@ -589,7 +589,7 @@ export class Lobby {
   }
 
   /**
-   * While a match loads behind the menu (ADR 0614): how far it has come (`progress` 0..1, `phase`), for a
+   * While a match loads behind the menu (ADR 0616): how far it has come (`progress` 0..1, `phase`), for a
    * loading bar. Non-null from the lobby starting the match until the match World takes the screen.
    */
   static get matchLoading(): LoadProgress | null {

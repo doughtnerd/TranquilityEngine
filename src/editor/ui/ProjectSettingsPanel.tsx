@@ -180,7 +180,7 @@ export function ProjectSettingsPanel() {
                 <input
                   type="checkbox"
                   aria-label="Record missed warm-up in play"
-                  title="When play stops, content whose shaders compiled mid-game is saved in the scene's .warm.json, and later loads warm it (ADR 0614)."
+                  title="When play stops, content whose shaders compiled mid-game is saved in the scene's .warm.json, and later loads warm it (ADR 0616)."
                   checked={render.recordWarmUp !== false}
                   onChange={(e) => {
                     const on = (e.currentTarget as HTMLInputElement).checked;

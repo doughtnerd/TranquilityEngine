@@ -62,7 +62,7 @@ function reportView(world: World): void {
 let reportTo: WorldAudibleSink | null = null;
 const reportOne = (key: number, owner: object): void => {
   // ADR 0615: heard is playing with a visible surface (or audio-only); a gated World's voices are paused by its gate.
-  // A World paused with a fade (the lobby's menu at a match's hand-over, ADR 0614) stays audible for its gate's ramp, even
+  // A World paused with a fade (the lobby's menu at a match's hand-over, ADR 0616) stays audible for its gate's ramp, even
   // once its view has gone: its voices then pause, so the fade is heard instead of a cut.
   reportTo?.setWorldAudible(key, worldHeard(owner as World) || fadingOut(owner as World));
   liveKeys.add(key);

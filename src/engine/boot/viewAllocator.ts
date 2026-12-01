@@ -31,7 +31,7 @@ export interface ViewState {
   readonly mainView: boolean;
   /** It draws to a surface of its own besides the main view: an editor tile, or a hidden prepared surface (`hiddenView`). */
   readonly extraView: boolean;
-  /** It draws to a hidden surface the size of the main view (`prepareView`, ADR 0614): drawn each frame, never shown. */
+  /** It draws to a hidden surface the size of the main view (`prepareView`, ADR 0616): drawn each frame, never shown. */
   readonly hiddenView: boolean;
   readonly viewHanded: boolean;
   /** It receives local input (ADR 0034): it's the focused World or has the view, or its config says so. */
@@ -56,7 +56,7 @@ interface HandOver {
  *   had always had it; the old surface is kept hidden until it's handed back. They nest, and unwind
  *   innermost first; destroying the World given the view hands it back; destroying the World that gave
  *   it up lets the other keep it.
- * - **Prepared views** (`prepareView`, a match World loading behind the menu, ADR 0614): a hidden
+ * - **Prepared views** (`prepareView`, a match World loading behind the menu, ADR 0616): a hidden
  *   surface in the Engine's container, the size of the main view, that the World draws to each frame
  *   while nobody sees it. A later `handView` to that World shows that surface instead of making one.
  * - **Input** goes to the World `focusInput` picked while it lives, else the main view's, except
@@ -167,7 +167,7 @@ export class ViewAllocator {
     this.handOvers.push(handOver);
     this.mainWorld = world;
     if (ready) {
-      // The surface it loaded behind the screen with: its pipelines and captures are warm (ADR 0614).
+      // The surface it loaded behind the screen with: its pipelines and captures are warm (ADR 0616).
       show(ready);
       this.main = ready;
     }
@@ -182,7 +182,7 @@ export class ViewAllocator {
 
   /**
    * Give `world` a hidden surface in the Engine's container, the size of the main view, which it draws to
-   * each frame while nobody sees it (a match World loading behind the menu, ADR 0614): it's what
+   * each frame while nobody sees it (a match World loading behind the menu, ADR 0616): it's what
    * `surfaceOf` returns, so held and activating Worlds' idle frames draw to it too. It sets
    * `world._surfaceHidden`, and `handView` to `world` later shows this surface instead of making one.
    * It goes when the World is released, takes the main view some other way, or on `dispose`.

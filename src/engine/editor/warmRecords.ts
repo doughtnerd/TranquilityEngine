@@ -1,5 +1,5 @@
 /**
- * The recorded warm-up (ADR 0614 §3) as editor play mode takes it from a running Engine: what each World's variant
+ * The recorded warm-up (ADR 0616 §3) as editor play mode takes it from a running Engine: what each World's variant
  * report recorded that the warm-up missed, per scene, for `<scene>.warm.json`.
  */
 import type { Engine } from "../boot/Engine";

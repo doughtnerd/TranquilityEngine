@@ -141,7 +141,7 @@ export interface WarmDeps {
 export interface EffectClock {
   /** Milliseconds spent in `createEffect` so far (shader preprocessing runs there). */
   ms(): number;
-  /** Effects made so far that weren't Babylon's cached ones: each is a shader compile (ADR 0614's frame phase). */
+  /** Effects made so far that weren't Babylon's cached ones: each is a shader compile (ADR 0616's frame phase). */
   created(): number;
   /** Effects made that are still compiling (neither ready, failed nor disposed). */
   compiling(): number;
@@ -197,7 +197,7 @@ interface Batch {
   casters: AbstractMesh[];
   frames: number;
   readyFrames: number;
-  /** Queued items it took (its meshes and parts may be more): units of ADR 0614's shaders phase. */
+  /** Queued items it took (its meshes and parts may be more): units of ADR 0616's shaders phase. */
   items: number;
   /** `effectMs()` when the batch was built, and how many meshes it was meant to take. */
   effectStart: number;
@@ -217,7 +217,7 @@ export class PipelineWarmer {
   onDrained: (() => void) | null = null;
   /** The next batch's size (`nextBatchSize`). */
   private size: number;
-  /** Items queued so far (each once while queued, `warmKey`) and drawn or given up on (ADR 0614's shaders phase). */
+  /** Items queued so far (each once while queued, `warmKey`) and drawn or given up on (ADR 0616's shaders phase). */
   private queuedUnits = 0;
   private doneUnits = 0;
 
@@ -497,7 +497,7 @@ export class PipelineWarmer {
 
 /**
  * @internal What a drawn object is, for the variant report: words naming it, the prefab (or asset) to preload, and
- * the warm item that would have warmed it (ADR 0614 §3: a MeshRenderer's mesh, a particle effect, world UI).
+ * the warm item that would have warmed it (ADR 0616 §3: a MeshRenderer's mesh, a particle effect, world UI).
  */
 export interface DescribedDraw {
   what: string;
@@ -505,7 +505,7 @@ export interface DescribedDraw {
   warm?: WarmMiss;
 }
 
-/** @internal Where the variant report records what the warm-up missed (ADR 0614 §3, `WarmRecorder`). */
+/** @internal Where the variant report records what the warm-up missed (ADR 0616 §3, `WarmRecorder`). */
 export interface WarmRecordSink {
   /** A missed item. */
   miss(item: WarmMiss): void;
@@ -518,7 +518,7 @@ export interface WarmRecordSink {
  * weren't warmed up, naming the node and its prefab and what differs from a variant that was, so a
  * remaining hitch points at its fix. Quiet for a moment after a warm-up drains or the World starts,
  * while loaded content draws for the first time. Each miss's warm item also goes to the recorder
- * (ADR 0614 §3), a mesh marked blended when its material blended.
+ * (ADR 0616 §3), a mesh marked blended when its material blended.
  */
 export class VariantReport {
   private readonly known = new WeakSet<Effect>();
@@ -537,7 +537,7 @@ export class VariantReport {
      * helpers). Given a renderer's mesh, a particle draw's mesh, or a world canvas's plane.
      */
     private readonly describe: (drawn: AbstractMesh) => DescribedDraw | null,
-    /** Where misses are recorded, asked each time (null: nowhere; ADR 0614 §3). */
+    /** Where misses are recorded, asked each time (null: nowhere; ADR 0616 §3). */
     private readonly recorder: () => WarmRecordSink | null = () => null,
   ) {
     const effects = (engine as unknown as { _compiledEffects: Record<string, Effect> })._compiledEffects;

@@ -34,7 +34,7 @@ const LOBBY: LobbyOptions = {
   quickMatchWait: 2,
 };
 
-/** The match client World's scene: it loads behind the menu, held, and takes the screen once ready (ADR 0614). */
+/** The match client World's scene: it loads behind the menu, held, and takes the screen once ready (ADR 0616). */
 const ARENA = "scenes/arena.scene.json";
 const FILES = { [ARENA]: { format: "myco.scene@1", nodes: [] } };
 
@@ -198,7 +198,7 @@ describe("lobby with several players, each in a page of their own (ADR 0067, 006
     expect(a.room!.state).toBe("countdown");
     expect(a.room!.countdown).toBe(1); // 0.5 s, in whole seconds rounded up
     await netUntil(host, () => a.state === "match" && b.state === "match", "the match");
-    // Each match client World loads its scene behind the menu, then takes the screen (ADR 0614).
+    // Each match client World loads its scene behind the menu, then takes the screen (ADR 0616).
     await netUntil(host, () => [anne, bart].every((p) => p.Lobby.matchLoading === null && p.engine.findWorld("Menu")!.paused), "both match Worlds on screen");
     const server = host.findWorld("Match 1")!;
     expect(server.tags).toEqual(["server", "test-match"]);
@@ -478,8 +478,8 @@ describe("lobby over loopback (ADR 0068)", () => {
   });
 });
 
-// ADR 0614 §2: the match client World loads behind the menu, held, and takes the screen once it plays.
-describe("a match World loads behind the screen it will replace (ADR 0614)", () => {
+// ADR 0616 §2: the match client World loads behind the menu, held, and takes the screen once it plays.
+describe("a match World loads behind the screen it will replace (ADR 0616)", () => {
   /** A local room started with a client template that names no scene, so the test loads it when it chooses. */
   async function startMatch() {
     const engine = await create(bootstrap({}, []));
@@ -518,7 +518,7 @@ describe("a match World loads behind the screen it will replace (ADR 0614)", () 
     const states = seen.slice(held).map((s) => s.state).filter((s, i, all) => s !== all[i - 1]);
     expect(states).toEqual(["held", "activating", "playing"]);
     for (const s of seen.slice(held).filter((x) => x.state !== "playing")) expect(s).toMatchObject({ menu: "playing", handed: false });
-    // Held, the load goes on through its readiness phases after the swap (ADR 0614 §1); activating, it's done.
+    // Held, the load goes on through its readiness phases after the swap (ADR 0616 §1); activating, it's done.
     const loads = seen.slice(held).filter((x) => x.state === "held").map((x) => x.loading!);
     expect(loads, JSON.stringify(seen)).toSatisfy((ls: number[]) => ls.every((l, i) => l >= 0 && l <= 1 && (i === 0 || l >= ls[i - 1])));
     for (const s of seen.slice(held).filter((x) => x.state === "activating")) expect(s.loading).toBe(1);

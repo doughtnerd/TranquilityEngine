@@ -72,7 +72,7 @@ export interface CoreProjectSettings {
     maxDecals: number;
     /**
      * Whether editor play mode records the content whose shaders the warm-up missed into the scene's warm file
-     * (`<scene>.warm.json`, ADR 0614 §3), which later loads warm. Optional in `project.json`: true.
+     * (`<scene>.warm.json`, ADR 0616 §3), which later loads warm. Optional in `project.json`: true.
      */
     recordWarmUp: boolean;
   };

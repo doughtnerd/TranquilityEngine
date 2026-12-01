@@ -25,7 +25,7 @@ export interface WorldViewState {
   readonly mainView: boolean;
   /** It draws to a surface of its own besides the main view: an editor tile (`Engine._attachView`), or a hidden one (`hiddenView`). */
   readonly extraView: boolean;
-  /** It draws to a hidden surface, loading behind the screen (`_prepareView`, ADR 0614): drawn each frame, never shown, not heard. */
+  /** It draws to a hidden surface, loading behind the screen (`_prepareView`, ADR 0616): drawn each frame, never shown, not heard. */
   readonly hiddenView: boolean;
   /**
    * It handed the main view to another World (`_handView`, a lobby's match World): its surface is
@@ -77,7 +77,7 @@ export interface WorldOwner {
   _viewStates(): readonly WorldViewState[];
   /** Give the main view and input to the World named `name`; returns a function that hands them back (ADR 0068). */
   _handView(name: string): () => void;
-  /** Give the World named `name` a hidden surface, drawn each frame, that a later `_handView` shows (ADR 0614). */
+  /** Give the World named `name` a hidden surface, drawn each frame, that a later `_handView` shows (ADR 0616). */
   _prepareView(name: string): void;
   /** ADR 0615: real seconds the owner has stepped, every World's `Time.realtimeSinceStartup`; undefined: each World counts its own. */
   readonly _realtime?: number;

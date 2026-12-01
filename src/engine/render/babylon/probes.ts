@@ -388,7 +388,7 @@ export class BabylonProbes {
   }
 
   /**
-   * ADR 0614's lighting phase: the probes that capture now (enabled, on a tier with probes), how many of them have
+   * ADR 0616's lighting phase: the probes that capture now (enabled, on a tier with probes), how many of them have
    * finished capturing (or use a baked map), and how many captures' diffuse light is still being read back.
    */
   readiness(): { probes: number; captured: number; readingBack: number } {

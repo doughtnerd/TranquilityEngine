@@ -57,7 +57,7 @@ export function onMatchOver(handler: ((result: MatchResult) => "restart" | "hold
 
 /**
  * Whether a match World waiting for its first ship may start. Without a lobby, always; a lobby's match
- * World waits for its players' clients to be ready (lobby.ts, ADR 0614).
+ * World waits for its players' clients to be ready (lobby.ts, ADR 0616).
  */
 let startGate: ((world: object) => boolean) | null = null;
 export function setMatchStartGate(gate: ((world: object) => boolean) | null): void {

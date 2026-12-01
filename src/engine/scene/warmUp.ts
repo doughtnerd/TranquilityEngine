@@ -2,7 +2,7 @@
  * ADR 0080: what a scene load warms up. Everything the scene can show, derived from its content
  * (nodes, nested prefab instances, prefabs its component data references), the prefabs and materials
  * the project's scripts name in string literals, the scene's own `settings.preload` list and its recorded warm file
- * (`<scene>.warm.json`, ADR 0614 §3), as the meshes the render backend draws once, hidden, so their shader pipelines exist before the game needs them,
+ * (`<scene>.warm.json`, ADR 0616 §3), as the meshes the render backend draws once, hidden, so their shader pipelines exist before the game needs them,
  * with the particle effects its ParticleSystems play and whether it has world-space UI.
  */
 import { Assets } from "./Assets";
@@ -46,7 +46,7 @@ export interface WarmSet {
   /** Whether it has a world-space UI canvas (ADR 0076), drawn as a plane in the scene with the GUI's own material. */
   worldUI: boolean;
   /**
-   * ADR 0614: milliseconds each load phase took in the last playtest (the scene's recorded warm file). When present,
+   * ADR 0616: milliseconds each load phase took in the last playtest (the scene's recorded warm file). When present,
    * these times are the phases' progress weights.
    */
   phases?: Partial<Record<LoadPhase, number>>;
@@ -83,7 +83,7 @@ function read(p: string): unknown {
 
 /**
  * The warm set of the scene at `path`: its content, the files its `settings.preload` lists, what its warm
- * file recorded (`<scene>.warm.json`, ADR 0614 §3), the files the loaded scripts name, and `extra` (from
+ * file recorded (`<scene>.warm.json`, ADR 0616 §3), the files the loaded scripts name, and `extra` (from
  * `SceneManager.preload`). Missing or broken files, and recorded items whose files are missing, are skipped;
  * whatever they'd have drawn shows in the development report instead.
  */
@@ -162,7 +162,7 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
   for (const p of [...(Array.isArray(listed) ? listed : []), ...extra, ...scriptRefs]) {
     if (typeof p === "string" && isWarmableFile(p)) walkFile(p);
   }
-  // What play recorded that the warm-up missed (ADR 0614 §3); items whose files are gone are skipped.
+  // What play recorded that the warm-up missed (ADR 0616 §3); items whose files are gone are skipped.
   const recorded = root ? readWarmFile(read(warmFileOf(root))) : null;
   if (recorded) {
     const present = (ref: string) => !ref || ref.startsWith("builtin:") || has(normalizeAssetPath(ref).replace(/#.*$/, ""));

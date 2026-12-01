@@ -395,7 +395,7 @@ export class Engine implements BootstrapEngine, WorldOwner {
 
   /**
    * @internal Give the World named `name` a hidden surface the size of the main view, drawn each frame
-   * (a lobby's match World loading behind the menu, ADR 0614): its frames, held and activating idle
+   * (a lobby's match World loading behind the menu, ADR 0616): its frames, held and activating idle
    * frames included, draw there while nobody sees it, and it isn't heard (`World._surfaceHidden`).
    * A later `_handView(name)` shows that surface instead of making one. It goes with the World.
    * Headless, there's no surface, but the World is still marked hidden.
