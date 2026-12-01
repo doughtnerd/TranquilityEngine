@@ -1,6 +1,7 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameBehavior, GameObject, Input, SceneManager, Time, defineSystem, type WorldConfig } from "../index";
 import { _undefineSystem } from "../core/systems";
+import { onEngineLifecycle } from "../core/engineLifecycle";
 import { World } from "../core/World";
 import { _worldOf } from "../core/worldHandles";
 import { DomInput } from "./domInput";
@@ -344,5 +345,96 @@ describe("wave 1 review fixes", () => {
     const child = GameObject.create("child", { parent: coin });
     expect(child.world).toBe(serverWorld);
     engine.dispose();
+  });
+});
+
+describe("the Engine frame loop (ADR 0635)", () => {
+  /** Stands in for the browser's frame callbacks: each `frame()` runs the ones waiting. */
+  function fakeFrames() {
+    const waiting = new Map<number, (now: number) => void>();
+    let next = 0;
+    let now = 0;
+    vi.stubGlobal("requestAnimationFrame", (cb: (now: number) => void) => (waiting.set(++next, cb), next));
+    vi.stubGlobal("cancelAnimationFrame", (id: number) => waiting.delete(id));
+    return {
+      get waiting() {
+        return waiting.size;
+      },
+      frame() {
+        now += 1000 / 60;
+        const run = [...waiting.values()];
+        waiting.clear();
+        for (const cb of run) cb(now);
+      },
+    };
+  }
+
+  it("goes on after a frame that throws, logging the error once per message", async () => {
+    const frames = fakeFrames();
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const engine = await Engine.create({ headless: true });
+    let begins = 0;
+    const remove = engine._addFrameHook({
+      begin: () => {
+        begins++;
+        throw new Error("hook broke");
+      },
+    });
+    try {
+      engine.start();
+      frames.frame();
+      frames.frame();
+      expect(begins).toBe(2); // the loop survived the first throw
+      expect(frames.waiting).toBe(1);
+      expect(errors.mock.calls.filter((c) => String(c[0]).includes("hook broke"))).toHaveLength(1);
+    } finally {
+      remove();
+      engine.dispose();
+      errors.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("doesn't run a frame hook or tell an Engine lifecycle listener that an earlier one removed", async () => {
+    const ran: string[] = [];
+    let offSecond: () => void = () => {};
+    const offFirst = onEngineLifecycle((event) => (ran.push(`first ${event}`), offSecond()));
+    offSecond = onEngineLifecycle((event) => ran.push(`second ${event}`));
+    const engine = await Engine.create({ headless: true });
+    offFirst();
+    let removeB: () => void = () => {};
+    const removeA = engine._addFrameHook({ begin: () => (ran.push("hook A"), removeB()) });
+    removeB = engine._addFrameHook({ begin: () => ran.push("hook B") });
+    engine.step(1 / 60);
+    removeA();
+    engine.dispose();
+    expect(ran).toEqual(["first created", "hook A"]);
+  });
+
+  it("runs one loop after stop() and start() inside a frame, not two", async () => {
+    const frames = fakeFrames();
+    const engine = await Engine.create({ headless: true });
+    let begins = 0;
+    let restart = true;
+    const remove = engine._addFrameHook({
+      begin: () => {
+        begins++;
+        if (!restart) return;
+        restart = false;
+        engine.stop();
+        engine.start();
+      },
+    });
+    try {
+      engine.start();
+      frames.frame(); // restarts inside the frame
+      expect(frames.waiting).toBe(1);
+      frames.frame();
+      expect(begins).toBe(2);
+    } finally {
+      remove();
+      engine.dispose();
+      vi.unstubAllGlobals();
+    }
   });
 });

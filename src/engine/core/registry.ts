@@ -343,6 +343,8 @@ export function isFieldAnimatable(type: ComponentClass, name: string): boolean {
 
 /** Component id aliases (ADR 0439): an old id a component was renamed from, mapped to its current id. */
 const aliases = new Map<string, string>();
+/** How many registrations hold each alias in `aliases` (by old id). */
+const aliasHolders = new Map<string, number>();
 let aliasVersion = 0;
 
 /**
@@ -353,11 +355,26 @@ let aliasVersion = 0;
 export function registerComponentAlias(oldId: string, newId: string): () => void {
   if (oldId === newId) throw new Error(`registerComponentAlias: "${oldId}" can't be an alias of itself.`);
   if (resolveComponentId(newId) === oldId) throw new Error(`registerComponentAlias: "${oldId}" → "${newId}" would make a cycle.`);
-  aliases.set(oldId, newId);
-  aliasVersion++;
+  if (aliases.get(oldId) === newId) aliasHolders.set(oldId, (aliasHolders.get(oldId) ?? 1) + 1);
+  else {
+    aliases.set(oldId, newId);
+    aliasHolders.set(oldId, 1);
+    aliasVersion++;
+  }
+  let undone = false;
+  // ADR 0635: each registration of the same alias holds it; it goes when the last holder undoes (two plugins that
+  // both read an old id keep it read while either is loaded). An undo runs once.
   return () => {
+    if (undone) return;
+    undone = true;
     if (aliases.get(oldId) !== newId) return;
+    const left = (aliasHolders.get(oldId) ?? 1) - 1;
+    if (left > 0) {
+      aliasHolders.set(oldId, left);
+      return;
+    }
     aliases.delete(oldId);
+    aliasHolders.delete(oldId);
     aliasVersion++;
   };
 }

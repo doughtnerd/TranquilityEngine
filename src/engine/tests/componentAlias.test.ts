@@ -59,6 +59,16 @@ describe("component id aliases (ADR 0439)", () => {
     expect(getComponentClass("test.alias.Old")).toBeUndefined();
   });
 
+  it("the same alias registered twice stays until both undo it, and an undo counts once (ADR 0635)", () => {
+    const first = registerComponentAlias("test.alias.Shared", NEW);
+    const second = registerComponentAlias("test.alias.Shared", NEW);
+    first();
+    first(); // a second call of one undo doesn't take the other holder's
+    expect(getComponentClass("test.alias.Shared")).toBe(ShapeCollider2D);
+    second();
+    expect(getComponentClass("test.alias.Shared")).toBeUndefined();
+  });
+
   it("an alias registered after a scene was resolved shows in its resolved view (the cache follows the alias)", () => {
     Assets.clearSources();
     Assets.addSource(Assets.fromObject({ "late.scene.json": { format: "myco.scene@5", nodes: [{ id: "n", components: [{ type: "test.alias.Late" }] }] } }));

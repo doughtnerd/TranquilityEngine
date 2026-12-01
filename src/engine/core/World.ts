@@ -19,7 +19,7 @@ import type { NetworkTime } from "./networkTime";
 import type { WorldTag } from "./worlds";
 import type { WorldOwner } from "./worldOwner";
 import { _disposeWorldServices, _interpolateWorldServices, _notifyWorldServices, _onComponentAttached, _setWorldServiceLookup, _worldServiceOf } from "./worldServices";
-import { WorldLifecycle, _worldLifecycleObservers, type WorldChange } from "./worldLifecycle";
+import { WorldLifecycle, _forEachWorldLifecycleObserver, type WorldChange } from "./worldLifecycle";
 import { BehaviourLifecycle } from "./behaviourLifecycle";
 import { ComponentIndex } from "./componentIndex";
 import { ScriptSwap } from "./scriptSwap";
@@ -620,7 +620,9 @@ export class World {
 
       // 4. Fixed steps, at this World's own rate
       const fdt = time.fixedDeltaTime;
-      if (time.timeScale > 0) {
+      // ADR 0635: a fixed step of 0, negative or non-finite seconds, or a non-finite scale (written straight to
+      // `time`), runs no fixed steps, rather than maxSubSteps steps of no time every frame.
+      if (time.timeScale > 0 && time.timeScale < Infinity && fdt > 0 && fdt < Infinity) {
         this._accumulator += time.deltaTime;
         let steps = 0;
         while (this._accumulator >= fdt && steps < settings.maxSubSteps) {
@@ -681,7 +683,9 @@ export class World {
     // ADR 0615: real time is the Engine's, the same in every World, paused or not; a World without one counts its own.
     time.realtimeSinceStartup = this._owner?._realtime ?? time.realtimeSinceStartup + Math.min(real, Number.MAX_VALUE);
     time.unscaledDeltaTime = Math.min(real, this.settings.time.maxFrameTime);
-    time.deltaTime = time.unscaledDeltaTime * time.timeScale;
+    // ADR 0635: a scale written straight to `time` that's negative or non-finite counts as 0, like a NaN frame.
+    const scale = time.timeScale >= 0 && time.timeScale < Infinity ? time.timeScale : 0;
+    time.deltaTime = time.unscaledDeltaTime * scale;
     time.time += time.deltaTime;
     time.frameCount++;
   }
@@ -709,7 +713,7 @@ export class World {
     if (this._owner?._realtime !== undefined) this.time.realtimeSinceStartup = this._owner._realtime;
     this.time.deltaTime = this.time.unscaledDeltaTime = 0;
     World._runIn(this, () => {
-      for (const o of _worldLifecycleObservers()) {
+      _forEachWorldLifecycleObserver((o) => {
         try {
           o.idleFrame?.(this, dt);
         } catch (err) {
@@ -720,7 +724,7 @@ export class World {
             console.error(`[myco] World "${this.name}": a lifecycle observer's idle frame threw:`, err);
           }
         }
-      }
+      });
       const activating = life.state === "activating";
       const startsDone = activating ? this.lifecycle.runPendingStarts(performance.now() + life.activationBudgetMs) : false;
       if (activating || life.state === "held") {
@@ -754,15 +758,16 @@ export class World {
 
   /** ADR 0615: observers first, then World services, then the handle's listeners. */
   private lifecycleChanged(change: WorldChange): void {
-    for (const o of _worldLifecycleObservers()) {
+    _forEachWorldLifecycleObserver((o) => {
       try {
         o.onChange?.(this, change);
       } catch (err) {
         console.error(`[myco] A World lifecycle observer failed on World "${this.name}":`, err);
       }
-    }
+    });
     _notifyWorldServices(this, change);
     for (const listener of [...this._lifecycleListeners]) {
+      if (!this._lifecycleListeners.has(listener)) continue; // unsubscribed by an earlier listener (ADR 0635)
       try {
         listener(change);
       } catch (err) {

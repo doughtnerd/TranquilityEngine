@@ -117,7 +117,18 @@ export class TauriRecords implements RecordStore {
     await this.renameLegacy(ns);
     await this.ensureDir(ns);
     const { stem, shortened } = nameOf(key);
-    await this.write(`${this.dir(ns)}/${stem}`, shortened ? wrap(key, record) : record);
+    const base = `${this.dir(ns)}/${stem}`;
+    const stored = shortened ? wrap(key, record) : record;
+    try {
+      await this.write(base, stored);
+    } catch (err) {
+      // ADR 0635: the namespace's folder went after it was made (the player deleted their saves folder while the game
+      // ran): make it again and write once more, rather than failing every save until the game restarts.
+      if (await this.fs.exists(this.dir(ns))) throw err;
+      this.ready.delete(ns);
+      await this.ensureDir(ns);
+      await this.write(base, stored);
+    }
   }
 
   async get(ns: StorageNamespace, key: string): Promise<StoredRecord | undefined> {

@@ -14,9 +14,13 @@ export function onEngineLifecycle(listener: (event: EngineLifecycleEvent, kind: 
   return () => void listeners.delete(listener);
 }
 
-/** @internal `Engine.create` and `Engine.dispose`: tells every listener; one that throws is logged and doesn't stop the others. */
+/**
+ * @internal `Engine.create` and `Engine.dispose`: tells every listener; one that throws is logged and doesn't stop the
+ * others, and one an earlier listener removed isn't told (ADR 0635).
+ */
 export function notifyEngineLifecycle(event: EngineLifecycleEvent, kind: WorldKind): void {
   for (const listener of [...listeners]) {
+    if (!listeners.has(listener)) continue;
     try {
       listener(event, kind);
     } catch (err) {
