@@ -105,4 +105,25 @@ describe("audio follows the World lifecycle (ADR 0615)", () => {
     expect(menu.state).toBe("destroyed");
     expect(voice.stopped).toBe(true); // the teardown after the fade stops it
   });
+
+  it("unloading a paused World keeps its sound gated through the fade (no voice resumes to fade out)", async () => {
+    engine = await engineWith({ name: "Menu" });
+    const menu = engine.findWorld("Menu")!;
+    await menu.load("scenes/menu.scene.json");
+    steps(engine, 2);
+    const key = oceanPlays()[0]!.world!;
+    menu.pause();
+    expect(fake.gates).toEqual([{ world: key, gated: true, rampSeconds: 0.005 }]);
+
+    const unloaded = menu.unload();
+    expect(menu.state).toBe("unloading");
+    // the gate isn't lifted on the way out: lifting it would resume the voices for the length of the fade
+    expect(fake.gates).toHaveLength(1);
+    expect(fake.fadeOuts).toEqual([{ world: key, seconds: 0.05 }]);
+    await unloaded;
+    expect(menu.state).toBe("destroyed");
+    expect(fake.voices[0]!.stopped).toBe(true);
+    // its key's gate goes once the World's voices have stopped, so the next World to take the key isn't gated
+    expect(fake.gates.at(-1)).toMatchObject({ world: key, gated: false });
+  });
 });

@@ -237,6 +237,40 @@ describe("World lifecycle (ADR 0615)", () => {
     engine.dispose();
   });
 
+  it("destroy() of the only other World while one unloads is refused: the Engine keeps a live World", async () => {
+    const engine = await engineWith({ name: "Match" });
+    const main = engine.findWorld("Main")!, match = engine.findWorld("Match")!;
+    const unloading = match.unload();
+    expect(() => main.destroy()).toThrow(/last World/);
+    expect(main.alive).toBe(true);
+    await unloading; // the unload still completes
+    expect(match.state).toBe("destroyed");
+    expect(engine.findWorld("Main")).toBe(main);
+    engine.dispose();
+  });
+
+  it("a change a listener asks for still waits for every listener when an earlier one changed a loading flag", async () => {
+    const engine = await engineWith({ name: "Match" });
+    const match = engine.findWorld("Match")!;
+    const seen: string[] = [];
+    let loaded: Promise<void> | null = null;
+    match.onChange((c) => {
+      // the first listener starts a load: its loading flag is told to the listeners at once, nested in this change
+      if (c.state === "paused" && c.previous === "playing" && !loaded) loaded = match.load("scenes/one.scene.json");
+    });
+    match.onChange((c) => {
+      seen.push(`${c.previous}>${c.state}${c.loading ? " loading" : ""}`);
+      if (c.state === "paused" && c.previous === "playing" && !c.loading) {
+        match.resume(); // asked inside a listener: applies after the listeners have returned
+        seen.push(`state now ${match.state}`);
+      }
+    });
+    match.pause();
+    expect(seen).toEqual(["paused>paused loading", "playing>paused", "state now paused", "paused>playing loading"]);
+    await loaded;
+    engine.dispose();
+  });
+
   it("tells onChange listeners after each change, waits for them before a change they ask for, and unsubscribes", async () => {
     const engine = await engineWith({ name: "Match" });
     const match = engine.findWorld("Match")!;
