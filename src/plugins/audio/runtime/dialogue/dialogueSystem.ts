@@ -12,6 +12,9 @@
  *   its event's `onInterrupted` is said after the fade (same arguments and channel, never chained further); else queue
  *   (`whenBusy: "queue"`: at most 4 per channel, by priority then age, the lowest dropped when full, dropped after
  *   `maxWait`; decided again when it starts, so cooldowns and the language are current); else drop (`busy`).
+ * - **Stopping** (ADR 0644): `Audio.dialogue.stop` also cancels the `onInterrupted` says waiting to speak on the
+ *   channels it stops; a World's unload (ADR 0615, `stopWorld` through the playlist host) stops the lines said in it and
+ *   drops its queued and pending says, so none speaks in the World that plays next.
  * - **Priority** 0..100: `options.priority`, else the event's, else the line's table priority.
  * - **Memory** (`memory.ts`): event cooldowns and histories, line cooldowns and once-lines; `Audio.dialogue.memory()` and
  *   `restore()` save and load it as plain JSON.
@@ -52,7 +55,10 @@ export interface SayOptions extends LineOptions {
 export interface AudioDialogue {
   /** Whether a line speaks on `channel` now. */
   speaking(channel: string): boolean;
-  /** Stops the line speaking on `channel` and clears its queue (every channel when omitted). */
+  /**
+   * Stops the line speaking on `channel` and clears its queue, and an interrupted line's `onInterrupted` waiting to be
+   * said there (every channel when omitted).
+   */
   stop(channel?: string, fadeSeconds?: number): void;
   /** The dialogue memory as plain JSON (cooldown times relative to now, histories, once-lines). */
   memory(): DialogueMemory;
@@ -94,11 +100,23 @@ export function dialogueSettings(): DialogueSettings {
   return value;
 }
 
-/** A say's facts the system keeps: its event, the arguments it was given, its options and whether it was an `onInterrupted`. */
+/**
+ * A say's facts the system keeps: its event, the arguments it was given, its options, whether it was an `onInterrupted`
+ * and the World key it was said in (its World's unload stops it, `stopWorld`).
+ */
 interface SayRecord {
   readonly ev: DialogueEvent;
   readonly options: SayOptions;
   readonly chained: boolean;
+  readonly world: number;
+}
+
+/** An `onInterrupted` say waiting for its cut line's fade: its channel and World (a stop of either cancels it). */
+interface Later {
+  readonly at: number;
+  readonly channel: string | null;
+  readonly world: number;
+  readonly run: () => void;
 }
 
 interface Queued {
@@ -119,7 +137,7 @@ const clampPriority = (p: number): number => Math.min(100, Math.max(0, Math.roun
 class DialogueSystem implements HostedRuntime {
   private readonly channels = new Map<string, Channel>();
   private readonly says = new WeakMap<LineHandle, SayRecord>();
-  private readonly later: { at: number; run: () => void }[] = [];
+  private readonly later: Later[] = [];
   private seq = 0;
   /** Above 0 while an interrupting say takes the place it cut (`say`): queues wait until it speaks. */
   private holdPump = 0;
@@ -185,7 +203,7 @@ class DialogueSystem implements HostedRuntime {
       return handle.refuse("unknownEvent");
     }
     const ev = found.event;
-    const say: SayRecord = { ev, options, chained };
+    const say: SayRecord = { ev, options, chained, world: this.world() };
     this.says.set(handle, say);
     const now = this.now();
     const random = playlistHost().randomState(this.world());
@@ -254,7 +272,7 @@ class DialogueSystem implements HostedRuntime {
     // Same arguments: the ones it was given (the event's own arguments decide again from them).
     for (const [k, v] of Object.entries(said.options.args ?? {})) args[k] = v;
     const opts: SayOptions = { ...said.options, args, ...(h.channel !== null ? { channel: h.channel } : {}) };
-    this.later.push({ at: this.now() + fade, run: () => { this.say(next, opts, true); } });
+    this.later.push({ at: this.now() + fade, channel: h.channel, world: said.world, run: () => { this.say(next, opts, true); } });
     playlistHost().host(this);
   }
 
@@ -362,15 +380,38 @@ class DialogueSystem implements HostedRuntime {
     return this.channels.get(String(channel))?.speaking?.state === "playing";
   }
 
+  /** Stops `channel`'s line and queue (every channel when omitted), and the `onInterrupted` says waiting to speak there. */
   stop(channel?: string, fadeSeconds?: number): void {
-    const list = channel === undefined ? [...this.channels.values()] : [this.channels.get(String(channel))].filter((c): c is Channel => !!c);
-    for (const c of list) {
-      const queue = c.queue;
-      c.queue = [];
-      for (const q of queue) { q.handle.onEnd = null; q.handle.stop(); }
-      const s = c.speaking;
+    const name = channel === undefined ? undefined : String(channel);
+    this.dropLater((l) => name === undefined || l.channel === name);
+    const list = name === undefined ? [...this.channels.values()] : [this.channels.get(name)].filter((c): c is Channel => !!c);
+    for (const c of list) this.stopIn(c, () => true, fadeSeconds);
+  }
+
+  /**
+   * ADR 0615: World `world` unloads: its speaking lines stop with `fadeSeconds`, its queued says and pending
+   * `onInterrupted` says go, so none of them speaks in the World that plays next.
+   */
+  stopWorld(world: number, fadeSeconds: number): void {
+    this.dropLater((l) => l.world === world);
+    const of = (h: LineHandle): boolean => this.says.get(h)?.world === world;
+    for (const c of this.channels.values()) this.stopIn(c, of, fadeSeconds);
+  }
+
+  private dropLater(which: (l: Later) => boolean): void {
+    for (let i = this.later.length - 1; i >= 0; i--) if (which(this.later[i]!)) this.later.splice(i, 1);
+  }
+
+  /** Stops `c`'s queued says and speaking line that `which` picks (without starting what waits behind them). */
+  private stopIn(c: Channel, which: (h: LineHandle) => boolean, fadeSeconds?: number): void {
+    const gone = c.queue.filter((q) => which(q.handle));
+    c.queue = c.queue.filter((q) => !which(q.handle));
+    for (const q of gone) { q.handle.onEnd = null; q.handle.stop(); }
+    const s = c.speaking;
+    if (s && which(s)) {
       c.speaking = null;
-      if (s) { s.onEnd = null; s.stop(fadeSeconds); }
+      s.onEnd = null;
+      s.stop(fadeSeconds);
     }
   }
 
