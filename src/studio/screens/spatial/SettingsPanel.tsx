@@ -13,7 +13,7 @@ import { FIELDS } from "./inspectorFields";
 import { addMaterial, dopplerPercent, editMaterial, isBuiltinMaterial, materialText, removeMaterial, setBedBeyond, setDefaultMaterial, setDopplerPercent, setHrtfVoices } from "./settingsEdits";
 import type { EditResult } from "./sceneEdits";
 import type { AudioTestScene } from "../../../engine/audio/spatial/testSceneTypes";
-import { DEFAULT_OCCLUSION_CURVES, effectiveOcclusionCurves, fullyBlockedText, setSceneOcclusionCurves } from "./occlusionCurvesModel";
+import { DEFAULT_OCCLUSION_CURVES, effectiveOcclusionCurves, fullyBlockedText, hasOcclusionCurves, setSceneOcclusionCurves } from "./occlusionCurvesModel";
 
 export interface SettingsPanelProps {
   readonly mix: AudioProject;
@@ -44,6 +44,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
   const def = occ.materials.find((m) => m.name === occ.defaultMaterial);
   const scene = props.scene ?? null;
   const curves = effectiveOcclusionCurves(mix, scene);
+  const anyCurves = hasOcclusionCurves(curves); // a scene's own empty set (ADR 0654) says nothing: the materials decide
   const sceneOwn = !!scene?.settings?.occlusion?.curves;
   const bed = s.bedBeyond;
   const [bLo, bHi] = FIELDS.bedBeyond.slider;
@@ -71,14 +72,14 @@ export function SettingsPanel(props: SettingsPanelProps) {
         <dl class="sp-kv">
           <dt title={RAYS_TIP}>Rays per voice</dt>
           <dd>{RAYS_TEXT}</dd>
-          <dt title={curves ? "The occlusion curves at fully blocked" : `Through one obstacle of the default material (${occ.defaultMaterial})`}>Fully blocked</dt>
+          <dt title={anyCurves ? "The occlusion curves at fully blocked" : `Through one obstacle of the default material (${occ.defaultMaterial})`}>Fully blocked</dt>
           <dd>{fullyBlockedText(curves, def)}</dd>
           <dt>Uses</dt>
           <dd>Physics layer: {layers}</dd>
           <dt>Curves</dt>
           <dd class="sp-occ-curves">
-            <button type="button" class="sp-occb" aria-pressed={!!curves} disabled={!props.onOpenCurves}
-              title={curves ? `Occlusion curves: volume and low-pass by how blocked the path is${sceneOwn ? " (this scene's own)" : " (the project's)"}` : "Occlusion curves: volume and low-pass by how blocked the path is. None yet: each material's loss and low-pass below are what a blocked path does"}
+            <button type="button" class="sp-occb" aria-pressed={anyCurves} disabled={!props.onOpenCurves}
+              title={anyCurves ? `Occlusion curves: volume and low-pass by how blocked the path is${sceneOwn ? " (this scene's own)" : " (the project's)"}` : `Occlusion curves: volume and low-pass by how blocked the path is. None${sceneOwn ? " in this scene" : " yet"}: each material's loss and low-pass below are what a blocked path does`}
               onClick={() => props.onOpenCurves?.()}>
               <Icon name="automate" size={12} /> Volume, low-pass
             </button>

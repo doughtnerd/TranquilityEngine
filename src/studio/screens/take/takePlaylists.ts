@@ -4,6 +4,7 @@
 // pitch, low-pass on engine"), and the property cards: each property's authored value beside its live value, the
 // game's values at the playhead put through the playlist's own curves (instance automation, entries' voice curves),
 // with the mapping ("← Speed · −3 to +7 st · ease-in"). Pure.
+import { formatHz } from "../../../engine/audio/hzText";
 import { effectSpec } from "../../../engine/audio/effects/catalogue";
 import type { ParameterDef } from "../../../engine/audio/parameters";
 import type { CurveInput, Entry, PlaylistBody, VoiceCurveTarget } from "../../../engine/audio/playlist/types";
@@ -164,7 +165,7 @@ const minus = (s: string) => s.replace(/^-/, "−");
 
 /** A value in its unit: "−6.0 dB", "+4.2 st", "8.2 kHz", "800 Hz". */
 export function unitText(v: number, unit: string): string {
-  if (unit === "Hz") return v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)} kHz` : `${Math.round(v)} Hz`;
+  if (unit === "Hz") return formatHz(v);
   if (unit === "dB" || unit === "st") return `${v > 0.05 ? "+" : ""}${minus(v.toFixed(1))} ${unit}`;
   if (unit === "%") return `${Math.round(v)}%`;
   if (unit === "") return v >= 0.5 ? "on" : "off";

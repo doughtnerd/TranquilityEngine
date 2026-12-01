@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Engine, Input, InputPlayers, RebindResults, button, chordOf, defineActions, type RebindResult } from "../index";
+import { Engine, Input, InputPlayers, RebindResults, button, chordOf, defineActions, dpad, vec2, type RebindResult } from "../index";
 
 // ADR 0337: chord rebinding, driven through Input.inject and read through the player's results,
 // prompts and actions.
@@ -11,6 +11,7 @@ defineActions("test.inputRebind.Actions", {
   menu: button(chordOf("<Gamepad>/leftShoulder", "<Gamepad>/buttonNorth")),
   quicksave: button(chordOf(["<Keyboard>/control", "<Keyboard>/shift"], "<Keyboard>/s")),
   crouch: button(chordOf("<Keyboard>/control", "<Keyboard>/c")),
+  walk: vec2(dpad("<Keyboard>/i", "<Keyboard>/k", "<Keyboard>/j", "<Keyboard>/l")),
 });
 
 const DT = 1 / 60;
@@ -153,6 +154,21 @@ describe("chord rebinding (ADR 0337)", () => {
     up("shift");
   });
 
+  it("reports a conflict with another part of the same mapping: a composite part or a chord's modifier on a control the mapping already reads", async () => {
+    const part = p0().rebind("walk", { device: "keyboard", part: "up" });
+    down("k"); // walk's down
+    expect(await part).toMatchObject({ canceled: false, control: "<Keyboard>/k", conflicts: ["default: walk"] });
+    up("k");
+    const modifier = p0().rebind("dash", { device: "keyboard", part: "modifier0" });
+    down("b"); // dash's main key
+    expect(await modifier).toMatchObject({ canceled: false, conflicts: ["default: dash", "default: bomb"] });
+    up("b");
+    const fine = p0().rebind("walk", { device: "keyboard", part: "up" });
+    down("i");
+    expect(await fine).toMatchObject({ canceled: false, conflicts: [] });
+    up("i");
+  });
+
   it("rebinds one modifier of a chord with part: modifier0, as a single press", async () => {
     const pending = p0().rebind("dash", { device: "keyboard", part: "modifier0" });
     down("alt");
@@ -253,5 +269,36 @@ describe("chord rebinding (ADR 0337)", () => {
     expect(await first).toMatchObject({ canceled: true, reason: "replaced" });
     step(3);
     expect(await second).toMatchObject({ canceled: true, reason: "timeout" });
+  });
+
+  it("is canceled by the gamepad's back button too, so a pad-only player can back out; cancel takes a list (ADR 0656)", async () => {
+    padIds.push(9);
+    Input.inject.gamepadConnected({ id: 9, name: "Pad", family: "xbox" });
+    step();
+    const back = p0().rebind("jump", { device: "gamepad" });
+    Input.inject.gamepadButton(9, 8, 1); // select: View, the back button
+    step();
+    expect(await back).toMatchObject({ canceled: true, reason: "cancel" });
+    Input.inject.gamepadButton(9, 8, 0);
+    step();
+    // The east button binds: it isn't a cancel control.
+    const east = p0().rebind("jump", { device: "gamepad" });
+    Input.inject.gamepadButton(9, 1, 1);
+    step();
+    expect(await east).toMatchObject({ canceled: false, control: "<Gamepad>/buttonEast" });
+    Input.inject.gamepadButton(9, 1, 0);
+    step();
+    // A list of the game's own, and a lone path as before.
+    const listed = p0().rebind("jump", { device: "gamepad", cancel: ["<Keyboard>/q", "<Gamepad>/start"] });
+    Input.inject.gamepadButton(9, 9, 1); // start
+    step();
+    expect(await listed).toMatchObject({ canceled: true, reason: "cancel" });
+    Input.inject.gamepadButton(9, 9, 0);
+    step();
+    const lone = p0().rebind("jump", { device: "keyboard", cancel: "<Keyboard>/q" });
+    down("escape"); // not the cancel control here: it binds
+    expect(await lone).toMatchObject({ canceled: false, control: "<Keyboard>/escape" });
+    up("escape");
+    expect(() => p0().rebind("jump", { device: "keyboard", cancel: ["<Keyboard>/q", "nope"] })).toThrow(/cancel "nope" isn't a control path/);
   });
 });

@@ -30,9 +30,10 @@ export interface InputAccessibility {
    * `ActionEvent`, as a key repeat does, so menus step through items while a direction is held.
    * `actions` limits it to those button actions (bare or `"set.Id:action"` names); without it,
    * every button action repeats. `delay` must be at least 0 and `interval` above 0. At most one
-   * repeat per frame.
+   * repeat per frame. `enabled: false` turns repeat off while keeping its timing and actions (a
+   * settings screen's switch, saved with the profile, ADR 0656); absent or true, it's on.
    */
-  repeat?: { delay: number; interval: number; actions?: string[] };
+  repeat?: { delay: number; interval: number; actions?: string[]; enabled?: boolean };
 }
 
 /** A mapping the player took out of a context: its index among the context's own mappings, and the action it was for. */
@@ -244,6 +245,44 @@ export function clearBindings(profile: PlayerProfile): void {
   profile.version++;
 }
 
+/**
+ * @internal Drop the binding changes of one action: overrides of its mappings, mappings added for it (later additions
+ * move down, with their overrides) and its removals. `isAction` says whether a mapping's action name is it;
+ * `ownCount` is a context's own mapping count (null when the context isn't known: its additions just go). True when
+ * anything changed.
+ */
+export function clearActionBindings(profile: PlayerProfile, isAction: (name: string) => boolean, ownCount: (ctx: string) => number | null): boolean {
+  let changed = false;
+  for (const key of Object.keys(profile.overrides)) {
+    const k = parseKey(key);
+    if (k && isAction(k.action)) {
+      delete profile.overrides[key];
+      changed = true;
+    }
+  }
+  for (const [ctx, list] of Object.entries(profile.additions)) {
+    const own = ownCount(ctx);
+    for (let k = list.length - 1; k >= 0; k--) {
+      if (!isAction(list[k].action)) continue;
+      changed = true;
+      if (own !== null) removeMapping(profile, ctx, { index: own + k, addition: k, action: list[k].action });
+      else {
+        list.splice(k, 1);
+        if (!list.length) delete profile.additions[ctx];
+      }
+    }
+  }
+  for (const [ctx, list] of Object.entries(profile.removals)) {
+    const kept = list.filter((r) => !isAction(r.action));
+    if (kept.length === list.length) continue;
+    changed = true;
+    if (kept.length) profile.removals[ctx] = kept;
+    else delete profile.removals[ctx];
+  }
+  if (changed) profile.version++;
+  return changed;
+}
+
 /** @internal What `saveBindings` writes: format 2, copied. */
 export function profileData(profile: PlayerProfile): InputProfileData {
   return {
@@ -319,10 +358,11 @@ export function checkAccessibility(value: Readonly<Record<string, unknown>>): { 
   if (dz !== undefined && !(typeof dz === "number" && dz >= 0)) drop("deadzone", `deadzone (${String(dz)}) must be a number of at least 0.`);
   const rep = value.repeat;
   if (rep !== undefined) {
-    if (!isRecord(rep)) drop("repeat", "repeat must be { delay, interval, actions? }.");
+    if (!isRecord(rep)) drop("repeat", "repeat must be { delay, interval, actions?, enabled? }.");
     else if (!(typeof rep.delay === "number" && rep.delay >= 0)) drop("repeat", `repeat.delay (${String(rep.delay)}) must be a number of at least 0 seconds.`);
     else if (!(typeof rep.interval === "number" && rep.interval > 0)) drop("repeat", `repeat.interval (${String(rep.interval)}) must be a number of seconds above 0.`);
     else if (rep.actions !== undefined && !isNames(rep.actions)) drop("repeat", "repeat.actions must be a list of action names.");
+    else if (rep.enabled !== undefined && typeof rep.enabled !== "boolean") drop("repeat", "repeat.enabled must be true or false.");
     else settings.repeat = { ...rep };
   }
   return { settings: settings as InputAccessibility, problems };

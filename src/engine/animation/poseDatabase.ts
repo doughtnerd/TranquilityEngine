@@ -23,7 +23,8 @@
  * ```
  *
  * - Tags are names (`[A-Za-z0-9_.-]+`); ranges have `0 ≤ from ≤ to`; a range's `to` past the clip's end is clamped by the
- *   bake (the source doesn't know the clip's length).
+ *   bake (the source doesn't know the clip's length). An absent `from` is 0 and an absent `to` the clip's end (read as
+ *   the longest clip, `TRACK_LIMITS.duration`, and left out again when written).
  * - The default schema is the common locomotion one: feet and hips positions and velocities, three future trajectory
  *   samples (Holden et al.).
  * - Limits (`POSE_DATABASE_LIMITS`), declared once.
@@ -167,7 +168,8 @@ export function parsePoseDatabase(raw: unknown, path?: string): FormatParse<Pose
       const ra = `${at}.ranges[${k}]`;
       if (!isRecord(g)) return r.problem(ra, "a range must be an object; dropped.");
       let from = r.num(g.from, `${ra}.from`, 0, 0, TRACK_LIMITS.duration);
-      let to = r.num(g.to, `${ra}.to`, from, 0, TRACK_LIMITS.duration);
+      // An absent `to` runs to the clip's end: the longest clip, which the bake clamps to the clip's length.
+      let to = r.num(g.to, `${ra}.to`, TRACK_LIMITS.duration, 0, TRACK_LIMITS.duration);
       if (from > to) {
         r.problem(ra, "from was after to; swapped.");
         [from, to] = [to, from];
@@ -211,7 +213,7 @@ export function poseDatabaseToJson(db: PoseDatabaseSource): JsonRecord {
     format: POSE_DATABASE_FORMAT,
     skeleton: db.skeleton ?? undefined,
     rate: db.rate === 30 ? undefined : db.rate,
-    sources: db.sources.map((x) => compact({ clip: x.clip, ranges: x.ranges.length ? x.ranges.map((g) => compact({ from: g.from, to: g.to, tags: g.tags.length ? [...g.tags] : undefined })) : undefined, mirror: x.mirror || undefined })),
+    sources: db.sources.map((x) => compact({ clip: x.clip, ranges: x.ranges.length ? x.ranges.map((g) => compact({ from: g.from, to: g.to === TRACK_LIMITS.duration ? undefined : g.to, tags: g.tags.length ? [...g.tags] : undefined })) : undefined, mirror: x.mirror || undefined })),
     schema: Object.keys(schema).length ? schema : undefined,
     normalisation: db.normalisation === "feature" ? undefined : db.normalisation,
   });

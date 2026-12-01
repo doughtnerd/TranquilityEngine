@@ -77,7 +77,7 @@ describe("inputState", () => {
     step();
     const result = InputPlayers.get(0)!.rebind("fire", { device: "keyboard" });
     step();
-    expect(inputState(engine.world).players[0].rebind).toMatchObject({ action: "fire", context: "default", part: "control", device: "keyboard", cancel: "<Keyboard>/escape" });
+    expect(inputState(engine.world).players[0].rebind).toMatchObject({ action: "fire", context: "default", part: "control", device: "keyboard", cancel: ["<Keyboard>/escape", "<Gamepad>/select"] });
     Input.inject.keyDown("escape");
     step();
     expect(inputState(engine.world).players[0].rebind).toBeNull();

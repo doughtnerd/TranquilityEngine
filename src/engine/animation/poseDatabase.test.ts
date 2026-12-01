@@ -47,6 +47,16 @@ describe("pose database sources (myco.posedb-source@1)", () => {
     expect(one(extra).problems).toEqual([problem]);
   });
 
+  it("run a range with only `from` to the clip's end, not zero length, and write it back without `to`", () => {
+    const parsed = parsePoseDatabase({ format: "myco.posedb-source@1", sources: [{ clip: "a.anim.json", ranges: [{ from: 2, tags: ["tail"] }, { to: 1 }] }] });
+    expect(parsed.problems).toEqual([]);
+    const [tail, head] = parsed.value.sources[0].ranges;
+    expect(tail.from).toBe(2);
+    expect(tail.to).toBeGreaterThan(tail.from);
+    expect(head).toEqual({ from: 0, to: 1, tags: [] });
+    expect(poseDatabaseToJson(parsed.value).sources).toEqual([{ clip: "a.anim.json", ranges: [{ from: 2, tags: ["tail"] }, { from: 0, to: 1 }] }]);
+  });
+
   it("hold the source and tag limits", () => {
     const sources = Array.from({ length: POSE_DATABASE_LIMITS.sources + 1 }, () => ({ clip: "a.anim.json" }));
     const many = one({ sources });

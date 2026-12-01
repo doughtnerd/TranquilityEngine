@@ -6,7 +6,7 @@ import { layerBatches } from "../render/lights2D/layerBatches";
 import { falloffExponent, freeformAttenuation, freeformMesh, pointAttenuation } from "../render/lights2D/lightShapes";
 import { LIGHT2D_SHADER } from "../render/lights2D/lightShader";
 import { blendStyleIndex, masksOverlap, parseLighting2D } from "../render/lights2D/settings";
-import { casterFillMesh, outlineSegments, shadowEdgeMesh, shadowFactor, unionSegments } from "../render/lights2D/shadowGeometry";
+import { casterEdges, casterFillMesh, outlineSegments, shadowEdgeMesh, shadowFactor, unionSegments } from "../render/lights2D/shadowGeometry";
 import { formatImportSettings, parseImportSettings } from "../scene/importSettings";
 
 // 2D lighting's renderer-neutral parts (ADR 0399, 0413, 0414): settings, layer batches, light shapes, shadow geometry,
@@ -295,6 +295,15 @@ describe("ADR 0415: light masks, composite casters, deformed outlines", () => {
     // A wide square and a shorter one overlapping its right side: each one's inner vertical edge is dropped.
     expect(unionSegments([sq(0, 2, 1), sq(1.5, 3, 0.5)], [0, 1]).length / 4).toBe(6);
     expect(unionSegments([sq(0, 2, 1), sq(1.5, 3, 0.5)], [0, 0]).length / 4).toBe(8); // one member: nothing dropped
+  });
+
+  it("give a caster's loop edges (a composite's merged) apart from its chains', once for every light", () => {
+    const sq = (x0: number, x1: number, h: number): [number, number][] => [[x0, -h], [x1, -h], [x1, h], [x0, h]];
+    const chain: [number, number][][] = [[[5, 0], [6, 0], [6, 0], [7, 1]]]; // a repeated point casts nothing
+    const merged = casterEdges([sq(0, 2, 1), sq(1.5, 3, 0.5)], chain, [0, 1]);
+    expect(merged.loops).toEqual(unionSegments([sq(0, 2, 1), sq(1.5, 3, 0.5)], [0, 1]));
+    expect(Array.from(merged.chains)).toEqual([5, 0, 6, 0, 6, 0, 7, 1]);
+    expect(casterEdges([sq(0, 2, 1), sq(1.5, 3, 0.5)], [], null).loops.length / 4).toBe(8); // a lone caster: every edge
   });
 
   it("casts from an outline a feature claims (a skinned sprite's, deformed)", async () => {

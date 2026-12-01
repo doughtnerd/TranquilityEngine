@@ -12,6 +12,8 @@ import { finiteF32, isNum, type CompileContext, type ParameterTable } from "./co
 
 /** IK target slots per instance (`rig::view::MAX_TARGETS`) and ray rows (`MAX_RAYS`). */
 const MAX_TARGETS = 16, MAX_RAYS = 8;
+/** One word's whole-number range: a schema `int` without a bound is held in it rather than wrapping past 2^32. */
+const I32_MIN = -0x80000000, I32_MAX = 0x7fffffff;
 /** `rig::ROLE`. */
 const ROLE = 0x80000000;
 
@@ -89,11 +91,13 @@ class Packer implements NodePacker {
     return this.raw(name);
   }
 
-  private clamp(s: NodeParamSchema, v: number, what = "value"): number {
-    const lo = s.min ?? -Infinity, hi = s.max ?? Infinity;
+  /** `v` in the parameter's range; a whole-number one is also held in one word's i32 range where the schema gives no bound. */
+  private clamp(s: NodeParamSchema, v: number, what = "value", whole = false): number {
+    const lo = s.min ?? (whole ? I32_MIN : -Infinity), hi = s.max ?? (whole ? I32_MAX : Infinity);
     if (v < lo || v > hi) {
       const c = Math.min(hi, Math.max(lo, v));
-      this.problem(`${what} ${v} is outside ${s.min ?? "-∞"}..${s.max ?? "∞"}; using ${c}.`, s.name, true);
+      const show = (b: number) => (b === Infinity ? "∞" : b === -Infinity ? "-∞" : String(b));
+      this.problem(`${what} ${v} is outside ${show(lo)}..${show(hi)}; using ${c}.`, s.name, true);
       return c;
     }
     return v;
@@ -113,7 +117,7 @@ class Packer implements NodePacker {
     const def = typeof s.default === "number" ? s.default : null;
     if (v === undefined) return def;
     if (!Number.isInteger(v)) return this.problem(`must be a whole number; using ${def ?? "none"}.`, name), def;
-    return this.clamp(s, v as number);
+    return this.clamp(s, v as number, "value", true);
   }
   bool(name: string): boolean {
     const s = this.s(name);
@@ -258,7 +262,7 @@ class Packer implements NodePacker {
         return items.map((x, i) => {
           if (typeof x === "string" && name.endsWith("Tags")) return this.tag(x, i, name);
           if (!Number.isInteger(x)) return this.problem(`entry ${i} must be a whole number; using 0.`, name), 0;
-          return this.clamp(s, x as number, `entry ${i}`) >>> 0;
+          return this.clamp(s, x as number, `entry ${i}`, true) >>> 0;
         });
       case "boneList":
         return items.map((x) => this.boneValue(x, name));

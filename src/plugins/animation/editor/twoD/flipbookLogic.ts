@@ -7,7 +7,7 @@
 // therefore how many consecutive entries show the same slice (its *hold*, so `hold / fps` seconds), which is exactly how
 // the runtime plays it (key `i` starts at `i / fps`). The views show frames as runs of holds; events are not offered since
 // the format has none.
-import { accept, refuse, type EditResult } from "../../../../editor/sdk";
+import { accept, refuse, renamedFlipbook, type EditResult } from "../../../../editor/sdk";
 import { DEFAULT_FLIPBOOK_FPS, SPRITE_2D_LIMITS, whyNotFlipbookName, type SpriteFlipbook } from "../../../../engine/animation/sprites/sidecar";
 import { UNDERSCORED, uniqueName } from "../../../../engine/core/uniqueName";
 
@@ -114,14 +114,18 @@ export function removeFlipbook(flipbooks: Flipbooks, name: string): EditResult<F
   return accept(Object.fromEntries(Object.entries(flipbooks).filter(([n]) => n !== name)));
 }
 
-/** `flipbooks` with `from` renamed `to`, in the same place in the list. Refused for a bad name, a taken one or no such flipbook. */
+/**
+ * `flipbooks` with `from` renamed `to`, in the same place in the list, marked with the name it was saved under so the host
+ * points references (`image.png#Flip/<name>`) at the new name when it writes the sidecar (ADR 0656). Refused for a bad
+ * name, a taken one or no such flipbook.
+ */
 export function renameFlipbook(flipbooks: Flipbooks, from: string, to: string): EditResult<Flipbooks> {
   if (!(from in flipbooks)) return refuse(`there's no flipbook named "${from}"`);
   if (to === from) return accept(flipbooks);
   const why = whyNotFlipbookName(to);
   if (why) return refuse(why);
   if (to in flipbooks) return refuse(`there's already a flipbook named "${to}"`);
-  return accept(Object.fromEntries(Object.entries(flipbooks).map(([n, f]) => [n === from ? to : n, f])));
+  return accept(Object.fromEntries(Object.entries(flipbooks).map(([n, f]) => (n === from ? [to, renamedFlipbook(f, from, to)] : [n, f]))));
 }
 
 /** The flipbook with this frame rate (frames per second). */

@@ -78,5 +78,5 @@ export { ControlledBy, InputPlayer, PlayerJoined, PlayerLeft, type PlayerChange 
 export type { InputAccessibility, InputProfileData, InputProfileRemoval } from "./input/profiles";
 export type { InputPrompt } from "./input/prompts";
 export { InputGlyphs, type InputGlyph } from "./input/glyphs";
-export { RebindRequest, RebindResults, type RebindCancelReason, type RebindOptions, type RebindResult, type UnbindOptions } from "./input/rebind";
+export { DEFAULT_REBIND_CANCEL, RebindRequest, RebindResults, type RebindCancelReason, type RebindOptions, type RebindResult, type UnbindOptions } from "./input/rebind";
 export { Storage, MemoryStorage, type StorageBackend } from "./platform/Storage";

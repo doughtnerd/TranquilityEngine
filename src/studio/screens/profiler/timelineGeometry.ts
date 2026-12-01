@@ -43,10 +43,15 @@ export function linePath(line: LineInput, duration: number, min: number, max: nu
   return parts.join(" ");
 }
 
-/** A held value's path: flat from each change to the next, and to the capture's end after the last. */
-export function stepPath(line: LineInput, duration: number, min: number, max: number): string {
+/**
+ * A held value's path: flat from each change to the next, and to the capture's end after the last. Past two changes a
+ * bucket on average (a parameter set every frame of a long capture: hundreds of thousands), each bucket with changes is
+ * drawn as one upright stroke over the values it held, ending at its last, so the path stays as small as a line's.
+ */
+export function stepPath(line: LineInput, duration: number, min: number, max: number, buckets = LINE_BUCKETS): string {
   const n = line.times.length;
   if (!(duration > 0) || n === 0) return "";
+  if (n > 2 * buckets) return bucketedStepPath(line, duration, min, max, buckets);
   const parts: string[] = [];
   for (let i = 0; i < n; i++) {
     const x0 = fmt(clamp01(line.times[i]! / duration) * BOX_W);
@@ -54,6 +59,34 @@ export function stepPath(line: LineInput, duration: number, min: number, max: nu
     const y = fmt(yOf(line.values[i]!, min, max));
     parts.push(`${i === 0 ? "M" : "L"}${x0} ${y}`, `L${x1} ${y}`);
   }
+  return parts.join(" ");
+}
+
+function bucketedStepPath(line: LineInput, duration: number, min: number, max: number, buckets: number): string {
+  const n = line.times.length;
+  const parts: string[] = [];
+  let i = 0;
+  let last = NaN;
+  while (i < n) {
+    const b = Math.min(buckets - 1, Math.floor(clamp01(line.times[i]! / duration) * buckets));
+    const x = fmt((b / buckets) * BOX_W);
+    let lo = line.values[i]!, hi = lo, end = lo;
+    const first = lo;
+    for (i++; i < n && Math.min(buckets - 1, Math.floor(clamp01(line.times[i]! / duration) * buckets)) === b; i++) {
+      const v = line.values[i]!;
+      if (v < lo) lo = v;
+      if (v > hi) hi = v;
+      end = v;
+    }
+    // Through both extremes, ending on the last value (so it is reached last, not crossed twice).
+    const seq = end === lo ? [first, hi, lo] : end === hi ? [first, lo, hi] : [first, lo, hi, end];
+    const ys = seq.map((v) => fmt(yOf(v, min, max)));
+    if (parts.length === 0) parts.push(`M${x} ${ys[0]}`);
+    else parts.push(`L${x} ${fmt(yOf(last, min, max))}`, `L${x} ${ys[0]}`);
+    for (let k = 1; k < ys.length; k++) if (ys[k] !== ys[k - 1]) parts.push(`L${x} ${ys[k]}`);
+    last = end;
+  }
+  parts.push(`L${BOX_W} ${fmt(yOf(last, min, max))}`);
   return parts.join(" ");
 }
 

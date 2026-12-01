@@ -126,3 +126,12 @@ export function unionSegments(loops: readonly (readonly Point2[])[], owner: read
   });
   return Float32Array.from(out);
 }
+
+/**
+ * A caster's (or composite's, `owner` given) casting edges, the same for every light: its loops' edges (a composite's
+ * merged outline, `unionSegments`) apart from its open chains' (which cast from both sides), so the GPU pass can keep only
+ * a loop's edges facing away from a light when self shadows are off. Segments keep each edge's a→b direction.
+ */
+export function casterEdges(loops: readonly (readonly Point2[])[], chains: readonly (readonly Point2[])[], owner: readonly number[] | null): { loops: Float32Array; chains: Float32Array } {
+  return { loops: owner ? unionSegments(loops, owner) : outlineSegments(loops, []), chains: outlineSegments([], chains) };
+}

@@ -10,6 +10,8 @@ export interface UIControlMapperText {
   /** The button that unbinds the focused cell, or the one last focused. */
   unbind: string;
   reset: string;
+  /** A row's button resetting the action's bindings to the defaults (ADR 0656). */
+  resetAction: string;
   save: string;
   /** In the cell being rebound. */
   pressKey: string;
@@ -26,6 +28,8 @@ export interface UIControlMapperText {
   /** After unbinding; `{action}` is filled in. */
   unbound: string;
   resetDone: string;
+  /** After a row's reset; `{action}` is filled in. */
+  resetActionDone: string;
   saved: string;
   saveFailed: string;
   noPlayer: string;
@@ -66,6 +70,7 @@ const DEFAULT_TEXT: UIControlMapperText = {
   action: "Action",
   unbind: "Unbind",
   reset: "Reset to defaults",
+  resetAction: "Reset",
   save: "Save",
   pressKey: "Press a key…",
   pressButton: "Press a button…",
@@ -77,6 +82,7 @@ const DEFAULT_TEXT: UIControlMapperText = {
   conflict: "{control} is also bound to {actions}.",
   unbound: "{action}: unbound.",
   resetDone: "Bindings reset to the defaults.",
+  resetActionDone: "{action}: reset to the defaults.",
   saved: "Saved.",
   saveFailed: "Couldn't save the bindings.",
   noPlayer: "There's no player {player}.",

@@ -319,11 +319,30 @@ describe("UIControlMapper (ADR 0337)", () => {
     expect(focused(m)).toBe("Jump/gamepad");
     padPress(3, SOUTH);
     expect(m.rebinding).toEqual({ action: "jump", device: "gamepad" });
-    expect(m.status).toBe("Press a button… (Esc to cancel)");
+    expect(m.status).toBe("Press a button… (View to cancel)");
     tap("q"); // keys don't bind a gamepad cell
     padPress(3, 3); // north
     expect(row(m, "Jump").gamepad).toMatchObject({ label: "Y", icons: ["xbox/buttonNorth"] });
     expect(focused(m)).toBe("Jump/gamepad");
+  });
+
+  it("lets a pad-only player cancel a rebind with the back button, and takes its own cancel controls (ADR 0656)", async () => {
+    const m = await mapper();
+    pad(3);
+    padPress(3, DPAD.right);
+    padPress(3, SOUTH);
+    expect(m.status).toBe("Press a button… (View to cancel)");
+    padPress(3, 8); // View (select), the back button
+    expect(m.rebinding).toBeNull();
+    expect(m.status).toBe("Canceled.");
+    expect(row(m, "Jump").gamepad).toMatchObject({ label: "A" });
+
+    m.cancelControls = "<Gamepad>/start, <Keyboard>/backspace";
+    padPress(3, SOUTH);
+    expect(m.status).toBe("Press a button… (Menu to cancel)");
+    padPress(3, 9); // start
+    expect(m.rebinding).toBeNull();
+    expect(m.status).toBe("Canceled.");
   });
 
   it("moves focus with the left stick", async () => {
@@ -339,6 +358,39 @@ describe("UIControlMapper (ADR 0337)", () => {
     Input.inject.gamepadAxis(4, 0, 0);
     step();
     expect(focused(m)).toBe("Move Up/gamepad");
+  });
+
+  it("resets one action's bindings from its row, reached with the keyboard and the d-pad (ADR 0656)", async () => {
+    const m = await mapper();
+    expect(row(m, "Jump").reset).not.toBeNull();
+    expect(row(m, "Move Up").reset).not.toBeNull();
+    expect(row(m, "Move Down").reset).toBeNull(); // one per action, on its first row
+    expect(texts(row(m, "Jump").reset!.node)).toEqual(["Reset"]);
+    tap("enter"); // Jump's key
+    tap("j");
+    m.rows.find((r) => r.label === "Bomb")!.keyboard!.button.focused = true;
+    step();
+    tap("enter");
+    tap("x");
+    expect(row(m, "Jump").keyboard!.label).toBe("J");
+    expect(row(m, "Bomb").keyboard!.label).toBe("X");
+
+    row(m, "Jump").keyboard!.button.focused = true;
+    step();
+    tap("arrowright");
+    tap("arrowright");
+    expect(row(m, "Jump").reset!.focused).toBe(true);
+    tap("enter");
+    expect(row(m, "Jump").keyboard!.label).toBe("Space");
+    expect(row(m, "Bomb").keyboard!.label).toBe("X"); // only Jump's
+    expect(m.status).toBe("Jump: reset to the defaults.");
+
+    pad(3);
+    padPress(3, DPAD.down); // focus moves down from Jump's reset
+    row(m, "Bomb").reset!.focused = true;
+    step();
+    padPress(3, SOUTH);
+    expect(row(m, "Bomb").keyboard!.label).toBe("B");
   });
 
   it("resets to the defaults and saves the bindings with the game's settings", async () => {
@@ -441,7 +493,7 @@ describe("UIControlMapper (ADR 0337)", () => {
     press(DPAD.right, 0);
     press(SOUTH, 1); // rebind (its release doesn't end the wait)
     press(SOUTH, 0);
-    expect(m.status).toBe("Hold the buttons together, then let go… (Esc to cancel)");
+    expect(m.status).toBe("Hold the buttons together, then let go… (View to cancel)");
     press(5, 1); // RB
     press(3, 1); // Y
     press(3, 0);
@@ -461,7 +513,7 @@ describe("UIControlMapper (ADR 0337)", () => {
       expect(focused(m)).toBe("Bomb/gamepad");
       tap("enter");
       expect(m.rebinding).toEqual({ action: "bomb", device: "gamepad" });
-      expect(m.status).toBe("Press a button… (Esc to cancel)");
+      expect(m.status).toBe("Press a button… (View to cancel)");
       padPress(3, 5); // right shoulder
       expect(m.rebinding).toBeNull();
       expect(row(m, "Bomb").gamepad).toMatchObject({ label: "RB", part: "control", adds: false });
@@ -609,10 +661,12 @@ describe("UIControlMapper (ADR 0337)", () => {
       p.click(setting(m, "Repeat delay").decrease!);
       step(2);
       expect(setting(m, "Repeat delay").value).toBe("0.35 s");
-      // Off and on again keeps the times.
+      // Off and on again keeps the times: off keeps them in the settings, switched off (ADR 0656).
       p.click(setting(m, "Repeat held buttons").toggle!);
       step(2);
-      expect(InputPlayers.get(0)!.accessibility.repeat).toBeUndefined();
+      expect(InputPlayers.get(0)!.accessibility.repeat).toEqual({ delay: 0.35, interval: 0.1, enabled: false });
+      expect(setting(m, "Repeat held buttons").value).toBe("Off");
+      expect(setting(m, "Repeat delay")).toMatchObject({ value: "0.35 s", enabled: false });
       p.click(setting(m, "Repeat held buttons").toggle!);
       step(2);
       expect(InputPlayers.get(0)!.accessibility.repeat).toEqual({ delay: 0.35, interval: 0.1 });
@@ -668,6 +722,29 @@ describe("UIControlMapper (ADR 0337)", () => {
       expect(InputPlayers.get(0)!.accessibility).toMatchObject({ holdToToggle: ["jump"], repeat: { delay: 0.4, interval: 0.15, actions: ["jump"] }, deadzone: 0.1 });
     });
 
+    it("keeps repeat's timing through Save while repeat is off (ADR 0656)", async () => {
+      const m = await mapper(options);
+      const p = pointers[0];
+      p.click(setting(m, "Repeat held buttons").toggle!);
+      step(2);
+      p.click(setting(m, "Repeat delay").increase!);
+      step(2);
+      p.click(setting(m, "Repeat held buttons").toggle!); // off
+      step(2);
+      p.click(m.saveButton!);
+      step(2);
+      await vi.waitFor(() => expect(m.status).toBe("Saved."));
+      InputPlayers.get(0)!.accessibility = {};
+      expect(await InputPlayers.get(0)!.loadBindings()).toBe(true);
+      expect(InputPlayers.get(0)!.accessibility.repeat).toEqual({ delay: 0.45, interval: 0.1, enabled: false }); // in the file
+      step();
+      expect(setting(m, "Repeat held buttons").value).toBe("Off");
+      expect(setting(m, "Repeat delay").value).toBe("0.45 s");
+      p.click(setting(m, "Repeat held buttons").toggle!); // on again, with the saved timing
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.repeat).toEqual({ delay: 0.45, interval: 0.1 });
+    });
+
     it("shows its own words", async () => {
       const m = await mapper(options);
       Object.assign(m.text, { accessibility: "Barrierefreiheit", invertY: "{action}: Y umkehren", on: "An", off: "Aus", seconds: "{value} Sek.", percent: "{value} %" });
@@ -677,6 +754,85 @@ describe("UIControlMapper (ADR 0337)", () => {
       expect(setting(m, "Repeat delay").value).toBe("0.4 Sek.");
       expect(setting(m, "Stick dead zone").value).toBe("15 %");
       expect(texts(m.node)).toEqual(expect.arrayContaining(["Barrierefreiheit", "Aus"]));
+    });
+
+    it("never steps a setting the wrong way when the player's value lies outside the stepper's range", async () => {
+      step();
+      // Set by a script or loaded from a saved profile: past the steppers' ends.
+      InputPlayers.get(0)!.accessibility = { sensitivity: { look: 8 }, deadzone: 0.95 };
+      const m = await mapper({ actions: "jump", showAccessibility: true, sensitivityActions: "look" });
+      const p = pointers[0];
+      p.click(setting(m, "Stick dead zone").increase!);
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.deadzone).toBe(0.95); // "+" doesn't lower it to the stepper's 90%
+      p.click(setting(m, "Stick dead zone").decrease!);
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.deadzone).toBe(0.9);
+      p.click(setting(m, "Look: Sensitivity").increase!);
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.sensitivity).toEqual({ look: 8 });
+      InputPlayers.get(0)!.accessibility = { sensitivity: { look: 0.05 } };
+      step();
+      p.click(setting(m, "Look: Sensitivity").decrease!);
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.sensitivity).toEqual({ look: 0.05 }); // "−" doesn't raise it to 0.1
+    });
+  });
+
+  it("follows a change of language in its status line, not only in what it shows next", async () => {
+    const m = await mapper();
+    tap("enter"); // Jump's keyboard cell
+    expect(m.status).toBe("Press a key… (Esc to cancel)");
+    Object.assign(m.text, { waitingKey: "Taste drücken… ({cancel} bricht ab)", canceled: "Abgebrochen.", conflict: "{control} gehört auch zu {actions}." });
+    step();
+    expect(m.status).toBe("Taste drücken… (Esc bricht ab)");
+    expect(texts(m.node)).toContain("Taste drücken… (Esc bricht ab)");
+    tap("b"); // Bomb's key
+    expect(m.status).toBe("B gehört auch zu Bomb.");
+    m.actionLabels = { bomb: "Bombe" };
+    step();
+    expect(m.status).toBe("B gehört auch zu Bombe.");
+    expect(texts(m.node)).toContain("B gehört auch zu Bombe.");
+  });
+
+  describe("focus and layout", () => {
+    it("works under a modal game canvas with buttons of its own: focus reaches and stays in its cells", async () => {
+      const ui = buildUI(`<Canvas id="Menu" modal><button id="Back"/></Canvas>`);
+      const canvas = byId(ui, "Menu", UICanvas);
+      const back = byId(ui, "Back", UIButton);
+      const m = GameObject.create("Controls", { parent: canvas.node }).addBehavior(UIControlMapper, { actions: "jump, bomb" } as never);
+      step();
+      await pointer();
+      step(3);
+      pointers[0].click(row(m, "Bomb").keyboard!.button);
+      step(2);
+      tap("escape"); // the click started a rebind
+      expect(focused(m)).toBe("Bomb/keyboard");
+      tap("arrowup");
+      expect(focused(m)).toBe("Jump/keyboard");
+      expect(back.focused).toBe(false);
+    });
+
+    it("scrolls its rows when they don't fit, so navigation brings the last row on screen and the buttons stay there", async () => {
+      const many: Record<string, ReturnType<typeof button>> = {};
+      for (let i = 0; i < 24; i++) many[`act${i}`] = button(`<Keyboard>/f${(i % 12) + 1}`);
+      defineActions("test.uiControlMapper.Many", many);
+      const canvas = byId(buildUI(`<Canvas id="Canvas"/>`), "Canvas", UICanvas);
+      const m = GameObject.create("Controls", { parent: canvas.node }).addBehavior(UIControlMapper, { actions: Object.keys(many).join(", ") } as never);
+      step();
+      const p = await pointer(600);
+      step(2);
+      expect(focused(m)).toBe("Act0/keyboard");
+      for (let i = 0; i < 23; i++) tap("arrowdown");
+      expect(focused(m)).toBe("Act23/keyboard");
+      p.sync(1);
+      // On screen (the viewport is 600 pixels tall) and hit there.
+      for (const b of [row(m, "Act23").keyboard!.button, m.saveButton!]) {
+        const r = p.core.rectOf(b)!;
+        expect(r.y).toBeGreaterThanOrEqual(0);
+        expect(r.y + r.height).toBeLessThanOrEqual(600);
+        expect(() => p.centreOf(b)).not.toThrow();
+      }
     });
   });
 });

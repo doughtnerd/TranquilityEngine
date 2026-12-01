@@ -7,7 +7,8 @@
 // status colours; a click selects a voice and seeks to its start) and the game parameters. Clicking a track seeks;
 // pressing and dragging on the ruler scrubs (a pointer drag, so it works by touch too). The
 // capture fits the width until zoomed (Ctrl/⌘ + wheel or pinch zooms at the pointer, Shift + wheel or a sideways swipe scrolls, the strip
-// under the tracks zooms and scrolls; every plot is drawn over the whole capture and slid and stretched to the view); lines are drawn in a fixed SVG box stretched to the track (`timelineGeometry.ts`).
+// under the tracks zooms and scrolls; every plot is drawn over the whole capture and slid and stretched to the view); lines are drawn in a fixed SVG box stretched to the track (`timelineGeometry.ts`),
+// once per capture read (`useMemo` on the data), not on every cursor move.
 // The ruler is the run screens' (`RunRuler`: the playhead readout, second labels, the triangle) with the problem marks on
 // it; bus tracks that never move are folded into one "+ N unchanged buses" row; the Effects track counts instances by
 // level (spec §4.6.3). A view over props: the panel feeds it the store's signals, a story its own.
@@ -151,7 +152,14 @@ function PictureTrack({ data, track, cursor, onSeek }: { data: ProfilerData; tra
 
 function LoadTrack({ data, track, cursor, onSeek }: { data: ProfilerData; track: PlannedTrack; cursor: number; onSeek(t: number): void }) {
   const load = data.load!;
-  const top = Math.max(1, maxOf(load.cap.values), maxOf(load.voices.values)) * 1.15;
+  const paths = useMemo(() => {
+    const top = Math.max(1, maxOf(load.cap.values), maxOf(load.voices.values)) * 1.15;
+    return [
+      ...load.cpu.map((l) => ({ d: linePath(l, data.duration, 0, l.yMax ?? Math.max(1000, maxOf(l.values))), cls: "pf-line pf-cpu" })),
+      { d: stepPath(load.cap, data.duration, 0, top), cls: "pf-line pf-cap" },
+      { d: linePath(load.voices, data.duration, 0, top), cls: "pf-line pf-voices" },
+    ];
+  }, [load, data.duration]);
   const cap = valueAt(load.cap, cursor);
   const voices = valueAt(load.voices, cursor);
   const capNow = valueAt(load.cap, data.duration) ?? 0;
@@ -174,14 +182,7 @@ function LoadTrack({ data, track, cursor, onSeek }: { data: ProfilerData; track:
         </>
       }
     >
-      <Lines
-        height={56}
-        paths={[
-          ...load.cpu.map((l) => ({ d: linePath(l, data.duration, 0, l.yMax ?? Math.max(1000, maxOf(l.values))), cls: "pf-line pf-cpu" })),
-          { d: stepPath(load.cap, data.duration, 0, top), cls: "pf-line pf-cap" },
-          { d: linePath(load.voices, data.duration, 0, top), cls: "pf-line pf-voices" },
-        ]}
-      />
+      <Lines height={56} paths={paths} />
     </TrackRow>
   );
 }
@@ -191,9 +192,12 @@ function FxTrack({ data, track, cursor, busChains, onSeek }: { data: ProfilerDat
   const fx = data.fxInstances!;
   const clips = fx.clips ? (valueAt(fx.clips, cursor) ?? 0) : null;
   const playlists = fx.playlists ? (valueAt(fx.playlists, cursor) ?? 0) : null;
-  const total = fx.clips ?? fx.playlists!;
-  const top = Math.max(1, maxOf(total.values) + busChains) * 1.15;
-  const shifted = { times: total.times, values: Float64Array.from(total.values as ArrayLike<number>, (v, i) => v + busChains + (fx.clips && fx.playlists ? (valueAt(fx.playlists, total.times[i]!) ?? 0) : 0)) };
+  const paths = useMemo(() => {
+    const total = fx.clips ?? fx.playlists!;
+    const top = Math.max(1, maxOf(total.values) + busChains) * 1.15;
+    const shifted = { times: total.times, values: Float64Array.from(total.values as ArrayLike<number>, (v, i) => v + busChains + (fx.clips && fx.playlists ? (valueAt(fx.playlists, total.times[i]!) ?? 0) : 0)) };
+    return [{ d: stepPath(shifted, data.duration, 0, top), cls: "pf-line pf-fxi" }];
+  }, [fx, busChains, data.duration]);
   return (
     <TrackRow track={track} value="instances by level" duration={data.duration} onSeek={onSeek} height={44} overlay={
       <span class="pf-chips">
@@ -203,13 +207,14 @@ function FxTrack({ data, track, cursor, busChains, onSeek }: { data: ProfilerDat
         <span class="pf-chip-n" title="One per bus chain, always running (the project's mix now)">Bus {busChains}</span>
       </span>
     }>
-      <Lines height={44} paths={[{ d: stepPath(shifted, data.duration, 0, top), cls: "pf-line pf-fxi" }]} />
+      <Lines height={44} paths={paths} />
     </TrackRow>
   );
 }
 
 function EffectsTrack({ data, track, cursor, onSeek }: { data: ProfilerData; track: PlannedTrack; cursor: number; onSeek(t: number): void }) {
   const cost = data.effects!;
+  const paths = useMemo(() => cost.lanes.map((l) => ({ d: linePath(l, data.duration, 0, cost.peak), cls: `pf-line pf-fx pf-fx-${l.key}` })), [cost, data.duration]);
   return (
     <TrackRow track={track} value={effectsCostText(cost, cursor)} duration={data.duration} onSeek={onSeek} height={48} overlay={
       <span class="pf-fx-legend" title="Estimated from the CPU meter's work per section, in permille of an audio quantum; the core doesn't report each effect's cost yet">
@@ -220,7 +225,7 @@ function EffectsTrack({ data, track, cursor, onSeek }: { data: ProfilerData; tra
         ))}
       </span>
     }>
-      <Lines height={48} paths={cost.lanes.map((l) => ({ d: linePath(l, data.duration, 0, cost.peak), cls: `pf-line pf-fx pf-fx-${l.key}` }))} />
+      <Lines height={48} paths={paths} />
     </TrackRow>
   );
 }
@@ -228,7 +233,13 @@ function EffectsTrack({ data, track, cursor, onSeek }: { data: ProfilerData; tra
 /** ADR 0351 §6: the clip arena and the loaded packages' memory, on one scale, with a mark at each package load and unload. */
 function MemoryTrack({ data, track, cursor, onSeek }: { data: ProfilerData; track: PlannedTrack; cursor: number; onSeek(t: number): void }) {
   const m = data.memory!;
-  const top = Math.max(1, m.peakArena, m.peakPackages) * 1.15;
+  const paths = useMemo(() => {
+    const top = Math.max(1, m.peakArena, m.peakPackages) * 1.15;
+    return [
+      { d: stepPath(m.packages, data.duration, 0, top), cls: "pf-line pf-mem-packages" },
+      { d: linePath(m.arena, data.duration, 0, top), cls: "pf-line pf-mem-arena" },
+    ];
+  }, [m, data.duration]);
   return (
     <TrackRow
       track={track}
@@ -243,13 +254,7 @@ function MemoryTrack({ data, track, cursor, onSeek }: { data: ProfilerData; trac
         </span>
       }
     >
-      <Lines
-        height={48}
-        paths={[
-          { d: stepPath(m.packages, data.duration, 0, top), cls: "pf-line pf-mem-packages" },
-          { d: linePath(m.arena, data.duration, 0, top), cls: "pf-line pf-mem-arena" },
-        ]}
-      />
+      <Lines height={48} paths={paths} />
       {m.marks.map((k, i) => (
         <span key={i} class={`pf-mem-mark ${k.kind}`} style={{ left: `${pct(k.time, data.duration)}%` }} role="note" aria-label={`${k.text} at ${clockText(k.time)}`} title={`${k.text} · ${clockText(k.time)}`} />
       ))}
@@ -260,6 +265,7 @@ function MemoryTrack({ data, track, cursor, onSeek }: { data: ProfilerData; trac
 function BusTrack({ data, track, slot, readout, cursor, onSeek }: { data: ProfilerData; track: PlannedTrack; slot: number; readout: BusReadout | undefined; cursor: number; onSeek(t: number): void }) {
   const line = data.buses.get(slot)!;
   const now = valueAt(line, cursor);
+  const paths = useMemo(() => [{ d: stepPath(line, data.duration, BUS_MIN_DB, BUS_MAX_DB), cls: "pf-line pf-bus" }], [line, data.duration]);
   const view = useView(data.duration);
   const at = viewPct(cursor, view);
   const float = readout && (readout.lanes.length > 0 || readout.muted) && at >= 0 && at <= 100;
@@ -279,7 +285,7 @@ function BusTrack({ data, track, slot, readout, cursor, onSeek }: { data: Profil
         </span>
       )
     }>
-      <Lines height={40} paths={[{ d: stepPath(line, data.duration, BUS_MIN_DB, BUS_MAX_DB), cls: "pf-line pf-bus" }]}>
+      <Lines height={40} paths={paths}>
         {refLine(yOf(0, BUS_MIN_DB, BUS_MAX_DB), "pf-ref pf-zero")}
       </Lines>
     </TrackRow>
@@ -289,10 +295,11 @@ function BusTrack({ data, track, slot, readout, cursor, onSeek }: { data: Profil
 function LoudnessTrack({ data, track, cursor, onSeek }: { data: ProfilerData; track: PlannedTrack; cursor: number; onSeek(t: number): void }) {
   const l = data.loudness!;
   const now = valueAt(l.shortTerm, cursor);
+  const paths = useMemo(() => [{ d: linePath(l.shortTerm, data.duration, LUFS_MIN, LUFS_MAX), cls: "pf-line pf-loud" }], [l, data.duration]);
   const value = `${l.name} ${now === null ? "—" : `${now.toFixed(1)} LUFS`}${l.target !== null ? ` · target ${l.target}` : ""}`;
   return (
     <TrackRow track={track} value={value} duration={data.duration} onSeek={onSeek} height={44} overlay={l.target !== null ? <span class="pf-ref-label">target {l.target}</span> : <span />}>
-      <Lines height={44} paths={[{ d: linePath(l.shortTerm, data.duration, LUFS_MIN, LUFS_MAX), cls: "pf-line pf-loud" }]}>
+      <Lines height={44} paths={paths}>
         {l.target !== null ? refLine(yOf(l.target, LUFS_MIN, LUFS_MAX), "pf-ref pf-target") : null}
       </Lines>
     </TrackRow>
@@ -301,11 +308,14 @@ function LoudnessTrack({ data, track, cursor, onSeek }: { data: ProfilerData; tr
 
 function ParameterTrack({ data, track, name, cursor, onSeek }: { data: ProfilerData; track: PlannedTrack; name: string; cursor: number; onSeek(t: number): void }) {
   const line = data.parameters.get(name)!;
-  const { min, max } = extent(line.values);
+  const paths = useMemo(() => {
+    const { min, max } = extent(line.values);
+    return [{ d: stepPath(line, data.duration, min, max), cls: "pf-line pf-param" }];
+  }, [line, data.duration]);
   const now = valueAt(line, cursor);
   return (
     <TrackRow track={track} value={now === null ? "—" : String(Math.round(now * 100) / 100)} duration={data.duration} onSeek={onSeek} height={30}>
-      <Lines height={30} paths={[{ d: stepPath(line, data.duration, min, max), cls: "pf-line pf-param" }]} />
+      <Lines height={30} paths={paths} />
     </TrackRow>
   );
 }

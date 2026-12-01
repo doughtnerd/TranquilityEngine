@@ -94,7 +94,7 @@ export function settleAction(s: ActionState, acc: Accum, mods: readonly Modifier
   }
   // Repeat (accessibility): a button kept triggered performs again after `delay`, then every `interval`.
   let repeat = false;
-  const rep = a11y.repeat;
+  const rep = a11y.repeat?.enabled === false ? undefined : a11y.repeat;
   if (state === 2 && s.state !== 2) {
     s.repeatTime = 0;
     s.nextRepeat = Math.max(0, rep?.delay ?? 0);

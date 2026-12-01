@@ -115,6 +115,20 @@ describe("compiling plugin nodes with named parameters", () => {
     expect(pluginWords(named.bytes!).words).toEqual(pluginWords(raw.bytes!).words);
   });
 
+  it("leaves out a raw-word binding whose graph parameter doesn't resolve, as the named form does", () => {
+    const out = compile(graphOf([param("factor", "float")], [rest, plugin({ nodeKind: 2, stateBytes: 0, block: [f32(1), f32(2)], bindOffsets: [0, 1], bindCounts: [1, 1], bindParameters: ["missing", "factor"] })]));
+    expect(out.problems.map((p) => [p.path, p.severity])).toEqual([["nodes[1].params.bindParameters", "error"]]);
+    // module, kind, state bytes, 2 block words, then one binding (word 1 ← parameter 0), not a NONE one.
+    expect(pluginWords(out.bytes!).words.slice(1)).toEqual([2, 0, 2, f32(1), f32(2), 1, 1, 1, 0]);
+  });
+
+  it("holds an int parameter with no max in one word's i32 range instead of wrapping past 2^32", () => {
+    const out = compile(graphOf([], [rest, plugin({ nodeKind: 2 ** 32 + 2, stateBytes: 0, block: [2 ** 32 + 1] })]));
+    expect(out.problems.map((p) => [p.path, p.severity])).toEqual([["nodes[1].params.nodeKind", "warning"], ["nodes[1].params.block", "warning"]]);
+    expect(out.problems[0].message).toContain("outside 0..2147483647");
+    expect(pluginWords(out.bytes!).words.slice(1, 5)).toEqual([0x7fffffff, 0, 1, 0x7fffffff]);
+  });
+
   it("clamps values to the descriptor's ranges and names what it can't use", () => {
     const out = compile(graphOf([param("on", "bool"), param("hz", "float")], [rest, plugin({ node: "sway", amplitude: 200, axis: [0, 0, 3], falloff: "hz", frequency: "on" })]));
     expect(out.problems.map((p) => [p.path, p.severity])).toEqual([
