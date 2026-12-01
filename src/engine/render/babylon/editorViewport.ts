@@ -6,7 +6,8 @@
  * outlines and editor overlay (`editorGuides.ts`), the camera, light and particle system icons
  * (`editorIcons.ts`), and the transform gizmo (`editorGizmo.ts`). What it picks, frames and measures is
  * what the render features drew (`BabylonEditorContext.drawn`, ADR 0276), whichever feature drew it.
- * Renderer-level features (background, UI, probe bakes) go to `BabylonEditorContext.renderer`.
+ * Renderer-level features (background, UI, probe bakes) go to `BabylonEditorContext.renderer`; the shoreline bake's
+ * rays to `downRayCast.ts`.
  *
  * Camera maths is the engine's own (`Camera.screenPointToRay`, `worldToScreenPoint`, ADR 0073,
  * viewport-aware); Babylon only intersects meshes and measures their bounds. Nothing Babylon crosses
@@ -19,6 +20,9 @@ import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import { Vector2, Vector3 } from "../../core/math";
 import type { World } from "../../core/World";
 import type { GameObject } from "../../core/GameObject";
+import type { Component } from "../../core/Component";
+import type { DownRayGrid, DownRayHits } from "../downRays";
+import { castRaysDownOnDrawn } from "./downRayCast";
 import type { Camera, ReflectionProbe, SpriteRenderer } from "../components";
 import type { EditorColors, EditorOverlay, GizmoHandlers, GizmoOptions, ScreenRect, ViewportAdapter, ViewportUI, ViewRay, WorldBox } from "../editorViewport";
 import { readView } from "./editorBatches";
@@ -128,6 +132,11 @@ export class BabylonEditorViewport implements ViewportAdapter {
 
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer> {
     return this.ctx.renderer.bakeReflectionProbe(probe);
+  }
+
+  /** The shoreline bake's rays (ADR 0657 §2), against the meshes drawn now for `components` (`downRayCast.ts`). */
+  castRaysDown(grid: DownRayGrid, components: ReadonlySet<Component>): DownRayHits {
+    return castRaysDownOnDrawn(this.ctx.drawn(), grid, components);
   }
 
   // --- Picking and canvas queries ----------------------------------------------------------------

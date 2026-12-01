@@ -20,6 +20,7 @@ import { lights2dEditorPlugin } from "./lights2d/editor";
 import { postProcessingEditorPlugin } from "./post-processing/editor";
 import { ragdollEditorPlugin } from "./ragdoll/editor";
 import { uiEditorPlugin } from "./ui/editor";
+import { waterEditorPlugin } from "./water/editor";
 
 // Catalogue entries' editor halves (ADR 0275), in registration order. Particles first: its panel and the
 // Shader Graph both join the Scene view's group, and registering it first keeps the default tabs Scene,
@@ -44,6 +45,7 @@ const EDITOR_HALVES: { readonly [K in FirstPartyPlugin]?: EditorPlugin } = {
   subtitles: subtitlesEditorPlugin,
   animation: animationEditorPlugin,
   ragdoll: ragdollEditorPlugin,
+  water: waterEditorPlugin,
 };
 
 /** The first-party editor halves, in registration order (panels, settings categories). */

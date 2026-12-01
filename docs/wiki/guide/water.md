@@ -33,6 +33,8 @@ The grid is a square of `size` units centred on the node, in the node's XZ plane
 | `opacity` | Below 1 the water is drawn transparent. |
 | `interaction` | How much the water reacts to what is in it: `"auto"` (default: the graphics tier's water quality), `"low"`, `"medium"`, `"high"` or `"off"` (no wakes). See [Wakes](#wakes). |
 | `farWakes` | Draw wakes beyond the wake field as trails (default on). |
+| `depthMap` | The baked shore map (a `.waterdepth` file): how deep the water is under each point and where the shore runs. Made by **Bake shoreline** (see [Shorelines](#shorelines)); empty is open water. |
+| `shoreResolution` | Texels a side when the shore map is baked (default 256: 0.4 m on a 100 m surface). |
 
 Choosing waves: a wave's height is `steepness × wavelength / 2π`. The steepnesses of all waves should add up to well under 1, or crests fold over themselves and loop. Spread directions over 90° or so, and use wavelengths that aren't multiples of each other, so the pattern doesn't visibly repeat.
 
@@ -101,6 +103,20 @@ The graphics tier's water quality (Project settings > Graphics > Water), or the 
 
 Spray (water thrown off the surface) is not part of the water: use a particle effect at the bow, as the pirates sample does. Wakes are only for the eye. `Water.sample` and buoyancy don't see them, and servers keep none.
 
+## Shorelines
+
+Waves don't know about the land on their own: they keep their open-sea shape over a beach or against a cliff. A baked **shore map** tells the surface how deep the water is ([ADR 0657](../../decisions/0657-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md)).
+
+To bake one, select the water node and press **Bake shoreline** under the `WaterSurface` in the Inspector. The editor casts a ray straight down at every texel of a `shoreResolution` × `shoreResolution` grid over the surface, against the scene's **static meshes**: MeshRenderers whose node (and the nodes above it) has no dynamic or kinematic `RigidBody` and no `CharacterController`. Decor rocks without colliders count; floating crates, ships and characters don't, and neither do sprites, particles or the water itself. A 256² bake casts 65 536 rays, a few thousand a frame, with a progress bar and **Cancel**.
+
+- Rays start just above the highest crest the waves can reach. Anything the rays start inside, such as a cliff or a pier pile rising out of the water, is solid ground; the water under a bridge or an arch stays water.
+- Where no static mesh is under a ray, the water is deep.
+- The map is saved beside the scene as `<scene>.water/<node>.waterdepth` (a scene at `scenes/bay.scene.json` gets `scenes/bay.water/Sea.waterdepth`), and the surface's `depthMap` is set to it in one undo step. Baking again overwrites the file `depthMap` names. Game exports ship it like any other project file.
+
+The map remembers what it was baked from. Move a static mesh, change the surface's size, transform, waves or `shoreResolution`, and the Inspector says **Shoreline out of date — bake again**. It doesn't notice edits inside a mesh file: bake again by hand after changing a model.
+
+Every World loads the map when its scene loads, the dedicated server included, so buoyancy floats things on the same shoaled waves that are drawn. A missing or broken file logs one warning and the surface behaves as open water.
+
 ## Storms
 
 One field changes both the look and the physics:
@@ -116,7 +132,7 @@ Every World computes the same waves from the same clock: in a networked World th
 ## Known limits
 
 - Gerstner waves repeat; eight waves hide it from a ship-game camera, not from close up.
-- No shoreline foam or depth fade against geometry, no refraction, no underwater view.
+- Shorelines need a bake (see [Shorelines](#shorelines)); meshes drawn through thin-instance batches (`instancing: "thin"` materials) and models still loading aren't seen by it. No refraction, no underwater view.
 - Wakes don't move floating objects (sampling and buoyancy ignore them).
 - One grid per surface (no camera-following rings for very large oceans).
 - The water node must be level for sampling, and the water isn't picked by clicking in the Scene view (select it in the Hierarchy).
