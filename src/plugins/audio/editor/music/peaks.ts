@@ -1,7 +1,9 @@
 // Ed1 (api-and-models §7): the waveform peaks service. `get(path)` returns a clip's mip levels (`peaksMip.ts`), decoded and
 // reduced in the decoder worker (`computePeaks`) and cached per asset path and mtime: the same mtime is a hit, a newer
 // (or any different) mtime recomputes, and a request that a newer mtime superseded is cancelled in the worker and its
-// result dropped. Concurrent requests for one path and mtime share one computation. The main thread reads the file,
+// result dropped. Concurrent requests for one path and mtime share one computation. Requests are ordered by when they
+// were made, not by when their mtime answers: an older request whose mtime arrives after a newer one's has started
+// takes the newer one's result instead of cancelling it. The main thread reads the file,
 // posts it (transferred), and builds the mips from the base level; the decode itself never runs here.
 import type { DecoderClient } from "../../runtime/decoder/decoderClient";
 import { hintFromName } from "../../runtime/decoder/protocol";
@@ -39,6 +41,8 @@ export interface PeaksService {
 
 interface Entry {
   readonly mtime: number;
+  /** The order of the `get` that started it (later requests have larger numbers). */
+  readonly request: number;
   /** Set once computed. */
   mips?: PeakMips;
   readonly promise: Promise<PeakMips>;
@@ -49,8 +53,9 @@ export function createPeaksService(options: PeaksServiceOptions): PeaksService {
   const { client, source } = options;
   const binFrames = options.binFrames ?? PEAKS_BIN_FRAMES;
   const entries = new Map<string, Entry>();
+  let requests = 0;
 
-  const start = (path: string, mtime: number): Entry => {
+  const start = (path: string, mtime: number, request: number): Entry => {
     const abort = new AbortController();
     const promise = (async (): Promise<PeakMips> => {
       const bytes = await source.read(path);
@@ -60,7 +65,7 @@ export function createPeaksService(options: PeaksServiceOptions): PeaksService {
       const level = { binFrames: base.binFrames, bins: base.bins, channels: base.channels, data: base.peaks };
       return { rate: base.rate, channels: base.channels, frames: base.frames, levels: buildMips(level) };
     })();
-    const entry: Entry = { mtime, promise, abort };
+    const entry: Entry = { mtime, request, promise, abort };
     promise.then(
       (mips) => {
         entry.mips = mips;
@@ -75,11 +80,13 @@ export function createPeaksService(options: PeaksServiceOptions): PeaksService {
 
   return {
     async get(path) {
+      const request = ++requests;
       const mtime = await source.mtime(path);
       const held = entries.get(path);
-      if (held && held.mtime === mtime) return held.promise;
+      // The same version, or a request made after this one already started on the version it read: share it.
+      if (held && (held.mtime === mtime || held.request > request)) return held.promise;
       held?.abort.abort(); // stale: stop its decode, drop its result
-      const entry = start(path, mtime);
+      const entry = start(path, mtime, request);
       entries.set(path, entry);
       return entry.promise;
     },

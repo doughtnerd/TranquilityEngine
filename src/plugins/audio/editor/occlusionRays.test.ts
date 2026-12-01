@@ -21,13 +21,32 @@ describe("occlusion overlay", () => {
   });
 
   it("draws a ray to the listener and a cross at the hit; no source, no ray; no hit, no cross", () => {
-    const scene = { worldKey: 1, listener: [0, 0, 0] as const, sourceOf: (id: number) => (id === 2 ? ([10, 0, 0] as const) : null), hitOf: (id: number) => (id === 2 ? ([5, 0, 0] as const) : null) };
+    const scene = { worldKey: 1, listener: [0, 0, 0] as const, sourceOf: (id: number) => (id === 2 ? ([10, 0, 0] as const) : null), hitOf: (id: number): readonly [number, number, number] | null => (id === 2 ? [5, 0, 0] : null) };
     const o = occlusionOverlay([voice(2, 0.5, 1), voice(3, 0.5, 1)], scene, colors);
     expect(o.lines).toHaveLength(4);
     expect(o.lines[0]!.points).toEqual([[10, 0, 0], [0, 0, 0]]);
     expect(o.lines.every((l) => l.color === 0xffff00)).toBe(true);
     const noHit = occlusionOverlay([voice(2, 0.5, 1)], { ...scene, hitOf: () => null }, colors);
     expect(noHit.lines).toHaveLength(1);
+  });
+
+  it("asks for the hit along the pass's ray: from the listener toward the source, stopping 0.1 m short", () => {
+    const asked: unknown[][] = [];
+    const scene = {
+      worldKey: 1,
+      listener: [1, 2, 3] as const,
+      sourceOf: () => [1, 2, 13] as const,
+      hitOf: (...args: unknown[]) => (asked.push(args), null),
+    };
+    occlusionOverlay([voice(2, 0.5, 1)], scene, colors);
+    expect(asked).toHaveLength(1);
+    const [id, origin, direction, maxDistance] = asked[0]!;
+    expect([id, origin, direction]).toEqual([2, [1, 2, 3], [0, 0, 1]]);
+    expect(maxDistance).toBeCloseTo(9.9, 9);
+    // A source within 0.1 m of the listener casts no ray (as the pass casts none), so it has no cross.
+    asked.length = 0;
+    occlusionOverlay([voice(2, 0.5, 1)], { ...scene, sourceOf: () => [1, 2, 3.05] as const }, colors);
+    expect(asked).toHaveLength(0);
   });
 
   it("takes its colours from the theme", () => {

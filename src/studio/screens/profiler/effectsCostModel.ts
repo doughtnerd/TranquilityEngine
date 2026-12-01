@@ -5,7 +5,7 @@
 // Loudness are the rest of the DSP. So the track draws those estimated shares, one lane each, in permille of a quantum,
 // and says it is an estimate. Pure.
 import { CPU_SECTION_COLORS, type CpuSectionKey } from "../../../plugins/audio/editor/mix/tracks/cpu";
-import type { LineSeries } from "../../../plugins/audio/editor/mix/drawTimeline";
+import type { LineSeries } from "../../../plugins/audio/editor/mix/tracks/types";
 import { valueAt } from "./timelineGeometry";
 
 /** Each section's lane label, and what of the DSP it holds. */
