@@ -156,8 +156,13 @@ describe("the build's session and the tool's peer", () => {
     frame();
     expect(peers[0]!.command("test", "set", { v: 1 })).toBe(true);
     const echo = peers[0]!.request("test", "echo");
+    // Several may listen for the build's unsolicited errors (the tool's link, a screen sending commands); a stop ends one.
     const errors: string[] = [];
-    peers[0]!.onError = (m) => errors.push(m);
+    const others: string[] = [];
+    peers[0]!.listenErrors((m) => errors.push(m));
+    peers[0]!.listenErrors((m) => others.push(m))();
+    const third: string[] = [];
+    peers[0]!.listenErrors((m) => third.push(m));
     peers[0]!.command("test", "bad");
     // Delivered, but not applied until the build's next frame start.
     session.frameEnd(1 / 60);
@@ -166,6 +171,8 @@ describe("the build's session and the tool's peer", () => {
     expect(log).toEqual(["request echo", 'command set {"v":1}']);
     listener.poll();
     expect(errors).toEqual(["bad command"]);
+    expect(third).toEqual(["bad command"]);
+    expect(others).toEqual([]);
     await expect(echo).resolves.toEqual({}); // { echo: undefined } as JSON
     frame();
     expect(log).toHaveLength(2); // once
@@ -192,14 +199,21 @@ describe("the build's session and the tool's peer", () => {
     expect(closed).toEqual([peer]);
   });
 
-  it("the build closing ends the tool's peer", async () => {
-    const { session, peers, frame, logged } = await link(testTopic([]));
+  it("the build closing ends the tool's peer, and its whenClosed says why, after the listener's onClose", async () => {
+    const { session, peers, closed, frame, logged } = await link(testTopic([]));
     frame();
     peers[0]!.accept();
     frame();
+    const order: string[] = [];
+    void peers[0]!.whenClosed.then((why) => order.push(`whenClosed ${why}`));
     session.close("bye");
     frame();
     expect(peers[0]!.state).toBe("closed");
+    expect(closed).toEqual([peers[0]]);
+    expect(order).toEqual([]); // a microtask later than the close's own handling
+    await Promise.resolve();
+    expect(order).toEqual([`whenClosed ${peers[0]!.closedReason}`]);
+    expect(peers[0]!.closedReason).toMatch(/bye/);
     expect(logged).toEqual([]);
   });
 });

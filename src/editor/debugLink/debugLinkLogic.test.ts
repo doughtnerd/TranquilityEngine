@@ -2,7 +2,7 @@
 // which remotes are this machine, and the menu's and prompt's text.
 import { describe, expect, it } from "vitest";
 import { MAX_DEBUG_PORT, isDebugPort } from "../../engine/debugLink/config";
-import { acceptMessage, buildLabel, buildsButtonText, cleanIceServers, cleanPort, cleanPreferences, cleanRendezvous, connectAddress, isLocalRemote, listenAddress, remoteHost } from "./debugLinkLogic";
+import { acceptMessage, buildLabel, buildsButtonText, cleanIceServers, cleanPort, cleanPreferences, cleanRendezvous, connectAddress, listenAddress } from "./debugLinkLogic";
 
 describe("debug link preferences", () => {
   it("read leniently, defaults on for listening, off for the LAN", () => {
@@ -55,21 +55,6 @@ describe("debug link preferences", () => {
     expect(listenAddress({ listen: true, lan: false, port: 7790 })).toBe("ws://127.0.0.1:7790/myco-debug");
     expect(listenAddress({ listen: true, lan: true, port: 7791 })).toBe("ws://0.0.0.0:7791/myco-debug");
     expect(connectAddress({ listen: true, lan: true, port: 7791 })).toBe("ws://localhost:7791/myco-debug");
-  });
-});
-
-describe("remotes", () => {
-  it("drop the port the server adds", () => {
-    expect(remoteHost("192.168.1.20:51234")).toBe("192.168.1.20");
-    expect(remoteHost("::1:51234")).toBe("::1");
-    expect(remoteHost("::ffff:127.0.0.1:5000")).toBe("::ffff:127.0.0.1");
-    expect(remoteHost("[fe80::1]:5")).toBe("fe80::1");
-    expect(remoteHost("::1")).toBe("::1");
-  });
-
-  it("this machine: loopback addresses and in-process loopback links", () => {
-    for (const local of ["127.0.0.1:4000", "::1:4000", "::ffff:127.0.0.1:4000", "localhost:1", "loopback-3#1"]) expect(isLocalRemote(local), local).toBe(true);
-    for (const other of ["192.168.1.20:4000", "10.0.0.2:1", "fe80::1:4000"]) expect(isLocalRemote(other), other).toBe(false);
   });
 });
 

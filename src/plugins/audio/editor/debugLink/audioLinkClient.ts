@@ -14,9 +14,9 @@
 //   callbacks, and each follow returns its unsubscribe. No signals: the Studio's build session is the reactive seam.
 // - **Mix ops**: `mixOp` sends one live mix op as the `mix.op` command.
 //
-// A request the build refuses, a request or upload cut by the link closing (`linkClosed`, or the peer already closed),
-// a reply or record that doesn't read and an aborted upload all reject with one `AudioLinkError`, whose `kind` says which
-// and whose message is the reason (the build's own message for a refusal).
+// A request the build refuses, a request or upload cut by the link closing (`linkClosed`, the peer closing, or the peer
+// already closed), a reply or record that doesn't read and an aborted upload all reject with one `AudioLinkError`,
+// whose `kind` says which and whose message is the reason (the build's own message for a refusal).
 import type { DebugLinkPeer } from "../../../../engine/debugLink/client";
 import type { LinkRecord } from "../../../../engine/debugLink/records";
 import type { MixOp } from "../../../../engine/audio/mixOps";
@@ -30,7 +30,7 @@ import {
 import { TakeLiveStream } from "./takeLiveStream";
 
 /** What the client needs of a peer (a `DebugLinkPeer`; a test may hand it a fake). */
-export type AudioLinkPeer = Pick<DebugLinkPeer, "subscribe" | "request" | "command" | "state" | "closedReason">;
+export type AudioLinkPeer = Pick<DebugLinkPeer, "subscribe" | "request" | "command" | "state" | "closedReason" | "whenClosed">;
 
 /**
  * Why an audio link operation failed: `refused` (the build answered with an error), `closed` (the link closed before
@@ -132,7 +132,9 @@ export interface AudioLinkClient {
   followCapture(follower: CaptureFollower): () => void;
   /**
    * The link closed (the peer drops its subscriptions without a word): every request and upload still running rejects
-   * with `reason` (`closed`), every follow ends with it, and nothing more is sent.
+   * with `reason` (`closed`), every follow ends with it, and nothing more is sent. The client also does this by itself,
+   * with the peer's reason, once the peer closes (`whenClosed`); calling it from the close handler gives a reason of
+   * the caller's own.
    */
   linkClosed(reason: string): void;
 }
@@ -242,6 +244,25 @@ export function audioLinkClient(peer: AudioLinkPeer): AudioLinkClient {
   let gone: string | null = null;
   /** What `linkClosed` cuts: running requests, uploads and follows. */
   const cuts = new Set<(reason: string) => void>();
+  /**
+   * Whether the peer's close is watched. The peer drops its subscriptions without a word, so an upload's chunks or a
+   * follow would wait for good on a link that closed without anyone calling `linkClosed` (a one-off download, say): the
+   * first thing that can be cut watches the peer's `whenClosed`, which cuts with the peer's reason. A caller's own
+   * `linkClosed` in its close handler runs first (`whenClosed` settles after it) and its reason stands.
+   */
+  let watching = false;
+  const cutOnClose = (cut: (reason: string) => void): void => {
+    cuts.add(cut);
+    if (watching) return;
+    watching = true;
+    void peer.whenClosed.then((reason) => linkClosed(`The build is gone (${reason || "the link closed"}).`));
+  };
+  const linkClosed = (reason: string): void => {
+    if (gone !== null) return;
+    gone = reason;
+    for (const cut of [...cuts]) cut(reason);
+    cuts.clear();
+  };
 
   const closedError = (): AudioLinkError | null => {
     if (gone !== null) return new AudioLinkError("closed", gone);
@@ -264,7 +285,7 @@ export function audioLinkClient(peer: AudioLinkPeer): AudioLinkClient {
       };
       const cut = (reason: string): void => settle(() => reject(new AudioLinkError("closed", reason)));
       const onAbort = (): void => settle(() => reject(new AudioLinkError("aborted", abortReason(signal!))));
-      cuts.add(cut);
+      cutOnClose(cut);
       signal?.addEventListener("abort", onAbort, { once: true });
       peer.request(AUDIO_TOPIC, method, params).then(
         (value) => settle(() => resolve(value)),
@@ -294,7 +315,7 @@ export function audioLinkClient(peer: AudioLinkPeer): AudioLinkClient {
       const closed = closedError();
       if (closed) return finish(closed);
       if (signal?.aborted) return onAbort();
-      cuts.add(cut);
+      cutOnClose(cut);
       signal?.addEventListener("abort", onAbort, { once: true });
       onProgress?.({ received: 0, chunks: reply.chunks, bytes: 0, total: reply.bytes });
       const params: AudioSubscriptionParams = { kind: "upload", upload: reply.upload };
@@ -342,7 +363,7 @@ export function audioLinkClient(peer: AudioLinkPeer): AudioLinkClient {
       stop();
       ended(reason, "closed");
     };
-    cuts.add(cut);
+    cutOnClose(cut);
     const sub = peer.subscribe(
       AUDIO_TOPIC,
       params,
@@ -496,11 +517,6 @@ export function audioLinkClient(peer: AudioLinkPeer): AudioLinkClient {
       };
     },
 
-    linkClosed(reason) {
-      if (gone !== null) return;
-      gone = reason;
-      for (const cut of [...cuts]) cut(reason);
-      cuts.clear();
-    },
+    linkClosed,
   };
 }

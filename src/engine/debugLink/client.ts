@@ -39,7 +39,7 @@ import {
   type Envelope,
 } from "./protocol";
 import { readRecords, type LinkRecord } from "./records";
-import { sameMachineRemote } from "./session";
+import { sameMachineRemote } from "./remote";
 
 /** Why a peer was let in, as its `paired` said: `token`, `same-machine`, `prompt` (the tool asks), or null (it said hello first). */
 export type PeerAdmission = "token" | "same-machine" | "prompt" | null;
@@ -71,8 +71,13 @@ export class DebugLinkPeer {
   private readonly requests = new Map<number, Pending>();
   private readonly watches = new Map<number, Watch>();
   private reason = "";
-  /** Hears errors the build sent that answer no request or subscription. */
-  onError: ((message: string) => void) | null = null;
+  private readonly errorListeners = new Set<(message: string) => void>();
+  private settleClosed!: (reason: string) => void;
+  /**
+   * Resolves with why (`closedReason`) once the link closed, however it closed. It settles after the close is handled
+   * (a microtask later), so whoever handles the close itself (the listener's `onClose`) runs first.
+   */
+  readonly whenClosed: Promise<string> = new Promise((resolve) => (this.settleClosed = resolve));
 
   constructor(
     private readonly connection: TransportConnection,
@@ -103,6 +108,17 @@ export class DebugLinkPeer {
     if (this.status !== "pending") return;
     this.status = "accepted";
     this.send({ kind: EnvelopeKind.welcome, topic: "", id: 0, payload: new Uint8Array(0) });
+  }
+
+  /**
+   * Hears each error the build sent that answers no request or subscription: a command it refused, or what it says
+   * about the link itself before it closes it. Several may listen (the tool's link, a screen sending commands); returns
+   * the stop.
+   */
+  listenErrors(on: (message: string) => void): () => void {
+    const listener = (message: string) => on(message);
+    this.errorListeners.add(listener);
+    return () => void this.errorListeners.delete(listener);
   }
 
   /** Starts a subscription to `topic` for `params`; `onSample` hears each sample's records. */
@@ -169,7 +185,7 @@ export class DebugLinkPeer {
         const w = this.watches.get(e.id)!;
         this.watches.delete(e.id);
         w.onError?.(message);
-      } else this.onError?.(message);
+      } else for (const listener of [...this.errorListeners]) listener(message);
     }
   }
 
@@ -181,6 +197,7 @@ export class DebugLinkPeer {
     for (const r of this.requests.values()) r.reject(new Error(`The build is gone (${reason}).`));
     this.requests.clear();
     this.watches.clear();
+    this.settleClosed(reason);
   }
 
   private send(e: Envelope): void {
