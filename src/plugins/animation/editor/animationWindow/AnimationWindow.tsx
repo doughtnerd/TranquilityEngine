@@ -145,8 +145,8 @@ function ClipEditor(props: { target: Exclude<WindowTarget, { kind: "none" }>; cl
     });
     return () => cancelAnimationFrame(frame);
   }, [playing]);
-  // The preview shows the clip at the playhead whenever either changes.
-  useEffect(() => effect(() => (s.playhead.time.value, s.document.value?.value.value, s.previewing.value, s.show())), []);
+  // The preview shows the clip at the playhead whenever either changes, or the window binds something else.
+  useEffect(() => effect(() => (s.target.value, s.playhead.time.value, s.document.value?.value.value, s.previewing.value, s.show())), []);
 
   const apply = (result: EditResult<AnimSource>, label: string) => s.apply(result, label);
   const applyKeys = (result: EditResult<KeysResult>, label: string) => {

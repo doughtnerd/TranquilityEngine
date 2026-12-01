@@ -6,13 +6,14 @@
 //   window), else the `*.anim.json` opened in the window (double-click in the Assets panel). Edits go to the clip's
 //   asset document, each one labelled undo step (`applyToDocument`).
 // - **Preview** plays the clip on the bound Animator in the Editor World through the runtime (`previewLogic.ts`);
-//   turning it off stops the play and puts the animated fields back as the scene holds them.
+//   turning it off stops the play and puts the animated fields back as the scene holds them. The Animator shown on is
+//   held (`previewHold.ts`): binding another one while previewing lets the first go, its fields put back.
 // - **Record mode** (`recordLogic.ts`): the field write interceptor takes writes to animatable fields of nodes under
 //   the bound Animator, shows them on the live node and keys them at the playhead; every write inside one undo step
 //   of the scene (a gizmo drag, an Inspector scrub) becomes one undo step on the clip when the step closes.
 import { computed, signal } from "@preact/signals";
 import type { AnimSource } from "../../../../engine/animation/animSource";
-import { nodePathOf, parseFieldPath, resolveNodePath, trackBinding } from "../../../../engine/animation/bindingPath";
+import { nodePathOf, trackBinding } from "../../../../engine/animation/bindingPath";
 import { snapToFrame } from "../../../../engine/animation/compile/frames";
 import type { Binding } from "../../../../engine/animation/tracks";
 import type { GameObject } from "../../../../engine/core/GameObject";
@@ -33,6 +34,7 @@ import { ClipPlayhead } from "../scene/clipPreviewLogic";
 import type { KeyClipboard } from "./clipEditLogic";
 import type { OnionSettings } from "./onionSkinLogic";
 import { ANIMATION_WINDOW_PANEL } from "./panelId";
+import { PreviewHold } from "./previewHold";
 import { ClipPreviewPlayer } from "./previewLogic";
 import { recordWrite } from "./recordLogic";
 import { clipRefKind } from "../../../../engine/animation/compile/keys";
@@ -64,6 +66,8 @@ class AnimationSession {
   /** Keys copied in the window. */
   copied: KeyClipboard | null = null;
   readonly player = new ClipPreviewPlayer();
+  /** The Animator the preview shows on and the fields the clips it showed animate (ADR 0633). */
+  private readonly hold = new PreviewHold<Animator, AnimSource>((a) => this.player.stop(a), (clip) => clip.tracks.flatMap((track) => trackBinding(track) ?? []));
 
   /** The binding (see the file header). Tracks the selection, the open scene and the window's file. */
   readonly target = computed<WindowTarget>(() => {
@@ -125,11 +129,16 @@ class AnimationSession {
     this.playhead.seek(snapToFrame(t, rate, clip?.duration));
   }
 
-  /** Show the clip at the playhead on the bound Animator (preview on). */
+  /**
+   * Show the clip at the playhead on the bound Animator (preview on). An Animator shown on before that the window is no
+   * longer bound to (another node selected, the scene reopened) is let go first, its fields put back.
+   */
   show(): void {
+    if (!this.previewing.peek()) return;
     const t = this.target.peek();
-    const clip = this.document.peek()?.value.peek();
-    if (t.kind !== "animator" || !clip || !this.previewing.peek()) return;
+    const clip = this.document.peek()?.value.peek() ?? null;
+    this.hold.showing(t.kind === "animator" ? { holder: t.animator, scene: t.scene, node: t.node } : null, clip);
+    if (t.kind !== "animator" || !clip) return;
     this.player.show(t.animator, clip, this.playhead.time.peek(), t.clip ?? undefined);
   }
 
@@ -140,39 +149,13 @@ class AnimationSession {
     if (on) return this.show();
     this.recording.value = false;
     this.playhead.pause();
-    const t = this.target.peek();
-    if (t.kind !== "animator") return;
-    this.player.stop(t.animator);
-    restoreFields(t, this.document.peek()?.value.peek() ?? null);
+    this.hold.release();
   }
 
   /** Record mode on (preview with it) or off. */
   setRecording(on: boolean): void {
     if (on) this.setPreview(true);
     this.recording.value = on;
-  }
-}
-
-/** Put the fields `clip` animates under the Animator back to what the scene holds (after a preview). */
-function restoreFields(t: Extract<WindowTarget, { kind: "animator" }>, clip: AnimSource | null): void {
-  if (!clip) return;
-  restoreBindings(t.scene, t.node, clip.tracks.flatMap((track) => trackBinding(track) ?? []));
-}
-
-/**
- * Put the fields `bindings` name (nodes relative to `root`) back to what the open scene holds, after a preview wrote
- * them. Shared with the Timeline window (T53), whose director previews the same way.
- */
-export function restoreBindings(scene: OpenScene, root: GameObject, bindings: readonly Binding[]): void {
-  for (const b of bindings) {
-    if (!b.component) continue;
-    const node = resolveNodePath(root, b.nodePath);
-    const path = node && scene.sync.pathOf(node);
-    if (!node || !path) continue;
-    const field = parseFieldPath(b.field).head;
-    const [id, ...inner] = path;
-    const stored = inner.length ? scene.doc.overrideValue(id!, inner, b.component, field) : scene.doc.fieldValue(id!, b.component, field);
-    if (stored !== undefined) editor.scene.writeField({ node, type: b.component }, field, stored);
   }
 }
 

@@ -98,10 +98,17 @@ export function addClip(a: ModelAnimationSettings, takes: readonly TakeSpan[], t
   return validated(withClips(a, take, [...clipsOfTake(a, take), { ...defaultClipSettings(n), from, to }]), a);
 }
 
-/** Remove a clip (a take with none produces no clips). */
+/**
+ * Remove a clip (a take with none produces no clips). Refused while another clip is additive against one of its frames
+ * (that reference would name no clip, which `setAdditive` refuses too).
+ */
 export function removeClip(a: ModelAnimationSettings, takes: readonly TakeSpan[], take: string, clip: string): EditResult<ModelAnimationSettings> {
   const at = find(a, takes, take, clip);
   if (typeof at === "string") return refuse(at);
+  // A clip of the same name in another take (the import renames one of them) still answers the reference.
+  const others = allClipNames(a, takes).filter((n) => n === clip).length > 1;
+  const users = others ? [] : takes.flatMap((t) => clipsOfTake(a, t.name)).filter((c) => c.additive?.reference.startsWith(`${clip}#`)).map((c) => c.name);
+  if (users.length) return refuse(`${users.map((n) => `"${n}"`).join(", ")} ${users.length === 1 ? "is" : "are"} additive against a frame of "${clip}"; change ${users.length === 1 ? "its" : "their"} reference first.`);
   return validated(withClips(a, take, at.list.filter((_, i) => i !== at.index)), a);
 }
 

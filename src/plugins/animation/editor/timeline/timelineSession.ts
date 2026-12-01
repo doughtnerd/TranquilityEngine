@@ -7,8 +7,9 @@
 // - **Nesting:** double-clicking a clip that is a timeline opens it in the window (`openInner`); the breadcrumb leads back
 //   (`goTo`). The stack belongs to the file the window was bound to: binding another file starts again at its top.
 // - **Preview** plays the timeline shown on the bound director in the Editor World through the runtime
-//   (`timelinePreviewLogic.ts`); turning it off stops it and puts the animated fields back as the scene holds them. A
-//   timeline opened from a file (no director) has nothing to preview on.
+//   (`timelinePreviewLogic.ts`); turning it off stops it and puts the animated fields back as the scene holds them. The
+//   director shown on is held (`previewHold.ts`): binding another one while previewing lets the first go, its fields put
+//   back. A timeline opened from a file (no director) has nothing to preview on.
 import { computed, signal } from "@preact/signals";
 import { parseAnimSource } from "../../../../engine/animation/animSource";
 import { snapToFrame } from "../../../../engine/animation/compile/frames";
@@ -18,7 +19,7 @@ import { Assets } from "../../../../engine/scene/Assets";
 import type { GameObject } from "../../../../engine/core/GameObject";
 import { applyEdit, applyToDocument, editor, openAssetDocument, type AssetDocument, type EditResult, type NodePath, type OpenScene, assetRefTarget } from "../../../../editor/sdk";
 import { TimelineDirector } from "../../runtime/components/TimelineDirector";
-import { restoreBindings } from "../animationWindow/animationSession";
+import { PreviewHold } from "../animationWindow/previewHold";
 import { ClipPlayhead } from "../scene/clipPreviewLogic";
 import { TIMELINE_WINDOW_PANEL } from "./panelId";
 import { animatedBindings, breadcrumbs, isTimelineRef, openNested, type Crumb, type NestedStack } from "./timelineModelLogic";
@@ -72,6 +73,8 @@ class TimelineSession {
   /** The nested timelines opened inside `root`, outermost first, or null at the top. */
   private readonly nested = signal<{ readonly root: string; readonly stack: NestedStack } | null>(null);
   readonly player = new TimelinePreviewPlayer();
+  /** The director the preview shows on and the fields the timelines it showed drive (ADR 0633). */
+  private readonly hold = new PreviewHold<TimelineDirector, Timeline>((d) => this.player.stop(d), (tl) => [...animatedBindings(tl), ...nestedBindings(tl, 3, new Set())]);
 
   /** The binding (see the file header). Tracks the selection, the open scene and the window's file. */
   readonly target = computed<TimelineTarget>(() => {
@@ -153,11 +156,16 @@ class TimelineSession {
     this.playhead.seek(snapToFrame(t, rate, tl?.duration));
   }
 
-  /** Show the timeline at the playhead on the bound director (preview on). */
+  /**
+   * Show the timeline at the playhead on the bound director (preview on). A director shown on before that the window is
+   * no longer bound to (another node selected, the scene reopened) is let go first, its fields put back.
+   */
   show(): void {
+    if (!this.previewing.peek()) return;
     const t = this.target.peek();
-    const tl = this.document.peek()?.value.peek();
-    if (t.kind !== "director" || !tl || !this.previewing.peek()) return;
+    const tl = this.document.peek()?.value.peek() ?? null;
+    this.hold.showing(t.kind === "director" ? { holder: t.director, scene: t.scene, node: t.node } : null, tl);
+    if (t.kind !== "director" || !tl) return;
     this.player.show(t.director, tl, this.playhead.time.peek(), this.file.peek() ?? undefined);
   }
 
@@ -167,11 +175,7 @@ class TimelineSession {
     this.previewing.value = on;
     if (on) return this.show();
     this.playhead.pause();
-    const t = this.target.peek();
-    if (t.kind !== "director") return;
-    this.player.stop(t.director);
-    const tl = this.document.peek()?.value.peek();
-    if (tl) restoreBindings(t.scene, t.node, [...animatedBindings(tl), ...nestedBindings(tl, 3, new Set())]);
+    this.hold.release();
   }
 }
 
