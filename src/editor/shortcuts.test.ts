@@ -91,6 +91,13 @@ describe("tool shortcuts", () => {
     press("q", {}, inside({ class: "elsewhere" }));
     expect(tool.value).toBe("select");
   });
+
+  it("leaves Q/W/E/R alone in a dialog (a checkbox or button there isn't the Scene view)", () => {
+    pickTool("move");
+    const inDialog = { closest: (sel: string) => (sel.split(",").some((s) => s.trim() === ".dialog") ? {} : null) };
+    for (const key of ["q", "e", "r"]) press(key, {}, inDialog);
+    expect(tool.value).toBe("move"); // it was "scale": the tool changed behind the dialog
+  });
 });
 
 describe("history shortcuts", () => {
