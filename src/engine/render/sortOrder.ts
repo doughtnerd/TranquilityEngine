@@ -5,12 +5,12 @@
  * so tiles keep sorting with sprites whichever plugins are on (ADR 0140).
  */
 
+import { wholeOrder } from "../core/wholeOrder";
+
+export { MIN_ORDER_IN_LAYER, MAX_ORDER_IN_LAYER } from "../core/wholeOrder";
+
 /** @internal How far apart two sorting layers' draw orders sit (ADR 0612). */
 export const ORDERS_PER_LAYER = 65536;
-/** @internal The lowest order in layer that sorts apart; lower ones sort with it (ADR 0612). */
-export const MIN_ORDER_IN_LAYER = -32768;
-/** @internal The highest order in layer that sorts apart; higher ones sort with it (ADR 0612). */
-export const MAX_ORDER_IN_LAYER = 32767;
 
 /**
  * @internal The draw order of `order` in sorting layer `layer` of `layers` (bottom to top); an unknown layer counts as the
@@ -24,8 +24,7 @@ export function sortingOrder(layers: readonly string[], layer: string, order: nu
     warn?.(layer);
     index = 0;
   }
-  const o = Number.isNaN(order) ? 0 : Math.max(MIN_ORDER_IN_LAYER, Math.min(Math.round(order), MAX_ORDER_IN_LAYER)) || 0; // `|| 0`: no -0
-  return index * ORDERS_PER_LAYER + o;
+  return index * ORDERS_PER_LAYER + wholeOrder(order);
 }
 
 /** @internal The warning for a sorting layer the project doesn't list (logged once per layer). */

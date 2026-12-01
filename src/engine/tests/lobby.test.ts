@@ -589,4 +589,18 @@ describe("a match World loads behind the screen it will replace (ADR 0616)", () 
     expect(menu.state).toBe("playing");
     expect(view("Menu")).toMatchObject({ mainView: true, viewHanded: false });
   });
+
+  it("notices the arena failing even when another load was already in flight as it began (ADR 0662)", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const { engine, a, menu, client } = await startMatch();
+    // A game script's additive load is in flight first, so the arena's begin and failure change no loading flag.
+    const extra = client.load(ARENA, { additive: true });
+    await expect(client.load("scenes/no-such-arena.scene.json")).rejects.toThrow();
+    await extra.catch(() => {});
+    await stepUntil([engine], () => engine.findWorld(client.name) === null, "the match World gone", 200);
+    expect(a.error).toMatch(/couldn't load its arena/);
+    expect(a.matchWorld).toBeNull();
+    expect(menu.state).toBe("playing");
+  });
 });

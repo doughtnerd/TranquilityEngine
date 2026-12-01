@@ -17,6 +17,7 @@ import { spriteFrame, type SpriteFrame } from "../../../engine/render/spriteFram
 import { Assets } from "../../../engine/scene/Assets";
 import type { GameObject } from "../../../engine/core/GameObject";
 import { splitSpriteRef } from "../../../engine/scene/importSettings";
+import { wholeOrder } from "../../../engine/core/wholeOrder";
 import { Decal2D, DecalProjector } from "./components";
 import { decalPoolOf, type PooledDecal } from "./Decals";
 
@@ -211,13 +212,15 @@ export class DecalRenderer implements BabylonFeature {
     const [u0, v0, u1, v1] = frame?.uv ?? [0, 0, 1, 1];
     // In a y-sorted layer (ADR 0440) its sort point is its pivot's world height, so only decals at one height share a batch.
     const y = m[mo + 13]!;
-    const sortKey = `${layer}|${orderInLayer}` + (this.host.quads.ySorted(layer) ? `|y${y}` : "");
+    // Keyed by the whole order it draws at (ADR 0657, 0662): orders 1.2 and 1.4 draw at one place, so they share a batch.
+    const order = wholeOrder(orderInLayer);
+    const sortKey = `${layer}|${order}` + (this.host.quads.ySorted(layer) ? `|y${y}` : "");
     const mask = receiver ? this.maskOf(receiver, m[mo + 14]!) : null;
     if (receiver && mask === undefined) return null; // the receiver's texture is loading
     // A placed Decal2D draws in a batch of its own (picked and framed by itself); spawned ones share by texture, order and receiver.
     const key = own ?? (mask && receiver ? `${image}|${sortKey}|r${receiver.entity}` : `${image}|${sortKey}`) + (material ? `|${material}` : "");
     let q = quads.get(key);
-    if (!q) quads.set(key, (q = { texture: image, sortingLayer: layer, orderInLayer, y, material, mask: mask ?? null, positions: [], uvs: [], colors: [], owners: [] }));
+    if (!q) quads.set(key, (q = { texture: image, sortingLayer: layer, orderInLayer: order, y, material, mask: mask ?? null, positions: [], uvs: [], colors: [], owners: [] }));
     const corners: [number, number, number, number][] = [
       [-pvx * w, -pvy * h, u0, v0],
       [(1 - pvx) * w, -pvy * h, u1, v0],
