@@ -48,6 +48,12 @@ export interface PlayController {
   reapplyPlugins(): void;
 }
 
+type ReloadOptions = { outside?: boolean; quiet?: boolean };
+
+/** Two reload asks as one: a forced reload beats a disk-change one, and it stays quiet only if both were. */
+const mergeReloads = (a: ReloadOptions | null, b: ReloadOptions): ReloadOptions =>
+  a ? { outside: !!(a.outside && b.outside), quiet: !!(a.quiet && b.quiet) } : { ...b };
+
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const problemList = (problems: readonly { path: string; message: string }[]) => problems.map((p) => `${p.path}: ${p.message}`);
 
@@ -61,8 +67,14 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
   const queued = { scripts: false, plugins: false };
   /** A Stop that came while the game was starting, applied once the start settles. */
   let stopWhileStarting: { discardQueued: boolean } | null = null;
-  /** Script reloads in edit still loading the code; Play waits for them, so a game never starts on half-replaced types. */
-  const editReloads = new Set<Promise<void>>();
+  /**
+   * The script reload running now (any state), or null. Reloads run one at a time: two `loadProjectCode`
+   * runs at once could finish in either order and leave the older code registered. Play waits for it, so a
+   * game never starts on half-replaced types.
+   */
+  let reloading: Promise<void> | null = null;
+  /** Reloads asked while one ran, folded into one more run after it (ADR 0649). */
+  let reloadAgain: ReloadOptions | null = null;
   const takeStopWhileStarting = () => {
     const asked = stopWhileStarting;
     stopWhileStarting = null;
@@ -89,7 +101,37 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
     if (applyPlugins(project)) void reloadScripts();
   }
 
-  async function reloadScripts(options: { outside?: boolean; quiet?: boolean } = {}): Promise<void> {
+  /**
+   * Run the reload now, or, while one runs, fold it into the single follow-up run after it; resolves once
+   * that run is done. Folded: a forced reload beats a disk-change one, and quiet only if every ask was.
+   */
+  function reloadScripts(options: ReloadOptions = {}): Promise<void> {
+    if (reloading) {
+      reloadAgain = mergeReloads(reloadAgain, options);
+      return reloading;
+    }
+    const run = drainReloads(options);
+    reloading = run;
+    return run;
+  }
+
+  async function drainReloads(first: ReloadOptions): Promise<void> {
+    let failure: { err: unknown } | null = null;
+    try {
+      for (let next: ReloadOptions | null = first; next; next = reloadAgain, reloadAgain = null) {
+        try {
+          await reloadOnce(next);
+        } catch (err) {
+          failure ??= { err }; // the asks folded in still run; the caller hears of the first failure
+        }
+      }
+    } finally {
+      reloading = null;
+    }
+    if (failure) throw failure.err;
+  }
+
+  async function reloadOnce(options: ReloadOptions): Promise<void> {
     const project = currentProject.value;
     if (!project) return;
     if (options.outside) {
@@ -110,17 +152,11 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
       return;
     }
     queued.scripts = false;
-    const work = reloadInEdit(project, options);
-    editReloads.add(work);
-    try {
-      await work;
-    } finally {
-      editReloads.delete(work);
-    }
+    await reloadInEdit(project, options);
   }
 
   /** Load the scripts again in edit and rebuild the open scene from its document. */
-  async function reloadInEdit(project: EditorProject, options: { outside?: boolean; quiet?: boolean }): Promise<void> {
+  async function reloadInEdit(project: EditorProject, options: ReloadOptions): Promise<void> {
     try {
       await project.rereadScripts();
     } catch (err) {
@@ -164,7 +200,7 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
     if (play !== game) {
       // Stopped while the code loaded: that Stop saw nothing queued, so reload into the editor now (the code
       // above was loaded without runtime halves). If another game is starting, its Stop reloads instead.
-      if (playState.value === "edit") await reloadScripts();
+      if (playState.value === "edit") reloadAgain = mergeReloads(reloadAgain, {}); // the next run of this drain
       return;
     }
     let swap: ScriptSwap;
@@ -194,12 +230,12 @@ export function createPlaySession(ports: PlaySessionPorts): PlayController {
       checking = false;
     }
     if (!go) return;
-    if (editReloads.size > 0) {
+    if (reloading) {
       // A reload started before Play (a save, a change on disk) is still loading the code: play once it's in.
       status.value = { kind: "info", text: "Play starts once the scripts finish reloading…" };
       checking = true;
       try {
-        while (editReloads.size > 0) await Promise.allSettled(editReloads);
+        while (reloading) await reloading.catch(() => {});
       } finally {
         checking = false;
       }

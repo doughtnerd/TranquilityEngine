@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Engine, GameObject, Input, getComponentClass } from "../engine";
 import { engineWorld, listComponents, listNodes } from "../engine/editor";
 import { World } from "../engine/core/World";
@@ -13,6 +13,7 @@ import { inspectedWorld, keepComponent } from "./runtimeInspect";
 import { replaceScripts } from "./scriptLoader";
 import { currentProject, openScene, playing, playState, sceneCamera, scriptProblems, status } from "./state";
 import { applyEditorPlugins } from "./plugins/editorPlugins";
+import * as thirdPartyEditor from "./plugins/thirdPartyEditor";
 import { ROOT, demoFolder, type MemoryFileSystem } from "./testing";
 
 // The play session (ADR 0237) driven headless: what Play and Stop do, and the work deferred to Stop.
@@ -56,6 +57,7 @@ afterEach(async () => {
   await play.stop({ discardQueued: true });
   editor.dispose();
   currentProject.value = null;
+  vi.restoreAllMocks();
   applyEditorPlugins(undefined); // every first-party plugin on again
   await replaceScripts(new Map()); // the editor build's types again
 });
@@ -245,5 +247,42 @@ describe("work deferred to Stop", () => {
     await play.stop({ discardQueued: true });
     expect(playState.value).toBe("edit");
     expect(getComponentClass("game.Wheel")).toBe(before);
+  });
+});
+
+describe("script reloads in edit (ADR 0649)", () => {
+  it("run one at a time, the asks made meanwhile folded into one more reload of the newest files", async () => {
+    const real = thirdPartyEditor.loadProjectCode;
+    let running = 0, most = 0;
+    const load = vi.spyOn(thirdPartyEditor, "loadProjectCode").mockImplementation(async (...args) => {
+      most = Math.max(most, ++running);
+      try {
+        return await real(...args);
+      } finally {
+        running--;
+      }
+    });
+    fs.files.set(file("scripts/Wheel.ts"), wheel(`@field(Number) power = 5;`));
+    const first = play.reloadScripts();
+    fs.files.set(file("scripts/Wheel.ts"), wheel(`@field(Number) power = 6;`));
+    const second = play.reloadScripts({ quiet: true });
+    fs.files.set(file("scripts/Wheel.ts"), wheel(`@field(Number) power = 7;`));
+    const third = play.reloadScripts();
+    await Promise.all([first, second, third]);
+    expect(most).toBe(1); // never two loads at once
+    expect(load).toHaveBeenCalledTimes(2); // the second and third asks share one reload
+    expect(editorValue("power")).toBe(7);
+    expect(status.value?.text).toBe("Reloaded 1 script."); // not quiet: the third ask wasn't
+  });
+
+  it("Play asked during folded reloads starts once the last one is in", async () => {
+    fs.files.set(file("scripts/Wheel.ts"), wheel(`@field(Number) power = 5;`));
+    void play.reloadScripts();
+    fs.files.set(file("scripts/Wheel.ts"), wheel(`@field(Number) power = 6;`));
+    void play.reloadScripts();
+    await play.start();
+    expect(playState.value).toBe("playing");
+    const wheelNow = liveWheel().getBehavior(getComponentClass("game.Wheel") as never) as unknown as { power: number };
+    expect(wheelNow.power).toBe(6);
   });
 });

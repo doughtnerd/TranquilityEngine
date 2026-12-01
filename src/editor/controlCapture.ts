@@ -4,8 +4,9 @@
 // that started capture.
 //
 // Two sources, first press wins:
-// - The editor window's own key and pointer events (taken in the capture phase, so they don't reach the page): keys,
-//   mouse buttons, and a touch or pen pressed anywhere in the window.
+// - The editor window's own key and pointer events (taken in the capture phase, so they don't reach the page): keys
+//   (the only source of keys; a held key's repeats don't bind), mouse buttons, and a touch or pen pressed anywhere in
+//   the window.
 // - The Engine's device snapshot, through the editor SDK's `watchRawPresses`: every gamepad adapter (the Gamepad API,
 //   WebHID, SDL in the desktop editor, whose pads the webview's Gamepad API can't see), and anything else the snapshot
 //   sees, with or without a play World.
@@ -55,6 +56,7 @@ export function captureControl(done: (path: string | null) => void, cancelOn?: E
   const onKey = (e: KeyboardEvent) => {
     e.preventDefault();
     e.stopPropagation();
+    if (e.repeat) return; // a key held since before capture (Enter pressed on Bind) isn't a new press
     finish(keyControl(e.key));
   };
   const onPointer = (e: PointerEvent) => {
@@ -70,7 +72,11 @@ export function captureControl(done: (path: string | null) => void, cancelOn?: E
     e.preventDefault();
     e.stopPropagation();
   };
-  const stopPresses = watchRawPresses((press) => finish(pressControl(press)));
+  // Keys come from the window listener alone: it sees every key while capturing and keeps them from the snapshot, so a
+  // key the snapshot reports was pressed before capture began (the Enter that activated Bind) and isn't the binding.
+  const stopPresses = watchRawPresses((press) => {
+    if (press.device !== "keyboard") finish(pressControl(press));
+  });
   function stop() {
     if (stopped) return;
     stopped = true;
