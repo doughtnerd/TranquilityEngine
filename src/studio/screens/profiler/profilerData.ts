@@ -7,7 +7,7 @@
 // `trackPlan`, `cursorKeys`) shape it. No DOM.
 import { CURSOR_COLUMNS, type CursorTargets } from "../../../plugins/audio/editor/mix/cursorModel";
 import { VOICE_COLUMNS, voiceSeries } from "../../../plugins/audio/editor/mix/cpuTrack";
-import type { LineSeries } from "../../../plugins/audio/editor/mix/drawTimeline";
+import type { LineSeries } from "../../../plugins/audio/editor/mix/tracks/types";
 import { LoudnessSource, canAskLoudness } from "../../../plugins/audio/editor/mix/loudnessSource";
 import type { ProfileSource } from "../../../plugins/audio/editor/mix/profilerSource";
 import { BusSampler, busGainLines } from "../../../plugins/audio/editor/mix/tracks/buses";

@@ -46,14 +46,12 @@ import { AudioOccluder, nearestOccluder } from "../AudioOccluder";
 import type { AudioOcclusionDebug } from "../backend";
 import { LP_TOP } from "../wire.generated";
 import { voiceGen, voiceIndex } from "./ids";
-import { MAX_HITS, MULTI_RAYS, MULTI_RAY_SOURCES, RECAST_STEP_M, hitWetFactor, lateralAxis, lateralOffset, smoothStep, type Vec3Out } from "./occlusionMath";
+import { MAX_HITS, MULTI_RAYS, MULTI_RAY_SOURCES, OCCLUSION_RAY_SHORTEN, RECAST_STEP_M, hitWetFactor, lateralAxis, lateralOffset, smoothStep, type Vec3Out } from "./occlusionMath";
 import { MIN_AUDIBILITY } from "./selection";
 import { SpatialViewFlag, type ListenerFrame, type SpatialVoiceView } from "./spatial";
 
 /** @internal §3.2: the candidate tier recast every frame. */
 export const OCCLUSION_TIER = 16;
-/** @internal §3.2: rays end this far short of the source, metres (a source inside its own collider still sees the wall). */
-export const OCCLUSION_RAY_SHORTEN = 0.1;
 /** @internal §3.2: the ray cost assumed until measured, microseconds. */
 const OCCLUSION_DEFAULT_RAY_COST_US = 3.5;
 /** @internal R12: the ray-cost EMA's α, and the fewest rays a sample is taken over. */

@@ -3,7 +3,8 @@
 // cross where it meets a wall, coloured by how much the walls muffle it: the theme's success colour for open, warning
 // for about half, danger for silent. The voices and their occlusion gain come from `Audio.debug()`; the voice's node
 // comes from the playing AudioSource whose voice id it is (a one-shot or event voice has no node and isn't drawn); the
-// hit point is a fresh ray from the same query the pass uses, since the debug row carries only the collider's name.
+// hit point is a fresh cast of the pass's centre ray (from the listener toward the source, `occlusionRay`) with the same
+// query, since the debug row carries only the collider's name.
 // Toggled from the Scene toolbar's Audio popover (`occlusionOverlayOn`, remembered per user). Off, it draws and costs nothing.
 // What is drawn from the voices is `occlusionRays.ts`; this module gives it the play Worlds (`editor.scene.playWorlds`, ADR 0232).
 import { effect } from "@preact/signals";
@@ -70,16 +71,13 @@ function worldOcclusionOverlay(world: World, colors: OcclusionColors, enabled: b
         return [p.x, p.y, p.z];
       },
       listener: [pos.x, pos.y, pos.z],
-      hitOf(id, from, to) {
+      hitOf(id, origin, direction, maxDistance) {
         const source = sources.get(id);
         if (!source) return null;
-        const dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
-        const len = Math.hypot(dx, dy, dz);
-        if (!(len > 1e-6)) return null;
         const exclude = subtree(source.node);
         exclude.add(listener);
         const query: WorldRayQuery = { groups, excludeNodes: exclude, includeSensors: false };
-        const ok = raycastInto(world, out, { x: from[0], y: from[1], z: from[2] }, { x: dx / len, y: dy / len, z: dz / len }, len, query);
+        const ok = raycastInto(world, out, { x: origin[0], y: origin[1], z: origin[2] }, { x: direction[0], y: direction[1], z: direction[2] }, maxDistance, query);
         return ok ? [out.point.x, out.point.y, out.point.z] : null;
       },
     },

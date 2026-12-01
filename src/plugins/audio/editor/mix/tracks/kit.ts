@@ -14,10 +14,9 @@
 // editor: the reader keeps answering columns and events, not per-track series (ADR 0227).
 import { firstAtOrAfter, lastAtOrBefore } from "../../../../../engine/core/sortedSearch";
 import { RANGE_SECONDS, type CaptureEvent, type CaptureEventType, type CaptureRangeColumns } from "../../../runtime/capture/reader";
-import type { TrackData } from "../drawTimeline";
 import { statusColumns, type ProfileSource } from "../profilerSource";
 import type { Track } from "../timelineModel";
-import type { TrackModule } from "./types";
+import type { TrackData, TrackModule } from "./types";
 
 /** The hover reach (seconds each side) until the panel sets `tolerance` from its pixel scale. */
 export const DEFAULT_HOVER_TOLERANCE_S = 0.02;

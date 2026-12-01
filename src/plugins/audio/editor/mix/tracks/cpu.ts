@@ -9,16 +9,15 @@
 //
 // Both declare the CPU columns to the track kit (ADR 0261) and feed `CpuTrack` the kit's new samples one at a time, so the
 // per-sample sections are the model's own (`CpuTrack.debug()` after each sample), not a second computation; the meter keeps
-// its window between refreshes. Pure TypeScript; the canvas draws.
+// its window between refreshes. Pure TypeScript; the Studio's Profiler draws.
 import { lastAtOrBefore } from "../../../../../engine/core/sortedSearch";
 import { RANGE_SECONDS, type CaptureRangeColumns } from "../../../runtime/capture/reader";
 import { CPU_WINDOW_QUANTA, CPU_QUANTUM_FRAMES } from "../../../runtime/mix/cpuMeter";
-import type { TimelineColorKey, TrackData, LineSeries } from "../drawTimeline";
 import { CPU_COLUMNS, CpuState, CpuTrack, cpuLevel, type Level } from "../cpuTrack";
 import { EMPTY_STATES } from "../emptyStates";
 import type { Track } from "../timelineModel";
 import { TrackKit, type StatusFeed } from "./kit";
-import type { TrackContext, TrackFactory } from "./types";
+import type { LineSeries, TimelineColorKey, TrackContext, TrackData, TrackFactory } from "./types";
 
 const CPU_LOAD_TRACK = "cpu.load";
 const CPU_SECTIONS_TRACK = "cpu.sections";
