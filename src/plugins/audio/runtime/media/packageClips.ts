@@ -225,8 +225,8 @@ export class PackageClips {
       // W12: the arena hold goes; the clip unloads one frame after its last voice let go too.
       c.hold.release();
       c.hold = null;
-      return;
     }
+    // ADR 0660: detached from the registry either way, so the holds of Worlds that played it don't keep it in the arena.
     this.deps.invalidateCached(path);
   }
 

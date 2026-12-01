@@ -600,6 +600,9 @@ export function createClipRegistry(deps: ClipRegistryDeps = {}): ClipRegistry {
         if (slot.path !== path || slot.invalidated) continue;
         slot.invalidated = true;
         if (byPath.get(slot.key) === slot) byPath.delete(slot.key);
+        // ADR 0660: a World's hold keeps a clip for its next play; no play reaches this slot again, so the holds go and it
+        // unloads once its voices release it (an edited file, a package unloaded).
+        slot.holders.clear();
         maybeUnload(slot);
       }
     },

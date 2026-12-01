@@ -71,6 +71,12 @@ Nothing.
 - `src/plugins/audio/runtime/oneShot.ts`, `playlists/scriptPlay.ts`, `AudioSource.ts`, `AudioZone.ts`,
   `capture/takeSeed.ts` (`claimAudioWorldKey`), `playlists/testKit.ts` (disposes its Engine), `core/service.ts` (the early
   key's destroyed listener fades), `src/engine/core/worldServices.ts` (`_releaseWorldServices`).
+- A claimed key makes a play hold its clip for the World (the registry's `holders`, kept for replays until the World is
+  released); key 0 never held. An invalidated clip (an edited file, a package unloaded) can't be acquired again, so
+  `clipRegistry.invalidate` now drops its holds, and a package's arena-committed clip (`packageClips.free`) is invalidated
+  after its hold goes. Before, an unloaded package's sound stayed in the arena while its World lived. Tests:
+  `clipRegistry.test.ts` "invalidate drops Worlds' holds…", `media/packLoopback.test.ts` (the ADPCM package's arena is
+  freed on unload).
 - Docs: `WorldHandle.onChange` says when it is called (a state change at the end of the World's frame, the loading flags when
   a load begins or settles; it said "at the end of a frame" for both), and `pause()` names the activating refusal; the
   Worlds guide's handle table matches.
