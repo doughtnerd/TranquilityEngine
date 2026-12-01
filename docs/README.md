@@ -441,7 +441,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0456](decisions/0456-the-audio-runtime-has-one-decibel-law-and-one-meter-reader.md) | The audio runtime has one decibel law (−60 dB is silence) and one meter reader | Accepted |
 | [0457](decisions/0457-the-codec-owns-how-field-types-travel-and-one-catalogue-owns-the-net-messages.md) | The codec owns how field types travel, and one catalogue owns the net messages a handshake lists | Accepted |
 | [0458](decisions/0458-one-mapping-shape-module-names-each-composites-parts-and-their-control-paths.md) | One mapping-shape module names each composite's parts and their control paths | Accepted |
-| [0459](decisions/0459-water-surfaces-draw-wakes-in-their-shader-from-waterwake-components.md) | Water surfaces draw wakes in their own shader from WaterWake components on moving nodes; two modes (per-pixel trail, CPU height field) built for comparison; field mode chosen (0657) | Proposed |
+| [0459](decisions/0459-water-surfaces-draw-wakes-in-their-shader-from-waterwake-components.md) | Water surfaces draw wakes in their own shader from WaterWake components on moving nodes; the CPU height field near the camera, per-pixel trails beyond it as the far LOD (amended with 0657) | Accepted |
 | [0460](decisions/0460-one-classifier-names-what-an-animation-clip-reference-is.md) | One classifier names what an animation clip reference is | Accepted |
 | [0461](decisions/0461-one-colour-codec-hex-text-and-the-srgb-transfer-function.md) | One colour codec: hex text and the sRGB transfer function | Accepted |
 | [0462](decisions/0462-one-rule-picks-the-audio-listener.md) | One rule picks the audio listener | Accepted |

@@ -1,7 +1,9 @@
 /**
- * The wake shader (ADR 0459), written once in KSL (ADR 0250): the water's renderer splices it into
- * its fragment shader (and, in "field" mode, its vertex shader). It reads what `wakes.ts` packs:
- * - `mycoWake` (mode: 0 off, 1 trail, 2 field; trail wakes in use; the grain's time and the Kelvin waves' time, both
+ * The wake shader (ADR 0459, 0657), written once in KSL (ADR 0250): the water's renderer splices it into
+ * its fragment shader and its vertex shader. Near the camera wakes are the simulated height field; beyond
+ * it, trails along each stern's path (the far LOD), crossfaded over the field's outer tenth. It reads what
+ * `wakes.ts` packs:
+ * - `mycoWake` (1 while the field is on, else 0; trail wakes in use; the grain's time and the Kelvin waves' time, both
  *   wrapped seamlessly by `wakeTimes`);
  * - `mycoWakeArea` (the field's world origin x, z, its side and its cells per side);
  * - `mycoWakeTrail`: `MAX_WAKES` rows of `TRAIL_TEXELS` RGBA texels (layout in `wakes.ts`' `trailRow`);
@@ -10,10 +12,10 @@
  *
  * `mycoWakeAt(p)` at world (x, z) returns (∂h/∂x, ∂h/∂z, foam, height): the surface's slope to add, the
  * foam to mix in and the wake's height there (the water lightens its crests by it, as it does its own
- * waves'). `mycoWakeHeight(p)` is the field's height, for the vertex (0 in the other modes).
+ * waves'). `mycoWakeHeight(p)` is the field's height, for the vertex (trails don't raise it).
  */
 import { shaderSource } from "../shaderSource/shaderSource";
-import { MAX_WAKES, TRAIL_HEADER, TRAIL_POINTS, TRAIL_TEXELS } from "./wakes";
+import { MAX_WAKES, TRAIL_HEADER, TRAIL_POINTS, TRAIL_TEXELS, WAKE_FIELD_FADE } from "./wakes";
 
 const f = (n: number) => (Number.isInteger(n) ? `${n}.0` : `${n}`);
 const deg = (d: number) => (d * Math.PI) / 180;
@@ -151,21 +153,29 @@ FN(KV4, mycoTrailWake, KV2 p) {
   }
   return acc;
 }
+FN(KF, mycoFieldFade, KV2 p) {
+  // 1 inside the field, falling to 0 over its outer tenth and beyond it (0 while the field is off): the field's share,
+  // the trails' share is the rest.
+  if (UNI(mycoWake).x < 0.5) { return 0.0; }
+  VAR(KV4, area) = UNI(mycoWakeArea);
+  VAR(KF, n) = area.w;
+  VAR(KV2, c) = (p - area.xy) / area.z * n - KV2(0.5);
+  VAR(KV2, e) = min(c, KV2(n - 1.0) - c) / (n * ${f(WAKE_FIELD_FADE)});
+  return clamp(min(e.x, e.y), 0.0, 1.0);
+}
 FN(KV4, mycoFieldAt, KV2 p) {
   VAR(KV4, area) = UNI(mycoWakeArea);
   VAR(KF, n) = area.w;
   VAR(KV2, c) = (p - area.xy) / area.z * n - KV2(0.5);
-  if (c.x < 0.0 || c.y < 0.0 || c.x > n - 1.0 || c.y > n - 1.0) { return KV4(0.0); }
+  if (UNI(mycoWake).x < 0.5 || c.x < 0.0 || c.y < 0.0 || c.x > n - 1.0 || c.y > n - 1.0) { return KV4(0.0); }
   VAR(KV2, i) = floor(c);
   VAR(KV2, t) = c - i;
   VAR(KV4, c00) = KTEX(mycoWakeField, (i + KV2(0.5, 0.5)) / n);
   VAR(KV4, c10) = KTEX(mycoWakeField, (i + KV2(1.5, 0.5)) / n);
   VAR(KV4, c01) = KTEX(mycoWakeField, (i + KV2(0.5, 1.5)) / n);
   VAR(KV4, c11) = KTEX(mycoWakeField, (i + KV2(1.5, 1.5)) / n);
-  VAR(KV4, v) = mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y);
-  // Fade to still water over the field's outer tenth, so its edge never shows.
-  VAR(KV2, e) = min(c, KV2(n - 1.0) - c) / (n * 0.1);
-  return v * clamp(min(e.x, e.y), 0.0, 1.0);
+  // Fade to still water over the field's outer tenth, so its edge never shows (the trails take over there).
+  return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y) * mycoFieldFade(p);
 }
 FN(KV4, mycoFieldWake, KV2 p) {
   VAR(KV4, v) = mycoFieldAt(p);
@@ -175,14 +185,16 @@ FN(KV4, mycoFieldWake, KV2 p) {
   return KV4(v.y * 1.6, v.z * 1.6, foam, v.x);
 }
 FN(KV4, mycoWakeAt, KV2 p) {
-  VAR(KF, mode) = UNI(mycoWake).x;
-  if (mode > 1.5) { return mycoFieldWake(p); }
-  if (mode > 0.5) { return mycoTrailWake(p); }
-  return KV4(0.0);
+  // The field (already faded by its share) plus the trails by the rest, so a wake crossing the field's edge is drawn
+  // once, crossfading from one to the other without a seam. Inside the field's inner area the trails aren't read.
+  VAR(KF, share) = mycoFieldFade(p);
+  VAR(KV4, near) = KV4(0.0);
+  if (share > 0.0) { near = mycoFieldWake(p); }
+  if (share >= 1.0 || UNI(mycoWake).y < 0.5) { return near; }
+  return near + mycoTrailWake(p) * (1.0 - share);
 }
 FN(KF, mycoWakeHeight, KV2 p) {
-  if (UNI(mycoWake).x > 1.5) { return mycoFieldAt(p).x; }
-  return 0.0;
+  return mycoFieldAt(p).x;
 }
 `);
 
@@ -205,9 +217,4 @@ const wrap = (time: number, period: number): number => {
  */
 export function wakeTimes(time: number): [grain: number, waves: number] {
   return [wrap(time, WAKE_GRAIN_PERIOD), wrap(time, WAKE_WAVE_PERIOD)];
-}
-
-/** The `mycoWake` mode number for a wake mode. */
-export function wakeModeNumber(mode: string): number {
-  return mode === "field" ? 2 : mode === "trail" ? 1 : 0;
 }

@@ -5,9 +5,9 @@
  */
 import { Component } from "../../core/Component";
 import { Color, Vector3 } from "../../core/math";
-import { PlainObject, component, field } from "../../core/registry";
+import { AssetRef, PlainObject, component, field } from "../../core/registry";
 import { World } from "../../core/World";
-import type { WaterWakeMode } from "./wakes";
+import { WATER_INTERACTIONS, type WaterInteraction } from "./waterQuality";
 import { MAX_WAVES, WATER_PRESET, cleanWaves, createPackedWaves, packWaves, sampleWaves, type PackedWaves, type WaterWave } from "./gerstner";
 import { sampleDepthMap, surfaceDepthMap, type DepthMapSample, type WaterDepthMap } from "./depthMap";
 
@@ -68,11 +68,37 @@ export class WaterSurface extends Component {
   /** Strength of the Fresnel reflection of the environment (0–1). */
   @field(Number) reflectivity = 0.5;
   /**
-   * How the surface draws the wakes of `WaterWake` nodes on it (ADR 0459): "trail" (foam and Kelvin
-   * ripples along each stern's path, shaded per pixel), "field" (a simulated wave height field around
-   * the camera that hulls press into; it also raises the surface) or "off".
+   * How much the water reacts to what is in it (ADR 0657 §4): the wake field around the camera that `WaterWake` hulls
+   * and moving bodies press into, splash and impact spray, and contact foam. "auto" follows the graphics tier's water
+   * quality; "low", "medium" and "high" fix it; "off" turns them all off. The World's first enabled surface decides it
+   * for every surface. Shoaling and shore foam from `depthMap` don't follow it: buoyancy mustn't change with settings.
+   * (Replaces ADR 0459's `wakeMode`; older scenes load "off" as "off" and its other values as "auto".)
    */
-  @field(String, { choices: ["trail", "field", "off"] }) wakeMode: WaterWakeMode = "trail";
+  @field(String, { choices: WATER_INTERACTIONS }) interaction: WaterInteraction = "auto";
+  /**
+   * Draw wakes beyond the field as trails along their sterns' paths (ADR 0459's far LOD; how many: the water quality's
+   * `farWakes`). Off, wakes end at the field's edge. The World's first enabled surface decides it, as with `interaction`.
+   */
+  @field(Boolean) farWakes = true;
+  /**
+   * The baked shore map (ADR 0657 §2, asset kind "waterDepth"): the depth to the ground and the distance to the shore
+   * over the surface, and the wall points waves throw spray off. It makes waves shoal and break into surf, lays foam
+   * along shores and makes wake ripples bounce off walls. Made by the inspector's "Bake shoreline"; empty: open water.
+   */
+  @field(AssetRef, { kind: "waterDepth" }) depthMap = "";
+  /** Texels per side of the shore map when it is baked (ADR 0657 §2). */
+  @field(Number) shoreResolution = 256;
+  /** Foam along the shore line, out to this many metres from it (ADR 0657 §2; 0: none). Needs `depthMap`. */
+  @field(Number) shoreFoam = 1.5;
+  /**
+   * Foam where things not in the shore map (hulls, moving bodies) meet the water, within this many metres of the
+   * scene's depth (ADR 0657 §2; 0: none). Medium and high water quality only.
+   */
+  @field(Number) contactFoam = 0.4;
+  /** The particle effect played where something falls into the water (ADR 0657 §3); empty: the engine's own splash. */
+  @field(AssetRef, { kind: "particles" }) splashEffect = "";
+  /** The particle effect played where waves strike a wall or a hull (ADR 0657 §3); empty: the engine's own spray. */
+  @field(AssetRef, { kind: "particles" }) impactEffect = "";
 
   private readonly packed: PackedWaves = createPackedWaves();
   /** What `packed` was made from: time, waveScale, wave count, then 4 numbers per wave. */
