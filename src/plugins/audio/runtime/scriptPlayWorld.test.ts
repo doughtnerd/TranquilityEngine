@@ -14,7 +14,7 @@ const plays: { playlist: AudioPlaylistHandle | null; oneShot: AudioHandle | null
 @behavior("test.ScriptPlayWorldMenu")
 class MenuPlays extends GameBehavior {
   start(): void {
-    plays.playlist = Audio.play("music.wav", { loop: true });
+    plays.playlist = Audio.play("music.wav");
     plays.oneShot = Audio.playOneShot("click.wav");
   }
 }
@@ -61,5 +61,18 @@ describe("a script's plays in a World with no audio component (ADR 0660)", () =>
     engine.step(1 / 60);
     expect(plays.playlist!.playing).toBe(false);
     expect(music!.stopped).toBe(true);
+  });
+
+  it("an AudioZone, the scene's only audio component, plays under its World's key", async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject({
+      "z.json": { format: "myco.scene@1", nodes: [{ id: "z", name: "Wind", components: [{ type: "engine.Transform", data: {} }, { type: "engine.AudioZone", data: { sound: "wind.wav" } }] }] },
+      "wind.wav": "data:,",
+    }));
+    engine = await Engine.create({ audioOnly: true, bootstrap: { worlds: [{ name: "Main" }, { name: "Field" }] } });
+    await engine.findWorld("Field")!.load("z.json");
+    for (let i = 0; i < 3; i++) engine.step(1 / 60);
+    const wind = fake.voices.find((v) => v.request.path === "wind.wav");
+    expect(wind?.request.world).toBeGreaterThan(0);
   });
 });

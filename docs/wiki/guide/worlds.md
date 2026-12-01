@@ -187,7 +187,7 @@ A `WorldHandle` has:
 | `activate()` | Releases a held World: it runs its deferred `start()` calls hidden, a few milliseconds a frame, then plays. |
 | `pause({ audioFadeMs })`, `resume()` | Stops and restarts a World nobody is looking at. |
 | `unload()` | Tears the World down, fading its sounds; resolves once it's gone. The Engine's last World can't be unloaded. |
-| `onChange(listener)` | Called after each change of `state`, `loading`, `ready` or `holdPending`. |
+| `onChange(listener)` | Called after each change of `state` (at the end of the World's frame), `loading`, `ready` or `holdPending` (when it changes). |
 | `addSystem(name)`, `removeSystem(name)`, `systems()` | Its system list. |
 | `connect(server, transport, options)` | Joins it to a server World as a client. See [Multiplayer](multiplayer.md). |
 | `loadScene`, `paused`, `destroy()` | Deprecated: use `load`, `state === "paused"` and `unload()`. `destroy()` still tears down at once, without the fade. |

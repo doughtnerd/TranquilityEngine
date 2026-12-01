@@ -48,6 +48,8 @@ export function eventKit(): EventKit {
     vi.spyOn(console, "warn").mockImplementation(() => {});
   });
   afterEach(() => {
+    engine?.dispose(); // its World gives its audio key back, so the next boot's World gets the same key (and seed stream)
+    engine = null;
     vi.restoreAllMocks();
     endAudioSession();
     setAudioBackend(null);
@@ -55,6 +57,7 @@ export function eventKit(): EventKit {
   return {
     fake,
     async boot(assets, audio = {}) {
+      engine?.dispose(); // a second boot in one test: the first World's audio key goes back first
       Assets.clearSources();
       Assets.addSource(Assets.fromObject({ "s.json": { format: "myco.scene@1", nodes: [] }, "a.wav": "data:,", "b.wav": "data:,", "c.wav": "data:,", "d.wav": "data:,", ...assets }));
       engine = await Engine.create({ headless: true, project: { audio: { buses: [{ name: "Master" }, { name: "SFX", parent: "Master" }], seed: 7, ...audio } } });
