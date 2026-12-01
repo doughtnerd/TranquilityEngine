@@ -103,8 +103,9 @@ export function previewInset(canvas: ClientRect, frame: ClientRect): PreviewInse
   if (frame.width < 2 || frame.height < 2 || cw <= 0 || ch <= 0) return null;
   const clamp = (n: number) => Math.min(1, Math.max(0, n));
   // The part of the frame on the canvas: each edge clamped, so overhang on any side is cut.
-  const x = clamp((frame.left - canvas.left) / cw), top = clamp((frame.top - canvas.top) / ch);
-  const width = clamp((frame.left + frame.width - canvas.left) / cw) - x, height = clamp((frame.top + frame.height - canvas.top) / ch) - top;
+  const left = (frame.left - canvas.left) / cw, above = (frame.top - canvas.top) / ch;
+  const x = clamp(left), top = clamp(above);
+  const width = Math.min(clamp(frame.width / cw + Math.min(0, left)), 1 - x), height = Math.min(clamp(frame.height / ch + Math.min(0, above)), 1 - top);
   if (!(width > 0.001) || !(height > 0.001)) return null;
   return { x, top, width, height, aspect: frame.width / frame.height };
 }
