@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { GameBehavior, GameObject } from "../../myco";
+import { GameBehavior, GameObject, Time } from "../../myco";
 import { World } from "../core/World";
 import type { RenderSurface } from "../render/RenderSurface";
 
@@ -184,6 +184,38 @@ describe("World.redraw and advanceClock", () => {
     world.step(0.1);
     expect(world.time.time).toBeCloseTo(0.2);
     expect(world.time.realtimeSinceStartup).toBeCloseTo(0.2);
+  });
+
+  it("refuses a NaN or infinite Time.timeScale, and a scale written straight to time that isn't finite counts as 0 (ADR 0635)", () => {
+    World._runIn(world, () => {
+      expect(() => (Time.timeScale = Number.NaN)).toThrow(RangeError);
+      expect(() => (Time.timeScale = Infinity)).toThrow(RangeError);
+      Time.timeScale = -2;
+      expect(Time.timeScale).toBe(0);
+      Time.timeScale = 1;
+    });
+    world.time.timeScale = Number.NaN;
+    world.step(0.1);
+    world.time.timeScale = Infinity;
+    world.step(0); // Infinity × 0 seconds would be NaN
+    expect(world.time).toMatchObject({ deltaTime: 0, time: 0, fixedStepCount: 0 });
+    world.time.timeScale = 1;
+    world.step(0.05);
+    expect(world.time.time).toBeCloseTo(0.05);
+  });
+
+  it("refuses a fixed step that isn't a finite number above 0, and one written straight to time runs no fixed steps (ADR 0635)", () => {
+    World._runIn(world, () => {
+      for (const bad of [0, -1 / 60, Number.NaN, Infinity]) expect(() => (Time.fixedDeltaTime = bad)).toThrow(RangeError);
+      expect(Time.fixedDeltaTime).toBeCloseTo(1 / 60);
+    });
+    world.time.fixedDeltaTime = 0;
+    world.step(0.1);
+    world.step(0.1);
+    expect(world.time.fixedStepCount).toBe(0); // not maxSubSteps steps of no time each frame
+    world.time.fixedDeltaTime = 1 / 60;
+    world.step(0.05);
+    expect(world.time.fixedStepCount).toBeGreaterThan(0);
   });
 });
 

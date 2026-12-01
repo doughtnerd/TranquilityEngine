@@ -15,6 +15,7 @@ import { bootProject } from "./projectBoot";
 import type { ProjectContext } from "./projectContext";
 import { ViewAllocator } from "./viewAllocator";
 import { listSystemCatalog } from "../core/systems";
+import { onceWarner } from "../core/onceWarnings";
 import { World, type WorldKind } from "../core/World";
 import { notifyEngineLifecycle } from "../core/engineLifecycle";
 import { WorldHandleImpl } from "./WorldHandle";
@@ -125,6 +126,10 @@ export class Engine implements BootstrapEngine, WorldOwner {
   /** @internal ADR 0615: real seconds this Engine has stepped, every World's `Time.realtimeSinceStartup`. */
   _realtime = 0;
   private running = false;
+  /** Bumped by each `start()`: a frame callback of an earlier loop (stopped and started again inside a frame) ends. */
+  private loopGeneration = 0;
+  /** A frame that threw, logged once per message (ADR 0635): the loop goes on. */
+  private readonly warnFrameThrew = onceWarner({ prefix: "[myco] ", log: (m) => console.error(m) });
   /** @internal Editor: gets timings while set (play mode's Stats); null costs one check per phase. */
   private timing: EngineTiming | null = null;
   /** Hooks around each frame (the debug link, ADR 0376), in the order added. */
@@ -434,17 +439,27 @@ export class Engine implements BootstrapEngine, WorldOwner {
     return this.running;
   }
 
-  /** Start the requestAnimationFrame loop. */
+  /**
+   * Start the requestAnimationFrame loop. A frame that throws is logged (once per message) and the loop goes on
+   * (ADR 0635); stopping and starting again inside a frame leaves one loop, not two.
+   */
   start(): void {
     if (this.running) return;
     this.running = true;
     this.lastTime = performance.now();
+    const loop = ++this.loopGeneration;
     const frame = (now: number) => {
-      if (!this.running) return;
+      if (!this.running || loop !== this.loopGeneration) return;
       const dt = (now - this.lastTime) / 1000;
       this.lastTime = now;
-      this.step(dt);
-      this.rafId = requestAnimationFrame(frame);
+      try {
+        this.step(dt);
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        const detail = err instanceof Error && err.stack ? err.stack : message;
+        this.warnFrameThrew(message, `A frame threw (logged once per message; the loop goes on): ${detail}`);
+      }
+      if (this.running && loop === this.loopGeneration) this.rafId = requestAnimationFrame(frame);
     };
     this.rafId = requestAnimationFrame(frame);
   }

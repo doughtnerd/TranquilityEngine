@@ -228,7 +228,15 @@ export function _startWorldService(world: World, id: string): Promise<unknown> {
   if (s.instances.has(id)) return Promise.resolve(s.instances.get(id));
   const variant = entry.def.variant?.(world) ?? "";
   const loaded = loadOf(entry, variant).loaded;
-  if (loaded) return Promise.resolve(create(world, s, entry, loaded.value));
+  if (loaded) {
+    // ADR 0635: a `create` that throws rejects, as it does after a load, rather than throwing into the caller
+    // (`_onComponentAttached`, inside `addComponent`).
+    try {
+      return Promise.resolve(create(world, s, entry, loaded.value));
+    } catch (err) {
+      return Promise.reject(err);
+    }
+  }
   const pending = s.starting.get(id);
   if (pending) return pending;
   const p = load(entry, variant).then((loaded) => (s.destroyed || services.get(id) !== entry ? null : create(world, s, entry, loaded)));

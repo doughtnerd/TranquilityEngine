@@ -620,7 +620,9 @@ export class World {
 
       // 4. Fixed steps, at this World's own rate
       const fdt = time.fixedDeltaTime;
-      if (time.timeScale > 0) {
+      // ADR 0635: a fixed step of 0, negative or non-finite seconds, or a non-finite scale (written straight to
+      // `time`), runs no fixed steps, rather than maxSubSteps steps of no time every frame.
+      if (time.timeScale > 0 && time.timeScale < Infinity && fdt > 0 && fdt < Infinity) {
         this._accumulator += time.deltaTime;
         let steps = 0;
         while (this._accumulator >= fdt && steps < settings.maxSubSteps) {
@@ -681,7 +683,9 @@ export class World {
     // ADR 0615: real time is the Engine's, the same in every World, paused or not; a World without one counts its own.
     time.realtimeSinceStartup = this._owner?._realtime ?? time.realtimeSinceStartup + Math.min(real, Number.MAX_VALUE);
     time.unscaledDeltaTime = Math.min(real, this.settings.time.maxFrameTime);
-    time.deltaTime = time.unscaledDeltaTime * time.timeScale;
+    // ADR 0635: a scale written straight to `time` that's negative or non-finite counts as 0, like a NaN frame.
+    const scale = time.timeScale >= 0 && time.timeScale < Infinity ? time.timeScale : 0;
+    time.deltaTime = time.unscaledDeltaTime * scale;
     time.time += time.deltaTime;
     time.frameCount++;
   }
