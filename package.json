@@ -21,7 +21,7 @@
     "rewrite": "node src/rewrite-cli/cli.mjs",
     "audio:migrate": "node src/migrate-cli/cli.mjs",
     "test": "vitest run",
-    "test:tools": "node --test tools/*.test.mjs",
+    "test:tools": "node --test \"tools/**/*.test.mjs\" \"scripts/**/*.test.mjs\"",
     "test:stories": "vitest run --config vitest.stories.config.mts",
     "test:svelte-conformance": "node tools/svelte-conformance/fetch.mjs && vitest run --config vitest.svelte-conformance.config.mts",
     "storybook": "storybook dev -p 6006",

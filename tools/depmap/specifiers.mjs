@@ -8,7 +8,8 @@ import ts from "typescript";
 
 /**
  * The module specifiers `text` imports (`import`, `export … from`, `import()`, `require()`, `import("./x").T` types,
- * `declare module "./x"` augmentations) and the patterns its `import.meta.glob(…)` calls name. `path` picks the parser:
+ * `declare module "./x"` augmentations), the patterns its `import.meta.glob(…)` calls name, and the files its
+ * `new URL("./x", import.meta.url)` expressions name (`urls`). `path` picks the parser:
  * `.tsx` as TSX, `.js`/`.mjs` as JavaScript, `.svelte` by its `<script>` blocks, anything else as TypeScript.
  */
 export function moduleReferences(path, text) {
@@ -18,6 +19,7 @@ export function moduleReferences(path, text) {
   const file = ts.createSourceFile(isSvelte ? `${path}.ts` : path, src, ts.ScriptTarget.Latest, false, kind);
   const specifiers = [];
   const globs = [];
+  const urls = [];
   const literal = (node, out = specifiers) => (node && ts.isStringLiteralLike(node) ? out.push(node.text) : undefined);
   const visit = (node) => {
     if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) literal(node.moduleSpecifier);
@@ -32,8 +34,12 @@ export function moduleReferences(path, text) {
         for (const pattern of ts.isArrayLiteralExpression(first) ? first.elements : [first]) literal(pattern, globs);
       }
     }
+    else if (ts.isNewExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "URL" && node.arguments?.length === 2) {
+      const [first, base] = node.arguments;
+      if (ts.isPropertyAccessExpression(base) && base.name.text === "url" && ts.isMetaProperty(base.expression)) literal(first, urls);
+    }
     ts.forEachChild(node, visit);
   };
   visit(file);
-  return { specifiers, globs };
+  return { specifiers, globs, urls };
 }
