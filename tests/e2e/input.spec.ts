@@ -255,10 +255,15 @@ test("File › Input…: a new action set is a file listed in project.json, and 
   await name.press("Enter");
 
   const listed = async () => (JSON.parse((await read(page, "project.json")) ?? "{}").input?.actionSets ?? []) as string[];
-  await expect.poll(async () => (await listed()).length).toBe(1);
+  // The set is made under a new id, then renamed, which moves its file: project.json lists the first path until the rename's
+  // writes land (later on a busy page), and that file is gone afterwards. So wait for the listed file to be the renamed set.
+  const listedId = async () => {
+    const files = await listed();
+    return files.length === 1 ? (JSON.parse((await read(page, files[0]!)) ?? "null")?.id ?? null) : `${files.length} sets listed`;
+  };
+  await expect.poll(listedId).toBe("game.Ship");
   const [file] = await listed();
   expect(file).toMatch(/^input\/.+\.actions\.json$/);
-  await expect.poll(async () => JSON.parse((await read(page, file)) ?? "null")?.id).toBe("game.Ship");
 
   await dialog.getByRole("button", { name: "Map it in default" }).first().click();
   await expect.poll(async () => JSON.parse((await read(page, "input/default.input.json")) ?? "null")?.mappings?.length).toBe(1);

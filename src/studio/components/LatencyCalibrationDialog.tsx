@@ -3,7 +3,7 @@
 // into ±250 ms and the last 16 are plotted as dots on a ±150 ms strip with their average; the large readout gives the
 // offset, and "Use −142 ms" works from 4 taps (`calibrationModel.ts`). Tap with the big button, Space or Enter. Start
 // over clears the taps; Cancel, × or Escape leaves the offset as it was. Its owner draws it at the page's floating root.
-import { useEffect, useMemo, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { BEAT_MS, MIN_TAPS, addTap, beatIndex, foldError, formatOffset, summarize } from "./calibrationModel";
 import { webAudioClickTrack, type ClickTrack } from "./clickTrack";
 import { Icon } from "./Icon";
@@ -63,10 +63,11 @@ export function LatencyCalibrationDialog(props: LatencyCalibrationDialogProps) {
     };
   }, [mode, clicks]);
 
-  // Escape cancels wherever focus is while the dialog is open (it's modal), not only from inside it.
+  // Escape cancels wherever focus is while the dialog is open (it's modal), not only from inside it. Listening from the
+  // commit (a layout effect), not after the next paint: an Escape pressed as soon as the dialog shows closes it too.
   const cancel = useRef(props.onCancel);
   cancel.current = props.onCancel;
-  useEffect(() => {
+  useLayoutEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== "Escape" || e.defaultPrevented) return;
       e.preventDefault();

@@ -70,7 +70,7 @@ function panel(canvasElement: HTMLElement) {
 const meta = {
   title: "Materials/Shader Graph/Panel",
   beforeEach: withEditor,
-  parameters: { editor: { files: { [GRAPH]: water } } satisfies EditorStoryParameters },
+  parameters: { editor: { files: { [GRAPH]: water }, panels: [SHADER_GRAPH_PANEL] } satisfies EditorStoryParameters },
   render: () => <PanelStory id={SHADER_GRAPH_PANEL} />,
 } satisfies Meta;
 export default meta;
