@@ -173,6 +173,19 @@ describe("Locale: switching", () => {
     expect(heard).toHaveLength(1);
   });
 
+  it("treats a switch to the current language as a no-op that still supersedes a pending switch (ADR 0631)", async () => {
+    await boot();
+    const heard: string[] = [];
+    Locale.onChange((e) => heard.push(e.language));
+    const epoch = Locale.epoch;
+    await Locale.setLanguage("EN");
+    expect([Locale.language, Locale.epoch, heard]).toEqual(["en", epoch, []]);
+    const away = Locale.setLanguage("fr");
+    await Locale.setLanguage("en");
+    await away;
+    expect([Locale.language, Locale.pendingLanguage, Locale.epoch, heard]).toEqual(["en", null, epoch, []]);
+  });
+
   it("loads the language's fonts before the switch completes", async () => {
     // A browser's font loading, stubbed: each face loads when the test says so.
     const loads: { family: string; resolve: () => void }[] = [];

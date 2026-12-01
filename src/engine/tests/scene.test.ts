@@ -283,6 +283,23 @@ describe("a scene swap that fails (ADR 0574)", () => {
     expect(engine.world.root.children.map((c) => c.name).filter((n) => n !== "Input")).toEqual(["next"]);
     expect(next.children.map((c) => c.name)).toEqual(["Next", "Loot"]);
   });
+
+  it("destroys what the last scene's teardown creates with it when it is unloaded, warning once; makePersistent keeps a node (ADR 0631)", async () => {
+    @behavior("test.unloadLast.Dropper")
+    class LastDropper extends GameBehavior {
+      onDisable() { GameObject.create("Loot"); }
+      onDestroy() { GameObject.makePersistent(GameObject.create("Kept")); }
+    }
+    void LastDropper;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const engine = await Engine.create({ headless: true, assets: Assets.fromObject({ ...assets, "last.scene.json": { format: "myco.scene@5", nodes: [{ id: "d", name: "D", components: [{ type: "test.unloadLast.Dropper" }] }] } }) });
+    const scene = await SceneManager.load("last.scene.json");
+    SceneManager.unload(scene);
+    engine.world.applyDestroys();
+    expect(scene.isValid).toBe(false);
+    expect(engine.world.root.children.map((c) => c.name).filter((n) => n !== "Input")).toEqual(["Kept"]);
+    expect(warn.mock.calls.filter(([m]) => String(m).includes("teardown"))).toHaveLength(1);
+  });
 });
 
 describe("a subclass redeclaring a field (B42)", () => {

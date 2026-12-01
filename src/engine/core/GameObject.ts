@@ -43,7 +43,7 @@ export class GameObject {
    */
   static create(name = "GameObject", options: { parent?: GameObject | null; transform?: boolean } = {}): GameObject {
     const world = options.parent?.world ?? World.require();
-    const parent = options.parent ?? world.activeScene ?? world.root;
+    const parent = options.parent ?? world._defaultParent();
     return world._createNode(name, parent.entity, { transform: options.transform ?? true });
   }
 

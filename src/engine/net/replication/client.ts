@@ -549,7 +549,7 @@ export class ClientReplication {
       const scene = sceneByOccurrence(world, ref.source, ref.occurrence);
       return (scene && descend(world, scene, ref.ids)) || undefined;
     }
-    return world.activeScene ?? world.root;
+    return world._defaultParent();
   }
 
   private despawn(id: number): void {

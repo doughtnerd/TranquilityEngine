@@ -525,7 +525,7 @@ export function _instantiatedPrefabOf(node: GameObject): string | undefined {
 function instantiatePrefab(world: World, path: string, options: InstantiateOptions): GameObject {
   world._assertOwns(options.parent, `${path}: parent`);
   const file = loadSceneFile(path);
-  const parent = options.parent ?? world.activeScene ?? world.root;
+  const parent = options.parent ?? world._defaultParent();
   return world._batch(() => {
     const job = new Instantiation(world);
     try {

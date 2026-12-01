@@ -15,7 +15,8 @@ import { launchGame } from "../engine/launch";
 import { loadProjectFiles } from "../engine/scene/projectFiles";
 import { toRuntimePlugin } from "../plugins/thirdParty";
 import type { RuntimePlugin } from "../plugins/runtimeContext";
-import { MANIFEST_FILE, MANIFEST_FORMAT, PROJECT_DIR, type GameManifest } from "../export/format";
+import { MANIFEST_FILE, PROJECT_DIR } from "../export/format";
+import { readManifest } from "./manifest";
 import { LEGACY_AUDIO_MESSAGE, projectWithAudio } from "../engine/audio/project/load";
 import { AUDIO_PROJECT_FILE } from "../engine/audio/project/types";
 import { installAudioMedia } from "../plugins/audio/runtime/media/mediaTable";
@@ -36,8 +37,7 @@ async function boot(): Promise<void> {
   // For tests and the console, as in the editor: the engine module and the running Engine.
   (globalThis as { __myco?: unknown }).__myco = engine;
 
-  const manifest = (await (await fetchOk(MANIFEST_FILE)).json()) as GameManifest;
-  if (manifest.format !== MANIFEST_FORMAT) throw new Error(`This player reads game.json format ${MANIFEST_FORMAT}, but the game is format ${manifest.format}. Export it again.`);
+  const manifest = readManifest(await (await fetchOk(MANIFEST_FILE)).text());
   document.title = manifest.name;
 
   // Every project file as the same asset value as in the editor (ADR 0254): JSON parsed, text files' text, the rest by URL.

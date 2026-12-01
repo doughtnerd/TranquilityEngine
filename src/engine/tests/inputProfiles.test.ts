@@ -294,6 +294,16 @@ describe("saved accessibility settings", () => {
     expect(p0().held("jump")).toBe(false); // and jump isn't hold-to-toggle
   });
 
+  it("refuses a file of a newer format with a warning, keeping the bindings (ADR 0587, 0631)", async () => {
+    await Storage.save("input.future.json", { format: 3, overrides: { [`${ON_FOOT}/1/jump/control`]: "<Keyboard>/k" }, accessibility: { invertY: ["look"] } }, "settings");
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await p0().loadBindings("future")).toBe(false);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual(["[myco] input.future.json is format 3, newer than this version of Myco reads (2); update the game to load it."]);
+    step();
+    expect(p0().prompt("jump", "keyboard")!.label).toBe("Space");
+    expect(p0().accessibility).toEqual({});
+  });
+
   it("refuses settings of the wrong shape when set, as a saved file's are left out", () => {
     expect(() => (p0().accessibility = { deadzone: Number.NaN })).toThrow(/deadzone \(NaN\)/);
     expect(() => (p0().accessibility = { invertY: "look" as unknown as string[] })).toThrow(/invertY must be a list/);

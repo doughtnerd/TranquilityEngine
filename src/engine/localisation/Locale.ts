@@ -207,6 +207,11 @@ function notify(previous: string): void {
   }
 }
 
+/** Remember `code` for the next start, when the project remembers the player's choice. */
+function rememberChoice(code: string): void {
+  if (remember && settings.remember) Storage.save(LOCALE_STORAGE_KEY, code, "settings").catch((err: unknown) => console.warn(`[myco] Couldn't remember the language "${code}":`, err));
+}
+
 /** Load what `code` needs: its strings (the reference language's too, for a pseudo-language) and the participants'. */
 async function loadLanguage(code: string): Promise<void> {
   const loads = [strings.load(code)];
@@ -276,7 +281,8 @@ export const Locale = {
    * Switch to a shipped language: its strings and fonts load first, then `language`, `epoch` and the `onChange`
    * listeners change together, and the choice is remembered for the next start (when the project remembers it). An
    * unknown or unshipped code rejects with one warning and changes nothing; a later switch supersedes this one (which
-   * then resolves without switching).
+   * then resolves without switching). Switching to the current language changes nothing and calls no listener (it still
+   * supersedes a pending switch, and is remembered).
    */
   setLanguage(code: string): Promise<void> {
     const target = knownCode(code);
@@ -286,6 +292,12 @@ export const Locale = {
       return Promise.reject(new Error(message));
     }
     const seq = ++switchSeq;
+    if (target === current) {
+      // Already the language (ADR 0631): nothing changes and nobody is told; a pending switch elsewhere is superseded.
+      pending = null;
+      rememberChoice(target);
+      return Promise.resolve();
+    }
     pending = target;
     return loadLanguage(target).then(
       () => {
@@ -296,7 +308,7 @@ export const Locale = {
         raiseEpoch();
         localiseAssets(settings, current); // ADR 0356 §10: textures and fonts follow in the same step
         notify(previous);
-        if (remember && settings.remember) Storage.save(LOCALE_STORAGE_KEY, target, "settings").catch((err: unknown) => console.warn(`[myco] Couldn't remember the language "${target}":`, err));
+        rememberChoice(target);
       },
       (err: unknown) => {
         if (seq === switchSeq) pending = null;

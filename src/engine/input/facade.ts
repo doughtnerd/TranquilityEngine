@@ -213,13 +213,18 @@ export class PlayerInput {
     return Storage.save(`input.${profile ?? `player${index}`}.json`, profileData(profileOf(this.world, index)), "settings");
   }
 
-  /** Load what `saveBindings` saved (a format 1 file is upgraded); false if nothing was saved. */
+  /**
+   * Load what `saveBindings` saved (a format 1 file is upgraded); false if nothing was saved, or the file is from a
+   * newer Myco (refused with a warning, the bindings unchanged).
+   */
   async loadBindings(profile?: string): Promise<boolean> {
     const index = this.requireIndex("loadBindings");
-    const data = await Storage.load<Record<string, unknown>>(`input.${profile ?? `player${index}`}.json`, "settings");
+    const file = `input.${profile ?? `player${index}`}.json`;
+    const data = await Storage.load<Record<string, unknown>>(file, "settings");
     if (!data || typeof data !== "object" || Array.isArray(data)) return false;
-    readProfile(profileOf(this.world, index), data);
-    return true;
+    const refused = readProfile(profileOf(this.world, index), data);
+    if (refused !== null) console.warn(`[myco] ${file} ${refused}`);
+    return refused === null;
   }
 
   /** The device nodes paired with this player. */

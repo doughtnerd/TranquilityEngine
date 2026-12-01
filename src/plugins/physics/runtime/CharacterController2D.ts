@@ -5,6 +5,7 @@ import type { GameObject } from "../../../engine/core/GameObject";
 import type { ShapeFields2D } from "../../../engine/physics/shape2d";
 import type { CollisionFlags } from "../../../engine/physics/types";
 import { Collider2D } from "./Collider2D";
+import { refusesMove } from "./characterMoveGate";
 import type { RigidBody2D } from "./RigidBody2D";
 
 /** Passed to `onControllerColliderHit` for each collider a CharacterController2D's `move` ran into. */
@@ -73,6 +74,7 @@ export class CharacterController2D extends Collider2D {
 
   /** Move by `motion`, sliding along what it hits. The node moves at once. See CharacterController.move. */
   move(motion: Vec2Like): CollisionFlags {
+    if (refusesMove(this, "CharacterController2D")) return this._flags;
     const result = physics2DOf(this._world)?.moveCharacter(this, motion);
     const t = this.node.transform;
     if (!result) {
@@ -101,6 +103,7 @@ export class CharacterController2D extends Collider2D {
 
   /** Walk at `speed.x` units per second for this frame, falling with gravity when not grounded. Returns `isGrounded`. */
   simpleMove(speed: Vec2Like): boolean {
+    if (refusesMove(this, "CharacterController2D")) return this.isGrounded; // its fall doesn't gather speed while it can't move
     const dt = this._world.time.deltaTime;
     const g = physics2DOf(this._world)?.gravity.y ?? -9.81;
     this._fallSpeed = this.isGrounded ? Math.min(0, g * dt) : this._fallSpeed + g * dt;

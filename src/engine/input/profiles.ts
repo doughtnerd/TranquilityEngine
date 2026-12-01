@@ -257,11 +257,16 @@ export function profileData(profile: PlayerProfile): InputProfileData {
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
 
+/** The newest profile format this Myco reads. */
+const PROFILE_FORMAT = 2;
+
 /**
  * @internal Read a saved profile into `profile`. Format 1 overrides are kept aside and given
- * their action as each context is next compiled; entries of the wrong shape are skipped.
+ * their action as each context is next compiled; entries of the wrong shape are skipped. A file of
+ * a newer format is refused (ADR 0587, 0631): `profile` is left as it was, and the reason returned.
  */
-export function readProfile(profile: PlayerProfile, data: Record<string, unknown>): void {
+export function readProfile(profile: PlayerProfile, data: Record<string, unknown>): string | null {
+  if (typeof data.format === "number" && data.format > PROFILE_FORMAT) return `is format ${data.format}, newer than this version of Myco reads (${PROFILE_FORMAT}); update the game to load it.`;
   const strings = (v: unknown): Record<string, string> => (isRecord(v) ? Object.fromEntries(Object.entries(v).filter((e): e is [string, string] => typeof e[1] === "string")) : {});
   const overrides = strings(data.overrides);
   const legacy = data.format === 1 || data.format === undefined;
@@ -284,6 +289,7 @@ export function readProfile(profile: PlayerProfile, data: Record<string, unknown
   profile.accessibility = settings;
   profile.warned.clear();
   profile.version++;
+  return null;
 }
 
 const isNames = (v: unknown): v is string[] => Array.isArray(v) && v.every((n) => typeof n === "string");
