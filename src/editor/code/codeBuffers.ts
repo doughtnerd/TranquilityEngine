@@ -5,6 +5,7 @@
 // (`codeBufferOwner`, ADR 0302). Monaco (code/monaco.ts) is an adapter: its models hold `bufferTexts`, and the Code
 // panel reports typing with `editBuffer`. No Monaco here, so it is tested without it.
 import { formatJson } from "../../engine/core/jsonText";
+import { Assets } from "../../engine/scene/Assets";
 import { isSceneFile } from "../projectPath";
 import { signal, type ReadonlySignal } from "@preact/signals";
 import { isTextAsset, isWithin, type EditorProject } from "../projects";
@@ -81,8 +82,24 @@ export const openScripts: ReadonlySignal<readonly string[]> = tabs;
 export const activeScript: ReadonlySignal<string | null> = active;
 /** Files whose buffer holds unsaved text (it differs from the file on disk). */
 export const dirtyScripts: ReadonlySignal<ReadonlySet<string>> = dirty;
-/** Bumped when this module changes a buffer's text itself (a rewrite, a revert, a move), not when the user types: the models follow. */
+/** Bumped when a buffer's text changes other than by typing (a rewrite, a revert, a move, its file changed, ADR 0661): the models follow. */
 export const bufferRewrites: ReadonlySignal<number> = rewrites;
+
+/**
+ * A text file the Code panel shows changed (written by an asset document or a project-wide edit, or by another app and
+ * read again, ADR 0341): the models follow at once (ADR 0661), so a buffer with no unsaved edits shows the new text
+ * without waiting for a script reload. Changes reported in one task make one bump. Scripts follow
+ * `scriptsVersion`; unsaved text stays (the "changed on disk" marker says the file moved under it).
+ */
+let followPending = false;
+Assets.onChanged((path) => {
+  if (followPending || !currentProject.peek() || !isCodeTextFile(path)) return;
+  followPending = true;
+  queueMicrotask(() => {
+    followPending = false;
+    rewrites.value++;
+  });
+});
 
 /** A place to show once its file is open in the Code panel (a type error's line, ADR 0125). The view clears it. */
 export const revealAt = signal<{ path: string; line: number; column: number } | null>(null);
