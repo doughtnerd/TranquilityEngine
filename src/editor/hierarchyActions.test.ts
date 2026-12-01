@@ -30,7 +30,7 @@ beforeEach(async () => {
 });
 
 /** The Edit menu's reasons, with the Hierarchy's nodes as its target. */
-const editMenu = () => liveMenuState({ newProject: () => {}, assetsFocused: () => false }).nodes;
+const editMenu = () => liveMenuState().nodes;
 
 /** The reasons the Hierarchy's right-click menu on `key` shows, by label. */
 function rowMenu(key: string): Record<string, unknown> {

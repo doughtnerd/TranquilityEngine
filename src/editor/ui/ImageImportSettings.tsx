@@ -8,6 +8,7 @@ import type { ImportSettingsViewProps } from "../contributions";
 import { PIVOT_PRESETS, pivotLabel } from "../spriteSlicing";
 import { currentProject } from "../state";
 import "./assetInspector.css";
+import { takeValue } from "../widgets/controlledInput";
 
 /** The project's pixels per unit (100 by default, ADR 0014). */
 const projectPPU = (settings: { render?: { pixelsPerUnit?: number } }) => settings.render?.pixelsPerUnit ?? 100;
@@ -71,7 +72,7 @@ function PlatformOverridesEditor(props: { draft: ImportSettings; onChange: (s: I
                 placeholder="Same"
                 value={o?.maxSize ?? ""}
                 onChange={(e) => {
-                  const text = (e.currentTarget as HTMLInputElement).value;
+                  const text = takeValue(e, String(o?.maxSize ?? ""));
                   put(platform, "maxSize", text.trim() === "" ? undefined : parseMaxSize(text));
                 }}
               />
@@ -98,7 +99,7 @@ export function ImageImportSettings(props: ImportSettingsViewProps) {
             placeholder={`Project (${projectPPU(project.settings)})`}
             value={draft.pixelsPerUnit > 0 ? draft.pixelsPerUnit : ""}
             onChange={(e) => {
-              const v = Number((e.currentTarget as HTMLInputElement).value);
+              const v = Number(takeValue(e, draft.pixelsPerUnit > 0 ? String(draft.pixelsPerUnit) : ""));
               set({ pixelsPerUnit: Number.isFinite(v) && v > 0 ? v : 0 });
             }}
           />
@@ -132,7 +133,7 @@ export function ImageImportSettings(props: ImportSettingsViewProps) {
             title="Largest side in pixels (0 = no limit). Applied by game exports (ADR 0119): the build ships the image resized; the editor and play mode use the original."
             placeholder="No limit"
             value={draft.maxSize > 0 ? draft.maxSize : ""}
-            onChange={(e) => set({ maxSize: parseMaxSize((e.currentTarget as HTMLInputElement).value) })}
+            onChange={(e) => set({ maxSize: parseMaxSize(takeValue(e, draft.maxSize > 0 ? String(draft.maxSize) : "")) })}
           />
         </label>
         <label class="import-row">
@@ -179,7 +180,7 @@ function PivotRow(props: { pivot: [number, number]; onChange: (pivot: [number, n
       aria-label={`Pivot ${i === 0 ? "X" : "Y"}`}
       value={pivot[i]}
       onChange={(e) => {
-        const v = Number((e.currentTarget as HTMLInputElement).value);
+        const v = Number(takeValue(e, String(pivot[i])));
         if (!Number.isFinite(v)) return;
         onChange(i === 0 ? [v, pivot[1]] : [pivot[0], v]);
       }}

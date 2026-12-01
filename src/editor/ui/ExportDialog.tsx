@@ -248,7 +248,7 @@ export function ExportDialog() {
             Close
           </button>
           {target === "web" && (
-            <button class="primary" disabled={!canWrite || busy} onClick={() => void run()}>
+            <button class="primary" disabled={!canWrite || busy || rendezvousBad} onClick={() => void run()}>
               {busy ? "Exporting…" : "Choose Folder and Export…"}
             </button>
           )}

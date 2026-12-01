@@ -34,14 +34,8 @@ function restoreFocus(): boolean {
   return true;
 }
 
-/**
- * The live menus' view side: the New Project dialog, and whether the Assets panel had the focus the menu was opened
- * from (`returnTo` while a menu is open; once an item runs the focus is back there).
- */
-const HOST: MenuBarHost = {
-  newProject: openNewProjectDialog,
-  assetsFocused: () => !!(returnTo ?? (document.activeElement as Element | null))?.closest?.(".asset-browser"),
-};
+/** The live menus' view side: the New Project dialog. */
+const HOST: MenuBarHost = { newProject: openNewProjectDialog };
 
 /** The enabled item buttons directly inside a menu element. */
 const itemButtons = (menu: HTMLElement): HTMLButtonElement[] => Array.from(menu.querySelectorAll<HTMLButtonElement>(":scope > .menubar-entry > button:not(:disabled)"));

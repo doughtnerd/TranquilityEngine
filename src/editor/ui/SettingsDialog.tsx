@@ -37,6 +37,7 @@ import {
   type FontChoice,
 } from "../theme";
 import { DebugLinkSettings } from "../debugLink/DebugLinkSettings";
+import { takeValue } from "../widgets/controlledInput";
 import "./history.css";
 import "./brand.css";
 
@@ -143,7 +144,7 @@ function GeneralSettings() {
             step={1}
             aria-label="Prune history older than (days, 0 = never)"
             value={cleanPruneDays(historyPruneDays.value)}
-            onChange={(e) => (historyPruneDays.value = cleanPruneDays((e.currentTarget as HTMLInputElement).value))}
+            onChange={(e) => (historyPruneDays.value = cleanPruneDays(takeValue(e, String(cleanPruneDays(historyPruneDays.value)))))}
           />
           <span class="note">days (0 = never). The current branch is always kept.</span>
         </label>
@@ -447,8 +448,9 @@ function SizeInput({ label, value, range, fallback, onChange }: { label: string;
         step={1}
         value={value}
         onChange={(e) => {
-          const n = Number(inputValue(e));
-          onChange(Number.isFinite(n) && inputValue(e) !== "" ? Math.min(range.max, Math.max(range.min, Math.round(n))) : fallback);
+          const text = takeValue(e, String(value));
+          const n = Number(text);
+          onChange(Number.isFinite(n) && text !== "" ? Math.min(range.max, Math.max(range.min, Math.round(n))) : fallback);
         }}
       />
       <span class="note">px</span>
