@@ -112,7 +112,11 @@ export function migrateLayer(raw: unknown, where = "tilemap layer"): TilemapLaye
   };
   const chunks: Record<string, string> = {};
   if (typeof layer.chunks === "object" && layer.chunks !== null) {
-    for (const [k, s] of Object.entries(layer.chunks as Record<string, unknown>)) if (typeof s === "string" && parseChunkKey(k)) chunks[k] = s;
+    // Keys are rewritten in their one spelling (`"-0,01"` is chunk `"0,1"`), the one cells are looked up by.
+    for (const [k, s] of Object.entries(layer.chunks as Record<string, unknown>)) {
+      const at = typeof s === "string" ? parseChunkKey(k) : null;
+      if (at) chunks[chunkKey(at[0], at[1])] = s as string;
+    }
   }
   const palette: Record<string, string> = {};
   if (typeof layer.palette === "object" && layer.palette !== null) {

@@ -303,6 +303,9 @@ function brushBlockFor(map: Tilemap): StampBlock {
   return moved.block;
 }
 
+/** The most cells one flood fill paints; a larger area is left alone (a part of it would be a ragged patch). */
+const FILL_LIMIT = 100_000;
+
 /** Where a flood fill may spread: the map's tiles plus a margin, or 32 × 32 cells around the click when empty. */
 function fillBounds(map: Tilemap, x: number, y: number): { minX: number; minY: number; maxX: number; maxY: number } {
   const b = map.cellBounds();
@@ -380,7 +383,9 @@ function brushPainter(map: Tilemap, tool: BrushTool): { paint(tool: BrushTool, c
   return {
     paint,
     fill([x, y]) {
-      paint("fill", floodCells(x, y, (cx, cy) => map.getCell(cx, cy, layer), fillBounds(map, x, y), 20_000, (cx, cy) => grid.sides(cx, cy)), [x, y]);
+      const cells = floodCells(x, y, (cx, cy) => map.getCell(cx, cy, layer), fillBounds(map, x, y), FILL_LIMIT, (cx, cy) => grid.sides(cx, cy));
+      if (cells) paint("fill", cells, [x, y]);
+      else editor.messages.info(`The area to fill has more than ${FILL_LIMIT.toLocaleString("en")} cells; nothing was filled. Fill a smaller, enclosed area, or use the Rectangle tool.`);
     },
   };
 }
