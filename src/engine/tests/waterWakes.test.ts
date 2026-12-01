@@ -1,4 +1,4 @@
-// ADR 0459, 0657: wakes on water. The trail recorder and the height field are plain maths, driven directly;
+// ADR 0459, 0663: wakes on water. The trail recorder and the height field are plain maths, driven directly;
 // the World's wakes through `updateWakes` (what the water's renderer calls each frame, with the water quality's
 // limits); the wake shader through its JavaScript output (ADR 0250), reading the very texels `updateWakes` packs.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -118,7 +118,7 @@ describe("the wake height field (ADR 0459)", () => {
   });
 });
 
-describe("a World's wakes and the wake shader (ADR 0459, 0657)", () => {
+describe("a World's wakes and the wake shader (ADR 0459, 0663)", () => {
   let engine: Engine;
   beforeEach(async () => {
     Assets.clearSources();

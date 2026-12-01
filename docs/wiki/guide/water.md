@@ -94,7 +94,7 @@ Wakes are drawn two ways by distance (ADR 0459), blended over the edge between t
 - **Near the camera, a simulated wave height field** around the point the camera looks at. Hulls press into it, and heap a ridge along each side of the bow (at the bow's flare) that rises and travels out as a V. The waves spread, cross and fade on their own. It also raises and lowers the surface.
 - **Beyond it, trails**: foam, Kelvin ripples and a bow wave worked out per pixel along the path each stern took, for the wakes nearest the camera.
 
-The graphics tier's water quality (Project settings > Graphics > Water), or the surface's `interaction`, sets the size (ADR 0657):
+The graphics tier's water quality (Project settings > Graphics > Water), or the surface's `interaction`, sets the size (ADR 0663):
 
 | | low | medium | high |
 | --- | --- | --- | --- |
@@ -106,7 +106,7 @@ Bow spray while a boat moves is not part of the wake: use a particle effect at t
 
 ## Shorelines
 
-Waves don't know about the land on their own: they keep their open-sea shape over a beach or against a cliff. A baked **shore map** tells the surface how deep the water is ([ADR 0657](../../decisions/0657-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md)).
+Waves don't know about the land on their own: they keep their open-sea shape over a beach or against a cliff. A baked **shore map** tells the surface how deep the water is ([ADR 0663](../../decisions/0663-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md)).
 
 To bake one, select the water node and press **Bake shoreline** under the `WaterSurface` in the Inspector. The editor casts a ray straight down at every texel of a `shoreResolution` × `shoreResolution` grid over the surface, against the scene's **static meshes**: MeshRenderers whose node (and the nodes above it) has no dynamic or kinematic `RigidBody` and no `CharacterController`. Decor rocks without colliders count; floating crates, ships and characters don't, and neither do sprites, particles or the water itself. A 256² bake casts 65 536 rays, a few thousand a frame, with a progress bar and **Cancel**.
 
@@ -120,7 +120,7 @@ Every World loads the map when its scene loads, the dedicated server included, s
 
 ## Splashes and spray
 
-The water throws two kinds of one-shot particle bursts by itself ([ADR 0657](../../decisions/0657-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md) §3):
+The water throws two kinds of one-shot particle bursts by itself ([ADR 0663](../../decisions/0663-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md) §3):
 
 - **Splashes**: anything that disturbs the water (a `Buoyancy` body, a dynamic or kinematic collider, a `WaterDisturber`) splashes when it goes in falling faster than 1.5 m/s: a crown of droplets thrown up and out, and a little mist. Faster and bigger bodies splash bigger; `WaterDisturber.splash` scales it (0: none).
 - **Impact spray**: a wave crest rising against an obstacle hard enough throws a tall sheet of spray up and out from it that breaks into droplets and mist. The obstacles are the **walls** of a baked shore map (steep shores, cliffs, piers; see [Shorelines](#shorelines)) within 60 m of the camera's focus, and the **hull sides** of every `WaterWake` there, and of every `WaterDisturber` with `impactSpray` above 0. A `WaterWake` throws spray at full size unless its node also has a `WaterDisturber`, whose `impactSpray` then scales it (0: none). Each point fires at most every 0.6 s. Calm water throws nothing; raise `waveScale` for a storm and spray flies along walls and up hull sides with no other setup.

@@ -202,7 +202,7 @@ export interface LifecycleHooks {
    */
   onAudioMarker?(e: AudioMarkerEvent): void;
   /**
-   * This node fell into the water fast enough to splash (ADR 0657 §3): a body (a `Buoyancy`, a moving collider, a
+   * This node fell into the water fast enough to splash (ADR 0663 §3): a body (a `Buoyancy`, a moving collider, a
    * `WaterDisturber`) whose footprint appeared on a `WaterSurface` while falling faster than 1.5 m/s. Delivered by the
    * Water plugin (late update) on the frame the splash burst plays, the same on every graphics tier (it stops only when
    * the surface's `interaction` is "off"). Defining the hook is the subscription. `e` is reused: read it during the
@@ -214,7 +214,7 @@ export interface LifecycleHooks {
    */
   onWaterSplash?(e: WaterSplashEvent): void;
   /**
-   * A wave struck this node hard enough to throw spray (ADR 0657 §3): `e.kind` "hull" on a node with a `WaterWake`
+   * A wave struck this node hard enough to throw spray (ADR 0663 §3): `e.kind` "hull" on a node with a `WaterWake`
    * (or a `WaterDisturber` with `impactSpray` above 0), "wall" on a `WaterSurface`'s node for its baked depth map's
    * walls near the camera. Delivered as `onWaterSplash` is, with the same caveats: client-only, near the camera,
    * visual feedback only, never for gameplay. `e` is reused.

@@ -1,4 +1,4 @@
-# 0657. Water reacts to what is in it: colliders press into the wake field, a baked depth map turns waves into surf, and impacts throw spray
+# 0663. Water reacts to what is in it: colliders press into the wake field, a baked depth map turns waves into surf, and impacts throw spray
 
 - **Status:** Accepted
 - **Date:** 2026-12-01
@@ -222,7 +222,7 @@ seam. `WaterSurface.farWakes` (default true) turns the far trail off for a surfa
 
 **`WaterSurface.interaction`**: `"auto"` (default: the tier's `water`), `"off"`, `"low"`, `"medium"`, `"high"`. It
 replaces 0459's `wakeMode`. A scene migration maps `wakeMode: "off"` to `"off"` and `"trail"` or `"field"` to
-`"auto"`. As with `wakeMode`, the World's first enabled surface decides it for the field. Only 0657's field, spray
+`"auto"`. As with `wakeMode`, the World's first enabled surface decides it for the field. Only 0663's field, spray
 and contact foam follow it; shoaling never does.
 
 ## Alternatives considered
@@ -283,7 +283,7 @@ and contact foam follow it; shoaling never does.
 - **2D water.** This record is for 3D `WaterSurface` only.
 - **Water through the shader graph** (the owner asked for it next, 2026-12-01): the water's KSL functions
   (waves, shoaling, wake, shore, foam) become shader-graph nodes, a default "Ocean" graph draws `WaterSurface`, and
-  users can fork it. Buoyancy must keep sampling the surface's own waves. Proposed as 0658.
+  users can fork it. Buoyancy must keep sampling the surface's own waves. Proposed as 0664.
 
 ## References
 

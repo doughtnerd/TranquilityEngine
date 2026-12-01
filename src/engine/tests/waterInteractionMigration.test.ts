@@ -1,4 +1,4 @@
-// Scene format 5 → 6 (ADR 0657): a WaterSurface's `wakeMode` (ADR 0459) loads as `interaction`, through the scene loader.
+// Scene format 5 → 6 (ADR 0663): a WaterSurface's `wakeMode` (ADR 0459) loads as `interaction`, through the scene loader.
 import { describe, expect, it } from "vitest";
 import { Assets, Engine, SceneManager, WaterSurface } from "../../myco";
 import { CURRENT_FORMAT_VERSION, migrateSceneFile, type SceneFile } from "../scene/SceneLoader";

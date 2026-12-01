@@ -1,5 +1,5 @@
 /**
- * White water near shores and things in the water (ADR 0657 §2), written once in KSL (ADR 0250): the water's renderer
+ * White water near shores and things in the water (ADR 0663 §2), written once in KSL (ADR 0250): the water's renderer
  * splices it into its vertex and fragment shaders, and tests run its JavaScript build. It reads:
  * - `mycoDepthMap`: the surface's baked depth map (`depthMap.ts`) as a two-channel filtered texture, (depth, shore
  *   distance) per texel, laid out as the map's grid (texel (i, j) at u = (i + 0.5) / resolution, v likewise with j);

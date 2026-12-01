@@ -1,5 +1,5 @@
 /**
- * Impact spray, each frame (ADR 0657 §3): which points to watch and where waves hit them. Renderer-neutral: `wakes.ts`'
+ * Impact spray, each frame (ADR 0663 §3): which points to watch and where waves hit them. Renderer-neutral: `wakes.ts`'
  * `updateWakes` runs it once a frame with the water quality's limits and the camera's focus (so only Worlds that draw
  * water detect anything, and never with interaction "off"); the frame's impacts are read with `takeWaterImpacts`.
  *

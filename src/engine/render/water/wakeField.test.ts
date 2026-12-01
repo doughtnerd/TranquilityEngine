@@ -1,4 +1,4 @@
-// ADR 0657: bodies in the water move the wake field by the change in what they occupy, and the field
+// ADR 0663: bodies in the water move the wake field by the change in what they occupy, and the field
 // reflects off solid ground. Driven through `step`, read back through `pack` and `heightAt`.
 import { describe, expect, it } from "vitest";
 import type { WaterFootprint } from "./disturbances";
@@ -40,7 +40,7 @@ function lowerIn(f: WakeField, depth: number, seconds: number, rest = 0, x = 0, 
   for (let t = 0; t < rest; t += DT) f.step(DT, [], [body(x, depth)], mask);
 }
 
-describe("bodies in the wake field (ADR 0657)", () => {
+describe("bodies in the wake field (ADR 0663)", () => {
   it("a body entering pushes up as much water around it as it takes up, and it all comes back when it leaves", () => {
     const f = field();
     const volume = roundVolume(1, 0.6);

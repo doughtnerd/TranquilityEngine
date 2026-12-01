@@ -1,5 +1,5 @@
 /**
- * The wake shader (ADR 0459, 0657), written once in KSL (ADR 0250): the water's renderer splices it into
+ * The wake shader (ADR 0459, 0663), written once in KSL (ADR 0250): the water's renderer splices it into
  * its fragment shader and its vertex shader. Near the camera wakes are the simulated height field; beyond
  * it, trails along each stern's path (the far LOD), crossfaded over the field's outer tenth. It reads what
  * `wakes.ts` packs:

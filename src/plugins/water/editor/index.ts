@@ -1,4 +1,4 @@
-// The Water plugin's editor half (ADR 0657 §2): the `waterDepth` asset kind (`.waterdepth`, the baked shore maps
+// The Water plugin's editor half (ADR 0663 §2): the `waterDepth` asset kind (`.waterdepth`, the baked shore maps
 // `WaterSurface.depthMap` references) and the WaterSurface Inspector's "Bake shoreline".
 import type { EditorPlugin } from "../../../editor/sdk";
 import { waterManifest } from "../manifest";

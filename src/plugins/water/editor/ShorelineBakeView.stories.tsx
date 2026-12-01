@@ -1,4 +1,4 @@
-// Stories (ADR 0219) for the WaterSurface Inspector's "Bake shoreline" row (ADR 0657 §2): not baked, baked, out of
+// Stories (ADR 0219) for the WaterSurface Inspector's "Bake shoreline" row (ADR 0663 §2): not baked, baked, out of
 // date, baking (progress and Cancel) and read-only.
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { expect, fn, userEvent, within } from "storybook/test";

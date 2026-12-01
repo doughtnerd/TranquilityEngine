@@ -1,5 +1,5 @@
 /**
- * ADR 0657 §3: what the lifecycle hooks `onWaterSplash` and `onWaterImpact` (`LifecycleHooks`, `core/Component.ts`)
+ * ADR 0663 §3: what the lifecycle hooks `onWaterSplash` and `onWaterImpact` (`LifecycleHooks`, `core/Component.ts`)
  * carry. The types live in the core (ADR 0509) because the core's hooks name them and the core imports no other domain.
  * `surface` is a `WaterSurface`: the water domain merges the class into `WaterEventSurface`
  * (`render/water/WaterSurface.ts`), as the input domain merges `PlayerInput` into `BehaviorInput`.

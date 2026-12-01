@@ -2,7 +2,7 @@
  * Wakes on water (ADR 0459): a `WaterWake` on a moving node (a boat) makes the World's water surfaces
  * draw its wake in their own shader, as strong as the node is fast: near the camera a simulated wave
  * height field the hull presses into, beyond it a foam trail with Kelvin ripples along the path the
- * stern took (the far LOD). The surface's `interaction` and the graphics tier size it (ADR 0657).
+ * stern took (the far LOD). The surface's `interaction` and the graphics tier size it (ADR 0663).
  * Engine-native and renderer-neutral: the state is `wakes.ts`'s.
  */
 import { Component } from "../../core/Component";

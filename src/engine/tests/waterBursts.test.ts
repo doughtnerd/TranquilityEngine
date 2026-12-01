@@ -1,4 +1,4 @@
-// ADR 0657 §3: the water's splash and impact bursts on the Babylon backend (`render/babylon/waterBursts.ts`), headless
+// ADR 0663 §3: the water's splash and impact bursts on the Babylon backend (`render/babylon/waterBursts.ts`), headless
 // on Babylon's NullEngine with the JavaScript kernel executor (particle counts are exact). A headless World finds the
 // impacts and splashes as the water's renderer would (`updateWakes` after each step), the Water plugin's `water.Events`
 // lays the bursts in late update, and `WaterBursts.sync` plays them; what plays is read from its diagnostics
@@ -72,7 +72,7 @@ class Sizes extends GameBehavior {
   onWaterImpact(e: WaterImpactEvent): void { this.sizes.push(e.size); }
 }
 
-describe("water bursts (ADR 0657 §3)", () => {
+describe("water bursts (ADR 0663 §3)", () => {
   it("ships its splash and impact effects, which compile without problems", () => {
     for (const json of [SPLASH_JSON, IMPACT_JSON]) {
       const effect = compileParticleEffect({ raw: json, where: "water" }, () => undefined);

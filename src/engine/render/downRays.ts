@@ -1,5 +1,5 @@
 /**
- * Rays cast straight down over a grid, against triangle meshes (ADR 0657 §2): what the editor's shoreline bake asks the
+ * Rays cast straight down over a grid, against triangle meshes (ADR 0663 §2): what the editor's shoreline bake asks the
  * renderer for (`EditorViewport.castRaysDown`), and the maths that answers it. Renderer-neutral and pure: a backend
  * hands its meshes over as world-space triangles (`WorldTriangles`) and `castDownRays` does the rest.
  *

@@ -134,7 +134,7 @@ export class BabylonEditorViewport implements ViewportAdapter {
     return this.ctx.renderer.bakeReflectionProbe(probe);
   }
 
-  /** The shoreline bake's rays (ADR 0657 §2), against the meshes drawn now for `components` (`downRayCast.ts`). */
+  /** The shoreline bake's rays (ADR 0663 §2), against the meshes drawn now for `components` (`downRayCast.ts`). */
   castRaysDown(grid: DownRayGrid, components: ReadonlySet<Component>): DownRayHits {
     return castRaysDownOnDrawn(this.ctx.drawn(), grid, components);
   }

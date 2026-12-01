@@ -1,4 +1,4 @@
-// The "Bake shoreline" row under a WaterSurface's fields (ADR 0657 §2), as drawn: the button, the bake's progress and
+// The "Bake shoreline" row under a WaterSurface's fields (ADR 0663 §2), as drawn: the button, the bake's progress and
 // its Cancel while it runs, and a status line (not baked, out of date, baked). No state of its own: the section
 // (`ShorelineBakeSection.tsx`) owns the bake and passes what to show.
 import type { WaterDepthMap } from "../../../engine/render/water/depthMap";

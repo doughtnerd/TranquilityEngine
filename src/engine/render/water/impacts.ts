@@ -1,5 +1,5 @@
 /**
- * The impact detector (ADR 0657 §3): finds where waves hit walls and hulls hard enough to throw spray. Pure: the
+ * The impact detector (ADR 0663 §3): finds where waves hit walls and hulls hard enough to throw spray. Pure: the
  * caller gives it the points to watch (a depth map's `impactPoints` near the camera, points around each hull's
  * waterline) and a sampler of the shoaled waves (`sampleSurface`'s height, velocity and wave height), and plays the
  * returned impacts as particle bursts and script events.

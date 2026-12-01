@@ -1,5 +1,5 @@
 /**
- * Splash and impact events and bursts (ADR 0657 §3). Renderer-neutral. The water's render feature finds a frame's
+ * Splash and impact events and bursts (ADR 0663 §3). Renderer-neutral. The water's render feature finds a frame's
  * entry splashes (`splashes.ts`) and impacts (`waterImpacts.ts`) while it draws (`updateWakes`); `deliverWaterEvents`,
  * run by the Water plugin's `water.Events` system in the next frame's late update, takes them, calls the scripts'
  * `onWaterSplash` / `onWaterImpact` through the World's message delivery (ADR 0303), and lays the frame's bursts, which

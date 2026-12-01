@@ -14,14 +14,14 @@
  * - fragment: ripple normals after `pbrBlockNormalFinal`, deep/shallow/foam colour at
  *   CUSTOM_FRAGMENT_UPDATE_ALPHA, roughness (rougher under foam) into `reflectivityBlock`.
  *
- * Wakes (ADR 0459, 0657): `wakes.ts` packs the World's `WaterWake`s once a frame, as a simulated
+ * Wakes (ADR 0459, 0663): `wakes.ts` packs the World's `WaterWake`s once a frame, as a simulated
  * height field around the view camera's focus on the water (sized by the active tier's water quality,
  * or the first surface's `interaction`) and as trails for the wakes beyond it; two float textures carry
  * them (`mycoWakeTrail`, `mycoWakeField`) and `WAKE_SHADER` reads them: the slope bends the normal after
  * the ripples, the foam joins the crest foam, its height lightens crests as the waves' own does, and the
  * vertex rises by the field's height.
  *
- * Shores (ADR 0657 §2): a surface's baked depth map (`depthMap.ts`, `surfaceDepthMap`) is uploaded as a two-channel
+ * Shores (ADR 0663 §2): a surface's baked depth map (`depthMap.ts`, `surfaceDepthMap`) is uploaded as a two-channel
  * half-float texture (`mycoDepthMap`: depth, shore distance; filtered, which both backends allow for half floats), with
  * `mycoShoreMap` mapping the rest position to its uv; without a map a 1×1 stand-in of deep water far from shore is bound,
  * so the path is the same. The vertex reads the depth at its rest position (a level-0 read, allowed in vertex shaders on
@@ -328,7 +328,7 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
     ubo.updateFloat4("mycoShoreMap", s.shoreMap[0], s.shoreMap[1], s.shoreMap[2], s.shoreMap[3]);
     ubo.updateFloat4("mycoShoreFoam", s.shoreFoam[0], s.shoreFoam[1], s.shoreFoam[2], s.shoreFoam[3]);
     if (s.depthMap) ubo.setTexture("mycoDepthMap", s.depthMap);
-    // Contact foam: the depth the camera drawing now drew before its render pass (ADR 0109) without the water (ADR 0657:
+    // Contact foam: the depth the camera drawing now drew before its render pass (ADR 0109) without the water (ADR 0663:
     // before an opaque surface is written back into it), else nothing behind.
     const camera = s.shoreFoam[1] > 0 ? scene.activeCamera : null;
     const depth = camera ? sceneDepthBehind(scene, camera as TargetCamera) : null;
@@ -353,7 +353,7 @@ interface WaterEntry {
   /** The size and vertex count the geometry was built for. */
   built: { size: number; resolution: number };
   probe: BaseTexture | null;
-  /** The depth map uploaded (ADR 0657 §2): the map object it came from, and its texture. */
+  /** The depth map uploaded (ADR 0663 §2): the map object it came from, and its texture. */
   shore: { map: WaterDepthMap | null; texture: RawTexture | null };
 }
 
@@ -430,7 +430,7 @@ export class BabylonWater {
   private wakeField: RawTexture | null = null;
   private wakeFieldResolution = 0;
   private wakeVersion = -1;
-  /** ADR 0657 §2: the depth map's 1×1 stand-in (deep water, far from shore) and the scene depth's (nothing behind). */
+  /** ADR 0663 §2: the depth map's 1×1 stand-in (deep water, far from shore) and the scene depth's (nothing behind). */
   private depthBlank: RawTexture | null = null;
   private sceneBlank: RawTexture | null = null;
   /** While a drawn surface has contact foam, every camera keeps a depth pass (ADR 0109); this releases it. */
@@ -478,10 +478,10 @@ export class BabylonWater {
   }
 
   /**
-   * The surface's shore uniforms and textures (ADR 0657 §2): its depth map, uploaded when the map object changes (else
+   * The surface's shore uniforms and textures (ADR 0663 §2): its depth map, uploaded when the map object changes (else
    * the stand-in), its shore foam, contact foam (on when the tier's water quality for its `interaction` has it and its
    * `contactFoam` is above 0; the water is then kept out of the scene depth it reads, and written back into it after
-   * the depth pass when opaque, ADR 0657) and the opacity fade (transparent surfaces only). Returns whether it draws
+   * the depth pass when opaque, ADR 0663) and the opacity fade (transparent surfaces only). Returns whether it draws
    * contact foam.
    */
   private applyShore(w: WaterSurface, entry: WaterEntry): boolean {
@@ -524,7 +524,7 @@ export class BabylonWater {
 
   /** Ask for the scene depth while any drawn surface has contact foam, and let it go when none does. */
   private keepSceneDepth(on: boolean): void {
-    // Contact foam reads only the depth behind the water: alone, it doesn't need the water written back (ADR 0657).
+    // Contact foam reads only the depth behind the water: alone, it doesn't need the water written back (ADR 0663).
     if (on && !this.releaseDepth) this.releaseDepth = requestSceneDepth(this.scene, this, { behindOnly: true });
     else if (!on && this.releaseDepth) {
       this.releaseDepth();
@@ -533,7 +533,7 @@ export class BabylonWater {
   }
 
   /**
-   * The World's wakes for this frame (ADR 0459, 0657), at the limits the first surface's `interaction` and `farWakes`
+   * The World's wakes for this frame (ADR 0459, 0663), at the limits the first surface's `interaction` and `farWakes`
    * give on the active tier (every surface draws them that way), uploaded to the wake textures when they changed.
    */
   private syncWakes(world: World, surface: WaterSurface, camera: TargetCamera | null): WakeFrame {

@@ -254,7 +254,7 @@ describe("the water WGSL", () => {
     expect(f).toContain("mycoFoam = max(max(amounts.y, wake.z), white.x);");
   });
 
-  it("sums the waves with GERSTNER_SHADER itself, shoaled over the depth under the vertex (ADR 0657)", () => {
+  it("sums the waves with GERSTNER_SHADER itself, shoaled over the depth under the vertex (ADR 0663)", () => {
     expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain(GERSTNER_SHADER.text("wgsl", { declarations: "omit" }));
     expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain(GERSTNER_SHOAL_SHADER.text("wgsl", { declarations: "omit" }));
     expect(waterText.vertex).toContain("mycoGerstnerShoaled(px, pz, i32(uniforms.mycoWaterA.x + 0.5), depth)");
@@ -264,7 +264,7 @@ describe("the water WGSL", () => {
     expect(waterText.vertex).toContain("vertexOutputs.vMycoX = vec4f(normalize((finalWorld * vec4f(1.0, 0.0, 0.0, 0.0)).xyz), mycoBreak);");
   });
 
-  it("adds the white water (ADR 0657): SHORE_SHADER with its textures, the scene depth at the pixel, the foam's max, the shallow fade", () => {
+  it("adds the white water (ADR 0663): SHORE_SHADER with its textures, the scene depth at the pixel, the foam's max, the shallow fade", () => {
     for (const code of [vertex.CUSTOM_VERTEX_DEFINITIONS, fragment.CUSTOM_FRAGMENT_DEFINITIONS]) {
       expect(code).toContain(SHORE_SHADER.text("wgsl", { declarations: "omit" }));
       expect(code).toContain("var mycoDepthMap: texture_2d<f32>;");
@@ -373,7 +373,7 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
     return out;
   }
 
-  it("binds the World's wakes (ADR 0459, 0657): the field sized by the tier's water quality or the surface's interaction, trails beyond it, nothing off", () => {
+  it("binds the World's wakes (ADR 0459, 0663): the field sized by the tier's water quality or the surface's interaction, trails beyond it, nothing off", () => {
     const sea = GameObject.create("sea").addBehavior(WaterSurface);
     const boat = GameObject.create("boat");
     boat.addComponent(WaterWake, { fullSpeed: 6 });
@@ -485,7 +485,7 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
     }
   });
 
-  describe("shores (ADR 0657 §2)", () => {
+  describe("shores (ADR 0663 §2)", () => {
     /** A beach: ground rising along +x from 6 m deep at x = -20 to 2 m above rest level at x = 20, over a 40 m map. */
     const beach = (resolution: number): WaterDepthMap => buildWaterDepthMap({ size: 40, resolution, groundAt: (x) => -6 + (x + 20) * 0.2, hash: `beach${resolution}` });
     /** A texture as the GPU filters it: bilinear between texel centres, clamped at the edges (`mycoDepthMap`). */
@@ -615,7 +615,7 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
         water.sync(world(), [w]);
         expect(request).toHaveBeenCalledTimes(1);
         expect(request.mock.calls[0][0]).toBe(scene);
-        // It reads only the depth behind the water: on its own it doesn't have the water written back (ADR 0657).
+        // It reads only the depth behind the water: on its own it doesn't have the water written back (ADR 0663).
         expect(request.mock.calls[0][2]).toEqual({ behindOnly: true });
         // Opaque: out of the depth pass, written back after it for every other reader.
         expect(keepOut).toHaveBeenLastCalledWith(waterMeshes()[0], true, true);
@@ -668,7 +668,7 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
       }
     });
 
-    // ADR 0657: every other reader of the scene depth sees opaque water again; transparent water stays out of it.
+    // ADR 0663: every other reader of the scene depth sees opaque water again; transparent water stays out of it.
     it("has opaque water written back into the scene depth, not transparent water, and reads the depth behind itself", () => {
       const keepOut = vi.spyOn(frameGraph, "keepOutOfSceneDepth");
       const behind = vi.spyOn(frameGraph, "sceneDepthBehind");

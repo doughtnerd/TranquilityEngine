@@ -185,7 +185,7 @@ export interface EditorViewport {
   /** Editor (ADR 0110): a reflection probe's current capture as a prefiltered `.env` file. Rejects until ready. */
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer>;
   /**
-   * Editor (ADR 0657 §2, the shoreline bake): cast `grid`'s rows straight down against the meshes drawn now for
+   * Editor (ADR 0663 §2, the shoreline bake): cast `grid`'s rows straight down against the meshes drawn now for
    * `components` (others, sprites, gizmos and icons are never hit). Null until the renderer's editor tools have loaded,
    * and headless.
    */

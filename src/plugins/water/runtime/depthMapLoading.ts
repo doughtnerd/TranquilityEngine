@@ -1,5 +1,5 @@
 /**
- * Loading the baked shore maps (ADR 0657 §2): each `WaterSurface` whose `depthMap` names a `.waterdepth` file gets the
+ * Loading the baked shore maps (ADR 0663 §2): each `WaterSurface` whose `depthMap` names a `.waterdepth` file gets the
  * decoded map (`setSurfaceDepthMap`), so its waves shoal on the CPU (`sampleSurface`, buoyancy) as the shader shoals
  * them. On every World that has a surface: clients, the dedicated server and headless Worlds (buoyancy samples the
  * shoaled waves there too), and the editor's World (its scene view shows the surf).

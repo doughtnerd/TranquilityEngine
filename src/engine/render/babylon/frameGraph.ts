@@ -7,7 +7,7 @@
  *   its projection has the rectangle's aspect ratio.
  * - Its effects follow (ADR 0051, filtered by the quality tier): ambient occlusion and depth of
  *   field (fed by a geometry pass of view depth and normals), bloom, chromatic aberration.
- * - ADR 0657: opaque meshes kept out of the geometry pass so they can read the depth behind themselves (water's
+ * - ADR 0663: opaque meshes kept out of the geometry pass so they can read the depth behind themselves (water's
  *   contact foam) are written back into it right after it: the pass's view depth is first copied (the depth behind
  *   them, `sceneDepthBehind`), then they are drawn alone into its view depth and normals, depth-tested against its
  *   depth buffer. Everything that reads the scene depth afterwards (the render pass's decals and soft particles,
@@ -305,7 +305,7 @@ class FrameGraphLights2DTask extends FrameGraphTask {
 }
 
 /**
- * ADR 0657: draws the meshes written back into the scene depth (`keepOutOfSceneDepth` with `writeBack`) into an earlier
+ * ADR 0663: draws the meshes written back into the scene depth (`keepOutOfSceneDepth` with `writeBack`) into an earlier
  * geometry pass's own textures (view depth, normals), without clearing them, depth-tested against its depth buffer: so
  * where such a mesh is nearer than what the pass drew, the scene depth holds the mesh. Only those meshes are drawn.
  */
@@ -360,7 +360,7 @@ interface ViewTasks {
   /** The camera's 2D light textures (ADR 0399), or null without the pass. */
   lights2D: ViewLights2D | null;
   geometry: FrameGraphGeometryRendererTask | null;
-  /** ADR 0657: the copy of the geometry pass's view depth made before meshes are written back into it, or null without. */
+  /** ADR 0663: the copy of the geometry pass's view depth made before meshes are written back into it, or null without. */
   behind: FrameGraphCopyToTextureTask | null;
   ao: FrameGraphSSAO2RenderingPipelineTask | null;
   dof: FrameGraphDepthOfFieldTask | null;
@@ -373,7 +373,7 @@ interface ViewTasks {
   finishValues: Record<string, [number, number, number, number]>;
   /** The camera's scene depth once built (ADR 0109), wrapped on first request. */
   depth: SceneDepth | null;
-  /** The depth behind written-back meshes once built (ADR 0657), wrapped on first request. */
+  /** The depth behind written-back meshes once built (ADR 0663), wrapped on first request. */
   depthBehind: SceneDepth | null;
   /** The camera's colour lookup table this frame (ADR 0111). */
   lutPath: string | null;
@@ -398,7 +398,7 @@ export function requestSceneDepth(scene: Scene, consumer: object, options?: Scen
   return frames.get(scene)?.requestSceneDepth(consumer, options) ?? (() => {});
 }
 
-/** How a consumer reads the scene depth (ADR 0657). */
+/** How a consumer reads the scene depth (ADR 0663). */
 export interface SceneDepthRequest {
   /**
    * It reads only `sceneDepthBehind` (water's contact foam). It needs no mesh written back into the scene depth, so
@@ -407,7 +407,7 @@ export interface SceneDepthRequest {
   behindOnly?: boolean;
 }
 
-/** Meshes the scene depth leaves out though their materials write depth (ADR 0657). */
+/** Meshes the scene depth leaves out though their materials write depth (ADR 0663). */
 const outOfSceneDepth = new WeakSet<AbstractMesh>();
 /** Of those, the ones written back into it after the depth pass (opaque ones), per scene; a mesh leaves when disposed. */
 const writeBackMeshes = new WeakMap<Scene, Set<AbstractMesh>>();
@@ -416,7 +416,7 @@ function writtenBack(mesh: AbstractMesh): boolean {
   return !!writeBackMeshes.get(mesh.getScene())?.has(mesh);
 }
 
-/** Whether `scene` has an enabled mesh to write back into the scene depth (ADR 0657). */
+/** Whether `scene` has an enabled mesh to write back into the scene depth (ADR 0663). */
 function hasWriteBacks(scene: Scene): boolean {
   const set = writeBackMeshes.get(scene);
   if (set) for (const m of set) if (m.isEnabled()) return true;
@@ -424,7 +424,7 @@ function hasWriteBacks(scene: Scene): boolean {
 }
 
 /**
- * @internal ADR 0657: keep `mesh` out of the scene depth (`out` true) or put it back. For a surface that reads the
+ * @internal ADR 0663: keep `mesh` out of the scene depth (`out` true) or put it back. For a surface that reads the
  * depth behind itself while it draws (water's contact foam): in the depth it would only find itself. Materials that
  * don't write depth are left out already.
  *
@@ -459,7 +459,7 @@ export function sceneDepth(scene: Scene, camera: TargetCamera): SceneDepth | nul
 }
 
 /**
- * @internal ADR 0657: for a mesh kept out of the scene depth (`keepOutOfSceneDepth`) that reads what is behind itself:
+ * @internal ADR 0663: for a mesh kept out of the scene depth (`keepOutOfSceneDepth`) that reads what is behind itself:
  * the depth `camera` drew this frame before meshes were written back into it, the same as `sceneDepth` while nothing
  * is written back. Fetch it each frame, as `sceneDepth`.
  */
@@ -518,7 +518,7 @@ export class BabylonFrame {
   private readonly casterMeshes: AbstractMesh[] = [];
   /**
    * What asked for the scene depth (ADR 0109), and whether it reads only the depth behind written-back meshes (ADR
-   * 0657); while any is left, every camera gets a depth pass.
+   * 0663); while any is left, every camera gets a depth pass.
    */
   private readonly depthConsumers = new Map<object, boolean>();
   /** Colour lookup tables for the finish pass (ADR 0111). */
@@ -565,7 +565,7 @@ export class BabylonFrame {
     return t.depth;
   }
 
-  /** @internal ADR 0657: a camera's depth behind written-back meshes this frame (see `sceneDepthBehind`), or null. */
+  /** @internal ADR 0663: a camera's depth behind written-back meshes this frame (see `sceneDepthBehind`), or null. */
   sceneDepthBehind(camera: TargetCamera): SceneDepth | null {
     if (!this.graph || this.building) return null;
     const t = this.views.find((v) => v.render.camera === camera);
@@ -618,7 +618,7 @@ export class BabylonFrame {
     const layout = lights2D?.layout() ?? null;
     this.lights2D = lights2D;
     const plans = views.map((v) => planCameraPasses(v.effects, depth, layout));
-    // ADR 0657: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
+    // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
     const writeBack = hasWriteBacks(this.scene);
@@ -824,7 +824,7 @@ export class BabylonFrame {
         { type: Constants.PREPASS_DEPTH_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_R },
       ];
       if (plan.geometry.normals) geometry.textureDescriptions.push({ type: Constants.PREPASS_NORMAL_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
-      // ADR 0657: meshes kept out of the scene depth are skipped as Babylon skips materials that don't write depth
+      // ADR 0663: meshes kept out of the scene depth are skipped as Babylon skips materials that don't write depth
       // (ready while pre-warming, so they don't hold the pass back).
       const renderer = geometry.objectRenderer;
       const ready = renderer.customIsReadyFunction;
@@ -832,7 +832,7 @@ export class BabylonFrame {
       graph.addTask(geometry);
     }
 
-    // ADR 0657: opaque meshes kept out of the geometry pass are written back into it before anything reads it, once its
+    // ADR 0663: opaque meshes kept out of the geometry pass are written back into it before anything reads it, once its
     // view depth is copied for them (they read what is behind them while the render pass draws them).
     let behind: FrameGraphCopyToTextureTask | null = null;
     if (writeBack && geometry) {
@@ -867,7 +867,7 @@ export class BabylonFrame {
     // once a frame, for the first camera; first in line, this makes it cluster again for this one.
     const render = new FrameGraphSceneRendererTask(`render${i}`, graph, this.scene, { enableClusteredLights: true });
     // The scene depth is sampled while the camera draws (soft particles, decals; ADR 0109), and the depth behind
-    // written-back meshes by those meshes (ADR 0657).
+    // written-back meshes by those meshes (ADR 0663).
     if (geometry) render.reads.push(geometry.geometryViewDepthTexture);
     if (behind) render.reads.push(behind.outputTexture);
     render.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(this.scene), undefined, true);

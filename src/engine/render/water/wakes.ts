@@ -1,12 +1,12 @@
 /**
- * The wakes of a World (ADR 0459, 0657): each `WaterWake`'s measured speed and trail, the simulated height
+ * The wakes of a World (ADR 0459, 0663): each `WaterWake`'s measured speed and trail, the simulated height
  * field around the camera's focus, and the texels the water's renderer uploads for its shader. The field
  * draws wakes near the camera; trails draw the wakes that reach beyond it (the far LOD). Renderer-neutral:
  * the water's render feature calls `updateWakes` once a frame with the water quality's limits and the
  * point the camera looks at, and binds what it returns. Only Worlds that draw water ever call it, so
  * servers keep no wake state.
  *
- * ADR 0657: it also turns on the World's disturbances (so bodies in the water push footprints only where water is
+ * ADR 0663: it also turns on the World's disturbances (so bodies in the water push footprints only where water is
  * drawn), stamps the frame's footprints nearest the focus into the field, holds the field still inside the first
  * surface's baked solid ground (`depthMapSolidMask`), and finds the frame's entry splashes (`splashes.ts`) and the waves
  * hitting walls and hulls (`waterImpacts.ts`).
@@ -105,7 +105,7 @@ const num = (v: number, d: number) => (Number.isFinite(v) ? v : d);
  * (interaction off) packs neither and calms the field. Called more than once in a frame (several views
  * of one World), it steps once and returns the same frame.
  *
- * It takes the frame's water footprints (ADR 0657) every call: with `limits` it turns the World's disturbances on,
+ * It takes the frame's water footprints (ADR 0663) every call: with `limits` it turns the World's disturbances on,
  * finds the frame's entry splashes in all of them (`takeWaterSplashes`), and stamps those of the `limits.disturbers`
  * bodies nearest `focus` into the field; with `limits` null they are dropped. With `limits` it also finds the frame's
  * wall and hull impacts around `focus` (`takeWaterImpacts`).

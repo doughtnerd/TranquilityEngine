@@ -22,11 +22,11 @@ export const waterRuntimePlugin: RuntimePlugin = {
   manifest: waterManifest,
   activate(context) {
     context.registerComponents([WaterSurface, WaterWake, WaterDisturber]);
-    // Baked shore maps (ADR 0657 §2), loaded in every World with a surface, servers included (buoyancy shoals).
+    // Baked shore maps (ADR 0663 §2), loaded in every World with a surface, servers included (buoyancy shoals).
     context.registerWorldService(WATER_DEPTH_MAPS_SERVICE);
-    // Moving colliders disturb the water when Physics is on (ADR 0657, 0374); WaterDisturber nodes always do.
+    // Moving colliders disturb the water when Physics is on (ADR 0663, 0374); WaterDisturber nodes always do.
     setWaterPhysics(context.plugins.isActive("myco.physics"));
-    // Splashes and impacts reach scripts in late update, on the frame their bursts play (ADR 0657 §3).
+    // Splashes and impacts reach scripts in late update, on the frame their bursts play (ADR 0663 §3).
     context.registerEngineSystems([WATER_DEPTH_MAPS_SYSTEM, WATER_DISTURBERS_SYSTEM, WATER_EVENTS_SYSTEM]);
     context.registerRenderFeature({ spec: WATER_SPEC, load: () => import("./waterFeature").then((m) => m.createWaterFeature) });
   },

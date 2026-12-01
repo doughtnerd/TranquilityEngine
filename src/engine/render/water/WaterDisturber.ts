@@ -1,5 +1,5 @@
 /**
- * Tunes how a node disturbs the water (ADR 0657 §1). Without one, things disturb the water anyway: `Buoyancy` bodies
+ * Tunes how a node disturbs the water (ADR 0663 §1). Without one, things disturb the water anyway: `Buoyancy` bodies
  * press a disc per sample point and moving colliders (dynamic or kinematic `RigidBody`, `CharacterController`) press
  * their slice at the water line. A `WaterDisturber` scales or overrides that, or makes a node without a collider
  * disturb the water. Engine-native and renderer-neutral; visual only (nothing on a server, nothing networked).

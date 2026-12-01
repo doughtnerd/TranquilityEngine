@@ -1,5 +1,5 @@
 /**
- * How much water interaction a World gets (ADR 0657 §4): a surface's `interaction` setting, read against the active
+ * How much water interaction a World gets (ADR 0663 §4): a surface's `interaction` setting, read against the active
  * graphics tier's `water` quality. Plain data, no World or renderer: the water's render feature asks it once a frame.
  */
 import { WATER_QUALITIES, WATER_QUALITY, type WaterQuality, type WaterQualityLimits } from "../../core/graphics";

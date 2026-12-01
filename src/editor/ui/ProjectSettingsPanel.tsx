@@ -761,7 +761,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
               <span class="tier-label">2D lights</span>
               {choice(i, "lights2D", "2D lights", LIGHTS_2D_QUALITIES)}
             </label>
-            <label title="Water interaction: the wake field's size, the bodies that ripple it, contact foam and wall spray points (ADR 0657)">
+            <label title="Water interaction: the wake field's size, the bodies that ripple it, contact foam and wall spray points (ADR 0663)">
               <span class="tier-label">Water</span>
               {choice(i, "water", "water", WATER_QUALITIES)}
             </label>

@@ -1,4 +1,4 @@
-// ADR 0657: the per-World buffer of water footprints.
+// ADR 0663: the per-World buffer of water footprints.
 import { describe, expect, it } from "vitest";
 import { World } from "../../core/World";
 import { enableWaterDisturbances, pushWaterFootprint, takeWaterFootprints, waterDisturbancesEnabled, type WaterFootprint } from "./disturbances";
@@ -7,7 +7,7 @@ function footprint(key: object, x: number): WaterFootprint {
   return { key, x, z: 0, hx: 1, hz: 0, halfLength: 1, halfWidth: 1, depth: 0.5, profile: "round", vx: 0, vy: 0, vz: 0, strength: 1, foam: 0.5 };
 }
 
-describe("water disturbances (ADR 0657)", () => {
+describe("water disturbances (ADR 0663)", () => {
   it("drops pushes until the water turns the buffer on", () => {
     const world = new World();
     const key = {};

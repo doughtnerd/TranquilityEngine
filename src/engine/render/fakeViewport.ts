@@ -147,7 +147,7 @@ export class FakeViewportAdapter implements ViewportAdapter {
     return this.bakeResult instanceof Error ? Promise.reject(this.bakeResult) : Promise.resolve(this.bakeResult);
   }
 
-  /** What each Component "draws" for `castRaysDown`, as world-space triangles (the shoreline bake, ADR 0657 §2). */
+  /** What each Component "draws" for `castRaysDown`, as world-space triangles (the shoreline bake, ADR 0663 §2). */
   readonly triangles = new Map<Component, WorldTriangles>();
   /** The Components each `castRaysDown` call was asked about, in order. */
   readonly rayCasts: ReadonlySet<Component>[] = [];

@@ -1,4 +1,4 @@
-// Who disturbs the water without setup (ADR 0657 §1): moving colliders whose bounds cross the water line press their
+// Who disturbs the water without setup (ADR 0663 §1): moving colliders whose bounds cross the water line press their
 // slice into the wake field, and nodes with a `WaterDisturber` but no collider press a round footprint. `Buoyancy`
 // bodies push their own (the Physics plugin's `engine.BuoyancyWater`), so colliders on them are skipped here.
 //

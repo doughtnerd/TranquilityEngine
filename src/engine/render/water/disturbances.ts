@@ -1,5 +1,5 @@
 /**
- * Water disturbances (ADR 0657, part 1): a per-World buffer of the frame's submerged footprints, which the
+ * Water disturbances (ADR 0663, part 1): a per-World buffer of the frame's submerged footprints, which the
  * wake field rasterises into an occupancy and moves the water by its change. Anything can push: buoyant
  * bodies, moving colliders, `WaterDisturber` nodes. Renderer-neutral and visual only: the buffer exists
  * only once the water's render feature calls `enableWaterDisturbances`, so on a server (or a World that

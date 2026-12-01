@@ -1,14 +1,14 @@
-# 0658. Water surfaces draw through a "water" shader-graph target, with a shipped Ocean graph as the default
+# 0664. Water surfaces draw through a "water" shader-graph target, with a shipped Ocean graph as the default
 
 - **Status:** Proposed
 - **Date:** 2026-12-01
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0047, 0048, 0049, 0050, 0072, 0222, 0225, 0250, 0459, 0657
+- **Related:** 0047, 0048, 0049, 0050, 0072, 0222, 0225, 0250, 0459, 0663
 
 ## Context
 
-Water (ADR 0072, 0459, 0657) draws through one hand-written shader: KSL functions (`render/water/gerstner.ts`,
+Water (ADR 0072, 0459, 0663) draws through one hand-written shader: KSL functions (`render/water/gerstner.ts`,
 `ripples.ts`, `wakeShader.ts`, `shoreShader.ts`) injected into Babylon's PBR material by the water plugin
 (`render/babylon/water.ts`). Its look is set by `WaterSurface` fields (colours, foam amount, normal detail,
 roughness, opacity, reflectivity). A game can't restyle it as toon water, lava, a swamp or a magic pool, or add its
@@ -25,8 +25,8 @@ Two things make water different:
   trail textures, the baked depth map, the opaque scene depth, and the tier's limits. They're bound per frame by the
   water feature.
 
-0657 wrote its shader parts as standalone KSL functions with their own tests, so they can become nodes almost
-unchanged. The owner asked for this record once 0657 was built (2026-12-01).
+0663 wrote its shader parts as standalone KSL functions with their own tests, so they can become nodes almost
+unchanged. The owner asked for this record once 0663 was built (2026-12-01).
 
 ## Decision
 
@@ -44,7 +44,7 @@ foam colour and raises roughness, as today, unless the graph handles colour itse
   one).
 - **Water Wake:** the wake's slope, height and foam (field near the camera, trail beyond, crossfaded).
 - **Water Ripples:** the detail-ripple slope at a scale and speed.
-- **White Water:** surf, swash, shore and contact foam as 0657 defines them, with inputs for the shore width and
+- **White Water:** surf, swash, shore and contact foam as 0663 defines them, with inputs for the shore width and
   contact width.
 - **Scene Depth Gap:** metres between the water and the opaque scene behind it (contact foam, soft edges). It reads
   the depth behind the water (`sceneDepthBehind`).
@@ -111,7 +111,7 @@ Create > Shader Graph > Water starts from a copy of Ocean.
 
 - **Vertex detail beyond the waves**, such as bobbing debris rings. It could come as a displacement that buoyancy
   also samples, but that's a later record.
-- **2D water** (a sprite-target water) is out of scope, as in 0657.
+- **2D water** (a sprite-target water) is out of scope, as in 0663.
 - **Could particles** (spray, splashes) read the same water nodes, to tint spray by water colour?
 
 ## References

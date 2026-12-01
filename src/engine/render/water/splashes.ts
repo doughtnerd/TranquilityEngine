@@ -1,5 +1,5 @@
 /**
- * Entry splashes (ADR 0657 §3): which bodies went into the water this frame fast enough to throw a splash. Read from
+ * Entry splashes (ADR 0663 §3): which bodies went into the water this frame fast enough to throw a splash. Read from
  * the frame's footprints (`disturbances.ts`), which only Worlds that draw water collect, so servers detect nothing.
  * Renderer-neutral: `wakes.ts` feeds each frame's footprints in; whoever plays the bursts and calls the scripts' hook
  * takes the frame's splashes with `takeWaterSplashes`.

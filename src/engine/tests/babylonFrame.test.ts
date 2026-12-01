@@ -84,7 +84,7 @@ describe("the geometry pass's depth (ADR 0075)", () => {
     }
   });
 
-  // ADR 0657: water reading the depth behind it for contact foam would find only itself there.
+  // ADR 0663: water reading the depth behind it for contact foam would find only itself there.
   it("leaves out meshes kept out of the scene depth, before the render pass, and takes them back", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
     const { Scene } = await import("@babylonjs/core/scene.js");
@@ -125,7 +125,7 @@ describe("the geometry pass's depth (ADR 0075)", () => {
     }
   });
 
-  // ADR 0657: opaque water kept out for its contact foam made ambient occlusion, depth of field, decals and soft
+  // ADR 0663: opaque water kept out for its contact foam made ambient occlusion, depth of field, decals and soft
   // particles see the sea floor through it. It is drawn back into the scene depth before any of them reads it.
   it("writes opaque kept-out meshes back into the scene depth after the depth pass, before the render pass and the effects", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");

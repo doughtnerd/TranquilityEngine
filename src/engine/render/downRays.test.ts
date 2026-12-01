@@ -1,4 +1,4 @@
-// Rays cast straight down over a grid (ADR 0657 §2): heights of the nearest surface below each ray's start, and whether
+// Rays cast straight down over a grid (ADR 0663 §2): heights of the nearest surface below each ray's start, and whether
 // the start is inside a mesh, told by the facing of the surfaces around it.
 import { describe, expect, it } from "vitest";
 import { castDownRays, type DownRayGrid, type WorldTriangles } from "./downRays";
@@ -37,7 +37,7 @@ const xOf = (i: number) => -9.5 + i;
 const at = (i: number, j: number) => j * 20 + i;
 const ground = slope(10, (x) => 0.5 * x - 2);
 
-describe("castDownRays (ADR 0657 §2)", () => {
+describe("castDownRays (ADR 0663 §2)", () => {
   it("finds a sloped ground's height under every ray, outside any mesh", () => {
     const hits = castDownRays(GRID, [ground]);
     for (let j = 0; j < 20; j++) {

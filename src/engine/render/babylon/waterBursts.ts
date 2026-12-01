@@ -1,4 +1,4 @@
-// Internal (ADR 0657 §3, 0153, 0057): plays the water's one-shot particle bursts, entry splashes and impact spray, on
+// Internal (ADR 0663 §3, 0153, 0057): plays the water's one-shot particle bursts, entry splashes and impact spray, on
 // the Babylon backend. Each frame it takes the World's bursts (`takeWaterBursts`, laid in late update by the Water
 // plugin's `water.Events`) and plays each through an effect player (`effectPlayer.ts`, the one thing that builds a
 // particle effect) at the burst's point:

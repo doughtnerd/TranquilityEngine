@@ -15,7 +15,7 @@ declare module "../RenderSurface" {
 }
 
 /**
- * @internal Water surfaces over `BabylonWater`, and their splash and impact bursts (ADR 0657 §3, `WaterBursts`) when
+ * @internal Water surfaces over `BabylonWater`, and their splash and impact bursts (ADR 0663 §3, `WaterBursts`) when
  * given a host to play particles with.
  */
 export class WaterFeature implements BabylonFeature {

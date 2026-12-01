@@ -1,4 +1,4 @@
-// ADR 0657 §3: impact spray and the scripts' water events. Impacts are found by `updateWakes` (what the water's
+// ADR 0663 §3: impact spray and the scripts' water events. Impacts are found by `updateWakes` (what the water's
 // renderer calls each frame, with the tier's limits and the camera's focus) and read with `takeWaterImpacts`; the Water
 // plugin's `water.Events` system delivers them, and the frame's entry splashes, to `onWaterImpact` / `onWaterSplash` in
 // the next late update and lays the bursts the renderer plays (`takeWaterBursts`). A headless World draws no water, so
@@ -57,7 +57,7 @@ function run(engine: Engine, world: World, frames: number, limits: WaterQualityL
 
 const flat = (frames: WaterImpactHit[][]) => frames.flat();
 
-describe("wall impacts (ADR 0657 §3)", () => {
+describe("wall impacts (ADR 0663 §3)", () => {
   it("fire along a baked map's walls under storm waves, facing out of the wall, and never in calm water", async () => {
     const storm = await headless(1.5);
     setSurfaceDepthMap(storm.surface, wallMap());
@@ -113,7 +113,7 @@ describe("wall impacts (ADR 0657 §3)", () => {
   });
 });
 
-describe("hull impacts (ADR 0657 §3)", () => {
+describe("hull impacts (ADR 0663 §3)", () => {
   /** A boat with a WaterWake at (x, 0, z), its +Z the bow. */
   function boat(name: string, x: number, z: number): GameObject {
     const node = GameObject.create(name);
@@ -177,7 +177,7 @@ describe("hull impacts (ADR 0657 §3)", () => {
   });
 });
 
-describe("onWaterImpact and onWaterSplash (ADR 0657 §3)", () => {
+describe("onWaterImpact and onWaterSplash (ADR 0663 §3)", () => {
   class Listener extends GameBehavior {
     log: string[] = [];
     impacts: { kind: string; position: number[]; normal: number[]; strength: number; waveHeight: number; size: number; surface: unknown }[] = [];

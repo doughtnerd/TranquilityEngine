@@ -1,4 +1,4 @@
-// The Babylon backend's shoreline-bake rays (ADR 0657 §2), on the NullEngine: only the asked Components' "meshes"
+// The Babylon backend's shoreline-bake rays (ADR 0663 §2), on the NullEngine: only the asked Components' "meshes"
 // drawings are hit, through their world matrices (instances and mirrored nodes included), and a ray starting inside a
 // box is told apart.
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
@@ -17,7 +17,7 @@ import { PICK_ORDER } from "./feature";
 const ROW: DownRayGrid = { originX: -4.5, originZ: 0, iStep: [1, 0], jStep: [0, 1], columns: 10, rowStart: 0, rowEnd: 1, top: 5, bottom: -20 };
 const component = (name: string) => ({ name }) as unknown as Component;
 
-describe("castRaysDownOnDrawn (ADR 0657 §2)", () => {
+describe("castRaysDownOnDrawn (ADR 0663 §2)", () => {
   let engine: NullEngine;
   let scene: Scene;
   beforeEach(() => {

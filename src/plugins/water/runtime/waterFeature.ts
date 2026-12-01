@@ -1,5 +1,5 @@
 // The Water plugin's render feature (ADR 0140): `WaterFeature` (which draws with `BabylonWater`) built
-// from the renderer's scene and probe lookup, with what its splash and impact bursts play through (ADR 0657 §3: the
+// from the renderer's scene and probe lookup, with what its splash and impact bursts play through (ADR 0663 §3: the
 // material library's textures and materials, the tier's particle budget). Loaded the first time a World has water
 // (ADR 0083).
 import { PARTICLE_SCALE } from "../../../engine/core/graphics";

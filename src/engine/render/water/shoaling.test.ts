@@ -1,4 +1,4 @@
-// Shoaling and the water's velocity (ADR 0657 §2, §3): the depth-aware wave sum on the CPU and in KSL (its JavaScript
+// Shoaling and the water's velocity (ADR 0663 §2, §3): the depth-aware wave sum on the CPU and in KSL (its JavaScript
 // build, ADR 0250), and `sampleSurface` floating on it when a surface has a depth map.
 import { afterEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameObject, Quaternion, SceneManager, WaterSurface, type WaterWave } from "../../../myco";
@@ -30,7 +30,7 @@ function shader(p: PackedWaves) {
   };
 }
 
-describe("shoaling (ADR 0657)", () => {
+describe("shoaling (ADR 0663)", () => {
   it("leaves deep water exactly as the plain sum, on the CPU and in the shader", () => {
     const r = rng(1);
     for (let set = 0; set < 10; set++) {
@@ -119,7 +119,7 @@ describe("shoaling (ADR 0657)", () => {
   });
 });
 
-describe("the water's velocity (ADR 0657)", () => {
+describe("the water's velocity (ADR 0663)", () => {
   it("is the time derivative of the displacement, in deep and shallow water", () => {
     const r = rng(4);
     const waves = randomWaves(r, 5);
@@ -145,7 +145,7 @@ describe("the water's velocity (ADR 0657)", () => {
   });
 });
 
-describe("sampleSurface with a depth map (ADR 0657)", () => {
+describe("sampleSurface with a depth map (ADR 0663)", () => {
   afterEach(() => Assets.clearSources());
 
   it("floats on the shoaled waves near shore, unchanged in deep water, and reports velocity and breaking", async () => {

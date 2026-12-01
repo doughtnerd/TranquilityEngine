@@ -78,13 +78,13 @@ export const LIGHTS_2D_QUALITY: Record<Lights2DQuality, Lights2DLimits> = {
 };
 
 /**
- * Water interaction quality (ADR 0657 §4): how large and fine the wake field around the camera is, how many moving
+ * Water interaction quality (ADR 0663 §4): how large and fine the wake field around the camera is, how many moving
  * bodies press into it, whether contact foam reads the scene depth, how many wall impact points are checked, and how
  * many wakes beyond the field are drawn as trails (ADR 0459).
  */
 export type WaterQuality = "low" | "medium" | "high";
 export const WATER_QUALITIES: readonly WaterQuality[] = ["low", "medium", "high"];
-/** What each water quality allows (ADR 0657's table). */
+/** What each water quality allows (ADR 0663's table). */
 export interface WaterQualityLimits {
   /** The wake field's cells per side. */
   fieldResolution: number;
@@ -145,7 +145,7 @@ export interface QualityTier {
   particles: ParticleQuality;
   /** 2D lighting quality (ADR 0399): light texture scale, shadowed lights, soft shadows, normal maps, layer batches (`LIGHTS_2D_QUALITY`). */
   lights2D: Lights2DQuality;
-  /** Water interaction quality (ADR 0657 §4): the wake field's size, disturbers, contact foam and wall impact points (`WATER_QUALITY`). */
+  /** Water interaction quality (ADR 0663 §4): the wake field's size, disturbers, contact foam and wall impact points (`WATER_QUALITY`). */
   water: WaterQuality;
   /**
    * Multiplies every `LODGroup`'s screen-relative height before its level is chosen (ADR 0542 §5; 0.1–5): above 1 keeps
@@ -311,7 +311,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       // A tier written before 2D lighting existed follows its shader level (the same low/medium/high scale) rather than High's value.
       if (t.lights2D === undefined) tier.lights2D = tier.shaderLevel;
       else choice("lights2D", LIGHTS_2D_QUALITIES);
-      // A tier written before water quality existed (ADR 0657) follows its shader level too: the default tiers map
+      // A tier written before water quality existed (ADR 0663) follows its shader level too: the default tiers map
       // low, medium and high (and Ultra, at shader level high) the same way.
       if (t.water === undefined) tier.water = tier.shaderLevel;
       else choice("water", WATER_QUALITIES);

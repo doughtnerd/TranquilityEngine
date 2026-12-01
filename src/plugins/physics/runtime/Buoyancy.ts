@@ -4,7 +4,7 @@
  * mode places the node on the waves directly. Runs in a fixed-step system after scripts and before
  * the 3D physics push, and needs no renderer, so servers float objects the same as clients.
  *
- * Its sample points also disturb the water where it is drawn (ADR 0657 §1): once a frame, after physics, each point
+ * Its sample points also disturb the water where it is drawn (ADR 0663 §1): once a frame, after physics, each point
  * under water pushes a round footprint into the wake field, so floating things ripple as they bob and splash as they
  * fall in. That's visual only and does nothing on a server (`waterDisturbancesEnabled`); it never changes the forces.
  */
@@ -47,7 +47,7 @@ export class Buoyancy extends Component {
   /** Kinematic: how quickly the node follows the waves, per second (0 snaps to them). */
   @field(Number) follow = 8;
   /**
-   * Whether its sample points disturb the water where it's drawn (ADR 0657): each one under water presses a disc
+   * Whether its sample points disturb the water where it's drawn (ADR 0663): each one under water presses a disc
    * (half the spacing between points across, as deep as the point is) into the wake field, and a fast drop splashes.
    * A `WaterDisturber` on the node tunes it. Visual only: it never changes the forces.
    */
@@ -252,7 +252,7 @@ export const BUOYANCY_SYSTEM: BuiltinSystem = {
 };
 
 /**
- * @internal Registered by the Physics plugin. Buoyancy bodies' footprints in the water (ADR 0657), once a frame after
+ * @internal Registered by the Physics plugin. Buoyancy bodies' footprints in the water (ADR 0663), once a frame after
  * scripts' lateUpdate, where the bodies are drawn: per frame rather than per fixed step, so a frame without a fixed
  * step doesn't drop them (the field would let the water fill back in, and they would splash again). Only where water
  * is drawn (`waterDisturbancesEnabled`): nothing on a server.

@@ -1,4 +1,4 @@
-// Under a WaterSurface's fields in the Inspector (ADR 0657 §2): "Bake shoreline". It bakes the selected surface from
+// Under a WaterSurface's fields in the Inspector (ADR 0663 §2): "Bake shoreline". It bakes the selected surface from
 // the editor's World through the scene view's viewport (`shorelineBake.ts`), a few thousand rays a frame with progress
 // and Cancel, writes the file and sets `depthMap` as an undo step. The status line says whether the map is out of
 // date: the inputs' hash is worked out a moment after each scene edit, not every frame.

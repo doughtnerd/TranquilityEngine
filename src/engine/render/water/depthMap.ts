@@ -1,5 +1,5 @@
 /**
- * A water surface's baked depth map (ADR 0657 §2): how deep the water is under each point of the surface and how far
+ * A water surface's baked depth map (ADR 0663 §2): how deep the water is under each point of the surface and how far
  * the shore is, so waves shoal and break near land (`gerstner.ts`), the wake field reflects off walls
  * (`depthMapSolidMask`) and spray is thrown where waves hit walls (`impactPoints`, `impacts.ts`).
  *

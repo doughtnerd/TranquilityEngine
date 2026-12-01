@@ -1,5 +1,5 @@
 /**
- * The shoreline bake (ADR 0657 §2): the Inspector's "Bake shoreline" on a `WaterSurface` casts rays straight down
+ * The shoreline bake (ADR 0663 §2): the Inspector's "Bake shoreline" on a `WaterSurface` casts rays straight down
  * over the surface's area against the scene's static render geometry, builds the depth map from the hits
  * (`buildWaterDepthMap`), writes it as `<scene>.water/<node>.waterdepth` beside the scene and points the surface's
  * `depthMap` at it through an undoable edit.

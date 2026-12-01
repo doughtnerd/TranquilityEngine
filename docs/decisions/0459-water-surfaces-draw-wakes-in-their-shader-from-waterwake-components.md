@@ -1,10 +1,10 @@
 # 0459. Water surfaces draw wakes in their own shader, from WaterWake components on moving nodes
 
-- **Status:** Accepted (amended 2026-12-01 to the design built with 0657: the height field near the camera, the trail as the far LOD beyond it)
+- **Status:** Accepted (amended 2026-12-01 to the design built with 0663: the height field near the camera, the trail as the far LOD beyond it)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0072, 0075, 0222, 0225, 0250, 0657
+- **Related:** 0072, 0075, 0222, 0225, 0250, 0663
 
 ## Context
 
@@ -23,7 +23,7 @@ The owner asked for two versions to compare: the per-pixel trail first proposed 
 - `fullSpeed` (m/s, default 6): the node's speed at which the wake is full size; below 0.5 m/s there is none. The component's speed is measured from how its node moves (smoothed), so scripts don't feed it.
 - `width` (m, default 3), `life` (s, default 2.6), `bow` and `stern` (m along +Z, defaults 2 and −2), `foam` and `ripples` (0–1, default 0.6).
 
-**How much is drawn** follows ADR 0657's water quality: `WaterSurface.interaction` (`"auto"`, the graphics tier's `water`; `"low"`, `"medium"`, `"high"`; or `"off"`, no wakes) sizes the field and caps the far trails (`WATER_QUALITY`'s `fieldResolution`, `fieldSize` and `farWakes`: 8, 12 or 16), and `WaterSurface.farWakes` (default on) turns the far trails off. The World's first enabled surface decides both for every surface. (The comparison's `wakeMode`, `"trail"`/`"field"`/`"off"`, is gone; scene format 6 loads `"off"` as `interaction: "off"` and the others as `"auto"`.)
+**How much is drawn** follows ADR 0663's water quality: `WaterSurface.interaction` (`"auto"`, the graphics tier's `water`; `"low"`, `"medium"`, `"high"`; or `"off"`, no wakes) sizes the field and caps the far trails (`WATER_QUALITY`'s `fieldResolution`, `fieldSize` and `farWakes`: 8, 12 or 16), and `WaterSurface.farWakes` (default on) turns the far trails off. The World's first enabled surface decides both for every surface. (The comparison's `wakeMode`, `"trail"`/`"field"`/`"off"`, is gone; scene format 6 loads `"off"` as `interaction: "off"` and the others as `"auto"`.)
 
 **Per-World state** (`render/water/wakes.ts`, renderer-neutral): `updateWakes(world, limits, focus)` measures each wake's speed, records its stern's path (`wakeTrail.ts`' `WakePath`: up to 15 points 1.6 m apart, dropped at `life`; a jump over 8 m in a frame restarts it), steps the field and packs both for the shader. `limits` null (interaction off) packs nothing and calms the field. The water's render feature calls it once per frame with the view camera's focus: its forward ray meeting the water's plane, else the point below it. Only Worlds that draw water call it, so servers keep no wake state.
 
@@ -38,14 +38,14 @@ The owner asked for two versions to compare: the per-pixel trail first proposed 
 
 **CPU sampling is unchanged.** `Water.sample` and buoyancy see the Gerstner waves only; servers have no wakes.
 
-**Pirates.** Ships (and the menu backdrop's) get a `WaterWake` in `seaMarks.ts`, which sets `strength` 0 while the ship is hidden in someone else's fog or sunk. **Bow spray** (sample art): two particle emitters per ship just aft of the stem (`effects/bowspray.particles.json`: soft puffs thrown out, up and a little aft, under gravity, left behind in world space). Their `emissionScale` follows the ship's measured speed (none below 2 m/s, full at full sail) and is 0 while the ship is hidden or sunk. A height field can't throw water off its surface, so spray has to be particles. (During the comparison **V** switched the sea between trail and field; it was removed with 0657.) The ribbons, `seaMarkShapes.ts`, `textures/wake.png` and its generator are removed.
+**Pirates.** Ships (and the menu backdrop's) get a `WaterWake` in `seaMarks.ts`, which sets `strength` 0 while the ship is hidden in someone else's fog or sunk. **Bow spray** (sample art): two particle emitters per ship just aft of the stem (`effects/bowspray.particles.json`: soft puffs thrown out, up and a little aft, under gravity, left behind in world space). Their `emissionScale` follows the ship's measured speed (none below 2 m/s, full at full sail) and is 0 while the ship is hidden or sunk. A height field can't throw water off its surface, so spray has to be particles. (During the comparison **V** switched the sea between trail and field; it was removed with 0663.) The ribbons, `seaMarkShapes.ts`, `textures/wake.png` and its generator are removed.
 
-**Outcome of the comparison (2026-12-01):** both stay, as distance levels of one wake: the field near the camera, the trail beyond it. 0657 builds on the field (colliders press into it, shore depth, spray) and replaces `wakeMode` with `interaction`.
+**Outcome of the comparison (2026-12-01):** both stay, as distance levels of one wake: the field near the camera, the trail beyond it. 0663 builds on the field (colliders press into it, shore depth, spray) and replaces `wakeMode` with `interaction`.
 
 ## Alternatives considered
 
 - **Keep ribbons, give them a water-like material.** Still a decal above the surface: it can't bend the sea's own reflections and still clips into crests.
-- **The height field on the GPU** (a ping-pong render-target simulation). It's faster for big grids, but it needs float render targets and compute or render passes on both backends, and it's harder to test. The CPU field costs about 1.2 ms a frame (0.76 ms step + 0.47 ms pack, measured in the container) and runs the same everywhere. It can move to the GPU later (0657 keeps that open).
+- **The height field on the GPU** (a ping-pong render-target simulation). It's faster for big grids, but it needs float render targets and compute or render passes on both backends, and it's harder to test. The CPU field costs about 1.2 ms a frame (0.76 ms step + 0.47 ms pack, measured in the container) and runs the same everywhere. It can move to the GPU later (0663 keeps that open).
 - **An analytic wedge from the boat's position only** (the usual shader tip: one uniform per boat). Cheapest, but the wake swings with the boat when it turns instead of staying where the boat was. The trail and the field both keep the real path.
 - **Vertex displacement alone.** Pirates grids have about 1.8 m between vertices; the ripples would alias or vanish.
 
@@ -55,19 +55,19 @@ The owner asked for two versions to compare: the per-pixel trail first proposed 
 - The wake is the water: lit, reflective, coloured and foamed by the same `WaterSurface`.
 - Any game puts a `WaterWake` on a moving node and gets a wake; no per-frame script.
 - Field near the camera: wakes that cross, curve and spread on their own and raise the surface, from any number of hulls in view. Trail beyond it: wakes stay visible out to the horizon with no simulation and a small texture (20 × 16 texels).
-- Cost follows the graphics tier (0657): a smaller field and fewer far trails on low.
+- Cost follows the graphics tier (0663): a smaller field and fewer far trails on low.
 
 **Negative / costs**
 - Trail: up to 16 wakes × 15 segments per water fragment beyond the field in the worst case (bounds skip the far ones; inside the field's inner area it isn't read). Its ripples are a stylised Kelvin pattern, not a simulation, so a wake changes look a little across the crossfade.
 - Field: about 1.2 ms of CPU and a 1 MB texture upload a frame. It only covers 64–96 m around the focus; beyond it the trail takes over. Its waves don't disperse like real water (pulsed ripples stand in for that). A ship hidden in fog stops pressing, but the waves it already made fade over a second or two.
 - Two more samplers on the water material, both read in one draw.
 - Wakes don't raise `sample()`'s surface, so a floating object doesn't bob on one; a hull's own trough in the field is drawn but not felt.
-- A bigger public API (`WaterWake`; `WaterSurface.interaction` and `farWakes`, 0657).
+- A bigger public API (`WaterWake`; `WaterSurface.interaction` and `farWakes`, 0663).
 
 ## Deprecates
 
 - `seaMarks.ts`' ribbon wakes and bow waves, `samples/pirates/scripts/seaMarkShapes.ts` (`WakePath` and `wakeStrength` moved to `render/water/wakeTrail.ts`; `bowWave` removed) and its test, `samples/pirates/textures/wake.png` and its generator.
-- `WaterSurface.wakeMode` (replaced by `interaction` and `farWakes`, ADR 0657; migrated in scene format 6) and the Pirates V switch.
+- `WaterSurface.wakeMode` (replaced by `interaction` and `farWakes`, ADR 0663; migrated in scene format 6) and the Pirates V switch.
 
 ## Open questions
 

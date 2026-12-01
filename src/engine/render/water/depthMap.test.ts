@@ -1,4 +1,4 @@
-// The baked depth map (ADR 0657 §2): depth, shore distance and wall impact points from a ground query; the
+// The baked depth map (ADR 0663 §2): depth, shore distance and wall impact points from a ground query; the
 // .waterdepth file; the solid mask in world space.
 import { describe, expect, it } from "vitest";
 import {

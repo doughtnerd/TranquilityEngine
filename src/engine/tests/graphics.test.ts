@@ -355,7 +355,7 @@ describe("platform defaults", () => {
   });
 });
 
-describe("the water tier field (ADR 0657)", () => {
+describe("the water tier field (ADR 0663)", () => {
   it("defaults by tier, a tier written without it follows its shader level, and a bad value is reported", () => {
     expect(defaultGraphics().tiers.map((t) => t.water)).toEqual(["low", "medium", "high", "high"]);
     const { graphics, problems } = parseGraphics({ defaultTier: "A", tiers: [{ name: "A", shaderLevel: "medium" }, { name: "B", shaderLevel: "low", water: "high" }, { name: "C", water: "ultra" }] });
@@ -363,7 +363,7 @@ describe("the water tier field (ADR 0657)", () => {
     expect(problems).toEqual(['graphics.tiers[2] ("C"): water should be "low", "medium", "high"; using "high".']);
   });
 
-  it("each quality sizes the field, the disturbers, contact foam, wall points and far wakes (ADR 0657's table)", () => {
+  it("each quality sizes the field, the disturbers, contact foam, wall points and far wakes (ADR 0663's table)", () => {
     expect(WATER_QUALITY).toEqual({
       low: { fieldResolution: 128, fieldSize: 64, disturbers: 8, contactFoam: false, wallImpactPoints: 16, farWakes: 8 },
       medium: { fieldResolution: 192, fieldSize: 80, disturbers: 16, contactFoam: true, wallImpactPoints: 32, farWakes: 12 },

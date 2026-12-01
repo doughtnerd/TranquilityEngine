@@ -1,5 +1,5 @@
 /**
- * Scene format 5 → 6 (ADR 0657): a WaterSurface's `wakeMode` (ADR 0459) becomes `interaction`. `"off"` stays `"off"`;
+ * Scene format 5 → 6 (ADR 0663): a WaterSurface's `wakeMode` (ADR 0459) becomes `interaction`. `"off"` stays `"off"`;
  * `"trail"` and `"field"` (both wakes kept, as the field near the camera and trails beyond it) become `"auto"`, the
  * graphics tier's water quality. Every `engine.WaterSurface` field `wakeMode`, on a node, in a prefab instance's
  * override, an added component or an added node (the walk is `sceneFileWalk.ts`, ADR 0279), moves; a component that

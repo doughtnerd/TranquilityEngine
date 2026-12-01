@@ -5,7 +5,7 @@
  * asin(wave speed / hull speed)), a turning hull a curved one, and two hulls' wakes cross. A foam
  * channel is laid under the hulls and where the water moves fast, spreads a little and fades.
  *
- * ADR 0657 adds two more inputs to `step`. **Footprints** of bodies in the water are rasterised each frame
+ * ADR 0663 adds two more inputs to `step`. **Footprints** of bodies in the water are rasterised each frame
  * into a per-cell occupancy (metres of body below rest level), and the water moves by its change since the
  * last frame, and the water a body pushes aside rises in the open water just outside it, so the field's
  * volume is kept. A body dropping in pushes up a ring, a moving body
@@ -179,7 +179,7 @@ export class WakeField {
 
   /**
    * Advance the water `dt` seconds with `sources` pressing into it (whole steps; the remainder carries to
-   * the next call). `footprints` are the bodies in the water this frame (ADR 0657): the water moves by the
+   * the next call). `footprints` are the bodies in the water this frame (ADR 0663): the water moves by the
    * change in what they occupy, so pass them every frame (an empty list once none are left; the water they
    * held fills back in). `solid` marks ground and walls the water reflects off; it is sampled again when
    * it changes or the field moves.

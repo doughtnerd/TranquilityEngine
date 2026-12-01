@@ -11,7 +11,7 @@ export const waterManifest: PluginManifest = {
   componentCategories: {
     Rendering: ["engine.WaterSurface", "engine.WaterWake", "engine.WaterDisturber"],
   },
-  // Moving colliders disturb the water (ADR 0657) when the Physics plugin is on.
+  // Moving colliders disturb the water (ADR 0663) when the Physics plugin is on.
   optionalDependencies: {
     "myco.physics": "1.0.0",
   },

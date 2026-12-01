@@ -11,8 +11,8 @@
  *   JavaScript to prove the sampler below computes what the shader computes.
  * - `gerstner` is that sum in TypeScript for the CPU, and `sampleWaves` inverts the horizontal
  *   displacement so a height can be asked for at a world XZ position. Both also give the water's
- *   velocity (the time derivative of the displacement, ADR 0657).
- * - Shoaling (ADR 0657): given the depth under a point (`depthMap.ts`), `gerstner`, `sampleWaves` and
+ *   velocity (the time derivative of the displacement, ADR 0663).
+ * - Shoaling (ADR 0663): given the depth under a point (`depthMap.ts`), `gerstner`, `sampleWaves` and
  *   `GERSTNER_SHOAL_SHADER` (`mycoGerstnerShoaled`, `mycoWaveBreaking`) grow, sharpen and cap each wave
  *   that feels the bottom (depth under half its wavelength). Deep water gives exactly the plain sum.
  *
@@ -158,7 +158,7 @@ export const BREAKING_INDEX = 0.78;
 export const MAX_SHOAL_GROWTH = 2;
 
 /**
- * The shoaled wave sum in KSL (ADR 0657), over the same uniforms as `GERSTNER_SHADER` (include both,
+ * The shoaled wave sum in KSL (ADR 0663), over the same uniforms as `GERSTNER_SHADER` (include both,
  * that one first: this one declares no uniforms of its own):
  * - `mycoShoalWave(k, a, depth, qTarget)`: one wave of wave number `k` and amplitude `a` over `depth`,
  *   as (vertical amplitude, horizontal amplitude, excess over the breaking cap); see `gerstner`'s
@@ -244,7 +244,7 @@ export interface GerstnerResult {
   vz: number;
   /** The sum of the waves' (shoaled) vertical amplitudes: how far the surface can rise above rest here. */
   amplitude: number;
-  /** 0–1: how much the waves break here (shoaling, ADR 0657); 0 in deep water. */
+  /** 0–1: how much the waves break here (shoaling, ADR 0663); 0 in deep water. */
   breaking: number;
 }
 

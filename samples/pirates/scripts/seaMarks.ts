@@ -2,7 +2,7 @@
 // World for its backdrop ships), never on the server: they're only for the eye. (Rain rings the water
 // in its own effect, effects/rain.particles.json: drops die where they meet the scene's depth, and
 // some deaths spawn a flat ring there.)
-// - Wakes are the water's own (ADR 0459, 0657): each ship carries a WaterWake, and the sea draws its
+// - Wakes are the water's own (ADR 0459, 0663): each ship carries a WaterWake, and the sea draws its
 //   bow wave and stern wake as strongly as the ship is fast (a simulated height field near the camera,
 //   a foam trail beyond it). This script only hides a ship's wake while this client can't see the
 //   ship (inside someone else's fog cloud) or it has sunk.

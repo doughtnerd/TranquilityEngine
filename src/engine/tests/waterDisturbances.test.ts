@@ -1,4 +1,4 @@
-// ADR 0657 §1, §3: who disturbs the water, and entry splashes. Bodies push footprints through the systems a headless
+// ADR 0663 §1, §3: who disturbs the water, and entry splashes. Bodies push footprints through the systems a headless
 // World runs (Buoyancy's and the Water plugin's), read back with `takeWaterFootprints`, what the field's driver reads;
 // the field is driven through `updateWakes` (what the water's renderer calls each frame) and read from its texels;
 // splashes through `takeWaterSplashes`. A headless World draws no water, so each test turns disturbances on itself, as
@@ -62,7 +62,7 @@ function frame(engine: Engine, world: World): WaterFootprint[] {
   return takeWaterFootprints(world).map((f) => ({ ...f }));
 }
 
-describe("Buoyancy bodies push a disc per submerged sample point (ADR 0657)", () => {
+describe("Buoyancy bodies push a disc per submerged sample point (ADR 0663)", () => {
   it("only where disturbances are on, one disc per point under water, half the smaller side across and as deep as the point", async () => {
     const { engine, world } = await headless();
     const raft = body("raft", -0.3, (n) => n.addBehavior(Buoyancy, { size: new Vector2(2, 1) }));
@@ -105,7 +105,7 @@ describe("Buoyancy bodies push a disc per submerged sample point (ADR 0657)", ()
   });
 });
 
-describe("moving colliders push their slice at the water line (ADR 0657)", () => {
+describe("moving colliders push their slice at the water line (ADR 0663)", () => {
   it("a sphere: the circle where it crosses, as deep as its bottom is under", async () => {
     const { engine, world } = await headless();
     enableWaterDisturbances(world);
@@ -196,7 +196,7 @@ describe("moving colliders push their slice at the water line (ADR 0657)", () =>
   });
 });
 
-describe("WaterDisturber without a collider (ADR 0657)", () => {
+describe("WaterDisturber without a collider (ADR 0663)", () => {
   it("presses a round footprint of its radius while it crosses the water line, none above it", async () => {
     const { engine, world } = await headless();
     enableWaterDisturbances(world);
@@ -228,7 +228,7 @@ function stir(f: WakeFrame, x: number, z: number, r = 1.5): number {
 
 const print = (key: object, x: number, depth: number, vy = 0): WaterFootprint => ({ key, x, z: 0, hx: 1, hz: 0, halfLength: 0.6, halfWidth: 0.6, depth, profile: "round", vx: 0, vy, vz: 0, strength: 1, foam: 0.5 });
 
-describe("the field stamps the nearest disturbers and reflects off the baked shore (ADR 0657)", () => {
+describe("the field stamps the nearest disturbers and reflects off the baked shore (ADR 0663)", () => {
   it("stamps only the `disturbers` bodies nearest the focus", async () => {
     const { engine, world } = await headless();
     const limits: WaterQualityLimits = { ...WATER_QUALITY.low, disturbers: 2 };
@@ -276,7 +276,7 @@ describe("the field stamps the nearest disturbers and reflects off the baked sho
   });
 });
 
-describe("entry splashes (ADR 0657 §3)", () => {
+describe("entry splashes (ADR 0663 §3)", () => {
   /** Runs `frames` frames as the water's renderer would and gathers the splashes. */
   function play(engine: Engine, world: World, frames: number): WaterSplash[] {
     const all: WaterSplash[] = [];

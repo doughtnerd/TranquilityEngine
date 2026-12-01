@@ -1,4 +1,4 @@
-// The Water plugin's shore maps (ADR 0657 §2): the `waterDepth` asset kind, loading a surface's `.waterdepth` in every
+// The Water plugin's shore maps (ADR 0663 §2): the `waterDepth` asset kind, loading a surface's `.waterdepth` in every
 // World (headless included), and the Inspector's "Bake shoreline" against static meshes.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, Quaternion, SceneManager, WaterSurface } from "../../myco";
@@ -31,7 +31,7 @@ const editorHalf = useEditorPlugins([waterEditorPlugin], "each");
 const flatMap = (depth: number, hash: string): WaterDepthMap => buildWaterDepthMap({ size: 10, resolution: 4, groundAt: () => -depth, hash });
 const dataUrl = (bytes: Uint8Array) => `data:application/octet-stream;base64,${Buffer.from(bytes).toString("base64")}`;
 
-describe("the Water plugin's editor half (ADR 0657 §2)", () => {
+describe("the Water plugin's editor half (ADR 0663 §2)", () => {
   it("is listed with its runtime half, sharing one manifest", () => {
     expect(EDITOR_PLUGINS).toContain(waterEditorPlugin);
     expect(RUNTIME_PLUGINS).toContain(waterRuntimePlugin);
@@ -64,7 +64,7 @@ describe("the Water plugin's editor half (ADR 0657 §2)", () => {
   });
 });
 
-describe("loading a surface's shore map (ADR 0657 §2)", () => {
+describe("loading a surface's shore map (ADR 0663 §2)", () => {
   let engine: Engine | null = null;
   afterEach(() => {
     engine?.dispose();
@@ -165,7 +165,7 @@ const BAKE_SCENE = JSON.stringify({
   ],
 });
 
-describe("baking the shoreline (ADR 0657 §2)", () => {
+describe("baking the shoreline (ADR 0663 §2)", () => {
   let fs: MemoryFileSystem;
   let project: EditorProject;
   let engine: Engine | null = null;
@@ -287,7 +287,7 @@ describe("baking the shoreline (ADR 0657 §2)", () => {
   });
 });
 
-describe("the shoreline bake's status line (ADR 0657 §2)", () => {
+describe("the shoreline bake's status line (ADR 0663 §2)", () => {
   const map = flatMap(2, "h1");
 
   it("says not baked, not loaded, out of date or baked", () => {

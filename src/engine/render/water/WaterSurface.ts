@@ -12,7 +12,7 @@ import { MAX_WAVES, WATER_PRESET, cleanWaves, createPackedWaves, packWaves, samp
 import { sampleDepthMap, surfaceDepthMap, type DepthMapSample, type WaterDepthMap } from "./depthMap";
 
 declare module "../../core/waterEvents" {
-  /** `onWaterSplash` and `onWaterImpact` events (ADR 0657 §3) name the `WaterSurface` they happened on. */
+  /** `onWaterSplash` and `onWaterImpact` events (ADR 0663 §3) name the `WaterSurface` they happened on. */
   interface WaterEventSurface extends WaterSurface {}
 }
 
@@ -22,11 +22,11 @@ export interface WaterSample {
   height: number;
   /** World-space unit normal of the surface there. */
   normal: Vector3;
-  /** World-space velocity of the water there (units per second): the waves' orbital motion (ADR 0657). */
+  /** World-space velocity of the water there (units per second): the waves' orbital motion (ADR 0663). */
   velocity: Vector3;
   /** Crest-to-trough height the waves reach there, in world units (twice their summed amplitudes, after shoaling). */
   waveHeight: number;
-  /** 0–1: how much the waves break there, where a baked depth map makes them shoal (ADR 0657); 0 in deep water. */
+  /** 0–1: how much the waves break there, where a baked depth map makes them shoal (ADR 0663); 0 in deep water. */
   breaking: number;
 }
 
@@ -73,7 +73,7 @@ export class WaterSurface extends Component {
   /** Strength of the Fresnel reflection of the environment (0–1). */
   @field(Number) reflectivity = 0.5;
   /**
-   * How much the water reacts to what is in it (ADR 0657 §4): the wake field around the camera that `WaterWake` hulls
+   * How much the water reacts to what is in it (ADR 0663 §4): the wake field around the camera that `WaterWake` hulls
    * and moving bodies press into, splash and impact spray, and contact foam. "auto" follows the graphics tier's water
    * quality; "low", "medium" and "high" fix it; "off" turns them all off. The World's first enabled surface decides it
    * for every surface. Shoaling and shore foam from `depthMap` don't follow it: buoyancy mustn't change with settings.
@@ -86,23 +86,23 @@ export class WaterSurface extends Component {
    */
   @field(Boolean) farWakes = true;
   /**
-   * The baked shore map (ADR 0657 §2, asset kind "waterDepth"): the depth to the ground and the distance to the shore
+   * The baked shore map (ADR 0663 §2, asset kind "waterDepth"): the depth to the ground and the distance to the shore
    * over the surface, and the wall points waves throw spray off. It makes waves shoal and break into surf, lays foam
    * along shores and makes wake ripples bounce off walls. Made by the inspector's "Bake shoreline"; empty: open water.
    */
   @field(AssetRef, { kind: "waterDepth" }) depthMap = "";
-  /** Texels per side of the shore map when it is baked (ADR 0657 §2). */
+  /** Texels per side of the shore map when it is baked (ADR 0663 §2). */
   @field(Number) shoreResolution = 256;
-  /** Foam along the shore line, out to this many metres from it (ADR 0657 §2; 0: none). Needs `depthMap`. */
+  /** Foam along the shore line, out to this many metres from it (ADR 0663 §2; 0: none). Needs `depthMap`. */
   @field(Number) shoreFoam = 1.5;
   /**
    * Foam where things not in the shore map (hulls, moving bodies) meet the water, within this many metres of the
-   * scene's depth (ADR 0657 §2; 0: none). Medium and high water quality only.
+   * scene's depth (ADR 0663 §2; 0: none). Medium and high water quality only.
    */
   @field(Number) contactFoam = 0.4;
-  /** The particle effect played where something falls into the water (ADR 0657 §3); empty: the engine's own splash. */
+  /** The particle effect played where something falls into the water (ADR 0663 §3); empty: the engine's own splash. */
   @field(AssetRef, { kind: "particles" }) splashEffect = "";
-  /** The particle effect played where waves strike a wall or a hull (ADR 0657 §3); empty: the engine's own spray. */
+  /** The particle effect played where waves strike a wall or a hull (ADR 0663 §3); empty: the engine's own spray. */
   @field(AssetRef, { kind: "particles" }) impactEffect = "";
 
   private readonly packed: PackedWaves = createPackedWaves();

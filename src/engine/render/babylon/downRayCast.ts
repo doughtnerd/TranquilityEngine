@@ -1,5 +1,5 @@
 /**
- * The Babylon backend's answer to `EditorViewport.castRaysDown` (ADR 0657 §2, the shoreline bake): the meshes drawn now
+ * The Babylon backend's answer to `EditorViewport.castRaysDown` (ADR 0663 §2, the shoreline bake): the meshes drawn now
  * for the asked Components, as world-space triangles, cast by the renderer-neutral `castDownRays` (`../downRays.ts`).
  * Only "meshes" drawings count: sprite quads, tile layers, decal boxes, lines, icons and gizmos are never hit. A
  * MeshRenderer drawn through a thin-instance batch (ADR 0108 `thin`) has no mesh of its own and isn't hit either.

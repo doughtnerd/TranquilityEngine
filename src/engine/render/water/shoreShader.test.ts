@@ -1,4 +1,4 @@
-// ADR 0657 §2: the water's white water near shores and things in the water, run as the JavaScript build of the very
+// ADR 0663 §2: the water's white water near shores and things in the water, run as the JavaScript build of the very
 // KSL both backends compile (ADR 0250).
 import { describe, expect, it } from "vitest";
 import { DEEP_WATER_DEPTH, FAR_FROM_SHORE } from "./depthMap";
@@ -22,7 +22,7 @@ function shore(opts: { shoreFoam?: number; contactFoam?: number; scene?: number 
 const FULL = 1; // noise at its top: foam wherever there is any cover
 const range = (from: number, to: number, step: number) => Array.from({ length: Math.round((to - from) / step) + 1 }, (_, i) => from + i * step);
 
-describe("white water near shores (ADR 0657 §2)", () => {
+describe("white water near shores (ADR 0663 §2)", () => {
   it("foams surf only where the wave breaks, on the crest's front face", () => {
     const surf = shore()("mycoSurfFoam");
     expect(surf(0, 0.5, 0.9, FULL)).toBe(0); // not breaking: no surf however steep

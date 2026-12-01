@@ -1,4 +1,4 @@
-// The impact detector (ADR 0657 §3): waves hitting walls and hulls hard enough to throw spray.
+// The impact detector (ADR 0663 §3): waves hitting walls and hulls hard enough to throw spray.
 import { describe, expect, it } from "vitest";
 import { IMPACT_COOLDOWN, WaterImpactDetector, type WaterImpactPoint, type WaterImpactSample } from "./impacts";
 import { createGerstnerResult, gerstner, packWaves, type WaterWave } from "./gerstner";
