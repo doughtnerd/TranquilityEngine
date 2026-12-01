@@ -12,7 +12,7 @@ import type { GameObject } from "../../../../engine/core/GameObject";
 import { meshesIfLoaded, meshTriangles, type ModelMesh } from "../../../../engine/scene/models";
 import type { Transform } from "../../../../engine/core/Transform";
 import type { WorldRayInto, WorldRayQuery } from "../../../../engine/core/worldServices";
-import type { BackendRayInto, CharacterSettings, Dim3, PhysicsWorld3DBackend, JointDesc, JointSettings, PhysicsBackend3D, Pose, Quat as Q, ShapeDesc3D, Vec3 } from "../backend";
+import type { BackendRayInto, Dim3, PhysicsWorld3DBackend, JointDesc, JointSettings, PhysicsBackend3D, Pose, Quat as Q, ShapeDesc3D, Vec3 } from "../backend";
 import { CharacterController, type ControllerColliderHit } from "../CharacterController";
 import { Collider } from "../Collider";
 import { AxisJoint, BallJoint, Joint } from "../Joint";
@@ -320,16 +320,8 @@ export class PhysicsWorld3D extends PhysicsCore<Dim3, Types3D> {
 
   // --- character controllers -----------------------------------------------------------------------
 
-  protected characterSettings(cc: CharacterController): CharacterSettings {
-    const radius = capsuleSize(cc.radius, cc.height, 1, this.worldScale(cc)).radius;
-    return {
-      offset: Math.max(cc.skinWidth, 1e-4),
-      slopeLimit: cc.slopeLimit * DEG2RAD,
-      autostep: cc.stepOffset > 0 ? { height: cc.stepOffset, minWidth: Math.max(radius * 0.5, 0.01) } : null,
-      snapToGround: cc.snapToGround > 0 ? cc.snapToGround : null,
-      pushBodies: cc.pushBodies,
-      mass: Math.max(cc.mass, 1e-4),
-    };
+  protected characterRadius(cc: CharacterController): number {
+    return capsuleSize(cc.radius, cc.height, 1, this.worldScale(cc)).radius;
   }
 
   protected moveNode(cc: CharacterController, start: Vec3, m: Vec3): void {

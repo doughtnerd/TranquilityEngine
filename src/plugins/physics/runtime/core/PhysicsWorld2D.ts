@@ -12,7 +12,7 @@ import { scaledCenter2D, shapeSignature, shapeSize2D } from "../../../../engine/
 import { frame2DOf, frameDirection } from "../../../../engine/core/frame2d";
 import type { GameObject } from "../../../../engine/core/GameObject";
 import type { Transform } from "../../../../engine/core/Transform";
-import type { CharacterSettings, Dim2, JointDesc, JointSettings, PhysicsBackend2D, PhysicsWorld2DBackend, Pose, ShapeDesc2D, Vec2 } from "../backend";
+import type { Dim2, JointDesc, JointSettings, PhysicsBackend2D, PhysicsWorld2DBackend, Pose, ShapeDesc2D, Vec2 } from "../backend";
 import { CharacterController2D, type ControllerColliderHit2D } from "../CharacterController2D";
 import { Collider2D } from "../Collider2D";
 import { AxisJoint2D, Joint2D, type JointFields2D } from "../Joint2D";
@@ -291,16 +291,8 @@ export class PhysicsWorld2D extends PhysicsCore<Dim2, Types2D> {
 
   // --- character controllers -----------------------------------------------------------------------
 
-  protected characterSettings(cc: CharacterController2D): CharacterSettings {
-    const ws = frame2DOf(cc.node).scale;
-    return {
-      offset: Math.max(cc.skinWidth, 1e-4),
-      slopeLimit: cc.slopeLimit * DEG2RAD,
-      autostep: cc.stepOffset > 0 ? { height: cc.stepOffset, minWidth: Math.max(Math.abs(cc.radius * ws[0]) * 0.5, 0.01) } : null,
-      snapToGround: cc.snapToGround > 0 ? cc.snapToGround : null,
-      pushBodies: cc.pushBodies,
-      mass: Math.max(cc.mass, 1e-4),
-    };
+  protected characterRadius(cc: CharacterController2D): number {
+    return cc.radius * frame2DOf(cc.node).scale[0];
   }
 
   protected moveNode(cc: CharacterController2D, _start: Vec2, m: Vec2): void {
