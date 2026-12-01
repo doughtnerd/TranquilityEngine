@@ -119,6 +119,10 @@ async function rig(audio: Record<string, unknown>, assets: Record<string, unknow
   });
   if (!loop) return null;
   loop.link.connectStreamPort(worklet as unknown as MessagePort);
+  // The World's audio service runs before the scene plays, as in the Studio's World: voices are stamped with their World's
+  // key when they start and the zone and Doppler passes only treat the listener World's. Left to start on the first
+  // AudioListener, its load (dynamic imports, resolved in real time) changed the World's key at an arbitrary frame.
+  await loop.startWorld(engine.world);
   const left: number[] = [];
   const right: number[] = [];
   const run = async (seconds: number, record = true) => {
