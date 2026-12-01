@@ -93,6 +93,7 @@ describe("import preview", () => {
   it("enforces maxLength in graphemes", () => {
     expect(graphemeLength("été")).toBe(3);
     expect(messageLength("{count, plural, one {# coin} other {# coins}}", { count: 12 })).toBe("12 coins".length);
+    expect(messageLength("\u200F{name}\u200F שלום", { name: "\u2068Ava\u2069" })).toBe("Ava שלום".length); // bidi marks don't count
     const ok = previewImport(project(), read([entry("menu.start", "Démarrer la partie")])); // 18
     expect(ok.changes).toHaveLength(1);
     const over = previewImport(project(), read([entry("menu.start", "Démarrer la partie!")])); // 19

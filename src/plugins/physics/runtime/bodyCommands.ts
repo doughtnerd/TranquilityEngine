@@ -9,8 +9,11 @@ import { DEG2RAD, RAD2DEG } from "../../../engine/core/math";
 import type { ForceMode } from "../../../engine/physics/types";
 import type { BackendBody, DimensionTypes } from "./backend";
 
-/** The mass a body simulates with (a mass of 0 or less would divide by zero). */
-export const bodyMass = (mass: number): number => Math.max(mass, 1e-4);
+/**
+ * The mass a body simulates with: at least 1e-4 (a mass of 0 or less would divide by zero), and the default 1 for NaN
+ * (which would make every pose NaN). Early impulses (before the body exists) use it too.
+ */
+export const bodyMass = (mass: number): number => (Number.isNaN(mass) ? 1 : Math.max(mass, 1e-4));
 
 /** A body's inertia around each rotation axis: box-ish, since colliders on bodies have no density. */
 export const bodyInertia = (mass: number): number => bodyMass(mass) / 6;
@@ -77,7 +80,7 @@ export class BodyCommands<D extends DimensionTypes> {
     } else if (body) {
       body.applyImpulse(this.axes.vec(force));
     } else {
-      const m = mass > 0 ? mass : 1;
+      const m = bodyMass(mass);
       const v = this.pendingVelocity ?? new Array<number>(this.axes.linear).fill(0);
       this.pendingVelocity = v.map((x, i) => x + (force[i] ?? 0) / m);
     }
