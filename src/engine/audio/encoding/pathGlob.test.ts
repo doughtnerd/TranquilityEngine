@@ -1,5 +1,15 @@
 import { describe, expect, it } from "vitest";
-import { compileGlob, hasWildcard, matchesGlob } from "./pathGlob";
+import { compileGlob, hasWildcard, literalPath, matchesGlob } from "./pathGlob";
+
+describe("literalPath", () => {
+  it("names the one path a pattern without wildcards matches, escapes resolved", () => {
+    expect(literalPath("audio/a\\*.wav")).toBe("audio/a*.wav");
+    expect(literalPath(" /audio/x.wav ")).toBe("audio/x.wav");
+    expect(literalPath("audio/*.wav")).toBeNull();
+    expect(literalPath("audio/music/")).toBeNull();
+    for (const p of ["audio/a\\*.wav", "audio/b\\[1].wav", "/audio/x.wav"]) expect(compileGlob(p).matches(literalPath(p)!)).toBe(true);
+  });
+});
 
 const table = (pattern: string, yes: string[], no: string[]) => {
   const g = compileGlob(pattern);

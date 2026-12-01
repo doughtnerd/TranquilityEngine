@@ -250,6 +250,16 @@ describe("processAudio", () => {
     expect(fourth.calls.length).toBeGreaterThan(0);
   });
 
+  it("reports the Opus-to-Vorbis fallback on a cached build too", async () => {
+    const files = project({ "audio/amb/quad.wav": tone(0.25, 48000, 4), "audio.json": text({ format: "myco.audio@1", encoding: { default: "V", profiles: { V: { codec: "opus", channels: "mono" } } } }) });
+    const cache = memoryCache();
+    const first = await run(files, { cache });
+    const note = "Opus takes mono and stereo only; this 4-channel file ships as Vorbis.";
+    expect(first.report!.sounds.find((s) => s.path === "audio/amb/quad.wav")).toMatchObject({ codec: "vorbis", cached: false, notes: [note] });
+    const again = await run(files, { cache });
+    expect(again.report!.sounds.find((s) => s.path === "audio/amb/quad.wav")).toMatchObject({ codec: "vorbis", cached: true, notes: [note] });
+  });
+
   it("takes cached facts cut off mid-write for a miss, converts again and mends the cache", async () => {
     const cache = memoryCache();
     await run(project(), { encoder: fakeEncoder(), cache });
