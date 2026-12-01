@@ -114,6 +114,7 @@ export function compileTrigger(spec: TriggerSpec): CompiledTrigger {
     const { count, spacing, max = 0.2 } = spec.multiTap;
     if (!(Number.isInteger(count) && count >= 1)) throw new Error(`multiTap.count (${count}) must be a whole number of at least 1.`);
     positive("multiTap.spacing", spacing, false);
+    positive("multiTap.max", max, false);
     let taps = 0;
     let since = 0;
     return make(type("explicit"), (a, dt) => {
@@ -147,6 +148,9 @@ export function compileTrigger(spec: TriggerSpec): CompiledTrigger {
   if ("pulse" in spec) {
     const { interval, delay = 0, limit = 0 } = spec.pulse;
     positive("pulse.interval", interval, false);
+    // A negative delay would put the first pulses behind the press: they'd fire on every frame until caught up.
+    positive("pulse.delay", delay, true);
+    if (!(Number.isInteger(limit) && limit >= 0)) throw new Error(`pulse.limit (${limit}) must be a whole number of at least 0 (0: no limit).`);
     let next = 0;
     let fired = 0;
     const trigger = make(type("explicit"), (a, dt) => {

@@ -279,7 +279,45 @@ export function readProfile(profile: PlayerProfile, data: Record<string, unknown
       if (kept.length) profile.removals[ctx] = kept;
     }
   }
-  profile.accessibility = isRecord(data.accessibility) ? ({ ...data.accessibility } as InputAccessibility) : {};
+  const { settings, problems } = checkAccessibility(isRecord(data.accessibility) ? data.accessibility : {});
+  if (problems.length) console.warn(`[myco] Saved input accessibility settings were ignored: ${problems.join(" ")}`);
+  profile.accessibility = settings;
   profile.warned.clear();
   profile.version++;
+}
+
+const isNames = (v: unknown): v is string[] => Array.isArray(v) && v.every((n) => typeof n === "string");
+
+/**
+ * @internal Accessibility settings checked (what `PlayerInput.accessibility` takes and a saved profile holds): a
+ * setting of the wrong shape is left out of `settings` and described in `problems`, so it can't break evaluation (a
+ * name list that isn't one, a dead zone that isn't a number would drop every stick mapping). Settings it doesn't know
+ * are kept (a newer game's).
+ */
+export function checkAccessibility(value: Readonly<Record<string, unknown>>): { settings: InputAccessibility; problems: string[] } {
+  const settings: Record<string, unknown> = { ...value };
+  const problems: string[] = [];
+  const drop = (key: string, problem: string) => {
+    delete settings[key];
+    problems.push(problem);
+  };
+  for (const key of ["holdToToggle", "invertY"] as const) {
+    if (value[key] !== undefined && !isNames(value[key])) drop(key, `${key} must be a list of action names.`);
+  }
+  const sens = value.sensitivity;
+  if (sens !== undefined) {
+    if (!isRecord(sens) || !Object.values(sens).every((n) => typeof n === "number" && Number.isFinite(n))) drop("sensitivity", "sensitivity must map action names to finite numbers.");
+    else settings.sensitivity = { ...sens };
+  }
+  const dz = value.deadzone;
+  if (dz !== undefined && !(typeof dz === "number" && dz >= 0)) drop("deadzone", `deadzone (${String(dz)}) must be a number of at least 0.`);
+  const rep = value.repeat;
+  if (rep !== undefined) {
+    if (!isRecord(rep)) drop("repeat", "repeat must be { delay, interval, actions? }.");
+    else if (!(typeof rep.delay === "number" && rep.delay >= 0)) drop("repeat", `repeat.delay (${String(rep.delay)}) must be a number of at least 0 seconds.`);
+    else if (!(typeof rep.interval === "number" && rep.interval > 0)) drop("repeat", `repeat.interval (${String(rep.interval)}) must be a number of seconds above 0.`);
+    else if (rep.actions !== undefined && !isNames(rep.actions)) drop("repeat", "repeat.actions must be a list of action names.");
+    else settings.repeat = { ...rep };
+  }
+  return { settings: settings as InputAccessibility, problems };
 }

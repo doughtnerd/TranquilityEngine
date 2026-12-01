@@ -112,6 +112,9 @@ export class Touchscreen {
         for (let i = 0; i < TOUCH_SLOTS && slot < 0; i++) if (this.ids[i] === -1) slot = i;
         if (slot < 0) continue; // more fingers than slots
         const bit = 1 << slot;
+        // A position that isn't a number reads as the canvas origin for a new finger (and the last one for a moving finger).
+        const x = Number.isFinite(ev.x) ? ev.x : 0;
+        const y = Number.isFinite(ev.y) ? ev.y : 0;
         // One press per frame (the keys' rule): a touch that would take a slot, or be the primary touch, read down
         // this frame or last waits, with the events after it, for the next frame.
         const primary = this.primaryId === -1 && (this.held & ~PRIMARY) === 0;
@@ -119,32 +122,34 @@ export class Touchscreen {
         this.ids[slot] = ev.id;
         this.held |= bit;
         this.down |= bit;
-        v.x[slot] = ev.x;
-        v.y[slot] = ev.y;
+        v.x[slot] = x;
+        v.y[slot] = y;
         this.changes.push({ slot, value: 1, time: ev.time });
         if (this.primaryId === -1 && (this.held & ~bit & ~PRIMARY) === 0) {
           this.primaryId = ev.id;
           this.primarySlot = slot;
           this.held |= PRIMARY;
           this.down |= PRIMARY;
-          v.primaryX = ev.x;
-          v.primaryY = ev.y;
-          this.startX = ev.x;
-          this.startY = ev.y;
+          v.primaryX = x;
+          v.primaryY = y;
+          this.startX = x;
+          this.startY = y;
           this.startTime = ev.time;
         }
         continue;
       }
       const slot = this.slotOf(ev.id);
       if (slot < 0) continue;
+      const x = Number.isFinite(ev.x) ? ev.x : v.x[slot];
+      const y = Number.isFinite(ev.y) ? ev.y : v.y[slot];
       if (ev.id === this.primaryId) {
-        this.dx += ev.x - v.primaryX;
-        this.dy += ev.y - v.primaryY;
-        v.primaryX = ev.x;
-        v.primaryY = ev.y;
+        this.dx += x - v.primaryX;
+        this.dy += y - v.primaryY;
+        v.primaryX = x;
+        v.primaryY = y;
       }
-      v.x[slot] = ev.x;
-      v.y[slot] = ev.y;
+      v.x[slot] = x;
+      v.y[slot] = y;
       if (ev.kind === "end") {
         const bit = 1 << slot;
         this.held &= ~bit;
@@ -152,8 +157,8 @@ export class Touchscreen {
         this.ended |= bit;
         this.changes.push({ slot, value: 0, time: ev.time });
         if (ev.id === this.primaryId) {
-          const sx = ev.x - this.startX;
-          const sy = ev.y - this.startY;
+          const sx = x - this.startX;
+          const sy = y - this.startY;
           if ((ev.time - this.startTime) / 1000 <= SWIPE_MAX_SECONDS && Math.hypot(sx, sy) >= SWIPE_MIN_DISTANCE) {
             this.sx += sx;
             this.sy += sy;

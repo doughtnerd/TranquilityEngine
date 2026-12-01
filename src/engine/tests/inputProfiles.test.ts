@@ -269,3 +269,35 @@ describe("saved profile formats (ADR 0339)", () => {
     expect(await saved("stale")).toMatchObject({ overrides: { [`${ON_FOOT}/2/fire/control`]: "<Keyboard>/g" }, removals: {} });
   });
 });
+
+describe("saved accessibility settings", () => {
+  it("leaves out settings of the wrong shape, with one warning, and keeps the rest and the bindings working", async () => {
+    await Storage.save(
+      "input.badA11y.json",
+      {
+        format: 2,
+        overrides: {},
+        additions: {},
+        removals: {},
+        // A hand-edited file: a name instead of a list, a dead zone that isn't a number, a repeat without an interval.
+        accessibility: { holdToToggle: "jump", deadzone: "lots", repeat: { delay: 0.2 }, invertY: ["look"], sensitivity: { look: 2 } },
+      },
+      "settings",
+    );
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    expect(await p0().loadBindings("badA11y")).toBe(true);
+    expect(warn.mock.calls.map((c) => String(c[0]))).toEqual([
+      "[myco] Saved input accessibility settings were ignored: holdToToggle must be a list of action names. deadzone (lots) must be a number of at least 0. repeat.interval (undefined) must be a number of seconds above 0.",
+    ]);
+    expect(p0().accessibility).toEqual({ invertY: ["look"], sensitivity: { look: 2 } });
+    expect(performs("jump", "space")).toBe(true); // evaluation doesn't throw on the bad list
+    expect(p0().held("jump")).toBe(false); // and jump isn't hold-to-toggle
+  });
+
+  it("refuses settings of the wrong shape when set, as a saved file's are left out", () => {
+    expect(() => (p0().accessibility = { deadzone: Number.NaN })).toThrow(/deadzone \(NaN\)/);
+    expect(() => (p0().accessibility = { invertY: "look" as unknown as string[] })).toThrow(/invertY must be a list/);
+    expect(() => (p0().accessibility = { sensitivity: { look: Infinity } })).toThrow(/sensitivity/);
+    expect(p0().accessibility).toEqual({});
+  });
+});

@@ -262,6 +262,16 @@ describe("input recording (recording.ts)", () => {
     expect(() => parseInputRecording({ ...recording, hid: [{ ...ds, features: [{ report: 5, data: "0g" }] }, ...rest] })).toThrow(/HID device 0's feature reports/);
     expect(() => replayInputRecording(withEvent("zz"), {} as DeviceEventSink)).toThrow(/isn't hex/);
   });
+
+  it("refuses events replay can't play in order: out of time order, naming a HID device it doesn't list, or of no kind", async () => {
+    const { recording } = await recordSession();
+    const ev = recording.events;
+    expect(() => parseInputRecording({ ...recording, events: [ev[1], ev[0], ...ev.slice(2)] })).toThrow(/event 1 has time .* before the event ahead of it/);
+    expect(() => parseInputRecording({ ...recording, events: [{ time: Number.NaN, native: [] }] })).toThrow(/event 0 has time NaN/);
+    expect(() => parseInputRecording({ ...recording, events: [{ time: 0, hid: 7, report: 1, data: "00" }] })).toThrow(/event 0 names HID device 7, which the recording doesn't list/);
+    expect(() => replayInputRecording({ ...recording, events: [{ time: 0, hid: 7, report: 1, data: "00" }] }, {} as DeviceEventSink)).toThrow(/HID device 7/);
+    expect(() => parseInputRecording({ ...recording, events: [{ time: 0, keys: [] }] })).toThrow(/event 0 is no HID report, native batch or Gamepad API reading/);
+  });
 });
 
 describe("input replay (replay.ts)", () => {

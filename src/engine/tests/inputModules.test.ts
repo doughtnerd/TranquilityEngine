@@ -97,6 +97,13 @@ describe("triggers", () => {
     expect(out.map((o) => o.pulse)).toEqual([true, false, true, false, true]);
   });
 
+  it("refuses timings that can't be met: a negative pulse delay, a fractional pulse limit, a multiTap max of 0 or NaN", () => {
+    expect(() => compileTrigger({ pulse: { interval: 0.2, delay: -1 } })).toThrow(/pulse.delay \(-1\) must be a number of at least 0/);
+    expect(() => compileTrigger({ pulse: { interval: 0.2, limit: 1.5 } })).toThrow(/pulse.limit \(1.5\)/);
+    expect(() => compileTrigger({ multiTap: { count: 2, spacing: 0.3, max: 0 } })).toThrow(/multiTap.max \(0\) must be a number above 0/);
+    expect(() => compileTrigger({ multiTap: { count: 2, spacing: 0.3, max: Number.NaN } })).toThrow(/multiTap.max/);
+  });
+
   it("chord is implicit: needs the other action and actuation; a blocker blocks", () => {
     const chord = [compileTrigger({ chord: { action: "mod" } })];
     expect(combineTriggers(chord, true, DT, { ...none, triggered: (a) => a === "mod" }).state).toBe(2);
