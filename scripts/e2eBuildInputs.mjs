@@ -30,6 +30,7 @@ export const E2E_BUILD_INPUTS = [
   "vite.editor.config.ts",
   "vite.player.config.ts",
   "tools/rendezvous",
+  "tools/isMainModule.mjs", // the rendezvous bundle's entry imports it
   // Files outside src/ the editor bundles (exportBuild.ts, brand.ts): a desktop export's notices, gamepad module and
   // version, and the debug link's native crates.
   "THIRD_PARTY_NOTICES.md",
