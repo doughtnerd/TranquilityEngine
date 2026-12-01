@@ -9,6 +9,7 @@ import { WaterWake } from "../../../engine/render/water/WaterWake";
 import { WaterDisturber } from "../../../engine/render/water/WaterDisturber";
 import type { RuntimePlugin } from "../../runtimeContext";
 import { waterManifest } from "../manifest";
+import { WATER_DEPTH_MAPS_SERVICE, WATER_DEPTH_MAPS_SYSTEM } from "./depthMapLoading";
 import { setWaterPhysics, WATER_DISTURBERS_SYSTEM } from "./disturbers";
 
 export * from "./public";
@@ -20,9 +21,11 @@ export const waterRuntimePlugin: RuntimePlugin = {
   manifest: waterManifest,
   activate(context) {
     context.registerComponents([WaterSurface, WaterWake, WaterDisturber]);
+    // Baked shore maps (ADR 0657 §2), loaded in every World with a surface, servers included (buoyancy shoals).
+    context.registerWorldService(WATER_DEPTH_MAPS_SERVICE);
     // Moving colliders disturb the water when Physics is on (ADR 0657, 0374); WaterDisturber nodes always do.
     setWaterPhysics(context.plugins.isActive("myco.physics"));
-    context.registerEngineSystems([WATER_DISTURBERS_SYSTEM]);
+    context.registerEngineSystems([WATER_DEPTH_MAPS_SYSTEM, WATER_DISTURBERS_SYSTEM]);
     context.registerRenderFeature({ spec: WATER_SPEC, load: () => import("./waterFeature").then((m) => m.createWaterFeature) });
   },
 };

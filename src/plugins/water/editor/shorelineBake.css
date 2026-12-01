@@ -1,0 +1,3 @@
+/* The WaterSurface Inspector's shoreline bake (ADR 0657 §2), beside the shared bake row (`editor/ui/bake.css`). */
+.water-shore-progress { flex: 1; min-width: 60px; height: 8px; accent-color: var(--accent); }
+.water-shore-stale { font-size: var(--fs-sm); color: var(--warning); }

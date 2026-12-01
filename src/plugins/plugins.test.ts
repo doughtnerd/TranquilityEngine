@@ -142,6 +142,7 @@ describe("plugins reach the editor through its SDK (ADR 0147, 0510)", () => {
     "plugins/navigation/editor/NavGroupSection.tsx -> editor/ui/assetInspector.css",
     "plugins/navigation/editor/NavChunkInspector.tsx -> editor/ui/bake.css",
     "plugins/navigation/editor/NavComponentInspectors.tsx -> editor/ui/bake.css",
+    "plugins/water/editor/ShorelineBakeView.tsx -> editor/ui/bake.css",
     "plugins/materials/editor/ShaderGraphPanel.tsx -> editor/graph/graph.css",
     "plugins/particles/editor/ui/particleGraph/GraphEditor.tsx -> editor/graph/graph.css",
     "plugins/animation/editor/graphEditor/AnimGraphEditor.tsx -> editor/graph/graph.css",
