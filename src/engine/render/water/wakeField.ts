@@ -5,10 +5,24 @@
  * asin(wave speed / hull speed)), a turning hull a curved one, and two hulls' wakes cross. A foam
  * channel is laid under the hulls and where the water moves fast, spreads a little and fades.
  *
+ * ADR 0657 adds two more inputs to `step`. **Footprints** of bodies in the water are rasterised each frame
+ * into a per-cell occupancy (metres of body below rest level), and the water moves by its change since the
+ * last frame, and the water a body pushes aside rises in the open water just outside it, so the field's
+ * volume is kept. A body dropping in pushes up a ring, a moving body
+ * a mound ahead and a trough behind, a resting body nothing. A **solid mask** (the shore's depth map) holds
+ * cells inside ground or walls at 0 with no flow across their edges, so waves reflect off them.
+ *
  * Plain maths on the CPU, no World or renderer: `wakes.ts` drives it, the water's renderer uploads
  * `pack`'s texels, and its tests drive it directly. Cell (i, j) covers world x in
  * [originX + i·cell, originX + (i + 1)·cell) and likewise z with j; index `j · resolution + i`.
  */
+
+import type { WaterFootprint } from "./disturbances";
+
+/** Where the water can't go (the shore depth map: ground and walls), in world coordinates. */
+export interface WaterSolidMask {
+  solidAt(x: number, z: number): boolean;
+}
 
 /** A hull pressing into the field this step. */
 export interface WakeFieldSource {
@@ -66,6 +80,37 @@ const FOAM_SPREAD = 0.06;
 const FOAM_CHURN = 1.1;
 /** Cells along each edge where waves are absorbed, so they don't reflect back off the border. */
 const SPONGE = 12;
+/** The most the occupancy may move the water in one cell per simulation step (m); the rest follows on later frames. */
+const OCC_MAX_STEP = 0.5;
+/** How far (m) the water a body pushes aside spreads past its edge: the radius of the box it is spread by. */
+const OCC_SPREAD = 0.75;
+/** Foam where the occupancy changes faster than this (m/s), reaching the footprint's `foam` at this much faster again. */
+const OCC_FOAM_RATE = 0.5;
+const OCC_FOAM_RANGE = 1;
+
+/** Occupancy state, allocated the first time `step` is given footprints. Rectangles are inclusive cell ranges; empty when i0 > i1. */
+interface Occupancy {
+  /** What the water holds now (m below rest, strength-weighted). */
+  held: Float32Array;
+  /** This frame's rasterised footprints. */
+  target: Float32Array;
+  /** The footprints' foam per cell. */
+  foamW: Float32Array;
+  /** The frame's change in `held`, and scratch for spreading it. */
+  delta: Float32Array;
+  tmp: Float32Array;
+  weight: Float32Array;
+  /** The water's change per simulation step this frame (m, positive lowers it). */
+  source: Float32Array;
+  /** Bounds of what is held, one per cluster of bodies; the regions `source` covers this frame (apart, so each is worked alone). */
+  heldRects: Rect[];
+  sourceRects: Rect[];
+  /** A running sum per column, for the column blur. */
+  sums: Float64Array;
+}
+
+type Rect = [i0: number, j0: number, i1: number, j1: number];
+const emptyRect = (): Rect => [1, 1, 0, 0];
 
 export class WakeField {
   readonly cell: number;
@@ -78,6 +123,11 @@ export class WakeField {
   private placed = false;
   private carry = 0;
   private clock = 0;
+  private occ: Occupancy | null = null;
+  /** The solid mask, its cells (1 = solid), and whether they need sampling again. */
+  private mask: WaterSolidMask | null = null;
+  private solid: Uint8Array | null = null;
+  private maskStale = false;
 
   constructor(
     readonly resolution: number,
@@ -109,14 +159,41 @@ export class WakeField {
     const dj = Math.round((oz - this.originZ) / this.cell);
     if (Math.max(Math.abs(di), Math.abs(dj)) < n / 16) return;
     for (const name of ["h", "prev", "foam"] as const) this[name] = this.shifted(this[name], di, dj);
+    const occ = this.occ;
+    if (occ) {
+      // What the water holds moves with it, so a body at rest still matches it.
+      occ.held = this.shifted(occ.held, di, dj);
+      occ.foamW = this.shifted(occ.foamW, di, dj);
+      occ.sourceRects.length = 0;
+      const moved: Rect[] = [];
+      for (const r of occ.heldRects) {
+        const s: Rect = [Math.max(0, r[0] - di), Math.max(0, r[1] - dj), Math.min(n - 1, r[2] - di), Math.min(n - 1, r[3] - dj)];
+        if (s[0] <= s[2] && s[1] <= s[3]) moved.push(s);
+      }
+      occ.heldRects = moved;
+    }
     this.originX += di * this.cell;
     this.originZ += dj * this.cell;
+    if (this.mask) this.maskStale = true;
   }
 
-  /** Advance the water `dt` seconds with `sources` pressing into it (whole steps; the remainder carries to the next call). */
-  step(dt: number, sources: readonly WakeFieldSource[]): void {
+  /**
+   * Advance the water `dt` seconds with `sources` pressing into it (whole steps; the remainder carries to
+   * the next call). `footprints` are the bodies in the water this frame (ADR 0657): the water moves by the
+   * change in what they occupy, so pass them every frame (an empty list once none are left; the water they
+   * held fills back in). `solid` marks ground and walls the water reflects off; it is sampled again when
+   * it changes or the field moves.
+   */
+  step(dt: number, sources: readonly WakeFieldSource[], footprints?: readonly WaterFootprint[], solid?: WaterSolidMask | null): void {
     if (!(dt > 0)) return;
+    this.useMask(solid ?? null);
     this.carry = Math.min(this.carry + dt, MAX_STEPS * WAKE_FIELD_STEP);
+    let steps = 0;
+    for (let c = this.carry; c >= WAKE_FIELD_STEP; c -= WAKE_FIELD_STEP) steps++;
+    if (steps === 0) return;
+    const occ = this.occ;
+    if ((footprints !== undefined && footprints.length > 0) || (occ !== null && occ.heldRects.length > 0)) this.occupy(footprints ?? [], steps);
+    else if (occ) occ.sourceRects.length = 0;
     while (this.carry >= WAKE_FIELD_STEP) {
       this.carry -= WAKE_FIELD_STEP;
       this.substep(WAKE_FIELD_STEP, sources);
@@ -130,6 +207,7 @@ export class WakeField {
     this.foam.fill(0);
     this.carry = 0;
     this.clock = 0;
+    this.occ = null;
   }
 
   /** The water's height (m) at world (x, z), bilinear between cell centres; 0 off the field. */
@@ -167,11 +245,24 @@ export class WakeField {
     const settle = Math.exp(-SETTLE * dt);
     this.clock += dt;
     const fade = Math.exp(-dt / FOAM_LIFE);
+    this.applyOccupancy();
+    const solid = this.solid;
     for (let j = 0; j < n; j++) {
       for (let i = 0; i < n; i++) {
         const k = j * n + i;
         const hk = h[k]!;
-        const lap = (i > 0 ? h[k - 1]! : 0) + (i < n - 1 ? h[k + 1]! : 0) + (j > 0 ? h[k - n]! : 0) + (j < n - 1 ? h[k + n]! : 0) - 4 * hk;
+        let lap: number;
+        if (solid) {
+          // Solid cells hold still; a solid neighbour reads as this cell's own height (no flow across the edge).
+          if (solid[k]) {
+            next[k] = 0;
+            continue;
+          }
+          lap = (i > 0 ? (solid[k - 1] ? hk : h[k - 1]!) : 0) + (i < n - 1 ? (solid[k + 1] ? hk : h[k + 1]!) : 0)
+            + (j > 0 ? (solid[k - n] ? hk : h[k - n]!) : 0) + (j < n - 1 ? (solid[k + n] ? hk : h[k + n]!) : 0) - 4 * hk;
+        } else {
+          lap = (i > 0 ? h[k - 1]! : 0) + (i < n - 1 ? h[k + 1]! : 0) + (j > 0 ? h[k - n]! : 0) + (j < n - 1 ? h[k + n]! : 0) - 4 * hk;
+        }
         let v = (hk + (hk - prev[k]!) * keep + c2 * lap) * settle;
         const edge = Math.min(i, j, n - 1 - i, n - 1 - j);
         if (edge < SPONGE) {
@@ -201,6 +292,199 @@ export class WakeField {
     }
     this.foam = f2;
     this.scratch = foam;
+  }
+
+  /** Takes `mask` for this step: samples it per cell centre when it is new or the field has moved. */
+  private useMask(mask: WaterSolidMask | null): void {
+    if (mask !== this.mask) {
+      this.mask = mask;
+      this.maskStale = mask !== null;
+      if (!mask) this.solid = null;
+    }
+    if (!this.maskStale || !mask || !this.placed) return;
+    this.maskStale = false;
+    const n = this.resolution, cell = this.cell;
+    const solid = (this.solid ??= new Uint8Array(n * n));
+    const h = this.h, prev = this.prev, foam = this.foam;
+    for (let j = 0; j < n; j++) {
+      const z = this.originZ + (j + 0.5) * cell;
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        const s = mask.solidAt(this.originX + (i + 0.5) * cell, z) ? 1 : 0;
+        solid[k] = s;
+        if (s) h[k] = prev[k] = foam[k] = 0;
+      }
+    }
+  }
+
+  /**
+   * Rasterises this frame's footprints and works out how far the water moves in each of the frame's
+   * `steps` simulation steps: the change in occupancy (clamped, the rest left for later frames) lowers the
+   * water where a body moved in and raises it where one moved out, and the same volume rises (or falls) in
+   * the open water just around it, so the field's volume is kept.
+   */
+  private occupy(footprints: readonly WaterFootprint[], steps: number): void {
+    const n = this.resolution, cell = this.cell;
+    const occ = (this.occ ??= {
+      held: new Float32Array(n * n), target: new Float32Array(n * n), foamW: new Float32Array(n * n),
+      delta: new Float32Array(n * n), tmp: new Float32Array(n * n), weight: new Float32Array(n * n), source: new Float32Array(n * n),
+      sums: new Float64Array(n), heldRects: [], sourceRects: [],
+    });
+    // The water pushed aside lands up to `pad` cells out from where the occupancy changed.
+    const spread = Math.max(1, Math.round(OCC_SPREAD / cell));
+    const pad = spread;
+    const padded = (r: Rect): Rect => [Math.max(0, r[0] - pad), Math.max(0, r[1] - pad), Math.min(n - 1, r[2] + pad), Math.min(n - 1, r[3] + pad)];
+    // This frame's raster (`target` is all 0 between frames), and the regions to work: each footprint's and
+    // what was held, padded, merged where they overlap so each region is worked on its own.
+    const regions: Rect[] = [];
+    for (const f of footprints) {
+      const r = emptyRect();
+      this.rasterise(f, occ.target, occ.foamW, r);
+      if (r[0] <= r[2]) regions.push(padded(r));
+    }
+    for (const r of occ.heldRects) regions.push(padded(r));
+    mergeOverlapping(regions);
+    occ.heldRects.length = 0;
+    occ.sourceRects = regions;
+    for (const r of regions) this.occupyRegion(occ, r, steps, spread);
+  }
+
+  /**
+   * One region of `occupy`: moves what is held toward this frame's raster (clamped to `OCC_MAX_STEP` a
+   * step), lays foam where it changes fast, and works out `source` over the region.
+   */
+  private occupyRegion(occ: Occupancy, sr: Rect, steps: number, spread: number): void {
+    const n = this.resolution;
+    const { held, target, foamW, delta, tmp, weight, source } = occ;
+    const limit = OCC_MAX_STEP * steps;
+    const frameTime = steps * WAKE_FIELD_STEP;
+    const solid = this.solid, foam = this.foam;
+    const hr = emptyRect();
+    for (let j = sr[1]; j <= sr[3]; j++) {
+      for (let i = sr[0]; i <= sr[2]; i++) {
+        const k = j * n + i;
+        const t = target[k]!;
+        target[k] = 0;
+        if (solid && solid[k]) {
+          held[k] = delta[k] = weight[k] = 0;
+          continue;
+        }
+        const was = held[k]!;
+        const d = Math.max(-limit, Math.min(limit, t - was));
+        const now = was + d;
+        held[k] = now;
+        delta[k] = d;
+        // Open water (no body holds it) takes what is pushed aside.
+        weight[k] = now === 0 ? 1 : 0;
+        if (now !== 0) grow(hr, i, j);
+        if (d !== 0) {
+          // Foam where the body moves the water fast: entering, leaving, its leading and trailing edges.
+          const rate = Math.abs(d) / frameTime - OCC_FOAM_RATE;
+          if (rate > 0) foam[k] = Math.max(foam[k]!, foamW[k]! * Math.min(1, rate / OCC_FOAM_RANGE));
+        }
+        if (now === 0) foamW[k] = 0;
+      }
+    }
+    if (hr[0] <= hr[2]) occ.heldRects.push(hr);
+    // Each changed cell's water goes to (or, where a body left, comes from) the open cells near it, by a box
+    // kernel normalised per cell, so the sum is kept exactly. W = box(open) is how much open water each cell
+    // reaches (0 deep inside a large body, whose change then stays put rather than vanish); then
+    // q = delta / W, and the open cells take open · box(q).
+    box(weight, tmp, source, n, sr, spread, occ.sums);
+    for (let j = sr[1]; j <= sr[3]; j++) {
+      for (let i = sr[0]; i <= sr[2]; i++) {
+        const k = j * n + i;
+        const w = source[k]!;
+        if (w > 1e-6) weight[k] = delta[k]! / w;
+        else weight[k] = delta[k] = 0;
+      }
+    }
+    box(weight, tmp, weight, n, sr, spread, occ.sums);
+    const inv = 1 / steps;
+    for (let j = sr[1]; j <= sr[3]; j++) {
+      for (let i = sr[0]; i <= sr[2]; i++) {
+        const k = j * n + i;
+        const open = held[k] === 0 && !(solid && solid[k]);
+        source[k] = (delta[k]! - (open ? weight[k]! : 0)) * inv;
+      }
+    }
+  }
+
+  /** Adds a footprint's occupancy (m below rest × strength) to `target` and its foam to `foamW`, growing `rect` over the cells it touches. */
+  private rasterise(f: WaterFootprint, target: Float32Array, foamW: Float32Array, rect: Rect): void {
+    const strength = Math.max(0, Math.min(1, f.strength));
+    const depth = f.depth * strength;
+    if (!(depth > 0)) return;
+    const n = this.resolution, cell = this.cell;
+    const a = Math.max(0, f.halfLength), b = Math.max(0, f.halfWidth);
+    const foamAmount = Math.max(0, Math.min(1, f.foam)) * strength;
+    if (Math.min(a, b) < cell) {
+      // Narrower than a cell: its volume, split bilinearly over the four nearest cells so it moves smoothly.
+      const volume = Math.PI * a * b * depth * (f.profile === "round" ? 2 / 3 : 1);
+      if (!(volume > 0)) return;
+      const fx = (f.x - this.originX) / cell - 0.5, fz = (f.z - this.originZ) / cell - 0.5;
+      const i = Math.floor(fx), j = Math.floor(fz), tx = fx - i, tz = fz - j;
+      const per = volume / (cell * cell);
+      for (let dj = 0; dj < 2; dj++) {
+        for (let di = 0; di < 2; di++) {
+          const ci = i + di, cj = j + dj;
+          if (ci < 0 || cj < 0 || ci >= n || cj >= n) continue;
+          const w = (di ? tx : 1 - tx) * (dj ? tz : 1 - tz);
+          if (w <= 0) continue;
+          const k = cj * n + ci;
+          target[k] = target[k]! + per * w;
+          foamW[k] = Math.max(foamW[k]!, foamAmount);
+          grow(rect, ci, cj);
+        }
+      }
+      return;
+    }
+    let hx = f.hx, hz = f.hz;
+    const len = Math.hypot(hx, hz);
+    if (len > 1e-6) {
+      hx /= len;
+      hz /= len;
+    } else {
+      hx = 1;
+      hz = 0;
+    }
+    // The ellipse's axis-aligned bounds.
+    const ex = Math.hypot(a * hx, b * hz), ez = Math.hypot(a * hz, b * hx);
+    const i0 = Math.max(0, Math.floor((f.x - ex - this.originX) / cell));
+    const i1 = Math.min(n - 1, Math.floor((f.x + ex - this.originX) / cell));
+    const j0 = Math.max(0, Math.floor((f.z - ez - this.originZ) / cell));
+    const j1 = Math.min(n - 1, Math.floor((f.z + ez - this.originZ) / cell));
+    const ia = 1 / a, ib = 1 / b, round = f.profile === "round";
+    for (let j = j0; j <= j1; j++) {
+      const z = this.originZ + (j + 0.5) * cell - f.z;
+      for (let i = i0; i <= i1; i++) {
+        const x = this.originX + (i + 0.5) * cell - f.x;
+        const u = (x * hx + z * hz) * ia, v = (z * hx - x * hz) * ib;
+        const r2 = u * u + v * v;
+        if (r2 >= 1) continue;
+        const k = j * n + i;
+        target[k] = target[k]! + (round ? depth * Math.sqrt(1 - r2) : depth);
+        foamW[k] = Math.max(foamW[k]!, foamAmount);
+        grow(rect, i, j);
+      }
+    }
+  }
+
+  /** One simulation step's share of the frame's occupancy change: shifts the water's height and its last height alike, so it adds no velocity. */
+  private applyOccupancy(): void {
+    const occ = this.occ;
+    if (!occ) return;
+    const n = this.resolution, h = this.h, prev = this.prev, source = occ.source;
+    for (const r of occ.sourceRects) {
+      for (let j = r[1]; j <= r[3]; j++) {
+        for (let i = r[0]; i <= r[2]; i++) {
+          const k = j * n + i;
+          const s = source[k]!;
+          h[k] = h[k]! - s;
+          prev[k] = prev[k]! - s;
+        }
+      }
+    }
   }
 
   /** Pull the water under a hull toward its pressed shape, heap it up along the bow, and lay foam there. */
@@ -278,6 +562,88 @@ export class WakeField {
     const top = a[k]! + (a[k + 1]! - a[k]!) * tx;
     const bottom = a[k + n]! + (a[k + n + 1]! - a[k + n]!) * tx;
     return top + (bottom - top) * tz;
+  }
+}
+
+/** Grows `r` to cover cell (i, j). */
+function grow(r: Rect, i: number, j: number): void {
+  if (r[0] > r[2]) {
+    r[0] = r[2] = i;
+    r[1] = r[3] = j;
+    return;
+  }
+  if (i < r[0]) r[0] = i;
+  else if (i > r[2]) r[2] = i;
+  if (j < r[1]) r[1] = j;
+  else if (j > r[3]) r[3] = j;
+}
+
+/** Merges the (non-empty) rectangles in `rects` in place until no two overlap. */
+function mergeOverlapping(rects: Rect[]): void {
+  for (let merged = true; merged; ) {
+    merged = false;
+    for (let a = 0; a < rects.length; a++) {
+      for (let b = rects.length - 1; b > a; b--) {
+        const p = rects[a]!, q = rects[b]!;
+        if (p[0] > q[2] || q[0] > p[2] || p[1] > q[3] || q[1] > p[3]) continue;
+        p[0] = Math.min(p[0], q[0]);
+        p[1] = Math.min(p[1], q[1]);
+        p[2] = Math.max(p[2], q[2]);
+        p[3] = Math.max(p[3], q[3]);
+        rects.splice(b, 1);
+        merged = true;
+      }
+    }
+  }
+}
+
+/**
+ * A box blur (one pass each way) of `src` into `dst` inside `r`, reading 0 outside it; `tmp` is
+ * scratch and `dst` may be `src`. Its kernel is symmetric, which the occupancy's exact volume relies on.
+ */
+function box(src: Float32Array, tmp: Float32Array, dst: Float32Array, n: number, r: Rect, rad: number, sums: Float64Array): void {
+  boxRows(src, tmp, n, r, rad);
+  boxColumns(tmp, dst, n, r, rad, sums);
+}
+
+/** A box blur of radius `rad` along each row of `r`, reading 0 outside it. */
+function boxRows(src: Float32Array, dst: Float32Array, n: number, r: Rect, rad: number): void {
+  const [i0, j0, i1, j1] = r;
+  const norm = 1 / (2 * rad + 1);
+  for (let j = j0; j <= j1; j++) {
+    const base = j * n;
+    let sum = 0;
+    for (let i = i0; i <= Math.min(i1, i0 + rad - 1); i++) sum += src[base + i]!;
+    for (let i = i0; i <= i1; i++) {
+      const add = i + rad, drop = i - rad - 1;
+      if (add <= i1) sum += src[base + add]!;
+      if (drop >= i0) sum -= src[base + drop]!;
+      dst[base + i] = sum * norm;
+    }
+  }
+}
+
+/** A box blur of radius `rad` down each column of `r`, reading 0 outside it; walks rows in order, keeping a running sum per column in `sums`. */
+function boxColumns(src: Float32Array, dst: Float32Array, n: number, r: Rect, rad: number, sums: Float64Array): void {
+  const [i0, j0, i1, j1] = r;
+  const norm = 1 / (2 * rad + 1);
+  sums.fill(0, i0, i1 + 1);
+  for (let j = j0; j <= Math.min(j1, j0 + rad - 1); j++) {
+    const base = j * n;
+    for (let i = i0; i <= i1; i++) sums[i] = sums[i]! + src[base + i]!;
+  }
+  for (let j = j0; j <= j1; j++) {
+    const add = j + rad, drop = j - rad - 1;
+    if (add <= j1) {
+      const base = add * n;
+      for (let i = i0; i <= i1; i++) sums[i] = sums[i]! + src[base + i]!;
+    }
+    if (drop >= j0) {
+      const base = drop * n;
+      for (let i = i0; i <= i1; i++) sums[i] = sums[i]! - src[base + i]!;
+    }
+    const base = j * n;
+    for (let i = i0; i <= i1; i++) dst[base + i] = sums[i]! * norm;
   }
 }
 
