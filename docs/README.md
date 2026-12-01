@@ -608,6 +608,11 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0644](decisions/0644-dialogue-stops-and-world-unloads-take-pending-says-and-renames-follow-into-playlists-and-line-tables.md) | Dialogue stops and World unloads take pending says; renames follow into playlists and line tables | Accepted |
 | [0645](decisions/0645-project-file-edits-follow-every-scene-tab-and-graph-drags-end-the-editors-way.md) | Project file edits follow every scene tab; graph drags end the editor's way; read-only graph keys keep the selection | Accepted |
 | [0646](decisions/0646-says-and-lines-belong-to-their-world-and-ask-for-its-audio-key.md) | Says and lines belong to their World and ask for its audio key | Accepted |
+| [0647](decisions/0647-the-dedicated-server-leaves-off-what-needs-a-drawing-only-plugin-and-says-so.md) | The dedicated server leaves off what needs a drawing-only plugin, and says so | Accepted |
+| [0648](decisions/0648-saving-a-prefab-follows-its-changed-ids-into-its-instances.md) | Saving a prefab follows its changed node ids into its instances' overrides | Accepted |
+| [0649](decisions/0649-editor-script-reloads-run-one-at-a-time-and-bind-takes-keys-from-the-window-only.md) | Editor script reloads run one at a time, folded; Bind takes keys from the window only | Accepted |
+| [0650](decisions/0650-commonjs-packages-export-what-scripts-import-and-code-panel-saves-ask-before-overwriting-outside-changes.md) | CommonJS packages export the names scripts import, and Code panel saves ask before overwriting outside changes | Accepted |
+| [0651](decisions/0651-code-tabs-show-outside-changes-with-reload-from-disk-and-edit-mode-keeps-its-language-after-play.md) | Code tabs show outside changes with Reload from disk, and edit mode keeps its language after Play | Accepted |
 
 ## Working with decisions
 
