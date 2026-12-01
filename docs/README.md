@@ -618,6 +618,12 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0654](decisions/0654-a-test-scene-keeps-an-empty-set-of-its-own-occlusion-curves-and-profiler-plots-stay-small-on-long-captures.md) | A test scene keeps an empty set of its own occlusion curves, and Profiler plots stay small on long captures | Accepted |
 | [0655](decisions/0655-open-pose-ranges-run-to-the-clip-end-graph-ints-stay-in-one-word-and-caster-edges-are-worked-out-once.md) | Open pose ranges run to the clip's end, graph ints stay in one word, caster edges worked out once | Accepted |
 | [0656](decisions/0656-rebind-cancels-with-escape-or-the-gamepad-back-button-and-resets-one-action.md) | Rebinding cancels with Escape or the gamepad's back button, players reset one action, and drafts follow flipbook renames | Accepted |
+| [0657](decisions/0657-order-in-layer-is-a-whole-number.md) | Order in layer is a whole number: sortingOrder rounds, integer fields read rounded (amends 0612) | Accepted |
+| [0658](decisions/0658-a-debug-link-peer-says-when-it-closed-and-takes-several-error-listeners.md) | A debug link peer says when it closed and takes several error listeners | Accepted |
+| [0659](decisions/0659-a-sub-graph-keyword-rename-follows-into-materials-and-scripts-naming-a-renamed-name-are-listed.md) | A sub-graph's keyword rename follows into materials drawn with the graphs taking it; scripts still naming a renamed property or keyword are listed; undo stays per file | Accepted |
+| [0660](decisions/0660-a-script-play-claims-its-world-key-and-an-unload-releases-a-starting-service.md) | A script's play claims its World's key, and an unload releases a service still starting | Accepted |
+| [0661](decisions/0661-connections-report-buffered-bytes-and-earlier-open-gaps-close.md) | Connections report what they have buffered, and six open gaps from recent waves close | Accepted |
+| [0662](decisions/0662-canvas-sort-orders-and-decal-batches-are-whole-and-the-lobby-watches-its-arena-load.md) | Canvas sort orders and decal batches are whole, and the lobby watches its arena load | Accepted |
 
 ## Working with decisions
 
