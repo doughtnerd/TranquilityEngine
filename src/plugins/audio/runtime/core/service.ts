@@ -61,6 +61,9 @@ export class AudioWorldService {
    */
   onWorldState(change: WorldChange): void {
     if (this.disposed) return;
+    // Unloading keeps the gate as it is: lifting it would resume a paused World's voices for the length of the unload
+    // fade. `dispose` lifts it once the voices have stopped, so the key's next World isn't gated.
+    if (change.state === "unloading" || change.state === "destroyed") return;
     const gated = isGatedState(change.state);
     if (gated !== this.gated) this.setGated(gated);
     if (change.state === "playing" && change.previous !== "playing") startWaiting(this.world);

@@ -74,6 +74,8 @@ class Ticket implements LoadTicket {
   cancelled: Error | null = null;
   swapped = false;
   error: unknown = null;
+  /** Its last reported progress. */
+  progress: LoadProgress | null = null;
   private dropSignal: (() => void) | null = null;
   constructor(
     readonly path: string,
@@ -126,9 +128,9 @@ export class WorldLifecycle {
   private latest: Ticket | null = null;
   private replacing: Ticket | null = null;
   private waiters: Waiter[] = [];
-  private progressValue: LoadProgress | null = null;
   private activation: { promise: Promise<void>; resolve(): void; reject(err: unknown): void } | null = null;
-  private emitting = false;
+  /** How deep `emit` is nested (a listener that changes a loading flag emits inside the change it was told of). */
+  private emitting = 0;
   private readonly afterEmit: (() => void)[] = [];
   private lastFlags = "";
 
@@ -177,8 +179,17 @@ export class WorldLifecycle {
     for (const t of this.inflight) if (t.hold && !t.swapped) return true;
     return false;
   }
+  /**
+   * The newest replacing load's progress while one is in flight (it decides what the World becomes), else the newest
+   * additive load's: an additive load beside a replacing one neither resets the bar nor ends it early.
+   */
   get loadProgress(): LoadProgress | null {
-    return this.inflight.size > 0 ? this.progressValue : null;
+    let replacing: Ticket | null = null, any: Ticket | null = null;
+    for (const t of this.inflight) {
+      any = t;
+      if (!t.additive) replacing = t;
+    }
+    return (replacing ?? any)?.progress ?? null;
   }
   /** How many milliseconds of a frame activation's `start()` calls may take. */
   get activationBudgetMs(): number {
@@ -269,14 +280,13 @@ export class WorldLifecycle {
     }
     this.inflight.add(ticket);
     this.latest = ticket;
-    this.progressValue = null;
     this.emitFlags();
     return ticket;
   }
 
   /** The load's preparation reported progress. */
   progress(ticket: LoadTicket, progress: LoadProgress): void {
-    if (ticket === this.latest) this.progressValue = progress;
+    (ticket as Ticket).progress = progress;
   }
 
   /** The load swapped its scene in (at the end of a frame). A holding load enters `held` now. */
@@ -350,7 +360,7 @@ export class WorldLifecycle {
       this.emit(previous);
       after?.();
     };
-    if (this.emitting) this.afterEmit.push(() => this.host.atFrameEnd(apply));
+    if (this.emitting > 0) this.afterEmit.push(() => this.host.atFrameEnd(apply));
     else this.host.atFrameEnd(apply);
   }
 
@@ -363,13 +373,14 @@ export class WorldLifecycle {
     const flags = `${change.state}|${change.loading}|${change.ready}|${change.holdPending}`;
     if (previous === change.state && flags === this.lastFlags) return; // nothing a listener could see changed
     this.lastFlags = flags;
-    this.emitting = true;
+    this.emitting++;
     try {
       this.host.changed(change);
     } finally {
-      this.emitting = false;
+      this.emitting--;
     }
-    while (this.afterEmit.length) this.afterEmit.shift()!();
+    // Transitions asked for meanwhile apply once the outermost change's listeners have all returned.
+    if (this.emitting === 0) while (this.afterEmit.length) this.afterEmit.shift()!();
   }
 }
 

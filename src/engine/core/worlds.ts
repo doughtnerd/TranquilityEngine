@@ -153,7 +153,7 @@ export interface WorldHandle {
   readonly ready: boolean;
   /** The next replacing load will hold: `WorldConfig.start: "held"`, or a `hold` load still preparing. */
   readonly holdPending: boolean;
-  /** How far the current load has come (ADR 0616), or null while nothing is loading. */
+  /** How far the current load has come (ADR 0616): the newest replacing load's while one is in flight, else the newest additive load's; null while nothing is loading. */
   readonly loadProgress: LoadProgress | null;
   /** @deprecated Use `state === "paused"`. */
   readonly paused: boolean;

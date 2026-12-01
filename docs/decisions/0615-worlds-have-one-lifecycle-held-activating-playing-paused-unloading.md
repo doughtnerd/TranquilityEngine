@@ -280,6 +280,14 @@ debugger must not change what it observes.
     at that moment. Its interpolation tick never went stale, because idle frames kept updating it from pongs.
 - **Cancellation is noticed at the load's next step.** A cancelled load stops after its current wait (the scene
   file's services, its assets) and never swaps. Its promise rejects then, not at the moment of cancelling.
+- **Fixes after review (2026-12-01):**
+  - Unloading keeps a gated World's audio gate on: the audio service no longer lifts it on `unloading`, which resumed a
+    paused World's voices for the length of the 50 ms fade. The gate is lifted at the service's dispose, after the voices
+    stopped, so the key's next World isn't gated.
+  - `destroy()` counts only live Worlds for the last-World rule (as `unload()` does): destroying the only other World
+    while one unloads is refused instead of leaving the Engine with none and the unload rejecting.
+  - A transition asked for inside a listener waits for every listener even when an earlier listener changed a loading
+    flag (a nested change): the emit depth is counted, not a flag the nested change cleared.
 
 ## Alternatives considered
 

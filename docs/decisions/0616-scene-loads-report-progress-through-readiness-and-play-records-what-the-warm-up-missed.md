@@ -286,3 +286,7 @@ Nothing. The preload suggestion in the editor's message log stays for content th
 - **Exports** already shipped every JSON project file. `export.test.ts` now lists a `.warm.json` among the shipped files.
 - **Clearing:** the Assets panel offers "Clear Recorded Warm-up" for a single scene. It is unavailable, with the
   reason, while the scene has no warm file. A warm file isn't moved or deleted with its scene.
+
+**Fix after review (2026-12-01):** `loadProgress` is the newest in-flight replacing load's progress, else the newest
+additive load's. Before, any load that began reset it and only the latest load's reports counted, so an additive load
+beside a replacing one sent the bar back to 0, then left it at the additive's 1 while the replacing load went on.
