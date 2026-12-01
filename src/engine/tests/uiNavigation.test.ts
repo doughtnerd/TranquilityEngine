@@ -414,6 +414,37 @@ describe("where focus can go (ADR 0340)", () => {
     expect(shop.focused).toBe(true);
   });
 
+  it("treats a canvas nested in another as part of it: navigation moves between them, and the outer one's trap holds both (ADR 0653)", async () => {
+    const hud = canvas({}, "HUD");
+    const shop = button("Shop", hud, 1100, 20);
+    const menu = canvas({ modal: true, sortOrder: 10 }, "Menu");
+    const back = button("Back", menu, 500, 500);
+    // A UIView's canvas under the menu's, as the control mapper makes.
+    const inner = uiElement("Inner", menu.node, UICanvas, { sortOrder: 11 });
+    const cell = button("Cell", inner, 500, 300);
+    const p = await pointer();
+    p.sync();
+    step();
+    expect(back.focused).toBe(true); // the trap's own element first
+    press("arrowup");
+    expect(cell.focused).toBe(true);
+    step();
+    expect(cell.focused).toBe(true); // inside the trap: not pulled back out
+    press("arrowdown");
+    expect(back.focused).toBe(true);
+    press("tab");
+    expect(cell.focused).toBe(true);
+    press("tab");
+    expect(back.focused).toBe(true);
+    p.click(cell);
+    step();
+    expect(cell.focused).toBe(true); // a press inside the trap takes focus
+    p.click(shop);
+    step();
+    expect(cell.focused).toBe(true);
+    expect(focusedName(shop, back, cell)).toBe("Cell");
+  });
+
   it("navigates a canvas only with the UI actions of its player, and switches the ui context on only for that player", async () => {
     engine.dispose();
     engine = await Engine.create({ headless: true, project: { input: { join: "onePerDevice", maxPlayers: 4 } } });

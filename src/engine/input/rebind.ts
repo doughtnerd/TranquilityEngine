@@ -52,7 +52,7 @@ export interface RebindResult {
   readonly reason: RebindCancelReason | null;
   /** A chord rebind's controls, modifiers first (`modifier0`…) then the main control, as bound. Empty for other rebinds. */
   readonly chord: readonly string[];
-  /** Other mappings now using the control, in any context the player could have active, as `"<context>: <action>"`. */
+  /** Other mappings now using the control, in any context the player could have active, as `"<context>: <action>"`; the rebound mapping too when another of its parts reads it (a composite's Up and Down on one key). */
   readonly conflicts: readonly string[];
 }
 
@@ -314,11 +314,14 @@ function bind(world: World, player: GameObject, token: number, p: Pending, index
   const conflicts: string[] = [];
   for (const ctx of knownContexts(world, index)) {
     for (const m of ctx.mappings) {
-      if (m.context === p.context && m.index === mapping) continue;
+      const own = m.context === p.context && m.index === mapping;
       const conflict = `${ctx.name}: ${m.action.name}`;
-      const clash = modifiers.length
-        ? m.controls.length === chordIds.length && [...m.controls].sort((a, b) => a - b).every((id, i) => id === chordIds[i])
-        : m.controls.some((id) => controlById(id) === mainControl);
+      // The rebound mapping itself clashes when another of its parts reads the control (Up and Down both on S cancel out).
+      const clash = own
+        ? !modifiers.length && m.controls.filter((id) => controlById(id) === mainControl).length > 1
+        : modifiers.length
+          ? m.controls.length === chordIds.length && [...m.controls].sort((a, b) => a - b).every((id, i) => id === chordIds[i])
+          : m.controls.some((id) => controlById(id) === mainControl);
       if (clash && !conflicts.includes(conflict)) conflicts.push(conflict);
     }
   }

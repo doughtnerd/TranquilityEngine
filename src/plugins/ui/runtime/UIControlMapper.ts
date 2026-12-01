@@ -135,6 +135,13 @@ interface Built {
   refocusSettings: boolean;
 }
 
+/** The status line: its words, made when shown (from the mapper's `text` then), and whether it's a warning or says there's no player. */
+interface StatusLine {
+  readonly text: () => string;
+  readonly warning: boolean;
+  readonly noPlayer: boolean;
+}
+
 /** The built-in component the screen is drawn with (ADR 0423 wave B). */
 export const CONTROL_MAPPER_COMPONENT = "@myco/ui/ControlMapper.svelte";
 
@@ -214,8 +221,8 @@ export class UIControlMapper extends Component {
   private waiting: { action: string; device: UIControlMapperDevice; cell: CellState; player: GameObject } | null = null;
   /** Repeat's delay and interval while it's off, for when it's turned back on. */
   private repeatMemory = { ...DEFAULT_REPEAT };
-  private statusMessage = "";
-  private statusWarning = false;
+  /** The status line, worked out from `text` and `actionLabels` when shown, so it follows a change of language. */
+  private statusLine: StatusLine = { text: () => "", warning: false, noPlayer: false };
   private lastConflicts: readonly string[] = [];
   private saving = 0;
 
@@ -238,7 +245,7 @@ export class UIControlMapper extends Component {
 
   /** The status line ("Press a key… (Esc to cancel)", a conflict, "Saved."). */
   get status(): string {
-    return this.statusMessage;
+    return this.statusLine.text();
   }
 
   /** The conflicts the last rebind reported, as `"<context>: <action>"`. */
@@ -356,19 +363,21 @@ export class UIControlMapper extends Component {
     this.waiting = null;
     this.lastConflicts = result.conflicts;
     if (result.canceled || !result.control || !input) {
-      this.setStatus(this.text.canceled);
+      this.setStatus(() => this.text.canceled);
       return true;
     }
     const label = result.chord.length > 1 ? chordLabel(input, w.device, result.chord, this.text.chord) : boundLabel(input, w.action, w.device, result.control);
-    if (result.conflicts.length) {
-      const names = result.conflicts.map((c) => {
-        const colon = c.indexOf(": ");
-        const ctx = c.slice(0, colon);
-        const action = this.labelOf(c.slice(colon + 2));
-        return ctx === DEFAULT_CONTEXT ? action : `${action} (${ctx})`;
-      });
-      this.setStatus(fill(this.text.conflict, { control: label, actions: names.join(", ") }), true);
-    } else this.setStatus(fill(this.text.bound, { action: this.labelOf(w.action), control: label }));
+    const conflicts = result.conflicts;
+    if (conflicts.length) {
+      const names = () =>
+        conflicts.map((c) => {
+          const colon = c.indexOf(": ");
+          const ctx = c.slice(0, colon);
+          const action = this.labelOf(c.slice(colon + 2));
+          return ctx === DEFAULT_CONTEXT ? action : `${action} (${ctx})`;
+        });
+      this.setStatus(() => fill(this.text.conflict, { control: label, actions: names().join(", ") }), true);
+    } else this.setStatus(() => fill(this.text.bound, { action: this.labelOf(w.action), control: label }));
     return true;
   }
 
@@ -382,12 +391,17 @@ export class UIControlMapper extends Component {
     if (!w) return;
     this.waiting = null;
     cancelRebind(w.player, w.action);
-    this.setStatus(this.text.canceled);
+    this.setStatus(() => this.text.canceled);
   }
 
-  private setStatus(message: string, warning = false): void {
-    this.statusMessage = message;
-    this.statusWarning = warning;
+  private setStatus(text: () => string, warning = false, noPlayer = false): void {
+    this.statusLine = { text, warning, noPlayer };
+  }
+
+  /** An error's message as the status line, a warning. */
+  private setError(err: unknown): void {
+    const message = err instanceof Error ? err.message : String(err);
+    this.setStatus(() => message, true);
   }
 
   private labelOf(action: string): string {
@@ -447,9 +461,8 @@ export class UIControlMapper extends Component {
       built.rows = rows.fresh();
     }
     rows.fillInto(built.rows);
-    const noPlayer = fill(this.text.noPlayer, { player: this.player });
-    if (!input) this.setStatus(noPlayer, true);
-    else if (this.statusMessage === noPlayer) this.setStatus("");
+    if (!input) this.setStatus(() => fill(this.text.noPlayer, { player: this.player }), true, true);
+    else if (this.statusLine.noPlayer) this.setStatus(() => "");
   }
 
   /** The accessibility rows when the list changed (drawn afresh), and each one's value from the player's settings. */
@@ -510,15 +523,15 @@ export class UIControlMapper extends Component {
       case "reset":
         input.resetBindings();
         this.lastConflicts = [];
-        this.setStatus(this.text.resetDone);
+        this.setStatus(() => this.text.resetDone);
         return;
       case "save": {
         const n = ++this.saving;
         input.saveBindings(this.profile || undefined).then(
-          () => n === this.saving && this.setStatus(this.text.saved),
+          () => n === this.saving && this.setStatus(() => this.text.saved),
           (err: unknown) => {
             console.error("[myco] UIControlMapper: saving the bindings failed:", err);
-            if (n === this.saving) this.setStatus(this.text.saveFailed, true);
+            if (n === this.saving) this.setStatus(() => this.text.saveFailed, true);
           },
         );
         return;
@@ -542,12 +555,14 @@ export class UIControlMapper extends Component {
       const options = c.part ? { device: c.device, part: c.part, context: c.context ?? undefined } : { device: c.device, add: true };
       input.rebind(action, { ...options, cancel: CANCEL, timeout }).catch(() => {});
     } catch (err) {
-      this.setStatus(err instanceof Error ? err.message : String(err), true);
+      this.setError(err);
       return;
     }
     this.waiting = { action, device: c.device, cell: c, player };
-    const waitingText = c.chord ? (c.device === "keyboard" ? this.text.waitingChordKey : this.text.waitingChordButton) : c.device === "keyboard" ? this.text.waitingKey : this.text.waitingButton;
-    this.setStatus(fill(waitingText, { cancel: controlLabel(control(CANCEL)!, "keyboard") }));
+    const t = () => this.text;
+    const waitingText = () => (c.chord ? (c.device === "keyboard" ? t().waitingChordKey : t().waitingChordButton) : c.device === "keyboard" ? t().waitingKey : t().waitingButton);
+    const cancel = controlLabel(control(CANCEL)!, "keyboard");
+    this.setStatus(() => fill(waitingText(), { cancel }));
   }
 
   /** The binding cell Unbind acts on: the focused one, else the one last focused (null when that's gone). */
@@ -563,11 +578,11 @@ export class UIControlMapper extends Component {
     try {
       input.unbind(action, { device: cell.device, context: cell.context ?? undefined });
     } catch (err) {
-      this.setStatus(err instanceof Error ? err.message : String(err), true);
+      this.setError(err);
       return;
     }
     this.lastConflicts = [];
-    this.setStatus(fill(this.text.unbound, { action: this.labelOf(action) }));
+    this.setStatus(() => fill(this.text.unbound, { action: this.labelOf(action) }));
   }
 
   /** Toggle or step a setting, writing the player's accessibility (Save writes it with the bindings). */
@@ -617,8 +632,8 @@ export class UIControlMapper extends Component {
         settings: built.settings,
         settingsGeneration: built.settingsGeneration,
         waiting: this.waiting?.cell ?? null,
-        status: this.statusMessage,
-        statusWarning: this.statusWarning,
+        status: this.statusLine.text(),
+        statusWarning: this.statusLine.warning,
         unbindable: this.unbindTarget(built)?.part != null,
       },
       this,
