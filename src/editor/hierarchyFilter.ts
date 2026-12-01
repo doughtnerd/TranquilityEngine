@@ -1,21 +1,22 @@
 // Hierarchy search (ADR 0022): which rows match a query and which show. Words match node names
-// (case-insensitive, all must match); `t:Type` matches a component type by its short name
+// (case and accents folded, ADR 0620/0621; all must match); `t:Type` matches a component type by its short name
 // (`t:camera` finds engine.Camera, `t:Bird` a script's game.Bird). Matching rows show with their
 // ancestors, so each stays in place in the tree.
 import type { SceneDocument } from "./document";
 import { ancestorKeys, hierarchyEntries } from "./selectionModel";
+import { foldForSearch, matchesSearch, searchWords } from "./searchText";
 
 export interface HierarchyQuery {
-  /** Lower-case words every name must contain. */
+  /** Folded words (`searchWords`) every name must contain. */
   readonly words: readonly string[];
-  /** Lower-case component type fragments every node must have a component matching. */
+  /** Folded component type fragments every node must have a component matching. */
   readonly types: readonly string[];
 }
 
 /** Parse a search box's text; null when it's empty. */
 function parseHierarchyQuery(text: string): HierarchyQuery | null {
   const words: string[] = [], types: string[] = [];
-  for (const part of text.toLowerCase().split(/\s+/).filter(Boolean)) {
+  for (const part of searchWords(text)) {
     if (part.startsWith("t:")) {
       if (part.length > 2) types.push(part.slice(2));
     } else words.push(part);
@@ -34,14 +35,13 @@ function componentTypes(doc: SceneDocument): Map<string, string[]> {
   return out;
 }
 
-const shortName = (type: string) => type.slice(type.lastIndexOf(".") + 1).toLowerCase();
+const shortName = (type: string) => foldForSearch(type.slice(type.lastIndexOf(".") + 1));
 
 /** True if a row with this name and these component types matches `query`. */
 function rowMatches(query: HierarchyQuery, name: string, types: () => readonly string[]): boolean {
-  const lower = name.toLowerCase();
-  if (!query.words.every((w) => lower.includes(w))) return false;
+  if (!matchesSearch(query.words, name)) return false;
   if (query.types.length === 0) return true;
-  const have = types().map((t) => [t.toLowerCase(), shortName(t)]);
+  const have = types().map((t) => [foldForSearch(t), shortName(t)]);
   return query.types.every((q) => have.some(([full, short]) => short.includes(q) || full === q));
 }
 

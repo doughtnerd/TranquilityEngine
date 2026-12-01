@@ -4,6 +4,7 @@
 import { withoutAudioExtension } from "../../engine/audio/audioFiles";
 import { PLAYLIST_SUFFIX } from "../../engine/audio/playlist/types";
 import type { BadgeCode } from "./typeBadgeModel";
+import { matchesSearch, searchWords } from "../../editor/searchText";
 
 /** One sound the picker can offer. */
 export interface SoundItem {
@@ -35,15 +36,12 @@ export function soundName(item: SoundItem): string {
 export const soundFolder = (item: SoundItem): string => (item.path.includes("/") ? item.path.slice(0, item.path.lastIndexOf("/")) : "");
 
 /**
- * The sections to show for `query`: every word of it must appear in the sound's name or folder (case-insensitive).
+ * The sections to show for `query`: every word of it must appear in the sound's name or folder (case and accents folded, ADR 0620).
  * Empty sections are left out. `only` keeps one kind (a Clip playlist picks samples only).
  */
 export function soundSections(items: readonly SoundItem[], query: string, only?: SoundItem["kind"]): SoundSection[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const hit = (item: SoundItem) => {
-    const hay = `${soundName(item)} ${item.path}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
-  };
+  const words = searchWords(query);
+  const hit = (item: SoundItem) => matchesSearch(words, soundName(item), item.path);
   const byPath = (a: SoundItem, b: SoundItem) => a.path.localeCompare(b.path);
   const sections: SoundSection[] = [];
   for (const [title, kind] of [["Playlists", "playlist"], ["Samples", "sample"]] as const) {

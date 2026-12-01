@@ -14,6 +14,7 @@ import { generatorEntry, generatorName } from "./generator/generatorEntries";
 import { playlistBadge, sampleBadge, type BadgeCode } from "../../components/typeBadgeModel";
 import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { playlistTitle, sampleTitle } from "./playlistPaths";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 export type AddFilter = "all" | "samples" | "playlists" | "sequences" | "generators";
 
@@ -59,8 +60,8 @@ const matches = (item: AddItem, filter: AddFilter): boolean =>
 
 /** The items a query and filter show (words matched against name and folder). */
 export function filterItems(items: readonly AddItem[], query: string, filter: AddFilter): AddItem[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return items.filter((i) => matches(i, filter) && words.every((w) => i.path.toLowerCase().includes(w)));
+  const words = searchWords(query);
+  return items.filter((i) => matches(i, filter) && matchesSearch(words, i.path));
 }
 
 /** How many items each filter shows for the query. */

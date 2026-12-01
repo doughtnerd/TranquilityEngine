@@ -11,6 +11,7 @@ import type { AudioProject, Snapshot } from "../../../engine/audio/project/types
 import { uniqueName } from "../../../engine/core/uniqueName";
 import type { EditResult } from "./busTree";
 import { triggerText } from "./snapshotBlend";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 export type SnapshotNode =
   | { readonly kind: "folder"; readonly path: string; readonly name: string; readonly children: readonly SnapshotNode[]; readonly count: number }
@@ -64,12 +65,12 @@ export function snapshotTree(p: Mix, params: readonly ParameterDef[] = []): Snap
   return build("");
 }
 
-/** Snapshots matching `query` by name or trigger text (case-insensitive), by name, with their folder for display. */
+/** Snapshots with every word of `query` in their name or trigger text (case and accents folded, ADR 0620), by name, with their folder for display. */
 export function searchSnapshots(snapshots: readonly Snapshot[], query: string, params: readonly ParameterDef[] = []): { name: string; path: string; folder: string; trigger: string }[] {
-  const q = query.trim().toLowerCase();
-  if (q === "") return [];
+  const words = searchWords(query);
+  if (words.length === 0) return [];
   return snapshots
-    .filter((s) => s.name.toLowerCase().includes(q) || triggerText(s.start, params).toLowerCase().includes(q))
+    .filter((s) => matchesSearch(words, s.name, triggerText(s.start, params)))
     .sort((a, b) => byName(a.name, b.name))
     .map((s) => ({ name: s.name, path: norm(s.folder) ? `${norm(s.folder)}/${s.name}` : s.name, folder: norm(s.folder), trigger: triggerText(s.start, params) }));
 }

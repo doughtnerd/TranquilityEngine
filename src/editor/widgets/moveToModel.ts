@@ -4,6 +4,7 @@
 // with `/`; the root is "".
 
 import { fileName, folderOf } from "../projectPath";
+import { matchesSearch, searchWords } from "../searchText";
 
 /** What is being moved: a file or a folder, by its path. */
 export interface MovingItem {
@@ -48,11 +49,11 @@ export function folderTree(folders: Iterable<string>, rootName = "Project"): Fol
   return build("", rootName);
 }
 
-/** The folders whose path contains `query` (any case), in order, always after the top level (""), which can't be typed; every folder when the query is blank. */
+/** The folders whose path contains every word of `query` (case and accents folded, ADR 0620), in order, always after the top level (""), which can't be typed; every folder when the query is blank. */
 export function searchFolders(folders: Iterable<string>, query: string): string[] {
-  const q = query.trim().toLowerCase();
+  const words = searchWords(query);
   const all = allFolders(folders);
-  return q === "" ? all : all.filter((p) => p === "" || p.toLowerCase().includes(q));
+  return words.length === 0 ? all : all.filter((p) => p === "" || matchesSearch(words, p));
 }
 
 /** Every item is already in `folder` (the dialog marks it "here now"). */

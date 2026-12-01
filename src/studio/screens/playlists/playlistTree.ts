@@ -8,6 +8,7 @@ import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { referencedPaths } from "../../../engine/audio/playlist/references";
 import type { PlaylistBody, PlaylistType } from "../../../engine/audio/playlist/types";
 import { entryName, playlistTitle } from "./playlistPaths";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 /** What a playlist row shows of its playlist. */
 export interface PlaylistFacts {
@@ -133,15 +134,14 @@ export interface SearchHit {
 
 /** The playlists (files by path, nested entries by name) holding every word of `query`, in tree order. */
 export function searchTree(nodes: readonly PlaylistNode[], query: string): SearchHit[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const out: SearchHit[] = [];
   const walk = (list: readonly PlaylistNode[], trail: string) => {
     for (const n of list) {
       if (n.kind === "folder") { walk(n.children, n.path); continue; }
       const where = n.kind === "file" ? n.path.replace(/\.playlist\.json$/i, "") : `${trail} › ${n.name}`;
       // A file matches by its path, an entry by its own name (its parent's path is shown, not searched).
-      const text = (n.kind === "file" ? where : n.name).toLowerCase();
-      if (words.length && words.every((w) => text.includes(w))) out.push({ node: n, where });
+      if (words.length && matchesSearch(words, n.kind === "file" ? where : n.name)) out.push({ node: n, where });
       walk(n.children, where);
     }
   };

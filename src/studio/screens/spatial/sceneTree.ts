@@ -8,6 +8,7 @@
 import { AUDIO_SCENE_SUFFIX, type AudioTestScene } from "../../../engine/audio/spatial/testSceneTypes";
 import { uniqueName } from "../../../engine/core/uniqueName";
 import { crumbsTo } from "../../folderCrumbs";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 /** A scene file and the folder it says it is in. */
 export interface SceneEntry {
@@ -103,10 +104,10 @@ export function sceneNote(scene: AudioTestScene): string {
 
 /** Scenes matching every word of `query` in their name or folder, with "folder › name" for display. */
 export function searchScenes(entries: readonly SceneEntry[], query: string): { path: string; label: string }[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (words.length === 0) return [];
   return entries
-    .filter((e) => words.every((w) => `${normFolder(e.folder)}/${sceneName(e.path)}`.toLowerCase().includes(w)))
+    .filter((e) => matchesSearch(words, `${normFolder(e.folder)}/${sceneName(e.path)}`))
     .sort((a, b) => sceneName(a.path).localeCompare(sceneName(b.path)))
     .map((e) => ({ path: e.path, label: crumbsTo(normFolder(e.folder), sceneName(e.path)) }));
 }

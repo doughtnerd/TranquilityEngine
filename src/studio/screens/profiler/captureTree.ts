@@ -8,6 +8,7 @@ import { naturalOrder } from "../../../engine/core/naturalOrder";
 import { secondsText } from "../../../engine/core/timeText";
 import { uniqueName, type Numbering } from "../../../engine/core/uniqueName";
 import { folderCrumbs } from "../../folderCrumbs";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 /** ADR 0409: the one recording file type, for takes and captures alike (the header's take flag tells them apart). */
 export const RECORDING_SUFFIX = ".sporesample";
@@ -84,10 +85,10 @@ export function captureTree(files: readonly string[], folders: readonly string[]
   return build(root, "");
 }
 
-/** The capture files whose path contains every word of `query` (case-insensitive), by path. */
+/** The capture files whose path contains every word of `query` (case and accents folded, ADR 0620), by path. */
 export function searchCaptures(files: readonly string[], query: string): string[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return files.filter((p) => isCapturePath(p) && words.every((w) => p.toLowerCase().includes(w))).sort(naturalOrder);
+  const words = searchWords(query);
+  return files.filter((p) => isCapturePath(p) && matchesSearch(words, p)).sort(naturalOrder);
 }
 
 /** Every folder path of the tree (to open them all at the start). */

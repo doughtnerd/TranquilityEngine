@@ -500,6 +500,8 @@ describe("library", () => {
     expect(t.folders[0].folders[1].samples.map(sampleName)).toEqual(["door.wav", "door_fork"]);
     expect(allSamples(t)).toHaveLength(4);
     expect(searchSamples(files, "DOOR")).toEqual(["audio/sfx/door.wav", "audio/sfx/door_fork.sample.json"]);
+    // The shared search rule (ADR 0621): accents fold, words in any order.
+    expect(searchSamples(files, "fork dóor")).toEqual(["audio/sfx/door_fork.sample.json"]);
   });
 
   it("leaves flattened renders out (they are source versions) and the game's own folders out of the pickers", () => {
@@ -516,6 +518,7 @@ describe("library", () => {
     expect(folderChoices(fs, "hover")).toEqual({ folders: ["Vehicles/HoverBike"], create: "hover" });
     expect(folderChoices(fs, "Vehicles › Hover")).toEqual({ folders: ["Vehicles/HoverBike"], create: "Vehicles/Hover" });
     expect(folderChoices(fs, "props")).toEqual({ folders: ["Props"], create: null });
+    expect(folderChoices(fs, "bike vehicles").folders).toEqual(["Vehicles/HoverBike"]);
     expect(cleanPath(" Props / Doors /")).toBe("Props/Doors");
   });
 

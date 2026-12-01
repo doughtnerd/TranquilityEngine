@@ -237,6 +237,9 @@ describe("the outline", () => {
     const f = outlineGroups(fixtureScene(), "camp");
     expect(f.map((x) => x.rows.map((r) => r.name))).toEqual([["Campfire"]]);
     expect(outlineGroups(fixtureScene(), "obstacles")[0]!.rows).toHaveLength(3);
+    // Words in any order, each in the name or the group title (ADR 0621).
+    expect(outlineGroups(fixtureScene(), "camp emitters").map((x) => x.rows.map((r) => r.name))).toEqual([["Campfire"]]);
+    expect(outlineGroups(fixtureScene(), "CÁMP").map((x) => x.rows.map((r) => r.name))).toEqual([["Campfire"]]);
   });
 });
 

@@ -3,6 +3,7 @@
 // the open playlist adds it as an entry. Pure.
 import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { sampleTitle } from "./playlistPaths";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 export interface LibraryGroup {
   /** The folder ("" for the project root). */
@@ -17,9 +18,9 @@ const folderOf = (path: string): string => (path.includes("/") ? path.slice(0, p
 
 /** The samples of `files` (matching every word of `query` in their path), grouped by folder A–Z, at most `limit` while searching. */
 export function libraryGroups(files: readonly string[], query = "", limit = LIBRARY_SEARCH_LIMIT): { groups: LibraryGroup[]; total: number; shown: number } {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const hidden = (p: string) => p.split("/").some((part) => part.startsWith("."));
-  const all = files.filter((p) => isSamplePath(p) && !hidden(p) && words.every((w) => p.toLowerCase().includes(w))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const all = files.filter((p) => isSamplePath(p) && !hidden(p) && matchesSearch(words, p)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
   const shownList = words.length ? all.slice(0, limit) : all;
   const byFolder = new Map<string, LibraryGroup["samples"][number][]>();
   for (const path of shownList) {

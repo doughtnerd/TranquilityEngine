@@ -4,6 +4,7 @@ import { fileName, folderOf } from "./projectPath";
 import { isSidecarPath } from "../engine/scene/importSettings";
 import { assetKind, hasSlices } from "./assetKindLookup";
 import { isSliceEntry, sliceEntry, splitSliceEntry } from "./assetEntry";
+import { matchesSearch, searchWords } from "./searchText";
 
 // The kind of a file and what it can do are the asset kind module's (ADR 0143); re-exported for the
 // many callers that have always imported them from here.
@@ -12,11 +13,9 @@ export { assetKind, canAddToScene, opensInCodePanel, type AssetKind, type CoreAs
 /** Files the Assets panel lists: everything but import settings sidecars, which travel with their files. */
 export const listedFiles = (files: readonly string[]) => files.filter((f) => !isSidecarPath(f));
 
-/** Files whose name contains every word of `query` (case-insensitive), across all folders. */
-function searchFiles(files: readonly string[], query: string): string[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (words.length === 0) return [];
-  return files.filter((f) => words.every((w) => fileName(f).toLowerCase().includes(w))).sort((a, b) => fileName(a).localeCompare(fileName(b)));
+/** Files whose name contains every word of `words` (`searchWords`), across all folders. */
+function searchFiles(files: readonly string[], words: readonly string[]): string[] {
+  return files.filter((f) => matchesSearch(words, fileName(f))).sort((a, b) => fileName(a).localeCompare(fileName(b)));
 }
 
 /**
@@ -25,12 +24,12 @@ function searchFiles(files: readonly string[], query: string): string[] {
  * gives an image's slice names. Sorted by name ("hero" sorts before "hero_walk", so slices named after their image list before it).
  */
 export function searchEntries(files: readonly string[], query: string, sliceNames: (image: string) => readonly string[]): string[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (words.length === 0) return [];
-  const out = [...searchFiles(files, query)];
+  const out = [...searchFiles(files, words)];
   for (const f of files) {
     if (!hasSlices(assetKind(f))) continue;
-    for (const name of sliceNames(f)) if (words.every((w) => name.toLowerCase().includes(w))) out.push(sliceEntry(f, name));
+    for (const name of sliceNames(f)) if (matchesSearch(words, name)) out.push(sliceEntry(f, name));
   }
   const key = (e: string) => (isSliceEntry(e) ? splitSliceEntry(e).slice : fileName(e));
   return out.sort((a, b) => key(a).localeCompare(key(b)) || (isSliceEntry(a) ? 1 : 0) - (isSliceEntry(b) ? 1 : 0));

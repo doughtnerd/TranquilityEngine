@@ -14,6 +14,7 @@ import { contentFolders } from "../../components/projectFolders";
 import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { secondsText } from "../../../engine/core/timeText";
 import { folderCrumbs } from "../../folderCrumbs";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 /**
  * The folders the Samples tree and its folder pickers (Move to…, Import's Into folder, Fork's and Save snippet's
@@ -85,11 +86,11 @@ export function libraryTree(files: readonly string[], folders: readonly string[]
 /** Every sample in the tree, depth first (the tree's keyboard order and the "Search N samples" count). */
 export const allSamples = (root: LibraryFolder): string[] => [...root.samples, ...root.folders.flatMap(allSamples)];
 
-/** Search: samples whose name holds `query` (case-insensitive), as a flat list with their folders. */
+/** Search: samples whose name holds every word of `query` (case and accents folded, ADR 0620), as a flat list with their folders. */
 export function searchSamples(files: readonly string[], query: string): string[] {
-  const q = query.trim().toLowerCase();
-  if (q === "") return [];
-  return files.filter((f) => isSamplePath(f) && nameOf(f).toLowerCase().includes(q)).sort();
+  const words = searchWords(query);
+  if (words.length === 0) return [];
+  return files.filter((f) => isSamplePath(f) && matchesSearch(words, nameOf(f))).sort();
 }
 
 const KIND_NAMES: Readonly<Record<SampleKind, string>> = { oneshot: "One-shot", loop: "Loop", sustain: "Loop · while held", music: "Music" };
@@ -188,9 +189,9 @@ export const cleanPath = (text: string): string => text.replace(/\s*›\s*/g, "/
  * holds it ("hover", "Vehicles › Hover"), and a new folder to make when none is the typed path.
  */
 export function folderChoices(folders: readonly string[], query: string): { folders: string[]; create: string | null } {
-  const q = query.trim().toLowerCase();
-  if (!q) return { folders: ["", ...[...folders].sort()], create: null };
+  const words = searchWords(query);
+  if (words.length === 0) return { folders: ["", ...[...folders].sort()], create: null };
   const typed = cleanPath(query);
-  const hits = [...folders].sort().filter((f) => f.toLowerCase().includes(q) || folderCrumbs(f).toLowerCase().includes(q));
+  const hits = [...folders].sort().filter((f) => matchesSearch(words, f, folderCrumbs(f)));
   return { folders: hits, create: typed && !folders.some((f) => f.toLowerCase() === typed.toLowerCase()) ? typed : null };
 }

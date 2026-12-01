@@ -9,6 +9,7 @@ import { effectiveFormat, type TimeContext } from "../../components/timeRulerMod
 import { closeGap, isHold, loopName, MARKER_TYPE_NAMES, refusalOf, snippets, tapeSnippet, type Snippet } from "./sampleEditing";
 import { trimOf } from "./sampleTime";
 import { secondsText } from "../../../engine/core/timeText";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 // --- selection -------------------------------------------------------------------------------------------------------
 
@@ -267,10 +268,10 @@ const sortName = (s: string) => s.replace(/^[^\p{L}\p{N}]+/u, "");
 /**
  * The Outline (spec §4.1.4): markers by type (Cues, Entries, Exits, Hit points, Notes with their ranges), Loops (Pickup,
  * Loop N, Links, Tail), Snippets and the Trim, groups sorted by title, items naturally by name (Pickup first and Tail
- * last in Loops), filtered by `query` (case-insensitive substring).
+ * last in Loops), filtered by `query` (every word in the name; case and accents folded, ADR 0620).
  */
 export function outlineGroups(e: SampleEdits, sourceLength: number, query = ""): OutlineGroup[] {
-  const q = query.trim().toLowerCase();
+  const words = searchWords(query);
   const [ta, tb] = trimOf(e, sourceLength);
   const out = (a: number, b = a) => b < ta - 1e-9 || a > tb + 1e-9;
   const m = (pred: (x: SampleMarker) => boolean): OutlineItem[] =>
@@ -297,7 +298,7 @@ export function outlineGroups(e: SampleEdits, sourceLength: number, query = ""):
     .map((g) => ({
       ...g,
       total: g.items.length,
-      items: g.items.filter((i) => q === "" || i.name.toLowerCase().includes(q)).sort((a, b) => (g.id === "loops" ? order(a) - order(b) : 0) || naturalOrder(sortName(a.name), sortName(b.name))),
+      items: g.items.filter((i) => matchesSearch(words, i.name)).sort((a, b) => (g.id === "loops" ? order(a) - order(b) : 0) || naturalOrder(sortName(a.name), sortName(b.name))),
     }))
     .sort((a, b) => naturalOrder(a.title, b.title));
 }
