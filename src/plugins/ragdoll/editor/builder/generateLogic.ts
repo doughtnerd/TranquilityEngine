@@ -12,6 +12,7 @@ import type { RagdollDescription } from "../../../animation/runtime";
 import { defaultRagdollDescription, readSkeletonInfo, type SkeletonInfo } from "../../../animation/runtime";
 import { generateRagdollBones, type RagdollRigData } from "../../runtime/generate";
 import type { RagdollBone } from "../../runtime/Ragdoll";
+import { pelvisAfterGenerate } from "./ragdollLogic";
 
 /** What the generator reads of a skeleton file. */
 export const rigOf = (info: SkeletonInfo): RagdollRigData => ({ names: info.names, parents: info.parents, restModel: info.restModel });
@@ -19,22 +20,22 @@ export const rigOf = (info: SkeletonInfo): RagdollRigData => ({ names: info.name
 /** The generated ragdoll: the bodies, and the pelvis bone and facing axis the core's description gives. */
 export interface GeneratedRagdoll {
   readonly bones: RagdollBone[];
-  /** The pelvis bone's name, or "" (the first root body). */
+  /** The `pelvis` to write (`pelvisAfterGenerate`): the bone the core's description names, else the current one while the skeleton has it, else "" (the first root body). */
   readonly pelvis: string;
   readonly front: RagdollDescription["front"];
 }
 
 /**
  * The ragdoll for the skeleton file `skeleton` (`myco.skel@1` bytes) through the Skeleton's `profile` (a `*.skelprofile.json`;
- * "" for the Humanoid), or why not.
+ * "" for the Humanoid), or why not. `currentPelvis` is the Ragdoll's `pelvis` now.
  */
-export async function generateRagdoll(skeleton: Uint8Array, profile = ""): Promise<GeneratedRagdoll | { readonly error: string }> {
+export async function generateRagdoll(skeleton: Uint8Array, profile = "", currentPelvis = ""): Promise<GeneratedRagdoll | { readonly error: string }> {
   const info = readSkeletonInfo(skeleton);
   if (!info) return { error: "the skeleton file can't be read." };
   const description = await defaultRagdollDescription(skeleton, profile);
   if ("error" in description) return description;
   const bones = generateRagdollBones(rigOf(info), description);
   if (bones.length === 0) return { error: "no bone of the skeleton gets a body: its joint ranges and profile roles name none." };
-  const pelvis = description.pelvis !== undefined && description.bones[description.pelvis]?.body ? (info.names[description.pelvis] ?? "") : "";
-  return { bones, pelvis, front: description.front };
+  const found = description.pelvis !== undefined && description.bones[description.pelvis]?.body ? (info.names[description.pelvis] ?? "") : "";
+  return { bones, pelvis: pelvisAfterGenerate(currentPelvis, found, info.names), front: description.front };
 }

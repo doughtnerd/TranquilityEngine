@@ -8,6 +8,7 @@ import type { EncodingSubject } from "../../engine/audio/encoding/resolve";
 import { defaultEncodingConfig } from "../../engine/audio/encoding/format";
 import type { EncodingConfig } from "../../engine/audio/encoding/types";
 import { audioDependencies, type PackageDef } from "../../engine/audio/packaging/definitions";
+import { flatRenderPath } from "../../engine/audio/sample/renderPath";
 import type { AudioProject } from "../../engine/audio/project/types";
 import { isDerivedSamplePath } from "../../engine/audio/sample/format";
 import { parseImportSettings, sidecarPath, type ImportPlatform, type ImportSettings } from "../../engine/scene/importSettings";
@@ -46,7 +47,8 @@ function sidecarFacts(source: StudioPlanSource, path: string): AudioSidecarFacts
 /** The render each sample names (a sidecar's or derived sample's `sample.source`), mapped to the sample it belongs to. */
 function renderOwners(source: StudioPlanSource, facts: (p: string) => AudioSidecarFacts | null): Map<string, EncodingSubject & { ambisonic: boolean }> {
   const out = new Map<string, EncodingSubject & { ambisonic: boolean }>();
-  const renderPath = (src: string, name: string) => (name.includes("/") ? name : `${src.slice(0, src.lastIndexOf("/") + 1)}${name}`);
+  const files = new Set(source.files);
+  const renderPath = (src: string, name: string) => flatRenderPath(src, name, (f) => files.has(f));
   for (const p of source.files) {
     if (isAudioPath(p)) {
       const raw = source.json(sidecarPath(p));
@@ -80,6 +82,7 @@ export function studioPlanInput(source: StudioPlanSource, platform: ImportPlatfo
     return cache.get(p)!;
   };
   const owners = renderOwners(source, facts);
+  const fileSet = new Set(source.files);
   return {
     platform,
     files: source.files,
@@ -87,7 +90,7 @@ export function studioPlanInput(source: StudioPlanSource, platform: ImportPlatfo
     packages: packagesOf(source.audio),
     sidecar: facts,
     renderOwner: (p) => owners.get(p) ?? null,
-    dependencies: audioDependencies((p) => source.json(p)),
+    dependencies: audioDependencies((p) => source.json(p), (p) => fileSet.has(p)),
     convert,
   };
 }

@@ -40,7 +40,7 @@ describe("the Sound Lab's loudness material in a game build", () => {
   it.each<ImportPlatform>(["web", "desktop", "android"])("ships unconverted on %s (the sidecar's codec \"source\")", (platform) => {
     expect(problems).toEqual([]);
     for (const path of CALIBRATION) expect(files, path).toContain(path);
-    const plan = planAudio({ platform, files, config, packages: [], sidecar, renderOwner: () => null, dependencies: audioDependencies(readJson), convert: true });
+    const plan = planAudio({ platform, files, config, packages: [], sidecar, renderOwner: () => null, dependencies: audioDependencies(readJson, (p) => files.includes(p)), convert: true });
     for (const path of CALIBRATION) {
       const sound = plan.sounds.find((s) => s.path === path);
       expect(sound, path).toBeDefined();

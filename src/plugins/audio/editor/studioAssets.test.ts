@@ -101,6 +101,19 @@ describe("the Studio's asset kinds", () => {
     expect(JSON.parse(read("audio/step.sample.json"))).toMatchObject({ source: "sfx/step.wav", lineage: { parent: "audio/base.sample.json" } });
   });
 
+  it("name a derived sample's flattened render, so deleting the render warns that the sample uses it", async () => {
+    const flat = (name: string) => JSON.stringify({ format: "myco.sample@1", source: "audio/step.wav", sample: { source: name } });
+    const { project } = await openTestProject({
+      "audio/step.wav": new Uint8Array([1]),
+      "audio/step.flat1.wav": new Uint8Array([2]),
+      "renders/step.flat2.wav": new Uint8Array([3]),
+      "audio/beside.sample.json": flat("step.flat1.wav"),
+      "audio/pathed.sample.json": flat("renders/step.flat2.wav"),
+    });
+    expect(await assetUsers(project, ["audio/step.flat1.wav"])).toEqual(["audio/beside.sample.json"]);
+    expect(await assetUsers(project, ["renders/step.flat2.wav"])).toEqual(["audio/pathed.sample.json"]);
+  });
+
   describe("generators (ADR 0360)", () => {
     const COIN = formatGenerator(applyBlipPreset(emptyGenerator("blip"), "coin", 1734));
     function usesCoin(): PlaylistAsset {

@@ -1,11 +1,8 @@
 // ADR 0162 C6: reverb zone slots, their memory and the layout notices, from the project's `zones` settings. The zone
 // Inspector section's cost line and notices read it (the Audio Studio's Spatial screen edits the settings). Pure.
+// The slot count is the runtime's rule (`zoneSlots`, the core's INIT `maxZoneSlots`), imported, not copied.
 import type { AudioSettings } from "../../../engine/audio/settings";
-
-/** Core zone slots: `maxActive + standby` (0 when `maxActive` is 0: zones are inert and nothing is reserved). */
-export function zoneSlots(zones: Pick<AudioSettings["zones"], "maxActive" | "standby">): number {
-  return zones.maxActive <= 0 ? 0 : zones.maxActive + zones.standby;
-}
+import { zoneSlots } from "../runtime/core/initParams";
 
 /** What the zone slots cost at 48 kHz (doubles at 96 kHz), in MB: the `Zones` region's state plus the kernels in the arena (outside `clipMemoryMB`). */
 export interface ZoneMemory { slots: number; stateMB: number; kernelMB: number; totalMB: number }

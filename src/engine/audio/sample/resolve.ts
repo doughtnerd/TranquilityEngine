@@ -23,6 +23,7 @@
  * once per line). No plugin, no DOM.
  */
 import { isDerivedSamplePath, parseDerivedSample, resolveSampleEdits, sampleEditsFromSidecar } from "./format";
+import { flatRenderPath } from "./renderPath";
 import type { DerivedSampleAsset, SampleEdits } from "./types";
 
 /** How the resolver reads the project. Each read answers the same until the file changes. */
@@ -65,7 +66,7 @@ function snippetTrim(trim: [number, number] | null, range: [number, number]): [n
   return end > start ? [start, end] : [range[0], range[1]];
 }
 
-/** The render `edits` name for `source` (a project path, else a bare name beside the source), or null with a problem line. */
+/** The render `edits` name for `source` (`flatRenderPath`: a project path, else a bare name beside the source), or null with a problem line. */
 function renderOf(source: string, edits: SampleEdits | null, read: SampleReader, problems: string[], where: string): string | null {
   const name = edits?.source;
   if (!name || source === "") return null;
@@ -73,10 +74,8 @@ function renderOf(source: string, edits: SampleEdits | null, read: SampleReader,
     problems.push(`${where}: its render "${name}" is a derived sample, not an audio file; it plays its source.`);
     return null;
   }
-  const slash = source.lastIndexOf("/");
-  const beside = slash >= 0 && !name.includes("/") ? source.slice(0, slash + 1) + name : null;
-  if (read.has(name)) return name;
-  if (beside !== null && read.has(beside)) return beside;
+  const path = flatRenderPath(source, name, (p) => read.has(p));
+  if (read.has(path)) return path;
   problems.push(`${where}: its render "${name}" isn't in the project; it plays its source with every edit.`);
   return null;
 }

@@ -12,7 +12,7 @@
  *
  * - `include` lists playlists, samples, derived samples and globs (`encoding/pathGlob.ts`). Dependencies are added
  *   automatically (`packageContents`): a playlist brings what it names (samples, nested playlists, attenuation
- *   presets), a derived sample its source and its render.
+ *   presets), a derived sample its source, the parent a following fork reads, and its render.
  * - Names are unique (case-sensitive) and non-empty. `platforms` absent: every platform.
  * - `strict` (default true): a packaged sound whose packages are all unloaded is refused (`notLoaded`).
  *
@@ -23,7 +23,8 @@ import { ENCODING_PLATFORMS } from "../encoding/defaults";
 import { compileGlob, hasWildcard } from "../encoding/pathGlob";
 import { isPlaylistPath, parsePlaylistBody } from "../playlist/format";
 import { referencedPaths } from "../playlist/references";
-import { isDerivedSamplePath } from "../sample/format";
+import { isDerivedSamplePath, parseDerivedSample } from "../sample/format";
+import { flatRenderPath } from "../sample/renderPath";
 
 /** One package. */
 export interface PackageDef {
@@ -188,11 +189,26 @@ export function packageContents(def: PackageDef, files: readonly string[], depen
 
 /**
  * The dependencies of an audio asset, for `packageContents`: a playlist's named paths (samples, nested playlists,
- * attenuation presets; `playlist/references.ts`), a derived sample's `source` and render (`sample.source`, a project
- * path or a name beside the source). `readJson(path)` gives a file's parsed JSON (undefined when unreadable); other
- * files have none.
+ * attenuation presets; `playlist/references.ts`); a derived sample's `source`, the parent a following fork reads its
+ * unchanged edits from (`lineage.parent`, as `sample/resolve.ts` does), and its render (`sample.source`, found by
+ * `flatRenderPath` against the audio file at the end of its source chain, as the runtime plays it). `readJson(path)`
+ * gives a file's parsed JSON (undefined when unreadable); `has(path)` whether the project has a file. Other files have
+ * none.
  */
-export function audioDependencies(readJson: (path: string) => unknown): (path: string) => string[] {
+export function audioDependencies(readJson: (path: string) => unknown, has: (path: string) => boolean): (path: string) => string[] {
+  /** The audio file at the end of `source`'s chain of derived samples (where it stops when the chain breaks). */
+  const audioOf = (from: string, source: string): string => {
+    const seen = new Set([from]);
+    let at = source;
+    while (isDerivedSamplePath(at) && !seen.has(at)) {
+      seen.add(at);
+      const raw = readJson(at);
+      const next = isRecord(raw) && typeof raw.source === "string" ? raw.source : "";
+      if (next === "") break;
+      at = next;
+    }
+    return at;
+  };
   return (path) => {
     if (isPlaylistPath(path)) {
       const raw = readJson(path);
@@ -202,12 +218,12 @@ export function audioDependencies(readJson: (path: string) => unknown): (path: s
     if (isDerivedSamplePath(path)) {
       const raw = readJson(path);
       if (!isRecord(raw)) return [];
+      const { source, lineage, sample } = parseDerivedSample(raw, path).sample;
       const out: string[] = [];
-      const source = typeof raw.source === "string" && raw.source !== "" ? raw.source : null;
-      if (source) out.push(source);
-      const render = isRecord(raw.sample) && typeof raw.sample.source === "string" && raw.sample.source !== "" ? raw.sample.source : null;
-      if (render) out.push(render.includes("/") || !source ? render : `${source.slice(0, source.lastIndexOf("/") + 1)}${render}`);
-      return out;
+      if (source !== "") out.push(source);
+      if (lineage.kind === "fork" && lineage.mode === "follow" && lineage.baseline && lineage.parent !== "" && lineage.parent !== path) out.push(lineage.parent);
+      if (sample.source) out.push(flatRenderPath(source === "" ? path : audioOf(path, source), sample.source, has));
+      return [...new Set(out)];
     }
     return [];
   };

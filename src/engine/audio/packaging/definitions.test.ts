@@ -1,6 +1,7 @@
 // ADR 0351 §7: package definitions in audio.json, and what a package holds with its dependencies.
 import { describe, expect, it } from "vitest";
 import { audioProjectToJson, parseAudioProject } from "../project/format";
+import { resolveSample } from "../sample/resolve";
 import { audioDependencies, packageContents, packagesToJson, parsePackages, parsePackagingOptions, shipsOn, whyNotPackageName, type PackageDef } from "./definitions";
 
 const packages = [
@@ -102,7 +103,7 @@ describe("packageContents", () => {
     "playlists/boss_theme.playlist.json": { format: "myco.playlist@1", type: "queue", entries: [{ sample: "audio/boss/theme.ogg" }] },
     "audio/amb/birds_cut.sample.json": { format: "myco.sample@1", source: "audio/amb/birds.wav", sample: { source: "birds.flat1.wav" } },
   };
-  const deps = audioDependencies((p) => json[p]);
+  const deps = audioDependencies((p) => json[p], (p) => files.includes(p));
 
   it("expands globs and adds dependencies transitively: playlists, derived samples, renders, attenuation", () => {
     const def: PackageDef = { name: "Forest", include: ["playlists/forest/**", "audio/amb/forest_bed.wav", "audio/nothing/**"], preload: false, platforms: null };
@@ -123,5 +124,42 @@ describe("packageContents", () => {
   it("takes exact paths and folders", () => {
     expect(packageContents({ name: "B", include: ["playlists/boss_theme.playlist.json"], preload: false, platforms: null }, files, deps).paths).toEqual(["audio/boss/theme.ogg", "playlists/boss_theme.playlist.json"]);
     expect(packageContents({ name: "U", include: ["audio/ui"], preload: true, platforms: null }, files, deps).paths).toEqual(["audio/ui/click.wav", "audio/ui/hover.wav"]);
+  });
+});
+
+describe("audioDependencies of derived samples", () => {
+  const edits = { kind: "oneshot", trim: [0, 1] };
+  const json: Record<string, unknown> = {
+    // A following fork reads its unchanged edits live from its parent (sample/resolve.ts): the parent ships with it.
+    "sfx/skid_follow.sample.json": { format: "myco.sample@1", source: "sfx/skid.wav", lineage: { kind: "fork", parent: "sfx/skid_base.sample.json", mode: "follow", baseline: edits }, sample: edits },
+    "sfx/skid_base.sample.json": { format: "myco.sample@1", source: "sfx/skid.wav", sample: { ...edits, source: "skid.flat1.wav" } },
+    // A pinned fork plays its own block: its parent isn't needed.
+    "sfx/skid_pin.sample.json": { format: "myco.sample@1", source: "sfx/skid.wav", lineage: { kind: "fork", parent: "sfx/skid_base.sample.json", mode: "pin" }, sample: edits },
+    // A source chain: the render is beside the audio file at its end, as the runtime finds it.
+    "chain/cut.sample.json": { format: "myco.sample@1", source: "mid/skid_mid.sample.json", sample: { ...edits, source: "cut.flat1.wav" } },
+    "mid/skid_mid.sample.json": { format: "myco.sample@1", source: "sfx/skid.wav", sample: edits },
+    // A bare render name the project has at its root is that file (the runtime tries the project path first).
+    "sfx/rooted.sample.json": { format: "myco.sample@1", source: "sfx/skid.wav", sample: { ...edits, source: "rooted.flat1.wav" } },
+  };
+  const files = ["sfx/skid.wav", "sfx/skid.flat1.wav", "sfx/cut.flat1.wav", "rooted.flat1.wav", ...Object.keys(json)];
+  const deps = audioDependencies((p) => json[p], (p) => files.includes(p));
+  const contents = (include: string) => packageContents({ name: "P", include: [include], preload: false, platforms: null }, files, deps);
+
+  it("brings the parent a following fork reads, with the parent's own render", () => {
+    expect(contents("sfx/skid_follow.sample.json")).toEqual({
+      paths: ["sfx/skid.flat1.wav", "sfx/skid.wav", "sfx/skid_base.sample.json", "sfx/skid_follow.sample.json"],
+      unmatched: [],
+      missing: [],
+    });
+    expect(contents("sfx/skid_pin.sample.json").paths).toEqual(["sfx/skid.wav", "sfx/skid_pin.sample.json"]);
+  });
+
+  it("finds the render as the runtime does: beside the audio file at the end of the source chain, else a project path", () => {
+    expect(deps("chain/cut.sample.json")).toEqual(["mid/skid_mid.sample.json", "sfx/cut.flat1.wav"]);
+    expect(deps("sfx/rooted.sample.json")).toEqual(["sfx/skid.wav", "rooted.flat1.wav"]);
+    // The same files the runtime's resolver plays.
+    const reader = { has: (p: string) => files.includes(p), json: (p: string) => json[p], sidecar: () => ({ sample: null, loopStart: null, loopEnd: null }) };
+    expect(resolveSample("chain/cut.sample.json", reader).render).toBe("sfx/cut.flat1.wav");
+    expect(resolveSample("sfx/rooted.sample.json", reader).render).toBe("rooted.flat1.wav");
   });
 });

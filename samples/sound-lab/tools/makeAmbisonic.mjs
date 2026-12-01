@@ -9,8 +9,9 @@
 // positive to the left seen from above (AmbiX: x front, y left, z up); elevation is positive up. Deterministic.
 // The tests import `encodeTone`, `fumaFromAmbix` and `ambisonicWav` and generate their clips at run time.
 import { mkdirSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { isMainModule } from "../../../tools/isMainModule.mjs";
 
 const TAU = Math.PI * 2;
 const RAD = Math.PI / 180;
@@ -103,7 +104,7 @@ export function ambisonicWav(planar, rate = 48000) {
   return Buffer.concat([h, data]);
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+if (isMainModule(import.meta.url)) {
   const args = {};
   for (let i = 2; i < process.argv.length; i += 2) args[process.argv[i].replace(/^--/, "")] = process.argv[i + 1];
   const out = args.out ?? join(dirname(fileURLToPath(import.meta.url)), "..", "audio");
