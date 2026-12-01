@@ -238,6 +238,11 @@ export function _startWorldService(world: World, id: string): Promise<unknown> {
   return p;
 }
 
+/** @internal Whether service `id` is starting in `world`: asked for, its load not finished yet (no instance). */
+export function _worldServiceStarting(world: World, id: string): boolean {
+  return states.get(world)?.starting.has(id) ?? false;
+}
+
 /** @internal The World's instance of service `id`, or null while it isn't running there. */
 export function _worldServiceOf(world: World, id: string): unknown {
   return states.get(world)?.instances.get(id) ?? null;

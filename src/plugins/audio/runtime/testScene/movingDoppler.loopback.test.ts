@@ -72,7 +72,8 @@ async function rig(audio: Record<string, unknown> = {}, assets: Record<string, u
   // when it starts, and the Doppler pass only shifts the voices of the listener's World. Left to start itself on the first
   // AudioListener, the service's load (dynamic imports, resolved in real time) finished at some frame or other of the
   // stepped run: never under a cold module cache (key 0 throughout, the shift heard), within a few frames under a warm one
-  // (the World's key changed under the voice: no shift at all, the failure the full runs saw).
+  // (the World's key changed under the voice: no shift at all, the failure the full runs saw). Since ADR 0626 the World has
+  // its key before the service starts, so the order no longer matters; the rig still starts it first, as the Studio does.
   await loop.startWorld(engine.world);
   const out: number[] = [];
   /** `seconds` of animation frames: the World steps (the route mover, the audio system, Doppler), then the core renders. */

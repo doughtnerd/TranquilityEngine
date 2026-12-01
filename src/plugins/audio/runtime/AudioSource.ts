@@ -9,8 +9,7 @@ import { Component } from "../../../engine/core/Component";
 import { AssetRef, component, field, PlainObject } from "../../../engine/core/registry";
 import { Vector3 } from "../../../engine/core/math";
 import type { World } from "../../../engine/core/World";
-import { _worldServiceOf } from "../../../engine/core/worldServices";
-import { AUDIO, type AudioWorldService } from "./core/service";
+import { audioWorldKey } from "./core/service";
 import { clipRequest, clipVolume, isAmbisonicClip } from "./clipResolver";
 import { playSampleVoice, releaseSampleVoice } from "./sampleVoice";
 import { isSpatialPassHost } from "./core/spatial";
@@ -46,10 +45,13 @@ const clampOr = (v: number, lo: number, hi: number, fallback: number): number =>
  */
 export const worldPlays = (world: World | null): boolean => !!world && (!!world.render || world._audioOnly === true);
 
-/** @internal The World's key on the core (its `myco.audio` share, architecture §3.9), or 0 while it has none. A play carries it so selection knows whose voice it is. */
+/**
+ * @internal The World's key on the core (its `myco.audio` share, architecture §3.9). A play carries it so selection knows
+ * whose voice it is. Before the World's service has started, the early key the service will take (ADR 0626); 0 for a World
+ * that doesn't run the service.
+ */
 export function worldKeyOf(world: World | null): number {
-  if (!world) return 0;
-  return (_worldServiceOf(world, AUDIO) as AudioWorldService | null)?.key ?? 0;
+  return audioWorldKey(world);
 }
 
 /**
