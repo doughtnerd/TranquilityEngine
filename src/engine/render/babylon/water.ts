@@ -31,7 +31,9 @@
  * give) and adds `SHORE_SHADER`'s white water: surf on breaking crests, a swash band up the shore placed by the
  * open-sea wave phase, shore foam out to `shoreFoam` m and, when the tier and the surface have contact foam, foam where
  * the opaque scene depth behind the water is within `contactFoam` m (`mycoSceneDepth`, the frame graph's depth pass:
- * drawn before the camera's render pass, and the water kept out of it while it reads it, `keepOutOfSceneDepth`).
+ * drawn before the camera's render pass, and the water kept out of it while it reads it, `keepOutOfSceneDepth`). An
+ * opaque surface is written back into the scene depth right after that pass (`sceneDepthBehind` is the copy made
+ * before), so decals, soft particles, ambient occlusion and depth of field still see it; a transparent one stays out.
  * Shallow water blends toward the shallow colour over the last metre; a transparent surface (opacity below 1) also
  * fades out there, an opaque one stays opaque.
  *
@@ -68,7 +70,7 @@ import { RIPPLE_SHADER, rippleTime } from "../water/ripples";
 import { WAKE_SHADER, WAKE_TEXTURES, wakeTimes } from "../water/wakeShader";
 import { MAX_WAKES, TRAIL_TEXELS, updateWakes, type WakeFrame } from "../water/wakes";
 import { waterLimits } from "../water/waterQuality";
-import { keepOutOfSceneDepth, requestSceneDepth, sceneDepth } from "./frameGraph";
+import { keepOutOfSceneDepth, requestSceneDepth, sceneDepthBehind } from "./frameGraph";
 import { useEngineLightFalloff } from "./materials";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
@@ -326,9 +328,10 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
     ubo.updateFloat4("mycoShoreMap", s.shoreMap[0], s.shoreMap[1], s.shoreMap[2], s.shoreMap[3]);
     ubo.updateFloat4("mycoShoreFoam", s.shoreFoam[0], s.shoreFoam[1], s.shoreFoam[2], s.shoreFoam[3]);
     if (s.depthMap) ubo.setTexture("mycoDepthMap", s.depthMap);
-    // Contact foam: the depth the camera drawing now drew before its render pass (ADR 0109), else nothing behind.
+    // Contact foam: the depth the camera drawing now drew before its render pass (ADR 0109) without the water (ADR 0657:
+    // before an opaque surface is written back into it), else nothing behind.
     const camera = s.shoreFoam[1] > 0 ? scene.activeCamera : null;
-    const depth = camera ? sceneDepth(scene, camera as TargetCamera) : null;
+    const depth = camera ? sceneDepthBehind(scene, camera as TargetCamera) : null;
     if (depth) {
       ubo.updateFloat4("mycoSceneView", depth.width, depth.height, 1, 0);
       ubo.setTexture("mycoSceneDepth", depth.texture);
@@ -477,8 +480,9 @@ export class BabylonWater {
   /**
    * The surface's shore uniforms and textures (ADR 0657 §2): its depth map, uploaded when the map object changes (else
    * the stand-in), its shore foam, contact foam (on when the tier's water quality for its `interaction` has it and its
-   * `contactFoam` is above 0; the water is then kept out of the scene depth it reads) and the opacity fade (transparent
-   * surfaces only). Returns whether it draws contact foam.
+   * `contactFoam` is above 0; the water is then kept out of the scene depth it reads, and written back into it after
+   * the depth pass when opaque, ADR 0657) and the opacity fade (transparent surfaces only). Returns whether it draws
+   * contact foam.
    */
   private applyShore(w: WaterSurface, entry: WaterEntry): boolean {
     const s = entry.state;
@@ -505,8 +509,9 @@ export class BabylonWater {
     s.sceneStandIn = this.sceneBlank;
     s.shoreMap = map ? [1 / map.size, 1 / map.resolution, 0, 0] : [0, 1, 0, 0];
     const contact = waterLimits(w.interaction, Graphics.tier.water)?.contactFoam ? Math.max(0, numberOr(w.contactFoam, 0.4)) : 0;
-    s.shoreFoam = [Math.max(0, numberOr(w.shoreFoam, 1.5)), contact, clamp01(w.opacity, 1) < 1 ? 1 : 0, 0];
-    keepOutOfSceneDepth(entry.mesh, contact > 0);
+    const opaque = clamp01(w.opacity, 1) >= 1;
+    s.shoreFoam = [Math.max(0, numberOr(w.shoreFoam, 1.5)), contact, opaque ? 0 : 1, 0];
+    keepOutOfSceneDepth(entry.mesh, contact > 0, opaque);
     return contact > 0;
   }
 
@@ -519,7 +524,8 @@ export class BabylonWater {
 
   /** Ask for the scene depth while any drawn surface has contact foam, and let it go when none does. */
   private keepSceneDepth(on: boolean): void {
-    if (on && !this.releaseDepth) this.releaseDepth = requestSceneDepth(this.scene, this);
+    // Contact foam reads only the depth behind the water: alone, it doesn't need the water written back (ADR 0657).
+    if (on && !this.releaseDepth) this.releaseDepth = requestSceneDepth(this.scene, this, { behindOnly: true });
     else if (!on && this.releaseDepth) {
       this.releaseDepth();
       this.releaseDepth = null;

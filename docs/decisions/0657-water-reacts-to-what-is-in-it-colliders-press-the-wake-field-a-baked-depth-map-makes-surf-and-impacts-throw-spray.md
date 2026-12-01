@@ -99,6 +99,13 @@ wave number by place breaks the phase sum and needs a baked phase channel.
   within `contactFoam` metres (default 0.4) of the water, through `requestSceneDepth` (the depth decals and soft
   particles already read). Shallow water also blends toward `shallowColor` and fades in opacity over the last metre
   of depth.
+  *As built:* the water is kept out of the depth pass so it can read what is behind it, and opaque water (opacity 1)
+  is then written back into the scene depth right after that pass: its view depth is copied first (what the water
+  reads), then the water grid is drawn alone into the pass's view depth and normals, depth-tested against its depth
+  buffer. Decals and soft particles (drawn later in the render pass), ambient occlusion and depth of field see the
+  water surface, as for any opaque mesh. Transparent water stays out, as before. It costs one more draw of the water
+  grid (depth and normals only) and a one-channel half-float copy per camera, only while contact foam is on and
+  something besides the water reads the scene depth.
 
 **The field reflects off walls.** Field cells inside solid ground (depth ≤ 0 in the map) are held at 0 height with
 no flow across their edges. Ripples from a boat or a splash bounce off rock walls instead of passing into them.

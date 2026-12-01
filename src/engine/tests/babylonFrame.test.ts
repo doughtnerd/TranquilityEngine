@@ -3,6 +3,8 @@ import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { describe, expect, it, vi } from "vitest";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
+import type { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssao2RenderingPipelineTask.js";
+import type { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { _ObserveArray } from "@babylonjs/core/Misc/arrayTools.js";
 import { matrixChanged, refillIfChanged } from "../render/changeDetection";
@@ -117,6 +119,120 @@ describe("the geometry pass's depth (ADR 0075)", () => {
     } finally {
       added.mockRestore();
       release();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+
+  // ADR 0657: opaque water kept out for its contact foam made ambient occlusion, depth of field, decals and soft
+  // particles see the sea floor through it. It is drawn back into the scene depth before any of them reads it.
+  it("writes opaque kept-out meshes back into the scene depth after the depth pass, before the render pass and the effects", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { Mesh } = await import("@babylonjs/core/Meshes/mesh.js");
+    const { BabylonFrame, keepOutOfSceneDepth, requestSceneDepth } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const sea = new Mesh("sea", scene);
+    const rock = new Mesh("rock", scene);
+    const fx = (over: Partial<PostEffects>): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, ...over });
+    const ao = fx({ ambientOcclusion: { intensity: 1, radius: 1, quality: "high" } });
+    const view = (effects: PostEffects | null) => ({ camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 });
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    // The GPU build can't run on NullEngine: each fails at once (and is logged once).
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.reject(new Error("no GPU")));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    // The tasks one frame adds (each layout below differs from the one before, so each frame rebuilds), once its
+    // build has settled so the next frame may rebuild.
+    const tasks = async (effects: PostEffects | null) => {
+      added.mockClear();
+      frame.render([view(effects)], [], [], 1);
+      const list = added.mock.calls.map(([task]) => task);
+      await new Promise((r) => setTimeout(r, 0));
+      return list;
+    };
+    const namesOf = async (effects: PostEffects | null) => (await tasks(effects)).map((t) => t.name);
+    const named = <T>(list: { name: string }[], name: string) => list.find((t) => t.name === name) as T | undefined;
+    // The water's own request: it reads only the depth behind itself.
+    const water = requestSceneDepth(scene, sea, { behindOnly: true });
+    let particles: (() => void) | null = null;
+    try {
+      // Opaque water with contact foam, and a camera with ambient occlusion.
+      keepOutOfSceneDepth(sea, true, true);
+      let list = await tasks(ao);
+      let names = list.map((t) => t.name);
+      expect(names.indexOf("geometry0")).toBeLessThan(names.indexOf("depthBehind0"));
+      expect(names.indexOf("depthBehind0")).toBeLessThan(names.indexOf("depthWriteBack0"));
+      expect(names.indexOf("depthWriteBack0")).toBeLessThan(names.indexOf("render0"));
+      expect(names.indexOf("render0")).toBeLessThan(names.indexOf("ao0"));
+      const geometry = named<FrameGraphGeometryRendererTask>(list, "geometry0")!;
+      // The copy the water reads is of the geometry pass's view depth, made before the write-back.
+      const behind = named<FrameGraphCopyToTextureTask>(list, "depthBehind0")!;
+      expect(behind.sourceTexture).toBe(geometry.geometryViewDepthTexture);
+      // The write-back draws into that pass's textures (same outputs), depth-tested against its depth buffer, and draws only the water.
+      const writeBack = named<FrameGraphGeometryRendererTask & { geometry: FrameGraphGeometryRendererTask }>(list, "depthWriteBack0")!;
+      expect(writeBack.geometry).toBe(geometry);
+      expect(writeBack.depthTexture).toBe(geometry.outputDepthTexture);
+      expect(writeBack.textureDescriptions.map((d) => d.type)).toEqual(geometry.textureDescriptions.map((d) => d.type));
+      expect(writeBack.camera).toBe(camera);
+      const drawn = (m: Mesh, preWarm = false) => writeBack.objectRenderer.customIsReadyFunction(m, 0, preWarm);
+      expect(drawn(sea)).toBe(sea.isReady(true));
+      expect(drawn(rock)).toBe(false);
+      expect(drawn(rock, true)).toBe(true); // ready while pre-warming: it doesn't hold the pass back
+      // Ambient occlusion reads the geometry pass's depth and normals, which now hold the water.
+      const aoTask = named<FrameGraphSSAO2RenderingPipelineTask>(list, "ao0")!;
+      expect(aoTask.depthTexture).toBe(geometry.geometryViewDepthTexture);
+      expect(aoTask.normalTexture).toBe(geometry.geometryViewNormalTexture);
+
+      // Depth of field alone reads it too.
+      names = await namesOf(fx({ depthOfField: { focusDistance: 10, focusRange: 5, bokehScale: 1 } }));
+      expect(names.indexOf("depthWriteBack0")).toBeLessThan(names.indexOf("dof0"));
+      // Without effects, only the water reads the scene depth: nothing to write back.
+      names = await namesOf(null);
+      expect(names).toContain("geometry0");
+      expect(names).not.toContain("depthBehind0");
+      expect(names).not.toContain("depthWriteBack0");
+      // Soft particles or decals ask for it: written back for them (they draw in the render pass, after it).
+      particles = requestSceneDepth(scene, {});
+      list = await tasks(null);
+      expect(list.map((t) => t.name)).toContain("depthWriteBack0");
+      expect(list.map((t) => t.name).indexOf("depthWriteBack0")).toBeLessThan(list.map((t) => t.name).indexOf("render0"));
+
+      // Transparent water stays out of the scene depth, as before: no write-back.
+      keepOutOfSceneDepth(sea, true, false);
+      names = await namesOf(ao);
+      expect(names).toContain("geometry0");
+      expect(names).not.toContain("depthWriteBack0");
+      expect(names).not.toContain("depthBehind0");
+      // Contact foam off: the water is back in the depth pass itself.
+      keepOutOfSceneDepth(sea, true, true);
+      expect(await namesOf(ao)).toContain("depthWriteBack0");
+      keepOutOfSceneDepth(sea, false);
+      list = await tasks(fx({ ambientOcclusion: { intensity: 1, radius: 1, quality: "low" } }));
+      expect(list.map((t) => t.name)).not.toContain("depthWriteBack0");
+      expect(named<FrameGraphGeometryRendererTask>(list, "geometry0")!.objectRenderer.customIsReadyFunction(sea, 0, false)).toBe(sea.isReady(true));
+      // A hidden or disposed surface isn't written back.
+      keepOutOfSceneDepth(sea, true, true);
+      expect(await namesOf(ao)).toContain("depthWriteBack0");
+      sea.setEnabled(false);
+      expect(await namesOf(fx({ ambientOcclusion: { intensity: 1, radius: 1, quality: "low" } }))).not.toContain("depthWriteBack0");
+      sea.setEnabled(true);
+      expect(await namesOf(ao)).toContain("depthWriteBack0");
+      sea.dispose();
+      expect(await namesOf(fx({ ambientOcclusion: { intensity: 1, radius: 1, quality: "low" } }))).not.toContain("depthWriteBack0");
+    } finally {
+      added.mockRestore();
+      build.mockRestore();
+      logged.mockRestore();
+      water();
+      particles?.();
       frame.dispose();
       scene.dispose();
       engine.dispose();

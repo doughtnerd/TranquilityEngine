@@ -615,7 +615,10 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
         water.sync(world(), [w]);
         expect(request).toHaveBeenCalledTimes(1);
         expect(request.mock.calls[0][0]).toBe(scene);
-        expect(keepOut).toHaveBeenLastCalledWith(waterMeshes()[0], true);
+        // It reads only the depth behind the water: on its own it doesn't have the water written back (ADR 0657).
+        expect(request.mock.calls[0][2]).toEqual({ behindOnly: true });
+        // Opaque: out of the depth pass, written back after it for every other reader.
+        expect(keepOut).toHaveBeenLastCalledWith(waterMeshes()[0], true, true);
         expect(shoreFoam()).toEqual([1.5, 0.4, 0, 0]);
         // The camera drawing has no scene depth here (no frame graph): nothing behind, and the stand-in bound.
         const tex: Record<string, BaseTexture> = {};
@@ -627,7 +630,7 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
         w.contactFoam = 0;
         water.sync(world(), [w]);
         expect(release).toHaveBeenCalledTimes(1);
-        expect(keepOut).toHaveBeenLastCalledWith(waterMeshes()[0], false);
+        expect(keepOut).toHaveBeenLastCalledWith(waterMeshes()[0], false, true);
         expect(shoreFoam()[1]).toBe(0);
         w.contactFoam = 0.4;
         water.sync(world(), [w]);
@@ -662,6 +665,40 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
         Graphics.quality = Graphics.defaultQuality;
         request.mockRestore();
         keepOut.mockRestore();
+      }
+    });
+
+    // ADR 0657: every other reader of the scene depth sees opaque water again; transparent water stays out of it.
+    it("has opaque water written back into the scene depth, not transparent water, and reads the depth behind itself", () => {
+      const keepOut = vi.spyOn(frameGraph, "keepOutOfSceneDepth");
+      const behind = vi.spyOn(frameGraph, "sceneDepthBehind");
+      const plain = vi.spyOn(frameGraph, "sceneDepth");
+      const camera = new TargetCamera("view", Vector3.Zero(), scene);
+      const previous = scene.activeCamera;
+      try {
+        const w = sea();
+        water.sync(world(), [w]);
+        expect(keepOut).toHaveBeenLastCalledWith(waterMeshes()[0], true, true);
+        w.opacity = 0.7;
+        water.sync(world(), [w]);
+        expect(keepOut).toHaveBeenLastCalledWith(waterMeshes()[0], true, false);
+        // Contact foam binds the depth drawn before the water was written back.
+        const depthBehind = RawTexture.CreateRTexture(new Float32Array(4), 2, 2, scene);
+        behind.mockReturnValue({ texture: depthBehind, internal: depthBehind.getInternalTexture()!, width: 2, height: 2, near: 0.1, far: 100 });
+        scene.activeCamera = camera;
+        const tex: Record<string, BaseTexture> = {};
+        const u = bound(waterMeshes()[0].material as PBRMaterial, tex);
+        expect(behind).toHaveBeenLastCalledWith(scene, camera);
+        expect(plain).not.toHaveBeenCalled();
+        expect(tex.mycoSceneDepth).toBe(depthBehind);
+        expect(vec(u.mycoSceneView)).toEqual([2, 2, 1, 0]);
+        depthBehind.dispose();
+      } finally {
+        scene.activeCamera = previous;
+        camera.dispose();
+        keepOut.mockRestore();
+        behind.mockRestore();
+        plain.mockRestore();
       }
     });
 
