@@ -210,9 +210,10 @@ const PLUGIN_NODE: NodeKindSchema = {
     p.push(block.length, ...block);
     const off = p.list("bindOffsets"), cnt = p.list("bindCounts"), par = p.list("bindParameters");
     if (off.length !== cnt.length || off.length !== par.length) p.problem("bindOffsets, bindCounts and bindParameters need the same length; the shortest is used.", "bindOffsets");
-    const m = Math.min(off.length, cnt.length, par.length);
-    p.push(m);
-    for (let i = 0; i < m; i++) p.push(off[i], cnt[i], par[i] ?? NONE);
+    // A binding whose parameter didn't resolve (named with its problem) copies nothing: left out, as the named form does.
+    const binds: number[] = [];
+    for (let i = 0, m = Math.min(off.length, cnt.length, par.length); i < m; i++) if (par[i] !== NONE) binds.push(off[i], cnt[i], par[i]);
+    p.push(binds.length / 3, ...binds);
   }),
   resolve,
 };
