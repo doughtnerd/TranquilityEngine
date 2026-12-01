@@ -600,6 +600,9 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0634](decisions/0634-saved-windows-and-docks-open-drawable-and-a-stopped-audio-migration-says-what-it-changed.md) | Saved windows and docks open where they can be seen; a stopped audio migration says what it changed and a rerun finishes it | Accepted |
 | [0635](decisions/0635-core-frame-loop-time-and-listener-robustness.md) | Bad time values are refused, the frame loop survives a throwing frame, and listeners removed mid-notify aren't told | Accepted |
 | [0636](decisions/0636-plugin-drags-follow-the-press-and-a-project-switch-clears-the-studio-route.md) | Plugin drags follow the press through the SDK, and a project switch clears the Studio route | Accepted |
+| [0638](decisions/0638-root-motion-follows-the-characters-scale-and-attachments-drop-a-destroyed-skeleton-node.md) | Root motion follows the character's scale, and attachments drop a destroyed skeleton node | Accepted |
+| [0639](decisions/0639-asset-moves-compare-names-in-any-case-and-imports-keep-what-files-hold.md) | Asset moves compare names in any case, and imports keep what files hold | Accepted |
+| [0641](decisions/0641-failed-frame-graph-builds-retry-with-backoff-water-clocks-wrap-seamlessly.md) | Failed frame-graph builds retry with a doubling wait; water clocks wrap seamlessly; a missing generator says so | Accepted |
 
 ## Working with decisions
 
