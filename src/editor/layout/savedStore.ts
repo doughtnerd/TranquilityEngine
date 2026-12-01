@@ -242,6 +242,11 @@ export async function renameLayout(file: string, name: string): Promise<void> {
   const taken = new Set(savedLayouts.peek().map((s) => s.file).filter((f) => f !== file));
   const to = fileNameFor(trimmed, taken);
   const scopes = writableScopes(saved);
+  // A copy that can't be written (in a read-only project) would keep the old name and file beside the renamed one.
+  if (scopes.length < scopesOf(saved).length) {
+    status.value = { kind: "info", text: `Can't rename the layout “${saved.name}”: ${whyNoProjectLayouts() ?? "one of its copies can't be written"}.` };
+    return;
+  }
   try {
     const renamed = { ...saved.newest, name: trimmed };
     if (to === file) await writeTo(file, renamed, scopes);
