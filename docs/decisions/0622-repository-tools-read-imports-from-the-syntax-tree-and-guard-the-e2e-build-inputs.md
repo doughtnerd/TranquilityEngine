@@ -41,7 +41,7 @@ We will keep each fact in one tooling module, tested through its own interface:
   GitHub does, resolves `/path` links from the repository root and reports a bad `%`-escape instead of crashing.
 - `docs:wiki --out` needs a folder (a missing value emptied the current folder) that doesn't hold the checkout.
 - `npm run test:quick` is `vitest --mode quick` (the `MYCO_SKIP_SLOW=1` prefix fails in Windows' cmd.exe; the variable
-  still works). `npm run test:tools` runs `tools/**` and `scripts/**` tests.
+  still works), and its slow-suite glob also takes `*.loopback.test.ts` (13 loopback suites ran in quick runs). `npm run test:tools` runs `tools/**` and `scripts/**` tests.
 
 ## Alternatives considered
 
