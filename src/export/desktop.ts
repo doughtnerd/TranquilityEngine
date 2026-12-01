@@ -112,6 +112,15 @@ export function slug(name: string): string {
   return /^[a-z]/.test(s) ? s : `game-${s || "app"}`;
 }
 
+/**
+ * The app's product name in `tauri.conf.json`: the game's name without the characters no file name can hold
+ * (`/ \ : * ? " < > |`), which Tauri refuses there (the name of the installers and the install folder); "Game" if
+ * nothing is left. The window's title keeps the name as written.
+ */
+function productName(name: string): string {
+  return name.replace(/[/\\:*?"<>|]/g, " ").replace(/\s+/g, " ").trim() || "Game";
+}
+
 /** Throws an `ExportError` for `build`'s problem with `field`, if it has one (ADR 0446: the rules the Project panel shows before export). */
 function refuseBad(build: unknown, field: "identifier" | "version" | "icon", files?: readonly string[]): void {
   const problem = buildSettingsProblems(build, files).find((p) => p.field === `build.${field}` || p.field === "build");
@@ -161,7 +170,7 @@ export function desktopProjectFiles(options: DesktopOptions): Map<string, string
   const display = options.settings.display ?? {};
   const config = {
     $schema: "https://schema.tauri.app/config/2",
-    productName: options.name,
+    productName: productName(options.name),
     version: appVersion(options),
     identifier: appIdentifier(options),
     build: { frontendDist: "../web" },

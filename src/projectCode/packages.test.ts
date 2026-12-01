@@ -101,6 +101,20 @@ describe("resolving from node_modules (ADR 0125)", () => {
     expect(await resolver().resolve("mapped/secret", "")).toHaveProperty("error");
     expect(await resolver().resolve("fs", "node_modules/needs-fs/index.js")).toEqual({ error: expect.stringMatching(/Node's "fs"/) });
   });
+
+  it("takes an installed package named like a Node built-in (the browser replacement: `events`, `buffer`), but never a node: import", async () => {
+    const files = filesOf({
+      ...NODE_MODULES,
+      "node_modules/events/package.json": pkg({ name: "events", main: "events.js" }),
+      "node_modules/events/events.js": `module.exports = function EventEmitter() {};\n`,
+      "node_modules/emitter-user/package.json": pkg({ name: "emitter-user", main: "index.js" }),
+      "node_modules/emitter-user/index.js": `module.exports = require("events");\n`,
+    });
+    expect(await new PackageResolver(files).resolve("events", "")).toEqual({ file: "node_modules/events/events.js" });
+    expect(await new PackageResolver(files).resolve("events", "node_modules/emitter-user/index.js")).toEqual({ file: "node_modules/events/events.js" });
+    expect(await new PackageResolver(files).resolve("node:events", "")).toEqual({ error: expect.stringMatching(/Node's "events"/) });
+    expect(await new PackageResolver(files).resolve("path", "")).toEqual({ error: expect.stringMatching(/Node's "path"/) });
+  });
 });
 
 describe("bundling packages", () => {

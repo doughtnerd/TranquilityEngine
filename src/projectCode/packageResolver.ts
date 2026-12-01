@@ -169,12 +169,13 @@ export class PackageResolver {
       if (mapped === false) return { empty: true };
       if (typeof mapped === "string") return mapped.startsWith(".") ? this.resolve(mapped, `${owner}/package.json`) : this.resolve(mapped, importer);
     }
-    if (isNodeBuiltin(specifier)) {
-      return { error: `needs Node's "${specifier.replace(/^node:/, "")}" module, which games don't have` };
-    }
+    const builtin = isNodeBuiltin(specifier);
+    const needsNode = { error: `needs Node's "${specifier.replace(/^node:/, "")}" module, which games don't have` };
+    if (specifier.startsWith("node:")) return needsNode;
     const name = packageName(specifier);
+    // An installed package named like a built-in (`events`, `buffer`) is its browser replacement, as browser bundlers take it.
     const dir = await this.packageDir(name, fromDir);
-    if (!dir) return { error: `"${name}" isn't installed: run npm install in the project folder` };
+    if (!dir) return builtin ? needsNode : { error: `"${name}" isn't installed: run npm install in the project folder` };
     const pkg = (await this.packageJson(dir)) ?? {};
     const sub = specifier.length > name.length ? `.${specifier.slice(name.length)}` : ".";
     if (pkg.exports !== undefined) {
