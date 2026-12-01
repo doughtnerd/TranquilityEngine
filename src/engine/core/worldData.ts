@@ -9,7 +9,12 @@ import type { QueryTerm } from "./systems";
 export class WorldData {
   private readonly stores = new Map<DataComponentDef, DataStore>();
   private readonly buffers = new Map<BufferDef<unknown>, unknown[]>();
-  private readonly rowBuffers = new Map<readonly QueryTerm[], Int32Array>();
+  /**
+   * Weakly keyed by the query's terms array: a defined system's query lives as long as its definition (one replaced by a
+   * script reload goes with it), and an engine system's inline `_query([...])` array, new each call, takes its buffer
+   * with it instead of adding an entry every frame.
+   */
+  private rowBuffers = new WeakMap<readonly QueryTerm[], Int32Array>();
 
   constructor(private capacity: number) {}
 
@@ -82,6 +87,6 @@ export class WorldData {
       this.stores.delete(def);
       this.stores.set(next, moved);
     }
-    this.rowBuffers.clear();
+    this.rowBuffers = new WeakMap();
   }
 }

@@ -145,6 +145,9 @@ describe("a clip's settings", () => {
     expect(refusalOf(setAdditive(a, TAKES, "Take 001", "Run", "Ghost#3"))).toMatch(/no clip "Ghost"/);
     expect(refusalOf(setAdditive(a, TAKES, "Take 001", "Run", "Run#3"))).toMatch(/against itself/);
     expect(refusalOf(setAdditive(a, TAKES, "Take 001", "Run", "Stroll#x"))).toMatch(/"first" or "Clip#frame"/);
+    // The clip a reference names can't be removed from under it (ADR 0633); once the reference changes, it can.
+    expect(refusalOf(removeClip(a, TAKES, "Take 001", "Stroll"))).toMatch(/"Run" is additive against a frame of "Stroll"/);
+    expect(clipsOfTake(ok(removeClip(ok(setAdditive(a, TAKES, "Take 001", "Run", "first")), TAKES, "Take 001", "Stroll")), "Take 001").map((c) => c.name)).toEqual(["Run"]);
   });
 
   it("compression error and rate set, unset (inherit) and are range-checked", () => {

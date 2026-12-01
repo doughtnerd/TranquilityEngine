@@ -15,8 +15,22 @@ export interface ClipboardPayload {
   readonly format: string;
 }
 
-/** The text this editor last wrote, and whether it reached the system clipboard (null: not known yet). */
-let written: { readonly text: string; reached: boolean | null } | null = null;
+/**
+ * The text this editor last wrote for each payload format (each copier writes its own: the node clipboard, each graph
+ * kind), and whether it reached the system clipboard (null: not known yet). Kept per format so one copier's write
+ * doesn't decide another's paste.
+ */
+const written = new Map<string, { readonly text: string; reached: boolean | null }>();
+
+/** The `format` tag of clipboard JSON `text`, or null. */
+function formatOf(text: string): string | null {
+  try {
+    const v = JSON.parse(text) as unknown;
+    return v !== null && typeof v === "object" && typeof (v as ClipboardPayload).format === "string" ? (v as ClipboardPayload).format : null;
+  } catch {
+    return null;
+  }
+}
 
 /** The clipboard text for a payload. */
 export const clipboardText = (payload: ClipboardPayload): string => JSON.stringify(payload, null, 2);
@@ -24,7 +38,7 @@ export const clipboardText = (payload: ClipboardPayload): string => JSON.stringi
 /** Put a payload on the system clipboard as text (best effort: it may be unavailable or refused). */
 export function writeClipboard(payload: ClipboardPayload): void {
   const mine: { text: string; reached: boolean | null } = { text: clipboardText(payload), reached: null };
-  written = mine;
+  written.set(payload.format, mine);
   try {
     const done = globalThis.navigator?.clipboard?.writeText(mine.text);
     if (!done) mine.reached = false;
@@ -50,15 +64,18 @@ export function readClipboard<T extends ClipboardPayload>(text: string, format: 
 
 /**
  * What a paste takes: the payload `read` finds in the system clipboard's `text`, unless this editor
- * wrote that text itself or its last copy hasn't reached the system clipboard (it never did, or its
- * write is still pending: the text is then older than `memory`), in which case `memory`, the copier's
- * own last copy. Either one when the other is missing. So text copied in another editor process
- * since this one's last copy wins.
+ * wrote that text itself or its last copy of that format hasn't reached the system clipboard (it never
+ * did, or its write is still pending: the text is then older than `memory`), in which case `memory`,
+ * the copier's own last copy. Either one when the other is missing. So text copied in another editor
+ * process since this one's last copy wins. Only the last write of the text's own format counts: a
+ * graph copy that failed doesn't make a node paste ignore newer node text (wave 30).
  */
 export function clipboardForPaste<T>(text: string | null, memory: T | null, read: (text: string) => T | null): T | null {
   const parsed = text ? read(text) : null;
   if (!parsed) return memory;
-  if (memory && written && (written.text === text || written.reached !== true)) return memory;
+  const format = formatOf(text!);
+  const mine = format === null ? undefined : written.get(format);
+  if (memory && mine && (mine.text === text || mine.reached !== true)) return memory;
   return parsed;
 }
 

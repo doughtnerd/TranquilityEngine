@@ -59,7 +59,24 @@ describe("offering the migration when a project opens", () => {
     fs.rename = async () => {
       throw new Error("disk full");
     };
-    expect(await runAudioEventMigration(fs, ROOT, () => {})).toEqual({ kind: "failed", files: ["audio/e1.audioevent.json", "audio/e2.audioevent.json"], error: "disk full" });
+    // Moving the old files comes last: the playlists and the scene were already written, so the error says so (ADR 0634).
+    const log = vi.fn();
+    expect(await runAudioEventMigration(fs, ROOT, log)).toEqual({
+      kind: "failed",
+      files: ["audio/e1.audioevent.json", "audio/e2.audioevent.json"],
+      error: "disk full (it stopped after changing 3 files, listed in the console; migrating again finishes it)",
+    });
+    expect(log.mock.calls.map(([line]) => line)).toEqual([
+      "[audio] ADR 0343: changed audio/e1.playlist.json before the migration stopped",
+      "[audio] ADR 0343: changed audio/e2.playlist.json before the migration stopped",
+      "[audio] ADR 0343: changed scenes/main.scene.json before the migration stopped",
+    ]);
+    // Failing before it changed anything: the cause alone.
+    const unread = project();
+    unread.readText = async () => {
+      throw new Error("unreadable");
+    };
+    expect(await runAudioEventMigration(unread, ROOT, () => {})).toMatchObject({ kind: "failed", error: "unreadable" });
   });
 });
 

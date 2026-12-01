@@ -68,6 +68,8 @@ describe("tilemap format (ADR 0103)", () => {
     expect(Object.keys(l.chunks)).toEqual(["0,0"]);
     expect(l.palette).toEqual({ 1: legacyTileUuid(1) });
     expect(() => migrateLayer({ v: 99 })).toThrow(/newer/);
+    // A chunk key in another spelling (a hand-edited file) is the chunk cells are looked up by.
+    expect(Object.keys(migrateLayer({ v: 2, chunks: { "-0,01": "1", "02,-03": "2" } }).chunks)).toEqual(["0,1", "2,-3"]);
     expect(() => migrateLayer({ v: 0 })).toThrow(/no migration from layer version 0/);
   });
 
@@ -228,6 +230,9 @@ describe("brushes (ADR 0103)", () => {
     const filled = floodCells(5, 5, (x, y) => (solid.has(`${x},${y}`) ? 1 : 0), { minX: -1, minY: -1, maxX: 6, maxY: 6 });
     expect(filled).toHaveLength(8 * 8 - 3);
     expect(floodCells(0, 0, (x, y) => (solid.has(`${x},${y}`) ? 1 : 0), { minX: -9, minY: -9, maxX: 9, maxY: 9 })).toHaveLength(3);
+    // A region larger than the limit is refused whole, not cut off into a patch in the search's order.
+    expect(floodCells(5, 5, (x, y) => (solid.has(`${x},${y}`) ? 1 : 0), { minX: -1, minY: -1, maxX: 6, maxY: 6 }, 60)).toBeNull();
+    expect(floodCells(5, 5, (x, y) => (solid.has(`${x},${y}`) ? 1 : 0), { minX: -1, minY: -1, maxX: 6, maxY: 6 }, 61)).toHaveLength(61);
   });
 });
 
@@ -263,6 +268,11 @@ describe("Tilemap component (ADR 0103)", () => {
     expect(map.getTile(-1, 0)).toBe(4);
     expect(map.getTileData(1, 0)).toEqual({ kind: "dirt" });
     expect(map.cellBounds()).toEqual({ minX: -1, minY: 0, maxX: 2, maxY: 0 });
+    // A chunk saved under another spelling of its key is the same chunk: read there, painted there, saved once.
+    map.layers = [{ ...newLayer("H"), v: 1, chunks: { "-0,0": "1" } }];
+    expect(map.getTile(0, 0)).toBe(1);
+    map.setTile(1, 0, 1);
+    expect(map.toLayerData()[0].chunks).toEqual({ "0,0": "1*2,0*254" });
     // Cells are half a unit; the node sits at x = 10.
     const cell = map.worldToCell({ x: 10.7, y: 0.2 });
     expect([cell.x, cell.y]).toEqual([1, 0]);

@@ -137,6 +137,48 @@ describe("previews on the scene being edited (D135)", () => {
     warn.mockRestore();
   });
 
+  it("lets the Animator go when the window binds something else while previewing (ADR 0633)", async () => {
+    const hero = scene.sync.nodeFor(["hero"])!;
+    const anim = hero.getComponent(Animator)!;
+    const light = scene.sync.nodeFor(["lamp"])!.getComponent(Light)!;
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    s.chosen.value = new Map([["hero", POSE]]);
+    editor.scene.selection.set(["lamp"]);
+    s.setPreview(true);
+    s.seek(0.2);
+    s.show();
+    await vi.waitFor(async () => {
+      await frames(1);
+      expect(light.intensity).toBeCloseTo(0.4, 4);
+    });
+    expect(skinningMatrices(engine.world, hero)).not.toBeNull();
+
+    // The selection leaves the Animator while the preview is on, then the preview is turned off: the Animator it showed
+    // on is at rest and the lamp as the scene holds it, although the window is no longer bound to it.
+    editor.scene.selection.set([]);
+    expect(s.target.value.kind).toBe("none");
+    s.setPreview(false);
+    expect(light.intensity).toBe(1);
+    expect(skinningMatrices(engine.world, hero)).toBeNull();
+    await frames(10);
+    expect(anim.state().name).toBe("");
+    expect(light.intensity).toBe(1);
+
+    // Binding elsewhere with the preview on (the window shows again as the binding changes) lets it go at once.
+    editor.scene.selection.set(["lamp"]);
+    s.setPreview(true);
+    s.show();
+    await vi.waitFor(async () => {
+      await frames(1);
+      expect(light.intensity).toBeCloseTo(0.4, 4);
+    });
+    editor.scene.selection.set([]);
+    s.show();
+    expect(light.intensity).toBe(1);
+    expect(skinningMatrices(engine.world, hero)).toBeNull();
+    warn.mockRestore();
+  });
+
   it("plays the scene in play mode as before: the default clip plays and root motion moves the character", async () => {
     const editorHero = scene.sync.nodeFor(["hero"])!;
     const play = await startPlay({ editor: engine, scene, project });

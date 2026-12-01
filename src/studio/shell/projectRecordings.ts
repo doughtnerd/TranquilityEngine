@@ -7,16 +7,11 @@
 // saved (`keepBuildTake`), which opens on the Take screen or the Profiler, whichever shows, so the recording just made
 // stays on screen once the build leaves. A take that isn't in the open project (another project opened meanwhile) isn't
 // kept.
-import { effect } from "@preact/signals";
-import type { EditorProject } from "../../editor/projects";
 import { currentProject } from "../../editor/state";
 import { captureFolder, profilerStore } from "../screens/profiler/profilerScreen";
 import { routeSavedTake } from "../screens/take/buildTakes";
 import { takeScreen } from "../screens/take/takeScreen";
-
-/** The same project on disk: one file system and root (a sample: its name). */
-const sameProject = (a: EditorProject | null, b: EditorProject | null): boolean =>
-  a === b || (!!a && !!b && a.fileSystem === b.fileSystem && (a.root ?? a.name) === (b.root ?? b.name));
+import { followProjectSwitch } from "./projectSwitch";
 
 /**
  * A build session ended (or saved after it ended): keep `path`, the last take it saved, if it is in the open project,
@@ -29,11 +24,7 @@ export function keepBuildTake(path: string): void {
 
 /** Installed once for the page; returns the stop. */
 export function installProjectRecordings(): () => void {
-  let last = currentProject.peek();
-  return effect(() => {
-    const project = currentProject.value;
-    if (sameProject(project, last)) return;
-    last = project;
+  return followProjectSwitch(() => {
     const profiler = profilerStore();
     const shown = profiler.state.peek();
     if (!(shown.kind === "open" && shown.origin === "live")) profiler.close();

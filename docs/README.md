@@ -595,6 +595,11 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0629](decisions/0629-client-clock-trusts-only-short-round-trips-and-the-inbox-cap-drops-unreliable-first.md) | The client clock trusts only short round trips, and the inbox cap drops unreliable messages first | Accepted |
 | [0630](decisions/0630-scene-teardown-persistence-and-node-path-rules.md) | Scenes don't persist, teardown spawns land in the new scene, removeNode never takes the instance root, unnameable nodes have no path | Accepted |
 | [0631](decisions/0631-the-last-scenes-teardown-spawns-go-with-it-and-wave-29-follow-up-fixes.md) | The last scene's teardown spawns go with it, disabled character controllers don't move, and wave 29 follow-up fixes | Accepted |
+| [0632](decisions/0632-the-tile-import-writer-is-one-module-per-format-over-a-shared-part.md) | The tile import writer is one module per format over a shared part | Accepted |
+| [0633](decisions/0633-animation-editor-previews-let-go-of-what-they-showed-and-edits-stay-inside-the-parse.md) | Animation editor previews let go of what they showed, and its edits stay inside what the parse keeps | Accepted |
+| [0634](decisions/0634-saved-windows-and-docks-open-drawable-and-a-stopped-audio-migration-says-what-it-changed.md) | Saved windows and docks open where they can be seen; a stopped audio migration says what it changed and a rerun finishes it | Accepted |
+| [0635](decisions/0635-core-frame-loop-time-and-listener-robustness.md) | Bad time values are refused, the frame loop survives a throwing frame, and listeners removed mid-notify aren't told | Accepted |
+| [0636](decisions/0636-plugin-drags-follow-the-press-and-a-project-switch-clears-the-studio-route.md) | Plugin drags follow the press through the SDK, and a project switch clears the Studio route | Accepted |
 
 ## Working with decisions
 

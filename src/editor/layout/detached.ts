@@ -21,9 +21,18 @@ export const openWindows = signal<ReadonlyMap<string, ChildWindowHandle>>(new Ma
 const opening = new Set<string>();
 /** Windows whose automatic opening was refused (pop-up blocked): they wait for a click. */
 const refused = signal<ReadonlySet<string>>(new Set());
-/** Set while the main window's page goes away: its windows close then, but stay in the layout. */
+/**
+ * Set while the main window's page goes away: its windows close then, but stay in the layout. Cleared when the page
+ * comes back from the browser's page cache (`pageshow` with `persisted`), or a window the user closed afterwards would
+ * keep its panels.
+ */
 let mainClosing = false;
-if (typeof window !== "undefined") window.addEventListener("pagehide", () => (mainClosing = true), { capture: true });
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => (mainClosing = true), { capture: true });
+  window.addEventListener("pageshow", (e) => {
+    if ((e as PageTransitionEvent).persisted) mainClosing = false;
+  });
+}
 
 /** The layout's windows that aren't open (nor opening): shown in a banner to open or dock. */
 export const pendingWindows = computed<LayoutWindow[]>(() => {

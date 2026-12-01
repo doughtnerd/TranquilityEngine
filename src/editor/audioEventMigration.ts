@@ -5,7 +5,7 @@
 // nothing is open yet. A read-only folder is never asked about. What declining means is the app's: the Studio opens the
 // project read-only and offers "Migrate now" on its playlist screens; the editor, which no longer edits audio, opens it
 // as usual. Pure apart from the file system and the injected question.
-import { findAudioEvents, migrateProjectAudio, MIGRATED_FOLDER, type AudioMigrationReport } from "../engine/audio/migrate/project";
+import { AudioMigrationError, changedAnything, findAudioEvents, migrateProjectAudio, MIGRATED_FOLDER, type AudioMigrationReport } from "../engine/audio/migrate/project";
 import type { FileSystem } from "../engine/platform/FileSystem";
 
 /** The question, in the confirm dialog's shape (`ConfirmOptions`). */
@@ -61,7 +61,14 @@ export async function runAudioEventMigration(fs: FileSystem, root: string, log: 
     for (const note of report.notes) log(`[audio] ${note}`);
     return { kind: "migrated", report };
   } catch (err) {
-    return { kind: "failed", files, error: err instanceof Error ? err.message : String(err) };
+    const message = err instanceof Error ? err.message : String(err);
+    // Stopped part way (ADR 0634): the files it had changed go to the log, and the error says so.
+    if (err instanceof AudioMigrationError && changedAnything(err.report)) {
+      const changed = [...err.report.written, ...err.report.rewritten, ...err.report.moved.map((m) => m.from)];
+      for (const path of changed) log(`[audio] ADR 0343: changed ${path} before the migration stopped`);
+      return { kind: "failed", files, error: `${message} (it stopped after changing ${changed.length} ${changed.length === 1 ? "file" : "files"}, listed in the console; migrating again finishes it)` };
+    }
+    return { kind: "failed", files, error: message };
   }
 }
 

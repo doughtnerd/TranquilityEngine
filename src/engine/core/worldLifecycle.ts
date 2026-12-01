@@ -430,7 +430,10 @@ export function _observeWorldLifecycle<W>(observer: WorldLifecycleObserver<W>): 
   };
 }
 
-/** @internal The observers, for the World that tells them. */
-export function _worldLifecycleObservers(): readonly WorldLifecycleObserver[] {
-  return observers;
+/**
+ * @internal For the World that tells them: call `tell` for each observer, in the order added (ADR 0635). One removed
+ * meanwhile (by an earlier observer) isn't told, the others aren't skipped, and one added meanwhile waits for the next.
+ */
+export function _forEachWorldLifecycleObserver(tell: (observer: WorldLifecycleObserver) => void): void {
+  for (const o of [...observers]) if (observers.includes(o)) tell(o);
 }

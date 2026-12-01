@@ -311,6 +311,26 @@ describe("World lifecycle (ADR 0615)", () => {
     engine.dispose();
   });
 
+  it("a listener or observer removed by an earlier one isn't told, and the ones after it aren't skipped (ADR 0635)", async () => {
+    const engine = await engineWith({ name: "Match" });
+    const match = engine.findWorld("Match")!;
+    const told: string[] = [];
+    let offSecond: () => void = () => {};
+    match.onChange(() => (told.push("first"), offSecond()));
+    offSecond = match.onChange(() => told.push("second"));
+    // Observers: the first removes itself, which used to skip the one after it.
+    const offA: () => void = _observeWorldLifecycle({ onChange: () => (told.push("observer A"), offA()) });
+    const offB = _observeWorldLifecycle({ onChange: () => told.push("observer B") });
+    try {
+      match.pause();
+      expect(told).toEqual(["observer A", "observer B", "first"]);
+    } finally {
+      offA();
+      offB();
+    }
+    engine.dispose();
+  });
+
   it("keeps real time Engine-wide while game time freezes, and zeroes the fixed-step accumulator on resume", async () => {
     const engine = await engineWith({ name: "Match" });
     const match = engine.findWorld("Match")!;

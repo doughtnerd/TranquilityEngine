@@ -165,6 +165,34 @@ describe("World services (ADR 0135)", () => {
     expect(log).toEqual(["create t.retry ok"]);
   });
 
+  it("a create that throws once the service has loaded rejects, and attaching a Component doesn't throw (ADR 0635)", async () => {
+    const { def, loads } = fakeService("t.badCreate", { components: ["test.ws.Needy"] }, log);
+    let fail = false;
+    const make = def.create;
+    def.create = (world, loaded) => {
+      if (fail) throw new Error("no instance for you");
+      return make(world, loaded);
+    };
+    register(def);
+    const first = _startWorldService(engine.world, "t.badCreate");
+    loads[0]!.resolve("L");
+    expect(await first).not.toBeNull();
+    fail = true;
+    const second = _worldOf(engine.createWorld({ name: "Second" }))!;
+    await expect(_startWorldService(second, "t.badCreate")).rejects.toThrow("no instance for you");
+    const errors: unknown[][] = [];
+    const original = console.error;
+    console.error = (...args: unknown[]) => void errors.push(args);
+    try {
+      expect(() => World._runIn(second, () => GameObject.create("w").addComponent(Needy))).not.toThrow();
+      await tick();
+    } finally {
+      console.error = original;
+    }
+    expect(String(errors[0]?.[0])).toContain(`World service "t.badCreate" couldn't load`);
+    expect(second.service("t.badCreate")).toBeNull();
+  });
+
   it("disposes in reverse start order when the World is torn down", async () => {
     const a = fakeService("t.a", { components: ["test.ws.Needy"] }, log);
     const b = fakeService("t.b", { components: ["test.ws.Other"] }, log);

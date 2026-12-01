@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { StorageBackend } from "../../engine/platform/Storage";
 import { editorPlatform } from "../projectPlace";
 import { joinPath } from "../projects";
+import { currentProject, status } from "../state";
 import { ROOT, closeTestProject, openTestProject, useBuiltinPanels } from "../testing";
 import { closePanel, defaultLayout, instancesOf, openTypes } from "./model";
 import { addVersion, newLayoutFile, layoutFileText, type LayoutFile } from "./saved";
@@ -139,6 +140,21 @@ describe("saved layouts (ADR 0174)", () => {
     await settled();
     expect(savedLayouts.value.map((s) => s.name)).toEqual(["Team"]);
     expect(whyNoProjectLayouts(null)).toMatch(/no project/);
+  });
+
+  it("won't rename a layout one of whose copies is in a read-only project (the old file would stay beside it)", async () => {
+    const { project } = await openTestProject();
+    await settled();
+    const file = (await saveLayoutAs("Audio", ["user", "project"]))!;
+    // The same folder, now read-only (its files still read from the test's folder).
+    currentProject.value = new Proxy(project, { get: (target, key) => (key === "canSave" ? false : Reflect.get(target, key, target)) });
+    await settled();
+    expect(savedLayouts.value.map((s) => [s.file, !!s.user, !!s.project])).toEqual([[file, true, true]]);
+    await renameLayout(file, "Mixing");
+    expect(savedLayouts.value.map((s) => [s.file, s.name])).toEqual([["audio.layout.json", "Audio"]]);
+    expect(await storage.list("settings")).toEqual(["layouts/audio.layout.json"]);
+    expect(activeLayoutFile.value).toBe(file);
+    expect(status.value?.text).toMatch(/Can't rename the layout “Audio”: this project is read-only/);
   });
 
   it("finds the layouts holding a plugin's panels, and removes them as a new version", async () => {

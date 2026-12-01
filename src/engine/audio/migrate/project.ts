@@ -92,8 +92,35 @@ async function migratedPathFor(fs: MigrationFileSystem, root: string, path: stri
 }
 
 /** Migrate the project at `root` (see the module comment). Never throws for a bad file; file system errors propagate. */
+/**
+ * A run that stopped part way (ADR 0634): a file couldn't be read, written or moved. `report` says what the run had
+ * done before it stopped, so the files it already changed can be named; the order above means running it again,
+ * once the cause is fixed, finishes the job. The message is the cause's.
+ */
+export class AudioMigrationError extends Error {
+  constructor(
+    readonly report: AudioMigrationReport,
+    cause: unknown,
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause), { cause });
+    this.name = "AudioMigrationError";
+  }
+}
+
+/** True when a report names a file the run wrote, rewrote or moved. */
+export const changedAnything = (report: AudioMigrationReport): boolean => report.written.length + report.rewritten.length + report.moved.length > 0;
+
+/** Migrate the project at `root` (see the top of this file); throws `AudioMigrationError`, with what was done, if it stops part way. */
 export async function migrateProjectAudio(fs: MigrationFileSystem, root: string, options: AudioMigrationOptions = {}): Promise<AudioMigrationReport> {
   const report: AudioMigrationReport = { written: [], rewritten: [], moved: [], notes: [] };
+  try {
+    return await migrate(fs, root, options, report);
+  } catch (err) {
+    throw new AudioMigrationError(report, err);
+  }
+}
+
+async function migrate(fs: MigrationFileSystem, root: string, options: AudioMigrationOptions, report: AudioMigrationReport): Promise<AudioMigrationReport> {
   const files = await listProjectFiles(fs, root);
   const events = files.filter(isAudioEventPath);
   if (events.length === 0) return report;

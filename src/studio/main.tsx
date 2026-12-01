@@ -43,6 +43,7 @@ import "./components/formControls.css";
 import { createRouter, windowHash } from "./shell/route";
 import { StudioApp } from "./shell/StudioApp";
 import { provideStudio } from "./shell/studioServices";
+import { clearRouteOnProjectSwitch } from "./shell/projectSwitch";
 import "./studio.css";
 
 async function main(): Promise<void> {
@@ -90,6 +91,7 @@ async function main(): Promise<void> {
   installBuildAudioDownloads(); // ADR 0410: a connected build's audio, for replays without the project
   installBuildAudioMounts();
   installProjectRecordings(); // another project closes the last one's open recordings (Profiler, Take)
+  clearRouteOnProjectSwitch(router); // and its route's asset and selection (ADR 0636)
   // ADR 0417: one session per connected build: its takes (saved where the Studio keeps takes, whichever screen shows),
   // the live take and the Profiler's live capture on every screen, the picture width and Record session's clock (ADR
   // 0408, 0411); the last take it saved stays open once the build leaves (ADR 0412).

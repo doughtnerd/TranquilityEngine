@@ -6,7 +6,7 @@
 //
 // A condition nested deeper than one group keeps its nested groups as rows of their own (shown as a summary, removable),
 // so editing the top level never flattens what a file wrote.
-import { CMP_OPS, GRAPH_LIMITS, STATE_OPERANDS, type AnimGraph, type CmpOp, type Condition, type GraphParamType, type StateOperand } from "../../../../engine/animation/animGraph";
+import { CMP_OPS, GRAPH_LIMITS, STATE_OPERANDS, isGraphInt, type AnimGraph, type CmpOp, type Condition, type GraphParamType, type StateOperand } from "../../../../engine/animation/animGraph";
 import { accept, refuse, type EditResult } from "../../../../editor/sdk";
 
 /** How the rows join. */
@@ -51,6 +51,9 @@ export function rowSubject(c: Condition): RowSubject | null {
   if ("request" in c) return { kind: "request", name: c.request };
   return null;
 }
+
+/** The range of an int parameter's values (`isGraphInt`, the core's i32). */
+const INT_MIN = -0x80000000, INT_MAX = 0x7fffffff;
 
 const typeOf = (graph: AnimGraph, name: string): GraphParamType | undefined => graph.parameters.find((p) => p.name === name)?.type;
 const comparable = (t: GraphParamType) => t === "float" || t === "int" || t === "bool";
@@ -142,8 +145,9 @@ export function setRowSubject(graph: AnimGraph, rows: ConditionRows, index: numb
   // Keep the operator and value when both subjects take the same kind of value.
   const keep = booleanValue(graph, before) === booleanValue(graph, subject) && operatorsFor(graph, subject).includes((row as { op: CmpOp }).op);
   const next = keep ? ({ ...fresh, op: (row as { op: CmpOp }).op, value: (row as { value: number | boolean }).value } as Condition) : fresh;
-  if (subject.kind === "param" && typeOf(graph, subject.name) === "int" && typeof (next as { value: unknown }).value === "number" && !Number.isInteger((next as { value: number }).value)) {
-    return accept(replace(rows, index, { ...(next as { param: string; op: CmpOp }), value: Math.round((next as { value: number }).value) }));
+  if (subject.kind === "param" && typeOf(graph, subject.name) === "int" && typeof (next as { value: unknown }).value === "number" && !isGraphInt((next as { value: number }).value)) {
+    // A kept value an int can't hold: the nearest whole number in its range (the parse drops any other, ADR 0614).
+    return accept(replace(rows, index, { ...(next as { param: string; op: CmpOp }), value: Math.min(INT_MAX, Math.max(INT_MIN, Math.round((next as { value: number }).value))) }));
   }
   return accept(replace(rows, index, next));
 }
@@ -166,7 +170,9 @@ export function setRowValue(graph: AnimGraph, rows: ConditionRows, index: number
     if (typeof value !== "boolean") return refuse("type mismatch: this compares true or false");
   } else {
     if (typeof value !== "number" || !Number.isFinite(value)) return refuse("type mismatch: this compares a number");
-    if (subject.kind === "param" && typeOf(graph, subject.name) === "int" && !Number.isInteger(value)) return refuse(`type mismatch: ${subject.name} is an int parameter; compare a whole number`);
+    if (subject.kind === "param" && typeOf(graph, subject.name) === "int" && !isGraphInt(value)) {
+      return refuse(Number.isInteger(value) ? `${subject.name} is an int parameter; compare a whole number from ${INT_MIN} to ${INT_MAX}` : `type mismatch: ${subject.name} is an int parameter; compare a whole number`);
+    }
   }
   return accept(replace(rows, index, { ...row, value } as Condition));
 }

@@ -9,7 +9,7 @@ import type { SampleEntry } from "../playlist/types";
 import { parseDerivedSample, parseSampleEdits } from "../sample/format";
 import { writeWavMetadata } from "../sample/wavChunks";
 import { defaultImportSettings, formatImportSettings, parseImportSettings } from "../../scene/importSettings";
-import { findAudioEvents, migrateProjectAudio, type MigrationFileSystem } from "./project";
+import { AudioMigrationError, findAudioEvents, migrateProjectAudio, type MigrationFileSystem } from "./project";
 
 const ROOT = "C:\\games\\demo";
 
@@ -135,6 +135,25 @@ describe("migrateProjectAudio", () => {
     const after = new Map(fs.files);
     expect(await migrateProjectAudio(fs, ROOT)).toEqual({ written: [], rewritten: [], moved: [], notes: [] });
     expect(fs.files).toEqual(after);
+  });
+
+  it("says what it had changed when it stops part way, and a second run finishes (ADR 0634)", async () => {
+    const fs = project();
+    const rename = fs.rename.bind(fs);
+    fs.rename = async () => {
+      throw new Error("locked");
+    };
+    const err = await migrateProjectAudio(fs, ROOT).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(AudioMigrationError);
+    expect((err as AudioMigrationError).message).toBe("locked");
+    const { report } = err as AudioMigrationError;
+    expect(report.written).toEqual(expect.arrayContaining(["audio/music.playlist.json", "audio/sfx/step.playlist.json"]));
+    expect(report.rewritten).toContain("scenes/main.scene.json");
+    expect(report.moved).toEqual([]);
+    fs.rename = rename;
+    const again = await migrateProjectAudio(fs, ROOT);
+    expect(again.moved.map((m) => m.from)).toEqual(["audio/music.audioevent.json", "audio/sfx/step.audioevent.json"]);
+    expect(await findAudioEvents(fs, ROOT)).toEqual([]);
   });
 
   it("leaves an event whose playlist path is taken where it is, with a note", async () => {

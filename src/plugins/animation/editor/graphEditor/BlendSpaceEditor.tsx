@@ -1,10 +1,10 @@
 // The blend-space editor (ADR 0373 "A blend-space editor: 1D track and 2D plot with samples, triangulation and a draggable
 // preview point"): the samples on a track (1D) or a plot (2D) with the core's triangulation, each sample draggable (one
-// undo step per drag), and a preview point you drag to see every sample's weight by the runtime's rule
-// (`blendSpaceLogic.ts`). Below, the samples as rows with their coordinates, and a row to add one from another node.
+// undo step per drag; a click moves nothing; Escape, a cancelled pointer or the window losing focus puts it back), and a preview point you drag
+// to see every sample's weight by the runtime's rule (`blendSpaceLogic.ts`). Below, the samples as rows with their coordinates, and a row to add one from another node.
 import { useRef, useState } from "preact/hooks";
 import type { AnimGraph, GraphNode } from "../../../../engine/animation/animGraph";
-import { type EditResult, takeNumber, takeValue } from "../../../../editor/sdk";
+import { type EditResult, followPress, takeNumber, takeValue } from "../../../../editor/sdk";
 import type { Point2 } from "./blendSpaceGeometry";
 import { addSample, blendSamples, blendTriangulation, moveSample, plotBounds, previewWeights, removeSample } from "./blendSpaceLogic";
 import { blendDims, nodeTitle, reaches } from "./graphEditLogic";
@@ -46,16 +46,32 @@ export function BlendSpaceEditor(props: BlendSpaceEditorProps) {
   const weights = previewWeights(node, shown, preview);
   const tri = blendTriangulation(node, shown);
 
-  const dragPoint = (e: PointerEvent, onMove: (p: Point2) => void, onEnd: (p: Point2) => void) => {
+  /**
+   * Follow a press on a point as a drag (the SDK's `followPress`, ADR 0603, 0636): it moves once past a few pixels, so a
+   * click changes nothing; a release ends it at the pointer (`onEnd`); Escape, a cancelled pointer or the window losing
+   * focus end it where it began (`onCancel`).
+   */
+  const dragPoint = (e: PointerEvent, onMove: (p: Point2) => void, onEnd: (p: Point2) => void, onCancel: () => void) => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    const el = e.currentTarget as Element;
-    el.setPointerCapture(e.pointerId);
-    let last = toSpace(e);
-    const move = (m: PointerEvent) => { last = toSpace(m); onMove(last); };
-    const up = () => { el.removeEventListener("pointermove", move as EventListener); el.removeEventListener("pointerup", up); onEnd(last); };
-    el.addEventListener("pointermove", move as EventListener);
-    el.addEventListener("pointerup", up);
+    try {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId); // its moves keep coming outside the window
+    } catch {
+      // a pointer the browser doesn't know: the window's listeners still hear it
+    }
+    const x0 = e.clientX, y0 = e.clientY;
+    let last: Point2 | null = null;
+    followPress(e, {
+      move: (m) => {
+        if (!last && Math.hypot(m.clientX - x0, m.clientY - y0) < 4) return;
+        last = toSpace(m);
+        onMove(last);
+      },
+      end: (how) => {
+        if (how === "release" && last) onEnd(last);
+        else onCancel();
+      },
+    });
   };
 
   const label = nodeTitle(node);
@@ -82,12 +98,12 @@ export function BlendSpaceEditor(props: BlendSpaceEditorProps) {
           <g key={i} class="ag-sample" data-sample={i}>
             <circle cx={sx(s.x)} cy={sy(s.y)} r={6} class={`ag-sample-dot${weights[i]! > 0 ? " weighted" : ""}`}
               aria-label={`Sample ${s.label} at ${fmt(s.x)}${dims === 2 ? `, ${fmt(s.y)}` : ""}`}
-              onPointerDown={(e) => !readOnly && dragPoint(e as unknown as PointerEvent, (p) => setDrag({ index: i, at: p }), (p) => { setDrag(null); apply(moveSample(graph, node.id, i, p[0], p[1]), `Move sample ${s.label}`); })} />
+              onPointerDown={(e) => !readOnly && dragPoint(e as unknown as PointerEvent, (p) => setDrag({ index: i, at: p }), (p) => { setDrag(null); apply(moveSample(graph, node.id, i, p[0], p[1]), `Move sample ${s.label}`); }, () => setDrag(null))} />
             <text x={sx(s.x) + 8} y={sy(s.y) - 8} class="ag-sample-label">{s.label}</text>
           </g>
         ))}
         <g class="ag-preview" aria-label={`Preview point at ${fmt(preview[0])}${dims === 2 ? `, ${fmt(preview[1])}` : ""}`}>
-          <circle cx={sx(preview[0])} cy={sy(preview[1])} r={5} onPointerDown={(e) => dragPoint(e as unknown as PointerEvent, setPreview, setPreview)} />
+          <circle cx={sx(preview[0])} cy={sy(preview[1])} r={5} onPointerDown={(e) => { const from = preview; dragPoint(e as unknown as PointerEvent, setPreview, setPreview, () => setPreview(from)); }} />
         </g>
       </svg>
       <table class="ag-table" aria-label={`${label} samples and weights`}>

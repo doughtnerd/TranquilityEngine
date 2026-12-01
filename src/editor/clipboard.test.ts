@@ -78,6 +78,18 @@ describe("which copy a paste takes", () => {
     expect(clipboardForPaste(clipboardText(thing("older")), mine, read)).toBe(mine);
   });
 
+  it("judges a paste by its own copier's last write, not another copier's (a graph copy that failed)", async () => {
+    const mine = thing("mine");
+    writeClipboard(mine); // reaches the system clipboard
+    await Promise.resolve();
+    refuse = true;
+    writeClipboard({ format: "test.graph@1" }); // another copier's write, refused
+    await Promise.resolve();
+    await Promise.resolve();
+    // Things copied in another editor since: newer than this editor's things copy, so the paste takes them.
+    expect(clipboardForPaste(clipboardText(thing("theirs")), mine, read)).toEqual(thing("theirs"));
+  });
+
   it("takes the text when this editor has copied nothing", () => {
     expect(clipboardForPaste(clipboardText(thing("theirs")), null, read)).toEqual(thing("theirs"));
     expect(clipboardForPaste("junk", null, read)).toBeNull();

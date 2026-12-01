@@ -139,6 +139,27 @@ describe("files (Tauri) on disk", () => {
     expect(fs.files.get("/data/settings/audio%2Fvolume.json")).toBe('{"music":0.5}');
     expect([...(fs.files.get("/data/cache/blob.bin") as Uint8Array)]).toEqual([1, 2]);
   });
+
+  it("makes a namespace's folder again when it was deleted while the game ran (ADR 0635)", async () => {
+    const fs = memoryFiles();
+    const folders = new Set<string>();
+    const folderOf = (p: string) => p.slice(0, p.lastIndexOf("/"));
+    const exists = fs.exists;
+    fs.mkdir = async (p) => void folders.add(p);
+    fs.exists = async (p) => folders.has(p) || (await exists(p));
+    fs.writeText = async (p, t) => {
+      if (!folders.has(folderOf(p))) throw new Error(`ENOENT ${p}`);
+      fs.files.set(p, t);
+    };
+    const storage = new EncodedStorage(new TauriRecords(fs, "/data"));
+    await storage.save("saves", "slot", 1);
+    // The player deletes the saves folder.
+    folders.delete("/data/saves");
+    fs.files.clear();
+    await storage.save("saves", "slot", 2);
+    expect(fs.files.get("/data/saves/slot.json")).toBe("2");
+    expect(await storage.load("saves", "slot")).toBe(2);
+  });
 });
 
 describe("files (Tauri): keys as file names (ADR 0384)", () => {
