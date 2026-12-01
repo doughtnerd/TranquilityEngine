@@ -46,7 +46,8 @@ import { Graphics } from "../Graphics";
 import { shaderSource, type ShaderDialect } from "../shaderSource/shaderSource";
 import { GERSTNER_SHADER, PHASE_UNIFORMS, WAVE_UNIFORMS, maxAmplitude, waveUniforms } from "../water/gerstner";
 import { waterTime, type WaterSurface } from "../water/WaterSurface";
-import { WAKE_SHADER, WAKE_TEXTURES, wakeModeNumber } from "../water/wakeShader";
+import { RIPPLE_SHADER, rippleTime } from "../water/ripples";
+import { WAKE_SHADER, WAKE_TEXTURES, wakeModeNumber, wakeTimes } from "../water/wakeShader";
 import { MAX_WAKES, TRAIL_TEXELS, updateWakes, type WakeFrame, type WaterWakeMode } from "../water/wakes";
 import { useEngineLightFalloff } from "./materials";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
@@ -86,42 +87,21 @@ function waterUniformBuffer(): { name: string; size: number; type: string }[] {
 }
 
 /**
- * The water's maths in KSL: the wave sum (with the water's uniforms), the ripple noise (value noise in x,
- * its gradient in yz), the ripples' slope, and the shallow and foam amounts.
+ * The water's maths in KSL: the wave sum (with the water's uniforms), the ripples' slope (`RIPPLE_SHADER`, at the
+ * wrapped ripple time), and the shallow and foam amounts.
  */
 const WATER_SHADER = shaderSource(
   GERSTNER_SHADER,
   WAKE_SHADER,
+  RIPPLE_SHADER,
   /* KSL */ `
 UNIFORM(KV4, mycoWaterA);
 UNIFORM(KV4, mycoWaterB);
-FN(KF, mycoHash, KV2 p0) {
-  VAR(KV2, p) = fract(p0 * KV2(123.34, 456.21));
-  p = p + KV2(dot(p, p + KV2(45.32)));
-  return fract(p.x * p.y);
-}
-FN(KV3, mycoNoise, KV2 p) {
-  VAR(KV2, i) = floor(p);
-  VAR(KV2, f) = fract(p);
-  VAR(KV2, u) = f * f * (3.0 - 2.0 * f);
-  VAR(KV2, du) = 6.0 * f * (1.0 - f);
-  VAR(KF, a) = mycoHash(i);
-  VAR(KF, b) = mycoHash(i + KV2(1.0, 0.0));
-  VAR(KF, c) = mycoHash(i + KV2(0.0, 1.0));
-  VAR(KF, d) = mycoHash(i + KV2(1.0, 1.0));
-  VAR(KF, v) = a + (b - a) * u.x + (c - a) * u.y + (a - b - c + d) * u.x * u.y;
-  VAR(KV2, g) = du * KV2(b - a + (a - b - c + d) * u.y, c - a + (a - b - c + d) * u.x);
-  return KV3(v, g);
-}
 FN(KM3, mycoWaves, KF px, KF pz) {
   return mycoGerstner(px, pz, KI(UNI(mycoWaterA).x + 0.5));
 }
 FN(KV3, mycoRipples, KV2 rest) {
-  VAR(KF, t) = UNI(mycoWaterA).y;
-  VAR(KV3, r1) = mycoNoise(rest * 0.35 + KV2(t * 0.11, t * 0.07));
-  VAR(KV3, r2) = mycoNoise(rest * 0.9 + KV2(-t * 0.05, t * 0.13));
-  VAR(KV2, slope) = (r1.yz * 0.35 + r2.yz * 0.9 * 0.5) * UNI(mycoWaterA).w * 0.25;
-  return KV3(slope, r1.x);
+  return mycoRippleSlope(rest, UNI(mycoWaterA).y, UNI(mycoWaterA).w);
 }
 FN(KV2, mycoShallowFoam, KV4 w, KF facing, KF r1x) {
   VAR(KF, maxH) = UNI(mycoWaterB).x;
@@ -420,7 +400,7 @@ export class BabylonWater {
   private applyWakes(entry: WaterEntry, frame: WakeFrame | null, time: number): void {
     const s = entry.state;
     const mode = frame ? wakeModeNumber(frame.mode) : 0;
-    s.wake = [mode, frame?.trailCount ?? 0, time % 10000, 0];
+    s.wake = [mode, frame?.trailCount ?? 0, ...wakeTimes(time)];
     s.wakeArea = frame ? [frame.fieldOrigin[0], frame.fieldOrigin[1], frame.fieldSize, frame.fieldResolution] : [0, 0, 1, 1];
     this.wakeBlank ??= RawTexture.CreateRGBATexture(new Float32Array(4), 1, 1, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
     s.wakeTrail = mode === 1 && this.wakeTrail ? this.wakeTrail : this.wakeBlank;
@@ -461,7 +441,7 @@ export class BabylonWater {
     const s = entry.state;
     waveUniforms(packed, s.waves);
     s.count = packed.count;
-    s.time = time % 10000;
+    s.time = rippleTime(time);
     s.deep = linearRgb(w.deepColor);
     s.shallow = linearRgb(w.shallowColor);
     s.foam = linearRgb(w.foamColor);
