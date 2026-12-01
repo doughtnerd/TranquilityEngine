@@ -4,6 +4,7 @@
 // toast offers Undo.
 import type { RecentProject, RecentProjects } from "../../recentProjectList";
 import type { ToastQueue } from "../../widgets/undoToastModel";
+import { matchesSearch, searchWords } from "../../searchText";
 
 /**
  * Take `entry` off the recent projects (never touching its folder) and show a toast saying so, whose Undo puts it back.
@@ -22,14 +23,13 @@ export interface Searchable {
   readonly where: string;
 }
 
-/** The rows whose name or location holds every word of `query` (case-insensitive), in their order; all of them for an empty query. */
+/** The rows whose name or location holds every word of `query` (case and accents folded, ADR 0620), in their order; all of them for an empty query. */
 export function searchRows<T>(rows: readonly T[], query: string, text: (row: T) => Searchable): T[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (words.length === 0) return [...rows];
   return rows.filter((row) => {
     const { name, where } = text(row);
-    const hay = `${name}\n${where}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
+    return matchesSearch(words, name, where);
   });
 }
 

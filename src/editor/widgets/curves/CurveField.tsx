@@ -10,6 +10,7 @@ import { fieldDialogSpec } from "./curveFieldModel";
 import { addKey, axisTicks, fitYRange, moveKey, pixelToX, pixelToY, removeKey, setKeyInterp, xToPixel, yToPixel } from "./keyList";
 import "./curveField.css";
 import { deepEqual } from "../../../engine/core/deepEqual";
+import { parseNumberText } from "../numberText";
 
 /**
  * The props contract (C5, ADR 0158 §7). The first five are the contract; the rest are what the particle inspector
@@ -66,7 +67,7 @@ function NumInput(props: { value: number; label: string; disabled?: boolean; onC
       onInput={(e) => {
         const text = (e.currentTarget as HTMLInputElement).value;
         setDraft(text);
-        const n = text.trim() === "" ? NaN : Number(text);
+        const n = parseNumberText(text) ?? NaN;
         if (Number.isFinite(n) && n !== props.value) props.onCommit(n);
       }}
       onBlur={() => {

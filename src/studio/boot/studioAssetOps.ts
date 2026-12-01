@@ -13,7 +13,7 @@
 //   A stale editor lock (an editor that crashed) only delays those rewrites to the editor's next open (decision log D6).
 //   A delete removes the files and leaves the editor's files as they are: scenes and prefabs that name a deleted file
 //   keep the reference (the editor shows it missing; bringing the file back, as a Studio Undo does, mends it).
-import { fileName } from "../../editor/projectPath";
+import { fileName, folderOf } from "../../editor/projectPath";
 import { assetDocumentsDeleted, assetDocumentsMoved } from "../../editor/assetDocuments";
 import { deleteAssets, filesIn, whyNotDeletable } from "../../editor/assetDelete";
 import { entryPath, folderEntry, isFolderEntry } from "../../editor/assetEntry";
@@ -134,7 +134,6 @@ export async function renameStudioAsset(entry: string, name: string): Promise<bo
   return moveStudioAssets([[path, `${slash < 0 ? "" : `${path.slice(0, slash)}/`}${name}`]], "Renamed");
 }
 
-const folderOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /**
  * Move files and folders (project paths, or folder entries ending in "/") into `folder` ("" the top level); one inside

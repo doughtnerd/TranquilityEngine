@@ -12,7 +12,7 @@ import * as act from "./sampleActions";
 import { isHold, sourceTime } from "./sampleEditing";
 import { effectEdits } from "./sampleEffects";
 import { SampleIcon } from "./sampleIcons";
-import { nameOf } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { previewOf } from "./samplePreview";
 import { pcmNow, wavMetadataOf, type SampleSession } from "./sampleSession";
 import { abSource, fxFocus, fxPreview, hoverTime, razorOn, viewSpan, waveViews } from "./samplesState";
@@ -106,7 +106,7 @@ export function AudioTrack(props: {
               view={view}
               length={len}
               bands={bands}
-              label={`${nameOf(source)} waveform${preview.mips && !ab ? " with its effects" : ""}`}
+              label={`${fileName(source)} waveform${preview.mips && !ab ? " with its effects" : ""}`}
               placeholder={failed ? `Couldn't read the audio: ${failed}` : undefined}
               onView={(nv) => (viewSpan.value = nv)}
               onHover={(t) => (hoverTime.value = t)}

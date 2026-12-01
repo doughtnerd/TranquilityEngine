@@ -11,6 +11,8 @@ import type { AudioProject, Snapshot } from "../../../engine/audio/project/types
 import { uniqueName } from "../../../engine/core/uniqueName";
 import type { EditResult } from "./busTree";
 import { triggerText } from "./snapshotBlend";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
+import { fileName, folderOf } from "../../../editor/projectPath";
 
 export type SnapshotNode =
   | { readonly kind: "folder"; readonly path: string; readonly name: string; readonly children: readonly SnapshotNode[]; readonly count: number }
@@ -18,8 +20,6 @@ export type SnapshotNode =
 
 type Mix = Pick<AudioProject, "snapshots" | "snapshotFolders">;
 
-const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const parentFolder = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const norm = (folder: string) => folder.split("/").map((s) => s.trim()).filter((s) => s !== "").join("/");
 const byName = naturalOrder;
 const inFolder = (folder: string, path: string) => path === folder || path.startsWith(`${folder}/`);
@@ -51,10 +51,10 @@ export function snapshotTree(p: Mix, params: readonly ParameterDef[] = []): Snap
   const folders = snapshotFolders(p);
   const build = (folder: string): SnapshotNode[] => [
     ...folders
-      .filter((f) => parentFolder(f) === folder)
+      .filter((f) => folderOf(f) === folder)
       .map((f): SnapshotNode => {
         const children = build(f);
-        return { kind: "folder", path: f, name: leaf(f), children, count: children.length };
+        return { kind: "folder", path: f, name: fileName(f), children, count: children.length };
       }),
     ...p.snapshots
       .filter((s) => norm(s.folder) === folder)
@@ -64,12 +64,12 @@ export function snapshotTree(p: Mix, params: readonly ParameterDef[] = []): Snap
   return build("");
 }
 
-/** Snapshots matching `query` by name or trigger text (case-insensitive), by name, with their folder for display. */
+/** Snapshots with every word of `query` in their name or trigger text (case and accents folded, ADR 0620), by name, with their folder for display. */
 export function searchSnapshots(snapshots: readonly Snapshot[], query: string, params: readonly ParameterDef[] = []): { name: string; path: string; folder: string; trigger: string }[] {
-  const q = query.trim().toLowerCase();
-  if (q === "") return [];
+  const words = searchWords(query);
+  if (words.length === 0) return [];
   return snapshots
-    .filter((s) => s.name.toLowerCase().includes(q) || triggerText(s.start, params).toLowerCase().includes(q))
+    .filter((s) => matchesSearch(words, s.name, triggerText(s.start, params)))
     .sort((a, b) => byName(a.name, b.name))
     .map((s) => ({ name: s.name, path: norm(s.folder) ? `${norm(s.folder)}/${s.name}` : s.name, folder: norm(s.folder), trigger: triggerText(s.start, params) }));
 }
@@ -132,7 +132,7 @@ export function deleteSnapshot(p: AudioProject, name: string): EditResult<AudioP
 
 /** A fresh folder name under `parent` ("New folder", numbered). */
 export const newFolderPath = (p: Mix, parent: string): string => {
-  const taken = snapshotFolders(p).filter((f) => parentFolder(f) === norm(parent)).map(leaf);
+  const taken = snapshotFolders(p).filter((f) => folderOf(f) === norm(parent)).map(fileName);
   const name = uniqueName("New folder", taken);
   return norm(parent) ? `${norm(parent)}/${name}` : name;
 };
@@ -152,7 +152,7 @@ export function renameFolder(p: AudioProject, from: string, name: string): EditR
   const clean = name.trim();
   if (clean === "" || clean.includes("/")) return { refused: "a folder name can't be empty or hold a /" };
   if (!snapshotFolders(p).includes(from)) return { refused: `there's no folder "${from}"` };
-  const to = parentFolder(from) ? `${parentFolder(from)}/${clean}` : clean;
+  const to = folderOf(from) ? `${folderOf(from)}/${clean}` : clean;
   if (to === from) return { next: { project: p, path: from } };
   if (snapshotFolders(p).includes(to)) return { refused: `there's already a folder "${to}"` };
   return { next: { project: withFolders({ ...p, snapshots: p.snapshots.map((s) => moveInside(s, from, to)) }, followed(p, from, to)), path: to } };
@@ -162,14 +162,14 @@ export function renameFolder(p: AudioProject, from: string, name: string): EditR
 export const followFolder = (path: string, from: string, to: string): string => (inFolder(from, path) ? norm(to + path.slice(from.length)) : path);
 
 /** Where folder `folder` lands when it moves into `into` (`moveFolder`). */
-export const movedFolderPath = (folder: string, into: string): string => (norm(into) ? `${norm(into)}/${leaf(folder)}` : leaf(folder));
+export const movedFolderPath = (folder: string, into: string): string => (norm(into) ? `${norm(into)}/${fileName(folder)}` : fileName(folder));
 
 /** Folder `folder` moved into `into` ("Move folder"); refused into itself or a folder inside it. With its new path. */
 export function moveFolder(p: AudioProject, folder: string, into: string): EditResult<{ project: AudioProject; path: string }> {
   const target = norm(into);
   if (!snapshotFolders(p).includes(folder)) return { refused: `there's no folder "${folder}"` };
   if (inFolder(folder, target)) return { refused: "a folder can't move into itself" };
-  if (parentFolder(folder) === target) return { refused: `${leaf(folder)} is already there` };
+  if (folderOf(folder) === target) return { refused: `${fileName(folder)} is already there` };
   const to = movedFolderPath(folder, target);
   if (snapshotFolders(p).includes(to)) return { refused: `there's already a folder "${to}"` };
   return { next: { project: withFolders({ ...p, snapshots: p.snapshots.map((s) => moveInside(s, folder, to)) }, followed(p, folder, to)), path: to } };
@@ -178,7 +178,7 @@ export function moveFolder(p: AudioProject, folder: string, into: string): EditR
 /** Folder `folder` deleted: what was in it moves up to its parent ("Delete folder"). */
 export function deleteFolder(p: AudioProject, folder: string): EditResult<AudioProject> {
   if (!snapshotFolders(p).includes(folder)) return { refused: `there's no folder "${folder}"` };
-  const up = parentFolder(folder);
+  const up = folderOf(folder);
   const folders = snapshotFolders(p).filter((f) => f !== folder).map((f) => followFolder(f, folder, up));
   return { next: withFolders({ ...p, snapshots: p.snapshots.map((s) => moveInside(s, folder, up)) }, folders) };
 }

@@ -35,3 +35,11 @@ describe("the hierarchy's type filter sees nodes as the game makes them (ADR 028
     expect(filterHierarchy(doc, "t:added")!.visible.has("inst/kid")).toBe(true);
   });
 });
+
+describe("the hierarchy search (ADR 0621)", () => {
+  it("folds case and accents in names and types", () => {
+    const doc = new SceneDocument({ format: F, nodes: [{ id: "a", name: "Échelle", components: [{ type: "game.Mover" }] }, { id: "b", name: "Other", components: [] }] }, "scenes/s.scene.json");
+    expect(matches(doc, "ECHELLE")).toEqual(["a"]);
+    expect(matches(doc, "échelle t:MOVER")).toEqual(["a"]);
+  });
+});

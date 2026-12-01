@@ -7,6 +7,7 @@
 //
 // Pure.
 import { fallbackChain, type LanguageSettings } from "../../../engine/localisation/languages";
+import { foldForSearch, matchesSearch, searchWords } from "../../searchText";
 import { messageArguments } from "../../../engine/localisation/message/check";
 import { parseMessage } from "../../../engine/localisation/message/parse";
 import { isPseudoLanguage } from "../../../engine/localisation/pseudo";
@@ -42,18 +43,19 @@ export function keyPreview(project: ExchangeProject, key: string, code: string):
   return null;
 }
 
-/** Keys whose name or text contains `search` (case-insensitive), at most `limit`, exact key matches first. */
+/** Keys whose name or text holds every word of `search` (case and accents folded, ADR 0620), at most `limit`, exact key matches first. */
 export function keyMatches(project: ExchangeProject, search: string, code: string, limit = 50): KeyMatch[] {
-  const needle = search.trim().toLowerCase();
+  const words = searchWords(search);
+  const exact = foldForSearch(search.trim());
   const out: KeyMatch[] = [];
   for (const t of project.tables) {
     for (const e of t.table.strings) {
       const preview = keyPreview(project, e.key, code) ?? e.text;
-      if (needle && !e.key.toLowerCase().includes(needle) && !e.text.toLowerCase().includes(needle) && !preview.toLowerCase().includes(needle)) continue;
+      if (!matchesSearch(words, e.key, e.text, preview)) continue;
       out.push({ key: e.key, table: t.path, preview });
     }
   }
-  out.sort((a, b) => Number(b.key.toLowerCase() === needle) - Number(a.key.toLowerCase() === needle));
+  out.sort((a, b) => Number(foldForSearch(b.key) === exact) - Number(foldForSearch(a.key) === exact));
   return out.slice(0, limit);
 }
 

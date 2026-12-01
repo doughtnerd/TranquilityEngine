@@ -10,6 +10,7 @@ import {
 } from "../../../../engine/audio/dialogue/types";
 import type { EditResult } from "../../../../editor/editResult";
 import { UNDERSCORED, uniqueName, type Numbering } from "../../../../engine/core/uniqueName";
+import { matchesSearch, searchWords } from "../../../../editor/searchText";
 
 /** A dialogue file and where it is. */
 export interface DialogueDoc {
@@ -34,8 +35,8 @@ export const labelsOf = (a: DialogueArgument, ctx: EventContext): readonly strin
 
 /** Every event of every file, file path order, then file order; with a search over names. */
 export function eventList(docs: readonly DialogueDoc[], search = ""): EventRef[] {
-  const q = search.trim().toLowerCase();
-  return [...docs].sort((a, b) => (a.path < b.path ? -1 : 1)).flatMap((d) => d.asset.events.filter((e) => e.name.toLowerCase().includes(q)).map((event) => ({ path: d.path, event })));
+  const words = searchWords(search);
+  return [...docs].sort((a, b) => (a.path < b.path ? -1 : 1)).flatMap((d) => d.asset.events.filter((e) => matchesSearch(words, e.name)).map((event) => ({ path: d.path, event })));
 }
 
 /** Event names used anywhere in the project. */

@@ -7,6 +7,7 @@
 //
 // Pure. The panel applies each edit to the files' asset documents, so it is one undo step per document.
 import { intlTagOf, languageOf } from "../../../engine/localisation/languages";
+import { matchesSearch, searchWords } from "../../searchText";
 import type { MessageProblem } from "../../../engine/localisation/message/ast";
 import { checkMessage, checkTranslation } from "../../../engine/localisation/message/check";
 import { isStringKey, STRINGS_LIMITS, type StringEntry, type StringTable } from "../../../engine/localisation/strings/format";
@@ -100,12 +101,12 @@ export function stringRows(project: ExchangeProject): StringRow[] {
 
 /** The rows `query` keeps. */
 export function filterRows(rows: readonly StringRow[], query: StringsQuery): StringRow[] {
-  const needle = query.search.trim().toLowerCase();
+  const words = searchWords(query.search);
   const inLanguage = (row: StringRow, test: (c: StringCell) => boolean, withReference = false) =>
     (query.language === null ? [...(withReference ? [row.reference] : []), ...row.cells] : [row.reference, ...row.cells].filter((c) => c.language === query.language)).some(test);
   return rows.filter((row) => {
     if (query.table !== null && row.table !== query.table) return false;
-    if (needle && ![row.key, row.entry.notes ?? "", row.reference.text, ...row.cells.map((c) => c.text)].some((s) => s.toLowerCase().includes(needle))) return false;
+    if (!matchesSearch(words, row.key, row.entry.notes ?? "", row.reference.text, ...row.cells.map((c) => c.text))) return false;
     switch (query.filter) {
       case "all": return true;
       case "missing": return inLanguage(row, (c) => c.status === "missing");

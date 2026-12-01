@@ -22,6 +22,7 @@ import { SAME_X } from "../../../../editor/sdk";
 import { MAX_DEPTH } from "../../runtime/wasm/wire/timeline";
 import { channelKeys, channelsOf } from "../animationWindow/trackRowsLogic";
 import { clipRefKind } from "../../../../engine/animation/compile/keys";
+import { fileName } from "../../../../engine/core/projectPath";
 
 /** The keyed track kinds, whose tracks hold `keys` of `{ time, end? }` records. */
 export const KEYED_KINDS = ["event", "audio", "activation", "subclip", "control", "marker"] as const;
@@ -122,7 +123,6 @@ const COLOR: Partial<Record<TrackKind, number>> = { subclip: 1, audio: 2, activa
 const fmt = (t: number) => `${(Math.round(t * 100) / 100).toFixed(2)}`;
 const range = (a: number, b: number) => `${fmt(a)} – ${fmt(b)} s`;
 /** The file's name in a reference (`asset:clips/wave.anim.json` → `wave.anim.json`). */
-export const refName = (ref: string): string => ref.slice(ref.lastIndexOf("/") + 1);
 
 /** Whether a subclip key's clip is a timeline (opens in the window). */
 export const isTimelineRef = (ref: string): boolean => clipRefKind(ref) === "timeline";
@@ -159,8 +159,8 @@ function keyItem(track: Track, index: number, k: Keyed, i: number): TimelineItem
   const bar = k.end !== undefined && k.end > k.time;
   const to = k.end ?? k.time;
   const what =
-    track.kind === "subclip" ? refName(String(k.clip))
-    : track.kind === "audio" ? refName(String(k.audio))
+    track.kind === "subclip" ? fileName(String(k.clip))
+    : track.kind === "audio" ? fileName(String(k.audio))
     : track.kind === "control" ? `${String(k.action)}${k.target ? ` ${String(k.target)}` : ""}`
     : track.kind === "event" ? `${String(k.method)}()`
     : track.kind === "marker" ? `${String(k.kind)}${k.name ? ` ${String(k.name)}` : ""}`
@@ -294,7 +294,7 @@ export interface Crumb {
 
 /** The breadcrumb of a stack, outermost first. */
 export function breadcrumbs(stack: NestedStack): Crumb[] {
-  return stack.map((path, i) => ({ label: refName(path).replace(/\.timeline\.json$/i, ""), path, stack: stack.slice(0, i + 1) }));
+  return stack.map((path, i) => ({ label: fileName(path).replace(/\.timeline\.json$/i, ""), path, stack: stack.slice(0, i + 1) }));
 }
 
 /**
@@ -303,9 +303,9 @@ export function breadcrumbs(stack: NestedStack): Crumb[] {
  */
 export function openNested(stack: NestedStack, ref: string, files: readonly string[]): EditResult<NestedStack> {
   const path = assetRefTarget(ref);
-  if (!isTimelineRef(path)) return refuse(`${refName(path)} is an animation clip, not a timeline; edit it in the Animation window`);
+  if (!isTimelineRef(path)) return refuse(`${fileName(path)} is an animation clip, not a timeline; edit it in the Animation window`);
   if (!files.includes(path)) return refuse(`${path} isn't in the project`);
-  if (stack.includes(path)) return refuse(`${refName(path)} is already open above this one: a timeline can't nest itself`);
+  if (stack.includes(path)) return refuse(`${fileName(path)} is already open above this one: a timeline can't nest itself`);
   if (stack.length >= MAX_DEPTH) return refuse(`timelines play nested at most ${MAX_DEPTH} levels deep`);
   return accept([...stack, path]);
 }

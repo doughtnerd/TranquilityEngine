@@ -9,7 +9,7 @@ import { freeFilePath } from "../../../editor/freePath";
 import { joinPath } from "../../../editor/projectPaths";
 import type { EditorProject } from "../../../editor/projects";
 import { docVersion } from "../../../editor/state";
-import { folderOf, nameOf } from "./sampleLibrary";
+import { fileName, folderOf } from "../../../editor/projectPath";
 import { bytesOf, forgetAudio, type SampleSession } from "./sampleSession";
 
 /** Where a file's source versions are kept, per machine (ADR 0342). */
@@ -44,7 +44,7 @@ export async function writeToFile(session: SampleSession): Promise<{ backup: str
   const source = session.source.peek();
   const bytes = await bytesOf(project, source);
   const meta = readWavMetadata(bytes);
-  if (!meta.sampleRate) throw new Error(`${nameOf(source)} isn't a WAV file the Studio can write`);
+  if (!meta.sampleRate) throw new Error(`${fileName(source)} isn't a WAV file the Studio can write`);
   const backup = await backupSource(project, source, bytes);
   const edits = session.edits.peek();
   const out = writeWavMetadata(bytes, wavEditFromSample(edits, meta.sampleRate, meta.frames ?? undefined));
@@ -65,7 +65,7 @@ export function freeSamplePath(project: EditorProject, folder: string, base: str
 }
 
 /** A sample's base name without its extension ("brake_skid" for `brake_skid.wav` and `brake_skid.sample.json`). */
-export const stemOf = (path: string): string => nameOf(path).replace(/\.sample\.json$/i, "").replace(/\.[^.]+$/, "");
+export const stemOf = (path: string): string => fileName(path).replace(/\.sample\.json$/i, "").replace(/\.[^.]+$/, "");
 
 export type DeriveKind = "fork" | "duplicate" | "snippet";
 

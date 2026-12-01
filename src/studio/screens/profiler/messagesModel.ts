@@ -6,6 +6,7 @@
 // out of order; this one is sorted by time, then errors before warnings before notes. Pure.
 import { formatSeconds } from "../../../plugins/audio/editor/mix/tracks/events";
 import { isProblem, STATUS_SEVERITY, voiceSummary, type VoiceBlock } from "./voiceModel";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 export type MessageKind = "error" | "warning" | "info";
 
@@ -56,14 +57,11 @@ const METRIC_TEXT: Readonly<Record<LoudnessWarning["metric"], string>> = { integ
 
 const RANK: Readonly<Record<MessageKind, number>> = { error: 0, warning: 1, info: 2 };
 
-/** The messages whose text or kind holds every word of `query` (case-insensitive); all of them for an empty query. */
+/** The messages whose text or kind holds every word of `query` (case and accents folded, ADR 0620); all of them for an empty query. */
 export function searchMessages(messages: readonly ProfilerMessage[], query: string): ProfilerMessage[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (words.length === 0) return [...messages];
-  return messages.filter((m) => {
-    const hay = `${m.text} ${KIND_TEXT[m.kind]}`.toLowerCase();
-    return words.every((w) => hay.includes(w));
-  });
+  return messages.filter((m) => matchesSearch(words, m.text, KIND_TEXT[m.kind]));
 }
 
 /** The loudness mark as a sentence: `Master over the target (short-term) for 2.400 s`. */

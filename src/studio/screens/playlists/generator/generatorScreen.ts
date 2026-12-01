@@ -28,6 +28,7 @@ import { BAKE, bakeAvailability, defaultBakeOptions, type BakeOptions } from "./
 import { addGenerator, addGeneratorClip, clipGenerator, generatorClipLength, generatorName, libraryGenerators, setClipGenerator, type GeneratorRow } from "./generatorEntries";
 import { toggleLock, type GeneratorEdit } from "./generatorModel";
 import { requestPreview, type PreviewPicture } from "./previewClient";
+import { folderOf } from "../../../../editor/projectPath";
 
 // --- what is open ----------------------------------------------------------------------------------------------------
 
@@ -335,7 +336,6 @@ export function installGeneratorKeys(): () => void {
 
 // --- library: new and add --------------------------------------------------------------------------------------------
 
-const folderOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /** New generator file of `kind` (beside the open playlist or generator), opened in the editor. */
 export async function newGenerator(kind: GeneratorKind): Promise<void> {

@@ -17,6 +17,7 @@ import { isScenePath, sceneAfter, sceneName, type FolderChange } from "./sceneTr
 import { docFor, fit, loadScene, newDialog, openPath, renaming, scene, sceneEntries, selected, tools } from "./spatialScreen";
 import { stopAudition } from "./spatialAudition";
 import { INITIAL_TOOLS } from "./tools";
+import { folderOf } from "../../../editor/projectPath";
 
 // --- opening ---------------------------------------------------------------------------------------------------------
 
@@ -49,12 +50,11 @@ export function followRoute(route: { readonly value: { asset?: string; select?: 
 
 // --- scene files -----------------------------------------------------------------------------------------------------
 
-const folderOfFile = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /** Where a new scene file goes: beside the open one, else the kind's folder. */
 function fileFolder(): string | undefined {
   const open = openPath.peek();
-  return open ? folderOfFile(open) : undefined;
+  return open ? folderOf(open) : undefined;
 }
 
 /** Make a scene file holding `value` named `name`, and open it. */
@@ -108,7 +108,7 @@ export function newFromTake(path: string, scene: AudioTestScene, t: number): voi
 export async function renameScene(path: string, name: string): Promise<void> {
   const clean = name.trim().replace(/\.audioscene\.json$/i, "");
   if (!clean || clean === sceneName(path)) return;
-  const next = `${folderOfFile(path) ? `${folderOfFile(path)}/` : ""}${clean}${AUDIO_SCENE_SUFFIX}`;
+  const next = `${folderOf(path) ? `${folderOf(path)}/` : ""}${clean}${AUDIO_SCENE_SUFFIX}`;
   if ((await renameStudioAsset(path, `${clean}${AUDIO_SCENE_SUFFIX}`)) && openPath.peek() === path) openScene(next);
 }
 
@@ -154,7 +154,7 @@ export async function deleteScenes(paths: readonly string[]): Promise<void> {
   toasts.show({
     text: `Deleted ${gone.length === 1 ? sceneName(gone[0]!) : `${gone.length} scenes`}.`,
     undo: () => {
-      for (const s of back) void createAsset<AudioTestScene>(SCENE_KIND, { folder: folderOfFile(s.path), name: sceneName(s.path), value: s.value });
+      for (const s of back) void createAsset<AudioTestScene>(SCENE_KIND, { folder: folderOf(s.path), name: sceneName(s.path), value: s.value });
     },
   });
 }

@@ -8,6 +8,8 @@
 import { AUDIO_SCENE_SUFFIX, type AudioTestScene } from "../../../engine/audio/spatial/testSceneTypes";
 import { uniqueName } from "../../../engine/core/uniqueName";
 import { crumbsTo } from "../../folderCrumbs";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
+import { fileName, folderOf } from "../../../editor/projectPath";
 
 /** A scene file and the folder it says it is in. */
 export interface SceneEntry {
@@ -38,8 +40,6 @@ export function sceneMoveItem(entry: SceneEntry): { readonly path: string; reado
   return { path: entry.folder ? `${entry.folder}/${name}` : name, folder: false };
 }
 
-const leaf = (path: string) => path.slice(path.lastIndexOf("/") + 1);
-const parentOf = (path: string) => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 /** A folder path tidied: no empty parts, no spaces round them. */
 export const normFolder = (folder: string): string => folder.split("/").map((s) => s.trim()).filter((s) => s !== "").join("/");
 const inside = (folder: string, path: string) => path === folder || path.startsWith(`${folder}/`);
@@ -59,7 +59,7 @@ export function sceneTree(entries: readonly SceneEntry[], extra: readonly string
   const folders = sceneFolders(entries, extra);
   const byName = [...entries].sort((a, b) => sceneName(a.path).localeCompare(sceneName(b.path), undefined, { numeric: true }));
   const build = (folder: string): SceneNode[] => [
-    ...folders.filter((f) => parentOf(f) === folder).map((f): SceneNode => ({ kind: "folder", path: f, name: leaf(f), children: build(f) })),
+    ...folders.filter((f) => folderOf(f) === folder).map((f): SceneNode => ({ kind: "folder", path: f, name: fileName(f), children: build(f) })),
     ...byName.filter((e) => normFolder(e.folder) === folder).map((e): SceneNode => ({ kind: "scene", path: e.path, name: sceneName(e.path), folder: normFolder(e.folder) })),
   ];
   return build("");
@@ -103,10 +103,10 @@ export function sceneNote(scene: AudioTestScene): string {
 
 /** Scenes matching every word of `query` in their name or folder, with "folder › name" for display. */
 export function searchScenes(entries: readonly SceneEntry[], query: string): { path: string; label: string }[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (words.length === 0) return [];
   return entries
-    .filter((e) => words.every((w) => `${normFolder(e.folder)}/${sceneName(e.path)}`.toLowerCase().includes(w)))
+    .filter((e) => matchesSearch(words, `${normFolder(e.folder)}/${sceneName(e.path)}`))
     .sort((a, b) => sceneName(a.path).localeCompare(sceneName(b.path)))
     .map((e) => ({ path: e.path, label: crumbsTo(normFolder(e.folder), sceneName(e.path)) }));
 }
@@ -121,7 +121,7 @@ export interface FolderChange {
 export function renameSceneFolder(entries: readonly SceneEntry[], from: string, name: string, extra: readonly string[] = []): { changes: FolderChange[]; to: string } | { refused: string } {
   const clean = name.trim();
   if (clean === "" || clean.includes("/")) return { refused: "a folder name can't be empty or hold a /" };
-  const to = parentOf(from) ? `${parentOf(from)}/${clean}` : clean;
+  const to = folderOf(from) ? `${folderOf(from)}/${clean}` : clean;
   if (to === from) return { changes: [], to };
   if (sceneFolders(entries, extra).includes(to)) return { refused: `there's already a folder "${to}"` };
   return { to, changes: entries.filter((e) => inside(from, normFolder(e.folder))).map((e) => ({ path: e.path, folder: to + normFolder(e.folder).slice(from.length) })) };
@@ -131,14 +131,14 @@ export function renameSceneFolder(entries: readonly SceneEntry[], from: string, 
 export function moveSceneFolder(entries: readonly SceneEntry[], folder: string, into: string): { changes: FolderChange[]; to: string } | { refused: string } {
   const target = normFolder(into);
   if (inside(folder, target)) return { refused: "a folder can't move into itself" };
-  if (parentOf(folder) === target) return { refused: `${leaf(folder)} is already there` };
-  const to = target ? `${target}/${leaf(folder)}` : leaf(folder);
+  if (folderOf(folder) === target) return { refused: `${fileName(folder)} is already there` };
+  const to = target ? `${target}/${fileName(folder)}` : fileName(folder);
   return { to, changes: entries.filter((e) => inside(folder, normFolder(e.folder))).map((e) => ({ path: e.path, folder: to + normFolder(e.folder).slice(folder.length) })) };
 }
 
 /** Folder `folder` deleted: the scenes in it move up to its parent (the files stay). */
 export function deleteSceneFolder(entries: readonly SceneEntry[], folder: string): FolderChange[] {
-  const up = parentOf(folder);
+  const up = folderOf(folder);
   return entries
     .filter((e) => inside(folder, normFolder(e.folder)))
     .map((e) => ({ path: e.path, folder: [up, normFolder(e.folder).slice(folder.length).replace(/^\//, "")].filter((x) => x !== "").join("/") }));
@@ -147,7 +147,7 @@ export function deleteSceneFolder(entries: readonly SceneEntry[], folder: string
 /** A fresh folder path under `parent` ("New folder", numbered). */
 export function newSceneFolder(entries: readonly SceneEntry[], parent: string, extra: readonly string[] = []): string {
   const p = normFolder(parent);
-  const taken = sceneFolders(entries, extra).filter((f) => parentOf(f) === p).map(leaf);
+  const taken = sceneFolders(entries, extra).filter((f) => folderOf(f) === p).map(fileName);
   const name = uniqueName("New folder", taken);
   return p ? `${p}/${name}` : name;
 }
@@ -157,7 +157,7 @@ export function whyNotRenameScene(files: readonly string[], path: string, name: 
   const clean = name.trim();
   if (clean === "") return "a name can't be empty";
   if (/[\\/:*?"<>|]/.test(clean)) return "a name can't hold \\ / : * ? \" < > |";
-  const dir = parentOf(path);
+  const dir = folderOf(path);
   const next = `${dir ? `${dir}/` : ""}${clean}${AUDIO_SCENE_SUFFIX}`;
   if (next !== path && files.some((f) => f.toLowerCase() === next.toLowerCase())) return `there's already a scene named ${clean}`;
   return null;

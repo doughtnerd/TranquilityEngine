@@ -14,6 +14,9 @@ import { contentFolders } from "../../components/projectFolders";
 import { isSamplePath } from "../../../engine/audio/audioFiles";
 import { secondsText } from "../../../engine/core/timeText";
 import { folderCrumbs } from "../../folderCrumbs";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
+import { fileName, folderOf, pathIn } from "../../../editor/projectPath";
+import { uniqueName } from "../../../engine/core/uniqueName";
 
 /**
  * The folders the Samples tree and its folder pickers (Move to…, Import's Into folder, Fork's and Save snippet's
@@ -22,25 +25,23 @@ import { folderCrumbs } from "../../folderCrumbs";
  */
 export const audioFolders = (folders: readonly string[], files: readonly string[]): string[] => contentFolders(folders, files, isSamplePath);
 
-export const folderOf = (p: string): string => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
-export const nameOf = (p: string): string => p.slice(p.lastIndexOf("/") + 1);
 /** A sample as the tree names it: its file name, a derived sample's without `.sample.json` ("brake_skid_fork"). */
-export const sampleName = (p: string): string => nameOf(p).replace(/\.sample\.json$/i, "");
+export const sampleName = (p: string): string => fileName(p).replace(/\.sample\.json$/i, "");
 
 /** The extension a rename keeps: `.sample.json` for a derived sample, else the file's last one ("" without one). */
 const keptExtension = (name: string): string => name.match(/(\.sample\.json|\.[^.]+)$/i)?.[0] ?? "";
 
 /** How much of a sample's file name a rename selects at first: all of it but the extension it keeps. */
-export const renameSelection = (path: string): number => nameOf(path).length - keptExtension(nameOf(path)).length;
+export const renameSelection = (path: string): number => fileName(path).length - keptExtension(fileName(path)).length;
 
 /**
  * Where renaming the sample at `path` to the typed `name` puts it, keeping its extension when the name leaves it off;
  * null when that's its name already.
  */
 export function renamedSample(path: string, name: string): { name: string; to: string } | null {
-  const ext = keptExtension(nameOf(path));
+  const ext = keptExtension(fileName(path));
   const next = name.toLowerCase().endsWith(ext.toLowerCase()) ? name : `${name}${ext}`;
-  return next === nameOf(path) ? null : { name: next, to: join(folderOf(path), next) };
+  return next === fileName(path) ? null : { name: next, to: pathIn(folderOf(path), next) };
 }
 
 /** The folder dropping the dragged `path` (a sample or folder) on the folder `target` moves it into; null where it can't go or wouldn't move. */
@@ -48,7 +49,6 @@ export function dropFolderFor(path: string, target: string | null): string | nul
   if (target === null || target === path || target.startsWith(`${path}/`) || folderOf(path) === target) return null;
   return target;
 }
-const join = (a: string, b: string) => (a ? `${a}/${b}` : b);
 
 export interface LibraryFolder {
   readonly path: string;
@@ -63,7 +63,7 @@ export interface LibraryFolder {
  */
 export function libraryTree(files: readonly string[], folders: readonly string[]): LibraryFolder {
   // By name without the extension, so a fork ("door_fork") sorts after what it came from ("door.wav").
-  const stem = (p: string) => (isDerivedSamplePath(p) ? sampleName(p) : nameOf(p).replace(/\.[^.]+$/, ""));
+  const stem = (p: string) => (isDerivedSamplePath(p) ? sampleName(p) : fileName(p).replace(/\.[^.]+$/, ""));
   const samples = files.filter(isSamplePath);
   const nonEmpty = new Set(files.map(folderOf));
   const keep = new Set<string>();
@@ -75,9 +75,9 @@ export function libraryTree(files: readonly string[], folders: readonly string[]
   }
   const make = (path: string): LibraryFolder => ({
     path,
-    name: path === "" ? "" : nameOf(path),
+    name: path === "" ? "" : fileName(path),
     folders: [...keep].filter((f) => folderOf(f) === path).sort(naturalOrder).map(make),
-    samples: samples.filter((s) => folderOf(s) === path).sort((a, b) => naturalOrder(stem(a), stem(b)) || naturalOrder(nameOf(a), nameOf(b))),
+    samples: samples.filter((s) => folderOf(s) === path).sort((a, b) => naturalOrder(stem(a), stem(b)) || naturalOrder(fileName(a), fileName(b))),
   });
   return make("");
 }
@@ -85,11 +85,11 @@ export function libraryTree(files: readonly string[], folders: readonly string[]
 /** Every sample in the tree, depth first (the tree's keyboard order and the "Search N samples" count). */
 export const allSamples = (root: LibraryFolder): string[] => [...root.samples, ...root.folders.flatMap(allSamples)];
 
-/** Search: samples whose name holds `query` (case-insensitive), as a flat list with their folders. */
+/** Search: samples whose name holds every word of `query` (case and accents folded, ADR 0620), as a flat list with their folders. */
 export function searchSamples(files: readonly string[], query: string): string[] {
-  const q = query.trim().toLowerCase();
-  if (q === "") return [];
-  return files.filter((f) => isSamplePath(f) && nameOf(f).toLowerCase().includes(q)).sort();
+  const words = searchWords(query);
+  if (words.length === 0) return [];
+  return files.filter((f) => isSamplePath(f) && matchesSearch(words, fileName(f))).sort();
 }
 
 const KIND_NAMES: Readonly<Record<SampleKind, string>> = { oneshot: "One-shot", loop: "Loop", sustain: "Loop · while held", music: "Music" };
@@ -106,7 +106,7 @@ export function metaLine(path: string, edits: SampleEdits | null, length: number
   if (derived) {
     const { lineage, range } = derived;
     if (lineage.kind === "snippet" && range) return `Snippet · ${shortLength(range[1] - range[0])}`;
-    return `${lineage.kind === "fork" ? `Fork (${lineage.mode === "follow" ? "follows" : "pinned"})` : "Duplicate"} of ${nameOf(lineage.parent)}`;
+    return `${lineage.kind === "fork" ? `Fork (${lineage.mode === "follow" ? "follows" : "pinned"})` : "Duplicate"} of ${fileName(lineage.parent)}`;
   }
   const kind = edits?.kind ?? "oneshot";
   const parts = [KIND_NAMES[kind]];
@@ -137,18 +137,17 @@ export function fileChip(edits: SampleEdits | null): string | null {
 /** The moves that empty `folder` into its parent: each child file or folder, renamed "name 2" where taken. */
 export function moveUpPlan(folder: string, files: readonly string[], folders: readonly string[]): [string, string][] {
   const parent = folderOf(folder);
-  const taken = new Set([...files, ...folders].filter((p) => folderOf(p) === parent).map(nameOf));
-  taken.delete(nameOf(folder));
+  const taken = new Set([...files, ...folders].filter((p) => folderOf(p) === parent).map(fileName));
+  taken.delete(fileName(folder));
   const children = [...folders.filter((f) => folderOf(f) === folder), ...files.filter((f) => folderOf(f) === folder && !isSidecarPath(f.toLowerCase()))];
   const out: [string, string][] = [];
   for (const c of children) {
-    const name = nameOf(c);
-    let target = name;
+    const name = fileName(c);
     const dot = name.lastIndexOf(".");
     const [base, ext] = dot > 0 && !folders.includes(c) ? [name.slice(0, dot), name.slice(dot)] : [name, ""];
-    for (let n = 2; taken.has(target); n++) target = `${base} ${n}${ext}`;
+    const target = uniqueName(base, (stem) => taken.has(`${stem}${ext}`)) + ext;
     taken.add(target);
-    out.push([c, join(parent, target)]);
+    out.push([c, pathIn(parent, target)]);
   }
   return out;
 }
@@ -188,9 +187,9 @@ export const cleanPath = (text: string): string => text.replace(/\s*›\s*/g, "/
  * holds it ("hover", "Vehicles › Hover"), and a new folder to make when none is the typed path.
  */
 export function folderChoices(folders: readonly string[], query: string): { folders: string[]; create: string | null } {
-  const q = query.trim().toLowerCase();
-  if (!q) return { folders: ["", ...[...folders].sort()], create: null };
+  const words = searchWords(query);
+  if (words.length === 0) return { folders: ["", ...[...folders].sort()], create: null };
   const typed = cleanPath(query);
-  const hits = [...folders].sort().filter((f) => f.toLowerCase().includes(q) || folderCrumbs(f).toLowerCase().includes(q));
+  const hits = [...folders].sort().filter((f) => matchesSearch(words, f, folderCrumbs(f)));
   return { folders: hits, create: typed && !folders.some((f) => f.toLowerCase() === typed.toLowerCase()) ? typed : null };
 }

@@ -3,6 +3,7 @@
 // (authored values, with the runtime's public `Bus` readings when it runs), meter readings, loudness readouts, and the
 // live board's pins (a per-user preference, at most 8). Pure.
 import { formatDb } from "../../../engine/audio/dbText";
+import { gainToDb } from "../../../plugins/audio/editor/dbScale";
 import { evalCurve } from "../../../engine/core/curve";
 import { evalCurveBy, secondValueOf } from "../../../engine/audio/curveBy";
 import { isLabelled, type ParameterDef } from "../../../engine/audio/parameters";
@@ -72,8 +73,6 @@ export interface BusReading {
   readonly activeVoices: number;
 }
 
-const toDb = (g: number) => (g <= 0 ? -Infinity : 20 * Math.log10(g));
-
 /**
  * The gain lanes' inputs for the mix as edited (`editing` is the snapshot whose offsets show), the soloed bus, and the
  * runtime's readings by bus when it runs (runtime and duck lanes; automation from the test values either way).
@@ -86,9 +85,9 @@ export function gainInputs(p: AudioProject, editing: string | null, solo: string
     if (auto !== 0) lanes.automation = auto;
     const r = readings?.(owner.name);
     if (r) {
-      const rt = toDb(r.volume);
+      const rt = gainToDb(r.volume);
       if (rt !== 0) lanes.runtime = rt;
-      const duck = toDb(r.duckGain);
+      const duck = gainToDb(r.duckGain);
       if (duck !== 0) lanes.duck = duck;
     }
     if (Object.keys(lanes).length > 0) live[owner.name] = lanes;
@@ -111,7 +110,7 @@ export function snapshotLane(p: AudioProject, editing: string | null, values: Te
 }
 
 /** A meter's peak in dBFS from a reading (null while silent or not running). */
-export const peakDb = (r: BusReading | null | undefined): number | null => (r && r.peak > 0 ? 20 * Math.log10(r.peak) : null);
+export const peakDb = (r: BusReading | null | undefined): number | null => (r && r.peak > 0 ? gainToDb(r.peak) : null);
 
 // --- loudness ------------------------------------------------------------------------------------------------------------
 

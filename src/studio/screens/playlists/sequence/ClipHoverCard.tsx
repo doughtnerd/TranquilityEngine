@@ -10,6 +10,7 @@ import { clipLoops } from "./clipGeometry";
 import { clipLength, clipName, type SourceFacts } from "./sequenceModel";
 import { activeIcon, SeqIcon } from "./sequenceIcons";
 import { activeText } from "./timelineOverlays";
+import { formatDb } from "../../../../engine/audio/dbText";
 
 export interface ClipHoverCardProps {
   readonly clip: Clip;
@@ -51,7 +52,7 @@ export function ClipHoverCard(props: ClipHoverCardProps) {
           <span>End</span><span class="sq-mono">{props.time(c.at + len)}</span>
           <span>Length</span><span class="sq-mono">{len.toFixed(3)} s</span>
           <span>Offset</span><span class="sq-mono">{c.offset.toFixed(3)} s</span>
-          <span>Gain</span><span>{c.gain.toFixed(1)} dB</span>
+          <span>Gain</span><span>{formatDb(c.gain)}</span>
         </div>
         {c.sample !== undefined && (
           <>

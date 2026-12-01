@@ -14,7 +14,8 @@ import { formatTime } from "../../components/timeRulerModel";
 import { setPlayerSlots } from "../../shell/studioServices";
 import * as act from "./sampleActions";
 import { viewTime } from "./sampleEditing";
-import { metaLine, nameOf } from "./sampleLibrary";
+import { metaLine } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { lengthOf, peaksOf } from "./sampleSession";
 import { editedLength } from "./sampleTime";
 import { liveSelection } from "./sampleView";
@@ -158,7 +159,7 @@ export function installSampleTransport(): void {
     const p = playing.value;
     const length = session ? lengthOf(session.project, session.source.value) : null;
     setPlayerSlots("samples", {
-      nowPlaying: session ? { art: "WAV", title: nameOf(session.path), subtitle: metaLine(session.path, session.edits.value, length, session.derived.value) } : null,
+      nowPlaying: session ? { art: "WAV", title: fileName(session.path), subtitle: metaLine(session.path, session.edits.value, length, session.derived.value) } : null,
       transport: <SampleTransportButtons />,
       scrub: <SampleScrub />,
       viz: session ? <SampleMiniWave /> : undefined,

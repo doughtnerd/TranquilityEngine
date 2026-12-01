@@ -238,6 +238,10 @@ describe("panel fields' number box", () => {
     expect(numberBoxCommit("-6", r)).toBeNull();
     expect(numberBoxCommit("loud", r)).toBeNull();
     expect(numberBoxCommit("  ", r)).toBeNull();
+    // The editor's one number rule (ADR 0584): the minus sign dB readouts are written with, and arithmetic.
+    expect(numberBoxCommit("−3", r)).toBe(-3);
+    expect(numberBoxCommit("-2*4", r)).toBe(-8);
+    expect(numberBoxCommit("0x10", r)).toBeNull();
   });
   it("steps by its step, ×10 with Shift, clamped", () => {
     expect(numberBoxStep(r, 1, false)).toBe(-5.5);

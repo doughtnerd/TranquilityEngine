@@ -13,7 +13,8 @@ import { toasts } from "../../shell/studioServices";
 import { openMixDocument } from "../mixer/mixerDocument";
 import { moveFolderColours, setFolderColour } from "./folderColours";
 import { folderCrumbs } from "../../folderCrumbs";
-import { fileChip, folderOf, metaLine, moveUpPlan, nameOf, usesOf } from "./sampleLibrary";
+import { fileChip, metaLine, moveUpPlan, usesOf } from "./sampleLibrary";
+import { fileName, folderOf } from "../../../editor/projectPath";
 import { restoreSample, trashSample } from "./sampleTrash";
 import { lengthOf, sampleSession } from "./sampleSession";
 import { readSample } from "./sampleRead";
@@ -52,7 +53,7 @@ export async function renameSample(entry: string, name: string, from: string, to
 
 /** Move `paths` (samples or folders) into `folder` ("" the top level). */
 export function moveInto(paths: readonly string[], folder: string): Promise<boolean> {
-  return moveSamples(paths.map((p) => [p, folder ? `${folder}/${nameOf(p)}` : nameOf(p)] as const));
+  return moveSamples(paths.map((p) => [p, folder ? `${folder}/${fileName(p)}` : fileName(p)] as const));
 }
 
 /** ADR 0362 item 4: a renamed or moved folder keeps its colour (and its subfolders theirs) in the project's settings. */
@@ -78,15 +79,15 @@ export async function deleteSample(project: EditorProject, path: string): Promis
   const uses = usesOf(path, project.files, (p) => project.assets.get(p));
   const r = await trashSample(project, path).catch((err: unknown) => ({ refused: err instanceof Error ? err.message : String(err) }));
   if ("refused" in r) {
-    status.value = { kind: "info", text: `Can't delete ${nameOf(path)}: ${r.refused}.` };
+    status.value = { kind: "info", text: `Can't delete ${fileName(path)}: ${r.refused}.` };
     return;
   }
   if (open) openSample(null);
   toasts.show({
-    text: `Deleted ${nameOf(path)}${uses.length ? ` · ${uses.length} use${uses.length === 1 ? "" : "s"} left without audio until it's back` : ""}`,
+    text: `Deleted ${fileName(path)}${uses.length ? ` · ${uses.length} use${uses.length === 1 ? "" : "s"} left without audio until it's back` : ""}`,
     undo: () =>
       void restoreSample(project, r.trashed).then((back) => {
-        if ("refused" in back) status.value = { kind: "info", text: `Can't bring ${nameOf(path)} back: ${back.refused}.` };
+        if ("refused" in back) status.value = { kind: "info", text: `Can't bring ${fileName(path)} back: ${back.refused}.` };
         else if (open) openSample(path);
       }),
   });
@@ -97,7 +98,7 @@ export async function deleteFolder(project: EditorProject, folder: string): Prom
   const plan = moveUpPlan(folder, project.files, project.folders);
   const up = folderOf(folder) || project.name;
   const ok = await confirmInEditor({
-    title: `Delete folder ${nameOf(folder)}?`,
+    title: `Delete folder ${fileName(folder)}?`,
     message: plan.length ? `Its ${plan.length} item${plan.length === 1 ? "" : "s"} move up to ${up}; nothing is removed from the project.` : "It's empty.",
     confirmLabel: "Delete folder",
   });
@@ -106,7 +107,7 @@ export async function deleteFolder(project: EditorProject, folder: string): Prom
   try {
     await project.deleteFolder(folder);
     docVersion.value++;
-    toasts.show({ text: `Deleted folder ${nameOf(folder)}` });
+    toasts.show({ text: `Deleted folder ${fileName(folder)}` });
   } catch (err) {
     status.value = { kind: "error", text: `Couldn't delete ${folder}: ${err instanceof Error ? err.message : String(err)}` };
   }
@@ -118,17 +119,17 @@ export async function duplicateInto(project: EditorProject, path: string, folder
   const to = freeSamplePath(project, folder, `${stemOf(path)}_copy`);
   try {
     await writeDerived(project, to, deriveSample("duplicate", path, session.source.peek(), session.edits.peek()));
-    toasts.show({ text: `Duplicated ${nameOf(path)} as ${nameOf(to)}${folder !== folderOf(path) ? ` in ${folderCrumbs(folder, "the top level")}` : ""}` });
+    toasts.show({ text: `Duplicated ${fileName(path)} as ${fileName(to)}${folder !== folderOf(path) ? ` in ${folderCrumbs(folder, "the top level")}` : ""}` });
     openSample(to);
   } catch (err) {
-    status.value = { kind: "error", text: `Couldn't duplicate ${nameOf(path)}: ${err instanceof Error ? err.message : String(err)}` };
+    status.value = { kind: "error", text: `Couldn't duplicate ${fileName(path)}: ${err instanceof Error ? err.message : String(err)}` };
   }
 }
 
 /** Copy a sample (Ctrl+C, the menu's Copy) for Paste here. */
 export function copySample(path: string): void {
   copiedSample.value = path;
-  toasts.show({ text: `Copied ${nameOf(path)} · Paste here (Ctrl+V) makes a duplicate` });
+  toasts.show({ text: `Copied ${fileName(path)} · Paste here (Ctrl+V) makes a duplicate` });
 }
 
 /** A row's meta line (kind, length, edits) and its file chip ("2 cues · loop": what was read from the WAV); unsaved edits included. */

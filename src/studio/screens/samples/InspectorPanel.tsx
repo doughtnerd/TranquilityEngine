@@ -28,11 +28,12 @@ import * as act from "./sampleActions";
 import {
   convertMarker, deleteMarker, hasFixedName, isHold, loopName, MARKER_TYPE_NAMES, MARKER_TYPE_ORDER, moveLoop, moveMarker, removeLoop, resetTrim, setStinger, setTrim, snippets,
   tapeSnippet, toggleSnippet, updateLoop, updateMarker, viewTime, type SampleEdit,
-  setRangeLook,
+  setRangeLook, normalizeGainText, normalizeTargetText,
 } from "./sampleEditing";
 import { changedCount, detachAll, detachMarker, fileOrigin, loopDiff, markerDiff, revertLoop, revertMarker, type DiffRow } from "./sampleFile";
 import { SampleIcon, type SampleIconName } from "./sampleIcons";
-import { nameOf, usesOf } from "./sampleLibrary";
+import { usesOf } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { DERIVED_KIND, lengthOf, loudnessOf, SIDECAR_KIND, wavMetadataOf, type SampleSession } from "./sampleSession";
 import { trimOf } from "./sampleTime";
 import { liveSelection, loopRegions, MARKER_PRESETS, markerColour, RANGE_PRESETS, rangeLook, trimHoldingMarkers } from "./sampleView";
@@ -500,7 +501,7 @@ function SampleInspector(props: Part & { session: SampleSession }) {
   const list = (type: SampleMarker["type"]) => e.markers.filter((m) => m.type === type);
   return (
     <>
-      <TitleBar kind="Sample" name={nameOf(session.path)} />
+      <TitleBar kind="Sample" name={fileName(session.path)} />
       <div class="smp-insp-body">
         <Row label="Kind">
           <SegmentedControl size="small" fit="menu" label="Kind" value={e.kind} options={KIND_OPTIONS} onChange={(k) => !ro && commit({ next: { ...e, kind: k }, label: `Make it ${KIND_OPTIONS.find((o) => o.value === k)!.label.toLowerCase()}` })} />
@@ -521,7 +522,7 @@ function SampleInspector(props: Part & { session: SampleSession }) {
           {loud && <Chip title="Measured from the audio">Measured</Chip>}
         </Row>
         <Row label="Normalize" title="Set it with the Normalize button in the toolbar">
-          <span class="smp-tabular">{n.mode === "off" ? <span class="smp-muted">off</span> : `${n.target} ${n.mode === "loudness" ? "LUFS" : "dBFS"} → ${n.gainDb > 0 ? "+" : ""}${n.gainDb.toFixed(1)} dB`}</span>
+          <span class="smp-tabular">{n.mode === "off" ? <span class="smp-muted">off</span> : `${normalizeTargetText(n)} → ${normalizeGainText(n.gainDb)}`}</span>
         </Row>
         <LipsyncField e={e} ro={ro} commit={commit} onProblem={(text) => toasts.show({ text })} />
         {wav?.bext && (
@@ -531,8 +532,8 @@ function SampleInspector(props: Part & { session: SampleSession }) {
         )}
         <Row label="Lineage">
           {derived ? (
-            <button type="button" class="smp-sm2" title={`Open ${nameOf(derived.lineage.parent)}`} onClick={() => openSample(derived.lineage.parent)}>
-              {derived.lineage.kind === "fork" ? "Fork" : derived.lineage.kind === "snippet" ? "Snippet" : "Duplicate"} of {nameOf(derived.lineage.parent)}
+            <button type="button" class="smp-sm2" title={`Open ${fileName(derived.lineage.parent)}`} onClick={() => openSample(derived.lineage.parent)}>
+              {derived.lineage.kind === "fork" ? "Fork" : derived.lineage.kind === "snippet" ? "Snippet" : "Duplicate"} of {fileName(derived.lineage.parent)}
             </button>
           ) : (
             <span>Root</span>
@@ -573,7 +574,7 @@ function SampleInspector(props: Part & { session: SampleSession }) {
               return (
                 <li key={f}>
                   <span class="smp-badge">{badge}</span>
-                  <button type="button" class="smp-link" onClick={() => openSample(f)}>{nameOf(f)}</button>
+                  <button type="button" class="smp-link" onClick={() => openSample(f)}>{fileName(f)}</button>
                 </li>
               );
             })}

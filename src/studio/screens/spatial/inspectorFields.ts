@@ -6,6 +6,7 @@
 // Pure: no DOM, no signals.
 import { AUDIO_SCENE_LIMITS } from "../../../engine/audio/spatial/testScene";
 import type { TestAudioZone, Vec3 } from "../../../engine/audio/spatial/testSceneTypes";
+import { parseNumberText } from "../../../editor/widgets/numberText";
 import { nearestOnBox } from "./geometry";
 import type { EditResult } from "./sceneEdits";
 
@@ -54,7 +55,7 @@ export type FieldId = keyof typeof FIELDS;
 /** `raw` (typed text or a number) as a value of field `id`: refused when it isn't a number, else clamped into range and rounded. */
 export function fieldValue(id: FieldId, raw: string | number): EditResult<number> {
   const f: FieldSpec = FIELDS[id];
-  const v = typeof raw === "number" ? raw : Number(raw.trim().replace(",", "."));
+  const v = typeof raw === "number" ? raw : (parseNumberText(raw) ?? Number.NaN);
   if (typeof raw === "string" && raw.trim() === "") return { refused: `${f.label} needs a value` };
   if (!Number.isFinite(v)) return { refused: `${f.label} is a number${f.unit ? ` of ${f.unit}` : ""}` };
   const clamped = Math.min(f.max, Math.max(f.min, v));

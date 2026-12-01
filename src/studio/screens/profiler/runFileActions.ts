@@ -14,6 +14,7 @@ import { toasts } from "../../shell/studioServices";
 import { moveUpPlan } from "../samples/sampleLibrary";
 import { captureTitle } from "./captureTree";
 import { restoreFiles, trashFiles } from "../../projectTrash";
+import { fileName, folderOf, pathIn } from "../../../editor/projectPath";
 
 /** What one screen's files need beyond the common actions. */
 export interface RunFileKind {
@@ -35,9 +36,6 @@ export interface RunFileKind {
   closed(): void;
 }
 
-const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-const folderOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
-const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 const fail = (text: string) => void (status.value = { kind: "info", text });
 
 /** The moves that move `items` (files and folders) into `folder`; each file takes its companions with it. */
@@ -46,11 +44,11 @@ export function moveIntoPlan(kind: Pick<RunFileKind, "companions">, files: reado
   for (const item of items) {
     if (folders.includes(item)) {
       if (folder === item || folder.startsWith(`${item}/`) || folderOf(item) === folder) continue;
-      out.push([item, join(folder, nameOf(item))]);
+      out.push([item, pathIn(folder, fileName(item))]);
       continue;
     }
     if (folderOf(item) === folder) continue;
-    for (const p of kind.companions(files, item)) out.push([p, join(folder, nameOf(p))]);
+    for (const p of kind.companions(files, item)) out.push([p, pathIn(folder, fileName(p))]);
   }
   return out;
 }
@@ -69,7 +67,7 @@ export async function moveItems(kind: RunFileKind, items: readonly string[], fol
   const project = currentProject.peek();
   if (!project) return false;
   const ok = await applyMoves(kind, moveIntoPlan(kind, project.files, project.folders, items, folder));
-  if (ok) toasts.show({ text: `${items.length === 1 ? nameOf(items[0]!) : `${items.length} items`} → ${folderCrumbs(folder, "top level")}` });
+  if (ok) toasts.show({ text: `${items.length === 1 ? fileName(items[0]!) : `${items.length} items`} → ${folderCrumbs(folder, "top level")}` });
   return ok;
 }
 
@@ -79,7 +77,7 @@ export async function renameFile(kind: RunFileKind, path: string, name: string):
   if (!project) return false;
   const bad = whyNotValidName(name);
   if (bad) return (fail(`Can't rename: ${bad}.`), false);
-  const to = join(folderOf(path), name);
+  const to = pathIn(folderOf(path), name);
   if (to === path) return false;
   const moves: [string, string][] = kind.companions(project.files, path).map((p) => [p, to + p.slice(path.length)]);
   return applyMoves(kind, moves, "Renamed");
@@ -88,10 +86,10 @@ export async function renameFile(kind: RunFileKind, path: string, name: string):
 /** Rename a folder ("/" in the name becomes "-", as the prototype does). */
 export async function renameFolder(kind: RunFileKind, folder: string, name: string): Promise<boolean> {
   const clean = name.trim().replace(/[/\\]/g, "-");
-  if (!clean || clean === nameOf(folder)) return false;
+  if (!clean || clean === fileName(folder)) return false;
   const bad = whyNotValidName(clean);
   if (bad) return (fail(`Can't rename: ${bad}.`), false);
-  return applyMoves(kind, [[folder, join(folderOf(folder), clean)]], "Renamed");
+  return applyMoves(kind, [[folder, pathIn(folderOf(folder), clean)]], "Renamed");
 }
 
 /** New folder inside `parent` ("" = the top level); resolves to its path. */
@@ -142,13 +140,13 @@ export async function deleteFile(kind: RunFileKind, path: string): Promise<boole
   if (!project) return false;
   const wasOpen = kind.openPath() === path;
   const r = await trashFiles(project, kind.companions(project.files, path)).catch((err: unknown) => ({ refused: err instanceof Error ? err.message : String(err) }));
-  if ("refused" in r) return (fail(`Can't delete ${nameOf(path)}: ${r.refused}.`), false);
+  if ("refused" in r) return (fail(`Can't delete ${fileName(path)}: ${r.refused}.`), false);
   if (wasOpen) kind.closed();
   toasts.show({
     text: `Deleted ${captureTitle(path)}`,
     undo: () =>
       void restoreFiles(project, r.trashed).then((back) => {
-        if ("refused" in back) fail(`Can't bring ${nameOf(path)} back: ${back.refused}.`);
+        if ("refused" in back) fail(`Can't bring ${fileName(path)} back: ${back.refused}.`);
         else if (wasOpen) kind.open(path);
       }),
   });
@@ -168,6 +166,6 @@ export async function deleteFolder(kind: RunFileKind, folder: string): Promise<b
     return false;
   }
   docVersion.value++;
-  toasts.show({ text: plan.length ? `Deleted folder ${nameOf(folder)} · what was in it moved up a level` : `Deleted folder ${nameOf(folder)}` });
+  toasts.show({ text: plan.length ? `Deleted folder ${fileName(folder)} · what was in it moved up a level` : `Deleted folder ${fileName(folder)}` });
   return true;
 }

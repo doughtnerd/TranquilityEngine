@@ -7,7 +7,7 @@
 import { folderOf } from "../engine/core/projectPath";
 import { isPrefabPath, isScenePath, sceneNodeName } from "../engine/scene/scenePath";
 
-export { fileName, folderOf } from "../engine/core/projectPath";
+export { fileName, folderOf, pathIn } from "../engine/core/projectPath";
 
 /** The parent of a folder: `a/b` → `a`, `a` → `""`. Null for the root (`""`), which has none. */
 export const parentFolder = (folder: string): string | null => (folder === "" ? null : folderOf(folder));

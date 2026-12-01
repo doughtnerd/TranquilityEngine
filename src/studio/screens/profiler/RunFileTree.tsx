@@ -15,6 +15,7 @@ import { Icon, type IconName } from "../../components/Icon";
 import { folderCrumbs } from "../../folderCrumbs";
 import "./runFileTree.css";
 import { captureTitle, captureTree, folderTrail, rowMeta, searchCaptures, treeFolders, type CaptureNode } from "./captureTree";
+import { fileName, folderOf } from "../../../editor/projectPath";
 
 export interface RunFileTreeProps {
   /** The tree's id (rename by key goes through it). */
@@ -56,9 +57,7 @@ export interface RunFileTreeProps {
   onDeleteFolder(folder: string): void;
 }
 
-const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
-const folderOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
-const extensionOf = (p: string) => nameOf(p).slice(captureTitle(p).length);
+const extensionOf = (p: string) => fileName(p).slice(captureTitle(p).length);
 const fileKey = (p: string) => `file:${p}`;
 const folderKey = (p: string) => `folder:${p}`;
 
@@ -84,7 +83,7 @@ export function RunFileTree(props: RunFileTreeProps) {
   const target = folderSel ?? (props.openPath && props.files.includes(props.openPath) ? folderOf(props.openPath) || null : null);
   useEffect(() => props.onFolder?.(target), [target]);
   const readOnly = !props.writable;
-  const title = (p: string) => (isFolder(p) ? nameOf(p) : captureTitle(p));
+  const title = (p: string) => (isFolder(p) ? fileName(p) : captureTitle(p));
 
   const pick = () => input.current?.click();
   const addFolder = async (parent: string) => {
@@ -116,9 +115,9 @@ export function RunFileTree(props: RunFileTreeProps) {
       { id: "delete", label: "Delete folder", hint: "Del", danger: true, disabled: readOnly, title: "What's inside moves up a level", run: () => props.onDeleteFolder(folder) },
     ]);
   const addMenu = (): MenuEntry[] => [
-    { id: "open", label: `Open ${noun} file…`, disabled: readOnly, note: target ? `into ${nameOf(target)}` : undefined, title: "Into the selected folder", run: pick },
+    { id: "open", label: `Open ${noun} file…`, disabled: readOnly, note: target ? `into ${fileName(target)}` : undefined, title: "Into the selected folder", run: pick },
     SEPARATOR,
-    { id: "folder", label: "New folder", disabled: readOnly, note: target ? `in ${nameOf(target)}` : "top level", title: "Inside the selected folder, or at the top level", run: () => void addFolder(target ?? "") },
+    { id: "folder", label: "New folder", disabled: readOnly, note: target ? `in ${fileName(target)}` : "top level", title: "Inside the selected folder, or at the top level", run: () => void addFolder(target ?? "") },
   ];
 
   /** Drag a row onto a folder row (or the top-level strip) to move it. */

@@ -9,7 +9,8 @@ import { ContextMenu, SEPARATOR, tidyEntries, type MenuEntry } from "../../../ed
 import { toasts } from "../../shell/studioServices";
 import { flatNumber, renderPathOf, unflattenSample } from "./sampleFlatten";
 import { SampleIcon } from "./sampleIcons";
-import { nameOf, shortLength } from "./sampleLibrary";
+import { shortLength } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { lengthOf, type SampleSession } from "./sampleSession";
 import { readSourceVersions, restoreSourceVersion } from "./sampleVersions";
 import { dialog } from "./samplesState";
@@ -49,7 +50,7 @@ export function VersionMenu(props: { session: SampleSession }) {
   const restore = async (n: number) => {
     const r = await restoreSourceVersion(session, n, "seconds");
     if ("refused" in r) toasts.show({ text: `Can't switch to v${n}: ${r.refused}.` });
-    else toasts.show({ text: `Switched ${nameOf(session.path)} to v${n} · edits rebuilt on it`, undo: () => session.undo() });
+    else toasts.show({ text: `Switched ${fileName(session.path)} to v${n} · edits rebuilt on it`, undo: () => session.undo() });
   };
   const rows: MenuEntry[] =
     versions.versions.length === 0
@@ -63,7 +64,7 @@ export function VersionMenu(props: { session: SampleSession }) {
           run: () => (flat !== null && v.n === versions.current ? unflattenSample(session) : v.n !== versions.current && void restore(v.n)),
         }));
   const entries = tidyEntries([
-    { kind: "group", label: `Source · ${nameOf(session.path)}` },
+    { kind: "group", label: `Source · ${fileName(session.path)}` },
     ...rows,
     render !== null && { id: "flat", label: `F${flat ?? 1} · flattened`, checked: true, note: `from v${versions.current || 1} + ${e.effects.length} effect${e.effects.length === 1 ? "" : "s"}`, title: `Plays ${render}: the effects baked in`, run: () => undefined },
     SEPARATOR,

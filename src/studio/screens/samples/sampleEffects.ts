@@ -5,6 +5,7 @@ import type { EffectType } from "../../../engine/audio/effects/types";
 import type { SampleEdits } from "../../../engine/audio/sample/types";
 import { withoutLanesOf } from "./sampleAutomation";
 import { freeId } from "./sampleEditing";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 export const effectEdits = {
   add: (e: SampleEdits, type: EffectType): { next: SampleEdits; label: string } => ({ next: { ...e, effects: [...e.effects, defaultEffect(type, freeId("fx", e.effects.map((f) => f.id)))] }, label: `Add ${effectSpec(type).label}` }),
@@ -50,10 +51,10 @@ export function effectCategories(available: readonly EffectType[]): { name: stri
   return out.filter((c) => c.types.length > 0);
 }
 
-/** Types whose name holds `query` (case-insensitive), with their category, in menu order. */
+/** Types whose name holds every word of `query` (case and accents folded, ADR 0620), with their category, in menu order. */
 export function searchEffects(available: readonly EffectType[], query: string): { type: EffectType; category: string }[] {
-  const q = query.trim().toLowerCase();
-  return effectCategories(available).flatMap((c) => c.types.filter((t) => effectSpec(t).label.toLowerCase().includes(q)).map((type) => ({ type, category: c.name })));
+  const words = searchWords(query);
+  return effectCategories(available).flatMap((c) => c.types.filter((t) => matchesSearch(words, effectSpec(t).label)).map((type) => ({ type, category: c.name })));
 }
 
 /** An effect row's summary line: its parameters ("Threshold −18 dB · Ratio 3:1"), or "whole sample" with none. */
