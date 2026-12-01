@@ -1,10 +1,10 @@
 // The blend-space editor (ADR 0373 "A blend-space editor: 1D track and 2D plot with samples, triangulation and a draggable
 // preview point"): the samples on a track (1D) or a plot (2D) with the core's triangulation, each sample draggable (one
-// undo step per drag; a click moves nothing, Escape or a cancelled pointer puts it back), and a preview point you drag
+// undo step per drag; a click moves nothing; Escape, a cancelled pointer or the window losing focus puts it back), and a preview point you drag
 // to see every sample's weight by the runtime's rule (`blendSpaceLogic.ts`). Below, the samples as rows with their coordinates, and a row to add one from another node.
 import { useRef, useState } from "preact/hooks";
 import type { AnimGraph, GraphNode } from "../../../../engine/animation/animGraph";
-import { type EditResult, takeNumber, takeValue } from "../../../../editor/sdk";
+import { type EditResult, followPress, takeNumber, takeValue } from "../../../../editor/sdk";
 import type { Point2 } from "./blendSpaceGeometry";
 import { addSample, blendSamples, blendTriangulation, moveSample, plotBounds, previewWeights, removeSample } from "./blendSpaceLogic";
 import { blendDims, nodeTitle, reaches } from "./graphEditLogic";
@@ -47,44 +47,31 @@ export function BlendSpaceEditor(props: BlendSpaceEditorProps) {
   const tri = blendTriangulation(node, shown);
 
   /**
-   * Follow a press on a point as a drag (ADR 0603's endings): it moves once past a few pixels, so a click changes nothing;
-   * a release ends it at the pointer (`onEnd`), Escape, a cancelled pointer or lost capture end it where it began (`onCancel`).
+   * Follow a press on a point as a drag (the SDK's `followPress`, ADR 0603, 0636): it moves once past a few pixels, so a
+   * click changes nothing; a release ends it at the pointer (`onEnd`); Escape, a cancelled pointer or the window losing
+   * focus end it where it began (`onCancel`).
    */
   const dragPoint = (e: PointerEvent, onMove: (p: Point2) => void, onEnd: (p: Point2) => void, onCancel: () => void) => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    const el = e.currentTarget as Element;
-    const win = el.ownerDocument.defaultView ?? window;
-    el.setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as Element).setPointerCapture(e.pointerId); // its moves keep coming outside the window
+    } catch {
+      // a pointer the browser doesn't know: the window's listeners still hear it
+    }
     const x0 = e.clientX, y0 = e.clientY;
     let last: Point2 | null = null;
-    const move = (m: PointerEvent) => {
-      if (m.pointerId !== e.pointerId || (!last && Math.hypot(m.clientX - x0, m.clientY - y0) < 4)) return;
-      last = toSpace(m);
-      onMove(last);
-    };
-    const finish = (how: "release" | "cancel") => {
-      el.removeEventListener("pointermove", move as EventListener);
-      el.removeEventListener("pointerup", up as EventListener);
-      el.removeEventListener("pointercancel", cancel as EventListener);
-      el.removeEventListener("lostpointercapture", cancel as EventListener);
-      win.removeEventListener("keydown", escape, true);
-      if (how === "release" && last) onEnd(last);
-      else onCancel();
-    };
-    const up = (m: PointerEvent) => m.pointerId === e.pointerId && finish("release");
-    const cancel = (m: PointerEvent) => m.pointerId === e.pointerId && finish("cancel");
-    const escape = (k: KeyboardEvent) => {
-      if (k.key !== "Escape") return;
-      k.preventDefault();
-      k.stopPropagation();
-      finish("cancel");
-    };
-    el.addEventListener("pointermove", move as EventListener);
-    el.addEventListener("pointerup", up as EventListener);
-    el.addEventListener("pointercancel", cancel as EventListener);
-    el.addEventListener("lostpointercapture", cancel as EventListener);
-    win.addEventListener("keydown", escape, true);
+    followPress(e, {
+      move: (m) => {
+        if (!last && Math.hypot(m.clientX - x0, m.clientY - y0) < 4) return;
+        last = toSpace(m);
+        onMove(last);
+      },
+      end: (how) => {
+        if (how === "release" && last) onEnd(last);
+        else onCancel();
+      },
+    });
   };
 
   const label = nodeTitle(node);

@@ -155,6 +155,26 @@ Reading `editor.project.current` or `editor.project.version` in a component re-r
 change. `myco/editor` also has the Inspector and settings fields (`TextField`, `NumberField`, `Row`),
 the editor theme (`theme`) and the graph view the Shader and Particle Graphs are built on.
 
+A drag in a plugin's view follows its pointer with `followPress(e, { move, end })`, called from the
+`pointerdown`. It hears only the pointer that pressed, in the window the press was in (a detached panel
+window's own), and ends the way the editor's own drags do: `end("release", e)`, `end("escape")` (the key
+goes no further; give `escapes: () => false` to leave Escape to the page), `end("pointercancel")` or
+`end("blur")` when the window loses focus mid-drag. By the editor's rule only Escape should undo what the
+drag did. It returns a function that stops following without calling `end`.
+
+```ts
+import { followPress } from "myco/editor";
+
+const down = (e: PointerEvent) => {
+  const from = e.clientX;
+  let moved = 0;
+  followPress(e, {
+    move: (m) => preview((moved = m.clientX - from)),
+    end: (how) => (how === "escape" ? preview(0) : commit(moved)),
+  });
+};
+```
+
 A Project settings category stores its settings in `project.json` under top-level keys it declares:
 
 ```ts

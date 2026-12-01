@@ -107,6 +107,9 @@ export { KeyboardShortcutsDialog, type KeyboardShortcutsDialogProps, type Shortc
 // The 3D shape kit (ADR 0295): pose maths, wireframes, the face, radius and blend-shell handle rules and the axis drag
 // that 3D handle gizmos build their shape tables from.
 export * as shapeKit3d from "../shapeKit3d";
+// Following a press to the end of its gesture (ADR 0603, 0636): moves of the pressing pointer only, and the editor's one
+// list of endings (release, Escape, a cancelled pointer, the window losing focus), in the press's own window.
+export { followPress, type PointerGestureEnd, type PointerGestureHandlers, type PointerGestureOptions } from "../pointerGesture";
 // Point editing for polygons (ADR 0439): handles, hit tests and what a press does, shared by outline and collision editors.
 export { hitHandle, insidePolygon, pointHandles, pointIndex, pressPoints, type PointPress, type V2 } from "../polygonEdit";
 // One refused-or-next result and the one place it is applied (ADR 0307, 0313); one parameter list and its cards (ADR 0304).

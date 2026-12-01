@@ -95,6 +95,11 @@ export function resolveRoute(from: Route, request: RouteRequest): Route {
 export interface StudioRouter {
   readonly route: ReadonlySignal<Route>;
   open(request: RouteRequest): void;
+  /**
+   * Drop the route's asset and selection, keeping the screen, without a history entry (Back doesn't lead to them):
+   * another project opened, where they name nothing (`projectSwitch.ts`).
+   */
+  clear(): void;
   dispose(): void;
 }
 
@@ -114,6 +119,13 @@ export function createRouter(location: HashLocation): StudioRouter {
       if (hash === formatRoute(route.peek())) return;
       route.value = next;
       location.set(hash, false);
+    },
+    clear() {
+      const next: Route = { screen: route.peek().screen };
+      const hash = formatRoute(next);
+      if (hash === formatRoute(route.peek())) return;
+      route.value = next;
+      location.set(hash, true);
     },
     dispose: stop,
   };

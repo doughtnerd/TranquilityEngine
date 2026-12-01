@@ -6,7 +6,9 @@
 // reverts; a release, a cancelled pointer and a lost focus keep what was done.
 //
 // Used by the editor's press-and-drag (`pointerDrag.ts`, ADR 0455), the scene view's UI handles (`uiHandles.ts`) and
-// its selection box (`viewportSelection.ts`).
+// its selection box (`viewportSelection.ts`). Plugins reach it through the editor SDK as `followPress` (ADR 0636): the
+// tile shape editor's drags, the blend-space editor's points, the particle graph's block drags and gestures.
+import { eventWindow } from "./windows/dom";
 
 /** How a followed pointer's gesture ended. */
 export type PointerGestureEnd = "release" | "escape" | "pointercancel" | "blur";
@@ -76,4 +78,13 @@ export function followPointer(win: EventTarget, pointerId: number | undefined, h
   win.addEventListener("keydown", escape, CAPTURE);
   win.addEventListener("blur", blur, BUBBLE);
   return () => void stop();
+}
+
+/**
+ * Follow the pointer that made `press` (a `pointerdown`) in the window the press was in (a detached panel window's own,
+ * ADR 0174) until its gesture ends: `followPointer` for a press. The editor SDK's way for a plugin's drag to end the way
+ * the editor's do (ADR 0636). Returns a function that stops following without calling `end`.
+ */
+export function followPress(press: PointerEvent, handlers: PointerGestureHandlers, options?: PointerGestureOptions): () => void {
+  return followPointer(eventWindow(press), press.pointerId, handlers, options);
 }

@@ -5,11 +5,13 @@
 // the first point closes it), Delete shape, the shared point gestures (drag, press mid-edge to add, Ctrl/⌘+click to
 // remove; the editor SDK's `polygonEdit`), snapped to the sprite's pixels unless Shift is held, Generate from sprite
 // (`traceOutline`), Copy / Paste and Apply to selected tiles. Each finished gesture is one edit of the tileset's asset
-// document, so one undo step. The model is `tileShapeEditorLogic.ts`.
+// document, so one undo step. A drag (a point, a rectangle) follows its pointer with the SDK's `followPress` (ADR 0603,
+// 0636): Escape puts it back; a release, a cancelled pointer or the window losing focus keeps it. The model is
+// `tileShapeEditorLogic.ts`.
 import { signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { traceOutline } from "../../../engine/render/sprites/outlineTrace";
-import { editor, SegmentedControl, theme, writeClipboard, type EditorProject } from "../../../editor/sdk";
+import { editor, followPress, SegmentedControl, theme, writeClipboard, type EditorProject } from "../../../editor/sdk";
 import { tileAnchor, type TileDef, type TilePolygon, type TilesetData } from "../runtime/tileset";
 import { parsePolygon, polygonText } from "./polygonText";
 import { tileSpriteSource } from "./TileThumb";
@@ -86,10 +88,13 @@ export function TileShapeEditor(props: TileShapeEditorProps) {
   const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<V2[]>([]);
   const [hover, setHover] = useState<V2 | null>(null);
-  const [drag, setDrag] = useState<{ shapes: TilePolygon[]; shape: number; point: number; label: string; moved: boolean } | null>(null);
+  const [drag, setDrag] = useState<PointDrag | null>(null);
   const [rect, setRect] = useState<{ from: V2; to: V2 } | null>(null);
   const [zoomPick, setZoomPick] = useState<number | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  /** Stops following the drag in progress (the editor going away mid-drag). */
+  const unfollow = useRef<(() => void) | null>(null);
+  useEffect(() => () => unfollow.current?.(), []);
   const colors = theme.value;
 
   const source = tileSpriteSource(project, tile);
@@ -227,15 +232,59 @@ export function TileShapeEditor(props: TileShapeEditorProps) {
   });
 
   // Pointer gestures.
+  /** Follow a drag's pointer to its end (ADR 0603): only Escape reverts what it did. */
+  const follow = (e: PointerEvent, move: (m: PointerEvent) => void, end: (keep: boolean) => void) => {
+    capture(e);
+    unfollow.current?.();
+    unfollow.current = followPress(e, {
+      move,
+      end: (how) => {
+        unfollow.current = null;
+        end(how !== "escape");
+      },
+    });
+  };
+  /** Draw a rectangle from the press to the release. */
+  const startRectangle = (e: PointerEvent) => {
+    const from = snapped(e);
+    let current = { from, to: from };
+    setRect(current);
+    follow(
+      e,
+      (m) => setRect((current = { from, to: snapped(m) })),
+      (keep) => {
+        setRect(null);
+        const r = keep ? rectangle(current.from, current.to) : null;
+        if (r) {
+          commit(addShape(stored, r), "Add rectangle");
+          setSelected(stored.length);
+        }
+        if (r || !keep) setTool("edit"); // an empty rectangle keeps the tool for another try; Escape leaves it
+      },
+    );
+  };
+  /** Drag a point (moved, or just inserted) and write it as one edit when it ends. */
+  const startPointDrag = (e: PointerEvent, start: PointDrag) => {
+    let current = start;
+    setDrag(current);
+    follow(
+      e,
+      (m) => {
+        const p = snapped(m);
+        const at = current.shapes[current.shape]?.polygon[current.point];
+        if (!at || (at[0] === p[0] && at[1] === p[1])) return;
+        setDrag((current = { ...current, shapes: movePoint(current.shapes, current.shape, current.point, p), moved: true }));
+      },
+      (keep) => {
+        setDrag(null);
+        if (keep && current.moved) commit(current.shapes, current.label);
+      },
+    );
+  };
   const down = (e: PointerEvent) => {
     if (readOnly || e.button !== 0) return;
     (e.currentTarget as HTMLElement).focus();
-    if (tool === "rectangle") {
-      const p = snapped(e);
-      setRect({ from: p, to: p });
-      capture(e);
-      return;
-    }
+    if (tool === "rectangle") return startRectangle(e);
     if (tool === "polygon") {
       const r = addDraftPoint(draft, snapped(e), HIT, scale);
       if ("closed" in r) {
@@ -254,32 +303,11 @@ export function TileShapeEditor(props: TileShapeEditorProps) {
     if ("refused" in action) return void editor.messages.info(action.refused);
     if ("removed" in action) return void commit(action.removed, "Remove point");
     const inserted = hit.handle.startsWith("insert:");
-    setDrag({ shapes: action.shapes, ...action.drag, label: inserted ? "Add point" : "Move point", moved: inserted });
-    capture(e);
+    startPointDrag(e, { shapes: action.shapes, ...action.drag, label: inserted ? "Add point" : "Move point", moved: inserted });
   };
-  const move = (e: PointerEvent) => {
-    if (drag) {
-      const p = snapped(e);
-      const at = drag.shapes[drag.shape]?.polygon[drag.point];
-      if (!at || (at[0] === p[0] && at[1] === p[1])) return;
-      setDrag({ ...drag, shapes: movePoint(drag.shapes, drag.shape, drag.point, p), moved: true });
-    } else if (rect) setRect({ ...rect, to: snapped(e) });
-    else if (tool === "polygon" && draft.length) setHover(snapped(e));
-  };
-  const up = () => {
-    if (drag) {
-      if (drag.moved) commit(drag.shapes, drag.label);
-      setDrag(null);
-    }
-    if (rect) {
-      const r = rectangle(rect.from, rect.to);
-      setRect(null);
-      if (r) {
-        commit(addShape(stored, r), "Add rectangle");
-        setSelected(stored.length);
-        setTool("edit");
-      }
-    }
+  /** The pointer over the canvas outside a drag: the polygon being drawn shows its next edge. */
+  const hoverMove = (e: PointerEvent) => {
+    if (!drag && !rect && tool === "polygon" && draft.length) setHover(snapped(e));
   };
   const deleteSelected = () => {
     if (selected === null || !stored[selected]) return;
@@ -394,9 +422,7 @@ export function TileShapeEditor(props: TileShapeEditorProps) {
           aria-label={`Tile ${what} shapes`}
           style={{ width: `${cssW}px`, height: `${cssH}px` }}
           onPointerDown={down}
-          onPointerMove={move}
-          onPointerUp={up}
-          onPointerCancel={() => (setDrag(null), setRect(null))}
+          onPointerMove={hoverMove}
           onPointerLeave={() => setHover(null)}
           onKeyDown={key}
           onWheel={wheel}
@@ -482,6 +508,15 @@ function ShapePoints(props: { shapes: TilePolygon[]; selected: number | null; re
       {error && <p class="tileset-error">Needs three or more points like 0,0 1,0 1,1.</p>}
     </details>
   );
+}
+
+/** A point being dragged: the shapes as they are drawn until it ends, and the edit it makes. */
+interface PointDrag {
+  shapes: TilePolygon[];
+  shape: number;
+  point: number;
+  label: string;
+  moved: boolean;
 }
 
 /** Keep the pointer's moves on the canvas during a drag (a pointer the browser doesn't know can't be captured: ignored). */

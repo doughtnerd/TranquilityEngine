@@ -10,7 +10,7 @@ import { expandParticleGraph, outputTypeResolved, portRateResolved } from "../..
 import type { ParticleProgram } from "../../../../../engine/scene/particleCompile";
 import type { ContextKind, GraphGroup, GraphNode, GraphProblem, ParticleGraph, Vec2 } from "../../../../../engine/scene/particleGraph";
 import type { PortType } from "../../../../../engine/scene/particleNodes";
-import { usePanelHistory, type UndoHistory, editor, GraphPreviewCard, groupFrame, NO_DRAG, NO_PAN, NoteView, NodeSearchPopup, Minimap, SelectionBox, GraphFindBox, WireRefusal, px, toGraph, useGraphCanvas, useGraphFind, useGraphSearch, useGraphSelection, useGraphWiring, usePreviewCardSize, type CanvasNode, type Point, type EditorProject, EmptyState } from "../../../../../editor/sdk";
+import { usePanelHistory, type UndoHistory, editor, followPress, GraphPreviewCard, groupFrame, NO_DRAG, NO_PAN, NoteView, NodeSearchPopup, Minimap, SelectionBox, GraphFindBox, WireRefusal, px, toGraph, useGraphCanvas, useGraphFind, useGraphSearch, useGraphSelection, useGraphWiring, usePreviewCardSize, type CanvasNode, type Point, type EditorProject, EmptyState } from "../../../../../editor/sdk";
 import { compileEffectGraph, effectFileMigrated, particleDocument, projectParticleAssets } from "../../particleAssets";
 import { ASSET_INPUT, BLOCK_CONTEXTS, addPseudoNode, assetMeta, assetToDoc, canMoveToAsset, editorNodeDef, extractSubgraph, isPseudo, setAssetMeta, wireRulesGraph } from "../../particleGraph/assetDocs";
 import {
@@ -216,18 +216,25 @@ export function ParticleGraphEditor(props: { project: EditorProject; path: strin
     doc.edit(next, gesture.current.pointer || gesture.current.color ? { coalesce: true } : undefined);
   };
 
-  /** A pointer gesture starts: its edits coalesce until the pointer is released, then they're written. */
+  /**
+   * A pointer gesture starts: its edits coalesce until it ends (released, cancelled, or the window losing focus, so a
+   * release that never arrives doesn't leave later edits coalescing), then they're written. Escape is left to the page.
+   */
   const startGesture = (e: PointerEvent) => {
     if (e.button !== 0 || gesture.current.pointer) return;
     gesture.current.pointer = true;
-    const end = () => {
-      window.removeEventListener("pointerup", end, true);
-      window.removeEventListener("pointercancel", end, true);
-      gesture.current.pointer = false;
-      void doc.flush();
-    };
-    window.addEventListener("pointerup", end, true);
-    window.addEventListener("pointercancel", end, true);
+    followPress(
+      e,
+      {
+        move: () => {},
+        end: () => {
+          gesture.current.pointer = false;
+          void doc.flush();
+        },
+        escapes: () => false,
+      },
+      { capture: true },
+    );
   };
   const isColorInput = (t: EventTarget | null) => t instanceof HTMLInputElement && t.type === "color";
 
@@ -401,7 +408,7 @@ export function ParticleGraphEditor(props: { project: EditorProject; path: strin
 
   // --- selection and drags ---------------------------------------------------------------------------
 
-  /** Drag a block by its handle to another slot, or into another context it fits. */
+  /** Drag a block by its handle to another slot, or into another context it fits (Escape cancels). */
   const startBlockDrag = (e: PointerEvent, system: string, block: string) => {
     if (e.button !== 0 || readOnly) return;
     e.stopPropagation();
@@ -413,7 +420,7 @@ export function ParticleGraphEditor(props: { project: EditorProject; path: strin
     let drop: BlockDrop | null = null;
     setBlockDrag({ key, drop });
     const move = (m: PointerEvent) => {
-      const el = document.elementFromPoint(m.clientX, m.clientY)?.closest<HTMLElement>("[data-context]");
+      const el = handle.ownerDocument.elementFromPoint(m.clientX, m.clientY)?.closest<HTMLElement>("[data-context]");
       drop = null;
       if (el) {
         const [s, k, ox] = el.dataset.context!.split(":") as [string, ContextKind, string | undefined];
@@ -430,16 +437,14 @@ export function ParticleGraphEditor(props: { project: EditorProject; path: strin
       }
       setBlockDrag({ key, drop });
     };
-    const up = () => {
-      handle.removeEventListener("pointermove", move);
-      handle.removeEventListener("pointerup", up);
-      handle.removeEventListener("pointercancel", up);
-      setBlockDrag(null);
-      if (drop) commit(moveBlock(live.current.graph, system, block, drop.system, drop.kind, drop.index, drop.output));
-    };
-    handle.addEventListener("pointermove", move);
-    handle.addEventListener("pointerup", up);
-    handle.addEventListener("pointercancel", up);
+    // ADR 0603's endings (the SDK's `followPress`): Escape puts the block back; any other end moves it where it was shown.
+    followPress(e, {
+      move,
+      end: (how) => {
+        setBlockDrag(null);
+        if (drop && how !== "escape") commit(moveBlock(live.current.graph, system, block, drop.system, drop.kind, drop.index, drop.output));
+      },
+    });
   };
 
   // --- commands --------------------------------------------------------------------------------------

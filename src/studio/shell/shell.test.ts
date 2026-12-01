@@ -5,6 +5,9 @@ import { startRequest } from "../boot/startQuery";
 import { studioUrl } from "../../editor/studioAssets";
 import { createKeymap, panelScopesOf, type KeyContext } from "./keymap";
 import { createRouter, formatRoute, parseRoute, resolveRoute, type HashLocation } from "./route";
+import { clearRouteOnProjectSwitch } from "./projectSwitch";
+import type { EditorProject } from "../../editor/projects";
+import { currentProject } from "../../editor/state";
 import { SCREENS, screenGroups } from "./screens";
 import { screenDock } from "./studioPanels";
 import { outputChoices, outputName } from "./outputDevice";
@@ -90,6 +93,27 @@ describe("router", () => {
     expect(h.depth()).toBe(1);
     h.back();
     expect(router.route.value).toEqual({ screen: "samples" });
+    router.dispose();
+  });
+
+  it("lets go of the asset and selection when another project opens or the project closes, not for the first one (ADR 0636)", () => {
+    const folder = (root: string) => ({ name: root, root, fileSystem: null }) as unknown as EditorProject;
+    currentProject.value = null;
+    const h = memoryHash("#/playlists?asset=gen%2Fwind.generator.json&select=gust");
+    const router = createRouter(h.location);
+    const stop = clearRouteOnProjectSwitch(router);
+    currentProject.value = folder("/games/a"); // the page's own project (a reload): the route stays
+    expect(router.route.value).toEqual({ screen: "playlists", asset: "gen/wind.generator.json", select: "gust" });
+    currentProject.value = folder("/games/a"); // the same folder again (after a migration): stays
+    expect(router.route.value.asset).toBe("gen/wind.generator.json");
+    currentProject.value = folder("/games/b"); // another project: the asset named a file in the last one
+    expect(router.route.value).toEqual({ screen: "playlists" });
+    expect(h.current()).toBe("#/playlists");
+    expect(h.depth()).toBe(0); // no history entry: Back doesn't lead to the last project's asset
+    router.open({ asset: "music/a.playlist.json" });
+    currentProject.value = null; // closed
+    expect(router.route.value).toEqual({ screen: "playlists" });
+    stop();
     router.dispose();
   });
 });
