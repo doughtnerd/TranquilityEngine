@@ -13,6 +13,7 @@
  * resolution), z likewise with j, and holds the values at its centre: index `j · resolution + i`. Depths and
  * distances are in the surface's local units (metres on an unscaled node). Pure: no renderer, no IO.
  */
+import type { WaterSolidMask } from "./wakeField";
 
 /** The depth given where the bake found no ground (and outside the map): deep water, deeper than any wave feels. */
 export const DEEP_WATER_DEPTH = 1000;
@@ -290,10 +291,8 @@ export function sampleDepthMap(map: WaterDepthMap, x: number, z: number, out: De
   return out;
 }
 
-/** Where water can't be: the wake field holds cells inside it still (ADR 0657 §2). World XZ. */
-export interface WaterSolidMask {
-  solidAt(x: number, z: number): boolean;
-}
+// Where water can't be (world XZ): the wake field's interface, re-exported so map users can name it from here.
+export type { WaterSolidMask };
 
 /**
  * The map's solid ground (depth ≤ 0) in world XZ, for a surface whose node has the world matrix `matrix` (16 numbers,

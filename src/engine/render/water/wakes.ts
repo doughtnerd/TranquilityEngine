@@ -5,10 +5,18 @@
  * the water's render feature calls `updateWakes` once a frame with the water quality's limits and the
  * point the camera looks at, and binds what it returns. Only Worlds that draw water ever call it, so
  * servers keep no wake state.
+ *
+ * ADR 0657: it also turns on the World's disturbances (so bodies in the water push footprints only where water is
+ * drawn), stamps the frame's footprints nearest the focus into the field, holds the field still inside the first
+ * surface's baked solid ground (`depthMapSolidMask`), and finds the frame's entry splashes (`splashes.ts`).
  */
 import type { WaterQualityLimits } from "../../core/graphics";
 import type { World } from "../../core/World";
-import { WakeField, type WakeFieldSource } from "./wakeField";
+import { depthMapSolidMask, surfaceDepthMap, type WaterDepthMap } from "./depthMap";
+import { enableWaterDisturbances, takeWaterFootprints, type WaterFootprint } from "./disturbances";
+import { detectWaterSplashes } from "./splashes";
+import { WakeField, type WakeFieldSource, type WaterSolidMask } from "./wakeField";
+import { firstSurface } from "./WaterSurface";
 import { WakePath, wakeStrength } from "./wakeTrail";
 import { WaterWake } from "./WaterWake";
 
@@ -58,6 +66,10 @@ interface WakeState {
   tracks: Map<WaterWake, Track>;
   sim: WakeField | null;
   out: WakeFrame;
+  /** The solid mask the field was last given, the map and the surface's world matrix it was made from. */
+  mask: WaterSolidMask | null;
+  maskMap: WaterDepthMap | null;
+  maskMatrix: Float64Array;
 }
 
 const states = new WeakMap<World, WakeState>();
@@ -71,6 +83,9 @@ function state(world: World): WakeState {
       time: null,
       tracks: new Map(),
       sim: null,
+      mask: null,
+      maskMap: null,
+      maskMatrix: new Float64Array(16),
       out: { trailCount: 0, trail: new Float32Array(MAX_WAKES * TRAIL_TEXELS * 4), fieldOrigin: [0, 0], fieldSize: 1, fieldResolution: 1, field: null, version: 0 },
     };
     states.set(world, s);
@@ -87,6 +102,10 @@ const num = (v: number, d: number) => (Number.isFinite(v) ? v : d);
  * `limits.farWakes` wakes, the nearest `focus`, that reach beyond the field's inner area. `limits` null
  * (interaction off) packs neither and calms the field. Called more than once in a frame (several views
  * of one World), it steps once and returns the same frame.
+ *
+ * It takes the frame's water footprints (ADR 0657) every call: with `limits` it turns the World's disturbances on,
+ * finds the frame's entry splashes in all of them (`takeWaterSplashes`), and stamps those of the `limits.disturbers`
+ * bodies nearest `focus` into the field; with `limits` null they are dropped.
  */
 export function updateWakes(world: World, limits: WaterQualityLimits | null, focus: { x: number; z: number } | null): WakeFrame {
   const s = state(world);
@@ -97,6 +116,9 @@ export function updateWakes(world: World, limits: WaterQualityLimits | null, foc
   const now = world.time.time;
   const dt = s.time === null ? 0 : Math.min(Math.max(now - s.time, 0), 0.25);
   s.time = now;
+  if (limits) enableWaterDisturbances(world);
+  const footprints = takeWaterFootprints(world);
+  if (limits) detectWaterSplashes(world, footprints, now);
 
   // Measure every wake's speed and lay its trail.
   const seen = new Set<WaterWake>();
@@ -146,7 +168,7 @@ export function updateWakes(world: World, limits: WaterQualityLimits | null, foc
       strength: track.eased,
       foam: clamp01(wake.foam),
     }));
-    sim.step(dt, sources);
+    sim.step(dt, sources, nearestBodies(footprints, Math.max(0, Math.floor(limits.disturbers)), f), solidMask(world, s));
     if (!out.field || out.field.length !== resolution * resolution * 4) out.field = new Float32Array(resolution * resolution * 4);
     sim.pack(out.field);
     out.fieldOrigin = [sim.originX, sim.originZ];
@@ -160,6 +182,55 @@ export function updateWakes(world: World, limits: WaterQualityLimits | null, foc
     out.trailCount = 0;
   }
   return out;
+}
+
+/**
+ * The footprints of the `max` bodies (a footprint's `group`, else its `key`) nearest `focus`, by each body's nearest
+ * footprint; all of them when there are no more bodies than that.
+ */
+function nearestBodies(footprints: readonly WaterFootprint[], max: number, focus: { x: number; z: number }): readonly WaterFootprint[] {
+  if (footprints.length <= max) return footprints;
+  const nearest = new Map<object, number>();
+  for (const f of footprints) {
+    const g = f.group ?? f.key;
+    const d = Math.hypot(f.x - focus.x, f.z - focus.z);
+    const was = nearest.get(g);
+    if (was === undefined || d < was) nearest.set(g, d);
+  }
+  if (nearest.size <= max) return footprints;
+  const kept = new Set([...nearest.entries()].sort((a, b) => a[1] - b[1]).slice(0, max).map(([g]) => g));
+  return footprints.filter((f) => kept.has(f.group ?? f.key));
+}
+
+const IDENTITY = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+
+/**
+ * Where the field can't hold water: the World's first enabled surface's baked depth map in world XZ, or null without
+ * one. The same mask object while the map and the surface's world matrix stay the same (the field samples a new mask
+ * once), a new one when either changes.
+ */
+function solidMask(world: World, s: WakeState): WaterSolidMask | null {
+  const surface = firstSurface(world);
+  const map = surface ? surfaceDepthMap(surface) : null;
+  if (!surface || !map) {
+    s.mask = s.maskMap = null;
+    return null;
+  }
+  const e = surface.node.entity;
+  const m = surface.node.transform ? world.worldMatrix(e) : IDENTITY;
+  const o = surface.node.transform ? e * 16 : 0;
+  let moved = false;
+  for (let i = 0; i < 16; i++) {
+    if (s.maskMatrix[i] !== m[o + i]) {
+      moved = true;
+      s.maskMatrix[i] = m[o + i]!;
+    }
+  }
+  if (moved || map !== s.maskMap || !s.mask) {
+    s.mask = depthMapSolidMask(map, s.maskMatrix);
+    s.maskMap = map;
+  }
+  return s.mask;
 }
 
 type LiveWake = { wake: WaterWake; track: Track; px: number; pz: number; hx: number; hz: number };

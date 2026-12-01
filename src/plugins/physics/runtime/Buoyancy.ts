@@ -3,6 +3,10 @@
  * local points. Physics mode pushes the node's 3D RigidBody up at each submerged point; kinematic
  * mode places the node on the waves directly. Runs in a fixed-step system after scripts and before
  * the 3D physics push, and needs no renderer, so servers float objects the same as clients.
+ *
+ * Its sample points also disturb the water where it is drawn (ADR 0657 §1): once a frame, after physics, each point
+ * under water pushes a round footprint into the wake field, so floating things ripple as they bob and splash as they
+ * fall in. That's visual only and does nothing on a server (`waterDisturbancesEnabled`); it never changes the forces.
  */
 import { physics3DOf } from "./systems3d";
 import { Component } from "../../../engine/core/Component";
@@ -10,7 +14,9 @@ import { Quaternion, Vector2, Vector3 } from "../../../engine/core/math";
 import { component, field } from "../../../engine/core/registry";
 import type { BuiltinSystem } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
-import { firstSurface, sampleSurface, waterTime } from "../../../engine/render/water/WaterSurface";
+import { pushWaterFootprint, tuneWaterFootprint, waterDisturbancesEnabled, type WaterFootprint } from "../../../engine/render/water/disturbances";
+import { WaterDisturber } from "../../../engine/render/water/WaterDisturber";
+import { firstSurface, sampleSurface, waterTime, type WaterSurface } from "../../../engine/render/water/WaterSurface";
 import { RigidBody } from "./RigidBody";
 
 export type BuoyancyMode = "physics" | "kinematic";
@@ -40,9 +46,18 @@ export class Buoyancy extends Component {
   @field(Number) angularDrag = 1;
   /** Kinematic: how quickly the node follows the waves, per second (0 snaps to them). */
   @field(Number) follow = 8;
+  /**
+   * Whether its sample points disturb the water where it's drawn (ADR 0657): each one under water presses a disc
+   * (half the spacing between points across, as deep as the point is) into the wake field, and a fast drop splashes.
+   * A `WaterDisturber` on the node tunes it. Visual only: it never changes the forces.
+   */
+  @field(Boolean) disturbWater = true;
 
   /** @internal */ _submerged = 0;
   private warnedBody = false;
+  /** One footprint key per sample point, and where the node was when its footprints were last pushed (for its speed without a dynamic body). */
+  private waterKeys: object[] = [];
+  private waterLast: { x: number; y: number; z: number; t: number } | null = null;
 
   /** The fraction of sample points under water at the last fixed step, 0–1. Read-only. */
   get submerged(): number {
@@ -66,6 +81,52 @@ export class Buoyancy extends Component {
     }
     if (this.mode === "kinematic") this.stepKinematic(world, water, time, dt);
     else this.stepPhysics(world, water, time, dt);
+  }
+
+  /** @internal Once a frame where water is drawn: push a footprint for each sample point under water. */
+  _disturbWater(world: World, water: WaterSurface, time: number): void {
+    const node = this.node;
+    if (!node.transform) return;
+    const disturber = node.getBehavior(WaterDisturber);
+    if (disturber && !(disturber.strength > 0)) return;
+    const e = node.entity;
+    const m = world.worldMatrix(e), o = e * 16;
+    const cx = m[o + 12], cy = m[o + 13], cz = m[o + 14];
+    // The node's speed: its dynamic body's, else measured from how it moved since the last frame.
+    const last = this.waterLast, now = world.time.time;
+    const body = node.getBehavior(RigidBody);
+    let vx = 0, vy = 0, vz = 0;
+    if (body?.bodyType === "dynamic") ({ x: vx, y: vy, z: vz } = body.velocity);
+    else if (last && now > last.t) [vx, vy, vz] = [(cx - last.x) / (now - last.t), (cy - last.y) / (now - last.t), (cz - last.z) / (now - last.t)];
+    this.waterLast = { x: cx, y: cy, z: cz, t: now };
+    const points = this.samplePoints();
+    const wx: number[] = [], wy: number[] = [], wz: number[] = [];
+    for (const p of points) {
+      wx.push(m[o] * p.x + m[o + 4] * p.y + m[o + 8] * p.z + cx);
+      wy.push(m[o + 1] * p.x + m[o + 5] * p.y + m[o + 9] * p.z + cy);
+      wz.push(m[o + 2] * p.x + m[o + 6] * p.y + m[o + 10] * p.z + cz);
+    }
+    // Half the smallest spacing between points on the water (the four corners: half the smaller side).
+    let spacing = Infinity;
+    for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) spacing = Math.min(spacing, Math.hypot(wx[i]! - wx[j]!, wz[i]! - wz[j]!));
+    const radius = Number.isFinite(spacing) && spacing > 1e-3 ? spacing / 2 : 0.5;
+    const f = FOOTPRINT;
+    for (let i = 0; i < points.length; i++) {
+      const depth = sampleSurface(water, wx[i]!, wz[i]!, time).height - wy[i]!;
+      if (!(depth > 0)) continue;
+      f.key = this.waterKeys[i] ??= {};
+      f.x = wx[i]!;
+      f.z = wz[i]!;
+      f.halfLength = f.halfWidth = radius;
+      f.depth = depth;
+      f.profile = "round";
+      f.vx = vx;
+      f.vy = vy;
+      f.vz = vz;
+      f.node = node;
+      f.group = this;
+      if (tuneWaterFootprint(f, disturber)) pushWaterFootprint(world, f);
+    }
   }
 
   private stepPhysics(world: World, water: Parameters<typeof sampleSurface>[0], time: number, dt: number): void {
@@ -172,6 +233,9 @@ function gravity(world: World): number {
   return Math.hypot(s[0] ?? 0, s[1] ?? -9.81, s[2] ?? 0);
 }
 
+/** The footprint `_disturbWater` fills and pushes (pushes copy it). */
+const FOOTPRINT: WaterFootprint = { key: {}, x: 0, z: 0, hx: 1, hz: 0, halfLength: 0, halfWidth: 0, depth: 0, profile: "round", vx: 0, vy: 0, vz: 0, strength: 1, foam: 0.5, node: null, group: null };
+
 // After scripts' fixedUpdate (so a script's waveScale or force this step counts) and before the 3D push.
 /** @internal Registered by the Physics 3D plugin. */
 export const BUOYANCY_SYSTEM: BuiltinSystem = {
@@ -184,5 +248,26 @@ export const BUOYANCY_SYSTEM: BuiltinSystem = {
     if (!floats.length) return;
     const time = waterTime(world);
     for (const b of floats) if (b.isActiveAndEnabled) b._step(world, time, dt);
+  },
+};
+
+/**
+ * @internal Registered by the Physics plugin. Buoyancy bodies' footprints in the water (ADR 0657), once a frame after
+ * scripts' lateUpdate, where the bodies are drawn: per frame rather than per fixed step, so a frame without a fixed
+ * step doesn't drop them (the field would let the water fill back in, and they would splash again). Only where water
+ * is drawn (`waterDisturbancesEnabled`): nothing on a server.
+ */
+export const BUOYANCY_WATER_SYSTEM: BuiltinSystem = {
+  name: "engine.BuoyancyWater",
+  phase: "lateUpdate",
+  after: ["engine.LateUpdateScripts"],
+  run: (world) => {
+    if (!waterDisturbancesEnabled(world)) return;
+    const floats = world._componentsOfType(Buoyancy);
+    if (!floats.length) return;
+    const water = firstSurface(world);
+    if (!water) return;
+    const time = waterTime(world);
+    for (const b of floats) if (b.isActiveAndEnabled && b.disturbWater && !world.inEditMode(b.node.entity)) b._disturbWater(world, water, time);
   },
 };

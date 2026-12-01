@@ -6,8 +6,10 @@
 import type { RenderFeatureSpec } from "../../../engine/render/renderFeatures";
 import { WaterSurface } from "../../../engine/render/water/WaterSurface";
 import { WaterWake } from "../../../engine/render/water/WaterWake";
+import { WaterDisturber } from "../../../engine/render/water/WaterDisturber";
 import type { RuntimePlugin } from "../../runtimeContext";
 import { waterManifest } from "../manifest";
+import { setWaterPhysics, WATER_DISTURBERS_SYSTEM } from "./disturbers";
 
 export * from "./public";
 
@@ -17,7 +19,10 @@ const WATER_SPEC: RenderFeatureSpec = { name: "water", phase: "surfaces", types:
 export const waterRuntimePlugin: RuntimePlugin = {
   manifest: waterManifest,
   activate(context) {
-    context.registerComponents([WaterSurface, WaterWake]);
+    context.registerComponents([WaterSurface, WaterWake, WaterDisturber]);
+    // Moving colliders disturb the water when Physics is on (ADR 0657, 0374); WaterDisturber nodes always do.
+    setWaterPhysics(context.plugins.isActive("myco.physics"));
+    context.registerEngineSystems([WATER_DISTURBERS_SYSTEM]);
     context.registerRenderFeature({ spec: WATER_SPEC, load: () => import("./waterFeature").then((m) => m.createWaterFeature) });
   },
 };

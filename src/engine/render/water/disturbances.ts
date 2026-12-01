@@ -7,6 +7,7 @@
  *
  * Pushes are copied into pooled objects, so a caller may reuse one footprint object for every push.
  */
+import type { GameObject } from "../../core/GameObject";
 import type { World } from "../../core/World";
 
 /** A body's slice through the water this frame. */
@@ -33,6 +34,13 @@ export interface WaterFootprint {
   /** How hard it moves the water and how much foam it lays, 0..1. */
   strength: number;
   foam: number;
+  /** The node that is in the water (the body's), which hears its entry splash (`splashes.ts`); null or left out for none. */
+  node?: GameObject | null;
+  /**
+   * The body this footprint is part of (a `Buoyancy` for its sample points, a `RigidBody` for its colliders): one
+   * body's footprints make one splash and count as one disturber. Null or left out: the footprint is its own body.
+   */
+  group?: object | null;
 }
 
 interface Buffer {
@@ -73,7 +81,7 @@ export function pushWaterFootprint(world: World, f: WaterFootprint): void {
   }
   let slot = buf.items[index];
   if (!slot) {
-    slot = { ...f };
+    slot = { ...f, node: f.node ?? null, group: f.group ?? null };
     buf.items[index] = slot;
     return;
   }
@@ -91,6 +99,8 @@ export function pushWaterFootprint(world: World, f: WaterFootprint): void {
   slot.vz = f.vz;
   slot.strength = f.strength;
   slot.foam = f.foam;
+  slot.node = f.node ?? null;
+  slot.group = f.group ?? null;
 }
 
 /**
@@ -109,4 +119,31 @@ export function takeWaterFootprints(world: World): WaterFootprint[] {
   d.front.count = 0;
   d.byKey.clear();
   return view;
+}
+
+/** A `WaterDisturber`'s tuning, as `tuneWaterFootprint` reads it. */
+export interface WaterFootprintTuning {
+  strength: number;
+  radius: number;
+  depth: number;
+  foam: number;
+}
+
+const unit = (v: number, d: number) => (Number.isFinite(v) ? Math.min(Math.max(v, 0), 1) : d);
+
+/**
+ * Applies a node's `WaterDisturber` (or none: full strength, foam 0.5) to a footprint worked out from its collider or
+ * sample point: `strength` and `foam` from it, and its `radius` (a round footprint) and `depth` where they are above 0.
+ * False when it opts the node out (`strength` 0): push nothing.
+ */
+export function tuneWaterFootprint(f: WaterFootprint, tuning: WaterFootprintTuning | null): boolean {
+  f.strength = tuning ? unit(tuning.strength, 1) : 1;
+  f.foam = tuning ? unit(tuning.foam, 0.5) : 0.5;
+  if (!(f.strength > 0)) return false;
+  if (tuning && tuning.radius > 0) {
+    f.halfLength = f.halfWidth = tuning.radius;
+    f.profile = "round";
+  }
+  if (tuning && tuning.depth > 0) f.depth = tuning.depth;
+  return true;
 }
