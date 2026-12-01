@@ -32,11 +32,12 @@ import type { World } from "../../core/World";
 import type { Lights2DLimits } from "../../core/graphics";
 import type { Point2 } from "../../physics/polygon";
 import { CompositeShadowCaster2D, Light2D, ShadowCaster2D } from "../components";
-import { casterGroups, casterOutline, type CasterOutline } from "../lights2D/casterOutlines";
+import { casterGroups, casterOutline } from "../lights2D/casterOutlines";
 import { layerBatches, type LayerBatch } from "../lights2D/layerBatches";
-import { falloffExponent, freeformBounds, freeformMesh, insidePolygon, type LightMesh } from "../lights2D/lightShapes";
+import { falloffExponent, freeformBounds, freeformMesh, type LightMesh } from "../lights2D/lightShapes";
 import { srgbToLinear } from "../../core/colorSpace";
 import { affineOf, targetsLayer } from "../lights2D/sample";
+import { casterEdges } from "../lights2D/shadowGeometry";
 import { blendStyleIndex, masksOverlap, type LightBlendStyle } from "../lights2D/settings";
 import type { Light2DLayout } from "../passPlan";
 import { SPRITE_LIGHT_FALLBACK, spriteLightQuad } from "../lights2D/spriteLight";
@@ -132,10 +133,10 @@ interface TextureDraw {
 
 /** One caster this frame, in world XY. */
 interface CasterNow {
-  loops: Point2[][];
-  chains: Point2[][];
-  /** For a composite (ADR 0415): each loop's member, so edges inside another member's loop don't cast. Null for one caster. */
-  owner: number[] | null;
+  /** Its loops' casting edges as `[ax, ay, bx, by]` segments, world XY (a composite's merged outline, ADR 0415), from `casterEdges`. */
+  loopEdges: Float32Array;
+  /** Its open chains' edges, which cast from both sides. */
+  chainEdges: Float32Array;
   box: [number, number, number, number];
   z: number;
   targets: readonly string[];
@@ -215,7 +216,6 @@ export class BabylonLights2D {
   private draws: TextureDraw[][] = [];
   private shadows: { cpu: CpuStream; gpu: GpuStream }[] = [];
   private readonly lightCache = new WeakMap<Light2D, LightCache>();
-  private readonly casterCache = new WeakMap<ShadowCaster2D, CasterOutline>();
   private readonly wrappers = new Map<string, EffectWrapper>();
   private white: RawTexture | null = null;
   private black: RawTexture | null = null;
@@ -486,7 +486,6 @@ export class BabylonLights2D {
       g.members.forEach((c, mi) => {
         if (!g.composite && !c.castShadows) return;
         const outline = casterOutline(world, c, textureSize);
-        this.casterCache.set(c, outline);
         const e = c.node.entity;
         const m = world.worldMatrix(e);
         const t = affineOf(m, e * 16);
@@ -505,7 +504,10 @@ export class BabylonLights2D {
       let box: [number, number, number, number] = [Infinity, Infinity, -Infinity, -Infinity];
       for (const list of [...loops, ...chains]) for (const [x, y] of list) box = [Math.min(box[0], x), Math.min(box[1], y), Math.max(box[2], x), Math.max(box[3], y)];
       const s = g.settings;
-      out.push({ loops, chains, owner: g.composite ? owner : null, box, z, targets: s.targetSortingLayers, selfShadows: s.selfShadows, mask: s.shadowMask });
+      // The edges are the same for every light: worked out once a frame here, not per light (a composite's merged outline
+      // tests each edge against every other member's loops).
+      const edges = casterEdges(loops, chains, g.composite ? owner : null);
+      out.push({ loopEdges: edges.loops, chainEdges: edges.chains, box, z, targets: s.targetSortingLayers, selfShadows: s.selfShadows, mask: s.shadowMask });
     }
     return out;
   }
@@ -528,30 +530,25 @@ export class BabylonLights2D {
         if (!overlaps(caster.box, n.box)) continue;
         if (lightTargets.length && caster.targets.length && !caster.targets.some((t) => targetsLayer(lightTargets, t))) continue;
         if (!masksOverlap(n.light.shadowMask, caster.mask)) continue; // ADR 0415: light masks
-        const edge = (a: Point2, b: Point2) => {
+        const edge = (e: Float32Array, i: number) => {
+          const a: Point2 = [e[i]!, e[i + 1]!], b: Point2 = [e[i + 2]!, e[i + 3]!];
           const base = s.cpu.vertex(a, [0, caster.z], lightAttr, channel);
           s.cpu.vertex(b, [0, caster.z], lightAttr, channel);
           s.cpu.vertex(b, [1, caster.z], lightAttr, channel);
           s.cpu.vertex(a, [1, caster.z], lightAttr, channel);
           s.cpu.indices.push(base, base + 1, base + 2, base, base + 2, base + 3);
         };
-        caster.loops.forEach((loop, li) => {
-          for (let i = 0; i < loop.length; i++) {
-            const a = loop[i]!, b = loop[(i + 1) % loop.length]!;
-            if (caster.owner) {
-              const mx = (a[0] + b[0]) / 2, my = (a[1] + b[1]) / 2;
-              if (caster.loops.some((other, oi) => caster.owner![oi] !== caster.owner![li] && insidePolygon(other, mx, my))) continue;
-            }
-            if (!caster.selfShadows) {
-              // Only edges facing away from the light (their outward normal, right of a→b, points away): the shadow starts
-              // at the caster's far side, so its own face stays lit (ADR 0413 self shadows off).
-              const nx = b[1] - a[1], ny = a[0] - b[0];
-              if (nx * ((a[0] + b[0]) / 2 - n.x) + ny * ((a[1] + b[1]) / 2 - n.y) <= 0) continue;
-            }
-            edge(a, b);
+        const loops = caster.loopEdges;
+        for (let i = 0; i < loops.length; i += 4) {
+          if (!caster.selfShadows) {
+            // Only edges facing away from the light (their outward normal, right of a→b, points away): the shadow starts
+            // at the caster's far side, so its own face stays lit (ADR 0413 self shadows off).
+            const ax = loops[i]!, ay = loops[i + 1]!, bx = loops[i + 2]!, by = loops[i + 3]!;
+            if ((by - ay) * ((ax + bx) / 2 - n.x) + (ax - bx) * ((ay + by) / 2 - n.y) <= 0) continue;
           }
-        });
-        for (const chain of caster.chains) for (let i = 1; i < chain.length; i++) edge(chain[i - 1]!, chain[i]!);
+          edge(loops, i);
+        }
+        for (let i = 0; i < caster.chainEdges.length; i += 4) edge(caster.chainEdges, i);
       }
     }
     for (const s of this.shadows) s.gpu.upload(s.cpu);

@@ -15,7 +15,7 @@ import { casterGroups, casterOutline, type TextureSizeOf } from "./casterOutline
 import { freeformAttenuation, pointAttenuation } from "./lightShapes";
 import { SPRITE_LIGHT_FALLBACK, spriteLightQuad } from "./spriteLight";
 import { blendStyleIndex, masksOverlap } from "./settings";
-import { outlineSegments, shadowFactor, unionSegments, type WorldCaster } from "./shadowGeometry";
+import { casterEdges, shadowFactor, type WorldCaster } from "./shadowGeometry";
 
 /** A 2D affine `[a, b, c, d, tx, ty]` (x' = a·x + c·y + tx, y' = b·x + d·y + ty) from a column-major 4×4 at `o`. */
 export function affineOf(m: ArrayLike<number>, o = 0): [number, number, number, number, number, number] {
@@ -93,8 +93,8 @@ function worldCasters(world: World, sortingLayer: string, textureSize: TextureSi
       for (const l of o.chains) chains.push(l.map((p) => applyAffine(t, p)));
     });
     if (!loops.length && !chains.length) continue;
-    const segs = g.composite ? concat(unionSegments(loops, owner), outlineSegments([], chains)) : outlineSegments(loops, chains);
-    out.push({ segments: segs, loops, selfShadows: s.selfShadows, mask: s.shadowMask });
+    const edges = casterEdges(loops, chains, g.composite ? owner : null);
+    out.push({ segments: concat(edges.loops, edges.chains), loops, selfShadows: s.selfShadows, mask: s.shadowMask });
   }
   return out;
 }
