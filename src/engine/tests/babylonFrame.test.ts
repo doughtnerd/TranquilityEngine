@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { _ObserveArray } from "@babylonjs/core/Misc/arrayTools.js";
 import { matrixChanged, refillIfChanged } from "../render/changeDetection";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS } from "../render/babylon/finishShader";
 import { AO_SETTINGS, type PostEffects } from "../render/postEffects";
@@ -164,24 +165,63 @@ describe("rebuilding the frame graph (ADR 0274)", () => {
 });
 
 describe("per-frame work the Babylon backend skips when nothing changed (ADR 0075 notes)", () => {
-  it("refills the shadow casters' list only when its meshes change, in one splice", () => {
-    const [a, b, c] = [{ id: "a" }, { id: "b" }, { id: "c" }] as unknown as Mesh[];
+  /**
+   * A list watched the way Babylon's ObjectRenderer watches a shadow map's render list (its real `_ObserveArray`), counting
+   * the times Babylon would mark every mesh's shader defines dirty: when a watched call takes it from empty to filled, or
+   * leaves it empty.
+   */
+  function watchedList(): { list: Mesh[]; dirties: () => number } {
     const list: Mesh[] = [];
-    const calls: string[] = [];
-    // Babylon watches a render list's push and splice: count what reaches it.
-    for (const name of ["push", "splice"] as const) {
-      const f = list[name].bind(list) as (...args: unknown[]) => unknown;
-      (list as unknown as Record<string, unknown>)[name] = (...args: unknown[]) => {
-        calls.push(name);
-        return f(...args);
-      };
-    }
+    let dirties = 0;
+    _ObserveArray(list, (_name, previousLength) => {
+      if ((previousLength === 0 && list.length > 0) || list.length === 0) dirties++;
+    });
+    return { list, dirties: () => dirties };
+  }
+
+  it("refills the shadow casters' list only when its meshes change, dirtying meshes only when it fills or empties", () => {
+    const [a, b, c] = [{ id: "a" }, { id: "b" }, { id: "c" }] as unknown as Mesh[];
+    const { list, dirties } = watchedList();
     expect(refillIfChanged(list, [a, b])).toBe(true);
+    expect(dirties()).toBe(1); // empty to filled: Babylon must see it
     expect(refillIfChanged(list, [a, b])).toBe(false);
-    expect(calls).toEqual(["splice"]);
     expect(refillIfChanged(list, [a, c])).toBe(true);
     expect([...list]).toEqual([a, c]);
-    expect(calls).toEqual(["splice", "splice"]); // never emptied then pushed: an emptied list dirties every mesh
+    expect(refillIfChanged(list, [c, b, a])).toBe(true);
+    expect([...list]).toEqual([c, b, a]);
+    expect(refillIfChanged(list, [b])).toBe(true);
+    expect([...list]).toEqual([b]);
+    expect(dirties()).toBe(1); // never emptied then filled: an emptied list dirties every mesh
+    expect(refillIfChanged(list, [])).toBe(true);
+    expect(list).toHaveLength(0);
+    expect(dirties()).toBe(2); // emptied: Babylon must see that too
+    expect(refillIfChanged(list, [a])).toBe(true);
+    expect(dirties()).toBe(3);
+  });
+
+  it("refills a list of several hundred thousand shadow casters without overflowing the call stack", () => {
+    const many = Array.from({ length: 300_000 }, (_, i) => ({ id: i }) as unknown as Mesh);
+    const { list, dirties } = watchedList();
+    expect(refillIfChanged(list, many)).toBe(true);
+    expect(list).toHaveLength(300_000);
+    expect(list[299_999]).toBe(many[299_999]);
+    const fewer = many.slice(1);
+    expect(refillIfChanged(list, fewer)).toBe(true);
+    expect(list).toHaveLength(299_999);
+    expect(list[0]).toBe(many[1]);
+    expect(dirties()).toBe(1);
+  });
+
+  it("counts a NaN world matrix as changed once, not every frame", () => {
+    const entry = { matrix: null as Float32Array | null };
+    const world = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, NaN, 6, 7, 1]);
+    expect(matrixChanged(entry, world, 0)).toBe(true);
+    expect(matrixChanged(entry, world, 0)).toBe(false);
+    world[12] = 5;
+    expect(matrixChanged(entry, world, 0)).toBe(true);
+    world[12] = NaN;
+    expect(matrixChanged(entry, world, 0)).toBe(true);
+    expect(matrixChanged(entry, world, 0)).toBe(false);
   });
 
   it("re-freezes a mesh only when its node's world matrix changed", () => {
