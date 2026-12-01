@@ -115,5 +115,7 @@ export { hitHandle, insidePolygon, pointHandles, pointIndex, pressPoints, type P
 // One refused-or-next result and the one place it is applied (ADR 0307, 0313); one parameter list and its cards (ADR 0304).
 export { accept, refuse, refusalOf, mapEdit, placeEdit, type EditResult } from "../editResult";
 export { applyEdit, applyToDocument, applyToSettings } from "./editResult";
+// A flipbook renamed in a draft keeps the name it was saved under, so writing the draft follows the rename (ADR 0656).
+export { renamedFlipbook } from "../flipbookRenames";
 export { parameterList, type ParameterHolder, type ParameterKind, type ParameterList, type ParameterRangePatch } from "./parameterList";
 export { ParameterCards } from "./ParameterCard";

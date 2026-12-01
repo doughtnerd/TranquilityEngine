@@ -15,6 +15,10 @@
  *
  * `add: true` makes the next press a new mapping instead (ADR 0339), and `unbindAction` removes
  * one: changes to the profile's additions and removals.
+ *
+ * Cancel controls (ADR 0656): a press of any of them cancels instead of binding. By default Escape and the gamepad's
+ * back button (`<Gamepad>/select`: View, Create, −), so a player with only a gamepad can back out too; the east
+ * button (B, Circle) isn't one, since games bind it, and it would then never be bindable on a pad.
  */
 import type { World } from "../core/World";
 import { defineBuffer, defineComponent, i32 } from "../core/data";
@@ -59,9 +63,15 @@ export interface RebindResult {
 /** Rebinds finished this frame. */
 export const RebindResults = defineBuffer<RebindResult>("engine.RebindResults");
 
+/** The controls that cancel a rebind unless `RebindOptions.cancel` says otherwise: Escape and the gamepad's back button (ADR 0656). */
+export const DEFAULT_REBIND_CANCEL: readonly string[] = Object.freeze(["<Keyboard>/escape", "<Gamepad>/select"]);
+
 export interface RebindOptions {
-  /** A control that cancels instead of binding (default `<Keyboard>/escape`). */
-  readonly cancel?: string;
+  /**
+   * The control, or controls, that cancel instead of binding (default `DEFAULT_REBIND_CANCEL`: `<Keyboard>/escape` and
+   * `<Gamepad>/select`, the back button). An empty list: only `timeout` ends the rebind without a press.
+   */
+  readonly cancel?: string | readonly string[];
   /** Which devices' mapping to rebind: `keyboard` (with the pointer), `gamepad`, `touch` or `pen`. Default: the group of the family the player last used. */
   readonly device?: DeviceGroup;
   /** For a composite: the part to rebind (`up`, `down`, `left`, `right`, `negative`, `positive`, `control`, `modifier0`…). */
@@ -100,7 +110,7 @@ interface Pending {
   /** The action as an added mapping names it. */
   readonly actionName: string;
   readonly part: string;
-  readonly cancel: string;
+  readonly cancel: readonly string[];
   readonly group: DeviceGroup;
   /** For a chord: the mapping's modifier count, the controls held in press order, and those pressed since it started. */
   readonly chord: { readonly modifiers: number; readonly held: string[]; readonly pressed: Set<string> } | null;
@@ -114,6 +124,17 @@ let nextToken = 1;
 /** The family a device group's mappings are checked against. */
 const groupFamily = (group: DeviceGroup): DeviceFamily => (group === "keyboard" ? "keyboard" : group === "gamepad" ? "generic" : group);
 
+/** The cancel controls' paths: `cancel` as a list (a lone path, or the default), each checked. */
+function cancelPaths(cancel: string | readonly string[] | undefined): readonly string[] {
+  const listed = cancel === undefined ? DEFAULT_REBIND_CANCEL : typeof cancel === "string" ? [cancel] : cancel;
+  if (!Array.isArray(listed)) throw new Error("rebind: cancel must be a control path or a list of them.");
+  return listed.map((path) => {
+    const c = typeof path === "string" ? control(path) : null;
+    if (!c) throw new Error(`rebind: cancel "${String(path)}" isn't a control path.`);
+    return c.path;
+  });
+}
+
 /** A context of the player's by name: an active one, else one it could have. */
 function contextNamed(world: World, player: GameObject, name: string): CompiledContext | null {
   return playerTable(world, player).contexts.find((c) => c.name === name) ?? knownContexts(world, player.getData(InputPlayer)!.index).find((c) => c.name === name) ?? null;
@@ -126,8 +147,7 @@ export function startRebind(world: World, player: GameObject, action: string, op
   const last = familyName(player.getData(InputPlayer)!.lastFamily);
   const group: DeviceGroup = options.device ?? familyGroup(last);
   const fam = groupFamily(group);
-  if (options.cancel && !control(options.cancel)) throw new Error(`rebind: cancel "${options.cancel}" isn't a control path.`);
-  const cancel = control(options.cancel ?? "<Keyboard>/escape")!.path;
+  const cancel = cancelPaths(options.cancel);
   const index = player.getData(InputPlayer)!.index;
   const actionName = `${target.set.id}:${target.action.name}`;
   let fields: Pick<Pending, "context" | "mapping" | "target" | "own" | "part" | "chord">;
@@ -233,8 +253,8 @@ export interface PendingRebind {
   readonly chord: boolean;
   /** The devices it listens to. */
   readonly device: DeviceGroup;
-  /** The control that cancels it. */
-  readonly cancel: string;
+  /** The controls that cancel it. */
+  readonly cancel: readonly string[];
   /** Seconds before it gives up (Infinity: it waits). */
   readonly remaining: number;
 }
@@ -372,7 +392,7 @@ function step(world: World, dt: number): void {
       const c = control(e.control);
       if (!c) continue;
       const down = Math.abs(e.value) >= PRESS_POINT;
-      if (down && c.path === p.cancel) {
+      if (down && p.cancel.includes(c.path)) {
         finish(player, token, null, "cancel");
         break;
       }

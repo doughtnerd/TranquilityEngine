@@ -2,6 +2,7 @@
 // accepted, and the sidecar round trip (`myco.import@1`) of what the edits make.
 import { describe, expect, it } from "vitest";
 import { refusalOf } from "../../../../editor/sdk";
+import { flipbookRenames } from "../../../../editor/flipbookRenames";
 import { SPRITE_2D_LIMITS, type SpriteFlipbook } from "../../../../engine/animation/sprites/sidecar";
 import { defaultImportSettings, formatImportSettings, parseImportSettings } from "../../../../engine/scene/importSettings";
 import {
@@ -120,6 +121,11 @@ describe("flipbook settings and the list", () => {
     const all: Flipbooks = { run, idle: { slices: ["idle_0"], fps: 6, loop: true } };
     expect(Object.keys(ok(renameFlipbook(all, "run", "sprint")))).toEqual(["sprint", "idle"]);
     expect(ok(renameFlipbook(all, "run", "run"))).toBe(all);
+    // The renamed flipbook remembers its saved name, so writing it follows the rename into references (ADR 0656).
+    const sprint = ok(renameFlipbook(all, "run", "sprint"));
+    expect(flipbookRenames(all, ok(renameFlipbook(sprint, "sprint", "dash")))).toEqual([["run", "dash"]]);
+    expect(ok(renameFlipbook(sprint, "sprint", "run"))).toEqual(all);
+    expect(formatImportSettings({ ...defaultImportSettings(), flipbooks: sprint })).not.toContain("renamedFrom");
     expect(refusalOf(renameFlipbook(all, "run", "idle"))).toMatch(/already a flipbook named "idle"/);
     expect(refusalOf(renameFlipbook(all, "run", "a#b"))).toMatch(/can't contain/);
     expect(refusalOf(renameFlipbook(all, "walk", "x"))).toMatch(/no flipbook named "walk"/);

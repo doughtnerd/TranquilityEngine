@@ -270,4 +270,35 @@ describe("chord rebinding (ADR 0337)", () => {
     step(3);
     expect(await second).toMatchObject({ canceled: true, reason: "timeout" });
   });
+
+  it("is canceled by the gamepad's back button too, so a pad-only player can back out; cancel takes a list (ADR 0656)", async () => {
+    padIds.push(9);
+    Input.inject.gamepadConnected({ id: 9, name: "Pad", family: "xbox" });
+    step();
+    const back = p0().rebind("jump", { device: "gamepad" });
+    Input.inject.gamepadButton(9, 8, 1); // select: View, the back button
+    step();
+    expect(await back).toMatchObject({ canceled: true, reason: "cancel" });
+    Input.inject.gamepadButton(9, 8, 0);
+    step();
+    // The east button binds: it isn't a cancel control.
+    const east = p0().rebind("jump", { device: "gamepad" });
+    Input.inject.gamepadButton(9, 1, 1);
+    step();
+    expect(await east).toMatchObject({ canceled: false, control: "<Gamepad>/buttonEast" });
+    Input.inject.gamepadButton(9, 1, 0);
+    step();
+    // A list of the game's own, and a lone path as before.
+    const listed = p0().rebind("jump", { device: "gamepad", cancel: ["<Keyboard>/q", "<Gamepad>/start"] });
+    Input.inject.gamepadButton(9, 9, 1); // start
+    step();
+    expect(await listed).toMatchObject({ canceled: true, reason: "cancel" });
+    Input.inject.gamepadButton(9, 9, 0);
+    step();
+    const lone = p0().rebind("jump", { device: "keyboard", cancel: "<Keyboard>/q" });
+    down("escape"); // not the cancel control here: it binds
+    expect(await lone).toMatchObject({ canceled: false, control: "<Keyboard>/escape" });
+    up("escape");
+    expect(() => p0().rebind("jump", { device: "keyboard", cancel: ["<Keyboard>/q", "nope"] })).toThrow(/cancel "nope" isn't a control path/);
+  });
 });

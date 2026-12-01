@@ -319,11 +319,30 @@ describe("UIControlMapper (ADR 0337)", () => {
     expect(focused(m)).toBe("Jump/gamepad");
     padPress(3, SOUTH);
     expect(m.rebinding).toEqual({ action: "jump", device: "gamepad" });
-    expect(m.status).toBe("Press a button… (Esc to cancel)");
+    expect(m.status).toBe("Press a button… (View to cancel)");
     tap("q"); // keys don't bind a gamepad cell
     padPress(3, 3); // north
     expect(row(m, "Jump").gamepad).toMatchObject({ label: "Y", icons: ["xbox/buttonNorth"] });
     expect(focused(m)).toBe("Jump/gamepad");
+  });
+
+  it("lets a pad-only player cancel a rebind with the back button, and takes its own cancel controls (ADR 0656)", async () => {
+    const m = await mapper();
+    pad(3);
+    padPress(3, DPAD.right);
+    padPress(3, SOUTH);
+    expect(m.status).toBe("Press a button… (View to cancel)");
+    padPress(3, 8); // View (select), the back button
+    expect(m.rebinding).toBeNull();
+    expect(m.status).toBe("Canceled.");
+    expect(row(m, "Jump").gamepad).toMatchObject({ label: "A" });
+
+    m.cancelControls = "<Gamepad>/start, <Keyboard>/backspace";
+    padPress(3, SOUTH);
+    expect(m.status).toBe("Press a button… (Menu to cancel)");
+    padPress(3, 9); // start
+    expect(m.rebinding).toBeNull();
+    expect(m.status).toBe("Canceled.");
   });
 
   it("moves focus with the left stick", async () => {
@@ -339,6 +358,39 @@ describe("UIControlMapper (ADR 0337)", () => {
     Input.inject.gamepadAxis(4, 0, 0);
     step();
     expect(focused(m)).toBe("Move Up/gamepad");
+  });
+
+  it("resets one action's bindings from its row, reached with the keyboard and the d-pad (ADR 0656)", async () => {
+    const m = await mapper();
+    expect(row(m, "Jump").reset).not.toBeNull();
+    expect(row(m, "Move Up").reset).not.toBeNull();
+    expect(row(m, "Move Down").reset).toBeNull(); // one per action, on its first row
+    expect(texts(row(m, "Jump").reset!.node)).toEqual(["Reset"]);
+    tap("enter"); // Jump's key
+    tap("j");
+    m.rows.find((r) => r.label === "Bomb")!.keyboard!.button.focused = true;
+    step();
+    tap("enter");
+    tap("x");
+    expect(row(m, "Jump").keyboard!.label).toBe("J");
+    expect(row(m, "Bomb").keyboard!.label).toBe("X");
+
+    row(m, "Jump").keyboard!.button.focused = true;
+    step();
+    tap("arrowright");
+    tap("arrowright");
+    expect(row(m, "Jump").reset!.focused).toBe(true);
+    tap("enter");
+    expect(row(m, "Jump").keyboard!.label).toBe("Space");
+    expect(row(m, "Bomb").keyboard!.label).toBe("X"); // only Jump's
+    expect(m.status).toBe("Jump: reset to the defaults.");
+
+    pad(3);
+    padPress(3, DPAD.down); // focus moves down from Jump's reset
+    row(m, "Bomb").reset!.focused = true;
+    step();
+    padPress(3, SOUTH);
+    expect(row(m, "Bomb").keyboard!.label).toBe("B");
   });
 
   it("resets to the defaults and saves the bindings with the game's settings", async () => {
@@ -441,7 +493,7 @@ describe("UIControlMapper (ADR 0337)", () => {
     press(DPAD.right, 0);
     press(SOUTH, 1); // rebind (its release doesn't end the wait)
     press(SOUTH, 0);
-    expect(m.status).toBe("Hold the buttons together, then let go… (Esc to cancel)");
+    expect(m.status).toBe("Hold the buttons together, then let go… (View to cancel)");
     press(5, 1); // RB
     press(3, 1); // Y
     press(3, 0);
@@ -461,7 +513,7 @@ describe("UIControlMapper (ADR 0337)", () => {
       expect(focused(m)).toBe("Bomb/gamepad");
       tap("enter");
       expect(m.rebinding).toEqual({ action: "bomb", device: "gamepad" });
-      expect(m.status).toBe("Press a button… (Esc to cancel)");
+      expect(m.status).toBe("Press a button… (View to cancel)");
       padPress(3, 5); // right shoulder
       expect(m.rebinding).toBeNull();
       expect(row(m, "Bomb").gamepad).toMatchObject({ label: "RB", part: "control", adds: false });

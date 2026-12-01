@@ -225,6 +225,51 @@ describe("unbinding (ADR 0339)", () => {
   });
 });
 
+describe("resetting one action (ADR 0656)", () => {
+  it("drops only that action's overrides, additions and removals; later additions keep working", async () => {
+    pad(5);
+    // jump: added on the pad (the first addition), its key replaced; fire: a second key added after it; crouch: removed.
+    const add = p0().rebind("jump", { add: true, device: "gamepad" });
+    Input.inject.gamepadButton(5, 3, 1);
+    step();
+    await add;
+    Input.inject.gamepadButton(5, 3, 0);
+    step();
+    const key = p0().rebind("jump", { device: "keyboard" });
+    tap("u");
+    await key;
+    const second = p0().rebind("fire", { add: true, device: "keyboard" });
+    tap("g");
+    await second;
+    const fireKey = p0().rebind("fire", { device: "keyboard" });
+    tap("r");
+    await fireKey;
+    expect(p0().unbind("crouch", { device: "keyboard" })).toBe(true);
+
+    expect(p0().resetBindings("jump")).toBe(true);
+    step();
+    expect(p0().prompt("jump", "keyboard")!.label).toBe("Space");
+    expect(p0().prompt("jump", "xbox")).toBeNull();
+    expect(performs("fire", "g")).toBe(true); // the addition after jump's moved down and still works
+    expect(p0().prompt("fire", "keyboard")!.label).toBe("R");
+    expect(p0().prompt("crouch", "keyboard")).toBeNull();
+    expect(p0().resetBindings("test.inputProfiles.Actions:jump")).toBe(false); // nothing left to drop
+    expect(p0().resetBindings("crouch")).toBe(true);
+    step();
+    expect(p0().prompt("crouch", "keyboard")!.label).toBe("C");
+    expect(() => p0().resetBindings("nope")).toThrow(/no action "nope"/);
+
+    await p0().saveBindings("reset-one");
+    expect(await saved("reset-one")).toEqual({
+      format: 2,
+      overrides: { [`${ON_FOOT}/2/fire/control`]: "<Keyboard>/r" },
+      additions: { [ON_FOOT]: [{ action: "test.inputProfiles.Actions:fire", control: "<Keyboard>/g" }] },
+      removals: {},
+      accessibility: {},
+    });
+  });
+});
+
 describe("saved profile formats (ADR 0339)", () => {
   it("upgrades a format 1 file on load, giving each override its mapping's action, and saves format 2", async () => {
     await Storage.save("input.legacy.json", { format: 1, overrides: { [`${ON_FOOT}/1/control`]: "<Keyboard>/k", [`${ON_FOOT}/9/control`]: "<Keyboard>/z" }, accessibility: { invertY: ["look"] } }, "settings");

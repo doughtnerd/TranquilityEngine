@@ -147,7 +147,7 @@ Each mapping gets its own trigger from the function, so it can keep state. An un
 
 ```ts
 const player = InputPlayers.get(0)!;
-const result = await player.rebind("jump", { device: "keyboard" }); // the next key pressed (Escape cancels)
+const result = await player.rebind("jump", { device: "keyboard" }); // the next key pressed (Escape or the pad's back button cancels)
 if (result.conflicts.length) showWarning(result.conflicts); // checked against every context the player could have, active or not
 await player.saveBindings();                 // settings storage, input.player0.json
 player.prompt("jump");                       // { label: "A" | "Cross" | "Space", icons: ["xbox/buttonSouth"], … } for the device last used
@@ -176,7 +176,11 @@ await player.rebind("jump", { chord: true });        // a single control, captur
 - A chord conflicts with mappings of the same controls only. Shift+B doesn't conflict with a plain B mapping, because the chord claims its key.
 - **A chord can change size.** Holding a different number of modifiers from the mapping's (a lone key for Shift+B, or Ctrl+Shift+B) replaces the mapping: the old one is removed and the new chord added, keeping the old mapping's modifiers, triggers and `consume`. A single control rebound with `chord: true` becomes a chord the same way.
 
-Every canceled result has a `reason`: `cancel` (the cancel control), `timeout` or `replaced` (another rebind for the player started).
+Every canceled result has a `reason`: `cancel` (a cancel control), `timeout` or `replaced` (another rebind for the player started).
+
+**Cancel controls.** By default Escape and the gamepad's back button (`<Gamepad>/select`: View, Create, −) cancel, so a player with only a gamepad can back out. The east button (B, Circle) doesn't, because games bind it. Pass `cancel` to choose: one control path or a list (`cancel: ["<Keyboard>/escape", "<Gamepad>/start"]`), or `[]` for none (only `timeout` ends it then). A cancel control can't be bound by that rebind ([ADR 0656](../../decisions/0656-rebind-cancels-with-escape-or-the-gamepad-back-button-and-resets-one-action.md)).
+
+**Resetting one action.** `player.resetBindings("jump")` drops that action's changes only (replaced controls, added and removed mappings, in every context and for every device) and returns whether there were any; `resetBindings()` drops them all.
 
 **Adding and unbinding.** A player can add a binding where an action has none for a device, or a second one beside it, and remove one:
 
@@ -227,12 +231,13 @@ img.src = glyph.url;                               // an HTML <img>; glyph.svg i
 
 - One row per action (`actions`: a comma-separated list, empty for every action but the engine's UI actions), one per part for a d-pad or axis composite ("Move Up"…), with a **Keyboard** and a **Gamepad** cell. Each shows the binding's glyphs and label; the gamepad column follows the pad the player last used.
 - Every cell and button is a focusable `UIButton`, so the game UI's [keyboard and gamepad navigation](ui.md#keyboard-and-gamepad-navigation) drives the screen: the arrow keys, d-pad or left stick move focus, and Enter, Space or the south button press the focused button. The screen takes focus when it appears, so a d-pad player can start without clicking. The focused button has an `accentColor` border, after mouse use too.
-- Click a cell (or press Enter or the south button on it), then press the new key or button. While it waits, presses don't move focus. **Escape** cancels; after `timeout` seconds (default 10) it gives up.
+- Click a cell (or press Enter or the south button on it), then press the new key or button. While it waits, presses don't move focus. **Escape** or the gamepad's back button (View, Create, −) cancels, as do the controls in `cancelControls` (comma-separated) instead when it's set; the status line names the one for the cell's device. After `timeout` seconds (default 10) it gives up.
 - An empty cell ("—") on an action's row adds a binding for that device the same way (`rebind` with `add: true`).
 - **Delete** or **Backspace** on the focused cell unbinds it, as does the **Unbind** button (which acts on the binding cell last focused). Unbinding one part of a d-pad or axis removes the device's whole binding.
 - With no canvas above it, the mapper makes a screen canvas that takes focus when it appears, is driven only by the mapper's `player`, and keeps focus in the screen when `modal` is on. Inside a document's canvas, it focuses its first cell when it appears, unless something on that canvas already has focus; set that canvas's `modal` (`<Canvas modal>`) to keep focus in it.
 - A chord is one cell ("Shift + B", with both glyphs). Its rebind takes the keys or buttons held together: hold them, then let go. A chord with a different number of modifiers replaces the binding.
 - A conflict is shown in the status line ("B is also bound to Bomb.") and conflicting cells turn `warningColor`.
+- Each action's first row ends in a **Reset** button (`row.reset`, focusable like the cells) that calls `resetBindings(action)`: that action's bindings go back to the defaults, for both devices. Its words are `text.resetAction`.
 - **Reset to defaults** calls `resetBindings`; **Save** calls `saveBindings(profile)`. The button row's words are `text.unbind`, `text.reset` and `text.save`.
 
 ```ts

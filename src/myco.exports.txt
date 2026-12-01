@@ -160,6 +160,7 @@ CustomTrigger: type
 CustomTriggerSpec: type
 DEFAULT_CONTEXT: value
 DEFAULT_CONTEXT_PATH: value
+DEFAULT_REBIND_CANCEL: value
 DEFAULT_SEND_CURVE: value
 DEG2RAD: value
 DataComponentDef: type

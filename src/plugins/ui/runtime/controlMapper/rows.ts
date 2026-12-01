@@ -41,6 +41,10 @@ export interface RowState {
   label: string;
   keyboard: CellState | null;
   gamepad: CellState | null;
+  /** The element id of the button resetting the action's bindings (ADR 0656): on the action's first row only, else null. */
+  resetId: string | null;
+  /** That button, once the view has drawn the row. */
+  reset: UIButton | null;
 }
 
 /** One cell's worth of a prompt. */
@@ -184,7 +188,16 @@ export function syncedRows(input: PlayerInput | null, o: RowOptions): SyncedRows
   const want = wantedRows(input, o);
   return {
     signature: `${o.keyboard}|${o.gamepad}|${want.map((w) => `${w.action}/${w.part}`).join(",")}`,
-    fresh: () => want.map((w, i) => ({ action: w.action, part: w.part, label: w.label, keyboard: o.keyboard ? newCell(i, w.action, "keyboard") : null, gamepad: o.gamepad ? newCell(i, w.action, "gamepad") : null })),
+    fresh: () =>
+      want.map((w, i) => ({
+        action: w.action,
+        part: w.part,
+        label: w.label,
+        keyboard: o.keyboard ? newCell(i, w.action, "keyboard") : null,
+        gamepad: o.gamepad ? newCell(i, w.action, "gamepad") : null,
+        resetId: i === 0 || want[i - 1].action !== w.action ? `reset-${i}` : null,
+        reset: null,
+      })),
     fillInto(rows) {
       const uses = new Map<string, number>();
       want.forEach((w, i) => {

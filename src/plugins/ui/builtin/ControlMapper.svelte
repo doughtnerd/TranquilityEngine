@@ -5,13 +5,14 @@
   // custom properties.
   interface Glyph { asset: string; width: number; height: number }
   interface Cell { id: string; label: string; glyphs: Glyph[]; tone: "text" | "muted" | "warning"; waiting: boolean; interactable: boolean }
-  interface Row { key: string; label: string; keyboard: Cell | null; gamepad: Cell | null }
+  interface Row { key: string; label: string; keyboard: Cell | null; gamepad: Cell | null; reset: string | null }
   interface SettingButton { id: string; interactable: boolean }
   interface Setting { key: string; label: string; value: string; enabled: boolean; toggle: SettingButton | null; decrease: SettingButton | null; increase: SettingButton | null }
   interface Model {
     title: string;
     headers: { action: string; keyboard: string | null; gamepad: string | null };
     rows: Row[];
+    resetAction: string;
     accessibility: string | null;
     settings: Setting[];
     decrease: string;
@@ -54,6 +55,7 @@
       <span class="name muted">{model.headers.action}</span>
       {#if model.headers.keyboard !== null}<span class="column muted">{model.headers.keyboard}</span>{/if}
       {#if model.headers.gamepad !== null}<span class="column muted">{model.headers.gamepad}</span>{/if}
+      <span class="row-reset"></span>
     </div>
     <!-- The rows and settings scroll when they don't fit on screen; navigation scrolls the focused one into view (ADR 0427). -->
     <div id="body" class="body">
@@ -63,6 +65,12 @@
             <span class="name">{r.label}</span>
             {#if r.keyboard}{@render cell(r.keyboard)}{/if}
             {#if r.gamepad}{@render cell(r.gamepad)}{/if}
+            <!-- Resets the action's bindings (ADR 0656): on its first row; the other rows keep the column's place. -->
+            {#if r.reset}
+              <button id={r.reset} class="row-reset" height={height}><span>{model.resetAction}</span></button>
+            {:else}
+              <span class="row-reset"></span>
+            {/if}
           </div>
         {/each}
       </div>
@@ -81,6 +89,7 @@
                 <span class="value" class:muted={!s.enabled}>{s.value}</span>
                 {@render side(s.increase, model.increase, s.enabled)}
               {/if}
+              <span class="row-reset"></span>
             </div>
           {/each}
         </div>
@@ -175,6 +184,12 @@
     align-items: center;
   }
   .side {
+    justify-content: center;
+    align-items: center;
+  }
+  .row-reset {
+    width: 5em;
+    flex-shrink: 0;
     justify-content: center;
     align-items: center;
   }

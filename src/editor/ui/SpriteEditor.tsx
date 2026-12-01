@@ -5,8 +5,8 @@ import { whyNotSliceName, type SpriteFill, type SpriteSlice } from "../../engine
 import type { SliceSkin, SpriteFlipbook } from "../../engine/animation/sprites/sidecar";
 import { spriteEditorTools, type SpriteEditorChange, type SpriteEditorToolContribution, type SpriteEditorToolProps } from "../contributions";
 import { fileName } from "../projectPath";
-import { readImportSettings, spriteEditorImage, writeImportSettings } from "../assetImport";
-import { renameSliceReferences } from "../assetOps";
+import { readImportSettings, spriteEditorImage } from "../assetImport";
+import { applyImportSettings } from "../assetOps";
 import { errorStatus } from "../messages";
 import type { EditorProject } from "../projects";
 import { canRedo, canUndo, createHistory, pushHistory, redo, undo, type History } from "../spriteHistory";
@@ -237,12 +237,12 @@ function SpriteEditor(props: { project: EditorProject; image: string }) {
     }
     setBusy(true);
     try {
-      // A renamed slice is renamed in the flipbooks that show it, as it is in other references.
-      const flipbooksSaved = renameInFlipbooks(flipbooks, sliceRenames(slices));
+      // A renamed slice is renamed in the flipbooks that show it, as it is in other references; a renamed flipbook's
+      // references follow it too (ADR 0656).
       const secondary = history.present.secondary;
-      const settings = { ...readImportSettings(project, image).settings, sprites: asSaved(slices), flipbooks: flipbooksSaved, secondaryTextures: { ...secondary.textures }, normalMapGreen: secondary.normalMapGreen };
-      await writeImportSettings(project, image, settings);
-      const cleaned = await renameSliceReferences(project, image, sliceRenames(slices));
+      const draft = { ...readImportSettings(project, image).settings, sprites: asSaved(slices), flipbooks: renameInFlipbooks(flipbooks, sliceRenames(slices)), secondaryTextures: { ...secondary.textures }, normalMapGreen: secondary.normalMapGreen };
+      const { written, updated: cleaned } = await applyImportSettings(project, image, draft, sliceRenames(slices));
+      const flipbooksSaved = written.flipbooks;
       const next = slices.map((s) => ({ ...s, original: s.name }));
       // Renames were applied to references, so earlier steps (with their old `original` names) can't be replayed.
       const state: EditState = { slices: next, flipbooks: flipbooksSaved, secondary };

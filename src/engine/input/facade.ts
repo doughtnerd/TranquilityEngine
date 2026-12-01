@@ -14,10 +14,10 @@ import { ActionEvents, ActionPhase, actionSets, type ActionEvent, type ActionEve
 import type { DeviceFamily } from "./controls";
 import { DeviceKind, GamepadState, InputDevice, deviceNodes } from "./deviceEntities";
 import { devices } from "./devices";
-import { resolveAction } from "./actionNames";
+import { resolveAction, sameAction } from "./actionNames";
 import { knownContexts } from "./bindingTable";
 import { ControlledBy, InputPlayer, createPlayer, familyName, playerNode, playerNodes, removePlayer } from "./players";
-import { checkAccessibility, clearBindings, profileData, profileOf, readProfile, type InputAccessibility } from "./profiles";
+import { checkAccessibility, clearActionBindings, clearBindings, profileData, profileOf, readProfile, type InputAccessibility } from "./profiles";
 import { promptFor, type InputPrompt } from "./prompts";
 import { startRebind, unbindAction, type RebindOptions, type RebindResult, type UnbindOptions } from "./rebind";
 import type { TriggerEffect } from "./triggerEffects";
@@ -197,9 +197,24 @@ export class PlayerInput {
     p.version++;
   }
 
-  /** Drop every binding change: replaced controls, added mappings and removed ones (back to the contexts' bindings). */
-  resetBindings(): void {
-    clearBindings(profileOf(this.world, this.requireIndex("resetBindings")));
+  /**
+   * Drop the player's binding changes: replaced controls, added mappings and removed ones (back to the contexts'
+   * bindings). With `action` (bare or `"set.Id:action"`), only that action's, in every context and for every device
+   * (ADR 0656). False when there was nothing to drop for the action.
+   */
+  resetBindings(action?: string): boolean {
+    const index = this.requireIndex("resetBindings");
+    const profile = profileOf(this.world, index);
+    if (action === undefined) {
+      clearBindings(profile);
+      return true;
+    }
+    const target = resolveAction(action);
+    if (!target) throw new Error(`resetBindings: there's no action "${action}".`);
+    // Compiling every context the player could have gives a loaded format 1 file's overrides their actions, and says each context's own mapping count.
+    const own = new Map(knownContexts(this.world, index).map((c) => [c.name, c.own]));
+    const name = `${target.set.id}:${target.action.name}`;
+    return clearActionBindings(profile, (n) => sameAction(n, name), (ctx) => own.get(ctx) ?? null);
   }
 
   /**

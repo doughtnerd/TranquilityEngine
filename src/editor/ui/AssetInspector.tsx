@@ -4,7 +4,8 @@ import { fileName } from "../projectPath";
 import { assetKind, kindImportSections, kindImportSettings, kindInspector, kindLabel } from "../assetKindLookup";
 import type { ImportSettingsContribution, ImportSettingsSectionContribution, ImportSettingsViewProps, LoadComponent } from "../contributions";
 import { lazyComponent, type LazyComponent } from "../widgets/lazy";
-import { readImportSettings, sameSettings, writeImportSettings } from "../assetImport";
+import { readImportSettings, sameSettings } from "../assetImport";
+import { applyImportSettings } from "../assetOps";
 import { errorStatus } from "../messages";
 import { currentProject, docVersion, status } from "../state";
 import "./assetInspector.css";
@@ -77,9 +78,10 @@ function ImportInspector(props: { path: string }) {
 
   const apply = async () => {
     try {
-      await writeImportSettings(project, path, draft);
+      // A flipbook renamed in the draft: references to it follow once the sidecar has its new name (ADR 0656).
+      const { updated: cleaned } = await applyImportSettings(project, path, draft);
       docVersion.value++;
-      status.value = { kind: "info", text: `Saved import settings for ${fileName(path)}.` };
+      status.value = { kind: "info", text: `Saved import settings for ${fileName(path)}.${cleaned.length > 0 ? ` Updated references in ${cleaned.join(", ")}.` : ""}` };
     } catch (err) {
       status.value = errorStatus(`Couldn't save import settings for ${fileName(path)}`, err);
     }

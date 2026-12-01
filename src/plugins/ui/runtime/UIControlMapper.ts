@@ -45,15 +45,15 @@ import { DEFAULT_CONTEXT } from "../../../engine/input/contexts";
 import { control } from "../../../engine/input/controls";
 import { DeviceEvents, InputDevice } from "../../../engine/input/deviceEntities";
 import { InputPlayers, type PlayerInput } from "../../../engine/input/facade";
-import { controlLabel } from "../../../engine/input/prompts";
-import { RebindResults, cancelRebind, type RebindResult } from "../../../engine/input/rebind";
+import { controlGroup } from "../../../engine/input/prompts";
+import { DEFAULT_REBIND_CANCEL, RebindResults, cancelRebind, type RebindResult } from "../../../engine/input/rebind";
 import { UIButton, UICanvas, UIPanel, type UILength } from "../../../engine/ui/components";
 import { uiInteractions } from "../../../engine/ui/interactions";
 import { canvasAbove } from "../../../engine/ui/navigation";
 import { UIView } from "./UIView";
 import { actsOn, boundLabel, cellsOf, chordLabel, firstCell, focusedCell, holdsCell, syncedRows, type CellState, type RowState, type UIControlMapperDevice } from "./controlMapper/rows";
 import { changedSettings, settingsNav, showSettings, syncedSettings, type SettingOp, type SettingState, type UIControlMapperSettingKind } from "./controlMapper/settings";
-import { defaultText, fill, titleCase, type UIControlMapperText } from "./controlMapper/text";
+import { commaList, defaultText, fill, titleCase, type UIControlMapperText } from "./controlMapper/text";
 import { viewModel } from "./controlMapper/view";
 
 export type { UIControlMapperText, UIControlMapperDevice, UIControlMapperSettingKind };
@@ -87,6 +87,8 @@ export interface UIControlMapperRow {
   readonly label: string;
   readonly keyboard: UIControlMapperCell | null;
   readonly gamepad: UIControlMapperCell | null;
+  /** The button that resets the action's bindings to its defaults (`PlayerInput.resetBindings(action)`, ADR 0656): on the action's first row only, else null. Focusable, like the cells. */
+  readonly reset: UIButton | null;
 }
 
 /** One accessibility row: a toggle (On/Off) or a stepper (− value +). */
@@ -107,7 +109,11 @@ export interface UIControlMapperSetting {
 }
 
 /** What a button of the screen does when clicked. */
-type Target = { readonly kind: "cell"; readonly row: number; readonly cell: CellState } | { readonly kind: "setting"; readonly row: SettingState; readonly op: SettingOp } | { readonly kind: "unbind" | "reset" | "save" };
+type Target =
+  | { readonly kind: "cell"; readonly row: number; readonly cell: CellState }
+  | { readonly kind: "resetAction"; readonly action: string }
+  | { readonly kind: "setting"; readonly row: SettingState; readonly op: SettingOp }
+  | { readonly kind: "unbind" | "reset" | "save" };
 
 interface Built {
   /** The node of the view it draws with. */
@@ -147,8 +153,6 @@ export const CONTROL_MAPPER_COMPONENT = "@myco/ui/ControlMapper.svelte";
 
 /** The screen's editing keys, read as the player's device events while one of its cells has focus. */
 const UNBIND = new Set(["<Keyboard>/delete", "<Keyboard>/backspace"]);
-/** The control that cancels a rebind. */
-const CANCEL = "<Keyboard>/escape";
 
 const live = new Set<UIControlMapper>();
 let warnedNoUI = false;
@@ -178,8 +182,13 @@ export class UIControlMapper extends Component {
   @field(Boolean) gamepad = true;
   /** Profile name for `saveBindings` (empty: `player<index>`). */
   @field(String) profile = "";
-  /** Seconds to wait for a press before giving up (0: wait until a press or Escape). */
+  /** Seconds to wait for a press before giving up (0: wait until a press or a cancel control). */
   @field(Number) timeout = 10;
+  /**
+   * The controls that cancel a rebind, comma-separated (`"<Keyboard>/escape, <Gamepad>/start"`). Empty: the engine's
+   * default, Escape and the gamepad's back button (`<Gamepad>/select`, ADR 0656).
+   */
+  @field(String) cancelControls = "";
   /** Show the accessibility section below the bindings: the rows the next four fields ask for, then repeat and the stick dead zone. */
   @field(Boolean) showAccessibility = false;
   /** Vector or axis actions with an Invert Y toggle, comma-separated (`"look"`). */
@@ -228,7 +237,7 @@ export class UIControlMapper extends Component {
 
   /** The rows as last shown (empty before the first frame). */
   get rows(): readonly UIControlMapperRow[] {
-    return (this.built?.rows ?? []).map((r) => ({ action: r.action, part: r.part, label: r.label, keyboard: r.keyboard && cellView(r.keyboard), gamepad: r.gamepad && cellView(r.gamepad) }));
+    return (this.built?.rows ?? []).map((r) => ({ action: r.action, part: r.part, label: r.label, keyboard: r.keyboard && cellView(r.keyboard), gamepad: r.gamepad && cellView(r.gamepad), reset: r.reset }));
   }
 
   /** The accessibility rows as last shown (empty unless `showAccessibility`). */
@@ -478,11 +487,12 @@ export class UIControlMapper extends Component {
 
   // --- Input ------------------------------------------------------------------------------------
 
-  /** Every button of the screen with what clicking it does, in tree order: the cells, the accessibility rows', then Unbind, Reset and Save. */
+  /** Every button of the screen with what clicking it does, in tree order: the rows' cells and resets, the accessibility rows', then Unbind, Reset and Save. */
   private targets(built: Built): { button: UIButton; target: Target }[] {
     const out: { button: UIButton; target: Target }[] = [];
     built.rows.forEach((r, row) => {
       for (const cell of [r.keyboard, r.gamepad]) if (cell?.button) out.push({ button: cell.button, target: { kind: "cell", row, cell } });
+      if (r.reset) out.push({ button: r.reset, target: { kind: "resetAction", action: r.action } });
     });
     for (const s of built.settings) for (const op of ["toggle", "decrease", "increase"] as const) if (s[op]) out.push({ button: s[op], target: { kind: "setting", row: s, op } });
     for (const [button, kind] of [
@@ -523,6 +533,18 @@ export class UIControlMapper extends Component {
         this.lastConflicts = [];
         this.setStatus(() => this.text.resetDone);
         return;
+      case "resetAction": {
+        const action = target.action;
+        try {
+          input.resetBindings(action);
+        } catch (err) {
+          this.setError(err); // an action no set has (a name in `actions` with no such action)
+          return;
+        }
+        this.lastConflicts = [];
+        this.setStatus(() => fill(this.text.resetActionDone, { action: this.labelOf(action) }));
+        return;
+      }
       case "save": {
         const n = ++this.saving;
         input.saveBindings(this.profile || undefined).then(
@@ -549,9 +571,11 @@ export class UIControlMapper extends Component {
     if ((!c.part && !c.adds) || !player) return;
     const action = built.rows[row].action;
     const timeout = this.timeout > 0 ? this.timeout : undefined;
+    const listed = commaList(this.cancelControls);
+    const cancel = listed.length ? listed : DEFAULT_REBIND_CANCEL;
     try {
       const options = c.part ? { device: c.device, part: c.part, context: c.context ?? undefined } : { device: c.device, add: true };
-      input.rebind(action, { ...options, cancel: CANCEL, timeout }).catch(() => {});
+      input.rebind(action, { ...options, cancel, timeout }).catch(() => {});
     } catch (err) {
       this.setError(err);
       return;
@@ -559,8 +583,10 @@ export class UIControlMapper extends Component {
     this.waiting = { action, device: c.device, cell: c, player };
     const t = () => this.text;
     const waitingText = () => (c.chord ? (c.device === "keyboard" ? t().waitingChordKey : t().waitingChordButton) : c.device === "keyboard" ? t().waitingKey : t().waitingButton);
-    const cancel = controlLabel(control(CANCEL)!, "keyboard");
-    this.setStatus(() => fill(waitingText(), { cancel }));
+    // The cancel control of the cell's devices names itself (Esc for a key, the back button for a pad), else the first.
+    const own = cancel.find((path) => (control(path) ? controlGroup(control(path)!) === c.device : false)) ?? cancel[0];
+    const cancelLabel = own ? chordLabel(input, c.device, [own], "") : "";
+    this.setStatus(() => fill(waitingText(), { cancel: cancelLabel }));
   }
 
   /** The binding cell Unbind acts on: the focused one, else the one last focused (null when that's gone). */
@@ -642,6 +668,7 @@ export class UIControlMapper extends Component {
     view._flush();
     const at = (id: string | null) => (id ? (view.query(`#${id}`)?.as(UIButton) ?? null) : null);
     for (const c of cellsOf(built.rows)) c.button = at(c.id);
+    for (const r of built.rows) r.reset = at(r.resetId);
     for (const s of built.settings) {
       s.toggle = at(s.ids.toggle);
       s.decrease = at(s.ids.decrease);

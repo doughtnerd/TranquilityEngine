@@ -245,6 +245,44 @@ export function clearBindings(profile: PlayerProfile): void {
   profile.version++;
 }
 
+/**
+ * @internal Drop the binding changes of one action: overrides of its mappings, mappings added for it (later additions
+ * move down, with their overrides) and its removals. `isAction` says whether a mapping's action name is it;
+ * `ownCount` is a context's own mapping count (null when the context isn't known: its additions just go). True when
+ * anything changed.
+ */
+export function clearActionBindings(profile: PlayerProfile, isAction: (name: string) => boolean, ownCount: (ctx: string) => number | null): boolean {
+  let changed = false;
+  for (const key of Object.keys(profile.overrides)) {
+    const k = parseKey(key);
+    if (k && isAction(k.action)) {
+      delete profile.overrides[key];
+      changed = true;
+    }
+  }
+  for (const [ctx, list] of Object.entries(profile.additions)) {
+    const own = ownCount(ctx);
+    for (let k = list.length - 1; k >= 0; k--) {
+      if (!isAction(list[k].action)) continue;
+      changed = true;
+      if (own !== null) removeMapping(profile, ctx, { index: own + k, addition: k, action: list[k].action });
+      else {
+        list.splice(k, 1);
+        if (!list.length) delete profile.additions[ctx];
+      }
+    }
+  }
+  for (const [ctx, list] of Object.entries(profile.removals)) {
+    const kept = list.filter((r) => !isAction(r.action));
+    if (kept.length === list.length) continue;
+    changed = true;
+    if (kept.length) profile.removals[ctx] = kept;
+    else delete profile.removals[ctx];
+  }
+  if (changed) profile.version++;
+  return changed;
+}
+
 /** @internal What `saveBindings` writes: format 2, copied. */
 export function profileData(profile: PlayerProfile): InputProfileData {
   return {

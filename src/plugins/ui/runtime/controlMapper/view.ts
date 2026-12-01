@@ -25,7 +25,9 @@ interface ViewButton {
 export interface ViewModel {
   title: string;
   headers: { action: string; keyboard: string | null; gamepad: string | null };
-  rows: { key: string; label: string; keyboard: ViewCell | null; gamepad: ViewCell | null }[];
+  rows: { key: string; label: string; keyboard: ViewCell | null; gamepad: ViewCell | null; reset: string | null }[];
+  /** The rows' reset buttons' words. */
+  resetAction: string;
   accessibility: string | null;
   settings: { key: string; label: string; value: string; enabled: boolean; toggle: ViewButton | null; decrease: ViewButton | null; increase: ViewButton | null }[];
   decrease: string;
@@ -91,7 +93,8 @@ export function viewModel(s: ViewState, look: ViewLook): ViewModel {
   return {
     title: look.title,
     headers: { action: t.action, keyboard: s.keyboard ? t.keyboard : null, gamepad: s.gamepad ? t.gamepad : null },
-    rows: s.rows.map((r, i) => ({ key: `${s.rowsGeneration}-${i}`, label: r.label, keyboard: cell(r.keyboard), gamepad: cell(r.gamepad) })),
+    rows: s.rows.map((r, i) => ({ key: `${s.rowsGeneration}-${i}`, label: r.label, keyboard: cell(r.keyboard), gamepad: cell(r.gamepad), reset: r.resetId })),
+    resetAction: t.resetAction,
     accessibility: s.settings.length > 0 ? t.accessibility : null,
     settings: s.settings.map((r, i) => ({ key: `${s.settingsGeneration}-${i}`, label: r.label, value: r.value, enabled: r.enabled, toggle: side(r.ids.toggle, true), decrease: side(r.ids.decrease, r.enabled), increase: side(r.ids.increase, r.enabled) })),
     decrease: t.decrease,

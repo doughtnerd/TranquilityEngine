@@ -9,7 +9,9 @@
 // A file's import settings sidecar (`<file>.meta.json`, ADR 0040) moves, copies and deletes with
 // it (projects.ts), and references to its slices (`<file>#<slice>`) are updated like the file's.
 import { signal } from "@preact/signals";
-import { isSidecarPath, sidecarAsset } from "../engine/scene/importSettings";
+import { isSidecarPath, sidecarAsset, type ImportSettings } from "../engine/scene/importSettings";
+import { readImportSettings, writeImportSettings } from "./assetImport";
+import { flipbookPathRenames, flipbookRenames, withoutRenameMarks } from "./flipbookRenames";
 import { fileName, folderOf, pathIn } from "./projectPath";
 import { assetDocumentsMoved, holdAssetDocuments } from "./assetDocuments";
 import { rewriteReferences } from "./assetReferences";
@@ -197,8 +199,8 @@ function updateReferences(project: EditorProject, moves: readonly (readonly [str
 
 /**
  * Point references to renamed slices of `image` (ADR 0040) at their new names: each pair is an
- * old and a new slice name. Like a file move: scenes, prefabs and project.json are rewritten and
- * the open scene changes as one undo step. Returns the files updated.
+ * old and a new slice name (or flipbook sub-asset name, `Flip/<name>`, ADR 0656). Like a file move: scenes, prefabs,
+ * project.json and asset files are rewritten, and each open scene tab changes as one undo step. Returns the files updated.
  */
 export async function renameSliceReferences(project: EditorProject, image: string, renames: readonly (readonly [string, string])[]): Promise<string[]> {
   const moves = renames.filter(([a, b]) => a !== b).map(([a, b]) => [`${image}#${a}`, `${image}#${b}`] as const);
@@ -206,6 +208,20 @@ export async function renameSliceReferences(project: EditorProject, image: strin
   const { updated: cleaned } = await updateReferences(project, moves);
   docVersion.value++;
   return cleaned;
+}
+
+/**
+ * Write an edited draft of `image`'s import settings (the Import Settings card's Apply, the Sprite Editor's) and point
+ * references at what it renamed: slices by `sliceRenames` (old and new names) and flipbooks the draft renamed
+ * (`image#Flip/<name>`, ADR 0656), as one rewrite of the project's files and open scene tabs. Returns the settings as
+ * written (the draft without its rename marks, to keep editing) and the files whose references were updated.
+ */
+export async function applyImportSettings(project: EditorProject, image: string, draft: ImportSettings, sliceRenames: readonly (readonly [string, string])[] = []): Promise<{ written: ImportSettings; updated: string[] }> {
+  const renamed = flipbookPathRenames(flipbookRenames(readImportSettings(project, image).settings.flipbooks, draft.flipbooks));
+  const written: ImportSettings = { ...draft, flipbooks: withoutRenameMarks(draft.flipbooks) as ImportSettings["flipbooks"] };
+  await writeImportSettings(project, image, written);
+  const updated = await renameSliceReferences(project, image, [...sliceRenames, ...renamed]);
+  return { written, updated };
 }
 
 /** Rename a file or folder (a selection entry) to `name` in the same folder. */
