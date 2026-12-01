@@ -283,7 +283,7 @@ and contact foam follow it; shoaling never does.
 - **2D water.** This record is for 3D `WaterSurface` only.
 - **Water through the shader graph** (the owner asked for it next, 2026-12-01): the water's KSL functions
   (waves, shoaling, wake, shore, foam) become shader-graph nodes, a default "Ocean" graph draws `WaterSurface`, and
-  users can fork it. Buoyancy must keep sampling the surface's own waves. Its own record, written once 0657 is built.
+  users can fork it. Buoyancy must keep sampling the surface's own waves. Proposed as 0658.
 
 ## References
 
