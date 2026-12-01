@@ -46,6 +46,35 @@ describe("Camera fields on the Babylon backend (ADR 0371, T24)", () => {
     }
   });
 
+  it("keeps a perspective near plane in front of the eye and the far plane past it, the same every frame", () => {
+    const c = GameObject.create("clip").addBehavior(Camera, { projection: "perspective", near: 0, far: 100 });
+    renderer.sync(World.require());
+    const cam = babylonCamera("clip");
+    for (let i = 0; i < 3; i++) {
+      renderer.sync(World.require());
+      cam.getProjectionMatrix(true); // Babylon's own maths used to swap a non-positive near for 0.1 here
+      expect(cam.minZ).toBeCloseTo(0.01);
+      renderer.sync(World.require());
+      expect(cam.minZ).toBeCloseTo(0.01); // not back to 0 before the next draw
+    }
+    c.near = -1;
+    c.far = 0;
+    renderer.sync(World.require());
+    expect(cam.minZ).toBeCloseTo(0.01);
+    expect(cam.maxZ).toBeGreaterThan(cam.minZ); // 0 would be Babylon's infinite far plane; below near draws nothing
+    c.near = Number.NaN;
+    c.far = Number.NaN;
+    renderer.sync(World.require());
+    expect(Number.isFinite(cam.minZ) && Number.isFinite(cam.maxZ) && cam.maxZ > cam.minZ).toBe(true);
+    // An orthographic camera may clip behind its eye.
+    c.projection = "orthographic";
+    c.near = -5;
+    c.far = 50;
+    renderer.sync(World.require());
+    expect(cam.minZ).toBe(-5);
+    expect(cam.maxZ).toBe(50);
+  });
+
   it("follows an orthographic camera's size each frame", () => {
     const c = GameObject.create("ortho").addBehavior(Camera, { projection: "orthographic", orthographicSize: 5 });
     renderer.sync(World.require());

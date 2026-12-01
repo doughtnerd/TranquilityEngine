@@ -59,6 +59,23 @@ function setOrthoSize(camera: TargetCamera, size: number, aspect: number): void 
   camera.orthoBottom = -size;
 }
 
+/** The nearest a perspective camera's near plane goes, and the least gap between its planes (Unity's limits). */
+const MIN_NEAR = 0.01;
+const MIN_DEPTH = 0.01;
+
+/**
+ * The clip planes a camera draws with. A perspective near plane at or behind the eye has no projection: Babylon
+ * swapped a non-positive one for 0.1 inside its projection maths, so the camera's `minZ` flipped between the two
+ * every frame and readers of the scene depth's planes (`sceneDepth`, soft particles, decals) saw 0. A far plane at
+ * or before the near one drew nothing. Both clamp as Unity's do; an orthographic near plane may sit behind the eye.
+ */
+function setClipPlanes(camera: TargetCamera, c: Camera): void {
+  let near = Number.isFinite(c.near) ? c.near : 0.1;
+  if (c.projection === "perspective") near = Math.max(MIN_NEAR, near);
+  camera.minZ = near;
+  camera.maxZ = Math.max(Number.isFinite(c.far) ? c.far : 1000, near + MIN_DEPTH);
+}
+
 function color4(c: Rgb): Color4 {
   return new Color4(c[0], c[1], c[2], 1);
 }
@@ -193,8 +210,7 @@ export class BabylonCameras {
       camera.fov = (c.fieldOfView * Math.PI) / 180; // vertical, like the engine's
       camera.fovMode = BabylonCamera.FOVMODE_VERTICAL_FIXED;
     }
-    camera.minZ = c.near;
-    camera.maxZ = c.far;
+    setClipPlanes(camera, c);
     const e = c.node.entity;
     Matrix.FromArrayToRef(world.worldMatrix(e) as unknown as ArrayLike<number> as number[], e * 16, tmpMatrix);
     tmpMatrix.decompose(tmpScale, tmpQuat, tmpPos);
