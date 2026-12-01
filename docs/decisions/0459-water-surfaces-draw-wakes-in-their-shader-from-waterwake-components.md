@@ -1,10 +1,10 @@
 # 0459. Water surfaces draw wakes in their own shader, from WaterWake components on moving nodes
 
-- **Status:** Proposed (two ways of drawing wakes are built, switchable, for the owner to compare; one stays)
+- **Status:** Proposed (the owner chose field mode on 2026-12-01; trail mode goes and this record is amended to field mode when 0657 is built, then accepted)
 - **Date:** 2026-11-28
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0072, 0075, 0222, 0225, 0250
+- **Related:** 0072, 0075, 0222, 0225, 0250, 0657
 
 ## Context
 
@@ -40,7 +40,7 @@ The owner asked for two versions to compare: the per-pixel trail first proposed 
 
 **Pirates.** Ships (and the menu backdrop's) get a `WaterWake` in `seaMarks.ts`, which sets `strength` 0 while the ship is hidden in someone else's fog or sunk. **Bow spray** (sample art, both modes): two particle emitters per ship just aft of the stem (`effects/bowspray.particles.json`: soft puffs thrown out, up and a little aft, under gravity, left behind in world space). Their `emissionScale` follows the ship's measured speed (none below 2 m/s, full at full sail) and is 0 while the ship is hidden or sunk. A height field can't throw water off its surface, so spray has to be particles. **V** switches the sea between trail and field (kept across scenes). The ribbons, `seaMarkShapes.ts`, `textures/wake.png` and its generator are removed.
 
-**After the comparison** the owner picks one; the other's code and `wakeMode` value go, and this record is amended to the chosen design before it is accepted.
+**After the comparison** the owner picks one; the other's code and `wakeMode` value go, and this record is amended to the chosen design before it is accepted. **Outcome (2026-12-01):** field mode stays; 0657 builds on it (colliders press into the field, shore depth, spray) and replaces `wakeMode` with `interaction`.
 
 ## Alternatives considered
 

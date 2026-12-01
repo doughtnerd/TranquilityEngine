@@ -441,7 +441,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0456](decisions/0456-the-audio-runtime-has-one-decibel-law-and-one-meter-reader.md) | The audio runtime has one decibel law (−60 dB is silence) and one meter reader | Accepted |
 | [0457](decisions/0457-the-codec-owns-how-field-types-travel-and-one-catalogue-owns-the-net-messages.md) | The codec owns how field types travel, and one catalogue owns the net messages a handshake lists | Accepted |
 | [0458](decisions/0458-one-mapping-shape-module-names-each-composites-parts-and-their-control-paths.md) | One mapping-shape module names each composite's parts and their control paths | Accepted |
-| [0459](decisions/0459-water-surfaces-draw-wakes-in-their-shader-from-waterwake-components.md) | Water surfaces draw wakes in their own shader from WaterWake components on moving nodes; two modes (per-pixel trail, CPU height field) built for comparison | Proposed |
+| [0459](decisions/0459-water-surfaces-draw-wakes-in-their-shader-from-waterwake-components.md) | Water surfaces draw wakes in their own shader from WaterWake components on moving nodes; two modes (per-pixel trail, CPU height field) built for comparison; field mode chosen (0657) | Proposed |
 | [0460](decisions/0460-one-classifier-names-what-an-animation-clip-reference-is.md) | One classifier names what an animation clip reference is | Accepted |
 | [0461](decisions/0461-one-colour-codec-hex-text-and-the-srgb-transfer-function.md) | One colour codec: hex text and the sRGB transfer function | Accepted |
 | [0462](decisions/0462-one-rule-picks-the-audio-listener.md) | One rule picks the audio listener | Accepted |
@@ -618,6 +618,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0654](decisions/0654-a-test-scene-keeps-an-empty-set-of-its-own-occlusion-curves-and-profiler-plots-stay-small-on-long-captures.md) | A test scene keeps an empty set of its own occlusion curves, and Profiler plots stay small on long captures | Accepted |
 | [0655](decisions/0655-open-pose-ranges-run-to-the-clip-end-graph-ints-stay-in-one-word-and-caster-edges-are-worked-out-once.md) | Open pose ranges run to the clip's end, graph ints stay in one word, caster edges worked out once | Accepted |
 | [0656](decisions/0656-rebind-cancels-with-escape-or-the-gamepad-back-button-and-resets-one-action.md) | Rebinding cancels with Escape or the gamepad's back button, players reset one action, and drafts follow flipbook renames | Accepted |
+| [0657](decisions/0657-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md) | Water reacts to what is in it: moving colliders press into the wake field, a baked depth map shoals waves into surf and shore foam, splashes and wall/hull impact spray are particles, cost follows a `water` graphics tier | Proposed |
 
 ## Working with decisions
 
