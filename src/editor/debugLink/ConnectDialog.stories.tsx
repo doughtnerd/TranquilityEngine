@@ -26,7 +26,7 @@ const FAILURES: Record<string, ConnectFailure> = {
 };
 
 interface Args {
-  onConnect: (target: ConnectTarget) => Promise<void>;
+  onConnect: (target: ConnectTarget, signal: AbortSignal) => Promise<void>;
   discovery?: DiscoveryModel;
   failure?: ConnectFailure | null;
 }
@@ -128,7 +128,7 @@ export const Discovered: Story = {
     expect(within(list).getByRole("option", { name: /android/ })).toHaveAttribute("aria-selected", "true");
     expect(c.getByLabelText("Code")).toHaveFocus();
     await userEvent.type(c.getByLabelText("Code"), "3F9QK7KD2X{Enter}");
-    expect(args.onConnect).toHaveBeenCalledWith({ code: "3F9QK7KD2X", address: "ws://192.168.1.31:7790/myco-debug" });
+    expect(args.onConnect).toHaveBeenCalledWith({ code: "3F9QK7KD2X", address: "ws://192.168.1.31:7790/myco-debug" }, expect.any(AbortSignal));
   },
 };
 
@@ -156,7 +156,7 @@ export const TypingAnAddressReplacesThePickedBuild: Story = {
     await userEvent.type(c.getByLabelText("Or an address"), "9");
     expect(c.getByRole("option", { name: /desktop/ })).toHaveAttribute("aria-selected", "false");
     await userEvent.type(c.getByLabelText("Code"), "3F9QK7KD2X{Enter}");
-    expect(args.onConnect).toHaveBeenCalledWith({ code: "3F9QK7KD2X" });
+    expect(args.onConnect).toHaveBeenCalledWith({ code: "3F9QK7KD2X" }, expect.any(AbortSignal));
   },
 };
 
@@ -185,7 +185,7 @@ export const EnterConnectsAndClosesOnSuccess: Story = {
     const c = within(canvasElement);
     await opened(canvasElement);
     await userEvent.type(c.getByLabelText("Code"), "3f9qk-7kd2x{Enter}");
-    expect(args.onConnect).toHaveBeenCalledWith({ code: "3f9qk-7kd2x" });
+    expect(args.onConnect).toHaveBeenCalledWith({ code: "3f9qk-7kd2x" }, expect.any(AbortSignal));
     await within(canvasElement).findByText("closed");
     expect(c.queryByRole("dialog")).toBeNull();
   },
@@ -196,7 +196,7 @@ export const TypedAddress: Story = {
     const c = within(canvasElement);
     await opened(canvasElement);
     await userEvent.type(c.getByLabelText("Or an address"), "192.168.1.20:7790{Enter}");
-    expect(args.onConnect).toHaveBeenCalledWith({ address: "192.168.1.20:7790" });
+    expect(args.onConnect).toHaveBeenCalledWith({ address: "192.168.1.20:7790" }, expect.any(AbortSignal));
   },
 };
 
