@@ -37,14 +37,19 @@ export function visiblePanels(layout: Layout): PanelId[] {
   return layout.docks.filter((d) => !d.collapsed).flatMap((d) => d.groups.map((g) => typeOf(layout, g.active)));
 }
 
+/** Load panel `type`'s view now (resolves at once for a type nothing registers, or one loaded already). */
+export function preloadPanel(type: PanelId): Promise<void> {
+  return lazyFor(type)?.preload() ?? Promise.resolve();
+}
+
 /** Load the panels `layout` shows now, and every other panel but on-demand ones once the editor is idle. */
 export function preloadPanels(layout: Layout): Promise<void> {
-  const now = Promise.all(visiblePanels(layout).map((p) => lazyFor(p)?.preload())).then(() => {});
+  const now = Promise.all(visiblePanels(layout).map(preloadPanel)).then(() => {});
   void now.then(() =>
     whenIdle(() => {
       // On-demand panels (the Sky panel) load only when opened, not when idle.
       const catalog = registeredPanels();
-      for (const type of catalog.keys()) if (!isOnDemand(catalog, type)) void lazyFor(type)?.preload();
+      for (const type of catalog.keys()) if (!isOnDemand(catalog, type)) void preloadPanel(type);
     }),
   );
   return now;

@@ -1,9 +1,17 @@
 // Booting the editor's plugins (ADR 0134) keeps the saved layout's plugin panels, even though plugin
 // modules load the layout store before they are activated.
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+// The editor's module graph, loaded once while the file is collected (outside any test's time): each test then imports
+// it afresh (`vi.resetModules`), which evaluates the modules again but no longer transforms them.
+import "../corePanels";
+import "./editorBoot";
+import "../../plugins/catalogue";
 
 const KEY = "myco.editor.layout";
 
+beforeEach(() => {
+  vi.resetModules();
+});
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.resetModules();

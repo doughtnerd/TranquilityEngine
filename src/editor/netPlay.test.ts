@@ -366,6 +366,16 @@ describe("multiplayer play mode", () => {
     // The loopback transports read `performance.now()`: fake it from the start, so every link time is on the test's clock.
     vi.useFakeTimers({ toFake: ["performance"] });
     onTestFinished(() => void vi.useRealTimers());
+    // And their jitter and loss draw from `Math.random`: a seeded stream makes every run lose the same messages, so the
+    // windows below can be short (a few hundred frames) instead of long enough for chance alone to keep them safe.
+    let seed = 0x5eed;
+    vi.spyOn(Math, "random").mockImplementation(() => {
+      seed = (seed + 0x6d2b79f5) >>> 0; // mulberry32
+      let t = Math.imul(seed ^ (seed >>> 15), seed | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    });
+    onTestFinished(() => void vi.restoreAllMocks());
     const play = await startPlay({
       editor,
       scene: openScene.value!,
@@ -408,12 +418,12 @@ describe("multiplayer play mode", () => {
         const after = snapshots();
         return { sent: after.sent - before.sent, gap: after.sent - before.sent - (after.received - before.received) };
       };
-      // 20 s is 2400 snapshots over the two links at 5% loss: about 120 lost (sd 11). A window's edges hold the snapshots in
-      // flight (90 ms is at most 6 steps per link, 12 in all), which can hide or add that many to the gap. So the gap must
-      // exceed 12: P(at most 24 of 2400 lost) < 1e-18, so a false failure can't happen. And it must stay under 15% of what
-      // was sent (360 lost, 21 sd out), while all-lost would be 2400 and so would fail.
-      const lossy = missing(20);
-      expect(lossy.sent).toBeGreaterThan(2000);
+      // 5 s is 600 snapshots over the two links at 5% loss: about 30 lost. A window's edges hold the snapshots in flight
+      // (90 ms is at most 6 steps per link, 12 in all), which can hide or add that many to the gap. So the gap must exceed
+      // 12 (loss shows), and stay under 15% of what was sent (90), while all-lost would be 600 and so would fail. The loss
+      // is seeded (above), so the outcome is the same every run.
+      const lossy = missing(5);
+      expect(lossy.sent).toBeGreaterThan(500);
       expect(lossy.gap).toBeGreaterThan(12);
       expect(lossy.gap).toBeLessThan(lossy.sent * 0.15);
 
@@ -421,7 +431,7 @@ describe("multiplayer play mode", () => {
       // once the lossy ones have landed the window's edges match and every snapshot sent arrives.
       play.setConditions({ latencyMs: 70, jitterMs: 0, lossPercent: 0 });
       run(1);
-      expect(missing(5).gap).toBe(0);
+      expect(missing(2).gap).toBe(0);
 
       play.setConditions({ latencyMs: 200, jitterMs: 0, lossPercent: 0 });
       run(4);

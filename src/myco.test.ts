@@ -52,20 +52,37 @@ function reach(): { files: Set<string>; packages: Map<string, string[]> } {
   return { files: seen, packages };
 }
 
+/** The folders of `files`, for the compiler host's `directoryExists`. */
+const folders = new Set<string>();
+for (const f of files.keys()) for (let i = f.lastIndexOf("/"); i > 0; i = f.lastIndexOf("/", i - 1)) folders.add(f.slice(0, i));
+/** Whether `f` is under the declarations' root, which is all in memory (never looked for on disk). */
+const inRoot = (f: string) => f === ROOT || f.startsWith(`${ROOT}/`);
+/**
+ * The declarations and TypeScript's libs, parsed once for every program of this file, as an editor's language service
+ * shares them between its programs: each program parses about 4 MB otherwise.
+ */
+const parsed = new Map<string, ts.SourceFile>();
+
 /** A program over the declarations, rooted at `roots`; `extra` adds files (a script that imports them). */
 function declarationProgram(roots: string[], extra: ReadonlyMap<string, string> = new Map()): ts.Program {
   const options: ts.CompilerOptions = { noEmit: true, target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler, types: [], skipLibCheck: true, strict: true };
   const host = ts.createCompilerHost(options);
-  const fileExists = (f: string) => files.has(f) || extra.has(f) || ts.sys.fileExists(f);
-  const readFile = (f: string) => files.get(f) ?? extra.get(f) ?? ts.sys.readFile(f);
+  const fileExists = (f: string) => files.has(f) || extra.has(f) || (!inRoot(f) && ts.sys.fileExists(f));
+  const readFile = (f: string) => files.get(f) ?? extra.get(f) ?? (inRoot(f) ? undefined : ts.sys.readFile(f));
   Object.assign(host, {
     fileExists,
     readFile,
-    directoryExists: (d: string) => [...files.keys()].some((f) => f.startsWith(`${d}/`)) || ts.sys.directoryExists(d),
+    directoryExists: (d: string) => folders.has(d) || (!inRoot(d) && ts.sys.directoryExists(d)),
     getCurrentDirectory: () => ROOT,
     getSourceFile: (f: string, version: ts.ScriptTarget) => {
+      if (extra.has(f)) return ts.createSourceFile(f, extra.get(f)!, version);
+      const cached = parsed.get(f);
+      if (cached && cached.languageVersion === version) return cached;
       const text = readFile(f);
-      return text === undefined ? undefined : ts.createSourceFile(f, text, version);
+      if (text === undefined) return undefined;
+      const file = ts.createSourceFile(f, text, version);
+      parsed.set(f, file);
+      return file;
     },
   });
   return ts.createProgram({ rootNames: roots, options, host });
@@ -91,7 +108,9 @@ describe("the public myco module", () => {
     const list = exportList();
     expect(list.split("\n").length).toBeGreaterThan(500);
     await expect(`${list}\n`).toMatchFileSnapshot("./myco.exports.txt");
-  });
+    // A program over every declaration the module reaches, each export resolved: 2-3 s of checking on an idle machine. That
+    // work is the check, so the budget is sized for it on a loaded one (as for the script below).
+  }, 30_000);
 
   it("reaches no Babylon.js, three.js, Rapier or Howler type through its declarations (ADR 0010)", () => {
     const { files: reached, packages } = reach();
@@ -118,5 +137,5 @@ describe("the public myco module", () => {
     const program = declarationProgram([`${ROOT}/myco.d.ts`, script], new Map([[script, source]]));
     const errors = program.getSemanticDiagnostics(program.getSourceFile(script)).map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"));
     expect(errors).toEqual([]);
-  });
+  }, 30_000);
 });

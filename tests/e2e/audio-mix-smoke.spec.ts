@@ -192,20 +192,21 @@ test("M5-0 smoke: a presence duck starts on its stamped frame", async ({ page })
     const core = (globalThis as unknown as G).__myco.Audio.debug().core;
     return Number(core.rebuilds ?? 0) + Number(core.recoveries ?? 0);
   });
-  const rebuiltBefore = await rebuilds();
+  let rebuiltBefore = await rebuilds();
   const before = await page.evaluate(() => (globalThis as unknown as G).__myco.Audio.bus("Music").duckGain);
   expect(before, "nothing on SFX yet: Music not ducked").toBe(1);
   // 1. A quiet voice on SFX, `at` 1 s ahead of the heard clock: its start frame, and so the stamp of its presence. The core's
   //    frame already runs about 0.15 s ahead of the heard clock here (its output latency), and a stamped record reaches the
   //    core with the next engine frame's batch: at 0.3 s ahead, a loaded page that stalled 0.15–0.3 s (seen between two reads
   //    and before the batch went out) delivered the presence late, or left no read before the stamp. 1 s leaves room for that.
-  const { stamp, rate } = await page.evaluate(() => {
+  const play = () => page.evaluate(() => {
     const g = globalThis as unknown as G;
     const at = g.__myco.Audio.time + 1;
     const rate = g.__myco.Audio.debug().sampleRate;
     g.__dp1 = g.__myco.Audio.playOneShot("audio/melody-loop.wav", { volume: 0.0001, bus: "SFX", at });
     return { stamp: Math.round(at * rate), rate };
   });
+  let { stamp, rate } = await play();
   /** Reads Music's duck with the STATUS frame it came in, every 10 ms, until a block at or past `until` (or, with `stopAtOne`, a duck of 1). */
   const sample = (until: number, stopAtOne: boolean) =>
     page.evaluate(
@@ -233,8 +234,23 @@ test("M5-0 smoke: a presence duck starts on its stamped frame", async ({ page })
   const RELEASE = 0.4;
   const QUANTUM = 128;
   const onset = (r: Read, from: number, goal: number, tau: number) => r.frame - tau * rate * Math.log((from - goal) / (r.duck - goal));
-  const reads = await sample(stamp + Math.round(0.5 * rate), false); // 0.5 s: ten attack constants, well inside the 4 s clip
-  expect(await rebuilds(), "the core was not rebuilt while the duck was read (its frames would restart at 0)").toBe(rebuiltBefore);
+  let reads = await sample(stamp + Math.round(0.5 * rate), false); // 0.5 s: ten attack constants, well inside the 4 s clip
+  // A rebuild while the duck was read (the host's stall recovery, which a loaded machine can set off) restarted the core's
+  // frames at 0: those reads span two cores and date nothing, so the voice stops, the duck releases, and it plays again on
+  // the new core. What the reads must show is unchanged; a page that rebuilds on every try still fails.
+  for (let tries = 1; (await rebuilds()) !== rebuiltBefore; tries++) {
+    expect(tries, "a read of the duck with no rebuild during it, in three tries").toBeLessThan(3);
+    const stoppedAt = await page.evaluate(() => {
+      const g = globalThis as unknown as G;
+      g.__dp1!.stop();
+      return Number(g.__myco.Audio.debug().core.currentFrame);
+    });
+    await sample(stoppedAt + Math.round((RELEASE * Math.log((1 - AMOUNT) / SETTLE) + 4) * rate), true);
+    expect(await page.evaluate(() => (globalThis as unknown as G).__myco.Audio.bus("Music").duckGain), "released before the next try").toBe(1);
+    rebuiltBefore = await rebuilds();
+    ({ stamp, rate } = await play());
+    reads = await sample(stamp + Math.round(0.5 * rate), false);
+  }
   const q0 = Math.floor(stamp / QUANTUM) * QUANTUM;
   for (const r of reads) if (r.frame <= q0) expect(r.duck, `STATUS frame ${r.frame}, before the stamp's quantum ${q0}`).toBe(1);
   expect(reads.some((r) => r.frame <= q0), "a block before the stamp was read").toBe(true);
@@ -323,10 +339,13 @@ test("M5a smoke: a capture starts, stops, is saved and is non-empty", async ({ p
     });
     expect(now.state).toBe("recording");
     startFrame = now.frame;
-    // Three seconds of the core's rendered frames (the poll only paces the reads).
-    await page.waitForFunction(([from, span]) => (globalThis as unknown as Api).__mixFrame().frame - (from as number) >= (span as number), [startFrame, 3 * rate] as const, { timeout: 60_000 });
+    // Three seconds of the core's rendered frames in the take itself (the poll only paces the reads). The take's own span,
+    // not the core's newest STATUS frame: the take writes the STATUS blocks it is handed, which on a loaded page trail the
+    // newest one (a run that stopped at 3.2 s of STATUS frames held a take of 2.4 s).
+    const takeSeconds = (span: number) => page.waitForFunction((s) => (globalThis as unknown as Api).__myco.Audio.capture.seconds >= s, span, { timeout: 60_000 });
+    await takeSeconds(3);
     await page.evaluate(() => (globalThis as unknown as Api).__myco.Audio.capture.mark("smoke marker"));
-    await page.waitForFunction(([from, span]) => (globalThis as unknown as Api).__mixFrame().frame - (from as number) >= (span as number), [startFrame, 3.2 * rate] as const, { timeout: 60_000 });
+    await takeSeconds(3.2);
     const c = await page.evaluate(() => {
       const cap = (globalThis as unknown as Api).__myco.Audio.capture;
       return { state: cap.state, seconds: cap.seconds, bytes: cap.bytes };
