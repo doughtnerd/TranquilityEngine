@@ -152,7 +152,7 @@ if (result.conflicts.length) showWarning(result.conflicts); // checked against e
 await player.saveBindings();                 // settings storage, input.player0.json
 player.prompt("jump");                       // { label: "A" | "Cross" | "Space", icons: ["xbox/buttonSouth"], … } for the device last used
 player.accessibility = { holdToToggle: ["aim"], invertY: ["look"], sensitivity: { look: 1.5 }, deadzone: 0.2,
-  repeat: { delay: 0.4, interval: 0.1, actions: ["menuDown", "menuUp"] } }; // held buttons perform again, as key repeat
+  repeat: { delay: 0.4, interval: 0.1, actions: ["menuDown", "menuUp"] } }; // held buttons perform again, as key repeat (enabled: false switches it off, keeping the timing)
 player.rumble(0.3, 0.8, 200);
 ```
 
@@ -248,7 +248,7 @@ mapper.text.save = "Speichern";                     // every word it shows is in
 | Invert Y | each action in `invertYActions` | On/Off |
 | Sensitivity | each action in `sensitivityActions` | − value + (0.1 to 5, steps of 0.1) |
 | Press to toggle (hold-to-toggle) | each action in `holdToToggleActions` | On/Off |
-| Repeat held buttons | always | On/Off. When on, it repeats the actions in `repeatActions`, or every button action if that's empty. |
+| Repeat held buttons | always | On/Off. When on, it repeats the actions in `repeatActions`, or every button action if that's empty. Off keeps the delay and interval (`repeat.enabled: false`), and Save writes them. |
 | Repeat delay, repeat interval | always | − value + (seconds). They work only while repeat is on. |
 | Stick dead zone | always | − value + (0 to 90%) |
 

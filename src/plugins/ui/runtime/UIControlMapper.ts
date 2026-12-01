@@ -52,7 +52,7 @@ import { uiInteractions } from "../../../engine/ui/interactions";
 import { canvasAbove } from "../../../engine/ui/navigation";
 import { UIView } from "./UIView";
 import { actsOn, boundLabel, cellsOf, chordLabel, firstCell, focusedCell, holdsCell, syncedRows, type CellState, type RowState, type UIControlMapperDevice } from "./controlMapper/rows";
-import { DEFAULT_REPEAT, changedSettings, settingsNav, showSettings, syncedSettings, type SettingOp, type SettingState, type UIControlMapperSettingKind } from "./controlMapper/settings";
+import { changedSettings, settingsNav, showSettings, syncedSettings, type SettingOp, type SettingState, type UIControlMapperSettingKind } from "./controlMapper/settings";
 import { defaultText, fill, titleCase, type UIControlMapperText } from "./controlMapper/text";
 import { viewModel } from "./controlMapper/view";
 
@@ -219,8 +219,6 @@ export class UIControlMapper extends Component {
   private focusGiven = false;
   /** The rebind waited for, and the player node it was started for (it ends with that node). */
   private waiting: { action: string; device: UIControlMapperDevice; cell: CellState; player: GameObject } | null = null;
-  /** Repeat's delay and interval while it's off, for when it's turned back on. */
-  private repeatMemory = { ...DEFAULT_REPEAT };
   /** The status line, worked out from `text` and `actionLabels` when shown, so it follows a change of language. */
   private statusLine: StatusLine = { text: () => "", warning: false, noPlayer: false };
   private lastConflicts: readonly string[] = [];
@@ -475,7 +473,7 @@ export class UIControlMapper extends Component {
       built.settingsGeneration++;
       built.settings = settings.fresh();
     }
-    if (input?.player) showSettings(built.settings, input.accessibility, this.text, (a) => this.labelOf(a), this.repeatMemory);
+    if (input?.player) showSettings(built.settings, input.accessibility, this.text, (a) => this.labelOf(a));
   }
 
   // --- Input ------------------------------------------------------------------------------------
@@ -588,9 +586,7 @@ export class UIControlMapper extends Component {
   /** Toggle or step a setting, writing the player's accessibility (Save writes it with the bindings). */
   private changeSetting(built: Built, input: PlayerInput, row: SettingState, op: SettingOp): void {
     if (!row.enabled) return;
-    const { next, repeatMemory } = changedSettings(input.accessibility, row, op, this.repeatMemory, this.repeatActions);
-    this.repeatMemory = { ...repeatMemory };
-    input.accessibility = next;
+    input.accessibility = changedSettings(input.accessibility, row, op, this.repeatActions);
     // Shown now, not next frame: the value text follows what was just written.
     this.syncSettings(built, input);
   }

@@ -30,13 +30,16 @@ export interface SettingState {
 export type SettingOp = "toggle" | "decrease" | "increase";
 
 /** Repeat's delay and interval. */
-export interface RepeatTiming {
+interface RepeatTiming {
   readonly delay: number;
   readonly interval: number;
 }
 
 /** Repeat's timing until the player sets their own. */
-export const DEFAULT_REPEAT: RepeatTiming = { delay: 0.4, interval: 0.1 };
+const DEFAULT_REPEAT: RepeatTiming = { delay: 0.4, interval: 0.1 };
+
+/** Whether the player's repeat is on: set, and not switched off (`enabled: false` keeps its timing, ADR 0656). */
+const repeatOn = (a: InputAccessibility): boolean => !!a.repeat && a.repeat.enabled !== false;
 
 /** Stepper ranges: step, least and most. */
 const STEPPERS: Record<"sensitivity" | "repeatDelay" | "repeatInterval" | "deadzone", { step: number; min: number; max: number }> = {
@@ -83,7 +86,7 @@ export function syncedSettings(f: SettingFields | null): { readonly signature: s
 }
 
 /** Write each row's label, value and whether it's enabled from the player's settings. */
-export function showSettings(rows: readonly SettingState[], a: InputAccessibility, t: UIControlMapperText, labelOf: (action: string) => string, repeatMemory: RepeatTiming): void {
+export function showSettings(rows: readonly SettingState[], a: InputAccessibility, t: UIControlMapperText, labelOf: (action: string) => string): void {
   const num = (v: number) => String(Math.round(v * 100) / 100);
   for (const r of rows) {
     const action = r.action ? labelOf(r.action) : "";
@@ -97,7 +100,7 @@ export function showSettings(rows: readonly SettingState[], a: InputAccessibilit
       }
       case "repeat":
         r.label = t.repeat;
-        r.value = a.repeat ? t.on : t.off;
+        r.value = repeatOn(a) ? t.on : t.off;
         break;
       case "sensitivity":
         r.label = fill(t.sensitivity, { action });
@@ -107,8 +110,8 @@ export function showSettings(rows: readonly SettingState[], a: InputAccessibilit
       case "repeatInterval": {
         const key = r.setting === "repeatDelay" ? "delay" : "interval";
         r.label = r.setting === "repeatDelay" ? t.repeatDelay : t.repeatInterval;
-        r.value = fill(t.seconds, { value: num(a.repeat?.[key] ?? repeatMemory[key]) });
-        r.enabled = !!a.repeat;
+        r.value = fill(t.seconds, { value: num(a.repeat?.[key] ?? DEFAULT_REPEAT[key]) });
+        r.enabled = repeatOn(a);
         break;
       }
       case "deadzone":
@@ -121,10 +124,10 @@ export function showSettings(rows: readonly SettingState[], a: InputAccessibilit
 
 /**
  * The player's settings after a click on a row's button: a toggle flips, a stepper steps within its range. Turning
- * repeat off remembers its timing (`repeatMemory`) for when it's turned back on, listing `repeatActions` (empty: every
- * button action).
+ * repeat off keeps its timing in the settings (`enabled: false`, so Save writes it, ADR 0656); turning it on lists
+ * `repeatActions` (empty: every button action).
  */
-export function changedSettings(cur: InputAccessibility, row: Pick<SettingState, "setting" | "action">, op: SettingOp, repeatMemory: RepeatTiming, repeatActions: string): { next: InputAccessibility; repeatMemory: RepeatTiming } {
+export function changedSettings(cur: InputAccessibility, row: Pick<SettingState, "setting" | "action">, op: SettingOp, repeatActions: string): InputAccessibility {
   const next: InputAccessibility = {
     ...cur,
     ...(cur.invertY && { invertY: [...cur.invertY] }),
@@ -140,7 +143,6 @@ export function changedSettings(cur: InputAccessibility, row: Pick<SettingState,
     if (op === "increase") return value >= max ? value : round(Math.max(min, Math.min(max, value + step)));
     return value <= min ? value : round(Math.min(max, Math.max(min, value - step)));
   };
-  let memory = repeatMemory;
   switch (row.setting) {
     case "invertY":
     case "holdToToggle": {
@@ -149,12 +151,10 @@ export function changedSettings(cur: InputAccessibility, row: Pick<SettingState,
       break;
     }
     case "repeat":
-      if (next.repeat) {
-        memory = { delay: next.repeat.delay, interval: next.repeat.interval };
-        delete next.repeat;
-      } else {
+      if (repeatOn(next)) next.repeat!.enabled = false;
+      else {
         const actions = commaList(repeatActions);
-        next.repeat = { ...memory, ...(actions.length && { actions }) };
+        next.repeat = { delay: next.repeat?.delay ?? DEFAULT_REPEAT.delay, interval: next.repeat?.interval ?? DEFAULT_REPEAT.interval, ...(actions.length && { actions }) };
       }
       break;
     case "sensitivity":
@@ -170,7 +170,7 @@ export function changedSettings(cur: InputAccessibility, row: Pick<SettingState,
       next.deadzone = stepped("deadzone", next.deadzone ?? DEFAULT_STICK_DEADZONE);
       break;
   }
-  return { next, repeatMemory: memory };
+  return next;
 }
 
 /** A button's explicit focus neighbours, by element id. */

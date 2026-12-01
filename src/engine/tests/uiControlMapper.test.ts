@@ -609,10 +609,12 @@ describe("UIControlMapper (ADR 0337)", () => {
       p.click(setting(m, "Repeat delay").decrease!);
       step(2);
       expect(setting(m, "Repeat delay").value).toBe("0.35 s");
-      // Off and on again keeps the times.
+      // Off and on again keeps the times: off keeps them in the settings, switched off (ADR 0656).
       p.click(setting(m, "Repeat held buttons").toggle!);
       step(2);
-      expect(InputPlayers.get(0)!.accessibility.repeat).toBeUndefined();
+      expect(InputPlayers.get(0)!.accessibility.repeat).toEqual({ delay: 0.35, interval: 0.1, enabled: false });
+      expect(setting(m, "Repeat held buttons").value).toBe("Off");
+      expect(setting(m, "Repeat delay")).toMatchObject({ value: "0.35 s", enabled: false });
       p.click(setting(m, "Repeat held buttons").toggle!);
       step(2);
       expect(InputPlayers.get(0)!.accessibility.repeat).toEqual({ delay: 0.35, interval: 0.1 });
@@ -666,6 +668,29 @@ describe("UIControlMapper (ADR 0337)", () => {
       step();
       expect(setting(m, "Stick dead zone").value).toBe("10%");
       expect(InputPlayers.get(0)!.accessibility).toMatchObject({ holdToToggle: ["jump"], repeat: { delay: 0.4, interval: 0.15, actions: ["jump"] }, deadzone: 0.1 });
+    });
+
+    it("keeps repeat's timing through Save while repeat is off (ADR 0656)", async () => {
+      const m = await mapper(options);
+      const p = pointers[0];
+      p.click(setting(m, "Repeat held buttons").toggle!);
+      step(2);
+      p.click(setting(m, "Repeat delay").increase!);
+      step(2);
+      p.click(setting(m, "Repeat held buttons").toggle!); // off
+      step(2);
+      p.click(m.saveButton!);
+      step(2);
+      await vi.waitFor(() => expect(m.status).toBe("Saved."));
+      InputPlayers.get(0)!.accessibility = {};
+      expect(await InputPlayers.get(0)!.loadBindings()).toBe(true);
+      expect(InputPlayers.get(0)!.accessibility.repeat).toEqual({ delay: 0.45, interval: 0.1, enabled: false }); // in the file
+      step();
+      expect(setting(m, "Repeat held buttons").value).toBe("Off");
+      expect(setting(m, "Repeat delay").value).toBe("0.45 s");
+      p.click(setting(m, "Repeat held buttons").toggle!); // on again, with the saved timing
+      step(2);
+      expect(InputPlayers.get(0)!.accessibility.repeat).toEqual({ delay: 0.45, interval: 0.1 });
     });
 
     it("shows its own words", async () => {

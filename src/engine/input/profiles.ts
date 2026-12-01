@@ -30,9 +30,10 @@ export interface InputAccessibility {
    * `ActionEvent`, as a key repeat does, so menus step through items while a direction is held.
    * `actions` limits it to those button actions (bare or `"set.Id:action"` names); without it,
    * every button action repeats. `delay` must be at least 0 and `interval` above 0. At most one
-   * repeat per frame.
+   * repeat per frame. `enabled: false` turns repeat off while keeping its timing and actions (a
+   * settings screen's switch, saved with the profile, ADR 0656); absent or true, it's on.
    */
-  repeat?: { delay: number; interval: number; actions?: string[] };
+  repeat?: { delay: number; interval: number; actions?: string[]; enabled?: boolean };
 }
 
 /** A mapping the player took out of a context: its index among the context's own mappings, and the action it was for. */
@@ -319,10 +320,11 @@ export function checkAccessibility(value: Readonly<Record<string, unknown>>): { 
   if (dz !== undefined && !(typeof dz === "number" && dz >= 0)) drop("deadzone", `deadzone (${String(dz)}) must be a number of at least 0.`);
   const rep = value.repeat;
   if (rep !== undefined) {
-    if (!isRecord(rep)) drop("repeat", "repeat must be { delay, interval, actions? }.");
+    if (!isRecord(rep)) drop("repeat", "repeat must be { delay, interval, actions?, enabled? }.");
     else if (!(typeof rep.delay === "number" && rep.delay >= 0)) drop("repeat", `repeat.delay (${String(rep.delay)}) must be a number of at least 0 seconds.`);
     else if (!(typeof rep.interval === "number" && rep.interval > 0)) drop("repeat", `repeat.interval (${String(rep.interval)}) must be a number of seconds above 0.`);
     else if (rep.actions !== undefined && !isNames(rep.actions)) drop("repeat", "repeat.actions must be a list of action names.");
+    else if (rep.enabled !== undefined && typeof rep.enabled !== "boolean") drop("repeat", "repeat.enabled must be true or false.");
     else settings.repeat = { ...rep };
   }
   return { settings: settings as InputAccessibility, problems };

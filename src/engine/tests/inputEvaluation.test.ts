@@ -160,6 +160,17 @@ describe("repeat rate (accessibility, ADR 0337)", () => {
     step(5, 0.05);
     expect(frames).toEqual([2, 4, 6]);
   });
+
+  it("doesn't repeat while switched off (enabled: false), keeping the timing; refuses an enabled that isn't a boolean (ADR 0656)", () => {
+    const frames = performedLog("jump");
+    step();
+    expect(() => (p0().accessibility = { repeat: { delay: 0.1, interval: 0.1, enabled: "no" as never } })).toThrow(/repeat\.enabled/);
+    p0().accessibility = { repeat: { delay: 0.1, interval: 0.1, enabled: false } };
+    Input.inject.keyDown("space");
+    step(5, 0.05);
+    expect(frames).toEqual([2]);
+    expect(p0().accessibility.repeat).toEqual({ delay: 0.1, interval: 0.1, enabled: false });
+  });
 });
 
 describe("custom triggers (defineTrigger)", () => {
