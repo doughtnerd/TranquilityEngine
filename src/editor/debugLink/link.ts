@@ -2,14 +2,13 @@
 // on this machine only; the LAN off by default. `startEditorDebugLink` (called once by `main.tsx`) listens and follows
 // the preferences; plugins read the connected builds through the SDK's `editorDebugLink()`.
 import { effect } from "@preact/signals";
-import { createTransport, transportCanListen } from "../../engine/net/Transport";
-import "../../engine/net/transport/websocket";
-import { listeningTransport } from "../../engine/debugLink/rendezvous/nativeHost";
+import { transportCanListen } from "../../engine/net/Transport";
 import { logMessage } from "../messages";
 import { persisted } from "../preferences";
-import { DEFAULT_DEBUG_LINK_PREFERENCES, cleanPreferences, type DebugLinkPreferences } from "./debugLinkLogic";
+import { DEFAULT_DEBUG_LINK_PREFERENCES, type DebugLinkPreferences } from "./debugLinkLogic";
 import { currentProject, playing } from "../state";
 import { EditorDebugLink } from "./editorLink";
+import { followPreferences, hostListenTransport } from "./hostLink";
 
 /** The debug link preferences (per user). */
 export const debugLinkPreferences = persisted<DebugLinkPreferences>("myco.editor.debugLink", DEFAULT_DEBUG_LINK_PREFERENCES);
@@ -22,9 +21,7 @@ export function editorDebugLink(): EditorDebugLink {
   // `main.tsx` registers the native-backed transport (`tauriListener.ts`, ADR 0379) first. A plain browser page can't,
   // and Preferences say so.
   return (link ??= new EditorDebugLink({
-    // The desktop editor's listener also answers the rendezvous at `/myco-rendezvous` (ADR 0403), so pages and tools on
-    // the LAN can pair through it.
-    transport: () => (transportCanListen("websocket") ? listeningTransport(createTransport("websocket")) : null),
+    transport: hostListenTransport,
     playTransport: transportCanListen("websocket") ? "websocket" : null,
     log: logMessage,
   }));
@@ -36,7 +33,7 @@ export function editorDebugLink(): EditorDebugLink {
  */
 export function startEditorDebugLink(): () => void {
   const l = editorDebugLink();
-  const dispose = effect(() => void l.apply(cleanPreferences(debugLinkPreferences.value)));
+  const dispose = followPreferences(l, debugLinkPreferences);
   const disposePlay = effect(() => {
     const play = playing.value;
     if (!play) return;

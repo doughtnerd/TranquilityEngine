@@ -101,6 +101,17 @@ describe("renaming and moving", () => {
     expect(whyNotMoveTarget(["images/"], "images/sub")).toMatch(/inside itself/);
     expect(whyNotMoveTarget(["images/bird.png"], "images")).toMatch(/already/);
   });
+
+  it("refuses to move two items of one name into one folder (the second would replace the first)", async () => {
+    fs.files.set(joinPath(ROOT, "music/background.png"), new Uint8Array([7]));
+    await project.rereadFiles(["music/background.png"]);
+    const before = onDisk("images/background.png");
+    expect(await moveAssetsTo(["images/background.png", "music/background.png"], "prefabs")).toBe(false);
+    expect(onDisk("images/background.png")).toBe(before);
+    expect(onDisk("music/background.png")).toEqual(new Uint8Array([7]));
+    expect(onDisk("prefabs/background.png")).toBeUndefined();
+    expect(status.value?.text).toBe("Can't move: two items would be prefabs/background.png.");
+  });
 });
 
 describe("copying", () => {

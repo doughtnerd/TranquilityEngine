@@ -139,7 +139,7 @@ export function DebugLinkBuilds({ onSettings }: { onSettings(): void }) {
         onOfferRoom={() => setOffering(true)}
         playSlot={link.play.value ? <PlayBuildSlot build={link.play.value} /> : undefined}
       />
-      {connecting && <ConnectDialog onConnect={(target) => link.connect(target)} onClose={() => setConnecting(false)} />}
+      {connecting && <ConnectDialog onConnect={(target, signal) => link.connect(target, { signal })} onClose={() => setConnecting(false)} />}
       {offering && <OfferRoomDialog offer={() => link.offerRoom()} onClose={() => setOffering(false)} />}
     </>
   );

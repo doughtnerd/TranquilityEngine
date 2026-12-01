@@ -41,6 +41,8 @@ const files: Record<string, unknown> = {
   "scenes/one.scene.json": { format: "myco.scene@1", nodes: probes(1) },
   "scenes/many.scene.json": { format: "myco.scene@1", nodes: probes(12) },
   "scenes/empty.scene.json": { format: "myco.scene@1", nodes: [] },
+  // Fails at its swap: an unknown component type (ADR 0574 leaves the loaded scenes as they were).
+  "scenes/broken.scene.json": { format: "myco.scene@1", nodes: [{ id: "b", name: "B", components: [{ type: "test.lifecycle.NoSuchType", data: {} }] }] },
 };
 
 const SYSTEM = "test.worldLifecycle.counter";
@@ -207,6 +209,25 @@ describe("World lifecycle (ADR 0615)", () => {
     engine.dispose();
   });
 
+  it("whenReady rejects when the replacing load failed, even if a later additive load succeeded", async () => {
+    const engine = await engineWith({ name: "Match" });
+    const match = engine.findWorld("Match")!;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const replacing = match.load("scenes/broken.scene.json");
+    const additive = match.load("scenes/one.scene.json", { additive: true });
+    const ready = match.whenReady();
+    await expect(replacing).rejects.toThrow();
+    await additive;
+    await expect(ready).rejects.toThrow(); // the World doesn't have the scene its replacing load asked for
+    expect(match.ready).toBe(false);
+    await expect(match.whenReady()).rejects.toThrow();
+    // A replacing load that succeeds afterwards makes the World ready again.
+    await match.load("scenes/empty.scene.json");
+    await expect(match.whenReady()).resolves.toBeUndefined();
+    expect(match.ready).toBe(true);
+    engine.dispose();
+  });
+
   it("unloads: alive at once false, pending loads reject, resolves destroyed; the last World can't", async () => {
     const engine = await engineWith({ name: "Match" });
     const match = engine.findWorld("Match")!;
@@ -234,6 +255,40 @@ describe("World lifecycle (ADR 0615)", () => {
     expect(main.state).toBe("playing");
     await unloading;
     expect(engine.findWorld("Match")).toBeNull();
+    engine.dispose();
+  });
+
+  it("destroy() of the only other World while one unloads is refused: the Engine keeps a live World", async () => {
+    const engine = await engineWith({ name: "Match" });
+    const main = engine.findWorld("Main")!, match = engine.findWorld("Match")!;
+    const unloading = match.unload();
+    expect(() => main.destroy()).toThrow(/last World/);
+    expect(main.alive).toBe(true);
+    await unloading; // the unload still completes
+    expect(match.state).toBe("destroyed");
+    expect(engine.findWorld("Main")).toBe(main);
+    engine.dispose();
+  });
+
+  it("a change a listener asks for still waits for every listener when an earlier one changed a loading flag", async () => {
+    const engine = await engineWith({ name: "Match" });
+    const match = engine.findWorld("Match")!;
+    const seen: string[] = [];
+    let loaded: Promise<void> | null = null;
+    match.onChange((c) => {
+      // the first listener starts a load: its loading flag is told to the listeners at once, nested in this change
+      if (c.state === "paused" && c.previous === "playing" && !loaded) loaded = match.load("scenes/one.scene.json");
+    });
+    match.onChange((c) => {
+      seen.push(`${c.previous}>${c.state}${c.loading ? " loading" : ""}`);
+      if (c.state === "paused" && c.previous === "playing" && !c.loading) {
+        match.resume(); // asked inside a listener: applies after the listeners have returned
+        seen.push(`state now ${match.state}`);
+      }
+    });
+    match.pause();
+    expect(seen).toEqual(["paused>paused loading", "playing>paused", "state now paused", "paused>playing loading"]);
+    await loaded;
     engine.dispose();
   });
 

@@ -115,6 +115,19 @@ describe("the editor's debug link", () => {
     expect(other.state).toBe("waiting");
   });
 
+  it("refusing a build turns away its other connections still waiting, so the prompt doesn't ask again", async () => {
+    const { link, connect, pump } = await editorLink("192.168.1.32:50000");
+    const first = connect("Twice");
+    const second = connect("Twice"); // the build reconnected before its first connection was seen to close
+    const other = connect("Other game");
+    pump();
+    expect(link.pending.value.map((p) => p.name)).toEqual(["Twice", "Twice", "Other game"]);
+    link.refuse(link.pending.value[0]!.id);
+    pump();
+    expect(link.pending.value.map((p) => p.name)).toEqual(["Other game"]);
+    expect([first.state, second.state, other.state]).toEqual(["closed", "closed", "waiting"]);
+  });
+
   it("is off when listening is off, says when it can't listen, and when the port is taken", async () => {
     const off = new EditorDebugLink({ transport: () => createTransport("loopback"), autoPoll: false });
     stops.push(() => off.stop());
@@ -145,6 +158,34 @@ describe("the editor's debug link", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it("a stop while it is still starting to listen leaves it off, and the address free", async () => {
+    const prefs = { listen: true, lan: false, port: port++ };
+    const link = new EditorDebugLink({ transport: () => createTransport("loopback"), autoPoll: false });
+    stops.push(() => link.stop());
+    const listening = link.apply(prefs);
+    link.stop();
+    await listening;
+    expect(link.state.value).toEqual({ kind: "off" });
+    const next = new EditorDebugLink({ transport: () => createTransport("loopback"), autoPoll: false });
+    stops.push(() => next.stop());
+    await next.apply(prefs);
+    expect(next.state.value.kind).toBe("listening");
+  });
+
+  it("a connect is cancelled by its signal, and by the link stopping", async () => {
+    const link = new EditorDebugLink({ transport: () => createTransport("loopback"), autoPoll: false });
+    stops.push(() => link.stop());
+    const target = { address: "ws://192.168.1.20:7790/myco-debug" };
+    const kindOf = (p: Promise<void>) => p.then(() => "paired", (e: Error) => (e.cause as { kind: string }).kind);
+    const aborted = new AbortController();
+    const byDialog = kindOf(link.connect(target, { signal: aborted.signal }));
+    aborted.abort();
+    const byStop = kindOf(link.connect(target));
+    link.stop();
+    expect(await byDialog).toBe("cancelled");
+    expect(await byStop).toBe("cancelled");
   });
 
   it("listening again (a preference changed) drops the builds of the old listener", async () => {

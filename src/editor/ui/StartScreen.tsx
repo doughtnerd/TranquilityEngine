@@ -3,13 +3,13 @@ import type { ComponentChildren } from "preact";
 import { useEffect } from "preact/hooks";
 import { formatBytes } from "../../engine/core/byteSize";
 import { canOpenFolders } from "../projectFs";
-import { listSamples, type SampleInfo } from "../samples";
+import { listSamplesForScreen, type SampleInfo, type SampleListing } from "../samples";
 import { startActions } from "../startActions";
 import { StartFooter, StartHeader } from "./StartBrand";
 import { StartProjects } from "./StartProjects";
 
-/** The samples served beside the editor, once listed (null while loading). */
-const samples = signal<SampleInfo[] | null>(null);
+/** The samples served beside the editor, once listed (null while listing; why not, when listing failed). */
+const samples = signal<SampleListing>(null);
 /** The sample being opened or copied, so its buttons show it. */
 const busy = signal<string | null>(null);
 
@@ -32,7 +32,8 @@ async function run(id: string, action: () => Promise<unknown>): Promise<void> {
  */
 export function StartScreen({ chrome }: { chrome?: ComponentChildren } = {}) {
   useEffect(() => {
-    if (samples.value === null) void listSamples().then((list) => (samples.value = list));
+    // A failed listing is tried again the next time the screen shows.
+    if (samples.value === null || !Array.isArray(samples.value)) void listSamplesForScreen().then((list) => (samples.value = list));
   }, []);
   const desktop = canOpenFolders(); // the desktop editor, or a browser that can open folders (ADR 0038)
   const list = samples.value;
@@ -46,6 +47,10 @@ export function StartScreen({ chrome }: { chrome?: ComponentChildren } = {}) {
           <h2>Samples</h2>
           {list === null ? (
             <p class="start-note">Looking for samples…</p>
+          ) : !Array.isArray(list) ? (
+            <p class="start-note" role="alert">
+              Couldn't list the samples: {list.failed}
+            </p>
           ) : list.length === 0 ? (
             <p class="start-note">No samples ship with this editor.</p>
           ) : (

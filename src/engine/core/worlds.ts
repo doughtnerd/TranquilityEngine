@@ -153,7 +153,7 @@ export interface WorldHandle {
   readonly ready: boolean;
   /** The next replacing load will hold: `WorldConfig.start: "held"`, or a `hold` load still preparing. */
   readonly holdPending: boolean;
-  /** How far the current load has come (ADR 0616), or null while nothing is loading. */
+  /** How far the current load has come (ADR 0616): the newest replacing load's while one is in flight, else the newest additive load's; null while nothing is loading. */
   readonly loadProgress: LoadProgress | null;
   /** @deprecated Use `state === "paused"`. */
   readonly paused: boolean;
@@ -166,7 +166,10 @@ export interface WorldHandle {
   load(path: string, options?: WorldLoadOptions): Promise<void>;
   /** @deprecated Use `load(path, options)`. */
   loadScene(path: string, options?: { additive?: boolean }): Promise<void>;
-  /** Resolves when no load is pending and the latest is ready; at once if nothing is loading; rejects if it failed. */
+  /**
+   * Resolves when no load is pending and the latest is ready; at once if nothing is loading. Rejects if the latest load
+   * failed, or the newest replacing load did (even when a later additive load succeeded).
+   */
   whenReady(): Promise<void>;
   /**
    * Release a held World (ADR 0615): `activating` runs its deferred `start()` calls hidden, a few milliseconds a frame,

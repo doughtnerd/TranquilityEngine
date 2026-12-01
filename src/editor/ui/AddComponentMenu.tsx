@@ -12,6 +12,7 @@ import { currentProject, status, type OpenScene } from "../state";
 import { ownerDocumentOf, viewportOf } from "../windows/dom";
 import { EmptyState } from "../widgets/EmptyState";
 import { componentShortName } from "../componentNames";
+import { matchesSearch, searchWords } from "../searchText";
 
 /**
  * The Inspector's Add Component button (ADR 0022): a menu of every component type in submenus
@@ -111,9 +112,9 @@ function Menu(props: MenuProps & { anchor: HTMLElement; close: () => void }) {
   const recent: Row[] = recentComponents.value.flatMap((id) => catalog.filter((t) => t.id === id));
   const rootEntries: Entry[] = [...recent.map((item): Entry => ({ kind: "item", item })), ...tree.map((n): Entry => ({ kind: "cat", node: n }))];
 
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query); // case and accents fold away (ADR 0620)
   const searching = words.length > 0;
-  const matches = catalog.filter((t) => words.every((w) => t.name.toLowerCase().includes(w) || t.id.toLowerCase().includes(w)));
+  const matches = catalog.filter((t) => matchesSearch(words, t.name, t.id));
   const enabled = matches.filter((i) => i.reason === null);
   const current = enabled[Math.min(active, enabled.length - 1)];
 

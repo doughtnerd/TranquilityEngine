@@ -12,7 +12,7 @@ import { currentProject, status } from "../../editor/state";
 import { ROOT, useCoreAssetKinds } from "../../editor/testing";
 import type { StudioAudioRuntime } from "../runtime/studioAudioHost";
 import { recentForMount } from "./startQuery";
-import { deleteStudioAssets, moveStudioAssets, removeStudioReferences, renameStudioAsset } from "./studioAssetOps";
+import { deleteStudioAssets, moveStudioAssets, moveStudioAssetsTo, removeStudioReferences, renameStudioAsset } from "./studioAssetOps";
 import { confirmRequest } from "../../editor/confirm";
 import { askBeforeDeletingAssets } from "../../editor/preferences";
 import { studioProjects } from "./studioProject";
@@ -171,6 +171,20 @@ describe("Studio moves and renames", () => {
       { from: "music/town.mp3", to: "audio/town.mp3" },
     ]);
     expect(status.value?.text).toMatch(/Couldn't move a\.thing\.json/);
+  });
+
+  it("refuses to move two items of one name into one folder (the second would replace the first), editor or not", async () => {
+    fs.files.set(at("sfx/town.mp3"), new Uint8Array([7]));
+    await project.rereadFiles(["sfx/town.mp3"]);
+    for (const editorOpen of [false, true]) {
+      if (editorOpen) await acquireLock(fs, ROOT, "editor", 7);
+      expect(await moveStudioAssetsTo(["music/town.mp3", "sfx/town.mp3"], "audio")).toEqual([]);
+      expect(onDisk("music/town.mp3")).toEqual(new Uint8Array([1, 2, 3]));
+      expect(onDisk("sfx/town.mp3")).toEqual(new Uint8Array([7]));
+      expect(onDisk("audio/town.mp3")).toBeUndefined();
+      expect(onDisk(".myco/locks/pending-moves.json")).toBeUndefined();
+      expect(status.value?.text).toBe("Can't move: two items would be audio/town.mp3.");
+    }
   });
 
   it("refuses a move onto an existing file, leaving nothing for the editor", async () => {

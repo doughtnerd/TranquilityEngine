@@ -82,6 +82,8 @@ export function installShortcuts(target: Window = window): () => void {
       return;
     }
     if (action.startsWith("tool:")) {
+      // Not behind a dialog: R on its checkbox or button would change the Scene view's tool.
+      if ((e.target as Element | null)?.closest?.(".dialog") || dialogOpenAnywhere()) return;
       pickTool(action.slice(5) as Tool);
       return;
     }

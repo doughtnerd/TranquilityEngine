@@ -2,6 +2,7 @@
 // confirm button), an optional list and checkbox.
 import { useEffect, useRef, useState } from "preact/hooks";
 import { confirmRequest } from "../confirm";
+import { confirmsDialog } from "../widgets/dialogKeys";
 import { KitDialog } from "../widgets/KitDialog";
 
 /** The confirm dialog: shows `confirmInEditor`'s question (`confirm.ts`). */
@@ -20,6 +21,12 @@ export function ConfirmDialog() {
       role="alertdialog"
       title={p.title}
       onClose={() => close(false)}
+      onKeyDown={(e) => {
+        // Enter from the checkbox confirms, as in the other form dialogs; on a button it presses that button.
+        if (!confirmsDialog(e)) return;
+        e.preventDefault();
+        close(true);
+      }}
       buttons={
         <>
           <button onClick={() => close(false)}>{p.cancelLabel ?? "Cancel"}</button>

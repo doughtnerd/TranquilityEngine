@@ -277,29 +277,47 @@ export class EditorDebugLink {
   /**
    * Connects to a listening build (ADR 0403): by the code it shows, or a typed address. Resolves once it paired (it
    * joins `builds` at once: the tool chose to connect, so there is no prompt); rejects with the reason
-   * (`connectFlow.ts`). C7: the flow is U1's.
+   * (`connectFlow.ts`). C7: the flow is U1's. Aborting `options.signal` (the dialog closed) cancels it, and so does
+   * the link closing its connectors (`stop`, `apply`): a build can't pair after either.
    */
-  async connect(target: ConnectTarget): Promise<void> {
-    const connector = this.ensureConnector();
-    const interfaces = await this.machineInterfaces();
-    const page = this.options.rooms?.page === undefined ? currentPage() : this.options.rooms.page;
-    const link = this;
-    return connectToBuild(target, {
-      connector,
-      interfaces: () => interfaces,
-      pageHost: page?.hostname ?? null,
-      waitFor: (done, timeoutMs) => this.waitFor(done, timeoutMs),
-      rooms: {
-        get connector() {
-          return link.ensureRoomJoin().connector;
+  async connect(target: ConnectTarget, options: { readonly signal?: AbortSignal } = {}): Promise<void> {
+    const controller = new AbortController();
+    const forward = () => controller.abort();
+    if (options.signal?.aborted) controller.abort();
+    else options.signal?.addEventListener("abort", forward);
+    this.connects.add(controller);
+    try {
+      const connector = this.ensureConnector();
+      const interfaces = await this.machineInterfaces();
+      const page = this.options.rooms?.page === undefined ? currentPage() : this.options.rooms.page;
+      const link = this;
+      return await connectToBuild(
+        target,
+        {
+          connector,
+          interfaces: () => interfaces,
+          pageHost: page?.hostname ?? null,
+          waitFor: (done, timeoutMs) => this.waitFor(done, timeoutMs),
+          rooms: {
+            get connector() {
+              return link.ensureRoomJoin().connector;
+            },
+            kind: this.ownKind(),
+            hosted: this.prefs?.rendezvous || null,
+            webrtc: hasWebRtc(this.webrtcOptions()),
+            refusal: (address) => this.roomJoin?.transport.refusal(address) ?? null,
+          },
         },
-        kind: this.ownKind(),
-        hosted: this.prefs?.rendezvous || null,
-        webrtc: hasWebRtc(this.webrtcOptions()),
-        refusal: (address) => this.roomJoin?.transport.refusal(address) ?? null,
-      },
-    });
+        controller.signal,
+      );
+    } finally {
+      this.connects.delete(controller);
+      options.signal?.removeEventListener("abort", forward);
+    }
   }
+
+  /** The connects in flight, cancelled when the link closes its connectors. */
+  private readonly connects = new Set<AbortController>();
 
   /**
    * Serves the play Engine as a build on this link while the editor plays (ADR 0403, U3), so a tool can pair with
@@ -418,13 +436,18 @@ export class EditorDebugLink {
     });
   }
 
-  /** Turns a pending build away; its reconnection attempts are refused for the rest of the session. */
+  /**
+   * Turns a pending build away, with its other connections still waiting (a build that reconnected before its first
+   * connection was seen to close); its reconnection attempts are refused for the rest of the session.
+   */
   refuse(id: number): void {
     const b = this.pendingSignal.peek().find((p) => p.id === id);
     if (!b) return;
-    this.refused.add(refusalKey(b));
-    this.pendingSignal.value = this.pendingSignal.peek().filter((p) => p.id !== id);
-    b.peer.close("The editor refused the connection.");
+    const key = refusalKey(b);
+    this.refused.add(key);
+    const turned = this.pendingSignal.peek().filter((p) => refusalKey(p) === key);
+    this.pendingSignal.value = this.pendingSignal.peek().filter((p) => refusalKey(p) !== key);
+    for (const p of turned) p.peer.close("The editor refused the connection.");
   }
 
   /** Makes build `id` the one the debuggers read (null: none). */
@@ -447,6 +470,9 @@ export class EditorDebugLink {
   }
 
   private closeListening(): void {
+    // A listen still starting (`apply`) is now stale: it closes its listener when it finishes, instead of installing it.
+    this.generation++;
+    for (const c of [...this.connects]) c.abort();
     if (this.timer !== null) clearInterval(this.timer);
     this.timer = null;
     this.listener?.close();
@@ -518,4 +544,4 @@ function offBuild(): PlayBuild {
   };
 }
 
-const refusalKey =(b: Pick<BuildEntry, "remote" | "name">) => `${remoteHost(b.remote)}\n${b.name}`;
+const refusalKey = (b: Pick<BuildEntry, "remote" | "name">) => `${remoteHost(b.remote)}\n${b.name}`;

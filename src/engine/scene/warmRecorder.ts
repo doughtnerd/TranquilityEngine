@@ -1,13 +1,15 @@
 /**
  * ADR 0616 §3: one World's recording of what its warm-up missed, kept while editor play mode's variant report runs.
  * The report hands each missed item over (`miss`) and calls `frame` after each frame; items go under the scene the
- * World last loaded, with that load's phase times. The editor takes the records when play stops
+ * World last loaded. Each load is timed on its own and its phase times go under its own scene (an additive load's
+ * under the additive scene); a load that failed or was cancelled leaves no times, since partial times would skew the
+ * next load's weights. The editor takes the records when play stops
  * (`takeWarmRecords` in the editor API) and merges them into the scenes' warm files (`warmRecording.ts`).
  * `render.recordWarmUp: false` in project settings turns it off.
  */
 import type { LoadPhase } from "../core/loadProgress";
 import type { World } from "../core/World";
-import { _observeWorldLifecycle } from "../core/worldLifecycle";
+import { _observeWorldLifecycle, type LoadTicket } from "../core/worldLifecycle";
 import { normalizeAssetPath } from "./assetPath";
 import { SceneInstance } from "./SceneLoader";
 import { warmMeshKey, type WarmMiss, type WarmPhases, type WarmRecord } from "./warmRecording";
@@ -30,8 +32,8 @@ export interface SceneWarmRecord {
 /** @internal One World's recording (ADR 0616 §3). */
 export class WarmRecorder {
   private readonly scenes = new Map<string, SceneItems>();
-  /** The load being timed: its phase now, since when, and the phases it has finished. */
-  private load: { phase: LoadPhase; since: number; times: WarmPhases } | null = null;
+  /** Each load being timed: its phase now, since when, and the phases it has finished. */
+  private readonly timing = new Map<LoadTicket, { phase: LoadPhase; since: number; times: WarmPhases }>();
 
   constructor(private readonly world: World) {}
 
@@ -49,29 +51,31 @@ export class WarmRecorder {
   }
 
   /**
-   * After a frame, and when the World's loading flag changes: follow the load's phases (`loadProgress`). Times are as
-   * fine as the calls; a load that ends closes its phase and its times become the scene's.
+   * After a frame, and when the World's loading flag changes: follow each load's phases (its `progress`). Times are as
+   * fine as the calls. A load that ended ready closes its phase and its times become its scene's; one that failed or
+   * was cancelled is dropped.
    */
   frame(now = performance.now()): void {
-    const life = this.world._lifecycle;
-    if (!life.loading) {
-      if (!this.load) return;
-      const { phase, since, times } = this.load;
-      times[phase] = (times[phase] ?? 0) + Math.max(0, now - since);
-      this.load = null;
-      const scene = this.scene();
-      if (scene) this.itemsOf(scene).phases = roundPhases(times);
-      return;
+    const loads = this.world._lifecycle.loads;
+    for (const [ticket, timed] of this.timing) {
+      if (loads.includes(ticket)) continue;
+      this.timing.delete(ticket);
+      if (ticket.error) continue; // failed or cancelled: partial times say nothing about the scene's next load
+      timed.times[timed.phase] = (timed.times[timed.phase] ?? 0) + Math.max(0, now - timed.since);
+      this.itemsOf(normalizeAssetPath(ticket.path)).phases = roundPhases(timed.times);
     }
-    const phase = life.loadProgress?.phase ?? "assets";
-    if (!this.load) {
-      this.load = { phase, since: now, times: {} };
-      return;
+    for (const ticket of loads) {
+      const phase = ticket.progress?.phase ?? "assets";
+      const timed = this.timing.get(ticket);
+      if (!timed) {
+        this.timing.set(ticket, { phase, since: now, times: {} });
+        continue;
+      }
+      if (phase === timed.phase) continue;
+      timed.times[timed.phase] = (timed.times[timed.phase] ?? 0) + Math.max(0, now - timed.since);
+      timed.phase = phase;
+      timed.since = now;
     }
-    if (phase === this.load.phase) return;
-    this.load.times[this.load.phase] = (this.load.times[this.load.phase] ?? 0) + Math.max(0, now - this.load.since);
-    this.load.phase = phase;
-    this.load.since = now;
   }
 
   /** What was recorded, per scene, and forget it. */

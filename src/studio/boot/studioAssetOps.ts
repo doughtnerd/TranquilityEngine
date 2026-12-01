@@ -17,7 +17,7 @@ import { fileName } from "../../editor/projectPath";
 import { assetDocumentsDeleted, assetDocumentsMoved } from "../../editor/assetDocuments";
 import { deleteAssets, filesIn, whyNotDeletable } from "../../editor/assetDelete";
 import { entryPath, folderEntry, isFolderEntry } from "../../editor/assetEntry";
-import { moveAssets, whyNotMovable, whyNotValidName } from "../../editor/assetOps";
+import { moveAssets, whyMovesClash, whyNotMovable, whyNotValidName } from "../../editor/assetOps";
 import { assetUsers, movedPath, removeReferences } from "../../editor/assetReferences";
 import { confirmInEditor } from "../../editor/confirm";
 import { askBeforeDeletingAssets } from "../../editor/preferences";
@@ -54,6 +54,8 @@ async function editorHolds(project: EditorProject): Promise<boolean> {
 /** The editor holds the project: leave it the moves, move the files, rewrite only the Studio's own files. */
 async function moveLeavingEditor(project: EditorProject, moves: readonly AssetMove[], verb: string): Promise<boolean> {
   const fail = (text: string) => ((status.value = { kind: "info", text }), false);
+  const clash = whyMovesClash(moves); // `moveAssets` makes this check itself
+  if (clash) return fail(`Can't move: ${clash}.`);
   const refused = whyNotMovable(project, moves.map(([from]) => (project.folders.includes(from) ? folderEntry(from) : from)));
   if (refused) return fail(`Can't move: ${refused}.`);
   for (const [from, to] of moves) {

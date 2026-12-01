@@ -10,8 +10,11 @@ import { buildLabel, chosenAddress, createDiscovery, type DiscoveredBuild, type 
 import "./debugLink.css";
 
 export interface ConnectDialogProps {
-  /** Starts a connect; the promise settles when it paired or failed (`EditorDebugLink.connect`). */
-  onConnect(target: ConnectTarget): Promise<void>;
+  /**
+   * Starts a connect; the promise settles when it paired or failed (`EditorDebugLink.connect`). `signal` aborts when the
+   * dialog closes first (Cancel, Escape, the backdrop), so a build doesn't pair after the person gave up.
+   */
+  onConnect(target: ConnectTarget, signal: AbortSignal): Promise<void>;
   /** Closes the dialog. */
   onClose(): void;
   /** The network discovery the dialog lists builds from; default: browse the LAN (native tools only; none in a page). */
@@ -43,6 +46,8 @@ export function ConnectDialog({ onConnect, onClose, discovery: given, failure: i
   const [active, setActive] = useState(0);
   const codeField = useRef<HTMLInputElement>(null);
   const alive = useRef(true);
+  /** The connect in flight, aborted when the dialog goes away. */
+  const attempt = useRef<AbortController | null>(null);
   const discovery = useMemo(() => given ?? createDiscovery(), [given]);
   useEffect(() => {
     discovery.start();
@@ -51,7 +56,10 @@ export function ConnectDialog({ onConnect, onClose, discovery: given, failure: i
   useEffect(() => {
     alive.current = true;
     codeField.current?.focus();
-    return () => void (alive.current = false);
+    return () => {
+      alive.current = false;
+      attempt.current?.abort();
+    };
   }, []);
   // A picked build's address goes with the code (the code gives its token); a code alone completes its own address.
   const target: ConnectTarget | null = code.trim() ? (chosen ? { code, address: chosen.address } : { code }) : address.trim() ? { address: address.trim() } : null;
@@ -59,11 +67,18 @@ export function ConnectDialog({ onConnect, onClose, discovery: given, failure: i
     if (busy || !target) return;
     setBusy(true);
     setFailure(null);
-    onConnect(target).then(
+    const controller = new AbortController();
+    attempt.current = controller;
+    const settled = () => {
+      if (attempt.current === controller) attempt.current = null;
+    };
+    onConnect(target, controller.signal).then(
       () => {
+        settled();
         if (alive.current) onClose();
       },
       (err: unknown) => {
+        settled();
         if (!alive.current) return;
         setBusy(false);
         setFailure(failureOf(err));

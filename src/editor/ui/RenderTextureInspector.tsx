@@ -5,6 +5,7 @@ import { readRenderTexture, writeRenderTexture } from "../renderTextureAssets";
 import { currentProject, docVersion, status } from "../state";
 import "./assetInspector.css";
 import { EmptyState } from "../widgets/EmptyState";
+import { takeValue } from "../widgets/controlledInput";
 
 const clampSize = (v: number) => Math.min(4096, Math.max(1, Math.round(v)));
 
@@ -37,7 +38,7 @@ export function RenderTextureInspector(props: { path: string }) {
         disabled={readOnly}
         value={settings[key]}
         onChange={(e) => {
-          const v = Number((e.currentTarget as HTMLInputElement).value);
+          const v = Number(takeValue(e, String(settings[key])));
           if (Number.isFinite(v)) void set({ [key]: clampSize(v) });
         }}
       />

@@ -2,13 +2,11 @@
 // commands crate) and connects out by code (everywhere), with the editor's link class (`EditorDebugLink`), accept
 // prompt, builds menu and Connect dialog. The Profiler (U5), Take (U5) and Mixer (U8) screens read the build chosen
 // here and talk to it through its `DebugLinkPeer` (the `audio` topic).
-import { computed, effect, signal, type ReadonlySignal } from "@preact/signals";
+import { computed, signal, type ReadonlySignal } from "@preact/signals";
 import { isTauri } from "../../engine/platform/FileSystem";
-import { createTransport, transportCanListen } from "../../engine/net/Transport";
-import "../../engine/net/transport/websocket";
-import { listeningTransport } from "../../engine/debugLink/rendezvous/nativeHost";
-import { DEFAULT_DEBUG_LINK_PREFERENCES, cleanPreferences, type DebugLinkPreferences } from "../../editor/debugLink/debugLinkLogic";
+import { DEFAULT_DEBUG_LINK_PREFERENCES, type DebugLinkPreferences } from "../../editor/debugLink/debugLinkLogic";
 import { EditorDebugLink, type ConnectedBuild } from "../../editor/debugLink/editorLink";
+import { followPreferences, hostListenTransport } from "../../editor/debugLink/hostLink";
 import { persisted } from "../../editor/preferences";
 
 const linkSignal = signal<EditorDebugLink | null>(null);
@@ -35,13 +33,9 @@ export function startStudioDebugLink(): () => void {
     .catch((err) => console.warn("[studio] the native debug-link listener didn't register:", err))
     .then(() => {
       if (stopped) return;
-      const link = new EditorDebugLink({
-        name: "Audio Studio",
-        // The desktop Studio's listener also answers the rendezvous at `/myco-rendezvous` (ADR 0403).
-        transport: () => (transportCanListen("websocket") ? listeningTransport(createTransport("websocket")) : null),
-      });
+      const link = new EditorDebugLink({ name: "Audio Studio", transport: hostListenTransport });
       linkSignal.value = link;
-      dispose = effect(() => void link.apply(cleanPreferences(studioDebugLinkPreferences.value)));
+      dispose = followPreferences(link, studioDebugLinkPreferences);
     });
   return () => {
     stopped = true;

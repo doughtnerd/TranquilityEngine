@@ -6,7 +6,8 @@ import { buildDesktopApp, probeHostToolchain } from "../hostToolchain";
 import { assessToolchain, foundTools, type ToolchainProbe } from "../../export/toolchain";
 import { joinPath } from "../projectPaths";
 import { projectFileSystem } from "../projectFs";
-import { currentProject, openScene, status } from "../state";
+import { currentProject, status } from "../state";
+import { unsavedFiles } from "../dialogs";
 import "./export.css";
 
 
@@ -66,7 +67,9 @@ export function ExportDialog() {
     if (!busy) exportOpen.value = false;
   };
   const canWrite = !!fs?.canWrite;
-  const dirty = !!openScene.value?.stack.dirty;
+  // Every unsaved scene tab and Code panel buffer: the build reads the files on disk.
+  const unsaved = unsavedFiles();
+  const unsavedNote = unsaved.length > 0 && <p class="export-note">Unsaved changes to {unsaved.join(", ")} aren't in the build. Save first to include them.</p>;
   const rendezvousUrl = debugLink ? debugRendezvous : "";
   const rendezvousBad = rendezvousUrl.trim() !== "" && !isRendezvousUrl(rendezvousUrl);
   /** The build's options, for the web build and the desktop package alike. */
@@ -194,7 +197,7 @@ export function ExportDialog() {
           <>
             <p>A folder you can put on any web host. Browsers don't run it from disk: run node serve.mjs in it to play locally.</p>
             {!canWrite && fs && <p class="export-note">Exporting writes files, which this browser editor can't do. Use the desktop editor, or the command line: npm run export -- &lt;projectDir&gt;</p>}
-            {dirty && <p class="export-note">Unsaved changes to {openScene.value!.path} aren't in the build. Save first to include them.</p>}
+            {unsavedNote}
           </>
         ) : toolchain === null ? (
           <>
@@ -207,7 +210,7 @@ export function ExportDialog() {
           <>
             <p class="export-toolchain">Builds the app with this computer's toolchain, into installers in the folder you choose. The first build compiles Tauri, which takes several minutes.</p>
             <ul class="export-tools">{foundTools(toolchain!).map((line) => <li key={line}>{line}</li>)}</ul>
-            {dirty && <p class="export-note">Unsaved changes to {openScene.value!.path} aren't in the build. Save first to include them.</p>}
+            {unsavedNote}
           </>
         ) : (
           <>
@@ -248,7 +251,7 @@ export function ExportDialog() {
             Close
           </button>
           {target === "web" && (
-            <button class="primary" disabled={!canWrite || busy} onClick={() => void run()}>
+            <button class="primary" disabled={!canWrite || busy || rendezvousBad} onClick={() => void run()}>
               {busy ? "Exporting…" : "Choose Folder and Export…"}
             </button>
           )}

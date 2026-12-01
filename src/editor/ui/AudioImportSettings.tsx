@@ -2,6 +2,7 @@
 // loaded the first time a clip is inspected. Its preview is the clip player (`AudioPreview`).
 import type { ImportSettingsViewProps } from "../contributions";
 import { AmbisonicBlock } from "./AmbisonicBlock";
+import { takeValue } from "../widgets/controlledInput";
 import "./assetInspector.css";
 
 /** The Import Settings card's rows for an audio clip. */
@@ -18,7 +19,7 @@ export function AudioImportSettings(props: ImportSettingsViewProps) {
             aria-label="Volume"
             value={draft.volume}
             onChange={(e) => {
-              const v = Number((e.currentTarget as HTMLInputElement).value);
+              const v = Number(takeValue(e, String(draft.volume)));
               set({ volume: Number.isFinite(v) && v >= 0 ? v : 1 });
             }}
           />

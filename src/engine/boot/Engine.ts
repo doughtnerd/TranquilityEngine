@@ -346,7 +346,8 @@ export class Engine implements BootstrapEngine, WorldOwner {
     const handle = this.handles.get(world);
     const index = this.list.indexOf(world);
     if (!handle || index < 0) return;
-    if (this.list.length === 1) throw new Error(`Can't destroy World "${world.name}": it's the Engine's last World. Dispose the Engine instead.`);
+    // ADR 0615: Worlds already unloading don't count, so destroying one beside an unload can't leave no live World.
+    if (!this.list.some((w) => w !== world && w._lifecycle.alive)) throw new Error(`Can't destroy World "${world.name}": it's the Engine's last World. Dispose the Engine instead.`);
     handle._alive = false;
     world._lifecycle.unload(); // ADR 0615: its pending loads and waits end now
     this.list.splice(index, 1);

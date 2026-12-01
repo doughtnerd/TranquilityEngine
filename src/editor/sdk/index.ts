@@ -13,7 +13,7 @@ export { providePanelHistory, usePanelHistory, type HistoryTree, type UndoHistor
 // The project and editor surface (ADR 0147): `editor.project`, `editor.assets`, `editor.messages`,
 // `editor.scene`, `editor.viewport` (ADR 0231) and `editor.showPanel`, over the shell's state, which plugins never import.
 export { editor, type EditorSurface } from "./editor";
-export type { ProjectSurface, ProjectSettingsSurface, AssetsSurface, CreateFileOptions, CreateAssetOptions, SectionChange, AssetImportSettings, AssetKind, EditorProject } from "./project";
+export type { ProjectSurface, ProjectSettingsSurface, AssetsSurface, AssetRewrite, CreateFileOptions, CreateAssetOptions, SectionChange, AssetImportSettings, AssetKind, EditorProject } from "./project";
 export type { MessagesSurface, MessageAction } from "../messageSurface";
 export type { SceneSurface, SelectionSurface, SelectedBone, PlayState, OpenScene, UndoStep, ComponentPlace, DocumentComponent, LiveComponent, FieldDrag } from "./scene";
 export type { ViewportSurface } from "../viewportSurface";

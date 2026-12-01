@@ -66,6 +66,10 @@ export interface LoadTicket {
   readonly hold: boolean;
   /** Why it was cancelled (replaced, aborted, its World unloaded), or null. */
   readonly cancelled: Error | null;
+  /** Its last reported progress, or null before the first report. */
+  readonly progress: LoadProgress | null;
+  /** Why it failed or was cancelled once it has settled; null while in flight and when it got ready. */
+  readonly error: unknown;
   /** Throws the cancellation, if any: a load calls it after each wait and before its swap. */
   throwIfCancelled(): void;
 }
@@ -74,6 +78,8 @@ class Ticket implements LoadTicket {
   cancelled: Error | null = null;
   swapped = false;
   error: unknown = null;
+  /** Its last reported progress. */
+  progress: LoadProgress | null = null;
   private dropSignal: (() => void) | null = null;
   constructor(
     readonly path: string,
@@ -124,11 +130,13 @@ export class WorldLifecycle {
   private budgetMs = DEFAULT_ACTIVATION_BUDGET_MS;
   private readonly inflight = new Set<Ticket>();
   private latest: Ticket | null = null;
+  /** The newest replacing load begun: if it failed, the World doesn't have the scene it asked for, whatever came after. */
+  private latestReplacing: Ticket | null = null;
   private replacing: Ticket | null = null;
   private waiters: Waiter[] = [];
-  private progressValue: LoadProgress | null = null;
   private activation: { promise: Promise<void>; resolve(): void; reject(err: unknown): void } | null = null;
-  private emitting = false;
+  /** How deep `emit` is nested (a listener that changes a loading flag emits inside the change it was told of). */
+  private emitting = 0;
   private readonly afterEmit: (() => void)[] = [];
   private lastFlags = "";
 
@@ -165,7 +173,18 @@ export class WorldLifecycle {
     return this.inflight.size > 0;
   }
   get ready(): boolean {
-    return this.inflight.size === 0 && !this.latest?.error;
+    return this.inflight.size === 0 && !this.failure;
+  }
+  /**
+   * Why the World isn't ready once its loads have settled: the newest replacing load's failure (a later additive load
+   * that succeeded doesn't hide it), else the newest load's; null when neither failed.
+   */
+  private get failure(): unknown {
+    return this.latestReplacing?.error || this.latest?.error || null;
+  }
+  /** The loads in flight, oldest first (the warm recorder times each against its own scene). */
+  get loads(): readonly LoadTicket[] {
+    return [...this.inflight];
   }
   get holdPending(): boolean {
     if (this.startHeld) return true;
@@ -177,8 +196,17 @@ export class WorldLifecycle {
     for (const t of this.inflight) if (t.hold && !t.swapped) return true;
     return false;
   }
+  /**
+   * The newest replacing load's progress while one is in flight (it decides what the World becomes), else the newest
+   * additive load's: an additive load beside a replacing one neither resets the bar nor ends it early.
+   */
   get loadProgress(): LoadProgress | null {
-    return this.inflight.size > 0 ? this.progressValue : null;
+    let replacing: Ticket | null = null, any: Ticket | null = null;
+    for (const t of this.inflight) {
+      any = t;
+      if (!t.additive) replacing = t;
+    }
+    return (replacing ?? any)?.progress ?? null;
   }
   /** How many milliseconds of a frame activation's `start()` calls may take. */
   get activationBudgetMs(): number {
@@ -266,17 +294,17 @@ export class WorldLifecycle {
     if (!additive) {
       this.replacing?.cancel(abortError(`The load of "${this.replacing.path}" was replaced by a load of "${path}".`));
       this.replacing = ticket;
+      this.latestReplacing = ticket;
     }
     this.inflight.add(ticket);
     this.latest = ticket;
-    this.progressValue = null;
     this.emitFlags();
     return ticket;
   }
 
   /** The load's preparation reported progress. */
   progress(ticket: LoadTicket, progress: LoadProgress): void {
-    if (ticket === this.latest) this.progressValue = progress;
+    (ticket as Ticket).progress = progress;
   }
 
   /** The load swapped its scene in (at the end of a frame). A holding load enters `held` now. */
@@ -302,16 +330,22 @@ export class WorldLifecycle {
     if (this.inflight.size === 0) {
       const waiters = this.waiters;
       this.waiters = [];
-      const failed = this.latest?.error;
+      const failed = this.failure;
       for (const w of waiters) failed ? w.reject(failed) : w.resolve();
     }
     this.emitFlags();
   }
 
-  /** Resolves when no load is pending and the latest is ready; at once if nothing is loading; rejects if it failed. */
+  /**
+   * Resolves when no load is pending and the latest is ready; at once if nothing is loading. Rejects if the newest
+   * replacing load failed (even when a later additive load succeeded) or the newest load did.
+   */
   whenReady(): Promise<void> {
     if (!this.alive) return Promise.reject(new WorldUnloadedError(this.host.name, "whenReady()"));
-    if (this.inflight.size === 0) return this.latest?.error ? Promise.reject(this.latest.error) : Promise.resolve();
+    if (this.inflight.size === 0) {
+      const failed = this.failure;
+      return failed ? Promise.reject(failed) : Promise.resolve();
+    }
     return new Promise<void>((resolve, reject) => this.waiters.push({ resolve, reject }));
   }
 
@@ -350,7 +384,7 @@ export class WorldLifecycle {
       this.emit(previous);
       after?.();
     };
-    if (this.emitting) this.afterEmit.push(() => this.host.atFrameEnd(apply));
+    if (this.emitting > 0) this.afterEmit.push(() => this.host.atFrameEnd(apply));
     else this.host.atFrameEnd(apply);
   }
 
@@ -363,13 +397,14 @@ export class WorldLifecycle {
     const flags = `${change.state}|${change.loading}|${change.ready}|${change.holdPending}`;
     if (previous === change.state && flags === this.lastFlags) return; // nothing a listener could see changed
     this.lastFlags = flags;
-    this.emitting = true;
+    this.emitting++;
     try {
       this.host.changed(change);
     } finally {
-      this.emitting = false;
+      this.emitting--;
     }
-    while (this.afterEmit.length) this.afterEmit.shift()!();
+    // Transitions asked for meanwhile apply once the outermost change's listeners have all returned.
+    if (this.emitting === 0) while (this.afterEmit.length) this.afterEmit.shift()!();
   }
 }
 

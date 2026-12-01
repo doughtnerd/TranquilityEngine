@@ -1,6 +1,7 @@
 // Stories (ADR 0219, 0376, 0403) for the debug link's preferences: listening on this machine (the default), the LAN toggle
 // (off by default), the port (a bad one falls back), the rendezvous URL and ICE servers (empty, filled, invalid), listening
-// off (the fields rest disabled), and a host that can't listen.
+// off (the LAN toggle and port rest disabled; the rendezvous and ICE servers stay editable, as connecting out uses them),
+// and a host that can't listen.
 import type { Meta, StoryObj } from "@storybook/preact-vite";
 import { useState } from "preact/hooks";
 import { expect, userEvent, within } from "storybook/test";
@@ -123,8 +124,10 @@ export const ListenOff: Story = {
   render: () => <Demo initial={{ listen: false, rendezvous: "ws://rv.example.org:7800/myco-rendezvous", iceServers: ["stun:stun.example.org:3478"] }} />,
   play: async ({ canvasElement }) => {
     const c = within(canvasElement);
-    expect(c.getByLabelText("Rendezvous URL")).toBeDisabled();
-    expect(c.getByLabelText("ICE servers")).toBeDisabled();
+    expect(c.getByLabelText("Debug link port")).toBeDisabled();
+    // Connecting to a build and offering a room use them whether or not the editor listens.
+    expect(c.getByLabelText("Rendezvous URL")).toBeEnabled();
+    expect(c.getByLabelText("ICE servers")).toBeEnabled();
     expect(c.getByLabelText("Rendezvous URL")).toHaveValue("ws://rv.example.org:7800/myco-rendezvous");
     expect(c.getByRole("status").textContent).toBe("Off: builds can't connect to this editor.");
   },

@@ -121,6 +121,26 @@ describe("scene load progress (ADR 0616 §1)", () => {
     expectInOrder(details);
   });
 
+  it("an additive load beside a replacing one doesn't take over the World's progress: it never goes back or ends early", async () => {
+    const world = World.require();
+    const stand = standInSurface();
+    world.render = stand.surface;
+    const handle = engine.findWorld(world.name)!;
+    await SceneManager.load("scenes/cube.scene.json");
+    const replacing = stand.readinessReport!;
+    expect(handle.loadProgress).toMatchObject({ phase: "lighting", done: 0, total: 2 });
+    const before = handle.loadProgress!.progress;
+    const additive = SceneManager.load("scenes/model.scene.json", { additive: true });
+    expect(handle.loadProgress).toMatchObject({ phase: "lighting" }); // still the replacing load's, not reset
+    await additive;
+    expect(handle.loadProgress!.progress).toBeGreaterThanOrEqual(before);
+    replacing("lighting", 1, 2);
+    expect(handle.loadProgress).toMatchObject({ phase: "lighting", done: 1, total: 2 }); // the replacing load's reports still count
+    stand.loadReady.resolve();
+    await SceneManager.whenReady();
+    expect(handle.loadProgress).toBeNull();
+  });
+
   it("weighs the phases 0.35, 0.45, 0.15 and 0.05", async () => {
     const world = World.require();
     const stand = standInSurface();

@@ -1,7 +1,8 @@
 // The menu bar's live side (ADR 0550): reads the editor's state into a `MenuState` and wires the `MenuActions` to the
 // editor's commands; `menuBar.ts` turns them into the menus and `ui/MenuBar.tsx` draws them. Edit's clipboard items use
-// the commands' own rules: the node commands' (`whyNotNodeCommand`) or, when the Assets panel had the focus, the
-// Assets commands' (ADR 0241), the same ones the keyboard shortcuts and the panels' menus apply.
+// the commands' own rules: the node commands' (`whyNotNodeCommand`) or, when an Assets panel has the editor focus (in
+// any editor window, ADR 0174), the Assets commands' (ADR 0241), the same ones the keyboard shortcuts and the panels'
+// menus apply.
 import { isTauri } from "../engine/platform/FileSystem";
 import { activeHistory, redo, undo } from "./activeHistory";
 import { panelTarget, runAsset, whyNotAsset, type AssetCommandId, type AssetTarget } from "./assetActions";
@@ -24,6 +25,7 @@ import { closeProject, reloadScripts, save } from "./session";
 import { openAudioStudioOnProject } from "./studioLaunch";
 import { currentProject, docVersion, openScene } from "./state";
 import { aboutOpen, exportOpen, openInputDialog, settingsOpen } from "./dialogState";
+import { editorFocus } from "./windows/editorFocus";
 
 const RECENT_IN_MENU = 5;
 
@@ -31,15 +33,14 @@ const RECENT_IN_MENU = 5;
 export interface MenuBarHost {
   /** Open the New Project dialog (a view, handed in by the menu bar). */
   newProject(): void;
-  /**
-   * The Assets panel had the focus the menu was opened from (or has it, as an item runs): Edit's clipboard items then
-   * act on the last-used panel's selection, as Ctrl+C/X/V/D/Delete do there (ADR 0241).
-   */
-  assetsFocused(): boolean;
 }
 
-/** The Assets panel's selection when it has the focus, else null (Edit's clipboard items act on nodes). */
-const assetTarget = (host: MenuBarHost): AssetTarget | null => (host.assetsFocused() ? panelTarget() : null);
+/**
+ * The last-used Assets panel's selection when an Assets panel has the editor focus (`editorFocus`: focus or the last
+ * press, in whichever editor window, a detached one included; presses in the menu bar keep it), else null: Edit's
+ * clipboard items then act on the files, as Ctrl+C/X/V/D/Delete do there (ADR 0241), and otherwise on the nodes.
+ */
+const assetTarget = (): AssetTarget | null => (editorFocus.peek()?.closest?.(".asset-browser") ? panelTarget() : null);
 
 const CLIPBOARD = ["cut", "copy", "paste", "duplicate", "delete"] as const satisfies readonly (keyof ClipboardReasons & AssetCommandId)[];
 
@@ -70,7 +71,7 @@ async function exit(): Promise<void> {
 /** The menu bar's actions: the editor's commands; the clipboard's go where their shortcut would (`assetTarget`). */
 function menuActions(host: MenuBarHost): MenuActions {
   const clipboard = (command: AssetCommandId, nodes: () => void) => () => {
-    const target = assetTarget(host);
+    const target = assetTarget();
     if (target) void runAsset(command, target);
     else nodes();
   };
@@ -124,7 +125,7 @@ function visiblePanels(): Set<PanelId> {
 }
 
 /** The editor's state as the menus read it (reads signals, so a view calling this redraws when they change). */
-export function liveMenuState(host: MenuBarHost): MenuState {
+export function liveMenuState(): MenuState {
   docVersion.value; // the undo stack and dirty flag change without a new scene
   recentProjects().version.value;
   nodeClipboard.value;
@@ -133,7 +134,7 @@ export function liveMenuState(host: MenuBarHost): MenuState {
   const stack = scene?.stack;
   const history = activeHistory.value?.history;
   const folders = canOpenFolders();
-  const assets = assetTarget(host);
+  const assets = assetTarget();
   return {
     project: project ? { name: project.name, canSave: project.canSave, hasRoot: project.root != null } : null,
     scene: scene && stack ? { path: scene.path, dirty: stack.dirty } : null,
@@ -165,5 +166,5 @@ export function liveMenuState(host: MenuBarHost): MenuState {
 export function liveMenus(host: MenuBarHost): Menu[] {
   let actions = actionsOf.get(host);
   if (!actions) actionsOf.set(host, (actions = menuActions(host)));
-  return buildMenus(liveMenuState(host), actions);
+  return buildMenus(liveMenuState(), actions);
 }
