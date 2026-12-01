@@ -1,5 +1,5 @@
 // ADR 0171 amended by 0172 (M5a, task Pf1; api-and-models §7, architecture §3.7, §4.3, §9): the profiler's STATUS
-// series, pure models over `range` columns (`profilerSource.ts`), no DOM or canvas (Pf3a draws them). Each function
+// series, pure models over `range` columns (`profilerSource.ts`), no DOM or canvas (the Studio's Profiler draws them). Each function
 // reads named STATUS columns (`STATUS_COLUMNS` in `runtime/capture/reader.ts`) from a raw (un-bucketed) `range` answer:
 //
 //   - the CPU line (`CpuTrack`): the figure is computed here, from the cumulative `busyMsTotal`, `quantaTotal` and work
@@ -12,8 +12,8 @@
 //     it rose (a shed) or fell (restored) as ticks.
 //
 // Times are seconds on the viewport axis (0 = the capture's first record). `statusColumns` (`profilerSource.ts`) already
-// rebases the Worker's axis seconds, so `origin` stays 0; pass the source's `startSeconds` only for a raw `range`. Ticks go through `timelineModel`'s `downsampleTicks`, lines through
-// `downsampleMinMax`; neither is imported here (the series are plain typed arrays).
+// rebases the Worker's axis seconds, so `origin` stays 0; pass the source's `startSeconds` only for a raw `range`. Ticks are the cursor's jump targets (`cursorModel.ts`); lines
+// are drawn through `timelineModel`'s `downsampleMinMax`, which isn't imported here (the series are plain typed arrays).
 import { CpuMeter, type CpuFeed } from "../../runtime/mix/cpuMeter";
 import type { AudioCpuDebug } from "../../runtime/backend";
 import { RANGE_SECONDS, type CaptureRangeColumns } from "../../runtime/capture/reader";
@@ -183,8 +183,8 @@ export function voiceSeries(cols: CaptureRangeColumns, origin = 0): VoiceSeries 
 // --- counters ---------------------------------------------------------------------------------------------------------
 
 /**
- * Times of the samples at which a cumulative counter rose: one tick per such sample, however much it rose (`downsampleTicks`
- * keeps each). The first sample is a baseline (a ring-truncated capture starts mid-run, so its count is not an event); a
+ * Times of the samples at which a cumulative counter rose: one tick per such sample, however much it rose (each is a
+ * cursor jump target). The first sample is a baseline (a ring-truncated capture starts mid-run, so its count is not an event); a
  * counter that falls is a restart (a rebuild's new core counts from 0), and a non-zero value after it is a tick.
  */
 export function counterTicks(cols: CaptureRangeColumns, column: string, origin = 0): Float64Array {

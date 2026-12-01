@@ -16,9 +16,9 @@ import { docVersion } from "../../../../editor/state";
 import type { BakeHost } from "../../../../engine/audio/generators/bake";
 import { parseImportSettings, type ImportSettings } from "../../../../engine/scene/importSettings";
 import { forgetAudio, registerSampleKinds, SIDECAR_KIND } from "../../samples/sampleSession";
+import { fileName } from "../../../../editor/projectPath";
 
 const SIDECAR_SUFFIX = ".meta.json";
-const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
 /** `project` as a bake's host (see the file note). */
 export function projectBakeHost(project: EditorProject): BakeHost {
@@ -35,7 +35,7 @@ export function projectBakeHost(project: EditorProject): BakeHost {
     writeText: async (path, text) => {
       if (path.toLowerCase().endsWith(SIDECAR_SUFFIX) && project.files.includes(path)) {
         const doc = openAssetDocument<ImportSettings>(project, path, SIDECAR_KIND);
-        doc.edit(parseImportSettings(JSON.parse(text), path).settings, { label: `Bake · ${nameOf(path.slice(0, -SIDECAR_SUFFIX.length))}` });
+        doc.edit(parseImportSettings(JSON.parse(text), path).settings, { label: `Bake · ${fileName(path.slice(0, -SIDECAR_SUFFIX.length))}` });
         await doc.flush();
       } else {
         await project.writeText(path, text);

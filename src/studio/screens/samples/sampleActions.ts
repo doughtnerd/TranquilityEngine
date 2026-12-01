@@ -14,7 +14,7 @@ import { planPlay, planSeam, playing, releasePlay, SEAM_SCOPE, startPlay, stopPl
 import { formatTime } from "../../components/timeRulerModel";
 import { snapSeconds } from "./sampleView";
 import { status } from "../../../editor/state";
-import { nameOf } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 
 /** The open sample with its length, or null when there's none (or its length isn't read yet). */
 export function current() {
@@ -249,12 +249,12 @@ export function save(): boolean {
   if (!s) return false;
   commitTyping();
   if (s.readOnly) {
-    status.value = { kind: "info", text: `Can't save ${nameOf(s.path)}: the project is read-only.` };
+    status.value = { kind: "info", text: `Can't save ${fileName(s.path)}: the project is read-only.` };
     return true;
   }
   void s.flush().then(
-    () => (status.value = { kind: "info", text: `Saved ${nameOf(s.path)}.` }),
-    (err: unknown) => (status.value = { kind: "error", text: `Couldn't save ${nameOf(s.path)}: ${err instanceof Error ? err.message : String(err)}` }),
+    () => (status.value = { kind: "info", text: `Saved ${fileName(s.path)}.` }),
+    (err: unknown) => (status.value = { kind: "error", text: `Couldn't save ${fileName(s.path)}: ${err instanceof Error ? err.message : String(err)}` }),
   );
   return true;
 }

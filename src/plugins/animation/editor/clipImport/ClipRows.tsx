@@ -5,6 +5,10 @@ import type { Curve } from "../../../../engine/core/curve";
 import { MARKER_KINDS, type EventKey, type MarkerKey, type MarkerKind } from "../../../../engine/animation/tracks";
 import { takeNumber, takeValue } from "../../../../editor/sdk";
 import { curveKey, newEvent, newMarker } from "./clipImportLogic";
+import { uniqueName, type Numbering } from "../../../../engine/core/uniqueName";
+
+/** `Curve 1`, `Curve 2`…: a new curve always carries its number. */
+const CURVE_NUMBERING: Numbering = { format: (stem, n) => `${stem} ${n}`, first: 1, always: true };
 
 // Each cell reads its change through `takeValue`/`takeNumber` (ADR 0534, 0547): the card may refuse the list it hands back
 // (a time outside the clip, a repeated curve name), and the cell then shows the document's value again.
@@ -111,9 +115,7 @@ export interface NamedCurve {
 export function CurveRows(props: RowsProps<NamedCurve>) {
   const { rows, disabled } = props;
   const names = rows.map((r) => r.name);
-  const fresh = (() => {
-    for (let n = 1; ; n++) if (!names.includes(`Curve ${n}`)) return `Curve ${n}`;
-  })();
+  const fresh = uniqueName("Curve", names, CURVE_NUMBERING);
   return (
     <div class="clip-rows" aria-label="Curves">
       {rows.length === 0 && <p class="skeleton-note">No curves. A curve is a named value over the clip's time that the graph reads (a foot-IK weight).</p>}

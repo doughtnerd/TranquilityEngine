@@ -10,7 +10,8 @@ import { AssetPicker, type EditResult, assetRefTarget, takeValue } from "../../.
 import { RowEditor, ROW_EDITOR_KINDS } from "../animationWindow/RowEditor";
 import { BindingPicker } from "./BindingPicker";
 import { asClip, fromClipEdit, moveItems, patchItem, trimItem, type ItemsResult } from "./timelineEditLogic";
-import { isTimelineRef, itemSpan, keyedKeys, parseItemId, refName,} from "./timelineModelLogic";
+import { isTimelineRef, itemSpan, keyedKeys, parseItemId } from "./timelineModelLogic";
+import { fileName } from "../../../../engine/core/projectPath";
 
 export interface ItemEditorProps {
   readonly timeline: Timeline;
@@ -58,7 +59,7 @@ export function ItemEditor(props: ItemEditorProps) {
     return (
       <div class="aw-row-editor" role="group" aria-label="Clip">
         <span class="aw-re-head">
-          Clip <b>{refName(clip)}</b>
+          Clip <b>{fileName(clip)}</b>
         </span>
         {timing}
         <label>

@@ -86,7 +86,7 @@ function sourceHolds(def: PackageDef): (path: string) => boolean {
  * again).
  */
 function sourceContents(def: PackageDef): Set<string> {
-  const deps = audioDependencies(readAsset);
+  const deps = audioDependencies(readAsset, (p) => Assets.has(p));
   const files = new Set(Assets.paths());
   for (const inc of def.include) if (!hasWildcard(inc) && Assets.has(inc.replace(/^\/+/, ""))) files.add(inc.replace(/^\/+/, ""));
   for (;;) {

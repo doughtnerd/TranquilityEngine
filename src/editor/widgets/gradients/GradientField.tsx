@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "preact/hooks";
 import { evaluateGradient, type Gradient } from "../../../engine/core/gradient";
 import { addAlphaKey, addColorKey, moveAlphaKey, moveColorKey, removeAlphaKey, removeColorKey, setColorKey } from "./gradientKeys";
+import { parseNumberText } from "../numberText";
 import "./gradientField.css";
 
 const formatNumber = (n: number) => String(+n.toFixed(4));
@@ -25,7 +26,7 @@ function GradientNum(props: { value: number; onCommit: (v: number) => void; labe
       onInput={(e) => {
         const text = (e.currentTarget as HTMLInputElement).value;
         setDraft(text);
-        const n = text.trim() === "" ? NaN : Number(text);
+        const n = parseNumberText(text) ?? NaN;
         if (Number.isFinite(n) && n !== props.value) props.onCommit(n);
       }}
       onBlur={() => {

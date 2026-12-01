@@ -13,6 +13,7 @@
 import { wouldContain } from "../../../engine/audio/playlist/references";
 import type { PlaylistBody } from "../../../engine/audio/playlist/types";
 import { bodyAt } from "./playlistPaths";
+import { folderOf } from "../../../editor/projectPath";
 
 export type DropZone = "before" | "into" | "after";
 
@@ -51,7 +52,6 @@ export type DropPlan =
   | { readonly kind: "extract"; readonly from: BodyRef; readonly index: number; readonly folder: string; readonly linked: boolean }
   | { readonly kind: "refused"; readonly reason: string };
 
-const folderOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 const within = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
 const refused = (reason: string): DropPlan => ({ kind: "refused", reason });
 

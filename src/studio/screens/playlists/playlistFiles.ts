@@ -27,11 +27,11 @@ import { childrenToKeep, deleteEntry, folderContentsUp, moveAcrossFiles, moveWit
 import type { DropPlan } from "./treeDrop";
 import { starterTracks } from "./sequence/sequenceEdits";
 import { docFor, editContext, editFile, editOpen, linkedBy, loadPlaylist, openBody, openName, openPath, openPlaylist, renamingOpen, target } from "./playlistsScreen";
+import { folderOf } from "../../../editor/projectPath";
 
 /** The delete confirmation's plan (null: closed). */
 export const deleting = signal<DeletePlan | null>(null);
 
-const folderOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /** New playlist: inside the open playlist when it holds entries (an embedded Queue), else a file in `folder`. */
 export async function newPlaylist(folder: string | null, nested: boolean): Promise<void> {

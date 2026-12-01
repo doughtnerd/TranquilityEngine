@@ -2,6 +2,7 @@
 // its keys written the platform's way, filtered by a search over what they do and their keys. Groups left empty by
 // the search go.
 import { formatKeys } from "./keyCombo";
+import { matchesSearch, searchWords } from "../searchText";
 
 export interface ShortcutEntry {
   /** What it does ("Switch to the Mixer"). */
@@ -31,12 +32,12 @@ export interface ShownGroup {
 
 /** The groups as shown on this platform, filtered by `query` (blank: everything). */
 export function shownShortcuts(groups: readonly ShortcutGroup[], query: string, mac: boolean): ShownGroup[] {
-  const q = query.trim().toLowerCase();
+  const words = searchWords(query);
   const out: ShownGroup[] = [];
   for (const g of groups) {
     const entries = g.entries
       .map((e) => ({ label: e.label, keys: e.keys.map((k) => formatKeys(k, mac)), off: !!e.off }))
-      .filter((e) => q === "" || e.label.toLowerCase().includes(q) || g.title.toLowerCase().includes(q) || e.keys.some((k) => k.toLowerCase().includes(q)));
+      .filter((e) => matchesSearch(words, e.label, g.title, ...e.keys));
     if (entries.length > 0) out.push({ title: g.title, entries });
   }
   return out;

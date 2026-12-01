@@ -5,6 +5,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
 import { combineSelection, selectModeFor } from "../selectMode";
 import { frameView } from "./frameView";
+import { matchesSearch, searchWords } from "../searchText";
 import { NO_DRAG, NO_PAN, NO_WHEEL, createNodeDrag, createPane, toGraph, type CanvasNode, type DraftWire, type Pane, type Point, type View } from "./xyflow";
 
 /** A CSS length (Preact 11 doesn't add `px` to numbers). */
@@ -336,9 +337,8 @@ export function NodeSearchPopup<T extends SearchItem>(props: {
   const [active, setActive] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
-  const lowered = useMemo(() => props.items.map((i) => i.keywords.toLowerCase()), [props.items]);
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  const shown = props.items.filter((_, n) => words.every((w) => lowered[n].includes(w)));
+  const words = searchWords(query);
+  const shown = props.items.filter((i) => matchesSearch(words, i.keywords));
   const pick = (i: T | undefined) => i && props.onPick(i);
   const onKey = (e: KeyboardEvent) => {
     e.stopPropagation();

@@ -181,4 +181,28 @@ describe("peaks service", () => {
     service.clear();
     expect(service.peek("a.wav")).toBeUndefined();
   });
+
+  it("an older request whose mtime answers late takes the newer request's result, never cancelling it", async () => {
+    const pending: ((mtime: number) => void)[] = [];
+    const calls: { signal?: AbortSignal; resolve(p: DecodedPeaks): void }[] = [];
+    const source: PeaksSource = { mtime: () => new Promise<number>((r) => pending.push(r)), read: async () => new ArrayBuffer(8) };
+    const client = {
+      computePeaks: (_b: ArrayBuffer | Uint8Array, _h: number, _f: number, o?: { signal?: AbortSignal }) =>
+        new Promise<DecodedPeaks>((resolve) => calls.push({ signal: o?.signal, resolve })),
+    };
+    const service = createPeaksService({ client, source });
+    const older = service.get("a.wav"); // asked before the file changed
+    const newer = service.get("a.wav"); // asked after
+    pending[1]!(2); // the newer request's mtime answers first
+    await tick();
+    expect(calls).toHaveLength(1);
+    pending[0]!(1); // then the older one's, with the old mtime
+    await tick();
+    expect(calls).toHaveLength(1);
+    expect(calls[0]!.signal?.aborted).toBe(false);
+    calls[0]!.resolve(peaksFor(4));
+    const [a, b] = await Promise.all([older, newer]);
+    expect(a).toBe(b);
+    expect(service.peek("a.wav")).toBe(b);
+  });
 });

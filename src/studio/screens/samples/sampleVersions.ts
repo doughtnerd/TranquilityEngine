@@ -21,7 +21,7 @@ import { docVersion } from "../../../editor/state";
 import { isWavPath } from "./importPlan";
 import { diskChange } from "./sampleDisk";
 import { mergeRows, summarizeMerge } from "./sampleFile";
-import { nameOf } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { decodeAudio, forgetAudio, isDerived, type SampleSession } from "./sampleSession";
 import { openSession } from "./samplesState";
 import { backupSource } from "./sampleWrites";
@@ -118,8 +118,8 @@ export async function reimportSample(session: SampleSession, bytes: Uint8Array, 
   let versions = await readSourceVersions(project, path);
   const now = versions.versions.find((v) => v.n === versions.current) ?? null;
   // The audio as it is now is kept first: as the original the first time, or when something changed it since.
-  if (!versions.versions.some((v) => v.kind === "original")) versions = withVersion(versions, await keepVersion(project, path, was, "original", nameOf(path), oldLength));
-  else if (!now || !same(await versionBytes(project, path, now), was)) versions = withVersion(versions, await keepVersion(project, path, was, "reimport", `${nameOf(path)} (as it was)`, oldLength));
+  if (!versions.versions.some((v) => v.kind === "original")) versions = withVersion(versions, await keepVersion(project, path, was, "original", fileName(path), oldLength));
+  else if (!now || !same(await versionBytes(project, path, now), was)) versions = withVersion(versions, await keepVersion(project, path, was, "reimport", `${fileName(path)} (as it was)`, oldLength));
   const newLength = await audioLength(project, bytes, name);
   const version = options.restoring ?? (await keepVersion(project, path, bytes, "reimport", name, newLength));
   versions = withVersion(versions, version);
@@ -162,7 +162,7 @@ export async function syncSourceVersion(project: EditorProject, path: string, ed
   const was = await currentBytes(project, path).catch(() => null);
   const now = versions.versions.find((v) => v.n === versions.current);
   // Audio that changed since its version was kept (an outside edit, Write to file) is kept before it is replaced.
-  if (was && (!now || !same(await versionBytes(project, path, now), was))) versions = withVersion(versions, await keepVersion(project, path, was, "reimport", `${nameOf(path)} (as it was)`, null), false);
+  if (was && (!now || !same(await versionBytes(project, path, now), was))) versions = withVersion(versions, await keepVersion(project, path, was, "reimport", `${fileName(path)} (as it was)`, null), false);
   await writeSourceVersions(project, path, { ...versions, current: target.n });
   await project.writeBinary(path, bytes);
   forgetAudio(project, path);

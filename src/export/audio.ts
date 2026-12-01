@@ -30,6 +30,7 @@ import { originLabel, resolveEncoding, type EncodingFile, type EncodingSubject }
 import { ENCODING_KEYS, type EncodingConfig, type EncodingKey, type EncodingResolution, type LoadMode, type ResolvedEncoding, type ShippedCodec } from "../engine/audio/encoding/types";
 import { PACK_EXTENSION, writeAudioPack, type PackCodec, type PackInput } from "../engine/audio/packaging/format";
 import { audioDependencies, packageContents, shipsOn, type PackageDef } from "../engine/audio/packaging/definitions";
+import { flatRenderPath } from "../engine/audio/sample/renderPath";
 import { soundMemoryBytes } from "../engine/audio/packaging/memory";
 import { parseAudioProject } from "../engine/audio/project/format";
 import { isAudioPath } from "../engine/audio/audioFiles";
@@ -451,7 +452,7 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
   };
   // Renders: what names each one (a sidecar's or a derived sample's `sample.source`).
   const owners = new Map<string, EncodingSubject & { ambisonic: boolean }>();
-  const renderPath = (source: string, name: string) => (name.includes("/") ? name : `${source.slice(0, source.lastIndexOf("/") + 1)}${name}`);
+  const renderPath = (source: string, name: string) => flatRenderPath(source, name, (f) => fileSet.has(f));
   for (const p of files) {
     if (isAudioPath(p)) {
       const raw = json.get(sidecarPath(p));
@@ -504,7 +505,7 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
     packages: packageDefs,
     sidecar: facts,
     renderOwner: (p) => owners.get(p) ?? null,
-    dependencies: audioDependencies((p) => json.get(p)),
+    dependencies: audioDependencies((p) => json.get(p), (p) => fileSet.has(p)),
     convert: options.encoder !== null,
     localisation,
   });

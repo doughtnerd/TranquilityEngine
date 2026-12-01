@@ -5,6 +5,17 @@
  */
 import type { CharacterSettings, JointSettings } from "../../physics/runtime";
 
+/**
+ * Whether `object` (a body, collider or joint this backend made) is still in its Rapier world, given what the world's
+ * lookup by its handle answers. Rapier's lookups go by the handle's slot alone, not its generation: once Rapier has removed
+ * an object (a collider or joint goes with its body) and reused the slot, the lookup answers the newer object, and removing
+ * through the stale one would take the newer one's wrapper (or, for a collider passed back, the newer collider itself) out.
+ * The wrappers are the ones Rapier keeps per slot, so the same object means the same, live, thing.
+ */
+export function isLive<T>(found: T | null | undefined, object: T): boolean {
+  return found === object;
+}
+
 /** How hard a joint motor drives towards its target velocity, before its `force` limit. */
 const MOTOR_GAIN = 1e4;
 

@@ -8,6 +8,7 @@ import { registerPhysicsBackend } from "./runtime";
 import { RAD2DEG } from "../../engine/core/math";
 import { wrapAngle } from "./runtime/core";
 import { physics2DOf } from "./runtime/systems2d";
+import { engineWorld } from "../../engine/editor";
 
 type P2 = Pose<Dim2>;
 
@@ -287,6 +288,28 @@ describe("the shared physics core over a fake backend (ADR 0137)", () => {
     expect(broken).toHaveLength(1);
     expect(fake!.joints).toHaveLength(1); // and never rebuilt
     expect(node.getBehavior(HingeJoint2D)).toBeNull(); // destroyed
+    engine.dispose();
+  });
+
+  it("joins no body to one in another World, and says why (ADR 0623)", async () => {
+    const engine = await setup();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { node } = await body(engine, "door");
+    step(engine);
+    const own = fake!;
+    engine.createWorld({ name: "Other" });
+    const other = engineWorld(engine, "Other")!;
+    const far = GameObject.create("frame", { parent: other.root });
+    far.addBehavior(RigidBody2D, { useGravity: false });
+    far.addBehavior(BoxCollider2D);
+    await vi.waitFor(() => expect(physics2DOf(other)).not.toBeNull());
+    const hinge = node.addBehavior(HingeJoint2D);
+    hinge.connectedBody = far; // a script's assignment (the scene loader and addBehavior refuse another World's node)
+    step(engine, 2);
+    // The other World's body lives in another backend world: handing it to this one would join whichever body has its handle.
+    expect(own.joints).toEqual([]);
+    expect(warn.mock.calls.some(([m]) => String(m).includes("door") && String(m).includes("another World"))).toBe(true);
+    warn.mockRestore();
     engine.dispose();
   });
 });

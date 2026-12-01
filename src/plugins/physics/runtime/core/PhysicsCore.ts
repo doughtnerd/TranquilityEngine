@@ -422,9 +422,12 @@ export abstract class PhysicsCore<D extends DimensionTypes, T extends CoreTypes<
     if (j._broken) return;
     const active = j.isActiveAndEnabled;
     const body = active ? j.body : null;
-    const connected = active ? j.connectedRigidbody : null;
+    const other = active ? j.connectedRigidbody : null;
+    // A body of another World is in another backend world, which knows nothing of it (ADR 0623): it isn't joined.
+    const connected = other && other.node.world === this.world ? other : null;
     if (active && !body) this.warnOnce(`jointbody:${j.node.entity}`, `${j.node.name}: ${j.constructor.name} needs a ${this.bodyName} on its node or above it.`);
-    if (active && j.connectedBody?.isValid && !connected) this.warnOnce(`jointother:${j.node.entity}`, `${j.node.name}: ${j.constructor.name}'s connected node "${j.connectedBody.name}" has no ${this.bodyName}.`);
+    if (other && !connected) this.warnOnce(`jointworld:${j.node.entity}`, `${j.node.name}: ${j.constructor.name}'s connected node "${other.node.name}" is in another World; joints connect bodies of one World.`);
+    if (active && j.connectedBody?.isValid && !other) this.warnOnce(`jointother:${j.node.entity}`, `${j.node.name}: ${j.constructor.name}'s connected node "${j.connectedBody.name}" has no ${this.bodyName}.`);
     const signature = [j._jointSignature(), ...this.jointAnchorSignature(j), j.connectedBody?.isValid ? j.connectedBody.entity : -1, j.enableCollision].join("|");
     let st = j._state;
     if (st && (!active || st.signature !== signature || st.body !== body || st.connected !== connected || !st.body._state || (st.connected && !st.connected._state))) {

@@ -237,6 +237,9 @@ describe("the outline", () => {
     const f = outlineGroups(fixtureScene(), "camp");
     expect(f.map((x) => x.rows.map((r) => r.name))).toEqual([["Campfire"]]);
     expect(outlineGroups(fixtureScene(), "obstacles")[0]!.rows).toHaveLength(3);
+    // Words in any order, each in the name or the group title (ADR 0621).
+    expect(outlineGroups(fixtureScene(), "camp emitters").map((x) => x.rows.map((r) => r.name))).toEqual([["Campfire"]]);
+    expect(outlineGroups(fixtureScene(), "CÁMP").map((x) => x.rows.map((r) => r.name))).toEqual([["Campfire"]]);
   });
 });
 
@@ -258,6 +261,9 @@ describe("inspector fields", () => {
     expect(fieldValue("volume", "-3,5")).toEqual({ next: -3.5 });
     expect(fieldValue("volume", "loud")).toEqual({ refused: "Volume is a number of dB" });
     expect(fieldValue("volume", " ")).toEqual({ refused: "Volume needs a value" });
+    // Typed text reads by the editor's number rule (ADR 0584): `−` as the readouts write it, arithmetic.
+    expect(fieldValue("volume", "−3")).toEqual({ next: -3 });
+    expect(fieldValue("volume", "-6/2")).toEqual({ next: -3 });
     expect(fieldValue("priority", 0)).toEqual({ next: 1 });
     expect(fieldValue("priority", 2.6)).toEqual({ next: 3 });
   });

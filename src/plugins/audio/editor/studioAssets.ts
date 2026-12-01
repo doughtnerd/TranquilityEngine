@@ -15,6 +15,7 @@ import { emptyPlaylist, formatPlaylist, parsePlaylist } from "../../../engine/au
 import { referencedPaths } from "../../../engine/audio/playlist/references";
 import { PLAYLIST_SUFFIX, type PlaylistAsset } from "../../../engine/audio/playlist/types";
 import { formatDerivedSample, parseDerivedSample } from "../../../engine/audio/sample/format";
+import { flatRenderCandidates } from "../../../engine/audio/sample/renderPath";
 import { SAMPLE_SUFFIX, type DerivedSampleAsset } from "../../../engine/audio/sample/types";
 import { emptyGenerator, formatGenerator, parseGenerator } from "../../../engine/audio/generators/format";
 import { GENERATOR_SUFFIX, type GeneratorAsset } from "../../../engine/audio/generators/types";
@@ -68,14 +69,18 @@ export const derivedSampleFormat: AssetFormat<DerivedSampleAsset> = {
   empty: () => parseDerivedSample({ format: "myco.sample@1" }).sample,
 };
 
-/** What a derived sample names: the audio file it plays and the sample it was made from. */
+/**
+ * What a derived sample names: the audio file it plays, the sample it was made from, and its flattened render
+ * (`sample.source`; each place `flatRenderCandidates` gives, as paths that aren't project files are ignored).
+ */
 export const derivedSampleReferenceReader: AssetReferences = {
   extensions: [SAMPLE_SUFFIX],
-  read: (_path, text) => {
+  read: (path, text) => {
     const raw = json(text);
     if (raw === undefined) return [];
-    const { source, lineage } = parseDerivedSample(raw).sample;
-    return [...new Set([source, lineage.parent].filter((p) => p !== ""))];
+    const { source, lineage, sample } = parseDerivedSample(raw).sample;
+    const render = sample.source ? flatRenderCandidates(source || path, sample.source) : [];
+    return [...new Set([source, lineage.parent, ...render].filter((p) => p !== ""))];
   },
 };
 

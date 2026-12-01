@@ -33,14 +33,15 @@ const CONFIG: EncodingConfig = {
 
 function planInput(over: Partial<AudioPlanInput> & { sidecars?: Record<string, AudioSidecarFacts>; json?: Record<string, unknown> } = {}): AudioPlanInput {
   const json = over.json ?? {};
+  const files = over.files ?? ["audio/step.wav", "audio/music/theme.flac", "audio/vo/line.wav", "audio/ui/click.wav", "audio/amb/bed.mp3", "audio/amb/space.wav"];
   return {
     platform: "web",
-    files: ["audio/step.wav", "audio/music/theme.flac", "audio/vo/line.wav", "audio/ui/click.wav", "audio/amb/bed.mp3", "audio/amb/space.wav"],
+    files,
     config: CONFIG,
     packages: [],
     sidecar: (p) => over.sidecars?.[p] ?? null,
     renderOwner: () => null,
-    dependencies: audioDependencies((p) => json[p]),
+    dependencies: audioDependencies((p) => json[p], (p) => files.includes(p)),
     convert: true,
     ...over,
   };

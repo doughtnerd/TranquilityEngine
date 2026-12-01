@@ -13,6 +13,7 @@ import { addEntries, type EditContext } from "../playlistEdits";
 import { MAX_CLIPS, MAX_TRACKS, newTrack } from "../sequence/sequenceEdits";
 import { allClips, clipIds, nextId, tidy } from "../sequence/sequenceModel";
 import { generatorSoundSeconds } from "./previewRender";
+import { matchesSearch, searchWords } from "../../../../editor/searchText";
 
 /** A generator's name: its file's, without `.generator.json`. */
 export const generatorName = (path: string): string => path.slice(path.lastIndexOf("/") + 1).replace(/\.generator\.json$/i, "");
@@ -98,10 +99,10 @@ export interface GeneratorRow {
  * reads them now (null when the file can't be read).
  */
 export function libraryGenerators(files: readonly string[], query: string, load: (path: string) => GeneratorBody | null): GeneratorRow[] {
-  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   const hidden = (p: string) => p.split("/").some((part) => part.startsWith("."));
   return files
-    .filter((p) => isGeneratorPath(p) && !hidden(p) && words.every((w) => p.toLowerCase().includes(w)))
+    .filter((p) => isGeneratorPath(p) && !hidden(p) && matchesSearch(words, p))
     .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
     .map((path) => {
       const g = load(path);

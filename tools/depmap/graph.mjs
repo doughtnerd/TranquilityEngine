@@ -1,7 +1,8 @@
 // The file-level import graph of src/, for the dependency metrics and map (.claude/skills/architecture/SKILL.md).
-// Tests, stories, generated code and navigation (frozen) are left out.
+// Tests, benchmarks, stories, generated code and navigation (frozen) are left out.
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join, dirname, normalize, relative } from "node:path";
+import { moduleReferences } from "./specifiers.mjs";
 
 // Declared contracts: stable interface modules other domains are meant to depend on. An edge that lands only
 // inside one is expected, so it is drawn dashed on the map and left out of colour counts and SDP violations.
@@ -20,7 +21,7 @@ const SRC = join(ROOT, "src");
 const EXT = [".ts", ".tsx", ".mts", ".mjs", ".js", ".svelte"];
 const excluded = { test: 0, story: 0, generated: 0, nav: 0 };
 const isNav = (p) => /^(engine\/nav|plugins\/navigation|nav-cli)(\/|$)/.test(p);
-const isTest = (p) => /\.(test|spec)\.[a-z]+$/.test(p) || /(^|\/)(tests|__tests__|fixtures|testing)\//.test(p)
+const isTest = (p) => /\.(test|spec|bench)\.[a-z]+$/.test(p) || /(^|\/)(tests|__tests__|fixtures|__fixtures__|testing)\//.test(p)
   || /(^|\/)(testing|testSetup|testPlugins|testEditorPlugins|testKit|testSupport|testWav)\.[a-z]+$/.test(p) || /(Harness|BenchRig|TestSupport)\.[a-z]+$/.test(p) || /\.soak\.[a-z]+$/.test(p) || /(^|\/)testComponents\//.test(p);
 const isStory = (p) => /\.stories\.[a-z]+$/.test(p);
 function isGenerated(p, text) {
@@ -56,20 +57,16 @@ function resolve(from, spec) {
   for (const c of cands) if (index.has(c)) return index.get(c);
   return undefined; // resolves to an excluded or non-code file
 }
-const RE = /(?:import|export)\s[^'"`;]*?from\s*['"]([^'"]+)['"]|import\s*['"]([^'"]+)['"]|import\(\s*['"]([^'"]+)['"]\s*\)|require\(\s*['"]([^'"]+)['"]\s*\)/g;
 const edges = new Set();
-let typeOnly = 0;
 files.forEach((f, i) => {
-  const src = f.rel.endsWith(".svelte") ? (f.text.match(/<script[^>]*>([\s\S]*?)<\/script>/g) || []).join("\n") : f.text;
-  for (const m of src.matchAll(RE)) {
-    const spec = m[1] || m[2] || m[3] || m[4];
+  for (const spec of moduleReferences(f.rel, f.text).specifiers) {
     const j = resolve(f.rel, spec);
     if (j == null || j === i) continue;
-    edges.add(i * 100000 + j);
+    edges.add(`${i} ${j}`);
   }
 });
 const lines = files.map((f) => f.text.split("\n").length);
 const out = { contracts: CONTRACTS, generated: new Date().toISOString().slice(0, 10), excluded, files: files.map((f) => f.rel), lines,
-  edges: [...edges].map((e) => [Math.floor(e / 100000), e % 100000]) };
+  edges: [...edges].map((e) => e.split(" ").map(Number)) };
 return out;
 }

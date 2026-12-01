@@ -11,6 +11,7 @@ import { Panel } from "../../../editor/widgets/panel/Panel";
 import { Icon } from "../../components/Icon";
 import { NumberField } from "../../components/NumberField";
 import { formatTime } from "../../components/timeRulerModel";
+import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import * as act from "./sampleActions";
 import { isHold, loopName, updateLoop } from "./sampleEditing";
 import { SampleIcon } from "./sampleIcons";
@@ -130,7 +131,7 @@ export function SeamPanel() {
         </button>
         <span class="smp-chip" title="The seam playhead, relative to the seam">At <b>{offsetText(rel, fmt, rate, bpm)}</b></span>
         <span class={`smp-chip${warn ? " warn" : jump !== null && !pingPong ? " ok" : ""}`} role="status" title={pingPong ? "Ping-pong turns around: there is no seam" : warn ? "The level jumps across the seam: it may click; lengthen the crossfade" : "The levels match across the seam"}>
-          Level jump <b>{jump === null ? "…" : pingPong ? "none" : `${jump > 0 ? "+" : jump < 0 ? "−" : ""}${Math.abs(jump).toFixed(1)} dB`}</b>
+          Level jump <b>{jump === null ? "…" : pingPong ? "none" : formatDb(jump, NO_FLOOR)}</b>
         </span>
         <span class="smp-chip smp-chip-edit">
           <NumberField label="Crossfade" value={loop.crossfadeMs} min={0} max={500} step={1} unit="ms" size="narrow" disabled={session.readOnly} onValue={(v, live) => session.commit(updateLoop(session.edits.peek(), loop.id, { crossfadeMs: Math.round(v) }), { coalesce: live })} />

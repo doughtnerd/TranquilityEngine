@@ -9,6 +9,8 @@ import { accept, refuse, type EditResult } from "../../../editor/editResult";
 import { addEntriesAt, moveEntry, removeEntry, spliceUp, type EditContext } from "./playlistEdits";
 import { bodyAt, editAt } from "./playlistPaths";
 import type { BodyRef } from "./treeDrop";
+import { fileName, folderOf, pathIn } from "../../../editor/projectPath";
+import { uniqueName } from "../../../engine/core/uniqueName";
 
 /** Insert `entries` into the body at `indices` at index `at` (the end when past it); a Blend places them, x/y from elsewhere are dropped. */
 export function insertEntries<T extends PlaylistBody>(root: T, indices: readonly number[], at: number, entries: readonly Entry[], ctx: EditContext, keepPosition = false): EditResult<T> {
@@ -159,8 +161,6 @@ export interface FolderContents {
   readonly folders: readonly string[];
 }
 
-const parentOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
-const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
 
 /**
  * Deleting a folder moves what's inside up a level (the prototype's "1 item moves to the top level", W2.14): each file
@@ -169,18 +169,16 @@ const nameOf = (path: string): string => path.slice(path.lastIndexOf("/") + 1);
  * isn't moved on its own. Pure.
  */
 export function folderContentsUp(folder: string, project: FolderContents, split: (name: string) => [string, string], isSidecar: (path: string) => string | null): [string, string][] {
-  const parent = parentOf(folder);
+  const parent = folderOf(folder);
   const files = new Set(project.files);
   const inside = [
-    ...project.folders.filter((f) => parentOf(f) === folder && f !== folder),
-    ...project.files.filter((f) => parentOf(f) === folder && !(isSidecar(f) !== null && files.has(isSidecar(f)!))),
+    ...project.folders.filter((f) => folderOf(f) === folder && f !== folder),
+    ...project.files.filter((f) => folderOf(f) === folder && !(isSidecar(f) !== null && files.has(isSidecar(f)!))),
   ];
-  const claimed = new Set([...project.files, ...project.folders].filter((p) => parentOf(p) === parent));
-  const join = (name: string) => (parent ? `${parent}/${name}` : name);
+  const claimed = new Set([...project.files, ...project.folders].filter((p) => folderOf(p) === parent));
   return inside.map((from) => {
-    const [base, ext] = project.folders.includes(from) ? [nameOf(from), ""] : split(nameOf(from));
-    let to = join(nameOf(from));
-    for (let n = 2; claimed.has(to); n++) to = join(`${base} ${n}${ext}`);
+    const [base, ext] = project.folders.includes(from) ? [fileName(from), ""] : split(fileName(from));
+    const to = pathIn(parent, uniqueName(base, (stem) => claimed.has(pathIn(parent, `${stem}${ext}`))) + ext);
     claimed.add(to);
     return [from, to];
   });

@@ -9,7 +9,7 @@
 // GitHub's slug rules (lower case, punctuation dropped, spaces to hyphens, repeated headings get -1, -2). Code
 // fences and inline code are skipped. Exit code 1 lists every broken link as `file:line: target (reason)`.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -39,16 +39,47 @@ function markdownFiles(path) {
   return readdirSync(abs).flatMap((name) => (name === "node_modules" || name === "target" ? [] : markdownFiles(join(abs, name))));
 }
 
-/** GitHub's heading slug. */
+/**
+ * GitHub's heading slug: of the heading's rendered text, so emphasis markers go but a literal underscore stays
+ * (`SET_PARAMS` and `` `audio_core` `` keep theirs, `_emphasis_` loses them).
+ */
 function slug(heading) {
-  return heading
+  const text = heading
     .replace(/<[^>]+>/g, "")
     .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-    .replace(/[`*_~]/g, "")
+    .split(/(`+[^`]*`+)/)
+    .map((part, i) => (i % 2 === 1 ? part.replace(/`/g, "") : part.replace(/[*~]/g, "").replace(/(^|[^\p{L}\p{N}])_+|_+(?=[^\p{L}\p{N}]|$)/gu, "$1")))
+    .join("");
+  return text
     .trim()
     .toLowerCase()
-    .replace(/[^\p{L}\p{N}\s-]/gu, "")
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
     .replace(/\s/g, "-");
+}
+
+const listings = new Map();
+/**
+ * Whether `abs` exists with exactly this spelling. On Windows and macOS `existsSync` ignores case, so a link to
+ * `Audio-Mixer.md` passed there while GitHub and Linux (case-sensitive) find nothing. Each part of the path below the
+ * repository (or, outside it, below the linking file's folder) is matched against its folder's listing.
+ */
+function existsWithCase(abs, from) {
+  if (!existsSync(abs)) return false;
+  const inside = (base) => {
+    const rel = relative(base, abs);
+    return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel) ? rel : null;
+  };
+  const base = inside(root) !== null ? root : dirname(from);
+  const rel = inside(base);
+  if (rel === null) return true;
+  let dir = base;
+  for (const part of rel.split(sep)) {
+    let names = listings.get(dir);
+    if (!names) listings.set(dir, (names = new Set(readdirSync(dir))));
+    if (!names.has(part)) return false;
+    dir = join(dir, part);
+  }
+  return true;
 }
 
 const anchorCache = new Map();
@@ -100,14 +131,27 @@ for (const file of files) {
         checked++;
         const [pathPart, anchor] = target.split("#");
         const where = `${relative(root, file)}:${i + 1}: ${target}`;
-        const dest = pathPart ? resolve(dirname(file), decodeURIComponent(pathPart)) : file;
-        if (!existsSync(dest)) {
-          problems.push(`${where} (no such file)`);
+        let dest = file;
+        try {
+          // A path from `/` is from the repository's root, as GitHub resolves it (not the drive's).
+          if (pathPart) dest = pathPart.startsWith("/") ? resolve(root, `.${decodeURIComponent(pathPart)}`) : resolve(dirname(file), decodeURIComponent(pathPart));
+        } catch {
+          problems.push(`${where} (bad %-escape)`);
+          continue;
+        }
+        if (!existsWithCase(dest, file)) {
+          problems.push(`${where} (no such file${existsSync(dest) ? ": the name's case differs, which GitHub and Linux don't forgive" : ""})`);
           continue;
         }
         if (anchor === undefined || anchor === "") continue;
         if (statSync(dest).isDirectory() || !dest.endsWith(".md")) continue; // anchors in non-Markdown targets aren't checked
-        if (!anchorsOf(dest).has(decodeURIComponent(anchor).toLowerCase())) problems.push(`${where} (no heading "#${anchor}" in ${relative(root, dest)})`);
+        let wanted = anchor.toLowerCase();
+        try {
+          wanted = decodeURIComponent(anchor).toLowerCase();
+        } catch {
+          // a stray `%`: compared as written
+        }
+        if (!anchorsOf(dest).has(wanted)) problems.push(`${where} (no heading "#${anchor}" in ${relative(root, dest)})`);
       }
     });
 }

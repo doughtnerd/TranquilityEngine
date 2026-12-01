@@ -3,6 +3,7 @@
 // query may match on them (`FindItem`); notes and groups come from the graph document, the same in
 // every graph. `useGraphFind` (`./findBox.tsx`) lists the matches and frames the chosen one.
 import type { GraphGroupData, GraphNoteData } from "./document";
+import { foldForSearch, searchWords } from "../searchText";
 
 /** One canvas item as find reads it: the line shown for it, and its searchable text by field. */
 export interface FindItem {
@@ -25,18 +26,16 @@ export interface GraphMatch {
   frame: string[];
 }
 
-const norm = (s: string) => s.toLowerCase().trim();
-
 /**
- * Every item, note and group matching `query` (case-insensitive substrings; several words must all
+ * Every item, note and group matching `query` (substrings, case and accents folded (ADR 0621); several words must all
  * match somewhere in the same item). An empty query matches nothing. Results keep the graph's order:
  * items, then notes, then groups.
  */
 export function findInGraph(items: readonly FindItem[], notes: readonly GraphNoteData[], groups: readonly GraphGroupData[], query: string): GraphMatch[] {
-  const words = norm(query).split(/\s+/).filter(Boolean);
+  const words = searchWords(query);
   if (words.length === 0) return [];
   const matched = (fields: readonly (readonly [string, string])[]): string | null => {
-    const hay = fields.map(([, v]) => norm(v));
+    const hay = fields.map(([, v]) => foldForSearch(v));
     if (!words.every((w) => hay.some((h) => h.includes(w)))) return null;
     // Report the first field that matches the first word.
     const i = hay.findIndex((h) => h.includes(words[0]!));

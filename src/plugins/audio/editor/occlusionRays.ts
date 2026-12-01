@@ -4,6 +4,7 @@
 // is `OcclusionOverlay.ts`.
 import type { EditorOverlay } from "../../../engine/editor";
 import type { AudioDebugInfo } from "../runtime/backend";
+import { OCCLUSION_RAY_SHORTEN } from "../runtime/core/occlusionMath";
 import { mix, parseHex, type ThemeTokens } from "../../../editor/sdk";
 
 type Vec = readonly [number, number, number];
@@ -47,8 +48,8 @@ export interface OcclusionScene {
   sourceOf(voiceId: number): Vec | null;
   /** The listener's position. */
   listener: Vec;
-  /** Where a ray from `from` to `to` first meets a wall, or null. */
-  hitOf(voiceId: number, from: Vec, to: Vec): Vec | null;
+  /** Where the ray from `origin` along the unit `direction` first meets a wall within `maxDistance`, or null. */
+  hitOf(voiceId: number, origin: Vec, direction: Vec, maxDistance: number): Vec | null;
 }
 
 /** Half the length of a hit marker's arms, world units. */
@@ -63,7 +64,22 @@ export function occludedVoices(voices: readonly DebugVoice[], worldKey: number):
     .slice(0, MAX_RAYS);
 }
 
-/** What to draw: each occluded voice's ray from its source to the listener, and a cross at the hit point. */
+/**
+ * The centre ray the occlusion pass casts for a source (`runtime/core/occlusion.ts`): from the listener toward the
+ * source, stopping `OCCLUSION_RAY_SHORTEN` short of it. Null when the source is that close to the listener (no ray).
+ */
+export function occlusionRay(listener: Vec, source: Vec): { origin: Vec; direction: Vec; maxDistance: number } | null {
+  const dx = source[0] - listener[0], dy = source[1] - listener[1], dz = source[2] - listener[2];
+  const d = Math.hypot(dx, dy, dz);
+  const maxDistance = d - OCCLUSION_RAY_SHORTEN;
+  if (!(maxDistance > 0)) return null;
+  return { origin: listener, direction: [dx / d, dy / d, dz / d], maxDistance };
+}
+
+/**
+ * What to draw: each occluded voice's line from its source to the listener, and a cross where the pass's centre ray
+ * (`occlusionRay`, from the listener toward the source) first meets a wall.
+ */
 export function occlusionOverlay(voices: readonly DebugVoice[], scene: OcclusionScene, colors: OcclusionColors): EditorOverlay {
   const overlay: EditorOverlay = { lines: [], handles: [] };
   for (const v of occludedVoices(voices, scene.worldKey)) {
@@ -71,7 +87,8 @@ export function occlusionOverlay(voices: readonly DebugVoice[], scene: Occlusion
     if (!from) continue;
     const color = gainColor(v.occlusion!.gain, colors);
     overlay.lines.push({ points: [[from[0], from[1], from[2]], [scene.listener[0], scene.listener[1], scene.listener[2]]], closed: false, color });
-    const hit = scene.hitOf(v.id, from, scene.listener);
+    const ray = occlusionRay(scene.listener, from);
+    const hit = ray && scene.hitOf(v.id, ray.origin, ray.direction, ray.maxDistance);
     if (!hit) continue;
     for (let a = 0; a < 3; a++) {
       const lo: [number, number, number] = [hit[0], hit[1], hit[2]];

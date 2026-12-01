@@ -13,8 +13,9 @@ import type { SampleEdits } from "../../../engine/audio/sample/types";
 import { joinPath } from "../../../editor/projectPaths";
 import { docVersion } from "../../../editor/state";
 import { isFlatRender } from "../../../engine/audio/audioFiles";
+import { flatRenderPath } from "../../../engine/audio/sample/renderPath";
 import { NUMBERED, uniqueName } from "../../../engine/core/uniqueName";
-import { nameOf } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { projectRenderStore, renderInBackground } from "./sampleRenderClient";
 import type { SampleSession } from "./sampleSession";
 
@@ -31,20 +32,17 @@ export const flatNumber = (path: string): number | null => {
 export function flatPathFor(files: readonly string[], source: string): string {
   const slash = source.lastIndexOf("/");
   const folder = slash >= 0 ? source.slice(0, slash + 1) : "";
-  const stem = nameOf(source).replace(/\.[^.]+$/, "").replace(/\.flat\d+$/i, "");
+  const stem = fileName(source).replace(/\.[^.]+$/, "").replace(/\.flat\d+$/i, "");
   const taken = new Set(files.map((f) => f.toLowerCase()));
   return `${uniqueName(`${folder}${stem}.flat`, (p) => taken.has(`${p}.wav`.toLowerCase()), NUMBERED)}.wav`;
 }
 
 /**
- * The audio file a flattened sample plays: `source` as a project path when the project has it, else a bare name in the
- * source file's folder (the runtime's rule); null when the sample isn't flattened.
+ * The audio file a flattened sample plays (`flatRenderPath`, the runtime's rule: `source` as a project path when the
+ * project has it, else a bare name in the source file's folder); null when the sample isn't flattened.
  */
 export function renderPathOf(files: readonly string[], audio: string, e: Pick<SampleEdits, "source">): string | null {
-  if (e.source === undefined) return null;
-  if (files.includes(e.source)) return e.source;
-  const slash = audio.lastIndexOf("/");
-  return `${slash >= 0 ? audio.slice(0, slash + 1) : ""}${e.source}`;
+  return e.source === undefined ? null : flatRenderPath(audio, e.source, (p) => files.includes(p));
 }
 
 /** The edits without a render pointer. */
@@ -98,7 +96,7 @@ export async function flattenSample(session: SampleSession, source: FlattenSourc
   await project.writeBinary(path, out.bytes);
   docVersion.value++;
   const flattened = session.edits.peek().source !== undefined;
-  session.commit({ next: { ...session.edits.peek(), source: path }, label: flattened ? `Re-flatten · ${nameOf(path)}` : `Flatten · ${nameOf(path)}` });
+  session.commit({ next: { ...session.edits.peek(), source: path }, label: flattened ? `Re-flatten · ${fileName(path)}` : `Flatten · ${fileName(path)}` });
   return { path, hit: out.hit, unchanged: false, warnings: out.warnings };
 }
 

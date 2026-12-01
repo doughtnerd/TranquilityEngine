@@ -27,7 +27,8 @@ import { toasts } from "../../shell/studioServices";
 import { copiedSample, copySample, deleteFolder, deleteSample, duplicateInto, editFolderColour, moveInto, renameSample, sampleMeta } from "./libraryActions";
 import { MiniWave } from "./MiniWave";
 import { folderCrumbs } from "../../folderCrumbs";
-import { allSamples, audioFolders, cleanFolderName, dropFolderFor, folderOf, libraryTree, nameOf, renamedSample, renameSelection, sampleName, searchSamples, type LibraryFolder } from "./sampleLibrary";
+import { allSamples, audioFolders, cleanFolderName, dropFolderFor, libraryTree, renamedSample, renameSelection, sampleName, searchSamples, type LibraryFolder } from "./sampleLibrary";
+import { fileName, folderOf } from "../../../editor/projectPath";
 import { SampleIcon } from "./sampleIcons";
 import { dialog, openSample, openSamplePath } from "./samplesState";
 
@@ -64,7 +65,7 @@ export function SamplesPanel() {
 
   const sampleMenu = (path: string, x: number, y: number) =>
     setMenu({
-      x, y, label: `${nameOf(path)} menu`,
+      x, y, label: `${fileName(path)} menu`,
       entries: tidyEntries([
         { kind: "group", label: sampleName(path) },
         { id: "rename", label: "Rename", hint: "F2", disabled: readOnly, title: "Renames the file; references follow", run: () => renameRow(TREE, `s:${path}`) },
@@ -72,7 +73,7 @@ export function SamplesPanel() {
         { id: "disk", label: "Show on disk", title: "Where the file is in the project folder", run: () => toasts.show({ text: `On disk: ${project.root ? `${project.root}/` : ""}${path}` }) },
         SEPARATOR,
         { id: "copy", label: "Copy", hint: "Ctrl+C", run: () => copySample(path) },
-        { id: "paste", label: "Paste here", hint: "Ctrl+V", disabled: readOnly || !copiedSample.value, title: copiedSample.value ? `A duplicate of ${nameOf(copiedSample.value)} in this folder` : "Copy a sample first", run: () => copiedSample.value && void duplicateInto(project, copiedSample.value, folderOf(path)) },
+        { id: "paste", label: "Paste here", hint: "Ctrl+V", disabled: readOnly || !copiedSample.value, title: copiedSample.value ? `A duplicate of ${fileName(copiedSample.value)} in this folder` : "Copy a sample first", run: () => copiedSample.value && void duplicateInto(project, copiedSample.value, folderOf(path)) },
         { id: "duplicate", label: "Duplicate", hint: "Ctrl+D", disabled: readOnly, title: "A new sample with the same edits; no audio is copied", run: () => void duplicateInto(project, path, folderOf(path)) },
         { id: "fork", label: "Fork as new sample…", hint: "Ctrl+Shift+S", disabled: readOnly, run: () => (openSample(path), (dialog.value = { kind: "fork", mode: "fork" })) },
         SEPARATOR,
@@ -85,12 +86,12 @@ export function SamplesPanel() {
 
   const folderMenu = (folder: string, x: number, y: number) =>
     setMenu({
-      x, y, label: `${nameOf(folder)} folder menu`,
+      x, y, label: `${fileName(folder)} folder menu`,
       entries: tidyEntries([
-        { kind: "group", label: nameOf(folder) },
+        { kind: "group", label: fileName(folder) },
         { id: "rename", label: "Rename", hint: "F2", disabled: readOnly, run: () => renameRow(TREE, `f:${folder}`) },
         { id: "new", label: "New folder inside", disabled: readOnly, run: () => void addFolder(folder) },
-        { id: "paste", label: "Paste here", hint: "Ctrl+V", disabled: readOnly || !copiedSample.value, title: copiedSample.value ? `A duplicate of ${nameOf(copiedSample.value)} in this folder` : "Copy a sample first", run: () => copiedSample.value && void duplicateInto(project, copiedSample.value, folder) },
+        { id: "paste", label: "Paste here", hint: "Ctrl+V", disabled: readOnly || !copiedSample.value, title: copiedSample.value ? `A duplicate of ${fileName(copiedSample.value)} in this folder` : "Copy a sample first", run: () => copiedSample.value && void duplicateInto(project, copiedSample.value, folder) },
         { id: "move", label: "Move to…", disabled: readOnly, run: () => setMoving([folder]) },
         {
           id: "colour", label: "Colour", disabled: readOnly || !mixDoc, run: () => {},
@@ -128,7 +129,7 @@ export function SamplesPanel() {
       // A touch that turned into a scroll is cancelled and moves nothing (the row's menu has Move to… for touch).
       if (ev.type === "pointerup" && started && target !== null) {
         const into = target;
-        void moveInto([path], into).then((ok) => ok && toasts.show({ text: `${nameOf(path)} → ${folderCrumbs(into, "top level")}` }));
+        void moveInto([path], into).then((ok) => ok && toasts.show({ text: `${fileName(path)} → ${folderCrumbs(into, "top level")}` }));
       }
     };
     window.addEventListener("pointermove", onMove);
@@ -165,7 +166,7 @@ export function SamplesPanel() {
       rename: readOnly
         ? null
         : {
-            value: nameOf(path),
+            value: fileName(path),
             label: "Sample name",
             selectTo: renameSelection(path),
             commit: (name) => {

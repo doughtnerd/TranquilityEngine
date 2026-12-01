@@ -8,6 +8,7 @@ import { formatMaterial } from "../../../engine/scene/material";
 import { loadMeshes, materialSlots, DEFAULT_SLOT, type TextureInfo } from "../../../engine/scene/models";
 import { editor, type EditorProject } from "../../../editor/sdk";
 import { materialFromSurface } from "./surfaceMaterial";
+import { uniqueName } from "../../../engine/core/uniqueName";
 
 
 /** A file-system-safe name. */
@@ -51,8 +52,7 @@ export async function extractModelMaterials(project: EditorProject, modelPath: s
   const result: ExtractResult = { materials: {}, images, lost: [], kept: [] };
   const used = new Set<string>();
   for (const slot of slots) {
-    let name = safe(slot.name);
-    for (let n = 2; used.has(name.toLowerCase()); n++) name = `${safe(slot.name)} ${n}`;
+    const name = uniqueName(safe(slot.name), (n) => used.has(n.toLowerCase()));
     used.add(name.toLowerCase());
     const path = `${folder}/${name}.material.json`;
     const existing = project.files.find((f) => f.toLowerCase() === path.toLowerCase());

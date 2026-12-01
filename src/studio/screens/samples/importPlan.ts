@@ -10,6 +10,7 @@ import type { WavMetadata } from "../../../engine/audio/sample/wavChunks";
 import { sampleEditsFromWav } from "../../../engine/audio/sample/wavSample";
 import { folderCrumbs } from "../../folderCrumbs";
 import { detectedEdit, detectionNeeded } from "./sampleDetectModel";
+import { fileName, folderOf } from "../../../editor/projectPath";
 
 export type MetadataKind = "cues" | "regions" | "loops" | "root" | "tempo" | "timecode" | "detect";
 
@@ -112,14 +113,12 @@ export function sampleBlockFor(meta: WavMetadata | null, toggles: KindToggles, d
 }
 
 const join = (a: string, b: string) => (a && b ? `${a}/${b}` : a || b);
-const dirOf = (p: string) => (p.includes("/") ? p.slice(0, p.lastIndexOf("/")) : "");
-const nameOf = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 /** The project folder a picked file goes to: under `into`, keeping its folders when `keep` is on. */
-export const destinationFolder = (into: string, rel: string, keep: boolean): string => (keep ? join(into, dirOf(rel)) : into);
+export const destinationFolder = (into: string, rel: string, keep: boolean): string => (keep ? join(into, folderOf(rel)) : into);
 
 /** The project path a picked file would have (before " (1)" numbering of a taken name). */
-export const destinationPath = (into: string, rel: string, keep: boolean): string => join(destinationFolder(into, rel, keep), nameOf(rel));
+export const destinationPath = (into: string, rel: string, keep: boolean): string => join(destinationFolder(into, rel, keep), fileName(rel));
 
 export const isWavPath = (p: string): boolean => /\.wave?$/i.test(p);
 

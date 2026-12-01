@@ -45,11 +45,11 @@ export function RagdollBuilderSection({ scene, paths, info }: InspectorSectionPr
     setError(null);
     try {
       const bytes = await loadSkeletonBytes(skeletonRef);
-      const made = bytes ? await generateRagdoll(bytes, rig?.skeleton.profile ?? "") : { error: `the skeleton "${skeletonRef}" can't be read.` };
+      const made = bytes ? await generateRagdoll(bytes, rig?.skeleton.profile ?? "", (sectionField(info, "pelvis") as string | undefined) ?? "") : { error: `the skeleton "${skeletonRef}" can't be read.` };
       if ("error" in made) return setError(made.error);
       editor.scene.edit("Generate the ragdoll", () => {
         editor.scene.writeField(place, "bones", made.bones);
-        if (made.pelvis) editor.scene.writeField(place, "pelvis", made.pelvis);
+        editor.scene.writeField(place, "pelvis", made.pelvis);
         editor.scene.writeField(place, "front", made.front);
       }, scene);
     } finally {

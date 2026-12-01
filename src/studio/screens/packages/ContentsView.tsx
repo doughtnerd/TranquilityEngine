@@ -14,6 +14,7 @@ import { Icon } from "../../components/Icon";
 import { figureText } from "../../encoding/estimate";
 import type { PackageView } from "./packagesModel";
 import { SOUND_DRAG_TYPE } from "./PackageListView";
+import { fileName } from "../../../editor/projectPath";
 
 /** What the table shows of one sound's conversion for the platform (null: not an audio file, or not known yet). */
 export interface SoundFigures {
@@ -41,7 +42,6 @@ export interface ContentsViewProps {
 }
 
 const KIND_LABEL = { sample: "Sample", playlist: "Playlist", derived: "Derived sample", other: "File" } as const;
-const base = (p: string) => p.slice(p.lastIndexOf("/") + 1);
 
 function Figures({ f }: { f: SoundFigures | null }) {
   if (!f) return <><td>—</td><td>—</td><td>—</td><td>—</td><td>—</td></>;
@@ -121,15 +121,15 @@ export function ContentsView(props: ContentsViewProps) {
               <tbody>
                 {v.rows.length === 0 && <tr><td colSpan={8} class="smp-muted">Empty: drop a sound or a playlist here.</td></tr>}
                 {v.rows.map((r) => (
-                  <tr key={r.path} data-path={r.path} onContextMenu={(e) => open(e, rowMenu(r.path), `${base(r.path)} menu`)}>
+                  <tr key={r.path} data-path={r.path} onContextMenu={(e) => open(e, rowMenu(r.path), `${fileName(r.path)} menu`)}>
                     <th scope="row" title={r.path}>
-                      <span class="pk-kind">{KIND_LABEL[r.kind]}</span> {base(r.path)}
+                      <span class="pk-kind">{KIND_LABEL[r.kind]}</span> {fileName(r.path)}
                       {r.alsoIn.length > 0 && <> <Chip tone="warning" title="Its bytes are duplicated in each package file">also in {r.alsoIn.join(", ")}</Chip></>}
                     </th>
-                    <td class="smp-muted">{r.include !== null ? (r.include === r.path ? "listed" : r.include) : `needed by ${base(r.via ?? "")}`}</td>
+                    <td class="smp-muted">{r.include !== null ? (r.include === r.path ? "listed" : r.include) : `needed by ${fileName(r.via ?? "")}`}</td>
                     <Figures f={props.figures(r.path)} />
                     <td>
-                      <button class="pk-more" aria-label={`${base(r.path)} menu`} aria-haspopup="menu" title="More" onClick={(e) => open(e, rowMenu(r.path), `${base(r.path)} menu`, e.currentTarget as Element)}>
+                      <button class="pk-more" aria-label={`${fileName(r.path)} menu`} aria-haspopup="menu" title="More" onClick={(e) => open(e, rowMenu(r.path), `${fileName(r.path)} menu`, e.currentTarget as Element)}>
                         <Icon name="more" />
                       </button>
                     </td>
@@ -152,10 +152,10 @@ export function ContentsView(props: ContentsViewProps) {
                   e.dataTransfer?.setData(SOUND_DRAG_TYPE, p);
                   e.dataTransfer?.setData("text/plain", p);
                 }}
-                onContextMenu={(e) => open(e, looseMenu(p), `${base(p)} menu`)}>
+                onContextMenu={(e) => open(e, looseMenu(p), `${fileName(p)} menu`)}>
                 <span>{p}</span>
                 {v && <button class="smp-link" disabled={ro} onClick={() => props.onAdd(v.def.name, p)}>Add to {v.def.name}</button>}
-                <button class="pk-more" aria-label={`${base(p)} menu`} aria-haspopup="menu" title="More" onClick={(e) => open(e, looseMenu(p), `${base(p)} menu`, e.currentTarget as Element)}>
+                <button class="pk-more" aria-label={`${fileName(p)} menu`} aria-haspopup="menu" title="More" onClick={(e) => open(e, looseMenu(p), `${fileName(p)} menu`, e.currentTarget as Element)}>
                   <Icon name="more" />
                 </button>
               </li>

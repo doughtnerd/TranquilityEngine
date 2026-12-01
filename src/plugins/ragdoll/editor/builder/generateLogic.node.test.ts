@@ -53,6 +53,13 @@ describe("generateRagdoll", () => {
     expect(await generated("humanoid.skel")).toEqual(await generated("humanoid.skel"));
   });
 
+  it("writes the pelvis it finds over the Ragdoll's current one", async () => {
+    const found = (await generated("small.skel")).pelvis;
+    expect(found).not.toBe("");
+    const out = await generateRagdoll(fixture("small.skel"), "", "Hips_from_another_skeleton");
+    expect("error" in out ? out.error : out.pelvis).toBe(found);
+  });
+
   it("explains a file that isn't a skeleton", async () => {
     expect(await generateRagdoll(new Uint8Array(8))).toEqual({ error: "the skeleton file can't be read." });
   });

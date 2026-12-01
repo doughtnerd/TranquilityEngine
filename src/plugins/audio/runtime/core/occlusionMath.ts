@@ -12,6 +12,8 @@ export const MULTI_RAY_SOURCES = 4;
 export const MAX_HITS = 3;
 /** @internal [ARCH §3.2]: a followed ray is re-cast from this far past the hit, metres. */
 export const RECAST_STEP_M = 0.01;
+/** @internal §3.2: rays go from the listener toward the source and end this far short of it, metres (a source inside its own collider still sees the wall). The editor's occlusion overlay casts the same ray. */
+export const OCCLUSION_RAY_SHORTEN = 0.1;
 
 /**
  * @internal The one-pole coefficient for a step of `dtMs` with time constant `tauMs`: `1 − exp(−dt/τ)`. A τ of 0 or

@@ -4,8 +4,8 @@
 import type { EditorProject } from "./projects";
 import { assetKinds } from "./contributions";
 import { SPACED, uniqueName, type Numbering } from "../engine/core/uniqueName";
+import { pathIn } from "./projectPath";
 
-const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 
 /**
  * Split a file name at its extension. The extension is the longest one a registered asset kind
@@ -66,7 +66,7 @@ export function freeFilePath(project: EditorProject, folder: string, stem: strin
  */
 export function freeFilePathAmong(paths: Iterable<string>, folder: string, stem: string, ext: string, numbering: Numbering = SPACED): string {
   const isTaken = takenInAnyCase(paths);
-  return join(folder, uniqueName(stem, (s) => isTaken(join(folder, `${s}${ext}`)), numbering) + ext);
+  return pathIn(folder, uniqueName(stem, (s) => isTaken(pathIn(folder, `${s}${ext}`)), numbering) + ext);
 }
 
 /**

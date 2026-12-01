@@ -26,7 +26,7 @@ import type {
   VoxelChange2D,
   VoxelLink2D,
 } from "../../physics/runtime";
-import { configureCharacter, configureUnitJoint } from "./rapierShared";
+import { configureCharacter, configureUnitJoint, isLive } from "./rapierShared";
 
 type P2 = Pose<Dim2>;
 
@@ -457,8 +457,10 @@ export class RapierWorld2D implements PhysicsWorld2DBackend {
     this.rapier.step(this.events, this.oneWay.byHandle.size ? this.oneWay.hooks : undefined);
   }
 
+  /** Frees the world and the event queue (Rapier's `World.free` leaves the queue it was stepped with). */
   free(): void {
     this.rapier.free();
+    this.events.free();
   }
 
   createBody(type: BodySettings["type"], pose: P2, settings: BodySettings | null): Body {
@@ -475,7 +477,7 @@ export class RapierWorld2D implements PhysicsWorld2DBackend {
     if (body.removed) return;
     body.removed = true;
     this.bodies.delete(body.rb.handle);
-    if (this.rapier.getRigidBody(body.rb.handle)) this.rapier.removeRigidBody(body.rb);
+    if (isLive(this.rapier.getRigidBody(body.rb.handle), body.rb)) this.rapier.removeRigidBody(body.rb);
   }
 
   private shape(s: ShapeDesc2D): RAPIER.ColliderDesc {
@@ -547,8 +549,7 @@ export class RapierWorld2D implements PhysicsWorld2DBackend {
   removeCollider(c: BackendCollider<Dim2>): void {
     const col = (c as Collider).c, h = col.handle;
     this.oneWay.byHandle.delete(h);
-    const live = this.rapier.getCollider(h);
-    if (live) this.rapier.removeCollider(live, true);
+    if (isLive(this.rapier.getCollider(h), col)) this.rapier.removeCollider(col, true);
   }
 
   setVoxels(c: BackendCollider<Dim2>, changes: readonly VoxelChange2D[], neighbours: readonly VoxelLink2D[]): void {
@@ -594,7 +595,7 @@ export class RapierWorld2D implements PhysicsWorld2DBackend {
 
   removeJoint(j: BackendJoint): void {
     const joint = (j as Joint).j;
-    if (this.rapier.getImpulseJoint(joint.handle)) this.rapier.removeImpulseJoint(joint, true);
+    if (isLive(this.rapier.getImpulseJoint(joint.handle), joint)) this.rapier.removeImpulseJoint(joint, true);
   }
 
   createCharacter(): BackendCharacter<Dim2> {

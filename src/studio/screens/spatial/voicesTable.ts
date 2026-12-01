@@ -13,6 +13,7 @@ import type { AudioTestScene, Vec3 } from "../../../engine/audio/spatial/testSce
 import { nearestOnBox, type P2 } from "./geometry";
 import { liveDistanceText, placeNow } from "./liveMotion";
 import { activeListener, boxOf, findObject } from "./sceneEdits";
+import { gainToDb } from "../../../plugins/audio/editor/dbScale";
 
 /** The id a base scene's sound has in the readout (apart from the scene's own ids). */
 export const baseSoundId = (key: string): string => `base:${key}`;
@@ -66,7 +67,6 @@ export interface VoiceTableRow {
   readonly base: boolean;
 }
 
-const dbOf = (gain: number) => (gain <= 0 ? -Infinity : 20 * Math.log10(gain));
 const hz = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)} kHz` : `${Math.round(v)} Hz`);
 
 /**
@@ -81,7 +81,7 @@ export function occlusionText(row: TestSceneVoiceRow, on = true): string {
   const o = row.occlusion;
   if (!o) return "—";
   if (o.gain >= CLEAR_GAIN) return "Clear";
-  const db = dbOf(o.gain);
+  const db = gainToDb(o.gain);
   const parts = [Number.isFinite(db) ? formatDb(db, NO_FLOOR) : "silent"];
   if (o.cutoffHz !== null && o.cutoffHz < 20000) parts.push(`low-pass ${hz(o.cutoffHz)}`);
   if (o.material) parts.push(o.material);

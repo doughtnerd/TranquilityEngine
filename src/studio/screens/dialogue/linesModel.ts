@@ -10,6 +10,8 @@ import { emptyTranslation, translatedEntry, type TranslationFile } from "../../.
 import type { EditResult } from "../../../editor/editResult";
 import { allLines, keyIndex, referenceText, stringsPathOf, textThrough, type DialogueData, type LineRef } from "./dialogueData";
 import { languageCells, type LanguageCell } from "./lineStatus";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
+import { UNDERSCORED, uniqueName, type Numbering } from "../../../engine/core/uniqueName";
 
 export interface LineRowView {
   readonly ref: LineRef;
@@ -63,12 +65,11 @@ function passes(row: LineRowView, f: ColumnFilter): boolean {
 
 /** The rows a query shows: in the table, matching every word of the search in key, speaker, text or a tag, and passing the column filter. */
 export function filterRows(rows: readonly LineRowView[], q: LinesQuery): LineRowView[] {
-  const words = q.search.toLowerCase().split(/\s+/).filter(Boolean);
+  const words = searchWords(q.search);
   return rows.filter((r) => {
     if (q.table !== null && r.ref.doc.path !== q.table) return false;
     if (!passes(r, q.filter)) return false;
-    const hay = [r.key, r.speaker ?? "", r.text ?? "", ...r.ref.line.tags].join("\n").toLowerCase();
-    return words.every((w) => hay.includes(w));
+    return matchesSearch(words, r.key, r.speaker ?? "", r.text ?? "", ...r.ref.line.tags);
   });
 }
 
@@ -97,11 +98,12 @@ const refuse = (refused: string) => ({ refused });
 /** Keys used anywhere in the project. */
 export const usedKeys = (data: DialogueData): Set<string> => new Set(keyIndex(data).keys.keys());
 
+/** `key_2`, `key_3`…, renumbering `key_2` rather than extending it; a bare number names a line (`_2` → `line_2`). */
+const KEY_NUMBERING: Numbering = { ...UNDERSCORED, format: (stem, n) => `${stem || "line"}_${n}`, suffix: /_\d+$/ };
+
 /** `base`, else `base_2`, `base_3`… the first not in `used`. */
 export function freeKey(base: string, used: ReadonlySet<string>): string {
-  const stem = base.replace(/_\d+$/, "") || "line";
-  if (!used.has(base)) return base;
-  for (let i = 2; ; i++) if (!used.has(`${stem}_${i}`)) return `${stem}_${i}`;
+  return uniqueName(base, used, KEY_NUMBERING);
 }
 
 function withLine(t: LineTable, key: string, change: (l: LineRow) => LineRow | null): EditResult<LineTable> {

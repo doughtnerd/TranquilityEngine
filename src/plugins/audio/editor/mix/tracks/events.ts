@@ -1,9 +1,9 @@
-// ADR 0171 amended by 0172 (M5a, task Pf3d; api-and-models §5.6, §7): the profiler's event tracks, pure (no DOM; the canvas
-// draws `TrackData`, Pf4 mounts the modules). Three tracks:
+// ADR 0171 amended by 0172 (M5a, task Pf3d; api-and-models §5.6, §7): the profiler's event tracks, pure (no DOM; the Studio's
+// Profiler draws `TrackData`). Three tracks:
 //
 //   - `events.instances` (lanes): event instance spans from eventStart and eventStop, one lane per concurrent instance (at
 //     most `MAX_INSTANCE_LANES`; a later one shares the last lane and is counted). A lane is 1 while an instance runs and 0
-//     between, sampled on the STATUS times plus each span's own start and end (the canvas draws samples, so a span needs
+//     between, sampled on the STATUS times plus each span's own start and end (the timeline draws samples, so a span needs
 //     samples inside it).
 //   - `events.parameters` (ticks): a parameter event (a null instance is a global parameter).
 //   - `events.states` (ticks): a stateChange (parameter and label, both ids in the `parameters` table).
@@ -16,11 +16,10 @@
 // module's `tooltipAt` returns exactly its result.
 import { firstAfter, firstAtOrAfter } from "../../../../../engine/core/sortedSearch";
 import { captureNames, type CaptureNames } from "../../../runtime/capture/reader";
-import type { LineSeries } from "../drawTimeline";
 import type { ProfileSource } from "../profilerSource";
 import { TrackKit, type InitialInstance, type LoggedEvent } from "./kit";
 import { assignLanes } from "./lanes";
-import type { TrackContext, TrackFactory } from "./types";
+import type { LineSeries, TrackContext, TrackFactory } from "./types";
 
 /** Lanes the instances track draws; a deeper overlap shares the last lane. */
 const MAX_INSTANCE_LANES = 6;

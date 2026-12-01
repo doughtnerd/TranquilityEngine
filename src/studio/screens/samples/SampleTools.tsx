@@ -251,7 +251,7 @@ export function NormalizePopover(props: { edits: SampleEdits; measured: Loudness
               </div>
             </>
           )}
-          {clip !== null && <p class="smp-tci-line smp-warning" role="alert">⚠ Peaks would reach {clip > 0 ? "+" : ""}{clip.toFixed(1)} dBFS and clip</p>}
+          {clip !== null && <p class="smp-tci-line smp-warning" role="alert">⚠ Peaks would reach {formatDb(clip, { ...NO_FLOOR, unit: "dBFS" })} and clip</p>}
         </>
       )}
     </ToolPopover>

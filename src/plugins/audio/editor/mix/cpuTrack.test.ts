@@ -8,7 +8,6 @@ import { SAMPLE_HEADER, SAMPLE_META, SAMPLE_RATE, keyframeBytesPlaceholder, stat
 import { createCaptureWorkerHandler, type CaptureRequest, type CaptureResponse } from "../../runtime/capture/worker";
 import { CPU_WINDOW_QUANTA } from "../../runtime/mix/cpuMeter";
 import { CaptureSource, statusColumns, type CaptureWorkerLike } from "./profilerSource";
-import { downsampleTicks, type Viewport } from "./timelineModel";
 import { COUNTER_COLUMNS, CPU_COLUMNS, CpuState, CpuTrack, LADDER_COLUMNS, VOICE_COLUMNS, counterTicks, cpuLevel, ladderSeries, slackLevel, slackSeries, voiceSeries } from "./cpuTrack";
 
 const QUANTA_PER_STATUS = 6;
@@ -215,17 +214,17 @@ describe("voices, counters, ladder", () => {
   });
 });
 
-// --- acceptance: downsampling keeps every underrun tick -------------------------------------------------------------
+// --- acceptance: every underrun is a tick (L-Pf1a) --------------------------------------------------------------------
 //
-// Through the merged `timelineModel.ts` (L-Pf1a).
+// The cursor's underrun jumps (`cursorTargets`) step through these ticks, so none may be merged or dropped.
 
-describe("underrun ticks survive downsampling", () => {
+describe("underrun ticks in a dense burst", () => {
   const N = 6000; // 96 s of STATUS blocks
   const BURST_FROM = 1000;
   const BURST_TO = 4000; // 3,000 consecutive blocks each with a new underrun
   const ISOLATED = [100, 5000, 5900];
 
-  it("a dense burst of thousands of ticks in one bucket and isolated single ticks all show", async () => {
+  it("a dense burst of thousands of ticks and isolated single ticks are each one tick, in time order", async () => {
     let count = 0;
     const underruns: number[] = [];
     for (let k = 0; k < N; k++) {
@@ -235,21 +234,10 @@ describe("underrun ticks survive downsampling", () => {
     const s = await open(records(N, (k) => ({ underruns: underruns[k]! })));
     const ticks = counterTicks(await statusColumns(s, ["underruns"]), "underruns");
     expect(ticks.length).toBe(3000 + ISOLATED.length);
-    // The viewport reaches just past the last sample (a viewport's end is exclusive).
-    const v: Viewport = { start: 0, end: s.duration + 1, followLive: false };
-    for (const buckets of [1, 2, 3, 7, 64, 333, 1000, 4096]) {
-      const out = downsampleTicks(ticks, v, buckets);
-      // The truth, computed apart from the model: the set of buckets that hold a tick.
-      const want = new Set<number>();
-      for (const t of ticks) want.add(Math.min(buckets - 1, Math.floor((t / v.end) * buckets)));
-      const got = new Set<number>();
-      out.forEach((x, i) => { if (x) got.add(i); });
-      expect([...got].sort((a, b) => a - b)).toEqual([...want].sort((a, b) => a - b));
-      // Each isolated tick's own bucket is set, wherever the burst is.
-      for (const k of ISOLATED) expect(out[Math.min(buckets - 1, Math.floor((((k + 1) * FRAMES) / SAMPLE_RATE / v.end) * buckets))]).toBe(1);
-    }
-    // At 2 buckets each holds over a thousand ticks of the burst, still set.
-    expect(Array.from(downsampleTicks(ticks, v, 2))).toEqual([1, 1]);
+    for (let i = 1; i < ticks.length; i++) expect(ticks[i]!).toBeGreaterThan(ticks[i - 1]!);
+    // Each isolated tick is at its own block's time.
+    const at = Array.from(ticks);
+    for (const k of ISOLATED) expect(at.some((t) => Math.abs(t - ((k + 1) * FRAMES) / SAMPLE_RATE) < 1e-9)).toBe(true);
     s.close();
   }, 30_000);
 });

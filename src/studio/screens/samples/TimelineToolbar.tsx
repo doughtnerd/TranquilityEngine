@@ -7,7 +7,7 @@ import type { SampleEdits } from "../../../engine/audio/sample/types";
 import * as act from "./sampleActions";
 import { addLoop, setSnapToZero, type SampleEdit } from "./sampleEditing";
 import { SampleIcon, type SampleIconName } from "./sampleIcons";
-import { nameOf } from "./sampleLibrary";
+import { fileName } from "../../../editor/projectPath";
 import { loudnessOf, wavMetadataOf, type SampleSession } from "./sampleSession";
 import { NormalizePopover, RootPopover, SnapSplit, type DetectRun } from "./SampleTools";
 import { abSource, dialog, razorOn, snapSetting, timeFormat } from "./samplesState";
@@ -33,7 +33,7 @@ export function TimelineToolbar(props: { session: SampleSession; edits: SampleEd
   const wav = wavMetadataOf(project, source);
   return (
     <div class="smp-toolbar" role="toolbar" aria-label="Sample tools">
-      <span class="smp-file" title={session.path}>{nameOf(session.path)}</span>
+      <span class="smp-file" title={session.path}>{fileName(session.path)}</span>
       <SaveSplitButton
         canSave={!ro}
         whyNoWrite={ro ? "The project is read-only" : !/\.wave?$/i.test(source) ? "Only a WAV file can carry markers and loops" : null}

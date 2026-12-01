@@ -5,7 +5,7 @@
 // project or on disk) or dropped twice get " (1)", " (2)"… (a dropped folder is renamed as a whole,
 // so its contents never merge into another folder); an import settings sidecar dropped beside its
 // file follows the file's new name. An import never writes over a file.
-import { folderOf } from "./projectPath";
+import { folderOf, pathIn } from "./projectPath";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { isSidecarPath, sidecarAsset, sidecarPath } from "../engine/scene/importSettings";
 import { whyNotValidName } from "./assetOps";
@@ -29,7 +29,6 @@ export interface IncomingFile {
   origin?: string;
 }
 
-const join = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
 const decoder = new TextDecoder();
 
 /** Why files can't be imported into this project right now, or null: importing writes the project's folder through its file system. */
@@ -86,7 +85,7 @@ async function planImport(isTaken: (path: string) => Promise<boolean>, folder: s
     withSidecar.set(sidecarAsset(top), used);
   }
   const claimed = new Set<string>();
-  const free = async (name: string) => !claimed.has(fold(name)) && !(await isTaken(join(folder, name)));
+  const free = async (name: string) => !claimed.has(fold(name)) && !(await isTaken(pathIn(folder, name)));
   const claim = async (name: string, alsoFree: (candidate: string) => string | null = () => null) => {
     for (let n = 0; ; n++) {
       const candidate = numberedName(name, n);
@@ -119,7 +118,7 @@ async function planImport(isTaken: (path: string) => Promise<boolean>, folder: s
     }
     renamed.set(top, names);
   }
-  return placed.map(({ top, index, rest }) => join(folder, renamed.get(top)![index]! + rest));
+  return placed.map(({ top, index, rest }) => pathIn(folder, renamed.get(top)![index]! + rest));
 }
 
 export interface ImportResult {

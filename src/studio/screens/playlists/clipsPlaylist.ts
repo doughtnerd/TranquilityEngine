@@ -6,6 +6,7 @@ import { emptyPlaylist } from "../../../engine/audio/playlist/format";
 import type { PlaylistAsset } from "../../../engine/audio/playlist/types";
 import { sampleEntry } from "./playlistEdits";
 import { sampleTitle } from "./playlistPaths";
+import { folderOf } from "../../../editor/projectPath";
 
 /** What a new playlist from `samples` is: its file name (no extension), folder and value. Null for no samples. */
 export interface ClipsPlaylist {
@@ -14,7 +15,6 @@ export interface ClipsPlaylist {
   readonly value: PlaylistAsset;
 }
 
-const folderOf = (path: string): string => (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
 
 /** The deepest folder every path is in ("" for the project root). */
 function sharedFolder(paths: readonly string[]): string {

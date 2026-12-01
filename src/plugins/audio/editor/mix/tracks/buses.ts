@@ -18,10 +18,9 @@ import { captureNames } from "../../../runtime/capture/reader";
 import { NO_FLOOR, formatDb } from "../../../../../engine/audio/dbText";
 import { gainToDb, meterFill } from "../../dbScale";
 import { busFactors, type BusFactors } from "../busFactorsModel";
-import type { LineSeries, TrackData } from "../drawTimeline";
 import type { ProfileSource } from "../profilerSource";
 import { TrackKit, singleFlight } from "./kit";
-import type { TrackFactory, TrackModule } from "./types";
+import type { LineSeries, TrackData, TrackFactory, TrackModule } from "./types";
 
 const BUS_LEVEL_TRACK_ID = "buses.level";
 const BUS_GAIN_TRACK_ID = "buses.gain";

@@ -5,6 +5,7 @@
 // Pure: no DOM, no signals.
 import type { AudioTestScene } from "../../../engine/audio/spatial/testSceneTypes";
 import { activeListener, allObjects, type ObjectKind, type SceneObject } from "./sceneEdits";
+import { matchesSearch, searchWords } from "../../../editor/searchText";
 
 export const GROUP_TITLE: Readonly<Record<ObjectKind, string>> = {
   sound2d: "2D sounds",
@@ -34,9 +35,9 @@ export interface OutlineGroup {
   readonly rows: readonly OutlineRow[];
 }
 
-/** The groups in the prototype's (alphabetical) order, each filtered by `filter` (name or group title); empty groups drop while filtering. */
+/** The groups in the prototype's (alphabetical) order, each filtered by `filter` (every word in the name or the group title); empty groups drop while filtering. */
 export function outlineGroups(scene: AudioTestScene, filter = ""): OutlineGroup[] {
-  const q = filter.trim().toLowerCase();
+  const words = searchWords(filter);
   const active = activeListener(scene).id;
   const all = allObjects(scene);
   const kinds = (Object.keys(GROUP_TITLE) as ObjectKind[]).sort((a, b) => GROUP_TITLE[a].localeCompare(GROUP_TITLE[b]));
@@ -44,12 +45,11 @@ export function outlineGroups(scene: AudioTestScene, filter = ""): OutlineGroup[
   for (const kind of kinds) {
     const mine = all.filter((o) => o.kind === kind);
     const title = GROUP_TITLE[kind];
-    const groupHit = q !== "" && title.toLowerCase().includes(q);
     const rows = mine
-      .filter((o) => q === "" || groupHit || o.obj.name.toLowerCase().includes(q))
+      .filter((o) => matchesSearch(words, o.obj.name, title))
       .map((o): OutlineRow => ({ id: o.obj.id, name: o.obj.name, hidden: o.obj.hidden, locked: o.obj.locked, active: o.obj.id === active, moving: o.kind === "emitter" && o.obj.kind === "moving" }));
     // Only kinds the scene has (the prototype lists 2D sounds only when there are some); while filtering, only hits.
-    if (mine.length === 0 || (q !== "" && rows.length === 0)) continue;
+    if (mine.length === 0 || (words.length > 0 && rows.length === 0)) continue;
     out.push({ kind, title, count: mine.length, rows });
   }
   return out;
