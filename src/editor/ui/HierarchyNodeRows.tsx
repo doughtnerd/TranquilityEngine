@@ -2,7 +2,6 @@
 // instances' inner nodes included (their edits are overrides), with each row's badge and editor-only hide and lock
 // toggles. A node's bone rows and UI view element rows go under its children (HierarchyBoneRows.tsx,
 // HierarchyElementRows.tsx).
-import type { Signal } from "@preact/signals";
 import { pathKey, type SceneDocument } from "../document";
 import { deleteSelected } from "../deleteSelection";
 import { whyNotEdit } from "../editGate";
@@ -14,7 +13,7 @@ import { instanceInnerNodes, parseKey, type InnerNode } from "../nodeKey";
 import { isHidden, isLocked, nodeFlags, setHidden, setLocked } from "../nodeVisibility";
 import { openPrefabFrom } from "../prefabTabs";
 import { sceneDisplayName } from "../projectPath";
-import { setMember } from "../signalSets";
+import { setMember, type KeySet } from "../signalSets";
 import { isSelected, openScene, type OpenScene } from "../state";
 import type { TreeRow } from "../widgets/TreeView";
 import { boneRows } from "./HierarchyBoneRows";
@@ -85,8 +84,8 @@ interface NodeRowSpec {
   readonly expandable: boolean;
   readonly open: boolean;
   /** Where its open state lives: rows that start open record being closed, ones that start closed being opened. */
-  readonly collapseSet?: Signal<ReadonlySet<string>>;
-  readonly openSet?: Signal<ReadonlySet<string>>;
+  readonly collapseSet?: KeySet;
+  readonly openSet?: KeySet;
   readonly badge?: { text: string; title: string; modified: boolean };
   readonly children: () => TreeRow[];
 }

@@ -13,7 +13,7 @@ import { assetFileOwner } from "./assetDocuments";
 import { codeBufferOwner } from "./code/codeBuffers";
 import { ReplaceDocument, type SceneFile } from "./document";
 import { instancesOf } from "./prefabs";
-import { writeSceneFile } from "./project";
+import { writeSceneFile } from "./sceneFileWrite";
 import { PROJECT_FILE } from "./projectPaths";
 import type { EditorProject } from "./projects";
 import { openScene, openScenes, type OpenScene } from "./state";

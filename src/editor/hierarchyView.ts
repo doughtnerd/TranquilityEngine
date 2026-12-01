@@ -12,6 +12,7 @@ import { ancestorKeys } from "./selectionModel";
 import { clickSelection } from "./selectMode";
 import { inspectorTarget, select } from "./inspectorTarget";
 import { docVersion, openScene, selectedKeys } from "./state";
+import { KeyedSets } from "./signalSets";
 import { selectedUIViewRef, uiViewVersion, viewRows, type UIViewRows } from "./uiViews";
 import type { TreeSelect } from "./widgets/TreeView";
 
@@ -21,16 +22,19 @@ export const BONE_ROW = "bone:";
 /** Rows that are scene nodes (not UI view elements or bones): the rows a Shift range runs over. */
 const isNodeRow = (key: string) => !key.startsWith(uiTreeKey("")) && !key.startsWith(BONE_ROW);
 
+/** Whose rows a Hierarchy's open and closed sets hold: the open scene tab's (by its file path). */
+const sceneOwner = () => openScene.value?.path ?? "";
+
 /**
  * One Hierarchy panel's view state (ADR 0174): each copy of the panel has its own, so expanding a row or
  * searching in one doesn't change another. The default: every scene node expanded, prefab instances'
  * inner nodes and UI views' element rows closed (they can hold hundreds of rows), no search.
  */
 export class HierarchyView {
-  /** Collapsed scene nodes, by path key. */
-  readonly collapsed = signal<ReadonlySet<string>>(new Set());
-  /** Prefab instances showing their inner nodes, by path key (instances start collapsed). */
-  readonly expanded = signal<ReadonlySet<string>>(new Set());
+  /** Collapsed scene nodes of the open scene, by path key (each scene tab keeps its own). */
+  readonly collapsed = new KeyedSets(sceneOwner);
+  /** The open scene's prefab instances showing their inner nodes, by path key (instances start collapsed; per scene tab). */
+  readonly expanded = new KeyedSets(sceneOwner);
   /** UI element rows the user opened (they start closed: a view can have hundreds). */
   readonly uiExpanded = signal<ReadonlySet<string>>(new Set());
   /** Bone rows the user opened (ADR 0373: they start closed, a rig has dozens). */

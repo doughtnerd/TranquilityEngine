@@ -212,8 +212,9 @@ export async function save(): Promise<void> {
     return;
   }
   try {
-    await saveOpenScene();
-    status.value = { kind: "info", text: `Saved ${scene.path}` };
+    const followed = await saveOpenScene();
+    const also = followed.length === 0 ? "" : `; its changed ids followed into ${followed.length === 1 ? followed[0] : `${followed.length} files`}`;
+    status.value = { kind: "info", text: `Saved ${scene.path}${also}` };
   } catch (err) {
     status.value = errorStatus(`Couldn't save ${scene.path}`, err);
   }

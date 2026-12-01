@@ -3,7 +3,7 @@
 import { freePath } from "./assetOps";
 import type { SceneFile } from "./document";
 import { errorStatus } from "./messages";
-import { writeSceneFile } from "./project";
+import { writeSceneFile } from "./sceneFileWrite";
 import { switchScene } from "./session";
 import { currentProject, docVersion, status } from "./state";
 import { readOnlyMessage } from "./readOnly";
