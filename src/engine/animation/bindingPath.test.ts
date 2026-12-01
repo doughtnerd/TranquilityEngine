@@ -40,6 +40,18 @@ describe("node paths", () => {
     expect(nodePathOf(hero, root)).toBeNull();
     expect(resolveNodePath(root, nodePathOf(root, trail)!)).toBe(trail);
   });
+
+  it("give none for a node whose name, or an ancestor's below the root, is empty or holds a slash (no path reads back to it)", () => {
+    const deep = node("Deep");
+    const slashed = node("A/B", deep);
+    const unnamed = node("");
+    const top = node("Top/Level", slashed, unnamed);
+    expect(nodePathOf(top, slashed)).toBeNull();
+    expect(nodePathOf(top, deep)).toBeNull();
+    expect(nodePathOf(top, unnamed)).toBeNull();
+    expect(nodePathOf(top, top)).toBe(""); // the root's own name is never part of a path
+    expect(nodePathOf(slashed, deep)).toBe("Deep");
+  });
 });
 
 describe("field paths", () => {

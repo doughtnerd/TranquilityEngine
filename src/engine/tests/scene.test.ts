@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameBehavior, GameObject, SceneManager, behavior, defineComponent, f32, field, registerSceneMigration } from "../index";
 import { listComponents } from "../editor";
+import { migrateSceneFile } from "../scene/SceneLoader";
 
 @behavior("test.Holder")
 class Holder extends GameBehavior {
@@ -56,6 +57,12 @@ const files: Record<string, unknown> = {
   "scenes/other.json": { format: "myco.scene@1", nodes: [{ id: "x", name: "X" }] },
   "scenes/old.json": { format: "myco.scene@0", nodes: [{ id: "y", title: "Old" }] },
   "scenes/future.json": { format: "myco.scene@99", nodes: [] },
+  "scenes/null.json": null,
+  "scenes/nonodes.json": { format: "myco.scene@5" },
+  "scenes/badnodes.json": { format: "myco.scene@5", nodes: { id: "a" } },
+  "scenes/usesbadnodes.json": { format: "myco.scene@5", nodes: [{ id: "i", prefab: "scenes/badnodes.json" }] },
+  "scenes/withsub.json": { format: "myco.scene@1", nodes: [{ id: "s", prefab: "scenes/sub.scene.json" }, { id: "k", name: "Keeper" }] },
+  "scenes/sub.scene.json": { format: "myco.scene@1", nodes: [{ id: "z", name: "Z" }] },
   "prefabs/persistent.json": { format: "myco.scene@1", nodes: [{ id: "p", name: "Persistent", transform: false }] },
 };
 
@@ -137,6 +144,23 @@ describe("scene format (ADR 0013, 0016)", () => {
     expect(engine.world.root.children.map((c) => c.name)).toEqual(["Persistent", "other"]);
   });
 
+  it("refuses to make a scene node persistent, which a replacing load would destroy anyway", async () => {
+    const engine = await engineWith();
+    const scene = await SceneManager.load("scenes/withsub.json");
+    const sub = scene.find("sub")!;
+    expect(sub.isSceneNode).toBe(true);
+    expect(() => GameObject.makePersistent(scene)).toThrow(/is a scene node/);
+    // A sub-scene moved under the World root would become a loaded scene (the active one) instead of a persistent node.
+    expect(() => GameObject.makePersistent(sub)).toThrow(/is a scene node/);
+    expect(engine.world.sceneNodes).toEqual([scene]);
+    const keeper = scene.find("Keeper")!;
+    GameObject.makePersistent(keeper);
+    await SceneManager.load("scenes/other.json");
+    expect(scene.isValid).toBe(false);
+    expect(keeper.isValid).toBe(true);
+    expect(keeper.scene).toBeNull();
+  });
+
   it("resolves a $node reference to a persistent node by path from the World root (ADR 0013)", async () => {
     await engineWith({ project: { autoload: ["prefabs/persistent.json"] } });
     const scene = await SceneManager.load("scenes/pathref.json");
@@ -151,6 +175,15 @@ describe("scene format (ADR 0013, 0016)", () => {
     const old = await SceneManager.load("scenes/old.json");
     expect(old.find("Old")).not.toBeNull();
     await expect(SceneManager.load("scenes/future.json")).rejects.toThrow(/newer/);
+  });
+
+  it("reads a file without nodes as empty, and says what is wrong with a null file or a nodes value that isn't a list", async () => {
+    await engineWith();
+    expect((await SceneManager.load("scenes/nonodes.json")).children).toEqual([]);
+    await expect(SceneManager.load("scenes/null.json")).rejects.toThrow(/missing or invalid "format"/);
+    await expect(SceneManager.load("scenes/badnodes.json")).rejects.toThrow(/badnodes.json: "nodes" must be a list/);
+    await expect(SceneManager.load("scenes/usesbadnodes.json")).rejects.toThrow(/badnodes.json: "nodes" must be a list/);
+    expect(migrateSceneFile({ format: "myco.scene@5" } as never).nodes).toEqual([]);
   });
 
   it("migrates an old file once per value, not on every read, instance or instantiate", async () => {
@@ -236,6 +269,19 @@ describe("a scene swap that fails (ADR 0574)", () => {
     const next = await SceneManager.load("next.scene.json");
     expect(log).toEqual(["awake Good", "destroy Good", "awake Next"]);
     expect(SceneManager.scenes).toEqual([next]);
+  });
+
+  it("puts what the old scene's onDestroy creates in the new scene, not under the World root where it would persist", async () => {
+    @behavior("test.failedSwap.Dropper")
+    class Dropper extends GameBehavior {
+      onDestroy() { GameObject.create("Loot"); }
+    }
+    void Dropper;
+    const engine = await Engine.create({ headless: true, assets: Assets.fromObject({ ...assets, "drop.scene.json": { format: "myco.scene@5", nodes: [{ id: "d", name: "D", components: [{ type: "test.failedSwap.Dropper" }] }] } }) });
+    await SceneManager.load("drop.scene.json");
+    const next = await SceneManager.load("next.scene.json");
+    expect(engine.world.root.children.map((c) => c.name).filter((n) => n !== "Input")).toEqual(["next"]);
+    expect(next.children.map((c) => c.name)).toEqual(["Next", "Loot"]);
   });
 });
 

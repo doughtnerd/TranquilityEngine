@@ -118,8 +118,11 @@ export function registerSceneMigration(from: number, migrate: Migration): void {
 /** Parse the format header and run migrations up to the current version. */
 export function migrateSceneFile(file: SceneFile, path = "<inline>"): SceneFile {
   // "tranquility.scene@N": the same format under the engine's former name (ADR 0037).
-  const match = /^(?:myco|tranquility)\.scene@(\d+)$/.exec(file.format ?? "");
+  const match = /^(?:myco|tranquility)\.scene@(\d+)$/.exec(file?.format ?? ""); // `?.`: a file holding `null`
   if (!match) throw new Error(`${path}: missing or invalid "format" (expected "${SCENE_FORMAT}@${CURRENT_FORMAT_VERSION}").`);
+  // No `nodes` is an empty file (as a migration's walk reads it); anything else that isn't a list can't be read.
+  if (file.nodes === undefined) file = { ...file, nodes: [] };
+  else if (!Array.isArray(file.nodes)) throw new Error(`${path}: "nodes" must be a list of node entries.`);
   let version = Number(match[1]);
   if (version > CURRENT_FORMAT_VERSION) throw new Error(`${path}: format version ${version} is newer than this engine supports (${CURRENT_FORMAT_VERSION}).`);
   let out = file;
