@@ -4,8 +4,9 @@
 // gives absolute paths read through the file system. Names that are taken (ignoring case, in the
 // project or on disk) or dropped twice get " (1)", " (2)"… (a dropped folder is renamed as a whole,
 // so its contents never merge into another folder); an import settings sidecar dropped beside its
-// file follows the file's new name. An import never writes over a file.
-import { folderOf, pathIn } from "./projectPath";
+// file follows the file's new name (and never stays without it). An import never writes over a file,
+// and never changes what one holds: text that isn't UTF-8 is copied as its bytes (ADR 0639).
+import { fileName, folderOf, pathIn } from "./projectPath";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { isSidecarPath, sidecarAsset, sidecarPath } from "../engine/scene/importSettings";
 import { whyNotValidName } from "./assetOps";
@@ -29,7 +30,8 @@ export interface IncomingFile {
   origin?: string;
 }
 
-const decoder = new TextDecoder();
+/** Strict UTF-8 (a leading byte-order mark is dropped, as before). */
+const utf8 = new TextDecoder("utf-8", { fatal: true });
 
 /** Why files can't be imported into this project right now, or null: importing writes the project's folder through its file system. */
 export function whyNotImportable(project: EditorProject | null): string | null {
@@ -144,25 +146,36 @@ export async function importFiles(project: EditorProject, folder: string, incomi
   const fs = project.fileSystem, root = project.root;
   const taken = async (p: string) => known.has(p.toLowerCase()) || (!!fs && !!root && (await fs.exists(joinPath(root, p)).catch(() => false)));
   const plan = await planImport(taken, folder, valid);
+  // Files are written in the drop's order (a caller may put a sidecar first, so it is on disk before its file's write
+  // is announced). A sidecar that follows a file of this import never stays without it: it isn't written after its
+  // file failed, and is taken back when written before it. A sidecar left alone would be adopted by whatever later
+  // takes that name.
+  const planned = new Set(plan);
+  const fileOfSidecar = (to: string) => (isSidecarPath(to) && planned.has(sidecarAsset(to)) ? sidecarAsset(to) : null);
+  const notWritten = new Set<string>();
+  const sidecarWritten = new Map<string, number>(); // file path → index of its sidecar, written ahead of it
+  const imported = new Set<number>();
+  const fail = (i: number, err: unknown) => result.failed.push({ path: valid[i]!.path, error: err instanceof Error ? err.message : String(err) });
   for (const [i, f] of valid.entries()) {
     const to = plan[i]!;
+    const file = fileOfSidecar(to);
     try {
+      if (file !== null && notWritten.has(file)) throw new Error(`its file, ${fileName(file)}, couldn't be imported`);
       await ensureFolders(project, folderOf(to));
-      const bytes = await f.read();
-      if (isScriptPath(to)) {
-        await project.writeScript(to, decoder.decode(bytes));
-      } else if (isTextAsset(to)) {
-        try {
-          await project.writeFile(to, decoder.decode(bytes));
-        } catch {
-          await project.writeBinary(to, bytes); // e.g. JSON that doesn't parse: kept as it is, not parsed as an asset
-        }
-      } else await project.writeBinary(to, bytes);
-      result.imported.push(to);
+      await writeImported(project, to, await f.read());
+      imported.add(i);
+      if (file !== null) sidecarWritten.set(file, i);
     } catch (err) {
-      result.failed.push({ path: f.path, error: err instanceof Error ? err.message : String(err) });
+      notWritten.add(to);
+      fail(i, err);
+      const sidecar = sidecarWritten.get(to);
+      if (sidecar === undefined) continue;
+      await project.deleteFile(plan[sidecar]!).catch(() => undefined);
+      imported.delete(sidecar);
+      fail(sidecar, new Error(`its file, ${fileName(to)}, couldn't be imported`));
     }
   }
+  result.imported = [...imported].map((i) => plan[i]!);
   docVersion.value++;
   scriptsVersion.value++;
   if (changesProjectCode(project, result.imported)) await reloadScripts();
@@ -172,6 +185,35 @@ export async function importFiles(project: EditorProject, folder: string, incomi
     status.value = errorStatus(`Couldn't import ${result.failed.length} file${result.failed.length === 1 ? "" : "s"} (${first.path})`, new Error(first.error));
   } else if (n > 0) status.value = { kind: "info", text: `Imported ${n} file${n === 1 ? "" : "s"} into ${folder || project.name}.` };
   return result;
+}
+
+/** UTF-8 text, or null for bytes that aren't (a Latin-1 `.txt`): decoding those would put U+FFFD in place of what they hold. */
+function utf8Text(bytes: Uint8Array): string | null {
+  try {
+    return utf8.decode(bytes);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Write one imported file at `to`: a script as its text, a text asset as text where it is UTF-8 and reads as its kind
+ * (JSON that parses), else, like every other file, as the bytes dropped, so an import never changes what a file holds.
+ */
+async function writeImported(project: EditorProject, to: string, bytes: Uint8Array): Promise<void> {
+  const text = isScriptPath(to) || isTextAsset(to) ? utf8Text(bytes) : null;
+  if (isScriptPath(to)) {
+    if (text === null) throw new Error(`${fileName(to)} isn't UTF-8 text, so it can't be a script`);
+    return project.writeScript(to, text);
+  }
+  if (text !== null) {
+    try {
+      return await project.writeFile(to, text);
+    } catch {
+      // e.g. JSON that doesn't parse: kept as it is, not parsed as an asset
+    }
+  }
+  await project.writeBinary(to, bytes);
 }
 
 /** Create `folder` and any missing parents in the project. */
