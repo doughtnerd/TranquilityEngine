@@ -113,44 +113,49 @@ test("the committed sample clips are what the generator writes", () => {
   assert.deepEqual(checkAll(DEFAULT_OUT), []);
 });
 
-/** Clips the sound-lab events use that another generator writes, with that generator. */
+/** Clips the sound-lab playlists use that another generator writes, with that generator. */
 const OTHER_GENERATORS = new Map([
   ["audio/music/click-track.wav", "samples/sound-lab/tools/makeClick.mjs"],
-  // L2's eight-stem and playlist events use the lab's own 4 s stems.
+  // L2's eight-stem and playlist music uses the lab's own 4 s stems.
   ...["audio/events/music-pad.wav", "audio/events/music-pulse.wav", "audio/events/music-lead.wav", "audio/melody-loop.wav"].map((c) => [c, "samples/sound-lab/tools/makeTones.mjs"]),
 ]);
 
-test("the sound-lab events name only clips the generator makes, with matching lengths", () => {
+/** Every sequence in a playlist (`myco.playlist@1`), nested ones (a playlist clip's own sequence) included. */
+function sequences(node, out = []) {
+  if (!node || typeof node !== "object") return out;
+  if (node.sequence) out.push(node.sequence);
+  for (const value of Object.values(node)) if (typeof value === "object") sequences(value, out);
+  return out;
+}
+
+// The lab's music events became playlists (`*.playlist.json`, `npm run audio:migrate`): a sequence plays its stems together.
+test("the sound-lab playlists name only clips the generator makes, with matching lengths", () => {
   const dir = DEFAULT_OUT;
   const have = new Map(CLIPS.map((c) => [`audio/music/${c.name}.wav`, c]));
-  const events = readdirSync(dir).filter((f) => f.endsWith(".audioevent.json"));
-  assert.ok(events.length >= 3);
+  const playlists = readdirSync(dir).filter((f) => f.endsWith(".playlist.json"));
+  assert.ok(playlists.length >= 3, `${dir} holds the lab's music playlists`);
   const used = new Set();
-  const segments = (node, out = []) => {
-    if (node.type === "segment") out.push(node);
-    for (const c of [...(node.children ?? []), ...(node.library ?? [])]) segments(c, out);
-    return out;
-  };
-  for (const file of events) {
-    const event = JSON.parse(readFileSync(join(dir, file), "utf8"));
-    for (const seg of segments(event.root)) {
+  for (const file of playlists) {
+    for (const seq of sequences(JSON.parse(readFileSync(join(dir, file), "utf8")))) {
       const lengths = new Set();
-      for (const t of seg.tracks) {
+      for (const clip of seq.tracks.flatMap((t) => t.clips ?? [])) {
+        if (!clip.sample) continue; // a nested playlist: checked as its own sequence
         // Clips from another generator (Rh3's click track, `samples/sound-lab/tools/makeClick.mjs`): committed, and not on
         // this generator's lengths.
-        if (OTHER_GENERATORS.has(t.clip)) {
-          assert.ok(existsSync(join(dir, "..", "..", t.clip)), `${file}: ${t.clip} (${OTHER_GENERATORS.get(t.clip)}) is committed`);
+        if (OTHER_GENERATORS.has(clip.sample)) {
+          assert.ok(existsSync(join(dir, "..", "..", clip.sample)), `${file}: ${clip.sample} (${OTHER_GENERATORS.get(clip.sample)}) is committed`);
           continue;
         }
-        const clip = have.get(t.clip);
-        assert.ok(clip, `${file}: ${t.clip} is not a generated clip`);
-        used.add(t.clip);
-        lengths.add(clip.bars);
+        const made = have.get(clip.sample);
+        assert.ok(made, `${file}: ${clip.sample} is not a generated clip`);
+        used.add(clip.sample);
+        lengths.add(made.bars);
       }
-      if (lengths.size === 0) continue; // only other generators' clips
-      assert.equal(lengths.size, 1, `${file}: segment ${seg.id}'s stems differ in length`);
-      assert.ok(seg.tempo.every((m) => m.bpm === BPM && m.beatsPerBar === 4), `${file}: ${seg.id} is on the shared grid`);
+      if (lengths.size === 0) continue; // only other generators' clips, or only nested playlists
+      assert.equal(lengths.size, 1, `${file}: a sequence's stems differ in length`);
+      assert.ok(seq.tempo.bpm === BPM && seq.tempo.meter === "4/4", `${file}: a sequence is off the shared grid`);
+      assert.equal(seq.length, [...lengths][0] * BAR, `${file}: a sequence is as long as its stems`);
     }
   }
-  assert.deepEqual([...used].sort(), [...have.keys()].sort(), "every generated clip is used by an event");
+  assert.deepEqual([...used].sort(), [...have.keys()].sort(), "every generated clip is used by a playlist");
 });
