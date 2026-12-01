@@ -613,6 +613,11 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0649](decisions/0649-editor-script-reloads-run-one-at-a-time-and-bind-takes-keys-from-the-window-only.md) | Editor script reloads run one at a time, folded; Bind takes keys from the window only | Accepted |
 | [0650](decisions/0650-commonjs-packages-export-what-scripts-import-and-code-panel-saves-ask-before-overwriting-outside-changes.md) | CommonJS packages export the names scripts import, and Code panel saves ask before overwriting outside changes | Accepted |
 | [0651](decisions/0651-code-tabs-show-outside-changes-with-reload-from-disk-and-edit-mode-keeps-its-language-after-play.md) | Code tabs show outside changes with Reload from disk, and edit mode keeps its language after Play | Accepted |
+| [0652](decisions/0652-scene-tabs-take-apply-written-into-their-file-and-saves-follow-ids-from-the-last-written-state.md) | Scene tabs take Apply written into their file, and saves follow ids from the last written state | Accepted |
+| [0653](decisions/0653-a-nested-screen-canvas-is-navigated-with-its-outer-canvas-and-inside-its-trap.md) | A nested screen canvas is navigated with its outer canvas and is inside its trap | Accepted |
+| [0654](decisions/0654-a-test-scene-keeps-an-empty-set-of-its-own-occlusion-curves-and-profiler-plots-stay-small-on-long-captures.md) | A test scene keeps an empty set of its own occlusion curves, and Profiler plots stay small on long captures | Accepted |
+| [0655](decisions/0655-open-pose-ranges-run-to-the-clip-end-graph-ints-stay-in-one-word-and-caster-edges-are-worked-out-once.md) | Open pose ranges run to the clip's end, graph ints stay in one word, caster edges worked out once | Accepted |
+| [0656](decisions/0656-rebind-cancels-with-escape-or-the-gamepad-back-button-and-resets-one-action.md) | Rebinding cancels with Escape or the gamepad's back button, players reset one action, and drafts follow flipbook renames | Accepted |
 
 ## Working with decisions
 
