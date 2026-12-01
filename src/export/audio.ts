@@ -39,6 +39,7 @@ import { AUDIO_PROJECT_FILE } from "../engine/audio/project/types";
 import { isDerivedSamplePath } from "../engine/audio/sample/format";
 import { parseImportSettings, sidecarPath, type ImportPlatform } from "../engine/scene/importSettings";
 import { ENCODER_VERSION, type AudioEncoder, type EncodeRequest, type EncodedAudio } from "./audioEncoder";
+import { CACHE_EXT, codecAfterDecode, notesOfCached, parseCachedFacts, type CachedFacts } from "./audioCacheFacts";
 import { parseLineTable, isLineTablePath } from "../engine/audio/localisation/lines/format";
 import { fallbackChain } from "../engine/localisation/languages";
 import { localisedParts, variantPath } from "../engine/localisation/variants";
@@ -255,27 +256,6 @@ export async function audioCacheKey(input: Uint8Array, settings: ResolvedEncodin
   return sha256Hex(all);
 }
 
-/** A converted sound's facts, cached beside its bytes as `<key>.json`. */
-interface CachedFacts {
-  codec: ShippedCodec | "source";
-  rate: number;
-  channels: number;
-  frames: number;
-  /** A packaged `stream` sound's prefetch head (16-bit PCM WAV) is cached as `<key>.head.wav`; its frames. */
-  headFrames?: number;
-}
-
-/** Cached facts as written, or null when they don't parse into facts (a cut-off or foreign file). */
-function parsedFacts(text: string): CachedFacts | null {
-  try {
-    const facts = JSON.parse(text) as Partial<CachedFacts> | null;
-    return facts && typeof facts.codec === "string" && (facts.codec === "source" || Object.hasOwn(EXT, facts.codec)) ? (facts as CachedFacts) : null;
-  } catch {
-    return null;
-  }
-}
-
-const EXT: Record<ShippedCodec, string> ={ pcm: "wav", adpcm: "adpcm", vorbis: "ogg", opus: "opus" };
 const extOf = (path: string) => /\.([^./]+)$/.exec(path)?.[1]?.toLowerCase() ?? "bin";
 
 // --- the step -------------------------------------------------------------------------------------------------------
@@ -535,12 +515,13 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
     const factsPath = `${AUDIO_CACHE_DIR}/${key}.json`;
     // A hit: the facts, and the bytes unless the sound ships as its source.
     // Facts that don't parse (an export stopped while writing them) are a miss, converted and written again, not an error.
-    const hit = await cache.read(factsPath).then((b) => (b ? parsedFacts(decoder.decode(b)) : null), () => null);
+    const hit = await cache.read(factsPath).then((b) => (b ? parseCachedFacts(decoder.decode(b)) : null), () => null);
     if (hit) {
-      const bytes = hit.codec === "source" ? input : await cache.read(`${AUDIO_CACHE_DIR}/${key}.${EXT[hit.codec]}`);
+      const bytes = hit.codec === "source" ? input : await cache.read(`${AUDIO_CACHE_DIR}/${key}.${CACHE_EXT[hit.codec]}`);
       const head = wantsHead ? await cache.read(`${AUDIO_CACHE_DIR}/${key}.head.wav`) : null;
       if (bytes && (!wantsHead || head)) {
         log(`audio: ${sound.path} (cached) [${++done}/${plan.sounds.length}]`);
+        sound.notes.push(...notesOfCached(codec, hit));
         return { sound, codec: hit.codec, bytes, sourceBytes: input.length, rate: hit.rate, channels: hit.channels, frames: hit.frames, key, head: head ? { bytes: head, frames: hit.headFrames ?? 0 } : null, cached: true };
       }
     }
@@ -552,10 +533,9 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
       return null;
     }
     // The key stays the planned codec's: the facts it caches say what the sound really shipped as.
-    if (codec === "opus" && decoded.channels > 2) {
-      sound.notes.push(`Opus takes mono and stereo only; this ${decoded.channels}-channel file ships as Vorbis.`);
-      codec = "vorbis";
-    }
+    const fallback = codecAfterDecode(codec, decoded.channels);
+    codec = fallback.codec;
+    sound.notes.push(...fallback.notes);
     const frames = Math.floor(decoded.pcm.length / Math.max(1, decoded.channels));
     let out: { codec: PackCodec; bytes: Uint8Array; rate: number; channels: number; frames: number } = { codec: "source", bytes: input, rate: decoded.sampleRate, channels: decoded.channels, frames };
     if (codec !== "source" && options.encoder) {
@@ -581,9 +561,9 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
     }
     // Into the cache: the facts, the bytes (unless shipped as the source), the head.
     try {
-      if (out.codec !== "source") await cache.write(`${AUDIO_CACHE_DIR}/${key}.${EXT[out.codec]}`, out.bytes);
+      if (out.codec !== "source") await cache.write(`${AUDIO_CACHE_DIR}/${key}.${CACHE_EXT[out.codec]}`, out.bytes);
       if (head) await cache.write(`${AUDIO_CACHE_DIR}/${key}.head.wav`, head.bytes);
-      const f: CachedFacts = { codec: out.codec, rate: out.rate, channels: out.channels, frames: out.frames, ...(head ? { headFrames: head.frames } : {}) };
+      const f: CachedFacts = { codec: out.codec, rate: out.rate, channels: out.channels, frames: out.frames, ...(head ? { headFrames: head.frames } : {}), ...(fallback.notes.length ? { sourceChannels: decoded.channels } : {}) };
       await cache.write(`${AUDIO_CACHE_DIR}/${key}.json`, encoder.encode(JSON.stringify(f)));
     } catch (err) {
       log(`audio: couldn't write the cache for ${sound.path} (${(err as Error)?.message ?? err}).`);
@@ -617,7 +597,7 @@ export async function processAudio(build: WebBuildPlan, options: ProcessAudioOpt
       ];
       let url: string | undefined;
       if (sound.load === "stream") {
-        url = `${STREAM_DIR}/${r.key.slice(0, 16)}.${shippedAs === "source" ? extOf(sound.path) : EXT[shippedAs]}`;
+        url = `${STREAM_DIR}/${r.key.slice(0, 16)}.${shippedAs === "source" ? extOf(sound.path) : CACHE_EXT[shippedAs]}`;
         binaries.set(url, r.bytes);
         for (const unit of units) {
           packInputs.get(unit)!.push({ entry: { path: sound.path, codec: "pcm", rate: r.rate, channels: r.channels, frames: r.frames, load: "stream", hash: r.key, prefetch: { frames: r.head?.frames ?? 0 } }, data: r.head?.bytes ?? new Uint8Array(0) });

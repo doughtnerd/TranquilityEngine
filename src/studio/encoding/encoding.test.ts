@@ -5,6 +5,7 @@
 import { describe, expect, it } from "vitest";
 import { parseAudioProject } from "../../engine/audio/project/format";
 import type { AssetSource } from "../../engine/scene/Assets";
+import { parseImportSettings } from "../../engine/scene/importSettings";
 import { AUDIO_CACHE_DIR, type AudioCacheStore, type DecodeAudio } from "../../export/audio";
 import type { AudioEncoder, EncodeRequest } from "../../export/audioEncoder";
 import { createConversions } from "./conversion";
@@ -38,6 +39,22 @@ const planSource = (raw: Record<string, unknown> = {}): StudioPlanSource => ({
   files: FILES,
   audio: parseAudioProject({ format: "myco.audio@1", ...raw }).project,
   json: () => undefined,
+});
+
+describe("the Studio's plan", () => {
+  it("finds a sample's render through its open sidecar document, not the saved JSON", () => {
+    const files = ["audio.json", "audio/fx/boom.wav", "audio/fx/boom.wav.meta.json", "audio/fx/boom.flat.wav", "audio/fx/boom.old.wav"];
+    const saved = { format: "myco.import@1", sample: { source: "boom.old.wav" } };
+    const open = parseImportSettings({ format: "myco.import@1", encoding: { quality: 0.9 }, sample: { source: "boom.flat.wav" } }, "audio/fx/boom.wav.meta.json").settings;
+    const source: StudioPlanSource = { files, audio: null, json: (p) => (p === "audio/fx/boom.wav.meta.json" ? saved : undefined), sidecar: (p) => (p === "audio/fx/boom.wav" ? open : undefined) };
+    const plan = studioPlan(source, "web");
+    expect(plannedSound(plan, "audio/fx/boom.flat.wav")).toMatchObject({ renderOf: "audio/fx/boom.wav" });
+    expect(plannedSound(plan, "audio/fx/boom.flat.wav")!.resolution.settings.quality).toBe(0.9);
+    expect(plannedSound(plan, "audio/fx/boom.old.wav")?.renderOf ?? null).toBeNull();
+    // Without an open document the saved JSON names the render.
+    const savedPlan = studioPlan({ ...source, sidecar: undefined }, "web");
+    expect(plannedSound(savedPlan, "audio/fx/boom.old.wav")).toMatchObject({ renderOf: "audio/fx/boom.wav" });
+  });
 });
 
 describe("conversions", () => {
@@ -74,6 +91,20 @@ describe("conversions", () => {
     const opus = await conv.convert(plannedSound(studioPlan(planSource({ encoding: { profiles: { V: { codec: "opus" } }, default: "V" } }), "web"), "audio/step.wav")!);
     expect(opus.codec).toBe("vorbis");
     expect(opus.notes).toEqual(["Opus takes mono and stereo only; this 4-channel file ships as Vorbis."]);
+  });
+
+  it("keep the Opus-to-Vorbis note on a disk-cache hit in a new session", async () => {
+    const cache = memoryCache();
+    const seams = { read: async () => SOURCE, decode: async () => ({ pcm: new Float32Array(400), channels: 4, sampleRate: 48_000 }), cache };
+    // Mono: the cached Vorbis has one channel, but the note names the source's four.
+    const sound = plannedSound(studioPlan(planSource({ encoding: { profiles: { V: { codec: "opus", channels: "mono" } }, default: "V" } }), "web"), "audio/step.wav")!;
+    const first = await createConversions({ ...seams, encoder: () => fakeEncoder() }).convert(sound);
+    const encoder2 = fakeEncoder();
+    const hit = await createConversions({ ...seams, encoder: () => encoder2 }).convert(sound);
+    expect(encoder2.requests).toHaveLength(0);
+    expect(hit).toMatchObject({ cached: true, codec: "vorbis", channels: 1 });
+    expect(hit.notes).toEqual(first.notes);
+    expect(hit.notes).toEqual(["Opus takes mono and stereo only; this 4-channel file ships as Vorbis."]);
   });
 });
 

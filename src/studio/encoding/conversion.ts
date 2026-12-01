@@ -9,6 +9,7 @@
 // and the cache store. Tests give fakes; `studioEncoding.ts` gives the real ones.
 import { AUDIO_CACHE_DIR, audioCacheKey, type AudioCacheStore, type DecodeAudio, type PlannedSound } from "../../export/audio";
 import type { AudioEncoder } from "../../export/audioEncoder";
+import { CACHE_EXT, codecAfterDecode, notesOfCached, parseCachedFacts, type CachedFacts } from "../../export/audioCacheFacts";
 import type { ShippedCodec } from "../../engine/audio/encoding/types";
 import type { PackCodec } from "../../engine/audio/packaging/format";
 
@@ -43,16 +44,6 @@ export interface Conversions {
   convert(sound: PlannedSound): Promise<ConvertedSound>;
 }
 
-/** The export's cache file endings (`src/export/audio.ts`). */
-export const CACHE_EXT: Readonly<Record<ShippedCodec, string>> = { pcm: "wav", adpcm: "adpcm", vorbis: "ogg", opus: "opus" };
-
-interface CachedFacts {
-  codec: PackCodec;
-  rate: number;
-  channels: number;
-  frames: number;
-}
-
 const text = new TextDecoder();
 const encodeText = new TextEncoder();
 
@@ -67,30 +58,20 @@ export function createConversions(seams: ConversionSeams): Conversions {
   const memory = new Map<string, ConvertedSound>();
   const running = new Map<string, Promise<ConvertedSound>>();
 
-  const fromCache = async (key: string, input: Uint8Array): Promise<ConvertedSound | null> => {
+  const fromCache = async (sound: PlannedSound, key: string, input: Uint8Array): Promise<ConvertedSound | null> => {
     const raw = await seams.cache.read(`${AUDIO_CACHE_DIR}/${key}.json`).catch(() => null);
-    if (!raw) return null;
-    let facts: CachedFacts;
-    try {
-      facts = JSON.parse(text.decode(raw)) as CachedFacts;
-    } catch {
-      return null;
-    }
+    const facts = raw ? parseCachedFacts(text.decode(raw)) : null;
+    if (!facts) return null;
     const bytes = facts.codec === "source" ? input : await seams.cache.read(`${AUDIO_CACHE_DIR}/${key}.${CACHE_EXT[facts.codec]}`).catch(() => null);
     if (!bytes) return null;
-    return { key, codec: facts.codec, bytes, rate: facts.rate, channels: facts.channels, frames: facts.frames, sourceBytes: input.length, cached: true, notes: [] };
+    return { key, codec: facts.codec, bytes, rate: facts.rate, channels: facts.channels, frames: facts.frames, sourceBytes: input.length, cached: true, notes: notesOfCached(sound.codec, facts) };
   };
 
   const run = async (sound: PlannedSound, input: Uint8Array, key: string): Promise<ConvertedSound> => {
-    const hit = await fromCache(key, input);
+    const hit = await fromCache(sound, key, input);
     if (hit) return hit;
     const decoded = await seams.decode(input, sound.path);
-    const notes: string[] = [];
-    let codec = sound.codec;
-    if (codec === "opus" && decoded.channels > 2) {
-      notes.push(`Opus takes mono and stereo only; this ${decoded.channels}-channel file ships as Vorbis.`);
-      codec = "vorbis";
-    }
+    const { codec, notes } = codecAfterDecode(sound.codec, decoded.channels);
     const frames = Math.floor(decoded.pcm.length / Math.max(1, decoded.channels));
     let out: Omit<ConvertedSound, "key" | "sourceBytes" | "cached" | "notes"> = { codec: "source", bytes: input, rate: decoded.sampleRate, channels: decoded.channels, frames };
     const req = requestOf(sound, codec);
@@ -100,7 +81,7 @@ export function createConversions(seams: ConversionSeams): Conversions {
     }
     try {
       if (out.codec !== "source") await seams.cache.write(`${AUDIO_CACHE_DIR}/${key}.${CACHE_EXT[out.codec]}`, out.bytes);
-      const facts: CachedFacts = { codec: out.codec, rate: out.rate, channels: out.channels, frames: out.frames };
+      const facts: CachedFacts = { codec: out.codec, rate: out.rate, channels: out.channels, frames: out.frames, ...(notes.length ? { sourceChannels: decoded.channels } : {}) };
       await seams.cache.write(`${AUDIO_CACHE_DIR}/${key}.json`, encodeText.encode(JSON.stringify(facts)));
     } catch {
       // a cache that can't be written (a read-only folder): the result still stands for this session

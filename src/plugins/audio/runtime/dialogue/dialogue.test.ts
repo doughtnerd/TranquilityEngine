@@ -2,6 +2,7 @@
 // backend: best match, speaker channels and `maxVoices`, priority and interruption (with its fade and `onInterrupted`),
 // the queue (decided at start, `maxWait`, the cap), event cooldown and chance, line `once`, and the memory round trip.
 // ADR 0644: a stop cancels a pending `onInterrupted`; a World's unload takes its lines, queues and pending says with it.
+// ADR 0646: says and lines belong to their World even when it has no audio component, and a queued say starts in its own.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Audio, AudioSpeaker, Engine, GameBehavior, GameObject, SceneManager, type AudioLineEvent, type AudioLineHandle, type DialogueMemory } from "../../../../myco";
 import { behavior } from "../../../../engine/core/registry";
@@ -22,6 +23,16 @@ class MenuSays extends GameBehavior {
   }
 }
 void MenuSays;
+
+/** ADR 0646: a script's subtitle-only line and queued say, in a World with no audio component. */
+const menuLines: AudioLineHandle[] = [];
+@behavior("test.DialogueMenuLines")
+class MenuLines extends GameBehavior {
+  start(): void {
+    menuLines.push(Audio.line("sub_only"), Audio.say("chat"), Audio.say("bark", { channel: "Ava" }));
+  }
+}
+void MenuLines;
 const WAV = "data:,";
 
 const KEYS = ["guard_near", "guard_any", "generic", "chat_01", "alarm_01", "cool_01", "once_01", "ouch_01", "bark_01", "bark_02"];
@@ -53,7 +64,7 @@ function files(audioSettings: Record<string, unknown> = {}, scene: unknown[] = [
     "s.json": { format: "myco.scene@1", nodes: scene },
     "audio.json": { format: "myco.audio@1", localisation: { roots: ["vo"] }, settings: audioSettings },
     "audio/lines/index.json": { format: "myco.lineindex@1", tables: ["vo/all.lines.json"], dialogue: ["vo/events.dialogue.json"] },
-    "vo/all.lines.json": { format: "myco.lines@1", lines: KEYS.map((key) => ({ key, speaker: SPEAKER[key], ...(key === "once_01" ? { once: true } : {}) })) },
+    "vo/all.lines.json": { format: "myco.lines@1", lines: [...KEYS.map((key) => ({ key, speaker: SPEAKER[key], ...(key === "once_01" ? { once: true } : {}) })), { key: "sub_only", speaker: "Ava" }] },
     "vo/events.dialogue.json": { format: "myco.dialogue@1", events: EVENTS },
   };
   for (const k of KEYS) out[`vo/en/${k}.wav`] = WAV;
@@ -255,6 +266,54 @@ describe("priority and interruption", () => {
     frame();
     expect(Audio.debug().dialogue.channels).toEqual([]);
     expect(events.filter((e) => e.phase === "start").map((e) => e.key)).toEqual(["chat_01", "alarm_01"]);
+  });
+
+  it("a World with no audio component: its says and subtitle-only lines are its own, and its unload takes them (ADR 0646)", async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject(files({}, [{ id: "m", name: "Menu talk", components: [{ type: "test.DialogueMenuSays", data: {} }, { type: "test.DialogueMenuLines", data: {} }] }])));
+    const project = { audio: { buses: [{ name: "Master" }, { name: "Voice", parent: "Master" }], seed: 7 }, languages: parseLanguages({ list: [{ code: "en", name: "English" }], useSystemLanguage: false }).languages };
+    engine = await Engine.create({ audioOnly: true, project, bootstrap: { worlds: [{ name: "Main" }, { name: "Menu" }] } });
+    const events: AudioLineEvent[] = [];
+    Audio.onLine((e) => events.push(e));
+    menuSays.length = 0;
+    menuLines.length = 0;
+    const menu = engine.findWorld("Menu")!;
+    await menu.load("s.json");
+    frame();
+    frame();
+    const [chat, bark, alarm] = menuSays;
+    const [sub] = menuLines;
+    expect([chat!.state, bark!.state, alarm!.state, sub!.state]).toEqual(["ended", "queued", "playing", "playing"]);
+    expect(voiceOf("alarm_01")!.request.world).toBeGreaterThan(0); // the Menu World's key, not 0
+    const unloaded = menu.unload();
+    await new Promise((r) => setTimeout(r, 0));
+    expect([bark!.state, alarm!.state, sub!.state]).toEqual(["ended", "ended", "ended"]);
+    await expect(sub!.finished).resolves.toBe("stopped");
+    await unloaded;
+    fake.advanceTo(0.2);
+    frame();
+    frame();
+    expect(Audio.debug().dialogue.channels).toEqual([]);
+    expect(events.filter((e) => e.phase === "start").map((e) => e.key)).toEqual(["chat_01", "alarm_01", "sub_only"]);
+  });
+
+  it("a queued say starts in the World it was said in, whichever World frees its channel (ADR 0646)", async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject(files({}, [{ id: "m", name: "Menu talk", components: [{ type: "engine.AudioSource", data: { playOnAwake: false } }, { type: "test.DialogueMenuLines", data: {} }] }])));
+    const project = { audio: { buses: [{ name: "Master" }, { name: "Voice", parent: "Master" }], seed: 7 }, languages: parseLanguages({ list: [{ code: "en", name: "English" }], useSystemLanguage: false }).languages };
+    engine = await Engine.create({ audioOnly: true, project, bootstrap: { worlds: [{ name: "Main" }, { name: "Menu" }] } });
+    menuLines.length = 0;
+    await engine.findWorld("Menu")!.load("s.json");
+    frame();
+    frame();
+    const [, chat, bark] = menuLines;
+    expect([chat!.state, bark!.state]).toEqual(["playing", "queued"]);
+    const menuKey = voiceOf("chat_01")!.request.world;
+    expect(menuKey).toBeGreaterThan(0);
+    // Stopped from outside the Menu's frame (the Main World is active, key 0): the queued bark starts, still the Menu's.
+    chat!.stop(0);
+    expect(bark!.state).toBe("playing");
+    expect(fake.voices.find((v) => v.request.path === `vo/en/${bark!.key}.wav`)!.request.world).toBe(menuKey);
   });
 
   it("Audio.dialogue.stop clears a channel's line and queue", async () => {

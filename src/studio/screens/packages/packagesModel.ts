@@ -5,7 +5,7 @@
 // over `audio.json`'s value; the screen applies it as one undo step of the document. Also the rename's project-wide edit
 // (scenes' and prefabs' `AudioPackageLoader.packages`) and the lint of `Audio.package("…")` names in scripts. Pure.
 import { ENCODING_PLATFORMS } from "../../../engine/audio/encoding/defaults";
-import { compileGlob, hasWildcard } from "../../../engine/audio/encoding/pathGlob";
+import { compileGlob, hasWildcard, literalPath } from "../../../engine/audio/encoding/pathGlob";
 import { packageContents, shipsOn, whyNotPackageName, PACKAGE_LIMITS, type PackageDef } from "../../../engine/audio/packaging/definitions";
 import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { AUDIO_PROJECT_FILE, type AudioProject } from "../../../engine/audio/project/types";
@@ -75,9 +75,11 @@ export interface PackageView {
   readonly missing: readonly { path: string; from: string }[];
 }
 
-/** The include entry of `def` that is `path` itself (as `packageContents` reads it: a leading `/` is the root), or null. */
-const ownEntry = (def: PackageDef, path: string): string | null =>
-  def.include.find((inc) => inc === path || (!hasWildcard(inc) && inc.replace(/^\/+/, "") === path.replace(/^\/+/, ""))) ?? null;
+/** The include entry of `def` that is `path` itself (as `packageContents` reads it: `literalPath`), or null. */
+const ownEntry = (def: PackageDef, path: string): string | null => {
+  const own = path.replace(/^\/+/, "");
+  return def.include.find((inc) => inc === path || literalPath(inc) === own) ?? null;
+};
 
 /** The include entry of `def` that matches `path`: its exact path first, else the first glob or folder. */
 function includeOf(def: PackageDef, path: string): string | null {
