@@ -25,7 +25,7 @@ import type {
   ShapeDesc3D,
   Vec3,
 } from "../../physics/runtime";
-import { configureCharacter, configureUnitJoint } from "./rapierShared";
+import { configureCharacter, configureUnitJoint, isLive } from "./rapierShared";
 
 type P3 = Pose<Dim3>;
 
@@ -269,8 +269,12 @@ class RapierWorld3D implements PhysicsWorld3DBackend {
     this.rapier.step(this.events);
   }
 
+  /** Frees the world, the event queue and the ray's vectors in Rapier's memory (Rapier's `World.free` frees none of them). */
   free(): void {
     this.rapier.free();
+    this.events.free();
+    this.rayOrigin.free();
+    this.rayDirection.free();
   }
 
   createBody(type: BodySettings["type"], pose: P3, settings: BodySettings | null): Body {
@@ -287,7 +291,7 @@ class RapierWorld3D implements PhysicsWorld3DBackend {
     if (body.removed) return;
     body.removed = true;
     this.bodies.delete(body.rb.handle);
-    if (this.rapier.getRigidBody(body.rb.handle)) this.rapier.removeRigidBody(body.rb);
+    if (isLive(this.rapier.getRigidBody(body.rb.handle), body.rb)) this.rapier.removeRigidBody(body.rb);
   }
 
   private shape(s: ShapeDesc3D): RAPIER.ColliderDesc {
@@ -327,8 +331,8 @@ class RapierWorld3D implements PhysicsWorld3DBackend {
   }
 
   removeCollider(c: BackendCollider<Dim3>): void {
-    const live = this.rapier.getCollider((c as Collider).c.handle);
-    if (live) this.rapier.removeCollider(live, true);
+    const col = (c as Collider).c;
+    if (isLive(this.rapier.getCollider(col.handle), col)) this.rapier.removeCollider(col, true);
   }
 
   createJoint(d: JointDesc<Dim3>): BackendJoint {
@@ -370,7 +374,7 @@ class RapierWorld3D implements PhysicsWorld3DBackend {
 
   removeJoint(j: BackendJoint): void {
     const joint = (j as Joint).j;
-    if (this.rapier.getImpulseJoint(joint.handle)) this.rapier.removeImpulseJoint(joint, true);
+    if (isLive(this.rapier.getImpulseJoint(joint.handle), joint)) this.rapier.removeImpulseJoint(joint, true);
   }
 
   createCharacter(): BackendCharacter<Dim3> {
