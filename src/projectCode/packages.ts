@@ -63,15 +63,37 @@ const loaderFor = (path: string): Esbuild.Loader => LOADERS[path.slice(path.last
 /** A file-name-safe entry name for a specifier. */
 const entryName = (specifier: string, index: number) => `pkg${index}_${specifier.replace(/[^A-Za-z0-9]+/g, "_").replace(/^_|_$/g, "")}`;
 
-/** esbuild's plugin resolving through `resolver` (files in the `pkg` namespace, empty modules in `empty`). */
-function resolverPlugin(resolver: PackageResolver, entries: ReadonlyMap<string, string>): Esbuild.Plugin {
+/** The namespace of the entry modules that give a CommonJS package's exports names (ADR 0650). */
+const CJS_ENTRY = "cjs-entry";
+
+const IDENTIFIER = /^[A-Za-z_$][\w$]*$/;
+
+/**
+ * The entry module of CommonJS package `specifier` that exports `names` by name: an ES module bundle of a CommonJS
+ * module exports only `default` (its `module.exports`), so `import { debounce } from "lodash"` would fail to link. The
+ * default stays `module.exports`, as without it.
+ */
+function cjsEntryCode(specifier: string, names: readonly string[]): string {
+  const valid = names.filter((n) => IDENTIFIER.test(n));
+  const reads = valid.map((n, i) => `${JSON.stringify(n)}: $${i}`).join(", ");
+  const exports = valid.map((n, i) => `$${i} as ${n}`).join(", ");
+  return `const m = require(${JSON.stringify(specifier)});\nexport default m;\n${valid.length ? `const { ${reads} } = m ?? {};\nexport { ${exports} };\n` : ""}`;
+}
+
+/**
+ * esbuild's plugin resolving through `resolver` (files in the `pkg` namespace, empty modules in `empty`). `cjsNames`:
+ * the entries (by name) that are CommonJS packages' named-export modules (`cjsEntryCode`), with the names.
+ */
+function resolverPlugin(resolver: PackageResolver, entries: ReadonlyMap<string, string>, cjsNames: ReadonlyMap<string, readonly string[]>): Esbuild.Plugin {
   return {
     name: "myco-node-modules",
     setup(build) {
       build.onResolve({ filter: /.*/ }, async (args) => {
         if (isEngineSpecifier(args.path)) return { path: args.path, external: true };
+        if (args.kind === "entry-point" && cjsNames.has(args.path)) return { path: args.path, namespace: CJS_ENTRY };
         const specifier = args.kind === "entry-point" ? (entries.get(args.path) ?? args.path) : args.path;
-        const importer = args.kind === "entry-point" ? "" : args.importer;
+        // A named-export module's `require` names its package as the project would.
+        const importer = args.kind === "entry-point" || args.namespace === CJS_ENTRY ? "" : args.importer;
         const result = await resolver.resolve(specifier, importer);
         if ("file" in result) return { path: result.file, namespace: "pkg" };
         if ("empty" in result) return { path: specifier, namespace: "empty" };
@@ -83,13 +105,34 @@ function resolverPlugin(resolver: PackageResolver, entries: ReadonlyMap<string, 
         return { contents, loader: loaderFor(args.path), resolveDir: folderOf(args.path) };
       });
       build.onLoad({ filter: /.*/, namespace: "empty" }, () => ({ contents: "module.exports = {};", loader: "js" }));
+      build.onLoad({ filter: /.*/, namespace: CJS_ENTRY }, (args) => ({ contents: cjsEntryCode(entries.get(args.path)!, cjsNames.get(args.path)!), loader: "js" }));
     },
   };
 }
 
-/** Run one esbuild bundle of `specifiers`; throws esbuild's failure. */
-async function runBundle(esbuild: EsbuildApi, resolver: PackageResolver, specifiers: readonly string[], mode: PackageSource["mode"]): Promise<{ entries: Map<string, string>; chunks: Map<string, string> }> {
+/** What scripts import from each package by name (ADR 0650): specifier → the names (`ImportSite.names`). */
+export type NamedImports = ReadonlyMap<string, ReadonlySet<string>>;
+
+interface RawBundle {
+  readonly entries: Map<string, string>;
+  readonly chunks: Map<string, string>;
+  /** The specifiers whose entry module is CommonJS. */
+  readonly cjs: ReadonlySet<string>;
+}
+
+/**
+ * Run one esbuild bundle of `specifiers`; throws esbuild's failure. `cjsNames`: specifiers bundled through a
+ * named-export module (`cjsEntryCode`), with the names.
+ */
+async function runBundle(
+  esbuild: EsbuildApi,
+  resolver: PackageResolver,
+  specifiers: readonly string[],
+  mode: PackageSource["mode"],
+  cjsNames: ReadonlyMap<string, readonly string[]> = new Map(),
+): Promise<RawBundle> {
   const names = new Map(specifiers.map((s, i) => [entryName(s, i), s]));
+  const wrapped = new Map([...names].filter(([, s]) => cjsNames.has(s)).map(([name, s]) => [name, cjsNames.get(s)!]));
   const result = await esbuild.build({
     entryPoints: [...names.keys()].map((name) => ({ in: name, out: name })),
     bundle: true,
@@ -101,14 +144,36 @@ async function runBundle(esbuild: EsbuildApi, resolver: PackageResolver, specifi
     write: false,
     logLevel: "silent",
     minify: mode === "production",
+    metafile: true,
     define: { "process.env.NODE_ENV": JSON.stringify(mode), global: "globalThis" },
-    plugins: [resolverPlugin(resolver, names)],
+    plugins: [resolverPlugin(resolver, names, wrapped)],
   });
+  const baseName = (path: string) => path.slice(path.replace(/\\/g, "/").lastIndexOf("/") + 1);
   const chunks = new Map<string, string>();
-  for (const file of result.outputFiles ?? []) chunks.set(file.path.slice(file.path.replace(/\\/g, "/").lastIndexOf("/") + 1), file.text);
+  for (const file of result.outputFiles ?? []) chunks.set(baseName(file.path), file.text);
   const entries = new Map<string, string>();
   for (const [name, specifier] of names) entries.set(specifier, `${name}.js`);
-  return { entries, chunks };
+  // An entry is CommonJS when the module its chunk starts from is (esbuild's metafile says each input's format).
+  const cjs = new Set<string>();
+  for (const [path, output] of Object.entries(result.metafile?.outputs ?? {})) {
+    const specifier = names.get(baseName(path).replace(/\.js$/, ""));
+    if (specifier && output.entryPoint && result.metafile!.inputs[output.entryPoint]?.format === "cjs") cjs.add(specifier);
+  }
+  return { entries, chunks, cjs };
+}
+
+/**
+ * Bundle `specifiers`, giving each CommonJS package scripts import names from (`named`) an entry exporting those names
+ * (ADR 0650): a second build, only when there is one. Throws esbuild's failure.
+ */
+async function runBundleWithNames(esbuild: EsbuildApi, resolver: PackageResolver, specifiers: readonly string[], mode: PackageSource["mode"], named: NamedImports): Promise<RawBundle> {
+  const first = await runBundle(esbuild, resolver, specifiers, mode);
+  const cjsNames = new Map<string, string[]>();
+  for (const specifier of first.cjs) {
+    const names = named.get(specifier);
+    if (names && names.size > 0) cjsNames.set(specifier, [...names].sort());
+  }
+  return cjsNames.size === 0 ? first : runBundle(esbuild, resolver, specifiers, mode, cjsNames);
 }
 
 const failureText = (err: unknown): string => {
@@ -119,9 +184,10 @@ const failureText = (err: unknown): string => {
 /**
  * Bundle `specifiers` (package imports, as the scripts write them) from the project's
  * node_modules. A specifier that doesn't resolve is a problem on its own; if the rest fail to
- * bundle together, each is bundled alone to find which.
+ * bundle together, each is bundled alone to find which. `named`: the names scripts import from each package by name,
+ * which a CommonJS package's entry exports (ADR 0650).
  */
-export async function bundlePackages(specifiers: readonly string[], source: PackageSource): Promise<PackageBundle> {
+export async function bundlePackages(specifiers: readonly string[], source: PackageSource, named: NamedImports = new Map()): Promise<PackageBundle> {
   const resolver = new PackageResolver(source.files);
   const problems = new Map<string, string>();
   const ok: string[] = [];
@@ -139,7 +205,7 @@ export async function bundlePackages(specifiers: readonly string[], source: Pack
   if (ok.length === 0) return { entries: new Map(), chunks: new Map(), problems };
   const esbuild = await source.esbuild();
   try {
-    const { entries, chunks } = await runBundle(esbuild, resolver, ok, source.mode);
+    const { entries, chunks } = await runBundleWithNames(esbuild, resolver, ok, source.mode, named);
     return done(entries, chunks);
   } catch (err) {
     if (ok.length === 1) {
@@ -151,14 +217,14 @@ export async function bundlePackages(specifiers: readonly string[], source: Pack
   const good: string[] = [];
   for (const specifier of ok) {
     try {
-      await runBundle(esbuild, resolver, [specifier], source.mode);
+      await runBundleWithNames(esbuild, resolver, [specifier], source.mode, named);
       good.push(specifier);
     } catch (err) {
       problems.set(specifier, failureText(err));
     }
   }
   if (good.length === 0) return { entries: new Map(), chunks: new Map(), problems };
-  const { entries, chunks } = await runBundle(esbuild, resolver, good, source.mode);
+  const { entries, chunks } = await runBundleWithNames(esbuild, resolver, good, source.mode, named);
   return done(entries, chunks);
 }
 
@@ -180,11 +246,13 @@ export function chunkOrder(bundle: PackageBundle): string[] {
 
 /**
  * A cache key for bundling `specifiers`: the project (`source.id`, so two projects with the same lock never share a
- * bundle), the mode, the specifiers and the installed packages (npm's lock in node_modules, else package.json).
+ * bundle), the mode, the specifiers with the names imported from them (`named`: a CommonJS package's entry exports
+ * them, ADR 0650) and the installed packages (npm's lock in node_modules, else package.json).
  */
-export async function packagesKey(specifiers: readonly string[], source: PackageSource): Promise<string> {
+export async function packagesKey(specifiers: readonly string[], source: PackageSource, named: NamedImports = new Map()): Promise<string> {
   const lock = (await source.files.read("node_modules/.package-lock.json").catch(() => null)) ?? (await source.files.read("package.json").catch(() => null)) ?? "";
-  return `${source.id ?? ""}\n${source.mode}\n${[...new Set(specifiers)].sort().join("\n")}\n${lock}`;
+  const imports = [...new Set(specifiers)].sort().map((s) => [s, ...[...(named.get(s) ?? [])].sort()].join(" "));
+  return `${source.id ?? ""}\n${source.mode}\n${imports.join("\n")}\n${lock}`;
 }
 
 // --- Types for the Code panel and the type check ---------------------------------------------------

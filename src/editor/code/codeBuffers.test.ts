@@ -15,6 +15,7 @@ const { URI } = (await import(/* @vite-ignore */ MONACO_URI)) as { URI: typeof U
 import {
   activeScript,
   bufferText,
+  changedUnderBuffer,
   closeAllScripts,
   closeScript,
   codeBufferOwner,
@@ -138,6 +139,27 @@ describe("unsaved text", () => {
     expect(dirtyScripts.value.has("data/level.json")).toBe(true);
     await saveBuffer("data/level.json", (path, text) => project.writeFile(path, text));
     expect(dirtyScripts.value.size).toBe(0);
+  });
+
+  it("isn't saved over a change another app made to the file underneath it, unless the save is told to overwrite (ADR 0650)", async () => {
+    const write = (path: string, text: string) => project.writeFile(path, text);
+    openScript("data/level.json");
+    editBuffer("data/level.json", `{ "speed": 5 }\n`);
+    expect(changedUnderBuffer("data/level.json")).toBe(false);
+    fs.files.set(joinPath(ROOT, "data/level.json"), `{ "speed": 7 }\n`); // another app (git, a code editor) writes it
+    await project.rereadFiles(["data/level.json"]);
+    expect(changedUnderBuffer("data/level.json")).toBe(true);
+    expect(await saveBuffer("data/level.json", write)).toBe(false);
+    expect(await saveBuffer("data/level.json", write, async () => false)).toBe(false);
+    expect(fs.files.get(joinPath(ROOT, "data/level.json"))).toBe(`{ "speed": 7 }\n`);
+    expect(bufferText("data/level.json")).toBe(`{ "speed": 5 }\n`);
+    expect(await saveBuffer("data/level.json", write, async () => true)).toBe(true);
+    expect(fs.files.get(joinPath(ROOT, "data/level.json"))).toBe(`{ "speed": 5 }\n`);
+    expect(dirtyScripts.value.size).toBe(0);
+    // Edited again from the saved text: no change underneath, so the save needs no answer.
+    editBuffer("data/level.json", `{ "speed": 6 }\n`);
+    expect(changedUnderBuffer("data/level.json")).toBe(false);
+    expect(await saveBuffer("data/level.json", write)).toBe(true);
   });
 });
 

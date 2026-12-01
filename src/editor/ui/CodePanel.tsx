@@ -104,12 +104,24 @@ async function closeTab(path: string): Promise<void> {
   closeScript(path);
 }
 
-/** Save the file showing (Ctrl/Cmd+S in the editor). */
+/**
+ * Save the file showing (Ctrl/Cmd+S in the editor). When another app changed the file underneath the unsaved edits
+ * (ADR 0650), asks before overwriting that change.
+ */
 async function saveActive(): Promise<void> {
   const path = activeScript.value;
   if (!path || !currentProject.value?.canSave) return;
+  const overwrite = async () =>
+    (
+      await confirmInEditor({
+        title: `Overwrite ${fileName(path)}?`,
+        message: `${path} changed on disk (another app or git) after you started editing it. Saving replaces that change with your version.`,
+        confirmLabel: "Overwrite",
+        danger: true,
+      })
+    ).ok;
   try {
-    await saveBuffer(path, saveCodeFile);
+    await saveBuffer(path, saveCodeFile, overwrite);
   } catch (err) {
     status.value = errorStatus(`Couldn't save ${path}`, err);
   }
