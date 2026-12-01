@@ -349,6 +349,18 @@ describe("root motion", () => {
     destroyAll();
   });
 
+  it("scales the move by the node's scale, so a scaled character covers ground as its scaled pose does (ADR 0638)", async () => {
+    const { node, anim } = await hero({ rootMotion: "transform" });
+    node.transform!.scale = [2, 2, 2];
+    anim.play(WALK);
+    await settle(anim);
+    steps(10);
+    const want = walkedTen();
+    expect(Vector3.distance(node.transform!.worldPosition, want.position.scale(2))).toBeLessThan(2 * TOL);
+    expect(Math.abs(yawOf(node.transform!.worldRotation) - want.yaw)).toBeLessThan(TOL);
+    destroyAll();
+  });
+
   it("fills the RootMotion buffer in mode none, and leaves the node where it is", async () => {
     const { node, anim } = await hero({ rootMotion: "none" });
     const records: { x: number; z: number }[] = [];
@@ -651,6 +663,38 @@ describe("BoneAttachment", () => {
     });
     const at = new Vector3(skel.restModel[b * 12 + 3]!, skel.restModel[b * 12 + 7]!, skel.restModel[b * 12 + 11]!);
     expect(Vector3.distance(prop.transform!.worldPosition, at)).toBeLessThan(1e-6);
+    destroyAll();
+  });
+
+  it("stops following when its skeleton node is destroyed, even once another node reuses that entity", async () => {
+    const rig = GameObject.create("Statue");
+    rig.addComponent(Skeleton, { skeleton: SKEL });
+    const b = 1;
+    const prop = GameObject.create("Prop");
+    made.push(prop);
+    prop.addComponent(BoneAttachment, { skeleton: rig, bone: skel.names[b]! });
+    await vi.waitFor(() => {
+      engine.step(0);
+      expect(prop.transform!.worldPosition.length).toBeGreaterThan(0);
+    });
+    const held = prop.transform!.worldPosition.clone();
+    const entity = rig.entity;
+    GameObject.destroy(rig);
+    engine.step(0);
+    // A new rig far away takes the destroyed one's entity (entities are reused): the prop doesn't jump to it.
+    const other = GameObject.create("Other");
+    made.push(other);
+    expect(other.entity).toBe(entity);
+    other.transform!.position = [10, 0, 0];
+    other.addComponent(Skeleton, { skeleton: SKEL });
+    // A probe under the new rig shows when its Skeleton has loaded and attachments follow it.
+    const probe = GameObject.create("Probe", { parent: other });
+    probe.addComponent(BoneAttachment, { bone: skel.names[b]! });
+    await vi.waitFor(() => {
+      engine.step(0);
+      expect(Vector3.distance(probe.transform!.worldPosition, new Vector3(10, 0, 0))).toBeGreaterThan(0.01);
+    });
+    expect(Vector3.distance(prop.transform!.worldPosition, held)).toBeLessThan(1e-6);
     destroyAll();
   });
 });

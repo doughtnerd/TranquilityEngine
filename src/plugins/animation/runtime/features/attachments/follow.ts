@@ -52,9 +52,12 @@ export function leaveFollowList(a: BoneAttachment): void {
   }
 }
 
-/** The Skeleton an attachment follows: its `skeleton` node's, or the nearest ancestor's. */
+/**
+ * The Skeleton an attachment follows: its `skeleton` node's, or the nearest ancestor's. A destroyed `skeleton` node gives
+ * none: its entity may already hold another node (entities are reused), whose Skeleton isn't the one named.
+ */
 function skeletonFor(world: World, a: BoneAttachment): SkeletonRuntime | null {
-  if (a.skeleton) return skeletonOnNode(world, a.skeleton);
+  if (a.skeleton) return a.skeleton.isValid ? skeletonOnNode(world, a.skeleton) : null;
   for (let n: GameObject | null = a.node.parent; n; n = n.parent) {
     const s = skeletonOnNode(world, n);
     if (s) return s;
