@@ -8,13 +8,15 @@
  *
  * ADR 0657: it also turns on the World's disturbances (so bodies in the water push footprints only where water is
  * drawn), stamps the frame's footprints nearest the focus into the field, holds the field still inside the first
- * surface's baked solid ground (`depthMapSolidMask`), and finds the frame's entry splashes (`splashes.ts`).
+ * surface's baked solid ground (`depthMapSolidMask`), and finds the frame's entry splashes (`splashes.ts`) and the waves
+ * hitting walls and hulls (`waterImpacts.ts`).
  */
 import type { WaterQualityLimits } from "../../core/graphics";
 import type { World } from "../../core/World";
 import { depthMapSolidMask, surfaceDepthMap, type WaterDepthMap } from "./depthMap";
 import { enableWaterDisturbances, takeWaterFootprints, type WaterFootprint } from "./disturbances";
 import { detectWaterSplashes } from "./splashes";
+import { clearWaterImpacts, detectWaterImpacts } from "./waterImpacts";
 import { WakeField, type WakeFieldSource, type WaterSolidMask } from "./wakeField";
 import { firstSurface } from "./WaterSurface";
 import { WakePath, wakeStrength } from "./wakeTrail";
@@ -105,7 +107,8 @@ const num = (v: number, d: number) => (Number.isFinite(v) ? v : d);
  *
  * It takes the frame's water footprints (ADR 0657) every call: with `limits` it turns the World's disturbances on,
  * finds the frame's entry splashes in all of them (`takeWaterSplashes`), and stamps those of the `limits.disturbers`
- * bodies nearest `focus` into the field; with `limits` null they are dropped.
+ * bodies nearest `focus` into the field; with `limits` null they are dropped. With `limits` it also finds the frame's
+ * wall and hull impacts around `focus` (`takeWaterImpacts`).
  */
 export function updateWakes(world: World, limits: WaterQualityLimits | null, focus: { x: number; z: number } | null): WakeFrame {
   const s = state(world);
@@ -160,6 +163,7 @@ export function updateWakes(world: World, limits: WaterQualityLimits | null, foc
     const sim = s.sim;
     const f = focus ?? (live[0] ? { x: live[0].px, z: live[0].pz } : { x: 0, z: 0 });
     sim.recenter(f.x, f.z);
+    detectWaterImpacts(world, limits, f, footprints);
     const sources: WakeFieldSource[] = live.map(({ wake, track, px, pz, hx, hz }) => ({
       x: px, z: pz, hx, hz,
       bow: num(wake.bow, 2),
@@ -178,6 +182,7 @@ export function updateWakes(world: World, limits: WaterQualityLimits | null, foc
   } else {
     // Interaction off: the water calms, so turning it back on starts from still water.
     s.sim?.clear();
+    clearWaterImpacts(world);
     out.field = null;
     out.trailCount = 0;
   }

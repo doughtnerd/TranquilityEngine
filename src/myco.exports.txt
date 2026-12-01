@@ -611,10 +611,14 @@ WORLD_STATES: value
 Waits: value
 Water: value
 WaterDisturber: value
+WaterEventSurface: type
+WaterImpactEvent: type
+WaterImpactKind: type
 WaterInteraction: type
 WaterQuality: type
 WaterQualityLimits: type
 WaterSample: type
+WaterSplashEvent: type
 WaterSurface: value
 WaterWake: value
 WaterWave: type

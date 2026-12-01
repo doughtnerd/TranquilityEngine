@@ -11,6 +11,11 @@ import { WATER_INTERACTIONS, type WaterInteraction } from "./waterQuality";
 import { MAX_WAVES, WATER_PRESET, cleanWaves, createPackedWaves, packWaves, sampleWaves, type PackedWaves, type WaterWave } from "./gerstner";
 import { sampleDepthMap, surfaceDepthMap, type DepthMapSample, type WaterDepthMap } from "./depthMap";
 
+declare module "../../core/waterEvents" {
+  /** `onWaterSplash` and `onWaterImpact` events (ADR 0657 §3) name the `WaterSurface` they happened on. */
+  interface WaterEventSurface extends WaterSurface {}
+}
+
 /** The water surface at a point, in world space. */
 export interface WaterSample {
   /** World-space height of the surface above (x, z). */

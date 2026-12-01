@@ -1,0 +1,213 @@
+// Internal (ADR 0657 §3, 0153, 0057): plays the water's one-shot particle bursts, entry splashes and impact spray, on
+// the Babylon backend. Each frame it takes the World's bursts (`takeWaterBursts`, laid in late update by the Water
+// plugin's `water.Events`) and plays each through an effect player (`effectPlayer.ts`, the one thing that builds a
+// particle effect) at the burst's point:
+// - which effect: the surface's `splashEffect` / `impactEffect` asset, or, when empty (or naming the built-in ref),
+//   the engine's own (`render/water/effects/*.particles.json`, shipped inside this module);
+// - oriented: a splash's +Y is up; an impact's +Y leans `IMPACT_TILT` from up out along the obstacle's normal and its
+//   X runs along the wall;
+// - scaled by the burst's `size`: the matrix by `√size` (the emitters' spread and the particles' speed, so taller
+//   spray), the emission by `size` (count), and an effect's number property `burstSize` by `√size` (the engine's
+//   effects multiply their start sizes by it), each within caps; and the emission by the tier's particle budget
+//   (`PARTICLE_SCALE`, ADR 0057), as every ParticleSystem is.
+// Players are pooled per effect and reused once their burst has died out, so a storm firing dozens of impacts a second
+// builds no new players after the first few; at most `MAX_BURSTS` play at once (`MAX_PER_EFFECT` of one effect), and
+// a burst over the cap is dropped. Babylon types stay inside this folder (ADR 0010).
+import type { World } from "../../core/World";
+import { Assets } from "../../scene/Assets";
+import { normalizeAssetPath } from "../../scene/assetPath";
+import type { ParticleProgram } from "../../scene/particleCompile";
+import { takeWaterBursts, type WaterBurst } from "../water/waterEvents";
+import impactEffect from "../water/effects/impact.particles.json";
+import splashEffect from "../water/effects/splash.particles.json";
+import { EffectPlayer, EffectResources, type EffectHost } from "./effectPlayer";
+
+/** The engine's own splash and impact effects, as `splashEffect`/`impactEffect` may also name them. */
+export const WATER_SPLASH_EFFECT = "builtin:water/splash.particles.json";
+export const WATER_IMPACT_EFFECT = "builtin:water/impact.particles.json";
+
+/** Most bursts playing at once, and of one effect. */
+const MAX_BURSTS = 32;
+const MAX_PER_EFFECT = 24;
+/** Caps on how a burst's size scales it: the matrix (spread, speed), the emission (count), the start size. */
+const SPEED_SCALE: readonly [number, number] = [0.6, 1.6];
+const COUNT_SCALE: readonly [number, number] = [0.25, 3];
+const SIZE_SCALE: readonly [number, number] = [0.6, 1.8];
+/** How far an impact's spray leans from straight up out along the normal (radians). */
+const IMPACT_TILT = (35 * Math.PI) / 180;
+
+/** What the bursts need from the renderer: an effect host plus the tier's particle budget. */
+export interface WaterBurstHost extends EffectHost {
+  /** The quality tier's particle scale (`PARTICLE_SCALE[Graphics.tier.particles]`). */
+  tierScale(): number;
+  /** Logs a warning once per key. Optional: the console otherwise. */
+  warnOnce?(key: string, message: string): void;
+}
+
+/** What is playing (`RenderDiagnostics.features.water.bursts`). */
+export interface WaterBurstStats {
+  /** Bursts alive now, and players built (pooled, alive or not). */
+  playing: number;
+  pooled: number;
+  /** Particles alive across them. */
+  particles: number;
+  /** Bursts started since the feature was made, and dropped over the caps (or while an effect couldn't be built). */
+  started: number;
+  dropped: number;
+  /** Bursts alive now, by effect (`builtin:water/…` or the asset path). */
+  byEffect: Record<string, number>;
+}
+
+interface Burst {
+  player: EffectPlayer;
+  matrix: Float64Array;
+  playing: boolean;
+}
+
+interface Pool {
+  raw: unknown;
+  program: ParticleProgram | null;
+  bursts: Burst[];
+}
+
+const clamp = (v: number, [lo, hi]: readonly [number, number]) => (Number.isFinite(v) ? Math.min(Math.max(v, lo), hi) : lo);
+
+/** @internal The water's particle bursts on one scene (see the module comment). */
+export class WaterBursts {
+  private readonly resources: EffectResources;
+  private readonly pools = new Map<string, Pool>();
+  private started = 0;
+  private dropped = 0;
+
+  constructor(private readonly host: WaterBurstHost) {
+    this.resources = new EffectResources(host, host.warnOnce ? (m) => host.warnOnce!(`waterBurst|${m}`, m) : undefined);
+  }
+
+  /** Plays `world`'s bursts for this frame and steps every burst alive by the World's frame time. */
+  sync(world: World): void {
+    const dt = world.time.deltaTime;
+    for (const b of takeWaterBursts(world)) this.play(b);
+    for (const pool of this.pools.values()) {
+      for (const burst of pool.bursts) {
+        if (!burst.playing) continue;
+        burst.player.step(dt, burst.matrix);
+        if (!burst.player.alive) burst.playing = false;
+      }
+    }
+  }
+
+  /** What is playing. */
+  state(): WaterBurstStats {
+    let playing = 0, pooled = 0, particles = 0;
+    const byEffect: Record<string, number> = {};
+    for (const [ref, pool] of this.pools) {
+      for (const b of pool.bursts) {
+        pooled++;
+        if (!b.playing) continue;
+        playing++;
+        particles += b.player.count;
+        byEffect[ref] = (byEffect[ref] ?? 0) + 1;
+      }
+    }
+    return { playing, pooled, particles, started: this.started, dropped: this.dropped, byEffect };
+  }
+
+  dispose(): void {
+    for (const pool of this.pools.values()) for (const b of pool.bursts) b.player.dispose();
+    this.pools.clear();
+    this.resources.dispose();
+  }
+
+  private play(b: WaterBurst): void {
+    const ref = effectRef(b);
+    const pool = this.pool(ref);
+    if (!pool.program) {
+      this.dropped++;
+      return;
+    }
+    let burst = pool.bursts.find((x) => !x.playing);
+    if (!burst) {
+      if (pool.bursts.length >= MAX_PER_EFFECT || this.playing() >= MAX_BURSTS) {
+        this.dropped++;
+        return;
+      }
+      burst = { player: new EffectPlayer(this.resources, pool.program, { name: `waterBurst:${ref}:${pool.bursts.length}`, state: "stopped" }), matrix: new Float64Array(16), playing: false };
+      pool.bursts.push(burst);
+    } else if (this.playing() >= MAX_BURSTS) {
+      this.dropped++;
+      return;
+    }
+    const player = burst.player;
+    if (!player.build()) {
+      this.dropped++; // a texture or model it draws with is still loading
+      return;
+    }
+    const size = Math.max(0, b.size);
+    burstMatrix(b, clamp(Math.sqrt(size), SPEED_SCALE), burst.matrix);
+    player.scale = this.host.tierScale() * clamp(size, COUNT_SCALE);
+    player.setOverrides({ burstSize: clamp(Math.sqrt(size), SIZE_SCALE) });
+    player.restart();
+    burst.playing = true;
+    this.started++;
+  }
+
+  private playing(): number {
+    let n = 0;
+    for (const pool of this.pools.values()) for (const b of pool.bursts) if (b.playing) n++;
+    return n;
+  }
+
+  /** The pool for `ref`, its effect (re)compiled when the asset's JSON changed (its players then rebuilt). */
+  private pool(ref: string): Pool {
+    const raw = effectJSON(ref);
+    let pool = this.pools.get(ref);
+    if (pool && pool.raw === raw) return pool;
+    if (pool) for (const b of pool.bursts) b.player.dispose();
+    let program: ParticleProgram | null = null;
+    if (raw === undefined) this.resources.warnOnce(`missing|${ref}`, `water: particle effect "${ref}" isn't in the project; its bursts don't play.`);
+    else program = this.resources.compile(raw, ref)?.program ?? null;
+    pool = { raw, program, bursts: [] };
+    this.pools.set(ref, pool);
+    return pool;
+  }
+}
+
+/** The effect a burst plays: the surface's asset, or the engine's own when the field is empty or names it. */
+function effectRef(b: WaterBurst): string {
+  const builtin = b.kind === "splash" ? WATER_SPLASH_EFFECT : WATER_IMPACT_EFFECT;
+  if (!b.effect || b.effect === WATER_SPLASH_EFFECT || b.effect === WATER_IMPACT_EFFECT) return b.effect || builtin;
+  return normalizeAssetPath(b.effect);
+}
+
+/** An effect's JSON: the engine's own, or the project asset's (its identity changes when the file does); undefined when missing. */
+function effectJSON(ref: string): unknown {
+  if (ref === WATER_SPLASH_EFFECT) return splashEffect;
+  if (ref === WATER_IMPACT_EFFECT) return impactEffect;
+  try {
+    return Assets.has(ref) ? Assets.json(ref) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * A burst's world matrix (column-major) at its point, scaled by `scale`: a splash upright; an impact with +Y leaning
+ * out along the normal and X along the wall (Z = X × Y).
+ */
+function burstMatrix(b: WaterBurst, scale: number, out: Float64Array): void {
+  let xx = 1, xy = 0, xz = 0, yx = 0, yy = 1, yz = 0, zx = 0, zy = 0, zz = 1;
+  const len = Math.hypot(b.nx, b.nz);
+  if (b.kind === "impact" && len > 0) {
+    const nx = b.nx / len, nz = b.nz / len;
+    const s = Math.sin(IMPACT_TILT), c = Math.cos(IMPACT_TILT);
+    yx = nx * s; yy = c; yz = nz * s;
+    // Along the wall: the normal turned a quarter about up.
+    xx = -nz; xy = 0; xz = nx;
+    // Z = X × Y.
+    zx = xy * yz - xz * yy; zy = xz * yx - xx * yz; zz = xx * yy - xy * yx;
+  }
+  out[0] = xx * scale; out[1] = xy * scale; out[2] = xz * scale; out[3] = 0;
+  out[4] = yx * scale; out[5] = yy * scale; out[6] = yz * scale; out[7] = 0;
+  out[8] = zx * scale; out[9] = zy * scale; out[10] = zz * scale; out[11] = 0;
+  out[12] = b.x; out[13] = b.y; out[14] = b.z; out[15] = 1;
+}
