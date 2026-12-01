@@ -17,7 +17,7 @@ import { devices } from "./devices";
 import { resolveAction, sameAction } from "./actionNames";
 import { knownContexts } from "./bindingTable";
 import { ControlledBy, InputPlayer, createPlayer, familyName, playerNode, playerNodes, removePlayer } from "./players";
-import { checkAccessibility, clearActionBindings, clearBindings, profileData, profileOf, readProfile, type InputAccessibility } from "./profiles";
+import { checkAccessibility, clearActionBindings, clearBindings, hasActionBindings, profileData, profileOf, readProfile, type InputAccessibility } from "./profiles";
 import { promptFor, type InputPrompt } from "./prompts";
 import { startRebind, unbindAction, type RebindOptions, type RebindResult, type UnbindOptions } from "./rebind";
 import type { TriggerEffect } from "./triggerEffects";
@@ -209,12 +209,33 @@ export class PlayerInput {
       clearBindings(profile);
       return true;
     }
-    const target = resolveAction(action);
-    if (!target) throw new Error(`resetBindings: there's no action "${action}".`);
+    const name = this.actionName("resetBindings", action);
     // Compiling every context the player could have gives a loaded format 1 file's overrides their actions, and says each context's own mapping count.
     const own = new Map(knownContexts(this.world, index).map((c) => [c.name, c.own]));
-    const name = `${target.set.id}:${target.action.name}`;
     return clearActionBindings(profile, (n) => sameAction(n, name), (ctx) => own.get(ctx) ?? null);
+  }
+
+  /**
+   * Whether the player has binding changes `resetBindings` would drop: replaced controls, added mappings or removed
+   * ones. With `action` (bare or `"set.Id:action"`), only that action's, so a per-action Reset can be disabled when
+   * there's nothing to reset (ADR 0661). Throws for an action no set has, as `resetBindings` does.
+   */
+  hasBindingChanges(action?: string): boolean {
+    const index = this.requireIndex("hasBindingChanges");
+    const profile = profileOf(this.world, index);
+    const name = action === undefined ? null : this.actionName("hasBindingChanges", action);
+    // As in `resetBindings`: a loaded format 1 file's overrides get their actions.
+    knownContexts(this.world, index);
+    // Format 1 overrides of contexts never compiled have no action yet; only a full reset drops them.
+    if (name === null) return Object.keys(profile.legacy).length > 0 || hasActionBindings(profile, () => true);
+    return hasActionBindings(profile, (n) => sameAction(n, name));
+  }
+
+  /** `action`'s full name (`"set.Id:action"`); throws, naming `method`, when no set has it. */
+  private actionName(method: string, action: string): string {
+    const target = resolveAction(action);
+    if (!target) throw new Error(`${method}: there's no action "${action}".`);
+    return `${target.set.id}:${target.action.name}`;
   }
 
   /**

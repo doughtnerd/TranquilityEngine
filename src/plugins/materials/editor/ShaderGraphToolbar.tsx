@@ -5,6 +5,7 @@ import { NODE_PREVIEW_SHAPES } from "../../../engine/scene/shaderGraph";
 import { editor } from "../../../editor/sdk";
 import { setGraphOptions, setGraphPreviewShape, setNodePreviewShape } from "./shaderGraph/graphEdit";
 import { createMaterialForGraph } from "./shaderGraphAssets";
+import { GRAPH_TARGET_LABELS } from "./graphTargets";
 
 export interface ShaderGraphToolbarProps {
   path: string;
@@ -46,12 +47,11 @@ export function ShaderGraphToolbar(props: ShaderGraphToolbarProps) {
     <label>
       Target{" "}
       <select aria-label="Target" disabled={readOnly} value={graph.target} onChange={(e) => commit(setGraphOptions(graph, { target: (e.currentTarget as HTMLSelectElement).value as ShaderGraph["target"] }))}>
-        <option value="lit">Lit</option>
-        <option value="physical">Physical</option>
-        <option value="unlit">Unlit</option>
-        <option value="sprite-lit">Sprite Lit</option>
-        <option value="sprite-unlit">Sprite Unlit</option>
-        <option value="sprite-custom-lit">Sprite Custom Lit</option>
+        {Object.entries(GRAPH_TARGET_LABELS).map(([t, label]) => (
+          <option key={t} value={t}>
+            {label}
+          </option>
+        ))}
       </select>
     </label>
     <label>

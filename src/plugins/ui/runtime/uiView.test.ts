@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Color, Engine, GameObject, Input } from "../../../engine/index";
 import { World } from "../../../engine/core/World";
+import { getFields } from "../../../engine/core/registry";
 import { UIButton, UICanvas, UIInputField, UIPanel, UIText } from "../../../engine/ui/components";
 import { UIPointer, stubDocument } from "../../../engine/tests/uiPointer";
 import { UIView } from "./UIView";
@@ -84,6 +85,7 @@ describe("UIView", () => {
     // The canvas is the view's: its settings come from the view's fields; the node tree is the UI tree.
     const canvas = v.root!.as(UICanvas);
     expect(canvas.sortOrder).toBe(3);
+    expect(getFields(UIView).find((f) => f.name === "sortOrder")?.options?.integer).toBe(true); // a whole number, as Unity's (ADR 0662)
     expect(v.root!.node.parent).toBe(v.node);
     expect(v.query("#shop")!.node.children.map((n) => n.name)).toEqual(["title", "hint", "item-a", "item-b", "item-c", "buy", "footer"]);
 

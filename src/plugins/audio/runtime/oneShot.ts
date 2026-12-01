@@ -6,7 +6,8 @@
 import type { Vec3Like } from "../../../engine/core/math";
 import type { World } from "../../../engine/core/World";
 import { normalizeAssetPath } from "../../../engine/scene/assetPath";
-import { worldKeyOf, worldPlays } from "./AudioSource";
+import { worldPlays } from "./AudioSource";
+import { claimAudioWorldKey } from "./core/service";
 import { clipRequest, clipSource, localiseClip } from "./clipResolver";
 import { mediaRefusal } from "./media/packages";
 import { playSampleVoice } from "./sampleVoice";
@@ -110,7 +111,8 @@ export function playOneShot(world: World | null, clip: string, options?: number 
     if (refused) return refused === "notLoaded" ? NOT_LOADED : FAILED;
     const req = clipRequest(path, false, o.bus);
     req.oneShot = true;
-    req.world = worldKeyOf(world);
+    // ADR 0660: asks for the World's service (as a say does, 0646), so a World with no audio component still owns its one-shots.
+    req.world = claimAudioWorldKey(world);
     req.volume = clampWarn("volume", finiteOr("volume", o.volume, 1), 0, Infinity) * req.volume!;
     req.pitch = clampWarn("pitch", finiteOr("pitch", o.pitch, 1), MIN_VOICE_PITCH, MAX_VOICE_PITCH);
     req.priority = Math.round(clampWarn("priority", finiteOr("priority", o.priority, 128), 0, 255));

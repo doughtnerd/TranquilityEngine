@@ -29,6 +29,14 @@ export interface TransportConnection {
    * Unset when unreliable messages share a stream with reliable ones (loopback, a plain WebSocket).
    */
   readonly maxDatagramBytes?: number;
+  /**
+   * Bytes sent on this connection that the network hasn't taken yet (ADR 0661): what waits in the socket's or the
+   * reliable data channel's send buffer (`bufferedAmount`), plus anything the connection queues itself (messages sent
+   * while connecting, fragments waiting for the channel to drain). 0 where sending never waits (loopback). A sender of
+   * large or many reliable messages holds the next one back while this is over its high-water mark, instead of growing
+   * the backlog until the transport closes the connection as too slow.
+   */
+  readonly bufferedBytes: number;
   /** Queue a message. Throws if the connection is closed. Large reliable messages are split by the transport. */
   send(channel: Channel, data: Uint8Array): void;
   close(reason?: string): void;

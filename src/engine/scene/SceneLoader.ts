@@ -11,7 +11,7 @@ import { Component } from "../core/Component";
 import { getDataComponentDef, type DataComponentDef, type Schema } from "../core/data";
 import { parseHex } from "../core/colorSpace";
 import { Color, DEG2RAD, Quaternion, Vector2, Vector3 } from "../core/math";
-import { AssetRef, PlainObject, _componentAliasVersion, component, field, getComponentClass, getComponentId, getFields, isListType, resolveComponentId, type ComponentClass, type FieldInfo, type ScalarFieldType } from "../core/registry";
+import { AssetRef, PlainObject, _componentAliasVersion, component, field, getComponentClass, getComponentId, getFields, isListType, resolveComponentId, type ComponentClass, type FieldInfo, type FieldOptions, type ScalarFieldType } from "../core/registry";
 import { _setPrefabLoader, type World } from "../core/World";
 import { Assets } from "./Assets";
 import { GameObject, UI_FROM_VIEWS, _componentAllowedIn, _viewOnlyComponentId, type InstantiateOptions } from "../core/GameObject";
@@ -417,13 +417,13 @@ export function assignField(
     const out: unknown[] = new Array(raw.length).fill(null);
     raw.forEach((item, i) => {
       // A reference may resolve right away (editor writes) or after the batch (loads); either way it fills its slot.
-      const value = convertValue(t[0], item, null, (id) => ref(id, (node) => { out[i] = node; }), `${key}[${i}]`, path);
+      const value = convertValue(t[0], item, null, (id) => ref(id, (node) => { out[i] = node; }), `${key}[${i}]`, path, info.options);
       if (value !== SKIP) out[i] = value;
     });
     target[key] = out;
     return;
   }
-  const value = convertValue(t, raw, target[key], (id) => ref(id, (node) => { target[key] = node; }), key, path);
+  const value = convertValue(t, raw, target[key], (id) => ref(id, (node) => { target[key] = node; }), key, path, info.options);
   if (value !== SKIP) target[key] = value;
 }
 
@@ -432,9 +432,10 @@ const SKIP = Symbol("skip");
 
 /**
  * One scene-file value converted to its declared type. Vectors and quaternions are copied into
- * `current` when it's a live view (the result is then SKIP); node references go to `ref`.
+ * `current` when it's a live view (the result is then SKIP); node references go to `ref`. A Number field with
+ * `options.integer` reads a fraction rounded (`Math.round`, ADR 0657).
  */
-function convertValue(t: ScalarFieldType, raw: unknown, current: unknown, ref: (id: string) => void, name: string, path: string): unknown {
+function convertValue(t: ScalarFieldType, raw: unknown, current: unknown, ref: (id: string) => void, name: string, path: string, options?: FieldOptions): unknown {
   if (t === GameObject) {
     if (raw === null || raw === undefined) return null;
     const id = nodeRefId(raw); // where a reference can sit: nodeReferences.ts
@@ -469,6 +470,7 @@ function convertValue(t: ScalarFieldType, raw: unknown, current: unknown, ref: (
   // A plain JSON value replaces the field's whole value (a deep copy, ADR 0039); merging into the old one would keep
   // keys the new value dropped, so a reverted override or a removed key would linger.
   if (t === PlainObject) return structuredClone(raw);
+  if (t === Number && options?.integer && typeof raw === "number" && Number.isFinite(raw)) return Math.round(raw) || 0; // `|| 0`: no -0
   return raw;
 }
 

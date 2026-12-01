@@ -73,6 +73,9 @@ class DatagramLoopback implements Transport {
           return c.state;
         },
         maxDatagramBytes: DATAGRAM,
+        get bufferedBytes() {
+          return c.bufferedBytes;
+        },
         send(channel: Channel, data: Uint8Array) {
           if (server && channel === "unreliable") serverSends.push(data.byteLength);
           if (server && delay > 0 && (channel === "reliable" || data.byteLength > DATAGRAM)) held.push({ at: clock + delay, connection: c, data: data.slice() });

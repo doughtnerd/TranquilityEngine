@@ -62,8 +62,6 @@ interface MatchWorld {
   bringing: boolean;
   /** It has the screen. */
   shown: boolean;
-  /** Its holding scene load (the arena) has begun, so a later playing, not-loading, not-ready World means it failed. */
-  loadBegan: boolean;
   /** Its load's last progress, for `matchLoading` between reports. */
   progress: LoadProgress | null;
   unwatch: (() => void) | null;
@@ -359,7 +357,7 @@ class LobbyClient {
       this.error = `Couldn't create the match client World from template "${m.clientTemplate}": ${(err as Error).message}`;
       return;
     }
-    const match: MatchWorld = { handle, id: m.matchId, wasOpen: false, bringing: false, shown: false, loadBegan: false, progress: null, unwatch: null };
+    const match: MatchWorld = { handle, id: m.matchId, wasOpen: false, bringing: false, shown: false, progress: null, unwatch: null };
     this.match = match;
     const view = engine._viewStates().find((s) => s.name === name);
     // No other World had the main view, so it took it at creation: it's on screen already, nothing to hide behind.
@@ -383,15 +381,7 @@ class LobbyClient {
   /** The match World's lifecycle moved (at the end of its frame): bring it in once its scene is held, show it once it plays. */
   private matchChanged(engine: WorldOwner, match: MatchWorld, change: WorldChange): void {
     if (this.match !== match || !match.handle.alive) return;
-    // Only the holding load counts (the arena the server named), not another load a game script makes meanwhile.
-    if (change.loading) match.loadBegan ||= engine._world(match.handle.name)?._lifecycle.holdingLoad === true;
-    else if (match.loadBegan && !change.ready && change.state === "playing" && !match.bringing && !match.shown) {
-      // Its scene load failed before it swapped in (it never got held): nothing to show, so say so instead of loading forever.
-      this.error = `The match couldn't load its arena; see the console.`;
-      console.warn(`[myco] ${this.error}`);
-      this.leaveMatchWorld();
-      return;
-    }
+    if (this.arenaFailed(match)) return;
     if (change.state === "held" && !match.bringing) {
       match.bringing = true;
       void this.bringIn(match);
@@ -399,6 +389,21 @@ class LobbyClient {
       match.shown = true;
       this.takeScreen(engine, match.handle); // in this listener, so before the next frame
     }
+  }
+
+  /**
+   * Whether the match World's arena load failed before it swapped in (it never got held): then there's nothing to show,
+   * so it says so and leaves instead of loading forever. It reads the load itself (ADR 0662), the newest holding load
+   * (the arena the server named; a replacement replaces it), not a loading-flag edge, which another load in flight hides.
+   */
+  private arenaFailed(match: MatchWorld): boolean {
+    if (match.bringing || match.shown || !match.handle.alive) return false;
+    const arena = _worldOf(match.handle)?._lifecycle.lastHoldingLoad;
+    if (!arena || arena.error == null) return false;
+    this.error = `The match couldn't load its arena; see the console.`;
+    console.warn(`[myco] ${this.error}`);
+    this.leaveMatchWorld();
+    return true;
   }
 
   /** Wait for the held match World's readiness (shaders, lighting, a clean frame), then activate it. */
@@ -448,6 +453,7 @@ class LobbyClient {
     const session = netSession(world);
     const peer = session?.serverPeer ?? null;
     if (peer?.state === "open") match.wasOpen = true;
+    if (this.arenaFailed(match)) return;
     if (!peer || peer.state === "closed") {
       const reason = session?.closed.at(-1)?.reason ?? "";
       if (reason && !match.wasOpen) this.error = `Couldn't join the match: ${reason}`;

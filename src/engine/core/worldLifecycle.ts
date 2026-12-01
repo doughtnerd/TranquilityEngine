@@ -133,6 +133,8 @@ export class WorldLifecycle {
   /** The newest replacing load begun: if it failed, the World doesn't have the scene it asked for, whatever came after. */
   private latestReplacing: Ticket | null = null;
   private replacing: Ticket | null = null;
+  /** The newest holding load begun, kept after it settles (`lastHoldingLoad`). */
+  private latestHolding: Ticket | null = null;
   private waiters: Waiter[] = [];
   private activation: { promise: Promise<void>; resolve(): void; reject(err: unknown): void } | null = null;
   /** How deep `emit` is nested (a listener that changes a loading flag emits inside the change it was told of). */
@@ -195,6 +197,14 @@ export class WorldLifecycle {
   get holdingLoad(): boolean {
     for (const t of this.inflight) if (t.hold && !t.swapped) return true;
     return false;
+  }
+  /**
+   * The newest holding load begun (the one that brings a `start: "held"` World its first scene, or a `hold` load), in
+   * flight or settled, or null before one: its `error` says whether it failed. Kept after it settles, so a watcher that
+   * polls (the lobby's match World, ADR 0662) can't miss a failure that changed no loading flag.
+   */
+  get lastHoldingLoad(): LoadTicket | null {
+    return this.latestHolding;
   }
   /**
    * The newest replacing load's progress while one is in flight (it decides what the World becomes), else the newest
@@ -296,6 +306,7 @@ export class WorldLifecycle {
       this.replacing = ticket;
       this.latestReplacing = ticket;
     }
+    if (ticket.hold) this.latestHolding = ticket;
     this.inflight.add(ticket);
     this.latest = ticket;
     this.emitFlags();

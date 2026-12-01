@@ -1,7 +1,8 @@
 // One edit across the project's JSON files (ADR 0148, 0262, 0302), applied by each file's owner: scenes and prefabs
 // by the scene format (written keeping their layout, and instances of a changed prefab in the open scene rebuilt; a
 // scene or prefab open in a tab, the active one or one put aside, by its tab's document (`sceneTabEdits.ts`), as one undo step, save to
-// keep it, so no tab shows or saves over a file changed underneath it), asset files of a kind with a format by their asset
+// keep it, so no tab shows or saves over a file changed underneath it; a closed one's saved edit history takes the
+// rewrite as a saved step, so its next open adopts it, ADR 0661), asset files of a kind with a format by their asset
 // document (`assetFileOwner`: the open document, every state of its history, else the kind's format), project.json
 // (the settings) and other JSON files as JSON. A file the Code panel holds unsaved text for has that buffer as a second
 // owner (`codeBufferOwner`, ADR 0308): the file's own owner writes the disk, then the buffer takes the same change in
@@ -11,7 +12,8 @@
 import { formatJson } from "../engine/core/jsonText";
 import { assetFileOwner } from "./assetDocuments";
 import { codeBufferOwner } from "./code/codeBuffers";
-import type { SceneFile } from "./document";
+import { diffFiles, hashFile, SceneDocument, type SceneFile } from "./document";
+import { appendSceneRewrite } from "./historyPersistence";
 import { showsPrefab } from "./prefabNesting";
 import { editSceneTab, sceneTabsByPath } from "./sceneTabEdits";
 import { writeSceneFile } from "./sceneFileWrite";
@@ -40,8 +42,29 @@ interface FileChange {
 
 const writeJson = (project: EditorProject, path: string, json: unknown) => project.writeText(path, formatJson(json)).then(() => true);
 
+/** A scene file as its document reads it (what its history hashes and diffs, `sceneTabs.ts`'s read). */
+const asDocument = (file: SceneFile, path: string): SceneFile => new SceneDocument(structuredClone(file), path).toJSON();
+
+/**
+ * A closed scene's saved history takes the rewrite of its file as a step labelled `label` (ADR 0661), so it isn't set
+ * aside when the scene next opens. `before` is the file as it was; the written file is read back for the after state.
+ */
+function followInHistory(project: EditorProject, path: string, before: SceneFile, label: string): void {
+  const text = project.textOf(path);
+  if (text === undefined) return;
+  let from: SceneFile, to: SceneFile;
+  try {
+    from = asDocument(before, path);
+    to = asDocument(JSON.parse(text) as SceneFile, path);
+  } catch {
+    return; // a file its document can't read has no history to keep
+  }
+  const d = diffFiles(from, to);
+  if (d) void appendSceneRewrite(project, path, { label, before: hashFile(from), after: hashFile(to), redo: d.redo, undo: d.undo });
+}
+
 /** Each JSON file (other than the open tabs' scenes) `edit` changes, with how its owner applies it. Broken files are left alone. */
-function fileChanges(project: EditorProject, edit: ProjectFileEdit, scene: OpenScene | null, tabs: readonly OpenScene[]): FileChange[] {
+function fileChanges(project: EditorProject, edit: ProjectFileEdit, scene: OpenScene | null, tabs: readonly OpenScene[], label = ""): FileChange[] {
   const out: FileChange[] = [];
   const inTabs = new Set(tabs.map((t) => t.path));
   for (const path of project.files) {
@@ -63,6 +86,7 @@ function fileChanges(project: EditorProject, edit: ProjectFileEdit, scene: OpenS
         path,
         write: async () => {
           await writeSceneFile(project, path, next);
+          followInHistory(project, path, json, label);
           // Instances of a changed prefab in the open scene show its new contents: those of prefabs nesting it too, and
           // instances whose overrides add one (ADR 0656).
           if (scene) scene.sync.apply(scene.doc.nodes.filter((n) => showsPrefab(n, path)).map((n) => ({ kind: "rebuild", node: n.id }) as const));
@@ -132,7 +156,7 @@ export function projectFileUsers(project: EditorProject, edit: ProjectFileEdit):
 export async function editProjectFiles(project: EditorProject, edit: ProjectFileEdit, label: string): Promise<string[]> {
   const { active, tabs } = sceneTabsByPath();
   const changed: string[] = [];
-  for (const file of fileChanges(project, edit, active, tabs)) if (await file.write()) changed.push(file.path);
+  for (const file of fileChanges(project, edit, active, tabs, label)) if (await file.write()) changed.push(file.path);
   for (const tab of tabs) if (editSceneTab(tab, (file) => edit.scene(file), label)) changed.push(`${tab.path} (unsaved)`);
   return changed;
 }

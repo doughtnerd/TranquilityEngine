@@ -159,6 +159,12 @@ export interface FieldOptions {
   animatable?: boolean | readonly string[];
   /** For a `Quaternion` field: how the Inspector shows it (ADR 0165; default: the editor's preference). Editor-only. */
   view?: "radians" | "degrees" | "quaternion";
+  /**
+   * For a `Number` field (or each item of a `[Number]` list): it holds whole numbers, as an order in layer does (ADR 0657).
+   * The Inspector edits it as an integer, and scene and prefab files are read rounded (`Math.round`). A value code sets
+   * isn't rounded: what reads the field rounds it where that matters.
+   */
+  integer?: boolean;
 }
 
 /**

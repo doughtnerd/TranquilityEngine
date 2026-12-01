@@ -151,6 +151,21 @@ describe("clipRegistry (A1.3a)", () => {
     expect(h.registry.residentIds()).toEqual([]);
   });
 
+  it("invalidate drops Worlds' holds: a held clip no play can reach unloads once its refs go (ADR 0660)", async () => {
+    const h = harness({}, { frames: 4, channels: 1, channelData: [new Float32Array(4)] });
+    const a = h.registry.acquire("a.wav", 3);
+    await settle();
+    h.runQuantum();
+    h.registry.applyClipEvent(a, ClipEvent.Resident);
+    h.registry.release(a);
+    h.runFrame();
+    expect(h.registry.state(a)).toBe("ready"); // World 3 holds it
+    h.registry.invalidate!("a.wav");
+    h.runFrame();
+    expect(h.sent.map(h.kind).at(-1)).toBe(Kind.CLIP_UNLOAD);
+    expect(h.registry.state(a)).toBe("idle");
+  });
+
   it("acquiring before the deferred unload runs cancels it", async () => {
     const h = harness({}, { frames: 4, channels: 1, channelData: [new Float32Array(4)] });
     const a = h.registry.acquire("a.wav");

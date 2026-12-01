@@ -25,7 +25,8 @@ import type { World } from "../../../engine/core/World";
 import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { dbToGain } from "../../../engine/audio/decibels";
 import { listenerPose, listenerPoseIn } from "./AudioListener";
-import { worldKeyOf, worldPlays } from "./AudioSource";
+import { worldPlays } from "./AudioSource";
+import { claimAudioWorldKey } from "./core/service";
 import type { AudioVoice } from "./backend";
 import { clipRequest, clipVolume } from "./clipResolver";
 import { playSampleVoice } from "./sampleVoice";
@@ -168,13 +169,13 @@ export class AudioZone extends Component {
     const at = { x: box.cx, y: (box.bottom + box.top) / 2, z: box.cz };
     if (isPlaylistPath(path)) {
       // Placed and levelled in the same frame (`_sync` goes on after this), before the frame's commands go out.
-      this.instance = playlists().play(path, { position: at, owner: this.node.name, trigger: "AudioZone", triggerNode: this.owner, zone: true, zoneInside: this.heard === "inside" }, worldKeyOf(this._world));
+      this.instance = playlists().play(path, { position: at, owner: this.node.name, trigger: "AudioZone", triggerNode: this.owner, zone: true, zoneInside: this.heard === "inside" }, claimAudioWorldKey(this._world));
       return;
     }
     try {
       const req = clipRequest(path, true, "");
       req.volume = 0; // silent until the first frame levels it
-      req.world = worldKeyOf(this._world);
+      req.world = claimAudioWorldKey(this._world);
       req.owner = this.node.name;
       req.attenuation = DEFAULT_ROLLOFF_ATTENUATION; // a sample has no attenuation of its own
       req.position = at;

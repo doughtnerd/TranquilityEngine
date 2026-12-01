@@ -1,8 +1,8 @@
 import { signal, type Signal } from "@preact/signals";
 import { beforeEach, describe, expect, it } from "vitest";
 import { MemoryStorage, type StorageNamespace, type StorageValue } from "../engine/platform/Storage";
-import { CommandStack, SceneDocument, SetField, TextHistory, type SceneFile } from "./document";
-import { deleteAssetHistories, moveAssetHistories, persistHistory, sceneHistory, type HistoryLocation, type HistoryOptions, type PersistedTree } from "./historyPersistence";
+import { CommandStack, diffFiles, hashFile, SceneDocument, SetField, TextHistory, type SceneFile } from "./document";
+import { appendSceneRewrite, deleteAssetHistories, moveAssetHistories, persistHistory, sceneHistory, type HistoryLocation, type HistoryOptions, type PersistedTree } from "./historyPersistence";
 import type { EditorPlatform } from "./projectPlace";
 import { joinPath, openFolderProject, type EditorProject } from "./projects";
 import { DEMO_SCENE, MemoryFileSystem, ROOT, demoFolder, sampleProject } from "./testing";
@@ -113,6 +113,41 @@ describe("edit history persistence (ADR 0316)", () => {
     expect(await again.loaded).toEqual({ kind: "set aside", why: "changed" });
     expect(other.allStates).toHaveLength(1);
     await again.stop();
+  });
+
+  it("takes a rewrite of a closed scene's file as a saved step, so the next open adopts the history (ADR 0661)", async () => {
+    const stack = new CommandStack(new SceneDocument(sceneFile(), DEMO_SCENE));
+    const history = persist(sceneHistory(stack, DEMO_SCENE), DEMO_SCENE);
+    stack.subscribe(() => history.save());
+    await history.loaded;
+    setY(stack, 2); // unsaved when the scene closed
+    await history.stop();
+
+    // A project file edit (a rename followed, a reference moved) rewrites the closed scene's file.
+    const before = new SceneDocument(sceneFile(), DEMO_SCENE).toJSON();
+    const after = new SceneDocument(JSON.parse(JSON.stringify(sceneFile()).replace('"Ceiling"', '"Roof"')) as SceneFile, DEMO_SCENE).toJSON();
+    const d = diffFiles(before, after)!;
+    const step = { label: "Rename", before: hashFile(before), after: hashFile(after), redo: d.redo, undo: d.undo };
+    expect(await appendSceneRewrite(project, DEMO_SCENE, step, { location, platform: async () => platform, pruneDays: () => 0 })).toBe(true);
+
+    const reopened = new CommandStack(new SceneDocument(after, DEMO_SCENE));
+    const again = persist(sceneHistory(reopened, DEMO_SCENE), DEMO_SCENE);
+    expect(await again.loaded).toEqual({ kind: "adopted", ahead: null });
+    expect(reopened.dirty).toBe(false);
+    reopened.undo(); // takes the rewrite back
+    expect(JSON.stringify(reopened.doc.toJSON())).toContain('"Ceiling"');
+    expect(reopened.allStates.map((s) => s.label)).toEqual(expect.arrayContaining(["Set position", "Rename"])); // the unsaved edit's branch is kept
+    await again.stop();
+  });
+
+  it("leaves a history alone when the rewritten file isn't one of its states (changed outside first) (ADR 0661)", async () => {
+    const stack = new CommandStack(new SceneDocument(sceneFile(), DEMO_SCENE));
+    await openAndStop(sceneHistory(stack, DEMO_SCENE), DEMO_SCENE);
+    const written = historyFiles().map((k) => fs.files.get(k));
+    const step = { label: "Rename", before: "not-a-state", after: "x", redo: {}, undo: {} };
+    expect(await appendSceneRewrite(project, DEMO_SCENE, step, { location, platform: async () => platform, pruneDays: () => 0 })).toBe(false);
+    expect(await appendSceneRewrite(project, "scenes/none.scene.json", step, { location, platform: async () => platform, pruneDays: () => 0 })).toBe(false);
+    expect(historyFiles().map((k) => fs.files.get(k))).toEqual(written);
   });
 
   it("lets edits made before the saved history loaded win: the history is set aside as edited, not 'changed'", async () => {

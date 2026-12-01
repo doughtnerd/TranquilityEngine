@@ -235,6 +235,7 @@ User-facing guide: [docs/wiki/guide/animation.md](docs/wiki/guide/animation.md).
 - **Lifecycle host:** the three-method port (`isNodeLive`, `inEditMode`, `treeOrder`) through which a World's behaviour lifecycle reads its tree (`LifecycleHost`, ADR 0528).
 - **Component number:** a component's index among the components on its node of exactly its class, not counting subclasses (`componentAt`, ADR 0551); "component #n of T".
 - **Contact pair:** two collider Components touching (or overlapping, for triggers), tracked across their backend colliders so Enter and Exit come in pairs (ADR 0571).
+- **Whole-number field:** a `Number` component field declared with `integer: true` (ADR 0657). The Inspector edits it as an integer and scene files are read rounded; order in layer is one.
 
 ## UI (ADR 0076, 0271)
 

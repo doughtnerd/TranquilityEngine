@@ -23,7 +23,7 @@ import type { Engine } from "../../engine/boot/Engine";
 import { DEFAULT_DEBUG_LINK_PORT } from "../../engine/debugLink/config";
 import { startBuildListener, type BuildListener, type ConnectedTool, type ToolAtTheDoor } from "../../engine/debugLink/host";
 import type { NetworkInterfaceAddress } from "../../engine/debugLink/pairing/address";
-import { isLocalRemote, remoteHost } from "./debugLinkLogic";
+import { remoteHost, sameMachineRemote } from "../../engine/debugLink/remote";
 
 /** Where serving Play stands. */
 export type PlayBuildState =
@@ -143,7 +143,7 @@ export function servePlayBuild(engine: Engine, name: string, options: PlayBuildO
 
 /** A tool's line in the slot: its name, then where it runs when it isn't this machine. */
 function toolLabel(t: ConnectedTool): string {
-  return isLocalRemote(t.remote) ? t.name : `${t.name} (${remoteHost(t.remote)})`;
+  return sameMachineRemote(t.remote) ? t.name : `${t.name} (${remoteHost(t.remote)})`;
 }
 
 /** What the slot says about serving Play. */

@@ -31,6 +31,8 @@ describe("picking a field's kind", () => {
     ];
     for (const [type, name] of names) expect(kindOf(type).name, String(name)).toBe(name);
     expect(kindOf(String, "", { choices: ["a", "b"] }).name).toBe("choice");
+    expect(kindOf(Number, 0, { integer: true }).name).toBe("integer"); // ADR 0657: whole-number fields
+    expect(kindOf([Number], [], { integer: true }).item).toBe(FIELD_KINDS.integer);
     expect(kindOf(undefined, 2).name).toBe("number");
     expect(kindOf(undefined, true).name).toBe("boolean");
     expect(kindOf(undefined, "x").name).toBe("string");

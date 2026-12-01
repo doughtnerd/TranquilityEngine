@@ -1,7 +1,8 @@
 // The editor's debug link, the parts without state (ADR 0376): where it listens (this machine only, or the LAN when
-// Preferences allow it), which connecting builds are local (accepted without asking) and which need the accept prompt,
-// and how the connected-builds menu reads. Pure.
+// Preferences allow it) and how the connected-builds menu and the accept prompt read. Which connecting builds are local
+// (accepted without asking) is `engine/debugLink/remote.ts`'s, the reading both listening sides use. Pure.
 import { DEBUG_LINK_PATH, DEFAULT_DEBUG_LINK_PORT, MAX_DEBUG_PORT, isDebugPort } from "../../engine/debugLink/config";
+import { remoteHost, sameMachineRemote } from "../../engine/debugLink/remote";
 
 /** The editor's debug link preferences. */
 export interface DebugLinkPreferences {
@@ -82,22 +83,6 @@ export function connectAddress(p: DebugLinkPreferences): string {
   return `ws://localhost:${p.port}${DEBUG_LINK_PATH}`;
 }
 
-/** A transport's remote address without its port ("192.168.1.20:51234" → "192.168.1.20", "[::1]:5" → "::1"). */
-export function remoteHost(remote: string): string {
-  const bracket = /^\[([^\]]+)\](?::\d+)?$/.exec(remote);
-  if (bracket) return bracket[1]!;
-  // The server names a peer `address:port` (an IPv6 address unbracketed): the port is the last part.
-  const port = /^(.+):\d+$/.exec(remote);
-  return port && !port[1]!.endsWith(":") ? port[1]! : remote;
-}
-
-/** Whether a connection comes from this machine (loopback addresses, and in-process loopback links). */
-export function isLocalRemote(remote: string): boolean {
-  if (remote.startsWith("loopback-")) return true;
-  const host = remoteHost(remote).toLowerCase();
-  return host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host) || /^::ffff:127\.\d+\.\d+\.\d+$/.test(host);
-}
-
 /** A connected build as the menu lists it. */
 export interface BuildEntry {
   readonly id: number;
@@ -117,10 +102,10 @@ export function buildLabel(b: BuildEntry): string {
     } catch {
       host = "";
     }
-    const room = host === "" ? "a room" : isLocalRemote(host) ? "this machine, through a room" : `${host}, through a room`;
+    const room = host === "" ? "a room" : sameMachineRemote(host) ? "this machine, through a room" : `${host}, through a room`;
     return `${b.name} (${b.platform}, ${room})`;
   }
-  const where = isLocalRemote(b.remote) ? "this machine" : remoteHost(b.remote);
+  const where = sameMachineRemote(b.remote) ? "this machine" : remoteHost(b.remote);
   return `${b.name} (${b.platform}, ${where})`;
 }
 

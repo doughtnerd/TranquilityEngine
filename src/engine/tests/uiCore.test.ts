@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Camera, Color, Engine, GameBehavior, GameObject, Input, PenState, TouchState, Vector2 } from "../index";
 import { UIButton, UICanvas, UIImage, UIInputField, UIPanel, UIText, type UILength } from "../ui/components";
 import { World } from "../core/World";
+import { getFields } from "../core/registry";
 import { UICore, canvasScale, uiLength } from "../ui/UICore";
 import { LayoutNode } from "../ui/taffy/layoutTree";
 import type { TextMeasureRequest } from "../ui/uiCoreTypes";
@@ -326,6 +327,16 @@ describe("UICore layout", () => {
     back.node.setActive(false);
     sync(c);
     expect(c.hasScreenUI).toBe(false);
+  });
+
+  it("orders canvases by whole sortOrders, as Unity's Canvas: fractions round, a tie keeps their order (ADR 0662)", async () => {
+    expect(getFields(UICanvas).find((f) => f.name === "sortOrder")?.options?.integer).toBe(true); // the Inspector and scene files take whole numbers
+    const first = node("First", null, UICanvas, { sortOrder: 1.4 } as Partial<UICanvas>);
+    const second = node("Second", null, UICanvas, { sortOrder: 1.2 } as Partial<UICanvas>);
+    const top = node("Top", null, UICanvas, { sortOrder: 1.6 } as Partial<UICanvas>);
+    const c = await core();
+    sync(c);
+    expect(c.canvases().map((x) => [x.comp, x.sortOrder])).toEqual([[first, 1], [second, 1], [top, 2]]);
   });
 
   it("bumps layoutVersion only when something changed", async () => {

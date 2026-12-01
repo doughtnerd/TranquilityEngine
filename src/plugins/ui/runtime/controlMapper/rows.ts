@@ -45,6 +45,8 @@ export interface RowState {
   resetId: string | null;
   /** That button, once the view has drawn the row. */
   reset: UIButton | null;
+  /** The action has binding changes for that button to drop (`PlayerInput.hasBindingChanges`, ADR 0661); else it's disabled. */
+  resettable: boolean;
 }
 
 /** One cell's worth of a prompt. */
@@ -197,12 +199,14 @@ export function syncedRows(input: PlayerInput | null, o: RowOptions): SyncedRows
         gamepad: o.gamepad ? newCell(i, w.action, "gamepad") : null,
         resetId: i === 0 || want[i - 1].action !== w.action ? `reset-${i}` : null,
         reset: null,
+        resettable: false,
       })),
     fillInto(rows) {
       const uses = new Map<string, number>();
       want.forEach((w, i) => {
         const r = rows[i];
         r.label = w.label;
+        r.resettable = r.resetId !== null && !!input && hasChanges(input, w.action);
         for (const [cell, wanted] of [
           [r.keyboard, w.keyboard],
           [r.gamepad, w.gamepad],
@@ -225,6 +229,15 @@ export function syncedRows(input: PlayerInput | null, o: RowOptions): SyncedRows
       for (const cell of cellsOf(rows)) cell.conflict = cell.controls.length === 1 && (uses.get(`${cell.device}|${cell.controls[0]}`) ?? 0) > 1;
     },
   };
+}
+
+/** Whether the player has binding changes for `action`; true for an action no set has, so its Reset still says why it can't. */
+function hasChanges(input: PlayerInput, action: string): boolean {
+  try {
+    return input.hasBindingChanges(action);
+  } catch {
+    return true;
+  }
 }
 
 /** Every cell, row by row, keyboard before gamepad. */

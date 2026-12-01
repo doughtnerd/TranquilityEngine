@@ -10,7 +10,7 @@ import { CaptureRecorder, recorderStatus, type RecorderSeams } from "./captureRe
 import { fixtureCapture } from "./profilerFixture";
 import { ProfilerStore } from "./profilerStore";
 import { whyNotRecord } from "./RecordButton";
-import { clockText, extent, linePath, pct, stepPath, valueAt } from "./timelineGeometry";
+import { clockText, extent, linePath, pct, stepPath, valueAt, wholeCapture } from "./timelineGeometry";
 
 function store(files: Record<string, Uint8Array> = { "recordings/run.sporesample": fixtureCapture() }) {
   return new ProfilerStore({
@@ -226,20 +226,51 @@ describe("the timeline's geometry", () => {
     expect(pct(3, 12)).toBe(25);
     expect(pct(20, 12)).toBe(100);
     const line = { times: [0.2, 1.2, 2], values: [0, 10, 5] };
-    expect(linePath(line, 2, 0, 10, 2)).toBe("M250 100 L750 0 L750 50");
-    expect(stepPath({ times: [0, 1], values: [0, 1] }, 2, 0, 1)).toBe("M0 100 L500 100 L500 0 L1000 0");
+    expect(linePath(line, wholeCapture(2), 0, 10, 2)).toBe("M250 100 L750 0 L750 50");
+    expect(stepPath({ times: [0, 1], values: [0, 1] }, wholeCapture(2), 0, 1)).toBe("M0 100 L500 100 L500 0 L1000 0");
     // A parameter set every frame of a long capture: the path stays as small as a line's, each bucket one upright stroke.
     const n = 200_000;
     const busy = { times: Float64Array.from({ length: n }, (_, i) => (i / n) * 600), values: Float64Array.from({ length: n }, (_, i) => i % 2) };
-    const d = stepPath(busy, 600, 0, 1);
+    const d = stepPath(busy, wholeCapture(600), 0, 1);
     expect(d.split(" ").length / 2).toBeLessThanOrEqual(4 * 500 + 2);
     expect(d.startsWith("M0 100 L0 0")).toBe(true);
     expect(d.endsWith("L1000 0")).toBe(true); // the last value (1) held to the end
-    expect(stepPath({ times: [0, 0.5, 1, 1.5, 2, 2.5], values: [0, 1, 0, 1, 1, 0] }, 3, 0, 1, 2)).toBe("M0 100 L0 0 L0 100 L500 100 L500 0 L500 100 L1000 100");
+    expect(stepPath({ times: [0, 0.5, 1, 1.5, 2, 2.5], values: [0, 1, 0, 1, 1, 0] }, wholeCapture(3), 0, 1, 2)).toBe("M0 100 L0 0 L0 100 L500 100 L500 0 L500 100 L1000 100");
     expect(valueAt(line, 1.5)).toBe(10);
     expect(valueAt(line, -1)).toBeNull();
     expect(extent([3, 3])).toEqual({ min: 2, max: 4 });
     expect(clockText(62.54)).toBe("1:02.5");
     expect(clockText(59.97)).toBe("1:00.0"); // the carry reaches the minute (ADR 0487), never "0:60.0"
+  });
+
+  it("draws a zoomed view's lines at the view's own resolution, joined on past its edges (ADR 0661)", () => {
+    // A ten-minute ramp, sampled 300 times a second. Over the whole capture the second 300..301 is part of one bucket;
+    // zoomed to it, the line climbs across the whole view.
+    const n = 180_000;
+    const ramp = { times: Float64Array.from({ length: n }, (_, i) => i / 300), values: Float64Array.from({ length: n }, (_, i) => i / 300) };
+    const whole = linePath(ramp, wholeCapture(600), 300, 301);
+    const zoomed = linePath(ramp, { start: 300, end: 301 }, 300, 301);
+    const ys = (d: string) => d.split(/[ML]/).filter(Boolean).map((p) => Number(p.trim().split(" ")[1]));
+    const xs = (d: string) => d.split(/[ML]/).filter(Boolean).map((p) => Number(p.trim().split(" ")[0]));
+    // Whole: the values inside 300..301 fall in one bucket, a single upright stroke.
+    expect(ys(whole).filter((y) => y > 0 && y < 100).length).toBeLessThanOrEqual(2);
+    // Zoomed: hundreds of points between the bottom and the top, starting before the view and ending after it.
+    expect(ys(zoomed).filter((y) => y > 0 && y < 100).length).toBeGreaterThan(200);
+    expect(xs(zoomed)[0]).toBeLessThan(0);
+    expect(xs(zoomed).at(-1)).toBeGreaterThan(1000);
+    // A view between two samples still shows the line running across it.
+    expect(linePath({ times: [0, 10], values: [0, 10] }, { start: 4, end: 6 }, 0, 10)).toBe("M-2000 100 L3000 0");
+  });
+
+  it("draws a zoomed view's held steps from the value in force at its start (ADR 0661)", () => {
+    const steps = { times: [0, 1, 2], values: [0, 1, 0] };
+    expect(stepPath(steps, { start: 1.5, end: 2.5 }, 0, 1)).toBe("M0 0 L500 0 L500 100 L1000 100");
+    expect(stepPath(steps, { start: 2.2, end: 2.8 }, 0, 1)).toBe("M0 100 L1000 100"); // after the last change: held
+    expect(stepPath(steps, { start: -2, end: -1 }, 0, 1)).toBe(""); // before the first
+    // Busy in the view: bucketed, starting from the value held into it.
+    const busy = { times: Float64Array.from({ length: 5000 }, (_, i) => 10 + i / 5000), values: Float64Array.from({ length: 5000 }, (_, i) => i % 2) };
+    const d = stepPath({ times: [0, ...busy.times], values: [1, ...busy.values] }, { start: 9, end: 11 }, 0, 1);
+    expect(d.startsWith("M0 0 L500 0")).toBe(true);
+    expect(d.split(" ").length / 2).toBeLessThanOrEqual(4 * 500 + 4);
   });
 });
