@@ -9,6 +9,13 @@
 import type { OcclusionCurves } from "../occlusionCurves";
 
 export const AUDIO_SCENE_FORMAT = "myco.audioscene@1";
+/**
+ * ADR 0654: the version a scene is written in only when it needs it, when its own occlusion curves are an explicit empty
+ * set (`"curves": {}`: the materials alone, not the project's curves). A version-1 reader would read that as "no curves of
+ * its own" and drop it on save, so such a file says version 2 and older builds refuse it (ADR 0587); every other scene is
+ * still written as version 1.
+ */
+export const AUDIO_SCENE_FORMAT_2 = "myco.audioscene@2";
 export const AUDIO_SCENE_SUFFIX = ".audioscene.json";
 
 export interface Vec3 { x: number; y: number; z: number }
@@ -77,7 +84,8 @@ export interface AudioTestScene {
   replace: Record<string, string>;
   /**
    * ADR 0362 item 6: the scene's own settings. `occlusion.curves` (how blocked a path is → volume and low-pass) stand in
-   * for the project's while the scene plays. Absent: the project's settings.
+   * for the project's while the scene plays. Absent: the project's settings. An empty set (`{}`, ADR 0654): the scene
+   * keeps curves of its own that say nothing, so it hears the materials alone, not the project's curves.
    */
   settings?: { occlusion?: { curves?: OcclusionCurves } };
 }

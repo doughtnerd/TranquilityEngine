@@ -1,5 +1,6 @@
 /**
- * Spatial test scenes (ADR 0347): parse and write `*.audioscene.json` (`myco.audioscene@1`), and the one list of the
+ * Spatial test scenes (ADR 0347): parse and write `*.audioscene.json` (`myco.audioscene@1`;
+ * `@2` only for a scene whose own occlusion curves are an empty set, ADR 0654), and the one list of the
  * paths a scene names (its sounds and its base game scene) with the rewrite for moves.
  *
  * Lenient (ADR 0306): a bad value falls back to its default with one problem line, ids are made unique, a scene always has
@@ -13,6 +14,7 @@ import { IdScope, isRecord, LenientReader, type JsonRecord } from "../../core/le
 import { occlusionCurvesToJson, parseOcclusionCurves } from "../occlusionCurves";
 import {
   AUDIO_SCENE_FORMAT,
+  AUDIO_SCENE_FORMAT_2,
   type AudioTestScene,
   type AudioTestSceneParse,
   type MovingEmitter,
@@ -85,7 +87,7 @@ export function parseAudioTestScene(raw: unknown, path = "audioscene"): AudioTes
     r.problem(path, "must be an object; using an empty scene.");
     return { scene: emptyAudioTestScene(), problems };
   }
-  const header = formatProblem(raw, AUDIO_SCENE_FORMAT, path);
+  const header = formatProblem(raw, [AUDIO_SCENE_FORMAT, AUDIO_SCENE_FORMAT_2], path);
   if (header) problems.push(header);
   scene.folder = r.str(raw.folder, `${path}.folder`, "");
   const ids = new IdScope(r); // one id space across every list, so an id names one object
@@ -192,10 +194,13 @@ export function parseAudioTestScene(raw: unknown, path = "audioscene"): AudioTes
     }
   }
   if (scene.base === null && Object.keys(scene.replace).length > 0) r.problem(`${path}.replace`, "only applies with a base scene; kept for when one is set.");
-  // ADR 0362 item 6: the scene's own occlusion curves (absent: the project's).
+  // ADR 0362 item 6: the scene's own occlusion curves (absent: the project's). ADR 0654: an object naming no curve is an
+  // explicit empty set (the materials alone); one whose curves were all unusable is absent, as before.
   const settings = r.record(raw.settings, `${path}.settings`);
   const occ = settings ? r.record(settings.occlusion, `${path}.settings.occlusion`) : undefined;
-  const curves = occ ? parseOcclusionCurves(occ.curves, `${path}.settings.occlusion.curves`, problems) : undefined;
+  const rawCurves = occ?.curves;
+  const empty = isRecord(rawCurves) && Object.keys(rawCurves).length === 0;
+  const curves = empty ? {} : occ ? parseOcclusionCurves(rawCurves, `${path}.settings.occlusion.curves`, problems) : undefined;
   if (curves) scene.settings = { occlusion: { curves } };
   return { scene, problems };
 }
@@ -309,8 +314,11 @@ const boxJson = (b: SceneBox): JsonRecord => ({ center: vecJson(b.center), width
 
 /** `*.audioscene.json` content (`format` first); `parseAudioTestScene` reads it back unchanged. */
 export function audioTestSceneToJson(scene: AudioTestScene): JsonRecord {
+  const curves = scene.settings?.occlusion?.curves;
+  const curvesJson = curves ? occlusionCurvesToJson(curves) : undefined;
   return {
-    format: AUDIO_SCENE_FORMAT,
+    // ADR 0654: version 2 only when the file needs it (an empty set of the scene's own curves).
+    format: curvesJson && Object.keys(curvesJson).length === 0 ? AUDIO_SCENE_FORMAT_2 : AUDIO_SCENE_FORMAT,
     folder: scene.folder,
     listeners: scene.listeners.map((l) => ({ ...baseJson(l), position: vecJson(l.position), yaw: l.yaw })),
     activeListener: scene.activeListener,
@@ -323,7 +331,7 @@ export function audioTestSceneToJson(scene: AudioTestScene): JsonRecord {
     sounds2d: scene.sounds2d.map((s) => ({ ...baseJson(s), sound: s.sound, volume: s.volume, output: s.output })),
     base: scene.base,
     replace: { ...scene.replace },
-    ...(scene.settings?.occlusion?.curves ? { settings: { occlusion: { curves: occlusionCurvesToJson(scene.settings.occlusion.curves) } } } : {}),
+    ...(curvesJson ? { settings: { occlusion: { curves: curvesJson } } } : {}),
   };
 }
 

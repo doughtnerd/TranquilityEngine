@@ -4,7 +4,7 @@
 // `{ next } | { refused }` (ADR 0307, 0313) and the screen applies it as one labelled undo step on the scene document.
 //
 // Pure: no DOM, no signals.
-import { AUDIO_SCENE_LIMITS } from "../../../engine/audio/spatial/testScene";
+import { AUDIO_SCENE_LIMITS, routePose } from "../../../engine/audio/spatial/testScene";
 import type {
   AudioTestScene,
   MovingEmitter,
@@ -93,25 +93,11 @@ export function positionOf(o: SceneObject, at?: number): Vec3 | null {
   }
 }
 
+/** A moving emitter's place at arc-length fraction `u` of its route, at its height (the engine's own walk). */
 function routePosition(e: MovingEmitter, u: number): Vec3 {
-  // Arc-length walk, as `routePose` (kept here so this module's callers needn't build the out-object).
-  let total = 0;
-  for (let i = 1; i < e.route.length; i++) total += Math.hypot(e.route[i]!.x - e.route[i - 1]!.x, e.route[i]!.z - e.route[i - 1]!.z);
-  const first = e.route[0] ?? { x: 0, y: 0, z: 0 };
-  if (!(total > 0)) return { x: first.x, y: e.height, z: first.z };
-  let left = Math.min(1, Math.max(0, u)) * total;
-  for (let i = 1; i < e.route.length; i++) {
-    const a = e.route[i - 1]!, b = e.route[i]!;
-    const len = Math.hypot(b.x - a.x, b.z - a.z);
-    if (len <= 0) continue;
-    if (left <= len || i === e.route.length - 1) {
-      const t = Math.min(1, left / len);
-      return { x: a.x + (b.x - a.x) * t, y: e.height, z: a.z + (b.z - a.z) * t };
-    }
-    left -= len;
-  }
-  const last = e.route[e.route.length - 1]!;
-  return { x: last.x, y: e.height, z: last.z };
+  const out = { position: { x: 0, y: 0, z: 0 }, direction: { x: 0, y: 0, z: 1 } };
+  routePose(e.route, e.height, u, false, out);
+  return out.position;
 }
 
 /** The plan points that frame a scene (Fit): every object's place, box corners and route; 2D sounds have none. */

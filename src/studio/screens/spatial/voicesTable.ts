@@ -6,6 +6,7 @@
 // positioned sound, a moving emitter where it is now: solid when it is heard clear, dashed when something occludes it.
 //
 // Pure: no DOM, no signals.
+import { lowpassText } from "./settingsEdits";
 import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import type { BaseSoundRef, TestSceneMotionRow, TestSceneRendering, TestSceneVoiceRow } from "../../../plugins/audio/runtime/testScene/player";
 import type { BaseSceneImport, BaseSceneObject } from "../../../engine/audio/spatial/baseScene";
@@ -67,8 +68,6 @@ export interface VoiceTableRow {
   readonly base: boolean;
 }
 
-const hz = (v: number) => (v >= 1000 ? `${(v / 1000).toFixed(v >= 10000 ? 0 : 1)} kHz` : `${Math.round(v)} Hz`);
-
 /**
  * The Occlusion column: "Clear", "−9 dB · low-pass 1.2 kHz · wood", or why it isn't traced. `on` false: the sound's own
  * setting turns occlusion off (a playlist's spatial block), so it reads "Off", never "Clear" through a wall.
@@ -83,7 +82,7 @@ export function occlusionText(row: TestSceneVoiceRow, on = true): string {
   if (o.gain >= CLEAR_GAIN) return "Clear";
   const db = gainToDb(o.gain);
   const parts = [Number.isFinite(db) ? formatDb(db, NO_FLOOR) : "silent"];
-  if (o.cutoffHz !== null && o.cutoffHz < 20000) parts.push(`low-pass ${hz(o.cutoffHz)}`);
+  if (o.cutoffHz !== null && o.cutoffHz < 20000) parts.push(lowpassText(o.cutoffHz));
   if (o.material) parts.push(o.material);
   return parts.join(" · ");
 }
