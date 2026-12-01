@@ -1,8 +1,9 @@
 // What the Events tab reads and does (ADR 0355 §7, 0530): the events' context from `audio.json` (a global labelled
 // parameter's labels and default label), the selected event, the test bench over it, coverage; adding, duplicating,
-// renaming (references in other files follow), deleting and editing events; Say, Roll and the bench's values. Each edit
+// renaming (references in other dialogue files and playlists' line entries follow), deleting and editing events; Say, Roll and the bench's values. Each edit
 // is one labelled step of its dialogue file; the rules are `events/eventsModel.ts`'s, `testBench.ts`'s, `coverage.ts`'s.
 import { docVersion, status } from "../../../editor/state";
+import { editProjectFiles } from "../../../editor/projectFileEdits";
 import type { EditResult } from "../../../editor/editResult";
 import { emptyDialogue } from "../../../engine/audio/dialogue/format";
 import type { DialogueAsset } from "../../../engine/audio/dialogue/types";
@@ -17,6 +18,7 @@ import { coverageCsv, eventCoverage, unnamedEvents, unusedLines } from "./events
 import { addEvent, deleteEvent, duplicateEvent, eventList, renameEvent, renameEventReferences, usedEventNames, type DialogueDoc, type EventContext, type EventRef } from "./events/eventsModel";
 import { bench, benchAvailable, rememberSaid, roll, type BenchContext, type BenchView } from "./events/testBench";
 import { offerFile } from "./offerFile";
+import { eventRenameEdit } from "./playlistLineRefs";
 
 /** Where Add event puts the first event of a project with no dialogue file. */
 export const NEW_DIALOGUE_FILE = "dialogue/events.dialogue.json";
@@ -94,13 +96,18 @@ export function addEventTo(s: DialogueScreen, file: string | null): void {
 export const duplicateEventOf = (s: DialogueScreen, r: EventRef): boolean =>
   editEvents(s, r.path, `Duplicate ${r.event.name}`, (a) => duplicateEvent(a, r.event.name, usedEventNames(dialogueDocs(s.project))));
 
-/** Rename an event; the other dialogue files' references to it follow (one step each). */
-export function renameEventEverywhere(s: DialogueScreen, r: EventRef, to: string): void {
+/**
+ * Rename an event; the other dialogue files' references to it and playlists' line entries deciding by it follow (one
+ * step each). Resolves once the playlists are written.
+ */
+export async function renameEventEverywhere(s: DialogueScreen, r: EventRef, to: string): Promise<void> {
   const docs = dialogueDocs(s.project);
-  const label = `Rename event ${r.event.name} to ${to}`;
-  if (!editEvents(s, r.path, label, (a) => renameEvent(a, r.event.name, to, usedEventNames(docs)))) return;
+  const from = r.event.name;
+  const label = `Rename event ${from} to ${to}`;
+  if (!editEvents(s, r.path, label, (a) => renameEvent(a, from, to, usedEventNames(docs)))) return;
   selectedEvent.value = { path: r.path, name: to };
   followInOtherFiles(s, docs, r, to, label);
+  await editProjectFiles(s.project, eventRenameEdit(from, to), label);
 }
 
 /** Delete an event; the other dialogue files' references to it are cleared (one step each), as in its own file. */
