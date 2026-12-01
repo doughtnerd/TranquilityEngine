@@ -1,14 +1,27 @@
 // ADR 0355 §2–§5: dynamic dialogue through the public `Audio.say`, `Audio.dialogue` and `AudioSpeaker` on the fake
 // backend: best match, speaker channels and `maxVoices`, priority and interruption (with its fade and `onInterrupted`),
 // the queue (decided at start, `maxWait`, the cap), event cooldown and chance, line `once`, and the memory round trip.
+// ADR 0644: a stop cancels a pending `onInterrupted`; a World's unload takes its lines, queues and pending says with it.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Assets, Audio, AudioSpeaker, Engine, GameObject, SceneManager, type AudioLineEvent, type DialogueMemory } from "../../../../myco";
+import { Assets, Audio, AudioSpeaker, Engine, GameBehavior, GameObject, SceneManager, type AudioLineEvent, type AudioLineHandle, type DialogueMemory } from "../../../../myco";
+import { behavior } from "../../../../engine/core/registry";
 import { parseLanguages } from "../../../../engine/localisation/languages";
 import { setAudioBackend } from "../backend";
 import { endAudioSession, makeFakeBackend, type FakeVoice } from "../testing";
+import "../index";
 
 const fake = makeFakeBackend();
 let engine: Engine | null = null;
+
+/** What a scene's script says as it starts (in its own World). */
+const menuSays: AudioLineHandle[] = [];
+@behavior("test.DialogueMenuSays")
+class MenuSays extends GameBehavior {
+  start(): void {
+    menuSays.push(Audio.say("chat"), Audio.say("bark", { channel: "Ava" }), Audio.say("alarm"));
+  }
+}
+void MenuSays;
 const WAV = "data:,";
 
 const KEYS = ["guard_near", "guard_any", "generic", "chat_01", "alarm_01", "cool_01", "once_01", "ouch_01", "bark_01", "bark_02"];
@@ -199,6 +212,49 @@ describe("priority and interruption", () => {
     expect(fifth.state).toBe("queued");
     expect(queued[0]!.reason).toBe("busy"); // priority 10, the lowest, dropped
     expect(Audio.debug().dialogue.channels.find((c) => c.channel === "Dog")!.queue).toHaveLength(4);
+  });
+
+  it("Audio.dialogue.stop during an interruption's fade cancels its onInterrupted (it used to be said after the stop)", async () => {
+    await boot();
+    const events: AudioLineEvent[] = [];
+    Audio.onLine((e) => events.push(e));
+    Audio.say("chat");
+    Audio.say("alarm"); // cuts chat; its "ouch" waits for the fade
+    Audio.dialogue.stop("Ava", 0);
+    fake.advanceTo(0.2);
+    frame();
+    frame();
+    expect(Audio.debug().dialogue.channels).toEqual([]);
+    expect(events.filter((e) => e.phase === "start").map((e) => e.key)).toEqual(["chat_01", "alarm_01"]);
+  });
+
+  it("a World's unload stops the lines said in it and drops its queued and pending says (they used to speak in the next World)", async () => {
+    Assets.clearSources();
+    Assets.addSource(Assets.fromObject(files({}, [{ id: "m", name: "Menu talk", components: [{ type: "engine.AudioSource", data: { playOnAwake: false } }, { type: "test.DialogueMenuSays", data: {} }] }])));
+    const project = { audio: { buses: [{ name: "Master" }, { name: "Voice", parent: "Master" }], seed: 7 }, languages: parseLanguages({ list: [{ code: "en", name: "English" }], useSystemLanguage: false }).languages };
+    engine = await Engine.create({ audioOnly: true, project, bootstrap: { worlds: [{ name: "Main" }, { name: "Menu" }] } });
+    const events: AudioLineEvent[] = [];
+    Audio.onLine((e) => events.push(e));
+    menuSays.length = 0;
+    const menu = engine.findWorld("Menu")!;
+    await menu.load("s.json");
+    frame();
+    frame();
+    // Said in the Menu World: chat on Ava, bark queued behind it, then alarm cuts chat and its "ouch" waits for the fade.
+    const [chat, bark, alarm] = menuSays;
+    expect([chat!.state, bark!.state, alarm!.state]).toEqual(["ended", "queued", "playing"]);
+    const unloaded = menu.unload();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(fake.fadeOuts).toHaveLength(1); // the unload's fade began
+    expect([bark!.state, alarm!.state]).toEqual(["ended", "ended"]);
+    await expect(alarm!.finished).resolves.toBe("stopped");
+    await expect(bark!.finished).resolves.toBe("stopped");
+    await unloaded;
+    fake.advanceTo(0.2);
+    frame();
+    frame();
+    expect(Audio.debug().dialogue.channels).toEqual([]);
+    expect(events.filter((e) => e.phase === "start").map((e) => e.key)).toEqual(["chat_01", "alarm_01"]);
   });
 
   it("Audio.dialogue.stop clears a channel's line and queue", async () => {

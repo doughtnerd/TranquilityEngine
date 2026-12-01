@@ -3,7 +3,8 @@
 // open one contain itself is listed but can't be picked, with why ("Not allowed: it would contain itself", "X already
 // contains Y"). A Clip takes one sample ("Choose sample…" / "Replace sample…"). What it adds: a sample as an entry
 // (wrapped in an embedded Clip), a playlist as a link ("Link existing", the default) or as an embedded copy ("Copy"),
-// and, when the caller reads generators (ADR 0360 §9), a generator as a source like a sample (wrapped in a Clip). Pure.
+// and, when the caller reads generators (ADR 0360 §9), a generator as a source like a sample (wrapped in a Clip). The
+// same rule picks the playlists a Switch's transition clip may link (`linkablePlaylists`). Pure.
 import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { wouldContain } from "../../../engine/audio/playlist/references";
 import type { Entry, PlaylistBody } from "../../../engine/audio/playlist/types";
@@ -32,6 +33,20 @@ export interface AddItem {
 }
 
 
+/** Why playlist `path` can't be linked from (or copied into) the playlist file `target`: it would contain itself; null when it can. */
+function whyNotLink(target: string, path: string, load: (path: string) => PlaylistBody | null): string | null {
+  if (path === target) return "Not allowed: it would contain itself";
+  if (wouldContain(target, path, load)) return `${playlistTitle(path)} already contains ${playlistTitle(target)}`;
+  return null;
+}
+
+/**
+ * The playlist files of `files` a link inside the playlist file `target` may name (a Switch's transition clips): not
+ * `target` itself, nor one that already contains it (that link would play nothing, the runtime refusing the cycle).
+ */
+export const linkablePlaylists = (files: readonly string[], target: string, load: (path: string) => PlaylistBody | null): string[] =>
+  files.filter((f) => isPlaylistPath(f) && whyNotLink(target, f, load) === null);
+
 /** Every sample and playlist of the project as items for adding to the playlist file `target` (of type `targetType`). */
 export function addItems(files: readonly string[], target: string, targetType: PlaylistBody["type"], load: (path: string) => PlaylistBody | null, loadGenerator?: (path: string) => GeneratorBody | null): AddItem[] {
   const out: AddItem[] = [];
@@ -44,11 +59,7 @@ export function addItems(files: readonly string[], target: string, targetType: P
     } else if (isPlaylistPath(path)) {
       const b = load(path);
       const kind = b?.type === "sequence" ? "sequence" : "playlist";
-      let disabled: string | null = null;
-      if (targetType === "clip") disabled = "A Clip plays a sample";
-      else if (path === target) disabled = "Not allowed: it would contain itself";
-      else if (!b) disabled = "Can't be read";
-      else if (wouldContain(target, path, load)) disabled = `${playlistTitle(path)} already contains ${playlistTitle(target)}`;
+      const disabled = targetType === "clip" ? "A Clip plays a sample" : path !== target && !b ? "Can't be read" : whyNotLink(target, path, load);
       out.push({ path, kind, name: playlistTitle(path), folder: folderOf(path), badge: b ? playlistBadge(b.type, b.blend?.axes.length === 2 ? 2 : 1).code : "QUE", disabled });
     }
   }

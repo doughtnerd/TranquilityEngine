@@ -11,6 +11,7 @@ import type { World } from "../../../engine/core/World";
 import type { WorldState } from "../../../engine/core/worldLifecycle";
 import { audioBackend, hasAudioBackend } from "./backend";
 import { playlists, playlistsIfStarted } from "./playlists/playlistSystem";
+import { playlistHost } from "./playlists/host";
 
 /** The gate's ramp (the core's pause fade): long enough that nothing clicks. `pause({ audioFadeMs })` lengthens it. */
 export const GATE_RAMP_SECONDS = 0.005;
@@ -67,7 +68,8 @@ export function gateWorldAudio(key: number, gated: boolean, rampSeconds: number)
  */
 export function fadeOutWorldAudio(key: number, seconds = UNLOAD_FADE_SECONDS): Promise<void> {
   if (!(key > 0) || !hasAudioBackend()) return Promise.resolve();
-  playlistsIfStarted()?.stopWorld(key, seconds);
+  // Playlist instances, and dialogue's lines, queues and pending onInterrupted says (each hosted runtime's own).
+  playlistHost().stopWorld(key, seconds);
   audioBackend().worlds?.fadeOut(key, seconds);
   return new Promise((resolve) => setTimeout(resolve, (seconds + UNLOAD_MARGIN_SECONDS) * 1000));
 }

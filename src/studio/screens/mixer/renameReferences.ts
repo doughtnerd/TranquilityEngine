@@ -1,5 +1,5 @@
 // What outside `audio.json` names a bus or return (ADR 0344 "Names are identities"; ADR 0262, 0302): playlists'
-// `output` (the playlist itself, embedded entries, Sequence tracks), legacy audio events' bus references (the engine's
+// `output` (the playlist itself, embedded entries, Sequence tracks), line tables' `output` (ADR 0354 §5), legacy audio events' bus references (the engine's
 // event reference module) and scenes' and prefabs' `AudioSource.output` and `AudioReverbZone.output` (component data
 // and prefab overrides). `busRenameEdit` turns a rename into the project-wide edit the editor's project file module
 // applies through each file's owner (`editProjectFiles`); `audio.json` itself is left to the Mixer's own edit.
@@ -7,6 +7,7 @@
 import { AUDIO_EVENT_SUFFIX } from "../../../engine/audio/retiredAudioEvent";
 import { renameEventName } from "../../../engine/audio/migrate/legacy/eventReferences";
 import { PLAYLIST_SUFFIX } from "../../../engine/audio/playlist/types";
+import { LINES_SUFFIX } from "../../../engine/audio/localisation/types";
 import { AUDIO_PROJECT_FILE } from "../../../engine/audio/project/types";
 import type { ProjectFileEdit } from "../../../editor/projectFileEdits";
 import { isRecord, mapObjects } from "../../jsonObjects";
@@ -36,7 +37,13 @@ export function renameBusInScene(json: unknown, from: string, to: string): unkno
 /** An audio event file's JSON with its bus references renamed (the engine's event reference module). */
 export const renameBusInEvent = (json: unknown, from: string, to: string): unknown => renameEventName(json, "bus", "global", from, to);
 
-/** The project-wide edit renaming bus or return `from` to `to` outside `audio.json`. */
+/** A line table's JSON (raw or parsed) with its `output` renamed (ADR 0354 §5: the bus its implicit Clips play on). */
+const renameBusInLineTable = (json: unknown, from: string, to: string): unknown => (isRecord(json) && json.output === from ? { ...json, output: to } : json);
+
+/**
+ * The project-wide edit renaming bus or return `from` to `to` outside `audio.json`. The Mixer's delete confirm lists
+ * the files it would change (`projectFileUsers`), so its users are the files routing to a bus.
+ */
 export function busRenameEdit(from: string, to: string): ProjectFileEdit {
   return {
     mentioned: (text) => text.includes(JSON.stringify(from)),
@@ -48,20 +55,10 @@ export function busRenameEdit(from: string, to: string): ProjectFileEdit {
     json: (json, path) => {
       const lower = path.toLowerCase();
       if (lower === AUDIO_PROJECT_FILE) return null;
-      const next = lower.endsWith(PLAYLIST_SUFFIX) ? renameBusInPlaylist(json, from, to) : lower.endsWith(AUDIO_EVENT_SUFFIX) ? renameBusInEvent(json, from, to) : json;
+      const next = lower.endsWith(PLAYLIST_SUFFIX) ? renameBusInPlaylist(json, from, to)
+        : lower.endsWith(LINES_SUFFIX) ? renameBusInLineTable(json, from, to)
+        : lower.endsWith(AUDIO_EVENT_SUFFIX) ? renameBusInEvent(json, from, to) : json;
       return next === json ? null : next;
     },
   };
-}
-
-/** The files outside `audio.json` that route to `name` (for the delete confirm): playlists, events, scenes. */
-export function busUsers(files: readonly { path: string; json: unknown }[], name: string): string[] {
-  const probe = (path: string, json: unknown): boolean => {
-    const lower = path.toLowerCase();
-    if (lower === AUDIO_PROJECT_FILE) return false;
-    if (lower.endsWith(PLAYLIST_SUFFIX)) return renameBusInPlaylist(json, name, `${name}\u0000`) !== json;
-    if (lower.endsWith(AUDIO_EVENT_SUFFIX)) return renameBusInEvent(json, name, `${name}\u0000`) !== json;
-    return renameBusInScene(json, name, `${name}\u0000`) !== json;
-  };
-  return files.filter((f) => probe(f.path, f.json)).map((f) => f.path);
 }
