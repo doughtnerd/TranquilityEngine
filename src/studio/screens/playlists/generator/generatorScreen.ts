@@ -19,7 +19,7 @@ import type { GeneratorAsset, GeneratorBody, GeneratorKind } from "../../../../e
 import { isPlaylistPath } from "../../../../engine/audio/playlist/format";
 import { applyEdit } from "../../../../editor/sdk/editResult";
 import type { AudioEventHandle } from "../../../../plugins/audio/runtime";
-import { audioHost, keymap, openRoute, toasts } from "../../../shell/studioServices";
+import { audioHost, keymap, openRoute, studioRouter, toasts } from "../../../shell/studioServices";
 import { editAt, playlistTitle, whereOf } from "../playlistPaths";
 import { editContext, editFile, editOpen, openBody, openPath, openPlaylist, target } from "../playlistsScreen";
 import { onSequence } from "../sequence/sequenceModel";
@@ -52,6 +52,25 @@ export const generatorTarget = computed<GeneratorTarget | null>(() => {
   const path = generatorFile.value;
   return path ? { kind: "file", path, via: null } : null;
 });
+
+/**
+ * The generator file the editor was asked for that the open project doesn't hold, or null (ADR 0641, closing ADR
+ * 0636's open question): a typed URL or a stale hand-off naming another project's generator, or a Clip that plays a
+ * file since moved or deleted. The panel shows "not found" for it instead of a blank editor. Tracks.
+ */
+export const missingGenerator = computed<string | null>(() => {
+  const t = generatorTarget.value;
+  const p = audioProject.value;
+  void docVersion.value;
+  return t?.kind === "file" && p && !p.files.includes(t.path) ? t.path : null;
+});
+
+/** Close a generator the route opened alone (the "not found" state's Close): the route drops its asset. */
+export function closeGeneratorFile(): void {
+  releaseAll();
+  generatorFile.value = null;
+  studioRouter().clear();
+}
 
 /** A key for per-generator state (locks, the preview). */
 export const targetKey = (t: GeneratorTarget): string => (t.kind === "file" ? t.path : `${t.file}#${t.indices.join(".")}`);

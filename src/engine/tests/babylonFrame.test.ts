@@ -164,6 +164,59 @@ describe("rebuilding the frame graph (ADR 0274)", () => {
   });
 });
 
+describe("a frame graph build that fails (ADR 0641)", () => {
+  // It used to be tried again only when the layout changed: with the same cameras and effects the screen stayed undrawn.
+  it("is retried for the same layout after 30 frames, then 60, logging each distinct error once, until one builds", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects: null, toneMapping: "none" as const, exposure: 1 };
+    let error = new Error("device lost");
+    let fail = true;
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => (fail ? Promise.reject(error) : Promise.resolve()));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    /** Draws `n` frames, letting each build settle; returns the builds started. */
+    const frames = async (n: number): Promise<number> => {
+      build.mockClear();
+      for (let i = 0; i < n; i++) {
+        frame.render([view], [], [], 1);
+        await new Promise((r) => setTimeout(r, 0));
+      }
+      return build.mock.calls.length;
+    };
+    try {
+      expect(await frames(1)).toBe(1); // the first build fails
+      expect(logged).toHaveBeenCalledTimes(1);
+      expect(await frames(29)).toBe(0);
+      expect(await frames(1)).toBe(1); // the 30th frame after the failure retries; it fails the same way
+      expect(logged).toHaveBeenCalledTimes(1); // the same error isn't logged again
+      expect(await frames(59)).toBe(0);
+      error = new Error("out of memory");
+      expect(await frames(1)).toBe(1); // 60 frames later; a new error is logged
+      expect(logged).toHaveBeenCalledTimes(2);
+      expect(String(logged.mock.calls[1][0])).toContain("out of memory");
+      fail = false;
+      expect(await frames(120)).toBe(1); // 120 frames later, the build succeeds and the frame draws
+      expect(frame.ready).toBe(true);
+      expect(scene.frameGraph).not.toBeNull();
+    } finally {
+      build.mockRestore();
+      logged.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
 describe("per-frame work the Babylon backend skips when nothing changed (ADR 0075 notes)", () => {
   /**
    * A list watched the way Babylon's ObjectRenderer watches a shadow map's render list (its real `_ObserveArray`), counting

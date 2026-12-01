@@ -79,9 +79,12 @@ export interface NetAnimator {
   readonly appliedLinks: Map<string, string | null>;
   /** Per layer machine: the interpolation tick a difference from the server's state was first seen at. */
   readonly mismatch: Map<number, number>;
-  /** Replicated plays (by `slotKey`) handled: started, or skipped as already over; and stopped. */
-  readonly started: Set<string>;
-  readonly stopped: Set<string>;
+  /**
+   * Per slot, the replicated play (`slotKey`) last handled: started, or skipped as already over or stopped; and whether
+   * its stop was applied. One per slot, since the server replicates each slot's latest play: a newer play replaces the
+   * record, so the bookkeeping doesn't grow with every play an instance ever saw.
+   */
+  readonly handled: Map<string, { readonly key: string; readonly tick: number; stopped: boolean }>;
 }
 
 const animators = new WeakMap<AnimatorRuntime, NetAnimator>();
@@ -101,8 +104,7 @@ function forgetInstance(na: NetAnimator): void {
   na.appliedParams.clear();
   na.appliedLinks.clear();
   na.mismatch.clear();
-  na.started.clear();
-  na.stopped.clear();
+  na.handled.clear();
 }
 
 /** `rt`'s network state if it has one, for its current instance (see `NetAnimator`). */
@@ -135,8 +137,7 @@ export function netAnimator(rt: AnimatorRuntime): NetAnimator {
       appliedParams: new Map(),
       appliedLinks: new Map(),
       mismatch: new Map(),
-      started: new Set(),
-      stopped: new Set(),
+      handled: new Map(),
     };
     animators.set(rt, na);
   }

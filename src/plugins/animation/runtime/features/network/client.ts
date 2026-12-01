@@ -123,18 +123,21 @@ function startRemote(rt: AnimatorRuntime, e: NetSlot, elapsed: number): SlotTrac
 function applySlots(na: NetAnimator, rt: AnimatorRuntime, now: number, dt: number): void {
   for (const e of na.remoteSlots) {
     const key = slotKey(e.slot, e.clip, e.tick);
-    if (!na.started.has(key)) {
+    const handled = na.handled.get(e.slot);
+    if (handled && e.tick < handled.tick) continue; // older than a play already handled in the slot
+    if (handled?.key !== key) {
       if (e.tick > now) continue;
       // A clip seen for the first time starts loading; the play starts once it has, that much further in.
       if (clipEntry(rt, e.clip).handle === undefined) continue;
-      na.started.add(key);
-      if (e.stopTick >= 0 && e.stopTick <= now) continue; // stopped before it showed here
+      const stoppedBefore = e.stopTick >= 0 && e.stopTick <= now;
+      na.handled.set(e.slot, { key, tick: e.tick, stopped: stoppedBefore });
+      if (stoppedBefore) continue; // stopped before it showed here
       const track = startRemote(rt, e, (now - e.tick) * dt);
       if (track) na.slots.set(e.slot, track);
       continue;
     }
-    if (e.stopTick >= 0 && e.stopTick <= now && !na.stopped.has(key)) {
-      na.stopped.add(key);
+    if (e.stopTick >= 0 && e.stopTick <= now && !handled.stopped) {
+      handled.stopped = true;
       const track = na.slots.get(e.slot);
       if (track && track.tick === e.tick && track.clip === e.clip && track.play && !track.play.done) queueSlotStop(rt.animator, e.slot, e.stopFade);
     }

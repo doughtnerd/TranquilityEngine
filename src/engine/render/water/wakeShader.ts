@@ -1,7 +1,8 @@
 /**
  * The wake shader (ADR 0459), written once in KSL (ADR 0250): the water's renderer splices it into
  * its fragment shader (and, in "field" mode, its vertex shader). It reads what `wakes.ts` packs:
- * - `mycoWake` (mode: 0 off, 1 trail, 2 field; trail wakes in use; water time; unused);
+ * - `mycoWake` (mode: 0 off, 1 trail, 2 field; trail wakes in use; the grain's time and the Kelvin waves' time, both
+ *   wrapped seamlessly by `wakeTimes`);
  * - `mycoWakeArea` (the field's world origin x, z, its side and its cells per side);
  * - `mycoWakeTrail`: `MAX_WAKES` rows of `TRAIL_TEXELS` RGBA texels (layout in `wakes.ts`' `trailRow`);
  * - `mycoWakeField`: the height field, RGBA per cell (height, ∂h/∂x, ∂h/∂z, foam).
@@ -23,6 +24,9 @@ const DIV = deg(35);
 /** The bow wave's arms: 32° off the keel. */
 const BOW = deg(32);
 
+/** The wake noise repeats every this many cells (see `wakeTimes`). */
+const WAKE_NOISE_CELLS = 100;
+
 /** The texture declarations the plugin's samplers need, in both stages (part of `WAKE_SHADER`; a material plugin that omits declarations writes these out itself). */
 export const WAKE_TEXTURES = shaderSource(/* KSL */ `
 TEXTURE2D(mycoWakeTrail);
@@ -32,8 +36,10 @@ TEXTURE2D(mycoWakeField);
 export const WAKE_SHADER = shaderSource(WAKE_TEXTURES, /* KSL */ `
 UNIFORM(KV4, mycoWake);
 UNIFORM(KV4, mycoWakeArea);
-FN(KF, mycoWakeHash, KV2 p0) {
-  VAR(KV2, p) = fract(p0 * KV2(127.1, 311.7));
+FN(KF, mycoWakeHash, KV2 cell) {
+  // The cell index modulo WAKE_NOISE_CELLS (floored; +0.5 keeps the floor away from a rounding edge), see wakeTimes.
+  VAR(KV2, c) = cell - floor((cell + KV2(0.5)) * ${1 / WAKE_NOISE_CELLS}) * ${WAKE_NOISE_CELLS}.0;
+  VAR(KV2, p) = fract(c * KV2(127.1, 311.7));
   p = p + KV2(dot(p, p + KV2(19.19)));
   return fract(p.x * p.y);
 }
@@ -56,8 +62,8 @@ FN(KV4, mycoTrailTexel, KI wake, KI i) {
 FN(KV4, mycoTrailWake, KV2 p) {
   VAR(KV4, acc) = KV4(0.0);
   VAR(KI, count) = KI(UNI(mycoWake).y + 0.5);
-  VAR(KF, time) = UNI(mycoWake).z;
-  VAR(KF, grain) = mycoWakeGrain(p, time);
+  VAR(KF, grain) = mycoWakeGrain(p, UNI(mycoWake).z);
+  VAR(KF, time) = UNI(mycoWake).w;
   for (VAR(KI, w) = 0; w < ${MAX_WAKES}; w++) {
     if (w >= count) { break; }
     VAR(KV4, bounds) = mycoTrailTexel(w, 2);
@@ -179,6 +185,27 @@ FN(KF, mycoWakeHeight, KV2 p) {
   return 0.0;
 }
 `);
+
+/** The grain's time wraps here: its drifts (0.31, 0.17, 0.23, 0.41 cells per second) × this are whole `WAKE_NOISE_CELLS`. */
+export const WAKE_GRAIN_PERIOD = 10000;
+/** The Kelvin waves' time wraps here: their phases advance 3 and 2 radians per second, so × this they are whole turns. */
+export const WAKE_WAVE_PERIOD = 2000 * Math.PI;
+
+const wrap = (time: number, period: number): number => {
+  if (!Number.isFinite(time)) return 0;
+  const t = time % period;
+  return t < 0 ? t + period : t;
+};
+
+/**
+ * The water clock (seconds) as the wake shader reads it (`mycoWake.z`, `.w`): the grain's time and the Kelvin waves'
+ * time, each wrapped in doubles at a period where its pattern is back where it started, so the shader never multiplies
+ * a large time in 32-bit floats and the wrap doesn't show. (Both read one time wrapped at 10,000 s before wave 31:
+ * the waves jumped by a phase of 20,000 rad there.)
+ */
+export function wakeTimes(time: number): [grain: number, waves: number] {
+  return [wrap(time, WAKE_GRAIN_PERIOD), wrap(time, WAKE_WAVE_PERIOD)];
+}
 
 /** The `mycoWake` mode number for a wake mode. */
 export function wakeModeNumber(mode: string): number {
