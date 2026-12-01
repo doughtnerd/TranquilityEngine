@@ -26,11 +26,10 @@ export interface RemoteMix {
 }
 
 export function createRemoteMix(options: RemoteMixOptions): RemoteMix {
-  const listening = new Set<ConnectedBuild["peer"]>();
+  const listening = new Map<ConnectedBuild["peer"], () => void>();
   const hear = (build: ConnectedBuild) => {
     if (listening.has(build.peer)) return;
-    listening.add(build.peer);
-    build.peer.onError = (message) => options.report("error", `${build.name} refused the change: ${message}`);
+    listening.set(build.peer, build.peer.listenErrors((message) => options.report("error", `${build.name} refused the change: ${message}`)));
   };
   const send = (ops: readonly MixOp[]): number => {
     const build = options.build();
@@ -55,7 +54,7 @@ export function createRemoteMix(options: RemoteMixOptions): RemoteMix {
     changed: (before, after) => send(liveOps(before, after).ops),
     send,
     dispose() {
-      for (const peer of listening) peer.onError = null;
+      for (const stop of listening.values()) stop();
       listening.clear();
     },
   };

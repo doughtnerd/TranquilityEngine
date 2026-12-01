@@ -294,25 +294,3 @@ export class DebugLinkSession {
     this.options.log?.(`[myco] debug link: ${line}`);
   }
 }
-
-/** A transport's remote address without its port ("192.168.1.20:51234" → "192.168.1.20", "[::1]:5" → "::1"). */
-function remoteHost(remote: string): string {
-  const bracket = /^\[([^\]]+)\](?::\d+)?$/.exec(remote);
-  if (bracket) return bracket[1]!;
-  // A server names a peer `address:port` (an IPv6 address unbracketed): the port is the last part.
-  const port = /^(.+):\d+$/.exec(remote);
-  return port && !port[1]!.endsWith(":") ? port[1]! : remote;
-}
-
-/**
- * @internal Whether a connection whose transport names its far end `remote` comes from this machine (ADR 0403: "Connections
- * from the same machine need no code"): a loopback address, an in-process loopback link, or one of `ownAddresses` (the
- * machine's interface addresses). Both listening sides (`host.ts`'s build listener, `client.ts`'s tool listener) decide
- * the accept rule with it.
- */
-export function sameMachineRemote(remote: string, ownAddresses: readonly string[] = []): boolean {
-  if (remote.startsWith("loopback-")) return true;
-  const host = remoteHost(remote).toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
-  if (host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host)) return true;
-  return ownAddresses.some((a) => a.toLowerCase() === host);
-}

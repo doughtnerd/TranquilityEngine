@@ -26,7 +26,8 @@ import {
 } from "../../engine/debugLink/rooms";
 import { connectToBuild, type ConnectTarget } from "./connectFlow";
 import { servePlayBuild, type PlayBuild, type PlayBuildOptions, type PlayBuildState } from "./playBuild";
-import { isLocalRemote, listenAddress, remoteHost, type BuildEntry, type DebugLinkPreferences } from "./debugLinkLogic";
+import { listenAddress, type BuildEntry, type DebugLinkPreferences } from "./debugLinkLogic";
+import { remoteHost, sameMachineRemote } from "../../engine/debugLink/remote";
 
 /** A build that said hello. */
 export interface ConnectedBuild extends BuildEntry {
@@ -148,11 +149,7 @@ export class EditorDebugLink {
     }
     const listener = new DebugLinkListener(transport, {
       onPeer: (peer) => this.arrived(peer),
-      onClose: (peer) => {
-        const error = this.linkErrors.get(peer);
-        if (error !== undefined) this.options.log?.("error", `Debug link: "${peer.hello.name}" closed the link: ${error}`);
-        this.left(peer);
-      },
+      onClose: (peer) => this.gone(peer),
     });
     const address = listenAddress(prefs);
     try {
@@ -211,7 +208,7 @@ export class EditorDebugLink {
     const random = rooms?.randomToken ?? defaultRandomToken;
     const gate = new TokenGate({ now, randomToken: random, tokenBits: roomTokenBits(place) });
     const offer = new RoomOffer({ place, gate, kind, signalTransport: () => this.signalTransport(), webrtc, now, randomRoom: random });
-    const listener = new DebugLinkListener(offer, { onPeer: (peer) => this.arrived(peer), onClose: (peer) => this.left(peer) }, { gate, sameMachine: () => false });
+    const listener = new DebugLinkListener(offer, { onPeer: (peer) => this.arrived(peer), onClose: (peer) => this.gone(peer) }, { gate, sameMachine: () => false });
     const offered: Offered = { listener, offer, code, state: signal<OfferedRoom["state"]["value"]>({ kind: "opening" }) };
     this.offered = offered;
     void listener.listen(place.url);
@@ -263,7 +260,7 @@ export class EditorDebugLink {
     const connector = new ToolConnector(transport, {
       kind,
       name: this.options.name ?? "Myco editor",
-      events: { onPeer: (peer) => this.joined(peer), onClose: (peer) => this.left(peer) },
+      events: { onPeer: (peer) => this.joined(peer), onClose: (peer) => this.gone(peer) },
     });
     this.roomJoin = { transport, connector };
     this.startTimer();
@@ -404,7 +401,7 @@ export class EditorDebugLink {
     this.connector = new ToolConnector(createTransport("websocket"), {
       kind: this.ownKind(),
       name: this.options.name ?? "Myco editor",
-      events: { onPeer: (peer) => this.joined(peer), onClose: (peer) => this.left(peer) },
+      events: { onPeer: (peer) => this.joined(peer), onClose: (peer) => this.gone(peer) },
     });
     this.startTimer();
     return this.connector;
@@ -423,6 +420,7 @@ export class EditorDebugLink {
 
   /** A build this link connected to paired: no prompt (the person typed its code). */
   private joined(peer: DebugLinkPeer): void {
+    this.hearLinkErrors(peer);
     this.admit({ id: this.nextId++, name: peer.hello.name, platform: peer.hello.platform, remote: peer.remote, peer });
   }
 
@@ -491,10 +489,10 @@ export class EditorDebugLink {
   }
 
   private arrived(peer: DebugLinkPeer): void {
-    peer.onError = (message) => this.linkErrors.set(peer, message);
+    this.hearLinkErrors(peer);
     const b: ConnectedBuild = { id: this.nextId++, name: peer.hello.name, platform: peer.hello.platform, remote: peer.remote, peer };
     // A build whose pair carried the shown code's token (a room's, `offerRoom`) needs no prompt: the person gave it the code.
-    if (peer.admission === "token" || isLocalRemote(peer.remote)) return this.admit(b);
+    if (peer.admission === "token" || sameMachineRemote(peer.remote)) return this.admit(b);
     if (this.refused.has(refusalKey(b))) {
       peer.close("The editor refused the connection.");
       return;
@@ -508,6 +506,18 @@ export class EditorDebugLink {
       this.buildsSignal.value = [...this.buildsSignal.peek(), b];
       if (!this.activeSignal.peek()) this.activeSignal.value = b;
     });
+  }
+
+  /** Keeps the last error `peer` sends that answers nothing: a build says why before it closes the link (ADR 0376). */
+  private hearLinkErrors(peer: DebugLinkPeer): void {
+    peer.listenErrors((message) => this.linkErrors.set(peer, message));
+  }
+
+  /** A build's connection closed (on any of the link's listeners and connectors): says why when the build did, then forgets it. */
+  private gone(peer: DebugLinkPeer): void {
+    const error = this.linkErrors.get(peer);
+    if (error !== undefined) this.options.log?.("error", `Debug link: "${peer.hello.name}" closed the link: ${error}`);
+    this.left(peer);
   }
 
   private left(peer: DebugLinkPeer): void {
