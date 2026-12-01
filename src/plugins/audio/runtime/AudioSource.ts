@@ -9,7 +9,7 @@ import { Component } from "../../../engine/core/Component";
 import { AssetRef, component, field, PlainObject } from "../../../engine/core/registry";
 import { Vector3 } from "../../../engine/core/math";
 import type { World } from "../../../engine/core/World";
-import { audioWorldKey } from "./core/service";
+import { audioWorldKey, claimAudioWorldKey } from "./core/service";
 import { clipRequest, clipVolume, isAmbisonicClip } from "./clipResolver";
 import { playSampleVoice, releaseSampleVoice } from "./sampleVoice";
 import { isSpatialPassHost } from "./core/spatial";
@@ -148,7 +148,7 @@ export class AudioSource extends Component implements AwakeWaiter {
       this.playlist = playlists().play(path, {
         pitch: this.pitch, priority: clamp255(this.priority), bus: this.output || undefined, position: this.node.transform?.worldPosition,
         ...this.eventSpatialOptions(), ...this.distanceOverrides(), owner: this.node.name, trigger: "AudioSource", triggerNode: this.owner,
-      }, worldKeyOf(this._world));
+      }, claimAudioWorldKey(this._world)); // ADR 0660: a play claims its World's key
       this.applied = "";
       this.appliedPitch = this.pitch;
       if (this.playlist) {
@@ -170,7 +170,7 @@ export class AudioSource extends Component implements AwakeWaiter {
     const req = clipRequest(path, this.loop, this.output);
     this.voice = playSampleVoice(path, Object.assign(req, {
       volume: this.volume * req.volume!, pitch: this.pitch,
-      priority: clamp255(this.priority), world: worldKeyOf(this._world), owner: this.node.name, ...this.spatialOptions(),
+      priority: clamp255(this.priority), world: claimAudioWorldKey(this._world), owner: this.node.name, ...this.spatialOptions(),
       ...(spatial ? { attenuation: { minDistance: this.minDistance, maxDistance: this.maxDistance, rolloff: this.rolloff }, position: this.node.transform!.worldPosition } : null),
     }));
     this.applied = "";

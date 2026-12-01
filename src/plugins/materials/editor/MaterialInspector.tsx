@@ -8,6 +8,7 @@ import { formatHex } from "../../../engine/core/colorSpace";
 import type { ShaderKeyword } from "../../../engine/scene/shaderKeywords";
 import { materialShaderFile, sameMaterial, withKeywordValue } from "./materialAssets";
 import { createMaterialForGraph } from "./shaderGraphAssets";
+import { GRAPH_TARGET_LABELS } from "./graphTargets";
 import { PropertyValue, TEXTURE_SLOT } from "./ShaderPropertyValue";
 import { AssetDocumentFrame, AssetPicker, ColorField, editor, openAssetDocument, LargePreview, SliderField, EmptyState } from "../../../editor/sdk";
 
@@ -170,7 +171,10 @@ export function MaterialInspector(props: { path: string }) {
                     </label>
                   ) : (
                     <label key={k.name} class="import-row" title="On compiles the variant with this keyword defined">
-                      <span>{k.name}</span>
+                      <span>
+                        {k.name}
+                        {value !== undefined && "*"}
+                      </span>
                       <input type="checkbox" aria-label={`Keyword ${k.name}`} disabled={readOnly} checked={value === true} onChange={(e) => set((now) => ({ keywords: withKeywordValue(now.keywords, k, (e.currentTarget as HTMLInputElement).checked) }))} />
                     </label>
                   );
@@ -316,7 +320,7 @@ export function ShaderGraphInspector(props: { path: string }) {
         <p class="asset-inspector-note">
           {sub
             ? `${graph.properties.length} inputs, ${graph.subgraph!.outputs.length} outputs; ${graph.nodes.length} nodes. Use it in a graph with a Sub Graph node.`
-            : `${graph.target === "lit" ? "Lit" : "Unlit"}, ${graph.surface}${graph.doubleSided ? ", double-sided" : ""}; ${graph.nodes.length} nodes, ${graph.properties.length} properties.`}
+            : `${GRAPH_TARGET_LABELS[graph.target]}, ${graph.surface}${graph.doubleSided ? ", double-sided" : ""}; ${graph.nodes.length} nodes, ${graph.properties.length} properties.`}
         </p>
         <div class="material-pair">
           <button class="primary" onClick={() => editor.assets.open(props.path)}>Open in Shader Graph</button>

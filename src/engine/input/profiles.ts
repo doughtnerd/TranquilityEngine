@@ -246,6 +246,20 @@ export function clearBindings(profile: PlayerProfile): void {
 }
 
 /**
+ * @internal Whether the profile holds binding changes (overrides, added mappings, removals) for an action `isAction`
+ * accepts: what `clearActionBindings` would drop, so it returns true exactly when this does (ADR 0661).
+ */
+export function hasActionBindings(profile: PlayerProfile, isAction: (name: string) => boolean): boolean {
+  for (const key of Object.keys(profile.overrides)) {
+    const k = parseKey(key);
+    if (k && isAction(k.action)) return true;
+  }
+  for (const list of Object.values(profile.additions)) if (list.some((m) => isAction(m.action))) return true;
+  for (const list of Object.values(profile.removals)) if (list.some((r) => isAction(r.action))) return true;
+  return false;
+}
+
+/**
  * @internal Drop the binding changes of one action: overrides of its mappings, mappings added for it (later additions
  * move down, with their overrides) and its removals. `isAction` says whether a mapping's action name is it;
  * `ownCount` is a context's own mapping count (null when the context isn't known: its additions just go). True when

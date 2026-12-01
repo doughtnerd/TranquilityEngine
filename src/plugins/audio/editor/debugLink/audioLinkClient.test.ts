@@ -39,9 +39,11 @@ interface Watch {
 function scriptedPeer(answer: (method: string, params: unknown) => unknown) {
   const watches = new Map<number, Watch>();
   let next = 1;
+  let settleClosed: (reason: string) => void = () => {};
   const peer = {
     state: "accepted" as PeerState,
     closedReason: "",
+    whenClosed: new Promise<string>((resolve) => (settleClosed = resolve)),
     commands: [] as { name: string; params: unknown }[],
     subscribe(topic: string, params: unknown, onSample: Watch["onSample"], onError?: Watch["onError"]): PeerSubscription {
       const id = next++;
@@ -74,11 +76,12 @@ function scriptedPeer(answer: (method: string, params: unknown) => unknown) {
     refuse(kind: AudioSubscriptionParams["kind"], message: string): void {
       for (const [id, w] of watches) if (w.params.kind === kind) (watches.delete(id), w.onError?.(message));
     },
-    /** The connection closed: requests reject, subscriptions go without a word (as `DebugLinkPeer.closed` does). */
+    /** The connection closed: requests reject, subscriptions go without a word, `whenClosed` settles (as `DebugLinkPeer.closed` does). */
     close(reason: string): void {
       peer.state = "closed";
       peer.closedReason = reason;
       watches.clear();
+      settleClosed(reason);
     },
   };
   return peer;
@@ -217,6 +220,20 @@ describe("the audio link client's uploads", () => {
     expect(await audioLinkClient(u.peer).stop().catch((x: unknown) => x)).toMatchObject({ kind: "closed", message: "The build is gone (the game quit)." });
   });
 
+  it("is cut by the peer closing when nobody calls linkClosed (a one-off download), with the peer's reason", async () => {
+    const u = await handUpload(data(TAKE_CHUNK_BYTES * 2));
+    u.send(u.all[0]!);
+    u.peer.close("the game quit");
+    expect(await u.settled).toMatchObject({ error: { kind: "closed", message: "The build is gone (the game quit)." } });
+    // A follow on a peer that closes later ends the same way.
+    const peer = scriptedPeer(() => null);
+    const ends: string[] = [];
+    audioLinkClient(peer).followTakeState(() => {}, (why) => ends.push(why));
+    peer.close("unplugged");
+    await flush();
+    expect(ends).toEqual(["The build is gone (unplugged)."]);
+  });
+
   it("reads the build's audio index from its upload, and refuses one that isn't JSON", async () => {
     const index = { project: "Canyon", audioHash: "0badf00d", manifest: null, files: [] };
     const good = uploadingPeer(new TextEncoder().encode(JSON.stringify(index)));
@@ -306,6 +323,18 @@ describe("the audio link client against a build", () => {
     expect(states).toContain("recording");
     expect(states.at(-1)).toBe("stopped");
     expect(await run(client.frames(5000)).catch((e: unknown) => e)).toMatchObject({ kind: "refused", message: expect.stringMatching(/from 64 to 1920/) });
+  });
+
+  it("an upload the link closes under ends as closed, though nobody calls linkClosed", async () => {
+    const { build, client, run } = await rig();
+    expect(await run(client.start())).toMatchObject({ state: "recording" });
+    for (let i = 0; i < 4; i++) (build.feed(500), build.round());
+    expect(await run(client.stop())).toMatchObject({ state: "stopped" });
+    let started = false;
+    const upload = client.uploadTake({ onProgress: () => void (started = true) }).catch((e: unknown) => e);
+    await build.until(() => started, 2000);
+    build.closeBuild(); // the build goes before its chunks arrive
+    expect(await run(upload)).toMatchObject({ kind: "closed", message: expect.stringMatching(/^The build is gone/) });
   });
 
   it("follows the live capture: the ring's head, then its sealed segments; unsubscribing ends the hold", async () => {

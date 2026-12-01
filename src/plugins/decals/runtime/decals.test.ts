@@ -198,6 +198,19 @@ describe("2D decals in a y-sorted sorting layer (ADR 0440)", () => {
     expect(back[0]!.place).toBe(0);
     expect(back[0]!.positions.length).toBe(24); // both quads
   });
+  it("batches spawned decals by the whole order they draw at: 1.2 and 1.4 share order 1's batch (ADR 0662)", async () => {
+    const engine = await headless();
+    const { host, quads } = fakeHosts();
+    const decals = new DecalRenderer(host);
+    Decals.stamp({ position: new Vector2(0, 0), sprite: "splat.png", orderInLayer: 1.2 });
+    Decals.stamp({ position: new Vector2(1, 0), sprite: "splat.png", orderInLayer: 1.4 });
+    Decals.stamp({ position: new Vector2(2, 0), sprite: "splat.png", orderInLayer: 1.6 });
+    decals.sync(engine.world);
+    expect(quads.map((q) => [q.place, q.positions.length])).toEqual([
+      [sortingOrder(RENDER.sortingLayers, "Default", 1), 24], // both quads in one batch
+      [sortingOrder(RENDER.sortingLayers, "Default", 2), 12],
+    ]);
+  });
 });
 
 describe("spawned decals (ADR 0395)", () => {

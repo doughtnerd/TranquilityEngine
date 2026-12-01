@@ -181,6 +181,27 @@ describe("unsaved text", () => {
   });
 });
 
+describe("a buffer with no unsaved edits (ADR 0661)", () => {
+  it("follows its file's changes at once: the models are told", async () => {
+    openScript("data/level.json");
+    const before = bufferRewrites.value;
+    fs.files.set(joinPath(ROOT, "data/level.json"), `{ "speed": 7 }\n`); // another app writes it
+    await project.rereadFiles(["data/level.json"]);
+    await Promise.resolve();
+    expect(bufferRewrites.value).toBe(before + 1);
+    expect(bufferText("data/level.json")).toBe(`{ "speed": 7 }\n`);
+    // A write from inside the editor (an asset document, a project-wide edit) too.
+    await project.writeText("data/level.json", `{ "speed": 8 }\n`);
+    await Promise.resolve();
+    expect(bufferRewrites.value).toBe(before + 2);
+    // Files the Code panel doesn't show (scenes, images) and scripts (they follow scriptsVersion) don't.
+    await project.writeText("data/main.scene.json", `{ "format": "myco.scene@1", "nodes": [] }`);
+    await project.writeBinary("images/bird.png", new Uint8Array([1]));
+    await Promise.resolve();
+    expect(bufferRewrites.value).toBe(before + 2);
+  });
+});
+
 describe("moves and deletes", () => {
   it("tabs, the tab showing and unsaved text follow a moved file or folder", () => {
     openScript("scripts/a.ts");

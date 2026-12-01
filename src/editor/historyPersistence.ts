@@ -2,7 +2,8 @@
 // document's text history. It loads the saved history when the document opens (adopting it when a state's hash
 // matches the file, setting it aside otherwise), saves after every change through one ordered disk queue per
 // project (changes in a row are written together; one message per failure streak), follows the "where history is
-// kept" setting, and moves or removes asset histories with their files. Its hosts (the scene tabs, the asset
+// kept" setting, moves or removes asset histories with their files, and lets a closed scene's history take a project
+// file edit of its file as a step (ADR 0661). Its hosts (the scene tabs, the asset
 // documents) hear only the load's outcome and save failures.
 //
 // Scene histories live in `.myco/history/` (per-user storage: `history-…` keys) and stay where they are when a
@@ -10,8 +11,8 @@
 // rename or move moves them, a delete removes them, so a new file at an old path starts afresh.
 import { effect, type ReadonlySignal } from "@preact/signals";
 import type { CommandStack } from "./document/CommandStack";
-import type { AgeOptions, HistoryFile } from "./document/HistoryTree";
-import { hashText } from "./document/patch"; // by leaf path: the barrel pulls in the scene loader (ADR 0341)
+import { HistoryTree, type AgeOptions, type HistoryFile } from "./document/HistoryTree";
+import { hashText, type DocPatch } from "./document/patch"; // by leaf path: the barrel pulls in the scene loader (ADR 0341)
 import { HistoryStore, projectSlots, type SlotBackend } from "./historyStore";
 import { historyLocation, historyPruneDays } from "./preferences";
 import { editorPlatform, projectFolder, projectKey, type EditorPlatform } from "./projectPlace";
@@ -283,6 +284,49 @@ export function persistHistory(options: HistoryOptions): PersistedHistory {
       return last;
     },
   };
+}
+
+// --- a closed scene's history takes a rewrite of its file -----------------------------------------
+
+/** A rewrite of a scene file as one history step: the file's hash before and after (`hashFile` of its document) and the patches both ways. */
+export interface SceneRewriteStep {
+  readonly label: string;
+  readonly before: string;
+  readonly after: string;
+  readonly redo: DocPatch;
+  readonly undo: DocPatch;
+}
+
+/**
+ * A project file edit rewrote the file of scene `path` while it was closed (ADR 0661): its saved history takes the
+ * rewrite as one step from the state matching the file before, and that step is the saved state, so the next open
+ * adopts the history (Undo there takes the edit back) instead of setting it aside. Nothing changes when no history is
+ * saved for the scene, or none of its states is the file before (it changed outside the editor first: the next open
+ * sets the history aside, as before). Runs in order with the project's other history work; resolves to whether the
+ * history took the step.
+ */
+export function appendSceneRewrite(
+  project: EditorProject,
+  path: string,
+  step: SceneRewriteStep,
+  options: { readonly location?: ReadonlySignal<HistoryLocation>; platform?(): Promise<EditorPlatform>; pruneDays?(): number } = {},
+): Promise<boolean> {
+  if (!project.canSave) return Promise.resolve(false);
+  const location = options.location ?? historyLocation;
+  const platform = options.platform ?? editorPlatform;
+  const age = { pruneDays: (options.pruneDays ?? (() => historyPruneDays.peek()))() };
+  let took = false;
+  return enqueue(project, async () => {
+    const store = new HistoryStore(currentSpace(project, "scene", location.peek(), await platform()).slots(path));
+    const file = await store.load();
+    if (!file || file.scene !== path) return;
+    const tree = new HistoryTree(step.before);
+    if (!tree.load(file, step.before, age)) return;
+    tree.add({ label: step.label, hash: step.after, redo: step.redo, undo: step.undo });
+    tree.markSaved();
+    await store.save(tree.toFile(path, age));
+    took = true;
+  }).then(() => took);
 }
 
 // --- asset histories follow their files ----------------------------------------------------------

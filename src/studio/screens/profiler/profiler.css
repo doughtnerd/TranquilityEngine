@@ -48,8 +48,10 @@
 .pf-track-value { color: var(--muted); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pf-plot { position: relative; min-width: 0; background: var(--bg-sunken); cursor: crosshair; overflow: hidden; }
 .pf-lines { display: block; width: 100%; }
-/* The zoom: plots are drawn over the whole capture, in a box stretched to the zoom and slid by the view (ProfilerTimeline). */
+/* The zoom: voice blocks and marks are placed over the whole capture, in a box stretched to the zoom and slid by the view;
+   lines are drawn over the view itself, reduced again for it (ProfilerTimeline, ADR 0661). */
 .pf-clip { position: absolute; inset: 0; overflow: hidden; }
+.pf-view { position: absolute; inset: 0; }
 .pf-zoom { position: absolute; top: 0; bottom: 0; }
 .pf-timeline .tz-strip { position: sticky; bottom: 0; z-index: 5; }
 .pf-line { fill: none; stroke-width: 1.5; }

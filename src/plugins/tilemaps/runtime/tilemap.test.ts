@@ -73,6 +73,13 @@ describe("tilemap format (ADR 0103)", () => {
     expect(() => migrateLayer({ v: 0 })).toThrow(/no migration from layer version 0/);
   });
 
+  it("reads a layer's fractional order in layer rounded to a whole number (ADR 0657)", () => {
+    expect(migrateLayer({ v: 2, orderInLayer: 1.7 }).orderInLayer).toBe(2);
+    expect(migrateLayer({ v: 2, orderInLayer: -1.5 }).orderInLayer).toBe(-1);
+    expect(Object.is(migrateLayer({ v: 2, orderInLayer: -0.2 }).orderInLayer, 0)).toBe(true);
+    expect(migrateLayer({ v: 2, orderInLayer: 4 }).orderInLayer).toBe(4);
+  });
+
   it("turns flags clockwise through the four rotations", () => {
     let f = 0;
     const seen = new Set<number>();

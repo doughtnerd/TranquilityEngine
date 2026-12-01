@@ -129,7 +129,7 @@ export function migrateLayer(raw: unknown, where = "tilemap layer"): TilemapLaye
     v: TILEMAP_LAYER_VERSION,
     name: str("name", d.name),
     sortingLayer: str("sortingLayer", d.sortingLayer),
-    orderInLayer: num("orderInLayer", 0),
+    orderInLayer: Math.round(num("orderInLayer", 0)) || 0, // a whole number (ADR 0657); `|| 0`: no -0
     visible: bool("visible", true),
     collision: bool("collision", true),
     tint: str("tint", d.tint),

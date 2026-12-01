@@ -366,6 +366,8 @@ describe("UIControlMapper (ADR 0337)", () => {
     expect(row(m, "Move Up").reset).not.toBeNull();
     expect(row(m, "Move Down").reset).toBeNull(); // one per action, on its first row
     expect(texts(row(m, "Jump").reset!.node)).toEqual(["Reset"]);
+    // Nothing to reset yet: the row's Reset is disabled (ADR 0661).
+    expect(row(m, "Jump").reset!.interactable).toBe(false);
     tap("enter"); // Jump's key
     tap("j");
     m.rows.find((r) => r.label === "Bomb")!.keyboard!.button.focused = true;
@@ -374,6 +376,8 @@ describe("UIControlMapper (ADR 0337)", () => {
     tap("x");
     expect(row(m, "Jump").keyboard!.label).toBe("J");
     expect(row(m, "Bomb").keyboard!.label).toBe("X");
+    expect(row(m, "Jump").reset!.interactable).toBe(true);
+    expect(row(m, "Move Up").reset!.interactable).toBe(false);
 
     row(m, "Jump").keyboard!.button.focused = true;
     step();
@@ -384,6 +388,9 @@ describe("UIControlMapper (ADR 0337)", () => {
     expect(row(m, "Jump").keyboard!.label).toBe("Space");
     expect(row(m, "Bomb").keyboard!.label).toBe("X"); // only Jump's
     expect(m.status).toBe("Jump: reset to the defaults.");
+    // Nothing left to reset: its Reset is disabled and hands focus back to the cells.
+    expect(row(m, "Jump").reset!.interactable).toBe(false);
+    expect(row(m, "Jump").reset!.focused).toBe(false);
 
     pad(3);
     padPress(3, DPAD.down); // focus moves down from Jump's reset

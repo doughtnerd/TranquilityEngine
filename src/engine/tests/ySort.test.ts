@@ -2,6 +2,11 @@
 // (`ySortWithin`), and its place (`drawPlace`) is what layered 2D content sits at and what picking ranks by.
 import { describe, expect, it } from "vitest";
 import { drawPlace, isYSorted, sortingOrder, WITHIN_SPAN, withinOrder, ySortFraction, ySortWithin } from "../render/sortOrder";
+import { getComponentClass, getFields, listComponentIds } from "../core/registry";
+import "../render/components";
+import "../../plugins/decals/runtime/components";
+import "../../plugins/lines/runtime/LineRenderer";
+import "../../plugins/lines/runtime/TrailRenderer";
 
 const render = { sortingLayers: ["Back", "World", "Front"], ySortedLayers: ["World"] };
 
@@ -52,8 +57,34 @@ describe("y-sorted places", () => {
     expect(sortingOrder(layers, "Back", 50_000)).toBeLessThan(sortingOrder(layers, "World", -50_000));
     expect(drawPlace(render, "Back", 1e9, 0)).toBeLessThan(drawPlace(render, "World", -1e9, 1e9)); // with a height's offset too
     expect(sortingOrder(layers, "Back", 40_000)).toBe(sortingOrder(layers, "Back", 32767)); // past the range: sorts with its end
-    expect(sortingOrder(layers, "Back", 2.5)).toBe(2.5); // fractional orders keep their place
+    expect(sortingOrder(layers, "Back", 40_000.4)).toBe(sortingOrder(layers, "Back", 32767));
     expect(sortingOrder(layers, "World", Number.NaN)).toBe(sortingOrder(layers, "World", 0));
+  });
+
+  it("round an order in layer to a whole number, as Unity's integer sortingOrder (ADR 0657)", () => {
+    const layers = ["Back", "World"];
+    expect(sortingOrder(layers, "Back", 1.7)).toBe(2);
+    expect(sortingOrder(layers, "Back", 1.2)).toBe(1);
+    expect(sortingOrder(layers, "Back", 2.5)).toBe(3); // Math.round: halves up
+    expect(sortingOrder(layers, "Back", -1.5)).toBe(-1);
+    expect(Object.is(sortingOrder(layers, "Back", -0.4), 0)).toBe(true); // no -0
+    expect(sortingOrder(layers, "World", 3.4)).toBe(sortingOrder(layers, "World", 3));
+  });
+
+  it("never let a fractional order plus its height's offset sort above the next whole order (ADR 0657)", () => {
+    // 1.7 rounds to 2; 1.4 to 1, whose highest offset stays below order 2.
+    for (const y of [-1e9, -100, 0, 100, 1e9]) {
+      expect(drawPlace(render, "World", 1.4, y)).toBeLessThan(drawPlace(render, "World", 2, 1e9));
+      expect(drawPlace(render, "World", 1.7, y)).toBe(drawPlace(render, "World", 2, y));
+    }
+    expect(drawPlace(render, "World", 1.4, { within: 0.999 })).toBeLessThan(drawPlace(render, "World", 2, { within: 0 }));
+  });
+
+  it("declare every order-in-layer field a whole-number field, so the Inspector edits it as one (ADR 0657)", () => {
+    const orderFields = listComponentIds().flatMap((id) => getFields(getComponentClass(id)!).filter((f) => f.name === "orderInLayer").map((f) => ({ id, integer: !!f.options?.integer })));
+    expect(orderFields.map((f) => f.id).sort()).toEqual(expect.arrayContaining(["engine.Decal2D", "engine.LineRenderer", "engine.ParticleSystem", "engine.SpriteRenderer", "engine.TrailRenderer"]));
+    expect(orderFields.length).toBeGreaterThanOrEqual(5);
+    for (const f of orderFields) expect(f, f.id).toEqual({ id: f.id, integer: true });
   });
 
   it("warn about an unknown layer as sortingOrder does", () => {

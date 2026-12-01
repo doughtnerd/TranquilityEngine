@@ -537,6 +537,35 @@ describe("webrtc transport: myco-r, the reliable channel", () => {
     expect(closes(j)).toEqual(closes(h)); // the reason reaches the sender, as a WebSocket close's does
   });
 
+  it("reports what waits to send as bufferedBytes: the outbox and myco-r's buffer, down to 0 once drained (ADR 0661)", async () => {
+    const { net, host, join, toHost } = await pair({ maxMessageBytes: 16 * 1024 * 1024 });
+    expect(toHost.bufferedBytes).toBe(0);
+    net.hold = true;
+    toHost.send("reliable", pattern(3_000_000));
+    // Every byte is either in myco-r's send buffer or in the connection's outbox, with a 1-byte header per fragment.
+    const fragments = Math.ceil(3_000_000 / (WEBRTC_MAX_MESSAGE_BYTES - 1));
+    expect(toHost.bufferedBytes).toBe(3_000_000 + fragments);
+    toHost.send("unreliable", pattern(100)); // a datagram goes on myco-u (or is dropped), never queued behind reliable data
+    expect(toHost.bufferedBytes).toBe(3_000_000 + fragments);
+    net.hold = false;
+    net.release();
+    await pollUntil([host, join], ([h]) => data(h, "reliable").length === 1);
+    await settle([host, join]);
+    expect(toHost.bufferedBytes).toBe(0);
+  });
+
+  it("counts messages sent while connecting in bufferedBytes (ADR 0661)", async () => {
+    const net = new FakeNet();
+    const r = room();
+    const host = transport(r, net);
+    const join = transport(r, net);
+    await host.listen("room");
+    const toHost = join.connect("room");
+    toHost.send("reliable", new Uint8Array(10));
+    toHost.send("unreliable", new Uint8Array(5));
+    expect(toHost.bufferedBytes).toBe(15);
+  });
+
   it("closes as too slow when the reliable backlog is over 8 MiB", async () => {
     const { net, host, join, toHost } = await pair({ maxMessageBytes: 16 * 1024 * 1024 });
     net.hold = true;

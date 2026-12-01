@@ -5,8 +5,8 @@
   // custom properties.
   interface Glyph { asset: string; width: number; height: number }
   interface Cell { id: string; label: string; glyphs: Glyph[]; tone: "text" | "muted" | "warning"; waiting: boolean; interactable: boolean }
-  interface Row { key: string; label: string; keyboard: Cell | null; gamepad: Cell | null; reset: string | null }
   interface SettingButton { id: string; interactable: boolean }
+  interface Row { key: string; label: string; keyboard: Cell | null; gamepad: Cell | null; reset: SettingButton | null }
   interface Setting { key: string; label: string; value: string; enabled: boolean; toggle: SettingButton | null; decrease: SettingButton | null; increase: SettingButton | null }
   interface Model {
     title: string;
@@ -65,9 +65,9 @@
             <span class="name">{r.label}</span>
             {#if r.keyboard}{@render cell(r.keyboard)}{/if}
             {#if r.gamepad}{@render cell(r.gamepad)}{/if}
-            <!-- Resets the action's bindings (ADR 0656): on its first row; the other rows keep the column's place. -->
+            <!-- Resets the action's bindings (ADR 0656): on its first row, disabled with nothing to reset (ADR 0661); the other rows keep the column's place. -->
             {#if r.reset}
-              <button id={r.reset} class="row-reset" height={height}><span>{model.resetAction}</span></button>
+              <button id={r.reset.id} class="row-reset" interactable={String(r.reset.interactable)} height={height}><span class:muted={!r.reset.interactable}>{model.resetAction}</span></button>
             {:else}
               <span class="row-reset"></span>
             {/if}

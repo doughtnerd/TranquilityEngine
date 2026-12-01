@@ -10,7 +10,8 @@ import { isPlaylistPath } from "../../../../engine/audio/playlist/format";
 import { isGeneratorPath } from "../../../../engine/audio/generators/format";
 import { Assets } from "../../../../engine/scene/Assets";
 import { normalizeAssetPath } from "../../../../engine/scene/assetPath";
-import { worldKeyOf, worldPlays } from "../AudioSource";
+import { worldPlays } from "../AudioSource";
+import { claimAudioWorldKey } from "../core/service";
 import { clipSource } from "../clipResolver";
 import { mediaRefusal, playlistRefusal } from "../media/packages";
 import { warnOnce } from "../core/handle";
@@ -87,7 +88,7 @@ export function playScriptPlaylist(world: World | null, pathOrSample: string, op
     // ADR 0360: a generator (`*.generator.json`) is JSON, never packaged media: nothing to refuse.
     const refused = isPlaylistPath(asset) ? playlistRefusal(asset, clipSource) : isGeneratorPath(asset) ? null : Assets.has(asset) ? mediaRefusal(clipSource(asset)) : null;
     if (refused) return refused === "notLoaded" ? NOT_LOADED_EVENT : FAILED_EVENT;
-    const p = playlists().play(asset, o, worldKeyOf(world));
+    const p = playlists().play(asset, o, claimAudioWorldKey(world)); // ADR 0660: the World's key, its service asked for (0646)
     if (p && takeTap.sink) takeTap.sink.play(p, asset, o.position ? placedEmitter(p, asset) : null, takePlayOptions(o));
     return p ? takePlaylistHandleOf(p) : INERT_EVENT;
   } catch (e) {

@@ -3,6 +3,7 @@
  * with `version` bumped only when something a drawing layer reads changed. Not public API.
  */
 import { Mat4 } from "../core/math";
+import { wholeOrder } from "../core/wholeOrder";
 import type { World } from "../core/World";
 import { formPartsOf, partsKey } from "./formParts";
 import type { UIRect } from "./layout";
@@ -33,7 +34,7 @@ export class UILaidOut {
         worldMatrix = new Float32Array(16);
         Mat4.copy(worldMatrix, 0, world.worldMatrix(e), e * 16);
       }
-      canvasList.push({ comp: c, mode: c.mode, sortOrder: c.sortOrder, width: canvas.width, height: canvas.height, scale: canvas.scale, pixelSize: c.mode === "world" ? c.pixelSize : 1, worldMatrix, visible: c.isActiveAndEnabled });
+      canvasList.push({ comp: c, mode: c.mode, sortOrder: wholeOrder(c.sortOrder), width: canvas.width, height: canvas.height, scale: canvas.scale, pixelSize: c.mode === "world" ? c.pixelSize : 1, worldMatrix, visible: c.isActiveAndEnabled });
       for (const e of canvas.elements) {
         const b = e.box, p = e.place;
         // ADR 0428: a form element's parts, the same array while they don't change (the drawing layer compares by identity).

@@ -52,7 +52,7 @@ export abstract class RibbonRenderer extends Component {
   receiveShadows = true;
   @field(String, { choices: (s) => s.render.sortingLayers, description: "2D: the sorting layer it draws in." })
   sortingLayer = "Default";
-  @field(Number, { description: "2D: its order within the sorting layer." })
+  @field(Number, { integer: true, description: "2D: its order within the sorting layer (a whole number)." })
   orderInLayer = 0;
 
   override _onDetach(): void {

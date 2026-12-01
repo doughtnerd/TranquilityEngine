@@ -29,7 +29,7 @@ function remoteAs(inner: Transport, remote: string): Transport {
   const wrap = (c: TransportConnection): TransportConnection => {
     let w = wrapped.get(c);
     if (!w) {
-      w = { get id() { return c.id; }, remote, get state() { return c.state; }, send: (ch, d) => c.send(ch, d), close: (r) => c.close(r) };
+      w = { get id() { return c.id; }, remote, get state() { return c.state; }, get bufferedBytes() { return c.bufferedBytes; }, send: (ch, d) => c.send(ch, d), close: (r) => c.close(r) };
       wrapped.set(c, w);
     }
     return w;
@@ -219,6 +219,32 @@ describe("the editor's debug link", () => {
     link.poll();
     expect(link.builds.value).toEqual([]);
     expect(logged).toEqual([["error", 'Debug link: "Old game" closed the link: the other end speaks debug link version 2; this one speaks 1']]);
+  });
+
+  it("still says why a build closed the link after a screen listened for its errors and stopped (the Studio's Mixer)", async () => {
+    const prefs: DebugLinkPreferences = { listen: true, lan: false, port: port++ };
+    const logged: [string, string][] = [];
+    const link = new EditorDebugLink({ transport: () => createTransport("loopback"), autoPoll: false, log: (kind, text) => logged.push([kind, text]) });
+    stops.push(() => link.stop());
+    await link.apply(prefs);
+    const t = createTransport("loopback");
+    stops.push(() => t.close());
+    const c = t.connect(listenAddress(prefs));
+    t.poll();
+    c.send("reliable", encodeEnvelope({ kind: EnvelopeKind.hello, topic: "", id: 0, payload: jsonPayload({ name: "Game", platform: "web", topics: [] }) }));
+    link.poll();
+    const peer = link.builds.value[0]!.peer;
+    // A screen that sends commands hears their refusals while it is open, then stops listening.
+    const heard: string[] = [];
+    const stop = peer.listenErrors((m) => heard.push(m));
+    c.send("reliable", encodeEnvelope({ kind: EnvelopeKind.error, topic: "audio", id: 7, payload: jsonPayload({ message: "no bus Drums" }) }));
+    link.poll();
+    stop();
+    c.send("reliable", encodeEnvelope({ kind: EnvelopeKind.error, topic: "", id: 0, payload: jsonPayload({ message: "the build is shutting down" }) }));
+    c.close("bye");
+    link.poll();
+    expect(heard).toEqual(["no bus Drums"]);
+    expect(logged).toEqual([["error", 'Debug link: "Game" closed the link: the build is shutting down']]);
   });
 });
 

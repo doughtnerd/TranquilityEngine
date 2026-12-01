@@ -232,6 +232,17 @@ class WebRtcConnection implements TransportConnection {
     return this.state === "open" ? MAX_DATAGRAM_PAYLOAD : undefined;
   }
 
+  /**
+   * `myco-r`'s send buffer, the fragments waiting for it to drain below its `bufferedAmountLowThreshold`, and messages
+   * sent while connecting (ADR 0661). Unreliable datagrams are dropped rather than queued, so they never count.
+   */
+  get bufferedBytes(): number {
+    if (this.state === "closed") return 0;
+    let pending = 0;
+    for (const p of this.pending) pending += p.data.byteLength;
+    return pending + this.backlog();
+  }
+
   send(channel: Channel, data: Uint8Array): void {
     if (this.state === "closed") throw new Error(`Can't send on closed connection ${this.id} (${this.remote}).`);
     if (this.state === "connecting") {

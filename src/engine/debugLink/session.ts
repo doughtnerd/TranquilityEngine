@@ -23,6 +23,12 @@
 // messages, plan §7a). An unreliable topic is sampled once per due frame: a second picture of the same frame is worth
 // nothing. The bound keeps one subscription from flooding a socket: at the default 30 Hz it allows 8 x 64 KiB x 30 =
 // about 15.7 MB/s, so a 32 MB profile ring uploads in about 2 s and the 256 MiB take cap in about 17 s.
+//
+// **Reliable topics wait for the socket (ADR 0661).** That bound is a ceiling, not a pace: a link slower than it would
+// pile the rest of an upload into the connection's send buffer until the transport closes it as too slow. So a
+// reliable subscription is not sampled while the connection has more than `LINK_SEND_HIGH_WATER_BYTES` waiting to send
+// (`TransportConnection.bufferedBytes`); it stays due and goes on at the first frame end the buffer has drained by.
+// Unreliable topics aren't held: their transports drop stale datagrams on a backed-up link themselves.
 import type { Transport, TransportConnection, TransportEvent } from "../net/Transport";
 import {
   EnvelopeKind,
@@ -48,6 +54,8 @@ import type { DebugSubscription, DebugTopic } from "./topics";
 export const DEFAULT_TOPIC_RATE = 30;
 /** The most messages one subscription to a `reliable` topic sends in a due frame (see the head of this file). */
 export const RELIABLE_SAMPLES_PER_FRAME = 8;
+/** Reliable topics aren't sampled while more than this waits in the connection's send buffer (ADR 0661): 16 chunks. */
+export const LINK_SEND_HIGH_WATER_BYTES = 1024 * 1024;
 
 export type BuildSessionState = "connecting" | "waiting" | "accepted" | "closed";
 
@@ -150,9 +158,12 @@ export class DebugLinkSession {
     for (const [id, sub] of this.subscriptions) {
       sub.elapsed += Math.max(0, dt);
       if (sub.elapsed + 1e-9 < 1 / sub.rate && sub.elapsed !== Infinity) continue;
+      const reliable = sub.channel === "reliable";
+      if (reliable && this.backedUp()) continue; // still due: it goes once the buffer drains
       sub.elapsed = 0;
-      const calls = sub.channel === "reliable" ? RELIABLE_SAMPLES_PER_FRAME : 1;
+      const calls = reliable ? RELIABLE_SAMPLES_PER_FRAME : 1;
       for (let i = 0; i < calls; i++) {
+        if (i > 0 && this.backedUp()) break;
         try {
           sub.live.sample(this.writer, this.frame);
         } catch (err) {
@@ -171,6 +182,11 @@ export class DebugLinkSession {
     if (this.status === "closed") return;
     if (this.options.connection.state !== "closed") this.options.connection.close(reason);
     this.closed(reason);
+  }
+
+  /** The connection holds more than the high-water mark of sends the network hasn't taken (ADR 0661). */
+  private backedUp(): boolean {
+    return this.options.connection.bufferedBytes > LINK_SEND_HIGH_WATER_BYTES;
   }
 
   private opened(): void {
@@ -293,26 +309,4 @@ export class DebugLinkSession {
   private log(line: string): void {
     this.options.log?.(`[myco] debug link: ${line}`);
   }
-}
-
-/** A transport's remote address without its port ("192.168.1.20:51234" → "192.168.1.20", "[::1]:5" → "::1"). */
-function remoteHost(remote: string): string {
-  const bracket = /^\[([^\]]+)\](?::\d+)?$/.exec(remote);
-  if (bracket) return bracket[1]!;
-  // A server names a peer `address:port` (an IPv6 address unbracketed): the port is the last part.
-  const port = /^(.+):\d+$/.exec(remote);
-  return port && !port[1]!.endsWith(":") ? port[1]! : remote;
-}
-
-/**
- * @internal Whether a connection whose transport names its far end `remote` comes from this machine (ADR 0403: "Connections
- * from the same machine need no code"): a loopback address, an in-process loopback link, or one of `ownAddresses` (the
- * machine's interface addresses). Both listening sides (`host.ts`'s build listener, `client.ts`'s tool listener) decide
- * the accept rule with it.
- */
-export function sameMachineRemote(remote: string, ownAddresses: readonly string[] = []): boolean {
-  if (remote.startsWith("loopback-")) return true;
-  const host = remoteHost(remote).toLowerCase().replace(/^::ffff:(?=\d+\.\d+\.\d+\.\d+$)/, "");
-  if (host === "localhost" || host === "::1" || /^127\.\d+\.\d+\.\d+$/.test(host)) return true;
-  return ownAddresses.some((a) => a.toLowerCase() === host);
 }

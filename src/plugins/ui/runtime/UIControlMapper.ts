@@ -694,6 +694,7 @@ export class UIControlMapper extends Component {
     const off: (UIButton | null)[] = [];
     for (const c of cellsOf(built.rows)) if (!actsOn(c)) off.push(c.button);
     for (const s of built.settings) if (!s.enabled) off.push(s.decrease, s.increase);
+    for (const r of built.rows) if (!r.resettable) off.push(r.reset);
     if (!model.unbind.enabled) off.push(built.unbind);
     for (const b of off) if (b?.focused) this.refocus(built, b);
   }

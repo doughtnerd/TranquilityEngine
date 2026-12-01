@@ -45,7 +45,8 @@ import {
   type EndpointKind,
   type PairRefusalReason,
 } from "./protocol";
-import { DebugLinkSession, sameMachineRemote, type BuildSessionState } from "./session";
+import { sameMachineRemote } from "./remote";
+import { DebugLinkSession, type BuildSessionState } from "./session";
 import { tauriListenerPort } from "./tauriListener";
 import { debugTopics, type DebugTopic } from "./topics";
 
