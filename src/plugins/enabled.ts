@@ -85,3 +85,31 @@ export function setPluginEnabled(manifests: readonly Named[], disabledBefore: re
   const affected = turnOff.filter((n) => n !== name && !disabled.includes(n));
   return { disabled: [...disabled, ...turnOff.filter((n) => !disabled.includes(n))], affected };
 }
+
+/**
+ * The plugins whose runtime halves the dedicated server leaves off (ADR 0647): those whose manifest says `server: false`
+ * (drawing only), and those that need one, directly or through others (`dependencies`; optional ones never count). Name →
+ * the drawing-only plugin behind it (its own name when its manifest says so). The plan of what the server loads and the
+ * server's plugin set both use it, so a plugin is never loaded there and then left off silently.
+ */
+export function serverOffPlugins(manifests: readonly Pick<PluginManifest, "name" | "dependencies" | "server">[]): Map<string, string> {
+  const byName = new Map(manifests.map((m) => [m.name, m]));
+  const out = new Map<string, string>();
+  const done = new Set<string>();
+  const visit = (name: string, chain: ReadonlySet<string>): string | undefined => {
+    if (done.has(name)) return out.get(name);
+    const m = byName.get(name);
+    if (!m || chain.has(name)) return undefined; // missing or a cycle: enabling and ordering report those
+    let cause = m.server === false ? name : undefined;
+    for (const d of depsOf(m)) cause ??= visit(d, new Set([...chain, name]));
+    done.add(name);
+    if (cause !== undefined) out.set(name, cause);
+    return cause;
+  };
+  for (const m of manifests) visit(m.name, new Set());
+  return out;
+}
+
+/** What a host says about a plugin `serverOffPlugins` leaves off only because it needs `cause`. */
+export const serverOffMessage = (plugin: string, cause: string): string =>
+  `${plugin} doesn't run on the dedicated server: it needs ${cause}, which is drawing-only (server: false)`;

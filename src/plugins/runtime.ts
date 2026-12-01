@@ -15,7 +15,7 @@ import { navigationRuntimePlugin } from "./navigation/runtime";
 import { particlesRuntimePlugin } from "./particles/runtime";
 import { physicsRuntimePlugin } from "./physics/runtime";
 import { physicsRapierRuntimePlugin } from "./physics-rapier/runtime";
-import { createPluginSet, throwOnPluginProblem, type PluginSet, type SetPlugin } from "./pluginSet";
+import { createPluginSet, throwOnPluginProblem, type PluginSet, type PluginSetNotice, type SetPlugin } from "./pluginSet";
 import { postProcessingRuntimePlugin } from "./post-processing/runtime";
 import { ragdollRuntimePlugin } from "./ragdoll/runtime";
 import { runtimeActivator, type RuntimePlugin } from "./runtimeContext";
@@ -66,9 +66,11 @@ export const createRuntimePluginSet = (): PluginSet<RuntimePlugin> => createPlug
  * The player's, the dedicated server's and a library game's one apply (ADR 0144): the first-party
  * runtime halves plus `thirdParty`'s (ADR 0139), minus the project's `disabled` ones (and, on the
  * server, `server: false` ones). A plugin that doesn't activate stops the game with its message, as a
- * broken script does (ADR 0139).
+ * broken script does (ADR 0139). Returns the apply's notices, for the host to show or log.
  */
-export function activateGamePlugins(thirdParty: readonly RuntimePlugin[], options: { readonly disabled?: Iterable<string>; readonly server?: boolean } = {}): void {
+export function activateGamePlugins(thirdParty: readonly RuntimePlugin[], options: { readonly disabled?: Iterable<string>; readonly server?: boolean } = {}): readonly PluginSetNotice[] {
   const plugins = [...firstPartyRuntimePlugins(), ...thirdParty.map((p) => ({ manifest: p.manifest, runtime: p }))];
-  throwOnPluginProblem(createRuntimePluginSet().apply({ plugins, disabled: options.disabled, host: { server: options.server } }));
+  const result = createRuntimePluginSet().apply({ plugins, disabled: options.disabled, host: { server: options.server } });
+  throwOnPluginProblem(result);
+  return result.notices;
 }

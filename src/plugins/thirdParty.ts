@@ -10,7 +10,7 @@ import { parsePluginAudio } from "../engine/audio/effects/pluginEffects";
 import type { PluginAudio } from "../engine/audio/effects/types";
 import { parseAnimationNodes, type AnimationNodeModuleDecl } from "../engine/animation/pluginNodes";
 import { FIRST_PARTY_MANIFESTS } from "./catalogue";
-import { resolveEnabledPlugins } from "./enabled";
+import { resolveEnabledPlugins, serverOffMessage, serverOffPlugins } from "./enabled";
 import type { PluginManifest } from "./manifest";
 import { parseRange, parseVersion, satisfies } from "./semver";
 import type { RuntimePlugin, RuntimePluginContext } from "./runtimeContext";
@@ -436,19 +436,17 @@ function checkPlugins(found: readonly FoundPlugin[], builtIn: readonly PluginMan
 export interface HalfOptions {
   /** Load editor halves too (the editor); off for game builds and the server. */
   readonly editor: boolean;
-  /** The dedicated server: plugins whose manifest says `server: false` are left out. */
+  /** The dedicated server: plugins whose manifest says `server: false`, and plugins that need one, are left out (ADR 0647). */
   readonly server?: boolean;
 }
-
-const included = (p: FoundPlugin, enabled: ReadonlySet<string>, options: HalfOptions) => enabled.has(p.manifest.name) && !(options.server && p.manifest.server === false);
 
 /**
  * The project code a host loads (ADR 0139): every file under `scripts/`, plus the files of enabled
  * project plugins (without their `editor/` folder unless `options.editor`). Files of plugins that are
  * off, refused or skipped by the server are left out, so they never run.
  */
-function selectPluginCode(code: ReadonlyMap<string, string>, plugins: readonly FoundPlugin[], enabled: ReadonlySet<string>, options: HalfOptions): Map<string, string> {
-  const folders = new Set(plugins.filter((p) => p.source.kind === "project" && included(p, enabled, options)).map((p) => (p.source as { folder: string }).folder));
+function selectPluginCode(code: ReadonlyMap<string, string>, loaded: readonly FoundPlugin[], options: HalfOptions): Map<string, string> {
+  const folders = new Set(loaded.flatMap((p) => (p.source.kind === "project" ? [p.source.folder] : [])));
   const out = new Map<string, string>();
   for (const [path, text] of code) {
     const folder = pluginFolderOf(path);
@@ -458,11 +456,11 @@ function selectPluginCode(code: ReadonlyMap<string, string>, plugins: readonly F
   return out;
 }
 
-/** The npm plugin entries a host bundles (ADR 0139): the runtime entries of enabled npm plugins, and their editor entries with `options.editor`. */
-function npmPluginEntries(plugins: readonly FoundPlugin[], enabled: ReadonlySet<string>, options: HalfOptions): string[] {
+/** The npm plugin entries a host bundles (ADR 0139): the runtime entries of the loaded npm plugins, and their editor entries with `options.editor`. */
+function npmPluginEntries(loaded: readonly FoundPlugin[], options: HalfOptions): string[] {
   const out: string[] = [];
-  for (const p of plugins) {
-    if (p.source.kind !== "npm" || !included(p, enabled, options)) continue;
+  for (const p of loaded) {
+    if (p.source.kind !== "npm") continue;
     if (p.runtime) out.push(p.runtime);
     if (options.editor && p.editor) out.push(p.editor);
   }
@@ -514,6 +512,8 @@ export interface PluginCodePlan {
   readonly npmEntries: string[];
   /** Why plugins were refused (bad manifests, a discovery that failed, SDK or dependency mismatches). */
   readonly problems: PluginProblem[];
+  /** Plugins that are fine but this host leaves out anyway: on the server, those that need a drawing-only one (ADR 0647). */
+  readonly notices: PluginProblem[];
 }
 
 /**
@@ -542,15 +542,23 @@ export async function planPluginCode(
   }
   const checked = checkPlugins(found.plugins, FIRST_PARTY_MANIFESTS);
   const enabled = resolveEnabledPlugins([...FIRST_PARTY_MANIFESTS, ...checked.plugins.map((p) => p.manifest)], input.disabled);
-  const loaded = checked.plugins.filter((p) => included(p, enabled, options));
+  // ADR 0647: on the server a plugin that needs a drawing-only one is left out with it, and said so.
+  const serverOff = options.server ? serverOffPlugins([...FIRST_PARTY_MANIFESTS, ...checked.plugins.map((p) => p.manifest)]) : new Map<string, string>();
+  const loaded = checked.plugins.filter((p) => enabled.has(p.manifest.name) && !serverOff.has(p.manifest.name));
+  const notices: PluginProblem[] = [];
+  for (const p of checked.plugins) {
+    const cause = serverOff.get(p.manifest.name);
+    if (enabled.has(p.manifest.name) && cause !== undefined && cause !== p.manifest.name) notices.push({ plugin: p.manifest.name, where: p.where, message: serverOffMessage(p.manifest.name, cause) });
+  }
   return {
     found: found.plugins,
     plugins: checked.plugins,
     loaded,
     runtime: loaded.filter((p) => p.runtime !== undefined),
     enabled,
-    code: selectPluginCode(input.code, checked.plugins, enabled, options),
-    npmEntries: npmPluginEntries(checked.plugins, enabled, options),
+    code: selectPluginCode(input.code, loaded, options),
+    npmEntries: npmPluginEntries(loaded, options),
     problems: [...found.problems, ...checked.problems],
+    notices,
   };
 }
