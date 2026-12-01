@@ -41,7 +41,7 @@ export function packagesScreen(): PackagesScreen | null {
     project,
     audio: doc.value.value,
     source: projectPlanSource(project),
-    deps: audioDependencies(json),
+    deps: audioDependencies(json, (p) => project.assets.has(p)),
     readOnly: doc.readOnly,
     commit: (result, label) => applyEdit(result, label, (next) => doc.edit(next, { label }), doc.value.peek()),
   };

@@ -4,7 +4,7 @@
 import { describe, expect, it } from "vitest";
 import { refusalOf } from "../../../../editor/sdk";
 import type { RagdollBone } from "../../runtime/Ragdoll";
-import { RAGDOLL_LIMITS, addBone, boneProblem, bonesWithoutBody, describeShape, editBone, removeBone, resizedFor, setShape, sizeFields, tableProblems, volumeOf, type Bones } from "./ragdollLogic";
+import { RAGDOLL_LIMITS, addBone, boneProblem, bonesWithoutBody, describeShape, editBone, pelvisAfterGenerate, removeBone, resizedFor, setShape, sizeFields, tableProblems, volumeOf, type Bones } from "./ragdollLogic";
 
 const body = (bone: string, over: Partial<RagdollBone> = {}): RagdollBone => ({
   bone, shape: "capsule", size: { x: 0.05, y: 0.4, z: 0.05 }, center: { x: 0, y: 0.2, z: 0 }, axis: "y", mass: 3, swing: { y: 40, z: 30 }, twist: { min: -20, max: 25 },
@@ -172,5 +172,15 @@ describe("tableProblems", () => {
 
   it("holds the limits the table's rules are written from", () => {
     expect(RAGDOLL_LIMITS).toMatchObject({ swingMax: 180, twistMin: -180, twistMax: 180 });
+  });
+});
+
+describe("pelvisAfterGenerate", () => {
+  it("takes the generator's pelvis, keeps a user pelvis the skeleton still has, and clears one it lost", () => {
+    expect(pelvisAfterGenerate("spine", "pelvis", SKELETON)).toBe("pelvis");
+    expect(pelvisAfterGenerate("spine", "", SKELETON)).toBe("spine");
+    // Regenerate after a skeleton change: the old pelvis names no bone of the new skeleton, so it is cleared.
+    expect(pelvisAfterGenerate("Hips_old", "", SKELETON)).toBe("");
+    expect(pelvisAfterGenerate("", "", SKELETON)).toBe("");
   });
 });

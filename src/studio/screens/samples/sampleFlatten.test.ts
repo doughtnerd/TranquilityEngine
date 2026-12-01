@@ -123,5 +123,9 @@ describe("flatten", () => {
     expect(renderPathOf(["a/x.flat1.wav"], "a/x.wav", { source: "a/x.flat1.wav" })).toBe("a/x.flat1.wav");
     expect(renderPathOf([], "a/x.wav", { source: "x.flat1.wav" })).toBe("a/x.flat1.wav");
     expect(renderPathOf([], "a/x.wav", {})).toBeNull();
+    // The runtime's rule (engine `flatRenderPath`): a project path the project lacks stays that path (it was once read as
+    // a name beside the source, "a/r/x.flat1.wav"); a bare name the project has at its root is that file.
+    expect(renderPathOf([], "a/x.wav", { source: "r/x.flat1.wav" })).toBe("r/x.flat1.wav");
+    expect(renderPathOf(["x.flat1.wav"], "a/x.wav", { source: "x.flat1.wav" })).toBe("x.flat1.wav");
   });
 });

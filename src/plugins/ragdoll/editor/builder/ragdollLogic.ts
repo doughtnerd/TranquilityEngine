@@ -127,6 +127,16 @@ export function addBone(bones: Bones, name: string, skeletonBones: readonly stri
   return accept([...bones, body].sort((a, b) => order(a) - order(b)));
 }
 
+/**
+ * The Ragdoll's `pelvis` after Generate: the bone the generator found; when it finds none, the current value while it
+ * still names a bone of `skeletonBones` (a pelvis the user chose), else "" (the first root body), so a pelvis left from an
+ * earlier skeleton doesn't survive a skeleton change.
+ */
+export function pelvisAfterGenerate(current: string, found: string, skeletonBones: readonly string[]): string {
+  if (found) return found;
+  return current && skeletonBones.includes(current) ? current : "";
+}
+
 /** The skeleton's bones that have no body yet. */
 export const bonesWithoutBody = (bones: Bones, skeletonBones: readonly string[]): string[] => skeletonBones.filter((b) => b && indexOf(bones, b) < 0);
 

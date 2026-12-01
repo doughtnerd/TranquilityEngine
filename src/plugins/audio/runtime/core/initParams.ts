@@ -29,14 +29,21 @@ export interface MusicInitParams {
 }
 
 /**
+ * Zone convolver slots for the `zones` settings: `maxActive + standby` (OD2: 3 on high and default, the standby slot letting
+ * a released zone ring out; 1 on low), 0 when `maxActive` is 0 (zones are inert and no slot is laid out). The core's
+ * INIT `maxZoneSlots`, and what the editor's zone cost line counts (`editor/zoneBudget.ts`).
+ */
+export function zoneSlots(zones: Pick<AudioSettings["zones"], "maxActive" | "standby">): number {
+  return zones.maxActive <= 0 ? 0 : zones.maxActive + zones.standby;
+}
+
+/**
  * @internal The spatial counts: `audio.bed.maxBeds` beds, `audio.ambisonic.maxClips` wide rings (each with a private
- * decoder), and `maxActive + standby` zone slots of `maxIrSeconds` (OD2: 3 on high and default, the standby slot letting a
- * released zone ring out; 1 on low). `maxActive` 0 makes zones inert: no slot is laid out.
+ * decoder), and `zoneSlots` zone slots of `maxIrSeconds` (none, and no IR length, when `maxActive` is 0).
  */
 export function spatialInitParams(settings: AudioSettings): SpatialInitParams {
-  const z = settings.zones;
-  const zones = z.maxActive > 0 ? { maxZoneSlots: z.maxActive + z.standby, zoneMaxSeconds: z.maxIrSeconds } : { maxZoneSlots: 0, zoneMaxSeconds: 0 };
-  return { maxBeds: settings.bed.maxBeds, ...zones, maxWide: settings.ambisonic.maxClips };
+  const maxZoneSlots = zoneSlots(settings.zones);
+  return { maxBeds: settings.bed.maxBeds, maxZoneSlots, zoneMaxSeconds: maxZoneSlots > 0 ? settings.zones.maxIrSeconds : 0, maxWide: settings.ambisonic.maxClips };
 }
 
 /** @internal The music count: `audio.music.rings`. */

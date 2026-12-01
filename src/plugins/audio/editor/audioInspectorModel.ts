@@ -11,7 +11,8 @@ import { componentNotes, assetRefTarget } from "../../../editor/sdk";
 import { compileHit, type HitCost } from "../../../engine/audio/occlusionMaterials";
 import type { AudioSettings } from "../../../engine/audio/settings";
 import type { GameObject } from "../../../engine";
-import { zoneMemory, zoneSlots, zoneWarnings } from "./zoneBudget";
+import { zoneMemory, zoneWarnings } from "./zoneBudget";
+import { zoneSlots } from "../runtime/core/initParams";
 
 /** The 3D `Collider` base class the Physics plugin registered, or null while it is off. The audio plugin doesn't depend on Physics, so it finds the class through the registry (every 3D collider's parent). */
 export function colliderClass(): ComponentClass<Collider> | null {
