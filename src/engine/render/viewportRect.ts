@@ -13,7 +13,8 @@ export interface ViewportRect {
   height: number;
 }
 
-const unit = (n: number) => Math.min(1, Math.max(0, n));
+/** `n` clamped to 0–1; NaN (a script's 0 / 0) reads as 0, so the rectangle stays finite. */
+const unit = (n: number) => (n > 0 ? Math.min(1, n) : 0);
 
 /** The rectangle a camera with these `viewportPosition` and `viewportSize` fields covers, clamped into the canvas. */
 export function viewportRect(position: Vec2Like, size: Vec2Like): ViewportRect {

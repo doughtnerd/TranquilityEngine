@@ -6,6 +6,7 @@
 import type { World } from "../core/World";
 import { normalizeAssetPath } from "../scene/assetPath";
 import type { WarmContent, WarmEffect, WarmMesh } from "../scene/warmUp";
+import { warmMeshKey } from "../scene/warmRecording";
 import { MeshRenderer, ParticleSystem } from "./components";
 
 /** @internal The warm content of what `world` shows now (meshes deduplicated by what they draw). */
@@ -15,7 +16,7 @@ export function liveWarmContent(world: World): WarmContent {
     if (!r.isActiveAndEnabled) continue;
     const slots = r.materials.some(Boolean) ? [...r.materials] : null;
     const m: WarmMesh = { mesh: r.mesh, material: r.material, ...(slots ? { materials: slots } : {}), castShadows: r.castShadows, receiveShadows: r.receiveShadows, blended: false };
-    meshes.set(`${m.mesh}|${m.material}|${slots?.join(",") ?? ""}|${m.castShadows}|${m.receiveShadows}`, m);
+    meshes.set(warmMeshKey(m), m);
   }
   const effects = new Map<unknown, WarmEffect>();
   for (const p of world._componentsOfType(ParticleSystem)) {

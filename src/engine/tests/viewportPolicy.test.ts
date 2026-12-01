@@ -166,11 +166,19 @@ describe("the camera preview inset (ADR 0240)", () => {
     expect([cut.x, cut.top, cut.aspect]).toEqual([0.9, 0.8, 160 / 90]);
     expect(cut.width).toBeCloseTo(0.1);
     expect(cut.height).toBeCloseTo(0.2);
+    // Hanging off the left and top edges: cut there too, not shifted onto the canvas at full size.
+    const lead = previewInset(CANVAS, { left: 60, top: 30, width: 200, height: 100 })!;
+    expect([lead.x, lead.top, lead.aspect]).toEqual([0, 0, 2]);
+    expect(lead.width).toBeCloseTo(0.2);
+    expect(lead.height).toBeCloseTo(0.2);
   });
 
   it("is nothing for a frame under 2 px, a canvas not laid out, or a frame off the canvas", () => {
     expect(previewInset(CANVAS, { left: 200, top: 100, width: 1, height: 50 })).toBeNull();
     expect(previewInset({ left: 0, top: 0, width: 0, height: 0 }, { left: 0, top: 0, width: 100, height: 50 })).toBeNull();
     expect(previewInset(CANVAS, { left: 1000, top: 100, width: 100, height: 50 })).toBeNull();
+    // Wholly left of or above the canvas.
+    expect(previewInset(CANVAS, { left: -200, top: 100, width: 100, height: 50 })).toBeNull();
+    expect(previewInset(CANVAS, { left: 200, top: -100, width: 100, height: 50 })).toBeNull();
   });
 });

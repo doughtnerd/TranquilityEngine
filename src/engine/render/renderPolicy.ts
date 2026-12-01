@@ -94,17 +94,18 @@ export interface ClientRect {
 }
 
 /**
- * @internal Where the inset element `frame` lies on `canvas` (both client rects), as a `PreviewInset`, or
- * null when there's nothing to draw: the frame is under 2 px a side, the canvas isn't laid out, or the
+ * @internal Where the inset element `frame` lies on `canvas` (both client rects), as a `PreviewInset` (the part of
+ * the frame on the canvas: overhang on any side is cut), or null when there's nothing to draw: the frame is under 2 px a side, the canvas isn't laid out, or the
  * frame lies (almost) wholly off the canvas.
  */
 export function previewInset(canvas: ClientRect, frame: ClientRect): PreviewInset | null {
   const cw = canvas.width, ch = canvas.height;
   if (frame.width < 2 || frame.height < 2 || cw <= 0 || ch <= 0) return null;
   const clamp = (n: number) => Math.min(1, Math.max(0, n));
+  // The part of the frame on the canvas: each edge clamped, so overhang on any side is cut.
   const x = clamp((frame.left - canvas.left) / cw), top = clamp((frame.top - canvas.top) / ch);
-  const width = Math.min(clamp(frame.width / cw), 1 - x), height = Math.min(clamp(frame.height / ch), 1 - top);
-  if (width <= 0.001 || height <= 0.001) return null;
+  const width = clamp((frame.left + frame.width - canvas.left) / cw) - x, height = clamp((frame.top + frame.height - canvas.top) / ch) - top;
+  if (!(width > 0.001) || !(height > 0.001)) return null;
   return { x, top, width, height, aspect: frame.width / frame.height };
 }
 
