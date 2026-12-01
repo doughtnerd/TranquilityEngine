@@ -12,7 +12,7 @@ import { cleanPreferences } from "../../editor/debugLink/debugLinkLogic";
 import { studioDebugLinkPreferences, studioLink } from "./studioLink";
 import { changeTakesFolder, goLiveOnConnect } from "../shell/liveConnect";
 import { chooseTakesFolder, resetTakesFolder, takesFolder, takesFolderIsDefault } from "../takesFolder";
-import { projectFileSystem } from "../../editor/projectFs";
+import { askForTakesFolder } from "../start/TakesFolderLine";
 import { KitDialog } from "../../editor/widgets/KitDialog";
 import { Chip } from "../../editor/widgets/Chip";
 import { Checkbox } from "../components/Checkbox";
@@ -49,10 +49,8 @@ export function StudioConnectDialog() {
 function RecordingsFolderField() {
   const folder = takesFolder.value;
   if (folder === null) return null;
-  const change = () =>
-    void projectFileSystem()
-      .then((fs): Promise<unknown> | null => (fs ? (isTakesFolder(currentProject.peek()) ? changeTakesFolder(fs) : chooseTakesFolder(fs)) : null))
-      .catch((err) => console.warn("[studio] couldn't choose the takes folder:", err));
+  // A takes folder workspace reopens on the new folder; otherwise the choice is only stored.
+  const change = () => askForTakesFolder(isTakesFolder(currentProject.peek()) ? changeTakesFolder : chooseTakesFolder);
   return (
     <>
       <label class="debug-link-field">

@@ -14,13 +14,20 @@ export interface TakesFolderLineProps {
   readonly label?: string;
 }
 
+/**
+ * Change… for the takes folder: the folder dialog over the project file system, then `choose` with it (default
+ * `chooseTakesFolder`). This line's and the Connect dialog's Recordings field's.
+ */
+export function askForTakesFolder(choose: (fs: FileSystem) => Promise<unknown> = chooseTakesFolder): void {
+  void projectFileSystem()
+    .then((fs) => (fs ? choose(fs) : null))
+    .catch((err) => console.warn("[studio] couldn't choose the takes folder:", err));
+}
+
 export function TakesFolderLine(props: TakesFolderLineProps = {}) {
   const folder = takesFolder.value;
   if (folder === null) return null;
-  const change = () =>
-    void projectFileSystem()
-      .then((fs) => (fs ? (props.onChange ?? chooseTakesFolder)(fs) : null))
-      .catch((err) => console.warn("[biosonic] couldn't choose the takes folder:", err));
+  const change = () => askForTakesFolder(props.onChange);
   return (
     <p class="bs-folder">
       <span class="bs-folder-label">{props.label ?? "Takes save to"}</span>

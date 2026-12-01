@@ -25,6 +25,8 @@ export interface NodeDrag {
   y: number;
   target: HierarchyDrop | null;
   problem: string | null;
+  /** The document the drag is in (a detached Hierarchy window's, ADR 0174): the ghost label draws there, at `x`, `y`. */
+  doc: Document;
 }
 
 export const nodeDrag = signal<NodeDrag | null>(null);
@@ -79,7 +81,7 @@ export function startNodeDrag(e: PointerEvent, key: string): void {
       const problem =
         whyNotEdit({ kind: "scene", scene }) ?? // no scene, play mode (ADR 0247)
         (!scene ? "open a scene first" : nodeDropProblem(scene.doc, key, drop, keys));
-      nodeDrag.value = { key, keys, x: m.clientX, y: m.clientY, target: problem ? null : drop, problem };
+      nodeDrag.value = { key, keys, x: m.clientX, y: m.clientY, target: problem ? null : drop, problem, doc };
     },
     end: (how) => {
       const state = nodeDrag.value;
@@ -98,7 +100,7 @@ export function startNodeDrag(e: PointerEvent, key: string): void {
 }
 
 /** Text for the ghost label while dragging a node. */
-export function nodeDropDescription(drag: NodeDrag, doc: SceneDocument | null): string {
+export function nodeDropDescription(drag: Omit<NodeDrag, "doc">, doc: SceneDocument | null): string {
   const label = (id: string | null) => dropRowName(doc, id);
   const name = drag.keys.length > 1 ? `${drag.keys.length} nodes` : label(drag.key);
   if (drag.problem || !drag.target) return `${name}: ${drag.problem ?? "can't drop here"}`;

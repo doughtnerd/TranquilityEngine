@@ -39,6 +39,8 @@ export interface AssetDrag {
   target: AssetDropTarget | null;
   /** Why the current spot doesn't accept the asset (null when it does). */
   problem: string | null;
+  /** The document the drag is in (a detached panel window's, ADR 0174): the ghost label draws there, at `x`, `y`. */
+  doc: Document;
 }
 
 export const assetDrag = signal<AssetDrag | null>(null);
@@ -150,13 +152,13 @@ export function startAssetDrag(e: PointerEvent, paths: readonly string[]): void 
       const plugin = dropTarget(paths, m.clientX, m.clientY, doc);
       setOver(plugin?.spec ?? null);
       if (plugin) {
-        assetDrag.value = { paths, x: m.clientX, y: m.clientY, target: plugin.target, problem: plugin.target ? null : plugin.problem };
+        assetDrag.value = { paths, x: m.clientX, y: m.clientY, target: plugin.target, problem: plugin.target ? null : plugin.problem, doc };
         return;
       }
       const found = targetAt(m.clientX, m.clientY, doc);
       const target = (found?.kind === "hierarchy" ? nodeDropTarget(paths, found.drop, { x: m.clientX, y: m.clientY }) : null) ?? found;
       const problem = target ? problemFor(paths, target) : (problemFor(paths, { kind: "viewport", x: 0, y: 0 }) ?? "drop it in the viewport, the hierarchy or a folder");
-      assetDrag.value = { paths, x: m.clientX, y: m.clientY, target: problem ? null : target, problem };
+      assetDrag.value = { paths, x: m.clientX, y: m.clientY, target: problem ? null : target, problem, doc };
     },
     end: (how) => {
       const state = assetDrag.value;
@@ -184,7 +186,7 @@ export function startAssetDrag(e: PointerEvent, paths: readonly string[]): void 
 }
 
 /** Text for the ghost label: what releasing here will do. */
-export function dropDescription(drag: AssetDrag, doc: SceneDocument | null): string {
+export function dropDescription(drag: Pick<AssetDrag, "paths" | "target" | "problem">, doc: SceneDocument | null): string {
   const name = drag.paths.length === 1 ? fileName(entryPath(drag.paths[0])) : `${drag.paths.length} items`;
   if (drag.problem || !drag.target) return `${name}: ${drag.problem ?? "can't drop here"}`;
   const t = drag.target;

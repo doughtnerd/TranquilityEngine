@@ -1,6 +1,7 @@
 // The debug link's preferences (ADR 0376), in Settings > General: whether the editor listens for builds, whether builds
 // on other machines may connect (the LAN toggle, off by default; the editor asks before accepting each), the port, and
-// for networks beyond this one, a rendezvous URL and ICE servers (ADR 0403). `DebugLinkFields` is the view;
+// for networks beyond this one, a rendezvous URL and ICE servers (ADR 0403). The rendezvous and ICE servers stay
+// editable with listening off: connecting to a build (by its code) and offering a room use them too. `DebugLinkFields` is the view;
 // `DebugLinkSettings` connects it to the stored preferences and the link's state.
 import { useState } from "preact/hooks";
 import { MAX_EDITOR_DEBUG_PORT, MIN_EDITOR_DEBUG_PORT, cleanIceServers, cleanPort, cleanPreferences, cleanRendezvous, connectAddress, type DebugLinkPreferences } from "./debugLinkLogic";
@@ -67,7 +68,6 @@ export function DebugLinkFields({ value, listen, onChange }: DebugLinkFieldsProp
           id="debug-link-rendezvous"
           type="text"
           placeholder="ws://"
-          disabled={!value.listen}
           value={rendezvousText}
           onInput={(e) => setRendezvousText((e.currentTarget as HTMLInputElement).value)}
           onChange={commitRendezvous}
@@ -81,7 +81,6 @@ export function DebugLinkFields({ value, listen, onChange }: DebugLinkFieldsProp
           id="debug-link-ice"
           rows={3}
           placeholder={"stun:stun.example.org:3478"}
-          disabled={!value.listen}
           value={iceText}
           onInput={(e) => setIceText((e.currentTarget as HTMLTextAreaElement).value)}
           onChange={commitIce}

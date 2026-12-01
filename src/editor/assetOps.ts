@@ -76,6 +76,16 @@ function whyNotScriptMove(project: EditorProject, moves: readonly (readonly [str
 }
 
 /**
+ * Why moves can't go ahead because two of them are bound for one path (`a/x.ogg` and `b/x.ogg` dropped into one
+ * folder: the second rename would replace the first file on disk), or null. The rule `moveAssets` and the Studio's
+ * moves (`moveStudioAssets`) share.
+ */
+export function whyMovesClash(moves: readonly (readonly [string, string])[]): string | null {
+  const clash = moves.find(([, to], i) => moves.findIndex(([, other]) => other === to) !== i);
+  return clash ? `two items would be ${clash[1]}` : null;
+}
+
+/**
  * Rename or move files and folders: each pair is a project path and its new path (a folder moves
  * with everything in it). Checks them all first, then moves them on disk and updates references.
  * Resolves, once saved edit histories have moved with their files, to true if they moved.
@@ -88,6 +98,8 @@ export async function moveAssets(moves: readonly (readonly [string, string])[], 
     status.value = { kind: "info", text };
     return false;
   };
+  const clash = whyMovesClash(moves);
+  if (clash) return fail(`Can't move: ${clash}.`);
   for (const [from, to] of moves) {
     const reason = whyNotMovableEntry(project, project.folders.includes(from) ? folderEntry(from) : from);
     if (reason) return fail(`Can't move ${fileName(from)}: ${reason}.`);

@@ -121,3 +121,19 @@ describe("the asset drag over a registered target", () => {
     release(10, 0);
   });
 });
+
+describe("an asset drag in a detached panel window (ADR 0174)", () => {
+  it("is in that window's document, where the ghost label draws, not the main window's", () => {
+    const child = Object.assign(new EventTarget(), { getSelection: () => null }) as EventTarget & { document: unknown; getSelection: () => null };
+    const childDoc = { nodeType: 9, defaultView: child, elementFromPoint: () => null };
+    child.document = childDoc;
+    const down = pointer("pointerdown", 0, 0);
+    Object.defineProperty(down, "view", { value: child });
+    startAssetDrag(down as unknown as PointerEvent, ["music/a.mp3"]);
+    child.dispatchEvent(pointer("pointermove", 30, 20));
+    expect(assetDrag.value).toMatchObject({ x: 30, y: 20 });
+    expect(assetDrag.value?.doc).toBe(childDoc);
+    child.dispatchEvent(pointer("pointerup", 30, 20));
+    expect(assetDrag.value).toBeNull();
+  });
+});
