@@ -92,7 +92,10 @@ export class ProfilerStore {
       await this.attach(source, { kind: "open", origin: "file", path, title: captureTitle(path), replayOf: source.summary.meta.replayOf ?? null, take: source.summary.meta.take != null });
       return run === this.run;
     } catch (e) {
-      if (run === this.run) this.state.value = { kind: "failed", path, message: messageOf(e) };
+      if (run === this.run) {
+        this.drop(); // a source that opened but couldn't be read is closed, so nothing stays open behind "failed"
+        this.state.value = { kind: "failed", path, message: messageOf(e) };
+      }
       return false;
     }
   }

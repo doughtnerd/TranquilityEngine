@@ -173,4 +173,18 @@ describe("a scene's own occlusion curves (ADR 0362 item 6)", () => {
     expect(bad.scene.settings).toBeUndefined();
     expect(bad.problems).toEqual([expect.stringContaining("settings.occlusion.curves.volume")]);
   });
+
+  it("an empty set of its own (the materials alone) is kept, written as version 2 only then (ADR 0654)", () => {
+    const scene = { ...parseAudioTestScene(full).scene, settings: { occlusion: { curves: {} } } };
+    const json = audioTestSceneToJson(scene);
+    expect(json.format).toBe("myco.audioscene@2");
+    expect(json.settings).toEqual({ occlusion: { curves: {} } });
+    const back = parseAudioTestScene(JSON.parse(JSON.stringify(json)));
+    expect(back.problems).toEqual([]);
+    expect(back.scene.settings).toEqual({ occlusion: { curves: {} } });
+    // Every other scene stays version 1, so older builds still open it.
+    expect(audioTestSceneToJson(parseAudioTestScene(full).scene).format).toBe(AUDIO_SCENE_FORMAT);
+    // A later version than this build reads is refused with an update message.
+    expect(parseAudioTestScene({ ...full, format: "myco.audioscene@3" }).problems).toEqual([expect.stringContaining("update Myco")]);
+  });
 });

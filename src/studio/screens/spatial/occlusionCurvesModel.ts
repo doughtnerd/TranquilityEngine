@@ -43,9 +43,10 @@ const isFlatAt = (curve: Curve, base: number) => curve.every((k) => Math.abs(k[1
 
 /**
  * What Apply writes: each lane's keys, except bypassed lanes and lanes flat at their plain value (0 dB, no low-pass),
- * which leave that property to the materials; null when neither lane says anything.
+ * which leave that property to the materials. Empty (`{}`) when neither lane says anything: the project then keeps no
+ * curves, and a scene with its own keeps that empty set, so it hears the materials alone (ADR 0654).
  */
-export function occlusionFromResult(result: CurveEditorResult): OcclusionCurves | null {
+export function occlusionFromResult(result: CurveEditorResult): OcclusionCurves {
   const out: OcclusionCurves = {};
   for (const lane of result.lanes) {
     const id = lane.id as keyof OcclusionCurves;
@@ -54,8 +55,11 @@ export function occlusionFromResult(result: CurveEditorResult): OcclusionCurves 
     if (isFlatAt(curve, LANES[id].base)) continue;
     out[id] = curve.map((k) => [...k]) as unknown as Curve;
   }
-  return out.volume || out.lowpass ? out : null;
+  return out;
 }
+
+/** Whether `curves` say anything (a set with a volume or a low-pass curve). */
+export const hasOcclusionCurves = (curves: OcclusionCurves | undefined): curves is OcclusionCurves => !!(curves?.volume?.length || curves?.lowpass?.length);
 
 const dbText = (db: number) => formatDb(db, { trim: true });
 
@@ -64,7 +68,7 @@ const dbText = (db: number) => formatDb(db, { trim: true });
  * without a curve: the default material's); without, one obstacle of the default material (ADR 0347).
  */
 export function fullyBlockedText(curves: OcclusionCurves | undefined, def: OccluderMaterial | undefined): string {
-  if (!curves || (!curves.volume && !curves.lowpass)) return def ? materialText(def) : "—";
+  if (!hasOcclusionCurves(curves)) return def ? materialText(def) : "—";
   const db = occlusionVolumeDb(curves, 1);
   const hz = occlusionCutoffHz(curves, 1);
   const volume = db === db ? dbText(db) : def ? dbText(def.transmissionDb) : "—";
@@ -72,18 +76,22 @@ export function fullyBlockedText(curves: OcclusionCurves | undefined, def: Occlu
   return lp ? `${volume} · ${lp}` : volume;
 }
 
-/** The curves a playing scene hears: its own when it has them, else the project's (undefined: the materials alone). */
+/**
+ * The curves a playing scene hears: its own when it keeps them (an empty set included, ADR 0654), else the project's
+ * (undefined or empty: the materials alone).
+ */
 export function effectiveOcclusionCurves(project: AudioProject | null, scene: AudioTestScene | null): OcclusionCurves | undefined {
   return scene?.settings?.occlusion?.curves ?? project?.settings.occlusion.curves;
 }
 
-/** `p` with the project's occlusion curves (null: none). */
+/** `p` with the project's occlusion curves (null or an empty set: none, the materials alone). */
 export function setProjectOcclusionCurves(p: AudioProject, curves: OcclusionCurves | null): EditResult<AudioProject> {
   const { curves: _drop, ...occ } = p.settings.occlusion;
-  return { next: { ...p, settings: { ...p.settings, occlusion: curves ? { ...occ, curves: structuredClone(curves) } : occ } } };
+  const keep = curves ?? undefined;
+  return { next: { ...p, settings: { ...p.settings, occlusion: hasOcclusionCurves(keep) ? { ...occ, curves: structuredClone(keep) } : occ } } };
 }
 
-/** `s` with its own occlusion curves (null: none, so it hears the project's). */
+/** `s` with its own occlusion curves (null: none, so it hears the project's; an empty set: the materials alone, ADR 0654). */
 export function setSceneOcclusionCurves(s: AudioTestScene, curves: OcclusionCurves | null): EditResult<AudioTestScene> {
   const { settings: _drop, ...rest } = s;
   return { next: curves ? { ...rest, settings: { ...s.settings, occlusion: { ...s.settings?.occlusion, curves: structuredClone(curves) } } } : rest };

@@ -85,6 +85,26 @@ describe("the Profiler store", () => {
     live.close();
   });
 
+  it("a capture that opens but can't be read fails, closes its source and leaves nothing open", async () => {
+    let opened: CaptureSource | null = null;
+    const close = vi.fn();
+    const s = new ProfilerStore({
+      open: async (bytes) => {
+        const real = await CaptureSource.openFile(bytes, { worker: inProcessWorker() });
+        opened = real;
+        // The Worker refuses the events read (a damaged event block).
+        return Object.assign(Object.create(real) as CaptureSource, { events: async () => Promise.reject(new Error("bad event block")), close: () => (close(), real.close()) });
+      },
+      readFile: async () => fixtureCapture().slice().buffer,
+    });
+    expect(await s.openPath("recordings/run.sporesample")).toBe(false);
+    expect(s.state.value).toMatchObject({ kind: "failed", message: "bad event block" });
+    expect(opened).not.toBeNull();
+    expect(close).toHaveBeenCalledTimes(1);
+    expect(s.source).toBeNull();
+    expect(s.key("stepForward")).toBe(false);
+  });
+
   it("says which take a replay capture came from (META replayOf)", async () => {
     const take = { path: "recordings/canyon_run_01.sporesample", audioHash: "5f3a90c1" };
     const s = store({ "recordings/replay.sporesample": fixtureCapture(undefined, take) });
@@ -208,6 +228,14 @@ describe("the timeline's geometry", () => {
     const line = { times: [0.2, 1.2, 2], values: [0, 10, 5] };
     expect(linePath(line, 2, 0, 10, 2)).toBe("M250 100 L750 0 L750 50");
     expect(stepPath({ times: [0, 1], values: [0, 1] }, 2, 0, 1)).toBe("M0 100 L500 100 L500 0 L1000 0");
+    // A parameter set every frame of a long capture: the path stays as small as a line's, each bucket one upright stroke.
+    const n = 200_000;
+    const busy = { times: Float64Array.from({ length: n }, (_, i) => (i / n) * 600), values: Float64Array.from({ length: n }, (_, i) => i % 2) };
+    const d = stepPath(busy, 600, 0, 1);
+    expect(d.split(" ").length / 2).toBeLessThanOrEqual(4 * 500 + 2);
+    expect(d.startsWith("M0 100 L0 0")).toBe(true);
+    expect(d.endsWith("L1000 0")).toBe(true); // the last value (1) held to the end
+    expect(stepPath({ times: [0, 0.5, 1, 1.5, 2, 2.5], values: [0, 1, 0, 1, 1, 0] }, 3, 0, 1, 2)).toBe("M0 100 L0 0 L0 100 L500 100 L500 0 L500 100 L1000 100");
     expect(valueAt(line, 1.5)).toBe(10);
     expect(valueAt(line, -1)).toBeNull();
     expect(extent([3, 3])).toEqual({ min: 2, max: 4 });

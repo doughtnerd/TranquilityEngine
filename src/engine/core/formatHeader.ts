@@ -56,6 +56,7 @@ const POLICIES: Readonly<Record<string, HeaderPolicy>> = {
   "myco.sample@1": LENIENT,
   "myco.attenuation@1": LENIENT,
   "myco.audioscene@1": LENIENT,
+  "myco.audioscene@2": LENIENT,
   "myco.audioevent@1": LENIENT,
   "myco.dialogue@1": LENIENT,
   "myco.lines@1": LENIENT,

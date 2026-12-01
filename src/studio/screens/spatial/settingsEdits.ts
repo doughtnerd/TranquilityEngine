@@ -5,6 +5,7 @@
 // the built-ins back); the default material can't be removed.
 //
 // Pure: no DOM, no signals.
+import { formatHz } from "../../../engine/audio/hzText";
 import { NO_FLOOR, formatDb } from "../../../engine/audio/dbText";
 import { MIX_LIMITS } from "../../../engine/audio/project/format";
 import type { AudioProject } from "../../../engine/audio/project/types";
@@ -93,7 +94,7 @@ export function setDefaultMaterial(p: AudioProject, name: string): EditResult<Au
 }
 
 /** "low-pass 1.2 kHz", "low-pass 800 Hz", or "no low-pass" at or above 20 kHz (a material's or an occlusion curve's). */
-export const lowpassText = (hz: number): string => (hz >= 20000 ? "no low-pass" : `low-pass ${hz >= 1000 ? `${(hz / 1000).toFixed(1)} kHz` : `${Math.round(hz)} Hz`}`);
+export const lowpassText = (hz: number): string => (hz >= 20000 ? "no low-pass" : `low-pass ${formatHz(hz)}`);
 
 /** "−30 dB · low-pass 800 Hz": a material in a line (its per-hit level is heard down to −80 dB, so no −60 floor). */
 export function materialText(m: OccluderMaterial): string {

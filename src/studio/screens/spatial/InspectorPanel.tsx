@@ -240,7 +240,7 @@ function ObjectInspector(props: InspectorProps & { o: SceneObject }) {
             <dt>Heard as</dt>
             <dd>{props.playing ? (props.silenced(id) ? "Muted" : row?.playing && row.rendered ? RENDERED_LABEL[row.rendered] : "Not playing") : "Play the scene to hear it"}</dd>
             <dt>Distance</dt>
-            <dd>{live ? liveDistanceText(live.position, listener.position) : row ? distanceText(row) : pos ? `${Math.hypot(pos.x - listener.position.x, pos.y - listener.position.y, pos.z - listener.position.z).toFixed(1)} m` : "—"}</dd>
+            <dd>{live ? liveDistanceText(live.position, listener.position) : row ? distanceText(row) : pos ? liveDistanceText(pos, listener.position) : "—"}</dd>
             <dt>Occlusion</dt>
             <dd>{row ? occlusionText(row, props.occlusionOn?.(id) ?? true) : "—"}</dd>
             {live && <dt>Speed</dt>}

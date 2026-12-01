@@ -23,14 +23,14 @@ describe("the Curves window's Occlusion mode", () => {
     expect(occlusionDialog({ volume: [[0, 0], [1, -20]] }).lanes[1]!.curve).toEqual([[0, 20000], [1, 20000]]);
   });
 
-  it("Apply writes each lane's keys, leaving flat and bypassed lanes to the materials; nothing said is null", () => {
+  it("Apply writes each lane's keys, leaving flat and bypassed lanes to the materials; nothing said is an empty set", () => {
     const spec = occlusionDialog(undefined);
     const result = draftResult(spec, createDraft(spec));
     expect(occlusionFromResult(result)).toEqual(DEFAULT_OCCLUSION_CURVES);
     const flat = { ...result, lanes: result.lanes.map((l) => (l.id === "lowpass" ? { ...l, curve: [[0, 20000], [1, 20000]] as never } : l)) };
     expect(occlusionFromResult(flat)).toEqual({ volume: DEFAULT_OCCLUSION_CURVES.volume });
     const off = { ...result, lanes: result.lanes.map((l) => ({ ...l, bypass: true })) };
-    expect(occlusionFromResult(off)).toBeNull();
+    expect(occlusionFromResult(off)).toEqual({});
   });
 });
 
@@ -56,5 +56,24 @@ describe("where the curves live", () => {
     const back = next(setSceneOcclusionCurves(own, null));
     expect(back.settings).toBeUndefined();
     expect(next(setProjectOcclusionCurves(p, null)).settings.occlusion.curves).toBeUndefined();
+  });
+
+  it("flattening both lanes of a scene's own curves keeps them as an empty set: the materials alone, not the project's (ADR 0654)", () => {
+    const p = next(setProjectOcclusionCurves(defaultAudioProject(), DEFAULT_OCCLUSION_CURVES));
+    const own = next(setSceneOcclusionCurves(emptyAudioTestScene(), { volume: [[0, 0], [1, -3]] }));
+    const spec = occlusionDialog(effectiveOcclusionCurves(p, own));
+    const result = draftResult(spec, createDraft(spec));
+    const plain = { volume: 0, lowpass: 20000 } as Record<string, number>;
+    const flat = { ...result, lanes: result.lanes.map((l) => ({ ...l, curve: [[0, plain[l.id]!], [1, plain[l.id]!]] as never })) };
+    const applied = next(setSceneOcclusionCurves(own, occlusionFromResult(flat)));
+    expect(effectiveOcclusionCurves(p, applied)).toEqual({});
+    expect(fullyBlockedText(effectiveOcclusionCurves(p, applied), concrete)).toBe("−30 dB · low-pass 800 Hz");
+    // Saved and opened again, the scene still hears no curves of the project's.
+    const reopened = parseAudioTestScene(JSON.parse(JSON.stringify(audioTestSceneToJson(applied)))).scene;
+    expect(effectiveOcclusionCurves(p, reopened)).toEqual({});
+    // The window opens on that empty set (flat lanes), not on the starting point.
+    expect(occlusionDialog(effectiveOcclusionCurves(p, reopened)).lanes.map((l) => l.curve)).toEqual([[[0, 0], [1, 0]], [[0, 20000], [1, 20000]]]);
+    // The project's own flattened set is simply no curves.
+    expect(next(setProjectOcclusionCurves(p, occlusionFromResult(flat))).settings.occlusion.curves).toBeUndefined();
   });
 });
