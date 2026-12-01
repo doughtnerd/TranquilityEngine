@@ -30,7 +30,8 @@ import type { AudioMarkerEvent, AudioMarkerType, AudioPanner, AudioPlaylistHandl
 import { clipDuration, samplePass, samplePlan, sampleEdits } from "../clipResolver";
 import { warnOnce } from "../core/handle";
 import { onAudioSessionReleased } from "../audioSession";
-import { worldKeyOf, worldPlays } from "../AudioSource";
+import { worldPlays } from "../AudioSource";
+import { claimAudioWorldKey } from "../core/service";
 import { takePlayOptions, takeTap, type TakeEmitter } from "../capture/takeTap";
 import { playlistHost, type HostedRuntime } from "../playlists/host";
 import { playlistHandleOf } from "../playlists/handle";
@@ -119,6 +120,8 @@ export class LineHandle implements AudioLineHandle {
   /** ADR 0355 §4: the priority it speaks with, and its channel (say only). */
   priority = 50;
   channel: string | null = null;
+  /** @internal ADR 0646: the key of the World it belongs to (that World's unload stops it); set as it starts. */
+  worldKey = 0;
   /** Called once when it ends (the dialogue system frees its channel). */
   onEnd: ((h: LineHandle, how: LineEnd) => void) | null = null;
   private refusedWith: AudioReason | null = null;
@@ -283,6 +286,9 @@ const runtime: HostedRuntime = {
   stopAll() { for (const h of [...active]) h.stop(0); },
   release() { active.clear(); },
   forgetWorld() {},
+  // ADR 0646: a World's unload stops its `Audio.line` lines, a subtitle-only one (no instance to stop) included. Said
+  // lines are the dialogue system's to stop (its `stopWorld`), so their ends don't start what waits behind them.
+  stopWorld(key, fadeSeconds) { for (const h of [...active]) if (h.event === null && h.worldKey === key) h.stop(fadeSeconds); },
   sweep() {},
 };
 
@@ -327,10 +333,12 @@ function emitterOf(handle: LineHandle, key: string, node: GameObject | null, pos
 /**
  * Plays the line at `loc` into `handle` now (ADR 0354 §5). The handle ends refused when nothing can play: no World plays
  * sound, its template is refused, or (`missing: "silent"`) no language of the chain has its file. `trigger` is the request
- * a capture's "Why it played" names (ADR 0435).
+ * a capture's "Why it played" names (ADR 0435). `world` is the World it belongs to (ADR 0646: the caller's, or the World a
+ * queued say was said in): it plays under that World's key, asking the World's audio service to start when needed.
  */
-export function startLine(handle: LineHandle, loc: LineLocation, options: LineOptions, trigger = "Audio.line"): LineHandle {
+export function startLine(handle: LineHandle, loc: LineLocation, options: LineOptions, trigger = "Audio.line", world: World | null = World.active): LineHandle {
   handle.bind(loc);
+  handle.worldKey = claimAudioWorldKey(world);
   const key = loc.line.key;
   const now = playlistHost().clock();
   const file = lineFile(loc.table, loc.line, audioChain(), audioLocalisation().roots, (p) => Assets.has(p));
@@ -345,12 +353,11 @@ export function startLine(handle: LineHandle, loc: LineLocation, options: LineOp
     handle.startSubtitleOnly(now);
     return handle;
   }
-  if (!worldPlays(World.active)) return handle.refuse(null);
-  const world = worldKeyOf(World.active);
+  if (!worldPlays(world)) return handle.refuse(null);
   const template = loc.table.template;
   const instance = template !== null
-    ? playlists().play(template, play, world)
-    : playlists().play(`${loc.path}#${key}`, play, world, undefined, implicitClip(outputOf(loc), play.position !== undefined));
+    ? playlists().play(template, play, handle.worldKey)
+    : playlists().play(`${loc.path}#${key}`, play, handle.worldKey, undefined, implicitClip(outputOf(loc), play.position !== undefined));
   if (!instance || !instance.playing) {
     if (!instance && template !== null) warnOnce(`line:template:${template}`, `the line table "${loc.path}"'s template "${template}" didn't play; its lines play nothing.`);
     record(null);
