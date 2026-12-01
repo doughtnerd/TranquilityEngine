@@ -16,6 +16,14 @@ class Holder extends GameBehavior {
 
 const Speed = defineComponent("test.Speed", { value: f32 });
 
+/** Whole-number fields (ADR 0657): read rounded from scene files. */
+@behavior("test.Ranked")
+class Ranked extends GameBehavior {
+  @field(Number, { integer: true }) rank = 0;
+  @field([Number], { integer: true }) ranks: number[] = [];
+  @field(Number) plain = 0;
+}
+
 const files: Record<string, unknown> = {
   "prefabs/thing.json": {
     format: "myco.scene@1",
@@ -63,6 +71,14 @@ const files: Record<string, unknown> = {
   "scenes/usesbadnodes.json": { format: "myco.scene@5", nodes: [{ id: "i", prefab: "scenes/badnodes.json" }] },
   "scenes/withsub.json": { format: "myco.scene@1", nodes: [{ id: "s", prefab: "scenes/sub.scene.json" }, { id: "k", name: "Keeper" }] },
   "scenes/sub.scene.json": { format: "myco.scene@1", nodes: [{ id: "z", name: "Z" }] },
+  "prefabs/ranked.json": { format: "myco.scene@1", nodes: [{ id: "r", name: "Ranked", components: [{ type: "test.Ranked", data: { rank: 1.7, ranks: [2.5, -1.5, -0.4], plain: 1.7 } }] }] },
+  "scenes/ranked.json": {
+    format: "myco.scene@1",
+    nodes: [
+      { id: "a", prefab: "prefabs/ranked.json" },
+      { id: "b", prefab: "prefabs/ranked.json", overrides: [{ component: "test.Ranked", field: "rank", value: -3.6 }] },
+    ],
+  },
   "prefabs/persistent.json": { format: "myco.scene@1", nodes: [{ id: "p", name: "Persistent", transform: false }] },
 };
 
@@ -90,6 +106,17 @@ describe("scene format (ADR 0013, 0016)", () => {
     expect(ref.seenTargetInAwake).toBe("A");
     const thing = scene.children.find((c) => c.name === "Thing")!;
     expect(thing.getBehavior(Holder)!.target!.name).toBe("Inner");
+  });
+
+  it("reads a whole-number field's fraction rounded, in files and overrides, and leaves other numbers alone (ADR 0657)", async () => {
+    await engineWith();
+    const scene = await SceneManager.load("scenes/ranked.json");
+    const [a, b] = scene.children.map((c) => c.getBehavior(Ranked)!);
+    expect(a!.rank).toBe(2);
+    expect(a!.ranks).toEqual([3, -1, 0]); // Math.round: halves up; no -0
+    expect(Object.is(a!.ranks[2], 0)).toBe(true);
+    expect(a!.plain).toBe(1.7);
+    expect(b!.rank).toBe(-4);
   });
 
   it("applies prefab overrides, including nested targets", async () => {

@@ -65,7 +65,7 @@ export class Decal2D extends Component {
   size: Vector2 | null = null;
   @field(String, { choices: (s) => s.render.sortingLayers, description: "The sorting layer it draws in." })
   sortingLayer = "Default";
-  @field(Number, { description: "Its order within the sorting layer." })
+  @field(Number, { integer: true, description: "Its order within the sorting layer (a whole number)." })
   orderInLayer = 0;
   @field(AssetRef, { kind: "material", description: "A Sprite Lit or Sprite Unlit material asset (ADR 0399). Empty: Sprite Lit, lit by 2D lights when the World has any." })
   material = "";
