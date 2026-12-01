@@ -9,7 +9,7 @@ import { MYCO_ALIASES, engineTypes, svelteUI, typescriptTranspile } from "./vite
 const SLOW_TESTS = [
   "src/plugins/audio/runtime/golden/**",
   "src/**/*[Gg]olden*.test.ts",
-  "src/**/*Loopback*.test.ts",
+  "src/**/*[Ll]oopback*.test.ts", // `fooLoopback.test.ts` and `foo.loopback.test.ts`
   "src/**/*.soak.*",
   "src/engine/tests/piratesSample.test.ts",
   "src/engine/tests/piratesHudSteadyFrame.test.ts",
