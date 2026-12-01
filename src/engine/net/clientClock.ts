@@ -23,6 +23,14 @@ const RTT_SMOOTHING = 0.125;
 const OFFSET_SMOOTHING = 0.1;
 /** A clock-offset sample this many ticks off the estimate replaces it instead of nudging it. */
 const OFFSET_SNAP_TICKS = 4;
+/**
+ * Round trips the clock offset trusts (ADR 0629): one at most `OFFSET_RTT_SLACK_TICKS` longer than the shortest of the
+ * last `MIN_RTT_WINDOW`. A longer one was held up on one leg (a pong behind a TCP retransmission, a long local frame),
+ * and the offset assumes the server answered halfway through, so it would be off by up to half the delay; it still
+ * counts towards the RTT. A lasting rise in latency raises the window's minimum once the window has passed.
+ */
+const MIN_RTT_WINDOW = 16;
+const OFFSET_RTT_SLACK_TICKS = 2;
 /** Pings whose pongs haven't come back after this long are forgotten (lost). */
 const PING_FORGET_MS = 10_000;
 
@@ -46,6 +54,8 @@ export class ClientClock {
   private nextPingAt = 0;
   private pingSequence = 0;
   private readonly pings = new Map<number, number>();
+  /** The last `MIN_RTT_WINDOW` round trips, ms, oldest first. */
+  private readonly recentRtts: number[] = [];
 
   /**
    * @param time  what the World's `time.network` shows; this clock writes its `rtt`, `serverTick`
@@ -134,6 +144,7 @@ export class ClientClock {
     this.estimatedServerTick = 0;
     this.newestServerTick = -1;
     this.pings.clear();
+    this.recentRtts.length = 0;
     const t = this.time;
     t.serverTick = t.interpolationTick = 0;
     t.interpolationFraction = 0;
@@ -143,6 +154,13 @@ export class ClientClock {
   /** One round trip measured, and where the server was when it answered. */
   private sample(rtt: number, serverPosition: number, localPosition: number): void {
     this.time.rtt = this.synced ? this.time.rtt + (rtt - this.time.rtt) * RTT_SMOOTHING : rtt;
+    const recent = this.recentRtts;
+    const shortest = recent.length > 0 ? Math.min(...recent) : rtt;
+    recent.push(rtt);
+    if (recent.length > MIN_RTT_WINDOW) recent.shift();
+    // ADR 0629: a held-up round trip would move the offset by half the hold-up (serverTick would jump, then stall,
+    // since it never goes back; or the estimate would fall behind). A resync takes its sample whatever it is.
+    if (this.synced && !this.snapNext && rtt > shortest + OFFSET_RTT_SLACK_TICKS * this.tickMs) return;
     // The server answered about RTT/2 ago, so it's that much further on now.
     const offset = serverPosition + rtt / 2 / this.tickMs - localPosition;
     if (!this.synced || this.snapNext || Math.abs(offset - this.offset) > OFFSET_SNAP_TICKS) this.offset = offset;
