@@ -2,7 +2,7 @@
 //   node rendezvous.mjs [--host 0.0.0.0] [--port 7790] [--path /myco-rendezvous]
 // Ports (0404): 7790 here; 3000 is the dev server's and 8080 `serve.mjs`'s, which mount the rendezvous on their own port.
 // The bundle also exports `startRendezvous(httpServer | { port, host }, path)` for those two to mount it.
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "../isMainModule.mjs";
 import { RENDEZVOUS_PATH } from "../../src/engine/debugLink/rendezvous/protocol";
 import { startRendezvous } from "../../src/server/rendezvousService";
 
@@ -35,7 +35,7 @@ async function main(): Promise<void> {
 }
 
 // Run when started as a script (the bundle), not when imported.
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (isMainModule(import.meta.url)) {
   main().catch((error: Error) => {
     console.error(error.message);
     process.exit(1);

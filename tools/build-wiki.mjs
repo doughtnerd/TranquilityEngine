@@ -10,7 +10,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve, sep } from "node:path";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { WIKI_SOURCE, planWiki } from "./wiki-pages.mjs";
 
@@ -23,7 +23,20 @@ if (args.includes("--help")) {
   process.exit(0);
 }
 const outArg = args.indexOf("--out");
-const out = outArg >= 0 ? resolve(args[outArg + 1] ?? "") : null;
+// `--out` empties its folder, so it needs one named: a missing value once meant the current folder.
+if (outArg >= 0 && (!args[outArg + 1] || args[outArg + 1].startsWith("--"))) {
+  console.error("--out needs a folder: node tools/build-wiki.mjs --out DIR");
+  process.exit(2);
+}
+const out = outArg >= 0 ? resolve(args[outArg + 1]) : null;
+const holdsRoot = (dir) => {
+  const rel = relative(dir, root);
+  return rel === "" || (!rel.startsWith("..") && !isAbsolute(rel));
+};
+if (out !== null && holdsRoot(out)) {
+  console.error(`--out ${out} holds this checkout, which emptying it would delete; pick a folder outside it.`);
+  process.exit(2);
+}
 const withApi = !args.includes("--no-api");
 
 /** Every file under a directory, as paths relative to `base` with forward slashes. */
@@ -49,6 +62,7 @@ if (withApi) {
   const typedoc = join(root, "node_modules", "typedoc", "bin", "typedoc");
   const run = spawnSync(process.execPath, [typedoc, "--options", join(root, "typedoc.json"), "--out", apiDir], { cwd: root, stdio: "inherit" });
   if (run.status !== 0) {
+    rmSync(apiDir, { recursive: true, force: true });
     console.error("TypeDoc failed.");
     process.exit(1);
   }

@@ -19,7 +19,7 @@
  */
 
 import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { isMainModule } from "./isMainModule.mjs";
 
 /**
  * bpm = beats / minutes = bars * beatsPerBar * 60 / seconds. Returns a finite number > 0, or `null` when
@@ -252,4 +252,4 @@ export function main(argv) {
   process.stdout.write(`${JSON.stringify(result)}\n`);
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) main(process.argv.slice(2));
+if (isMainModule(import.meta.url)) main(process.argv.slice(2));
