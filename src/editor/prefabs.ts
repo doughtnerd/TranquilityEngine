@@ -28,7 +28,7 @@ import {
   type SceneFile,
   pathKey,
 } from "./document";
-import { writeSceneFile } from "./project";
+import { writeSceneFile } from "./sceneFileWrite";
 import type { EditorProject } from "./projects";
 import type { OpenScene } from "./state";
 import { readOnlyMessage } from "./readOnly";

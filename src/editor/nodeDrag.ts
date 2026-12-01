@@ -73,6 +73,8 @@ function draggedKeys(doc: SceneDocument, key: string, selected: readonly string[
  */
 export function startNodeDrag(e: PointerEvent, key: string): void {
   let keys: readonly string[] | null = null;
+  // The keys name nodes of the scene the drag started in: another tab's nodes of the same ids are other nodes.
+  const from = openScene.peek();
   startPointerDrag(e, {
     move: (m, doc) => {
       const scene = openScene.value;
@@ -80,7 +82,7 @@ export function startNodeDrag(e: PointerEvent, key: string): void {
       const drop = scene ? hierarchyDropAt(scene.doc, m.clientX, m.clientY, doc) : null;
       const problem =
         whyNotEdit({ kind: "scene", scene }) ?? // no scene, play mode (ADR 0247)
-        (!scene ? "open a scene first" : nodeDropProblem(scene.doc, key, drop, keys));
+        (!scene ? "open a scene first" : scene !== from ? "the drag started in another scene" : nodeDropProblem(scene.doc, key, drop, keys));
       nodeDrag.value = { key, keys, x: m.clientX, y: m.clientY, target: problem ? null : drop, problem, doc };
     },
     end: (how) => {
@@ -88,6 +90,7 @@ export function startNodeDrag(e: PointerEvent, key: string): void {
       nodeDrag.value = null;
       if (how !== "drop" || !state?.target || "reason" in state.target.move) return;
       const scene = openScene.value!;
+      if (scene !== from) return;
       try {
         moveNodes(scene, state.keys, state.target.move.parent, state.target.move.index);
         select(state.keys, key);

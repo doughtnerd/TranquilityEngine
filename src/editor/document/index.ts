@@ -31,3 +31,4 @@ export { applyPatch, changesBetween, diffFiles, hashFile, hashText, type DocPatc
 export { WorldSync } from "./WorldSync";
 export { RevertOverrides, SetOverrides } from "./prefabCommands";
 export { RenameNodeId, SetComponentWorlds, SetTags } from "./nodeCommands";
+export { idChangesBetween } from "./idChanges";

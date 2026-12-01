@@ -107,7 +107,7 @@ export function nodeIdProblem(doc: SceneDocument, id: string, next: string): str
 
 /**
  * Change a top-level node's id as one undo step, following the references to it (`{"$node": id}`, children's
- * parents) and the selection. Returns the problem (see `nodeIdProblem`) and changes nothing when the id isn't
+ * parents) and the selection; saving the file follows it into instance overrides elsewhere (ADR 0648). Returns the problem (see `nodeIdProblem`) and changes nothing when the id isn't
  * allowed; null when it changed or was already `next`.
  */
 export function renameNodeId(scene: OpenScene, id: string, next: string): string | null {
