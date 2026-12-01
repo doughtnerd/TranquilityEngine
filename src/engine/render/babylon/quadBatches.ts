@@ -37,6 +37,7 @@ import { drawPlace, isYSorted, type DrawSort, type YSortSettings } from "../sort
 import { authoredTextureSize } from "./authoredTextureSize";
 import { placeInLayer } from "./layeredQuads";
 import { TANGENT_2D_ATTRIBUTE } from "./lights2DMaterial";
+import { linearRgba } from "./linearColor";
 import type { BabylonMaterials2D, Material2D, Material2DRequest, Tint2D } from "./materials2D";
 
 /** What the quad batches borrow from the renderer. */
@@ -268,13 +269,7 @@ class BabylonQuadBatch implements QuadBatch {
       }
       return;
     }
-    const linear = new Float32Array(rgba.length);
-    for (let i = 0; i < rgba.length; i += 4) {
-      linear[i] = Math.pow(rgba[i]!, 2.2);
-      linear[i + 1] = Math.pow(rgba[i + 1]!, 2.2);
-      linear[i + 2] = Math.pow(rgba[i + 2]!, 2.2);
-      linear[i + 3] = rgba[i + 3]!;
-    }
+    const linear = linearRgba(rgba);
     if (has) mesh.updateVerticesData(VertexBuffer.ColorKind, linear);
     else mesh.setVerticesData(VertexBuffer.ColorKind, linear, true, 4);
     mesh.hasVertexAlpha = true;
