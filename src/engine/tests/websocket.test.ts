@@ -250,6 +250,19 @@ describe("limits and back-pressure", () => {
     expect(f.events.at(-1)).toMatchObject({ kind: "close", reason: expect.stringMatching(/too slow/) });
   });
 
+  it("reports the socket's bufferedAmount as bufferedBytes, and 0 once closed (ADR 0661)", () => {
+    const f = fakeConnection(0);
+    expect(f.c.bufferedBytes).toBe(0);
+    f.socket.bufferedAmount = 700;
+    expect(f.c.bufferedBytes).toBe(700);
+    f.c.close("done");
+    expect(f.c.bufferedBytes).toBe(0);
+    // Frames sent while connecting wait in the connection: each is the message plus its 1-byte header.
+    const connecting = new FakeSocketTransport({ limits: LIMITS }).connectOver({ send() {}, close() {} });
+    connecting.send("reliable", new Uint8Array(5));
+    expect(connecting.bufferedBytes).toBe(6);
+  });
+
   it("closes a connection that sends a message too big, or floods between polls", () => {
     const big = fakeConnection();
     big.c.handleMessage(new Uint8Array(1 + 17).buffer); // a reliable frame: header 0, then 17 bytes

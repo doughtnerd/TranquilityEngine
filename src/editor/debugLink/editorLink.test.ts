@@ -29,7 +29,7 @@ function remoteAs(inner: Transport, remote: string): Transport {
   const wrap = (c: TransportConnection): TransportConnection => {
     let w = wrapped.get(c);
     if (!w) {
-      w = { get id() { return c.id; }, remote, get state() { return c.state; }, send: (ch, d) => c.send(ch, d), close: (r) => c.close(r) };
+      w = { get id() { return c.id; }, remote, get state() { return c.state; }, get bufferedBytes() { return c.bufferedBytes; }, send: (ch, d) => c.send(ch, d), close: (r) => c.close(r) };
       wrapped.set(c, w);
     }
     return w;
