@@ -100,7 +100,7 @@ export function startNodeDrag(e: PointerEvent, key: string): void {
 }
 
 /** Text for the ghost label while dragging a node. */
-export function nodeDropDescription(drag: NodeDrag, doc: SceneDocument | null): string {
+export function nodeDropDescription(drag: Omit<NodeDrag, "doc">, doc: SceneDocument | null): string {
   const label = (id: string | null) => dropRowName(doc, id);
   const name = drag.keys.length > 1 ? `${drag.keys.length} nodes` : label(drag.key);
   if (drag.problem || !drag.target) return `${name}: ${drag.problem ?? "can't drop here"}`;

@@ -186,7 +186,7 @@ export function startAssetDrag(e: PointerEvent, paths: readonly string[]): void 
 }
 
 /** Text for the ghost label: what releasing here will do. */
-export function dropDescription(drag: AssetDrag, doc: SceneDocument | null): string {
+export function dropDescription(drag: Pick<AssetDrag, "paths" | "target" | "problem">, doc: SceneDocument | null): string {
   const name = drag.paths.length === 1 ? fileName(entryPath(drag.paths[0])) : `${drag.paths.length} items`;
   if (drag.problem || !drag.target) return `${name}: ${drag.problem ?? "can't drop here"}`;
   const t = drag.target;
