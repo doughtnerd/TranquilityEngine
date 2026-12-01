@@ -4,6 +4,7 @@
 // tracks it, as reading the signal would.
 import { computed, untracked } from "@preact/signals";
 import type { ImportSettings } from "../../engine/scene/importSettings";
+import type { SceneFile } from "../../engine/scene/SceneLoader";
 import { readImportSettings, writeImportSettings } from "../assetImport";
 import { showAsset } from "../inspectorTarget";
 import { assetKind, type AssetKind } from "../assetKindLookup";
@@ -197,7 +198,9 @@ export interface AssetsSurface {
    * JSON file (not scenes, prefabs or project.json) whose text `edit.mentioned` accepts is parsed and handed to
    * `edit.json` with its path, which returns the new JSON, or null for no change. Each file's owner applies it
    * (ADR 0302): an open asset document in every state of its history (no undo step of its own), else the kind's
-   * format; unsaved text in the Code panel follows (ADR 0308). Resolves to the files changed.
+   * format; unsaved text in the Code panel follows (ADR 0308). With `edit.scene`, scenes and prefabs change too
+   * (ADR 0620): written keeping their layout, instances of a changed prefab in the open scene rebuilt, and the open
+   * scene as one undo step labelled `edit.label`. Resolves to the files changed (the open scene as "<path> (unsaved)").
    */
   rewrite(project: EditorProject, edit: AssetRewrite): Promise<string[]>;
 }
@@ -208,6 +211,10 @@ export interface AssetRewrite {
   mentioned(text: string): boolean;
   /** The file's new JSON, or null to leave it as it is. Also called on each state of an open document's history. */
   json(json: unknown, path: string): unknown;
+  /** A scene or prefab file's new contents, or null to leave it as it is (ADR 0620). Omitted: scenes and prefabs aren't changed. */
+  scene?(file: SceneFile): SceneFile | null;
+  /** The open scene's undo step, when `scene` changes it. */
+  label?: string;
 }
 
 export const assets: AssetsSurface = {
@@ -227,5 +234,10 @@ export const assets: AssetsSurface = {
   read: (project, path) => readAsset(project, path),
   open: openAsset,
   openIn,
-  rewrite: (project, edit) => editProjectFiles(project, { mentioned: (text) => edit.mentioned(text), json: (json, path) => edit.json(json, path), scene: () => null, settings: () => null }, ""),
+  rewrite: (project, edit) =>
+    editProjectFiles(
+      project,
+      { mentioned: (text) => edit.mentioned(text), json: (json, path) => edit.json(json, path), scene: (file) => edit.scene?.(file) ?? null, settings: () => null },
+      edit.label ?? "Update project files",
+    ),
 };

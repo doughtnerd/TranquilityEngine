@@ -1,17 +1,19 @@
 // The Blackboard (ADR 0060): the effect's properties, as in VFX Graph. Exposed properties show on
-// each ParticleSystem as per-instance overrides and scripts set them with `setProperty`. Drag a
+// each ParticleSystem as per-instance overrides and scripts set them with `setProperty`; renaming one renames the
+// overrides too (ADR 0620). Drag a
 // property onto the canvas (or click Place) to read it with a Property node.
 import { GRAPH_PROPERTY_TYPES, type GraphPropertyType } from "../../../../../engine/scene/particleGraph";
 import { PROPERTY_LABELS, particleGraphEdits, setPropertyExposed } from "../../particleGraph/graphEdit";
 import { useGraphEditor } from "./editorContext";
 import { ParticlePropertyValue } from "../ParticlePropertyValue";
 import { editor } from "../../../../../editor/sdk";
+import { followPropertyRename } from "../../particleGraph/propertyRenames";
 
 /** The drag data type of a property dragged from the Blackboard. */
 export const PROPERTY_DRAG = "application/x-myco-particle-property";
 
 export function Blackboard(props: { collapsed: boolean; onCollapse(collapsed: boolean): void; placeNode(name: string): void }) {
-  const { graph, readOnly, commit } = useGraphEditor();
+  const { graph, readOnly, commit, path } = useGraphEditor();
   if (props.collapsed) {
     return (
       <aside class="pg-blackboard collapsed" aria-label="Blackboard">
@@ -76,7 +78,12 @@ export function Blackboard(props: { collapsed: boolean; onCollapse(collapsed: bo
                 if (why) {
                   editor.messages.error(`Can't rename ${p.name}: ${why}.`);
                   (e.currentTarget as HTMLInputElement).value = p.name;
-                } else commit(particleGraphEdits.renameProperty(graph, p.name, name));
+                } else {
+                  commit(particleGraphEdits.renameProperty(graph, p.name, name));
+                  // The ParticleSystems drawing this effect keep their overrides under the new name (ADR 0620).
+                  const project = editor.project.current;
+                  if (project && name !== p.name) void followPropertyRename(project, path, p.name, name);
+                }
               }}
             />
             <span class="pg-property-type">{PROPERTY_LABELS[p.type]}</span>
