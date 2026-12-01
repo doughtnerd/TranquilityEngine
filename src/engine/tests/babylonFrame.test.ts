@@ -81,6 +81,47 @@ describe("the geometry pass's depth (ADR 0075)", () => {
       engine.dispose();
     }
   });
+
+  // ADR 0657: water reading the depth behind it for contact foam would find only itself there.
+  it("leaves out meshes kept out of the scene depth, before the render pass, and takes them back", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { Mesh } = await import("@babylonjs/core/Meshes/mesh.js");
+    const { BabylonFrame, keepOutOfSceneDepth, requestSceneDepth } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const release = requestSceneDepth(scene, {});
+    const sea = new Mesh("sea", scene);
+    const rock = new Mesh("rock", scene);
+    const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects: null, toneMapping: "agx" as const, exposure: 1 };
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    try {
+      keepOutOfSceneDepth(sea, true);
+      frame.render([view], [], [], 1);
+      const names = added.mock.calls.map(([task]) => task.name);
+      expect(names.indexOf("geometry0")).toBeGreaterThan(-1);
+      expect(names.indexOf("geometry0")).toBeLessThan(names.indexOf("render0"));
+      const geometry = added.mock.calls.map(([task]) => task).find((t) => t.name === "geometry0") as FrameGraphGeometryRendererTask;
+      const drawn = (m: Mesh) => geometry.objectRenderer.customIsReadyFunction(m, 0, false);
+      expect(drawn(rock)).toBe(rock.isReady(true));
+      expect(drawn(sea)).toBe(false);
+      expect(geometry.objectRenderer.customIsReadyFunction(sea, 0, true)).toBe(true); // ready while pre-warming: it doesn't hold the pass back
+      keepOutOfSceneDepth(sea, false);
+      expect(drawn(sea)).toBe(sea.isReady(true));
+    } finally {
+      added.mockRestore();
+      release();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
 });
 
 describe("a frame graph build that outlives its frame", () => {

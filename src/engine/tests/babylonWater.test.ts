@@ -8,12 +8,18 @@ import type { MaterialPluginBase } from "@babylonjs/core/Materials/materialPlugi
 import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
 import { Scene } from "@babylonjs/core/scene.js";
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { World } from "../core/World";
 import { Assets, Engine, GameObject, Graphics, SceneManager } from "../index";
 import { WaterSurface } from "../render/water/WaterSurface";
 import { BabylonWater } from "../render/babylon/water";
-import { GERSTNER_SHADER, MAX_WAVES, gerstner } from "../render/water/gerstner";
+import { GERSTNER_SHADER, GERSTNER_SHOAL_SHADER, MAX_WAVES, gerstner } from "../render/water/gerstner";
+import { buildWaterDepthMap, sampleDepthMap, setSurfaceDepthMap, type WaterDepthMap } from "../render/water/depthMap";
+import { SHORE_SHADER } from "../render/water/shoreShader";
+import { shaderSource } from "../render/shaderSource/shaderSource";
+import * as frameGraph from "../render/babylon/frameGraph";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { WaterWake } from "../render/water/WaterWake";
 import { WAKE_SHADER } from "../render/water/wakeShader";
@@ -245,12 +251,32 @@ describe("the water WGSL", () => {
     expect(body.lastIndexOf("mycoWakeHeight(")).toBeGreaterThan(body.indexOf("positionUpdated = positionUpdated + mycoG[0]"));
     const f = Object.values(fragment).join("\n");
     expect(f.indexOf("mycoWakeAt(fragmentInputs.vPositionW.xz)")).toBeGreaterThan(f.indexOf("let ripples = mycoRipples("));
-    expect(f).toContain("mycoFoam = max(amounts.y, wake.z);");
+    expect(f).toContain("mycoFoam = max(max(amounts.y, wake.z), white.x);");
   });
 
-  it("sums the waves with GERSTNER_SHADER itself", () => {
+  it("sums the waves with GERSTNER_SHADER itself, shoaled over the depth under the vertex (ADR 0657)", () => {
     expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain(GERSTNER_SHADER.text("wgsl", { declarations: "omit" }));
-    expect(waterText.vertex).toContain("mycoGerstner(px, pz, i32(uniforms.mycoWaterA.x + 0.5))");
+    expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain(GERSTNER_SHOAL_SHADER.text("wgsl", { declarations: "omit" }));
+    expect(waterText.vertex).toContain("mycoGerstnerShoaled(px, pz, i32(uniforms.mycoWaterA.x + 0.5), depth)");
+    const body = waterText.vertex.slice(0, waterText.vertex.indexOf("var worldPos: vec4f = finalWorld"));
+    expect(body.indexOf("let mycoD: vec2f = mycoDepthAt(positionUpdated.xz);")).toBeGreaterThan(-1);
+    expect(body.indexOf("mycoWaves(positionUpdated.x, positionUpdated.z, mycoD.x)")).toBeGreaterThan(body.indexOf("mycoDepthAt(positionUpdated.xz)"));
+    expect(waterText.vertex).toContain("vertexOutputs.vMycoX = vec4f(normalize((finalWorld * vec4f(1.0, 0.0, 0.0, 0.0)).xyz), mycoBreak);");
+  });
+
+  it("adds the white water (ADR 0657): SHORE_SHADER with its textures, the scene depth at the pixel, the foam's max, the shallow fade", () => {
+    for (const code of [vertex.CUSTOM_VERTEX_DEFINITIONS, fragment.CUSTOM_FRAGMENT_DEFINITIONS]) {
+      expect(code).toContain(SHORE_SHADER.text("wgsl", { declarations: "omit" }));
+      expect(code).toContain("var mycoDepthMap: texture_2d<f32>;");
+      expect(code).toContain("var mycoSceneDepth: texture_2d<f32>;");
+    }
+    const f = Object.values(fragment).join("\n");
+    // The waves' own normal is taken before the ripples bend it.
+    expect(f.indexOf("let mycoN0 = normalW;")).toBeLessThan(f.indexOf("let ripples = mycoRipples("));
+    expect(f).toContain("mycoWhiteWaterAt(fragmentInputs.vMycoW, fragmentInputs.vMycoX.w, mycoSlope, fragmentInputs.vPositionW.xz, fragmentInputs.position.xy, mycoVd, mycoRay)");
+    expect(f).toContain("mycoShallow = max(clamp(amounts.x + wake.w * 2.5, 0.0, 1.0), mycoShoal);");
+    expect(fragment.CUSTOM_FRAGMENT_UPDATE_ALPHA).toContain("alpha = alpha * mix(1.0, max(1.0 - mycoShoal, mycoFoam), uniforms.mycoShoreFoam.z);");
+    expect(waterText.fragment).toContain("mycoWhiteWaterAt(");
   });
 
   it("is WGSL, not GLSL", () => {
@@ -278,7 +304,9 @@ describe("the water GLSL (WebGL2 fallback)", () => {
 
   it("sums the waves with GERSTNER_SHADER itself, reads every packed uniform, and shadows none of them", () => {
     expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain(GERSTNER_SHADER.text("glsl", { declarations: "omit" }));
-    expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain("mycoGerstner(px, pz, int(mycoWaterA.x + 0.5))");
+    expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain("mycoGerstnerShoaled(px, pz, int(mycoWaterA.x + 0.5), depth)");
+    expect(Object.values(vertex).join("\n")).toContain("mat3 mycoG = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD.x);");
+    expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain("uniform sampler2D mycoDepthMap;");
     const all = [...Object.values(vertex), ...Object.values(fragment)].join("\n");
     for (const { name } of waterUbo) {
       expect(all).toMatch(new RegExp(`\\b${name}\\b`));
@@ -288,6 +316,11 @@ describe("the water GLSL (WebGL2 fallback)", () => {
     expect(all).not.toMatch(/\bvec[234]f\(/);
     expect(vertex.CUSTOM_VERTEX_DEFINITIONS).toContain("uniform sampler2D mycoWakeField;");
     expect(all).toContain("mycoWakeAt(vPositionW.xz)");
+    expect(all).toContain("mycoWhiteWaterAt(vMycoW, vMycoX.w, mycoSlope, vPositionW.xz, gl_FragCoord.xy, mycoVd, mycoRay)");
+    expect(fragment.CUSTOM_FRAGMENT_UPDATE_ALPHA).toContain("alpha *= mix(1.0, max(1.0 - mycoShoalK, mycoFoamK), mycoShoreFoam.z);");
+    // The view matrix is read before the block's local `view` hides its name.
+    const block = Object.values(fragment).find((v) => v.includes("mycoFoamK = 0.0"))!;
+    expect(block.indexOf("(view * vec4(vPositionW, 1.0))")).toBeLessThan(block.indexOf("vec3 view = "));
   });
 });
 
@@ -356,7 +389,7 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
     const plugin = (waterMeshes()[0].material as PBRMaterial).pluginManager!.getPlugin("MycoWater") as MaterialPluginBase;
     const samplers: string[] = [];
     plugin.getSamplers(samplers);
-    expect(samplers).toEqual(["mycoWakeTrail", "mycoWakeField"]);
+    expect(samplers).toEqual(["mycoWakeTrail", "mycoWakeField", "mycoDepthMap", "mycoSceneDepth"]);
     // "auto" on the default (High) tier: the high field, centred near the boat (no camera: on the first wake); the
     // wake is inside the field, so no trail.
     const high = WATER_QUALITY[Graphics.tier.water];
@@ -451,4 +484,202 @@ describe("the water Babylon draws is the water physics samples (pirates: hulls u
       }
     }
   });
+
+  describe("shores (ADR 0657 §2)", () => {
+    /** A beach: ground rising along +x from 6 m deep at x = -20 to 2 m above rest level at x = 20, over a 40 m map. */
+    const beach = (resolution: number): WaterDepthMap => buildWaterDepthMap({ size: 40, resolution, groundAt: (x) => -6 + (x + 20) * 0.2, hash: `beach${resolution}` });
+    /** A texture as the GPU filters it: bilinear between texel centres, clamped at the edges (`mycoDepthMap`). */
+    const filtered = (map: WaterDepthMap) => (uv: number[]): number[] => {
+      const n = map.resolution;
+      const fx = Math.min(Math.max(uv[0] * n - 0.5, 0), n - 1), fz = Math.min(Math.max(uv[1] * n - 0.5, 0), n - 1);
+      const i0 = Math.floor(fx), j0 = Math.floor(fz), i1 = Math.min(i0 + 1, n - 1), j1 = Math.min(j0 + 1, n - 1);
+      const tx = fx - i0, tz = fz - j0;
+      const at = (a: Float32Array) => (a[j0 * n + i0] * (1 - tx) + a[j0 * n + i1] * tx) * (1 - tz) + (a[j1 * n + i0] * (1 - tx) + a[j1 * n + i1] * tx) * tz;
+      return [at(map.depth), at(map.shore), 0, 0];
+    };
+    const vec = (v: V4) => [v.x, v.y, v.z, v.w];
+    const sea = () => {
+      const w = GameObject.create("sea").addBehavior(WaterSurface);
+      engine.step(1 / 60);
+      return w;
+    };
+
+    it("binds a deep stand-in without a map and the map's texture with one, uploaded again only when the map changes", () => {
+      const w = sea();
+      water.sync(world(), [w]);
+      const material = () => waterMeshes()[0].material as PBRMaterial;
+      let tex: Record<string, BaseTexture> = {};
+      let u = bound(material(), tex);
+      expect(vec(u.mycoShoreMap)).toEqual([0, 1, 0, 0]); // every read lands on the stand-in
+      const blank = tex.mycoDepthMap;
+      expect(blank.getSize()).toEqual({ width: 1, height: 1 });
+      expect(blank.getInternalTexture()!.format).toBe(Constants.TEXTUREFORMAT_RG);
+      expect(blank.getInternalTexture()!.type).toBe(Constants.TEXTURETYPE_HALF_FLOAT);
+
+      const update = vi.spyOn(RawTexture.prototype, "update");
+      try {
+        const a = beach(16);
+        setSurfaceDepthMap(w, a);
+        water.sync(world(), [w]);
+        tex = {};
+        u = bound(material(), tex);
+        expect(vec(u.mycoShoreMap)).toEqual([1 / 40, 1 / 16, 0, 0]);
+        const first = tex.mycoDepthMap;
+        expect(first.getSize()).toEqual({ width: 16, height: 16 });
+        expect(first.getInternalTexture()!.format).toBe(Constants.TEXTUREFORMAT_RG);
+        expect(first.getInternalTexture()!.type).toBe(Constants.TEXTURETYPE_HALF_FLOAT);
+        // Filtered where the engine filters half floats (WebGL2 and WebGPU both do; NullEngine doesn't).
+        expect((first as RawTexture).samplingMode).toBe(babylon.getCaps().textureHalfFloatLinearFiltering ? Constants.TEXTURE_BILINEAR_SAMPLINGMODE : Constants.TEXTURE_NEAREST_SAMPLINGMODE);
+        // The shader's read, on these uniforms and this grid filtered as the GPU does, is the CPU's sampler.
+        const read = SHORE_SHADER.js({ uniforms: { mycoShoreMap: vec(u.mycoShoreMap) }, textures: { mycoDepthMap: filtered(a) } }).fn("mycoDepthAt");
+        for (const [x, z] of [[0, 0], [-13.7, 4.2], [18.1, -19.6], [19.9, 19.9], [-25, 0], [0, 31]]) {
+          const cpu = sampleDepthMap(a, x, z);
+          const gpu = read([x, z]) as number[];
+          expect(gpu[0], `depth at (${x}, ${z})`).toBeCloseTo(cpu.depth, 5);
+          expect(gpu[1], `shore at (${x}, ${z})`).toBeCloseTo(cpu.shore, 5);
+        }
+
+        // Unchanged: not uploaded again.
+        water.sync(world(), [w]);
+        water.sync(world(), [w]);
+        expect(update).not.toHaveBeenCalled();
+        // A new map of the same size: uploaded into the same texture.
+        setSurfaceDepthMap(w, beach(16));
+        water.sync(world(), [w]);
+        expect(update).toHaveBeenCalledTimes(1);
+        tex = {};
+        bound(material(), tex);
+        expect(tex.mycoDepthMap).toBe(first);
+        // Another size: a texture of that size.
+        setSurfaceDepthMap(w, beach(8));
+        water.sync(world(), [w]);
+        tex = {};
+        u = bound(material(), tex);
+        expect(tex.mycoDepthMap.getSize()).toEqual({ width: 8, height: 8 });
+        expect(vec(u.mycoShoreMap)).toEqual([1 / 40, 1 / 8, 0, 0]);
+        // No map: the stand-in again.
+        setSurfaceDepthMap(w, null);
+        water.sync(world(), [w]);
+        tex = {};
+        u = bound(material(), tex);
+        expect(tex.mycoDepthMap).toBe(blank);
+        expect(vec(u.mycoShoreMap)).toEqual([0, 1, 0, 0]);
+      } finally {
+        update.mockRestore();
+      }
+    });
+
+    it("draws deep water exactly as the plain wave sum, and shoaled water as WaterSurface.sample shoals it", () => {
+      const node = GameObject.create("sea");
+      const w = node.addBehavior(WaterSurface);
+      for (let i = 0; i < 120; i++) engine.step(1 / 60);
+      water.sync(world(), [w]);
+      let u = bound(waterMeshes()[0].material as PBRMaterial);
+      const uniforms = () => Object.fromEntries(Object.entries(u).map(([k, v]) => [k, vec(v)]));
+      const count = Math.trunc(u.mycoWaterA.x + 0.5);
+      // No map: the stand-in's depth (or any point outside a map) is deep, and the shoaled sum is the plain one, exactly.
+      let waves = shaderSource(GERSTNER_SHADER, GERSTNER_SHOAL_SHADER).js({ uniforms: uniforms() });
+      const outside = SHORE_SHADER.js({ uniforms: uniforms(), textures: { mycoDepthMap: () => [1000, 10000, 0, 0] } }).fn("mycoDepthAt");
+      for (const [px, pz] of [[0, 0], [7.3, -4.1], [-30, 22]]) {
+        const depth = (outside([px, pz]) as number[])[0];
+        expect(waves.fn("mycoGerstnerShoaled")(px, pz, count, depth)).toEqual(waves.fn("mycoGerstner")(px, pz, count));
+        expect(waves.fn("mycoWaveBreaking")(count, depth)).toBe(0);
+      }
+
+      // With a map: the vertex's depth read and shoaled sum land where the physics sampler shoals the surface.
+      const map = beach(64);
+      setSurfaceDepthMap(w, map);
+      water.sync(world(), [w]);
+      u = bound(waterMeshes()[0].material as PBRMaterial);
+      waves = shaderSource(GERSTNER_SHADER, GERSTNER_SHOAL_SHADER).js({ uniforms: uniforms() });
+      const depthAt = SHORE_SHADER.js({ uniforms: uniforms(), textures: { mycoDepthMap: filtered(map) } }).fn("mycoDepthAt");
+      const packed = w._pack(waterTime(world()));
+      for (const [px, pz] of [[-15, 3], [-2, -7], [8, 12]]) {
+        const depth = (depthAt([px, pz]) as number[])[0];
+        const d = (waves.fn("mycoGerstnerShoaled")(px, pz, count, depth) as number[][])[0];
+        const cpu = gerstner(packed, px, pz, undefined, sampleDepthMap(map, px, pz).depth);
+        expect(d[1], `height at (${px}, ${pz})`).toBeCloseTo(cpu.dy, 4);
+        expect(d[0]).toBeCloseTo(cpu.dx, 4);
+      }
+    });
+
+    it("asks for the scene depth only while the tier and the surface have contact foam, keeps the water out of it, and lets it go", () => {
+      const release = vi.fn();
+      const request = vi.spyOn(frameGraph, "requestSceneDepth").mockReturnValue(release);
+      const keepOut = vi.spyOn(frameGraph, "keepOutOfSceneDepth");
+      try {
+        const w = sea();
+        const shoreFoam = () => vec(bound(waterMeshes()[0].material as PBRMaterial).mycoShoreFoam);
+        // High tier (contact foam on), the default 0.4 m: asked once, however many frames.
+        water.sync(world(), [w]);
+        water.sync(world(), [w]);
+        expect(request).toHaveBeenCalledTimes(1);
+        expect(request.mock.calls[0][0]).toBe(scene);
+        expect(keepOut).toHaveBeenLastCalledWith(waterMeshes()[0], true);
+        expect(shoreFoam()).toEqual([1.5, 0.4, 0, 0]);
+        // The camera drawing has no scene depth here (no frame graph): nothing behind, and the stand-in bound.
+        const tex: Record<string, BaseTexture> = {};
+        const u = bound(waterMeshes()[0].material as PBRMaterial, tex);
+        expect(vec(u.mycoSceneView)).toEqual([1, 1, 0, 0]);
+        expect(tex.mycoSceneDepth.getSize()).toEqual({ width: 1, height: 1 });
+
+        // The surface's contactFoam 0: let go, and the water back in the depth.
+        w.contactFoam = 0;
+        water.sync(world(), [w]);
+        expect(release).toHaveBeenCalledTimes(1);
+        expect(keepOut).toHaveBeenLastCalledWith(waterMeshes()[0], false);
+        expect(shoreFoam()[1]).toBe(0);
+        w.contactFoam = 0.4;
+        water.sync(world(), [w]);
+        expect(request).toHaveBeenCalledTimes(2);
+        // The low tier has no contact foam; a surface fixed at medium does; "off" doesn't.
+        Graphics._apply("Low");
+        water.sync(world(), [w]);
+        expect(release).toHaveBeenCalledTimes(2);
+        expect(shoreFoam()[1]).toBe(0);
+        w.interaction = "medium";
+        water.sync(world(), [w]);
+        expect(request).toHaveBeenCalledTimes(3);
+        expect(shoreFoam()[1]).toBe(0.4);
+        w.interaction = "off";
+        water.sync(world(), [w]);
+        expect(release).toHaveBeenCalledTimes(3);
+        // A hidden surface draws none.
+        w.interaction = "auto";
+        Graphics.quality = Graphics.defaultQuality;
+        water.sync(world(), [w]);
+        expect(request).toHaveBeenCalledTimes(4);
+        w.enabled = false;
+        water.sync(world(), [w]);
+        expect(release).toHaveBeenCalledTimes(4);
+        // Disposing lets go too.
+        w.enabled = true;
+        water.sync(world(), [w]);
+        water.dispose();
+        expect(release).toHaveBeenCalledTimes(5);
+        water = new BabylonWater(scene);
+      } finally {
+        Graphics.quality = Graphics.defaultQuality;
+        request.mockRestore();
+        keepOut.mockRestore();
+      }
+    });
+
+    it("fades the shallows' opacity on a transparent surface only; an opaque one stays opaque", () => {
+      const w = sea();
+      water.sync(world(), [w]);
+      const m = waterMeshes()[0].material as PBRMaterial;
+      expect(bound(m).mycoShoreFoam.z).toBe(0);
+      expect(m.transparencyMode).toBe(PBRMaterialModes.opaque);
+      w.opacity = 0.7;
+      w.shoreFoam = 3;
+      water.sync(world(), [w]);
+      expect(bound(m).mycoShoreFoam.z).toBe(1);
+      expect(bound(m).mycoShoreFoam.x).toBe(3);
+      expect(m.transparencyMode).toBe(PBRMaterialModes.alphaBlend);
+    });
+  });
 });
+
+/** `PBRMaterial`'s transparency modes. */
+const PBRMaterialModes = { opaque: 0, alphaBlend: 2 } as const;

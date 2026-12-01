@@ -21,6 +21,20 @@
  * the ripples, the foam joins the crest foam, its height lightens crests as the waves' own does, and the
  * vertex rises by the field's height.
  *
+ * Shores (ADR 0657 §2): a surface's baked depth map (`depthMap.ts`, `surfaceDepthMap`) is uploaded as a two-channel
+ * half-float texture (`mycoDepthMap`: depth, shore distance; filtered, which both backends allow for half floats), with
+ * `mycoShoreMap` mapping the rest position to its uv; without a map a 1×1 stand-in of deep water far from shore is bound,
+ * so the path is the same. The vertex reads the depth at its rest position (a level-0 read, allowed in vertex shaders on
+ * both backends) and shoals the waves with it (`mycoGerstnerShoaled`, equal to the plain sum in deep water); the
+ * breaking amount rides in `vMycoX.w` (no new varying: WebGPU's 16 outputs are nearly used). The fragment reads the
+ * depth, the shore distance and the direction to the sea again per pixel (sharper shore lines than the grid's vertices
+ * give) and adds `SHORE_SHADER`'s white water: surf on breaking crests, a swash band up the shore placed by the
+ * open-sea wave phase, shore foam out to `shoreFoam` m and, when the tier and the surface have contact foam, foam where
+ * the opaque scene depth behind the water is within `contactFoam` m (`mycoSceneDepth`, the frame graph's depth pass:
+ * drawn before the camera's render pass, and the water kept out of it while it reads it, `keepOutOfSceneDepth`).
+ * Shallow water blends toward the shallow colour over the last metre; a transparent surface (opacity below 1) also
+ * fades out there, an opaque one stays opaque.
+ *
  * Waves are packed into vec4 uniforms (UBO arrays are avoided, `waveUniforms`): `mycoWave0..7` hold
  * (direction x, direction z, wave number, amplitude) per wave and `mycoPhase0/1` the eight phases
  * (the fifth float of `WAVE_STRIDE`). The wave sum, the ripple noise and the colouring maths are KSL
@@ -39,18 +53,22 @@ import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
 import { Color3 } from "@babylonjs/core/Maths/math.color.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
+import { ToHalfFloat } from "@babylonjs/core/Misc/halfFloat.js";
 import { VertexData } from "@babylonjs/core/Meshes/mesh.vertexData.js";
 import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
 import { Graphics } from "../Graphics";
 import { shaderSource, type ShaderDialect } from "../shaderSource/shaderSource";
-import { GERSTNER_SHADER, PHASE_UNIFORMS, WAVE_UNIFORMS, maxAmplitude, waveUniforms } from "../water/gerstner";
+import { GERSTNER_SHADER, GERSTNER_SHOAL_SHADER, PHASE_UNIFORMS, WAVE_UNIFORMS, maxAmplitude, waveUniforms } from "../water/gerstner";
+import { DEEP_WATER_DEPTH, FAR_FROM_SHORE, surfaceDepthMap, type WaterDepthMap } from "../water/depthMap";
+import { SHORE_SHADER, SHORE_TEXTURES } from "../water/shoreShader";
 import { waterTime, type WaterSurface } from "../water/WaterSurface";
 import { RIPPLE_SHADER, rippleTime } from "../water/ripples";
 import { WAKE_SHADER, WAKE_TEXTURES, wakeTimes } from "../water/wakeShader";
 import { MAX_WAKES, TRAIL_TEXELS, updateWakes, type WakeFrame } from "../water/wakes";
 import { waterLimits } from "../water/waterQuality";
+import { keepOutOfSceneDepth, requestSceneDepth, sceneDepth } from "./frameGraph";
 import { useEngineLightFalloff } from "./materials";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { pbrInjections } from "./pbrInjection";
@@ -75,32 +93,44 @@ interface WaterState {
   wakeArea: [number, number, number, number];
   wakeTrail: BaseTexture | null;
   wakeField: BaseTexture | null;
+  /** `mycoShoreMap` and `mycoShoreFoam` (`shoreShader.ts`), and the depth map (or its stand-in) bound this frame. */
+  shoreMap: [number, number, number, number];
+  shoreFoam: [number, number, number, number];
+  depthMap: BaseTexture | null;
+  /** What `mycoSceneDepth` binds while the camera drawing has no scene depth (or contact foam is off). */
+  sceneStandIn: BaseTexture | null;
 }
 
 function createState(): WaterState {
-  return { waves: {}, count: 0, time: 0, deep: [0, 0, 0], shallow: [0, 0, 0], foam: [0, 0, 0], foamAmount: 0, normalDetail: 0, maxHeight: 0, wake: [0, 0, 0, 0], wakeArea: [0, 0, 1, 1], wakeTrail: null, wakeField: null };
+  return { waves: {}, count: 0, time: 0, deep: [0, 0, 0], shallow: [0, 0, 0], foam: [0, 0, 0], foamAmount: 0, normalDetail: 0, maxHeight: 0, wake: [0, 0, 0, 0], wakeArea: [0, 0, 1, 1], wakeTrail: null, wakeField: null, shoreMap: [0, 1, 0, 0], shoreFoam: [0, 0, 0, 0], depthMap: null, sceneStandIn: null };
 }
 
 
 /** The plugin's uniform buffer entries (all vec4). */
 function waterUniformBuffer(): { name: string; size: number; type: string }[] {
-  const names = [...WAVE_UNIFORMS, ...PHASE_UNIFORMS, "mycoWaterA", "mycoWaterB", "mycoDeep", "mycoShallow", "mycoFoam", "mycoWake", "mycoWakeArea"];
+  const names = [...WAVE_UNIFORMS, ...PHASE_UNIFORMS, "mycoWaterA", "mycoWaterB", "mycoDeep", "mycoShallow", "mycoFoam", "mycoWake", "mycoWakeArea", "mycoShoreMap", "mycoShoreFoam", "mycoSceneView"];
   return names.map((name) => ({ name, size: 4, type: "vec4" }));
 }
 
 /**
- * The water's maths in KSL: the wave sum (with the water's uniforms), the ripples' slope (`RIPPLE_SHADER`, at the
- * wrapped ripple time), and the shallow and foam amounts.
+ * The water's maths in KSL: the wave sum shoaled over the depth under the vertex (with the water's uniforms) and its
+ * breaking amount, the ripples' slope (`RIPPLE_SHADER`, at the wrapped ripple time), the shallow and foam amounts, and
+ * the white water near shores and things in the water (`mycoWhiteWater`, from `SHORE_SHADER`).
  */
 const WATER_SHADER = shaderSource(
   GERSTNER_SHADER,
+  GERSTNER_SHOAL_SHADER,
   WAKE_SHADER,
   RIPPLE_SHADER,
+  SHORE_SHADER,
   /* KSL */ `
 UNIFORM(KV4, mycoWaterA);
 UNIFORM(KV4, mycoWaterB);
-FN(KM3, mycoWaves, KF px, KF pz) {
-  return mycoGerstner(px, pz, KI(UNI(mycoWaterA).x + 0.5));
+FN(KM3, mycoWaves, KF px, KF pz, KF depth) {
+  return mycoGerstnerShoaled(px, pz, KI(UNI(mycoWaterA).x + 0.5), depth);
+}
+FN(KF, mycoBreaking, KF depth) {
+  return mycoWaveBreaking(KI(UNI(mycoWaterA).x + 0.5), depth);
 }
 FN(KV3, mycoRipples, KV2 rest) {
   return mycoRippleSlope(rest, UNI(mycoWaterA).y, UNI(mycoWaterA).w);
@@ -115,11 +145,26 @@ FN(KV2, mycoShallowFoam, KV4 w, KF facing, KF r1x) {
   VAR(KF, threshold) = 1.0 - amount;
   return KV2(shallow, select(0.0, smoothstep(threshold, threshold + 0.35, fold), amount > 0.0));
 }
+FN(KV2, mycoWhiteWaterAt, KV4 w, KF breaking, KV2 slope, KV2 world, KV2 frag, KF viewDepth, KF rayScale) {
+  // mycoWhiteWater's (foam, shallow fade) for a pixel. w: vMycoW; breaking: the vertex's breaking amount; slope: the
+  // waves' local height gradient; world: world xz; frag: the pixel; viewDepth and rayScale: see mycoSceneGap.
+  VAR(KV4, site) = mycoShoreAt(KV2(w.x, w.y));
+  VAR(KF, maxH) = UNI(mycoWaterB).x;
+  VAR(KF, crest) = select(0.5, clamp(w.z / max(maxH, 1e-6) * 0.5 + 0.5, 0.0, 1.0), maxH > 0.0);
+  VAR(KF, phase) = crest;
+  if (maxH > 0.0 && site.y < mycoSwashRunup(maxH) * 3.0) {
+    // Near the shore the swash follows the open-sea waves' phase: the shoaled height dies away at the shore line.
+    VAR(KM3, sea) = mycoGerstner(w.x, w.y, KI(UNI(mycoWaterA).x + 0.5));
+    phase = clamp(sea[0].y / maxH * 0.5 + 0.5, 0.0, 1.0);
+  }
+  VAR(KF, noise) = mycoWakeGrain(world * 0.9, UNI(mycoWake).z);
+  return mycoWhiteWater(site, breaking, dot(slope, KV2(site.z, site.w)), crest, phase, maxH, mycoSceneGap(frag, viewDepth, rayScale), noise);
+}
 `,
 );
 
-/** The water's functions in `dialect` (its uniforms are the plugin's uniform buffer; its wake textures are the plugin's samplers, declared here). */
-const waterFunctions = (dialect: ShaderDialect): string => WAKE_TEXTURES.text(dialect) + WATER_SHADER.text(dialect, { declarations: "omit" });
+/** The water's functions in `dialect` (its uniforms are the plugin's uniform buffer; its wake and shore textures are the plugin's samplers, declared here). */
+const waterFunctions = (dialect: ShaderDialect): string => WAKE_TEXTURES.text(dialect) + SHORE_TEXTURES.text(dialect) + WATER_SHADER.text(dialect, { declarations: "omit" });
 
 /**
  * Where the water's code goes in Babylon's PBR shaders, by injection point (the regular-expression
@@ -129,10 +174,12 @@ function waterCustomCode(shaderType: string, language: ShaderLanguage = ShaderLa
   if (language === ShaderLanguage.GLSL) return waterCustomCodeGLSL(shaderType);
   if (shaderType === "vertex") {
     return {
-      CUSTOM_VERTEX_DEFINITIONS: `${waterFunctions("wgsl")}\nvarying vMycoW: vec4f;\nvarying vMycoX: vec3f;`,
+      CUSTOM_VERTEX_DEFINITIONS: `${waterFunctions("wgsl")}\nvarying vMycoW: vec4f;\nvarying vMycoX: vec4f;`,
       // Before the world position's computation, so the displacement moves the vertex first.
       ...pbrInjections("wgsl", "vertex", { worldPosition: { before: [
-        "let mycoG: mat3x3f = mycoWaves(positionUpdated.x, positionUpdated.z);",
+        "let mycoD: vec2f = mycoDepthAt(positionUpdated.xz);",
+        "let mycoG: mat3x3f = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD.x);",
+        "let mycoBreak: f32 = mycoBreaking(mycoD.x);",
         "let mycoRest: vec2f = positionUpdated.xz;",
         "#ifdef NORMAL",
         "normalUpdated = normalize(cross(mycoG[2], mycoG[1]));",
@@ -141,12 +188,12 @@ function waterCustomCode(shaderType: string, language: ShaderLanguage = ShaderLa
         "positionUpdated.y = positionUpdated.y + mycoWakeHeight((finalWorld * vec4f(positionUpdated, 1.0)).xz);",
       ].join("\n"), after: [
         "vertexOutputs.vMycoW = vec4f(mycoRest, mycoG[0].y, mycoG[1].x * mycoG[2].z - mycoG[1].z * mycoG[2].x);",
-        "vertexOutputs.vMycoX = normalize((finalWorld * vec4f(1.0, 0.0, 0.0, 0.0)).xyz);",
+        "vertexOutputs.vMycoX = vec4f(normalize((finalWorld * vec4f(1.0, 0.0, 0.0, 0.0)).xyz), mycoBreak);",
       ].join("\n") } }),
     };
   }
   return {
-    CUSTOM_FRAGMENT_DEFINITIONS: `varying vMycoW: vec4f;\nvarying vMycoX: vec3f;\n${waterFunctions("wgsl")}`,
+    CUSTOM_FRAGMENT_DEFINITIONS: `varying vMycoW: vec4f;\nvarying vMycoX: vec4f;\n${waterFunctions("wgsl")}`,
     // Ripples bend the normal (in world space; the node is level, so its Z axis is X cross up), then
     // the colour and foam are worked out from the bent normal. Before the albedo block, just after
     // the normal is final.
@@ -154,23 +201,33 @@ function waterCustomCode(shaderType: string, language: ShaderLanguage = ShaderLa
       albedoBlock: [
         "var mycoFoam: f32 = 0.0;",
         "var mycoShallow: f32 = 0.0;",
+        "var mycoShoal: f32 = 0.0;",
         "{",
+        // The view-space position (for the scene depth behind the water) and the waves' own normal, before the ripples.
+        "  let mycoPv = (scene.view * vec4f(fragmentInputs.vPositionW, 1.0)).xyz;",
+        "  let mycoVd = abs(mycoPv.z);",
+        "  let mycoRay = select(length(mycoPv) / max(mycoVd, 1e-4), 1.0, scene.projection[3][3] > 0.5);",
+        "  let mycoN0 = normalW;",
         "  let ripples = mycoRipples(fragmentInputs.vMycoW.xy);",
-        "  let axisX = normalize(fragmentInputs.vMycoX);",
+        "  let axisX = normalize(fragmentInputs.vMycoX.xyz);",
         "  let axisZ = normalize(cross(axisX, vec3f(0.0, 1.0, 0.0)));",
         "  normalW = normalize(normalW - axisX * ripples.x - axisZ * ripples.y);",
         "  let wake = mycoWakeAt(fragmentInputs.vPositionW.xz);",
         "  normalW = normalize(normalW - vec3f(wake.x, 0.0, wake.y));",
         "  let view = normalize(scene.vEyePosition.xyz - fragmentInputs.vPositionW);",
         "  let amounts = mycoShallowFoam(fragmentInputs.vMycoW, clamp(dot(normalW, view), 0.0, 1.0), ripples.z);",
-        "  mycoShallow = clamp(amounts.x + wake.w * 2.5, 0.0, 1.0);",
-        "  mycoFoam = max(amounts.y, wake.z);",
+        "  let mycoSlope = vec2f(-dot(mycoN0, axisX), -dot(mycoN0, axisZ)) / max(mycoN0.y, 0.05);",
+        "  let white = mycoWhiteWaterAt(fragmentInputs.vMycoW, fragmentInputs.vMycoX.w, mycoSlope, fragmentInputs.vPositionW.xz, fragmentInputs.position.xy, mycoVd, mycoRay);",
+        "  mycoShoal = white.y;",
+        "  mycoShallow = max(clamp(amounts.x + wake.w * 2.5, 0.0, 1.0), mycoShoal);",
+        "  mycoFoam = max(max(amounts.y, wake.z), white.x);",
         "}",
       ].join("\n"),
       // vReflectivityColor holds metallic, roughness, IOR and F0 in the metallic workflow.
       reflectivity: "vec4f(0.0, mix(uniforms.vReflectivityColor.y, 0.9, mycoFoam), uniforms.vReflectivityColor.zw)",
     }),
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: "surfaceAlbedo = mix(mix(uniforms.mycoDeep.rgb, uniforms.mycoShallow.rgb, mycoShallow), uniforms.mycoFoam.rgb, mycoFoam);",
+    // A transparent surface fades out over the last metre of depth (foam stays); mycoShoreFoam.z is 0 on an opaque one.
+    CUSTOM_FRAGMENT_UPDATE_ALPHA: "surfaceAlbedo = mix(mix(uniforms.mycoDeep.rgb, uniforms.mycoShallow.rgb, mycoShallow), uniforms.mycoFoam.rgb, mycoFoam);\nalpha = alpha * mix(1.0, max(1.0 - mycoShoal, mycoFoam), uniforms.mycoShoreFoam.z);",
   };
 }
 
@@ -178,9 +235,11 @@ function waterCustomCode(shaderType: string, language: ShaderLanguage = ShaderLa
 function waterCustomCodeGLSL(shaderType: string): { [point: string]: string } {
   if (shaderType === "vertex") {
     return {
-      CUSTOM_VERTEX_DEFINITIONS: `${waterFunctions("glsl")}\nvarying vec4 vMycoW;\nvarying vec3 vMycoX;`,
+      CUSTOM_VERTEX_DEFINITIONS: `${waterFunctions("glsl")}\nvarying vec4 vMycoW;\nvarying vec4 vMycoX;`,
       ...pbrInjections("glsl", "vertex", { worldPosition: { before: [
-        "mat3 mycoG = mycoWaves(positionUpdated.x, positionUpdated.z);",
+        "vec2 mycoD = mycoDepthAt(positionUpdated.xz);",
+        "mat3 mycoG = mycoWaves(positionUpdated.x, positionUpdated.z, mycoD.x);",
+        "float mycoBreak = mycoBreaking(mycoD.x);",
         "vec2 mycoRest = positionUpdated.xz;",
         "#ifdef NORMAL",
         "normalUpdated = normalize(cross(mycoG[2], mycoG[1]));",
@@ -189,32 +248,41 @@ function waterCustomCodeGLSL(shaderType: string): { [point: string]: string } {
         "positionUpdated.y = positionUpdated.y + mycoWakeHeight((finalWorld * vec4(positionUpdated, 1.0)).xz);",
       ].join("\n"), after: [
         "vMycoW = vec4(mycoRest, mycoG[0].y, mycoG[1].x * mycoG[2].z - mycoG[1].z * mycoG[2].x);",
-        "vMycoX = normalize((finalWorld * vec4(1.0, 0.0, 0.0, 0.0)).xyz);",
+        "vMycoX = vec4(normalize((finalWorld * vec4(1.0, 0.0, 0.0, 0.0)).xyz), mycoBreak);",
       ].join("\n") } }),
     };
   }
   return {
-    CUSTOM_FRAGMENT_DEFINITIONS: `varying vec4 vMycoW;\nvarying vec3 vMycoX;\n${waterFunctions("glsl")}`,
+    CUSTOM_FRAGMENT_DEFINITIONS: `varying vec4 vMycoW;\nvarying vec4 vMycoX;\n${waterFunctions("glsl")}`,
     ...pbrInjections("glsl", "fragment", {
       albedoBlock: [
         "float mycoFoamK = 0.0;",
         "float mycoShallowK = 0.0;",
+        "float mycoShoalK = 0.0;",
         "{",
+        // Before the local `view` below, which hides the view matrix's name.
+        "  vec3 mycoPv = (view * vec4(vPositionW, 1.0)).xyz;",
+        "  float mycoVd = abs(mycoPv.z);",
+        "  float mycoRay = projection[3][3] > 0.5 ? 1.0 : length(mycoPv) / max(mycoVd, 1e-4);",
+        "  vec3 mycoN0 = normalW;",
         "  vec3 ripples = mycoRipples(vMycoW.xy);",
-        "  vec3 axisX = normalize(vMycoX);",
+        "  vec3 axisX = normalize(vMycoX.xyz);",
         "  vec3 axisZ = normalize(cross(axisX, vec3(0.0, 1.0, 0.0)));",
         "  normalW = normalize(normalW - axisX * ripples.x - axisZ * ripples.y);",
         "  vec4 wake = mycoWakeAt(vPositionW.xz);",
         "  normalW = normalize(normalW - vec3(wake.x, 0.0, wake.y));",
         "  vec3 view = normalize(vEyePosition.xyz - vPositionW);",
         "  vec2 amounts = mycoShallowFoam(vMycoW, clamp(dot(normalW, view), 0.0, 1.0), ripples.z);",
-        "  mycoShallowK = clamp(amounts.x + wake.w * 2.5, 0.0, 1.0);",
-        "  mycoFoamK = max(amounts.y, wake.z);",
+        "  vec2 mycoSlope = vec2(-dot(mycoN0, axisX), -dot(mycoN0, axisZ)) / max(mycoN0.y, 0.05);",
+        "  vec2 white = mycoWhiteWaterAt(vMycoW, vMycoX.w, mycoSlope, vPositionW.xz, gl_FragCoord.xy, mycoVd, mycoRay);",
+        "  mycoShoalK = white.y;",
+        "  mycoShallowK = max(clamp(amounts.x + wake.w * 2.5, 0.0, 1.0), mycoShoalK);",
+        "  mycoFoamK = max(max(amounts.y, wake.z), white.x);",
         "}",
       ].join("\n"),
       reflectivity: "vec4(0.0, mix(vReflectivityColor.y, 0.9, mycoFoamK), vReflectivityColor.zw)",
     }),
-    CUSTOM_FRAGMENT_UPDATE_ALPHA: "surfaceAlbedo = mix(mix(mycoDeep.rgb, mycoShallow.rgb, mycoShallowK), mycoFoam.rgb, mycoFoamK);",
+    CUSTOM_FRAGMENT_UPDATE_ALPHA: "surfaceAlbedo = mix(mix(mycoDeep.rgb, mycoShallow.rgb, mycoShallowK), mycoFoam.rgb, mycoFoamK);\nalpha *= mix(1.0, max(1.0 - mycoShoalK, mycoFoamK), mycoShoreFoam.z);",
   };
 }
 
@@ -237,10 +305,10 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
   }
 
   override getSamplers(samplers: string[]): void {
-    samplers.push("mycoWakeTrail", "mycoWakeField");
+    samplers.push("mycoWakeTrail", "mycoWakeField", "mycoDepthMap", "mycoSceneDepth");
   }
 
-  override bindForSubMesh(ubo: UniformBuffer, _scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
+  override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
     const s = this.state;
     for (const name of [...WAVE_UNIFORMS, ...PHASE_UNIFORMS]) {
       const v = s.waves[name] ?? [0, 0, 0, 0];
@@ -255,6 +323,19 @@ class MycoWaterPlugin extends MycoMaterialPlugin {
     ubo.updateFloat4("mycoWakeArea", s.wakeArea[0], s.wakeArea[1], s.wakeArea[2], s.wakeArea[3]);
     if (s.wakeTrail) ubo.setTexture("mycoWakeTrail", s.wakeTrail);
     if (s.wakeField) ubo.setTexture("mycoWakeField", s.wakeField);
+    ubo.updateFloat4("mycoShoreMap", s.shoreMap[0], s.shoreMap[1], s.shoreMap[2], s.shoreMap[3]);
+    ubo.updateFloat4("mycoShoreFoam", s.shoreFoam[0], s.shoreFoam[1], s.shoreFoam[2], s.shoreFoam[3]);
+    if (s.depthMap) ubo.setTexture("mycoDepthMap", s.depthMap);
+    // Contact foam: the depth the camera drawing now drew before its render pass (ADR 0109), else nothing behind.
+    const camera = s.shoreFoam[1] > 0 ? scene.activeCamera : null;
+    const depth = camera ? sceneDepth(scene, camera as TargetCamera) : null;
+    if (depth) {
+      ubo.updateFloat4("mycoSceneView", depth.width, depth.height, 1, 0);
+      ubo.setTexture("mycoSceneDepth", depth.texture);
+    } else {
+      ubo.updateFloat4("mycoSceneView", 1, 1, 0, 0);
+      if (s.sceneStandIn) ubo.setTexture("mycoSceneDepth", s.sceneStandIn);
+    }
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
@@ -269,6 +350,8 @@ interface WaterEntry {
   /** The size and vertex count the geometry was built for. */
   built: { size: number; resolution: number };
   probe: BaseTexture | null;
+  /** The depth map uploaded (ADR 0657 §2): the map object it came from, and its texture. */
+  shore: { map: WaterDepthMap | null; texture: RawTexture | null };
 }
 
 /** The vertices per side a surface is drawn with on the active tier ("low" shader level: half). */
@@ -281,6 +364,24 @@ function babylonWaterResolution(resolution: number, shaderLevel: string): number
 /** The side a surface is drawn with: its `size` (at least 1 mm); a size that isn't a number draws as a new surface's (100). */
 function babylonWaterSize(size: number): number {
   return Number.isFinite(size) ? Math.max(Math.abs(size), 1e-3) : 100;
+}
+
+/** A depth map that can be drawn: a square grid with both channels filled. */
+function usableDepthMap(map: WaterDepthMap | null): WaterDepthMap | null {
+  if (!map) return null;
+  const n = map.resolution;
+  return Number.isInteger(n) && n > 0 && map.size > 0 && Number.isFinite(map.size) && map.depth?.length >= n * n && map.shore?.length >= n * n ? map : null;
+}
+
+/** A depth map's (depth, shore distance) texels as half floats, interleaved, in the map's grid order (row j is v). */
+function depthMapTexels(map: WaterDepthMap): Uint16Array {
+  const n = map.resolution * map.resolution;
+  const out = new Uint16Array(n * 2);
+  for (let k = 0; k < n; k++) {
+    out[k * 2] = ToHalfFloat(map.depth[k]);
+    out[k * 2 + 1] = ToHalfFloat(map.shore[k]);
+  }
+  return out;
 }
 
 /** A flat grid of `size`, `resolution` vertices per side, in the XZ plane facing +Y (wound as Babylon's left-handed default: right-hand-rule normal -Y). */
@@ -326,6 +427,11 @@ export class BabylonWater {
   private wakeField: RawTexture | null = null;
   private wakeFieldResolution = 0;
   private wakeVersion = -1;
+  /** ADR 0657 §2: the depth map's 1×1 stand-in (deep water, far from shore) and the scene depth's (nothing behind). */
+  private depthBlank: RawTexture | null = null;
+  private sceneBlank: RawTexture | null = null;
+  /** While a drawn surface has contact foam, every camera keeps a depth pass (ADR 0109); this releases it. */
+  private releaseDepth: (() => void) | null = null;
 
   constructor(
     private readonly scene: Scene,
@@ -342,6 +448,7 @@ export class BabylonWater {
     const level = Graphics.tier.shaderLevel;
     const first = surfaces.find((w) => w.isActiveAndEnabled);
     const wakes = first ? this.syncWakes(world, first, camera) : null;
+    let contact = false;
     for (const w of surfaces) {
       seen.add(w);
       const entry = this.entry(w);
@@ -361,8 +468,62 @@ export class BabylonWater {
       this.applyState(w, entry, time);
       this.applyWakes(entry, wakes, time);
       this.applyMaterial(w, entry);
+      if (this.applyShore(w, entry)) contact = true;
     }
     for (const w of [...this.entries.keys()]) if (!seen.has(w)) this.release(w);
+    this.keepSceneDepth(contact);
+  }
+
+  /**
+   * The surface's shore uniforms and textures (ADR 0657 §2): its depth map, uploaded when the map object changes (else
+   * the stand-in), its shore foam, contact foam (on when the tier's water quality for its `interaction` has it and its
+   * `contactFoam` is above 0; the water is then kept out of the scene depth it reads) and the opacity fade (transparent
+   * surfaces only). Returns whether it draws contact foam.
+   */
+  private applyShore(w: WaterSurface, entry: WaterEntry): boolean {
+    const s = entry.state;
+    const shore = entry.shore;
+    const map = usableDepthMap(surfaceDepthMap(w));
+    if (map !== shore.map) {
+      shore.map = map;
+      if (!map) {
+        shore.texture?.dispose();
+        shore.texture = null;
+      } else {
+        const n = map.resolution;
+        const texels = depthMapTexels(map);
+        if (shore.texture && shore.texture.getSize().width === n) shore.texture.update(texels);
+        else {
+          shore.texture?.dispose();
+          shore.texture = this.depthTexture(texels, n);
+        }
+      }
+    }
+    this.depthBlank ??= this.depthTexture(new Uint16Array([ToHalfFloat(DEEP_WATER_DEPTH), ToHalfFloat(FAR_FROM_SHORE)]), 1);
+    this.sceneBlank ??= RawTexture.CreateRGBATexture(new Uint8Array(4), 1, 1, this.scene, false);
+    s.depthMap = shore.texture ?? this.depthBlank;
+    s.sceneStandIn = this.sceneBlank;
+    s.shoreMap = map ? [1 / map.size, 1 / map.resolution, 0, 0] : [0, 1, 0, 0];
+    const contact = waterLimits(w.interaction, Graphics.tier.water)?.contactFoam ? Math.max(0, numberOr(w.contactFoam, 0.4)) : 0;
+    s.shoreFoam = [Math.max(0, numberOr(w.shoreFoam, 1.5)), contact, clamp01(w.opacity, 1) < 1 ? 1 : 0, 0];
+    keepOutOfSceneDepth(entry.mesh, contact > 0);
+    return contact > 0;
+  }
+
+  /** A depth map texture: two half-float channels, filtered (both backends filter half floats), clamped at the edges. */
+  private depthTexture(texels: Uint16Array, n: number): RawTexture {
+    const t = new RawTexture(texels, n, n, Constants.TEXTUREFORMAT_RG, this.scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);
+    t.wrapU = t.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+    return t;
+  }
+
+  /** Ask for the scene depth while any drawn surface has contact foam, and let it go when none does. */
+  private keepSceneDepth(on: boolean): void {
+    if (on && !this.releaseDepth) this.releaseDepth = requestSceneDepth(this.scene, this);
+    else if (!on && this.releaseDepth) {
+      this.releaseDepth();
+      this.releaseDepth = null;
+    }
   }
 
   /**
@@ -422,7 +583,7 @@ export class BabylonWater {
       material.metallic = 0;
       material.roughness = 0.08;
       new MycoWaterPlugin(material, state);
-      entry = { mesh: this.makeMesh(material, 1, 2), material, state, built: { size: -1, resolution: -1 }, probe: null };
+      entry = { mesh: this.makeMesh(material, 1, 2), material, state, built: { size: -1, resolution: -1 }, probe: null, shore: { map: null, texture: null } };
       this.entries.set(w, entry);
     }
     return entry;
@@ -489,13 +650,15 @@ export class BabylonWater {
     if (!e) return;
     e.mesh.dispose(false, false);
     e.material.dispose();
+    e.shore.texture?.dispose();
     this.entries.delete(w);
   }
 
   dispose(): void {
     for (const w of [...this.entries.keys()]) this.release(w);
-    for (const t of [this.wakeBlank, this.wakeTrail, this.wakeField]) t?.dispose();
-    this.wakeBlank = this.wakeTrail = this.wakeField = null;
+    for (const t of [this.wakeBlank, this.wakeTrail, this.wakeField, this.depthBlank, this.sceneBlank]) t?.dispose();
+    this.wakeBlank = this.wakeTrail = this.wakeField = this.depthBlank = this.sceneBlank = null;
+    this.keepSceneDepth(false);
     this.wakeFieldResolution = 0;
     this.wakeVersion = -1;
   }
