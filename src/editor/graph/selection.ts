@@ -83,12 +83,20 @@ export function useGraphSelection<G, P extends GraphPropertyData, C extends Clip
 
   const focus = () => o.root.current?.focus({ preventScroll: true });
 
+  /**
+   * Commit an edit that removes or adds items, then select what it leaves (`ids`). A read-only file's document refuses
+   * the edit (and says why), so the selection stays: it never holds items the graph doesn't have, nor loses ones it does.
+   */
+  const commitAndSelect = (next: G, ids: Iterable<string>) => {
+    o.commit(next);
+    if (!o.readOnly) setSelection(new Set(ids));
+  };
+
   /** Delete what the panel has selected: its own extra first, else the selected items. */
   const deleteSelection = () => {
     if (o.deleteOther?.()) return;
     if (selection.size === 0) return;
-    o.commit(o.edits.remove(o.graph(), selection));
-    setSelection(new Set());
+    commitAndSelect(o.edits.remove(o.graph(), selection), []);
   };
 
   const groupSelection = () => {
@@ -144,7 +152,7 @@ export function useGraphSelection<G, P extends GraphPropertyData, C extends Clip
   /** End a drag: commit the moved items' positions as one move. */
   const moveTo = (to: ReadonlyMap<string, Point>) => {
     setDragging(null);
-    if (o.readOnly) return;
+    if (o.readOnly || to.size === 0) return;
     o.commit(o.move(o.graph(), new Map([...to].map(([id, p]) => [id, [p.x, p.y] as GraphVec]))), true);
   };
 
@@ -192,16 +200,13 @@ export function useGraphSelection<G, P extends GraphPropertyData, C extends Clip
     let handled = true;
     // Ctrl/Cmd+Z / Shift+Z / Y reach the editor's shortcuts, which undo the active history: the panel's document (ADR 0145).
     if (mod && key === "d") {
+      // Nothing copyable (the output node) duplicates nothing and keeps the selection.
       const made = o.edits.duplicate(o.graph(), selection);
-      o.commit(made.graph);
-      setSelection(new Set(made.ids));
+      if (made.ids.length) commitAndSelect(made.graph, made.ids);
     } else if (mod && key === "a") setSelection(new Set(o.edits.items(o.graph())));
     else if (mod && key === "c") copySelection();
     else if (mod && key === "x") {
-      if (copySelection()) {
-        o.commit(o.edits.remove(o.graph(), selection));
-        setSelection(new Set());
-      }
+      if (copySelection()) commitAndSelect(o.edits.remove(o.graph(), selection), []);
     } else if (mod && key === "v") {
       // Not prevented, so the browser fires `paste` with the system clipboard's text (onPaste).
       expectPaste(pasteHere);

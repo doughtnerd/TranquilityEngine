@@ -1,6 +1,7 @@
 // One edit across the project's JSON files (ADR 0148, 0262, 0302), applied by each file's owner: scenes and prefabs
-// by the scene format (written keeping their layout, and instances of a changed prefab in the open scene rebuilt; the
-// open scene by its document, as one undo step, save to keep it), asset files of a kind with a format by their asset
+// by the scene format (written keeping their layout, and instances of a changed prefab in the open scene rebuilt; a
+// scene or prefab open in a tab, the active one or one put aside, by its tab's document, as one undo step, save to
+// keep it, so no tab shows or saves over a file changed underneath it), asset files of a kind with a format by their asset
 // document (`assetFileOwner`: the open document, every state of its history, else the kind's format), project.json
 // (the settings) and other JSON files as JSON. A file the Code panel holds unsaved text for has that buffer as a second
 // owner (`codeBufferOwner`, ADR 0308): the file's own owner writes the disk, then the buffer takes the same change in
@@ -15,7 +16,7 @@ import { instancesOf } from "./prefabs";
 import { writeSceneFile } from "./project";
 import { PROJECT_FILE } from "./projectPaths";
 import type { EditorProject } from "./projects";
-import { openScene, type OpenScene } from "./state";
+import { openScene, openScenes, type OpenScene } from "./state";
 
 const isSceneFile = (json: unknown): json is SceneFile =>
   !!json && typeof json === "object" && typeof (json as { format?: unknown }).format === "string" && /^(myco|tranquility)\.scene@/.test((json as { format: string }).format) && Array.isArray((json as { nodes?: unknown }).nodes);
@@ -38,11 +39,20 @@ interface FileChange {
 
 const writeJson = (project: EditorProject, path: string, json: unknown) => project.writeText(path, formatJson(json)).then(() => true);
 
-/** Each JSON file (other than the open scene's) `edit` changes, with how its owner applies it. Broken files are left alone. */
-function fileChanges(project: EditorProject, edit: ProjectFileEdit, scene: OpenScene | null): FileChange[] {
+/** The scene tabs, one per path: the active one (whose instances follow a changed prefab) first, then the ones put aside. */
+function sceneTabs(): { active: OpenScene | null; tabs: OpenScene[] } {
+  const active = openScene.peek();
+  const byPath = new Map<string, OpenScene>();
+  for (const tab of [...(active ? [active] : []), ...openScenes.peek()]) if (!byPath.has(tab.path)) byPath.set(tab.path, tab);
+  return { active, tabs: [...byPath.values()] };
+}
+
+/** Each JSON file (other than the open tabs' scenes) `edit` changes, with how its owner applies it. Broken files are left alone. */
+function fileChanges(project: EditorProject, edit: ProjectFileEdit, scene: OpenScene | null, tabs: readonly OpenScene[]): FileChange[] {
   const out: FileChange[] = [];
+  const inTabs = new Set(tabs.map((t) => t.path));
   for (const path of project.files) {
-    if (!path.endsWith(".json") || path === scene?.path) continue;
+    if (!path.endsWith(".json") || inTabs.has(path)) continue;
     const owner = path === PROJECT_FILE ? null : assetFileOwner(project, path);
     const text = owner ? owner.text : project.textOf(path);
     if (text === undefined || !edit.mentioned(text)) continue;
@@ -114,27 +124,27 @@ function withCodeBuffers(project: EditorProject, edit: ProjectFileEdit, changes:
 
 const isObject = (json: unknown): json is Record<string, unknown> => !!json && typeof json === "object" && !Array.isArray(json);
 
-/** The files `edit` would change, without changing them: the open scene first (when its document would change), then the others. */
+/** The files `edit` would change, without changing them: the open tabs' scenes whose document would change first (the active one leading), then the others. */
 export function projectFileUsers(project: EditorProject, edit: ProjectFileEdit): string[] {
-  const scene = openScene.peek();
-  const users = fileChanges(project, edit, scene).map((f) => f.path);
-  if (scene && edit.scene(scene.doc.toJSON())) users.unshift(scene.path);
-  return users;
+  const { active, tabs } = sceneTabs();
+  const users = fileChanges(project, edit, active, tabs).map((f) => f.path);
+  return [...tabs.filter((t) => edit.scene(t.doc.toJSON())).map((t) => t.path), ...users];
 }
 
 /**
- * Apply `edit` to the project's JSON files through their owners, and to the open scene as one undo step labelled
- * `label`. Returns the files changed (the open scene as "<path> (unsaved)").
+ * Apply `edit` to the project's JSON files through their owners, and to each scene tab's document (the active one and
+ * those put aside) as one undo step labelled `label`. Returns the files changed (a tab's scene as "<path> (unsaved)").
  */
 export async function editProjectFiles(project: EditorProject, edit: ProjectFileEdit, label: string): Promise<string[]> {
-  const scene: OpenScene | null = openScene.peek();
+  const { active, tabs } = sceneTabs();
   const changed: string[] = [];
-  for (const file of fileChanges(project, edit, scene)) if (await file.write()) changed.push(file.path);
-  if (scene) {
-    const next = edit.scene(scene.doc.toJSON());
+  for (const file of fileChanges(project, edit, active, tabs)) if (await file.write()) changed.push(file.path);
+  for (const tab of tabs) {
+    const next = edit.scene(tab.doc.toJSON());
     if (next) {
-      scene.stack.execute(new ReplaceDocument(next, label));
-      changed.push(`${scene.path} (unsaved)`);
+      // A tab put aside has no nodes in the Editor World: its document changes, and its nodes are built from it when it's shown.
+      tab.stack.execute(new ReplaceDocument(next, label));
+      changed.push(`${tab.path} (unsaved)`);
     }
   }
   return changed;

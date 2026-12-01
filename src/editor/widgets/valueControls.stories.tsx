@@ -2,7 +2,7 @@
 // with `drag` while under way, its end reports the last value with `drag` false, and a typed value is one report with
 // `drag` false. Each story keeps the value in state and lists every report, as a caller's undo would see them.
 import type { Meta, StoryObj } from "@storybook/preact-vite";
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { expect, fireEvent, userEvent, waitFor, within } from "storybook/test";
 import { ColorField, SliderField } from "./valueControls";
 
@@ -149,5 +149,56 @@ export const ColorWithoutAlphaBox: StoryObj<typeof ColorDemo> = {
     expect(c.queryByRole("spinbutton")).toBeNull();
     await drag(c.getByLabelText("Tint") as HTMLInputElement, ["#ffffff"]);
     expect(reports(c)).toEqual(["#ffffff80 drag", "#ffffff80 end"]);
+  },
+};
+
+/**
+ * A caller whose edit leaves the value as it is (a refused edit, a read-only document, a typed value clamped to the
+ * one held): nothing re-renders, so the boxes must show the value again themselves (ADR 0534). The reports are written
+ * straight into the list, so recording them re-renders nothing either.
+ */
+function UnchangedDemo() {
+  const list = useRef<HTMLOListElement>(null);
+  const report = (v: unknown, drag: boolean) => {
+    const li = document.createElement("li");
+    li.textContent = `${v} ${drag ? "drag" : "end"}`;
+    list.current!.append(li);
+  };
+  return (
+    <div>
+      <SliderField label="Glow" min={0} max={1} step={0.01} clamp value={1} onValue={report} />
+      <ColorField label="Tint" alpha value="#ff0000" onValue={report} />
+      <ol ref={list} aria-label="Reports" />
+    </div>
+  );
+}
+
+export const UnchangedValue: StoryObj<typeof UnchangedDemo> = {
+  render: () => <UnchangedDemo />,
+  play: async ({ canvasElement, step }) => {
+    const c = within(canvasElement);
+    const box = c.getByRole("spinbutton", { name: "Glow value" });
+    const alpha = c.getByRole("spinbutton", { name: "Tint alpha" });
+    await step("a typed value the edit doesn't take shows the value again", async () => {
+      await userEvent.clear(box);
+      await userEvent.type(box, "0.3");
+      await userEvent.tab();
+      expect(reports(c)).toEqual(["0.3 end"]);
+      expect(box).toHaveValue(1);
+    });
+    await step("at the end of the range, a value past it is held to the value it has: the box shows that, not the typed text", async () => {
+      await userEvent.clear(box);
+      await userEvent.type(box, "7");
+      await userEvent.tab();
+      expect(reports(c).at(-1)).toBe("1 end");
+      expect(box).toHaveValue(1);
+    });
+    await step("the opacity box does the same", async () => {
+      await userEvent.clear(alpha);
+      await userEvent.type(alpha, "3");
+      await userEvent.tab();
+      expect(reports(c).at(-1)).toBe("#ff0000 end");
+      expect(alpha).toHaveValue(1);
+    });
   },
 };
