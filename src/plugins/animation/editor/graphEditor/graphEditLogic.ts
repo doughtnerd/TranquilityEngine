@@ -200,7 +200,17 @@ export function whyNotConnect(graph: AnimGraph, from: string, to: string, index:
   return null;
 }
 
-/** Wire `from`'s output into input `index` of `to` (replacing what it had, or appending the next one). A blend space gets the new sample's coordinates (0). */
+/**
+ * Where a blend space's new sample goes: the origin, or one past the largest x when a sample is already there (the core
+ * gives a sample at another one's point no weight, and `moveSample` refuses such a point).
+ */
+function freeSamplePoint(coords: readonly number[], dims: 1 | 2): number[] {
+  const xs = coords.filter((_, k) => k % dims === 0);
+  const taken = xs.some((x, i) => x === 0 && (dims === 1 || coords[2 * i + 1] === 0));
+  return taken ? [Math.floor(Math.max(...xs)) + 1, ...(dims === 2 ? [0] : [])] : Array<number>(dims).fill(0);
+}
+
+/** Wire `from`'s output into input `index` of `to` (replacing what it had, or appending the next one). A blend space gets the new sample at a free point (`freeSamplePoint`). */
 export function connect(graph: AnimGraph, from: string, to: string, index: number): EditResult<AnimGraph> {
   const why = whyNotConnect(graph, from, to, index);
   if (why) return refuse(why);
@@ -215,7 +225,7 @@ export function connect(graph: AnimGraph, from: string, to: string, index: numbe
     const coords = Array.isArray(params.coords) ? [...(params.coords as readonly number[])] : [];
     while (coords.length < dims * index) coords.push(0);
     coords.length = dims * index;
-    params = { ...params, coords: [...coords, ...Array(dims).fill(0)] };
+    params = { ...params, coords: [...coords, ...freeSamplePoint(coords, dims)] };
   }
   return accept(mapNode(graph, to, (n) => ({ ...n, inputs, params })));
 }

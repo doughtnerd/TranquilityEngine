@@ -83,6 +83,10 @@ describe("graph parameters (T51, ADR 0304)", () => {
     expect(refusalOf(setParameterDefault(free, "Parameter", 2 ** 31))).toMatch(/whole number from -2147483648 to 2147483647/);
     free = ok(setParameterDefault(free, "Parameter", 3));
     roundTrip(free);
+    // An empty node path is none, as the parse reads it.
+    const node = ok(setParameterDefault(ok(setParameterType(free, "Parameter", "node")), "Parameter", ""));
+    expect(node.parameters[0]!.default).toBeNull();
+    roundTrip(node);
   });
 
   it("turns a compared parameter into an int only when every comparison holds a whole number in the i32 range", () => {

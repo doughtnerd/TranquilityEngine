@@ -71,6 +71,12 @@ describe("pose nodes (T51)", () => {
     g = ok(connect(g, "clipPlayer", "blendSpace1D", 0));
     g = ok(connect(g, "clipPlayer2", "blendSpace1D", 1));
     g = ok(connect(g, "clipPlayer3", "blendSpace1D", 2));
+    // Each new sample lands where no other is (a second one at 0 would get no weight).
+    expect(g.nodes[0]!.params.coords).toEqual([0, 1, 2]);
+    let two = add(emptyAnimGraph(), "sources", "blendSpace2D").graph;
+    for (const clip of ["a", "b"]) two = add(two, "sources", "clipPlayer", { clip: `asset:clips/${clip}.anim.json` }).graph;
+    two = ok(connect(ok(connect(two, "clipPlayer", "blendSpace2D", 0)), "clipPlayer2", "blendSpace2D", 1));
+    expect(two.nodes[0]!.params.coords).toEqual([0, 0, 1, 0]);
     g = ok(setNodeParam(g, "blendSpace1D", "coords", [0, 1.5, 4]));
     expect(g.nodes[0]!.inputs).toEqual(["clipPlayer", "clipPlayer2", "clipPlayer3"]);
     roundTrip(g);
