@@ -86,14 +86,19 @@ export function scrollOf(e: Entry, client: UIRect, bl: number, bt: number, text:
     if (along === "y") {
       const tx = inGutter ? (rtl ? client.x - t : client.x + client.width) : rtl ? client.x : client.x + client.width - t;
       const track = { x: tx, y: client.y, width: t, height: Math.max(0, client.height - (showX && !inGutter ? t : 0)) };
-      const len = Math.min(track.height, Math.max(MIN_THUMB, (track.height * client.height) / scrollHeight));
+      const len = thumbLength(track.height, client.height, scrollHeight);
       return { track, thumb: { x: track.x, y: track.y + (maxY > minY ? ((track.height - len) * (y - minY)) / (maxY - minY) : 0), width: t, height: len } };
     }
     const track = { x: client.x + (rtl && overlayY ? t : 0), y: client.y + client.height - t, width: Math.max(0, client.width - (overlayY ? t : 0)), height: t };
-    const len = Math.min(track.width, Math.max(MIN_THUMB, (track.width * client.width) / scrollWidth));
+    const len = thumbLength(track.width, client.width, scrollWidth);
     return { track, thumb: { x: track.x + (maxX > minX ? ((track.width - len) * (x - minX)) / (maxX - minX) : 0), y: track.y, width: len, height: t } };
   };
   return { ...base, x, y, barX: showX ? bar("x") : null, barY: showY ? bar("y") : null };
+}
+
+/** A thumb's length on a `track`-long track: the share of the content shown (all of it for empty content), at least `MIN_THUMB`, at most the track. */
+function thumbLength(track: number, client: number, scroll: number): number {
+  return Math.min(track, Math.max(MIN_THUMB, scroll > 0 ? (track * client) / scroll : track));
 }
 
 /**

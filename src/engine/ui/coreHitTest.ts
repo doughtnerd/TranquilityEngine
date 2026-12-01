@@ -34,7 +34,7 @@ const scratchInv = new Float32Array(16);
 function onWorldCanvas(laid: UILaidOutCanvas, ray: UIPickRay): { ux: number; uy: number; t: number } | null {
   if (!laid.visible || !laid.worldMatrix) return null;
   // The ray in the canvas's local space (an affine map keeps the ray parameter, so t is a world distance).
-  Mat4.invert(scratchInv, 0, laid.worldMatrix, 0);
+  if (!Mat4.invert(scratchInv, 0, laid.worldMatrix, 0)) return null; // scaled to nothing (else the scratch holds another plane's inverse)
   const m = scratchInv;
   const [oX, oY, oZ] = ray.origin, [dX, dY, dZ] = ray.direction;
   const ox = m[0] * oX + m[4] * oY + m[8] * oZ + m[12], oy = m[1] * oX + m[5] * oY + m[9] * oZ + m[13], oz = m[2] * oX + m[6] * oY + m[10] * oZ + m[14];

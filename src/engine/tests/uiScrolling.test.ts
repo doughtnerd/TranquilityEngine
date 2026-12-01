@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Engine, Input } from "../index";
+import { Engine, GameObject, Input } from "../index";
 import { UIButton, UIPanel, UIText } from "../ui/components";
 import { World } from "../core/World";
 import { UIPointer, stubDocument, pointerTargetAt } from "./uiPointer";
@@ -165,6 +165,23 @@ describe("touch and pen drags (ADR 0427)", () => {
     expect(seen).toEqual(["cancel"]);
   });
 
+  it("keeps a touch drag scrolling when the row it began on is removed (a virtualized list recycling it)", async () => {
+    const doc = list();
+    const p = await pointer();
+    const row = uiAs(doc.query("#r1")!, UIButton);
+    const at = p.pointIn(row);
+    p.dom.touchStart(5, at.x, at.y);
+    frame(p);
+    p.dom.touchMove(5, at.x, at.y - 30);
+    frame(p);
+    expect(panel(doc).scrollY).toBe(30);
+    GameObject.destroy(row.node);
+    frame(p);
+    p.dom.touchMove(5, at.x, at.y - 50);
+    frame(p);
+    expect(panel(doc).scrollY).toBe(50);
+  });
+
   it("doesn't scroll by a mouse drag (the press stays a press)", async () => {
     const doc = list();
     const p = await pointer();
@@ -236,6 +253,17 @@ describe("scrollbars (ADR 0427)", () => {
     expect([laid("none").barX, laid("none").barY]).toEqual([null, null]);
     expect(panel(doc, "scroll").scrollbarThumbColor?.r).toBe(1);
     expect(panel(doc, "scroll").scrollbarTrackColor?.g).toBe(1);
+  });
+
+  it("gives a zero-size overflow: scroll element finite, empty scrollbars (no NaN thumb)", async () => {
+    const doc = buildUI(`<Canvas><div id="flat" width="0" height="0" overflow="scroll"/></Canvas>`);
+    const p = await pointer();
+    p.sync();
+    const s = p.core.elements().find((e) => e.comp === panel(doc, "flat"))!.scroll!;
+    for (const bar of [s.barX, s.barY]) {
+      for (const r of [bar!.track, bar!.thumb]) for (const v of [r.x, r.y, r.width, r.height]) expect(Number.isFinite(v)).toBe(true);
+    }
+    expect([s.barX!.thumb.width, s.barY!.thumb.height]).toEqual([0, 0]);
   });
 
   it("scrolls by dragging the thumb, and pages by a press on the track", async () => {

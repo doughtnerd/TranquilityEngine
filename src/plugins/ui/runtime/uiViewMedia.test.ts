@@ -199,6 +199,21 @@ describe("UIView: <video> and <audio> (ADR 0430)", () => {
     expect(fake.volume).toBe(0.25);
   });
 
+  it("pauses and unloads the video it made from src when a media element is handed in instead", async () => {
+    const made = Object.assign(new FakeMedia(), { removeAttribute: vi.fn() });
+    vi.stubGlobal("document", { createElement: () => made });
+    const { v } = await view("ui/media.svelte");
+    const video = v.query("#clip")!.as(UIVideo);
+    expect(video.media).toBe(made); // a browser makes one from `src`
+    await video.play();
+    expect(made.paused).toBe(false);
+    const handed = new FakeMedia();
+    video.media = handed;
+    expect(made.paused).toBe(true); // not left playing, unseen
+    expect(made.removeAttribute).toHaveBeenCalledWith("src");
+    expect(video.media).toBe(handed);
+  });
+
   it("binds currentTime, paused, volume, muted and duration both ways through the media events", async () => {
     const { v, log, set } = await view("ui/media.svelte");
     const fake = new FakeMedia();
