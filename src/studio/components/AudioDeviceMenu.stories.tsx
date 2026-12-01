@@ -88,3 +88,18 @@ export const OpensCalibration: StoryObj = {
     await expect(page().queryByRole("dialog", { name: "Calibrate audio offset" })).toBeNull();
   },
 };
+
+/** Escape pressed the moment the dialog shows (before the next paint) closes it: its key listener is there from the commit. */
+export const EscapeAsItOpens: StoryObj = {
+  render: () => <Demo calibrated />,
+  play: async ({ canvasElement }) => {
+    await userEvent.click(within(canvasElement).getByRole("button", { name: /\+23 ms/ }));
+    // A click and the key in the same frame: Preact renders in a microtask, its after-paint effects wait for the frame.
+    (page().getAllByRole("button", { name: "Calibrate…" })[0] as HTMLButtonElement).click();
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    await expect(page().getByRole("dialog", { name: "Calibrate audio offset" })).toBeTruthy();
+    document.body.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    for (let i = 0; i < 5; i++) await Promise.resolve();
+    await expect(page().queryByRole("dialog", { name: "Calibrate audio offset" })).toBeNull();
+  },
+};

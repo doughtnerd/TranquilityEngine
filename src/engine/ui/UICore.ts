@@ -204,9 +204,10 @@ export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanva
 
   /** Forget a removed component. */
   release(c: UIComponentType): void {
+    const held = this.entries.entries.get(c);
+    if (held) this.router.forget(held); // before its tree links go: hover moves to its parent
     const entry = this.entries.remove(c);
     if (!entry) return;
-    this.router.forget(entry);
     this.typing.release(c);
     if (this.editing.state?.entry === entry) this.editing.end();
   }

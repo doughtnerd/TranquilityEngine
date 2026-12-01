@@ -15,7 +15,8 @@
 // finishing its connection.
 //
 // Limits (plan §7a, a tripwire against abuse of a hosted instance): `RENDEZVOUS_MAX_ROOMS` rooms, each relaying at most
-// `ROOM_MAX_BYTES` in all; past either the server answers `error` (`full`, `too-big`). Five joins with a wrong token
+// `ROOM_MAX_BYTES` in all, and `RENDEZVOUS_MAX_CONNECTIONS` connections at once; past any the server answers `error`
+// (`full`, `too-big`). Five joins with a wrong token
 // to one room lock that room's joins for a minute (`locked`), as the token gate does (0403 "Pairing code").
 import { ENDPOINT_KINDS, type EndpointKind } from "../protocol";
 
@@ -29,6 +30,11 @@ export const RENDEZVOUS_MAX_MESSAGE_BYTES = 16 * 1024;
 export const ROOM_EXPIRY_MS = 5 * 60_000;
 /** Rooms at once (plan §7a). */
 export const RENDEZVOUS_MAX_ROOMS = 64;
+/**
+ * Connections at once, joined or not (ADR 0626 note): every room's two seats plus room for as many still to send
+ * their `join` (which time out after `RENDEZVOUS_JOIN_TIMEOUT_MS`). A connection past it is answered `full` and closed.
+ */
+export const RENDEZVOUS_MAX_CONNECTIONS = 2 * RENDEZVOUS_MAX_ROOMS + 64;
 /** Bytes a room may relay in all (plan §7a). */
 export const ROOM_MAX_BYTES = 16 * 1024;
 
@@ -58,7 +64,7 @@ export type RendezvousErrorReason =
   | "bad-token"
   /** Five wrong tokens locked this room's joins for a minute. */
   | "locked"
-  /** `RENDEZVOUS_MAX_ROOMS` rooms exist. */
+  /** `RENDEZVOUS_MAX_ROOMS` rooms exist, or `RENDEZVOUS_MAX_CONNECTIONS` connections. */
   | "full"
   /** A message past `RENDEZVOUS_MAX_MESSAGE_BYTES`, or the room past `ROOM_MAX_BYTES`. */
   | "too-big";

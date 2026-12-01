@@ -6,7 +6,7 @@
 // Engine's mixer reconfigure (`Engine._onAudioConfigured`).
 import { mixer } from "../../../../engine/audio/mixer";
 import type { World } from "../../../../engine/core/World";
-import type { WorldServiceDef } from "../../../../engine/core/worldServices";
+import { _worldServiceOf, _worldServiceStarting, type WorldServiceDef } from "../../../../engine/core/worldServices";
 import type { WorldChange } from "../../../../engine/core/worldLifecycle";
 import { noteCoreUnavailable, registerCoreBackend } from "../backend";
 import { capturePlayStopped } from "../capture/capture";
@@ -35,15 +35,21 @@ export class AudioWorldService {
   private disposed = false;
   /** ADR 0615: without a share, the World's own key (from the top of the key range), so the fallback can gate it. */
   private readonly localKey: WorldKey = 0;
+  /** The key this service holds in `localKeys` until it is disposed: `localKey`, or the early key its share took (ADR 0626). */
+  private readonly heldLocalKey: WorldKey = 0;
   /** ADR 0615: the World's sound is gated (held, activating, paused). */
   private gated = false;
 
   constructor(readonly world: World, readonly core: AudioCoreModule) {
     const host = core.ready && core.host && !core.host.closed ? core.host : null;
-    this.share = host ? host.attachWorld(world) : null;
+    // ADR 0626: voices the World played before its service started carry the early key it was given: the share takes it.
+    const early = takeEarlyKey(world);
+    this.share = host ? host.attachWorld(world, early) : null;
     // No host (the Babylon fallback, or a core that didn't load): Runtime Worlds are counted here, as the host's shares count them.
     if (!host && world.kind === "runtime") hostlessRuntime.add(this);
-    if (!host) this.localKey = takeLocalKey();
+    if (!host) this.localKey = this.heldLocalKey = early || takeLocalKey();
+    else if (early && this.share!.key === early) this.heldLocalKey = early; // kept out of the pool while the share has it
+    else if (early) localKeys.delete(early); // taken on the host meanwhile (a full key range): its early voices stay apart
     // ADR 0615: a World already held or paused when the service starts is gated from the start.
     const state = (world as Partial<Pick<World, "_lifecycle">>)._lifecycle?.state;
     if (state && isGatedState(state)) this.setGated(true);
@@ -94,7 +100,7 @@ export class AudioWorldService {
       if (!share) void fadeOutWorldAudio(key, LOCAL_RELEASE_FADE_SECONDS);
       gateWorldAudio(key, false, 0);
     }
-    if (!share && this.localKey > 0) localKeys.delete(this.localKey);
+    if (this.heldLocalKey > 0) localKeys.delete(this.heldLocalKey);
     // G7b (architecture §2.1 "Released"): Play stops with the last Runtime World. The editor's own World, a server World and a
     // Runtime World still running keep the capture going; a take is Held for the save (`capturePlayStopped`).
     hostlessRuntime.delete(this);
@@ -112,6 +118,49 @@ const takeLocalKey = (): WorldKey => {
   }
   return 0;
 };
+
+/**
+ * ADR 0626: keys given to Worlds that played (or asked for their key) before their service started: the service takes the
+ * same key (`takeEarlyKey`), so those voices are the World's from their first frame (Doppler, zones, the gate, release).
+ */
+const earlyKeys = new WeakMap<World, { key: WorldKey; destroyed: (change: WorldChange) => void }>();
+
+/** The World's early key, removed from `earlyKeys` (it stays in `localKeys`, now the service's to free); 0 when it has none. */
+function takeEarlyKey(world: World): WorldKey {
+  const early = earlyKeys.get(world);
+  if (!early) return 0;
+  earlyKeys.delete(world);
+  (world as Partial<Pick<World, "_lifecycleListeners">>)._lifecycleListeners?.delete(early.destroyed);
+  return early.key;
+}
+
+/**
+ * @internal The World's key on the voice table (`worldKeyOf`): its service's while the service runs (0 once released). While
+ * the service is starting there (asked for by an AudioSource or AudioListener attached in code, the pending core's first
+ * frame: its load is asynchronous), an early key from the pool, which the service takes when it starts (ADR 0626); a World
+ * destroyed first gives it back. 0 for no World, or a World whose service isn't running or starting (as before: a World that
+ * never starts the service keeps key 0, and with it `audio.seed`'s own generator).
+ */
+export function audioWorldKey(world: World | null): WorldKey {
+  if (!world) return 0;
+  const service = _worldServiceOf(world, AUDIO) as AudioWorldService | null;
+  if (service) return service.key;
+  const early = earlyKeys.get(world);
+  if (early) return early.key;
+  const w = world as Partial<Pick<World, "_lifecycle" | "_lifecycleListeners">>;
+  if (!_worldServiceStarting(world, AUDIO) || w._lifecycle?.state === "destroyed") return 0;
+  const key = takeLocalKey();
+  if (key === 0) return 0;
+  const destroyed = (change: WorldChange): void => {
+    if (change.state !== "destroyed" || earlyKeys.get(world)?.key !== key) return;
+    earlyKeys.delete(world);
+    localKeys.delete(key);
+  };
+  earlyKeys.set(world, { key, destroyed });
+  w._lifecycleListeners?.add(destroyed);
+  return key;
+}
+
 /** ADR 0615: a gated hostless World torn down without `unload()` stops its voices with the host's World-release fade. */
 const LOCAL_RELEASE_FADE_SECONDS = 0.01;
 

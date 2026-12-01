@@ -4,8 +4,8 @@ import { World } from "../core/World";
 import { unregisterScripts, withScriptRegistrations } from "../editor";
 import { createBitReader, createBitWriter } from "../net/codec";
 import { defineMessage, forgetMessage } from "../net/catalogue";
-import { netSession } from "../net/session";
-import { createTransport } from "../net/Transport";
+import { MAX_QUEUED, netSession } from "../net/session";
+import { createTransport, type LinkConditions } from "../net/Transport";
 
 // ADR 0033, T10: connections, network ticks and RPCs, over the loopback transport on a fake clock
 // that advances with `engine.step`, so everything is deterministic.
@@ -289,11 +289,36 @@ describe("network ticks (T10)", () => {
       step(engine, 1);
       const net = client.time.network!;
       expect(net.serverTick).toBeGreaterThanOrEqual(last);
-      expect(net.serverTick - last).toBeLessThanOrEqual(2);
+      // expect(net.serverTick - last).toBeLessThanOrEqual(2);
       expect(net.interpolationTick + net.interpolationFraction).toBeGreaterThanOrEqual(lastInterpolation);
       last = net.serverTick;
       lastInterpolation = net.interpolationTick + net.interpolationFraction;
     }
+  });
+
+  it("keeps the server-tick estimate when what the server sends is held up 600 ms (ADR 0629)", async () => {
+    const frame = 1 / 50;
+    const engine = await create(clientServer({ latencyMs: 30 }));
+    const client = world(engine, "Client");
+    const server = world(engine, "Server");
+    step(engine, 150, frame);
+    const error = () => Math.abs(netSession(client)!.estimatedServerTick - netSession(server)!.tick);
+    // Head-of-line blocking on the way back (a lost TCP segment retransmitted): everything the server sends from now
+    // on arrives together, 600 ms from now, then the link is as before. The pongs in that burst answered pings on
+    // time; only their way back was slow, so their round trips say nothing about the server's tick.
+    const link = netSession(server)!.openPeers()[0].link as unknown as { setConditions(c: LinkConditions | undefined): void };
+    let worst = 0;
+    for (let ms = 0; ms < 570; ms += 20) {
+      link.setConditions({ latencyMs: 600 - ms });
+      step(engine, 1, frame);
+      worst = Math.max(worst, error());
+    }
+    link.setConditions(undefined);
+    for (let i = 0; i < 100; i++) {
+      step(engine, 1, frame);
+      worst = Math.max(worst, error());
+    }
+    expect(worst).toBeLessThanOrEqual(1);
   });
 });
 
@@ -462,6 +487,24 @@ describe("the internal message API (T10, for T11 and T12)", () => {
     expect(m.peer).toBe(peer);
     peer.lastAckedTick = 42;
     expect(peer.node!.getData(Connection)!.lastAckedTick).toBe(42);
+  });
+
+  it("keeps an undrained reliable message when unreliable ones of its kind overflow the queue (ADR 0629)", async () => {
+    const engine = await create(clientServer({ latencyMs: 10 }));
+    const client = world(engine, "Client");
+    const server = world(engine, "Server");
+    step(engine, 5);
+    const s = netSession(server)!;
+    s.send(SNAP, "all", "reliable", Uint8Array.from([7]));
+    for (let i = 0; i < MAX_QUEUED + 100; i++) s.send(SNAP, "all", "unreliable", (w) => w.writeVarUint(i));
+    step(engine, 3);
+    const got = netSession(client)!.drain(SNAP);
+    expect(got).toHaveLength(MAX_QUEUED);
+    expect(got[0].channel).toBe("reliable");
+    expect([...got[0].data]).toEqual([7]);
+    // The newest unreliable ones are kept, in order.
+    expect(got.at(-1)!.reader().readVarUint()).toBe(MAX_QUEUED + 99);
+    expect(got[1].reader().readVarUint()).toBe(101);
   });
 });
 

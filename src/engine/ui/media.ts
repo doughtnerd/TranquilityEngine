@@ -316,7 +316,9 @@ export class UIMediaPlayer {
 
   set media(source: UIMediaSource | null) {
     if (source === this.source) return;
-    this.detach();
+    // One it made from `src` stops and unloads (else it plays on, unseen); one handed in is the game's to keep.
+    if (this.owned) this.dispose();
+    else this.detach();
     if (source) this.attach(source);
     this.owned = false;
   }

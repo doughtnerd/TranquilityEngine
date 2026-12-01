@@ -6,7 +6,10 @@ import type { World } from "../../../../engine/core/World";
 import { AudioHost, acquireAudioHost, currentAudioHost, presetFromSettings } from "./context";
 import { CoreLink } from "./coreLink";
 import { busRemap } from "./busRemap";
-import { AUDIO_SERVICE, AudioWorldService } from "./service";
+import { AUDIO, AUDIO_SERVICE, AudioWorldService, type AudioCoreModule } from "./service";
+import { _registerWorldService, _startWorldService } from "../../../../engine/core/worldServices";
+import { applyTestPlugins } from "../../../testPlugins";
+import { worldKeyOf } from "../AudioSource";
 import { Unlock, type UnlockContext } from "./unlock";
 
 /** The host the service's `load` starts (`startAudioHost`), set by a test; the probe answers "supported" (Node has no worklet). */
@@ -319,6 +322,71 @@ describe("AudioWorldService", () => {
     expect(() => service.dispose()).not.toThrow();
     expect(service.key).toBe(0);
     second.dispose();
+  });
+});
+
+describe("a World's key while its service starts (ADR 0626)", () => {
+  /** The real service with a load the test finishes (`finish`): the window an AudioSource attached in code can play in. */
+  function startable() {
+    let finish!: (core: AudioCoreModule) => void;
+    const loaded = new Promise<AudioCoreModule>((resolve) => (finish = resolve));
+    applyTestPlugins(["myco.audio"]);
+    const unregister = _registerWorldService({ ...AUDIO_SERVICE, variant: () => "core", load: () => loaded });
+    return { finish, unregister };
+  }
+  let restore: (() => void) | null = null;
+  afterEach(async () => {
+    restore?.();
+    restore = null;
+    applyTestPlugins();
+    await cleanup();
+  });
+
+  async function viewWorld(): Promise<World> {
+    const engine = await createEngine(["Master"]);
+    engine.world.render = { release() {} } as never;
+    return engine.world;
+  }
+
+  it("gives a World an early key while its service loads, which its host share then takes", async () => {
+    const { host } = makeHost();
+    const { finish, unregister } = startable();
+    restore = unregister;
+    const world = await viewWorld();
+    expect(worldKeyOf(world)).toBe(0); // no service asked for: no key
+    const starting = _startWorldService(world, AUDIO);
+    const early = worldKeyOf(world); // what a voice played now carries
+    expect(early).toBeGreaterThan(0);
+    expect(worldKeyOf(world)).toBe(early);
+    finish({ ready: true, host });
+    const service = (await starting) as AudioWorldService;
+    expect(service.key).toBe(early);
+    expect(host.worldShare(early)?.owner).toBe(world);
+    expect(worldKeyOf(world)).toBe(early);
+  });
+
+  it("without a host the service's own key is the early key", async () => {
+    const { finish, unregister } = startable();
+    restore = unregister;
+    const world = await viewWorld();
+    const starting = _startWorldService(world, AUDIO);
+    const early = worldKeyOf(world);
+    expect(early).toBeGreaterThan(0);
+    finish({ ready: false, reason: "no probe" });
+    expect(((await starting) as AudioWorldService).key).toBe(early);
+  });
+
+  it("a World destroyed before its service starts gives its early key back", async () => {
+    const { unregister } = startable();
+    restore = unregister;
+    const world = await viewWorld();
+    void _startWorldService(world, AUDIO);
+    const early = worldKeyOf(world);
+    engines.pop()!.dispose();
+    expect(worldKeyOf(world)).toBe(0);
+    const next = await viewWorld();
+    void _startWorldService(next, AUDIO);
+    expect(worldKeyOf(next)).toBe(early);
   });
 });
 

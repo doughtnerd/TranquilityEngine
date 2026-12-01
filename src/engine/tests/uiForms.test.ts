@@ -261,8 +261,35 @@ describe("fields: number, password and text areas (ADR 0428)", () => {
     expect(n.value).toBe("2");
     p.dom.tap("arrowup");
     frame(p, 2);
-    expect(n.value).toBe("3");
+    expect(n.value).toBe("2"); // 4 is past max and 3 isn't a step from min: HTML's stepUp leaves it
+    p.dom.tap("arrowdown");
+    frame(p, 2);
+    expect(n.value).toBe("0");
     expect(log).toEqual(["input n", "input n"]); // each step is an `input`; a text-like field commits its `change` on Enter or blur
+  });
+
+  it("steps a number field as HTML's stepUp/stepDown: off-grid values go to the next step, never against the key, never NaN", async () => {
+    stubDocument();
+    const doc = buildUI(`<Canvas><input id="n" type="number" min="1" max="10" step="3" value="5"/></Canvas>`);
+    const p = await pointer();
+    const n = byId(doc, "n", UIInputField);
+    n.focused = true;
+    frame(p);
+    const press = (key: string) => {
+      p.dom.tap(key);
+      frame(p, 2);
+      return n.value;
+    };
+    // The grid from min: 1, 4, 7, 10.
+    expect(press("arrowup")).toBe("7"); // 5 is off the grid: up to the next step, not 8
+    n.value = "5";
+    expect(press("arrowdown")).toBe("4");
+    n.value = "20";
+    expect(press("arrowup")).toBe("20"); // past max: stepping up would lower it
+    expect(press("arrowdown")).toBe("10");
+    n.min = Number.NaN; // an unreadable min is no min (the grid counts from 0)
+    n.value = "";
+    expect(press("arrowup")).toBe("3");
   });
 
   it("lays a text area out `rows` lines tall, wraps its lines and scrolls them with the wheel", async () => {

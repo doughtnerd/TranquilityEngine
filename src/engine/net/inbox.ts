@@ -9,7 +9,10 @@ import type { BitReader } from "./codec";
 import type { NetPeer } from "./peer";
 import type { Channel } from "./Transport";
 
-/** Undrained messages kept per kind per World; older ones are dropped. */
+/**
+ * Undrained messages kept per kind per World. Past it the oldest unreliable one is dropped (it may be lost anyway, and a
+ * newer one supersedes it); only a queue of nothing but reliable ones drops its oldest reliable one (ADR 0629).
+ */
 export const MAX_QUEUED = 1024;
 
 /** A received message of a registered kind. */
@@ -33,7 +36,12 @@ export class MessageInbox {
   push(kind: number, message: NetMessage): void {
     let queue = this.queues.get(kind);
     if (!queue) this.queues.set(kind, (queue = []));
-    if (queue.length >= MAX_QUEUED) queue.shift();
+    if (queue.length >= MAX_QUEUED) {
+      // A kind can travel both ways (a snapshot part too big for a datagram goes reliably): a flood of unreliable
+      // ones mustn't push out a reliable one that came before it.
+      const stale = queue.findIndex((m) => m.channel === "unreliable");
+      queue.splice(stale >= 0 ? stale : 0, 1);
+    }
     queue.push(message);
   }
 

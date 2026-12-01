@@ -32,7 +32,7 @@ import { editorSettings, joinPath, openFolderProject, readOnlyProject, useProjec
 import { createSceneTabs } from "../sceneTabs";
 import { currentProject, openScene, playing, playState, sceneCamera, status } from "../state";
 import { PanelInstanceContext, type PanelInstance } from "../widgets/panel/Panel";
-import { panelView } from "../ui/panels";
+import { panelView, preloadPanel } from "../ui/panels";
 import { registerBuiltinPanels } from "../ui/panels.builtin";
 
 /** What `parameters.editor` holds: the editor a story renders in. */
@@ -51,6 +51,12 @@ export interface EditorStoryParameters {
    * `fileText` has no folder to read. Named after `root`'s last folder.
    */
   readonly readOnly?: boolean;
+  /**
+   * Panel types whose views load before the story renders, as the editor preloads the panels its layout shows. Every panel
+   * view is lazy: without this the story's first frames show "Loading…", for as long as the module takes to load, which
+   * grows without bound on a busy machine while the play function's queries wait about a second.
+   */
+  readonly panels?: readonly string[];
 }
 
 /**
@@ -98,6 +104,7 @@ export async function withEditor({ parameters, canvasElement }: StoryContextLike
   const project = options.readOnly ? await readOnlyFolder(fs, root, Object.keys(files)) : await openFolderProject(fs, root);
   const applied = applyEditorPlugins(project.settings.plugins?.disabled);
   if (applied.problems.length > 0) throw new Error(applied.problems.map((p) => p.message).join("\n"));
+  await Promise.all((options.panels ?? []).map(preloadPanel));
   resetLayout();
   useProjectAssets(project);
   currentProject.value = project;

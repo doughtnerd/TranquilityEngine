@@ -243,16 +243,31 @@ export function sliderFraction(s: UISlider): number {
   return range > 0 ? Math.min(1, Math.max(0, (s.value - s.min) / range)) : 0;
 }
 
-/** Step a number field's value by `steps` of its `step`, within `min`/`max`. Returns whether it changed. */
+/**
+ * Step a number field's value by `steps` of its `step`, as HTML's `stepUp`/`stepDown` do. An empty (or unreadable)
+ * value steps from `min`, else 0. Values lie on a grid of `step`s counted from `min` (else 0): a value off it moves to
+ * the next grid value that way instead, and the result is the grid value nearest it within `min`/`max`. A step never
+ * moves the value against its direction (one past `max` doesn't step up). Returns whether it changed.
+ */
 export function stepNumberField(field: UIInputField, steps: number): boolean {
+  if (!Number.isFinite(steps) || steps === 0) return false;
   const step = Number.isFinite(field.step) && field.step > 0 ? field.step : 1;
+  const min = field.min !== null && Number.isFinite(field.min) ? field.min : null;
+  const max = field.max !== null && Number.isFinite(field.max) ? field.max : null;
+  if (min !== null && max !== null && min > max) return false;
+  const base = min ?? 0;
   const now = Number(field.value);
-  // An empty (or unreadable) value steps from `min`, else 0, as browsers do.
-  const from = field.value.trim() !== "" && Number.isFinite(now) ? now : (field.min ?? 0);
-  let v = from + steps * step;
-  if (field.max !== null && Number.isFinite(field.max)) v = Math.min(v, field.max);
-  if (field.min !== null && Number.isFinite(field.min)) v = Math.max(v, field.min);
-  const text = String(Number(v.toFixed(10)));
+  const from = field.value.trim() !== "" && Number.isFinite(now) ? now : base;
+  // Grid positions in steps from `base`; the tolerance absorbs float noise (0.1 + 0.2).
+  const k = (from - base) / step;
+  const onGrid = Math.abs(k - Math.round(k)) < 1e-9;
+  let n = onGrid ? Math.round(k) + steps : steps > 0 ? Math.ceil(k) : Math.floor(k);
+  if (min !== null) n = Math.max(n, 0);
+  if (max !== null) n = Math.min(n, Math.floor((max - base) / step + 1e-9));
+  const v = Number((base + n * step).toFixed(10));
+  if (min !== null && v < min) return false; // no grid value within min..max
+  if (steps > 0 ? v < from : v > from) return false;
+  const text = String(v);
   if (text === field.value) return false;
   field.value = text;
   return true;

@@ -591,6 +591,8 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0623](decisions/0623-rapier-objects-are-removed-only-while-live-worlds-free-all-their-rapier-memory-and-joints-stay-in-one-world.md) | Rapier backends remove a body, collider or joint only while its own wrapper is live; a world's free() frees its event queue and raw vectors; the core joins no body to one in another World | Accepted |
 | [0624](decisions/0624-the-unmounted-mix-canvas-timeline-is-removed.md) | The unmounted mix canvas timeline is removed; the occlusion overlay casts the pass's own ray | Accepted |
 | [0625](decisions/0625-one-flattened-render-path-rule-and-packages-bring-a-following-forks-parent.md) | One flattened-render path rule (engine/audio/sample/renderPath.ts); packages bring a following fork's parent | Accepted |
+| [0626](decisions/0626-a-world-has-its-audio-key-before-its-audio-service-starts.md) | A World has its audio key while its audio service starts (early key, adopted by the share or local key) | Accepted |
+| [0629](decisions/0629-client-clock-trusts-only-short-round-trips-and-the-inbox-cap-drops-unreliable-first.md) | The client clock trusts only short round trips, and the inbox cap drops unreliable messages first | Accepted |
 
 ## Working with decisions
 

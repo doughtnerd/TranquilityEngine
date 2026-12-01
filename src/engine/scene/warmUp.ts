@@ -34,6 +34,16 @@ export interface WarmMesh {
   blended: boolean;
 }
 
+/**
+ * Whether a node with these component type ids warms its meshes' blended variant (`WarmMesh.blended`): any id that
+ * isn't an engine component's (`engine.*`), or no id (a component class no one registered), is a script. The one rule
+ * for a scene file's nodes and for a live World's (`liveWarmContent`).
+ */
+export function warmsBlended(typeIds: Iterable<string | undefined>): boolean {
+  for (const id of typeIds) if (!id?.startsWith("engine.")) return true;
+  return false;
+}
+
 /** A particle effect a scene's ParticleSystems play: its asset path, or an embedded effect object (deprecated, ADR 0060). */
 export type WarmEffect = string | Record<string, unknown>;
 
@@ -127,7 +137,7 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
     const referenced: string[] = [];
     for (const node of scene.nodes) {
       const components = node.components;
-      const scripted = components.some((c) => !c.type.startsWith("engine."));
+      const scripted = warmsBlended(components.map((c) => c.type));
       for (const c of components) {
         const data = (c.data ?? {}) as Record<string, unknown>;
         if (c.type === "engine.MeshRenderer") {

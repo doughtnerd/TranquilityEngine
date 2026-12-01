@@ -5,17 +5,24 @@
  */
 import type { World } from "../core/World";
 import { normalizeAssetPath } from "../scene/assetPath";
-import type { WarmContent, WarmEffect, WarmMesh } from "../scene/warmUp";
+import { getComponentId, type ComponentClass } from "../core/registry";
+import { warmsBlended, type WarmContent, type WarmEffect, type WarmMesh } from "../scene/warmUp";
+import { warmMeshKey } from "../scene/warmRecording";
 import { MeshRenderer, ParticleSystem } from "./components";
 
-/** @internal The warm content of what `world` shows now (meshes deduplicated by what they draw). */
+/**
+ * @internal The warm content of what `world` shows now (meshes deduplicated by what they draw, a blended one covering
+ * the plain one). A renderer on a node with a script warms its blended variant too, as a scene's warm set does (`warmsBlended`).
+ */
 export function liveWarmContent(world: World): WarmContent {
   const meshes = new Map<string, WarmMesh>();
   for (const r of world._componentsOfType(MeshRenderer)) {
     if (!r.isActiveAndEnabled) continue;
     const slots = r.materials.some(Boolean) ? [...r.materials] : null;
-    const m: WarmMesh = { mesh: r.mesh, material: r.material, ...(slots ? { materials: slots } : {}), castShadows: r.castShadows, receiveShadows: r.receiveShadows, blended: false };
-    meshes.set(`${m.mesh}|${m.material}|${slots?.join(",") ?? ""}|${m.castShadows}|${m.receiveShadows}`, m);
+    const m: WarmMesh = { mesh: r.mesh, material: r.material, ...(slots ? { materials: slots } : {}), castShadows: r.castShadows, receiveShadows: r.receiveShadows, blended: scripted(r) };
+    const key = warmMeshKey(m);
+    const had = meshes.get(key);
+    if (!had || (m.blended && !had.blended)) meshes.set(key, m);
   }
   const effects = new Map<unknown, WarmEffect>();
   for (const p of world._componentsOfType(ParticleSystem)) {
@@ -24,4 +31,9 @@ export function liveWarmContent(world: World): WarmContent {
     else if (p.embeddedEffect) effects.set(p.embeddedEffect, p.embeddedEffect);
   }
   return { meshes: [...meshes.values()], effects: [...effects.values()], worldUI: false };
+}
+
+/** Whether the renderer's node has a script (`warmsBlended` over its components' type ids). */
+function scripted(r: MeshRenderer): boolean {
+  return warmsBlended(r._world._componentsOf(r.node.entity).map((c) => getComponentId(c.constructor as ComponentClass)));
 }

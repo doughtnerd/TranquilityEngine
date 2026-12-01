@@ -46,7 +46,7 @@ interface Gesture {
   /** The nearest draggable element at or above it. */
   readonly source: Entry | null;
   /** The scrollers at or above it, innermost first. */
-  readonly chain: Entry[];
+  chain: readonly Entry[];
   /** A touch drag: the scroller it moves; a thumb drag: the scroller and axis; ADR 0428, a slider drag: the slider (and `startScroll` its value at the press). */
   scroller: Entry | null;
   axis: "x" | "y" | null;
@@ -95,13 +95,28 @@ export class UIPointerRouter {
     return this.gesture?.scroller === e && (this.gesture.kind === "scroll" || this.gesture.kind === "thumb");
   }
 
-  /** Forget a released element wherever the routing holds it. */
+  /**
+   * Forget a released element wherever the routing holds it (called while its tree links are still in place).
+   * - Hover moves to its nearest remaining ancestor, as the DOM's boundary events treat a removed node: the pointer
+   *   hasn't left the ancestors, so they get no second `pointerenter`.
+   * - A held press keeps going unless what it moves is gone (the scroller a touch drag or thumb moves, the slider): a
+   *   UI drag outlives its drop target (the next one gets `dragenter`) and its source, and a touch drag scroll the row
+   *   it began on (a virtualized list recycling it).
+   */
   forget(entry: Entry): void {
     if (this.pressed === entry) this.pressed = null;
-    if (this.hoverTarget === entry) this.hoverTarget = null;
+    if (this.hoverTarget && pathOf(this.hoverTarget).includes(entry)) {
+      const heir = up(entry);
+      this.hoverTarget = heir && heir.kind !== "canvas" ? heir : null;
+    }
     if (this.pressTarget === entry) this.pressTarget = null;
     if (this.activeScroller === entry) this.activeScroller = null;
-    if (this.gesture && (this.gesture.target === entry || this.gesture.source === entry || this.gesture.scroller === entry || this.gesture.dropTarget === entry)) this.gesture = null;
+    const g = this.gesture;
+    if (g?.scroller === entry) this.gesture = null;
+    else if (g) {
+      if (g.dropTarget === entry) g.dropTarget = null;
+      if (g.chain.includes(entry)) g.chain = g.chain.filter((e) => e !== entry);
+    }
     this.lastScroll.delete(entry);
   }
 

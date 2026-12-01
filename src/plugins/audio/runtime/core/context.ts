@@ -507,14 +507,15 @@ export class AudioHost {
   // --- Worlds (§3.9) ---
 
   /**
-   * §3.9: a World registers with the host (its `myco.audio` service's `create`). Gives the lowest free key; the same
-   * owner attached twice gets its existing share. Throws when all 255 keys are taken, or after `close()`.
+   * §3.9: a World registers with the host (its `myco.audio` service's `create`). Gives `preferred` when it is a free key
+   * (ADR 0626: the key the World's voices already carry, given before its service started), else the lowest free key; the
+   * same owner attached twice gets its existing share. Throws when all 255 keys are taken, or after `close()`.
    */
-  attachWorld(owner: object): WorldShare {
+  attachWorld(owner: object, preferred: WorldKey = 0): WorldShare {
     if (this.isClosed) throw new Error("audio core: the host is closed");
     const existing = this.byOwner.get(owner);
     if (existing) return existing;
-    let key = 1;
+    let key = preferred >= 1 && preferred <= MAX_WORLD_KEYS && !this.shares.has(preferred) ? preferred : 1;
     while (key <= MAX_WORLD_KEYS && this.shares.has(key)) key++;
     if (key > MAX_WORLD_KEYS) throw new Error(`audio core: more than ${MAX_WORLD_KEYS} Worlds hold the audio host`);
     const share: MutableShare = { key, owner, released: false };

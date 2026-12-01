@@ -624,6 +624,17 @@ describe("UICore world canvases", () => {
     sync(noCamera);
     expect(pointerTargetAt(noCamera, 640, 360)).toBeNull();
   });
+
+  it("hits nothing on a world canvas scaled to 0 (its plane has no inverse)", async () => {
+    const { cam, canvas, button } = setup();
+    const c = await core({ interactive: true, host: { viewCamera: () => cam } });
+    sync(c);
+    expect(pointerTargetAt(c, 640, 360)).toBe(button);
+    canvas.node.transform!.scale.set(0, 0, 0);
+    engine.step(DT);
+    sync(c);
+    expect(pointerTargetAt(c, 640, 360)).toBeNull();
+  });
 });
 
 describe("UICore pointer routing", () => {

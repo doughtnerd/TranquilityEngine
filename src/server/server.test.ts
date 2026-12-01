@@ -18,6 +18,8 @@ import { DomInput } from "../engine/tests/domInput";
 // from the same project would.
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/multiplayer", import.meta.url));
+/** The real-socket tests' budget: several of `until`'s waits. */
+const SOCKET_TESTS = { timeout: 30_000 };
 const servers: RunningServer[] = [];
 const engines: Engine[] = [];
 const temps: string[] = [];
@@ -46,8 +48,14 @@ async function client(url: string): Promise<World> {
   return engine.world;
 }
 
-/** Step the client Engines on real time (the server steps itself) until `done` holds. */
-async function until(done: () => boolean, timeoutMs = 3000): Promise<void> {
+/**
+ * Step the client Engines on real time (the server steps itself) until `done` holds. The server and its sockets run on
+ * real time, so these tests wait on states, never for set times: a wait returns as soon as its state holds, and the
+ * budget only bounds a failure. It is generous because the steps that lead to the state (a handshake, a few ticks) take
+ * several times longer on a machine busy with the rest of the suite; the tests' own timeouts (`SOCKET_TESTS`) cover
+ * several waits.
+ */
+async function until(done: () => boolean, timeoutMs = 10_000): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   let last = performance.now();
   while (!done()) {
@@ -68,7 +76,7 @@ function ghost(w: World): GameObject | null {
   return null;
 }
 
-describe("myco-server (T14)", () => {
+describe("myco-server (T14)", SOCKET_TESTS, () => {
   it("runs the server World, which a client joins and sees its replicated node move", async () => {
     const lines: string[] = [];
     const server = await start({}, lines);
@@ -109,7 +117,7 @@ describe("myco-server (T14)", () => {
     const server = await start({ webrtc: { udpPort, publicIp: "127.0.0.1" }, statsIntervalMs: 100 }, lines);
     const player = await client(server.listeners[0].url);
     await until(() => connectionStates(player)[0] === ConnectionState.open && ghost(player) !== null);
-    await until(() => lines.some((l) => /World "Server" \d+ ticks\/s, 1 connection \(1 on WebRTC\)/.test(l)), 6000);
+    await until(() => lines.some((l) => /World "Server" \d+ ticks\/s, 1 connection \(1 on WebRTC\)/.test(l)));
 
     const offLines: string[] = [];
     const off = await start({ webrtc: false, statsIntervalMs: 100 }, offLines);
@@ -412,7 +420,7 @@ export function bootstrap(engine: BootstrapEngine): void {
 // (nothing in src/ imports the sample's code; startServer loads its scripts like any project's).
 // Its bootstrap has only a client World, so the server runs the `Server` template (Unity's
 // frontend pattern: in the browser a Host button creates that World).
-describe("the arena sample on myco-server (T16)", () => {
+describe("the arena sample on myco-server (T16)", SOCKET_TESTS, () => {
   const ARENA = fileURLToPath(new URL("../../samples/arena", import.meta.url));
   type PlayerData = { score: number; aimX: number; aimY: number };
   interface ArenaPlayer {
@@ -504,7 +512,7 @@ describe("the arena sample on myco-server (T16)", () => {
     // Both clients hold Space (they share the keyboard here); only the shooter's shots can hit.
     const dom = DomInput.attach();
     dom.keyDown(" ");
-    await until(() => shooter.data.score > 0, 5000);
+    await until(() => shooter.data.score > 0);
     dom.keyUp(" ");
     expect(target.data.score).toBe(0);
     // The target respawned at the spawn point farthest from the shooter.

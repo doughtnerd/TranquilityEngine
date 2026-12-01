@@ -353,7 +353,13 @@ describe("the King of Pirates sample", () => {
       });
     const me = () => shipsIn(client).find((s) => s.rep.isOwnedLocally)!;
     place(serverMe().x, serverMe().z, serverMe().data.heading);
+    // Wait for the player's own cloud itself: the note shows in any cloud, and the ship may already sit in another team's
+    // (the one over the bot, or a bot's), whose note ("Hidden from all but the cloud's captain") it would read until its
+    // own cloud reaches the client, which over the socket takes more frames the busier the machine is.
+    const inOwnCloud = () => inCloudAmong(cloudsIn(client).filter((c) => c.team === playerTeam), me().x, me().z);
     dropCloud(serverMe().x, serverMe().z, playerTeam);
+    await stepUntil(engine, inOwnCloud, "the player's cloud on the client", 120);
+    engine.step(STEP); // the HUD reads it
     await stepUntil(engine, () => shown(at(hud, "#fog")), "the fog note", 120);
     expect(textOf(at(hud, "#fog .detail"))).toBe("Your enemies can't see you");
     expect(me().rep.node.find("Visual/GhostHull")!.active).toBe(true);
