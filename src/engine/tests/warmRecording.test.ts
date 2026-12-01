@@ -19,9 +19,13 @@ import { warmSet } from "../scene/warmUp";
 
 const RED = "asset:materials/red.material.json";
 const SCENE = "scenes/bay.scene.json";
+const OTHER = "scenes/cove.scene.json";
+const HUD = "scenes/hud.scene.json";
 const files = (extra: Record<string, unknown> = {}) =>
   Assets.fromObject({
     [SCENE]: { format: "myco.scene@1", nodes: [] },
+    [OTHER]: { format: "myco.scene@1", nodes: [] },
+    [HUD]: { format: "myco.scene@1", nodes: [] },
     "materials/red.material.json": { format: "myco.material@1", color: "#ff0000" },
     "models/flag.obj": "o Buoy\n",
     "effects/spray.particles.json": { format: "myco.particles@1" },
@@ -105,6 +109,31 @@ describe("recording what the warm-up missed (ADR 0616 §3)", () => {
     const [taken] = _takeWarmRecords(world);
     expect(taken!.scene).toBe(SCENE);
     expect(Object.keys(taken!.record.phases ?? {}).length).toBeGreaterThan(0);
+  });
+
+  it("times each load under its own scene: overlapping replacing and additive loads both get theirs", async () => {
+    const recorder = _warmRecorder(world)!;
+    const replacing = SceneManager.load(OTHER);
+    const additive = SceneManager.load(HUD, { additive: true });
+    recorder.frame(); // both loads started at 0
+    now = 40;
+    await Promise.all([replacing, additive]);
+    const taken = _takeWarmRecords(world);
+    expect(taken.map((r) => r.scene).sort()).toEqual([HUD, OTHER].sort());
+    for (const r of taken) expect(Object.keys(r.record.phases ?? {}).length).toBeGreaterThan(0);
+  });
+
+  it("drops a cancelled load's partial times instead of saving them under the scene still loaded", async () => {
+    const recorder = _warmRecorder(world)!;
+    const controller = new AbortController();
+    const loading = SceneManager.load(OTHER, { signal: controller.signal });
+    recorder.frame();
+    now = 40;
+    controller.abort();
+    await expect(loading).rejects.toMatchObject({ name: "AbortError" });
+    now = 60;
+    recorder.frame();
+    expect(_takeWarmRecords(world)).toEqual([]);
   });
 
   it("records nothing when the project's render.recordWarmUp is false", async () => {

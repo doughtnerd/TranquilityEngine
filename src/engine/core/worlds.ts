@@ -166,7 +166,10 @@ export interface WorldHandle {
   load(path: string, options?: WorldLoadOptions): Promise<void>;
   /** @deprecated Use `load(path, options)`. */
   loadScene(path: string, options?: { additive?: boolean }): Promise<void>;
-  /** Resolves when no load is pending and the latest is ready; at once if nothing is loading; rejects if it failed. */
+  /**
+   * Resolves when no load is pending and the latest is ready; at once if nothing is loading. Rejects if the latest load
+   * failed, or the newest replacing load did (even when a later additive load succeeded).
+   */
   whenReady(): Promise<void>;
   /**
    * Release a held World (ADR 0615): `activating` runs its deferred `start()` calls hidden, a few milliseconds a frame,

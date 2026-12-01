@@ -105,6 +105,32 @@ describe("the World gate on the core (ADR 0615)", () => {
     backend.dispose();
   });
 
+  it("holds a voice whose stamped resume was on its way when the gate came, until the gate lifts", async (ctx) => {
+    const r = await rig();
+    if (!r) return ctx.skip();
+    const { backend, step, out } = r;
+    const clock = backend.clock!;
+    const voice = backend.play(req(WORLD))!;
+    await step(6);
+    voice.pause();
+    await step(DWELL_FRAMES + 4);
+    const state = () => backend.debug().voices.find((row) => row.id === voice.id)!.state;
+    expect(state()).toBe("paused");
+    voice.resume(clock.horizon()! + 0.02); // a script's resume(at), ~1,000 frames ahead: stamped on the core
+    backend.worlds!.setGated(WORLD, true, 0.005); // the World is paused before the resume lands
+    const gatedAt = out.length;
+    await step(DWELL_FRAMES + 20); // far past the stamped resume
+    expect(out.slice(gatedAt).every((s) => s === 0)).toBe(true); // it never sounds inside the paused World
+    expect(state()).toBe("paused");
+
+    backend.worlds!.setGated(WORLD, false, 0.005);
+    const liftedAt = out.length;
+    await step(DWELL_FRAMES + 4);
+    expect(state()).toBe("playing"); // the resume it asked for, once the World plays
+    expect(out.slice(liftedAt).some((s) => s !== 0)).toBe(true);
+    backend.dispose();
+  });
+
   it("eases out over a long ramp before it holds", async (ctx) => {
     const r = await rig();
     if (!r) return ctx.skip();

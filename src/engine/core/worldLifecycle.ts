@@ -66,6 +66,10 @@ export interface LoadTicket {
   readonly hold: boolean;
   /** Why it was cancelled (replaced, aborted, its World unloaded), or null. */
   readonly cancelled: Error | null;
+  /** Its last reported progress, or null before the first report. */
+  readonly progress: LoadProgress | null;
+  /** Why it failed or was cancelled once it has settled; null while in flight and when it got ready. */
+  readonly error: unknown;
   /** Throws the cancellation, if any: a load calls it after each wait and before its swap. */
   throwIfCancelled(): void;
 }
@@ -126,6 +130,8 @@ export class WorldLifecycle {
   private budgetMs = DEFAULT_ACTIVATION_BUDGET_MS;
   private readonly inflight = new Set<Ticket>();
   private latest: Ticket | null = null;
+  /** The newest replacing load begun: if it failed, the World doesn't have the scene it asked for, whatever came after. */
+  private latestReplacing: Ticket | null = null;
   private replacing: Ticket | null = null;
   private waiters: Waiter[] = [];
   private activation: { promise: Promise<void>; resolve(): void; reject(err: unknown): void } | null = null;
@@ -167,7 +173,18 @@ export class WorldLifecycle {
     return this.inflight.size > 0;
   }
   get ready(): boolean {
-    return this.inflight.size === 0 && !this.latest?.error;
+    return this.inflight.size === 0 && !this.failure;
+  }
+  /**
+   * Why the World isn't ready once its loads have settled: the newest replacing load's failure (a later additive load
+   * that succeeded doesn't hide it), else the newest load's; null when neither failed.
+   */
+  private get failure(): unknown {
+    return this.latestReplacing?.error || this.latest?.error || null;
+  }
+  /** The loads in flight, oldest first (the warm recorder times each against its own scene). */
+  get loads(): readonly LoadTicket[] {
+    return [...this.inflight];
   }
   get holdPending(): boolean {
     if (this.startHeld) return true;
@@ -277,6 +294,7 @@ export class WorldLifecycle {
     if (!additive) {
       this.replacing?.cancel(abortError(`The load of "${this.replacing.path}" was replaced by a load of "${path}".`));
       this.replacing = ticket;
+      this.latestReplacing = ticket;
     }
     this.inflight.add(ticket);
     this.latest = ticket;
@@ -312,16 +330,22 @@ export class WorldLifecycle {
     if (this.inflight.size === 0) {
       const waiters = this.waiters;
       this.waiters = [];
-      const failed = this.latest?.error;
+      const failed = this.failure;
       for (const w of waiters) failed ? w.reject(failed) : w.resolve();
     }
     this.emitFlags();
   }
 
-  /** Resolves when no load is pending and the latest is ready; at once if nothing is loading; rejects if it failed. */
+  /**
+   * Resolves when no load is pending and the latest is ready; at once if nothing is loading. Rejects if the newest
+   * replacing load failed (even when a later additive load succeeded) or the newest load did.
+   */
   whenReady(): Promise<void> {
     if (!this.alive) return Promise.reject(new WorldUnloadedError(this.host.name, "whenReady()"));
-    if (this.inflight.size === 0) return this.latest?.error ? Promise.reject(this.latest.error) : Promise.resolve();
+    if (this.inflight.size === 0) {
+      const failed = this.failure;
+      return failed ? Promise.reject(failed) : Promise.resolve();
+    }
     return new Promise<void>((resolve, reject) => this.waiters.push({ resolve, reject }));
   }
 

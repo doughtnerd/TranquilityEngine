@@ -41,6 +41,8 @@ const files: Record<string, unknown> = {
   "scenes/one.scene.json": { format: "myco.scene@1", nodes: probes(1) },
   "scenes/many.scene.json": { format: "myco.scene@1", nodes: probes(12) },
   "scenes/empty.scene.json": { format: "myco.scene@1", nodes: [] },
+  // Fails at its swap: an unknown component type (ADR 0574 leaves the loaded scenes as they were).
+  "scenes/broken.scene.json": { format: "myco.scene@1", nodes: [{ id: "b", name: "B", components: [{ type: "test.lifecycle.NoSuchType", data: {} }] }] },
 };
 
 const SYSTEM = "test.worldLifecycle.counter";
@@ -204,6 +206,25 @@ describe("World lifecycle (ADR 0615)", () => {
     await ready;
     expect(match.ready).toBe(true);
     expect(match.loading).toBe(false);
+    engine.dispose();
+  });
+
+  it("whenReady rejects when the replacing load failed, even if a later additive load succeeded", async () => {
+    const engine = await engineWith({ name: "Match" });
+    const match = engine.findWorld("Match")!;
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const replacing = match.load("scenes/broken.scene.json");
+    const additive = match.load("scenes/one.scene.json", { additive: true });
+    const ready = match.whenReady();
+    await expect(replacing).rejects.toThrow();
+    await additive;
+    await expect(ready).rejects.toThrow(); // the World doesn't have the scene its replacing load asked for
+    expect(match.ready).toBe(false);
+    await expect(match.whenReady()).rejects.toThrow();
+    // A replacing load that succeeds afterwards makes the World ready again.
+    await match.load("scenes/empty.scene.json");
+    await expect(match.whenReady()).resolves.toBeUndefined();
+    expect(match.ready).toBe(true);
     engine.dispose();
   });
 
