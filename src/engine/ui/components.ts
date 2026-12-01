@@ -118,8 +118,8 @@ export class UICanvas extends UIComponent {
   @field(Vector2) referenceResolution = new Vector2(1280, 720);
   /** 0: scale with the canvas width; 1: with its height; between: a blend (log-space, as Unity does). */
   @field(Number) matchHeight = 1;
-  /** Screen canvases draw (and take the pointer) in ascending order: higher is on top. */
-  @field(Number) sortOrder = 0;
+  /** Screen canvases draw (and take the pointer) in ascending order: higher is on top. A whole number, as Unity's (ADR 0662): a fraction sorts rounded. */
+  @field(Number, { integer: true }) sortOrder = 0;
   /** World mode: world units per UI pixel. */
   @field(Number) pixelSize = 0.01;
   /**

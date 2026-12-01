@@ -36,6 +36,7 @@ import { UIHitTester } from "./coreHitTest";
 import { UIEditableText } from "./coreEditing";
 import { UIPointerRouter } from "./corePointer";
 import { onceWarner } from "../core/onceWarnings";
+import { wholeOrder } from "../core/wholeOrder";
 
 export { canvasScale, uiLength } from "./layout";
 
@@ -190,7 +191,8 @@ export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanva
       if (entry.kind !== "canvas" && entry.run) this.text.updateRun(entry);
     }
     this.reader.layoutAtoms(tree, this.entries.entries.values());
-    const canvases = [...this.entries.canvases.values()].sort((a, b) => a.comp.sortOrder - b.comp.sortOrder);
+    // Whole sorting orders (ADR 0662), as Unity's Canvas.sortingOrder: 1.2 and 1.4 tie, and a tie keeps the canvases' order.
+    const canvases = [...this.entries.canvases.values()].sort((a, b) => wholeOrder(a.comp.sortOrder) - wholeOrder(b.comp.sortOrder));
     for (const canvas of canvases) {
       applyCanvas(canvas, this.width, this.height);
       // `calc()` mixing % and px (ADR 0422 wave 5) resolves in the layout engine, against this layout's sizes (0434).
