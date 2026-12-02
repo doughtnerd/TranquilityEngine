@@ -106,6 +106,14 @@ export interface Entry {
   atoms?: Entry[];
   /** ADR 0429: a text's inline runs (every inline descendant), from the last sync. */
   inlineRuns?: Entry[];
+  /**
+   * ADR 0667: where the last read of the layout placed it (its border box's corner, canvas UI pixels) and what it inherited
+   * there, so a change that only moves or fades it places its subtree again from here. `readAt` tells reads apart.
+   */
+  readFrom?: { readonly x: number; readonly y: number; readonly inherited: readonly [visible: boolean, opacity: number, clip: UIRect | null, clipper: Entry | null, clips: readonly ClipStep[], reachClips: readonly ClipStep[], parentTransform: UIAffine | null, parentFilter: readonly UIFilterStep[] | null] };
+  readAt?: number;
+  /** ADR 0667: whether its component was active and enabled at the last check (activation is no field change). */
+  active?: boolean;
 }
 
 export interface CanvasEntry extends Entry {

@@ -4,6 +4,8 @@ import { Battery, CLOUD_RADIUS, Obstacle, Phase, Pickup, PowerUp, RELOAD, RESULT
 import { batteryLabels, controlsHelp } from "../controls";
 import { HARBOUR_SNAPSHOT, STORM_PARAMETER, UI_CLICK } from "../sounds";
 import { arenaRadius } from "../systems";
+import { createHudModel, type ChartMark, type HudFacts, type HudStores, type MarkerView, type ScreenFacts } from "../hudModel";
+import { CHART } from "../hudFormat";
 
 /** A ship's name on the scoreboard. */
 export function captain(s: ShipInfo, names?: ReadonlyMap<number, string>): string {
@@ -16,13 +18,6 @@ export function setCaptainNames(names: (() => ReadonlyMap<number, string>) | nul
   captainNames = names;
 }
 
-function clock(seconds: number): string {
-  const s = Math.max(0, Math.ceil(seconds));
-  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
-}
-
-/** The minimap's sea, in UI pixels (inside its border). */
-const CHART = 160;
 /** UI pixels the screen is designed for, upright (the HUD canvas scales with the canvas height). */
 const UI_HEIGHT = 720;
 /** Off-screen markers stay this far (UI pixels) inside the screen: clear of the clock above, and the power-ups, bars and help below. */
@@ -30,72 +25,9 @@ const MARKER_INSETS = { top: 72, right: 48, bottom: 196, left: 48 };
 /** The leaderboard (top left) and the minimap (top right) in UI pixels, for markers to keep clear of: right or left edge, bottom. */
 const BOARD = { right: 12 + 240, top: 12, rowHeight: 26, chrome: 8 * 2 + 16 };
 const MINIMAP = { left: 12 + 176, bottom: 12 + 196 };
-/** Rows the leaderboard and the results have at most. */
-const BOARD_ROWS = 8;
 const PICKUP_COLORS: Record<number, string> = { [PowerUp.wind]: "#66b3ff", [PowerUp.ghost]: "#b48cff", [PowerUp.storm]: "#8c99b0" };
-/** The minimap's layers of dots, bottom to top, by the id of their element in ui/Hud.svelte. */
-const LAYERS = ["land", "clouds", "pickups", "flag-dots", "ships"] as const;
-type Layer = (typeof LAYERS)[number];
 
-/** A minimap dot: its place, size and colours (UI pixels, CSS colours). */
-interface Dot {
-  left: number;
-  top: number;
-  size: number;
-  round: number;
-  fill: string;
-  borderWidth: number;
-  border: string;
-}
 
-/** A leaderboard row. */
-interface BoardRow {
-  team: number;
-  rank: string;
-  name: string;
-  score: string;
-  swatch: string;
-  mine: boolean;
-  sunk: boolean;
-  holder: boolean;
-}
-
-/** A battery's box: its label, whether it's the chosen one, and its reload bar's width. */
-interface BatteryView {
-  label: string;
-  chosen: boolean;
-  reload: string;
-}
-
-/** A marker at the screen's edge: its top left corner in UI pixels, and its label. */
-interface MarkerView {
-  left: number;
-  top: number;
-  label: string;
-}
-
-/** What the HUD's component (ui/Hud.svelte) draws: its `hud` prop. */
-interface HudState {
-  clock: string;
-  status: string;
-  lines: string[];
-  next: string;
-  middle: string;
-  powers: string;
-  hull: { label: string; width: string; fill: string; swatch: string | null };
-  port: BatteryView;
-  starboard: BatteryView;
-  /** The controls, with the player's own bindings for the device they last used. */
-  help: string;
-  board: BoardRow[];
-  legend: string;
-  dots: Record<Layer, Dot[]>;
-  flagMarker: MarkerView | null;
-  homeMarker: MarkerView | null;
-  edge: { title: string; detail: string; background: string; opacity: number } | null;
-  fog: string | null;
-  leave: { open: boolean; canLeave: boolean; detail: string };
-}
 
 /**
  * The heads-up display. On the screen: the match clock (top middle); the leaderboard (top left:
@@ -109,8 +41,9 @@ interface HudState {
  *
  * The screens are a Svelte component (ADR 0423), ui/Hud.svelte, mounted by the node's UIView: each
  * frame the script works out what it shows (texts, the leaderboard, the results, the minimap's dots,
- * bars, colours and marker positions) and passes it in as the `hud` prop when it changed; the
- * dialog's buttons call back through the `on` prop.
+ * bars, colours and marker positions) and sets the parts that changed in its view model (`hudModel.ts`,
+ * one Svelte store per part), which the component gets once as its `model` prop; the dialog's
+ * buttons call back through the `on` prop.
  */
 @behavior("pirates.Hud", { worlds: ["client"] })
 export class Hud extends GameBehavior {
@@ -137,14 +70,18 @@ export class Hud extends GameBehavior {
   private shownLeaving = false;
   /** This ship's hull last frame, to feel hits on a gamepad. */
   private lastHp = SHIP_HP;
-  /** The state last passed to the view, as JSON. */
-  private shown = "";
+  /** The view model the component reads (ADR 0667): the game's facts in stores, by how often they change. */
+  private model: HudStores | null = null;
+  /** The facts last set in each store (a store is set only when its facts changed). */
+  private set: HudFacts | null = null;
 
   start(): void {
     this.view = this.node.getBehavior(UIView);
     if (!this.view) return;
+    this.set = this.facts();
+    this.model = createHudModel(this.set);
     this.view.props = {
-      hud: this.state(),
+      model: this.model,
       on: {
         stay: () => {
           if (!this.leaving) return;
@@ -171,15 +108,8 @@ export class Hud extends GameBehavior {
   update(): void {
     if (!this.view) return;
     this.leaveKeys();
-    const hud = this.state();
-    const json = JSON.stringify(hud);
-    if (json !== this.shown) {
-      this.shown = json;
-      // Changed values only, into the view's reactive state: Svelte redraws just what they show (the dots move every frame).
-      const shown = this.view.props.hud as Record<string, unknown> | undefined;
-      if (shown) patch(shown, hud as unknown as Record<string, unknown>);
-      else this.view.props.hud = hud;
-    }
+    // Each group of facts reaches its store when it changed: the component's derived texts and dots follow (the chart moves every frame).
+    this.publish(this.facts());
     this.leaveShown();
   }
 
@@ -206,8 +136,19 @@ export class Hud extends GameBehavior {
     else Audio.clearSnapshot(0.4);
   }
 
-  /** What the HUD shows now. */
-  private state(): HudState {
+  /** Set each store whose facts changed since they were last set. */
+  private publish(next: HudFacts): void {
+    const model = this.model, last = this.set;
+    if (!model || !last) return;
+    for (const key of Object.keys(next) as (keyof HudFacts)[]) {
+      if (sameFacts(last[key], next[key])) continue;
+      (last as Record<keyof HudFacts, unknown>)[key] = next[key];
+      (model[key] as { set(v: unknown): void }).set(next[key]);
+    }
+  }
+
+  /** What the game knows now, for the HUD: no texts or colours of its own (hudFormat.ts makes those in the component). */
+  private facts(): HudFacts {
     const ship = myShip();
     const g = game();
     const names = captainNames?.();
@@ -216,15 +157,6 @@ export class Hud extends GameBehavior {
     // A gamepad feels each hit on this ship.
     if (ship && hp < this.lastHp && ship.data.sunk <= 0) this.input.rumble(0.35 + 0.4 * Math.min(1, (this.lastHp - hp) / 25), 0.6, 160);
     this.lastHp = ship ? hp : SHIP_HP;
-
-    // The controls, named with the player's own bindings for the device they last used.
-    const labels = batteryLabels(this.input);
-    const battery = ship?.data.battery ?? Battery.starboard;
-
-    const powers: string[] = [];
-    if (ship && ship.data.wind > 0) powers.push(`Wind in your sails ${Math.ceil(ship.data.wind)}s`);
-    if (ship && ship.data.ghost > 0) powers.push(`Ghost ship ${Math.ceil(ship.data.ghost)}s - off enemy charts${ship.data.cloud ? " - F: drop a fog cloud" : ""}`);
-    if (g && g.storm > 0) powers.push(g.stormTeam === ship?.data.team ? `Your storm ${Math.ceil(g.storm)}s` : `Stormy seas ${Math.ceil(g.storm)}s - beware lightning!`);
 
     // What this captain can tell: fog clouds hide other ships (and the flag with a hidden holder) on
     // the water and the chart; ghost ships are left off the chart (awareness.ts).
@@ -238,117 +170,92 @@ export class Hud extends GameBehavior {
     const chartedFlag = flagChartedBy(viewer, theFlag, sea, clouds);
     const order = ranking(all);
 
-    let status = "";
-    let lines: string[] = [];
-    let next = "";
-    if (!ship) status = "Raising the sails...";
-    else if (g?.phase === Phase.over) {
-      const winner = order.find((s) => s.data.team === g.winner);
-      status = winner?.rep.isOwnedLocally ? "You are the King of Pirates!" : `${winner ? captain(winner, names) : "Nobody"} is the King of Pirates`;
-      lines = order.map((s, i) => `${i + 1}.  ${captain(s, names)}   ${Math.floor(s.data.score)} pts   ${s.data.kills} sunk`);
-      const left = Math.max(0, Math.ceil(RESULTS_SECONDS - g.results));
-      next = this.resultsNote ?? (left > 0 ? `Next match in ${left}` : "");
-    } else if (ship.data.sunk > 0) status = `Sunk! Back in ${Math.ceil(ship.data.sunk)}`;
-
-    const afloat = !!ship && ship.data.sunk <= 0 && g?.phase === Phase.playing;
+    const playing = g?.phase === Phase.playing;
+    const afloat = !!ship && ship.data.sunk <= 0 && playing;
     const radius = arenaRadius();
-    const markers = this.markers(ship, g?.phase === Phase.playing ? chartedFlag : null, afloat ? edgeStatus(ship.node.transform!.position.x, ship.node.transform!.position.z, radius) : null, order.length);
-    const canLeave = !!this.leaveMatch;
+    const markers = this.markers(ship, playing ? chartedFlag : null, afloat ? edgeStatus(ship.node.transform!.position.x, ship.node.transform!.position.z, radius) : null, order.length);
+    const labels = batteryLabels(this.input);
     return {
-      clock: g ? clock(g.phase === Phase.playing ? g.timeLeft : 0) : "",
-      status,
-      // Always eight lines, so the view keeps its elements; empty ones take no room (an empty text is 0 × 0, as in CSS).
-      lines: Array.from({ length: BOARD_ROWS }, (_, i) => lines[i] ?? ""),
-      next,
-      middle: withAlpha("#0d1219", lines.length ? 0.85 : 0),
-      powers: powers.join("   |   "),
-      hull: { label: `Hull ${Math.ceil(hp)}`, width: `${Math.round((hp / SHIP_HP) * 100)}%`, fill: hp > 50 ? "#59cc4d" : hp > 25 ? "#e6a63d" : "#e6403d", swatch: ship ? TEAM_COLORS[ship.data.team] : null },
-      port: this.battery(labels.port, battery === Battery.port, ship?.data.reloadPort ?? 0),
-      starboard: this.battery(labels.starboard, battery === Battery.starboard, ship?.data.reloadStarboard ?? 0),
-      help: controlsHelp(this.input),
-      board: this.leaderboard(order, seenFlag?.carrier ?? -1, names),
-      legend: chartedFlag
-        ? chartedFlag.carrier < 0
-          ? "Flag: loose"
-          : `Flag: ${captainOf(all, chartedFlag.carrier, names)}`
-        : seenFlag
-          ? `Flag: ${captainOf(all, seenFlag.carrier, names)}, a ghost`
-          : "Flag: hidden in the fog",
-      dots: this.chart(viewer, sea, clouds, theFlag, radius),
-      flagMarker: markers.flag,
-      homeMarker: markers.home,
-      edge: this.edge(afloat ? ship : null, radius),
-      fog: this.fog(afloat ? ship : null, clouds),
-      leave: { open: this.leaving, canLeave, detail: canLeave ? "A bot takes your ship's place." : "This match has no harbour to go back to." },
+      player: {
+        present: !!ship,
+        hp,
+        maxHp: SHIP_HP,
+        color: ship ? (TEAM_COLORS[ship.data.team] ?? null) : null,
+        sunk: ship ? Math.max(0, ship.data.sunk) : 0,
+        battery: (ship?.data.battery ?? Battery.starboard) === Battery.port ? "port" : "starboard",
+        reloadPort: ship?.data.reloadPort ?? 0,
+        reloadStarboard: ship?.data.reloadStarboard ?? 0,
+        reloadTime: RELOAD,
+        wind: ship?.data.wind ?? 0,
+        ghost: ship?.data.ghost ?? 0,
+        cloud: !!ship?.data.cloud,
+      },
+      match: {
+        phase: g?.phase === Phase.over ? "over" : playing ? "playing" : "waiting",
+        winner: g?.phase === Phase.over ? g.winner : -1,
+        resultsNote: this.resultsNote,
+        stormIsMine: !!g && g.stormTeam === ship?.data.team,
+      },
+      timers: { timeLeft: g?.timeLeft ?? 0, storm: g?.storm ?? 0, resultsLeft: g ? RESULTS_SECONDS - g.results : 0 },
+      scores: {
+        order: order.map((s) => ({ team: s.data.team, name: captain(s, names), color: TEAM_COLORS[s.data.team] ?? "#ffffff", score: Math.floor(s.data.score), kills: s.data.kills, mine: s.rep.isOwnedLocally, sunk: s.data.sunk > 0 })),
+        holder: seenFlag?.carrier ?? -1,
+        flag: chartedFlag
+          ? chartedFlag.carrier < 0
+            ? { state: "loose", holderName: "" }
+            : { state: "held", holderName: captainOf(all, chartedFlag.carrier, names) }
+          : seenFlag
+            ? { state: "ghost", holderName: captainOf(all, seenFlag.carrier, names) }
+            : { state: "hidden", holderName: "" },
+      },
+      chart: { marks: this.chart(viewer, sea, clouds, theFlag, radius) },
+      markers: { flag: markers.flag, home: markers.home },
+      screen: { edge: this.edge(afloat ? ship : null, radius), fog: this.fog(afloat ? ship : null, clouds) },
+      controls: { port: labels.port, starboard: labels.starboard, help: controlsHelp(this.input) },
+      leave: { open: this.leaving, canLeave: !!this.leaveMatch },
     };
-  }
-
-  /** The leaderboard: a row per captain, best first, with the flag on its holder's row (when it can be seen) and this captain's row lit. */
-  private leaderboard(order: readonly ShipInfo[], holder: number, names: ReadonlyMap<number, string> | undefined): BoardRow[] {
-    return order.slice(0, BOARD_ROWS).map((s, i) => ({
-      team: s.data.team,
-      rank: `${i + 1}.`,
-      name: captain(s, names),
-      score: String(Math.floor(s.data.score)),
-      swatch: TEAM_COLORS[s.data.team] ?? "#ffffff",
-      mine: s.rep.isOwnedLocally,
-      sunk: s.data.sunk > 0,
-      holder: s.data.team === holder,
-    }));
   }
 
   private click(): void {
     Audio.play(UI_CLICK);
   }
 
-  /** The minimap: land, fog clouds, power-ups, the loose flag and the ships this captain can see. */
-  private chart(viewer: number, sea: readonly SeaShip[], clouds: readonly CloudSpot[], theFlag: { x: number; z: number; carrier: number } | null, radius: number): Record<Layer, Dot[]> {
+  /** The minimap's marks, placed on the chart: land, fog clouds, power-ups, the loose flag and the ships this captain can see. */
+  private chart(viewer: number, sea: readonly SeaShip[], clouds: readonly CloudSpot[], theFlag: { x: number; z: number; carrier: number } | null, radius: number): ChartMark[] {
     const pickups: { x: number; z: number; power: number }[] = [];
     for (const rep of GameObject.findObjectsOfType(Replicated)) {
       const data = rep.node.isValid ? (rep.node.getData(Pickup) as PickupView | null) : null;
       if (data) pickups.push({ x: rep.node.transform!.position.x, z: rep.node.transform!.position.z, power: data.kind });
     }
-    const dots: Record<Layer, Dot[]> = { land: [], clouds: [], pickups: [], "flag-dots": [], ships: [] };
     const scale = CHART / (radius * 2);
-    for (const o of this.land) dots.land.push(dot(o.x, o.z, radius, Math.max(3, o.r * 2 * scale), "#c9b47a", 1));
+    const at = (x: number, z: number) => chartPoint(x, z, radius, CHART);
+    const out: ChartMark[] = [];
+    for (const o of this.land) out.push({ kind: "land", ...at(o.x, o.z), size: o.r * 2 * scale });
     for (const m of chartMarkers({ viewer, ships: sea, clouds, flag: theFlag, pickups })) {
-      switch (m.kind) {
-        case "cloud":
-          dots.clouds.push(dot(m.x, m.z, radius, CLOUD_RADIUS * 2 * scale, "#dfe5ea", 0.55));
-          break;
-        case "pickup":
-          dots.pickups.push(dot(m.x, m.z, radius, 6, PICKUP_COLORS[m.power] ?? "#ffffff", 1));
-          break;
-        case "flag":
-          dots["flag-dots"].push(dot(m.x, m.z, radius, 9, "#ffd966", 1, "#3a2a00", 2));
-          break;
-        case "ship":
-          dots.ships.push(dot(m.x, m.z, radius, m.mine ? 12 : 9, TEAM_COLORS[m.team] ?? "#ffffff", 1, m.holder ? "#ffd966" : m.mine ? "#ffffff" : "#10161d", m.holder || m.mine ? 2 : 1));
-          break;
-      }
+      const p = at(m.x, m.z);
+      if (m.kind === "cloud") out.push({ kind: "cloud", ...p, size: CLOUD_RADIUS * 2 * scale });
+      else if (m.kind === "pickup") out.push({ kind: "pickup", ...p, color: PICKUP_COLORS[m.power] ?? "#ffffff" });
+      else if (m.kind === "flag") out.push({ kind: "flag", ...p });
+      else out.push({ kind: "ship", ...p, color: TEAM_COLORS[m.team] ?? "#ffffff", mine: m.mine, holder: m.holder });
     }
-    return dots;
+    return out;
   }
 
-  /** The banner near and past the arena's edge, or null inside. */
-  private edge(ship: ShipInfo | null, radius: number): HudState["edge"] {
+  /** Near or past the arena's edge (null inside): which way back, and the warning's pulse. */
+  private edge(ship: ShipInfo | null, radius: number): ScreenFacts["edge"] {
     const p = ship?.node.transform!.position;
     const at = p ? edgeStatus(p.x, p.z, radius) : null;
     if (!at || at.state === "inside") return null;
     const way = compass(at.homeX, at.homeZ);
-    if (at.state === "outside") {
-      const pulse = Math.round((0.75 + 0.25 * Math.sin(Time.time * 8)) * 20) / 20;
-      return { title: "Return to the battle!", detail: `You're taking damage - steer ${way}`, background: withAlpha("#bf1f14", 0.88), opacity: pulse };
-    }
-    return { title: "The edge of the arena", detail: `Turn back ${way} - beyond it your hull takes damage`, background: withAlpha("#b3730f", 0.85), opacity: 1 };
+    if (at.state === "outside") return { state: "outside", way, pulse: Math.round((0.75 + 0.25 * Math.sin(Time.time * 8)) * 20) / 20 };
+    return { state: "near", way, pulse: 1 };
   }
 
-  /** The note while this ship is inside a fog cloud, or null. */
-  private fog(ship: ShipInfo | null, clouds: readonly CloudSpot[]): string | null {
+  /** Whether this ship is inside a fog cloud, its own or another's. */
+  private fog(ship: ShipInfo | null, clouds: readonly CloudSpot[]): ScreenFacts["fog"] {
     const p = ship?.node.transform!.position;
     if (!p || !inCloudAmong(clouds, p.x, p.z)) return null;
-    const own = inCloudAmong(clouds.filter((c) => c.team === ship!.data.team), p.x, p.z);
-    return own ? "Your enemies can't see you" : "Hidden from all but the cloud's captain";
+    return inCloudAmong(clouds.filter((c) => c.team === ship!.data.team), p.x, p.z) ? "own" : "other";
   }
 
   /** Markers at the screen's edge: the flag (or its holder) when it's off screen, and the way back when outside the arena. */
@@ -386,58 +293,6 @@ export class Hud extends GameBehavior {
     if (seenFlag && !mine) place("flag", seenFlag.x, seenFlag.z, distance(seenFlag.x, seenFlag.z));
     return out;
   }
-
-  private battery(label: string, chosen: boolean, reload: number): BatteryView {
-    return { label: reload > 0 ? `${label}  ${reload.toFixed(1)}s` : `${label}  ready`, chosen, reload: `${Math.round((1 - reload / RELOAD) * 100)}%` };
-  }
-}
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** Write `source`'s values into `target` where they differ, object by object and array item by item (arrays take its length). */
-function patch(target: Record<string, unknown>, source: Record<string, unknown>): void {
-  for (const k of Object.keys(source)) {
-    const m = merged(target[k], source[k]);
-    if (target[k] !== m) target[k] = m;
-  }
-  for (const k of Object.keys(target)) if (!(k in source)) delete target[k];
-}
-
-function merged(current: unknown, next: unknown): unknown {
-  if (Array.isArray(current) && Array.isArray(next)) {
-    next.forEach((v, i) => {
-      const m = merged(current[i], v);
-      if (current[i] !== m) current[i] = m;
-    });
-    if (current.length > next.length) current.length = next.length;
-    return current;
-  }
-  if (isRecord(current) && isRecord(next)) {
-    patch(current, next);
-    return current;
-  }
-  return next;
-}
-
-/** A minimap dot at (x, z), `size` UI pixels across, in a CSS colour with `alpha`. */
-function dot(x: number, z: number, radius: number, size: number, fill: string, alpha: number, border = "#000000", borderWidth = 0): Dot {
-  const at = chartPoint(x, z, radius, CHART);
-  const s = Math.round(size * 2) / 2;
-  return {
-    left: Math.round((at.x - s / 2) * 2) / 2,
-    top: Math.round((at.y - s / 2) * 2) / 2,
-    size: s,
-    round: s / 2,
-    fill: withAlpha(fill, alpha),
-    borderWidth,
-    border,
-  };
-}
-
-/** `#rrggbb` with an alpha (0 to 1) as `#rrggbbaa`; opaque stays `#rrggbb`. */
-function withAlpha(hex: string, alpha: number): string {
-  const rgb = hex.slice(0, 7);
-  return alpha >= 1 ? rgb : rgb + Math.round(alpha * 255).toString(16).padStart(2, "0");
 }
 
 /** Gathers the arena's islands and rocks for the minimap (they don't move, but arenas change). */
@@ -466,4 +321,15 @@ function seaShip(s: ShipInfo): SeaShip {
 function captainOf(all: readonly ShipInfo[], team: number, names?: ReadonlyMap<number, string>): string {
   const s = all.find((x) => x.data.team === team);
   return s ? captain(s, names) : `Captain ${team + 1}`;
+}
+
+/** Equal plain data: primitives, arrays and objects of them (the facts a store was last set to). */
+function sameFacts(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  if (Array.isArray(a) !== Array.isArray(b)) return false;
+  const ka = Object.keys(a), kb = Object.keys(b);
+  if (ka.length !== kb.length) return false;
+  for (const k of ka) if (!sameFacts((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) return false;
+  return true;
 }

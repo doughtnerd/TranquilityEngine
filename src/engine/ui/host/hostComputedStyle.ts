@@ -4,7 +4,7 @@
  */
 import { Color } from "../../core/math";
 import type { UIComponentType } from "../components";
-import { backdropFilterFields, filterStepsOf, filterText, type UIFilterFields } from "../filters";
+import { backdropFilterStepsOf, filterStepsOf, filterText, type UIFilterFields } from "../filters";
 
 /**
  * `comp`'s values as CSS text by camel-case property: sizes, edges, transforms and origins in px (the size from `box`,
@@ -80,7 +80,7 @@ export function computedStyleOf(comp: UIComponentType, box: { readonly width: nu
     // ADR 0430: the filter fields as CSS (their fixed order); SVG stroke properties belong to SVG shapes, not elements.
     filter: filterText(filterStepsOf(c as Partial<UIFilterFields>)),
     // ADR 0432: the backdrop fields as CSS, the same way.
-    backdropFilter: filterText(filterStepsOf(backdropFilterFields(c))),
+    backdropFilter: filterText(backdropFilterStepsOf(c)),
     zoom: "1",
     strokeLinecap: "butt",
     strokeWidth: "1px",

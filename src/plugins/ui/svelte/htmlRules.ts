@@ -36,7 +36,7 @@ export const escapeAttr = (s: string) => s.replace(/&/g, "&amp;").replace(/"/g, 
 export const FOCUSABLE_TAGS: ReadonlySet<UITag> = new Set(["Button", "InputField", "TextArea", "Toggle", "Radio", "Slider", "Select", "Option"]);
 
 /** Elements with no children (ADR 0428: the form controls but a select, a label and a form; ADR 0430: an <svg>'s shapes are its document, and media). */
-export const LEAF_TAGS: ReadonlySet<UITag> = new Set(["Image", "InputField", "TextArea", "Toggle", "Radio", "Slider", "Progress", "Meter", "Svg", "Video", "Audio"]);
+export const LEAF_TAGS: ReadonlySet<UITag> = new Set(["Image", "InputField", "TextArea", "Toggle", "Radio", "Slider", "Progress", "Meter", "Svg", "Video", "Audio", "CanvasElement"]);
 
 /** Text with whitespace collapsed as UI markup does (runs of spaces, tabs and line breaks become one space, trimmed; U+00A0 kept). */
 export function collapse(text: string): string {

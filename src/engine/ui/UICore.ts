@@ -37,6 +37,19 @@ import { UIEditableText } from "./coreEditing";
 import { UIPointerRouter } from "./corePointer";
 import { onceWarner } from "../core/onceWarnings";
 import { wholeOrder } from "../core/wholeOrder";
+import { lastUIChange } from "./fieldChanges";
+import { fontEpoch } from "./fonts";
+import { Locale } from "../localisation/Locale";
+import type { CanvasEntry } from "./coreEntries";
+
+/** ADR 0667: a number per World a core has synced, so a core synced with another World lays everything out. */
+const worldIds = new WeakMap<World, number>();
+let worldCount = 0;
+function worldIdOf(world: World): number {
+  let id = worldIds.get(world);
+  if (id === undefined) worldIds.set(world, (id = ++worldCount));
+  return id;
+}
 
 export { canvasScale, uiLength } from "./layout";
 
@@ -180,28 +193,130 @@ export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanva
     this.width = width;
     this.height = height;
 
+    // ADR 0667: what changed since the last sync decides the work. Field changes are stamped on their components
+    // (`fieldChanges.ts`); anything else that reaches layout (the tree's shape, the size, fonts, the language's direction,
+    // another World) lays everything out again, as before.
+    const since = this.syncedAt;
+    const now = lastUIChange();
+    const shape = this.shapeOf(world);
+    let whole = shape !== this.shapeSeen;
+    // The World's structure moves for any node (a projectile spawned, a splash destroyed): lay everything out only when
+    // the UI's own tree, or which of its elements are active, changed.
+    if (!whole && world.structureVersion !== this.structureSeen) whole = this.entries.rebuild(world, tree, (c) => this.release(c)) || this.activityChanged();
+    this.structureSeen = world.structureVersion;
+    this.syncedAt = now;
+    const changed = whole ? null : this.changesSince(since);
+    let canvases = this.sortedCanvases();
+    if (whole || changed!.layout.size) canvases = this.layOut(world, tree, whole ? null : changed!.layout);
+    else {
+      // Nothing laid out moved: rebuild texts' runs when something was repainted (a run carries its colours), and lay
+      // out after all if one must be measured again; else place the subtrees whose placement changed, from where they were.
+      let remeasure = false;
+      if (changed!.paint) for (const entry of this.entries.entries.values()) if (entry.canvas && entry.run && entry.kind !== "canvas" && !(entry.inlineIn && !entry.atomOf)) remeasure = this.text.updateRun(entry) || remeasure;
+      if (remeasure) canvases = this.layOut(world, tree, null);
+      else if (changed!.place.size) {
+        for (const canvas of canvases) {
+          applyCanvas(canvas, this.width, this.height);
+          this.reader.replace(canvas, tree, (e) => changed!.place.has(e));
+        }
+      }
+    }
+    if (whole) this.activityChanged(); // what's active now, for the next structure check
+    // The shape as laid out (a first layout finds the canvases whose sizes it includes).
+    this.shapeSeen = whole ? this.shapeOf(world) : shape;
+    this.laidOut.publish(world, canvases, (e) => this.editing.shownOn(e));
+    if (!this.passive && !this.relayingOut) this.router.noteScrolls(world, this.entries.canvases.values());
+    this.syncTyping();
+  }
+
+  /** Lay the canvases out: `dirty` elements' properties (with their subtrees), or every element's when null; texts' runs; layout; reading it. */
+  private layOut(world: World, tree: LayoutTree, dirty: ReadonlySet<Entry> | null): CanvasEntry[] {
     // The tree: each canvas's descendants in node order; elements outside a canvas aren't laid out.
     this.entries.rebuild(world, tree, (c) => this.release(c));
-
-    // Properties and layout.
+    const canvases = this.sortedCanvases();
+    // Properties and layout. ADR 0667: only changed elements' properties, and their descendants' (direction, a
+    // scroller's axis and other values children read from their parents); new ones have none applied yet.
     // ADR 0432: an atomic inline box is laid out (it's a run of its text only by its size).
     for (const entry of this.entries.entries.values()) {
       if (!entry.canvas || (entry.inlineIn && !entry.atomOf)) continue;
-      applyProperties(entry);
+      if (!dirty || dirty.has(entry) || entry.applied.length === 0) applyProperties(entry);
       if (entry.kind !== "canvas" && entry.run) this.text.updateRun(entry);
     }
     this.reader.layoutAtoms(tree, this.entries.entries.values());
-    // Whole sorting orders (ADR 0662), as Unity's Canvas.sortingOrder: 1.2 and 1.4 tie, and a tie keeps the canvases' order.
-    const canvases = [...this.entries.canvases.values()].sort((a, b) => wholeOrder(a.comp.sortOrder) - wholeOrder(b.comp.sortOrder));
     for (const canvas of canvases) {
       applyCanvas(canvas, this.width, this.height);
       // `calc()` mixing % and px (ADR 0422 wave 5) resolves in the layout engine, against this layout's sizes (0434).
       tree.compute(canvas.node, canvas.width, canvas.height);
       this.reader.readLayout(canvas, tree);
     }
-    this.laidOut.publish(world, canvases, (e) => this.editing.shownOn(e));
-    if (!this.passive && !this.relayingOut) this.router.noteScrolls(world, this.entries.canvases.values());
-    this.syncTyping();
+    return canvases;
+  }
+
+  /** The canvases in whole sorting order (ADR 0662), as Unity's Canvas.sortingOrder: 1.2 and 1.4 tie, and a tie keeps their order. */
+  private sortedCanvases(): CanvasEntry[] {
+    return [...this.entries.canvases.values()].sort((a, b) => wholeOrder(a.comp.sortOrder) - wholeOrder(b.comp.sortOrder));
+  }
+
+  /**
+   * ADR 0667: the elements stamped with a change since `since`: those to lay out (with their subtrees), those to place
+   * again (an inline run's text, which places its runs), and whether anything was repainted. A canvas's own change lays
+   * out its subtree.
+   */
+  private changesSince(since: number): { layout: Set<Entry>; place: Set<Entry>; paint: boolean } {
+    const layout = new Set<Entry>();
+    const place = new Set<Entry>();
+    let paint = false;
+    if (lastUIChange() === since) return { layout, place, paint };
+    const addTree = (e: Entry) => {
+      if (layout.has(e)) return;
+      layout.add(e);
+      for (const c of e.children) addTree(c);
+      for (const a of e.atoms ?? []) addTree(a);
+    };
+    for (const entry of this.entries.entries.values()) {
+      const c = entry.comp;
+      if (c._layoutChanged > since) {
+        // An inline run's change reaches layout through its text's run (rebuilt every layout).
+        addTree(entry);
+        if (entry.inlineIn) layout.add(entry.inlineIn);
+      }
+      if (c._placeChanged > since) {
+        let at: Entry = entry;
+        while (at.inlineIn) at = at.inlineIn;
+        place.add(at);
+      }
+      if (c._paintChanged > since) paint = true;
+    }
+    return { layout, place, paint };
+  }
+
+  /**
+   * ADR 0667: what reaches layout besides fields and the UI's own tree (checked when the World's structure moves): the
+   * World, the drawing canvas's size, fonts arriving, the language's text direction and the canvases' design sizes. A
+   * change of any lays everything out.
+   */
+  private shapeOf(world: World): string {
+    // A canvas's design size is a vector a script may change in place (`referenceResolution.x = …`), which no write sees.
+    let canvases = "";
+    for (const c of this.entries.canvases.keys()) canvases += `|${c.referenceResolution.x},${c.referenceResolution.y}`;
+    return `${worldIdOf(world)}|${this.width}x${this.height}|${fontEpoch()}|${Locale.direction}${canvases}`;
+  }
+
+  /** ADR 0667: the change count at the last sync, the shape (`shapeOf`) and the World's structure version then. */
+  private syncedAt = -1;
+  private shapeSeen = "";
+  private structureSeen = -1;
+
+  /** ADR 0667: whether any element became active or inactive (enabled, its node shown or hidden) since the last check. */
+  private activityChanged(): boolean {
+    let changed = false;
+    for (const entry of this.entries.entries.values()) {
+      const active = entry.comp.isActiveAndEnabled;
+      if (entry.active === active) continue;
+      entry.active = active;
+      changed = true;
+    }
+    return changed;
   }
 
   /** Forget a removed component. */
@@ -210,6 +325,7 @@ export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanva
     if (held) this.router.forget(held); // before its tree links go: hover moves to its parent
     const entry = this.entries.remove(c);
     if (!entry) return;
+    this.shapeSeen = ""; // ADR 0667: the next sync mirrors the World again (a live component comes back)
     this.typing.release(c);
     if (this.editing.state?.entry === entry) this.editing.end();
   }

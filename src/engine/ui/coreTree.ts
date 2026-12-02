@@ -39,7 +39,13 @@ export class UIEntryTree {
    * Mirror the World's UI components, one per node (the first wins), into entries (`release` forgets the rest) and attach
    * each canvas's descendants in node order; elements outside a canvas aren't laid out.
    */
-  rebuild(world: World, tree: LayoutTree, release: (c: UIComponentType) => void): void {
+  rebuild(world: World, tree: LayoutTree, release: (c: UIComponentType) => void): boolean {
+    // ADR 0667: whether the UI's own tree changed (elements made, released, attached elsewhere, moved among siblings, or
+    // into or out of a canvas or a text's runs), for a core that saw the World's structure move and must know if it was the UI's.
+    const count = this.entries.size;
+    const before = new Map<Entry, readonly [CanvasEntry | null, Entry | null | undefined, Entry | null | undefined]>();
+    for (const entry of this.entries.values()) before.set(entry, [entry.canvas, entry.inlineIn, entry.atomOf]);
+    let changed = false;
     const live = new Set<UIComponentType>();
     const byNode = new Map<number, UIComponentType>();
     for (const type of UI_KIND_TYPES) {
@@ -52,8 +58,13 @@ export class UIEntryTree {
         else byNode.set(e, c);
       }
     }
-    for (const c of [...this.entries.keys()]) if (!live.has(c) || byNode.get(c.owner.entity) !== c) release(c);
+    for (const c of [...this.entries.keys()]) {
+      if (live.has(c) && byNode.get(c.owner.entity) === c) continue;
+      release(c);
+      changed = true;
+    }
     for (const c of byNode.values()) this.ensure(c, tree);
+    if (this.entries.size !== count) changed = true; // new elements
 
     const desired = new Map<Entry, Entry[]>();
     const placed = new Set<Entry>();
@@ -69,7 +80,14 @@ export class UIEntryTree {
       entry.canvas = null;
       if (entry.comp.isActiveAndEnabled) this.parts.warnOnce(`orphan|${entry.comp.owner.entity}`, `UI element "${entry.comp.owner.name}" has no UICanvas above it, so it isn't laid out.`);
     }
-    this.attach(desired);
+    if (this.attach(desired)) changed = true;
+    if (!changed) {
+      for (const [entry, [canvas, inlineIn, atomOf]] of before) {
+        if (entry.canvas !== canvas || entry.inlineIn !== inlineIn || entry.atomOf !== atomOf) return true;
+      }
+      if (this.entries.size !== before.size) return true;
+    }
+    return changed;
   }
 
   /** Forget a component's entry: out of its parent, its children parentless, its layout nodes freed. Returns the entry, if it had one. */
@@ -206,7 +224,9 @@ export class UIEntryTree {
   }
 
   /** Make every layout node's children what `desired` says (and detach elements that have no place). */
-  private attach(desired: Map<Entry, Entry[]>): void {
+  /** Give each entry its desired children; true when any entry's children changed. */
+  private attach(desired: Map<Entry, Entry[]>): boolean {
+    let changed = false;
     const wanted = (e: Entry) => desired.get(e) ?? [];
     // Detach first, so a node moving between parents is free before its new parent takes it.
     for (const entry of this.entries.values()) {
@@ -214,7 +234,10 @@ export class UIEntryTree {
       const before = entry.children.length;
       for (const c of entry.children) if (c.parent === entry && !want.includes(c)) c.parent = null;
       entry.children = entry.children.filter((c) => c.parent === entry);
-      if (entry.children.length !== before) holder(entry).setChildren(entry.children.map((c) => c.node));
+      if (entry.children.length !== before) {
+        holder(entry).setChildren(entry.children.map((c) => c.node));
+        changed = true;
+      }
     }
     for (const entry of this.entries.values()) {
       const want = wanted(entry);
@@ -224,6 +247,8 @@ export class UIEntryTree {
       holder(entry).setChildren(want.map((c) => c.node));
       for (const c of want) c.parent = entry;
       entry.children = [...want];
+      changed = true;
     }
+    return changed;
   }
 }

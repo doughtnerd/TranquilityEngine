@@ -288,7 +288,7 @@ export class GameObject {
 // --- UI elements come from UI views (ADR 0421, amended by 0423) ----------------------------------
 
 /** Ids of the UI components only a `UIView`'s render creates (ADR 0421, 0423). */
-const VIEW_ONLY = new Set(["engine.UICanvas", "engine.UIPanel", "engine.UIText", "engine.UIImage", "engine.UIButton", "engine.UIInputField", "engine.UISvg", "engine.UIVideo", "engine.UIAudio"]);
+const VIEW_ONLY = new Set(["engine.UICanvas", "engine.UIPanel", "engine.UIText", "engine.UIImage", "engine.UIButton", "engine.UIInputField", "engine.UISvg", "engine.UIVideo", "engine.UIAudio", "engine.UICanvasElement"]);
 
 /** @internal What refusing a UI component outside a UI view says (ADR 0421, 0423); scene loads say it too. */
 export const UI_FROM_VIEWS = "UI elements come from a UIView's Svelte component (ADR 0421, 0423): write the element in the component.";

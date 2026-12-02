@@ -13,6 +13,7 @@ import { pathLength, pointAtLength, shapePath, SVG_GEOMETRY_TAGS } from "../../.
 import { matchesUISelector, type UIHostElement, type UIHostEvent, type UIHostEventType, type UIHostTree } from "../../../engine/ui/host/UIHost";
 import type { UIListener } from "../../../engine/ui/events";
 import type { UIMediaEvent } from "../../../engine/ui/media";
+import type { UICanvasContext2D } from "../../../engine/ui/canvasContext";
 import type { StyleTarget, UITag } from "../../../engine/ui/document/types";
 import { datasetProxy, RenderClassList, RenderStyle, styleProxy } from "./attributeViews";
 import { runListeners, setEventField, type Handler, type Propagating } from "./domEvents";
@@ -600,6 +601,15 @@ export class UIRenderElement extends UINodeBase {
   /** Scroll its scrolling ancestors so it shows (`{ block, inline, behavior }`, or `true`/`false` for start/end). */
   scrollIntoView(options?: boolean | { block?: "start" | "center" | "end" | "nearest"; inline?: "start" | "center" | "end" | "nearest"; behavior?: "auto" | "smooth" | "instant" }): void {
     this._hosted?.scrollIntoView(options);
+  }
+
+  /**
+   * ADR 0667: a `<canvas>`'s 2D context (`UICanvasContext2D`, a subset of Canvas2D's), once it's in a mounted view;
+   * null before, for other elements, and for kinds other than "2d".
+   */
+  getContext(type: "2d"): UICanvasContext2D | null {
+    if (this._uiTag !== "CanvasElement") warnOnce(`<${this.localName}>.getContext(): only a <canvas> has a drawing context.`);
+    return this._hosted?.getContext(type) ?? null;
   }
 
   /** Give it the UI's focus (buttons and input fields; ADR 0340), as a script does: no focus event. */

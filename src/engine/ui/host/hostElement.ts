@@ -5,12 +5,13 @@
  */
 import type { GameObject } from "../../core/GameObject";
 import { Locale } from "../../localisation/Locale";
-import { UICanvas, UIText, isFocusableUI, type UIComponentType } from "../components";
+import { UICanvas, UICanvasElement, UIText, isFocusableUI, type UIComponentType } from "../components";
+import type { UICanvasContext2D } from "../canvasContext";
 import { clickUI, setUIValue, uiValueOf } from "../formControls";
 import type { UIPartStyle } from "../formParts";
 import { uiInteractions } from "../interactions";
 import { boundsOf, transformRect } from "../transform2d";
-import type { MarkupElement, ResolvedValue, StyleTarget, UIMediaEnvironment, UIPseudoElement, UIPseudoState, UITag } from "../document/types";
+import type { MarkupElement, ResolvedValue, StyleTarget, UIMatchedRules, UIMediaEnvironment, UIPseudoElement, UIPseudoState, UITag } from "../document/types";
 import { cssPropertyName } from "../document/inlineStyle";
 import { uiAnimator, type UIAnimationStop, type UIPlayback, type UIPlayHooks } from "../animation/UIAnimator";
 import { addUIListener, dispatchUIEventNow, removeUIListener, uiEventRecord, uiListenerOptions, type UIListener } from "../events";
@@ -94,6 +95,7 @@ export class UIHostElement {
   /** @internal */ _children: UIHostElement[] = [];
   /** @internal */ _resolved: Map<string, ResolvedValue> = new Map();
   /** @internal */ _applied = new Set<string>();
+  /** @internal ADR 0667: the rules it matched when last resolved, reused when only its inline style changed since (null: none kept). */ _matched: UIMatchedRules | null = null;
   /** @internal */ _alive = true;
   /** @internal */ _listeners = new Map<UIHostEventType, UIListener<UIHostListener>[]>();
   /** @internal The field's value changed since the last `change` event. */ _edited = false;
@@ -230,6 +232,11 @@ export class UIHostElement {
     if (!isFocusableUI(c) || !c.focused) return;
     c.focused = false;
     dispatchUIEventNow(this.tree.world, uiEventRecord("blur", c, { related: null }));
+  }
+
+  /** ADR 0667: a `<canvas>`'s 2D context, as the DOM's `getContext("2d")`; null for other elements and other kinds. */
+  getContext(type: "2d"): UICanvasContext2D | null {
+    return this._comp instanceof UICanvasElement ? this._comp.getContext(type) : null;
   }
 
   /** Its box in its canvas's UI pixels from the UI core's last layout, or null when it isn't laid out (a headless World). */

@@ -35,17 +35,6 @@ export interface UIFilterFields {
   readonly filterDropShadowBlur: number;
 }
 
-/**
- * ADR 0432: an element's `backdrop-filter` fields (`backdropBlur`…) as filter fields, so the same steps draw them: what's
- * behind the element within its box is filtered by them, under its background.
- */
-export function backdropFilterFields(c: object): Partial<UIFilterFields> {
-  const f = c as Record<string, unknown>;
-  const out: Record<string, unknown> = {};
-  for (const key of Object.keys(FILTER_DEFAULTS)) out[key] = f[`backdrop${key.slice("filter".length)}`];
-  return out as Partial<UIFilterFields>;
-}
-
 /** Each filter field's initial value (no effect). */
 export const FILTER_DEFAULTS: Readonly<Record<keyof UIFilterFields, number | null>> = {
   filterBlur: 0,
@@ -79,21 +68,36 @@ const num = (v: unknown, fallback: number) => (typeof v === "number" && Number.i
 
 /** An element's own filter as steps, in the fixed order, leaving out functions at their initial values. Empty: none. */
 export function filterStepsOf(f: Partial<UIFilterFields>): UIFilterStep[] {
+  return stepsOf(f as Record<string, unknown>, OWN_KEYS);
+}
+
+/** ADR 0432: an element's own `backdrop-filter` (its `backdrop…` fields) as steps, read in place as `filterStepsOf` reads the filter fields. */
+export function backdropFilterStepsOf(c: object): UIFilterStep[] {
+  return stepsOf(c as Record<string, unknown>, BACKDROP_KEYS);
+}
+
+/** The field each filter field is read from: itself, or its `backdrop…` field. */
+type FilterKeys = Readonly<Record<keyof UIFilterFields, string>>;
+const OWN_KEYS = Object.fromEntries(Object.keys(FILTER_DEFAULTS).map((k) => [k, k])) as FilterKeys;
+const BACKDROP_KEYS = Object.fromEntries(Object.keys(FILTER_DEFAULTS).map((k) => [k, `backdrop${k.slice("filter".length)}`])) as FilterKeys;
+
+/** Filter steps, in the fixed order, leaving out functions at their initial values, reading field `keys[name]` for each. */
+function stepsOf(f: Record<string, unknown>, keys: FilterKeys): UIFilterStep[] {
   const out: UIFilterStep[] = [];
-  const blur = Math.max(0, num(f.filterBlur, 0));
+  const blur = Math.max(0, num(f[keys.filterBlur], 0));
   if (blur > 0) out.push({ kind: "blur", radius: blur });
   const amount = (list: typeof AMOUNTS) => {
     for (const [kind, field, initial] of list) {
-      const v = Math.max(0, num(f[field], initial));
+      const v = Math.max(0, num(f[keys[field]], initial));
       if (v !== initial) out.push({ kind, amount: v });
     }
   };
   amount(AMOUNTS);
-  const hue = num(f.filterHueRotate, 0);
+  const hue = num(f[keys.filterHueRotate], 0);
   if (hue % 360 !== 0) out.push({ kind: "hue-rotate", degrees: hue });
   amount(AMOUNTS_AFTER_HUE);
-  const color = f.filterDropShadowColor;
-  if (color instanceof Color) out.push({ kind: "drop-shadow", x: num(f.filterDropShadowOffsetX, 0), y: num(f.filterDropShadowOffsetY, 0), blur: Math.max(0, num(f.filterDropShadowBlur, 0)), color });
+  const color = f[keys.filterDropShadowColor];
+  if (color instanceof Color) out.push({ kind: "drop-shadow", x: num(f[keys.filterDropShadowOffsetX], 0), y: num(f[keys.filterDropShadowOffsetY], 0), blur: Math.max(0, num(f[keys.filterDropShadowBlur], 0)), color });
   return out;
 }
 

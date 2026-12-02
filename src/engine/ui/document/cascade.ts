@@ -10,7 +10,7 @@
  * math) and transitions, animations and keyframes (`animationCascade.ts`). This module keeps the cascade itself: order,
  * user-agent defaults, the CSS-wide keywords and inheritance.
  */
-import { Color } from "../../core/math";
+import { Color, Vector2 } from "../../core/math";
 import type { FieldInfo } from "../../core/registry";
 import { UIText } from "../components";
 import { AnimationCascade, isAnimationProperty } from "./animationCascade";
@@ -23,10 +23,10 @@ import { cloneValue } from "./valueIdentity";
 import { attributeField, propertyField } from "./propertyNames";
 import { compareSpecificity, matchSelector } from "./selectorMatch";
 import { declaredFields, isKnownProperty, isTypedShorthand, longhandsOf, shorthandApplies } from "./shorthands";
-import type { Declaration, ResolvedValue, ResolveStyle, StyleRule, StyleTarget, UIMediaEnvironment, ValueSource } from "./types";
+import type { ResolvedValue, ResolveStyle, StyleRule, StyleTarget, UIMatchedDeclaration, UIMatchedRules, UIMediaEnvironment, UIStylesheet, ValueSource } from "./types";
 
 export { UI_TAGS, PSEUDO, PSEUDO_ELEMENTS, matchSelector, selectorSpecificity, isKnownTag, groupSpecificity, type SelectorGroup } from "./selectorMatch";
-export { pseudoElementsUsed, usesStructure, usesMedia, usesPseudo, hasUse, couldAnchorHas, usesViewportUnits, usesLang, type UIHasUse } from "./sheetUse";
+export { pseudoElementsUsed, usesStructure, usesMedia, usesPseudo, hasUse, couldAnchorHas, usesViewportUnits, usesLang, usesStyleAttribute, type UIHasUse } from "./sheetUse";
 export { parseColor } from "./cssColor";
 export { convertValue, fieldsOf } from "./fieldValues";
 export { cloneValue } from "./valueIdentity";
@@ -139,23 +139,30 @@ function rootVariables(sheets: readonly { rules: readonly StyleRule[]; file: str
   return out;
 }
 
-/** A declaration matched to an element, with what orders it: its rule's best matching specificity, then the rule's order, then its index in the rule. */
-interface MatchedDeclaration {
-  readonly rule: StyleRule;
-  readonly declaration: Declaration;
-  readonly file: string;
-  readonly spec: readonly [number, number, number];
-  readonly index: number;
+/**
+ * ADR 0667: the rules matching `target` in `sheets` (`resolveStyle`'s `matched`). `known`, rules matched to this target
+ * before, is returned as it is when it was matched in the same sheets and canvas `@media` environment. The caller passes
+ * it only when nothing else selectors read about the target, its ancestors or its siblings changed since (the host: an
+ * element whose inline style alone changed, with no selector reading `style` and no `:has()`).
+ */
+export function matchRules(target: StyleTarget, sheets: readonly UIStylesheet[], known?: UIMatchedRules | null): UIMatchedRules {
+  const media = mediaOf(target);
+  if (known && known.sheets === sheets && known.media === media) return known;
+  return { declarations: matchedDeclarations(target, sheets, media), sheets, media };
 }
 
 /** The declarations of the rules matching `target` (in `@media` blocks that match its canvas), in cascade order. */
-function matchedDeclarations(target: StyleTarget, sheets: readonly { rules: readonly StyleRule[]; file: string }[], env: UIMediaEnvironment | null): MatchedDeclaration[] {
-  const matched: MatchedDeclaration[] = [];
+function matchedDeclarations(target: StyleTarget, sheets: readonly { rules: readonly StyleRule[]; file: string }[], env: UIMediaEnvironment | null): UIMatchedDeclaration[] {
+  const matched: UIMatchedDeclaration[] = [];
   // ADR 0429: a run of text between inline elements (`#text`) isn't an element: no rule matches it (not even `*`); it
   // only inherits, as a DOM text node's style is its parent's.
   if (target.tag === TEXT_PIECE_TAG) return matched;
+  // Only the rules whose selectors could match: those keyed by the element's id or one of its classes, and those with
+  // no such key (`ruleIndexOf`). A pseudo-element's selectors match its originating element.
+  const keyed = target.pseudoElement ? target.parent : target;
+  if (!keyed) return matched;
   for (const sheet of sheets) {
-    for (const rule of sheet.rules) {
+    for (const rule of candidateRules(sheet.rules, keyed)) {
       if (rule.media && !ruleInMedia(rule, env)) continue;
       let best: readonly [number, number, number] | null = null;
       for (const sel of rule.selectors) {
@@ -169,6 +176,90 @@ function matchedDeclarations(target: StyleTarget, sheets: readonly { rules: read
   }
   matched.sort((a, b) => compareSpecificity(a.spec, b.spec) || a.rule.order - b.rule.order || a.index - b.index);
   return matched;
+}
+
+/**
+ * A sheet's rules by the key a selector's subject compound requires (WebKit's rule sets): its id (`#id`), else its first
+ * class (`.c`); a selector with neither is in `rest`. A rule is listed under each of its selectors' keys, by position.
+ * An element can only match a rule listed under its id, one of its classes, or `rest`, so matching tries those alone
+ * instead of every rule in the sheet against every restyled element.
+ */
+interface RuleIndex {
+  readonly length: number;
+  readonly keyed: ReadonlyMap<string, readonly number[]>;
+  readonly rest: readonly number[];
+}
+
+const ruleIndexes = new WeakMap<readonly StyleRule[], RuleIndex>();
+
+function ruleIndexOf(rules: readonly StyleRule[]): RuleIndex {
+  const known = ruleIndexes.get(rules);
+  if (known && known.length === rules.length) return known;
+  const keyed = new Map<string, number[]>();
+  const rest: number[] = [];
+  rules.forEach((rule, i) => {
+    const keys = new Set<string | null>();
+    for (const sel of rule.selectors) {
+      const subject = sel.parts[sel.parts.length - 1]?.selector;
+      keys.add(subject?.id ? `#${subject.id}` : subject?.classes.length ? `.${subject.classes[0]}` : null);
+    }
+    for (const key of keys) {
+      if (key === null) rest.push(i);
+      else {
+        const list = keyed.get(key);
+        if (list) list.push(i);
+        else keyed.set(key, [i]);
+      }
+    }
+  });
+  const index: RuleIndex = { length: rules.length, keyed, rest };
+  ruleIndexes.set(rules, index);
+  return index;
+}
+
+/** The rules of a sheet `target` could match (`ruleIndexOf`), in the sheet's order. */
+function candidateRules(rules: readonly StyleRule[], target: StyleTarget): readonly StyleRule[] {
+  const index = ruleIndexOf(rules);
+  if (index.keyed.size === 0) return rules;
+  const lists: (readonly number[])[] = [];
+  if (index.rest.length) lists.push(index.rest);
+  const byId = target.id ? index.keyed.get(`#${target.id}`) : undefined;
+  if (byId) lists.push(byId);
+  for (const c of target.classes) {
+    const byClass = index.keyed.get(`.${c}`);
+    if (byClass) lists.push(byClass);
+  }
+  if (lists.length === 1) return lists[0].map((i) => rules[i]);
+  const at = [...new Set(lists.flat())].sort((a, b) => a - b);
+  return at.map((i) => rules[i]);
+}
+
+/**
+ * `declaredFields` (with inherited fields kept) for a declaration, remembered per element type: a restyle reads every
+ * matched rule and attribute again, and most of them are the same text as last time. Only results whose values are
+ * immutable, or copied by `cloneValue` when they're stored, are kept, so nothing shared can be changed in place; each
+ * type's cache is emptied when it grows past `DECLARED_CACHE_LIMIT` (values written each frame, such as a moving
+ * element's `left`, would otherwise fill it).
+ */
+const declaredCache = new WeakMap<ReadonlyMap<string, FieldInfo>, Map<string, ReturnType<typeof declaredFields>>>();
+const DECLARED_CACHE_LIMIT = 4096;
+
+function declaredFieldsCached(field: string, value: string, fields: ReadonlyMap<string, FieldInfo>, file: string): ReturnType<typeof declaredFields> {
+  let cache = declaredCache.get(fields);
+  if (!cache) declaredCache.set(fields, (cache = new Map()));
+  const key = `${file}\u0000${field}\u0000${value}`;
+  const known = cache.get(key);
+  if (known) return known;
+  const declared = declaredFields(field, value, fields, file, (f) => INHERITED_FIELDS.has(f));
+  if (declared.ok && !declared.fields.every(([, v]) => storedSafely(v))) return declared;
+  if (cache.size >= DECLARED_CACHE_LIMIT) cache.clear();
+  cache.set(key, declared);
+  return declared;
+}
+
+/** A value that can be shared between declarations: a primitive, or a colour or vector (`cloneValue` copies those when stored). */
+function storedSafely(v: unknown): boolean {
+  return v === null || typeof v !== "object" || v instanceof Color || v instanceof Vector2;
 }
 
 /** A font size as a resolved map holds it (a number, or the text an element without the field passes on), or undefined. */
@@ -186,7 +277,7 @@ function cssWideKeyword(raw: string): "inherit" | "initial" | "unset" | null {
 
 const warnedOnce = new Set<string>();
 
-export const resolveStyle: ResolveStyle = (target, element, component, sheets, parent, warn) => {
+export const resolveStyle: ResolveStyle = (target, element, component, sheets, parent, warn, known) => {
   const out = new Map<string, ResolvedValue>();
   const fields = fieldsOf(component);
   const warnOnce = (message: string) => {
@@ -196,7 +287,7 @@ export const resolveStyle: ResolveStyle = (target, element, component, sheets, p
   };
 
   const env = mediaOf(target);
-  const matched = matchedDeclarations(target, sheets, env);
+  const matched = (known ?? matchRules(target, sheets)).declarations;
 
   // Variables: inherited (the root's from `:root`), then this element's own; an inline style's (`style="--accent: red"`,
   // and Svelte's CSS custom property props) beat the rules', as on the web. Each computes where it's declared.
@@ -247,7 +338,7 @@ export const resolveStyle: ResolveStyle = (target, element, component, sheets, p
   const declare = (field: string, raw: string, source: ValueSource, where: string) => {
     const value = prepare(raw, where, field);
     if (value === undefined) return;
-    const declared = declaredFields(field, value, fields, element.file, (f) => INHERITED_FIELDS.has(f));
+    const declared = declaredFieldsCached(field, value, fields, element.file);
     if (!declared.ok) return warnOnce(`${where}: "${value}" ${declared.problem ?? `isn't a valid ${field} for <${target.tag}>.`}`);
     for (const [f, v] of declared.fields) put(f, cloneValue(v), source);
   };
