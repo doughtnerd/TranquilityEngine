@@ -519,6 +519,19 @@ export const setPropertyExposed = (graph: ParticleGraph, name: string, exposed: 
   return g;
 };
 
+// --- effect settings (ADR 0671) -------------------------------------------------------------------------
+
+/** The effect's effect type (`asset:…` or `builtin:effecttype/…`); "" removes it, so the effect plays under the default type. */
+export const setEffectType = (graph: ParticleGraph, ref: string): ParticleGraph => {
+  if ((graph.settings?.effectType ?? "") === ref) return graph;
+  const settings = { ...graph.settings };
+  if (ref) settings.effectType = ref;
+  else delete settings.effectType;
+  const g: ParticleGraph = { ...graph, settings };
+  if (!Object.keys(settings).length) delete g.settings;
+  return g;
+};
+
 // --- the graph document: properties, groups, notes, copy, paste, duplicate (ADR 0228) -------------------
 
 export const CLIPBOARD_FORMAT = "myco.particles.clipboard@1";

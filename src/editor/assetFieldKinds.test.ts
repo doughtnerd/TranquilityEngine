@@ -151,4 +151,13 @@ describe("assetChoices", () => {
     expect(assetChoices(["mesh"], FILES, "models/ship.glb#Hull", { stored: "path" }).other).toEqual({ value: "models/ship.glb#Hull", label: "ship.glb#Hull" });
     expect(assetChoices(["mesh"], FILES, "builtin:teapot").other).toEqual({ value: "builtin:teapot", label: "Teapot (missing)" });
   });
+
+  it("offers the built-in effect types (ADR 0671) first, named by their last segment", () => {
+    const { entries } = assetChoices(["effecttype"], FILES, "builtin:effecttype/burst");
+    expect(entries.slice(0, 3)).toEqual([
+      { value: "builtin:effecttype/default", label: "Default" },
+      { value: "builtin:effecttype/ambient", label: "Ambient" },
+      { value: "builtin:effecttype/burst", label: "Burst" },
+    ]);
+  });
 });

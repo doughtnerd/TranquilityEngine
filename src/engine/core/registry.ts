@@ -103,12 +103,13 @@ export type KnownAssetFieldKind =
   | "font"
   | "navbake"
   | "scene"
-  | "prefab";
+  | "prefab"
+  | "effecttype";
 
 /** Every known field kind (`KnownAssetFieldKind`), in declaration order. */
 export const ASSET_FIELD_KINDS: readonly KnownAssetFieldKind[] = [
   "model", "mesh", "material", "texture", "sprite", "rendertexture", "audio", "particles", "formation",
-  "lut", "environment", "envmap", "tileset", "font", "navbake", "scene", "prefab",
+  "lut", "environment", "envmap", "tileset", "font", "navbake", "scene", "prefab", "effecttype",
 ];
 
 /** Options on a declared field (ADR 0033, 0038, 0131). */

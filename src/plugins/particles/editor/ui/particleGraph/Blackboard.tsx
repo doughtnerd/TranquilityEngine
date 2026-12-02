@@ -1,12 +1,13 @@
 // The Blackboard (ADR 0060): the effect's properties, as in VFX Graph. Exposed properties show on
 // each ParticleSystem as per-instance overrides and scripts set them with `setProperty`; renaming one renames the
 // overrides too (ADR 0620). Drag a
-// property onto the canvas (or click Place) to read it with a Property node.
+// property onto the canvas (or click Place) to read it with a Property node. Above them, the effect's own settings
+// (ADR 0671): the effect type it plays under (culling and scaling per particle quality).
 import { GRAPH_PROPERTY_TYPES, type GraphPropertyType } from "../../../../../engine/scene/particleGraph";
-import { PROPERTY_LABELS, particleGraphEdits, setPropertyExposed } from "../../particleGraph/graphEdit";
+import { PROPERTY_LABELS, particleGraphEdits, setEffectType, setPropertyExposed } from "../../particleGraph/graphEdit";
 import { useGraphEditor } from "./editorContext";
 import { ParticlePropertyValue } from "../ParticlePropertyValue";
-import { editor } from "../../../../../editor/sdk";
+import { AssetPicker, editor } from "../../../../../editor/sdk";
 import { followPropertyRename } from "../../particleGraph/propertyRenames";
 
 /** The drag data type of a property dragged from the Blackboard. */
@@ -49,6 +50,10 @@ export function Blackboard(props: { collapsed: boolean; onCollapse(collapsed: bo
           ))}
         </select>
       </div>
+      <label class="pg-effect-setting" title="How this effect is culled by distance, visibility and instance count, and scaled, at each particle quality. A Particle System can override it.">
+        <span>Effect type</span>
+        <AssetPicker label="Effect type" value={graph.settings?.effectType ?? ""} kinds={["effecttype"]} none="None (the default type)" disabled={readOnly} onCommit={(v) => commit(setEffectType(graph, v))} />
+      </label>
       {graph.properties.length === 0 && <p class="pg-hint">Properties are values each Particle System can override, and scripts can set (setProperty). Add one, then drag it onto the canvas.</p>}
       {graph.properties.map((p, i) => (
         <div

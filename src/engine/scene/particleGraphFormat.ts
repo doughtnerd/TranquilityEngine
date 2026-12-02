@@ -13,6 +13,7 @@ import {
   PARTICLE_GRAPH_FORMAT,
   type BlockContext,
   type ContextKind,
+  type EffectSettings,
   type GraphBlock,
   type GraphEdge,
   type GraphEvent,
@@ -652,6 +653,19 @@ function parseNode(raw: unknown, index: number, ctx: Ctx, options: ParseGraphOpt
   return node;
 }
 
+/** The effect-wide settings (ADR 0671: its effect type), or undefined when there are none; unknown keys are kept with a warning. */
+function parseEffectSettings(raw: unknown, ctx: Ctx): EffectSettings | undefined {
+  if (raw === undefined) return undefined;
+  if (!isObj(raw)) {
+    warn(ctx, `"settings" should be an object; it's left out.`, "settings");
+    return undefined;
+  }
+  const settings: EffectSettings = { ...extraSettings(raw, ["effectType"], "settings", ctx) };
+  const effectType = textSetting(raw, "effectType", "", "settings", ctx);
+  if (effectType) settings.effectType = effectType;
+  return Object.keys(settings).length ? settings : undefined;
+}
+
 /** Read a particle graph document, migrating `myco.particles@1` files. Nothing here throws. */
 export function parseParticleGraph(input: unknown, where = "particle graph", options: ParseGraphOptions = {}): { graph: ParticleGraph; problems: GraphProblem[]; migrated: boolean } {
   const problems: GraphProblem[] = [];
@@ -755,6 +769,8 @@ export function parseParticleGraph(input: unknown, where = "particle graph", opt
     const group: GraphGroup = { id, title: typeof g.title === "string" ? g.title : "Group", members: Array.isArray(g.members) ? g.members.filter((m): m is string => typeof m === "string") : [] };
     graph.groups.push(group);
   });
+  const settings = parseEffectSettings(raw.settings, ctx);
+  if (settings) graph.settings = settings;
   if (isObj(raw.editor)) graph.editor = clone(raw.editor);
   return { graph, problems, migrated: false };
 }
@@ -783,10 +799,20 @@ function systemJSON(s: ParticleGraphSystem): Record<string, unknown> {
   return out;
 }
 
+/** The effect-wide settings' part of the file (ADR 0671): `{ settings }` when any is set, else nothing. */
+function effectSettingsJSON(graph: ParticleGraph): { settings?: EffectSettings } {
+  const s = graph.settings;
+  if (!s) return {};
+  const kept: EffectSettings = { ...s };
+  if (!kept.effectType) delete kept.effectType;
+  return Object.keys(kept).length ? { settings: kept } : {};
+}
+
 /** The graph as JSON (the file's object, with the format tag first). */
 function particleGraphJSON(graph: ParticleGraph): Record<string, unknown> {
   const out: Record<string, unknown> = {
     format: PARTICLE_GRAPH_FORMAT,
+    ...effectSettingsJSON(graph),
     properties: graph.properties,
     systems: graph.systems.map(systemJSON),
     nodes: graph.nodes,

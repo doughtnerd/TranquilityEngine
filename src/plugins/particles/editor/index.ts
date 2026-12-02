@@ -3,13 +3,16 @@
 // views, opening in the Particle Graph, accepted by effect fields, thumbnails; an effect added to a scene is a node playing it), their asset formats,
 // the Particle Graph panel and the ParticleSystem's Inspector section; and (ADR 0146) the Hierarchy's Create
 // Particle System, the scene view's particle preview with its overlay, and moving embedded effects into
-// assets when a scene opens.
+// assets when a scene opens; (ADR 0671) the `effecttype` asset kind (New Effect Type, its Inspector form, accepted by
+// the Blackboard's and the ParticleSystem's Effect Type pickers) and the Play Stats panel's Particles table with what
+// effect types culled.
 import { editor, type EditorPlugin } from "../../../editor/sdk";
+import { particlesTableRows } from "./particleStats";
 import { particlesManifest } from "../manifest";
 import { PARTICLE_GRAPH_PANEL, particleSystemComponents } from "./particleAssets";
 import { migrateEmbeddedEffects } from "./particleMigration";
 import { installParticlePreview } from "./particlePreview";
-import { particleBlockFormat, particlesFormat, particleSubgraphFormat } from "./particleFormat";
+import { effectTypeFormat, particleBlockFormat, particlesFormat, particleSubgraphFormat } from "./particleFormat";
 
 /** A page with a folded corner: the file icon effects have always shown until their thumbnail renders. */
 const EFFECT_ICON = "M7 3h7l5 5v13H7zM14 3v5h5";
@@ -17,6 +20,8 @@ const EFFECT_ICON = "M7 3h7l5 5v13H7zM14 3v5h5";
 const SUBGRAPH_ICON = "M4 6h5v4H4zM15 14h5v4h-5zM9 8h3v8h3M4 14h5v4H4z";
 /** A stack of blocks. */
 const BLOCK_ICON = "M5 4h14v5H5zM5 11h14v4H5zM5 17h14v3H5zM8 6.5h.01";
+/** A dial with three steps: how an effect scales per quality. */
+const EFFECT_TYPE_ICON = "M4 18a8 8 0 0 1 16 0M12 18l4-6M6.5 12.5l1 1M12 10v1.5M17.5 12.5l-1 1";
 
 const assetInspector = () => import("./ui/ParticleInspector").then((m) => m.ParticleAssetInspector);
 
@@ -61,6 +66,19 @@ export const particlesEditorPlugin: EditorPlugin = {
       create: { label: "New Particle Block", category: "Effects", what: "particle blocks" },
       referencedAs: ["particleblock"],
     });
+    context.registerAssetKind({
+      id: "effecttype",
+      extensions: [".effecttype.json"],
+      label: "Effect Type",
+      icon: EFFECT_TYPE_ICON,
+      format: effectTypeFormat,
+      folder: "effects",
+      inspector: () => import("./ui/EffectTypeInspector").then((m) => m.EffectTypeInspector),
+      create: { label: "New Effect Type", category: "Effects", what: "effect types" },
+      referencedAs: ["effecttype"],
+    });
+    // Play Stats (ADR 0671): systems, particles and what effect types culled, by reason.
+    context.registerPlayStatsTable({ id: "myco.particles.stats", title: "Particles", rows: particlesTableRows });
     context.registerPanel({
       id: PARTICLE_GRAPH_PANEL,
       title: "Particle Graph",

@@ -98,6 +98,33 @@ mode Stats show culled counts beside systems and particles.
 
 Nothing. `PARTICLE_SCALE` stays and multiplies with `spawnScale`.
 
+## As built
+
+- The format, built-ins, level fallback and resolver: `src/engine/scene/effectType.ts`. A missing level reads the next
+  higher one present, and with none higher, no scaling (so a type writing only `low` leaves medium and high alone).
+  A file that isn't an effect type reads as the default type, warned once. Built-in numbers (max distance m / max
+  instances / off-screen s, low · medium · high): ambient 80/0/1 · 120/0/2 · 200/0/3, pause; burst 40/8/0 · 60/16/0 ·
+  100/32/0, kill (high's 32 sits above the water's own 24-per-effect pool cap, so on high the bursts behave as before).
+- The decision: `src/engine/render/particles/scalability.ts` (`ParticleScalability.update`, `admit` for spawn-time
+  culling). Distance and off-screen culls return at once; only the instance cap holds a return for 0.5 s. Idle
+  instances and ones culled for distance or off-screen take no place under the cap. Previewed (selected) systems
+  always run and rank first. Timers run on unscaled time.
+- Applied in `BabylonParticles.sync` (prepare every system, one decision, then step): `pause` hides the draws
+  (`EffectPlayer.visible`) and skips the step, leaving the play state to scripts; `stop`/`kill` end emission (kill
+  clears), keep ending it while culled (a script's `play()` meanwhile counts as wanting it back), and restart a looping
+  effect that was playing when it returns. Distances are from the active camera, its world matrix brought up to date
+  first (`EffectResources.cameraPosition`: a camera moved since the last render otherwise reads its old position).
+- Off-screen culling waits for ADR 0670's bounds: `EffectPlayer.worldBounds()` is the seam and returns null for now,
+  so no effect is culled off-screen yet. With bounds, the view test is Babylon's frustum test against every active
+  camera, and distance is measured to the bounds' centre instead of the node.
+- The effect type rides on the compiled program (`ParticleProgram.effectType`, from `ParticleGraph.settings`). Water
+  bursts use the effect's own type, else `builtin:effecttype/burst`, and count culled bursts in
+  `features.water.bursts.culled`.
+- Editor: the `effecttype` asset kind (New Effect Type under Effects, `EffectTypeInspector` form, format in
+  `particleFormat.ts`), the Blackboard's Effect type picker, the built-in types offered by every `effecttype` picker
+  (`assetFieldKinds.ts`), and a Particles table in Play Stats (systems, particles, culled by reason). References are
+  ordinary asset reference strings, so renames and exports need nothing of their own.
+
 ## Open questions
 
 - Budget scaling from measured GPU time where timestamp queries exist.

@@ -103,6 +103,17 @@ export class EffectResources implements DrawResources {
     return this.host.scene;
   }
 
+  /**
+   * Where the scene's active camera is now (ADR 0671's distances), or null without one. Its world matrix is brought up
+   * to date first: a camera moved since the last render still holds the old position.
+   */
+  cameraPosition(): { x: number; y: number; z: number } | null {
+    const camera = this.host.scene.activeCamera;
+    if (!camera) return null;
+    camera.computeWorldMatrix();
+    return camera.globalPosition;
+  }
+
   // --- compiling ------------------------------------------------------------------------------------
 
   /**
@@ -301,6 +312,7 @@ export class EffectPlayer {
   private _draws: Draw[] = [];
   /** A 2D system's layer and lighting (ADR 0415), or null for 3D particles. */
   private layer2D: ParticleLayer2D | null = null;
+  private _visible = true;
 
   /**
    * Draw as 2D content (ADR 0415): at `layer`'s order, lit by its lighting; null: 3D. A new order moves the draws; new
@@ -376,6 +388,24 @@ export class EffectPlayer {
   /** Emitting, or with particles alive. */
   get alive(): boolean {
     return this.emitting || this.count > 0;
+  }
+
+  /**
+   * The effect's world-space bounds (ADR 0671's off-screen culling), or null when they aren't known: an effect without
+   * known bounds is never culled off-screen. The seam for ADR 0670's system bounds; none are known yet.
+   */
+  worldBounds(_world: ArrayLike<number>): { min: [number, number, number]; max: [number, number, number] } | null {
+    return null;
+  }
+
+  /** Whether its draws show (false: culled with `pause`, ADR 0671; kept, not drawn). Applies to draws made later too. */
+  get visible(): boolean {
+    return this._visible;
+  }
+  set visible(v: boolean) {
+    if (v === this._visible) return;
+    this._visible = v;
+    for (const d of this._draws) for (const m of d.meshes) m.setEnabled(v);
   }
 
   /**
@@ -464,6 +494,7 @@ export class EffectPlayer {
   private makeDraws(kfx: KernelEffect): void {
     const { name } = this.options;
     for (const s of kfx.systems) for (let k = 0; k < s.kernel.outputs.length; k++) this._draws.push(createDraw(this.resources, `${name}:${s.kernel.id}:${k}`, { system: s, output: k }, this.layer2D));
+    if (!this._visible) for (const d of this._draws) for (const m of d.meshes) m.setEnabled(false);
   }
 
   // --- playing --------------------------------------------------------------------------------------

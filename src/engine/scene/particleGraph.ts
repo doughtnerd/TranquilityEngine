@@ -192,6 +192,12 @@ export interface GraphGroup {
   members: string[];
 }
 
+/** An effect's own settings, beside its systems (ADR 0671). */
+export interface EffectSettings {
+  /** The effect type asset (`asset:fx/ambient.effecttype.json`) or built-in (`builtin:effecttype/…`) it plays under; absent or "": the default type. */
+  effectType?: string;
+}
+
 export interface ParticleGraph {
   properties: GraphProperty[];
   systems: ParticleGraphSystem[];
@@ -200,6 +206,8 @@ export interface ParticleGraph {
   events: GraphEvent[];
   notes: GraphNote[];
   groups: GraphGroup[];
+  /** Effect-wide settings (ADR 0671); absent: all defaults. */
+  settings?: EffectSettings;
   /** Editor-only data (view position and zoom…), kept as it is and ignored by the engine. */
   editor?: Record<string, unknown>;
 }

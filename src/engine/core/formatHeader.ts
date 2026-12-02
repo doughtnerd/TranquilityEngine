@@ -47,6 +47,7 @@ const POLICIES: Readonly<Record<string, HeaderPolicy>> = {
   "myco.particles@2": { missing: "accept", wrong: "reject" },
   "myco.particlesubgraph@1": { missing: "reject", wrong: "reject" },
   "myco.particleblock@1": { missing: "reject", wrong: "reject" },
+  "myco.effecttype@1": STRICT,
   "myco.sky@1": { missing: "accept", wrong: "read" },
   "myco.cubemap@1": { missing: "accept", wrong: "reject" },
   "myco.sampleVersions@1": { missing: "accept", wrong: "reject" },
