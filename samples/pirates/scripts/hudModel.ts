@@ -106,12 +106,6 @@ export interface ControlFacts {
   readonly help: string;
 }
 
-/** The "Leave the match?" dialog. */
-export interface LeaveFacts {
-  readonly open: boolean;
-  readonly canLeave: boolean;
-}
-
 export interface HudFacts {
   player: PlayerFacts;
   match: MatchFacts;
@@ -121,7 +115,6 @@ export interface HudFacts {
   markers: MarkerFacts;
   screen: ScreenFacts;
   controls: ControlFacts;
-  leave: LeaveFacts;
 }
 
 /** What the component reads: each group of facts as a store. */
@@ -141,6 +134,5 @@ export function createHudModel(initial: HudFacts): HudStores {
     markers: writable(initial.markers),
     screen: writable(initial.screen),
     controls: writable(initial.controls),
-    leave: writable(initial.leave),
   };
 }

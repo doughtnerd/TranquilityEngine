@@ -587,7 +587,14 @@ UIPositionType: type
 UIPreferences: value
 UIProgress: value
 UIRadio: value
+UIScreenEntry: type
+UIScreenStack: type
+UIScreens: value
 UISelect: value
+UIServiceContext: type
+UIServiceDef: type
+UIServiceInstance: type
+UIServiceOptions: type
 UISlider: value
 UISvg: value
 UITag: type
@@ -658,6 +665,7 @@ defineInputContext: value
 defineRpc: value
 defineSystem: value
 defineTrigger: value
+defineUIService: value
 defineWorldService: value
 dpad: value
 evaluateGradient: value

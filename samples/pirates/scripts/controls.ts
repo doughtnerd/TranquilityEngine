@@ -19,6 +19,14 @@ export const CaptainActions = defineActions("pirates.Captain", {
   leave: button("<Keyboard>/escape", "<Gamepad>/start"),
 });
 
+/**
+ * The leave dialog's own command (ADR 0668): its Leave button performs it (`commands.perform("confirmLeave")`), so the
+ * HUD script reads it as any action. No default controls: only the button presses it.
+ */
+export const DialogActions = defineActions("pirates.Dialog", {
+  confirmLeave: button(),
+});
+
 /** True for a gamepad family: the stick steers, and the help line names its buttons. */
 export function isGamepad(family: DeviceFamily): boolean {
   return family === "xbox" || family === "playstation" || family === "switch" || family === "generic";

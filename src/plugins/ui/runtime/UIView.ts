@@ -14,7 +14,10 @@ import { Component } from "../../../engine/core/Component";
 import { Vector2 } from "../../../engine/core/math";
 import { AssetRef, component, field } from "../../../engine/core/registry";
 import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
-import type { UICanvasMode } from "../../../engine/ui/components";
+import type { UICanvas, UICanvasMode } from "../../../engine/ui/components";
+import { pressFromUI } from "../../../engine/input/uiPresses";
+import { uiServiceCurrent, uiServiceExcludes, uiServiceFor, type UIServiceInstance } from "./uiServices";
+import { _setScreenViews, keepScreenSnapshot, screenPlace, takeScreenSnapshot, type ScreenView } from "./uiScreens";
 import { capUIHostUpdates, loadUIHostSupport, UIHostTree, type UIHostElement } from "../../../engine/ui/host/UIHost";
 
 /** A mounted component: the renderer's `MountedView`, as far as `UIView` uses it. */
@@ -56,7 +59,7 @@ function loadViewSupport(): Promise<void> {
 }
 
 @component("engine.UIView")
-export class UIView extends Component {
+export class UIView extends Component implements ScreenView {
   /** The Svelte component (`asset:ui/hud.svelte`). */
   @field(AssetRef, { kind: "svelte" }) component = "";
   /** The canvas's settings (as `UICanvas`'s): `screen` covers the canvas, `world` is a panel in the scene. */
@@ -94,6 +97,15 @@ export class UIView extends Component {
    * (classes, inline styles) still wait for the next update.
    */
   @field(Number) maxUpdateRate = 0;
+  /**
+   * ADR 0668: its name as a screen (`results`), for `UIScreens.push("results")`. A view with a route is shown only while
+   * it's in its World's screen stack (edit mode shows it as authored); empty: not a screen, shown while active.
+   */
+  @field(String) route = "";
+  /** ADR 0668: a screen's path pattern, with parameters (`/results/:matchId`); empty: `/` and the route. */
+  @field(String) path = "";
+  /** ADR 0668: the UI `cancel` action (Escape, the east button) on this screen, while on top, takes it off (false: a root menu that stays). */
+  @field(Boolean) cancelPops = true;
 
   /**
    * Svelte's `transformError` (ADR 0423): turns an error a `<svelte:boundary>` catches into what its `failed` snippet
@@ -103,6 +115,12 @@ export class UIView extends Component {
   transformError: ((error: unknown) => unknown) | null = null;
 
   private staging: Record<string, unknown> = {};
+  /** ADR 0668: the service instance it mounted with (null: none), to mount again when a reload replaces it. */
+  private service: UIServiceInstance | null = null;
+  /** What `commands` its component gets: presses of input actions for its player. */
+  private readonly commands = {
+    perform: (action: string): boolean => pressFromUI(this._world, this.player < 0 ? 0 : this.player, action),
+  };
   private tree: UIHostTree | null = null;
   private mounted: Mounted | null = null;
   private mountedFrom: { path: string; value: unknown } | null = null;
@@ -201,7 +219,11 @@ export class UIView extends Component {
    * empty, the asset missing or broken), so the frame's check below mounts it once that's fixed.
    */
   private mount(): void {
+    // ADR 0668: a screen mounts only while it's in its World's stack (edit mode shows it as authored).
+    if (this.route && !this.editing() && !screenPlace(this._world, this)) return;
     const path = normalizeAssetPath(this.component);
+    // A view whose file's service doesn't run in this World isn't for it (a HUD in a server World): it doesn't mount.
+    if (!this.editing() && uiServiceExcludes(this._world, path)) return;
     const value = path && Assets.has(path) ? Assets.get(path) : undefined;
     this.mountedFrom = { path, value };
     const tree = new UIHostTree(this._world, this.node, path || "ui");
@@ -226,11 +248,13 @@ export class UIView extends Component {
       return;
     }
     try {
-      this.mounted = mount(tree, this.staging, { transformError: (error) => (this.transformError ? this.transformError(error) : error) });
+      this.mounted = mount(tree, this.composedProps(path), { transformError: (error) => (this.transformError ? this.transformError(error) : error) });
     } catch (err) {
       console.error(`[myco] UIView on "${this.node.name}": "${path}" threw while mounting:`, err);
       return;
     }
+    this.restoreSnapshot();
+    this.focusScreen();
     const resolve = this.readyResolve;
     this.readyPromise = null;
     this.readyResolve = null;
@@ -242,6 +266,8 @@ export class UIView extends Component {
     if (!from) return false;
     const path = normalizeAssetPath(this.component);
     if (path !== from.path) return true;
+    // ADR 0668: its service was declared again (scripts reloaded), or one now exists for a view that mounted without.
+    if (!this.editing() && !uiServiceCurrent(this._world, path, this.player, this.service)) return true;
     const now = path && Assets.has(path) ? Assets.get(path) : undefined;
     return now !== from.value;
   }
@@ -254,10 +280,12 @@ export class UIView extends Component {
     const res = canvas.referenceResolution as Vector2;
     if (res.x !== this.referenceResolution.x || res.y !== this.referenceResolution.y) canvas.referenceResolution = new Vector2(this.referenceResolution.x, this.referenceResolution.y);
     canvas.matchHeight = this.matchHeight;
-    canvas.sortOrder = this.sortOrder;
+    // ADR 0668: a screen draws above the screens below it, and has focus (modal) while on top.
+    const place = this.route ? screenPlace(this._world, this) : null;
+    canvas.sortOrder = place ? screenSortOrder(this) : this.sortOrder;
     canvas.pixelSize = this.pixelSize;
-    canvas.modal = this.modal;
-    canvas.autoFocus = this.autoFocus;
+    canvas.modal = this.modal || !!place?.top;
+    canvas.autoFocus = this.autoFocus || !!place?.top;
     canvas.player = this.player;
     // `firstSelected` names an element by id: the tree resolves it as it resolves `nav-*` references, so it follows re-renders.
     const first = this.firstSelected.trim();
@@ -267,13 +295,101 @@ export class UIView extends Component {
     }
   }
 
+  /** Edit mode: no services or screen stack; the view shows as authored. */
+  private editing(): boolean {
+    return this._world.inEditMode(this.node.entity);
+  }
+
+  /** ADR 0668: what the component mounts with: its props, its service's `model`, its `commands` and, as a screen, its `route`. */
+  private composedProps(path: string): Record<string, unknown> {
+    this.service = this.editing() ? null : uiServiceFor(this._world, path, this.player, false);
+    const props: Record<string, unknown> = { ...this.staging, commands: this.commands };
+    if (this.service && this.service.model !== undefined) props.model = this.service.model;
+    const place = this.route && !this.editing() ? screenPlace(this._world, this) : null;
+    if (place) props.route = { name: place.entry.name, path: place.entry.path, params: place.entry.params };
+    return props;
+  }
+
+  /** ADR 0668: give a screen back the snapshot it gave when it was last taken off at this path (`export const snapshot`). */
+  private restoreSnapshot(): void {
+    const place = this.route && !this.editing() ? screenPlace(this._world, this) : null;
+    if (!place) return;
+    const kept = takeScreenSnapshot(this._world, place.entry.path);
+    if (!kept) return;
+    const snap = this.mounted?.exports.snapshot as { restore?(value: unknown): void } | undefined;
+    try {
+      snap?.restore?.(kept.value);
+    } catch (err) {
+      console.error(`[myco] UIView on "${this.node.name}": its snapshot's restore threw:`, err);
+    }
+  }
+
+  /** @internal ADR 0668: not destroyed. */
+  _screenAlive(): boolean {
+    return !this._destroyed;
+  }
+
+  /** @internal ADR 0668: its mounted canvas, if mounted. */
+  _screenCanvas(): UICanvas | null {
+    return this.mounted ? ((this.tree?.root.component as UICanvas | undefined) ?? null) : null;
+  }
+
+  /** @internal ADR 0668: its place in the screen stack changed: mount, unmount (keeping its snapshot) or update its route. */
+  _screenChanged(): void {
+    if (!this.route || this.editing()) return;
+    const place = screenPlace(this._world, this);
+    if (!place) {
+      if (!this.tree) return;
+      const from = this.mounted ? this.lastRoutePath : null;
+      const snap = this.mounted?.exports.snapshot as { capture?(): unknown } | undefined;
+      if (from && snap?.capture) {
+        try {
+          keepScreenSnapshot(this._world, from, snap.capture());
+        } catch (err) {
+          console.error(`[myco] UIView on "${this.node.name}": its snapshot's capture threw:`, err);
+        }
+      }
+      this.generation++;
+      this.teardown(true);
+      return;
+    }
+    if (!this.isActiveAndEnabled) return;
+    if (!this.tree) {
+      this._onActivate();
+      return;
+    }
+    if (this.mounted) this.mounted.props.route = { name: place.entry.name, path: place.entry.path, params: place.entry.params };
+    const wasTop = this.wasTop;
+    this.copyCanvasFields();
+    if (place.top && !wasTop) this.focusScreen();
+  }
+
+  /** Whether it was the top screen when last placed (it takes focus when it becomes the top again). */
+  private wasTop = false;
+
+  /** ADR 0668: a screen that comes to the top takes focus: its `firstSelected` element (else its canvas's auto focus picks). */
+  private focusScreen(): void {
+    const place = this.route && !this.editing() ? screenPlace(this._world, this) : null;
+    this.wasTop = !!place?.top;
+    if (!place?.top) return;
+    const id = this.firstSelected.trim();
+    if (id) this.query(id.startsWith("#") ? id : `#${id}`)?.focus();
+  }
+
+  /** The path its route had when last placed (for the snapshot it gives when taken off). */
+  private get lastRoutePath(): string | null {
+    const route = this.mounted?.props.route as { path?: string } | undefined;
+    return route?.path ?? null;
+  }
+
   private teardown(flush: boolean): void {
     this.stopFlush?.();
     this.stopFlush = null;
     const mounted = this.mounted;
     this.mounted = null;
     if (mounted) {
-      this.staging = { ...mounted.props };
+      const { model: _model, commands: _commands, route: _route, ...own } = mounted.props;
+      this.staging = own;
       try {
         mounted.unmount();
       } catch (err) {
@@ -285,3 +401,13 @@ export class UIView extends Component {
     this.mountedFrom = null;
   }
 }
+
+/** ADR 0668: a screen's canvas order: its own, raised past the screen below it in the stack. */
+function screenSortOrder(view: UIView): number {
+  const place = screenPlace(view._world, view);
+  if (!place?.below) return view.sortOrder;
+  return Math.max(view.sortOrder, screenSortOrder(place.below as UIView) + 1);
+}
+
+// ADR 0668: the screen stack finds a World's views through this (it can't import UIView).
+_setScreenViews((world) => world._componentsOfType(UIView));
