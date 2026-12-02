@@ -10,7 +10,7 @@
  * math) and transitions, animations and keyframes (`animationCascade.ts`). This module keeps the cascade itself: order,
  * user-agent defaults, the CSS-wide keywords and inheritance.
  */
-import { Color } from "../../core/math";
+import { Color, Vector2 } from "../../core/math";
 import type { FieldInfo } from "../../core/registry";
 import { UIText } from "../components";
 import { AnimationCascade, isAnimationProperty } from "./animationCascade";
@@ -231,6 +231,34 @@ function candidateRules(rules: readonly StyleRule[], target: StyleTarget): reado
   return at.map((i) => rules[i]);
 }
 
+/**
+ * `declaredFields` (with inherited fields kept) for a declaration, remembered per element type: a restyle reads every
+ * matched rule and attribute again, and most of them are the same text as last time. Only results whose values are
+ * immutable, or copied by `cloneValue` when they're stored, are kept, so nothing shared can be changed in place; each
+ * type's cache is emptied when it grows past `DECLARED_CACHE_LIMIT` (values written each frame, such as a moving
+ * element's `left`, would otherwise fill it).
+ */
+const declaredCache = new WeakMap<ReadonlyMap<string, FieldInfo>, Map<string, ReturnType<typeof declaredFields>>>();
+const DECLARED_CACHE_LIMIT = 4096;
+
+function declaredFieldsCached(field: string, value: string, fields: ReadonlyMap<string, FieldInfo>, file: string): ReturnType<typeof declaredFields> {
+  let cache = declaredCache.get(fields);
+  if (!cache) declaredCache.set(fields, (cache = new Map()));
+  const key = `${file}\u0000${field}\u0000${value}`;
+  const known = cache.get(key);
+  if (known) return known;
+  const declared = declaredFields(field, value, fields, file, (f) => INHERITED_FIELDS.has(f));
+  if (declared.ok && !declared.fields.every(([, v]) => storedSafely(v))) return declared;
+  if (cache.size >= DECLARED_CACHE_LIMIT) cache.clear();
+  cache.set(key, declared);
+  return declared;
+}
+
+/** A value that can be shared between declarations: a primitive, or a colour or vector (`cloneValue` copies those when stored). */
+function storedSafely(v: unknown): boolean {
+  return v === null || typeof v !== "object" || v instanceof Color || v instanceof Vector2;
+}
+
 /** A font size as a resolved map holds it (a number, or the text an element without the field passes on), or undefined. */
 function fontSizeOf(v: ResolvedValue | undefined): number | undefined {
   const value = v?.value;
@@ -307,7 +335,7 @@ export const resolveStyle: ResolveStyle = (target, element, component, sheets, p
   const declare = (field: string, raw: string, source: ValueSource, where: string) => {
     const value = prepare(raw, where, field);
     if (value === undefined) return;
-    const declared = declaredFields(field, value, fields, element.file, (f) => INHERITED_FIELDS.has(f));
+    const declared = declaredFieldsCached(field, value, fields, element.file);
     if (!declared.ok) return warnOnce(`${where}: "${value}" ${declared.problem ?? `isn't a valid ${field} for <${target.tag}>.`}`);
     for (const [f, v] of declared.fields) put(f, cloneValue(v), source);
   };

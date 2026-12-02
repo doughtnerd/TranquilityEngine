@@ -9,7 +9,7 @@ import { clipsChildren, isUserScroller } from "./elementKinds";
 import { intersectRect, type UIRect } from "./layout";
 import type { UIScrollInfo } from "./uiCoreTypes";
 import { compose, invert, localTransform, type UIAffine, type UITransformFields } from "./transform2d";
-import { backdropFilterFields, filterStepsOf, transformFilterSteps, type UIFilterFields, type UIFilterStep } from "./filters";
+import { backdropFilterStepsOf, filterStepsOf, transformFilterSteps, type UIFilterFields, type UIFilterStep } from "./filters";
 import { INLINE_ASCENT, INLINE_DESCENT } from "./text/inlineLayout";
 import { drawnBounds, openSelectAbove, up, withClip, type CanvasEntry, type ClipStep, type Entry, type HitItem } from "./coreEntries";
 import { scrollOf, type ScrollSettle } from "./coreScroll";
@@ -211,7 +211,7 @@ export class UILayoutReader {
       const own = filterStepsOf(c as unknown as UIFilterFields);
       const filter = own.length ? [...transformFilterSteps(own, transform), ...(parentFilter ?? [])] : parentFilter;
       // ADR 0432: its backdrop filter, its own only (what's behind it, not its subtree).
-      const backdropOwn = filterStepsOf(backdropFilterFields(c));
+      const backdropOwn = backdropFilterStepsOf(c);
       const backdrop = backdropOwn.length ? transformFilterSteps(backdropOwn, transform) : null;
       e.place = { clip, clipper, childClip, order: 0, clips, transform, inverse, bounds: drawnBounds(e.box, transform, clips), reachClips, reach: drawnBounds(e.box, transform, reachClips), scroll, filter, backdrop };
       canvas.elements.push(e);
