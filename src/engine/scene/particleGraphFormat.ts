@@ -9,6 +9,8 @@
 import { blockDef, defaultBlock, type BlockInputDef } from "./particleBlocks";
 import {
   DEFAULT_CUTOUT_THRESHOLD,
+  DEFAULT_FOG_DENSITY,
+  DEFAULT_FOG_FALLOFF,
   GRAPH_PROPERTY_TYPES,
   OUTPUT_TYPES,
   PARTICLE_GRAPH_FORMAT,
@@ -120,12 +122,12 @@ function emptySystem(id: string, name: string, position: Vec2): ParticleGraphSys
   };
 }
 
-type TemplateKind = "empty" | "simpleLoop" | "burst" | "trail" | "gpuFountain";
+type TemplateKind = "empty" | "simpleLoop" | "burst" | "trail" | "gpuFountain" | "volumetricFog";
 
 /** A new system from a template, with ids unused in `graph` (the caller adds it). */
 export function systemTemplate(graph: ParticleGraph, kind: TemplateKind, position: Vec2, name?: string): ParticleGraphSystem {
   const ids = new IdAllocator(collectIds(graph));
-  const sys = emptySystem(ids.take("s"), name ?? { empty: "System", simpleLoop: "Simple Loop", burst: "Burst", trail: "Trail", gpuFountain: "GPU Fountain" }[kind], [position[0], position[1]]);
+  const sys = emptySystem(ids.take("s"), name ?? { empty: "System", simpleLoop: "Simple Loop", burst: "Burst", trail: "Trail", gpuFountain: "GPU Fountain", volumetricFog: "Volumetric Fog" }[kind], [position[0], position[1]]);
   const add = (ctx: BlockContext, type: string, inputs: Record<string, GraphInputValue> = {}) => {
     const b = defaultBlock(type, ids.take("b"));
     Object.assign(b.inputs, inputs);
@@ -198,6 +200,18 @@ export function systemTemplate(graph: ParticleGraph, kind: TemplateKind, positio
       add(sys.initialize, "init.velocity", { speed: 1 });
       add(sys.initialize, "init.size", { size: 0.1 });
       add(sys.output, "output.widthOverLength");
+      break;
+    case "volumetricFog":
+      // ADR 0675: slow, large spheres of fog fading in and out, fed to the scene's volumetric fog (they draw nothing).
+      sys.settings = { ...sys.settings, capacity: 64 };
+      sys.output.type = "volumetricFog";
+      sys.output.settings.density = 0.2;
+      add(sys.spawn, "spawn.rate", { rate: 4 });
+      add(sys.initialize, "init.lifetime", { lifetime: { random: [6, 10] } });
+      add(sys.initialize, "init.positionSphere", { radius: 3 });
+      add(sys.initialize, "init.velocity", { speed: 0.2 });
+      add(sys.initialize, "init.size", { size: { random: [4, 6] } });
+      add(sys.update, "update.colorOverLife", { color: { gradient: { colors: [[0, "#ffffff"], [1, "#ffffff"]], alphas: [[0, 0], [0.3, 1], [0.7, 1], [1, 0]] } } });
       break;
   }
   return sys;
@@ -535,7 +549,7 @@ function parseOutput(raw: unknown, systemId: string, ctx: Ctx): OutputContext {
     speedScale: numberSetting(s, "speedScale", d.speedScale, `${at}.settings`, ctx),
     lengthScale: numberSetting(s, "lengthScale", d.lengthScale, `${at}.settings`, ctx),
     trailLength: numberSetting(s, "trailLength", d.trailLength, `${at}.settings`, ctx, 1),
-    ...extraSettings(s, [...known, "softness", "sort", "cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize", "resolution"], `${at}.settings`, ctx),
+    ...extraSettings(s, [...known, "softness", "sort", "cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize", "resolution", "density", "falloff"], `${at}.settings`, ctx),
   };
   // Soft particles (ADR 0096): optional, 0 (off) isn't written.
   const softness = numberSetting(s, "softness", 0, `${at}.settings`, ctx, 0);
@@ -561,6 +575,11 @@ function parseOutput(raw: unknown, systemId: string, ctx: Ctx): OutputContext {
   if (maxScreen > 0) settings.maxScreenSize = maxScreen;
   // ADR 0673: half resolution; "full" isn't written.
   if (choiceSetting(s, "resolution", ["full", "half"] as const, "full", `${at}.settings`, ctx) === "half") settings.resolution = "half";
+  // ADR 0675: a Volumetric Fog output's density and falloff (kept on any type, as the others; only that one reads them).
+  const density = numberSetting(s, "density", DEFAULT_FOG_DENSITY, `${at}.settings`, ctx, 0);
+  if (density !== DEFAULT_FOG_DENSITY) settings.density = density;
+  const falloff = numberSetting(s, "falloff", DEFAULT_FOG_FALLOFF, `${at}.settings`, ctx, 0);
+  if (falloff !== DEFAULT_FOG_FALLOFF) settings.falloff = falloff;
   return {
     type: choiceSetting(o, "type", OUTPUT_TYPES as readonly OutputType[], "quad", at, ctx),
     settings,

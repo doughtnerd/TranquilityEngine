@@ -42,8 +42,17 @@ export interface SpawnSettings {
   prewarm: boolean;
 }
 
-export type OutputType = "quad" | "stretched" | "horizontal" | "vertical" | "mesh" | "trail";
-export const OUTPUT_TYPES: readonly OutputType[] = ["quad", "stretched", "horizontal", "vertical", "mesh", "trail"];
+/**
+ * How an Output context shows its particles. `volumetricFog` (ADR 0675) draws nothing itself: each particle is a
+ * sphere of density (radius = its size) fed into the volumetric fog's froxel grid, with `density` and `falloff`.
+ */
+export type OutputType = "quad" | "stretched" | "horizontal" | "vertical" | "mesh" | "trail" | "volumetricFog";
+export const OUTPUT_TYPES: readonly OutputType[] = ["quad", "stretched", "horizontal", "vertical", "mesh", "trail", "volumetricFog"];
+
+/** Whether an output type is drawn as a mesh: every type but `volumetricFog`, which feeds the volumetric fog (ADR 0675). */
+export function outputDraws(type: OutputType): boolean {
+  return type !== "volumetricFog";
+}
 
 export interface OutputSettings {
   /** A material asset. Empty: an unlit material with `texture` and `blending`. */
@@ -97,7 +106,21 @@ export interface OutputSettings {
    * (the default) is not written.
    */
   resolution?: OutputResolution;
+  /**
+   * Volumetric Fog outputs (ADR 0675): extinction per metre at a particle's centre, multiplied by its colour's alpha
+   * (default 1, not written).
+   */
+  density?: number;
+  /**
+   * Volumetric Fog outputs (ADR 0675): how density falls toward the sphere's edge, `(1 − (r/R)²)^falloff`
+   * (default 1, not written; 0: even throughout).
+   */
+  falloff?: number;
 }
+
+/** A Volumetric Fog output's defaults (ADR 0675), not written to files. */
+export const DEFAULT_FOG_DENSITY = 1;
+export const DEFAULT_FOG_FALLOFF = 1;
 
 export type OutputCutout = "auto" | "off";
 
@@ -118,10 +141,10 @@ export const DEFAULT_CUTOUT_THRESHOLD = 0.02;
 
 /**
  * The cutout a kernel output's draw fits (ADR 0670 §1), or null for the full quad: textured or dotted quads and the
- * other billboard types, never meshes, trails or material-asset outputs.
+ * other billboard types, never meshes, trails, Volumetric Fog outputs (no draw) or material-asset outputs.
  */
 export function outputCutout(type: OutputType, settings: Pick<OutputSettings, "cutout" | "cutoutVertices" | "cutoutThreshold" | "material">): { vertices: 4 | 8; threshold: number } | null {
-  if ((settings.cutout ?? "auto") === "off" || settings.material || type === "mesh" || type === "trail") return null;
+  if ((settings.cutout ?? "auto") === "off" || settings.material || type === "mesh" || type === "trail" || type === "volumetricFog") return null;
   return { vertices: settings.cutoutVertices ?? DEFAULT_CUTOUT_VERTICES, threshold: settings.cutoutThreshold ?? DEFAULT_CUTOUT_THRESHOLD };
 }
 

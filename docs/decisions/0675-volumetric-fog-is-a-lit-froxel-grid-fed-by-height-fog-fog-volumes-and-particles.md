@@ -169,6 +169,45 @@ Where the build differs from or adds to the decision above:
   reflection-probe captures (drawn outside the frame graph) get no fog on opaque surfaces meanwhile.
 - **Sky.** View depth ≥ 99.9% of the far plane (the geometry pass clears view depth to the far plane) takes the far slice.
 
+### As built: the Volumetric Fog particle output
+
+- **Format.** Output type `"volumetricFog"` ("Volumetric Fog") with `density` and `falloff` (default 1 each, not written;
+  a non-number warns at its path and reads as the default, a negative clamps to 0), in `particleGraph.ts` and
+  `particleGraphFormat.ts`; `outputDraws(type)` says which output types draw a mesh (all but this one). The kernel compile
+  keeps it as its own `KernelOutput` (`KernelSystem.outputs`), so its output stage (colour, size over life, Set Attribute)
+  runs as for any output. It gets no draw: the effect player skips it when making draws, and its texture and material don't
+  hold a build. Cutout, half resolution, sorting and the drawing settings never apply to it.
+- **Size is the diameter.** A particle's sphere has radius = half its drawn size (`FOG_RADIUS` in
+  `render/particles/particleBounds.ts`), as a billboard's size is its width and as Unity's volumetric fog particles take
+  it, so swapping a quad output for Volumetric Fog keeps a cloud's extent. (The port's note above said "radius = the
+  particle's size"; the source now sends half of it, and the port's doc says so.) For culling (ADR 0670 §3, 0671) it
+  counts as a drawing output: its box is the live box padded by that radius; a GPU system without fixed bounds has none.
+- **The source.** `render/babylon/particleFog.ts`: one `ParticleFogMedia` per scene, owned by the effect resources (the
+  Particles feature's, so the feature's dispose removes it), registers itself with `addVolumetricMediaSource` when the
+  first effect with a fog output is built and removes itself with the last. Each effect player's fog outputs are a group
+  that feeds the fog only while the player shows: its draws visible (not paused by its effect type) and `feedsFog`, which
+  the World's player clears while the effect type culls it with any reaction or the editor's preview hides it.
+  - JavaScript-executor systems: `KernelRun.eachLive(output, visit)` (new, optional; the JavaScript run implements it)
+    visits each live slot's position, drawn size and drawn colour (linear, tinted) by running the output stage on the CPU;
+    local-space systems are placed by the node's matrix. Density = `density` × alpha.
+  - GPU-executor systems: each step while volumetric fog runs, a copy pass (`fogSphereShader` in `kernelShader.ts`, an
+    `EffectWrapper` drawn with an `EffectRenderer`, the wake field's pattern) writes the first 256 slots into a
+    `slots × 3` RGBA float target (half float where float can't be rendered), the port's sphere texture, from the state
+    textures a run already hands material-asset draws (`BabylonRun.textures`: WebGPU's buffer copied into a texture,
+    WebGL2's state textures), through the output's own output stage. One shader for both backends, so neither is left out.
+    A dead slot writes 0. The bounding sphere is the fixed bounds' (else unbounded: every froxel tests the system).
+    Larger systems warn once per system in development. The WebGPU copy brings the whole state buffer over, as material
+    draws do; a 256-slot copy would be cheaper for big systems (open).
+- **Fallback.** While `volumetricFogSettings(scene)` is null, nothing is copied and, in a scene a frame graph draws, the
+  development build says once per effect (after two steps, so a first frame's sync order can't trip it) that its Volumetric
+  Fog output draws nothing. Previews and thumbnails (no frame graph) don't warn; the Particle Graph shows a hint on the
+  output and a note in the preview's stats instead.
+- **Editor.** "Volumetric Fog" in the output type choice, `Density` and `Falloff` fields with a hint, the drawing settings
+  (material, texture, blending, softness, sort, cutout, camera fade, screen-size cap, resolution, render order, mesh,
+  trail) hidden for it; `setOutputFogDensity` / `setOutputFogFalloff` in `graphEdit.ts`; a "System: Volumetric Fog"
+  template in the create menu (64 slow spheres fading in and out, density 0.2).
+- **Not done.** The warm-up doesn't compile the GPU copy shader ahead (its first frame copies nothing until it compiles).
+
 ## References
 
 - Unreal: Volumetric Fog; Local Fog Volumes rendered into volumetric fog (`r.LocalFogVolume.RenderIntoVolumetricFog`).

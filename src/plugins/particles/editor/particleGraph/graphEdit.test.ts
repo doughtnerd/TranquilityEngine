@@ -29,6 +29,8 @@ import {
   setOutputCutout,
   setOutputCutoutThreshold,
   setOutputCutoutVertices,
+  setOutputFogDensity,
+  setOutputFogFalloff,
   setOutputMaxScreenSize,
   setOutputResolution,
   setOutputSoftness,
@@ -449,6 +451,22 @@ describe("simulation, seed, softness and several outputs", () => {
     expect(g.systems[0].output.settings.resolution).toBe("half");
     g = setOutputResolution(g, "s1", "full");
     expect("resolution" in g.systems[0].output.settings).toBe(false);
+  });
+
+  it("sets a Volumetric Fog output's density and falloff (ADR 0675): defaults aren't written, negatives clamp to 0", () => {
+    let g = setOutputType(sample(), "s1", "volumetricFog");
+    expect(g.systems[0].output.type).toBe("volumetricFog");
+    g = setOutputFogDensity(g, "s1", 0.4);
+    g = setOutputFogFalloff(g, "s1", 2);
+    expect(g.systems[0].output.settings).toMatchObject({ density: 0.4, falloff: 2 });
+    expect(parseParticleGraph(JSON.parse(JSON.stringify(g)), "x").graph.systems[0].output.settings).toMatchObject({ density: 0.4, falloff: 2 });
+    g = setOutputFogDensity(g, "s1", -1);
+    g = setOutputFogFalloff(g, "s1", -3);
+    expect(g.systems[0].output.settings).toMatchObject({ density: 0, falloff: 0 });
+    expect(setOutputFogDensity(g, "s1", Number.NaN)).toEqual(g); // not a number: left as it was
+    g = setOutputFogDensity(g, "s1", 1);
+    g = setOutputFogFalloff(g, "s1", 1);
+    for (const key of ["density", "falloff"]) expect(key in g.systems[0].output.settings).toBe(false);
   });
 
   it("sets softness, and 0 turns it off", () => {

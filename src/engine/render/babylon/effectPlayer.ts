@@ -30,7 +30,9 @@ import { ProgramRunner, playTimes } from "../particles/programRunner";
 import { randomForSeed } from "../particles/random";
 import { BabylonKernelHost, SceneDepth } from "./gpuParticles";
 import { hasSceneFrame } from "./frameGraph";
-import { outputHalfRes } from "../../scene/particleGraph";
+import { outputDraws, outputHalfRes } from "../../scene/particleGraph";
+import { ParticleFogMedia, type ParticleFogGroup } from "./particleFog";
+import type { SystemRun } from "./particleDraw";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { cloneMaterial } from "./materialClone";
 import { DOT_SIZE, createDotTexture, createDraw, dotPixels, type Draw, type DrawResources, type ParticleLayer2D } from "./particleDraw";
@@ -101,6 +103,8 @@ export class EffectResources implements DrawResources {
   private nextMeshId = 1;
   private dot: RawTexture | null = null;
   private depth: SceneDepth | null = null;
+  /** The scene's fog particles (ADR 0675), made with the first Volumetric Fog output. */
+  private fog: ParticleFogMedia | null = null;
   private kernels: BabylonKernelHost | null = null;
 
   constructor(
@@ -192,6 +196,15 @@ export class EffectResources implements DrawResources {
     return !!this.host.halfResParticles?.() && hasSceneFrame(this.host.scene);
   }
 
+  /**
+   * The Volumetric Fog outputs (ADR 0675) of an effect's `systems`, fed to the scene's volumetric fog while `shown()`;
+   * null when none has one. The scene's media source is registered with the first and removed with the last.
+   */
+  fogOutputs(name: string, systems: readonly SystemRun[], shown: () => boolean): ParticleFogGroup | null {
+    if (!systems.some((s) => s.kernel.outputs.some((o) => !outputDraws(o.type)))) return null;
+    return (this.fog ??= new ParticleFogMedia(this.host.scene, this.warnOnce)).attach(name, systems, shown);
+  }
+
   /** The soft round dot particles use when they have no texture. */
   dotTexture(): RawTexture {
     return (this.dot ??= createDotTexture(this.host.scene));
@@ -276,6 +289,7 @@ export class EffectResources implements DrawResources {
     const half = this.halfResolution(); // ADR 0673: a tier switch rebuilds the half-res outputs' draws
     for (const k of program.kernels.systems) {
       for (const o of k.outputs) {
+        if (!outputDraws(o.type)) continue; // a Volumetric Fog output draws with nothing (ADR 0675)
         if (outputHalfRes(o.type, o.settings)) parts.push(half ? "half" : "full");
         if (o.type === "mesh") {
           const mesh = this.meshFor(o.settings.mesh);
@@ -306,6 +320,7 @@ export class EffectResources implements DrawResources {
     const waits: Promise<unknown>[] = [];
     for (const k of program.kernels.systems) {
       for (const o of k.outputs) {
+        if (!outputDraws(o.type)) continue;
         if (o.settings.texture) {
           this.textureFor(o.settings.texture);
           waits.push(this.host.texture(o.settings.texture).catch(() => undefined));
@@ -317,6 +332,8 @@ export class EffectResources implements DrawResources {
   }
 
   dispose(): void {
+    this.fog?.dispose();
+    this.fog = null;
     this.dot?.dispose();
     this.dot = null;
     this.depth?.dispose();
@@ -387,6 +404,13 @@ export class EffectPlayer {
   /** A 2D system's layer and lighting (ADR 0415), or null for 3D particles. */
   private layer2D: ParticleLayer2D | null = null;
   private _visible = true;
+  /** Its Volumetric Fog outputs (ADR 0675), or null without any. */
+  private fog: ParticleFogGroup | null = null;
+  /**
+   * Whether its Volumetric Fog outputs feed the volumetric fog (ADR 0675): the World's player clears it while the
+   * effect's type culls it (ADR 0671) or the editor's preview hides it. Hidden draws (`visible` false) don't feed it either.
+   */
+  feedsFog = true;
 
   /**
    * Draw as 2D content (ADR 0415): at `layer`'s order, lit by its lighting; null: 3D. A new order moves the draws; new
@@ -581,12 +605,17 @@ export class EffectPlayer {
     });
     this._kfx = kfx;
     this.makeDraws(kfx);
+    this.fog = res.fogOutputs(this.options.name, kfx.systems, () => this._visible && this.feedsFog);
   }
 
-  /** Every kernel output's draw, for this player's 2D layer (or 3D). */
+  /** Every drawn kernel output's draw, for this player's 2D layer (or 3D); Volumetric Fog outputs draw nothing (ADR 0675). */
   private makeDraws(kfx: KernelEffect): void {
     const { name } = this.options;
-    for (const s of kfx.systems) for (let k = 0; k < s.kernel.outputs.length; k++) this._draws.push(createDraw(this.resources, `${name}:${s.kernel.id}:${k}`, { system: s, output: k }, this.layer2D));
+    for (const s of kfx.systems) {
+      for (let k = 0; k < s.kernel.outputs.length; k++) {
+        if (outputDraws(s.kernel.outputs[k].type)) this._draws.push(createDraw(this.resources, `${name}:${s.kernel.id}:${k}`, { system: s, output: k }, this.layer2D));
+      }
+    }
     if (!this._visible) for (const d of this._draws) for (const m of d.meshes) m.setEnabled(false);
   }
 
@@ -647,6 +676,7 @@ export class EffectPlayer {
       kfx.step(dt, world, this.scale, this.tint, this.runner.context, this.overrides, playTimes(this.program, this.time));
     }
     for (const d of this._draws) d.update();
+    this.fog?.update();
     if (this.state === "playing" && !this.emitting) this.state = "stopped"; // a one-shot effect finished emitting
     if (this.state === "playing") this.started = true;
   }
@@ -675,6 +705,8 @@ export class EffectPlayer {
   private disposeDraws(): void {
     for (const d of this._draws) d.dispose();
     this._draws = [];
+    this.fog?.dispose();
+    this.fog = null;
     this._kfx?.dispose();
     this._kfx = null;
   }

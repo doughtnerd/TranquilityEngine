@@ -35,7 +35,7 @@ import type {
   SystemSettings,
   Vec2,
 } from "../../../../engine/scene/particleGraph";
-import { DEFAULT_CUTOUT_THRESHOLD, PARTICLE_GRAPH_FORMAT } from "../../../../engine/scene/particleGraph";
+import { DEFAULT_CUTOUT_THRESHOLD, DEFAULT_FOG_DENSITY, DEFAULT_FOG_FALLOFF, PARTICLE_GRAPH_FORMAT } from "../../../../engine/scene/particleGraph";
 import { newGraphId, parseParticleGraph, systemTemplate } from "../../../../engine/scene/particleGraphFormat";
 import { graphDocument, pasteProperties, type GraphWiringEdits } from "../../../../editor/sdk";
 import { nodeDef, type PortType } from "../../../../engine/scene/particleNodes";
@@ -377,6 +377,26 @@ export const setOutputResolution = (graph: ParticleGraph, id: string, resolution
     if (!o) return;
     if (resolution === "half") o.settings.resolution = "half";
     else delete o.settings.resolution;
+  });
+
+/** Set a Volumetric Fog output's density (ADR 0675), extinction per metre at a particle's centre, 0 or more (the default 1 is not written). */
+export const setOutputFogDensity = (graph: ParticleGraph, id: string, density: number, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o || !Number.isFinite(density)) return;
+    const d = Math.max(0, density);
+    if (d !== DEFAULT_FOG_DENSITY) o.settings.density = d;
+    else delete o.settings.density;
+  });
+
+/** Set a Volumetric Fog output's falloff toward the sphere's edge (ADR 0675), 0 or more (the default 1 is not written). */
+export const setOutputFogFalloff = (graph: ParticleGraph, id: string, falloff: number, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o || !Number.isFinite(falloff)) return;
+    const f = Math.max(0, falloff);
+    if (f !== DEFAULT_FOG_FALLOFF) o.settings.falloff = f;
+    else delete o.settings.falloff;
   });
 
 /** Set the system's fixed bounds (ADR 0670 §3); null is auto (not written). */

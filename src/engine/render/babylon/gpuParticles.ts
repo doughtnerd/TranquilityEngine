@@ -21,7 +21,7 @@ import "@babylonjs/core/Rendering/depthRendererSceneComponent.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { ModelMesh } from "../../scene/models";
 import { KERNEL_FLOATS, LUT_SAMPLES, U, type KernelExecutor, type KernelSystem } from "../../scene/particleKernelProgram";
-import { JsRun, type KernelDepth, type KernelHost, type KernelRun, type LiveBounds } from "../particles/gpu/kernelEffect";
+import { JsRun, type KernelDepth, type KernelHost, type KernelRun, type LiveBounds, type LiveVisitor } from "../particles/gpu/kernelEffect";
 import type { ParticleRaycast } from "../particles/gpu/kernelSteps";
 import { DRAW_MODE, glslDraw, wgslDraw } from "../particles/gpu/kernelShader";
 import { STATE_WIDTH, WebGl2Run, supportsTextureKernels } from "../particles/gpu/webgl2Run";
@@ -558,6 +558,9 @@ class JsBabylonRun implements BabylonRun {
   }
   liveBounds(output: number): LiveBounds | null {
     return this.run.liveBounds(output);
+  }
+  eachLive(output: number, visit: LiveVisitor): void {
+    this.run.eachLive(output, visit);
   }
   cpuState(): Float32Array {
     return this.run.cpuState();

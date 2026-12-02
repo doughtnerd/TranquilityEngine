@@ -11,7 +11,7 @@ export const NODE_WIDTH = 210;
 
 export const CONTEXT_TITLES: Record<ContextKind, string> = { spawn: "Spawn", initialize: "Initialize Particle", update: "Update Particle", output: "Output Particle" };
 
-export const OUTPUT_LABELS: Record<OutputType, string> = { quad: "Quad", stretched: "Stretched Quad", horizontal: "Horizontal Quad", vertical: "Vertical Quad", mesh: "Mesh", trail: "Trail" };
+export const OUTPUT_LABELS: Record<OutputType, string> = { quad: "Quad", stretched: "Stretched Quad", horizontal: "Horizontal Quad", vertical: "Vertical Quad", mesh: "Mesh", trail: "Trail", volumetricFog: "Volumetric Fog" };
 
 /** An element on the canvas the panel measured: its size and its ports' centres, in graph units from its top-left. */
 export interface Measured {
