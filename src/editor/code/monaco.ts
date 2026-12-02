@@ -13,7 +13,7 @@ import HtmlWorker from "monaco-editor/languages/features/html/html.worker.js?wor
 import TsWorker from "monaco-editor/languages/features/typescript/ts.worker.js?worker";
 import engineTypes from "virtual:myco-types";
 import { codeLanguageOf, isScriptPath } from "../projectPaths";
-import { codeFilePath, codeFileUri } from "./codeBuffers";
+import { codeFilePath, codeFileUri, tabKeyOf } from "./codeBuffers";
 import { codeAppearance, monacoColors } from "../theme";
 import { compilerOptions, SCRIPT_CHECK } from "../../scriptCompiler.mjs";
 import { isRuneModulePath, isSvelteComponentPath } from "../../projectCode/uiModules";
@@ -63,6 +63,34 @@ const uriOf = (path: string) => monaco.Uri.parse(codeFileUri(path));
 /** The model for a project file (a script, JSON, a JavaScript or TypeScript module, Markdown or text), made if needed. */
 export function modelFor(path: string, text: string): monaco.editor.ITextModel {
   return monaco.editor.getModel(uriOf(path)) ?? monaco.editor.createModel(text, codeLanguageOf(path), uriOf(path));
+}
+
+/**
+ * The model of a declaration file the TypeScript service has (the engine's, a package's, TypeScript's own), by URI,
+ * made from its library if needed (as Monaco's own go to definition makes it); null when the service has no such file.
+ */
+export function libraryModel(uri: string): monaco.editor.ITextModel | null {
+  const parsed = monaco.Uri.parse(uri);
+  const lib = ts.typescriptDefaults.getExtraLibs()[uri];
+  return monaco.editor.getModel(parsed) ?? (lib ? monaco.editor.createModel(lib.content, "typescript", parsed) : null);
+}
+
+/**
+ * Go to definition in another file. Monaco's standalone editor only moves within the model showing, so a definition
+ * in another script, or in the engine's or a package's declarations, goes to `open` with the file's tab (`tabKeyOf`)
+ * and the place, which shows it.
+ */
+export function openDefinitionsWith(open: (tab: string, at: { line: number; column: number }) => void): monaco.IDisposable {
+  return monaco.editor.registerEditorOpener({
+    openCodeEditor(source, resource, selectionOrPosition) {
+      if (source.getModel()?.uri.toString() === resource.toString()) return false; // Monaco moves within the model itself
+      if (codeFilePath(resource) === null && !libraryModel(resource.toString())) return false;
+      const s = selectionOrPosition;
+      const at = !s ? { line: 1, column: 1 } : "startLineNumber" in s ? { line: s.startLineNumber, column: s.startColumn } : { line: s.lineNumber, column: s.column };
+      open(tabKeyOf(resource), at);
+      return true;
+    },
+  });
 }
 
 /**
@@ -446,8 +474,9 @@ monaco.languages.registerDefinitionProvider("html", {
         if (range) out.push({ uri: uriOf(component.check.path), range });
         continue;
       }
-      const target = monaco.editor.getModel(monaco.Uri.parse(d.fileName));
-      if (!target || codeFilePath(target.uri) === null) continue; // the engine's or a package's declarations: no model to open
+      // In a project file: its model; in the engine's or a package's declarations: their library's.
+      const target = monaco.editor.getModel(monaco.Uri.parse(d.fileName)) ?? libraryModel(d.fileName);
+      if (!target) continue;
       const start = target.getPositionAt(d.textSpan.start);
       const end = target.getPositionAt(d.textSpan.start + d.textSpan.length);
       out.push({ uri: target.uri, range: { startLineNumber: start.lineNumber, startColumn: start.column, endLineNumber: end.lineNumber, endColumn: end.column } });

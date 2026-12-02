@@ -55,6 +55,15 @@ const encodeSegment = (segment: string): string => encodeURIComponent(segment).r
  */
 export const codeFileUri = (path: string): string => `file:///project/${path.split("/").map(encodeSegment).join("/")}`;
 
+/**
+ * Whether a tab shows a declaration file the TypeScript service has (the engine's, a package's, TypeScript's own),
+ * read-only, opened by go to definition: its key is the file's URI, never a project path (which holds no `://`).
+ */
+export const isLibraryTab = (tab: string): boolean => tab.includes("://");
+
+/** The tab key of a model's URI: its project path, or for a declaration file, its URI (`isLibraryTab`). */
+export const tabKeyOf = (uri: { readonly scheme: string; readonly path: string; toString(): string }): string => codeFilePath(uri) ?? uri.toString();
+
 /** The project path a Code panel model's URI names, or null for any other URI (the engine's declarations, packages). */
 export function codeFilePath(uri: { readonly scheme: string; readonly path: string } | null | undefined): string | null {
   if (!uri || uri.scheme !== "file" || !uri.path.startsWith("/project/")) return null;
