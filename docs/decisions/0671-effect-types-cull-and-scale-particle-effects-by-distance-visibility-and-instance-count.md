@@ -136,3 +136,8 @@ Nothing. `PARTICLE_SCALE` stays and multiplies with `spawnScale`.
 - Unreal: Niagara Effect Types, Scalability and Significance (UNiagaraEffectType, cull reactions).
 - `src/engine/render/babylon/particles.ts`, `src/engine/render/babylon/waterBursts.ts`,
   `src/engine/core/graphics.ts` (`PARTICLE_SCALE`).
+
+**As built, after ADR 0670 merged (coordinator):** `EffectPlayer.worldBounds` is the union of its drawing outputs' boxes
+(fixed bounds, or the JavaScript executor's live box; null when any drawing output has none), and feeds the off-screen
+test. Distance is measured to the system's node, not the box: world-space particles stay where they were born, so their
+box would hold a system that moved away near (Niagara's distance significance also uses the system's location).

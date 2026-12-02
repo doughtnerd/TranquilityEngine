@@ -23,7 +23,8 @@ import type { ParticleProgram } from "../../scene/particleCompile";
 import { compileParticleEffect } from "../../scene/particleEffect";
 import { chooseBackend, type KernelExecutor, type KernelProgram } from "../../scene/particleKernelProgram";
 import { projectAssets } from "../../scene/particleSubgraphs";
-import { KernelEffect } from "../particles/gpu/kernelEffect";
+import { KernelEffect, instancesToDraw } from "../particles/gpu/kernelEffect";
+import { outputBox } from "../particles/particleBounds";
 import type { ParticleRaycast } from "../particles/gpu/kernelSteps";
 import { ProgramRunner, playTimes } from "../particles/programRunner";
 import { randomForSeed } from "../particles/random";
@@ -451,10 +452,29 @@ export class EffectPlayer {
 
   /**
    * The effect's world-space bounds (ADR 0671's off-screen culling), or null when they aren't known: an effect without
-   * known bounds is never culled off-screen. The seam for ADR 0670's system bounds; none are known yet.
+   * known bounds is never culled off-screen. The union of every drawing output's box (ADR 0670 §3: a system's fixed
+   * bounds, or the JavaScript executor's live box); systems with nothing to draw add nothing. Null when any drawing
+   * output has no box (a GPU system with auto bounds, a trail), or when nothing draws at all.
    */
-  worldBounds(_world: ArrayLike<number>): { min: [number, number, number]; max: [number, number, number] } | null {
-    return null;
+  worldBounds(world: ArrayLike<number>): { min: [number, number, number]; max: [number, number, number] } | null {
+    const kfx = this._kfx;
+    if (!kfx) return null;
+    const min: [number, number, number] = [Infinity, Infinity, Infinity];
+    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    let any = false;
+    for (const s of kfx.systems) {
+      if (instancesToDraw(s) <= 0) continue;
+      for (let k = 0; k < s.kernel.outputs.length; k++) {
+        const box = outputBox(s.kernel, k, world, s.run.liveBounds?.(k));
+        if (!box) return null;
+        any = true;
+        for (let a = 0; a < 3; a++) {
+          min[a] = Math.min(min[a], box.min[a]);
+          max[a] = Math.max(max[a], box.max[a]);
+        }
+      }
+    }
+    return any ? { min, max } : null;
   }
 
   /** Whether its draws show (false: culled with `pause`, ADR 0671; kept, not drawn). Applies to draws made later too. */

@@ -141,7 +141,9 @@ export class BabylonParticles {
     let distance = 0;
     let inView: boolean | null = null;
     if (camera && at) {
-      const [x, y, z] = bounds ? [(bounds.min[0] + bounds.max[0]) / 2, (bounds.min[1] + bounds.max[1]) / 2, (bounds.min[2] + bounds.max[2]) / 2] : [world[12] ?? 0, world[13] ?? 0, world[14] ?? 0];
+      // Distance is to the system's node, as Niagara's distance significance: world-space particles stay where they were
+      // born, so their box would hold a moved system near. The bounds decide only whether it's in view.
+      const [x, y, z] = [world[12] ?? 0, world[13] ?? 0, world[14] ?? 0];
       distance = Math.hypot(x - at.x, y - at.y, z - at.z);
       if (bounds) inView = inAnyView(scene.activeCameras?.length ? scene.activeCameras : [camera], bounds);
     }

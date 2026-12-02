@@ -107,6 +107,21 @@ describe("effect types cull ParticleSystems (ADR 0671)", () => {
     expect(p.state().culled.distance).toBe(0);
   });
 
+  it("culls a system off-screen once its live bounds have been out of every view for cullOffscreenAfter (ADR 0670 bounds)", () => {
+    Assets.addSource(Assets.fromObject({ "types/hidden.effecttype.json": typeAsset({ cullOffscreenAfter: 0.5, cullReaction: "pause" }) }));
+    const p = make();
+    positions.set("Behind", [0, 0, -30]); // the camera looks down +Z
+    positions.set("Ahead", [0, 0, 30]);
+    const behind = system("Behind", legacy(steady(60)), { effectType: "asset:types/hidden.effecttype.json" });
+    const ahead = system("Ahead", legacy(steady(60)), { effectType: "asset:types/hidden.effecttype.json" });
+    frames(p, [behind, ahead], 6); // particles alive: the JavaScript executor's live box is known
+    expect(shown("Behind")).toBe(true);
+    frames(p, [behind, ahead], 30); // a second out of view
+    expect(p.state().culled.offscreen).toBe(1);
+    expect(shown("Behind")).toBe(false);
+    expect(shown("Ahead")).toBe(true);
+  });
+
   it("measures from where the camera is now, though it moved since the last render", () => {
     const p = make({ quality: "low" });
     positions.set("Fog", [0, 0, 50]);
