@@ -21,7 +21,7 @@ import "@babylonjs/core/Rendering/depthRendererSceneComponent.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { ModelMesh } from "../../scene/models";
 import { KERNEL_FLOATS, LUT_SAMPLES, U, type KernelExecutor, type KernelSystem } from "../../scene/particleKernelProgram";
-import { JsRun, type KernelDepth, type KernelHost, type KernelRun } from "../particles/gpu/kernelEffect";
+import { JsRun, type KernelDepth, type KernelHost, type KernelRun, type LiveBounds } from "../particles/gpu/kernelEffect";
 import type { ParticleRaycast } from "../particles/gpu/kernelSteps";
 import { DRAW_MODE, glslDraw, wgslDraw } from "../particles/gpu/kernelShader";
 import { STATE_WIDTH, WebGl2Run, supportsTextureKernels } from "../particles/gpu/webgl2Run";
@@ -33,6 +33,8 @@ import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { WebGpuRun } from "../particles/gpu/webgpuRun";
 import { hasSceneFrame, requestSceneDepth, sceneDepth } from "./frameGraph";
 import type { Draw } from "./particleDraw";
+import type { LiveDraw } from "./liveDraws";
+import { FULL_QUAD } from "../particles/cutout";
 
 /** What a draw binds each frame: the run's latest state, uniforms and look-up table. */
 interface DrawSource {
@@ -549,6 +551,12 @@ class JsBabylonRun implements BabylonRun {
   get alive(): number {
     return this.run.alive;
   }
+  get drawCount(): number {
+    return this.run.drawCount;
+  }
+  liveBounds(output: number): LiveBounds | null {
+    return this.run.liveBounds(output);
+  }
   cpuState(): Float32Array {
     return this.run.cpuState();
   }
@@ -686,6 +694,34 @@ class JsBabylonRun implements BabylonRun {
 export interface KernelDrawOptions {
   /** The model mesh of a mesh output (else a cube). */
   mesh?: ModelMesh;
+  /**
+   * Cutout quads (ADR 0670 §1): the polygon a quad output draws each particle as (`[u0, v0, …]` in per-tile UV),
+   * asked each frame until known: undefined while it's being fitted (the full quad draws), null for the full quad.
+   */
+  cutout?: () => readonly number[] | null | undefined;
+  /** Live-only draws and bounds culling (ADR 0670 §2, §3); absent: every slot, never culled. */
+  live?: LiveDraw;
+}
+
+/** A quad output's geometry: the convex polygon `poly` (`[u0, v0, …]`, a triangle fan), positions `uv − 0.5`. */
+function quadGeometry(poly: readonly number[]): VertexData {
+  const vd = new VertexData();
+  const n = poly.length / 2;
+  const positions: number[] = [];
+  const indices: number[] = [];
+  for (let i = 0; i < n; i++) positions.push(poly[i * 2] - 0.5, poly[i * 2 + 1] - 0.5, 0);
+  for (let i = 1; i + 1 < n; i++) indices.push(0, i, i + 1);
+  vd.positions = positions;
+  vd.uvs = [...poly];
+  vd.indices = indices;
+  return vd;
+}
+
+/** How far a model reaches from its origin (per unit of size, turned about Y): what pads a mesh output's bounds. */
+function modelReach(positions: ArrayLike<number>): number {
+  let r = 0;
+  for (let i = 0; i + 2 < positions.length; i += 3) r = Math.max(r, Math.hypot(positions[i], positions[i + 1], positions[i + 2]));
+  return r;
 }
 
 /** Soft particles on a kernel draw (ADR 0096, 0126): fade over `softness` metres in front of the scene's depth. */
@@ -713,6 +749,12 @@ export class KernelDraw implements Draw {
   readonly sorted: boolean;
   /** A trail output (ADR 0126): a ribbon through each particle's history. */
   readonly trail: boolean;
+  /** The cutout still being fitted (ADR 0670 §1), asked each frame until known. */
+  private cutout: (() => readonly number[] | null | undefined) | null;
+  private readonly live: LiveDraw | null;
+  /** Camera fade near, far and the screen-size cap (ADR 0670 §4, §5), 0 when off. */
+  private readonly limits: [number, number, number];
+  private readonly limitsVec = new Vector4(0, 0, 0, 1);
 
   constructor(
     private readonly scene: Scene,
@@ -762,16 +804,19 @@ export class KernelDraw implements Draw {
         vd.indices = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7, 0, 1, 5, 0, 5, 4, 3, 6, 2, 3, 7, 6, 1, 2, 6, 1, 6, 5, 0, 4, 7, 0, 7, 3];
         vd.uvs = new Array(16).fill(0.5);
       }
-    } else {
-      vd.positions = [-0.5, -0.5, 0, 0.5, -0.5, 0, 0.5, 0.5, 0, -0.5, 0.5, 0];
-      vd.uvs = [0, 0, 1, 0, 1, 1, 0, 1];
-      vd.indices = [0, 1, 2, 0, 2, 3];
     }
-    vd.applyToMesh(this.mesh);
+    this.cutout = !this.trail && out.type !== "mesh" ? (opts.cutout ?? null) : null;
+    const poly = this.cutout?.();
+    if (poly !== undefined) this.cutout = null; // known now (the dot's octagon), or no cutout
+    if (!this.trail && out.type !== "mesh") quadGeometry(poly ?? FULL_QUAD).applyToMesh(this.mesh, true);
+    else vd.applyToMesh(this.mesh);
+    this.live = opts.live ?? null;
+    const fade = out.settings.cameraFade;
+    this.limits = [fade?.[0] ?? 0, fade?.[1] ?? 0, out.settings.maxScreenSize ?? 0];
     const fog = heightFogShader();
     const shaderOpts = { soft: !!this.soft, sorted: this.sorted, fog: fog.source.text(webgpu ? "wgsl" : "glsl") };
     const shaders = webgpu ? wgslDraw(kernel, output, shaderOpts) : glslDraw(kernel, output, shaderOpts);
-    const uniforms = ["viewProjection", "view", "kcam", "kdraw", "kdraw2", "kdraw3", ...(this.trail ? ["ktrail"] : []), ...fog.uniforms, ...(this.soft ? ["ksoft"] : []), ...(webgpu ? [] : ["ku", "kw", ...(this.sorted ? ["kidxW"] : [])])];
+    const uniforms = ["viewProjection", "view", "kcam", "kdraw", "kdraw2", "kdraw3", "kdraw4", ...(this.trail ? ["ktrail"] : []), ...fog.uniforms, ...(this.soft ? ["ksoft"] : []), ...(webgpu ? [] : ["ku", "kw", ...(this.sorted ? ["kidxW"] : [])])];
     this.material = new ShaderMaterial(
       `${name} material`,
       scene,
@@ -794,11 +839,14 @@ export class KernelDraw implements Draw {
     m.setVector4("kdraw2", new Vector4(out.blendTiles ? 1 : 0, this.soft?.softness ?? 0, out.settings.blending === "premultiplied" ? 1 : 0, out.settings.blending === "additive" ? 1 : 0));
     useHeightFog(m, scene);
     m.setVector4("kdraw3", new Vector4(out.tiles[1], 0, 0, 0));
+    m.setVector4("kdraw4", new Vector4(this.limits[0], this.limits[1], this.limits[2], 1));
     m.onBindObservable.add(() => {
       const cam = scene.activeCamera;
       const effect = m.getEffect();
       if (!cam || !effect) return;
       effect.setVector3("kcam", cam.globalPosition);
+      // The camera drawing now: its projection's y scale sizes the screen-size cap.
+      effect.setFloat4("kdraw4", this.limits[0], this.limits[1], this.limits[2], cam.getProjectionMatrix().m[5]);
       if (this.soft) {
         // The camera drawing now: each camera has its own depth (ADR 0109).
         const map = this.soft.depth.map(cam);
@@ -816,15 +864,33 @@ export class KernelDraw implements Draw {
     this.mesh.doNotSyncBoundingInfo = true;
   }
 
+  /** How far a mesh output's model reaches per unit of size (its bounds' padding, ADR 0670 §3). */
+  static meshReach(mesh: ModelMesh | undefined): number {
+    return mesh?.data ? modelReach(mesh.data.positions) : Math.sqrt(3) / 2;
+  }
+
   isReady(): boolean {
     return this.mesh.isReady(true);
   }
 
-  /** Bind this frame's state (ping-pong buffers change every frame). */
-  update(): void {
+  /**
+   * Bind this frame's state (ping-pong buffers change every frame), drawing only what lives (ADR 0670 §2, §3).
+   * `warm`: every slot, shown (the warm-up draws it once with nothing alive, to make its pipelines).
+   */
+  update(warm = false): void {
+    if (this.cutout) {
+      // The fitted polygon replaces the quad in place (ADR 0670 §1): the simulation and material stay.
+      const poly = this.cutout();
+      if (poly !== undefined) {
+        this.cutout = null;
+        if (poly) quadGeometry(poly).applyToMesh(this.mesh, true);
+      }
+    }
+    if (this.live && !this.live.apply(this.mesh, warm)) return; // nothing to draw: nothing to bind
     const src = this.source as BabylonRun;
     src.bind(this.material);
     const cam = this.scene.activeCamera;
+    if (cam) this.material.setVector4("kdraw4", this.limitsVec.set(this.limits[0], this.limits[1], this.limits[2], cam.getProjectionMatrix().m[5]));
     if (this.sorted) {
       sortRunOnce(this.scene, src); // once a frame per system, for the active camera (split-screen views share its order)
       src.bindSort(this.material); // always: the shader reads the pairs on every draw

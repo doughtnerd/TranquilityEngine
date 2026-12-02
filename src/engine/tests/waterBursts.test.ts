@@ -137,6 +137,28 @@ describe("water bursts (ADR 0663 §3)", () => {
     expect(b.state().started).toBe(2);
   });
 
+  it("draws nothing for a pooled player once its burst has died out (ADR 0670 §2)", async () => {
+    const { engine, world } = await headless({}, 0);
+    const b = player();
+    const ball = GameObject.create("ball");
+    ball.transform!.position.set(0, 3, 0);
+    ball.addBehavior(RigidBody, { bodyType: "dynamic", useGravity: true });
+    ball.addBehavior(SphereCollider, { radius: 0.5 });
+    const burstMeshes = () => scene.meshes.filter((m) => m.name.startsWith("waterBurst:"));
+    let sawDrawing = false;
+    for (let i = 0; i < 400; i++) {
+      frame(engine, world, b);
+      if (b.state().playing > 0 && burstMeshes().some((m) => m.isVisible)) sawDrawing = true;
+      if (sawDrawing && b.state().playing === 0) break;
+    }
+    expect(sawDrawing).toBe(true);
+    expect(b.state()).toMatchObject({ playing: 0, particles: 0 });
+    expect(b.state().pooled).toBeGreaterThan(0);
+    // Every idle pooled player's output is hidden: not drawn, not even run through the vertex shader.
+    expect(burstMeshes().length).toBeGreaterThan(0);
+    for (const m of burstMeshes()) expect(m.isVisible).toBe(false);
+  });
+
   it("warns once and plays nothing for an effect asset that isn't there", async () => {
     const { engine, world, surface } = await headless({}, 0);
     surface.splashEffect = "asset:effects/missing.particles.json";

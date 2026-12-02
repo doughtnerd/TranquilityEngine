@@ -93,7 +93,7 @@ describe("the effect player (ADR 0153)", () => {
     const textures = () => {
       const player = new EffectPlayer(make(), program({ emitters: [steady("A", 30, { blending: "alpha" })] }), { name: "fx" });
       player.build();
-      player.step(1 / 60);
+      player.step(1 / 30); // its first particle: a draw with nothing alive is hidden and binds nothing (ADR 0670)
       const n = (player.draws[0].meshes[0].material as ShaderMaterial).getActiveTextures().length;
       player.dispose();
       return n;

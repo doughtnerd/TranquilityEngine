@@ -8,6 +8,7 @@
  */
 import { blockDef, defaultBlock, type BlockInputDef } from "./particleBlocks";
 import {
+  DEFAULT_CUTOUT_THRESHOLD,
   GRAPH_PROPERTY_TYPES,
   OUTPUT_TYPES,
   PARTICLE_GRAPH_FORMAT,
@@ -32,6 +33,7 @@ import {
   type SpawnSettings,
   type SystemSettings,
   type Vec2,
+  type Vec3,
 } from "./particleGraph";
 import {
   PARTICLES_FORMAT,
@@ -532,7 +534,7 @@ function parseOutput(raw: unknown, systemId: string, ctx: Ctx): OutputContext {
     speedScale: numberSetting(s, "speedScale", d.speedScale, `${at}.settings`, ctx),
     lengthScale: numberSetting(s, "lengthScale", d.lengthScale, `${at}.settings`, ctx),
     trailLength: numberSetting(s, "trailLength", d.trailLength, `${at}.settings`, ctx, 1),
-    ...extraSettings(s, [...known, "softness", "sort"], `${at}.settings`, ctx),
+    ...extraSettings(s, [...known, "softness", "sort", "cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize"], `${at}.settings`, ctx),
   };
   // Soft particles (ADR 0096): optional, 0 (off) isn't written.
   const softness = numberSetting(s, "softness", 0, `${at}.settings`, ctx, 0);
@@ -540,6 +542,22 @@ function parseOutput(raw: unknown, systemId: string, ctx: Ctx): OutputContext {
   // Sorting (ADR 0126): "auto" isn't written.
   const sort = choiceSetting(s, "sort", ["auto", "on", "off"] as const, "auto", `${at}.settings`, ctx);
   if (sort !== "auto") settings.sort = sort;
+  // ADR 0670: cutout quads, camera fade and the screen-size cap; defaults aren't written.
+  const cutout = choiceSetting(s, "cutout", ["auto", "off"] as const, "auto", `${at}.settings`, ctx);
+  if (cutout !== "auto") settings.cutout = cutout;
+  if (s.cutoutVertices !== undefined) {
+    if (s.cutoutVertices === 4) settings.cutoutVertices = 4;
+    else if (s.cutoutVertices !== 8) warn(ctx, `${at}.settings.cutoutVertices should be 4 or 8.`, `${at}.settings.cutoutVertices`);
+  }
+  const threshold = numberSetting(s, "cutoutThreshold", DEFAULT_CUTOUT_THRESHOLD, `${at}.settings`, ctx, 0, 1);
+  if (threshold !== DEFAULT_CUTOUT_THRESHOLD) settings.cutoutThreshold = threshold;
+  if (s.cameraFade !== undefined) {
+    const f = s.cameraFade;
+    if (Array.isArray(f) && f.length === 2 && finite(f[0]) && finite(f[1]) && f[0] >= 0 && f[1] > f[0]) settings.cameraFade = [f[0], f[1]];
+    else warn(ctx, `${at}.settings.cameraFade should be [near, far] metres with 0 ≤ near < far; it's off.`, `${at}.settings.cameraFade`);
+  }
+  const maxScreen = numberSetting(s, "maxScreenSize", 0, `${at}.settings`, ctx, 0);
+  if (maxScreen > 0) settings.maxScreenSize = maxScreen;
   return {
     type: choiceSetting(o, "type", OUTPUT_TYPES as readonly OutputType[], "quad", at, ctx),
     settings,
@@ -574,8 +592,17 @@ function parseSystem(raw: unknown, index: number, ctx: Ctx): ParticleGraphSystem
   system.settings = {
     space: choiceSetting(ss, "space", ["local", "world"] as const, sd.space, `${at}.settings`, ctx),
     capacity: Math.round(numberSetting(ss, "capacity", sd.capacity, `${at}.settings`, ctx, 1)),
-    ...extraSettings(ss, ["space", "capacity", "simulation", "seed"], `${at}.settings`, ctx),
+    ...extraSettings(ss, ["space", "capacity", "simulation", "seed", "bounds"], `${at}.settings`, ctx),
   };
+  // Fixed bounds (ADR 0670 §3): absent is "auto".
+  if (ss.bounds !== undefined) {
+    const b = isObj(ss.bounds) ? ss.bounds : null;
+    const vec = (v: unknown) => (Array.isArray(v) && v.length === 3 && v.every(finite) ? ([v[0], v[1], v[2]] as Vec3) : null);
+    const center = b ? vec(b.center) : null;
+    const size = b ? vec(b.size) : null;
+    if (center && size && size.every((n) => n >= 0)) system.settings.bounds = { center, size };
+    else warn(ctx, `${at}.settings.bounds should be { center: [x, y, z], size: [x, y, z] } (sizes 0 or more); it's auto.`, `${at}.settings.bounds`);
+  }
   if (ss.simulation !== undefined) {
     const simulation = choiceSetting(ss, "simulation", ["auto", "cpu", "gpu"] as const, "auto", `${at}.settings`, ctx);
     if (simulation !== "auto") system.settings.simulation = simulation; // "auto" is the default and isn't written

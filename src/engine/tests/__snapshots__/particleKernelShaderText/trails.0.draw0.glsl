@@ -9,6 +9,7 @@ uniform vec4 ku[24];
 uniform float kw;
 uniform vec4 kdraw;
 uniform vec4 kdraw3;
+uniform vec4 kdraw4;
 uniform vec4 ktrail;
 uniform highp sampler2D ks0;
 uniform highp sampler2D ks1;
@@ -253,6 +254,22 @@ vec3 k_orientCentre() {
   if (ku[13].z < 0.5) { p = k_xform(p); }
   return p;
 }
+float k_drawLimit(vec3 centre, vec3 cam, vec4 lim, float clipW) {
+  // ADR 0670 (camera fade, screen-size cap), after the output stage and before placing: lim holds the fade's near
+  // and far (far 0: off), the cap as a fraction of the viewport's height (0: off) and the projection's y scale;
+  // clipW is the centre's clip w (its view depth in perspective, 1 in orthographic). 0 when faded out (drawn as dead).
+  float keep = 1.0;
+  if (lim.y > 0.0) {
+    float f = clamp((length(centre - cam) - lim.x) / max(lim.y - lim.x, 0.0001), 0.0, 1.0);
+    f = f * f * (3.0 - 2.0 * f);
+    k_oColor = vec4(k_oColor.xyz, k_oColor.w * f);
+    if (f <= 0.0) { keep = 0.0; }
+  }
+  if (lim.z > 0.0 && lim.w > 0.0 && clipW > 0.0) {
+    k_oSize = min(k_oSize, lim.z * 2.0 * clipW / lim.w);
+  }
+  return keep;
+}
 vec4 k_tileUV(vec2 uv, vec4 draw, float rows0) {
   float cols = max(1.0, draw.w);
   float rows = max(1.0, rows0);
@@ -309,8 +326,11 @@ void main() {
   a3 = texelFetch(ks3, c, 0);
   k_idx = float(i);
   k_outputStage();
+  vec3 centre = k_orientCentre();
+  float keep = k_drawLimit(centre, kcam, kdraw4, (viewProjection * vec4(centre, 1.0)).w);
   vec3 right = vec3(view[0][0], view[1][0], view[2][0]);
   vec4 placed = k_trail(position.y, position.x, 8.0, int(ktrail.w), kcam, right);
+  placed.w *= keep;
   vColor = k_oColor;
   vec4 uvs = k_tileUV(vec2(1.0 - k_trailU, uv.y), kdraw, kdraw3.x);
   vUV = uvs.xy;

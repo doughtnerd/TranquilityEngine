@@ -256,6 +256,35 @@ describe("particle graph parsing and writing", () => {
     expect(bad.graph.systems[0].settings.seed).toBeUndefined();
   });
 
+  it("reads ADR 0670's draw settings: cutout, camera fade, the screen cap and fixed bounds, writing no defaults", () => {
+    const g = defaultParticleGraph();
+    const plain = JSON.parse(formatParticleGraph(g));
+    for (const key of ["cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize"]) expect(key in plain.systems[0].output.settings).toBe(false);
+    expect("bounds" in plain.systems[0].settings).toBe(false);
+    const json = JSON.parse(formatParticleGraph(g));
+    Object.assign(json.systems[0].output.settings, { cutout: "off", cutoutVertices: 4, cutoutThreshold: 0.1, cameraFade: [0.5, 3], maxScreenSize: 0.4 });
+    json.systems[0].settings.bounds = { center: [0, 2, 0], size: [8, 4, 8] };
+    const r = parseParticleGraph(json, "x");
+    expect(r.problems).toEqual([]);
+    expect(r.graph.systems[0].output.settings).toMatchObject({ cutout: "off", cutoutVertices: 4, cutoutThreshold: 0.1, cameraFade: [0.5, 3], maxScreenSize: 0.4 });
+    expect(r.graph.systems[0].settings.bounds).toEqual({ center: [0, 2, 0], size: [8, 4, 8] });
+    expect(parseParticleGraph(JSON.parse(formatParticleGraph(r.graph)), "x").graph).toEqual(r.graph);
+    // Defaults read back as absent.
+    Object.assign(json.systems[0].output.settings, { cutout: "auto", cutoutVertices: 8, cutoutThreshold: 0.02, maxScreenSize: 0 });
+    delete json.systems[0].output.settings.cameraFade;
+    delete json.systems[0].settings.bounds;
+    const d = parseParticleGraph(json, "x");
+    expect(d.problems).toEqual([]);
+    for (const key of ["cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize"]) expect(key in d.graph.systems[0].output.settings).toBe(false);
+    // Bad values warn at their path and fall back.
+    Object.assign(json.systems[0].output.settings, { cutout: "maybe", cutoutVertices: 6, cameraFade: [3, 1] });
+    json.systems[0].settings.bounds = { center: [0, 0], size: [1, 1, 1] };
+    const bad = parseParticleGraph(json, "x");
+    expect(bad.problems.map((p) => p.at)).toEqual(expect.arrayContaining(["s1.output.settings.cutout", "s1.output.settings.cutoutVertices", "s1.output.settings.cameraFade", "s1.settings.bounds"]));
+    expect(bad.graph.systems[0].settings.bounds).toBeUndefined();
+    expect(bad.graph.systems[0].output.settings.cameraFade).toBeUndefined();
+  });
+
   it("warns about bad values with id paths and falls back to defaults", () => {
     const g = defaultParticleGraph();
     const json = JSON.parse(formatParticleGraph(g));

@@ -26,6 +26,8 @@ import { KernelMaterialDraw, drawsKernelParticles } from "./kernelMaterial";
 import { layeredQuadMaterial, lightLayeredQuads, placeInLayer, placeParticles } from "./layeredQuads";
 import type { LitQuadSetup } from "./lights2DMaterial";
 import { MycoSoftParticlePlugin } from "./softParticles";
+import { LiveDraw } from "./liveDraws";
+import { outputCutout } from "../../scene/particleGraph";
 
 /** One drawing of a kernel output on the Babylon backend, made by `createDraw`. */
 export interface Draw {
@@ -36,8 +38,11 @@ export interface Draw {
   readonly meshes: readonly Mesh[];
   /** Whether what it draws with is ready (shaders compiled, textures loaded). */
   isReady(): boolean;
-  /** Show the particles as they are now (binds the run's latest state). */
-  update(): void;
+  /**
+   * Show the particles as they are now (binds the run's latest state), drawing only what lives (ADR 0670 §2, §3).
+   * `warm`: draw every slot, shown and unculled (the warm-up draws it once, with nothing alive, for its pipelines).
+   */
+  update(warm?: boolean): void;
   /** Free it, leaving shared textures and material assets. */
   dispose(): void;
 }
@@ -53,6 +58,11 @@ export interface DrawResources {
   textureFor(path: string): BaseTexture | null | "failed";
   /** The soft round dot drawn without a texture. */
   dotTexture(): BaseTexture;
+  /**
+   * The cutout polygon (ADR 0670 §1) of a texture (`""`: the dot) for a quad output: undefined while its pixels are
+   * read back, null for the full quad. Fitted once per texture, vertex count, threshold and tiling.
+   */
+  cutoutFor(texture: string, fit: { vertices: 4 | 8; threshold: number; tiles: readonly [number, number] }): readonly number[] | null | undefined;
   /** A model's mesh: null while it loads, undefined when there's none. */
   meshFor(ref: string): ModelMesh | null | undefined;
   /** The scene's depth, for soft particles. */
@@ -85,6 +95,15 @@ export const DOT_SIZE = 64;
 /** The soft round dot particles use when they have no texture. */
 export function createDotTexture(scene: Scene): RawTexture {
   const size = DOT_SIZE;
+  const dot = new RawTexture(dotPixels(), size, size, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
+  dot.hasAlpha = true;
+  dot.name = "particle dot";
+  return dot;
+}
+
+/** The dot's pixels (RGBA, `DOT_SIZE`², white with a smooth round alpha): its texture's, and what its cutout is fitted to. */
+export function dotPixels(): Uint8Array {
+  const size = DOT_SIZE;
   const data = new Uint8Array(size * size * 4);
   for (let y = 0; y < size; y++) {
     for (let x = 0; x < size; x++) {
@@ -95,10 +114,7 @@ export function createDotTexture(scene: Scene): RawTexture {
       data[i + 3] = Math.round(a * a * (3 - 2 * a) * 255);
     }
   }
-  const dot = new RawTexture(data, size, size, Constants.TEXTUREFORMAT_RGBA, scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
-  dot.hasAlpha = true;
-  dot.name = "particle dot";
-  return dot;
+  return data;
 }
 
 /**
@@ -111,24 +127,35 @@ export function createDraw(res: DrawResources, name: string, { system: s, output
   const texture = found && found !== "failed" ? found : res.dotTexture();
   const mesh = o.type === "mesh" ? (res.meshFor(o.settings.mesh) ?? undefined) : undefined;
   const softness = o.settings.softness ?? 0;
+  // Live-only draws and bounds (ADR 0670 §2, §3); a GPU system without fixed bounds isn't culled.
+  const live = new LiveDraw(s, k, KernelDraw.meshReach(mesh));
+  if (s.run.kind !== "js" && !s.kernel.bounds && s.kernel.capacity > 1024 && o.type !== "trail" && import.meta.env?.DEV) {
+    res.warnOnce(`bounds|${s.kernel.id}`, `${name}: "${s.kernel.name}" (${s.kernel.capacity} particles) runs on the GPU with auto bounds, so the camera never culls it; give the system fixed bounds.`);
+  }
   let d: KernelDraw | KernelMaterialDraw | null = null;
   if (o.settings.material) {
-    d = kernelMaterialDraw(res, name, s, k, o.settings.material, mesh);
+    d = kernelMaterialDraw(res, name, s, k, o.settings.material, mesh, live);
     if (d && layer2D?.lit) lightLayeredQuads(d.material, layer2D.lit); // a 2D system's material lit by 2D lights (ADR 0415)
     if (d && softness > 0) soften(d.material, softness, res.sceneDepth());
     if (!d) res.warnOnce(`kmat|${name}|${o.settings.material}`, `${name}: the kernel output "${s.kernel.name}" draws with its texture: "${o.settings.material}" isn't a PBR material (or hasn't loaded).`);
   }
   // A lit 2D system's output without a material (ADR 0415): the 2D quad material with its texture and blending, which
   // the 2D light plugin takes (the instanced shader draw's material can't).
-  if (!d && layer2D?.lit) d = litQuadDraw(res, name, s, k, texture, o.settings.blending, layer2D.lit, mesh);
-  d ??= new KernelDraw(res.scene, name, s.kernel, k, s.run as BabylonRun, texture, softness > 0 ? { softness, depth: res.sceneDepth() } : null, { mesh });
+  if (!d && layer2D?.lit) d = litQuadDraw(res, name, s, k, texture, o.settings.blending, layer2D.lit, mesh, live);
+  if (!d) {
+    // Cutout quads (ADR 0670 §1), not for 2D layered particles (ADR 0415's quads keep their geometry).
+    const fit = layer2D ? null : outputCutout(o.type, { ...o.settings, material: "" });
+    const path = found && found !== "failed" ? o.settings.texture : "";
+    const cutout = fit ? () => res.cutoutFor(path, { ...fit, tiles: o.tiles }) : undefined;
+    d = new KernelDraw(res.scene, name, s.kernel, k, s.run as BabylonRun, texture, softness > 0 ? { softness, depth: res.sceneDepth() } : null, { mesh, cutout, live });
+  }
   if (layer2D) placeInLayer(d.mesh, layer2D.order);
   else placeParticles(d.mesh, o.settings.renderOrder);
   return d;
 }
 
 /** A lit 2D system's output drawn with the 2D quad material (its texture, its blending) and the 2D light plugin. */
-function litQuadDraw(res: DrawResources, name: string, s: SystemRun, k: number, texture: BaseTexture, blending: string, lit: LitQuadSetup, mesh: ModelMesh | undefined): KernelMaterialDraw {
+function litQuadDraw(res: DrawResources, name: string, s: SystemRun, k: number, texture: BaseTexture, blending: string, lit: LitQuadSetup, mesh: ModelMesh | undefined, live: LiveDraw): KernelMaterialDraw {
   const m = layeredQuadMaterial(`${name}:lit2d`, res.scene, texture as Texture);
   texture.hasAlpha = true;
   if (blending === "additive") m.alphaMode = Constants.ALPHA_ADD;
@@ -136,11 +163,11 @@ function litQuadDraw(res: DrawResources, name: string, s: SystemRun, k: number, 
   lightLayeredQuads(m, lit);
   const run = s.run as BabylonRun;
   const source = { textures: (sorted: boolean, trail: boolean) => run.textures(sorted, trail), sortFor: () => sortRunOnce(res.scene, run) };
-  return new KernelMaterialDraw(res.scene, name, s.kernel, k, source, { material: m, dispose: () => m.dispose() }, { mesh, interleaved: run.kind === "webgpu" });
+  return new KernelMaterialDraw(res.scene, name, s.kernel, k, source, { material: m, dispose: () => m.dispose() }, { mesh, interleaved: run.kind === "webgpu", live });
 }
 
 /** A kernel output drawn with a material asset's copy (ADR 0126), or null when the material can't (not PBR, not loaded). */
-function kernelMaterialDraw(res: DrawResources, name: string, s: SystemRun, k: number, path: string, mesh: ModelMesh | undefined): KernelMaterialDraw | null {
+function kernelMaterialDraw(res: DrawResources, name: string, s: SystemRun, k: number, path: string, mesh: ModelMesh | undefined, live: LiveDraw): KernelMaterialDraw | null {
   if (!drawsKernelParticles(res.materialFor(path))) return null;
   const copy = res.copyMaterial(path, `${name}:material`);
   if (!copy || !drawsKernelParticles(copy.material)) {
@@ -149,7 +176,7 @@ function kernelMaterialDraw(res: DrawResources, name: string, s: SystemRun, k: n
   }
   const run = s.run as BabylonRun;
   const source = { textures: (sorted: boolean, trail: boolean) => run.textures(sorted, trail), sortFor: () => sortRunOnce(res.scene, run) };
-  return new KernelMaterialDraw(res.scene, name, s.kernel, k, source, { material: copy.material, dispose: copy.dispose }, { mesh, interleaved: run.kind === "webgpu" });
+  return new KernelMaterialDraw(res.scene, name, s.kernel, k, source, { material: copy.material, dispose: copy.dispose }, { mesh, interleaved: run.kind === "webgpu", live });
 }
 
 /** The soft fade (ADR 0126) on a material asset's unshared copy: the one place it's attached. */

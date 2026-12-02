@@ -44,6 +44,11 @@ export interface SpawnSettings {
   emission: ParticleEmission;
   /** The particles' lifetime (Set Lifetime's value), for the estimate of how many are alive. */
   lifetime: ParticleNumber;
+  /**
+   * True when `lifetime` doesn't bound how long particles live (Set Lifetime's input is wired, or a Set Attribute
+   * block writes the lifetime): only an executor's own count says when they're gone (ADR 0670 §2).
+   */
+  lifetimeOpen?: boolean;
 }
 
 export interface ParticleProgram {
@@ -114,7 +119,7 @@ export function compileParticleGraph(graph: ParticleGraph): ParticleProgram {
     return Array.isArray(initial) ? inline : (initial as GraphInputValue);
   };
 
-  const spawns = systems.map((sys, i) => lowerSpawn(sys, i, input));
+  const spawns = systems.map((sys, i) => lowerSpawn(sys, i, input, (block, name) => wires.has(`${sys.id}.${block.id}.${name}`)));
   const kernels = compileParticleKernels(graph);
 
   /** Systems with a working start wire: they wait for it instead of starting on play. */
@@ -181,7 +186,7 @@ export function compileParticleGraph(graph: ParticleGraph): ParticleProgram {
 type InputFn = (sys: ParticleGraphSystem, emitter: number, block: GraphBlock, name: string, path: string, bind?: boolean) => GraphInputValue;
 
 /** A system's spawn settings, from its Spawn blocks, spawn settings and Set Lifetime. */
-function lowerSpawn(sys: ParticleGraphSystem, i: number, input: InputFn): SpawnSettings {
+function lowerSpawn(sys: ParticleGraphSystem, i: number, input: InputFn, wired: (block: GraphBlock, name: string) => boolean): SpawnSettings {
   const s: SpawnSettings = {
     duration: sys.spawn.settings.duration,
     looping: sys.spawn.settings.looping,
@@ -217,6 +222,8 @@ function lowerSpawn(sys: ParticleGraphSystem, i: number, input: InputFn): SpawnS
   }
   const life = sys.initialize.blocks.filter(on).find((b) => b.type === "init.lifetime");
   if (life) s.lifetime = input(sys, i, life, "lifetime", "lifetime", false) as ParticleNumber;
+  const setsLifetime = [...sys.initialize.blocks, ...sys.update.blocks].some((b) => on(b) && b.type === "attribute.lifetime");
+  if ((life && wired(life, "lifetime")) || setsLifetime) s.lifetimeOpen = true;
   return s;
 }
 

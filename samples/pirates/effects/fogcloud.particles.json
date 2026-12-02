@@ -217,7 +217,9 @@
           "mesh": "builtin:cube",
           "speedScale": 0,
           "lengthScale": 1,
-          "trailLength": 20
+          "trailLength": 20,
+          "cameraFade": [2, 8],
+          "maxScreenSize": 0.5
         },
         "blocks": []
       }
@@ -427,7 +429,9 @@
           "mesh": "builtin:cube",
           "speedScale": 0,
           "lengthScale": 1,
-          "trailLength": 20
+          "trailLength": 20,
+          "cameraFade": [2, 8],
+          "maxScreenSize": 0.5
         },
         "blocks": []
       }

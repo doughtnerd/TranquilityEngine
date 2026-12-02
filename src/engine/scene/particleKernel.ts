@@ -647,6 +647,7 @@ function compileSystem(graph: ParticleGraph, ix: Index, sys: ParticleGraphSystem
     ...(trailPoints ? { trail: trailPoints } : {}),
     needs: [...new Set(needs)],
     jsOnly,
+    ...(sys.settings.bounds ? { bounds: sys.settings.bounds } : {}),
   };
 }
 
