@@ -328,7 +328,7 @@
   #edge { top: 64px; }
   #fog { top: 156px; }
   .box { flex-direction: column; align-items: center; border-radius: 10px; border-width: 2px; }
-  #edge-box { gap: 4px; padding: 12px; background-color: rgba(75%, 12%, 8%, 0.88); border-color: rgb(100%, 80%, 60%); }
+  #edge-box { will-change: opacity; gap: 4px; padding: 12px; background-color: rgba(75%, 12%, 8%, 0.88); border-color: rgb(100%, 80%, 60%); }
   #edge-box .title { font-size: 28px; color: rgb(100%, 97%, 90%); font-weight: bold; text-align: center; }
   #edge-box .detail { font-size: 18px; color: rgb(100%, 92%, 85%); text-align: center; }
   #fog-box { gap: 2px; padding: 10px; background-color: rgba(55%, 60%, 66%, 0.8); border-color: rgb(90%, 93%, 96%); }

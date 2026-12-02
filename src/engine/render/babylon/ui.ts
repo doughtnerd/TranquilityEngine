@@ -140,7 +140,23 @@ interface LayerEntry {
   /** Its draw order in its canvas, and whether it's drawn. */
   order: number;
   visible: boolean;
+  /**
+   * ADR 0667: the layer element's opacity (its ancestors' times its own), which its quad draws; its controls draw at their
+   * opacity relative to it, so a change of it alone redraws nothing. 0: the quad isn't drawn.
+   */
+  opacity: number;
   stamp: number;
+}
+
+/**
+ * ADR 0667: the alpha a control is drawn at, from its element's opacity (its ancestors' times its own): in a layer,
+ * relative to the layer element's (the quad draws that), rounded so a change of the layer's alone gives the same value;
+ * null while its layer is transparent, so the control keeps the alpha it has and nothing redraws.
+ */
+function alphaIn(layer: LayerEntry | null, opacity: number): number | null {
+  if (!layer) return opacity;
+  if (!(layer.opacity > 0)) return null;
+  return Math.min(1, Math.round((opacity / layer.opacity) * 1e6) / 1e6);
 }
 
 /** ADR 0666: room left around a layer's contents (UI pixels), for antialiased edges. */
@@ -396,7 +412,8 @@ export class BabylonUI {
     if (put(ctl, "w", el.width)) ctl.widthInPixels = el.width;
     if (put(ctl, "h", el.height)) ctl.heightInPixels = el.height;
     if (put(ctl, "z", el.order)) ctl.zIndex = el.order;
-    if (put(ctl, "alpha", el.opacity)) ctl.alpha = el.opacity;
+    const alpha = alphaIn(layer, el.opacity);
+    if (alpha !== null && put(ctl, "alpha", alpha)) ctl.alpha = alpha;
     applyFilter(ctl, el.filter ?? null, canvas.root.scaleX);
     applyBackdrop(ctl, el.backdrop ?? null, canvas.root.scaleX, paint.radii);
 
@@ -557,12 +574,15 @@ export class BabylonUI {
       const root = new Container(`${name}.root`);
       placeBox(root);
       adt.addControl(root);
-      layer = { comp: el.comp, canvas, adt, layer: drawn, root, x: 0, y: 0, width: 0, height: 0, textureWidth: 0, textureHeight: 0, clip: null, order: 0, visible: false, stamp };
+      layer = { comp: el.comp, canvas, adt, layer: drawn, root, x: 0, y: 0, width: 0, height: 0, textureWidth: 0, textureHeight: 0, clip: null, order: 0, visible: false, opacity: 1, stamp };
       this.layers.set(el.comp, layer);
     }
     layer.stamp = stamp;
     layer.order = el.order;
     layer.clip = el.clip;
+    // ADR 0667: its opacity is the quad's, composited when it's drawn (Babylon's layer multiplies its texture by `color`).
+    layer.opacity = el.opacity;
+    layer.layer.color.a = el.opacity;
     layer.visible = el.visible && !!extent && extent.width > 0 && extent.height > 0;
     if (!extent || !layer.visible) return;
     const scale = canvas.root.scaleX;
@@ -595,7 +615,8 @@ export class BabylonUI {
   /**
    * Each frame, for the UI pass: redraws and uploads what changed, then gives the screen UI's layers bottom first: the
    * screen texture over the whole canvas, then each layer's quad in its rectangle (ADR 0666), in its canvas's
-   * `sortOrder` and the core's draw order, cut to the canvas and to its element's clip.
+   * `sortOrder` and the core's draw order, cut to the canvas and to its element's clip, at its element's opacity (a
+   * transparent one isn't drawn, ADR 0667).
    */
   frameLayers(): ScreenLayer[] {
     const screen = this.screen;
@@ -606,7 +627,7 @@ export class BabylonUI {
     const engine = this.scene.getEngine();
     const W = engine.getRenderWidth(), H = engine.getRenderHeight();
     const zOf = (l: LayerEntry) => l.canvas.root.zIndex;
-    const drawn = [...this.layers.values()].filter((l) => l.visible && l.canvas.root.isVisible && l.textureWidth > 0);
+    const drawn = [...this.layers.values()].filter((l) => l.visible && l.opacity > 0 && l.canvas.root.isVisible && l.textureWidth > 0);
     drawn.sort((a, b) => zOf(a) - zOf(b) || a.order - b.order);
     for (const l of drawn) {
       l.adt._checkUpdate(null);
@@ -694,7 +715,8 @@ export class BabylonUI {
         const radius = Math.min(rect.width, rect.height) / 2;
         if (put(r, "radius", radius)) r.cornerRadius = radius;
         if (put(r, "bg", colorKey(color))) r.background = color.toCss();
-        if (put(r, "alpha", el.opacity)) r.alpha = el.opacity;
+        const alpha = alphaIn(layer, el.opacity);
+        if (alpha !== null && put(r, "alpha", alpha)) r.alpha = alpha;
         applyFilter(r, el.filter ?? null, canvas.root.scaleX);
       }
     }

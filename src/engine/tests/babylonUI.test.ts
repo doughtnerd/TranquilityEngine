@@ -495,6 +495,77 @@ describe("layers on Babylon GUI (ADR 0666)", () => {
     expect(quad.texture).toBeNull();
   });
 
+  /** The elements with the marker's opacity (its ancestors' times its own) at `layer`, and the label's own at `own`. */
+  const faded = (n: ReturnType<typeof scene>, layer: number, own = 1) =>
+    elements(n, 200, 100).map(([c, k, init]): [UIComponentType, UICanvas, ElementInit?] => [c, k, c === n.marker ? { ...init, opacity: layer } : c === n.label ? { ...init, opacity: layer * own } : init]);
+  const layerRoot = (quad: ReturnType<BabylonUI["frameLayers"]>[number]) => (quad.layer.texture as AdvancedDynamicTexture).rootContainer.children[0] as Container;
+
+  it("draws a layer at its element's opacity by its quad, its controls at their opacity relative to it (ADR 0667)", () => {
+    const n = scene(200, 100);
+    const core = new FakeCore();
+    core.set([canvasInfo(n.canvas)], faded(n, 0.4));
+    sync(core);
+    const quad = ui.frameLayers()[1]!;
+    expect(quad.layer.color.a).toBeCloseTo(0.4);
+    const root = layerRoot(quad);
+    expect(byName(root, "Marker").alpha).toBe(1);
+    expect(byName(root, "Label").alpha).toBe(1);
+  });
+
+  it("fades a layer by its quad alone: a change of only its element's opacity leaves its controls clean (ADR 0667)", () => {
+    const n = scene(200, 100);
+    const core = new FakeCore();
+    core.set([canvasInfo(n.canvas)], faded(n, 0.3, 0.7));
+    sync(core);
+    const before = ui.frameLayers()[1]!;
+    const root = layerRoot(before);
+    const marker = byName(root, "Marker"), label = byName(root, "Label");
+    core.set([canvasInfo(n.canvas)], faded(n, 0.9, 0.7));
+    sync(core);
+    const after = ui.frameLayers()[1]!;
+    expect(after.layer).toBe(before.layer);
+    expect(after.layer.color.a).toBeCloseTo(0.9);
+    expect([marker.isDirty, label.isDirty]).toEqual([false, false]); // drawn last frame, untouched since
+    expect(label.alpha).toBeCloseTo(0.7);
+  });
+
+  it("multiplies a control's own opacity in a layer, and redraws it when that changes (ADR 0667)", () => {
+    const n = scene(200, 100);
+    const core = new FakeCore();
+    core.set([canvasInfo(n.canvas)], faded(n, 0.5, 0.6));
+    sync(core);
+    const quad = ui.frameLayers()[1]!;
+    const label = byName(layerRoot(quad), "Label");
+    expect(label.alpha).toBeCloseTo(0.6);
+    core.set([canvasInfo(n.canvas)], faded(n, 0.5, 0.2));
+    sync(core);
+    expect(label.alpha).toBeCloseTo(0.2);
+    expect(label.isDirty).toBe(true);
+    expect(quad.layer.color.a).toBeCloseTo(0.5);
+  });
+
+  it("doesn't draw a transparent layer's quad, and leaves its controls as they were (ADR 0667)", () => {
+    const n = scene(200, 100);
+    const core = new FakeCore();
+    core.set([canvasInfo(n.canvas)], faded(n, 0.5, 0.6));
+    sync(core);
+    const quad = ui.frameLayers()[1]!;
+    const label = byName(layerRoot(quad), "Label");
+    core.set([canvasInfo(n.canvas)], faded(n, 0, 0.6));
+    sync(core);
+    const layers = ui.frameLayers();
+    expect(layers).toHaveLength(1); // the screen texture alone
+    expect(label.alpha).toBeCloseTo(0.6);
+    expect(label.isDirty).toBe(false);
+    // Shown again: the same quad, its controls still clean.
+    core.set([canvasInfo(n.canvas)], faded(n, 1, 0.6));
+    sync(core);
+    const back = ui.frameLayers();
+    expect(back[1]!.layer).toBe(quad.layer);
+    expect(back[1]!.layer.color.a).toBe(1);
+    expect(label.isDirty).toBe(false);
+  });
+
   it("cuts a quad to its element's clip and to the canvas", () => {
     const n = scene(1250, 100);
     const core = new FakeCore();
