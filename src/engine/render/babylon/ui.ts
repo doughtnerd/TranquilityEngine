@@ -42,6 +42,8 @@ import { CreatePlaneVertexData } from "@babylonjs/core/Meshes/Builders/planeBuil
 import "@babylonjs/core/Layers/layerSceneComponent.js"; // the fullscreen texture's layer
 import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
+import { Layer } from "@babylonjs/core/Layers/layer.js";
+import { Viewport } from "@babylonjs/core/Maths/math.viewport.js";
 import { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture.js";
 import { Container } from "@babylonjs/gui/2D/controls/container.js";
 import type { Control } from "@babylonjs/gui/2D/controls/control.js";
@@ -49,10 +51,11 @@ import type { Rectangle } from "@babylonjs/gui/2D/controls/rectangle.js";
 import type { Component } from "../../core/Component";
 import { Color } from "../../core/math";
 import type { World } from "../../core/World";
-import type { UIAffine, UIDrawProvider, UIDrawSource, UIElementPaint, UILaidOutCanvas, UILaidOutElement } from "../../ui/draw/contract";
+import type { UIAffine, UIDrawProvider, UIDrawSource, UIElementPaint, UILaidOutCanvas, UILaidOutElement, UIRect } from "../../ui/draw/contract";
 import { applyAffine, decompose, invert, multiply } from "../../ui/draw/affine";
 import { type Last, placeBox, quiet, put, colorKey } from "./uiControls";
 import { DrawnRectangle, applyFilter, applyBackdrop } from "./uiDrawnControl";
+import type { ScreenLayer } from "./screenLayers";
 import { readableCanvas, uploadRedrawnPart } from "./uiTextureUpload";
 import { BabylonUIPainter, type DrawnElement, type UIDrawExtra } from "./uiPainter";
 import { CANVAS_PREFIX, worldCanvasPlane } from "./uiWorldCanvas";
@@ -107,8 +110,41 @@ interface ClipEntry {
   y: number;
   /** ADR 0422 wave 3: its clipper's whole transform (null: none), which the controls drawn in it are placed relative to. */
   transform: UIAffine | null;
+  /** ADR 0666: the layer it's drawn in (its clipper's), or null for its canvas's base texture. */
+  layer: LayerEntry | null;
   stamp: number;
 }
+
+/**
+ * ADR 0666: an element with `will-change`'s layer: its own GUI texture, holding its controls and its descendants', drawn
+ * by the UI pass as a quad at its place on the canvas. Everything in it is placed relative to its corner (`x`, `y`), so
+ * moving the element moves only the quad: no control changes, so nothing redraws.
+ */
+interface LayerEntry {
+  comp: Component;
+  canvas: CanvasEntry;
+  adt: AdvancedDynamicTexture;
+  /** What the UI pass draws: the texture as a quad. */
+  layer: Layer;
+  /** Holds its controls, scaled as its canvas's root is. */
+  root: Container;
+  /** Its corner in its canvas's UI pixels, its size in UI pixels, and its texture's size in pixels. */
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  textureWidth: number;
+  textureHeight: number;
+  /** The layer element's clip (its ancestors' `overflow`), in canvas UI pixels; null for none. */
+  clip: UIRect | null;
+  /** Its draw order in its canvas, and whether it's drawn. */
+  order: number;
+  visible: boolean;
+  stamp: number;
+}
+
+/** ADR 0666: room left around a layer's contents (UI pixels), for antialiased edges. */
+const LAYER_PAD = 2;
 
 /** ADR 0427: a scroller's drawn scrollbars: a track and a thumb per axis it shows. */
 interface BarsEntry {
@@ -132,6 +168,8 @@ export class BabylonUI {
   private readonly clips = new Map<Component, ClipEntry>();
   /** ADR 0427: scrollers' scrollbars, by the element. */
   private readonly bars = new Map<Component, BarsEntry>();
+  /** ADR 0666: layers of elements with `will-change`, by the element. */
+  private readonly layers = new Map<Component, LayerEntry>();
   /** How each element's paint draws onto its controls. */
   private readonly painter: BabylonUIPainter;
   private stamp = 0;
@@ -161,11 +199,25 @@ export class BabylonUI {
       if (c.mode === "world" && this.options.screenOnly) continue;
       this.syncCanvas(c, pixelRatio, stamp);
     }
-    // Tree order: a clipper's clip exists before the elements drawn in it.
-    for (const el of core.elements()) {
+    // ADR 0666: each layer's extent, the union of what its elements draw, before they're placed relative to its corner.
+    const elements = core.elements();
+    const extents = new Map<Component, UIRect>();
+    for (const el of elements) {
+      const layer = el.layer ?? null;
+      if (!layer || !el.visible) continue;
+      const b = el.bounds, have = extents.get(layer);
+      if (!have) extents.set(layer, { x: b.x, y: b.y, width: b.width, height: b.height });
+      else {
+        const x = Math.min(have.x, b.x), y = Math.min(have.y, b.y);
+        extents.set(layer, { x, y, width: Math.max(have.x + have.width, b.x + b.width) - x, height: Math.max(have.y + have.height, b.y + b.height) - y });
+      }
+    }
+    // Tree order: a clipper's clip exists before the elements drawn in it, and a layer before what it holds.
+    for (const el of elements) {
       const canvas = this.canvases.get(el.canvas);
       if (!canvas) continue;
       const paint = core.paintOf(el);
+      if (el.layer === el.comp && !canvas.mesh) this.syncLayer(el, canvas, extents.get(el.comp) ?? null, stamp);
       this.syncElement(el, paint, canvas, extra, stamp);
       this.syncClip(el, paint, canvas, stamp);
       this.syncBars(el, paint, canvas, stamp);
@@ -178,6 +230,9 @@ export class BabylonUI {
     }
     for (const [c, clip] of this.clips) {
       if (clip.stamp !== stamp) this.removeClip(c, clip);
+    }
+    for (const [c, layer] of this.layers) {
+      if (layer.stamp !== stamp) this.removeLayer(c, layer);
     }
     for (const [c, e] of this.canvases) {
       if (e.stamp !== stamp) this.removeCanvas(c, e);
@@ -205,6 +260,7 @@ export class BabylonUI {
     this.disposed = true;
     this.offFont();
     for (const [c, e] of [...this.canvases]) this.removeCanvas(c, e);
+    for (const [c, layer] of [...this.layers]) this.removeLayer(c, layer);
     this.elements.clear();
     this.screen.dispose();
   }
@@ -264,6 +320,7 @@ export class BabylonUI {
     this.painter.fontsChanged();
     this.screen.rootContainer._markAllAsDirty();
     for (const e of this.canvases.values()) if (e.mesh) e.adt.rootContainer._markAllAsDirty();
+    for (const layer of this.layers.values()) layer.adt.rootContainer._markAllAsDirty();
   }
 
   private createScreenCanvas(c: LaidOutCanvas): CanvasEntry {
@@ -296,6 +353,7 @@ export class BabylonUI {
     for (const [comp, el] of this.elements) if (el.canvas === e) this.removeElement(comp, el, true);
     for (const [comp, clip] of this.clips) if (clip.canvas === e) this.clips.delete(comp); // the root's disposal takes them
     for (const [comp, b] of this.bars) if (b.canvas === e) this.bars.delete(comp);
+    for (const [comp, layer] of this.layers) if (layer.canvas === e) this.removeLayer(comp, layer);
     this.canvases.delete(c);
     if (e.mesh) {
       e.adt.dispose();
@@ -316,24 +374,25 @@ export class BabylonUI {
       this.removeElement(el.comp, e);
       e = undefined;
     }
+    const layer = this.layerOf(el, canvas);
     if (!e) {
       const drawn = this.painter.create(el, paint);
-      canvas.root.addControl(drawn.control);
+      (layer?.root ?? canvas.root).addControl(drawn.control);
       e = Object.assign(drawn, { comp: el.comp, canvas, stamp: 0 });
       this.elements.set(el.comp, e);
     }
     e.stamp = stamp;
     const ctl = e.control;
-    // ADR 0422: inside its clipper's clip (if any), offset by the clip's corner.
+    // ADR 0422: inside its clipper's clip (if any), offset by the clip's corner; ADR 0666: in its layer, if any.
     const into = this.clipOf(el, canvas);
-    const parent = into?.container ?? canvas.root;
+    const parent = into?.container ?? layer?.root ?? canvas.root;
     if (ctl.parent !== parent) {
       ctl.parent?.removeControl(ctl);
       parent.addControl(ctl);
     }
     ctl.isVisible = el.visible;
     if (!el.visible) return;
-    this.place(ctl, el.x, el.y, into, el.transform ?? null, el.comp.owner.name);
+    this.place(ctl, el.x, el.y, into, el.transform ?? null, el.comp.owner.name, layer);
     if (put(ctl, "w", el.width)) ctl.widthInPixels = el.width;
     if (put(ctl, "h", el.height)) ctl.heightInPixels = el.height;
     if (put(ctl, "z", el.order)) ctl.zIndex = el.order;
@@ -348,14 +407,15 @@ export class BabylonUI {
    * Place a control whose untransformed box has its top-left corner at (x, y) in canvas UI pixels, drawn in `into` (a
    * clip container) or its canvas root, with its whole transform `transform` (ADR 0422 wave 3, see the head comment).
    */
-  private place(ctl: Control, x: number, y: number, into: ClipEntry | undefined, transform: UIAffine | null, _name: string): void {
+  private place(ctl: Control, x: number, y: number, into: ClipEntry | undefined, transform: UIAffine | null, _name: string, layer: LayerEntry | null = null): void {
     const frame = into?.transform ?? null;
     let rel: UIAffine | null = transform;
     if (frame) {
       const inv = invert(frame);
       rel = inv ? (transform ? multiply(inv, transform) : inv) : null;
     }
-    const ix = into?.x ?? 0, iy = into?.y ?? 0;
+    // In a clip, relative to its corner; else in a layer, relative to the layer's (ADR 0666); else to the canvas's.
+    const ix = into?.x ?? layer?.x ?? 0, iy = into?.y ?? layer?.y ?? 0;
     const d = rel ? decompose(rel) : null;
     // ADR 0430: a skew (a rotation inside an unequal scale, `skew()`, `matrix()`) isn't Babylon's rotation and scales: the
     // control is placed where layout put it and drawn through the whole map, in its parent's frame (`Drawn`).
@@ -407,10 +467,20 @@ export class BabylonUI {
 
   // --- overflow: hidden (ADR 0422) ---
 
-  /** The clip an element is drawn in: its clipper's, or undefined (drawn in its canvas's root). */
+  /**
+   * The clip an element is drawn in: its clipper's, or undefined (drawn in its layer's or canvas's root). A clipper
+   * outside the element's layer clips the whole layer where its quad is drawn instead (ADR 0666).
+   */
   private clipOf(el: LaidOutElement, canvas: CanvasEntry): ClipEntry | undefined {
     const clip = el.clipper ? this.clips.get(el.clipper) : undefined;
-    return clip?.canvas === canvas ? clip : undefined;
+    return clip?.canvas === canvas && clip.layer === this.layerOf(el, canvas) ? clip : undefined;
+  }
+
+  /** ADR 0666: the layer an element draws in (screen canvases only), or null for its canvas's base texture. */
+  private layerOf(el: LaidOutElement, canvas: CanvasEntry): LayerEntry | null {
+    if (!el.layer || canvas.mesh) return null;
+    const layer = this.layers.get(el.layer);
+    return layer?.canvas === canvas ? layer : null;
   }
 
   /**
@@ -432,20 +502,22 @@ export class BabylonUI {
       container.clipChildren = true;
       container.isHitTestVisible = false;
       placeBox(container);
-      clip = { canvas, container, x: 0, y: 0, transform: null, stamp };
+      clip = { canvas, container, x: 0, y: 0, transform: null, layer: null, stamp };
       this.clips.set(el.comp, clip);
     }
     clip.stamp = stamp;
     const ctl = clip.container;
     const into = this.clipOf(el, canvas);
-    const parent = into?.container ?? canvas.root;
+    const layer = this.layerOf(el, canvas);
+    clip.layer = layer;
+    const parent = into?.container ?? layer?.root ?? canvas.root;
     if (ctl.parent !== parent) {
       ctl.parent?.removeControl(ctl);
       parent.addControl(ctl);
     }
     ctl.isVisible = el.visible;
     // ADR 0422 wave 3: it moves with its clipper (placed before `clip` takes the clipper's transform for its own children).
-    this.place(ctl, box.x, box.y, into, el.transform ?? null, el.comp.owner.name);
+    this.place(ctl, box.x, box.y, into, el.transform ?? null, el.comp.owner.name, layer);
     clip.x = box.x;
     clip.y = box.y;
     clip.transform = el.transform ?? null;
@@ -460,6 +532,101 @@ export class BabylonUI {
     this.clips.delete(c);
     clip.container.parent?.removeControl(clip.container);
     clip.container.dispose();
+  }
+
+  // --- layers (ADR 0666) ---
+
+  /**
+   * An element with `will-change`: its layer, sized to `extent` (what it and its descendants draw, in canvas UI pixels)
+   * plus a little room, at its canvas's scale. A new size redraws it; a new place only moves its quad.
+   */
+  private syncLayer(el: LaidOutElement, canvas: CanvasEntry, extent: UIRect | null, stamp: number): void {
+    let layer = this.layers.get(el.comp);
+    if (layer && layer.canvas !== canvas) {
+      this.removeLayer(el.comp, layer);
+      layer = undefined;
+    }
+    if (!layer) {
+      const name = `${el.comp.owner.name}.layer`;
+      const adt = readableCanvas(this.scene.getEngine(), () => new AdvancedDynamicTexture(name, { width: 1, height: 1, scene: this.scene, useStandalone: true, generateMipMaps: false } as never));
+      quiet(adt);
+      uploadRedrawnPart(adt);
+      const drawn = new Layer(`${name}_quad`, null, this.scene, false);
+      drawn.texture = adt;
+      drawn.layerMask = 0; // drawn by the UI pass, never by Babylon's layer component
+      const root = new Container(`${name}.root`);
+      placeBox(root);
+      adt.addControl(root);
+      layer = { comp: el.comp, canvas, adt, layer: drawn, root, x: 0, y: 0, width: 0, height: 0, textureWidth: 0, textureHeight: 0, clip: null, order: 0, visible: false, stamp };
+      this.layers.set(el.comp, layer);
+    }
+    layer.stamp = stamp;
+    layer.order = el.order;
+    layer.clip = el.clip;
+    layer.visible = el.visible && !!extent && extent.width > 0 && extent.height > 0;
+    if (!extent || !layer.visible) return;
+    const scale = canvas.root.scaleX;
+    layer.x = extent.x - LAYER_PAD;
+    layer.y = extent.y - LAYER_PAD;
+    const width = extent.width + LAYER_PAD * 2, height = extent.height + LAYER_PAD * 2;
+    const tw = Math.max(1, Math.ceil(width * scale)), th = Math.max(1, Math.ceil(height * scale));
+    if (tw !== layer.textureWidth || th !== layer.textureHeight) {
+      layer.textureWidth = tw;
+      layer.textureHeight = th;
+      layer.adt.scaleTo(tw, th);
+    }
+    layer.width = width;
+    layer.height = height;
+    const root = layer.root;
+    if (put(root, "size", `${width}x${height}`)) {
+      root.widthInPixels = width;
+      root.heightInPixels = height;
+    }
+    if (put(root, "scale", scale)) root.scaleX = root.scaleY = scale;
+  }
+
+  private removeLayer(c: Component, layer: LayerEntry): void {
+    this.layers.delete(c);
+    layer.layer.texture = null;
+    layer.layer.dispose();
+    layer.adt.dispose();
+  }
+
+  /**
+   * Each frame, for the UI pass: redraws and uploads what changed, then gives the screen UI's layers bottom first: the
+   * screen texture over the whole canvas, then each layer's quad in its rectangle (ADR 0666), in its canvas's
+   * `sortOrder` and the core's draw order, cut to the canvas and to its element's clip.
+   */
+  frameLayers(): ScreenLayer[] {
+    const screen = this.screen;
+    screen._checkUpdate(null);
+    const out: ScreenLayer[] = [];
+    if (screen._layerToDispose) out.push({ layer: screen._layerToDispose, viewport: null });
+    if (!this.layers.size) return out;
+    const engine = this.scene.getEngine();
+    const W = engine.getRenderWidth(), H = engine.getRenderHeight();
+    const zOf = (l: LayerEntry) => l.canvas.root.zIndex;
+    const drawn = [...this.layers.values()].filter((l) => l.visible && l.canvas.root.isVisible && l.textureWidth > 0);
+    drawn.sort((a, b) => zOf(a) - zOf(b) || a.order - b.order);
+    for (const l of drawn) {
+      l.adt._checkUpdate(null);
+      const scale = l.canvas.root.scaleX;
+      // Its rectangle in canvas pixels (top-left origin), cut to the canvas and its clip.
+      const x = this.origin.x + l.x * scale, y = this.origin.y + l.y * scale, w = l.textureWidth, h = l.textureHeight;
+      let x0 = Math.max(0, x), y0 = Math.max(0, y), x1 = Math.min(W, x + w), y1 = Math.min(H, y + h);
+      if (l.clip) {
+        x0 = Math.max(x0, this.origin.x + l.clip.x * scale);
+        y0 = Math.max(y0, this.origin.y + l.clip.y * scale);
+        x1 = Math.min(x1, this.origin.x + (l.clip.x + l.clip.width) * scale);
+        y1 = Math.min(y1, this.origin.y + (l.clip.y + l.clip.height) * scale);
+      }
+      if (!(x1 > x0) || !(y1 > y0)) continue;
+      // The part of its texture that shows: Babylon's layer reads uv = position · scale + offset, v up from the bottom.
+      l.layer.scale.set((x1 - x0) / w, (y1 - y0) / h);
+      l.layer.offset.set((x0 - x) / w, (y + h - y1) / h);
+      out.push({ layer: l.layer, viewport: new Viewport(x0 / W, 1 - y1 / H, (x1 - x0) / W, (y1 - y0) / H) });
+    }
+    return out;
   }
 
   // --- scrollbars (ADR 0427) ---
@@ -482,7 +649,8 @@ export class BabylonUI {
     if (!b) this.bars.set(el.comp, (b = { canvas, x: null, y: null, stamp }));
     b.stamp = stamp;
     const into = this.clipOf(el, canvas);
-    const parent = into?.container ?? canvas.root;
+    const layer = this.layerOf(el, canvas);
+    const parent = into?.container ?? layer?.root ?? canvas.root;
     const thumbColor = paint.scrollbarThumb ?? DEFAULT_THUMB;
     const trackColor = paint.scrollbarTrack ?? DEFAULT_TRACK;
     for (const axis of ["x", "y"] as const) {
@@ -519,7 +687,7 @@ export class BabylonUI {
         }
         r.isVisible = el.visible;
         if (!el.visible) continue;
-        this.place(r, rect.x, rect.y, into, el.transform ?? null, el.comp.owner.name);
+        this.place(r, rect.x, rect.y, into, el.transform ?? null, el.comp.owner.name, layer);
         if (put(r, "w", rect.width)) r.widthInPixels = rect.width;
         if (put(r, "h", rect.height)) r.heightInPixels = rect.height;
         if (put(r, "z", el.order + z)) r.zIndex = el.order + z;

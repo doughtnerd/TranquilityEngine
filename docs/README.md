@@ -626,6 +626,8 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0662](decisions/0662-canvas-sort-orders-and-decal-batches-are-whole-and-the-lobby-watches-its-arena-load.md) | Canvas sort orders and decal batches are whole, and the lobby watches its arena load | Accepted |
 | [0663](decisions/0663-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md) | Water reacts to what is in it: moving colliders press into the wake field, a baked depth map shoals waves into surf and shore foam, splashes and wall/hull impact spray are particles, cost follows a `water` graphics tier | Accepted |
 | [0664](decisions/0664-water-surfaces-draw-through-a-water-target-shader-graph-with-a-default-ocean-graph.md) | Water surfaces draw through a `water` shader-graph target (fixed wave vertex stage, water nodes wrapping the KSL functions), with a shipped Ocean graph as the default and `WaterSurface.material` | Proposed |
+| [0665](decisions/0665-the-wake-field-runs-on-the-gpu-and-bodies-press-it-through-zero-sum-footprint-stamps.md) | The wake field runs on the GPU (ping-pong float targets, KSL kernels, one submit a frame); bodies press it through zero-sum stamps, hulls through a footprint image (`WaterWake.footprint`, draft, feather; baked from the meshes as a starting PNG) | Proposed |
+| [0666](decisions/0666-ui-elements-with-will-change-draw-in-their-own-layer.md) | UI elements with CSS `will-change` draw in their own layer (a texture, composited as a quad): moving one costs no redraw, a change inside one redraws only it; diagnostics point at candidates | Accepted |
 
 ## Working with decisions
 

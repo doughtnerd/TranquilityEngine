@@ -28,6 +28,8 @@ export class UILaidOut {
     const elementList: UILaidOutElement[] = [];
     for (const canvas of canvases) {
       const c = canvas.comp;
+      // ADR 0666: each element's layer, from its parent's (entries come parents first).
+      const layers = new Map<Entry, UILaidOutElement["comp"] | null>();
       let worldMatrix: Float32Array | null = null;
       if (c.mode === "world") {
         const e = c.owner.entity;
@@ -44,7 +46,9 @@ export class UILaidOut {
           e.partsKey = key;
           e.parts = parts;
         }
-        elementList.push({ comp: e.comp, kind: e.kind as ElementKind, canvas: c, x: b.x, y: b.y, width: b.width, height: b.height, order: p.order, visible: b.visible, opacity: b.opacity, text: e.run, clip: p.clip, clipper: p.clipper?.comp ?? null, childClip: p.childClip, transform: p.transform, bounds: p.bounds, reach: p.reach, scroll: p.scroll, parts: e.parts ?? null, filter: p.filter, backdrop: p.backdrop ?? null, inline: e.kind === "text" ? (e.inline ?? null) : null, editing: editingOf(e) });
+        const layer = promotes(e.comp) ? e.comp : e.parent ? (layers.get(e.parent) ?? null) : null;
+        layers.set(e, layer);
+        elementList.push({ layer, comp: e.comp, kind: e.kind as ElementKind, canvas: c, x: b.x, y: b.y, width: b.width, height: b.height, order: p.order, visible: b.visible, opacity: b.opacity, text: e.run, clip: p.clip, clipper: p.clipper?.comp ?? null, childClip: p.childClip, transform: p.transform, bounds: p.bounds, reach: p.reach, scroll: p.scroll, parts: e.parts ?? null, filter: p.filter, backdrop: p.backdrop ?? null, inline: e.kind === "text" ? (e.inline ?? null) : null, editing: editingOf(e) });
       }
     }
     const changed = !sameCanvases(this.canvases, canvasList) || !sameElements(this.elements, elementList);
@@ -62,6 +66,14 @@ export class UILaidOut {
   }
 }
 
+/** ADR 0666: whether an element's `will-change` gives it its own layer (anything but `auto`, empty or absent). */
+function promotes(comp: unknown): boolean {
+  const v = (comp as { willChange?: unknown }).willChange;
+  if (typeof v !== "string") return false;
+  const s = v.trim().toLowerCase();
+  return s !== "" && s !== "auto";
+}
+
 function sameCanvases(a: readonly UILaidOutCanvas[], b: readonly UILaidOutCanvas[]): boolean {
   if (a.length !== b.length) return false;
   return a.every((x, i) => {
@@ -76,7 +88,7 @@ function sameElements(a: readonly UILaidOutElement[], b: readonly UILaidOutEleme
   if (a.length !== b.length) return false;
   return a.every((x, i) => {
     const y = b[i];
-    return x.comp === y.comp && x.canvas === y.canvas && x.x === y.x && x.y === y.y && x.width === y.width && x.height === y.height && x.order === y.order && x.visible === y.visible && x.opacity === y.opacity && x.text === y.text && x.clipper === y.clipper && sameRect(x.clip, y.clip) && sameRect(x.childClip, y.childClip) && sameAffine(x.transform, y.transform) && sameRect(x.bounds, y.bounds) && sameRect(x.reach, y.reach) && sameScroll(x.scroll, y.scroll) && sameFilter(x.filter, y.filter) && sameFilter(x.backdrop, y.backdrop) && x.parts === y.parts && (x.inline ?? null) === (y.inline ?? null) && (x.editing ?? null) === (y.editing ?? null);
+    return x.comp === y.comp && x.canvas === y.canvas && (x.layer ?? null) === (y.layer ?? null) && x.x === y.x && x.y === y.y && x.width === y.width && x.height === y.height && x.order === y.order && x.visible === y.visible && x.opacity === y.opacity && x.text === y.text && x.clipper === y.clipper && sameRect(x.clip, y.clip) && sameRect(x.childClip, y.childClip) && sameAffine(x.transform, y.transform) && sameRect(x.bounds, y.bounds) && sameRect(x.reach, y.reach) && sameScroll(x.scroll, y.scroll) && sameFilter(x.filter, y.filter) && sameFilter(x.backdrop, y.backdrop) && x.parts === y.parts && (x.inline ?? null) === (y.inline ?? null) && (x.editing ?? null) === (y.editing ?? null);
   });
 }
 

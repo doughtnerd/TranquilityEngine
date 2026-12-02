@@ -188,7 +188,10 @@
   }
 
   #top { justify-content: center; }
+  /* What changes every frame or second draws in its own layer (ADR 0666), so it doesn't redraw the rest of the HUD:
+     the clock, the batteries' reload bars and the minimap redraw alone; the edge markers move without redrawing. */
   #clock-box {
+    will-change: contents;
     width: 104px;
     height: 40px;
     justify-content: center;
@@ -225,7 +228,7 @@
     background-color: rgba(5%, 7%, 10%, 0.7);
     border-radius: 8px;
   }
-  .battery { width: 190px; border-width: 2px; border-color: rgb(40%, 45%, 50%); }
+  .battery { will-change: contents; width: 190px; border-width: 2px; border-color: rgb(40%, 45%, 50%); }
   .battery-label { font-size: 17px; color: var(--text); text-align: center; }
   .reload { width: 100%; height: 6px; background-color: var(--reload); border-radius: 3px; }
   #hull { width: 260px; }
@@ -264,6 +267,7 @@
   .score { color: var(--gold); font-weight: bold; width: 36px; text-align: right; }
 
   #minimap {
+    will-change: contents;
     position: absolute;
     top: 12px;
     right: 12px;
@@ -293,6 +297,7 @@
 
   .marker, .marker * { raycast-target: false; }
   .marker {
+    will-change: transform;
     position: absolute;
     top: 0;
     left: 0;

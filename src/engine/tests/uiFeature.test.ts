@@ -3,7 +3,7 @@
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
-import type { Layer } from "@babylonjs/core/Layers/layer.js";
+import type { ScreenLayersHook } from "../render/babylon/screenLayers";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
 import { Assets, Engine, GameObject, Input } from "../index";
@@ -34,8 +34,8 @@ let babylon: NullEngine;
 let scene: Scene;
 let feature: BabylonUIFeature<UICore> | null = null;
 const state = { interactive: true, rect: null as null | { x: number; top: number; width: number; height: number } };
-let frameUI: (() => Layer | null) | null;
-let framePreview: (() => Layer | null) | null;
+let frameUI: ScreenLayersHook | null;
+let framePreview: ScreenLayersHook | null;
 
 function host(): BabylonUIHost<UICore> {
   return {

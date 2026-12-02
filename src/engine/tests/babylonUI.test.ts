@@ -7,6 +7,7 @@ import type { Rectangle } from "@babylonjs/gui/2D/controls/rectangle.js";
 import type { TextBlock } from "@babylonjs/gui/2D/controls/textBlock.js";
 import type { Image } from "@babylonjs/gui/2D/controls/image.js";
 import type { Container } from "@babylonjs/gui/2D/controls/container.js";
+import type { AdvancedDynamicTexture } from "@babylonjs/gui/2D/advancedDynamicTexture.js";
 import { Control } from "@babylonjs/gui/2D/controls/control.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
@@ -57,7 +58,8 @@ const loaded: string[] = [];
 beforeEach(async () => {
   engine = await Engine.create({ headless: true });
   await loadUITestSupport();
-  babylon = new NullEngine();
+  // The size of the canvas the tests lay out for, so UI layers' quads (ADR 0666) land on it.
+  babylon = new NullEngine({ renderWidth: 1280, renderHeight: 720, textureSize: 512, deterministicLockstep: false, lockstepMaxSteps: 4 });
   (babylon as unknown as { createCanvas: typeof fakeCanvas }).createCanvas = fakeCanvas;
   scene = new Scene(babylon);
   loaded.length = 0;
@@ -86,7 +88,7 @@ function canvasInfo(comp: UICanvas, over: Partial<UILaidOutCanvas> = {}): UILaid
   return { comp, mode: comp.mode, sortOrder: comp.sortOrder, width: 1280, height: 720, scale: 1, pixelSize: comp.pixelSize, worldMatrix: null, visible: true, ...over };
 }
 
-type ElementInit = Partial<Pick<UILaidOutElement, "x" | "y" | "width" | "height" | "visible" | "opacity" | "order" | "clip" | "clipper" | "childClip" | "scroll" | "parts">>;
+type ElementInit = Partial<Pick<UILaidOutElement, "x" | "y" | "width" | "height" | "visible" | "opacity" | "order" | "clip" | "clipper" | "childClip" | "scroll" | "parts" | "layer" | "bounds">>;
 
 /** A fake core reporting these canvases and elements (orders count up per canvas; text runs resolved as the core resolves them, on each read). */
 class FakeCore implements UICoreLike {
@@ -417,6 +419,92 @@ describe("screen canvases on Babylon GUI (ADR 0076)", () => {
     core.set([], []);
     sync(core);
     expect(rootOf()).toBeUndefined();
+  });
+});
+
+describe("layers on Babylon GUI (ADR 0666)", () => {
+  /** A marker (its own layer) holding a label, beside a panel in the base texture; the marker at (x, y). */
+  function scene(x: number, y: number) {
+    const canvas = node("C", null, UICanvas);
+    const base = node("Base", canvas.node, UIPanel);
+    const marker = node("Marker", canvas.node, UIPanel, { willChange: "transform" });
+    const label = node("Label", marker.node, UIPanel);
+    return { canvas, base, marker, label };
+  }
+  const elements = (n: ReturnType<typeof scene>, x: number, y: number): Array<[UIComponentType, UICanvas, ElementInit?]> => [
+    [n.base, n.canvas, { x: 0, y: 0, width: 100, height: 40, bounds: { x: 0, y: 0, width: 100, height: 40 } }],
+    [n.marker, n.canvas, { x, y, width: 60, height: 30, layer: n.marker, bounds: { x, y, width: 60, height: 30 } }],
+    [n.label, n.canvas, { x: x + 5, y: y + 5, width: 50, height: 20, layer: n.marker, bounds: { x: x + 5, y: y + 5, width: 50, height: 20 } }],
+  ];
+
+  it("draws an element with will-change and what's in it on their own texture, a quad in its rectangle over the screen texture", () => {
+    const n = scene(200, 100);
+    const core = new FakeCore();
+    core.set([canvasInfo(n.canvas)], elements(n, 200, 100));
+    sync(core);
+    // The base panel is on the screen texture; the marker and its label aren't.
+    expect(rootOf().children.map((c) => c.name)).toEqual(["Base"]);
+    const layers = ui.frameLayers();
+    expect(layers).toHaveLength(2);
+    expect(layers[0]!.layer).toBe(ui.screen._layerToDispose);
+    expect(layers[0]!.viewport).toBeNull();
+    const quad = layers[1]!;
+    const adt = quad.layer.texture as AdvancedDynamicTexture;
+    const root = adt.rootContainer.children[0] as Container;
+    expect(root.children.map((c) => c.name).sort()).toEqual(["Label", "Marker"]);
+    // Placed from the layer's corner (its contents' extent less 2 UI pixels of room): the marker at (2, 2), the label at (7, 7).
+    expect([byName(root, "Marker").leftInPixels, byName(root, "Marker").topInPixels]).toEqual([2, 2]);
+    expect([byName(root, "Label").leftInPixels, byName(root, "Label").topInPixels]).toEqual([7, 7]);
+    // Its rectangle on the 1280 × 720 canvas: 64 × 34 pixels at (198, 98), as Babylon's viewport (fractions, y up).
+    const w = babylon.getRenderWidth(), h = babylon.getRenderHeight();
+    expect(adt.getSize()).toEqual({ width: 64, height: 34 });
+    expect(quad.viewport!.x * w).toBeCloseTo(198);
+    expect((1 - quad.viewport!.y - quad.viewport!.height) * h).toBeCloseTo(98);
+    expect(quad.viewport!.width * w).toBeCloseTo(64);
+  });
+
+  it("moves a layer by its quad alone: its controls keep their places, so nothing in it redraws", () => {
+    const n = scene(200, 100);
+    const core = new FakeCore();
+    core.set([canvasInfo(n.canvas)], elements(n, 200, 100));
+    sync(core);
+    const before = ui.frameLayers()[1]!;
+    const root = (before.layer.texture as AdvancedDynamicTexture).rootContainer.children[0] as Container;
+    const label = byName(root, "Label");
+    core.set([canvasInfo(n.canvas)], elements(n, 400, 300));
+    sync(core);
+    const after = ui.frameLayers()[1]!;
+    expect(after.layer).toBe(before.layer);
+    expect(byName(root, "Label")).toBe(label);
+    expect([label.leftInPixels, label.topInPixels]).toEqual([7, 7]);
+    expect(label.isDirty).toBe(false); // drawn last frame, untouched since
+    const w = babylon.getRenderWidth();
+    expect(after.viewport!.x * w).toBeCloseTo(398);
+  });
+
+  it("draws an element whose will-change goes back to auto on the screen texture again, and drops its texture", () => {
+    const n = scene(200, 100);
+    const core = new FakeCore();
+    core.set([canvasInfo(n.canvas)], elements(n, 200, 100));
+    sync(core);
+    const quad = ui.frameLayers()[1]!.layer;
+    core.set([canvasInfo(n.canvas)], elements(n, 200, 100).map(([c, k, init]) => [c, k, { ...init, layer: null }]));
+    sync(core);
+    expect(rootOf().children.map((c) => c.name).sort()).toEqual(["Base", "Label", "Marker"]);
+    expect(ui.frameLayers()).toHaveLength(1);
+    expect(quad.texture).toBeNull();
+  });
+
+  it("cuts a quad to its element's clip and to the canvas", () => {
+    const n = scene(1250, 100);
+    const core = new FakeCore();
+    core.set([canvasInfo(n.canvas)], elements(n, 1250, 100).map(([c, k, init]) => [c, k, c === n.base ? init : { ...init, clip: { x: 0, y: 0, width: 1280, height: 110 } }]));
+    sync(core);
+    const quad = ui.frameLayers()[1]!;
+    const w = babylon.getRenderWidth(), h = babylon.getRenderHeight();
+    expect(quad.viewport!.x * w + quad.viewport!.width * w).toBeCloseTo(1280); // cut at the canvas's right edge
+    expect(quad.viewport!.height * h).toBeCloseTo(110 - 98); // and at the clip's bottom
+    expect(quad.layer.scale.x).toBeCloseTo((1280 - 1248) / 64); // the part of its texture that shows
   });
 });
 

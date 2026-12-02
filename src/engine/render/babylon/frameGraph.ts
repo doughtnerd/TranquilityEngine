@@ -76,6 +76,7 @@ import { cascadeCasterList, type CascadeExpander, type CustomRenderList } from "
 import type { RenderTarget } from "./renderTextures";
 import { BabylonLuts } from "./lutTextures";
 import type { BabylonLights2D } from "./lights2D";
+import type { ScreenLayersHook } from "./screenLayers";
 
 /** One camera's part of the frame. */
 export interface CameraView {
@@ -129,12 +130,15 @@ export interface SceneDepth {
   far: number;
 }
 
-/** Runs a draw callback onto the canvas (the game's screen UI), without owning what it draws. */
+/**
+ * Draws the screen UI's layers onto the canvas, without owning them: each over the whole canvas or, for a UI layer
+ * (ADR 0666), in its rectangle.
+ */
 class FrameGraphDrawTask extends FrameGraphTask {
   targetTexture: FrameGraphTextureHandle | undefined;
   readonly outputTexture: FrameGraphTextureHandle;
 
-  constructor(name: string, graph: FrameGraph, private readonly draw: () => Layer | null) {
+  constructor(name: string, graph: FrameGraph, private readonly draw: ScreenLayersHook) {
     super(name, graph);
     this.outputTexture = this._frameGraph.textureManager.createDanglingHandle();
   }
@@ -149,13 +153,16 @@ class FrameGraphDrawTask extends FrameGraphTask {
     const pass = this._frameGraph.addRenderPass(this.name);
     pass.setRenderTarget(this.outputTexture);
     pass.setExecuteFunc((context) => {
-      const layer = this.draw();
-      if (!layer) return;
+      const layers = this.draw();
+      if (!layers.length) return;
       // A layer draws into the engine's current viewport, which a camera drawn before (the editor's camera
-      // preview inset) may have left on its rectangle: the UI texture covers the whole canvas.
+      // preview inset) may have left on its rectangle: each is set here, the whole canvas unless it has its own.
       (context as unknown as { _applyRenderTarget(): void })._applyRenderTarget();
+      for (const { layer, viewport } of layers) {
+        this._frameGraph.engine.setViewport(viewport ?? DRAW_VIEWPORT);
+        context.render(layer);
+      }
       this._frameGraph.engine.setViewport(DRAW_VIEWPORT);
-      context.render(layer);
     });
     const disabled = this._frameGraph.addRenderPass(this.name + "_disabled", true);
     disabled.setRenderTarget(this.outputTexture);
@@ -504,9 +511,9 @@ export class BabylonFrame {
    * The game's screen UI (ADR 0076): returns what to draw this frame (a GUI texture's layer, made
    * current), or null. Drawn after the camera marked `ui`.
    */
-  ui: (() => Layer | null) | null = null;
+  ui: ScreenLayersHook | null = null;
   /** Editor: the game's screen UI laid out for the camera preview inset, drawn after the view marked `previewUI`. */
-  previewUI: (() => Layer | null) | null = null;
+  previewUI: ScreenLayersHook | null = null;
   /** Called just before each camera draws its objects (the renderer fits the skybox to it), with its view when in a frame. */
   beforeView: ((camera: TargetCamera, view?: CameraView) => void) | null = null;
   /**

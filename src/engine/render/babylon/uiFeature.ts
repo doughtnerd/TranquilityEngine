@@ -19,6 +19,7 @@ import { BabylonUI } from "./ui";
 import { measureRunWidth, measureText } from "./uiText";
 import { CANVAS_PREFIX, worldCanvasWarm } from "./uiWorldCanvas";
 import type { WarmItem } from "./warmUp";
+import type { ScreenLayersHook } from "./screenLayers";
 
 /** A UI core as the feature drives it, its components opaque (core `Component`s). */
 type Driver = UICoreDriver<Component, Component>;
@@ -42,18 +43,14 @@ export interface BabylonUIHost<D extends Driver = Driver> {
   /** The drawing canvas's size in CSS pixels and its device pixel ratio. */
   canvasSize(): { cssW: number; cssH: number; pixelRatio: number };
   /** Set (or clear with null) the frame graph's screen UI layer hook (`BabylonFrame.ui`). */
-  setFrameUI(draw: (() => Layer | null) | null): void;
+  setFrameUI(draw: ScreenLayersHook | null): void;
   /** Set (or clear) the frame graph's camera preview UI layer hook (`BabylonFrame.previewUI`). */
-  setFramePreviewUI(draw: (() => Layer | null) | null): void;
+  setFramePreviewUI(draw: ScreenLayersHook | null): void;
 }
 
-/** The frame graph's layer hook for a drawing's screen texture. */
-function frameHook(draw: BabylonUI): () => Layer | null {
-  const screen = draw.screen;
-  return () => {
-    screen._checkUpdate(null);
-    return screen._layerToDispose;
-  };
+/** The frame graph's hook for a drawing's screen UI: its screen texture and its layers' quads (ADR 0666). */
+function frameHook(draw: BabylonUI): ScreenLayersHook {
+  return () => draw.frameLayers();
 }
 
 /** @internal The game UI. */
