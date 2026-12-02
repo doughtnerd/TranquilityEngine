@@ -84,6 +84,61 @@ update it at once. A disabled view already costs nothing.
 **Tripwires.** `piratesHudSteadyFrame` gains a count of the elements whose properties are applied a frame, and a
 test that a UI with no changes does no layout work in a frame.
 
+## As built (2026-12-02)
+
+- **§1 Field changes:** `field()` (`core/registry.ts`) also decorates auto-accessors; a write of a different value calls
+  the component's `_fieldChanged(name, before, after)`. Every UI `@field` is an `accessor`. `UIComponent` ignores an equal
+  `Color`/`Vector2` (the host stores fresh copies) and stamps a global change count on `_layoutChanged`, `_placeChanged`
+  or `_paintChanged`; `ui/fieldChanges.ts` holds the place and paint lists (layout is the default). Paint is colours and
+  `willChange` only.
+- **§2 `UICore.sync`:** nothing to lay out when the shape (World, size, fonts, text direction, canvases' design sizes)
+  and the stamps since the last sync say so. When the World's `structureVersion` moves (any node, a projectile or a
+  splash), the core rebuilds its entry tree, which reports whether the UI's own tree changed, and checks which elements
+  are active; only then is everything laid out. A layout change applies the changed elements' properties and their
+  subtrees' (`applyProperties`), then lays out and reads the layout whole as before. A place change re-places only the
+  changed subtrees from where the last read left them (`UILayoutReader.replace`; `Entry.readFrom`); a paint change
+  rebuilds texts' runs and lays out only if one must be measured again. An external `release` makes the next sync mirror
+  the World again; a sibling reorder now moves `structureVersion`.
+  - **Simpler than decided:** after a layout change the whole layout is read, not just the changed elements' parents'
+    subtrees, and `publish` still builds the whole element list and compares it.
+- **§3 Inline style:** `UIHostTree.setAttributes` treats a write where only `style` differs (attributes and written ones,
+  in order) as style-only when no selector names `style` in an attribute selector (`usesStyleAttribute`, inside
+  `:is`/`:not`/`:has`/`:nth-child(of)` too) and the sheets use no `:has()`. The element joins the styler's `styleDirty`
+  set and resolves alone, top-first, after deep restyles, reusing the rules it matched last time (`matchRules`,
+  `UIMatchedRules`, `UIHostElement._matched`, `ResolveStyle`'s optional `matched`); its subtree restyles only when what it
+  passes on changed. Button `:hover`/`:pressed` colours and pseudo-element generation still match each time.
+- **§4 Opacity:** a layer's Babylon `Layer` carries the layer element's cumulative opacity as `color.a` (the frame
+  graph's `Layer.render` multiplies the non-premultiplied texture by it); controls in a layer, scrollbars included, draw
+  at `el.opacity / layerOpacity`. A change of the layer element's opacity alone touches no control. A layer at opacity 0
+  isn't drawn and its controls keep their alpha. As with moves, every layer composites opacity whatever its
+  `will-change` lists. The Pirates `#edge-box` has `will-change: opacity`.
+- **§5 `<canvas>`:** `UICanvasElement` (kind `drawing`, markup tag `CanvasElement`, HTML `canvas`), laid out like an
+  image; `width`/`height` attributes set its box (unless styles do) and its pixel size (`pixelWidth`/`pixelHeight`,
+  300 × 150). `getContext("2d")` (on the component, the hosted element and the Svelte node) returns `UICanvasContext2D`
+  (`ui/canvasContext.ts`): colours, line width, alpha, font, text align and baseline, save/restore, transforms, rects,
+  paths (moveTo, lineTo, arc, rect), fill, stroke, `fillText`, `drawImage` of a project image. Calls record a display
+  list (`UICanvasCommand` in the draw contract) with a version; the first call of a frame starts a new list. It always
+  has its own layer; `render/babylon/uiCanvasControl.ts` replays the list when the version changes. The Pirates minimap
+  draws its dots on one canvas (`#dots`). **Not built:** `measureText`, gradients, curves, image source rectangles,
+  canvases on world canvases.
+- **§6 `UIView.maxUpdateRate`:** `ui/host/hostUpdateRate.ts` gates a view's host flush (Svelte's frame flush) and late
+  sync (restyles) to at most `rate` updates a second of the World's unscaled time; leftover time carries over, a long
+  frame buys one update. Input on its elements, a change of its canvas's laid-out size or scale, and a new tree update
+  it at once; edit mode and 0 update every frame. **Not capped:** running transitions and animations (the animator
+  advances a World's animations together), `requestAnimationFrame` callbacks, and Svelte writes applied outside the
+  view's flush (its microtask, another view's flush); the restyles they cause still wait.
+- **Pirates HUD:** edge markers move with `transform` instead of `left`/`top`.
+- **Measured** (Pirates HUD steady frame, headless, the `piratesHudSteadyFrame` harness under a 100 µs sampling
+  profiler, 600 frames, idle machine): `UICore.sync` 0.97 → 0.34 ms a frame, the host's systems 0.72 → 0.41 ms, the
+  whole headless frame 4.30 → 3.1–3.3 ms. Work a frame: restyles 6.8 → 1.6, selector matches 1090 → 5, property
+  applies (every element) → 0.6. Remaining layouts come from texts whose words change (countdowns, the hull label) and
+  the hull bar's width. The browser-side draw and upload cost isn't measured headless.
+- **Tests:** `uiChangeDriven.test.ts`, `uiInlineStyleRestyle.test.ts`, `uiCanvasElement.test.ts`,
+  `plugins/ui/runtime/uiViewUpdateRate.test.ts`, `babylonUI.test.ts` (layer opacity; a `<canvas>` on Babylon GUI),
+  `piratesSample.test.ts` (minimap dots counted on the canvas), and `piratesHudSteadyFrame.test.ts`, which now counts
+  property applies and has tighter bounds (restyles and resolutions < 4, attribute writes < 12, selector matches < 12,
+  property applies < 3).
+
 ## Alternatives considered
 
 - **Keep polling and make it cheaper.** This round did that (indexed rule matching, per-class kind lookup, a

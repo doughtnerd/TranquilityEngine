@@ -112,6 +112,8 @@ export interface Entry {
    */
   readFrom?: { readonly x: number; readonly y: number; readonly inherited: readonly [visible: boolean, opacity: number, clip: UIRect | null, clipper: Entry | null, clips: readonly ClipStep[], reachClips: readonly ClipStep[], parentTransform: UIAffine | null, parentFilter: readonly UIFilterStep[] | null] };
   readAt?: number;
+  /** ADR 0667: whether its component was active and enabled at the last check (activation is no field change). */
+  active?: boolean;
 }
 
 export interface CanvasEntry extends Entry {

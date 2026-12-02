@@ -199,7 +199,11 @@ export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanva
     const since = this.syncedAt;
     const now = lastUIChange();
     const shape = this.shapeOf(world);
-    const whole = shape !== this.shapeSeen;
+    let whole = shape !== this.shapeSeen;
+    // The World's structure moves for any node (a projectile spawned, a splash destroyed): lay everything out only when
+    // the UI's own tree, or which of its elements are active, changed.
+    if (!whole && world.structureVersion !== this.structureSeen) whole = this.entries.rebuild(world, tree, (c) => this.release(c)) || this.activityChanged();
+    this.structureSeen = world.structureVersion;
     this.syncedAt = now;
     const changed = whole ? null : this.changesSince(since);
     let canvases = this.sortedCanvases();
@@ -217,6 +221,7 @@ export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanva
         }
       }
     }
+    if (whole) this.activityChanged(); // what's active now, for the next structure check
     // The shape as laid out (a first layout finds the canvases whose sizes it includes).
     this.shapeSeen = whole ? this.shapeOf(world) : shape;
     this.laidOut.publish(world, canvases, (e) => this.editing.shownOn(e));
@@ -286,20 +291,33 @@ export class UICore implements UICoreLike, UICoreDriver<UIComponentType, UICanva
   }
 
   /**
-   * ADR 0667: what reaches layout besides fields: the World and its tree's shape (components added or removed, nodes
-   * moved, activation), the drawing canvas's size, fonts arriving and the language's text direction. A change of any
-   * lays everything out.
+   * ADR 0667: what reaches layout besides fields and the UI's own tree (checked when the World's structure moves): the
+   * World, the drawing canvas's size, fonts arriving, the language's text direction and the canvases' design sizes. A
+   * change of any lays everything out.
    */
   private shapeOf(world: World): string {
     // A canvas's design size is a vector a script may change in place (`referenceResolution.x = …`), which no write sees.
     let canvases = "";
     for (const c of this.entries.canvases.keys()) canvases += `|${c.referenceResolution.x},${c.referenceResolution.y}`;
-    return `${worldIdOf(world)}|${world.structureVersion}|${this.width}x${this.height}|${fontEpoch()}|${Locale.direction}${canvases}`;
+    return `${worldIdOf(world)}|${this.width}x${this.height}|${fontEpoch()}|${Locale.direction}${canvases}`;
   }
 
-  /** ADR 0667: the change count at the last sync, and the shape (`shapeOf`) then. */
+  /** ADR 0667: the change count at the last sync, the shape (`shapeOf`) and the World's structure version then. */
   private syncedAt = -1;
   private shapeSeen = "";
+  private structureSeen = -1;
+
+  /** ADR 0667: whether any element became active or inactive (enabled, its node shown or hidden) since the last check. */
+  private activityChanged(): boolean {
+    let changed = false;
+    for (const entry of this.entries.entries.values()) {
+      const active = entry.comp.isActiveAndEnabled;
+      if (entry.active === active) continue;
+      entry.active = active;
+      changed = true;
+    }
+    return changed;
+  }
 
   /** Forget a removed component. */
   release(c: UIComponentType): void {

@@ -1,6 +1,6 @@
 # 0666. UI elements with `will-change` draw in their own layer, composited as a quad
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0667 (layers composite their opacity)
 - **Date:** 2026-12-01
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

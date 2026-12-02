@@ -16,6 +16,7 @@ import { UIHostStyler } from "../ui/host/hostStyler";
 import { UIHostTree } from "../ui/host/hostTree";
 import * as cascade from "../ui/document/cascade";
 import * as selectorMatch from "../ui/document/selectorMatch";
+import * as coreProperties from "../ui/coreProperties";
 import { UIView } from "../../plugins/ui/runtime/UIView";
 import type { World } from "../core/World";
 import { readProject } from "../../node/projectFolder";
@@ -108,17 +109,23 @@ it("the Pirates HUD's steady frame in a running match does no more UI work than 
     attributeWrites: vi.spyOn(UIHostTree.prototype, "setAttributes"),
     resolveStyle: vi.spyOn(cascade, "resolveStyle"),
     matchSelector: vi.spyOn(selectorMatch, "matchSelector"),
+    // ADR 0667: elements whose layout properties were applied (only changed ones and their subtrees).
+    propertyApplies: vi.spyOn(coreProperties, "applyProperties"),
   };
   await frames(MEASURED);
   const perFrame = Object.fromEntries(Object.entries(spies).map(([k, s]) => [k, s.mock.calls.length / MEASURED])) as Record<keyof typeof spies, number>;
   console.log(`[pirates HUD steady frame] ${JSON.stringify(perFrame)}`);
 
   // Measured 2026-11-30 (two runs; the match's timers make them differ by a few per cent): restyles 6.8–7.0,
-  // resolveStyle 6.8–7.0, attribute writes 7.5–7.6, selector matches 1076–1105 a frame. Raise a bound with a reason in
-  // the ADR when a feature needs the work (CLAUDE.md: a tripwire against accidental growth, not a design limit).
+  // resolveStyle 6.8–7.0, attribute writes 7.5–7.6, selector matches 1076–1105 a frame. ADR 0667 (2026-12-02): selector
+  // rules indexed by id and class, inline-style-only restyles reusing their matched rules, the minimap drawn on a canvas
+  // and the core applying only changed elements' properties: restyles 1.4–1.7, resolveStyle 1.4–1.7, attribute writes
+  // 5.1–5.8, selector matches 4.7–5.3, property applies 0.6 a frame (every laid-out element before). Raise a bound with a
+  // reason in the ADR when a feature needs the work (CLAUDE.md: a tripwire against accidental growth, not a design limit).
   expect(perFrame.syncs, "one UI sync a frame").toBe(1);
-  expect(perFrame.restyles, "element restyles a frame").toBeLessThan(14);
-  expect(perFrame.resolveStyle, "style resolutions a frame").toBeLessThan(14);
-  expect(perFrame.attributeWrites, "attribute writes a frame").toBeLessThan(15);
-  expect(perFrame.matchSelector, "selector matches a frame").toBeLessThan(2200);
+  expect(perFrame.restyles, "element restyles a frame").toBeLessThan(4);
+  expect(perFrame.resolveStyle, "style resolutions a frame").toBeLessThan(4);
+  expect(perFrame.attributeWrites, "attribute writes a frame").toBeLessThan(12);
+  expect(perFrame.matchSelector, "selector matches a frame").toBeLessThan(12);
+  expect(perFrame.propertyApplies, "elements whose layout properties are applied a frame").toBeLessThan(3);
 });

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Engine, Input } from "../index";
 import { UIPanel, UIText } from "../ui/components";
 import { World } from "../core/World";
+import { GameObject } from "../core/GameObject";
 import { getFields } from "../core/registry";
 import { UICore } from "../ui/UICore";
 import { UI_KIND_TYPES } from "../ui/elementKinds";
@@ -152,6 +153,24 @@ describe("change-driven UI sync (ADR 0667)", () => {
     label.text = "Score: a much longer label";
     core.sync(World.require(), W, H, DT);
     expect(core.rectOf(label)!.width).toBeGreaterThan(width);
+  });
+
+  it("lays nothing out when a node outside the UI is made or destroyed, and everything when a UI node is hidden", async () => {
+    const doc = buildUI(MARKUP);
+    const core = await laidOut();
+    const work = counting();
+    const splash = GameObject.create("Splash");
+    core.sync(World.require(), W, H, DT);
+    GameObject.destroy(splash);
+    engine.step(DT); // destroyed at the end of the frame
+    work.take();
+    core.sync(World.require(), W, H, DT);
+    expect(work.take().read).toBe(0);
+
+    byId(doc, "marker", UIPanel).owner.setActive(false);
+    core.sync(World.require(), W, H, DT);
+    expect(work.take().read).toBe(1);
+    expect(core.elements().find((e) => e.comp === byId(doc, "dot", UIPanel))!.visible).toBe(false);
   });
 
   it("lays out again when a node moves among its siblings", async () => {
