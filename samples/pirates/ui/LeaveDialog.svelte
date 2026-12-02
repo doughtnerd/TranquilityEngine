@@ -3,9 +3,10 @@
   // and pops on it again; the UI's cancel (Escape, the east button) closes it too. Its UI service (scripts/hudService.ts)
   // says whether the match has a harbour to go back to. Its buttons perform input actions: Leave `confirmLeave`, which the
   // HUD script answers by leaving, and Keep sailing `leave`, which closes it. Keep sailing has focus when it opens.
-  import type { Readable } from "svelte/store";
+  import { readable, type Readable } from "svelte/store";
 
-  let { model, commands }: { model: { canLeave: Readable<boolean> }; commands: { perform(action: string): boolean } } = $props();
+  // Edit mode runs no services (ADR 0668): there the view mounts without a model and shows the dialog as in a lobby match.
+  let { model = { canLeave: readable(true) }, commands }: { model?: { canLeave: Readable<boolean> }; commands: { perform(action: string): boolean } } = $props();
   // svelte-ignore state_referenced_locally
   const { canLeave } = model;
   const detail = $derived($canLeave ? "A bot takes your ship's place." : "This match has no harbour to go back to.");

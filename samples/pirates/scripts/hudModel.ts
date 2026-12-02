@@ -4,6 +4,7 @@
 // component (ui/HudScreen.svelte) derives what it shows from them with `$derived` (hudFormat.ts formats): a store that
 // didn't change wakes nothing, and a derived text that comes out the same changes nothing on screen.
 import { writable, type Readable, type Writable } from "svelte/store";
+import { RELOAD, SHIP_HP } from "./data";
 
 /** This client's ship: changes while it reloads, sails under a power-up or takes hits. */
 export interface PlayerFacts {
@@ -134,5 +135,22 @@ export function createHudModel(initial: HudFacts): HudStores {
     markers: writable(initial.markers),
     screen: writable(initial.screen),
     controls: writable(initial.controls),
+  };
+}
+
+/**
+ * Before this World's HUD script and player exist: nothing to show yet. Also what the component shows in edit mode,
+ * where no UI service runs and it mounts without a `model` (ADR 0668).
+ */
+export function emptyHudFacts(): HudFacts {
+  return {
+    player: { present: false, hp: SHIP_HP, maxHp: SHIP_HP, color: null, sunk: 0, battery: "starboard", reloadPort: 0, reloadStarboard: 0, reloadTime: RELOAD, wind: 0, ghost: 0, cloud: false },
+    match: { phase: "waiting", winner: -1, resultsNote: null, stormIsMine: false },
+    timers: { timeLeft: 0, storm: 0, resultsLeft: 0 },
+    scores: { order: [], holder: -1, flag: { state: "hidden", holderName: "" } },
+    chart: { marks: [] },
+    markers: { flag: null, home: null },
+    screen: { edge: null, fog: null },
+    controls: { port: "", starboard: "", help: "" },
   };
 }

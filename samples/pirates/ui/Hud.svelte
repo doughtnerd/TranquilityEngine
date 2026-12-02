@@ -5,12 +5,13 @@
   // everything shown here is derived from them (scripts/hudFormat.ts formats), so a text whose facts didn't change isn't
   // touched. Banners are shown and hidden with the "hidden" class (display: none). Dynamic texts go in the `text`
   // attribute, which keeps their runs of spaces and line breaks (text content collapses them, as in HTML).
-  import type { HudModel, MarkerView as Marker } from "../scripts/hudModel";
+  import { createHudModel, emptyHudFacts, type HudModel, type MarkerView as Marker } from "../scripts/hudModel";
   import { batteryOf, boardOf, clockText, dotsOf, edgeOf, fogText, hullOf, LAYERS, legendOf, middleBackground, nextText, powersText, resultLines, statusText, type BatteryView as Battery } from "../scripts/hudFormat";
 
   // ADR 0667: stores at the boundary (the service writes them), runes inside: each value below is derived from the stores
-  // it reads and recomputed only when one of them changed. The service exists before the view mounts (ADR 0668).
-  let { model }: { model: HudModel } = $props();
+  // it reads and recomputed only when one of them changed. The service exists before the view mounts (ADR 0668); edit
+  // mode runs no services, so there the view mounts without a model and shows the empty HUD.
+  let { model = createHudModel(emptyHudFacts()) }: { model?: HudModel } = $props();
   // svelte-ignore state_referenced_locally
   const { player, match, timers, scores, chart, markers, screen, controls } = model;
 

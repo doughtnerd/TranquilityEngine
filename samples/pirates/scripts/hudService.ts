@@ -8,7 +8,7 @@ import { chartMarkers, chartPoint, compass, edgeMarker, edgeStatus, flagChartedB
 import { Battery, CLOUD_RADIUS, Phase, Pickup, PowerUp, RELOAD, RESULTS_SECONDS, SHIP_HP, TEAM_COLORS, cloudSpots, flag, game, inCloudAmong, myShip, ranking, ships, type CloudSpot, type PickupView, type ShipInfo } from "./data";
 import { batteryLabels, controlsHelp } from "./controls";
 import { arenaRadius } from "./systems";
-import { createHudModel, type ChartMark, type HudFacts, type MarkerView, type ScreenFacts } from "./hudModel";
+import { createHudModel, emptyHudFacts, type ChartMark, type HudFacts, type MarkerView, type ScreenFacts } from "./hudModel";
 import { CHART } from "./hudFormat";
 import { Hud, captain, captainNames } from "./behaviors/Hud";
 
@@ -31,7 +31,7 @@ defineUIService("ui/Hud.svelte", {
       const h = hud(), i = input();
       return h && i ? facts(h, i) : null;
     };
-    let last = read() ?? emptyFacts();
+    let last = read() ?? emptyHudFacts();
     const model = createHudModel(last);
     return {
       model,
@@ -59,20 +59,6 @@ defineUIService("ui/LeaveDialog.svelte", {
     };
   },
 });
-
-/** Before this World's HUD script and player exist: nothing to show yet. */
-function emptyFacts(): HudFacts {
-  return {
-    player: { present: false, hp: SHIP_HP, maxHp: SHIP_HP, color: null, sunk: 0, battery: "starboard", reloadPort: 0, reloadStarboard: 0, reloadTime: RELOAD, wind: 0, ghost: 0, cloud: false },
-    match: { phase: "waiting", winner: -1, resultsNote: null, stormIsMine: false },
-    timers: { timeLeft: 0, storm: 0, resultsLeft: 0 },
-    scores: { order: [], holder: -1, flag: { state: "hidden", holderName: "" } },
-    chart: { marks: [] },
-    markers: { flag: null, home: null },
-    screen: { edge: null, fog: null },
-    controls: { port: "", starboard: "", help: "" },
-  };
-}
 
 /** What the game knows now, for the HUD: no texts or colours of its own (hudFormat.ts makes those in the component). */
 function facts(hud: Hud, input: PlayerInput): HudFacts {
