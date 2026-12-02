@@ -4,6 +4,7 @@ import { Battery, CLOUD_RADIUS, Obstacle, Phase, Pickup, PowerUp, RELOAD, RESULT
 import { batteryLabels, controlsHelp } from "../controls";
 import { HARBOUR_SNAPSHOT, STORM_PARAMETER, UI_CLICK } from "../sounds";
 import { arenaRadius } from "../systems";
+import { createHudModel, LAYERS, type BatteryView, type BoardRow, type Dot, type HudModelWriter, type HudState, type Layer, type MarkerView } from "../hudModel";
 
 /** A ship's name on the scoreboard. */
 export function captain(s: ShipInfo, names?: ReadonlyMap<number, string>): string {
@@ -33,69 +34,8 @@ const MINIMAP = { left: 12 + 176, bottom: 12 + 196 };
 /** Rows the leaderboard and the results have at most. */
 const BOARD_ROWS = 8;
 const PICKUP_COLORS: Record<number, string> = { [PowerUp.wind]: "#66b3ff", [PowerUp.ghost]: "#b48cff", [PowerUp.storm]: "#8c99b0" };
-/** The minimap's layers of dots, bottom to top, as ui/Hud.svelte draws them on its canvas. */
-const LAYERS = ["land", "clouds", "pickups", "flag-dots", "ships"] as const;
-type Layer = (typeof LAYERS)[number];
 
-/** A minimap dot: its place, size and colours (UI pixels, CSS colours). */
-interface Dot {
-  left: number;
-  top: number;
-  size: number;
-  round: number;
-  fill: string;
-  borderWidth: number;
-  border: string;
-}
 
-/** A leaderboard row. */
-interface BoardRow {
-  team: number;
-  rank: string;
-  name: string;
-  score: string;
-  swatch: string;
-  mine: boolean;
-  sunk: boolean;
-  holder: boolean;
-}
-
-/** A battery's box: its label, whether it's the chosen one, and its reload bar's width. */
-interface BatteryView {
-  label: string;
-  chosen: boolean;
-  reload: string;
-}
-
-/** A marker at the screen's edge: its top left corner in UI pixels, and its label. */
-interface MarkerView {
-  left: number;
-  top: number;
-  label: string;
-}
-
-/** What the HUD's component (ui/Hud.svelte) draws: its `hud` prop. */
-interface HudState {
-  clock: string;
-  status: string;
-  lines: string[];
-  next: string;
-  middle: string;
-  powers: string;
-  hull: { label: string; width: string; fill: string; swatch: string | null };
-  port: BatteryView;
-  starboard: BatteryView;
-  /** The controls, with the player's own bindings for the device they last used. */
-  help: string;
-  board: BoardRow[];
-  legend: string;
-  dots: Record<Layer, Dot[]>;
-  flagMarker: MarkerView | null;
-  homeMarker: MarkerView | null;
-  edge: { title: string; detail: string; background: string; opacity: number } | null;
-  fog: string | null;
-  leave: { open: boolean; canLeave: boolean; detail: string };
-}
 
 /**
  * The heads-up display. On the screen: the match clock (top middle); the leaderboard (top left:
@@ -109,8 +49,9 @@ interface HudState {
  *
  * The screens are a Svelte component (ADR 0423), ui/Hud.svelte, mounted by the node's UIView: each
  * frame the script works out what it shows (texts, the leaderboard, the results, the minimap's dots,
- * bars, colours and marker positions) and passes it in as the `hud` prop when it changed; the
- * dialog's buttons call back through the `on` prop.
+ * bars, colours and marker positions) and sets the parts that changed in its view model (`hudModel.ts`,
+ * one Svelte store per part), which the component gets once as its `model` prop; the dialog's
+ * buttons call back through the `on` prop.
  */
 @behavior("pirates.Hud", { worlds: ["client"] })
 export class Hud extends GameBehavior {
@@ -137,14 +78,15 @@ export class Hud extends GameBehavior {
   private shownLeaving = false;
   /** This ship's hull last frame, to feel hits on a gamepad. */
   private lastHp = SHIP_HP;
-  /** The state last passed to the view, as JSON. */
-  private shown = "";
+  /** The view model the component reads (ADR 0667): one store per part of the HUD. */
+  private model: HudModelWriter | null = null;
 
   start(): void {
     this.view = this.node.getBehavior(UIView);
     if (!this.view) return;
+    this.model = createHudModel(this.state());
     this.view.props = {
-      hud: this.state(),
+      model: this.model.model,
       on: {
         stay: () => {
           if (!this.leaving) return;
@@ -171,15 +113,8 @@ export class Hud extends GameBehavior {
   update(): void {
     if (!this.view) return;
     this.leaveKeys();
-    const hud = this.state();
-    const json = JSON.stringify(hud);
-    if (json !== this.shown) {
-      this.shown = json;
-      // Changed values only, into the view's reactive state: Svelte redraws just what they show (the dots move every frame).
-      const shown = this.view.props.hud as Record<string, unknown> | undefined;
-      if (shown) patch(shown, hud as unknown as Record<string, unknown>);
-      else this.view.props.hud = hud;
-    }
+    // Only the parts that changed reach the component's stores: Svelte redraws just what they show (the dots move every frame).
+    this.model?.publish(this.state());
     this.leaveShown();
   }
 
@@ -390,33 +325,6 @@ export class Hud extends GameBehavior {
   private battery(label: string, chosen: boolean, reload: number): BatteryView {
     return { label: reload > 0 ? `${label}  ${reload.toFixed(1)}s` : `${label}  ready`, chosen, reload: `${Math.round((1 - reload / RELOAD) * 100)}%` };
   }
-}
-
-const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-
-/** Write `source`'s values into `target` where they differ, object by object and array item by item (arrays take its length). */
-function patch(target: Record<string, unknown>, source: Record<string, unknown>): void {
-  for (const k of Object.keys(source)) {
-    const m = merged(target[k], source[k]);
-    if (target[k] !== m) target[k] = m;
-  }
-  for (const k of Object.keys(target)) if (!(k in source)) delete target[k];
-}
-
-function merged(current: unknown, next: unknown): unknown {
-  if (Array.isArray(current) && Array.isArray(next)) {
-    next.forEach((v, i) => {
-      const m = merged(current[i], v);
-      if (current[i] !== m) current[i] = m;
-    });
-    if (current.length > next.length) current.length = next.length;
-    return current;
-  }
-  if (isRecord(current) && isRecord(next)) {
-    patch(current, next);
-    return current;
-  }
-  return next;
 }
 
 /** A minimap dot at (x, z), `size` UI pixels across, in a CSS colour with `alpha`. */
