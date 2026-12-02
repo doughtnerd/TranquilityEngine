@@ -26,7 +26,9 @@ export type UITag = "Canvas" | "Panel" | "Text" | "Image" | "Button" | "InputFie
   // ADR 0428: form elements.
   | "TextArea" | "Toggle" | "Radio" | "Slider" | "Select" | "Option" | "Progress" | "Meter" | "Label" | "Form"
   // ADR 0430: inline SVG and media.
-  | "Svg" | "Video" | "Audio";
+  | "Svg" | "Video" | "Audio"
+  // ADR 0667: a <canvas> drawn by script.
+  | "CanvasElement";
 
 export interface MarkupAttribute {
   /** As written: a field (`fontSize`), `id`, `class`, or an HTML attribute. */

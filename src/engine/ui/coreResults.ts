@@ -46,7 +46,7 @@ export class UILaidOut {
           e.partsKey = key;
           e.parts = parts;
         }
-        const layer = promotes(e.comp) ? e.comp : e.parent ? (layers.get(e.parent) ?? null) : null;
+        const layer = e.kind === "drawing" || promotes(e.comp) ? e.comp : e.parent ? (layers.get(e.parent) ?? null) : null;
         layers.set(e, layer);
         elementList.push({ layer, comp: e.comp, kind: e.kind as ElementKind, canvas: c, x: b.x, y: b.y, width: b.width, height: b.height, order: p.order, visible: b.visible, opacity: b.opacity, text: e.run, clip: p.clip, clipper: p.clipper?.comp ?? null, childClip: p.childClip, transform: p.transform, bounds: p.bounds, reach: p.reach, scroll: p.scroll, parts: e.parts ?? null, filter: p.filter, backdrop: p.backdrop ?? null, inline: e.kind === "text" ? (e.inline ?? null) : null, editing: editingOf(e) });
       }

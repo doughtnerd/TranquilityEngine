@@ -3,7 +3,7 @@
  * contract's `UIElementPaint`, so a drawing backend reads no component. Hover, press and navigation focus (ADR 0340,
  * 0428) are applied here; `backgroundImage` text is parsed here, once per value per component.
  */
-import { UIButton, UIInputField, UIPanel, UISvg, UITextArea, UIVideo, isFocusableUI, type UIComponentType, type UIImage, type UISelect, type UIText } from "./components";
+import { UIButton, UIInputField, UIPanel, UISvg, UITextArea, UIVideo, isFocusableUI, type UICanvasElement, type UIComponentType, type UIImage, type UISelect, type UIText } from "./components";
 import { parseBackgroundImage } from "./document/paintValues";
 import type { UIBackgroundImagePaint, UIBoxPaint, UICornerRadii, UIElementPaint, UIFieldPaint, UIShadowPaint } from "./draw/contract";
 import { uiInteractions } from "./interactions";
@@ -107,6 +107,12 @@ export function paintOf(el: UILaidOutElement): UIElementPaint {
       if (c instanceof UISvg) return { kind: "svg", ...commonOf(c), markup: c.markup, color: c.color, fit: c.fit };
       if (c instanceof UIVideo) return { kind: "video", ...commonOf(c), media: c.media, fit: c.fit };
       return { kind: "image", ...commonOf(c), image: (c as UIImage).image, fit: (c as UIImage).fit };
+    case "drawing": {
+      // ADR 0667: a <canvas>'s recorded drawing, in its own pixels.
+      const d = c as UICanvasElement;
+      const drawing = d.drawing;
+      return { kind: "drawing", ...commonOf(c), commands: drawing.commands, version: drawing.version, width: d.pixelWidth, height: d.pixelHeight };
+    }
     case "input":
     case "select":
     case "textarea":

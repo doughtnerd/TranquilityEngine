@@ -27,6 +27,8 @@ const VIEW_ONLY = new Set([
   "engine.UITextArea", "engine.UIToggle", "engine.UIRadio", "engine.UISlider", "engine.UISelect", "engine.UIOption", "engine.UIProgress", "engine.UIMeter", "engine.UILabel", "engine.UIForm",
   // ADR 0430: inline SVG and media.
   "engine.UISvg", "engine.UIVideo", "engine.UIAudio",
+  // ADR 0667: a canvas drawn by script.
+  "engine.UICanvasElement",
 ]);
 
 

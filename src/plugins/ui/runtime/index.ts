@@ -4,7 +4,7 @@
 // overlays and input routing use the core. `myco` exports its public parts (`./public.ts`).
 // Runtime code: never imports from `src/editor/` or Babylon (the feature's code loads on demand).
 import type { RenderFeatureSpec } from "../../../engine/render/renderFeatures";
-import { isUIComponent, UIAudio, UIButton, UICanvas, UIForm, UIImage, UIInputField, UILabel, UIMeter, UIOption, UIPanel, UIProgress, UIRadio, UISelect, UISlider, UISvg, UIText, UITextArea, UIToggle, UIVideo } from "../../../engine/ui/components";
+import { isUIComponent, UIAudio, UIButton, UICanvas, UIForm, UIImage, UIInputField, UILabel, UIMeter, UIOption, UIPanel, UIProgress, UIRadio, UISelect, UISlider, UISvg, UIText, UITextArea, UIToggle, UIVideo, UICanvasElement } from "../../../engine/ui/components";
 import { UIControlMapper } from "./UIControlMapper";
 import { UIView } from "./UIView";
 import type { RuntimePlugin } from "../../runtimeContext";
@@ -44,7 +44,7 @@ const UI_PREFERENCES_SERVICE: WorldServiceDef<null, World> = {
 export const uiRuntimePlugin: RuntimePlugin = {
   manifest: uiManifest,
   activate(context) {
-    context.registerComponents([UICanvas, UIPanel, UIText, UIImage, UIButton, UIInputField, UITextArea, UIToggle, UIRadio, UISlider, UISelect, UIOption, UIProgress, UIMeter, UILabel, UIForm, UISvg, UIVideo, UIAudio, UIControlMapper, UIView]);
+    context.registerComponents([UICanvas, UIPanel, UIText, UIImage, UIButton, UIInputField, UITextArea, UIToggle, UIRadio, UISlider, UISelect, UIOption, UIProgress, UIMeter, UILabel, UIForm, UISvg, UIVideo, UIAudio, UICanvasElement, UIControlMapper, UIView]);
     context.registerRenderFeature({
       spec: UI_SPEC,
       load: () => import("./uiFeature").then((m) => m.loadUIFeature()),
