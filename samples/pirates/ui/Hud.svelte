@@ -44,7 +44,7 @@
 {/snippet}
 
 {#snippet marker(id: string, m: Marker | null, badge: "flag" | "home")}
-  <div {id} class="marker" class:hidden={!m} style:left={m ? `${m.left}px` : null} style:top={m ? `${m.top}px` : null}>
+  <div {id} class="marker" class:hidden={!m} style:transform={m ? `translate(${m.left}px, ${m.top}px)` : null}>
     <div class="badge">
       {#if badge === "flag"}<img src="textures/icon_flag.png" />{:else}<span>!</span>{/if}
     </div>
