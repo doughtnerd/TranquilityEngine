@@ -47,12 +47,13 @@
     fill(): void;
     stroke(): void;
   }
-  let dots: { getContext(type: "2d"): Chart2D | null } | undefined = $state();
+  // Typed as the DOM's canvas (what `bind:this` on <canvas> gives in Svelte's types); its context is the engine's.
+  let dots: HTMLCanvasElement | undefined = $state();
 
   // Each frame the dots change: a layer of dots per kind, bottom to top, each a disc in its fill with its border inside
   // its edge, as CSS draws a round box's border over its background.
   $effect(() => {
-    const ctx = dots?.getContext("2d");
+    const ctx = dots?.getContext("2d") as unknown as Chart2D | null | undefined;
     if (!ctx || !hud) return;
     ctx.clearRect(0, 0, 160, 160);
     for (const layer of LAYERS) {

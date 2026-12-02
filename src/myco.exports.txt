@@ -551,7 +551,13 @@ UIAudio: value
 UIButton: value
 UIButtonType: type
 UICanvas: value
+UICanvasCommand: type
+UICanvasContext2D: type
+UICanvasDrawing: type
+UICanvasElement: value
 UICanvasMode: type
+UICanvasTextAlign: type
+UICanvasTextBaseline: type
 UIColorScheme: type
 UIControlMapper: value
 UIControlMapperCell: type
