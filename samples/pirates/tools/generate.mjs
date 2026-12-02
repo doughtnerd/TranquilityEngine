@@ -25,7 +25,8 @@ const textures = makeTextures();
 const audio = makeAudio();
 
 clean("models", new Set([...Object.keys(models).map((n) => `${n}.obj`), "pirates.mtl"]));
-clean("textures", new Set(Object.keys(textures)));
+// ship_footprint.png isn't generated: it's the hull's underside baked in the editor (the WaterWake inspector's "Bake footprint").
+clean("textures", new Set([...Object.keys(textures), "ship_footprint.png"]));
 clean("audio", new Set(Object.keys(audio)));
 
 write("models", "pirates.mtl", MTL);

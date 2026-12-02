@@ -70,6 +70,24 @@ function splash() {
   );
 }
 
+/** A wave breaking against rock or a hull: a heavy low thump, a roar of white water, then a hissing wash back. */
+function waveCrash() {
+  const r = rng(110);
+  const low = lowpass(180);
+  const roar = lowpass(1400);
+  const hiss = highpass(2500);
+  return normalize(
+    samples(1.8, (t) => {
+      const noise = r() * 2 - 1;
+      const thump = low(noise) * 3.2 * env(t, 0.03, 0.25);
+      const body = roar(noise, 400 + 1600 * Math.exp(-t * 3)) * 1.3 * env(t, 0.06, 0.45);
+      const wash = hiss(noise) * 0.35 * env(t, 0.25, 0.6);
+      return thump + body + wash;
+    }),
+    0.85,
+  );
+}
+
 function crunch() {
   const r = rng(103);
   const lp = lowpass(2200);
@@ -177,6 +195,7 @@ export function makeAudio() {
   const clips = {
     "cannon_fire.wav": cannon(),
     "cannonball_splash.wav": splash(),
+    "wave_crash.wav": waveCrash(),
     "wood_crunch.wav": crunch(),
     "thunder.wav": thunder(),
     "rain_loop.wav": rain(),

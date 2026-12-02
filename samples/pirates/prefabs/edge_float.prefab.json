@@ -1,0 +1,26 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "float",
+      "name": "Float",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "scale": [1, 0.12, 0.5]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/edge.material.json",
+            "castShadows": false,
+            "receiveShadows": false
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,22 @@
+{
+  "format": "myco.scene@5",
+  "nodes": [
+    {
+      "id": "buoy",
+      "name": "Buoy",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "asset:models/flag.obj#Buoy",
+            "castShadows": false
+          }
+        }
+      ]
+    }
+  ]
+}

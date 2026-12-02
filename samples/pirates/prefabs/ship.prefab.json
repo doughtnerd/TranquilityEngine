@@ -27,6 +27,93 @@
             "hp": 100,
             "battery": 2
           }
+        },
+        {
+          "type": "pirates.Surf",
+          "data": {}
+        },
+        {
+          "type": "engine.WaterWake",
+          "data": {
+            "fullSpeed": 9,
+            "width": 3.2,
+            "life": 2.6,
+            "bow": 2.25,
+            "stern": -1.8,
+            "foam": 0.6,
+            "ripples": 0.6,
+            "footprint": "asset:textures/ship_footprint.png",
+            "draft": 0.6,
+            "feather": 0.3,
+            "footprintSize": [
+              2.44,
+              5.15
+            ],
+            "footprintOffset": [
+              0,
+              0.075
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "spray-port",
+      "name": "Bow Spray (port)",
+      "parent": "ship",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.4,
+              0.2,
+              1.75
+            ],
+            "rotation": [
+              0,
+              0,
+              0.4332,
+              0.9013
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/bowspray.particles.json",
+            "emissionScale": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "spray-starboard",
+      "name": "Bow Spray (starboard)",
+      "parent": "ship",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.4,
+              0.2,
+              1.75
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.4332,
+              0.9013
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/bowspray.particles.json",
+            "emissionScale": 0
+          }
         }
       ]
     },

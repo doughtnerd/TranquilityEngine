@@ -222,7 +222,7 @@ defineSystem({
   },
 });
 
-/** Plays what the server reports: its sound (sounds.ts) where it happened, a splash on the water, a lightning bolt. */
+/** Plays what the server reports: its sound (sounds.ts) where it happened, a burst where something broke or sank, a lightning bolt. */
 defineSystem({
   name: "pirates.PlayFx",
   phase: "update",
@@ -232,8 +232,9 @@ defineSystem({
       // The playlist holds the level, variation, bus and falloff; a flat one ignores the position.
       const sound = FX_SOUNDS[fx.kind];
       if (sound) Audio.play(sound, { position: { x: fx.x, y: fx.y, z: fx.z } });
-      if (fx.kind === FxKind.splash || fx.kind === FxKind.hit || fx.kind === FxKind.sink || fx.kind === FxKind.crunch || fx.kind === FxKind.cloud) {
-        const size = fx.kind === FxKind.sink ? 3 : fx.kind === FxKind.cloud ? 6 : fx.kind === FxKind.splash ? 1 : 0.7;
+      // A ball into the water splashes through the water itself: the ball's WaterDisturber (prefabs/cannonball.prefab.json).
+      if (fx.kind === FxKind.hit || fx.kind === FxKind.sink || fx.kind === FxKind.crunch || fx.kind === FxKind.cloud) {
+        const size = fx.kind === FxKind.sink ? 3 : fx.kind === FxKind.cloud ? 6 : 0.7;
         const node = GameObject.instantiate(SPLASH_PREFAB, { position: [fx.x, fx.y, fx.z] });
         node.transform!.scale.set(size, size, size);
       }
@@ -245,8 +246,9 @@ defineSystem({
   },
 });
 
-/** The arena's edge on the water: a glowing line of floats, with a buoy every few, built per arena. */
-const EDGE_MATERIAL = "asset:materials/edge.material.json";
+/** The arena's edge on the water: a glowing line of floats, with a buoy every few, built per arena from their prefabs. */
+const EDGE_FLOAT_PREFAB = "prefabs/edge_float.prefab.json";
+const BUOY_PREFAB = "prefabs/buoy.prefab.json";
 const EDGE_SPACING = 2.5;
 const BUOY_EVERY = 4;
 interface Edge {
@@ -265,17 +267,13 @@ function buildEdge(radius: number): Edge {
     const a = (i / count) * Math.PI * 2;
     const x = Math.sin(a) * radius, z = -Math.cos(a) * radius;
     const yaw = Math.PI - a;
-    const float = GameObject.create(`Float ${i + 1}`, { parent: root });
-    float.transform!.position.set(x, 0, z);
+    const float = GameObject.instantiate(EDGE_FLOAT_PREFAB, { parent: root, position: [x, 0, z], name: `Float ${i + 1}` });
     float.transform!.rotation = Quaternion.fromEuler(0, yaw, 0);
-    float.transform!.scale.set(length, 0.12, 0.5);
-    float.addComponent(MeshRenderer, { mesh: "builtin:cube", material: EDGE_MATERIAL, castShadows: false, receiveShadows: false });
+    float.transform!.scale.x = length;
     floats.push({ transform: float.transform!, x, z, lift: 0.12 });
     if (i % BUOY_EVERY !== 0) continue;
-    const buoy = GameObject.create(`Buoy ${i / BUOY_EVERY + 1}`, { parent: root });
-    buoy.transform!.position.set(x, 0, z);
+    const buoy = GameObject.instantiate(BUOY_PREFAB, { parent: root, position: [x, 0, z], name: `Buoy ${i / BUOY_EVERY + 1}` });
     buoy.transform!.rotation = Quaternion.fromEuler(0, yaw, 0);
-    buoy.addComponent(MeshRenderer, { mesh: "asset:models/flag.obj#Buoy", castShadows: false });
     floats.push({ transform: buoy.transform!, x, z, lift: -0.05 });
   }
   return { radius, root, floats };
