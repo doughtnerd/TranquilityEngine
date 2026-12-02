@@ -107,11 +107,11 @@ describe("soft particles and particle height fog (ADR 0126)", () => {
     const fogScene = new Scene(engine);
     const wgsl = language === "wgsl";
     const standard = (await shaderText(new StandardMaterial("s", fogScene))).fragment;
-    const fogged = standard.lastIndexOf(wgsl ? "mycoHeightFogAmount(fragmentInputs.vPositionW" : "mycoHeightFogAmount(vPositionW");
+    const fogged = standard.lastIndexOf(wgsl ? "mycoApplyHeightFog(color.rgb, fragmentInputs.vPositionW" : "mycoApplyHeightFog(color.rgb, vPositionW");
     expect(fogged).toBeGreaterThan(0);
     expect(standard.indexOf(wgsl ? "mix(uniforms.vFogColor,color.rgb,fog)" : "mix(vFogColor,color.rgb,fog)")).toBeGreaterThan(fogged);
     const pbr = (await shaderText(new PBRMaterial("p", fogScene))).fragment;
-    expect(pbr).toContain(wgsl ? "finalColor = vec4f(mix(finalColor.rgb, uniforms.mycoHeightFogColor.rgb" : "finalColor = vec4(mix(finalColor.rgb, mycoHeightFogColor.rgb");
+    expect(pbr).toContain(wgsl ? "finalColor = vec4f(mycoApplyHeightFog(finalColor.rgb, fragmentInputs.vPositionW" : "finalColor = vec4(mycoApplyHeightFog(finalColor.rgb, vPositionW"); // height fog and fog volumes (ADR 0672)
     fogScene.dispose();
     engine.dispose();
   });

@@ -54,6 +54,34 @@ volumes each frame, picks the 8, and sets them on the scene with `setFogVolumes(
 flat ellipsoid matching `CLOUD_RADIUS`, faded by the client script as the cloud thins (`density`), plus a reduced rim of
 particles for motion.
 
+## As built
+
+(2026-12-02; the King of Pirates fog cloud is separate work.)
+
+- **Component:** `FogVolume` in `render/components.ts` (fields as above), exported from `myco`. Editor: Create >
+  Effects > Fog Volume (`nodeKinds.ts`), Add Component > Rendering (`componentCategories.ts`), and an icon with the
+  ellipsoid's three great circles as a wireframe (`render/babylon/editorIcons.ts`), since the volume has no mesh to click.
+- **Selection and shape:** `render/fogVolumes.ts` (pure): `selectFogVolumes` keeps the volumes whose bounding spheres
+  are inside every view plane, nearest first, measured to the bounding sphere's surface (zero for every volume the eye
+  is inside) then to its centre; `fogVolumeLimit` (8, 4 on low particle quality); `fogVolumeShape` turns the node's
+  world matrix and `radius` into the world-to-unit-sphere rows and the bounding sphere (longest scaled axis).
+- **Uniforms:** one `vec4` array, `mycoFogVolumes[40]` (8 volumes × 5 vec4s: the matrix's three rows, (colour,
+  density), (falloff, 0, 0, 0)), plus `mycoFogVolumeInfo.x` = the count. Babylon 9.32's material plugin UBO takes
+  `arraySize` and declares it for both GLSL (`vec4 name[40]`) and WGSL (`array<vec4f, 40>`); custom shaders declare
+  it as an ordinary uniform array (`effect.setFloatArray4`). The loop runs to the constant 8 and breaks at the count.
+- **Shader code:** `heightFog.ts` holds it in KSL (`VOLUMES`), joined with height fog into the shared `FOG` source.
+  The hook's two functions keep their names and now cover both: `mycoApplyHeightFog` applies height fog then the
+  volumes; `mycoHeightFogFactor` returns `1 − (1 − height)(1 − volumes)`. The material plugin calls the same function
+  under `#if defined(MYCO_HEIGHT_FOG) || defined(MYCO_FOG_VOLUMES)`, so the kernel particle draws needed no change.
+  The closed form is tested by running the KSL as JavaScript (ADR 0250) against numeric integration.
+- **Sync:** `FogFeature.sync` gathers enabled volumes with `density > 0` and a non-degenerate shape, and chooses for
+  the main view's camera (`FeatureSyncContext.viewCamera`, else the scene's active camera), refreshing its view and
+  projection first. A volume fading to density 0 is dropped, so the last one going recompiles once.
+- **The sky:** the skybox is a PBR mesh that takes fog, so volumes fog it like any surface: a cloud between the camera
+  and the sky hides the sky behind it (a volume that left the sky clear would show its outline only against
+  geometry). A plain background colour has no mesh, so it isn't fogged. This differs from "the sky is not fogged by
+  volumes" above; the sky's own `affectsSkybox` dimming still comes from `Fog` alone.
+
 ## Alternatives considered
 
 - **Froxel volumetric fog with particle injection (Unity HDRP, Unreal Volumetric Fog)** — handles lighting and

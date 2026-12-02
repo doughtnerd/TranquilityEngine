@@ -199,6 +199,7 @@ FixedJoint2D: value
 FixedJoint: value
 Fog: value
 FogMode: type
+FogVolume: value
 ForceMode: type
 GAMEPAD_AXES: value
 GAMEPAD_BUTTONS: value
