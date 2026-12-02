@@ -128,15 +128,21 @@ test that a UI with no changes does no layout work in a frame.
   advances a World's animations together), `requestAnimationFrame` callbacks, and Svelte writes applied outside the
   view's flush (its microtask, another view's flush); the restyles they cause still wait.
 - **Pirates HUD:** edge markers move with `transform` instead of `left`/`top`.
-- **Game data into Svelte (the pattern, 2026-12-02):** the Pirates HUD script no longer rebuilds a view model, stringifies
-  it and deep-diffs it into a `$state` props proxy each frame. `samples/pirates/scripts/hudModel.ts` makes one Svelte store
-  (`svelte/store` `writable`) per part of the HUD; the script creates one model per client World, hands its stores to the
-  component once (`model` prop), and each frame sets only the parts whose values changed (`publish`, compared by value).
+- **Game data into Svelte (the pattern, 2026-12-02):** stores at the boundary, runes inside. The Pirates HUD script no
+  longer formats a view model and deep-diffs it into a `$state` props proxy each frame. It reports the game's facts in
+  Svelte stores (`svelte/store` `writable`) split by how often they change (`samples/pirates/scripts/hudModel.ts`: this
+  ship, the match, its clocks, the scores, the chart's marks, the edge markers, the banners, the controls, the dialog),
+  one model per client World, handed to the component once; it sets a store when its facts changed (compared by value).
   A plain script importing `svelte/store` gets the engine's one Svelte instance (the project linker treats any module
   importing a UI runtime specifier as UI code). `ui/Hud.svelte` mounts `ui/HudScreen.svelte` once the model has arrived
-  (a view can mount before its script starts), which reads the stores as `$clock`, `$hull`… Measured as below: `Hud.update`
-  0.49 → 0.15 ms a frame (the proxy patch 0.35 ms, the store publish 0.04), Svelte's runtime 0.35 → 0.10 ms, the whole
-  headless frame 3.3 → 2.9 ms.
+  (a view can mount before its script starts); it derives everything it shows with `$derived` from the stores it reads,
+  formatted by pure functions in `samples/pirates/scripts/hudFormat.ts` (no state, so a copy in the UI's bundle would be
+  harmless), and derives strings and numbers where bindings read them, so a value that comes out the same wakes nothing.
+  Measured as below: `Hud.update` 0.49 → 0.14 ms a frame, Svelte's runtime 0.35 → 0.11 ms, HUD script and UI together
+  1.3 → 0.8–0.9 ms, the whole headless frame 3.3 → 2.7–2.9 ms. A first version that published formatted parts from the
+  script measured the same; this one keeps presentation in the UI. Bundling fast and slow facts in one store (the clock
+  with the match's phase, the edge markers with the banners) re-ran the slow parts' bindings every frame (attribute
+  writes 12 a frame, most of them unchanged); split, 8.
 - **Measured** (Pirates HUD steady frame, headless, the `piratesHudSteadyFrame` harness under a 100 µs sampling
   profiler, 600 frames, idle machine): `UICore.sync` 0.97 → 0.34 ms a frame, the host's systems 0.72 → 0.41 ms, the
   whole headless frame 4.30 → 3.1–3.3 ms. Work a frame: restyles 6.8 → 1.6, selector matches 1090 → 5, property

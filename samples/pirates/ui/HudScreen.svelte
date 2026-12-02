@@ -1,18 +1,39 @@
 <script lang="ts">
-  // The heads-up display's screen (ADR 0423), mounted by ui/Hud.svelte. scripts/behaviors/Hud.ts works out what it shows
-  // each frame and sets the parts that changed in its view model, `model` (scripts/hudModel.ts: texts, the leaderboard,
-  // the results, the minimap's dots, bars, colours and marker positions), with `on` for the "Leave the match?" dialog's
-  // buttons. Banners and the dialog are shown and hidden with the "hidden" class (display: none). Dynamic texts go in the
-  // `text` attribute, which keeps their runs of spaces and line breaks (text content collapses them, as in HTML).
-  import type { BatteryView as Battery, HudModel, MarkerView as Marker } from "../scripts/hudModel";
+  // The heads-up display's screen (ADR 0423), mounted by ui/Hud.svelte. scripts/behaviors/Hud.ts sets the game's facts in
+  // the view model's stores (`model`, scripts/hudModel.ts: this ship, the match, the scores, the chart's marks, what's on
+  // screen, the controls, the dialog), each when it changed; everything shown here is derived from them
+  // (scripts/hudFormat.ts formats), so a text whose facts didn't change isn't touched. `on` has the "Leave the match?"
+  // dialog's buttons. Banners and the dialog are shown and hidden with the "hidden" class (display: none). Dynamic texts
+  // go in the `text` attribute, which keeps their runs of spaces and line breaks (text content collapses them, as in HTML).
+  import type { HudModel, MarkerView as Marker } from "../scripts/hudModel";
+  import { batteryOf, boardOf, clockText, dotsOf, edgeOf, fogText, hullOf, LAYERS, legendOf, middleBackground, nextText, powersText, resultLines, statusText, type BatteryView as Battery } from "../scripts/hudFormat";
 
-  // ADR 0667: one store per part of the HUD, set by the script only when that part changed (Hud.svelte mounts this once
-  // the script has handed the model over).
+  // ADR 0667: stores at the boundary (the script writes them), runes inside: each value below is derived from the stores
+  // it reads and recomputed only when one of them changed.
   let { model, on }: { model: HudModel; on: { leave(): void; stay(): void } } = $props();
   // svelte-ignore state_referenced_locally
-  const { clock, status, lines, next, middle, powers, hull, port, starboard, help, board, legend, flagMarker, homeMarker, edge, fog, leave, dots: dotLayers } = model;
+  const { player, match, timers, scores, chart, markers, screen, controls, leave } = model;
 
-  const LAYERS = ["land", "clouds", "pickups", "flag-dots", "ships"] as const;
+  // Strings and numbers where a binding reads them: a derived value that comes out the same wakes nothing.
+  const clock = $derived(clockText($match, $timers));
+  const status = $derived(statusText($player, $match, $scores));
+  const lines = $derived(resultLines($match, $scores));
+  const next = $derived(nextText($match, $timers));
+  const background = $derived(middleBackground($match, $scores));
+  const powers = $derived(powersText($player, $match, $timers));
+  const hull = $derived(hullOf($player));
+  const hullLabel = $derived(hull.label);
+  const hullWidth = $derived(hull.width);
+  const hullFill = $derived(hull.fill);
+  const hullSwatch = $derived(hull.swatch);
+  const port = $derived(batteryOf($player, $controls, "port"));
+  const starboard = $derived(batteryOf($player, $controls, "starboard"));
+  const board = $derived(boardOf($scores));
+  const legend = $derived(legendOf($scores));
+  const dotLayers = $derived(dotsOf($chart.marks));
+  const edge = $derived(edgeOf($screen));
+  const fog = $derived(fogText($screen));
+  const leaveDetail = $derived($leave.canLeave ? "A bot takes your ship's place." : "This match has no harbour to go back to.");
 
   // The minimap's dots are drawn into a <canvas> (ADR 0667): the parts of its 2D context used here. Drawing touches no
   // styles or layout, and the canvas redraws its own layer alone (ADR 0666).
@@ -36,7 +57,7 @@
     if (!ctx) return;
     ctx.clearRect(0, 0, 160, 160);
     for (const layer of LAYERS) {
-      for (const d of $dotLayers[layer]) {
+      for (const d of dotLayers[layer]) {
         const r = d.size / 2, x = d.left + r, y = d.top + r;
         ctx.fillStyle = d.fill;
         ctx.beginPath();
@@ -75,40 +96,40 @@
   <div id="screen">
     <div id="top">
       <div id="clock-box">
-        <span id="clock" text={$clock}></span>
+        <span id="clock" text={clock}></span>
       </div>
     </div>
 
     <!-- A line while sunk; the results (eight lines, best first) when the match ends. -->
     <div id="middle-row">
-      <div id="middle" style:background-color={$middle}>
-        <span id="status" text={$status}></span>
+      <div id="middle" style:background-color={background}>
+        <span id="status" text={status}></span>
         <div id="lines">
-          {#each $lines as text, i (i)}
+          {#each lines as text, i (i)}
             <span class="line" text={text}></span>
           {/each}
         </div>
-        <span id="next" text={$next}></span>
+        <span id="next" text={next}></span>
       </div>
     </div>
 
     <div id="bottom">
-      <div id="powers" class:hidden={!$powers}>
-        <span id="powers-label" text={$powers}></span>
+      <div id="powers" class:hidden={!powers}>
+        <span id="powers-label" text={powers}></span>
       </div>
       <div id="bars">
-        {@render battery("port", $port)}
+        {@render battery("port", port)}
         <div id="hull">
-          <div id="hull-swatch" style:background-color={$hull.swatch}></div>
-          <span id="hull-label" text={$hull.label}></span>
+          <div id="hull-swatch" style:background-color={hullSwatch}></div>
+          <span id="hull-label" text={hullLabel}></span>
           <div id="hull-bar">
-            <div id="hull-fill" style:width={$hull.width} style:background-color={$hull.fill}></div>
+            <div id="hull-fill" style:width={hullWidth} style:background-color={hullFill}></div>
           </div>
         </div>
-        {@render battery("starboard", $starboard)}
+        {@render battery("starboard", starboard)}
       </div>
       <!-- The text attribute keeps runs of spaces and line breaks, which text content collapses, as in HTML. -->
-      <span id="help" text={$help}></span>
+      <span id="help" text={$controls.help}></span>
     </div>
   </div>
 
@@ -116,7 +137,7 @@
     <!-- A row per captain, best first: this captain's row (.mine), sunk ships (.sunk) and the flag's holder (.holder). -->
     <div id="leaderboard">
       <span id="board-title">Captains</span>
-      {#each $board as row (row.team)}
+      {#each board as row (row.team)}
         <div class="board-row" class:mine={row.mine} class:sunk={row.sunk} class:holder={row.holder}>
           <span class="rank" text={row.rank}></span>
           <div class="swatch" style:background-color={row.swatch}></div>
@@ -135,24 +156,24 @@
           <span>N</span>
         </div>
       </div>
-      <span id="legend" text={$legend}></span>
+      <span id="legend" text={legend}></span>
     </div>
 
     <!-- Markers at the screen's edge: the flag (or its holder) off screen, and the way back from outside the arena. -->
-    {@render marker("flag-marker", $flagMarker, "flag")}
-    {@render marker("home-marker", $homeMarker, "home")}
+    {@render marker("flag-marker", $markers.flag, "flag")}
+    {@render marker("home-marker", $markers.home, "home")}
 
-    <div id="edge" class:hidden={!$edge}>
-      <div id="edge-box" class="box" style:background-color={$edge?.background ?? null} style:opacity={$edge?.opacity ?? null}>
-        <span class="title" text={$edge?.title ?? ""}></span>
-        <span class="detail" text={$edge?.detail ?? ""}></span>
+    <div id="edge" class:hidden={!edge}>
+      <div id="edge-box" class="box" style:background-color={edge?.background ?? null} style:opacity={edge?.opacity ?? null}>
+        <span class="title" text={edge?.title ?? ""}></span>
+        <span class="detail" text={edge?.detail ?? ""}></span>
       </div>
     </div>
 
-    <div id="fog" class:hidden={$fog === null}>
+    <div id="fog" class:hidden={fog === null}>
       <div id="fog-box" class="box">
         <span class="title">Hidden in the fog</span>
-        <span class="detail" text={$fog ?? ""}></span>
+        <span class="detail" text={fog ?? ""}></span>
       </div>
     </div>
   </div>
@@ -161,7 +182,7 @@
   <div id="leave" class:hidden={!$leave.open}>
     <div id="leave-box">
       <span class="title">Leave the match?</span>
-      <span class="detail" text={$leave.detail}></span>
+      <span class="detail" text={leaveDetail}></span>
       <div id="leave-buttons">
         <button id="leave-go" class:hidden={!$leave.canLeave} onclick={() => on.leave()}><span>Leave</span></button>
         <button id="leave-stay" onclick={() => on.stay()}><span>Keep sailing</span></button>

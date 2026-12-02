@@ -120,7 +120,9 @@ it("the Pirates HUD's steady frame in a running match does no more UI work than 
   // resolveStyle 6.8–7.0, attribute writes 7.5–7.6, selector matches 1076–1105 a frame. ADR 0667 (2026-12-02): selector
   // rules indexed by id and class, inline-style-only restyles reusing their matched rules, the minimap drawn on a canvas
   // and the core applying only changed elements' properties: restyles 1.4–1.7, resolveStyle 1.4–1.7, attribute writes
-  // 5.1–5.8, selector matches 4.7–5.3, property applies 0.6 a frame (every laid-out element before). Raise a bound with a
+  // 5.1–5.8, selector matches 4.7–5.3, property applies 0.6 a frame (every laid-out element before). The HUD then fed
+  // Svelte through fact stores and `$derived` (ADR 0667's pattern): attribute writes 8.2, most of them unchanged sets the
+  // host skips (a derived value re-run to the same result), selector matches 6.1. Raise a bound with a
   // reason in the ADR when a feature needs the work (CLAUDE.md: a tripwire against accidental growth, not a design limit).
   expect(perFrame.syncs, "one UI sync a frame").toBe(1);
   expect(perFrame.restyles, "element restyles a frame").toBeLessThan(4);
