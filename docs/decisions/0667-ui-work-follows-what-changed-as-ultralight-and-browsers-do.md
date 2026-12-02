@@ -1,6 +1,6 @@
 # 0667. UI work follows what changed: elements report their changes, and an unchanged UI costs nothing a frame
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-02
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

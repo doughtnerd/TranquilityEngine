@@ -628,7 +628,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0664](decisions/0664-water-surfaces-draw-through-a-water-target-shader-graph-with-a-default-ocean-graph.md) | Water surfaces draw through a `water` shader-graph target (fixed wave vertex stage, water nodes wrapping the KSL functions), with a shipped Ocean graph as the default and `WaterSurface.material` | Proposed |
 | [0665](decisions/0665-the-wake-field-runs-on-the-gpu-and-bodies-press-it-through-zero-sum-footprint-stamps.md) | The wake field runs on the GPU (ping-pong float targets, KSL kernels, one submit a frame); bodies press it through zero-sum stamps, hulls through a footprint image (`WaterWake.footprint`, draft, feather; baked from the meshes as a starting PNG) | Proposed |
 | [0666](decisions/0666-ui-elements-with-will-change-draw-in-their-own-layer.md) | UI elements with CSS `will-change` draw in their own layer (a texture, composited as a quad): moving one costs no redraw, a change inside one redraws only it; diagnostics point at candidates | Accepted |
-| [0667](decisions/0667-ui-work-follows-what-changed-as-ultralight-and-browsers-do.md) | UI work follows what changed (as Ultralight and browsers do): UI fields report changes, an unchanged UI costs no sync, inline style changes skip matching, layers composite opacity, a `<canvas>` element, a per-view update cap | Proposed |
+| [0667](decisions/0667-ui-work-follows-what-changed-as-ultralight-and-browsers-do.md) | UI work follows what changed (as Ultralight and browsers do): UI fields report changes, an unchanged UI costs no sync, inline style changes skip matching, layers composite opacity, a `<canvas>` element, a per-view update cap | Accepted |
 
 ## Working with decisions
 
