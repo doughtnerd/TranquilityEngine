@@ -23,6 +23,7 @@ import type { KernelSystem } from "../../scene/particleKernelProgram";
 import { outputSorts } from "../../scene/particleGraph";
 import { DRAW_MODE, materialTrails, materialVertexCode } from "../particles/gpu/kernelShader";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import type { LiveDraw } from "./liveDraws";
 import type { Draw } from "./particleDraw";
 
 /** The textures a material draw reads, from the run (latest state, uniforms, look-up table, sorted pairs). */
@@ -151,6 +152,8 @@ export class KernelMaterialDraw implements Draw {
   readonly sorted: boolean;
   /** A trail output: a ribbon through each particle's history. */
   readonly trail: boolean;
+  /** Live-only draws and bounds culling (ADR 0670 §2, §3). */
+  private readonly live: LiveDraw | null;
 
   constructor(
     scene: Scene,
@@ -160,8 +163,9 @@ export class KernelMaterialDraw implements Draw {
     private readonly source: KernelTextureSource & { sortFor?(): void },
     /** An unshared copy of the material asset (disposed with the draw). */
     private readonly copy: { material: PBRMaterial; dispose(): void },
-    opts: { mesh?: ModelMesh; interleaved: boolean },
+    opts: { mesh?: ModelMesh; interleaved: boolean; live?: LiveDraw },
   ) {
+    this.live = opts.live ?? null;
     const out = kernel.outputs[output];
     this.sorted = outputSorts(out.settings);
     this.trail = materialTrails(kernel, output);
@@ -224,8 +228,9 @@ export class KernelMaterialDraw implements Draw {
     return this.mesh.isReady(true);
   }
 
-  /** This frame's textures (after the run stepped). */
-  update(): void {
+  /** This frame's textures (after the run stepped), drawing only what lives; `warm`: every slot (the warm-up). */
+  update(warm = false): void {
+    if (this.live && !this.live.apply(this.mesh, warm)) return; // nothing to draw: no textures to copy
     if (this.sorted) this.source.sortFor?.();
     this.plugin.current = this.source.textures(this.sorted, this.trail);
   }

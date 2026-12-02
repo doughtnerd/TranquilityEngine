@@ -33,6 +33,8 @@ export interface ParticleStats {
   particles: number;
   batches: number;
   previewed: { time: number; count: number } | null;
+  /** Systems their effect types culled last frame (ADR 0671), by reason. */
+  culled: { distance: number; offscreen: number; instances: number };
 }
 
 /** @internal What the last frame drew and the GPU resources the surface holds (play mode's Stats). */

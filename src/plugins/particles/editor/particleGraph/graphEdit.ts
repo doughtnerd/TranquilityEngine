@@ -22,6 +22,8 @@ import type {
   GraphProperty,
   GraphPropertyType,
   OutputContext,
+  OutputCutout,
+  OutputResolution,
   OutputSettings,
   OutputSort,
   OutputType,
@@ -29,10 +31,11 @@ import type {
   ParticleGraphSystem,
   SimulationChoice,
   SpawnSettings,
+  SystemBounds,
   SystemSettings,
   Vec2,
 } from "../../../../engine/scene/particleGraph";
-import { PARTICLE_GRAPH_FORMAT } from "../../../../engine/scene/particleGraph";
+import { DEFAULT_CUTOUT_THRESHOLD, DEFAULT_FOG_DENSITY, DEFAULT_FOG_FALLOFF, PARTICLE_GRAPH_FORMAT } from "../../../../engine/scene/particleGraph";
 import { newGraphId, parseParticleGraph, systemTemplate } from "../../../../engine/scene/particleGraphFormat";
 import { graphDocument, pasteProperties, type GraphWiringEdits } from "../../../../editor/sdk";
 import { nodeDef, type PortType } from "../../../../engine/scene/particleNodes";
@@ -319,6 +322,91 @@ export const setOutputSort = (graph: ParticleGraph, id: string, sort: OutputSort
     else delete o.settings.sort;
   });
 
+/** Set the output's cutout quads (ADR 0670 §1): "auto" (the default) is not written. */
+export const setOutputCutout = (graph: ParticleGraph, id: string, cutout: OutputCutout, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o) return;
+    if (cutout === "off") o.settings.cutout = "off";
+    else delete o.settings.cutout;
+  });
+
+/** Set the cutout polygon's most vertices, 4 or 8 (8, the default, is not written). */
+export const setOutputCutoutVertices = (graph: ParticleGraph, id: string, vertices: 4 | 8, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o) return;
+    if (vertices === 4) o.settings.cutoutVertices = 4;
+    else delete o.settings.cutoutVertices;
+  });
+
+/** Set the cutout's alpha threshold, 0–1 (the default 0.02 is not written). */
+export const setOutputCutoutThreshold = (graph: ParticleGraph, id: string, threshold: number, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o || !Number.isFinite(threshold)) return;
+    const t = Math.min(1, Math.max(0, threshold));
+    if (t !== DEFAULT_CUTOUT_THRESHOLD) o.settings.cutoutThreshold = t;
+    else delete o.settings.cutoutThreshold;
+  });
+
+/** Set the output's camera fade (ADR 0670 §4), `[near, far]` metres; null, or far not past near, turns it off (not written). */
+export const setOutputCameraFade = (graph: ParticleGraph, id: string, fade: readonly [number, number] | null, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o) return;
+    const near = Math.max(0, fade?.[0] ?? 0);
+    const far = fade?.[1] ?? 0;
+    if (fade && Number.isFinite(near) && Number.isFinite(far) && far > near) o.settings.cameraFade = [near, far];
+    else delete o.settings.cameraFade;
+  });
+
+/** Set the output's screen-size cap (ADR 0670 §5), a fraction of the viewport's height; 0 or less turns it off (not written). */
+export const setOutputMaxScreenSize = (graph: ParticleGraph, id: string, fraction: number, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o) return;
+    if (fraction > 0 && Number.isFinite(fraction)) o.settings.maxScreenSize = fraction;
+    else delete o.settings.maxScreenSize;
+  });
+
+/** Set the output's drawing resolution (ADR 0673): "full" (the default) is not written. */
+export const setOutputResolution = (graph: ParticleGraph, id: string, resolution: OutputResolution, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o) return;
+    if (resolution === "half") o.settings.resolution = "half";
+    else delete o.settings.resolution;
+  });
+
+/** Set a Volumetric Fog output's density (ADR 0675), extinction per metre at a particle's centre, 0 or more (the default 1 is not written). */
+export const setOutputFogDensity = (graph: ParticleGraph, id: string, density: number, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o || !Number.isFinite(density)) return;
+    const d = Math.max(0, density);
+    if (d !== DEFAULT_FOG_DENSITY) o.settings.density = d;
+    else delete o.settings.density;
+  });
+
+/** Set a Volumetric Fog output's falloff toward the sphere's edge (ADR 0675), 0 or more (the default 1 is not written). */
+export const setOutputFogFalloff = (graph: ParticleGraph, id: string, falloff: number, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o || !Number.isFinite(falloff)) return;
+    const f = Math.max(0, falloff);
+    if (f !== DEFAULT_FOG_FALLOFF) o.settings.falloff = f;
+    else delete o.settings.falloff;
+  });
+
+/** Set the system's fixed bounds (ADR 0670 §3); null is auto (not written). */
+export const setSystemBounds = (graph: ParticleGraph, id: string, bounds: SystemBounds | null): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const ok = bounds && [...bounds.center, ...bounds.size].every(Number.isFinite) && bounds.size.every((n) => n >= 0);
+    if (ok) s.settings.bounds = { center: [bounds.center[0], bounds.center[1], bounds.center[2]], size: [bounds.size[0], bounds.size[1], bounds.size[2]] };
+    else delete s.settings.bounds;
+  });
+
 /** Add another output to a system: the main output's type and settings, no blocks. `index` is the new output's index (null if the system isn't found). */
 export function addOutput(graph: ParticleGraph, id: string): { graph: ParticleGraph; index: number | null } {
   const sys = graph.systems.find((s) => s.id === id);
@@ -516,6 +604,19 @@ export const setPropertyExposed = (graph: ParticleGraph, name: string, exposed: 
   if (i < 0 || graph.properties[i].exposed === exposed) return graph;
   const g = clone(graph);
   g.properties[i].exposed = exposed;
+  return g;
+};
+
+// --- effect settings (ADR 0671) -------------------------------------------------------------------------
+
+/** The effect's effect type (`asset:…` or `builtin:effecttype/…`); "" removes it, so the effect plays under the default type. */
+export const setEffectType = (graph: ParticleGraph, ref: string): ParticleGraph => {
+  if ((graph.settings?.effectType ?? "") === ref) return graph;
+  const settings = { ...graph.settings };
+  if (ref) settings.effectType = ref;
+  else delete settings.effectType;
+  const g: ParticleGraph = { ...graph, settings };
+  if (!Object.keys(settings).length) delete g.settings;
   return g;
 };
 

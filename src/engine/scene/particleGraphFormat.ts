@@ -8,11 +8,15 @@
  */
 import { blockDef, defaultBlock, type BlockInputDef } from "./particleBlocks";
 import {
+  DEFAULT_CUTOUT_THRESHOLD,
+  DEFAULT_FOG_DENSITY,
+  DEFAULT_FOG_FALLOFF,
   GRAPH_PROPERTY_TYPES,
   OUTPUT_TYPES,
   PARTICLE_GRAPH_FORMAT,
   type BlockContext,
   type ContextKind,
+  type EffectSettings,
   type GraphBlock,
   type GraphEdge,
   type GraphEvent,
@@ -32,6 +36,7 @@ import {
   type SpawnSettings,
   type SystemSettings,
   type Vec2,
+  type Vec3,
 } from "./particleGraph";
 import {
   PARTICLES_FORMAT,
@@ -117,12 +122,12 @@ function emptySystem(id: string, name: string, position: Vec2): ParticleGraphSys
   };
 }
 
-type TemplateKind = "empty" | "simpleLoop" | "burst" | "trail" | "gpuFountain";
+type TemplateKind = "empty" | "simpleLoop" | "burst" | "trail" | "gpuFountain" | "volumetricFog";
 
 /** A new system from a template, with ids unused in `graph` (the caller adds it). */
 export function systemTemplate(graph: ParticleGraph, kind: TemplateKind, position: Vec2, name?: string): ParticleGraphSystem {
   const ids = new IdAllocator(collectIds(graph));
-  const sys = emptySystem(ids.take("s"), name ?? { empty: "System", simpleLoop: "Simple Loop", burst: "Burst", trail: "Trail", gpuFountain: "GPU Fountain" }[kind], [position[0], position[1]]);
+  const sys = emptySystem(ids.take("s"), name ?? { empty: "System", simpleLoop: "Simple Loop", burst: "Burst", trail: "Trail", gpuFountain: "GPU Fountain", volumetricFog: "Volumetric Fog" }[kind], [position[0], position[1]]);
   const add = (ctx: BlockContext, type: string, inputs: Record<string, GraphInputValue> = {}) => {
     const b = defaultBlock(type, ids.take("b"));
     Object.assign(b.inputs, inputs);
@@ -195,6 +200,18 @@ export function systemTemplate(graph: ParticleGraph, kind: TemplateKind, positio
       add(sys.initialize, "init.velocity", { speed: 1 });
       add(sys.initialize, "init.size", { size: 0.1 });
       add(sys.output, "output.widthOverLength");
+      break;
+    case "volumetricFog":
+      // ADR 0675: slow, large spheres of fog fading in and out, fed to the scene's volumetric fog (they draw nothing).
+      sys.settings = { ...sys.settings, capacity: 64 };
+      sys.output.type = "volumetricFog";
+      sys.output.settings.density = 0.2;
+      add(sys.spawn, "spawn.rate", { rate: 4 });
+      add(sys.initialize, "init.lifetime", { lifetime: { random: [6, 10] } });
+      add(sys.initialize, "init.positionSphere", { radius: 3 });
+      add(sys.initialize, "init.velocity", { speed: 0.2 });
+      add(sys.initialize, "init.size", { size: { random: [4, 6] } });
+      add(sys.update, "update.colorOverLife", { color: { gradient: { colors: [[0, "#ffffff"], [1, "#ffffff"]], alphas: [[0, 0], [0.3, 1], [0.7, 1], [1, 0]] } } });
       break;
   }
   return sys;
@@ -532,7 +549,7 @@ function parseOutput(raw: unknown, systemId: string, ctx: Ctx): OutputContext {
     speedScale: numberSetting(s, "speedScale", d.speedScale, `${at}.settings`, ctx),
     lengthScale: numberSetting(s, "lengthScale", d.lengthScale, `${at}.settings`, ctx),
     trailLength: numberSetting(s, "trailLength", d.trailLength, `${at}.settings`, ctx, 1),
-    ...extraSettings(s, [...known, "softness", "sort"], `${at}.settings`, ctx),
+    ...extraSettings(s, [...known, "softness", "sort", "cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize", "resolution", "density", "falloff"], `${at}.settings`, ctx),
   };
   // Soft particles (ADR 0096): optional, 0 (off) isn't written.
   const softness = numberSetting(s, "softness", 0, `${at}.settings`, ctx, 0);
@@ -540,6 +557,29 @@ function parseOutput(raw: unknown, systemId: string, ctx: Ctx): OutputContext {
   // Sorting (ADR 0126): "auto" isn't written.
   const sort = choiceSetting(s, "sort", ["auto", "on", "off"] as const, "auto", `${at}.settings`, ctx);
   if (sort !== "auto") settings.sort = sort;
+  // ADR 0670: cutout quads, camera fade and the screen-size cap; defaults aren't written.
+  const cutout = choiceSetting(s, "cutout", ["auto", "off"] as const, "auto", `${at}.settings`, ctx);
+  if (cutout !== "auto") settings.cutout = cutout;
+  if (s.cutoutVertices !== undefined) {
+    if (s.cutoutVertices === 4) settings.cutoutVertices = 4;
+    else if (s.cutoutVertices !== 8) warn(ctx, `${at}.settings.cutoutVertices should be 4 or 8.`, `${at}.settings.cutoutVertices`);
+  }
+  const threshold = numberSetting(s, "cutoutThreshold", DEFAULT_CUTOUT_THRESHOLD, `${at}.settings`, ctx, 0, 1);
+  if (threshold !== DEFAULT_CUTOUT_THRESHOLD) settings.cutoutThreshold = threshold;
+  if (s.cameraFade !== undefined) {
+    const f = s.cameraFade;
+    if (Array.isArray(f) && f.length === 2 && finite(f[0]) && finite(f[1]) && f[0] >= 0 && f[1] > f[0]) settings.cameraFade = [f[0], f[1]];
+    else warn(ctx, `${at}.settings.cameraFade should be [near, far] metres with 0 ≤ near < far; it's off.`, `${at}.settings.cameraFade`);
+  }
+  const maxScreen = numberSetting(s, "maxScreenSize", 0, `${at}.settings`, ctx, 0);
+  if (maxScreen > 0) settings.maxScreenSize = maxScreen;
+  // ADR 0673: half resolution; "full" isn't written.
+  if (choiceSetting(s, "resolution", ["full", "half"] as const, "full", `${at}.settings`, ctx) === "half") settings.resolution = "half";
+  // ADR 0675: a Volumetric Fog output's density and falloff (kept on any type, as the others; only that one reads them).
+  const density = numberSetting(s, "density", DEFAULT_FOG_DENSITY, `${at}.settings`, ctx, 0);
+  if (density !== DEFAULT_FOG_DENSITY) settings.density = density;
+  const falloff = numberSetting(s, "falloff", DEFAULT_FOG_FALLOFF, `${at}.settings`, ctx, 0);
+  if (falloff !== DEFAULT_FOG_FALLOFF) settings.falloff = falloff;
   return {
     type: choiceSetting(o, "type", OUTPUT_TYPES as readonly OutputType[], "quad", at, ctx),
     settings,
@@ -574,8 +614,17 @@ function parseSystem(raw: unknown, index: number, ctx: Ctx): ParticleGraphSystem
   system.settings = {
     space: choiceSetting(ss, "space", ["local", "world"] as const, sd.space, `${at}.settings`, ctx),
     capacity: Math.round(numberSetting(ss, "capacity", sd.capacity, `${at}.settings`, ctx, 1)),
-    ...extraSettings(ss, ["space", "capacity", "simulation", "seed"], `${at}.settings`, ctx),
+    ...extraSettings(ss, ["space", "capacity", "simulation", "seed", "bounds"], `${at}.settings`, ctx),
   };
+  // Fixed bounds (ADR 0670 §3): absent is "auto".
+  if (ss.bounds !== undefined) {
+    const b = isObj(ss.bounds) ? ss.bounds : null;
+    const vec = (v: unknown) => (Array.isArray(v) && v.length === 3 && v.every(finite) ? ([v[0], v[1], v[2]] as Vec3) : null);
+    const center = b ? vec(b.center) : null;
+    const size = b ? vec(b.size) : null;
+    if (center && size && size.every((n) => n >= 0)) system.settings.bounds = { center, size };
+    else warn(ctx, `${at}.settings.bounds should be { center: [x, y, z], size: [x, y, z] } (sizes 0 or more); it's auto.`, `${at}.settings.bounds`);
+  }
   if (ss.simulation !== undefined) {
     const simulation = choiceSetting(ss, "simulation", ["auto", "cpu", "gpu"] as const, "auto", `${at}.settings`, ctx);
     if (simulation !== "auto") system.settings.simulation = simulation; // "auto" is the default and isn't written
@@ -650,6 +699,19 @@ function parseNode(raw: unknown, index: number, ctx: Ctx, options: ParseGraphOpt
   if (isObj(raw.settings)) node.settings = clone(raw.settings);
   if (isObj(raw.inputs)) node.inputs = clone(raw.inputs) as Record<string, GraphInputValue>;
   return node;
+}
+
+/** The effect-wide settings (ADR 0671: its effect type), or undefined when there are none; unknown keys are kept with a warning. */
+function parseEffectSettings(raw: unknown, ctx: Ctx): EffectSettings | undefined {
+  if (raw === undefined) return undefined;
+  if (!isObj(raw)) {
+    warn(ctx, `"settings" should be an object; it's left out.`, "settings");
+    return undefined;
+  }
+  const settings: EffectSettings = { ...extraSettings(raw, ["effectType"], "settings", ctx) };
+  const effectType = textSetting(raw, "effectType", "", "settings", ctx);
+  if (effectType) settings.effectType = effectType;
+  return Object.keys(settings).length ? settings : undefined;
 }
 
 /** Read a particle graph document, migrating `myco.particles@1` files. Nothing here throws. */
@@ -755,6 +817,8 @@ export function parseParticleGraph(input: unknown, where = "particle graph", opt
     const group: GraphGroup = { id, title: typeof g.title === "string" ? g.title : "Group", members: Array.isArray(g.members) ? g.members.filter((m): m is string => typeof m === "string") : [] };
     graph.groups.push(group);
   });
+  const settings = parseEffectSettings(raw.settings, ctx);
+  if (settings) graph.settings = settings;
   if (isObj(raw.editor)) graph.editor = clone(raw.editor);
   return { graph, problems, migrated: false };
 }
@@ -783,10 +847,20 @@ function systemJSON(s: ParticleGraphSystem): Record<string, unknown> {
   return out;
 }
 
+/** The effect-wide settings' part of the file (ADR 0671): `{ settings }` when any is set, else nothing. */
+function effectSettingsJSON(graph: ParticleGraph): { settings?: EffectSettings } {
+  const s = graph.settings;
+  if (!s) return {};
+  const kept: EffectSettings = { ...s };
+  if (!kept.effectType) delete kept.effectType;
+  return Object.keys(kept).length ? { settings: kept } : {};
+}
+
 /** The graph as JSON (the file's object, with the format tag first). */
 function particleGraphJSON(graph: ParticleGraph): Record<string, unknown> {
   const out: Record<string, unknown> = {
     format: PARTICLE_GRAPH_FORMAT,
+    ...effectSettingsJSON(graph),
     properties: graph.properties,
     systems: graph.systems.map(systemJSON),
     nodes: graph.nodes,

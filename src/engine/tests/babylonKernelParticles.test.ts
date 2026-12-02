@@ -99,9 +99,9 @@ describe("kernel particle systems in the World player (ADR 0094)", () => {
     const meshes = meshesOf("Gpu");
     expect(meshes).toHaveLength(2);
     for (const m of [...meshes, ...meshesOf("Fx"), ...meshesOf("Cpu")]) {
-      expect(m.forcedInstanceCount).toBe(100);
+      expect(m.forcedInstanceCount).toBe(1); // live-only draws (ADR 0670): one past the highest live slot, not the capacity
       expect(m.material).toBeInstanceOf(ShaderMaterial);
-      expect(m.alwaysSelectAsActiveMesh).toBe(true);
+      expect(m.alwaysSelectAsActiveMesh).toBe(false); // culled by the live particles' box (ADR 0670)
     }
     expect(p.state()).toMatchObject({ systems: 3, emitters: 3, batches: 4 });
     // The variant report finds the system a kernel output's mesh draws for.

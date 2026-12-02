@@ -75,7 +75,8 @@ export const GHOST_SECONDS = 60;
 export const CLOUD_SECONDS = 20;
 /**
  * A fog cloud hides ships within this many metres of its middle. The cloud's prefab matches it:
- * its NavCostVolume is `2 × CLOUD_RADIUS` square and its particles fill a disc this wide.
+ * its NavCostVolume is `2 × CLOUD_RADIUS` square, its FogVolume's radius is `CLOUD_RADIUS` and its
+ * particles (a few puffs over the fog's body, ADR 0672) fill a disc this wide.
  */
 export const CLOUD_RADIUS = 18;
 /** Bots' path cost through a fog cloud (the cloud's NavCostVolume). */

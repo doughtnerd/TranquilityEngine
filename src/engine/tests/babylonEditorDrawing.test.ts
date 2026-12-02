@@ -10,7 +10,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../core/World";
 import { Assets, Camera, Engine, GameObject, Light, SceneManager, Vector2 } from "../index";
-import { ParticleSystem } from "../render/components";
+import { FogVolume, ParticleSystem } from "../render/components";
 import type { BabylonEditorContext, EditorDrawn } from "../render/babylon/editorContext";
 import { PICK_ORDER } from "../render/babylon/feature";
 import { EDITOR_LAYER_MASK } from "../render/babylon/editorContext";
@@ -423,6 +423,23 @@ describe("Babylon editor viewport drawing (ADR 0075 stage 8, 0128)", () => {
     GameObject.destroy(fx);
     step();
     expect(named(layer.utilityLayerScene, "myco.editor.particleGizmo")).toHaveLength(0);
+  });
+
+  it("shows a pickable icon for each fog volume and its ellipsoid's three great circles, shaped by the node (ADR 0672)", () => {
+    editNode("cam", [0, 0, 5]).addBehavior(Camera);
+    const cloud = editNode("cloud", [2, 0, 5]);
+    cloud.transform!.scale = [2, 0.5, 1];
+    cloud.addBehavior(FogVolume, { radius: 3 });
+    step();
+    expect(vp.pick(520, 305).map((n) => n.entity)).toEqual([cloud.entity]);
+    const wires = shown("myco.editor.fogVolumeWires")[0] as Mesh;
+    const p = wires.getVerticesData(VertexBuffer.PositionKind)!;
+    expect(indices("myco.editor.fogVolumeWires") / 2).toBe(3 * 48);
+    // Every point drawn (two a segment; the buffer may hold more) lies on the ellipsoid: semi-axes 6, 1.5 and 3 around (2, 0, 5).
+    for (let i = 0; i < 3 * 48 * 2 * 3; i += 3) expect(((p[i]! - 2) / 6) ** 2 + (p[i + 1]! / 1.5) ** 2 + ((p[i + 2]! - 5) / 3) ** 2).toBeCloseTo(1, 4);
+    GameObject.destroy(cloud);
+    step();
+    expect(named(layer.utilityLayerScene, "myco.editor.fogVolumeGizmo")).toHaveLength(0);
   });
 
   it("keeps icons a constant size on screen", () => {

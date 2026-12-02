@@ -23,14 +23,20 @@ import type { ParticleProgram } from "../../scene/particleCompile";
 import { compileParticleEffect } from "../../scene/particleEffect";
 import { chooseBackend, type KernelExecutor, type KernelProgram } from "../../scene/particleKernelProgram";
 import { projectAssets } from "../../scene/particleSubgraphs";
-import { KernelEffect } from "../particles/gpu/kernelEffect";
+import { KernelEffect, instancesToDraw } from "../particles/gpu/kernelEffect";
+import { outputBox } from "../particles/particleBounds";
 import type { ParticleRaycast } from "../particles/gpu/kernelSteps";
 import { ProgramRunner, playTimes } from "../particles/programRunner";
 import { randomForSeed } from "../particles/random";
 import { BabylonKernelHost, SceneDepth } from "./gpuParticles";
+import { hasSceneFrame } from "./frameGraph";
+import { outputDraws, outputHalfRes } from "../../scene/particleGraph";
+import { ParticleFogMedia, type ParticleFogGroup } from "./particleFog";
+import type { SystemRun } from "./particleDraw";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { cloneMaterial } from "./materialClone";
-import { createDotTexture, createDraw, type Draw, type DrawResources, type ParticleLayer2D } from "./particleDraw";
+import { DOT_SIZE, createDotTexture, createDraw, dotPixels, type Draw, type DrawResources, type ParticleLayer2D } from "./particleDraw";
+import { cutoutPolygon } from "../particles/cutout";
 import { placeInLayer } from "./layeredQuads";
 import { onceWarner, type WarnOnce } from "../../core/onceWarnings";
 
@@ -56,6 +62,11 @@ export interface EffectHost {
   readonly kernelExecutors?: readonly KernelExecutor[];
   /** A world-space ray cast for Collide with colliders (the JavaScript executor). Optional: without it that block does nothing. */
   raycast?: ParticleRaycast;
+  /**
+   * Whether outputs set to half resolution draw at half resolution (ADR 0673: the quality tier's `halfResParticles`).
+   * Optional: without it they draw full. Only scenes a frame graph draws (a World's) have the half-res pass.
+   */
+  halfResParticles?(): boolean;
 }
 
 /** How an effect's systems run (ADR 0094, 0251): each system's kernel and the executor it runs on. */
@@ -83,12 +94,17 @@ export class EffectResources implements DrawResources {
   /** Says each warning once, to the constructor's `warn`. */
   readonly warnOnce: WarnOnce;
   private readonly textures = new Map<string, { tex: BaseTexture | null; failed: boolean }>();
+  /** Cutout polygons by texture, vertex count, threshold and tiling, and each texture's pixels read back (ADR 0670 §1). */
+  private readonly cutouts = new Map<string, { poly: readonly number[] | null | undefined }>();
+  private readonly pixels = new Map<string, Promise<TexturePixels | null>>();
   private readonly plans = new WeakMap<ParticleProgram, KernelPlan>();
   /** Model meshes' ids in build keys. */
   private readonly meshIds = new WeakMap<ModelMesh, number>();
   private nextMeshId = 1;
   private dot: RawTexture | null = null;
   private depth: SceneDepth | null = null;
+  /** The scene's fog particles (ADR 0675), made with the first Volumetric Fog output. */
+  private fog: ParticleFogMedia | null = null;
   private kernels: BabylonKernelHost | null = null;
 
   constructor(
@@ -101,6 +117,17 @@ export class EffectResources implements DrawResources {
 
   get scene(): Scene {
     return this.host.scene;
+  }
+
+  /**
+   * Where the scene's active camera is now (ADR 0671's distances), or null without one. Its world matrix is brought up
+   * to date first: a camera moved since the last render still holds the old position.
+   */
+  cameraPosition(): { x: number; y: number; z: number } | null {
+    const camera = this.host.scene.activeCamera;
+    if (!camera) return null;
+    camera.computeWorldMatrix();
+    return camera.globalPosition;
   }
 
   // --- compiling ------------------------------------------------------------------------------------
@@ -164,9 +191,53 @@ export class EffectResources implements DrawResources {
     return (this.kernels ??= new BabylonKernelHost(this.host.scene, this.sceneDepth(), this.host.kernelExecutors, this.host.raycast));
   }
 
+  /** Whether outputs set to half resolution draw at half resolution here (ADR 0673): the host allows it and a frame graph draws the scene. */
+  halfResolution(): boolean {
+    return !!this.host.halfResParticles?.() && hasSceneFrame(this.host.scene);
+  }
+
+  /**
+   * The Volumetric Fog outputs (ADR 0675) of an effect's `systems`, fed to the scene's volumetric fog while `shown()`;
+   * null when none has one. The scene's media source is registered with the first and removed with the last.
+   */
+  fogOutputs(name: string, systems: readonly SystemRun[], shown: () => boolean): ParticleFogGroup | null {
+    if (!systems.some((s) => s.kernel.outputs.some((o) => !outputDraws(o.type)))) return null;
+    return (this.fog ??= new ParticleFogMedia(this.host.scene, this.warnOnce)).attach(name, systems, shown);
+  }
+
   /** The soft round dot particles use when they have no texture. */
   dotTexture(): RawTexture {
     return (this.dot ??= createDotTexture(this.host.scene));
+  }
+
+  /**
+   * The cutout polygon of `path` (`""`: the dot) for `fit` (ADR 0670 §1): undefined while the texture loads or its
+   * pixels are read back (once per texture), null for the full quad (it saves too little, or can't be read). The
+   * dot's is fitted to its known pixels at once.
+   */
+  cutoutFor(path: string, fit: { vertices: 4 | 8; threshold: number; tiles: readonly [number, number] }): readonly number[] | null | undefined {
+    const found = path ? this.textureFor(path) : "failed";
+    if (found === null) return undefined;
+    const tex = found === "failed" ? null : found;
+    const id = tex ? `${path}#${tex.uniqueId}` : "dot";
+    const key = `${id}|${fit.vertices}|${fit.threshold}|${fit.tiles[0]}x${fit.tiles[1]}`;
+    let entry = this.cutouts.get(key);
+    if (!entry) {
+      const made: { poly: readonly number[] | null | undefined } = { poly: undefined };
+      entry = made;
+      this.cutouts.set(key, made);
+      const opts = { vertices: fit.vertices, threshold: fit.threshold, tiles: fit.tiles };
+      if (!tex) made.poly = cutoutPolygon(dotPixels(), DOT_SIZE, DOT_SIZE, opts);
+      else {
+        let pixels = this.pixels.get(id);
+        if (!pixels) this.pixels.set(id, (pixels = readAlpha(tex)));
+        pixels.then(
+          (px) => (made.poly = px ? cutoutPolygon(px.rgba, px.width, px.height, opts) : null),
+          () => (made.poly = null),
+        );
+      }
+    }
+    return entry.poly;
   }
 
   /** A particle texture: null while it loads (the load starts), "failed" if it didn't. Re-asks the host, so a reimported texture is picked up. */
@@ -215,8 +286,11 @@ export class EffectResources implements DrawResources {
   /** What a build of `program` depends on (each output's material, mesh and texture), or null while one still loads. */
   buildKey(program: ParticleProgram): string | null {
     const parts: string[] = [];
+    const half = this.halfResolution(); // ADR 0673: a tier switch rebuilds the half-res outputs' draws
     for (const k of program.kernels.systems) {
       for (const o of k.outputs) {
+        if (!outputDraws(o.type)) continue; // a Volumetric Fog output draws with nothing (ADR 0675)
+        if (outputHalfRes(o.type, o.settings)) parts.push(half ? "half" : "full");
         if (o.type === "mesh") {
           const mesh = this.meshFor(o.settings.mesh);
           if (mesh === null) return null; // a model still loading
@@ -246,6 +320,7 @@ export class EffectResources implements DrawResources {
     const waits: Promise<unknown>[] = [];
     for (const k of program.kernels.systems) {
       for (const o of k.outputs) {
+        if (!outputDraws(o.type)) continue;
         if (o.settings.texture) {
           this.textureFor(o.settings.texture);
           waits.push(this.host.texture(o.settings.texture).catch(() => undefined));
@@ -257,11 +332,38 @@ export class EffectResources implements DrawResources {
   }
 
   dispose(): void {
+    this.fog?.dispose();
+    this.fog = null;
     this.dot?.dispose();
     this.dot = null;
     this.depth?.dispose();
     this.depth = null;
   }
+}
+
+/** A texture's pixels as 8-bit RGBA (row 0 first). */
+interface TexturePixels {
+  rgba: Uint8Array;
+  width: number;
+  height: number;
+}
+
+/**
+ * A texture's pixels read back from the GPU (`BaseTexture.readPixels`, asynchronous), as 8-bit RGBA; null when they
+ * can't be (a compressed or half-float format, or a backend that can't read textures back).
+ */
+async function readAlpha(tex: BaseTexture): Promise<TexturePixels | null> {
+  const { width, height } = tex.getSize();
+  if (!(width > 0 && height > 0)) return null;
+  const data = await (tex.readPixels() ?? Promise.resolve(null));
+  if (!data || data.byteLength === 0) return null;
+  if (data instanceof Uint8Array || data instanceof Uint8ClampedArray) return data.length >= width * height * 4 ? { rgba: data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.length), width, height } : null;
+  if (data instanceof Float32Array && data.length >= width * height * 4) {
+    const rgba = new Uint8Array(width * height * 4);
+    for (let i = 0; i < rgba.length; i++) rgba[i] = Math.max(0, Math.min(255, Math.round(data[i] * 255)));
+    return { rgba, width, height };
+  }
+  return null;
 }
 
 /** How an effect plays: emitting, paused, or stopped (finished emitting, or told to stop). */
@@ -301,6 +403,14 @@ export class EffectPlayer {
   private _draws: Draw[] = [];
   /** A 2D system's layer and lighting (ADR 0415), or null for 3D particles. */
   private layer2D: ParticleLayer2D | null = null;
+  private _visible = true;
+  /** Its Volumetric Fog outputs (ADR 0675), or null without any. */
+  private fog: ParticleFogGroup | null = null;
+  /**
+   * Whether its Volumetric Fog outputs feed the volumetric fog (ADR 0675): the World's player clears it while the
+   * effect's type culls it (ADR 0671) or the editor's preview hides it. Hidden draws (`visible` false) don't feed it either.
+   */
+  feedsFog = true;
 
   /**
    * Draw as 2D content (ADR 0415): at `layer`'s order, lit by its lighting; null: 3D. A new order moves the draws; new
@@ -379,6 +489,43 @@ export class EffectPlayer {
   }
 
   /**
+   * The effect's world-space bounds (ADR 0671's off-screen culling), or null when they aren't known: an effect without
+   * known bounds is never culled off-screen. The union of every drawing output's box (ADR 0670 §3: a system's fixed
+   * bounds, or the JavaScript executor's live box); systems with nothing to draw add nothing. Null when any drawing
+   * output has no box (a GPU system with auto bounds, a trail), or when nothing draws at all.
+   */
+  worldBounds(world: ArrayLike<number>): { min: [number, number, number]; max: [number, number, number] } | null {
+    const kfx = this._kfx;
+    if (!kfx) return null;
+    const min: [number, number, number] = [Infinity, Infinity, Infinity];
+    const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+    let any = false;
+    for (const s of kfx.systems) {
+      if (instancesToDraw(s) <= 0) continue;
+      for (let k = 0; k < s.kernel.outputs.length; k++) {
+        const box = outputBox(s.kernel, k, world, s.run.liveBounds?.(k));
+        if (!box) return null;
+        any = true;
+        for (let a = 0; a < 3; a++) {
+          min[a] = Math.min(min[a], box.min[a]);
+          max[a] = Math.max(max[a], box.max[a]);
+        }
+      }
+    }
+    return any ? { min, max } : null;
+  }
+
+  /** Whether its draws show (false: culled with `pause`, ADR 0671; kept, not drawn). Applies to draws made later too. */
+  get visible(): boolean {
+    return this._visible;
+  }
+  set visible(v: boolean) {
+    if (v === this._visible) return;
+    this._visible = v;
+    for (const d of this._draws) for (const m of d.meshes) m.setEnabled(v);
+  }
+
+  /**
    * The world positions of the particles alive (x, y, z each), where the executor keeps them on the CPU
    * (the JavaScript executor; a GPU executor's particles aren't read back): what the thumbnails frame.
    */
@@ -439,7 +586,7 @@ export class EffectPlayer {
     const cam = this.options.camera?.() ?? null;
     const prev = scene.activeCamera;
     if (cam) scene.activeCamera = cam;
-    for (const d of this._draws) d.update();
+    for (const d of this._draws) d.update(true); // every slot, though nothing lives: drawn once for its pipelines
     if (cam) scene.activeCamera = prev;
     return true;
   }
@@ -458,12 +605,18 @@ export class EffectPlayer {
     });
     this._kfx = kfx;
     this.makeDraws(kfx);
+    this.fog = res.fogOutputs(this.options.name, kfx.systems, () => this._visible && this.feedsFog);
   }
 
-  /** Every kernel output's draw, for this player's 2D layer (or 3D). */
+  /** Every drawn kernel output's draw, for this player's 2D layer (or 3D); Volumetric Fog outputs draw nothing (ADR 0675). */
   private makeDraws(kfx: KernelEffect): void {
     const { name } = this.options;
-    for (const s of kfx.systems) for (let k = 0; k < s.kernel.outputs.length; k++) this._draws.push(createDraw(this.resources, `${name}:${s.kernel.id}:${k}`, { system: s, output: k }, this.layer2D));
+    for (const s of kfx.systems) {
+      for (let k = 0; k < s.kernel.outputs.length; k++) {
+        if (outputDraws(s.kernel.outputs[k].type)) this._draws.push(createDraw(this.resources, `${name}:${s.kernel.id}:${k}`, { system: s, output: k }, this.layer2D));
+      }
+    }
+    if (!this._visible) for (const d of this._draws) for (const m of d.meshes) m.setEnabled(false);
   }
 
   // --- playing --------------------------------------------------------------------------------------
@@ -523,6 +676,7 @@ export class EffectPlayer {
       kfx.step(dt, world, this.scale, this.tint, this.runner.context, this.overrides, playTimes(this.program, this.time));
     }
     for (const d of this._draws) d.update();
+    this.fog?.update();
     if (this.state === "playing" && !this.emitting) this.state = "stopped"; // a one-shot effect finished emitting
     if (this.state === "playing") this.started = true;
   }
@@ -551,6 +705,8 @@ export class EffectPlayer {
   private disposeDraws(): void {
     for (const d of this._draws) d.dispose();
     this._draws = [];
+    this.fog?.dispose();
+    this.fog = null;
     this._kfx?.dispose();
     this._kfx = null;
   }

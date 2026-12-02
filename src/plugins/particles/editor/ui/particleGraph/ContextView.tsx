@@ -3,14 +3,35 @@
 // material or texture and blending), then its stack of blocks and a "+" to add one.
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { ContextKind, OutputContext, OutputSettings, OutputSort, ParticleGraphSystem, SimulationChoice } from "../../../../../engine/scene/particleGraph";
-import { OUTPUT_TYPES } from "../../../../../engine/scene/particleGraph";
-import { contextOf, outputCount, removeOutput, setOutputSettings, setOutputSoftness, setOutputSort, setOutputType, setSeed, setSimulation, setSpawnSettings, setSystemSettings } from "../../particleGraph/graphEdit";
+import type { ContextKind, OutputContext, OutputCutout, OutputResolution, OutputSettings, OutputSort, ParticleGraphSystem, SimulationChoice } from "../../../../../engine/scene/particleGraph";
+import { DEFAULT_CUTOUT_THRESHOLD, DEFAULT_CUTOUT_VERTICES, DEFAULT_FOG_DENSITY, DEFAULT_FOG_FALLOFF, OUTPUT_TYPES, outputDraws } from "../../../../../engine/scene/particleGraph";
+import {
+  contextOf,
+  outputCount,
+  removeOutput,
+  setOutputCameraFade,
+  setOutputCutout,
+  setOutputCutoutThreshold,
+  setOutputCutoutVertices,
+  setOutputFogDensity,
+  setOutputFogFalloff,
+  setOutputMaxScreenSize,
+  setOutputResolution,
+  setOutputSettings,
+  setOutputSoftness,
+  setOutputSort,
+  setOutputType,
+  setSeed,
+  setSimulation,
+  setSpawnSettings,
+  setSystemBounds,
+  setSystemSettings,
+} from "../../particleGraph/graphEdit";
 import { NumField } from "../particles/valueInputs";
 import { BlockView, Port } from "./BlockView";
 import { useGraphEditor } from "./editorContext";
 import { CONTEXT_TITLES, OUTPUT_LABELS } from "./layout";
-import { BoolValue, ChoiceValue } from "./valueFields";
+import { BoolValue, ChoiceValue, VectorValue } from "./valueFields";
 import { AssetPicker, NO_DRAG, NO_WHEEL } from "../../../../../editor/sdk";
 
 const PICKER = `pg-select ${NO_DRAG} ${NO_WHEEL}`;
@@ -18,6 +39,14 @@ const PICKER = `pg-select ${NO_DRAG} ${NO_WHEEL}`;
 const SORTS: OutputSort[] = ["auto", "on", "off"];
 const SORT_LABELS: Record<string, string> = { auto: "Auto", on: "On", off: "Off" };
 const BLENDINGS: OutputSettings["blending"][] = ["additive", "alpha", "premultiplied"];
+const CUTOUTS: OutputCutout[] = ["auto", "off"];
+const CUTOUT_LABELS: Record<string, string> = { auto: "Auto", off: "Off" };
+const RESOLUTIONS: OutputResolution[] = ["full", "half"];
+const RESOLUTION_LABELS: Record<string, string> = { full: "Full", half: "Half" };
+const BOUNDS_LABELS: Record<string, string> = { auto: "Auto", fixed: "Fixed" };
+/** What a newly fixed box, and a newly switched-on camera fade, start at. */
+const NEW_BOUNDS = { center: [0, 0, 0] as [number, number, number], size: [10, 10, 10] as [number, number, number] };
+const NEW_FADE: [number, number] = [0.5, 2];
 
 function Setting(props: { label: string; title?: string; children: preact.ComponentChildren }) {
   return (
@@ -119,6 +148,19 @@ function InitializeSettings(props: { system: ParticleGraphSystem }) {
       <Setting label="Seed" title="This system's random seed (an integer). Empty uses the component's seed.">
         <SeedField value={s.seed} disabled={readOnly} onCommit={(n) => commit(setSeed(graph, props.system.id, n))} />
       </Setting>
+      <Setting label="Bounds" title="The box the camera culls the system by. Auto: the live particles' box on the CPU; GPU systems aren't culled. Fixed: this box, in the system's space.">
+        <ChoiceValue label="Bounds" value={s.bounds ? "fixed" : "auto"} choices={["auto", "fixed"]} labels={BOUNDS_LABELS} readOnly={readOnly} onChange={(v) => commit(setSystemBounds(graph, props.system.id, v === "fixed" ? (s.bounds ?? NEW_BOUNDS) : null))} />
+      </Setting>
+      {s.bounds && (
+        <>
+          <Setting label="Bounds centre" title="The box's centre, in the system's space (metres)">
+            <VectorValue label="Bounds centre" size={3} value={s.bounds.center} unit="m" readOnly={readOnly} onChange={(v) => commit(setSystemBounds(graph, props.system.id, { center: [v[0], v[1], v[2]], size: s.bounds!.size }))} />
+          </Setting>
+          <Setting label="Bounds size" title="The box's full size on each axis (metres)">
+            <VectorValue label="Bounds size" size={3} value={s.bounds.size} min={0} unit="m" readOnly={readOnly} onChange={(v) => commit(setSystemBounds(graph, props.system.id, { center: s.bounds!.center, size: [v[0], v[1], v[2]] }))} />
+          </Setting>
+        </>
+      )}
     </div>
   );
 }
@@ -130,11 +172,29 @@ function OutputSettingsView(props: { system: ParticleGraphSystem; output: number
   const id = props.system.id;
   const o = props.output;
   const set = (patch: Partial<OutputSettings>) => commit(setOutputSettings(graph, id, patch, o));
+  const typeSetting = (
+    <Setting label="Type">
+      <ChoiceValue label="Output type" value={out.type} choices={OUTPUT_TYPES} labels={OUTPUT_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputType(graph, id, v as typeof out.type, o))} />
+    </Setting>
+  );
+  if (!outputDraws(out.type)) {
+    // Volumetric Fog (ADR 0675): no draw, so none of the drawing settings apply.
+    return (
+      <div class="pg-settings">
+        {typeSetting}
+        <Setting label="Density" title="Fog density (extinction per metre) at a particle's centre, times its colour's alpha">
+          <NumField label="Density" value={s.density ?? DEFAULT_FOG_DENSITY} min={0} disabled={readOnly} onCommit={(n) => commit(setOutputFogDensity(graph, id, n, o))} />
+        </Setting>
+        <Setting label="Falloff" title="How the density thins toward the sphere's edge: (1 − (r/R)²) to this power; 0 is even throughout">
+          <NumField label="Falloff" value={s.falloff ?? DEFAULT_FOG_FALLOFF} min={0} disabled={readOnly} onCommit={(n) => commit(setOutputFogFalloff(graph, id, n, o))} />
+        </Setting>
+        <p class="pg-hint">Each particle adds a sphere of fog (its size is the diameter, its colour tints the fog) to the scene's volumetric fog: a Fog with Volumetric on, on a quality tier that has it. It draws nothing itself, so this preview doesn't show it.</p>
+      </div>
+    );
+  }
   return (
     <div class="pg-settings">
-      <Setting label="Type">
-        <ChoiceValue label="Output type" value={out.type} choices={OUTPUT_TYPES} labels={OUTPUT_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputType(graph, id, v as typeof out.type, o))} />
-      </Setting>
+      {typeSetting}
       <Setting label="Material" title="A material asset; with none, an unlit material using the texture and blending">
         <AssetPicker class={PICKER} label="Material" value={s.material} kinds={["material"]} none="(none)" disabled={readOnly} onCommit={(v) => set({ material: v })} />
       </Setting>
@@ -154,6 +214,44 @@ function OutputSettingsView(props: { system: ParticleGraphSystem; output: number
       <Setting label="Sort" title="Draw back to front by distance from the camera. Auto sorts alpha-blended outputs and leaves additive and premultiplied ones unsorted.">
         <ChoiceValue label="Sort" value={s.sort ?? "auto"} choices={SORTS} labels={SORT_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputSort(graph, id, v as OutputSort, o))} />
       </Setting>
+      {!s.material && out.type !== "mesh" && out.type !== "trail" && (
+        <>
+          <Setting label="Cutout" title="Draw each particle as a polygon fitted to its texture's visible area, so the transparent corners cost nothing. Off draws the full quad.">
+            <ChoiceValue label="Cutout" value={s.cutout ?? "auto"} choices={CUTOUTS} labels={CUTOUT_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputCutout(graph, id, v as OutputCutout, o))} />
+          </Setting>
+          {(s.cutout ?? "auto") === "auto" && (
+            <>
+              <Setting label="Cutout vertices" title="The polygon's most corners: 8 fits tighter, 4 draws fewer vertices">
+                <ChoiceValue label="Cutout vertices" value={String(s.cutoutVertices ?? DEFAULT_CUTOUT_VERTICES)} choices={["4", "8"]} readOnly={readOnly} onChange={(v) => commit(setOutputCutoutVertices(graph, id, v === "4" ? 4 : 8, o))} />
+              </Setting>
+              <Setting label="Cutout threshold" title="The alpha (0–1) a texel must exceed to be inside the polygon">
+                <NumField label="Cutout threshold" value={s.cutoutThreshold ?? DEFAULT_CUTOUT_THRESHOLD} min={0} max={1} disabled={readOnly} onCommit={(n) => commit(setOutputCutoutThreshold(graph, id, n, o))} />
+              </Setting>
+            </>
+          )}
+        </>
+      )}
+      <Setting label="Camera fade" title="Fade particles out as they near the camera, so a camera inside the effect isn't covered">
+        <BoolValue label="Camera fade" value={!!s.cameraFade} readOnly={readOnly} onChange={(v) => commit(setOutputCameraFade(graph, id, v ? (s.cameraFade ?? NEW_FADE) : null, o))} />
+      </Setting>
+      {s.cameraFade && (
+        <>
+          <Setting label="Fade near" title="Metres from the camera where particles are fully faded out">
+            <NumField label="Fade near" value={s.cameraFade[0]} min={0} disabled={readOnly} onCommit={(n) => commit(setOutputCameraFade(graph, id, [n, Math.max(s.cameraFade![1], n + 0.01)], o))} />
+          </Setting>
+          <Setting label="Fade far" title="Metres from the camera from where particles are fully shown">
+            <NumField label="Fade far" value={s.cameraFade[1]} min={0} disabled={readOnly} onCommit={(n) => commit(setOutputCameraFade(graph, id, [Math.min(s.cameraFade![0], Math.max(0, n - 0.01)), n], o))} />
+          </Setting>
+        </>
+      )}
+      <Setting label="Max screen size" title="The most of the screen's height one particle may cover (0–1, 0 = no limit): limits the cost of huge particles near the camera.">
+        <NumField label="Max screen size" value={s.maxScreenSize ?? 0} min={0} disabled={readOnly} onCommit={(n) => commit(setOutputMaxScreenSize(graph, id, n, o))} />
+      </Setting>
+      {!s.material && (out.type === "quad" || out.type === "stretched") && (
+        <Setting label="Resolution" title="Half draws these particles at half the screen's resolution (a quarter of the pixels), for large soft smoke and fog; they show over other transparent objects. Quality tiers without half-res particles draw them full.">
+          <ChoiceValue label="Resolution" value={s.resolution ?? "full"} choices={RESOLUTIONS} labels={RESOLUTION_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputResolution(graph, id, v as OutputResolution, o))} />
+        </Setting>
+      )}
       <Setting label="Render order" title="Higher draws later">
         <NumField label="Render order" value={s.renderOrder} integer disabled={readOnly} onCommit={(n) => set({ renderOrder: n })} />
       </Setting>

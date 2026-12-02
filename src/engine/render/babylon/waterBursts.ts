@@ -12,8 +12,14 @@
 //   (`PARTICLE_SCALE`, ADR 0057), as every ParticleSystem is.
 // Players are pooled per effect and reused once their burst has died out, so a storm firing dozens of impacts a second
 // builds no new players after the first few; at most `MAX_BURSTS` play at once (`MAX_PER_EFFECT` of one effect), and
-// a burst over the cap is dropped. Babylon types stay inside this folder (ADR 0010).
+// a burst over the cap is dropped. Before that, each burst asks its effect type (ADR 0671: the effect's own
+// `settings.effectType`, else the built-in burst type) at the tier's particle quality whether it may start: one further
+// from the active camera than the level's `maxDistance`, or past its `maxInstances` playing, is culled at spawn
+// (`admit`), and the level's spawn scale multiplies its emission. Babylon types stay inside this folder (ADR 0010).
+import type { ParticleQuality } from "../../core/graphics";
 import type { World } from "../../core/World";
+import { BURST_EFFECT_TYPE, effectTypeLevel, effectTypeResolver, type EffectType } from "../../scene/effectType";
+import { admit } from "../particles/scalability";
 import { Assets } from "../../scene/Assets";
 import { normalizeAssetPath } from "../../scene/assetPath";
 import type { ParticleProgram } from "../../scene/particleCompile";
@@ -40,6 +46,8 @@ const IMPACT_TILT = (35 * Math.PI) / 180;
 export interface WaterBurstHost extends EffectHost {
   /** The quality tier's particle scale (`PARTICLE_SCALE[Graphics.tier.particles]`). */
   tierScale(): number;
+  /** The quality tier's particle quality (`Graphics.tier.particles`): the effect type level the bursts read (ADR 0671). Optional: "high". */
+  particleQuality?(): ParticleQuality;
   /** Logs a warning once per key. Optional: the console otherwise. */
   warnOnce?(key: string, message: string): void;
 }
@@ -54,6 +62,8 @@ export interface WaterBurstStats {
   /** Bursts started since the feature was made, and dropped over the caps (or while an effect couldn't be built). */
   started: number;
   dropped: number;
+  /** Bursts their effect types culled at spawn (ADR 0671) since the feature was made: too far from the camera, or past the type's instance cap. */
+  culled: { distance: number; instances: number };
   /** Bursts alive now, by effect (`builtin:water/…` or the asset path). */
   byEffect: Record<string, number>;
 }
@@ -67,6 +77,8 @@ interface Burst {
 interface Pool {
   raw: unknown;
   program: ParticleProgram | null;
+  /** The effect type its bursts play under (ADR 0671). */
+  type: string;
   bursts: Burst[];
 }
 
@@ -78,9 +90,13 @@ export class WaterBursts {
   private readonly pools = new Map<string, Pool>();
   private started = 0;
   private dropped = 0;
+  private readonly culled = { distance: 0, instances: 0 };
+  /** Effect type references read as types (ADR 0671). */
+  private readonly effectType: (ref: string) => EffectType;
 
   constructor(private readonly host: WaterBurstHost) {
     this.resources = new EffectResources(host, host.warnOnce ? (m) => host.warnOnce!(`waterBurst|${m}`, m) : undefined);
+    this.effectType = effectTypeResolver((ref) => Assets.json(ref), (key, message) => this.resources.warnOnce(key, message));
   }
 
   /** Plays `world`'s bursts for this frame and steps every burst alive by the World's frame time. */
@@ -109,7 +125,7 @@ export class WaterBursts {
         byEffect[ref] = (byEffect[ref] ?? 0) + 1;
       }
     }
-    return { playing, pooled, particles, started: this.started, dropped: this.dropped, byEffect };
+    return { playing, pooled, particles, started: this.started, dropped: this.dropped, culled: { ...this.culled }, byEffect };
   }
 
   dispose(): void {
@@ -123,6 +139,14 @@ export class WaterBursts {
     const pool = this.pool(ref);
     if (!pool.program) {
       this.dropped++;
+      return;
+    }
+    // Its effect type's say (ADR 0671): culled at spawn when too far or past the type's instance cap.
+    const level = effectTypeLevel(this.effectType(pool.type), this.host.particleQuality?.() ?? "high");
+    const at = this.resources.cameraPosition();
+    const verdict = admit(level, at ? Math.hypot(b.x - at.x, b.y - at.y, b.z - at.z) : 0, this.playingOfType(pool.type));
+    if (!verdict.run) {
+      if (verdict.reason !== "offscreen") this.culled[verdict.reason]++;
       return;
     }
     let burst = pool.bursts.find((x) => !x.playing);
@@ -144,11 +168,18 @@ export class WaterBursts {
     }
     const size = Math.max(0, b.size);
     burstMatrix(b, clamp(Math.sqrt(size), SPEED_SCALE), burst.matrix);
-    player.scale = this.host.tierScale() * clamp(size, COUNT_SCALE);
+    player.scale = this.host.tierScale() * clamp(size, COUNT_SCALE) * verdict.spawnScale;
     player.setOverrides({ burstSize: clamp(Math.sqrt(size), SIZE_SCALE) });
     player.restart();
     burst.playing = true;
     this.started++;
+  }
+
+  /** Bursts playing under effect type `type`. */
+  private playingOfType(type: string): number {
+    let n = 0;
+    for (const pool of this.pools.values()) if (pool.type === type) for (const b of pool.bursts) if (b.playing) n++;
+    return n;
   }
 
   private playing(): number {
@@ -166,7 +197,7 @@ export class WaterBursts {
     let program: ParticleProgram | null = null;
     if (raw === undefined) this.resources.warnOnce(`missing|${ref}`, `water: particle effect "${ref}" isn't in the project; its bursts don't play.`);
     else program = this.resources.compile(raw, ref)?.program ?? null;
-    pool = { raw, program, bursts: [] };
+    pool = { raw, program, type: program?.effectType || BURST_EFFECT_TYPE, bursts: [] };
     this.pools.set(ref, pool);
     return pool;
   }

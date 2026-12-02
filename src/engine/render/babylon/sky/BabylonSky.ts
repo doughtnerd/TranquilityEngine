@@ -38,6 +38,7 @@ import { skyInWorld, skyPlacedBySun } from "../../sunLight";
 import type { SkySettings } from "../../../sky/skyFormat";
 import { SkyBakeScheduler, skyLight } from "../../../sky/skyMath";
 import { Fog } from "../../components";
+import { overdrawShader, useOverdraw } from "../overdrawView";
 import { SKY_BAKE_SHADER, SKY_SAMPLERS, SKY_SHADER, SKY_UNIFORMS } from "./skyShader";
 import { Graphics } from "../../Graphics";
 import type { BabylonFeature } from "../feature";
@@ -86,7 +87,7 @@ class SkyDrawable {
       "myco.sky",
       scene,
       { vertex: SKY_SHADER, fragment: SKY_SHADER },
-      { attributes: ["position"], uniforms: ["worldViewProjection", ...SKY_UNIFORMS], samplers: [...SKY_SAMPLERS], shaderLanguage: language(scene.getEngine()) },
+      { attributes: ["position"], uniforms: ["worldViewProjection", ...SKY_UNIFORMS, ...overdrawShader("opaque").uniforms], samplers: [...SKY_SAMPLERS], shaderLanguage: language(scene.getEngine()) },
     );
     this.material.backFaceCulling = false;
     this.material.disableDepthWrite = true;
@@ -95,6 +96,7 @@ class SkyDrawable {
     this.material.setTexture("moonTex", this.placeholder);
     this.material.setTexture("milkyTex", this.placeholder);
     this.mesh.material = this.material;
+    useOverdraw(this.material, scene, "opaque"); // ADR 0674: grey in the scene view's overdraw view
   }
 
   /** A loaded image texture for an asset path, or null while loading / when missing. */

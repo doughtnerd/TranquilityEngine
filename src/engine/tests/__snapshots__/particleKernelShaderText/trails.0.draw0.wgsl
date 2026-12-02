@@ -6,6 +6,7 @@ uniform view : mat4x4<f32>;
 uniform kcam : vec3<f32>;
 uniform kdraw : vec4<f32>;
 uniform kdraw3 : vec4<f32>;
+uniform kdraw4 : vec4<f32>;
 uniform ktrail : vec4<f32>;
 var<storage, read> ku : array<vec4<f32>>;
 var<storage, read> ks : array<vec4<f32>>;
@@ -248,6 +249,22 @@ fn k_orientCentre() -> vec3f {
   if (ku[13].z < 0.5) { p = k_xform(p); }
   return p;
 }
+fn k_drawLimit(centre: vec3f, cam: vec3f, lim: vec4f, clipW: f32) -> f32 {
+  // ADR 0670 (camera fade, screen-size cap), after the output stage and before placing: lim holds the fade's near
+  // and far (far 0: off), the cap as a fraction of the viewport's height (0: off) and the projection's y scale;
+  // clipW is the centre's clip w (its view depth in perspective, 1 in orthographic). 0 when faded out (drawn as dead).
+  var keep: f32 = 1.0;
+  if (lim.y > 0.0) {
+    var f: f32 = clamp((length(centre - cam) - lim.x) / max(lim.y - lim.x, 0.0001), 0.0, 1.0);
+    f = f * f * (3.0 - 2.0 * f);
+    k_oColor = vec4f(k_oColor.xyz, k_oColor.w * f);
+    if (f <= 0.0) { keep = 0.0; }
+  }
+  if (lim.z > 0.0 && lim.w > 0.0 && clipW > 0.0) {
+    k_oSize = min(k_oSize, lim.z * 2.0 * clipW / lim.w);
+  }
+  return keep;
+}
 fn k_tileUV(uv: vec2f, draw: vec4f, rows0: f32) -> vec4f {
   var cols: f32 = max(1.0, draw.w);
   var rows: f32 = max(1.0, rows0);
@@ -304,9 +321,12 @@ fn main(input : VertexInputs) -> FragmentInputs {
   a3 = ks[b + 3u];
   k_idx = f32(i);
   k_outputStage();
+  let centre = k_orientCentre();
+  let keep = k_drawLimit(centre, uniforms.kcam, uniforms.kdraw4, (uniforms.viewProjection * vec4f(centre, 1.0)).w);
   let vw = uniforms.view;
   let right = vec3f(vw[0][0], vw[1][0], vw[2][0]);
-  let placed = k_trail(vertexInputs.position.y, vertexInputs.position.x, 8.0, i32(uniforms.ktrail.w), uniforms.kcam, right);
+  var placed = k_trail(vertexInputs.position.y, vertexInputs.position.x, 8.0, i32(uniforms.ktrail.w), uniforms.kcam, right);
+  placed.w = placed.w * keep;
   vertexOutputs.vColor = k_oColor;
   let uvs = k_tileUV(vec2f(1.0 - k_trailU, vertexInputs.uv.y), uniforms.kdraw, uniforms.kdraw3.x);
   vertexOutputs.vUV = uvs.xy;

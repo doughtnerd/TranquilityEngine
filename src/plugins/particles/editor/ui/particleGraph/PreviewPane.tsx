@@ -2,6 +2,7 @@ import type { JSX } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { loadParticleEffectPreview, type ParticleEffectPreview, type PreviewBackground } from "../../../../../engine/editor";
 import type { ParticleProgram } from "../../../../../engine/scene/particleCompile";
+import { outputDraws } from "../../../../../engine/scene/particleGraph";
 import "./preview.css";
 
 const SPEEDS = [0.25, 0.5, 1, 2];
@@ -69,6 +70,7 @@ export function ParticleGraphPreview(props: { program: ParticleProgram; problems
     if (p.playing) p.pause();
     else p.play();
   };
+  const hasFog = props.program.kernels.systems.some((k) => k.outputs.some((o) => !outputDraws(o.type)));
   const nextBackground = () => setBackground((b) => BACKGROUNDS[(BACKGROUNDS.indexOf(b) + 1) % BACKGROUNDS.length]);
 
   return (
@@ -86,6 +88,8 @@ export function ParticleGraphPreview(props: { program: ParticleProgram; problems
       <div class="pg-preview-stats" aria-label="Preview stats" aria-live="off">
         {stats.particles} particles · {stats.time.toFixed(1)}s
         {props.problems ? <span class="pg-preview-problems"> · {props.problems} problem{props.problems === 1 ? "" : "s"}</span> : null}
+        {/* ADR 0675: a Volumetric Fog output feeds a scene's volumetric fog, which this preview has none of. */}
+        {hasFog ? " · Volumetric Fog shows in the scene, not here" : null}
       </div>
     </div>
   );

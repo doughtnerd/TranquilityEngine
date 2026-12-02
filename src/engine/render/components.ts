@@ -185,6 +185,12 @@ export class Light extends Component {
    */
   @field(Boolean) castShadows = false;
   @field(Number) shadowArea = 20;
+  /**
+   * Directional, point and spot: how strongly the light lights volumetric fog (ADR 0675), times its intensity; 0 keeps
+   * it out of the fog. The sun's fog has its shadows; point and spot lights (the 8 nearest the camera) have none.
+   */
+  @field(Number, { description: "How strongly this light lights volumetric fog (times its intensity); 0 keeps it out of the fog.", shownWhen: (t) => t.type !== "ambient" })
+  volumetricIntensity = 1;
 
   override _onDetach(): void {
     this._world.render?.release(this);
@@ -306,9 +312,49 @@ export class Fog extends Component {
   @field(Number) heightFogBase = 0;
   /** How fast height fog thins with height: it falls to about a third every 1 / falloff metres up. */
   @field(Number) heightFogFalloff = 0.2;
+  /**
+   * Volumetric fog (ADR 0675): height fog, fog volumes and fog particles lit in a froxel grid near the camera (sun with
+   * shadows, point and spot lights, ambient), on tiers whose `volumetricFog` isn't off; analytic beyond the grid and on
+   * other tiers. Distance fog (`mode`) stays analytic.
+   */
+  @field(Boolean, { description: "Light the height fog and fog volumes near the camera: sunbeams, shadows in the fog, glows around lamps (ADR 0675). Off on tiers without volumetric fog, where fog stays analytic." })
+  volumetric = false;
+  /** How far from the camera the froxel grid reaches, in metres; beyond it fog is analytic. */
+  @field(Number, { description: "How far from the camera volumetric fog reaches, in metres; beyond it fog is analytic.", shownWhen: (t) => t.volumetric === true })
+  volumetricDistance = 100;
+  /** The colour fog scatters light with (its albedo); FogVolumes' colours tint it. */
+  @field(Color, { description: "The colour volumetric fog scatters light with (white keeps the light's colour). Fog volumes' colours tint it.", shownWhen: (t) => t.volumetric === true })
+  albedo = Color.white;
+  /** Henyey-Greenstein g, −0.9 to 0.9: above 0 scatters forward (bright looking toward the light), below 0 backward. */
+  @field(Number, { description: "Which way fog scatters light, -0.9 to 0.9: above 0 it glows looking toward the light (sunbeams), below 0 looking away.", shownWhen: (t) => t.volumetric === true })
+  anisotropy = 0.2;
+  /** How much of the environment's ambient light the fog scatters, 0 to 1. */
+  @field(Number, { description: "How much of the environment's ambient light volumetric fog scatters, 0 to 1.", shownWhen: (t) => t.volumetric === true })
+  ambient = 1;
+  /** Blend each frame with the last (steadier, but trails behind fast changes); off trades that for noise. */
+  @field(Boolean, { description: "Blend volumetric fog with the frames before it: steady, but it trails behind fast-moving lights and fog. Off: noisier.", shownWhen: (t) => t.volumetric === true })
+  temporal = true;
 }
 
 export type FogMode = "linear" | "exponential" | "none";
+
+/**
+ * Local fog (ADR 0672): an ellipsoid of fog, evaluated analytically wherever height fog is (every lit and
+ * unlit material, sprites, water, particles), so it costs the same however thick it is. A sphere of
+ * `radius` metres around the node, shaped by the node's transform: scale the node to flatten or stretch
+ * it. Any number may exist; the renderer applies the 8 nearest the camera that are in view (4 on the low
+ * particle quality). Unlit: it neither catches light nor casts shadows.
+ */
+@component("engine.FogVolume")
+export class FogVolume extends Component {
+  /** How thick the fog is at the centre: about 1 / the distance it hides things over, per metre. */
+  @field(Number) density = 0.3;
+  @field(Color) color = Color.white;
+  /** 0: uniform fog with a hard edge; 1: thinning from the centre to nothing at the surface (quadratically). */
+  @field(Number) falloff = 1;
+  /** The radius of the sphere in metres, before the node's scale. */
+  @field(Number) radius = 10;
+}
 
 export type ProbeRefresh = "onLoad" | "everyFrame" | "baked";
 
@@ -392,6 +438,11 @@ export class ParticleSystem extends Component {
   @field(Number) emissionScale = 1;
   /** Destroy the node once a non-looping effect has finished and its last particle is gone. */
   @field(Boolean) destroyOnFinish = false;
+  /**
+   * The effect type (ADR 0671) this instance plays under, overriding the effect's own: how it is culled by distance,
+   * visibility and instance count and scaled at each particle quality. Empty: the effect's type.
+   */
+  @field(AssetRef, { kind: "effecttype", description: "Overrides the effect's effect type (culling and scaling per particle quality). Empty: the effect's." }) effectType = "";
   /**
    * Random seed. 0 = a new random sequence every play; any other integer = the same particles every
    * play and restart, for replays, tests and lockstep.

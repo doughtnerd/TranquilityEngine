@@ -25,7 +25,16 @@ import {
   setNodeInput,
   setNodeSetting,
   setOutputSettings,
+  setOutputCameraFade,
+  setOutputCutout,
+  setOutputCutoutThreshold,
+  setOutputCutoutVertices,
+  setOutputFogDensity,
+  setOutputFogFalloff,
+  setOutputMaxScreenSize,
+  setOutputResolution,
   setOutputSoftness,
+  setSystemBounds,
   setOutputSort,
   setSeed,
   setSimulation,
@@ -413,6 +422,51 @@ describe("simulation, seed, softness and several outputs", () => {
     expect(g.systems[0].settings.seed).toBe(42);
     g = setSeed(g, "s1", null);
     expect("seed" in g.systems[0].settings).toBe(false);
+  });
+
+  it("sets ADR 0670's draw settings, defaults going back to not being written", () => {
+    let g = sample();
+    g = setOutputCutout(g, "s1", "off");
+    g = setOutputCutoutVertices(g, "s1", 4);
+    g = setOutputCutoutThreshold(g, "s1", 0.25);
+    g = setOutputCameraFade(g, "s1", [0.5, 2]);
+    g = setOutputMaxScreenSize(g, "s1", 0.3);
+    g = setSystemBounds(g, "s1", { center: [1, 2, 3], size: [4, 5, 6] });
+    expect(g.systems[0].output.settings).toMatchObject({ cutout: "off", cutoutVertices: 4, cutoutThreshold: 0.25, cameraFade: [0.5, 2], maxScreenSize: 0.3 });
+    expect(g.systems[0].settings.bounds).toEqual({ center: [1, 2, 3], size: [4, 5, 6] });
+    g = setOutputCutout(g, "s1", "auto");
+    g = setOutputCutoutVertices(g, "s1", 8);
+    g = setOutputCutoutThreshold(g, "s1", 0.02);
+    g = setOutputCameraFade(g, "s1", [2, 1]); // far not past near: off
+    g = setOutputMaxScreenSize(g, "s1", 0);
+    g = setSystemBounds(g, "s1", null);
+    for (const key of ["cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize"]) expect(key in g.systems[0].output.settings).toBe(false);
+    expect("bounds" in g.systems[0].settings).toBe(false);
+    expect(setSystemBounds(g, "s1", { center: [0, 0, 0], size: [-1, 1, 1] })).toBe(g); // a negative size is auto, as it was
+  });
+
+  it("sets the output's resolution (ADR 0673): half is written, full is not", () => {
+    let g = sample();
+    g = setOutputResolution(g, "s1", "half");
+    expect(g.systems[0].output.settings.resolution).toBe("half");
+    g = setOutputResolution(g, "s1", "full");
+    expect("resolution" in g.systems[0].output.settings).toBe(false);
+  });
+
+  it("sets a Volumetric Fog output's density and falloff (ADR 0675): defaults aren't written, negatives clamp to 0", () => {
+    let g = setOutputType(sample(), "s1", "volumetricFog");
+    expect(g.systems[0].output.type).toBe("volumetricFog");
+    g = setOutputFogDensity(g, "s1", 0.4);
+    g = setOutputFogFalloff(g, "s1", 2);
+    expect(g.systems[0].output.settings).toMatchObject({ density: 0.4, falloff: 2 });
+    expect(parseParticleGraph(JSON.parse(JSON.stringify(g)), "x").graph.systems[0].output.settings).toMatchObject({ density: 0.4, falloff: 2 });
+    g = setOutputFogDensity(g, "s1", -1);
+    g = setOutputFogFalloff(g, "s1", -3);
+    expect(g.systems[0].output.settings).toMatchObject({ density: 0, falloff: 0 });
+    expect(setOutputFogDensity(g, "s1", Number.NaN)).toEqual(g); // not a number: left as it was
+    g = setOutputFogDensity(g, "s1", 1);
+    g = setOutputFogFalloff(g, "s1", 1);
+    for (const key of ["density", "falloff"]) expect(key in g.systems[0].output.settings).toBe(false);
   });
 
   it("sets softness, and 0 turns it off", () => {

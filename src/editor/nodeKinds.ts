@@ -9,7 +9,7 @@ import { WATER_PRESET } from "../engine/render/water/gerstner";
 import { OTHER_CATEGORY } from "./menuCategories";
 
 /** The editor's own node kinds. */
-export type NewNodeKind = "empty" | "sprite" | "camera" | Shape3D | `${LightKind}-light` | "fog" | "reflection-probe" | "water" | "ui-view";
+export type NewNodeKind = "empty" | "sprite" | "camera" | Shape3D | `${LightKind}-light` | "fog" | "fog-volume" | "reflection-probe" | "water" | "ui-view";
 /** A built-in node kind, or the id of a plugin's Hierarchy create entry (ADR 0146). */
 export type NodeKind = NewNodeKind | (string & {});
 type Shape3D = "cube" | "sphere" | "capsule" | "cylinder" | "plane";
@@ -43,6 +43,7 @@ const NEW_NODE_KINDS: readonly (CreatableKind & { kind: NewNodeKind })[] = [
   { kind: "spot-light", label: "Spot Light", name: "Spot Light", category: "Light" },
   { kind: "ambient-light", label: "Ambient Light", name: "Ambient Light", category: "Light" },
   { kind: "fog", label: "Fog", name: "Fog", category: "Effects" },
+  { kind: "fog-volume", label: "Fog Volume", name: "Fog Volume", category: "Effects" },
   { kind: "reflection-probe", label: "Reflection Probe", name: "Reflection Probe", category: "Light" },
   { kind: "water", label: "Water", name: "Water", category: "Effects" },
   { kind: "ui-view", label: "UI View", name: "UI View", category: "UI" },
@@ -117,6 +118,8 @@ export function kindTemplate(kind: NodeKind, position: Vec3, topLevel: boolean, 
       };
     case "fog":
       return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.Fog", data: {} }] };
+    case "fog-volume":
+      return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.FogVolume", data: {} }] };
     case "reflection-probe":
       return { name, components: [{ type: "engine.Transform", data: { position: at } }, { type: "engine.ReflectionProbe", data: {} }] };
     case "water":

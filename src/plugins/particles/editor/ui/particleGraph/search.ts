@@ -36,6 +36,7 @@ const TEMPLATES: [TemplateKind, string, string][] = [
   ["burst", "System: Burst", "burst explosion new system one shot"],
   ["trail", "System: Trail", "trail ribbon new system"],
   ["gpuFountain", "System: GPU Fountain", "gpu kernel webgpu compute fountain many particles operators outputs new system"],
+  ["volumetricFog", "System: Volumetric Fog", "volumetric fog mist cloud smoke froxel density new system"],
 ];
 
 /** Systems, nodes, properties and events for the empty canvas. */

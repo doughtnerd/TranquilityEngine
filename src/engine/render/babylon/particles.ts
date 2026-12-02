@@ -4,9 +4,17 @@
 // adapter does what is about the World: it reads each component's effect, seed, scale, tint and
 // overrides, rebuilds a player when the effect or what it draws with changes, runs scripts' commands, the
 // editor's preview rules and `destroyOnFinish`, reports `_state`, and asks a player for the warm-up's
-// state of an effect (ADR 0080). Loaded on demand with the Particles plugin's feature, so games without
+// state of an effect (ADR 0080). Each frame it asks the scalability decision (ADR 0671, `../particles/scalability.ts`)
+// which systems their effect types cull (by distance, off-screen time and instance count, at the tier's particle
+// quality) and pauses, stops or kills those, before stepping the rest. Loaded on demand with the Particles plugin's feature, so games without
 // particles never load it. Babylon types stay inside this folder (ADR 0010).
 import type { Camera } from "@babylonjs/core/Cameras/camera.js";
+import { BoundingBox } from "@babylonjs/core/Culling/boundingBox.js";
+import { Frustum } from "@babylonjs/core/Maths/math.frustum.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
+import type { ParticleQuality } from "../../core/graphics";
+import { effectTypeLevel, effectTypeRef, effectTypeResolver, type CullReaction, type EffectType } from "../../scene/effectType";
+import { ParticleScalability, type CullReason, type ScalabilityCandidate, type ScalabilityVerdict } from "../particles/scalability";
 import { Assets } from "../../scene/Assets";
 import { GameObject } from "../../core/GameObject";
 import type { ParticleProgram } from "../../scene/particleCompile";
@@ -33,6 +41,8 @@ export interface BabylonParticleHost extends EffectHost {
   particlePreview(): ParticlePreview | null;
   /** The quality tier's particle scale (`PARTICLE_SCALE[Graphics.tier.particles]`); multiplies emission rates and bursts (not the particle limit). */
   tierScale(): number;
+  /** The quality tier's particle quality (`Graphics.tier.particles`): the effect type level culling reads (ADR 0671). Optional: "high". */
+  particleQuality?(): ParticleQuality;
   /**
    * Draw place for a sorting layer and order in layer (ADR 0014, 0415: 2D particles), as sprites have it, with the
    * system's world height `y` for a y-sorted layer (ADR 0440, `drawPlace`): the renderer's one place rule, which quad
@@ -54,6 +64,31 @@ interface Instance {
   keyAge: number;
   /** Editor: simulated last frame (selected, or Simulate All). */
   shown: boolean;
+  /** Culled by its effect type (ADR 0671), or null while it runs. */
+  cull: Culled | null;
+}
+
+/** How an instance is culled, and whether it was playing when culled (`stop` and `kill` restart a looping one when back). */
+interface Culled {
+  reason: CullReason;
+  reaction: CullReaction;
+  resume: boolean;
+}
+
+/** A system prepared for this frame's step: commands run, built, its frame time known; stepped once the culling has decided. */
+interface Frame {
+  c: ParticleSystem;
+  inst: Instance;
+  player: EffectPlayer;
+  world: ArrayLike<number>;
+  dt: number;
+  previewing: ParticlePreview | null;
+}
+
+/** Whether `bounds` is in the view of any of `cameras`. */
+function inAnyView(cameras: readonly Camera[], bounds: { min: readonly number[]; max: readonly number[] }): boolean {
+  const box = new BoundingBox(new Vector3(bounds.min[0], bounds.min[1], bounds.min[2]), new Vector3(bounds.max[0], bounds.max[1], bounds.max[2]));
+  return cameras.some((cam) => BoundingBox.IsInFrustum(box.vectorsWorld, Frustum.GetPlanes(cam.getTransformationMatrix())));
 }
 
 /** Editor preview: a finished one-shot effect plays again after this many seconds. */
@@ -69,22 +104,56 @@ export class BabylonParticles {
   private readonly deps = new WeakMap<ParticleSystem, string[]>();
   private readonly depJson = new WeakMap<ParticleSystem, unknown[]>();
 
+  /** Which systems their effect types cull (ADR 0671). */
+  private readonly scalability = new ParticleScalability<ParticleSystem>();
+  /** Effect type references read as types (built-ins, or the project's assets parsed once per file). */
+  private readonly effectType: (ref: string) => EffectType;
+
   constructor(private readonly host: BabylonParticleHost) {
     this.resources = new EffectResources(host);
+    this.effectType = effectTypeResolver((ref) => Assets.json(ref), (key, message) => this.resources.warnOnce(key, message));
   }
 
-  /** Step 8: build, steer and simulate every ParticleSystem, then refresh the drawn particles. */
+  /** Step 8: build, steer and simulate every ParticleSystem (those their effect types don't cull), then refresh the drawn particles. */
   sync(systems: readonly ParticleSystem[], deltaTime: number, unscaledDeltaTime: number): void {
     const seen = new Set<ParticleSystem>();
+    const frames: Frame[] = [];
     for (const c of systems) {
       if (!c.isActiveAndEnabled) continue;
       seen.add(c);
-      this.syncOne(c, deltaTime, unscaledDeltaTime);
+      const frame = this.prepare(c, deltaTime, unscaledDeltaTime);
+      if (frame) frames.push(frame);
     }
+    const verdicts = this.scalability.update(frames.map((f) => this.candidate(f)), unscaledDeltaTime);
+    frames.forEach((f, i) => this.finish(f, verdicts[i]!));
     for (const c of [...this.instances.keys()]) if (!seen.has(c)) this.release(c);
   }
 
-  private syncOne(c: ParticleSystem, deltaTime: number, unscaledDeltaTime: number): void {
+  /** What the scalability decision weighs about a prepared system: its type's level, distance to the camera, whether it's in view, whether it's doing anything. */
+  private candidate(f: Frame): ScalabilityCandidate<ParticleSystem> {
+    const { c, inst, player, world, previewing } = f;
+    const ref = effectTypeRef(c.effectType, player.program.effectType);
+    const level = effectTypeLevel(this.effectType(ref), this.host.particleQuality?.() ?? "high");
+    const scene = this.host.scene;
+    const camera = scene.activeCamera;
+    const at = this.resources.cameraPosition();
+    const bounds = player.worldBounds(world);
+    let distance = 0;
+    let inView: boolean | null = null;
+    if (camera && at) {
+      // Distance is to the system's node, as Niagara's distance significance: world-space particles stay where they were
+      // born, so their box would hold a moved system near. The bounds decide only whether it's in view.
+      const [x, y, z] = [world[12] ?? 0, world[13] ?? 0, world[14] ?? 0];
+      distance = Math.hypot(x - at.x, y - at.y, z - at.z);
+      if (bounds) inView = inAnyView(scene.activeCameras?.length ? scene.activeCameras : [camera], bounds);
+    }
+    const looping = player.program.spawns.some((s) => s.looping);
+    const shown = !previewing || inst.shown;
+    const active = shown && (player.state !== "stopped" || player.count > 0 || (!!inst.cull?.resume && looping));
+    return { key: c, type: ref, level, distance, inView, active, bypass: !!previewing && previewing.selected(c.node) };
+  }
+
+  private prepare(c: ParticleSystem, deltaTime: number, unscaledDeltaTime: number): Frame | null {
     const raw = this.effectJSON(c);
     let inst = this.instances.get(c);
     if (inst && inst.raw !== raw) {
@@ -93,18 +162,18 @@ export class BabylonParticles {
       inst.player?.dispose();
       inst.raw = raw;
       inst.player = this.player(c, raw, state);
+      inst.cull = null; // the new player isn't culled until the decision says so
     }
     if (!inst) {
-      inst = { raw, player: this.player(c, raw, c.playOnAwake ? "playing" : "stopped"), keyAge: 0, shown: false };
+      inst = { raw, player: this.player(c, raw, c.playOnAwake ? "playing" : "stopped"), keyAge: 0, shown: false, cull: null };
       this.instances.set(c, inst);
     }
     const player = inst.player;
     if (!player) {
       c._commands.length = 0; // nothing to play them on: dropped, not run all at once when the effect is back (ADR 0611)
-      return;
+      return null;
     }
     player.seed = c.seed;
-    player.scale = this.host.tierScale() * Math.max(0, c.emissionScale);
     const t = c.tint;
     player.tint = [srgbToLinear(t.r), srgbToLinear(t.g), srgbToLinear(t.b), t.a];
     player.setOverrides(c.overrides);
@@ -117,14 +186,14 @@ export class BabylonParticles {
     if (checking && this.depsChanged(c)) {
       inst.raw = undefined; // re-parse next frame with the changed sub-graph or block
       inst.keyAge = KEY_CHECK_INTERVAL;
-      return;
+      return null;
     }
     if (checking) {
       inst.keyAge = 0;
       // Bindings that aren't live (a shape's radius from a property, say) rebuild when their value changes.
-      if (!player.build(this.resources.buildKey(player.program), player.bindingsStale())) return; // a texture is still loading: try again next frame
+      if (!player.build(this.resources.buildKey(player.program), player.bindingsStale())) return null; // a texture is still loading: try again next frame
     }
-    if (!player.built) return;
+    if (!player.built) return null;
     const world = this.host.worldMatrix(c);
 
     let dt: number;
@@ -148,8 +217,16 @@ export class BabylonParticles {
       }
       dt = deltaTime * Math.max(0, c.timeScale);
     }
+    return { c, inst, player, world, dt, previewing };
+  }
 
-    player.step(dt, world);
+  /** Apply the culling's verdict, then step the system (unless culled with `pause`) and report its state. */
+  private finish(f: Frame, verdict: ScalabilityVerdict): void {
+    const { c, inst, player, world, dt, previewing } = f;
+    player.scale = this.host.tierScale() * Math.max(0, c.emissionScale) * (verdict.run ? verdict.spawnScale : 1);
+    // ADR 0675: a culled effect (any reaction) or one the preview hides feeds the volumetric fog nothing.
+    player.feedsFog = verdict.run && (!previewing || inst.shown);
+    if (this.applyCull(inst, player, verdict)) player.step(dt, world);
     const alive = player.alive;
     c._state = { playing: player.state === "playing", paused: player.state === "paused", time: player.time, count: player.count, alive };
 
@@ -159,6 +236,37 @@ export class BabylonParticles {
     } else if (c.destroyOnFinish && player.started && !alive) {
       GameObject.destroy(c.node);
     }
+  }
+
+  /**
+   * Cull or restore `player` by its verdict (ADR 0671); false when it shouldn't step. `pause` hides it and holds its
+   * simulation, leaving its play state to scripts; `stop` and `kill` end its emission (`kill` clears it), keep ending it
+   * while culled (a script's play counts as wanting it back), and when back restart a looping effect that was playing.
+   * A one-shot effect stays finished.
+   */
+  private applyCull(inst: Instance, player: EffectPlayer, verdict: ScalabilityVerdict): boolean {
+    const was = inst.cull;
+    if (verdict.run) {
+      if (!was) return true;
+      inst.cull = null;
+      player.visible = true;
+      if (was.reaction !== "pause" && was.resume && player.program.spawns.some((s) => s.looping)) player.restart();
+      return true;
+    }
+    const fresh = !was || was.reaction !== verdict.reaction;
+    if (was && fresh) player.visible = true; // the type's reaction changed: start over as the new one
+    const cull: Culled = !was || fresh ? { reason: verdict.reason, reaction: verdict.reaction, resume: (was?.resume ?? false) || player.state === "playing" } : was;
+    cull.reason = verdict.reason;
+    inst.cull = cull;
+    if (cull.reaction === "pause") {
+      player.visible = false;
+      return false;
+    }
+    if (player.state === "playing") {
+      cull.resume = true;
+      player.stop(cull.reaction === "kill");
+    } else if (fresh && cull.reaction === "kill") player.clear();
+    return true; // live particles finish (stop); nothing is left to (kill)
   }
 
   /** A 2D system's place and lighting (ADR 0415), or null for 3D particles. */
@@ -273,7 +381,7 @@ export class BabylonParticles {
       particles += count;
       if (inst.shown && !previewed) previewed = { time: p?.time ?? 0, count };
     }
-    return { systems: this.instances.size, emitters, particles, batches, previewed };
+    return { systems: this.instances.size, emitters, particles, batches, previewed, culled: this.scalability.culled() };
   }
 
   dispose(): void {

@@ -3,13 +3,15 @@
 // impacts and splashes as the water's renderer would (`updateWakes` after each step), the Water plugin's `water.Events`
 // lays the bursts in late update, and `WaterBursts.sync` plays them; what plays is read from its diagnostics
 // (`state()`, the water feature's `RenderDiagnostics.features.water.bursts`).
+import { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
+import { Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { readFileSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Assets, Engine, GameBehavior, GameObject, RigidBody, SceneManager, SphereCollider, WaterSurface, WaterWake, type WaterImpactEvent } from "../../myco";
 import type { World } from "../core/World";
-import { WATER_QUALITY } from "../core/graphics";
+import { WATER_QUALITY, type ParticleQuality } from "../core/graphics";
 import { WATER_IMPACT_EFFECT, WATER_SPLASH_EFFECT, WaterBursts } from "../render/babylon/waterBursts";
 import { buildWaterDepthMap, setSurfaceDepthMap } from "../render/water/depthMap";
 import { updateWakes } from "../render/water/wakes";
@@ -42,8 +44,8 @@ afterEach(() => {
   Assets.clearSources();
 });
 
-function player(): WaterBursts {
-  const b = new WaterBursts({ scene, texture: () => Promise.reject(new Error("no textures here")), tierScale: () => tier, warnOnce: (_k, m) => warnings.push(m) });
+function player(quality?: ParticleQuality): WaterBursts {
+  const b = new WaterBursts({ scene, texture: () => Promise.reject(new Error("no textures here")), tierScale: () => tier, ...(quality ? { particleQuality: () => quality } : {}), warnOnce: (_k, m) => warnings.push(m) });
   bursts.push(b);
   return b;
 }
@@ -137,6 +139,28 @@ describe("water bursts (ADR 0663 §3)", () => {
     expect(b.state().started).toBe(2);
   });
 
+  it("draws nothing for a pooled player once its burst has died out (ADR 0670 §2)", async () => {
+    const { engine, world } = await headless({}, 0);
+    const b = player();
+    const ball = GameObject.create("ball");
+    ball.transform!.position.set(0, 3, 0);
+    ball.addBehavior(RigidBody, { bodyType: "dynamic", useGravity: true });
+    ball.addBehavior(SphereCollider, { radius: 0.5 });
+    const burstMeshes = () => scene.meshes.filter((m) => m.name.startsWith("waterBurst:"));
+    let sawDrawing = false;
+    for (let i = 0; i < 400; i++) {
+      frame(engine, world, b);
+      if (b.state().playing > 0 && burstMeshes().some((m) => m.isVisible)) sawDrawing = true;
+      if (sawDrawing && b.state().playing === 0) break;
+    }
+    expect(sawDrawing).toBe(true);
+    expect(b.state()).toMatchObject({ playing: 0, particles: 0 });
+    expect(b.state().pooled).toBeGreaterThan(0);
+    // Every idle pooled player's output is hidden: not drawn, not even run through the vertex shader.
+    expect(burstMeshes().length).toBeGreaterThan(0);
+    for (const m of burstMeshes()) expect(m.isVisible).toBe(false);
+  });
+
   it("warns once and plays nothing for an effect asset that isn't there", async () => {
     const { engine, world, surface } = await headless({}, 0);
     surface.splashEffect = "asset:effects/missing.particles.json";
@@ -167,5 +191,59 @@ describe("water bursts (ADR 0663 §3)", () => {
     expect(most).toBe(24); // one effect: its own cap binds first
     expect(s.dropped).toBeGreaterThan(0);
     expect(s.started).toBeGreaterThan(s.pooled * 2); // players were reused
+  });
+
+  describe("effect types (ADR 0671)", () => {
+    /** A storm along a wall: impacts every frame. */
+    async function storm() {
+      const h = await headless();
+      setSurfaceDepthMap(h.surface, buildWaterDepthMap({ size: 64, resolution: 128, groundAt: (x) => (x > 5 ? 3 : -4), hash: "wall" }));
+      return h;
+    }
+
+    it("culls bursts at spawn further from the camera than the burst type's maxDistance", async () => {
+      const camera = new TargetCamera("camera", new Vector3(0, 0, 500), scene);
+      scene.activeCamera = camera;
+      const far = await storm();
+      const b = player("high"); // the burst type's high level: 100 m
+      for (let i = 0; i < 240; i++) frame(far.engine, far.world, b);
+      expect(b.state().started).toBe(0);
+      expect(b.state().culled.distance).toBeGreaterThan(0);
+      for (const e of engines.splice(0)) e.dispose();
+      // The same storm with the camera moved near (since the last render: its world matrix is stale): it plays.
+      camera.position.set(0, 5, 20);
+      const near = await storm();
+      const b2 = player("high");
+      for (let i = 0; i < 240; i++) frame(near.engine, near.world, b2);
+      expect(b2.state().started).toBeGreaterThan(0);
+      expect(b2.state().culled.distance).toBe(0);
+    });
+
+    it("caps bursts at the burst type's maxInstances for the tier's particle quality", async () => {
+      const { engine, world } = await storm();
+      const b = player("low"); // the burst type's low level: 8 at once
+      let most = 0;
+      for (let i = 0; i < 600; i++) {
+        frame(engine, world, b);
+        most = Math.max(most, b.state().playing);
+      }
+      expect(most).toBe(8);
+      expect(b.state().culled.instances).toBeGreaterThan(0);
+    });
+
+    it("plays under the type the effect names (settings.effectType) instead of the burst type", async () => {
+      const custom = { ...structuredClone(IMPACT_JSON), settings: { effectType: "asset:fx/one.effecttype.json" } };
+      const { engine, world, surface } = await headless({ "effects/spray.particles.json": custom, "fx/one.effecttype.json": { format: "myco.effecttype@1", levels: { high: { maxInstances: 1 } } } });
+      setSurfaceDepthMap(surface, buildWaterDepthMap({ size: 64, resolution: 128, groundAt: (x) => (x > 5 ? 3 : -4), hash: "wall" }));
+      surface.impactEffect = "asset:effects/spray.particles.json";
+      const b = player();
+      let most = 0;
+      for (let i = 0; i < 300; i++) {
+        frame(engine, world, b);
+        most = Math.max(most, b.state().playing);
+      }
+      expect(most).toBe(1);
+      expect(b.state().culled.instances).toBeGreaterThan(0);
+    });
   });
 });

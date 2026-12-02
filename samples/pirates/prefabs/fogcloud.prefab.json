@@ -49,6 +49,42 @@
         }
       ],
       "parent": "cloud"
+    },
+    {
+      "id": "cfog",
+      "name": "Fog",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.5,
+              0
+            ],
+            "scale": [
+              1,
+              0.35,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.15,
+            "color": [
+              0.93,
+              0.95,
+              0.97,
+              1
+            ],
+            "falloff": 1,
+            "radius": 18
+          }
+        }
+      ],
+      "parent": "cloud"
     }
   ]
 }

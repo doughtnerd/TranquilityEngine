@@ -5,7 +5,7 @@
 import type { SpawnSettings } from "../../../scene/particleCompile";
 import { HEADER_VEC4, KERNEL_FLOATS, LUT_SAMPLES, U, bakeLuts, writeBindings, type KernelExecutor, type KernelSystem } from "../../../scene/particleKernelProgram";
 import type { EvalContext } from "../../../scene/particleNodes";
-import { JsKernel } from "./kernelJs";
+import { JsKernel, type OutputValues } from "./kernelJs";
 import type { ParticleRaycast } from "./kernelSteps";
 import { KernelSpawner, type LiveBox } from "./spawner";
 
@@ -38,6 +38,37 @@ export interface KernelRun {
   readonly alive?: number | null;
   /** The particle state (`KERNEL_FLOATS` a slot) where the executor keeps it on the CPU (JavaScript), else null or absent. */
   cpuState?(): Float32Array | null;
+  /**
+   * The instances worth drawing (ADR 0670 §2): one past the highest live slot on the JavaScript executor (its dead
+   * list hands out the lowest free slots first, so it stays compact); null (or absent) where only the capacity is
+   * known (the GPU executors, until an indirect draw exists).
+   */
+  readonly drawCount?: number | null;
+  /**
+   * The live particles (ADR 0670 §3), where the executor knows them (JavaScript): their positions' box in the system's
+   * space, their fastest speed and output `output`'s largest drawn size; null when none lives; absent: not known.
+   */
+  liveBounds?(output: number): LiveBounds | null;
+  /**
+   * Visit each live particle as output `output` draws it (ADR 0675's Volumetric Fog output feeds the fog from these),
+   * where the executor keeps the state on the CPU (JavaScript): its position in the system's space, its drawn size
+   * (world units) and its drawn colour (linear RGBA, the tint applied). Absent: not known (the GPU executors).
+   */
+  eachLive?(output: number, visit: LiveVisitor): void;
+}
+
+/** `KernelRun.eachLive`'s visitor: a live particle's position (system space), drawn size and linear colour. */
+export type LiveVisitor = (x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number) => void;
+
+/** The live particles of a system, for its bounds (ADR 0670 §3). */
+export interface LiveBounds {
+  /** The positions' box, in the system's space. */
+  min: [number, number, number];
+  max: [number, number, number];
+  /** The fastest particle's speed (units a second, the system's space). */
+  speed: number;
+  /** The output's largest drawn size (world units). */
+  size: number;
 }
 
 /** Makes runs: the render backend's part. */
@@ -60,6 +91,25 @@ export class JsRun implements KernelRun {
   get alive(): number {
     return this.js.aliveCount;
   }
+  get drawCount(): number {
+    return this.js.drawCount;
+  }
+  liveBounds(output: number): LiveBounds | null {
+    const box = this.js.liveBox();
+    return box && { ...box, size: this.js.largestSize(output) };
+  }
+  eachLive(output: number, visit: LiveVisitor): void {
+    const js = this.js;
+    const s = js.state;
+    const out: OutputValues = { color: [0, 0, 0, 0], size: 0, tile: 0 };
+    for (let i = 0, n = js.drawCount; i < n; i++) {
+      if (!js.alive(i)) continue;
+      js.output(i, output, out);
+      const o = i * KERNEL_FLOATS;
+      const c = out.color;
+      visit(s[o], s[o + 1], s[o + 2], out.size, c[0], c[1], c[2], c[3]);
+    }
+  }
   cpuState(): Float32Array {
     return this.js.state;
   }
@@ -74,7 +124,7 @@ export class JsRun implements KernelRun {
   dispose(): void {}
 }
 
-interface SystemRun {
+export interface SystemRun {
   kernel: KernelSystem;
   run: KernelRun;
   spawner: KernelSpawner;
@@ -88,6 +138,62 @@ interface SystemRun {
   frame: number;
   extra: number;
   seed: number;
+  /** Seconds and steps since this system last spawned (ADR 0670 §2; Infinity once cleared). */
+  quiet: number;
+  quietSteps: number;
+  /** Steps and seconds in a row nothing of it could be alive by what the executor knows (`stepIdle`). */
+  idleSteps: number;
+  idleTime: number;
+}
+
+/** Steps a GPU alive count may lag (WebGPU reads it back a frame or two late), and steps idle before hiding. */
+const ALIVE_LAG = 3;
+const IDLE_STEPS = 4;
+
+/**
+ * The instances of system `s` worth drawing this frame (ADR 0670 §2), 0 when nothing of it can show: the executor's
+ * exact count where it has one (JavaScript), else 0 once it has been idle (`stepIdle`), else its capacity.
+ */
+export function instancesToDraw(s: SystemRun): number {
+  const exact = s.run.drawCount;
+  if (exact !== undefined && exact !== null) return exact;
+  const known = s.run.alive !== undefined && s.run.alive !== null;
+  return s.idleSteps >= (known ? IDLE_STEPS : 1) ? 0 : s.kernel.capacity;
+}
+
+/**
+ * Whether nothing of `s` can be alive by what the CPU knows, after this frame's step (its parent's already done). With
+ * a GPU alive count (WebGPU's dead list): it reads 0 and nothing spawned in the steps it may lag by. Without one: no
+ * spawn for longer than the longest lifetime Set Lifetime can give (unless the lifetime is open: a wire or Set
+ * Attribute). An event child: its parent idle, and, without a count, idle for longer than the child's lifetime.
+ */
+function stepIdle(s: SystemRun, dt: number): void {
+  const alive = s.run.alive;
+  const known = alive !== undefined && alive !== null;
+  const open = !!s.spawner.settings.lifetimeOpen;
+  const life = s.spawner.longestLife;
+  let idle: boolean;
+  const p = s.parent;
+  if (!p) idle = known ? alive === 0 && s.quietSteps >= ALIVE_LAG : !open && s.quiet > life;
+  else {
+    const parentIdle = p.idleSteps >= 1;
+    idle = parentIdle && (known ? alive === 0 : !open && p.idleTime > life);
+  }
+  if (idle) {
+    s.idleSteps++;
+    s.idleTime += dt;
+  } else {
+    s.idleSteps = 0;
+    s.idleTime = 0;
+  }
+}
+
+/** Everything of `s` was cleared: idle at once. */
+function cleared(s: SystemRun): void {
+  s.quiet = Infinity;
+  s.quietSteps = Infinity;
+  s.idleSteps = Infinity;
+  s.idleTime = Infinity;
 }
 
 export interface KernelEffectOptions {
@@ -136,6 +242,10 @@ export class KernelEffect {
         frame: 0,
         extra: 0,
         seed: 0,
+        quiet: Infinity,
+        quietSteps: Infinity,
+        idleSteps: Infinity,
+        idleTime: Infinity,
       };
       sr.seed = this.kernelSeed(k, options.seed ?? 0);
       bakeLuts(k, sr.lut, null);
@@ -198,6 +308,7 @@ export class KernelEffect {
         for (let t = 0; t < d.settings.duration; t += step) this.stepOne(s, step, world, inv, scale, tint, ctx, null);
       }
       this.stepOne(s, dt, world, inv, scale, tint, ctx, depthInfo);
+      stepIdle(s, dt); // parents step (and are judged) before their children
     }
   }
 
@@ -207,6 +318,13 @@ export class KernelEffect {
     // A stopped system's spawner is done, so it adds only what `emit` asked for (Emit works on a stopped effect).
     const sp = s.parent ? { start: 0, count: 0, frac: 0, before: 0 } : s.spawner.advance(dt, [world[12], world[13], world[14]], scale, this.rnd, s.extra);
     s.extra = 0;
+    if (sp.count > 0) {
+      s.quiet = 0;
+      s.quietSteps = 0;
+    } else {
+      s.quiet += dt;
+      s.quietSteps++;
+    }
     s.frame = (s.frame + 1) % 16777216;
     u.set([this.time, dt, ctx.playTime, sp.frac], U.time * 4);
     u.set([sp.start, sp.count, k.capacity, s.frame], U.spawn * 4);
@@ -249,6 +367,7 @@ export class KernelEffect {
       s.seed = this.kernelSeed(s.kernel, seed);
       s.spawner.restart(true);
       s.run.clear();
+      cleared(s);
       s.active = true;
       s.frame = 0;
       s.extra = 0;
@@ -259,6 +378,7 @@ export class KernelEffect {
     for (const s of this.systems) {
       s.run.clear();
       s.spawner.cleared();
+      cleared(s);
     }
   }
 

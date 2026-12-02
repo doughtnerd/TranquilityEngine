@@ -53,7 +53,8 @@ export function linearColor(hex: string): number[] {
   return [srgbToLinear(r), srgbToLinear(g), srgbToLinear(b), a];
 }
 
-const RENDER_TYPES: readonly OutputType[] = ["quad", "stretched", "horizontal", "vertical", "mesh", "trail"];
+/** Output types the kernel backends handle (`volumetricFog` feeds the volumetric fog rather than drawing, ADR 0675). */
+const RENDER_TYPES: readonly OutputType[] = ["quad", "stretched", "horizontal", "vertical", "mesh", "trail", "volumetricFog"];
 
 /** Trail history points per slot at most, and in all (ADR 0126). */
 export const MAX_TRAIL_POINTS = 64;
@@ -647,6 +648,7 @@ function compileSystem(graph: ParticleGraph, ix: Index, sys: ParticleGraphSystem
     ...(trailPoints ? { trail: trailPoints } : {}),
     needs: [...new Set(needs)],
     jsOnly,
+    ...(sys.settings.bounds ? { bounds: sys.settings.bounds } : {}),
   };
 }
 

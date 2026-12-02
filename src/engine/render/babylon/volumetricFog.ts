@@ -1,0 +1,644 @@
+/**
+ * Volumetric fog on the Babylon backend (ADR 0675): a lit froxel grid per camera, built only from full-screen fragment
+ * passes over 2D textures, so the same passes run on WebGPU and WebGL2.
+ *
+ * Each camera whose pass plan has the `volumetric` pass (`render/passPlan.ts`) gets, before its render pass:
+ * 1. **Media + lighting**: each froxel's extinction from height fog (ADR 0110's density), fog volumes (ADR 0672's),
+ *    and fog particle spheres (the `VolumetricMediaSource` port, below), and the light it scatters toward the camera:
+ *    albedo × extinction × (sun × Henyey-Greenstein phase × cascaded shadow + up to 8 point and spot lights × phase ×
+ *    attenuation + ambient). Output: scattering (rgb) and extinction (a), at a depth jittered within the slice.
+ * 2. **Temporal blend** (the Fog's `temporal`): each froxel reprojected into the previous frame's grid, `0.9 × history +
+ *    0.1 × current`, history outside it rejected; the history is a frame-graph history texture (ping-pong).
+ * 3. **Integration** as a parallel prefix scan along the slices: ⌈log₂ Z⌉ passes, the first forming each froxel's
+ *    segment with the energy-conserving integral `(S − S·e^(−σd)) / σ`, each composing `(S₁,T₁)∘(S₂,T₂) = (S₁ + T₁·S₂, T₁·T₂)`.
+ * and after it:
+ * 4. **Apply to opaque**: from the geometry pass's view depth, the integrated atlas at the pixel's froxel composited as
+ *    `colour × T + S`; beyond the grid the far slice's value composed with the analytic fog from the grid's end to the
+ *    pixel (`mycoAnalyticFog`); the sky takes the far slice.
+ * Transparent surfaces read the same atlas through the height-fog hook (`heightFog.ts`, `MYCO_VOLUMETRIC_FOG`), and
+ * opaque ones skip their own fog meanwhile (pass 4 applies it once).
+ *
+ * The grid's maths (slices, atlas layout, jitter, binning) is `render/volumetricGrid.ts`; the shader maths is KSL
+ * (ADR 0250), with the lookup shared with the hook in `froxelLookup.ts` and the fog densities with the analytic fog in
+ * `heightFog.ts`. The frame graph only adds a camera's tasks (`BabylonVolumetricView`) and calls `prepare` each frame;
+ * the fog feature (`fog.ts`) sets the World's settings (`setVolumetricFog`); the renderer hands the lighting rig's sun to
+ * the frame graph.
+ *
+ * ## The particle port (`VolumetricMediaSource`)
+ *
+ * Fog particles (ADR 0675's Volumetric Fog particle output) reach the grid through `addVolumetricMediaSource(scene,
+ * source)`, which returns a function that removes the source. With no source registered the grid has no particles.
+ * Each frame, for each camera with a grid, every source is asked for:
+ * - `spheres(out, camera)`: the live particles of JavaScript-executor systems, pushed into a `SphereList` as world-space
+ *   spheres (centre, radius = half the particle's size (its diameter), linear colour, density = the output's density × colour alpha, falloff:
+ *   the density is `density · (1 − (r/R)²)^falloff`). The module bins them into the grid's 8 × 8-froxel screen tiles (the
+ *   `FRAME_SPHERES` nearest, ≤ `TILE_SPHERES` a tile; `binSpheres`) and uploads them; pass 1 loops over its tile's list.
+ * - `gpuSystems(out, camera)` (optional): GPU-executor systems, at most `VOLUMETRIC_GPU_SYSTEMS` per frame (the first
+ *   ones pushed), each a *sphere texture* the source keeps up to date: RGBA float, `width` texels wide (≥ `slots`), three
+ *   rows; slot s is texel column s: row 0 (x, y, z, radius) world space, row 1 (r, g, b, density) linear, row 2
+ *   (falloff, 0, 0, 0); a dead slot has radius 0. At most `VOLUMETRIC_GPU_SLOTS` (256) slots are read; `center` and
+ *   `radius` bound the system, and froxels outside skip it. (The kernel's own state layout is ADR 0670's to change, so
+ *   the port fixes this small layout instead; a source fills it with a copy pass from its state.)
+ * Particle density, like the fog's, is extinction per metre; colour tints the Fog's albedo.
+ */
+import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
+import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
+import type { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
+import type { FrameGraphRenderContext } from "@babylonjs/core/FrameGraph/frameGraphRenderContext.js";
+import { FrameGraphTask } from "@babylonjs/core/FrameGraph/frameGraphTask.js";
+import { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
+import type { FrameGraphTextureHandle } from "@babylonjs/core/FrameGraph/frameGraphTypes.js";
+import type { HemisphericLight } from "@babylonjs/core/Lights/hemisphericLight.js";
+import { LightConstants } from "@babylonjs/core/Lights/lightConstants.js";
+import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
+import type { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
+import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import { EffectWrapper } from "@babylonjs/core/Materials/effectRenderer.js";
+import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
+import { Matrix } from "@babylonjs/core/Maths/math.vector.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import type { VolumetricLayout } from "../passPlan";
+import {
+  SphereList,
+  TILE_TEXELS,
+  binSpheres,
+  froxelAtlas,
+  matrixRows,
+  projectionTerms,
+  scanPasses,
+  sliceJitter,
+  sliceRange,
+  sphereBins,
+  tileCounts,
+  SPHERE_TEXTURE,
+  type FroxelAtlas,
+  type FroxelCamera,
+  type FroxelGrid,
+  type SphereBins,
+} from "../volumetricGrid";
+import { FROXEL_ATLAS } from "./froxelLookup";
+import { MEDIA_DEFINES, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, type PassShader } from "./froxelPasses";
+import { VOLUMETRIC_VIEW_FLOATS, bindFogMedia, setVolumetricFogOn, setVolumetricView } from "./heightFog";
+
+// --- settings and the particle port ------------------------------------------------------------------------------
+
+/** @internal The World's volumetric fog this frame (the fog feature sets it; colours linear). */
+export interface VolumetricFogSettings {
+  /** The tier's froxel grid. */
+  grid: FroxelGrid;
+  /** How far the grid reaches, metres of view depth. */
+  distance: number;
+  albedo: [number, number, number];
+  /** Henyey-Greenstein g, −0.9 to 0.9. */
+  anisotropy: number;
+  /** Share of the ambient light scattered, 0 to 1. */
+  ambient: number;
+  temporal: boolean;
+  /** The sun's `volumetricIntensity`. */
+  sunScale: number;
+  /** Point and spot lights packed (`VOLUMETRIC_LIGHT_VEC4S` vec4s each; a point light has cos outer −2), and how many. */
+  lights: Float32Array;
+  lightCount: number;
+}
+
+/** A GPU-executor system's spheres for pass 1 (see the module's port notes). */
+export interface VolumetricGpuSystem {
+  /** RGBA float, `width` texels wide, three rows: (x, y, z, radius), (r, g, b, density), (falloff, 0, 0, 0) per slot. */
+  texture: ThinTexture;
+  width: number;
+  /** Slots to read (at most `VOLUMETRIC_GPU_SLOTS`). */
+  slots: number;
+  /** A sphere bounding every particle (world space). */
+  center: ArrayLike<number>;
+  radius: number;
+}
+
+/** The port fog particles feed the grid through (see the module's notes). */
+export interface VolumetricMediaSource {
+  /** Push this frame's CPU spheres (JavaScript-executor systems) for `camera`. */
+  spheres(out: SphereList, camera: TargetCamera): void;
+  /** Push this frame's GPU-executor systems for `camera` (the first `VOLUMETRIC_GPU_SYSTEMS` are read). */
+  gpuSystems?(out: VolumetricGpuSystem[], camera: TargetCamera): void;
+}
+
+const settingsByScene = new WeakMap<Scene, VolumetricFogSettings>();
+const sourcesByScene = new WeakMap<Scene, Set<VolumetricMediaSource>>();
+
+/**
+ * @internal Set the scene's volumetric fog for this frame, or null when it's off (no volumetric Fog, the tier's
+ * `volumetricFog` off, or no frame graph to run it). Turning it on or off recompiles lit materials once (`heightFog.ts`).
+ */
+export function setVolumetricFog(scene: Scene, settings: VolumetricFogSettings | null): void {
+  if (settings) settingsByScene.set(scene, settings);
+  else settingsByScene.delete(scene);
+  setVolumetricFogOn(scene, !!settings);
+}
+
+/** The scene's volumetric fog this frame, or null. */
+export function volumetricFogSettings(scene: Scene): VolumetricFogSettings | null {
+  return settingsByScene.get(scene) ?? null;
+}
+
+/**
+ * Feed fog particles to the scene's volumetric fog (the particle port). Returns a function that removes the source.
+ * Sources are asked each frame per camera with a grid; none registered, the grid has no particles.
+ */
+export function addVolumetricMediaSource(scene: Scene, source: VolumetricMediaSource): () => void {
+  let set = sourcesByScene.get(scene);
+  if (!set) sourcesByScene.set(scene, (set = new Set()));
+  set.add(source);
+  return () => void sourcesByScene.get(scene)?.delete(source);
+}
+
+/** @internal The lighting rig's sun as volumetric fog reads it: toward the sun (unit), linear colour × intensity, its Babylon light. */
+export interface VolumetricSun {
+  readonly direction: readonly number[];
+  readonly color: readonly number[];
+  readonly light: unknown;
+}
+
+/**
+ * @internal The volumetric layout a scene's cameras get this frame (null: none): the grid, temporal, and how the sun's
+ * shadow is read (its shadow request among `shadows`: cascades, a plain map, or none).
+ */
+export function volumetricLayout(scene: Scene, shadows: readonly { light: unknown; cascaded: boolean }[], sun: VolumetricSun | null): VolumetricLayout | null {
+  const s = settingsByScene.get(scene);
+  if (!s) return null;
+  const request = sun?.light ? shadows.find((r) => r.light === sun.light) : undefined;
+  return { grid: s.grid, temporal: s.temporal, shadow: !request ? "none" : request.cascaded ? "cascades" : "map" };
+}
+
+for (const pass of Object.values(VOLUMETRIC_PASSES)) {
+  ShaderStore.ShadersStore[`${pass.name}PixelShader`] = `varying vec2 vUV;\n${pass.glsl ?? ""}${pass.source.text("glsl")}\nvoid main(void) {\n  gl_FragColor = ${pass.entry}(vUV);\n}\n`;
+  ShaderStore.ShadersStoreWGSL[`${pass.name}PixelShader`] = `varying vUV: vec2f;\n${pass.wgsl ?? ""}${pass.source.text("wgsl")}\n@fragment\nfn main(input: FragmentInputs) -> FragmentOutputs {\n  fragmentOutputs.color = ${pass.entry}(input.vUV);\n}\n`;
+}
+
+function passEffect(scene: Scene, pass: PassShader, defines = ""): EffectWrapper {
+  const engine = scene.getEngine();
+  return new EffectWrapper({
+    engine,
+    name: pass.name,
+    fragmentShader: pass.name,
+    useShaderStore: true,
+    useAsPostProcess: true,
+    allowEmptySourceTexture: true,
+    shaderLanguage: engine.isWebGPU ? ShaderLanguage.WGSL : ShaderLanguage.GLSL,
+    uniforms: [...pass.uniforms],
+    samplers: [...pass.samplers, ...(defines.includes("VOL_SUN_") ? ["volShadow"] : [])],
+    defines,
+  });
+}
+
+// --- a camera's tasks ---------------------------------------------------------------------------------------------
+
+const scratchInverse = new Matrix();
+
+/** What each pass reads this frame: the camera, the previous camera, the media, the lights (packed by `prepare`). */
+interface FrameValues {
+  lookup: Float32Array;
+  prev: Float32Array;
+  prevValid: boolean;
+  inverse: Float32Array;
+  jitter: number;
+  albedo: Float32Array;
+  ambient: Float32Array;
+  sun: Float32Array;
+  sunDir: Float32Array;
+  cascades: Float32Array;
+  shadowInfo: Float32Array;
+  lightInfo: Float32Array;
+  lights: Float32Array;
+  gpuInfo: Float32Array;
+  gpu: (ThinTexture | null)[];
+  skyDepth: number;
+}
+
+/**
+ * @internal One camera's volumetric fog in one frame graph (ADR 0675): its atlases, the task running passes 1–3 before
+ * the render pass, the apply task after it, and each frame's values. Made by the frame graph for each camera whose plan
+ * has the `volumetric` pass; freed with the graph.
+ */
+export class BabylonVolumetricView {
+  readonly atlas: FroxelAtlas;
+  /** The integrated atlas the render pass's transparent materials and the apply pass read. */
+  readonly integrated: FrameGraphTextureHandle;
+  readonly task: FrameGraphTask;
+  private readonly values: FrameValues;
+  private readonly spheres = new SphereList();
+  private readonly bins: SphereBins;
+  private readonly sphereTexture: RawTexture;
+  private readonly tileTexture: RawTexture;
+  private readonly placeholder: RawTexture;
+  private readonly gpuSystems: VolumetricGpuSystem[] = [];
+  private uploadedSpheres = -1;
+  private wrapped: ThinTexture | null = null;
+  private frames = 0;
+  private disposed = false;
+  private readonly froxelCamera: { view: Float32Array; proj: Float32Array; proj2: Float32Array; start: number; end: number };
+
+  constructor(
+    private readonly graph: FrameGraph,
+    private readonly scene: Scene,
+    readonly camera: TargetCamera,
+    readonly index: number,
+    readonly layout: VolumetricLayout,
+    /** The sun's shadow task (cascaded or plain), when `layout.shadow` isn't "none". */
+    private readonly shadowTask: (FrameGraphTask & { outputTexture: FrameGraphTextureHandle }) | null,
+  ) {
+    this.atlas = froxelAtlas(layout.grid);
+    const [tilesX, tilesY] = tileCounts(layout.grid);
+    this.values = {
+      lookup: new Float32Array(VOLUMETRIC_VIEW_FLOATS),
+      prev: new Float32Array(VOLUMETRIC_VIEW_FLOATS),
+      prevValid: false,
+      inverse: new Float32Array(12),
+      jitter: 0.5,
+      albedo: new Float32Array(4),
+      ambient: new Float32Array(4),
+      sun: new Float32Array(4),
+      sunDir: new Float32Array(4),
+      cascades: new Float32Array(64),
+      shadowInfo: new Float32Array(4),
+      lightInfo: new Float32Array([0, tilesX, tilesX * tilesY, 0]),
+      lights: new Float32Array(VOLUMETRIC_LIGHT_MAX * VOLUMETRIC_LIGHT_VEC4S * 4),
+      gpuInfo: new Float32Array(VOLUMETRIC_GPU_SYSTEMS * 8),
+      gpu: [],
+      skyDepth: 1e30,
+    };
+    this.froxelCamera = { view: this.values.lookup.subarray(8, 20), proj: this.values.lookup.subarray(20, 24), proj2: this.values.lookup.subarray(24, 28), start: 0.1, end: 1 };
+    this.bins = sphereBins(layout.grid);
+    const float = (data: Float32Array, w: number, h: number, name: string) => {
+      const t = RawTexture.CreateRGBATexture(data, w, h, scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
+      t.name = name;
+      t.wrapU = t.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+      return t;
+    };
+    this.sphereTexture = float(this.bins.spheres, SPHERE_TEXTURE.width, SPHERE_TEXTURE.height, `myco.volumetricSpheres${index}`);
+    this.tileTexture = float(this.bins.tiles, TILE_TEXELS, tilesX * tilesY, `myco.volumetricTiles${index}`);
+    this.placeholder = float(new Float32Array(4), 1, 1, `myco.volumetricNone${index}`);
+
+    const tm = graph.textureManager;
+    const atlas = (name: string, history = false): FrameGraphTextureHandle =>
+      tm.createRenderTargetTexture(`${name}${index}`, {
+        size: { width: this.atlas.width, height: this.atlas.height },
+        sizeIsPercentage: false,
+        isHistoryTexture: history,
+        options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`${name}${index}`] },
+      });
+    const lit = atlas("volumetricLit");
+    const temporal = layout.temporal ? { blended: atlas("volumetricBlended"), history: atlas("volumetricHistory", true) } : null;
+    const scan = [atlas("volumetricScanA"), atlas("volumetricScanB")];
+    const passes = scanPasses(layout.grid[2]);
+    this.integrated = scan[(passes - 1) % 2]!;
+    this.task = new VolumetricFogTask(`volumetric${index}`, graph, this, { lit, temporal, scan, passes });
+  }
+
+  /** The values passes read this frame (the tasks bind them). */
+  get frame(): Readonly<FrameValues> {
+    return this.values;
+  }
+
+  /** The sun's shadow task, when the layout reads one. */
+  get sunShadow(): (FrameGraphTask & { outputTexture: FrameGraphTextureHandle }) | null {
+    return this.shadowTask;
+  }
+
+  /** The textures pass 1 reads for particles. */
+  get particleTextures(): { spheres: RawTexture; tiles: RawTexture; none: RawTexture } {
+    return { spheres: this.sphereTexture, tiles: this.tileTexture, none: this.placeholder };
+  }
+
+  /**
+   * Add the apply-to-opaque pass (pass 4) between the camera's opaque and transparent draws: `color` (the opaque scene,
+   * `size` texels, the camera's) is copied, then drawn back fogged from `depth` (the geometry pass's view depth), so what
+   * draws after it into `color` (transparent surfaces and particles, which fog themselves) isn't fogged twice.
+   */
+  addApply(color: FrameGraphTextureHandle, depth: FrameGraphTextureHandle, size: { width: number; height: number }): void {
+    const copy = new FrameGraphCopyToTextureTask(`volumetricOpaque${this.index}`, this.graph);
+    copy.sourceTexture = color;
+    copy.targetTexture = this.graph.textureManager.createRenderTargetTexture(`volumetricOpaque${this.index}`, {
+      size,
+      sizeIsPercentage: false,
+      options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_RGBA], useSRGBBuffers: [false], labels: [`volumetricOpaque${this.index}`] },
+    });
+    this.graph.addTask(copy);
+    this.graph.addTask(new VolumetricApplyTask(`volumetricApply${this.index}`, this.graph, this, copy.outputTexture, depth, color));
+  }
+
+  /**
+   * Each frame before the graph runs: pack the camera (and keep last frame's for the reprojection), the jitter, the
+   * World's settings, the ambient light and the sun; gather, bin and upload the particles; and publish the camera's
+   * lookup for transparent materials.
+   */
+  prepare(sun: VolumetricSun | null): void {
+    const settings = settingsByScene.get(this.scene);
+    if (!settings || this.disposed) return;
+    const v = this.values;
+    const cam = this.camera;
+    const [gx, gy, gz] = this.layout.grid;
+    v.prev.set(v.lookup);
+    v.prevValid = this.layout.temporal && this.frames > 0;
+    const view = cam.getViewMatrix();
+    const proj = cam.getProjectionMatrix();
+    const { start, end } = sliceRange(cam.minZ, cam.maxZ, settings.distance);
+    const L = v.lookup;
+    L[0] = 1;
+    L[1] = gz;
+    L[2] = start;
+    L[3] = end;
+    L[4] = gx;
+    L[5] = gy;
+    L[6] = this.atlas.tilesX;
+    L[7] = this.atlas.tilesY;
+    matrixRows(view.m, L, 8);
+    projectionTerms(proj.m, L, L, 20, 24);
+    view.invertToRef(scratchInverse);
+    matrixRows(scratchInverse.m, v.inverse, 0);
+    this.froxelCamera.start = start;
+    this.froxelCamera.end = end;
+    v.jitter = sliceJitter(this.frames, this.layout.temporal);
+    v.skyDepth = cam.maxZ > 0 ? cam.maxZ * 0.999 : 1e30;
+    v.albedo.set([settings.albedo[0], settings.albedo[1], settings.albedo[2], Math.min(0.9, Math.max(-0.9, settings.anisotropy))]);
+    ambientRadiance(this.scene, v.ambient);
+    const k = Math.min(1, Math.max(0, settings.ambient));
+    v.ambient[0]! *= k;
+    v.ambient[1]! *= k;
+    v.ambient[2]! *= k;
+    const scale = Math.max(0, settings.sunScale);
+    if (sun && scale > 0) {
+      v.sun.set([sun.color[0]! * scale, sun.color[1]! * scale, sun.color[2]! * scale, 0]);
+      v.sunDir.set([sun.direction[0]!, sun.direction[1]!, sun.direction[2]!, 0]);
+    } else v.sun.fill(0);
+    v.lights.set(settings.lights.subarray(0, v.lights.length));
+    v.lightInfo[0] = Math.min(VOLUMETRIC_LIGHT_MAX, settings.lightCount);
+    this.gatherParticles();
+    // The lookup for transparent materials: the integrated atlas, wrapped once the graph has allocated it.
+    if (!this.wrapped) {
+      const internal = this.graph.textureManager.getTextureFromHandle(this.integrated);
+      if (internal) {
+        this.wrapped = new ThinTexture(internal);
+        this.wrapped.wrapU = this.wrapped.wrapV = Constants.TEXTURE_CLAMP_ADDRESSMODE;
+      }
+    }
+    if (this.wrapped) setVolumetricView(this.scene, cam, { texture: this.wrapped, data: L });
+    this.frames++;
+  }
+
+  /** Ask the particle sources for this frame's spheres and GPU systems; bin and upload the spheres when they changed. */
+  private gatherParticles(): void {
+    const list = this.spheres;
+    list.clear();
+    const systems = this.gpuSystems;
+    systems.length = 0;
+    for (const source of sourcesByScene.get(this.scene) ?? []) {
+      source.spheres(list, this.camera);
+      source.gpuSystems?.(systems, this.camera);
+    }
+    const kept = binSpheres(list, this.froxelCamera as FroxelCamera, this.layout.grid, this.bins);
+    if (kept > 0 || this.uploadedSpheres !== 0) {
+      this.sphereTexture.update(this.bins.spheres);
+      this.tileTexture.update(this.bins.tiles);
+      this.uploadedSpheres = kept;
+    }
+    const v = this.values;
+    v.gpu.length = 0;
+    v.gpuInfo.fill(0);
+    for (const sys of systems) {
+      if (v.gpu.length >= VOLUMETRIC_GPU_SYSTEMS) break;
+      if (!(sys.slots > 0) || !(sys.width > 0)) continue;
+      const o = v.gpu.length * 8;
+      v.gpuInfo.set([sys.center[0]!, sys.center[1]!, sys.center[2]!, Math.max(0, sys.radius), Math.min(VOLUMETRIC_GPU_SLOTS, sys.slots), sys.width, 0, 0], o);
+      v.gpu.push(sys.texture);
+    }
+    v.lightInfo[3] = v.gpu.length;
+  }
+
+  /** Free what it made, and take the camera's lookup back (transparent materials fall back to analytic fog). */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    this.sphereTexture.dispose();
+    this.tileTexture.dispose();
+    this.placeholder.dispose();
+    setVolumetricView(this.scene, this.camera, null);
+  }
+}
+
+/** Light the environment and ambient Lights give every direction (linear radiance), the share fog scatters before `ambient`. */
+function ambientRadiance(scene: Scene, out: Float32Array): void {
+  out.fill(0);
+  for (const light of scene.lights) {
+    if (light.getTypeID() !== LightConstants.LIGHTTYPEID_HEMISPHERICLIGHT || !light.isEnabled() || !(light.intensity > 0)) continue;
+    const h = light as HemisphericLight;
+    const i = light.intensity * 0.5;
+    out[0]! += (h.diffuse.r + h.groundColor.r) * i;
+    out[1]! += (h.diffuse.g + h.groundColor.g) * i;
+    out[2]! += (h.diffuse.b + h.groundColor.b) * i;
+  }
+  // The environment's irradiance polynomial averaged over every direction (its x², y², z² terms; the rest average to 0).
+  const sp = scene.environmentTexture?.sphericalPolynomial;
+  if (sp) {
+    const k = scene.environmentIntensity / 3;
+    out[0]! += (sp.xx.x + sp.yy.x + sp.zz.x) * k;
+    out[1]! += (sp.xx.y + sp.yy.y + sp.zz.y) * k;
+    out[2]! += (sp.xx.z + sp.yy.z + sp.zz.z) * k;
+  }
+}
+
+/** Bind the camera and grid uniforms every pass reads. */
+function bindCamera(effect: Effect, v: Readonly<FrameValues>): void {
+  const L = v.lookup;
+  effect.setFloat4("mycoVolInfo", L[0]!, L[1]!, L[2]!, L[3]!);
+  effect.setFloat4("mycoVolGrid", L[4]!, L[5]!, L[6]!, L[7]!);
+  effect.setFloatArray4("mycoVolView", L.subarray(8, 20));
+  effect.setFloat4("mycoVolProj", L[20]!, L[21]!, L[22]!, L[23]!);
+  effect.setFloat4("mycoVolProj2", L[24]!, L[25]!, L[26]!, L[27]!);
+  effect.setFloatArray4("mycoVolInvView", v.inverse);
+}
+
+/** Draw a full-screen pass into `target`, reading `inputs`, binding with `bind`. */
+function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextureHandle, inputs: FrameGraphTextureHandle[], wrapper: EffectWrapper, bind: (context: FrameGraphRenderContext, effect: Effect) => void): void {
+  const pass = graph.addRenderPass(name);
+  pass.setRenderTarget(target);
+  if (inputs.length) pass.addDependencies(inputs);
+  pass.setExecuteFunc((context) => {
+    const effect = wrapper.drawWrapper.effect;
+    if (!effect) return;
+    context.applyFullScreenEffect(wrapper.drawWrapper, () => {
+      bind(context, effect);
+      wrapper.bind();
+    });
+  });
+}
+
+/** Passes 1–3 of one camera (ADR 0675): media and lighting, the temporal blend, the prefix scan. */
+class VolumetricFogTask extends FrameGraphTask {
+  private readonly media: EffectWrapper;
+  private readonly temporal: EffectWrapper | null;
+  private readonly scan: EffectWrapper;
+
+  constructor(
+    name: string,
+    graph: FrameGraph,
+    private readonly view: BabylonVolumetricView,
+    private readonly textures: { lit: FrameGraphTextureHandle; temporal: { blended: FrameGraphTextureHandle; history: FrameGraphTextureHandle } | null; scan: FrameGraphTextureHandle[]; passes: number },
+  ) {
+    super(name, graph);
+    const scene = graph.scene;
+    const shadow = view.layout.shadow === "cascades" ? "#define VOL_SUN_CSM\n" : view.layout.shadow === "map" ? "#define VOL_SUN_MAP\n" : "";
+    this.media = passEffect(scene, VOLUMETRIC_PASSES.media, MEDIA_DEFINES + shadow);
+    this.temporal = textures.temporal ? passEffect(scene, VOLUMETRIC_PASSES.temporal) : null;
+    this.scan = passEffect(scene, VOLUMETRIC_PASSES.scan);
+  }
+
+  override getClassName(): string {
+    return "MycoVolumetricFogTask";
+  }
+
+  override isReady(): boolean {
+    return this.media.isReady() && (this.temporal?.isReady() ?? true) && this.scan.isReady();
+  }
+
+  record(): void {
+    const g = this._frameGraph;
+    const { lit, temporal, scan, passes } = this.textures;
+    const view = this.view;
+    const shadowTask = view.sunShadow;
+    // Pass 1: media and lighting.
+    fullScreenPass(g, `${this.name}_media`, lit, shadowTask ? [shadowTask.outputTexture] : [], this.media, (_context, effect) => {
+      const v = view.frame;
+      bindCamera(effect, v);
+      bindFogMedia(effect, g.scene);
+      effect.setFloat4("mycoVolJitter", v.jitter, 0, 0, 0);
+      effect.setFloat4("mycoVolAlbedo", v.albedo[0]!, v.albedo[1]!, v.albedo[2]!, v.albedo[3]!);
+      effect.setFloat4("mycoVolAmbient", v.ambient[0]!, v.ambient[1]!, v.ambient[2]!, 0);
+      const shadowed = this.bindShadow(effect);
+      effect.setFloat4("mycoVolSun", v.sun[0]!, v.sun[1]!, v.sun[2]!, 0);
+      effect.setFloat4("mycoVolSunDir", v.sunDir[0]!, v.sunDir[1]!, v.sunDir[2]!, shadowed);
+      effect.setFloatArray4("mycoVolCascades", v.cascades);
+      effect.setFloat4("mycoVolShadowInfo", v.shadowInfo[0]!, v.shadowInfo[1]!, v.shadowInfo[2]!, v.shadowInfo[3]!);
+      effect.setFloat4("mycoVolLightInfo", v.lightInfo[0]!, v.lightInfo[1]!, v.lightInfo[2]!, v.lightInfo[3]!);
+      effect.setFloatArray4("mycoVolLights", v.lights);
+      effect.setFloatArray4("mycoVolGpuInfo", v.gpuInfo);
+      const t = view.particleTextures;
+      effect.setTexture("mycoVolSpheres", t.spheres);
+      effect.setTexture("mycoVolTiles", t.tiles);
+      for (let k = 0; k < VOLUMETRIC_GPU_SYSTEMS; k++) effect.setTexture(`mycoVolGpu${k}`, v.gpu[k] ?? t.none);
+    });
+    // Pass 2: the temporal blend, then the blend copied into the history (read next frame).
+    let input = lit;
+    if (temporal && this.temporal) {
+      fullScreenPass(g, `${this.name}_temporal`, temporal.blended, [lit, temporal.history], this.temporal, (context, effect) => {
+        const v = view.frame;
+        bindCamera(effect, v);
+        const P = v.prev;
+        effect.setFloat4("mycoVolPrevInfo", v.prevValid ? 1 : 0, P[1]!, P[2]!, P[3]!);
+        effect.setFloatArray4("mycoVolPrevView", P.subarray(8, 20));
+        effect.setFloat4("mycoVolPrevProj", P[20]!, P[21]!, P[22]!, P[23]!);
+        effect.setFloat4("mycoVolPrevProj2", P[24]!, P[25]!, P[26]!, P[27]!);
+        context.setTextureSamplingMode(temporal.history, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
+        context.bindTextureHandle(effect, "mycoVolCurrent", lit);
+        context.bindTextureHandle(effect, "mycoVolHistory", temporal.history);
+      });
+      const copy = g.addRenderPass(`${this.name}_history`);
+      copy.setRenderTarget(temporal.history);
+      copy.addDependencies(temporal.blended);
+      copy.setExecuteFunc((context) => context.copyTexture(temporal.blended));
+      input = temporal.blended;
+    }
+    // Pass 3: the prefix scan, ping-ponging between the two scan atlases; the last one written is `integrated`.
+    for (let s = 0; s < passes; s++) {
+      const source = s === 0 ? input : scan[(s - 1) % 2]!;
+      const target = scan[s % 2]!;
+      const offset = 2 ** s;
+      const last = s === passes - 1;
+      fullScreenPass(g, `${this.name}_scan${s}`, target, [source], this.scan, (context, effect) => {
+        bindCamera(effect, view.frame);
+        effect.setFloat4("mycoVolScan", offset, s === 0 ? 1 : 0, 0, 0);
+        context.bindTextureHandle(effect, "mycoVolScanIn", source);
+        if (last) context.setTextureSamplingMode(target, Constants.TEXTURE_BILINEAR_SAMPLINGMODE);
+      });
+    }
+  }
+
+  /**
+   * Bind the sun's shadow map and its light matrices (read now, after this frame's shadow task has drawn the map with
+   * them); returns how many cascades (1 for a plain map; 0: unshadowed).
+   */
+  private bindShadow(effect: Effect): number {
+    const task = this.view.sunShadow;
+    if (!task) return 0;
+    const generator = (task as unknown as { _shadowGenerator?: ShadowGenerator | CascadedShadowGenerator })._shadowGenerator;
+    const map = generator?.getShadowMap();
+    if (!generator || !map) return 0;
+    const v = this.view.frame;
+    let n = 1;
+    if (this.view.layout.shadow === "cascades") {
+      const csm = generator as CascadedShadowGenerator;
+      n = Math.min(4, csm.numCascades);
+      for (let c = 0; c < n; c++) matrixRows(csm.getCascadeTransformMatrix(c)!.m, v.cascades, c * 16, 4);
+    } else matrixRows((generator as ShadowGenerator).getTransformMatrix().m, v.cascades, 0, 4);
+    const size = map.getSize().width || 1;
+    v.shadowInfo[0] = size;
+    v.shadowInfo[1] = 1 / size;
+    v.shadowInfo[2] = generator.getDarkness();
+    v.shadowInfo[3] = this._frameGraph.engine.isNDCHalfZRange ? 1 : 0;
+    effect.setDepthStencilTexture("volShadow", map);
+    return n;
+  }
+
+  override dispose(): void {
+    this.media.dispose();
+    this.temporal?.dispose();
+    this.scan.dispose();
+    this.view.dispose();
+    super.dispose();
+  }
+}
+
+/** Pass 4 of one camera: the opaque scene (a copy of it) fogged from its view depth, drawn back into its colour. */
+class VolumetricApplyTask extends FrameGraphTask {
+  private readonly apply: EffectWrapper;
+
+  constructor(
+    name: string,
+    graph: FrameGraph,
+    private readonly view: BabylonVolumetricView,
+    private readonly source: FrameGraphTextureHandle,
+    private readonly depth: FrameGraphTextureHandle,
+    readonly outputTexture: FrameGraphTextureHandle,
+  ) {
+    super(name, graph);
+    this.apply = passEffect(graph.scene, VOLUMETRIC_PASSES.apply, MEDIA_DEFINES);
+  }
+
+  override getClassName(): string {
+    return "MycoVolumetricApplyTask";
+  }
+
+  override isReady(): boolean {
+    return this.apply.isReady();
+  }
+
+  record(): void {
+    const g = this._frameGraph;
+    const view = this.view;
+    fullScreenPass(g, this.name, this.outputTexture, [this.source, this.depth, view.integrated], this.apply, (context, effect) => {
+      const v = view.frame;
+      bindCamera(effect, v);
+      bindFogMedia(effect, g.scene);
+      effect.setFloat4("mycoVolApply", v.skyDepth, 0, 0, 0);
+      context.bindTextureHandle(effect, "mycoVolColor", this.source);
+      context.bindTextureHandle(effect, "mycoVolDepth", this.depth);
+      context.bindTextureHandle(effect, FROXEL_ATLAS, view.integrated);
+    });
+  }
+
+  override dispose(): void {
+    this.apply.dispose();
+    super.dispose();
+  }
+}

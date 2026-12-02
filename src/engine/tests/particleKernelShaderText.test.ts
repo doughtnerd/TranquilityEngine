@@ -1,7 +1,9 @@
 // ADR 0251, 0370 (T15): the particle kernels' generated WGSL and GLSL, pinned in full. The snapshots under
 // `__snapshots__/particleKernelShaderText/` were written from the commit before the GPU kernel executor
 // (`render/gpuKernels/`) took over the runners; the move must leave every byte as it was. Since then they changed
-// on purpose once: ADR 0537 sets `k_speedMod = 1.0;` in `k_run`'s spawn path.
+// on purpose twice: ADR 0537 sets `k_speedMod = 1.0;` in `k_run`'s spawn path, and ADR 0670 adds the draws' camera
+// fade and screen-size cap (`kdraw4`, `k_drawLimit`). ADR 0673 adds the half-res draws' variant (its own snapshots; the
+// default draws are unchanged).
 import { describe, expect, it } from "vitest";
 import { compileParticleKernels } from "../scene/particleKernel";
 import { type KernelSystem } from "../scene/particleKernelProgram";
@@ -98,4 +100,27 @@ describe("particle kernel shader text (byte-identical through the GPU kernel exe
       }
     });
   }
+
+  it("draws a half-res output with a depth test against the half-size depth and premultiplied colour (ADR 0673)", async () => {
+    const k = cases().basic[0];
+    const opts = { soft: true, halfRes: true };
+    const w = wgslDraw(k, 0, opts);
+    const gl = glslDraw(k, 0, opts);
+    await expect(`${w.vertex}
+// ---- fragment ----
+${w.fragment}`).toMatchFileSnapshot(`${DIR}/basic.0.draw0.halfRes.wgsl`);
+    await expect(`${gl.vertex}
+// ---- fragment ----
+${gl.fragment}`).toMatchFileSnapshot(`${DIR}/basic.0.draw0.halfRes.glsl`);
+    for (const f of [w.fragment, gl.fragment]) {
+      expect(f).toContain("kdepthTex");
+      expect(f).toContain("discard;");
+      expect(f).not.toContain("kdraw2.z > 0.5"); // always premultiplied, whatever the blending
+    }
+    // Without soft particles the half-res draw still reads the depth (its manual depth test), but doesn't fade.
+    const hard = glslDraw(k, 0, { soft: false, halfRes: true }).fragment;
+    expect(hard).toContain("discard;");
+    expect(hard).not.toContain("kdraw2.y");
+    expect(glslDraw(k, 0).fragment).not.toContain("discard;");
+  });
 });

@@ -15,6 +15,7 @@ const CORE: Readonly<Record<string, string>> = {
   "engine.LODGroup": "Rendering", // ADR 0446
   "engine.Light": "Rendering",
   "engine.Fog": "Rendering",
+  "engine.FogVolume": "Rendering", // ADR 0672
   "engine.ReflectionProbe": "Rendering",
   "engine.InputContext": "Input",
 };

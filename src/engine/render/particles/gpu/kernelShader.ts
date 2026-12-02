@@ -211,6 +211,29 @@ export interface DrawShaderOptions {
    * and `mycoApplyHeightFog(rgb, p, eye)` (Babylon's `heightFogShader`). Absent: no fog.
    */
   fog?: string;
+  /**
+   * The overdraw view (ADR 0674): the renderer's fragment declarations providing `mycoOverdrawOut(colour)`
+   * (Babylon's `overdrawShader`), called last under `MYCO_OVERDRAW`. Absent: no overdraw output.
+   */
+  overdraw?: string;
+  /**
+   * Half resolution (ADR 0673): the draw renders into the camera's half-size target, so it tests its depth by hand
+   * against the half-size scene depth bound as `kdepthTex` (size `ksoft.xy`; discarded when behind it; the soft fade
+   * reads the same depth) and writes premultiplied colour (the target blends `ONE, ONE_MINUS_SRC_ALPHA`).
+   */
+  halfRes?: boolean;
+}
+
+/** Whether a draw's fragment shader reads the scene depth (`kdepthTex`, `ksoft`): soft particles, or half resolution (ADR 0673). */
+export const drawReadsDepth = (opts: DrawShaderOptions): boolean => opts.soft || !!opts.halfRes;
+
+/**
+ * The fragment code that reads the scene depth (`read`, defining `scene`), then the half-res depth test and the soft
+ * fade where the draw has them; empty for a draw that reads no depth.
+ */
+function depthCode(opts: DrawShaderOptions, read: string[], test: string, fade: string): string {
+  if (!drawReadsDepth(opts)) return "";
+  return [...read, ...(opts.halfRes ? [test] : []), ...(opts.soft ? [fade] : [])].join("\n  ");
 }
 
 /**
@@ -231,6 +254,7 @@ uniform vec4 ku[${kernel.uniformVec4}];
 uniform float kw;
 uniform vec4 kdraw;
 uniform vec4 kdraw3;
+uniform vec4 kdraw4;
 uniform highp sampler2D ks0;
 uniform highp sampler2D ks1;
 uniform highp sampler2D ks2;
@@ -258,9 +282,12 @@ void main() {
   a3 = texelFetch(ks3, c, 0);
   k_idx = float(i);
   k_outputStage();
+  vec3 centre = k_orientCentre();
+  float keep = k_drawLimit(centre, kcam, kdraw4, (viewProjection * vec4(centre, 1.0)).w);
   vec3 right = vec3(view[0][0], view[1][0], view[2][0]);
   vec3 up = vec3(view[0][1], view[1][1], view[2][1]);
   vec4 placed = k_orient(position, right, up, kcam, kdraw);
+  placed.w *= keep;
   vColor = k_oColor;
   vec4 uvs = k_tileUV(uv, kdraw, kdraw3.x);
   vUV = uvs.xy;
@@ -283,22 +310,15 @@ varying vec3 vWorld;
 varying vec3 vEye;
 uniform sampler2D ktex;
 uniform vec4 kdraw2;
-${opts.soft ? "uniform sampler2D kdepthTex;\nuniform vec4 ksoft;" : ""}
-${opts.fog ?? ""}
+${drawReadsDepth(opts) ? "uniform sampler2D kdepthTex;\nuniform vec4 ksoft;" : ""}
+${opts.fog ?? ""}${opts.overdraw ? `\n${opts.overdraw}` : ""}
 void main() {
   vec4 t = texture2D(ktex, vUV);
   if (kdraw2.x > 0.5) { t = mix(t, texture2D(ktex, vUV2), vBlend); }
   vec4 col = t * vColor;
-  ${
-    opts.soft
-      ? `vec2 suv = gl_FragCoord.xy / ksoft.xy;
-  float scene = abs(texture2D(kdepthTex, suv).r);
-  if (scene == 0.0) { scene = 1e9; }
-  col.a *= clamp((scene - vDepth) / max(kdraw2.y, 0.0001), 0.0, 1.0);`
-      : ""
-  }
+  ${depthCode(opts, ["vec2 suv = gl_FragCoord.xy / ksoft.xy;", "float scene = abs(texture2D(kdepthTex, suv).r);", "if (scene == 0.0) { scene = 1e9; }"], "if (vDepth > scene) { discard; }", "col.a *= clamp((scene - vDepth) / max(kdraw2.y, 0.0001), 0.0, 1.0);")}
   ${opts.fog ? FOG_GLSL : ""}
-  if (kdraw2.z > 0.5) { col.rgb *= col.a; }
+  ${opts.halfRes ? "col.rgb *= col.a; // half-res: premultiplied into its target (ADR 0673)" : "if (kdraw2.z > 0.5) { col.rgb *= col.a; }"}${opts.overdraw ? OVERDRAW_CALL : ""}
   gl_FragColor = col;
 }
 `;
@@ -359,6 +379,22 @@ FN(KV3, k_orientCentre) {
   if (ku[${U.flags}].z < 0.5) { p = k_xform(p); }
   return p;
 }
+FN(KF, k_drawLimit, KV3 centre, KV3 cam, KV4 lim, KF clipW) {
+  // ADR 0670 (camera fade, screen-size cap), after the output stage and before placing: lim holds the fade's near
+  // and far (far 0: off), the cap as a fraction of the viewport's height (0: off) and the projection's y scale;
+  // clipW is the centre's clip w (its view depth in perspective, 1 in orthographic). 0 when faded out (drawn as dead).
+  VAR(KF, keep) = 1.0;
+  if (lim.y > 0.0) {
+    VAR(KF, f) = clamp((length(centre - cam) - lim.x) / max(lim.y - lim.x, 0.0001), 0.0, 1.0);
+    f = f * f * (3.0 - 2.0 * f);
+    k_oColor = KV4(k_oColor.xyz, k_oColor.w * f);
+    if (f <= 0.0) { keep = 0.0; }
+  }
+  if (lim.z > 0.0 && lim.w > 0.0 && clipW > 0.0) {
+    k_oSize = min(k_oSize, lim.z * 2.0 * clipW / lim.w);
+  }
+  return keep;
+}
 FN(KV4, k_tileUV, KV2 uv, KV4 draw, KF rows0) {
   VAR(KF, cols) = max(1.0, draw.w);
   VAR(KF, rows) = max(1.0, rows0);
@@ -389,6 +425,7 @@ uniform view : mat4x4<f32>;
 uniform kcam : vec3<f32>;
 uniform kdraw : vec4<f32>;
 uniform kdraw3 : vec4<f32>;
+uniform kdraw4 : vec4<f32>;
 var<storage, read> ku : array<vec4<f32>>;
 var<storage, read> ks : array<vec4<f32>>;
 var<storage, read> kl : array<vec4<f32>>;
@@ -413,10 +450,13 @@ fn main(input : VertexInputs) -> FragmentInputs {
   a3 = ks[b + 3u];
   k_idx = f32(i);
   k_outputStage();
+  let centre = k_orientCentre();
+  let keep = k_drawLimit(centre, uniforms.kcam, uniforms.kdraw4, (uniforms.viewProjection * vec4f(centre, 1.0)).w);
   let vw = uniforms.view;
   let right = vec3f(vw[0][0], vw[1][0], vw[2][0]);
   let up = vec3f(vw[0][1], vw[1][1], vw[2][1]);
-  let placed = k_orient(vertexInputs.position, right, up, uniforms.kcam, uniforms.kdraw);
+  var placed = k_orient(vertexInputs.position, right, up, uniforms.kcam, uniforms.kdraw);
+  placed.w = placed.w * keep;
   vertexOutputs.vColor = k_oColor;
   let uvs = k_tileUV(vertexInputs.uv, uniforms.kdraw, uniforms.kdraw3.x);
   vertexOutputs.vUV = uvs.xy;
@@ -440,25 +480,22 @@ varying vEye : vec3<f32>;
 var ktex : texture_2d<f32>;
 var ktexSampler : sampler;
 uniform kdraw2 : vec4<f32>;
-${opts.soft ? "var kdepthTex : texture_2d<f32>;\nuniform ksoft : vec4<f32>;" : ""}
-${opts.fog ?? ""}
+${drawReadsDepth(opts) ? "var kdepthTex : texture_2d<f32>;\nuniform ksoft : vec4<f32>;" : ""}
+${opts.fog ?? ""}${opts.overdraw ? `\n${opts.overdraw}` : ""}
 @fragment
 fn main(input : FragmentInputs) -> FragmentOutputs {
   var t = textureSample(ktex, ktexSampler, fragmentInputs.vUV);
   let t2 = textureSample(ktex, ktexSampler, fragmentInputs.vUV2);
   if (uniforms.kdraw2.x > 0.5) { t = mix(t, t2, fragmentInputs.vBlend); }
   var col = t * fragmentInputs.vColor;
-  ${
-    opts.soft
-      ? `let dims = vec2f(textureDimensions(kdepthTex));
-  let pc = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), dims - 1.0));
-  var scene = abs(textureLoad(kdepthTex, pc, 0).r);
-  if (scene == 0.0) { scene = 1e9; }
-  col.a = col.a * clamp((scene - fragmentInputs.vDepth) / max(uniforms.kdraw2.y, 0.0001), 0.0, 1.0);`
-      : ""
-  }
+  ${depthCode(
+    opts,
+    ["let dims = vec2f(textureDimensions(kdepthTex));", "let pc = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), dims - 1.0));", "var scene = abs(textureLoad(kdepthTex, pc, 0).r);", "if (scene == 0.0) { scene = 1e9; }"],
+    "if (fragmentInputs.vDepth > scene) { discard; }",
+    "col.a = col.a * clamp((scene - fragmentInputs.vDepth) / max(uniforms.kdraw2.y, 0.0001), 0.0, 1.0);",
+  )}
   ${opts.fog ? FOG_WGSL : ""}
-  if (uniforms.kdraw2.z > 0.5) { col = vec4f(col.rgb * col.a, col.a); }
+  ${opts.halfRes ? "col = vec4f(col.rgb * col.a, col.a);" : "if (uniforms.kdraw2.z > 0.5) { col = vec4f(col.rgb * col.a, col.a); }"}${opts.overdraw ? OVERDRAW_CALL : ""}
   fragmentOutputs.color = col;
 }
 `;
@@ -466,6 +503,8 @@ fn main(input : FragmentInputs) -> FragmentOutputs {
   return { vertex, fragment };
 }
 
+/** The overdraw view's output (ADR 0674), the same text in both languages. */
+const OVERDRAW_CALL = "\n#ifdef MYCO_OVERDRAW\n  col = mycoOverdrawOut(col);\n#endif";
 /** Height fog in the draws' fragment shaders: additive particles fade out (`kdraw2.w` 1), the rest mix towards the fog colour. */
 const FOG_GLSL = `if (kdraw2.w > 0.5) { col.rgb *= 1.0 - mycoHeightFogFactor(vWorld, vEye); } else { col.rgb = mycoApplyHeightFog(col.rgb, vWorld, vEye); }`;
 const FOG_WGSL = `if (uniforms.kdraw2.w > 0.5) { col = vec4f(col.rgb * (1.0 - mycoHeightFogFactor(fragmentInputs.vWorld, fragmentInputs.vEye)), col.a); } else { col = vec4f(mycoApplyHeightFog(col.rgb, fragmentInputs.vWorld, fragmentInputs.vEye), col.a); }`;
@@ -522,6 +561,7 @@ uniform vec4 ku[${kernel.uniformVec4}];
 uniform float kw;
 uniform vec4 kdraw;
 uniform vec4 kdraw3;
+uniform vec4 kdraw4;
 uniform vec4 ktrail;
 uniform highp sampler2D ks0;
 uniform highp sampler2D ks1;
@@ -559,8 +599,11 @@ void main() {
   a3 = texelFetch(ks3, c, 0);
   k_idx = float(i);
   k_outputStage();
+  vec3 centre = k_orientCentre();
+  float keep = k_drawLimit(centre, kcam, kdraw4, (viewProjection * vec4(centre, 1.0)).w);
   vec3 right = vec3(view[0][0], view[1][0], view[2][0]);
   vec4 placed = k_trail(position.y, position.x, ${fl(points)}, int(ktrail.w), kcam, right);
+  placed.w *= keep;
   vColor = k_oColor;
   vec4 uvs = k_tileUV(vec2(1.0 - k_trailU, uv.y), kdraw, kdraw3.x);
   vUV = uvs.xy;
@@ -585,6 +628,7 @@ uniform view : mat4x4<f32>;
 uniform kcam : vec3<f32>;
 uniform kdraw : vec4<f32>;
 uniform kdraw3 : vec4<f32>;
+uniform kdraw4 : vec4<f32>;
 uniform ktrail : vec4<f32>;
 var<storage, read> ku : array<vec4<f32>>;
 var<storage, read> ks : array<vec4<f32>>;
@@ -620,9 +664,12 @@ fn main(input : VertexInputs) -> FragmentInputs {
   a3 = ks[b + 3u];
   k_idx = f32(i);
   k_outputStage();
+  let centre = k_orientCentre();
+  let keep = k_drawLimit(centre, uniforms.kcam, uniforms.kdraw4, (uniforms.viewProjection * vec4f(centre, 1.0)).w);
   let vw = uniforms.view;
   let right = vec3f(vw[0][0], vw[1][0], vw[2][0]);
-  let placed = k_trail(vertexInputs.position.y, vertexInputs.position.x, ${fl(points)}, i32(uniforms.ktrail.w), uniforms.kcam, right);
+  var placed = k_trail(vertexInputs.position.y, vertexInputs.position.x, ${fl(points)}, i32(uniforms.ktrail.w), uniforms.kcam, right);
+  placed.w = placed.w * keep;
   vertexOutputs.vColor = k_oColor;
   let uvs = k_tileUV(vec2f(1.0 - k_trailU, vertexInputs.uv.y), uniforms.kdraw, uniforms.kdraw3.x);
   vertexOutputs.vUV = uvs.xy;
@@ -682,28 +729,7 @@ vec4 k_hist(float k) {
 }`;
   // The KSL helpers read uniforms as `ku[i]`; here they come from a texture row.
   const body = ksl(kernelOutputKsl(out) + ORIENT + (trail ? TRAIL : ""), dialect).replace(/\bku\[([^\]]+)\]/g, "k_u($1)");
-  const fetch = (tex: string, x: string, y: string) => (wgsl ? `textureLoad(${tex}, vec2i(${x}, ${y}), 0)` : `texelFetch(${tex}, ivec2(${x}, ${y}), 0)`);
-  const state = opts.interleaved
-    ? wgsl
-      ? `fn k_kpState(i: i32, a: i32) -> vec4f { let w = i32(${u("kpdraw3")}.y); return ${fetch("kpst", "(i % w) * 4 + a", "i / w")}; }`
-      : `vec4 k_kpState(int i, int a) { int w = int(kpdraw3.y); return ${fetch("kpst", "(i % w) * 4 + a", "i / w")}; }`
-    : wgsl
-      ? `fn k_kpState(i: i32, a: i32) -> vec4f {
-  let w = i32(${u("kpdraw3")}.y);
-  let c = vec2i(i % w, i / w);
-  if (a == 0) { return textureLoad(kps0, c, 0); }
-  if (a == 1) { return textureLoad(kps1, c, 0); }
-  if (a == 2) { return textureLoad(kps2, c, 0); }
-  return textureLoad(kps3, c, 0);
-}`
-      : `vec4 k_kpState(int i, int a) {
-  int w = int(kpdraw3.y);
-  ivec2 c = ivec2(i % w, i / w);
-  if (a == 0) { return texelFetch(kps0, c, 0); }
-  if (a == 1) { return texelFetch(kps1, c, 0); }
-  if (a == 2) { return texelFetch(kps2, c, 0); }
-  return texelFetch(kps3, c, 0);
-}`;
+  const state = stateFetch(dialect, opts.interleaved, wgsl ? `i32(${u("kpdraw3")}.y)` : "int(kpdraw3.y)");
   const textures = wgsl
     ? [...(opts.interleaved ? ["kpst"] : ["kps0", "kps1", "kps2", "kps3"]), "kpu", "kpl", ...(opts.sorted ? ["kpidx"] : [])].map((t) => `var ${t}: texture_2d<f32>;`).join("\n")
     : [...(opts.interleaved ? ["kpst"] : ["kps0", "kps1", "kps2", "kps3"]), "kpu", "kpl", ...(opts.sorted ? ["kpidx"] : [])].map((t) => `uniform highp sampler2D ${t};`).join("\n");
@@ -836,6 +862,116 @@ vNormalW = normalize(normalUpdated);
 #endif
 `;
   return { definitions, update, worldPos };
+}
+
+/**
+ * `k_kpState(i, a)`: vec4 `a` of slot `i`'s state, read from the state textures a run hands out (`BabylonRun.textures`):
+ * one texture of four texels a slot (`kpst`, interleaved: WebGPU's copy of its buffer) or four (`kps0`..`kps3`), `width`
+ * (an int expression) slots a row.
+ */
+function stateFetch(dialect: ShaderDialect, interleaved: boolean, width: string): string {
+  const wgsl = dialect === "wgsl";
+  if (interleaved) {
+    return wgsl
+      ? `fn k_kpState(i: i32, a: i32) -> vec4f { let w = ${width}; return textureLoad(kpst, vec2i((i % w) * 4 + a, i / w), 0); }`
+      : `vec4 k_kpState(int i, int a) { int w = ${width}; return texelFetch(kpst, ivec2((i % w) * 4 + a, i / w), 0); }`;
+  }
+  return wgsl
+    ? `fn k_kpState(i: i32, a: i32) -> vec4f {
+  let w = ${width};
+  let c = vec2i(i % w, i / w);
+  if (a == 0) { return textureLoad(kps0, c, 0); }
+  if (a == 1) { return textureLoad(kps1, c, 0); }
+  if (a == 2) { return textureLoad(kps2, c, 0); }
+  return textureLoad(kps3, c, 0);
+}`
+    : `vec4 k_kpState(int i, int a) {
+  int w = ${width};
+  ivec2 c = ivec2(i % w, i / w);
+  if (a == 0) { return texelFetch(kps0, c, 0); }
+  if (a == 1) { return texelFetch(kps1, c, 0); }
+  if (a == 2) { return texelFetch(kps2, c, 0); }
+  return texelFetch(kps3, c, 0);
+}`;
+}
+
+/** The fog sphere copy's uniforms and textures (beside the post-process vertex shader's `scale`). */
+export const FOG_SPHERE_UNIFORMS = ["kfog"] as const;
+export function fogSphereSamplers(interleaved: boolean): string[] {
+  return [...(interleaved ? ["kpst"] : ["kps0", "kps1", "kps2", "kps3"]), "kpu", "kpl"];
+}
+
+/**
+ * The fog sphere copy (ADR 0675's Volumetric Fog output, GPU executors): slot `s`'s sphere from the run's state, through
+ * output `out`'s output stage. Fragment `(s, row)` of a `slots × 3` target writes row 0 (x, y, z, radius) in world space,
+ * row 1 (r, g, b, density) linear, row 2 (falloff, 0, 0, 0); a dead slot is all 0. `kfog`: (density, falloff, slots,
+ * state width). The radius is `radius` × the drawn size (`FOG_RADIUS`).
+ */
+const FOG_SPHERE = (radius: number) => /* KSL */ `
+FN(KV4, k_fogSphere, KI row, KV4 fog) {
+  if (!(a1.w > 0.0 && a0.w < a1.w)) { return KV4(0.0, 0.0, 0.0, 0.0); }
+  k_outputStage();
+  if (row == 0) {
+    VAR(KV3, p) = a0.xyz;
+    if (ku[${U.flags}].z < 0.5) { p = k_xform(p); }
+    return KV4(p, max(0.0, k_oSize) * ${fl(radius)});
+  }
+  if (row == 1) { return KV4(k_oColor.x, k_oColor.y, k_oColor.z, fog.x * max(0.0, k_oColor.w)); }
+  return KV4(fog.y, 0.0, 0.0, 0.0);
+}
+`;
+
+/**
+ * The fog sphere copy's fragment shader for an `EffectWrapper` (Babylon's post-process vertex shader, `vUV` over the
+ * target), reading the state textures a run hands out (`BabylonRun.textures`: `interleaved` on WebGPU), the uniforms
+ * row (`kpu`) and look-up table (`kpl`). See `FOG_SPHERE`.
+ */
+export function fogSphereShader(kernel: KernelSystem, k: number, dialect: ShaderDialect, interleaved: boolean, radius: number): string {
+  const out = kernel.outputs[k];
+  const wgsl = dialect === "wgsl";
+  const body = ksl(kernelOutputKsl(out) + FOG_SPHERE(radius), dialect).replace(/\bku\[([^\]]+)\]/g, "k_u($1)");
+  const textures = fogSphereSamplers(interleaved);
+  if (wgsl) {
+    return `varying vUV: vec2f;
+uniform kfog: vec4f;
+${textures.map((t) => `var ${t}: texture_2d<f32>;`).join("\n")}
+fn k_u(i: i32) -> vec4f { return textureLoad(kpu, vec2i(i, 0), 0); }
+fn k_lutAt(row: i32, i: i32) -> vec4f { return textureLoad(kpl, vec2i(i, row), 0); }
+${stateFetch(dialect, interleaved, "i32(uniforms.kfog.w)")}
+${body}
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let s = min(i32(fragmentInputs.vUV.x * uniforms.kfog.z), i32(uniforms.kfog.z) - 1);
+  let row = min(i32(fragmentInputs.vUV.y * 3.0), 2);
+  a0 = k_kpState(s, 0);
+  a1 = k_kpState(s, 1);
+  a2 = k_kpState(s, 2);
+  a3 = k_kpState(s, 3);
+  k_idx = f32(s);
+  fragmentOutputs.color = k_fogSphere(row, uniforms.kfog);
+}
+`;
+  }
+  return `precision highp float;
+precision highp int;
+varying vec2 vUV;
+uniform vec4 kfog;
+${textures.map((t) => `uniform highp sampler2D ${t};`).join("\n")}
+vec4 k_u(int i) { return texelFetch(kpu, ivec2(i, 0), 0); }
+vec4 k_lutAt(int row, int i) { return texelFetch(kpl, ivec2(i, row), 0); }
+${stateFetch(dialect, interleaved, "int(kfog.w)")}
+${body}
+void main(void) {
+  int s = min(int(vUV.x * kfog.z), int(kfog.z) - 1);
+  int row = min(int(vUV.y * 3.0), 2);
+  a0 = k_kpState(s, 0);
+  a1 = k_kpState(s, 1);
+  a2 = k_kpState(s, 2);
+  a3 = k_kpState(s, 3);
+  k_idx = float(s);
+  gl_FragColor = k_fogSphere(row, kfog);
+}
+`;
 }
 
 /** Whether output `k` draws as a trail ribbon (a trail output of a system that keeps a history, ADR 0126). */

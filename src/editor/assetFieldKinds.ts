@@ -11,6 +11,7 @@ import { ASSET_FIELD_KINDS, AssetRef, isListType, type AssetFieldKind } from "..
 import type { FieldValue } from "../engine/editor";
 import { isSidecarPath } from "../engine/scene/importSettings";
 import { BUILTIN_MESHES } from "../engine/scene/models";
+import { BUILTIN_EFFECT_TYPES } from "../engine/scene/effectType";
 import { fieldKindKnown, satisfiesFieldKind, subAssetEntries } from "./assetKindLookup";
 import { parseAssetRef } from "./assetRefValues";
 import { logMessage } from "./messages";
@@ -22,9 +23,10 @@ const fileName = (path: string) => {
   return file.slice(file.lastIndexOf("/") + 1) + (hash >= 0 ? path.slice(hash) : "");
 };
 
-/** Values a kind offers that aren't project files: the built-in meshes for `mesh`. */
+/** Values a kind offers that aren't project files: the built-in meshes for `mesh`, the built-in effect types (ADR 0671). */
 const BUILTINS: Partial<Record<AssetFieldKind, readonly string[]>> = {
   mesh: BUILTIN_MESHES.map((m) => `builtin:${m}`),
+  effecttype: BUILTIN_EFFECT_TYPES,
 };
 
 /** Field kinds already warned about. */
@@ -82,9 +84,9 @@ export interface AssetChoices {
   readonly other: AssetChoice | null;
 }
 
-/** A built-in value's name in words: `builtin:cube` → "Cube". */
+/** A built-in value's name in words, from its last segment: `builtin:cube` → "Cube", `builtin:effecttype/ambient` → "Ambient". */
 function builtinLabel(ref: string): string {
-  const name = ref.slice(ref.indexOf(":") + 1);
+  const name = ref.slice(Math.max(ref.indexOf(":"), ref.lastIndexOf("/")) + 1);
   return name.charAt(0).toUpperCase() + name.slice(1).replace(/([A-Z])/g, " $1").toLowerCase();
 }
 

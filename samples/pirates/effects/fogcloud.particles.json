@@ -11,7 +11,7 @@
       ],
       "settings": {
         "space": "local",
-        "capacity": 220
+        "capacity": 80
       },
       "spawn": {
         "settings": {
@@ -25,7 +25,7 @@
             "id": "b12",
             "type": "spawn.rate",
             "inputs": {
-              "rate": 36
+              "rate": 12
             }
           }
         ]
@@ -141,11 +141,11 @@
                     ],
                     [
                       0.25,
-                      0.42
+                      0.3
                     ],
                     [
                       0.7,
-                      0.42
+                      0.3
                     ],
                     [
                       1,
@@ -217,7 +217,10 @@
           "mesh": "builtin:cube",
           "speedScale": 0,
           "lengthScale": 1,
-          "trailLength": 20
+          "trailLength": 20,
+          "cameraFade": [2, 8],
+          "maxScreenSize": 0.5,
+          "resolution": "half"
         },
         "blocks": []
       }
@@ -231,7 +234,7 @@
       ],
       "settings": {
         "space": "local",
-        "capacity": 100
+        "capacity": 50
       },
       "spawn": {
         "settings": {
@@ -245,7 +248,7 @@
             "id": "b23",
             "type": "spawn.rate",
             "inputs": {
-              "rate": 16
+              "rate": 8
             }
           }
         ]
@@ -360,11 +363,11 @@
                     ],
                     [
                       0.25,
-                      0.45
+                      0.35
                     ],
                     [
                       0.7,
-                      0.45
+                      0.35
                     ],
                     [
                       1,
@@ -427,7 +430,10 @@
           "mesh": "builtin:cube",
           "speedScale": 0,
           "lengthScale": 1,
-          "trailLength": 20
+          "trailLength": 20,
+          "cameraFade": [2, 8],
+          "maxScreenSize": 0.5,
+          "resolution": "half"
         },
         "blocks": []
       }

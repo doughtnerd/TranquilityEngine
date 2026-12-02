@@ -1,6 +1,7 @@
 // Scene view tool settings (ADR 0022): gizmo space and pivot, snap steps, the grid, and the camera
 // preview. Per-user preferences, remembered in browser storage like the others (preferences.ts).
-import { computed } from "@preact/signals";
+import { computed, signal } from "@preact/signals";
+import type { DebugView } from "../engine/editor";
 import { oneOf, persisted } from "./preferences";
 import { snapping } from "./state";
 
@@ -71,6 +72,12 @@ export const sceneOcclusion = persisted("myco.editor.sceneOcclusion", false);
 export const freezeCulling = persisted("myco.editor.freezeCulling", false);
 export const occlusionValidator = persisted("myco.editor.occlusionValidator", false);
 export const visibilityDebug = persisted<VisibilityDebugMode>("myco.editor.visibilityDebug", "none");
+
+/**
+ * The scene view's draw mode (ADR 0674, the View menu): shaded ("none") or the transparent overdraw view. Per scene
+ * tab (the scene tabs keep each tab's), not saved in the scene or the preferences: a new tab opens shaded.
+ */
+export const sceneDebugView = signal<DebugView>("none");
 
 /** A stored debug mode, or "none" for anything else (older or hand-edited storage). */
 export const cleanDebugMode = (v: unknown): VisibilityDebugMode => (v === "lodLevels" || v === "occlusion" ? v : "none");

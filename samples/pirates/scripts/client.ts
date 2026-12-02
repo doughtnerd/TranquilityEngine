@@ -3,9 +3,10 @@
 // a cloud when this client can still see them), carry the flag above its holder, bob power-ups,
 // thin out fading clouds, mark the arena's edge on the water, and play the effects the server
 // reports.
-import { Audio, Camera, Color, GameObject, Input, InputPlayers, Mathf, MeshRenderer, ParticleSystem, Plane, Quaternion, Replicated, Transform, Vector3, Water, defineSystem } from "myco";
+import { Audio, Camera, Color, FogVolume, GameObject, Input, InputPlayers, Mathf, MeshRenderer, ParticleSystem, Plane, Quaternion, Replicated, Transform, Vector3, Water, defineSystem } from "myco";
 import {
   BOLT_PREFAB,
+  CLOUD_SECONDS,
   Battery,
   Cloud,
   FlagState,
@@ -181,6 +182,10 @@ defineSystem({
 
 /** A fog cloud stops making new puffs when this many seconds are left, so it has thinned away by its end. */
 const CLOUD_FADE = 4.5;
+/** Seconds a new cloud's fog takes to roll in, its density at full strength, and the least it thins to before it goes. */
+const CLOUD_GROW = 1.5;
+const CLOUD_FOG_DENSITY = 0.15;
+const CLOUD_FOG_FLOOR = 0.002;
 
 /**
  * The flag floats on the water where it was dropped, and is hidden while a ship carries it (the
@@ -214,9 +219,19 @@ defineSystem({
         continue;
       }
       const cloud = node.getData(Cloud) as CloudView | null;
-      if (cloud && cloud.life < CLOUD_FADE) {
-        const puffs = node.find("Visual")?.getBehavior(ParticleSystem);
-        if (puffs?.isPlaying) puffs.stop();
+      if (cloud) {
+        if (cloud.life < CLOUD_FADE) {
+          const puffs = node.find("Visual")?.getBehavior(ParticleSystem);
+          if (puffs?.isPlaying) puffs.stop();
+        }
+        // The fog body (a FogVolume on the prefab) rolls in over its first seconds and thins away with the puffs,
+        // never quite to 0: the last volume leaving the scene would recompile every lit material once (ADR 0672).
+        const fog = node.find("Fog")?.getBehavior(FogVolume);
+        if (fog) {
+          const grow = Mathf.clamp((CLOUD_SECONDS - cloud.life) / CLOUD_GROW, 0, 1);
+          const thin = Mathf.clamp(cloud.life / CLOUD_FADE, 0, 1);
+          fog.density = Math.max(CLOUD_FOG_FLOOR, CLOUD_FOG_DENSITY * grow * grow * (3 - 2 * grow) * thin);
+        }
       }
     }
   },

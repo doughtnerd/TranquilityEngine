@@ -3,7 +3,8 @@
  * One sky function (`skyColor`, written once in KSL, ADR 0250) serves two programs:
  *
  * - `mycoSky`: the sky drawn behind each camera, a box around it whose local vertex positions are
- *   the view directions (a ShaderMaterial).
+ *   the view directions (a ShaderMaterial). In the scene view's overdraw view it shows grey, as opaque
+ *   geometry does (ADR 0674, `overdrawView.ts`: uniform `mycoOverdraw`, define `MYCO_OVERDRAW`).
  * - `mycoSkyBake`: one cube face of the bake per draw (an EffectWrapper over Babylon's full-screen
  *   quad), mapping the quad to a face's directions as Babylon's HDR filtering does.
  *
@@ -11,6 +12,7 @@
  * Images (sRGB) are decoded with a 2.2 power. Textures are sampled at level 0 (`textureSampleLevel`) so WGSL may sample in non-uniform control flow.
  */
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
+import { OVERDRAW_OUTPUT } from "../../overdraw";
 import { shaderSource } from "../../shaderSource/shaderSource";
 
 export const SKY_SHADER = "mycoSky";
@@ -272,8 +274,13 @@ const GLSL_FRAGMENT = /* glsl */ `
 precision highp float;
 varying vec3 vDir;
 ${SKY.text("glsl")}
+${OVERDRAW_OUTPUT.text("glsl")}
 void main(void) {
-  gl_FragColor = vec4(skyColor(normalize(vDir)), 1.0);
+  vec4 c = vec4(skyColor(normalize(vDir)), 1.0);
+#ifdef MYCO_OVERDRAW
+  c = mycoOverdrawOut(c);
+#endif
+  gl_FragColor = c;
 }
 `;
 
@@ -315,9 +322,14 @@ fn main(input: VertexInputs) -> FragmentInputs {
 const WGSL_FRAGMENT = /* wgsl */ `
 varying vDir: vec3f;
 ${SKY.text("wgsl")}
+${OVERDRAW_OUTPUT.text("wgsl")}
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
-  fragmentOutputs.color = vec4f(skyColor(normalize(fragmentInputs.vDir)), 1.0);
+  var c = vec4f(skyColor(normalize(fragmentInputs.vDir)), 1.0);
+#ifdef MYCO_OVERDRAW
+  c = mycoOverdrawOut(c);
+#endif
+  fragmentOutputs.color = c;
 }
 `;
 

@@ -24,6 +24,9 @@
  *
  * Each view culls its own object list (ADR 0542 §3: the levels and visibility chosen for it), by default every mesh.
  *
+ * ADR 0673: particle outputs drawn at half resolution get, per camera, a downsampled depth, a half-size draw and a
+ * depth-aware composite after the render pass, before the effects (`lowResTransparency.ts`).
+ *
  * Each camera's tasks follow its pass plan (`render/passPlan.ts`, ADR 0274). The graph is rebuilt only
  * when its layout changes (cameras, their sizes and pass plan keys, shadow lights, MSAA); every value,
  * the finish pass's uniforms included, is updated in place each frame.
@@ -77,6 +80,9 @@ import type { RenderTarget } from "./renderTextures";
 import { BabylonLuts } from "./lutTextures";
 import type { BabylonLights2D } from "./lights2D";
 import type { ScreenLayersHook } from "./screenLayers";
+import { addLowResTasks, keepHalfResOut, wantsLowResPass, type LowResTasks } from "./lowResTransparency";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import { BabylonVolumetricView, volumetricLayout, type VolumetricSun } from "./volumetricFog";
 
 /** One camera's part of the frame. */
 export interface CameraView {
@@ -110,6 +116,8 @@ export interface CameraView {
    * same set), or absent for every mesh in the scene.
    */
   objects?: readonly AbstractMesh[];
+  /** Editor (ADR 0674): the finish pass shows the transparent overdraw count instead of grading and tone mapping. */
+  overdraw?: boolean;
 }
 
 /**
@@ -385,6 +393,10 @@ interface ViewTasks {
   depthBehind: SceneDepth | null;
   /** The camera's colour lookup table this frame (ADR 0111). */
   lutPath: string | null;
+  /** ADR 0673: the camera's half-res passes, or null without them. */
+  lowres: LowResTasks | null;
+  /** The camera's volumetric fog (ADR 0675), or null without the pass. */
+  volumetric: BabylonVolumetricView | null;
 }
 
 /** A camera's clear task, and the geometry pass's depth buffer (cleared) when it has one. */
@@ -483,6 +495,14 @@ export function lights2DTextures(scene: Scene, camera: Camera): Lights2DTextures
   return frames.get(scene)?.lights2DTextures(camera) ?? null;
 }
 
+/**
+ * @internal ADR 0673: `camera`'s half-size scene depth this frame, for half-res particle materials to test against,
+ * or null when it has no half-res pass (or the graph is rebuilding). Fetch it each frame while drawing, as `sceneDepth`.
+ */
+export function lowResDepth(scene: Scene, camera: TargetCamera): BaseTexture | null {
+  return frames.get(scene)?.lowResDepth(camera) ?? null;
+}
+
 /** @internal Whether `scene` is drawn by a frame graph (a World's renderer), so `sceneDepth` can serve it; previews and tools draw their own scenes. */
 export function hasSceneFrame(scene: Scene): boolean {
   return frames.has(scene);
@@ -533,6 +553,13 @@ export class BabylonFrame {
   private readonly luts: BabylonLuts;
   /** The 2D lighting rig this frame draws through (ADR 0399), or null. */
   private lights2D: BabylonLights2D | null = null;
+  /**
+   * The lighting rig's sun for volumetric fog (ADR 0675), set by the renderer each frame before `render`: its direction,
+   * colour, and Babylon light (whose shadow task the froxel grid reads). Null: the fog has no sun.
+   */
+  volumetricSun: VolumetricSun | null = null;
+  /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
+  private buildShadows: ShadowRequest[] = [];
 
   constructor(private readonly scene: Scene) {
     this.casterList.meshes = this.casterMeshes;
@@ -588,6 +615,12 @@ export class BabylonFrame {
     return t.depthBehind;
   }
 
+  /** @internal ADR 0673: a camera's half-size scene depth this frame (see `lowResDepth`), or null. */
+  lowResDepth(camera: TargetCamera): BaseTexture | null {
+    if (!this.graph || this.building) return null;
+    return this.views.find((v) => v.render.camera === camera)?.lowres?.depth(this.graph, this.scene) ?? null;
+  }
+
   /** @internal ADR 0399: a camera's 2D light textures this frame (see `Lights2DTextures`), or null. */
   lights2DTextures(camera: Camera): Lights2DTextures | null {
     if (!this.graph || this.building) return null;
@@ -625,12 +658,15 @@ export class BabylonFrame {
     const depth = this.depthConsumers.size > 0;
     const layout = lights2D?.layout() ?? null;
     this.lights2D = lights2D;
-    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout));
+    const lowRes = wantsLowResPass(this.scene); // ADR 0673
+    const volumetric = volumetricLayout(this.scene, shadows, this.volumetricSun);
+    // The overdraw view (ADR 0674) shows layer counts: fogging them would tint the count, so it draws without the grid.
+    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
     const writeBack = hasWriteBacks(this.scene);
-    const writeBacks = plans.map((p) => writeBack && !!p.geometry && (others || p.aoRatio !== null || p.passes.includes("dof")));
+    const writeBacks = plans.map((p) => writeBack && !!p.geometry && (others || p.aoRatio !== null || p.passes.includes("dof") || p.passes.includes("lowres")));
     // A view's position and "clear"/"over" decide whether its finish pass blends over the views before it.
     const key = JSON.stringify({
       samples,
@@ -715,6 +751,7 @@ export class BabylonFrame {
     // target, behind the frame graph's back, and a clear right after it lands on the wrong target.
     const targets = views.map((v, i) => this.viewTargets(graph, v, plans[i], i, samples));
     this.shadowTasks = shadows.map((s, i) => this.shadowTask(graph, s, i, views[0].camera));
+    this.buildShadows = shadows;
     this.views = views.map((v, i) => {
       const tasks = this.viewTasks(graph, v, plans[i], i, targets[i], writeBacks[i]);
       if (v.overlay && this.overlay && !this.overlayTask) {
@@ -874,6 +911,17 @@ export class BabylonFrame {
       graph.addTask(new FrameGraphLights2DTask(`lights2d${i}`, graph, this.lights2D, v.camera, lights2D, lightSize));
     }
 
+    // Volumetric fog (ADR 0675): the froxel grid lit and integrated before the render pass, whose transparent materials
+    // read it (behind the graph's back, so the render pass names it as a read).
+    let volumetric: BabylonVolumetricView | null = null;
+    if (plan.volumetric && geometry) {
+      const sunLight = this.volumetricSun?.light;
+      const index = plan.volumetric.shadow === "none" ? -1 : this.buildShadows.findIndex((s) => s.light === sunLight);
+      const shadowTask = index >= 0 ? (this.shadowTasks[index] ?? null) : null;
+      volumetric = new BabylonVolumetricView(graph, this.scene, v.camera, i, plan.volumetric, shadowTask);
+      graph.addTask(volumetric.task);
+    }
+
     // Clustered lights (ADR 0079): the task runs the clustering pass before drawing. Babylon clusters
     // once a frame, for the first camera; first in line, this makes it cluster again for this one.
     const render = new FrameGraphSceneRendererTask(`render${i}`, graph, this.scene, { enableClusteredLights: true });
@@ -881,6 +929,7 @@ export class BabylonFrame {
     // written-back meshes by those meshes (ADR 0663).
     if (geometry) render.reads.push(geometry.geometryViewDepthTexture);
     if (behind) render.reads.push(behind.outputTexture);
+    if (volumetric) render.reads.push(volumetric.integrated);
     render.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(this.scene), undefined, true);
     render.objectRenderer.onBeforeRenderObservable.add(() => {
       this.beforeView?.(v.camera, this.current[i]);
@@ -899,6 +948,39 @@ export class BabylonFrame {
     render.resolveMSAAColors = true; // the passes after it sample the resolved colours
     graph.addTask(render);
     let source = render.outputTexture;
+    let transparent: FrameGraphSceneRendererTask | null = null;
+    // ADR 0675: with volumetric fog the render pass draws the opaque scene only; it's fogged from its view depth, then a
+    // second pass draws the transparent surfaces and particles over it (they read the grid themselves).
+    if (volumetric && geometry) {
+      render.renderTransparentMeshes = false;
+      render.renderParticles = false;
+      volumetric.addApply(render.outputTexture, geometry.geometryViewDepthTexture, size);
+      transparent = new FrameGraphSceneRendererTask(`renderTransparent${i}`, graph, this.scene, { enableClusteredLights: true });
+      transparent.reads.push(...render.reads);
+      transparent.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(this.scene), undefined, true);
+      transparent.targetTexture = render.outputTexture;
+      if (clear.depthTexture) transparent.depthTexture = render.outputDepthTexture;
+      transparent.camera = v.camera;
+      transparent.objectList = cull.outputObjectList;
+      transparent.shadowGenerators = this.shadowTasks;
+      transparent.forceLayerMaskCheck = true;
+      transparent.disableImageProcessing = true;
+      transparent.resolveMSAAColors = true;
+      transparent.renderDepthOnlyMeshes = false;
+      transparent.renderOpaqueMeshes = false;
+      transparent.renderAlphaTestMeshes = false;
+      graph.addTask(transparent);
+      source = transparent.outputTexture;
+    }
+
+    // ADR 0673: half-res particles draw after every full-res draw of the camera and composite before its effects.
+    let lowres: LowResTasks | null = null;
+    if (has("lowres") && geometry) {
+      keepHalfResOut(render);
+      if (transparent) keepHalfResOut(transparent); // ADR 0675's second pass draws the transparent meshes
+      lowres = addLowResTasks(graph, this.scene, { index: i, camera: v.camera, size, objects: cull.outputObjectList, sceneDepth: geometry.geometryViewDepthTexture, color: source, shadowGenerators: this.shadowTasks });
+      source = lowres.output;
+    }
 
     let ao: FrameGraphSSAO2RenderingPipelineTask | null = null;
     if (plan.aoRatio !== null && geometry) {
@@ -979,7 +1061,7 @@ export class BabylonFrame {
       if (!v.target) finish.viewport = viewport;
       graph.addTask(finish);
     }
-    return { render, objects, lights2D, geometry, behind, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null };
+    return { render, objects, lights2D, geometry, behind, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric };
   }
 
   /** Values that change without changing the graph's layout. */
@@ -996,6 +1078,7 @@ export class BabylonFrame {
       const t = this.views[i];
       if (!t) return;
       t.objects.meshes = (v.objects as AbstractMesh[] | undefined) ?? this.scene.meshes;
+      t.volumetric?.prepare(this.volumetricSun);
       if (v.overlay && this.overlayTask) this.overlayTask.view = v;
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
       t.clear.color.copyFrom(v.backdrop ? (transparent as Color4) : (v.clear ?? (transparent as Color4)));
@@ -1025,7 +1108,7 @@ export class BabylonFrame {
       const g = e?.colorGrading;
       f.grade = [g?.brightness ?? 0, Math.min(0.99, g?.contrast ?? 0), g?.saturation ?? 0, ((g?.hue ?? 0) * Math.PI) / 180];
       // An HDR render texture (ADR 0109) keeps linear colour: no tone mapping, clamp or sRGB encode.
-      f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, 0];
+      f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, v.overdraw ? 1 : 0];
       f.vignetteShape = [e?.vignette?.darkness ?? 0, e?.vignette?.offset ?? 0, 0, 0];
       t.lutPath = e?.lut?.path ?? null;
       f.lut = [e?.lut?.intensity ?? 0, 2, 0, 0];

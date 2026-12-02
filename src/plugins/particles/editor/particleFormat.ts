@@ -4,9 +4,11 @@
 // A sub-graph or block reads as a document with Input, Output and block pseudo-nodes (`particleGraph/assetDocs.ts`).
 // Files in the old `myco.particles@1` format read as migrated graphs and are written as graphs on the first edit.
 // A file that can't be read at all is the kind's `empty()` (the asset kind host's rule, ADR 0233).
+// Effect types (`*.effecttype.json`, ADR 0671) are read and written by the engine's own functions.
 import type { ParticleGraph } from "../../../engine/scene/particleGraph";
 import { defaultParticleGraph, formatParticleGraph, parseParticleGraph } from "../../../engine/scene/particleGraphFormat";
 import type { AssetFormat } from "../../../editor/sdk";
+import { defaultEffectType, formatEffectType, parseEffectType, type EffectType } from "../../../engine/scene/effectType";
 import { assetToDoc, blockTemplate, docToAsset, formatAsset, subgraphTemplate, type AssetDocKind } from "./particleGraph/assetDocs";
 
 /** The `particles` kind's format; a new effect is the Simple Loop template. */
@@ -35,3 +37,17 @@ function assetDocFormat(kind: AssetDocKind, template: () => Record<string, unkno
 export const particleSubgraphFormat = assetDocFormat("subgraph", subgraphTemplate);
 /** The `particleblock` kind's format; a new block is one input driving a Set Size block. */
 export const particleBlockFormat = assetDocFormat("block", blockTemplate);
+
+/**
+ * The `effecttype` kind's format (ADR 0671): `*.effecttype.json` as an `EffectType`, from the engine's parse and write.
+ * A new effect type (and a file that can't be read at all) holds the ambient type's numbers.
+ */
+export const effectTypeFormat: AssetFormat<EffectType> = {
+  parse: (raw, path) => {
+    const read = parseEffectType(raw, path);
+    if (!read.ok) throw new Error(read.problems[0]); // not an effect type at all: the host reads `empty()`
+    return { value: read.type, problems: read.problems.map((message) => ({ message })) };
+  },
+  format: formatEffectType,
+  empty: defaultEffectType,
+};

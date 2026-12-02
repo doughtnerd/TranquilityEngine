@@ -80,7 +80,8 @@
             "near": 90,
             "far": 300,
             "affectsSkybox": true,
-            "skyboxFog": 1
+            "skyboxFog": 1,
+            "volumetric": true
           }
         }
       ]
