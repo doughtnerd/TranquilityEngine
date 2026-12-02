@@ -15,7 +15,7 @@
  * Renderer-neutral and nothing here is public API (ADR 0010).
  */
 import { Locale } from "../localisation/Locale";
-import { UIAudio, UIButton, UICanvas, UIForm, UIImage, UIInputField, UILabel, UIMeter, UIOption, UIPanel, UIProgress, UIRadio, UISelect, UISlider, UISvg, UIText, UITextArea, UIToggle, UIVideo, type UIComponentType, type UIOverflow, type UITextAlign, type UIVerticalAlign, type UIWhiteSpaceCollapse, type UIWordBreak } from "./components";
+import { UIAudio, UIButton, UICanvas, UICanvasElement, UIForm, UIImage, UIInputField, UILabel, UIMeter, UIOption, UIPanel, UIProgress, UIRadio, UISelect, UISlider, UISvg, UIText, UITextArea, UIToggle, UIVideo, type UIComponentType, type UIOverflow, type UITextAlign, type UIVerticalAlign, type UIWhiteSpaceCollapse, type UIWordBreak } from "./components";
 import { selectLabel } from "./formControls";
 import { uiInteractions } from "./interactions";
 import type { UIPseudo, UIPseudoState, UITag } from "./document/types";
@@ -112,6 +112,8 @@ const KINDS: readonly KindSpec[] = [
   { kind: "image", type: UISvg, tag: "Svg", leaf: true, interactive: false, flexShrink: 0, paints: (c: UISvg) => c.markup !== "", graphic: always } as KindSpec<UISvg> as KindSpec,
   { kind: "image", type: UIVideo, tag: "Video", leaf: true, interactive: false, flexShrink: 0, paints: (c: UIVideo) => c.src !== "" || c._player.current !== null, graphic: always } as KindSpec<UIVideo> as KindSpec,
   { kind: "image", type: UIImage, tag: "Image", leaf: true, interactive: false, flexShrink: 0, paints: (c: UIImage) => c.image !== "", graphic: always } as KindSpec<UIImage> as KindSpec,
+  // ADR 0667: a <canvas> draws what its script drew (the pointer stops at its box, as at an image's).
+  { kind: "drawing", type: UICanvasElement, tag: "CanvasElement", leaf: true, interactive: false, flexShrink: 0, paints: always, graphic: always } as KindSpec<UICanvasElement> as KindSpec,
   { kind: "panel", type: UIAudio, tag: "Audio", leaf: true, interactive: false, flexShrink: 0, paints: () => false, graphic: () => false } as KindSpec<UIAudio> as KindSpec,
   { kind: "panel", type: UIPanel, tag: "Panel", leaf: false, interactive: false, flexShrink: 0, paints: panelPaints, graphic: panelIsGraphic } as KindSpec<UIPanel> as KindSpec,
 ];

@@ -34,6 +34,44 @@
   let { hud, on }: { hud?: HudState; on?: { leave(): void; stay(): void } } = $props();
 
   const LAYERS = ["land", "clouds", "pickups", "flag-dots", "ships"] as const;
+
+  // The minimap's dots are drawn into a <canvas> (ADR 0667): the parts of its 2D context used here. Drawing touches no
+  // styles or layout, and the canvas redraws its own layer alone (ADR 0666).
+  interface Chart2D {
+    fillStyle: string;
+    strokeStyle: string;
+    lineWidth: number;
+    clearRect(x: number, y: number, width: number, height: number): void;
+    beginPath(): void;
+    arc(x: number, y: number, radius: number, startAngle: number, endAngle: number): void;
+    fill(): void;
+    stroke(): void;
+  }
+  let dots: { getContext(type: "2d"): Chart2D | null } | undefined = $state();
+
+  // Each frame the dots change: a layer of dots per kind, bottom to top, each a disc in its fill with its border inside
+  // its edge, as CSS draws a round box's border over its background.
+  $effect(() => {
+    const ctx = dots?.getContext("2d");
+    if (!ctx || !hud) return;
+    ctx.clearRect(0, 0, 160, 160);
+    for (const layer of LAYERS) {
+      for (const d of hud.dots[layer]) {
+        const r = d.size / 2, x = d.left + r, y = d.top + r;
+        ctx.fillStyle = d.fill;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        ctx.fill();
+        if (d.borderWidth > 0) {
+          ctx.strokeStyle = d.border;
+          ctx.lineWidth = d.borderWidth;
+          ctx.beginPath();
+          ctx.arc(x, y, Math.max(0, r - d.borderWidth / 2), 0, Math.PI * 2);
+          ctx.stroke();
+        }
+      }
+    }
+  });
 </script>
 
 {#snippet battery(id: string, b: Battery)}
@@ -110,16 +148,10 @@
       {/each}
     </div>
 
-    <!-- The minimap: a layer of dots per kind, bottom to top. -->
+    <!-- The minimap: its dots drawn on a canvas, the north mark over them. -->
     <div id="minimap">
       <div id="chart">
-        {#each LAYERS as layer (layer)}
-          <div id={layer} class="layer">
-            {#each hud.dots[layer] as d, i (i)}
-              <div class="dot" style:left={`${d.left}px`} style:top={`${d.top}px`} style:width={`${d.size}px`} style:height={`${d.size}px`} style:border-radius={`${d.round}px`} style:background-color={d.fill} style:border-width={`${d.borderWidth}px`} style:border-color={d.border}></div>
-            {/each}
-          </div>
-        {/each}
+        <canvas id="dots" bind:this={dots} width="160" height="160"></canvas>
         <div id="north">
           <span>N</span>
         </div>
@@ -288,10 +320,10 @@
     border-width: 2px;
     border-color: var(--danger);
   }
-  /* The chart's sea, inside its border: dots are placed in it by their top left corner. */
-  .layer { position: absolute; top: 0; left: 0; width: 160px; height: 160px; raycast-target: false; }
-  .dot { position: absolute; }
-  #north { position: absolute; top: 2px; left: 76px; width: 12px; height: 16px; align-items: center; }
+  /* The chart's sea, inside its border: dots are drawn in it from its top left corner. A canvas has its own layer, so
+     the north mark has one too, to stay drawn over it (ADR 0666). */
+  #dots { position: absolute; top: 0; left: 0; raycast-target: false; }
+  #north { will-change: contents; position: absolute; top: 2px; left: 76px; width: 12px; height: 16px; align-items: center; }
   #north span { font-size: 12px; color: rgba(100%, 100%, 100%, 0.8); font-weight: bold; }
   #legend { font-size: 12px; color: rgba(85%, 88%, 92%, 0.9); }
 

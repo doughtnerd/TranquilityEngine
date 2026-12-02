@@ -89,7 +89,9 @@ export interface PaintBox {
 
 export type UIKind = "canvas" | "panel" | "text" | "image" | "button" | "input"
   // ADR 0428: form elements.
-  | "textarea" | "toggle" | "radio" | "slider" | "select" | "option" | "progress" | "meter" | "label" | "form";
+  | "textarea" | "toggle" | "radio" | "slider" | "select" | "option" | "progress" | "meter" | "label" | "form"
+  // ADR 0667: a `<canvas>` element, drawn by script through its 2D context.
+  | "drawing";
 
 /** How a text run wraps: at spaces (`UIText.wordBreak` `break-word`), at any character (`break-all`), or never (`keep-all`, input fields). */
 export type UITextWrap = "word" | "anywhere" | "none";
@@ -559,8 +561,45 @@ export interface UIVideoPaint extends UIPaintCommon {
   readonly fit: UIImageFit;
 }
 
+/**
+ * ADR 0667: one call a `<canvas>` element's 2D context recorded, replayed in order onto a Canvas2D-like context in the
+ * drawing's own pixels (`UIDrawingPaint.width × height`, origin top-left). Colours and fonts are CSS text; angles are
+ * radians; `drawImage`'s `image` is a project texture (`asset:images/…`), drawn at the picture's size when `width` is null.
+ */
+export type UICanvasCommand =
+  | { readonly op: "fillStyle" | "strokeStyle" | "font"; readonly value: string }
+  | { readonly op: "textAlign"; readonly value: UICanvasTextAlign }
+  | { readonly op: "textBaseline"; readonly value: UICanvasTextBaseline }
+  | { readonly op: "lineWidth" | "globalAlpha"; readonly value: number }
+  | { readonly op: "save" | "restore" | "beginPath" | "closePath" | "fill" | "stroke" }
+  | { readonly op: "translate" | "scale" | "moveTo" | "lineTo"; readonly x: number; readonly y: number }
+  | { readonly op: "rotate"; readonly angle: number }
+  | { readonly op: "setTransform"; readonly matrix: UIAffine }
+  | { readonly op: "clearRect" | "fillRect" | "strokeRect" | "rect"; readonly x: number; readonly y: number; readonly width: number; readonly height: number }
+  | { readonly op: "arc"; readonly x: number; readonly y: number; readonly radius: number; readonly startAngle: number; readonly endAngle: number; readonly counterclockwise: boolean }
+  | { readonly op: "fillText"; readonly text: string; readonly x: number; readonly y: number; readonly maxWidth: number | null }
+  | { readonly op: "drawImage"; readonly image: string; readonly x: number; readonly y: number; readonly width: number | null; readonly height: number | null };
+
+/** ADR 0667: Canvas2D's `textAlign` values. */
+export type UICanvasTextAlign = "start" | "end" | "left" | "right" | "center";
+/** ADR 0667: Canvas2D's `textBaseline` values. */
+export type UICanvasTextBaseline = "top" | "hanging" | "middle" | "alphabetic" | "ideographic" | "bottom";
+
+/**
+ * ADR 0667: a `<canvas>` element: what its script drew last (`commands`, replayed scaled from its `width × height`
+ * pixels to its box), and a version that changes whenever the commands do, so a backend redraws only then.
+ */
+export interface UIDrawingPaint extends UIPaintCommon {
+  readonly kind: "drawing";
+  readonly commands: readonly UICanvasCommand[];
+  readonly version: number;
+  /** Its drawing's size in pixels (its `width` and `height` attributes). */
+  readonly width: number;
+  readonly height: number;
+}
+
 /** What an element looks like this frame, resolved from its component by the core (`UIDrawSource.paintOf`). */
-export type UIElementPaint = UIBoxPaint | UITextPaint | UIImagePaint | UISvgPaint | UIVideoPaint;
+export type UIElementPaint = UIBoxPaint | UITextPaint | UIImagePaint | UISvgPaint | UIVideoPaint | UIDrawingPaint;
 
 // --- The ports -----------------------------------------------------------------------------------------
 

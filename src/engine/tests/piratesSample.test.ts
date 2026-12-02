@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, Input, Lobby, Replicated, SceneInstance } from "../index";
 import { WaterWake } from "../../plugins/water/runtime";
 import { ParticleSystem } from "../../plugins/particles/runtime";
-import { UIButton, UIPanel, UIText } from "../ui/components";
+import { UIButton, UICanvasElement, UIPanel, UIText } from "../ui/components";
 import { UIView } from "../../plugins/ui/runtime/UIView";
 import type { UIHostElement } from "../ui/host/UIHost";
 import { serveSampleUI } from "./sampleUI";
@@ -297,7 +297,19 @@ describe("the King of Pirates sample", () => {
 
     // The HUD's awareness. The minimap shows the ships afloat the player's chart shows: their own,
     // and any not inside another team's fog cloud (bots may have dropped some) and not a ghost.
-    const activeDots = (layer: string) => at(hud, `#${layer}`).children.filter(shown).length;
+    // The dots, as the minimap's canvas drew them (ADR 0667): one filled disc per dot, in its kind's colour.
+    const dotFills = () => {
+      const fills: string[] = [];
+      let style = "";
+      for (const c of at(hud, "#dots").as(UICanvasElement).drawing.commands) {
+        if (c.op === "fillStyle") style = c.value.toLowerCase();
+        else if (c.op === "fill") fills.push(style);
+      }
+      return fills;
+    };
+    const teamColors = TEAM_COLORS.map((c) => c.toLowerCase());
+    const isDot = { ships: (f: string) => teamColors.includes(f), land: (f: string) => f === "#c9b47a", clouds: (f: string) => f.startsWith("#dfe5ea") };
+    const activeDots = (layer: keyof typeof isDot) => dotFills().filter(isDot[layer]).length;
     const playerTeam = mine[0].data.team;
     const cloudsIn = (world: World) =>
       world._componentsOfType(Replicated).filter((r) => r.node.isValid && r.node.hasData(Cloud)).map((r) => ({ team: (r.node.getData(Cloud) as CloudView).team, x: r.node.transform!.position.x, z: r.node.transform!.position.z }));
@@ -319,7 +331,7 @@ describe("the King of Pirates sample", () => {
     await stepUntil(engine, () => ghostOnClient().data.ghost > 0, "the ghost on the client", 120);
     engine.step(STEP);
     expect(activeDots("ships")).toBe(visible());
-    const chartedTeams = at(hud, "#ships").children.filter(shown).map((n) => n.as(UIPanel).backgroundColor!.toHex().toLowerCase());
+    const chartedTeams = dotFills().filter(isDot.ships);
     expect(chartedTeams).not.toContain(TEAM_COLORS[ghostTeam].toLowerCase());
     World._runIn(server, () => void (ghostBot.data.ghost = 0));
     await stepUntil(engine, () => ghostOnClient().data.ghost <= 0, "the ghost wearing off", 120);

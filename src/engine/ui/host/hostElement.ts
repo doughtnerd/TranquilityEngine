@@ -5,7 +5,8 @@
  */
 import type { GameObject } from "../../core/GameObject";
 import { Locale } from "../../localisation/Locale";
-import { UICanvas, UIText, isFocusableUI, type UIComponentType } from "../components";
+import { UICanvas, UICanvasElement, UIText, isFocusableUI, type UIComponentType } from "../components";
+import type { UICanvasContext2D } from "../canvasContext";
 import { clickUI, setUIValue, uiValueOf } from "../formControls";
 import type { UIPartStyle } from "../formParts";
 import { uiInteractions } from "../interactions";
@@ -230,6 +231,11 @@ export class UIHostElement {
     if (!isFocusableUI(c) || !c.focused) return;
     c.focused = false;
     dispatchUIEventNow(this.tree.world, uiEventRecord("blur", c, { related: null }));
+  }
+
+  /** ADR 0667: a `<canvas>`'s 2D context, as the DOM's `getContext("2d")`; null for other elements and other kinds. */
+  getContext(type: "2d"): UICanvasContext2D | null {
+    return this._comp instanceof UICanvasElement ? this._comp.getContext(type) : null;
   }
 
   /** Its box in its canvas's UI pixels from the UI core's last layout, or null when it isn't laid out (a headless World). */

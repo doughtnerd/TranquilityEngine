@@ -1,5 +1,5 @@
 // Internal (ADR 0505, 0527): how one UI element's paint draws onto its Babylon GUI controls — a box's fill, corners,
-// border, shadow and background image, a text's runs, outline and shadow, an image, an inline SVG, a video frame, an
+// border, shadow and background image, a text's runs, outline and shadow, an image, an inline SVG, a video frame, a <canvas>'s drawing (ADR 0667), an
 // input field's text, caret and selection, a form element's parts — and the fonts' line spacing. `BabylonUI` (`ui.ts`)
 // decides where the controls sit and in what order (canvases, clips, scrollbars, transforms); this module makes an
 // element's controls (`create`) and draws its look each frame (`paint`). It loads the textures it draws (images,
@@ -17,6 +17,7 @@ import type {
   UIAffine,
   UIBackgroundImage,
   UIBoxPaint,
+  UIDrawingPaint,
   UIDrawProvider,
   UIElementPaint,
   UIImagePaint,
@@ -28,6 +29,7 @@ import type {
 } from "../../ui/draw/contract";
 import { MediaImage, type Drawable, PaintedRectangle, babylonGradient, linearKey, applyShadow, placeBox, lasts, put, colorKey } from "./uiControls";
 import { DrawnImage } from "./uiDrawnControl";
+import { DrawingControl } from "./uiCanvasControl";
 import { LocalisedTextBlock, SELECTION_COLOR, NO_BOXES } from "./uiTextBlock";
 import { svgForRaster } from "../svgRaster";
 import { textSize } from "./uiText";
@@ -111,6 +113,9 @@ export class BabylonUIPainter {
       case "image":
         this.syncImage(e, paint, el);
         break;
+      case "drawing":
+        this.syncDrawing(e, paint);
+        break;
     }
     this.syncParts(e, el, scale);
   }
@@ -132,6 +137,10 @@ export class BabylonUIPainter {
       control = t;
     } else if (paint.kind === "svg" || paint.kind === "video") {
       control = new MediaImage(name);
+    } else if (paint.kind === "drawing") {
+      const d = new DrawingControl(name);
+      d.image = (ref) => this.inlineImageOf(ref, d);
+      control = d;
     } else if (el.kind === "image") {
       const image = new DrawnImage(name);
       image.autoScale = false;
@@ -418,6 +427,17 @@ export class BabylonUIPainter {
     }
     if (!entry.picture) entry.waiting.add(t);
     return entry.picture;
+  }
+
+  /** ADR 0667: a `<canvas>`'s drawing: redrawn (its layer alone) only when the element drew again or its pixel size changed. */
+  private syncDrawing(e: DrawnElement, c: UIDrawingPaint): void {
+    const d = e.control as DrawingControl;
+    const resized = put(d, "size", `${c.width}x${c.height}`);
+    if (!put(d, "version", c.version) && !resized) return;
+    d.commands = c.commands;
+    d.pixelWidth = c.width;
+    d.pixelHeight = c.height;
+    d._markAsDirty();
   }
 
   private syncImage(e: DrawnElement, c: UIImagePaint, el: LaidOutElement): void {

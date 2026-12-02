@@ -51,7 +51,7 @@
  *   `firstElementChild`/`lastElementChild`/`nextElementSibling`/`previousElementSibling` (and the node
  *   versions), `value`, `tagName`, `textContent`, `innerHTML` (read-only), `isConnected`, `element` (the
  *   hosted UI element), and (ADR 0427) `scrollTop`/`scrollLeft`, `scrollWidth`/`scrollHeight`/`clientWidth`/
- *   `clientHeight`, `scrollTo`, `scrollBy` and `scrollIntoView`.
+ *   `clientHeight`, `scrollTo`, `scrollBy` and `scrollIntoView`, and (ADR 0667) a `<canvas>`'s `getContext("2d")`.
  * - **`t()`** from "myco" is reactive in components: the renderer installs a reactive read of `Locale.epoch`.
  *
  * Svelte builds a template instance as a detached subtree and inserts it; the hosted elements are made

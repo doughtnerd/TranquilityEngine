@@ -304,7 +304,8 @@ export function field(type: FieldType, options?: FieldOptions) {
   if (options?.kind !== undefined && itemType(type) !== AssetRef) {
     throw new Error(`@field: \`kind\` is for AssetRef fields (or [AssetRef] lists) only.`);
   }
-  return function (_value: undefined, context: ClassFieldDecoratorContext): void {
+  // ADR 0667: an auto-accessor field (`@field(Number) accessor gap = 0`) is declared the same way.
+  return function (_value: unknown, context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext): void {
     const meta = context.metadata as Record<symbol, FieldInfo[] | undefined>;
     // Metadata objects inherit from the parent class's metadata; copy before mutating.
     if (!Object.prototype.hasOwnProperty.call(meta, FIELDS)) {

@@ -12,7 +12,7 @@ import { Control } from "@babylonjs/gui/2D/controls/control.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { World } from "../core/World";
 import { Assets, Color, Engine, GameObject, Input, Locale, type ProjectSettingsInput } from "../index";
-import { UIButton, UICanvas, UIImage, UIInputField, UIOption, UIPanel, UISelect, UISvg, UIText, UIToggle, UIVideo } from "../ui/components";
+import { UIButton, UICanvas, UICanvasElement, UIImage, UIInputField, UIOption, UIPanel, UISelect, UISvg, UIText, UIToggle, UIVideo } from "../ui/components";
 import type { UIComponentType } from "../ui/components";
 import { textRunOf, uiKindOf } from "../ui/elementKinds";
 import type { UICoreLike, UILaidOutCanvas, UILaidOutElement } from "../ui/uiCoreTypes";
@@ -505,6 +505,77 @@ describe("layers on Babylon GUI (ADR 0666)", () => {
     expect(quad.viewport!.x * w + quad.viewport!.width * w).toBeCloseTo(1280); // cut at the canvas's right edge
     expect(quad.viewport!.height * h).toBeCloseTo(110 - 98); // and at the clip's bottom
     expect(quad.layer.scale.x).toBeCloseTo((1280 - 1248) / 64); // the part of its texture that shows
+  });
+});
+
+describe("a <canvas> on Babylon GUI (ADR 0667)", () => {
+  /** A 100 × 50 pixel drawing laid out in a 200 × 100 box at (200, 100), in its own layer, beside a panel in the base texture. */
+  function scene() {
+    const canvas = node("C", null, UICanvas);
+    const base = node("Base", canvas.node, UIPanel, { backgroundColor: new Color(1, 1, 1, 1) });
+    const map = node("Map", canvas.node, UICanvasElement, { pixelWidth: 100, pixelHeight: 50 });
+    const core = new FakeCore();
+    core.set([canvasInfo(canvas)], [
+      [base, canvas, { x: 0, y: 0, width: 100, height: 40, bounds: { x: 0, y: 0, width: 100, height: 40 } }],
+      [map, canvas, { x: 200, y: 100, width: 200, height: 100, layer: map, bounds: { x: 200, y: 100, width: 200, height: 100 } }],
+    ]);
+    return { base, map, core };
+  }
+  /** The layer's texture context, recording the calls a replay makes (by name, with their arguments). */
+  function recordCalls(adt: AdvancedDynamicTexture): Array<[string, ...unknown[]]> {
+    const ctx = adt.getContext() as unknown as Record<string, unknown>;
+    const calls: Array<[string, ...unknown[]]> = [];
+    for (const m of ["arc", "fill", "scale", "translate", "fillRect", "transform"]) ctx[m] = (...a: unknown[]) => void calls.push([m, ...a]);
+    return calls;
+  }
+  const isDirty = (adt: AdvancedDynamicTexture) => (adt as unknown as { _isDirty: boolean })._isDirty;
+
+  it("replays its drawing on its own layer's texture, scaled from its pixels to its box", () => {
+    const { map, core } = scene();
+    const ctx = map.getContext("2d")!;
+    ctx.fillStyle = "#ff0000";
+    ctx.beginPath();
+    ctx.arc(50, 25, 10, 0, Math.PI * 2);
+    ctx.fill();
+    sync(core);
+    expect(rootOf().children.map((c) => c.name)).toEqual(["Base"]);
+    const quad = ui.frameLayers()[1]!;
+    const adt = quad.layer.texture as AdvancedDynamicTexture;
+    const root = adt.rootContainer.children[0] as Container;
+    expect(root.children.map((c) => c.name)).toEqual(["Map"]);
+    const calls = recordCalls(adt);
+    root.children[0]!.markAsDirty();
+    ui.frameLayers();
+    expect(calls).toContainEqual(["scale", 2, 2]); // 100 × 50 pixels into a 200 × 100 box
+    expect(calls).toContainEqual(["arc", 50, 25, 10, 0, Math.PI * 2, false]);
+    const names = calls.map((c) => c[0]);
+    expect(names.indexOf("arc")).toBeLessThan(names.lastIndexOf("fill")); // filled after its path
+  });
+
+  it("redraws only its layer when it draws again, leaving the base texture and its controls clean; drawing nothing redraws nothing", () => {
+    const { map, core } = scene();
+    const ctx = map.getContext("2d")!;
+    ctx.fillRect(0, 0, 10, 10);
+    sync(core);
+    const quad = ui.frameLayers()[1]!;
+    const adt = quad.layer.texture as AdvancedDynamicTexture;
+    const control = (adt.rootContainer.children[0] as Container).children[0]!;
+    const panel = byName(rootOf(), "Base");
+    expect([isDirty(ui.screen), isDirty(adt), control.isDirty]).toEqual([false, false, false]);
+
+    engine.step(1 / 60);
+    ctx.fillRect(20, 20, 30, 10);
+    sync(core);
+    expect(isDirty(ui.screen)).toBe(false);
+    expect(panel.isDirty).toBe(false);
+    expect(isDirty(adt)).toBe(true);
+    const calls = recordCalls(adt);
+    ui.frameLayers();
+    expect(calls.filter((c) => c[0] === "fillRect")).toEqual([["fillRect", 20, 20, 30, 10]]); // the new drawing alone
+
+    engine.step(1 / 60);
+    sync(core);
+    expect([isDirty(ui.screen), isDirty(adt), control.isDirty]).toEqual([false, false, false]);
   });
 });
 

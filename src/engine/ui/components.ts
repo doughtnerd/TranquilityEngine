@@ -20,6 +20,7 @@ import { uiInteractions } from "./interactions";
 import { resetFormEvent, submitForm } from "./formControls";
 import type { UIImageFit } from "./draw/contract";
 import { AudioSourceMedia, makeVideoSource, UIMediaPlayer, type UIMediaEvent, type UIMediaEventType, type UIMediaFields, type UIMediaSource } from "./media";
+import { UICanvasRecorder, type UICanvasContext2D, type UICanvasDrawing } from "./canvasContext";
 // Keyboard and gamepad navigation (ADR 0340) comes with the components: `engine.UIActions`, the `ui` context and `engine.UINavigation`.
 import "./navigation";
 import { ALIGN_CONTENT, ALIGN_ITEMS, ALIGN_SELF, FLEX_DIRECTIONS, FLEX_WRAPS, JUSTIFY_CONTENT } from "./layoutKeywords";
@@ -1143,8 +1144,45 @@ export class UIForm extends UIPanel {
   }
 }
 
+/**
+ * ADR 0667: a canvas (`<canvas>` in Svelte UI) whose picture a script draws through `getContext("2d")`, for what
+ * changes every frame (a minimap, a radar): drawing touches no styles, layout or other elements, and it always draws
+ * in its own layer (ADR 0666), so its redraws never redraw the rest of the UI. A frame's drawing replaces the last
+ * one; a frame that draws nothing keeps it. `pixelWidth × pixelHeight` (HTML's `width` and `height` attributes) is
+ * the drawing's size in pixels, stretched to its box; its box's size is those attributes too unless styles set it,
+ * as in HTML (300 × 150 without them). A leaf, laid out as an image is.
+ */
+@component("engine.UICanvasElement")
+export class UICanvasElement extends UIElement {
+  /** The drawing's width in pixels (HTML's `width` attribute). */
+  @field(Number, { integer: true }) accessor pixelWidth = 300;
+  /** The drawing's height in pixels (HTML's `height` attribute). */
+  @field(Number, { integer: true }) accessor pixelHeight = 150;
+  readonly #drawing = new UICanvasRecorder(
+    () => (this.owner?.isValid ? this._world.time.frameCount : 0),
+    () => ({ width: this.pixelWidth, height: this.pixelHeight }),
+  );
+
+  constructor() {
+    super();
+    // HTML's size for a <canvas> without attributes or styles.
+    this.width = "300";
+    this.height = "150";
+  }
+
+  /** Its 2D context (the same one every call); null for any other kind, as HTML gives for one it can't make. */
+  getContext(type: "2d"): UICanvasContext2D | null {
+    return type === "2d" ? this.#drawing : null;
+  }
+
+  /** What it drew last: the recorded calls and their version (what a render backend draws). */
+  get drawing(): UICanvasDrawing {
+    return this.#drawing;
+  }
+}
+
 /** Every UI component type, for the render backend and the routing. */
-export const UI_TYPES = [UICanvas, UIPanel, UIText, UIImage, UIButton, UIInputField, UITextArea, UIToggle, UIRadio, UISlider, UISelect, UIOption, UIProgress, UIMeter, UILabel, UIForm, UISvg, UIVideo, UIAudio] as const;
+export const UI_TYPES = [UICanvas, UIPanel, UIText, UIImage, UIButton, UIInputField, UITextArea, UIToggle, UIRadio, UISlider, UISelect, UIOption, UIProgress, UIMeter, UILabel, UIForm, UISvg, UIVideo, UIAudio, UICanvasElement] as const;
 
 /** An element that takes focus (ADR 0340, 0428). */
 export type UIFocusableElement = UIButton | UIInputField | UIToggle | UIRadio | UISlider | UISelect;
@@ -1165,7 +1203,7 @@ export function isFocusableUI(c: unknown): c is UIFocusableElement {
 }
 
 /** Any UI component. */
-export type UIComponentType = UICanvas | UIPanel | UIText | UIImage | UIButton | UIInputField | UIToggle | UIRadio | UISlider | UISelect | UIProgress | UIMeter | UILabel | UIForm | UISvg | UIVideo | UIAudio;
+export type UIComponentType = UICanvas | UIPanel | UIText | UIImage | UIButton | UIInputField | UIToggle | UIRadio | UISlider | UISelect | UIProgress | UIMeter | UILabel | UIForm | UISvg | UIVideo | UIAudio | UICanvasElement;
 
 /** @internal True for a UI component (the render backend releases those through its UI runtime). */
 export function isUIComponent(c: Component): c is UIComponentType {

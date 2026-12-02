@@ -45,7 +45,18 @@ export function hostAttributes(el: UIRenderElement): Map<string, string> {
     return out;
   }
   const tag = el._uiTag;
+  // ADR 0667: a <canvas>'s `width` and `height` are its drawing's size in pixels, and its box's unless styles set it (as in HTML).
+  if (tag === "CanvasElement") {
+    for (const k of ["width", "height"]) {
+      const s = cssText(el._attrs.get(k));
+      const n = s === null ? NaN : parseFloat(s);
+      if (!Number.isFinite(n) || n < 0) continue;
+      out.set(k, String(Math.floor(n)));
+      out.set(`pixel-${k}`, String(Math.floor(n)));
+    }
+  }
   for (const [k, v] of el._attrs) {
+    if (tag === "CanvasElement" && (k === "width" || k === "height")) continue;
     const s = cssText(v);
     if (s === null || k.startsWith("aria-") || k.startsWith("data-")) continue;
     // ADR 0428: HTML attributes that are form elements' fields.

@@ -33,6 +33,8 @@ export const HTML_TAGS: ReadonlyMap<string, UITag> = new Map<string, UITag>([
   ["svg", "Svg"],
   ["video", "Video"],
   ["audio", "Audio"],
+  // ADR 0667: a canvas drawn by script through its 2D context.
+  ["canvas", "CanvasElement"],
 ]);
 
 /**

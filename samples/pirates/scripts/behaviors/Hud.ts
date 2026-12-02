@@ -33,7 +33,7 @@ const MINIMAP = { left: 12 + 176, bottom: 12 + 196 };
 /** Rows the leaderboard and the results have at most. */
 const BOARD_ROWS = 8;
 const PICKUP_COLORS: Record<number, string> = { [PowerUp.wind]: "#66b3ff", [PowerUp.ghost]: "#b48cff", [PowerUp.storm]: "#8c99b0" };
-/** The minimap's layers of dots, bottom to top, by the id of their element in ui/Hud.svelte. */
+/** The minimap's layers of dots, bottom to top, as ui/Hud.svelte draws them on its canvas. */
 const LAYERS = ["land", "clouds", "pickups", "flag-dots", "ships"] as const;
 type Layer = (typeof LAYERS)[number];
 
