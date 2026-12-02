@@ -7,6 +7,9 @@ import { FxKind } from "./data";
 
 export const UI_CLICK = "sounds/ui-click.playlist.json";
 
+/** Waves crashing against rock or a hull (behaviors/Surf.ts). */
+export const SURF_SOUND = "sounds/surf.playlist.json";
+
 /** The playlist each effect the server reports plays, by `FxKind`. */
 export const FX_SOUNDS: Readonly<Record<number, string>> = {
   [FxKind.fire]: "sounds/cannon-fire.playlist.json",

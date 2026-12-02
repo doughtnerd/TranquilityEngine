@@ -29,6 +29,10 @@
           }
         },
         {
+          "type": "pirates.Surf",
+          "data": {}
+        },
+        {
           "type": "engine.WaterWake",
           "data": {
             "fullSpeed": 9,

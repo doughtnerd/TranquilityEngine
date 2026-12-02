@@ -37,6 +37,10 @@ export const BALL_LIFT = 4.5;
 export const BALL_GRAVITY = 9.81;
 export const BALL_DAMAGE = 9;
 export const BALL_RADIUS = 0.15;
+/** Seconds a cannonball sinks after it hits the water before it's removed. */
+export const BALL_SINK_TIME = 0.5;
+/** How fast a sinking cannonball slows (per second). */
+export const BALL_WATER_DRAG = 6;
 
 /**
  * Ramming an obstacle head-on: damage per metre a second of speed (times how squarely the bow
@@ -137,8 +141,12 @@ replicate(Ship, {
 });
 export type ShipView = DataView<typeof Ship.schema>;
 
-/** A cannonball, moved on the server; clients see it interpolated. */
-export const Ball = defineComponent("pirates.Ball", { vx: f32, vy: f32, vz: f32, shooter: i32, life: f32 });
+/**
+ * A cannonball, moved on the server; clients see it interpolated. `sinking` is 1 once it has hit the water: it slows
+ * and sinks for BALL_SINK_TIME before it goes, so clients see it go in and the water splashes and rings around it
+ * (its WaterDisturber, prefabs/cannonball.prefab.json).
+ */
+export const Ball = defineComponent("pirates.Ball", { vx: f32, vy: f32, vz: f32, shooter: i32, life: f32, sinking: u8 });
 export type BallView = DataView<typeof Ball.schema>;
 
 /**

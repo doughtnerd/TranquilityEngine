@@ -96,10 +96,15 @@
         {
           "type": "engine.WaterSurface",
           "data": {
+            "depthMap": "asset:scenes/open-ocean.water/sea.waterdepth",
             "size": 382.5,
             "resolution": 200,
             "waveScale": 1.5
           }
+        },
+        {
+          "type": "pirates.Surf",
+          "data": {}
         }
       ]
     },

@@ -13,7 +13,9 @@ import {
   BALL_LIFT,
   BALL_PREFAB,
   BALL_RADIUS,
+  BALL_SINK_TIME,
   BALL_SPEED,
+  BALL_WATER_DRAG,
   BROADSIDE,
   Ball,
   Battery,
@@ -309,7 +311,10 @@ export function damage(target: ShipInfo, amount: number, by = -1): void {
   Fx.send({ kind: FxKind.sink, x: p.x, y: 0, z: p.z });
 }
 
-/** Moves cannonballs: a ball that reaches the water splashes, one that meets a hull or a rock breaks. */
+/**
+ * Moves cannonballs: a ball that reaches the water splashes and sinks for a moment (so clients see it go in), one that
+ * meets a hull or a rock breaks.
+ */
 defineSystem({
   name: "pirates.Balls",
   phase: "fixedUpdate",
@@ -322,11 +327,22 @@ defineSystem({
     for (const row of rows) {
       const ball = row.ball as BallView;
       const p = row.transform.position;
+      ball.life -= ctx.dt;
+      if (ball.sinking) {
+        const slow = Math.exp(-BALL_WATER_DRAG * ctx.dt);
+        ball.vx *= slow;
+        ball.vz *= slow;
+        ball.vy = ball.vy * slow - BALL_GRAVITY * 0.1 * ctx.dt;
+        p.x += ball.vx * ctx.dt;
+        p.y += ball.vy * ctx.dt;
+        p.z += ball.vz * ctx.dt;
+        if (ball.life <= 0) GameObject.destroy(row.node);
+        continue;
+      }
       ball.vy -= BALL_GRAVITY * ctx.dt;
       p.x += ball.vx * ctx.dt;
       p.y += ball.vy * ctx.dt;
       p.z += ball.vz * ctx.dt;
-      ball.life -= ctx.dt;
       let done = ball.life <= 0;
       for (const target of all) {
         if (done) break;
@@ -346,14 +362,17 @@ defineSystem({
         done = true;
         Fx.send({ kind: FxKind.crunch, x: p.x, y: p.y, z: p.z });
       }
-      if (!done) {
-        const sea = Water.sample(p.x, p.z);
-        if (p.y < (sea?.height ?? 0)) {
-          done = true;
-          Fx.send({ kind: FxKind.splash, x: p.x, y: sea?.height ?? 0, z: p.z });
-        }
+      if (done) {
+        GameObject.destroy(row.node);
+        continue;
       }
-      if (done) GameObject.destroy(row.node);
+      const sea = Water.sample(p.x, p.z);
+      if (p.y < (sea?.height ?? 0)) {
+        // Its sound plays from the Fx; the water draws the splash and the ring on clients.
+        Fx.send({ kind: FxKind.splash, x: p.x, y: sea?.height ?? 0, z: p.z });
+        ball.sinking = 1;
+        ball.life = BALL_SINK_TIME;
+      }
     }
   },
 });

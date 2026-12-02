@@ -23,6 +23,13 @@
             "mesh": "asset:models/cannonball.obj#Cannonball",
             "castShadows": false
           }
+        },
+        {
+          "type": "engine.WaterDisturber",
+          "data": {
+            "radius": 0.15,
+            "depth": 0.15
+          }
         }
       ]
     }

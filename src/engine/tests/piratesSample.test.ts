@@ -23,6 +23,7 @@ import "../../../samples/pirates/scripts/seaMarks";
 import "../../../samples/pirates/scripts/behaviors/Bolt";
 import "../../../samples/pirates/scripts/behaviors/Actors";
 import "../../../samples/pirates/scripts/behaviors/Splash";
+import "../../../samples/pirates/scripts/behaviors/Surf";
 import "../../../samples/pirates/scripts/behaviors/FollowCamera";
 import "../../../samples/pirates/scripts/behaviors/Hud";
 import { Menu } from "../../../samples/pirates/scripts/behaviors/Menu";
@@ -147,6 +148,7 @@ async function otherPage(project: Awaited<ReturnType<typeof readProject>>, addre
   await import("../../../samples/pirates/scripts/behaviors/Bolt");
   await import("../../../samples/pirates/scripts/behaviors/Actors");
   await import("../../../samples/pirates/scripts/behaviors/Splash");
+  await import("../../../samples/pirates/scripts/behaviors/Surf");
   await import("../../../samples/pirates/scripts/behaviors/FollowCamera");
   await import("../../../samples/pirates/scripts/behaviors/Hud");
   await import("../../../samples/pirates/scripts/lobby");

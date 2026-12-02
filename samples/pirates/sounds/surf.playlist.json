@@ -1,0 +1,29 @@
+{
+  "format": "myco.playlist@1",
+  "type": "clip",
+  "output": "SFX",
+  "note": "A wave crashing against rock or a hull side (the water's impact spray, scripts/behaviors/Surf.ts); the cooldown keeps a storm from stacking them.",
+  "playback": {
+    "maxInstances": 6,
+    "whenFull": "stealOldest",
+    "cooldown": 0.15
+  },
+  "volume": -6.02,
+  "pitchRandom": [
+    -2.99,
+    2.99
+  ],
+  "volumeRandom": [
+    -2,
+    0
+  ],
+  "spatial": {
+    "attenuation": "sounds/sea.attenuation.json"
+  },
+  "entries": [
+    {
+      "sample": "audio/wave_crash.wav",
+      "loop": "off"
+    }
+  ]
+}

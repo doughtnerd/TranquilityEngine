@@ -6,7 +6,7 @@ Procedural, replaceable placeholder assets. No npm dependencies (Node's `zlib` o
 node samples/pirates/tools/generate.mjs
 ```
 
-Output goes to `samples/pirates/models/`, `textures/` and `audio/`. Everything is seeded (no clock, no `Math.random`), so a second run is byte-identical. Files no longer generated are removed from those folders, so don't hand-place assets there.
+Output goes to `samples/pirates/models/`, `textures/` and `audio/`. Everything is seeded (no clock, no `Math.random`), so a second run is byte-identical. Files no longer generated are removed from those folders (except `textures/ship_footprint.png`, an editor bake), so don't hand-place assets there.
 
 Files: `lib.mjs` (RNG, PNG and WAV encoders, OBJ mesh builder), `models.mjs`, `textures.mjs`, `audio.mjs`, `generate.mjs`.
 
@@ -40,7 +40,7 @@ Files: `lib.mjs` (RNG, PNG and WAV encoders, OBJ mesh builder), `models.mjs`, `t
 
 ## Audio (WAV, mono 16-bit 22.05 kHz)
 
-`cannon_fire`, `cannonball_splash`, `wood_crunch`, `thunder`, `powerup_pickup`, `flag_capture`, `ui_click`, and two seamless loops: `rain_loop` (4 s), `ocean_loop` (8 s).
+`cannon_fire`, `cannonball_splash`, `wave_crash`, `wood_crunch`, `thunder`, `powerup_pickup`, `flag_capture`, `ui_click`, and two seamless loops: `rain_loop` (4 s), `ocean_loop` (8 s).
 
 ## Checking
 

@@ -101,6 +101,10 @@
             "resolution": 200,
             "waveScale": 1.0
           }
+        },
+        {
+          "type": "pirates.Surf",
+          "data": {}
         }
       ]
     },
