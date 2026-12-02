@@ -30,6 +30,12 @@ export class UIHostStyler {
    */
   private readonly hasDirty = new Set<UIHostElement>();
   /**
+   * ADR 0667: elements whose inline style alone changed while no selector can see it (no `[style]`, no `:has()`): each
+   * restyles alone with the rules it matched last time (WebKit's matched-properties reuse), and its subtree only when
+   * what it passes on changed.
+   */
+  private readonly styleDirty = new Set<UIHostElement>();
+  /**
    * Elements made since styles were last resolved (a late sync, or `layoutNow` reading layout) when the sheets use
    * structural selectors: restyling them for the siblings made after them starts no transitions (they're new). Once
    * styles are resolved they're settled, as an element's are in the DOM once its style has been read.
@@ -51,6 +57,20 @@ export class UIHostStyler {
   }
 
   /**
+   * ADR 0667: only `el`'s inline style changed, and no selector of the sheets reads `style` or uses `:has()`
+   * (`styleOnlyRestyles`): restyle it alone in the next `resolveDirty`, without matching selectors again.
+   */
+  restyleStyleOnly(el: UIHostElement): void {
+    this.styleDirty.add(el);
+  }
+
+  /** ADR 0667: whether an inline style change can be restyled with `restyleStyleOnly` under the current sheets. */
+  styleOnlyRestyles(): boolean {
+    const sheets = lastSheets();
+    return !sheets.styleAttribute && !sheets.has;
+  }
+
+  /**
    * Something sibling selectors can see about `el` changed (its attributes, classes or pseudo-class state): restyle it,
    * and with sibling combinators or structural selectors its parent's subtree (`.a:hover + .b`, `:nth-child(of .on)`).
    */
@@ -68,6 +88,7 @@ export class UIHostStyler {
   forget(el: UIHostElement): void {
     this.dirty.delete(el);
     this.hasDirty.delete(el);
+    this.styleDirty.delete(el);
     this.fresh.delete(el);
   }
 
@@ -75,6 +96,7 @@ export class UIHostStyler {
   clear(): void {
     this.dirty.clear();
     this.hasDirty.clear();
+    this.styleDirty.clear();
     this.fresh.clear();
   }
 
@@ -111,7 +133,7 @@ export class UIHostStyler {
 
   /** Restyle the elements changed since the last restyle (a subtree once, from its top); new elements are settled after. */
   resolveDirty(): void {
-    if (!this.dirty.size && !this.hasDirty.size) {
+    if (!this.dirty.size && !this.hasDirty.size && !this.styleDirty.size) {
       this.fresh.clear();
       return;
     }
@@ -123,23 +145,29 @@ export class UIHostStyler {
       for (let p = el._parent; p && !covered; p = p._parent) covered = set.has(p);
       if (!covered) this.resolve(el);
     }
-    // ADR 0432: `:has()` anchors not restyled with a subtree above: alone, top first (each passes its changes down).
-    if (this.hasDirty.size) {
-      const anchors = [...this.hasDirty].filter((e) => {
+    const alone = (marked: Set<UIHostElement>): UIHostElement[] => {
+      const out = [...marked].filter((e) => {
         if (!e._alive) return false;
         for (let p: UIHostElement | null = e; p; p = p._parent) if (set.has(p)) return false;
         return true;
       });
-      this.hasDirty.clear();
-      anchors.sort((a, b) => depthOf(a) - depthOf(b));
-      for (const el of anchors) this.resolve(el, false);
-    }
+      marked.clear();
+      return out.sort((a, b) => depthOf(a) - depthOf(b));
+    };
+    // ADR 0432: `:has()` anchors not restyled with a subtree above: alone, top first (each passes its changes down).
+    if (this.hasDirty.size) for (const el of alone(this.hasDirty)) this.resolve(el, false);
+    // ADR 0667: inline style changes not restyled with a subtree above: alone, top first, with the rules matched last time.
+    if (this.styleDirty.size) for (const el of alone(this.styleDirty)) this.resolve(el, false, true);
     this.fresh.clear();
     noteHostChange();
   }
 
-  /** Restyle an element and (`deep`, or when what it passes on changed, ADR 0432) its subtree. */
-  resolve(el: UIHostElement, deep = true): void {
+  /**
+   * Restyle an element and (`deep`, or when what it passes on changed, ADR 0432) its subtree. `reuse` (ADR 0667): only
+   * its inline style changed since it was last resolved, so the rules it matched then still match (its subtree, restyled
+   * for what it passes on, matches again).
+   */
+  resolve(el: UIHostElement, deep = true, reuse = false): void {
     if (el._pseudo) {
       // ADR 0432: a generated `::before`/`::after` restyles with its originating element.
       if (el._parent?._alive) this.resolve(el._parent, false);
@@ -150,7 +178,13 @@ export class UIHostStyler {
     const sheets = lastSheets();
     const root = el === this.tree.root;
     const parentResolved = el._parent?._resolved ?? null;
-    const resolved = root ? new Map<string, ResolvedValue>() : P.resolveStyle(el._target, el._markup, type, sheets.sheets, parentResolved, warn);
+    let resolved: Map<string, ResolvedValue>;
+    if (root) resolved = new Map();
+    else {
+      // ADR 0667: the rules it matches, kept for a later restyle of its inline style alone.
+      el._matched = P.matchRules(el._target, sheets.sheets, reuse ? el._matched : null);
+      resolved = P.resolveStyle(el._target, el._markup, type, sheets.sheets, parentResolved, warn, el._matched);
+    }
     if (root) {
       // The canvas takes no style (its fields are its owner's), but `:root` variables start here for its children.
       // ADR 0432: and what it inherits from `:root` rules (text properties, the font size `rem` is relative to).

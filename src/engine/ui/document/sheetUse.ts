@@ -77,6 +77,14 @@ export function usesViewportUnits(sheets: readonly UIStylesheet[]): boolean {
   return sheets.some((s) => s.rules.some((r) => r.declarations.some((d) => hasViewportUnits(d.value))) || (s.keyframes ?? []).some((k) => k.frames.some((f) => f.declarations.some((d) => hasViewportUnits(d.value)))));
 }
 
+/**
+ * ADR 0667: true when an attribute selector of these sheets names `style` (`[style]`, `[style*="left"]`, inside `:is()`,
+ * `:not()`, `:has()` and `:nth-child(of …)` too), so an inline style change can change which rules match.
+ */
+export function usesStyleAttribute(sheets: readonly { rules: readonly StyleRule[] }[]): boolean {
+  return sheets.some((s) => s.rules.some((r) => r.selectors.some((sel) => selectorUses(sel, (p) => !!p.attributes?.some((a) => a.name.toLowerCase() === "style")))));
+}
+
 /** True when any rule of these sheets uses `:lang()` (so elements restyle when the language changes, ADR 0356 §4). */
 export function usesLang(sheets: readonly { rules: readonly StyleRule[] }[]): boolean {
   return sheets.some((s) => s.rules.some((r) => r.selectors.some((sel) => selectorUses(sel, (p) => p.lang.length > 0))));
