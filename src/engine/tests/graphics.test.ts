@@ -8,7 +8,7 @@ import { MemoryStorage, Storage } from "../platform/Storage";
 // Graphics class that switches the active tier.
 
 const DEFAULT_NAMES = ["Low", "Medium", "High", "Ultra"];
-const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1 };
+const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false };
 
 afterEach(() => {
   Graphics._configure(defaultGraphics());
@@ -26,8 +26,8 @@ describe("parseGraphics", () => {
     const raw = {
       defaultTier: "Only",
       tiers: [
-        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0 },
-        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2 },
+        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true },
+        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false },
       ],
     };
     const { graphics, problems } = parseGraphics(raw);
@@ -184,6 +184,29 @@ describe("parseGraphics", () => {
     expect(graphics.tiers.map((t) => t.name)).toEqual(DEFAULT_NAMES);
     expect(graphics.defaultTier).toBe("High");
     expect(problems).toHaveLength(1);
+  });
+});
+
+describe("halfResParticles tier field (ADR 0673)", () => {
+  it("is on for Low and Medium and off for High and Ultra", () => {
+    expect(defaultGraphics().tiers.map((t) => t.halfResParticles)).toEqual([true, true, false, false]);
+  });
+
+  it("fills it in for tiers written before it existed: the same-named default tier's, else High's (off), with no problems", () => {
+    const tiers = ["Low", "Medium", "High", "Ultra", "Custom"].map((name) => ({ name, renderScale: 1 }));
+    const { graphics, problems } = parseGraphics({ defaultTier: "High", tiers });
+    expect(problems).toEqual([]);
+    expect(graphics.tiers.map((t) => t.halfResParticles)).toEqual([true, true, false, false, false]);
+  });
+
+  it("keeps a boolean and reports anything else, using the default", () => {
+    const ok = parseGraphics({ defaultTier: "High", tiers: [{ name: "High", halfResParticles: true }] });
+    expect(ok.problems).toEqual([]);
+    expect(ok.graphics.tiers[0].halfResParticles).toBe(true);
+    const bad = parseGraphics({ defaultTier: "Low", tiers: [{ name: "Low", halfResParticles: "yes" }] });
+    expect(bad.problems).toHaveLength(1);
+    expect(bad.problems[0]).toContain("halfResParticles");
+    expect(bad.graphics.tiers[0].halfResParticles).toBe(true);
   });
 });
 

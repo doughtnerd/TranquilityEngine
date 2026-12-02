@@ -91,9 +91,26 @@ export interface OutputSettings {
    * its size is clamped to it. Absent: off.
    */
   maxScreenSize?: number;
+  /**
+   * Half resolution (ADR 0673): "half" draws a quad or stretched output without a material asset at half the camera's
+   * resolution, composited with a depth-aware upsample, where the quality tier allows (`halfResParticles`). "full"
+   * (the default) is not written.
+   */
+  resolution?: OutputResolution;
 }
 
 export type OutputCutout = "auto" | "off";
+
+/** An output's drawing resolution (ADR 0673). */
+export type OutputResolution = "full" | "half";
+
+/**
+ * Whether a kernel output draws at half resolution when the tier allows it (ADR 0673): set to "half", a quad or
+ * stretched output, and no material asset (2D layered particles never do; the draw factory knows those).
+ */
+export function outputHalfRes(type: OutputType, settings: Pick<OutputSettings, "resolution" | "material">): boolean {
+  return settings.resolution === "half" && !settings.material && (type === "quad" || type === "stretched");
+}
 
 /** The cutout settings' defaults (ADR 0670 §1), not written to files. */
 export const DEFAULT_CUTOUT_VERTICES = 8;

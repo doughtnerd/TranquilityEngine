@@ -42,6 +42,17 @@ describe("a camera's passes", () => {
     expect(planCameraPasses(effects({ ambientOcclusion: ao() }), true).passes).toEqual(["clear", "geometry", "render", "ao", "finish"]);
   });
 
+  it("add the half-res pass after the render pass and before the effects, forcing the geometry pass for its depth (ADR 0673)", () => {
+    const plain = planCameraPasses(null, false, null, true);
+    expect(plain.passes).toEqual(["clear", "geometry", "render", "lowres", "finish"]);
+    expect(plain.geometry).toEqual({ normals: false });
+    const all = effects({ bloom, ambientOcclusion: ao(), depthOfField: dof });
+    expect(planCameraPasses(all, true, null, true).passes).toEqual(["clear", "geometry", "render", "lowres", "ao", "dof", "bloom", "finish"]);
+    // The key says whether the pass is there, so the frame graph rebuilds when half-res outputs appear or go.
+    expect(planCameraPasses(null, false, null, true).key).not.toBe(planCameraPasses(null, false).key);
+    expect(planCameraPasses(null, true, null, true).key).not.toBe(planCameraPasses(null, true).key);
+  });
+
   it("end with one FXAA pass for both SMAA and FXAA tiers, none for MSAA", () => {
     expect(planCameraPasses(effects({ antialias: "smaa" })).passes).toEqual(["clear", "render", "finish", "fxaa"]);
     expect(planCameraPasses(effects({ antialias: "fxaa" })).passes).toEqual(["clear", "render", "finish", "fxaa"]);

@@ -8,6 +8,7 @@
 //   shader draw (`gpuParticles.ts`);
 // - what each draw shades with: its material asset, its texture, or the dot, with the soft fade
 //   (ADR 0126) wherever the output is soft;
+// - whether it draws at half resolution (ADR 0673: quad and stretched outputs without a material asset, not 2D);
 // - where it sits in the draw order: its mesh's place among transparent meshes, 2D content included, is
 //   its `alphaIndex`, which the layered 2D quads module sets (`placeParticles`, `layeredQuads.ts`,
 //   ADR 0186), the only place a particle draw is ordered.
@@ -27,7 +28,7 @@ import { layeredQuadMaterial, lightLayeredQuads, placeInLayer, placeParticles } 
 import type { LitQuadSetup } from "./lights2DMaterial";
 import { MycoSoftParticlePlugin } from "./softParticles";
 import { LiveDraw } from "./liveDraws";
-import { outputCutout } from "../../scene/particleGraph";
+import { outputCutout, outputHalfRes } from "../../scene/particleGraph";
 
 /** One drawing of a kernel output on the Babylon backend, made by `createDraw`. */
 export interface Draw {
@@ -67,6 +68,8 @@ export interface DrawResources {
   meshFor(ref: string): ModelMesh | null | undefined;
   /** The scene's depth, for soft particles. */
   sceneDepth(): SceneDepth;
+  /** Whether outputs set to half resolution draw at half resolution (ADR 0673: the tier allows it, a frame graph draws the scene). */
+  halfResolution(): boolean;
   warnOnce(key: string, message: string): void;
 }
 
@@ -147,7 +150,9 @@ export function createDraw(res: DrawResources, name: string, { system: s, output
     const fit = layer2D ? null : outputCutout(o.type, { ...o.settings, material: "" });
     const path = found && found !== "failed" ? o.settings.texture : "";
     const cutout = fit ? () => res.cutoutFor(path, { ...fit, tiles: o.tiles }) : undefined;
-    d = new KernelDraw(res.scene, name, s.kernel, k, s.run as BabylonRun, texture, softness > 0 ? { softness, depth: res.sceneDepth() } : null, { mesh, cutout, live });
+    // Half resolution (ADR 0673): quad and stretched outputs without a material, not 2D layered particles.
+    const halfRes = !layer2D && outputHalfRes(o.type, o.settings) && res.halfResolution();
+    d = new KernelDraw(res.scene, name, s.kernel, k, s.run as BabylonRun, texture, softness > 0 ? { softness, depth: res.sceneDepth() } : null, { mesh, cutout, live, halfRes });
   }
   if (layer2D) placeInLayer(d.mesh, layer2D.order);
   else placeParticles(d.mesh, o.settings.renderOrder);

@@ -9,7 +9,7 @@
 import { AO_SETTINGS, type PostEffects } from "./postEffects";
 
 /** One kind of pass in a camera's part of the frame. */
-export type PassKind = "clear" | "geometry" | "lights2d" | "render" | "ao" | "dof" | "bloom" | "ca" | "finish" | "fxaa";
+export type PassKind = "clear" | "geometry" | "lights2d" | "render" | "ao" | "dof" | "bloom" | "ca" | "finish" | "fxaa" | "lowres";
 
 export interface CameraPassPlan {
   /**
@@ -51,17 +51,19 @@ export interface Light2DLayout {
 /**
  * The pass plan for a camera's effects on this tier (null: none) when `depth` says something asked for
  * the scene depth (ADR 0109). Babylon's frame graph has no SMAA: FXAA stands in for it, so the two plan
- * the same pass.
+ * the same pass. With `lowRes` (the camera's scene has a half-res particle output, ADR 0673) a `lowres` pass follows
+ * the render pass, and the geometry pass runs for its depth.
  */
-export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null): CameraPassPlan {
+export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
-  const geometry = depth || !!ao || !!effects?.depthOfField;
+  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
   const lit = lights2D && lights2D.batches.length > 0 ? lights2D : null;
   if (lit) passes.push("lights2d");
   passes.push("render");
+  if (lowRes) passes.push("lowres");
   if (ao) passes.push("ao");
   if (effects?.depthOfField) passes.push("dof");
   if (effects?.bloom) passes.push("bloom");

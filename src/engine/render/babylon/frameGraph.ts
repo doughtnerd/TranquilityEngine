@@ -24,6 +24,9 @@
  *
  * Each view culls its own object list (ADR 0542 §3: the levels and visibility chosen for it), by default every mesh.
  *
+ * ADR 0673: particle outputs drawn at half resolution get, per camera, a downsampled depth, a half-size draw and a
+ * depth-aware composite after the render pass, before the effects (`lowResTransparency.ts`).
+ *
  * Each camera's tasks follow its pass plan (`render/passPlan.ts`, ADR 0274). The graph is rebuilt only
  * when its layout changes (cameras, their sizes and pass plan keys, shadow lights, MSAA); every value,
  * the finish pass's uniforms included, is updated in place each frame.
@@ -77,6 +80,8 @@ import type { RenderTarget } from "./renderTextures";
 import { BabylonLuts } from "./lutTextures";
 import type { BabylonLights2D } from "./lights2D";
 import type { ScreenLayersHook } from "./screenLayers";
+import { addLowResTasks, keepHalfResOut, wantsLowResPass, type LowResTasks } from "./lowResTransparency";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 
 /** One camera's part of the frame. */
 export interface CameraView {
@@ -385,6 +390,8 @@ interface ViewTasks {
   depthBehind: SceneDepth | null;
   /** The camera's colour lookup table this frame (ADR 0111). */
   lutPath: string | null;
+  /** ADR 0673: the camera's half-res passes, or null without them. */
+  lowres: LowResTasks | null;
 }
 
 /** A camera's clear task, and the geometry pass's depth buffer (cleared) when it has one. */
@@ -481,6 +488,14 @@ export function sceneDepthBehind(scene: Scene, camera: TargetCamera): SceneDepth
  */
 export function lights2DTextures(scene: Scene, camera: Camera): Lights2DTextures | null {
   return frames.get(scene)?.lights2DTextures(camera) ?? null;
+}
+
+/**
+ * @internal ADR 0673: `camera`'s half-size scene depth this frame, for half-res particle materials to test against,
+ * or null when it has no half-res pass (or the graph is rebuilding). Fetch it each frame while drawing, as `sceneDepth`.
+ */
+export function lowResDepth(scene: Scene, camera: TargetCamera): BaseTexture | null {
+  return frames.get(scene)?.lowResDepth(camera) ?? null;
 }
 
 /** @internal Whether `scene` is drawn by a frame graph (a World's renderer), so `sceneDepth` can serve it; previews and tools draw their own scenes. */
@@ -588,6 +603,12 @@ export class BabylonFrame {
     return t.depthBehind;
   }
 
+  /** @internal ADR 0673: a camera's half-size scene depth this frame (see `lowResDepth`), or null. */
+  lowResDepth(camera: TargetCamera): BaseTexture | null {
+    if (!this.graph || this.building) return null;
+    return this.views.find((v) => v.render.camera === camera)?.lowres?.depth(this.graph, this.scene) ?? null;
+  }
+
   /** @internal ADR 0399: a camera's 2D light textures this frame (see `Lights2DTextures`), or null. */
   lights2DTextures(camera: Camera): Lights2DTextures | null {
     if (!this.graph || this.building) return null;
@@ -625,12 +646,13 @@ export class BabylonFrame {
     const depth = this.depthConsumers.size > 0;
     const layout = lights2D?.layout() ?? null;
     this.lights2D = lights2D;
-    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout));
+    const lowRes = wantsLowResPass(this.scene); // ADR 0673
+    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
     const writeBack = hasWriteBacks(this.scene);
-    const writeBacks = plans.map((p) => writeBack && !!p.geometry && (others || p.aoRatio !== null || p.passes.includes("dof")));
+    const writeBacks = plans.map((p) => writeBack && !!p.geometry && (others || p.aoRatio !== null || p.passes.includes("dof") || p.passes.includes("lowres")));
     // A view's position and "clear"/"over" decide whether its finish pass blends over the views before it.
     const key = JSON.stringify({
       samples,
@@ -900,6 +922,14 @@ export class BabylonFrame {
     graph.addTask(render);
     let source = render.outputTexture;
 
+    // ADR 0673: half-res particles draw after every full-res draw of the camera and composite before its effects.
+    let lowres: LowResTasks | null = null;
+    if (has("lowres") && geometry) {
+      keepHalfResOut(render);
+      lowres = addLowResTasks(graph, this.scene, { index: i, camera: v.camera, size, objects: cull.outputObjectList, sceneDepth: geometry.geometryViewDepthTexture, color: source, shadowGenerators: this.shadowTasks });
+      source = lowres.output;
+    }
+
     let ao: FrameGraphSSAO2RenderingPipelineTask | null = null;
     if (plan.aoRatio !== null && geometry) {
       ao = new FrameGraphSSAO2RenderingPipelineTask(`ao${i}`, graph, plan.aoRatio, 1, Constants.TEXTURETYPE_HALF_FLOAT);
@@ -979,7 +1009,7 @@ export class BabylonFrame {
       if (!v.target) finish.viewport = viewport;
       graph.addTask(finish);
     }
-    return { render, objects, lights2D, geometry, behind, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null };
+    return { render, objects, lights2D, geometry, behind, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres };
   }
 
   /** Values that change without changing the graph's layout. */

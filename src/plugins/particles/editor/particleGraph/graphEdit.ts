@@ -23,6 +23,7 @@ import type {
   GraphPropertyType,
   OutputContext,
   OutputCutout,
+  OutputResolution,
   OutputSettings,
   OutputSort,
   OutputType,
@@ -367,6 +368,15 @@ export const setOutputMaxScreenSize = (graph: ParticleGraph, id: string, fractio
     if (!o) return;
     if (fraction > 0 && Number.isFinite(fraction)) o.settings.maxScreenSize = fraction;
     else delete o.settings.maxScreenSize;
+  });
+
+/** Set the output's drawing resolution (ADR 0673): "full" (the default) is not written. */
+export const setOutputResolution = (graph: ParticleGraph, id: string, resolution: OutputResolution, output = 0): ParticleGraph =>
+  editSystem(graph, id, (s) => {
+    const o = outputContext(s, output);
+    if (!o) return;
+    if (resolution === "half") o.settings.resolution = "half";
+    else delete o.settings.resolution;
   });
 
 /** Set the system's fixed bounds (ADR 0670 §3); null is auto (not written). */

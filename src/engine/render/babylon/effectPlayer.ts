@@ -29,6 +29,8 @@ import type { ParticleRaycast } from "../particles/gpu/kernelSteps";
 import { ProgramRunner, playTimes } from "../particles/programRunner";
 import { randomForSeed } from "../particles/random";
 import { BabylonKernelHost, SceneDepth } from "./gpuParticles";
+import { hasSceneFrame } from "./frameGraph";
+import { outputHalfRes } from "../../scene/particleGraph";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { cloneMaterial } from "./materialClone";
 import { DOT_SIZE, createDotTexture, createDraw, dotPixels, type Draw, type DrawResources, type ParticleLayer2D } from "./particleDraw";
@@ -58,6 +60,11 @@ export interface EffectHost {
   readonly kernelExecutors?: readonly KernelExecutor[];
   /** A world-space ray cast for Collide with colliders (the JavaScript executor). Optional: without it that block does nothing. */
   raycast?: ParticleRaycast;
+  /**
+   * Whether outputs set to half resolution draw at half resolution (ADR 0673: the quality tier's `halfResParticles`).
+   * Optional: without it they draw full. Only scenes a frame graph draws (a World's) have the half-res pass.
+   */
+  halfResParticles?(): boolean;
 }
 
 /** How an effect's systems run (ADR 0094, 0251): each system's kernel and the executor it runs on. */
@@ -180,6 +187,11 @@ export class EffectResources implements DrawResources {
     return (this.kernels ??= new BabylonKernelHost(this.host.scene, this.sceneDepth(), this.host.kernelExecutors, this.host.raycast));
   }
 
+  /** Whether outputs set to half resolution draw at half resolution here (ADR 0673): the host allows it and a frame graph draws the scene. */
+  halfResolution(): boolean {
+    return !!this.host.halfResParticles?.() && hasSceneFrame(this.host.scene);
+  }
+
   /** The soft round dot particles use when they have no texture. */
   dotTexture(): RawTexture {
     return (this.dot ??= createDotTexture(this.host.scene));
@@ -261,8 +273,10 @@ export class EffectResources implements DrawResources {
   /** What a build of `program` depends on (each output's material, mesh and texture), or null while one still loads. */
   buildKey(program: ParticleProgram): string | null {
     const parts: string[] = [];
+    const half = this.halfResolution(); // ADR 0673: a tier switch rebuilds the half-res outputs' draws
     for (const k of program.kernels.systems) {
       for (const o of k.outputs) {
+        if (outputHalfRes(o.type, o.settings)) parts.push(half ? "half" : "full");
         if (o.type === "mesh") {
           const mesh = this.meshFor(o.settings.mesh);
           if (mesh === null) return null; // a model still loading

@@ -52,6 +52,29 @@ pass too (same plan); 2D layered particles (ADR 0415) don't take the setting.
 the frame graph calls per camera; the frame graph learns only "add the low-res tasks for this camera's half-res
 meshes".
 
+### As built (2026-12-02)
+
+- **Setting and tier.** `OutputSettings.resolution` (`"half"` written, `"full"` not), Particle Graph field "Resolution"
+  on quad and stretched outputs without a material; `outputHalfRes` (`scene/particleGraph.ts`) is the eligibility
+  rule. Tier field `halfResParticles` (Low and Medium on, High and Ultra off; a tier written before it takes the
+  same-named default tier's value, else off), a toggle in Project Settings' tier grid. The effect host's
+  `halfResParticles()` (the Particles plugin passes the tier's) is part of the effect's build key, so a tier switch
+  rebuilds the draws. Scenes no frame graph draws (the Particle Graph preview, thumbnails) always draw full.
+- **Rules in KSL.** The downsample's nearest-depth rule and the upsample's weights are `render/lowResDepth.ts`
+  (`mycoNearestDepth`, `mycoUpsampleWeights`), compiled into the passes' shaders and run as JavaScript by the tests.
+- **Keeping half-res meshes out of the full-res pass** is done by the render pass's readiness check (as ADR 0663's
+  geometry pass leaves meshes out), not a layer mask: editor cameras see every layer (`0xffffffff`), so a mask bit
+  would still have drawn them at full resolution in the editor.
+- **The composite writes a new texture** (the camera's colour with the half-res target blended over it in the shader,
+  premultiplied over), which the effects then read, rather than blending onto the camera's colour in place: that
+  texture may be multisampled. Same result, one more half-float target per camera with the pass.
+- **Half-res draws blend** `ONE, ONE_MINUS_SRC_ALPHA` for colour and alpha (Babylon's `ALPHA_PREMULTIPLIED_PORTERDUFF`)
+  for alpha and premultiplied outputs, `ONE, ONE` with alpha kept (`ALPHA_ONEONE`) for additive ones; their fragment
+  shader always writes premultiplied colour.
+- **Planning.** A scene wants the pass while an enabled half-res mesh exists and for 300 frames after the last one
+  goes (`LOW_RES_LINGER_FRAMES`), so effects that come and go don't rebuild the frame graph each time. Opaque meshes
+  written back into the scene depth (ADR 0663) are written back for the pass too.
+
 ## Alternatives considered
 
 - **Renderer-wide reduced translucency (Unreal)** — one setting, but it blurs every transparent draw, including

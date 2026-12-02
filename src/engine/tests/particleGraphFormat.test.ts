@@ -285,6 +285,25 @@ describe("particle graph parsing and writing", () => {
     expect(bad.graph.systems[0].output.settings.cameraFade).toBeUndefined();
   });
 
+  it("reads ADR 0673's output resolution, writing no default and warning about a bad value", () => {
+    const g = defaultParticleGraph();
+    const json = JSON.parse(formatParticleGraph(g));
+    expect("resolution" in json.systems[0].output.settings).toBe(false);
+    json.systems[0].output.settings.resolution = "half";
+    const r = parseParticleGraph(json, "x");
+    expect(r.problems).toEqual([]);
+    expect(r.graph.systems[0].output.settings.resolution).toBe("half");
+    expect(JSON.parse(formatParticleGraph(r.graph)).systems[0].output.settings.resolution).toBe("half");
+    json.systems[0].output.settings.resolution = "full";
+    const full = parseParticleGraph(json, "x");
+    expect(full.problems).toEqual([]);
+    expect("resolution" in full.graph.systems[0].output.settings).toBe(false);
+    json.systems[0].output.settings.resolution = "quarter";
+    const bad = parseParticleGraph(json, "x");
+    expect(bad.problems.map((p) => p.at)).toContain("s1.output.settings.resolution");
+    expect("resolution" in bad.graph.systems[0].output.settings).toBe(false);
+  });
+
   it("warns about bad values with id paths and falls back to defaults", () => {
     const g = defaultParticleGraph();
     const json = JSON.parse(formatParticleGraph(g));

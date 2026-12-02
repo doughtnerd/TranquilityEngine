@@ -31,7 +31,8 @@ import { heightFogShader, useHeightFog } from "./heightFog";
 import type { KernelTextures } from "./kernelMaterial";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { WebGpuRun } from "../particles/gpu/webgpuRun";
-import { hasSceneFrame, requestSceneDepth, sceneDepth } from "./frameGraph";
+import { hasSceneFrame, lowResDepth, requestSceneDepth, sceneDepth } from "./frameGraph";
+import { drawAtHalfResolution, emptyLowResDepth, halfResAlphaMode } from "./lowResTransparency";
 import type { Draw } from "./particleDraw";
 import type { LiveDraw } from "./liveDraws";
 import { FULL_QUAD } from "../particles/cutout";
@@ -701,6 +702,11 @@ export interface KernelDrawOptions {
   cutout?: () => readonly number[] | null | undefined;
   /** Live-only draws and bounds culling (ADR 0670 §2, §3); absent: every slot, never culled. */
   live?: LiveDraw;
+  /**
+   * Draw at half resolution (ADR 0673; the draw factory decides): in each camera's half-res pass, depth-tested by hand
+   * against its half-size depth, blending premultiplied.
+   */
+  halfRes?: boolean;
 }
 
 /** A quad output's geometry: the convex polygon `poly` (`[u0, v0, …]`, a triangle fan), positions `uv − 0.5`. */
@@ -755,6 +761,8 @@ export class KernelDraw implements Draw {
   /** Camera fade near, far and the screen-size cap (ADR 0670 §4, §5), 0 when off. */
   private readonly limits: [number, number, number];
   private readonly limitsVec = new Vector4(0, 0, 0, 1);
+  /** Drawn in each camera's half-res pass (ADR 0673). */
+  readonly halfRes: boolean;
 
   constructor(
     private readonly scene: Scene,
@@ -814,9 +822,11 @@ export class KernelDraw implements Draw {
     const fade = out.settings.cameraFade;
     this.limits = [fade?.[0] ?? 0, fade?.[1] ?? 0, out.settings.maxScreenSize ?? 0];
     const fog = heightFogShader();
-    const shaderOpts = { soft: !!this.soft, sorted: this.sorted, fog: fog.source.text(webgpu ? "wgsl" : "glsl") };
+    this.halfRes = !!opts.halfRes;
+    const depthRead = !!this.soft || this.halfRes;
+    const shaderOpts = { soft: !!this.soft, sorted: this.sorted, fog: fog.source.text(webgpu ? "wgsl" : "glsl"), halfRes: this.halfRes };
     const shaders = webgpu ? wgslDraw(kernel, output, shaderOpts) : glslDraw(kernel, output, shaderOpts);
-    const uniforms = ["viewProjection", "view", "kcam", "kdraw", "kdraw2", "kdraw3", "kdraw4", ...(this.trail ? ["ktrail"] : []), ...fog.uniforms, ...(this.soft ? ["ksoft"] : []), ...(webgpu ? [] : ["ku", "kw", ...(this.sorted ? ["kidxW"] : [])])];
+    const uniforms = ["viewProjection", "view", "kcam", "kdraw", "kdraw2", "kdraw3", "kdraw4", ...(this.trail ? ["ktrail"] : []), ...fog.uniforms, ...(depthRead ? ["ksoft"] : []), ...(webgpu ? [] : ["ku", "kw", ...(this.sorted ? ["kidxW"] : [])])];
     this.material = new ShaderMaterial(
       `${name} material`,
       scene,
@@ -824,7 +834,7 @@ export class KernelDraw implements Draw {
       {
         attributes: ["position", "uv"],
         uniforms,
-        samplers: webgpu ? ["ktex", ...(this.soft ? ["kdepthTex"] : [])] : ["ktex", "ks0", "ks1", "ks2", "ks3", "kl", ...(this.sorted ? ["kidx"] : []), ...(this.trail ? ["khist"] : []), ...(this.soft ? ["kdepthTex"] : [])],
+        samplers: webgpu ? ["ktex", ...(depthRead ? ["kdepthTex"] : [])] : ["ktex", "ks0", "ks1", "ks2", "ks3", "kl", ...(this.sorted ? ["kidx"] : []), ...(this.trail ? ["khist"] : []), ...(depthRead ? ["kdepthTex"] : [])],
         ...(webgpu ? { storageBuffers: ["ks", "ku", "kl", ...(this.sorted ? ["kidx"] : []), ...(this.trail ? ["khist"] : [])], shaderLanguage: ShaderLanguage.WGSL } : {}),
         defines: [],
         needAlphaBlending: true,
@@ -833,7 +843,13 @@ export class KernelDraw implements Draw {
     const m = this.material;
     m.backFaceCulling = false;
     m.disableDepthWrite = out.type !== "mesh";
-    m.alphaMode = out.settings.blending === "additive" ? Constants.ALPHA_ADD : out.settings.blending === "premultiplied" ? Constants.ALPHA_PREMULTIPLIED : Constants.ALPHA_COMBINE;
+    m.alphaMode = this.halfRes
+      ? halfResAlphaMode(out.settings.blending === "additive") // into the premultiplied half-res target (ADR 0673)
+      : out.settings.blending === "additive"
+        ? Constants.ALPHA_ADD
+        : out.settings.blending === "premultiplied"
+          ? Constants.ALPHA_PREMULTIPLIED
+          : Constants.ALPHA_COMBINE;
     m.setTexture("ktex", texture);
     m.setVector4("kdraw", new Vector4(DRAW_MODE[out.type] ?? 0, out.settings.speedScale, out.settings.lengthScale, out.tiles[0]));
     m.setVector4("kdraw2", new Vector4(out.blendTiles ? 1 : 0, this.soft?.softness ?? 0, out.settings.blending === "premultiplied" ? 1 : 0, out.settings.blending === "additive" ? 1 : 0));
@@ -847,7 +863,13 @@ export class KernelDraw implements Draw {
       effect.setVector3("kcam", cam.globalPosition);
       // The camera drawing now: its projection's y scale sizes the screen-size cap.
       effect.setFloat4("kdraw4", this.limits[0], this.limits[1], this.limits[2], cam.getProjectionMatrix().m[5]);
-      if (this.soft) {
+      if (this.halfRes) {
+        // The camera drawing now: its half-size depth (ADR 0673), which the soft fade reads too.
+        const map = this.halfDepth(cam);
+        effect.setTexture("kdepthTex", map);
+        const s = map.getSize();
+        effect.setFloat4("ksoft", s.width, s.height, 0, 0);
+      } else if (this.soft) {
         // The camera drawing now: each camera has its own depth (ADR 0109).
         const map = this.soft.depth.map(cam);
         if (map) {
@@ -862,6 +884,12 @@ export class KernelDraw implements Draw {
     this.mesh.isPickable = false;
     this.mesh.forcedInstanceCount = kernel.capacity;
     this.mesh.doNotSyncBoundingInfo = true;
+    if (this.halfRes) drawAtHalfResolution(this.mesh, true);
+  }
+
+  /** The half-size depth of the camera drawing (ADR 0673), or an empty one (every particle passes) before it exists. */
+  private halfDepth(cam: Camera | null): BaseTexture {
+    return (cam instanceof TargetCamera ? lowResDepth(this.scene, cam) : null) ?? emptyLowResDepth(this.scene);
   }
 
   /** How far a mesh output's model reaches per unit of size (its bounds' padding, ADR 0670 §3). */
@@ -901,7 +929,8 @@ export class KernelDraw implements Draw {
       this.material.setVector4("ktrail", new Vector4(src.lastUniforms[1 * 4 + 3] ?? 0, this.kernel.trail!, 0, out.trail!.widthRow));
     }
     if (cam) this.material.setVector3("kcam", cam.globalPosition ?? Vector3.Zero());
-    if (this.soft) {
+    if (this.halfRes) this.material.setTexture("kdepthTex", this.halfDepth(cam)); // bound per camera while drawing, too
+    else if (this.soft) {
       // Bound per camera while drawing (onBind); set here too so the material has a texture to compile with.
       const map = this.soft.depth.map();
       if (map) this.material.setTexture("kdepthTex", map);
