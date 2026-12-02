@@ -1,6 +1,6 @@
 # 0672. Fog volumes are analytic ellipsoids, applied wherever height fog is
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by 0675 (volumetric fog)
 - **Date:** 2026-12-02
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
