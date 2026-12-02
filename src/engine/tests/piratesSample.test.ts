@@ -28,6 +28,7 @@ import "../../../samples/pirates/scripts/behaviors/Hud";
 import { Menu } from "../../../samples/pirates/scripts/behaviors/Menu";
 import "../../../samples/pirates/scripts/behaviors/MenuBackdrop";
 import "../../../samples/pirates/scripts/lobby";
+import "../../../samples/pirates/scripts/hudService";
 import { Hud } from "../../../samples/pirates/scripts/behaviors/Hud";
 import { STICK_REACH } from "../../../samples/pirates/scripts/controls";
 
@@ -64,6 +65,14 @@ function at(ui: UIView, selector: string): UIHostElement {
   if (!el) throw new Error(`no "${selector}" in ${ui.component}`);
   return el;
 }
+
+/** ADR 0668: the HUD's "Leave the match?" screen (a view of its own, shown while it's in the screen stack). */
+function leaveOf(hud: { node: GameObject }): UIView {
+  return hud.node.children.find((c) => c.name === "Leave")!.getBehavior(UIView)!;
+}
+
+/** The leave screen is up: its view mounted. */
+const leaveShown = (hud: { node: GameObject }) => leaveOf(hud).root !== null;
 
 /** Laid out and drawn: its node active, and neither it nor an element above it `display: none` (the scripts' `.hidden`). */
 function shown(el: UIHostElement): boolean {
@@ -434,28 +443,29 @@ describe("the King of Pirates sample", () => {
 
     // Escape opens the dialog (as the HUD's keyboard check would); the ship holds fire while it's open.
     const hud = client._componentsOfType(Hud)[0];
-    const ui = uiOf(hud);
-    const dialog = at(ui, "#leave");
-    expect(shown(dialog)).toBe(false);
+    expect(leaveShown(hud)).toBe(false);
     hud.leaving = true;
     engine.step(STEP);
-    expect(shown(dialog)).toBe(true);
-    expect(textOf(at(ui, "#leave .title"))).toBe("Leave the match?");
-    expect(textOf(at(ui, "#leave .detail"))).toBe("A bot takes your ship's place.");
-    expect(shown(at(ui, "#leave-go"))).toBe(true);
-    // Keep sailing closes it.
-    await click(client, at(ui, "#leave-stay").as(UIButton));
+    expect(leaveShown(hud)).toBe(true);
+    const dialog = leaveOf(hud);
+    expect(textOf(at(dialog, "#leave .title"))).toBe("Leave the match?");
+    expect(textOf(at(dialog, "#leave .detail"))).toBe("A bot takes your ship's place.");
+    expect(shown(at(dialog, "#leave-go"))).toBe(true);
+    // Keep sailing closes it (it performs the `leave` action).
+    await click(client, at(dialog, "#leave-stay").as(UIButton));
+    engine.step(STEP);
     engine.step(STEP);
     expect(hud.leaving).toBe(false);
-    expect(shown(dialog)).toBe(false);
+    expect(leaveShown(hud)).toBe(false);
     // This captain holds the flag when they leave (as the server's flag rule would hand it over).
     const theFlag = dataIn(server, null, (n) => n.getData(FlagState) as FlagView | null)!;
     theFlag.carrier = myTeam;
     mine.data.flag = 1;
-    // Open it again and leave.
+    // Open it again and leave (the Leave button performs `confirmLeave`).
     hud.leaving = true;
     engine.step(STEP);
-    await click(client, at(ui, "#leave-go").as(UIButton));
+    await click(client, at(leaveOf(hud), "#leave-go").as(UIButton));
+    engine.step(STEP);
     engine.step(STEP);
     expect(Lobby.matchWorld).toBeNull();
     expect(engine.findWorld(client.name)).toBeNull();
@@ -546,14 +556,14 @@ describe("the King of Pirates sample", () => {
       Input.inject.gamepadButton(PAD, 9, 0);
       frames(2);
       expect(hud.leaving).toBe(true);
-      expect(shown(at(ui, "#leave"))).toBe(true);
-      expect(at(ui, "#leave-stay").as(UIButton).focused).toBe(true);
+      expect(leaveShown(hud)).toBe(true);
+      expect(at(leaveOf(hud), "#leave-stay").as(UIButton).focused).toBe(true);
       Input.inject.gamepadButton(PAD, 1, 1);
       frames(2);
       Input.inject.gamepadButton(PAD, 1, 0);
       frames(2);
       expect(hud.leaving).toBe(false);
-      expect(shown(at(ui, "#leave"))).toBe(false);
+      expect(leaveShown(hud)).toBe(false);
     } finally {
       Input.inject.gamepadDisconnected(PAD);
       engine.step(STEP);

@@ -8,6 +8,8 @@ export type { UIMediaEvent, UIMediaEventType, UIMediaSource } from "../../../eng
 export { UIActions, UI_CONTEXT_PRIORITY } from "../../../engine/ui/navigation";
 export type { UITag } from "../../../engine/ui/document/types";
 export { UIView } from "./UIView";
+export { defineUIService, type UIServiceContext, type UIServiceDef, type UIServiceInstance, type UIServiceOptions } from "./uiServices";
+export { UIScreens, type UIScreenEntry, type UIScreenStack } from "./uiScreens";
 /** A UI element a `UIView`'s component rendered (ADR 0423): `view.query("#play")`. */
 export type { UIHostElement as UIViewElement, UIHostEvent as UIViewEvent } from "../../../engine/ui/host/UIHost";
 export { UIPreferences, type UIColorScheme } from "../../../engine/ui/preferences";

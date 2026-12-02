@@ -20,6 +20,26 @@
           "data": {}
         }
       ]
+    },
+    {
+      "id": "leave",
+      "name": "Leave",
+      "parent": "hud",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {}
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/LeaveDialog.svelte",
+            "route": "leave",
+            "sortOrder": 10,
+            "firstSelected": "leave-stay"
+          }
+        }
+      ]
     }
   ]
 }

@@ -9,6 +9,8 @@
  *   Composites, then modifiers, then triggers give each mapping a value and a state; an action
  *   takes the largest value and the furthest state of its mappings. Phase flags and `ActionEvents`
  *   follow, and the frame's values are written to the player and its pawns (`ControlledBy`).
+ * - **Presses from the UI** (ADR 0668, `uiPresses.ts`): an action a view performed for the player counts as pressed this
+ *   frame, at its level, as a bound button would.
  * - **Dependency order.** Triggers that read other actions (`chord`, `combo`, custom triggers'
  *   `reads`) see them as they are this frame: the table orders actions in levels, an action after
  *   every action its mappings read, and each level runs the priority pass above, then settles its
@@ -35,7 +37,8 @@ import { magnitude, newPaired, pairedDevices, readSource } from "./controlReadin
 import { takesLocalInput } from "./deviceEntities";
 import { ControlledBy, InputPlayer, playerNodes } from "./players";
 import { profileOf } from "./profiles";
-import { combineTriggers, type TriggerWorld } from "./triggers";
+import { TriggerState, combineTriggers, type TriggerWorld } from "./triggers";
+import { takeUIPresses } from "./uiPresses";
 
 export { resolveAction } from "./actionNames";
 export { DEFAULT_STICK_DEADZONE, contextProblems, knownContexts, type CompiledContext, type CompiledMapping, type PlayerTable } from "./bindingTable";
@@ -164,6 +167,9 @@ function evaluatePlayer(world: World, player: GameObject, dt: number): void {
     for (const [key, s] of e.actions) if (!accums.has(s)) e.actions.delete(key);
   }
   const levelOf = (s: ActionState) => table.levelOf.get(actionKey(s.set, s.action)) ?? 0;
+  // ADR 0668: actions the UI pressed for this player (`commands.perform`): pressed for this frame, as a bound button would
+  // be. The player's last-used device family stays (a UI press isn't a device).
+  const fromUI = takeUIPresses(world, info.index);
 
   // Controls claimed by each context (by its index in priority order), and chords' claims within it.
   const claimedAt = new Map<number, number>();
@@ -212,6 +218,14 @@ function evaluatePlayer(world: World, player: GameObject, dt: number): void {
     });
     for (const [s, acc] of accums) {
       if (levelOf(s) !== level) continue;
+      if (fromUI?.has(actionKey(s.set, s.action))) {
+        if (acc.mag < 1) {
+          acc.mag = 1;
+          acc.value.fill(0);
+          acc.value[0] = 1;
+        }
+        if (acc.state < TriggerState.triggered) acc.state = TriggerState.triggered;
+      }
       const flags = settleAction(s, acc, table.actionModifiers.get(actionKey(s.set, s.action)), a11y, dt);
       if ((flags & (ActionPhase.pressed | ActionPhase.performed)) !== 0 && acc.family >= 0) info.lastFamily = acc.family;
       const v = s.frame;
