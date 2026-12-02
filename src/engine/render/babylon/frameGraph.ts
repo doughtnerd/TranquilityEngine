@@ -321,6 +321,7 @@ class FrameGraphDepthWriteBackTask extends FrameGraphGeometryRendererTask {
     this.samples = geometry.samples;
     this.depthTexture = geometry.outputDepthTexture;
     this.textureDescriptions = geometry.textureDescriptions.map((d) => ({ ...d }));
+    this.shadowGenerators = geometry.shadowGenerators; // so it doesn't switch the lights' shadows either
     this.objectRenderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (writtenBack(mesh) ? mesh.isReady(!!preWarm || refreshRate === 0) : !!preWarm);
   }
 
@@ -819,6 +820,9 @@ export class BabylonFrame {
       geometry.sizeIsPercentage = false; // the default reads the size as a percentage of the canvas
       geometry.samples = 1;
       if (geometryDepth) geometry.depthTexture = geometryDepth; // depth-tested, like the render pass
+      // The render pass's shadow maps: Babylon switches off every light's shadows for a pass that has no map for it and
+      // back on after, and each switch marks every mesh it lights as needing new shader defines (`setShadowEnabled`).
+      geometry.shadowGenerators = this.shadowTasks;
       geometry.textureDescriptions = [
         // Half float: WebGPU can't filter 32-bit float textures, and the AO and depth-of-field passes sample with filtering.
         { type: Constants.PREPASS_DEPTH_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_R },

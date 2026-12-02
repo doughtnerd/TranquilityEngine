@@ -182,6 +182,11 @@ describe("the geometry pass's depth (ADR 0075)", () => {
       expect(writeBack.depthTexture).toBe(geometry.outputDepthTexture);
       expect(writeBack.textureDescriptions.map((d) => d.type)).toEqual(geometry.textureDescriptions.map((d) => d.type));
       expect(writeBack.camera).toBe(camera);
+      // Every pass that draws the scene has the render pass's shadow maps: Babylon switches a light's shadows off and on
+      // around a pass without its map, which marks every mesh it lights for new shader defines, each frame.
+      const render = named<FrameGraphGeometryRendererTask>(list, "render0")!;
+      expect(geometry.shadowGenerators).toBe(render.shadowGenerators);
+      expect(writeBack.shadowGenerators).toBe(render.shadowGenerators);
       const drawn = (m: Mesh, preWarm = false) => writeBack.objectRenderer.customIsReadyFunction(m, 0, preWarm);
       expect(drawn(sea)).toBe(sea.isReady(true));
       expect(drawn(rock)).toBe(false);
