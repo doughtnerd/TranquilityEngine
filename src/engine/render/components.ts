@@ -393,6 +393,11 @@ export class ParticleSystem extends Component {
   /** Destroy the node once a non-looping effect has finished and its last particle is gone. */
   @field(Boolean) destroyOnFinish = false;
   /**
+   * The effect type (ADR 0671) this instance plays under, overriding the effect's own: how it is culled by distance,
+   * visibility and instance count and scaled at each particle quality. Empty: the effect's type.
+   */
+  @field(AssetRef, { kind: "effecttype", description: "Overrides the effect's effect type (culling and scaling per particle quality). Empty: the effect's." }) effectType = "";
+  /**
    * Random seed. 0 = a new random sequence every play; any other integer = the same particles every
    * play and restart, for replays, tests and lockstep.
    */

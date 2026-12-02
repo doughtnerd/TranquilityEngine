@@ -67,6 +67,8 @@ export interface ParticleProgram {
   /** Property names the program reads (an override change re-evaluates bindings). */
   properties: string[];
   problems: GraphProblem[];
+  /** The effect type it names (ADR 0671, `ParticleGraph.settings.effectType`); "" for the default type. */
+  effectType: string;
 }
 
 /** Spawn fields the spawner reads from a live box each frame, so a binding updates them without a rebuild. */
@@ -175,6 +177,7 @@ export function compileParticleGraph(graph: ParticleGraph): ParticleProgram {
     custom,
     properties: [...properties],
     problems: [...problems, ...kernels.problems],
+    effectType: graph.settings?.effectType ?? "",
   };
 }
 

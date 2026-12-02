@@ -172,6 +172,8 @@
 .pg-blackboard-head > span { flex: 1; }
 .pg-blackboard-head select { text-transform: none; letter-spacing: 0; }
 .pg-hint { margin: 2px 0; color: var(--faint); font-size: 12px; }
+.pg-effect-setting { display: flex; align-items: center; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border); color: var(--muted); font-size: 12px; }
+.pg-effect-setting > select { flex: 1; min-width: 0; }
 .pg-property { display: flex; flex-direction: column; gap: 4px; padding: 4px; background: var(--surface); border: 1px solid var(--border); border-radius: 6px; }
 .pg-property-row { display: flex; align-items: center; gap: 4px; min-width: 0; }
 .pg-property-row > input[type="text"] { flex: 1; }
