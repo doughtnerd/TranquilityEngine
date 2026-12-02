@@ -134,7 +134,7 @@ describe("kernel outputs with material assets, and kernel warm-up (ADR 0126)", (
     expect(mesh.material).toBeInstanceOf(PBRMaterial);
     expect(mesh.material).not.toBe(material);
     expect(mesh.getTotalVertices()).toBe(16); // a pair of vertices for each of the 8 history points
-    expect(mesh.forcedInstanceCount).toBe(64);
+    expect(mesh.forcedInstanceCount).toBe(10); // only the live slots (ADR 0670), not the capacity of 64
     const plugin = placement(mesh);
     expect(bound(plugin, scene)).toContain("kphist"); // the history, as blocks of the state layout
     expect(mesh.material!.pluginManager!.getPlugin("MycoSoftParticles")).toBeTruthy(); // soft, as the shader draw's trails
@@ -174,7 +174,7 @@ describe("kernel outputs with material assets, and kernel warm-up (ADR 0126)", (
     const textures = bound(plugin, scene);
     expect(textures).toContain("kpidx"); // alpha blending sorts by default: the sorted pairs are bound
     expect(textures.filter((t) => /^kps\d$/.test(t))).toHaveLength(4); // the JavaScript executor's four state textures
-    expect(mesh.forcedInstanceCount).toBe(64);
+    expect(mesh.forcedInstanceCount).toBe(10); // only the live slots (ADR 0670), not the capacity of 64
     expect(mesh.getVerticesData("color")).toBeTruthy(); // white vertex colours carry the particle's
     player.dispose();
     expect(scene.materials.includes(ext)).toBe(false);

@@ -303,7 +303,8 @@ describe("particles on the Babylon backend (ADR 0075 stage 5)", () => {
     frames(p, c, 10);
     const [mesh, trail] = drawn();
     expect(mesh.getTotalVertices()).toBe(24); // the cube model's vertices
-    expect(mesh.forcedInstanceCount).toBe(1000);
+    expect(mesh.forcedInstanceCount).toBeGreaterThan(0);
+    expect(mesh.forcedInstanceCount).toBeLessThan(1000); // only the live slots (ADR 0670)
     expect((mesh.material as ShaderMaterial).disableDepthWrite).toBe(false); // meshes write depth
     expect(trail.getTotalVertices()).toBe(10);
     expect(trail.getTotalIndices()).toBe(4 * 6); // a quad per segment

@@ -30,7 +30,8 @@ import { randomForSeed } from "../particles/random";
 import { BabylonKernelHost, SceneDepth } from "./gpuParticles";
 import type { BabylonMaterialLibrary } from "./materialLibrary";
 import { cloneMaterial } from "./materialClone";
-import { createDotTexture, createDraw, type Draw, type DrawResources, type ParticleLayer2D } from "./particleDraw";
+import { DOT_SIZE, createDotTexture, createDraw, dotPixels, type Draw, type DrawResources, type ParticleLayer2D } from "./particleDraw";
+import { cutoutPolygon } from "../particles/cutout";
 import { placeInLayer } from "./layeredQuads";
 import { onceWarner, type WarnOnce } from "../../core/onceWarnings";
 
@@ -83,6 +84,9 @@ export class EffectResources implements DrawResources {
   /** Says each warning once, to the constructor's `warn`. */
   readonly warnOnce: WarnOnce;
   private readonly textures = new Map<string, { tex: BaseTexture | null; failed: boolean }>();
+  /** Cutout polygons by texture, vertex count, threshold and tiling, and each texture's pixels read back (ADR 0670 §1). */
+  private readonly cutouts = new Map<string, { poly: readonly number[] | null | undefined }>();
+  private readonly pixels = new Map<string, Promise<TexturePixels | null>>();
   private readonly plans = new WeakMap<ParticleProgram, KernelPlan>();
   /** Model meshes' ids in build keys. */
   private readonly meshIds = new WeakMap<ModelMesh, number>();
@@ -180,6 +184,36 @@ export class EffectResources implements DrawResources {
     return (this.dot ??= createDotTexture(this.host.scene));
   }
 
+  /**
+   * The cutout polygon of `path` (`""`: the dot) for `fit` (ADR 0670 §1): undefined while the texture loads or its
+   * pixels are read back (once per texture), null for the full quad (it saves too little, or can't be read). The
+   * dot's is fitted to its known pixels at once.
+   */
+  cutoutFor(path: string, fit: { vertices: 4 | 8; threshold: number; tiles: readonly [number, number] }): readonly number[] | null | undefined {
+    const found = path ? this.textureFor(path) : "failed";
+    if (found === null) return undefined;
+    const tex = found === "failed" ? null : found;
+    const id = tex ? `${path}#${tex.uniqueId}` : "dot";
+    const key = `${id}|${fit.vertices}|${fit.threshold}|${fit.tiles[0]}x${fit.tiles[1]}`;
+    let entry = this.cutouts.get(key);
+    if (!entry) {
+      const made: { poly: readonly number[] | null | undefined } = { poly: undefined };
+      entry = made;
+      this.cutouts.set(key, made);
+      const opts = { vertices: fit.vertices, threshold: fit.threshold, tiles: fit.tiles };
+      if (!tex) made.poly = cutoutPolygon(dotPixels(), DOT_SIZE, DOT_SIZE, opts);
+      else {
+        let pixels = this.pixels.get(id);
+        if (!pixels) this.pixels.set(id, (pixels = readAlpha(tex)));
+        pixels.then(
+          (px) => (made.poly = px ? cutoutPolygon(px.rgba, px.width, px.height, opts) : null),
+          () => (made.poly = null),
+        );
+      }
+    }
+    return entry.poly;
+  }
+
   /** A particle texture: null while it loads (the load starts), "failed" if it didn't. Re-asks the host, so a reimported texture is picked up. */
   textureFor(path: string): BaseTexture | null | "failed" {
     let entry = this.textures.get(path);
@@ -273,6 +307,31 @@ export class EffectResources implements DrawResources {
     this.depth?.dispose();
     this.depth = null;
   }
+}
+
+/** A texture's pixels as 8-bit RGBA (row 0 first). */
+interface TexturePixels {
+  rgba: Uint8Array;
+  width: number;
+  height: number;
+}
+
+/**
+ * A texture's pixels read back from the GPU (`BaseTexture.readPixels`, asynchronous), as 8-bit RGBA; null when they
+ * can't be (a compressed or half-float format, or a backend that can't read textures back).
+ */
+async function readAlpha(tex: BaseTexture): Promise<TexturePixels | null> {
+  const { width, height } = tex.getSize();
+  if (!(width > 0 && height > 0)) return null;
+  const data = await (tex.readPixels() ?? Promise.resolve(null));
+  if (!data || data.byteLength === 0) return null;
+  if (data instanceof Uint8Array || data instanceof Uint8ClampedArray) return data.length >= width * height * 4 ? { rgba: data instanceof Uint8Array ? data : new Uint8Array(data.buffer, data.byteOffset, data.length), width, height } : null;
+  if (data instanceof Float32Array && data.length >= width * height * 4) {
+    const rgba = new Uint8Array(width * height * 4);
+    for (let i = 0; i < rgba.length; i++) rgba[i] = Math.max(0, Math.min(255, Math.round(data[i] * 255)));
+    return { rgba, width, height };
+  }
+  return null;
 }
 
 /** How an effect plays: emitting, paused, or stopped (finished emitting, or told to stop). */
@@ -469,7 +528,7 @@ export class EffectPlayer {
     const cam = this.options.camera?.() ?? null;
     const prev = scene.activeCamera;
     if (cam) scene.activeCamera = cam;
-    for (const d of this._draws) d.update();
+    for (const d of this._draws) d.update(true); // every slot, though nothing lives: drawn once for its pipelines
     if (cam) scene.activeCamera = prev;
     return true;
   }

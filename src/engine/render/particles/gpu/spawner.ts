@@ -188,6 +188,11 @@ export class KernelSpawner {
     return Math.min(n, this.capacity);
   }
 
+  /** The longest lifetime Set Lifetime can give (seconds), as the alive estimate takes it. */
+  get longestLife(): number {
+    return Math.max(0.001, maxOf(this.settings.lifetime));
+  }
+
   /** Can still emit (not done, or particles may be alive). */
   get emitting(): boolean {
     return !this.done;

@@ -7,7 +7,7 @@
  * Particle state is 16 floats in four vec4 slots (`A0`–`A3`, see `ATTR`); uniforms are vec4s, a fixed
  * header (`U`) and then one vec4 per binding; curves and gradients are rows of a look-up table.
  */
-import type { GraphProblem, OutputSettings, OutputType } from "./particleGraph";
+import type { GraphProblem, OutputSettings, OutputType, SystemBounds } from "./particleGraph";
 import type { EvalContext, NodeValue } from "./particleNodes";
 import { srgbToLinear } from "../core/colorSpace";
 import { evalCurve } from "../core/curve";
@@ -246,6 +246,8 @@ export interface KernelSystem {
   needs: string[];
   /** What only the JavaScript executor runs (collider collision, ADR 0251): GPU executors skip it. */
   jsOnly: string[];
+  /** Fixed bounds in the system's space (ADR 0670 §3: `SystemSettings.bounds`); absent: auto. */
+  bounds?: SystemBounds;
 }
 
 export interface KernelProgram {

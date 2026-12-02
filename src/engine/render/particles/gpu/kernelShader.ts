@@ -231,6 +231,7 @@ uniform vec4 ku[${kernel.uniformVec4}];
 uniform float kw;
 uniform vec4 kdraw;
 uniform vec4 kdraw3;
+uniform vec4 kdraw4;
 uniform highp sampler2D ks0;
 uniform highp sampler2D ks1;
 uniform highp sampler2D ks2;
@@ -258,9 +259,12 @@ void main() {
   a3 = texelFetch(ks3, c, 0);
   k_idx = float(i);
   k_outputStage();
+  vec3 centre = k_orientCentre();
+  float keep = k_drawLimit(centre, kcam, kdraw4, (viewProjection * vec4(centre, 1.0)).w);
   vec3 right = vec3(view[0][0], view[1][0], view[2][0]);
   vec3 up = vec3(view[0][1], view[1][1], view[2][1]);
   vec4 placed = k_orient(position, right, up, kcam, kdraw);
+  placed.w *= keep;
   vColor = k_oColor;
   vec4 uvs = k_tileUV(uv, kdraw, kdraw3.x);
   vUV = uvs.xy;
@@ -359,6 +363,22 @@ FN(KV3, k_orientCentre) {
   if (ku[${U.flags}].z < 0.5) { p = k_xform(p); }
   return p;
 }
+FN(KF, k_drawLimit, KV3 centre, KV3 cam, KV4 lim, KF clipW) {
+  // ADR 0670 (camera fade, screen-size cap), after the output stage and before placing: lim holds the fade's near
+  // and far (far 0: off), the cap as a fraction of the viewport's height (0: off) and the projection's y scale;
+  // clipW is the centre's clip w (its view depth in perspective, 1 in orthographic). 0 when faded out (drawn as dead).
+  VAR(KF, keep) = 1.0;
+  if (lim.y > 0.0) {
+    VAR(KF, f) = clamp((length(centre - cam) - lim.x) / max(lim.y - lim.x, 0.0001), 0.0, 1.0);
+    f = f * f * (3.0 - 2.0 * f);
+    k_oColor = KV4(k_oColor.xyz, k_oColor.w * f);
+    if (f <= 0.0) { keep = 0.0; }
+  }
+  if (lim.z > 0.0 && lim.w > 0.0 && clipW > 0.0) {
+    k_oSize = min(k_oSize, lim.z * 2.0 * clipW / lim.w);
+  }
+  return keep;
+}
 FN(KV4, k_tileUV, KV2 uv, KV4 draw, KF rows0) {
   VAR(KF, cols) = max(1.0, draw.w);
   VAR(KF, rows) = max(1.0, rows0);
@@ -389,6 +409,7 @@ uniform view : mat4x4<f32>;
 uniform kcam : vec3<f32>;
 uniform kdraw : vec4<f32>;
 uniform kdraw3 : vec4<f32>;
+uniform kdraw4 : vec4<f32>;
 var<storage, read> ku : array<vec4<f32>>;
 var<storage, read> ks : array<vec4<f32>>;
 var<storage, read> kl : array<vec4<f32>>;
@@ -413,10 +434,13 @@ fn main(input : VertexInputs) -> FragmentInputs {
   a3 = ks[b + 3u];
   k_idx = f32(i);
   k_outputStage();
+  let centre = k_orientCentre();
+  let keep = k_drawLimit(centre, uniforms.kcam, uniforms.kdraw4, (uniforms.viewProjection * vec4f(centre, 1.0)).w);
   let vw = uniforms.view;
   let right = vec3f(vw[0][0], vw[1][0], vw[2][0]);
   let up = vec3f(vw[0][1], vw[1][1], vw[2][1]);
-  let placed = k_orient(vertexInputs.position, right, up, uniforms.kcam, uniforms.kdraw);
+  var placed = k_orient(vertexInputs.position, right, up, uniforms.kcam, uniforms.kdraw);
+  placed.w = placed.w * keep;
   vertexOutputs.vColor = k_oColor;
   let uvs = k_tileUV(vertexInputs.uv, uniforms.kdraw, uniforms.kdraw3.x);
   vertexOutputs.vUV = uvs.xy;
@@ -522,6 +546,7 @@ uniform vec4 ku[${kernel.uniformVec4}];
 uniform float kw;
 uniform vec4 kdraw;
 uniform vec4 kdraw3;
+uniform vec4 kdraw4;
 uniform vec4 ktrail;
 uniform highp sampler2D ks0;
 uniform highp sampler2D ks1;
@@ -559,8 +584,11 @@ void main() {
   a3 = texelFetch(ks3, c, 0);
   k_idx = float(i);
   k_outputStage();
+  vec3 centre = k_orientCentre();
+  float keep = k_drawLimit(centre, kcam, kdraw4, (viewProjection * vec4(centre, 1.0)).w);
   vec3 right = vec3(view[0][0], view[1][0], view[2][0]);
   vec4 placed = k_trail(position.y, position.x, ${fl(points)}, int(ktrail.w), kcam, right);
+  placed.w *= keep;
   vColor = k_oColor;
   vec4 uvs = k_tileUV(vec2(1.0 - k_trailU, uv.y), kdraw, kdraw3.x);
   vUV = uvs.xy;
@@ -585,6 +613,7 @@ uniform view : mat4x4<f32>;
 uniform kcam : vec3<f32>;
 uniform kdraw : vec4<f32>;
 uniform kdraw3 : vec4<f32>;
+uniform kdraw4 : vec4<f32>;
 uniform ktrail : vec4<f32>;
 var<storage, read> ku : array<vec4<f32>>;
 var<storage, read> ks : array<vec4<f32>>;
@@ -620,9 +649,12 @@ fn main(input : VertexInputs) -> FragmentInputs {
   a3 = ks[b + 3u];
   k_idx = f32(i);
   k_outputStage();
+  let centre = k_orientCentre();
+  let keep = k_drawLimit(centre, uniforms.kcam, uniforms.kdraw4, (uniforms.viewProjection * vec4f(centre, 1.0)).w);
   let vw = uniforms.view;
   let right = vec3f(vw[0][0], vw[1][0], vw[2][0]);
-  let placed = k_trail(vertexInputs.position.y, vertexInputs.position.x, ${fl(points)}, i32(uniforms.ktrail.w), uniforms.kcam, right);
+  var placed = k_trail(vertexInputs.position.y, vertexInputs.position.x, ${fl(points)}, i32(uniforms.ktrail.w), uniforms.kcam, right);
+  placed.w = placed.w * keep;
   vertexOutputs.vColor = k_oColor;
   let uvs = k_tileUV(vec2f(1.0 - k_trailU, vertexInputs.uv.y), uniforms.kdraw, uniforms.kdraw3.x);
   vertexOutputs.vUV = uvs.xy;

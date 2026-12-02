@@ -1,7 +1,8 @@
 // ADR 0251, 0370 (T15): the particle kernels' generated WGSL and GLSL, pinned in full. The snapshots under
 // `__snapshots__/particleKernelShaderText/` were written from the commit before the GPU kernel executor
 // (`render/gpuKernels/`) took over the runners; the move must leave every byte as it was. Since then they changed
-// on purpose once: ADR 0537 sets `k_speedMod = 1.0;` in `k_run`'s spawn path.
+// on purpose twice: ADR 0537 sets `k_speedMod = 1.0;` in `k_run`'s spawn path, and ADR 0670 adds the draws' camera
+// fade and screen-size cap (`kdraw4`, `k_drawLimit`).
 import { describe, expect, it } from "vitest";
 import { compileParticleKernels } from "../scene/particleKernel";
 import { type KernelSystem } from "../scene/particleKernelProgram";

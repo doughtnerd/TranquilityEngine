@@ -71,6 +71,47 @@ export interface OutputSettings {
    * sorts alpha-blended outputs and leaves additive and premultiplied ones unsorted.
    */
   sort?: OutputSort;
+  /**
+   * Cutout quads (ADR 0670 §1): a textured quad output draws each particle as a convex polygon fitted to its
+   * texture's opaque area. "auto" (the default, not written) fits one; "off" draws the full quad. Meshes, trails,
+   * material-asset outputs and 2D layered particles always draw full quads.
+   */
+  cutout?: OutputCutout;
+  /** The cutout polygon's most vertices, 4 or 8 (default 8, not written). */
+  cutoutVertices?: 4 | 8;
+  /** The alpha (0–1) a texel must exceed to be inside the cutout (default 0.02, not written). */
+  cutoutThreshold?: number;
+  /**
+   * Camera fade (ADR 0670 §4): `[near, far]` metres from the camera; a particle's alpha is multiplied by
+   * smoothstep(near, far, distance), and one faded to 0 shades nothing. Absent: off.
+   */
+  cameraFade?: [number, number];
+  /**
+   * Screen-size cap (ADR 0670 §5): the most of the viewport's height one particle may cover (a fraction, e.g. 0.5);
+   * its size is clamped to it. Absent: off.
+   */
+  maxScreenSize?: number;
+}
+
+export type OutputCutout = "auto" | "off";
+
+/** The cutout settings' defaults (ADR 0670 §1), not written to files. */
+export const DEFAULT_CUTOUT_VERTICES = 8;
+export const DEFAULT_CUTOUT_THRESHOLD = 0.02;
+
+/**
+ * The cutout a kernel output's draw fits (ADR 0670 §1), or null for the full quad: textured or dotted quads and the
+ * other billboard types, never meshes, trails or material-asset outputs.
+ */
+export function outputCutout(type: OutputType, settings: Pick<OutputSettings, "cutout" | "cutoutVertices" | "cutoutThreshold" | "material">): { vertices: 4 | 8; threshold: number } | null {
+  if ((settings.cutout ?? "auto") === "off" || settings.material || type === "mesh" || type === "trail") return null;
+  return { vertices: settings.cutoutVertices ?? DEFAULT_CUTOUT_VERTICES, threshold: settings.cutoutThreshold ?? DEFAULT_CUTOUT_THRESHOLD };
+}
+
+/** A system's fixed bounds (ADR 0670 §3): a box in the system's space (local or world), its centre and full size. */
+export interface SystemBounds {
+  center: Vec3;
+  size: Vec3;
 }
 
 export type OutputSort = "auto" | "on" | "off";
@@ -113,6 +154,11 @@ export interface SystemSettings {
    * ParticleSystem component's `seed`. The compiler carries it as `ParticleProgram.seeds`.
    */
   seed?: number | null;
+  /**
+   * Bounds for camera culling (ADR 0670 §3). Absent (the default, "auto"): on the JavaScript executor the live
+   * particles' box, padded by their size; on a GPU executor not culled. A fixed box culls the system wherever it runs.
+   */
+  bounds?: SystemBounds;
 }
 
 export type SimulationChoice = "auto" | "cpu" | "gpu";

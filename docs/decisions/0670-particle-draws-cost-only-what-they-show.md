@@ -86,6 +86,38 @@ size is clamped so its projected height is at most that fraction. Limits the wor
 look) and live-only draws (an internal change). The fog cloud and other built-in and sample effects set camera fade
 and screen caps where they help.
 
+### As built (2026-12-02)
+
+Built as decided, with these refinements:
+
+- **Cutout fit** (`engine/render/particles/cutout.ts`): each opaque texel's square is grown by half a texel before the
+  hull (bilinear filtering reaches that far), and the polygon is kept inside the quad (a flipbook tile never samples
+  its neighbour). When no edge can be removed without leaving the quad, the hull's bounding rectangle stands in. Pixels
+  are read once per texture (keyed by path and the texture's id, so a reimport refits), polygons cached per texture,
+  vertex count, threshold and tiling (`EffectResources.cutoutFor`); a texture that can't be read back (compressed or
+  half-float formats, NullEngine) draws the full quad. The dot's octagon is fitted to its known pixels (`dotPixels`)
+  at once. `outputCutout` (`particleGraph.ts`) says which outputs get one.
+- **Live-only draws** (`render/babylon/liveDraws.ts`, `instancesToDraw` in `kernelEffect.ts`) apply to every kernel
+  draw, the material-asset and lit 2D draws included, not only `KernelDraw`; a hidden draw skips its per-frame binds.
+  The GPU rule: with an alive count (WebGPU's dead list) a system is hidden once the count reads 0 and nothing spawned
+  for the 3 steps the count may lag, held for 4 steps; without one (WebGL2) once nothing spawned for longer than Set
+  Lifetime's largest value, unless the lifetime is open (`SpawnSettings.lifetimeOpen`: Set Lifetime wired, or a Set
+  Attribute block writes the lifetime), which is never hidden; an event child once its parent is idle (and, without a
+  count, for longer than the child's lifetime). `Draw.update(warm)` draws every slot, shown and unculled, for the
+  warm-up (ADR 0080), which draws with nothing alive.
+- **Bounds**: `KernelRun.liveBounds(output)` (JavaScript executor) gives the live positions' box and fastest speed,
+  measured while stepping, and the output's largest drawn size (its output stage run for the live slots, so size over
+  life counts). The padding is per output type (`particleBounds.ts`: √½ × size for billboards and cutouts, the streak's
+  length for stretched, the model's reach for meshes). Trails stay unculled in auto (their history trails behind the
+  live box). The GPU warning is said once per system, in development builds, for systems over 1024 particles.
+- **Camera fade and screen-size cap** are in the instanced shader draws (`k_drawLimit` in `kernelShader.ts`, quads,
+  billboards, meshes and trails; uniform `kdraw4` = fade near, far, cap, the drawing camera's projection y scale, set
+  per camera on bind). The distance is to the camera's position; the cap uses the centre's clip w, so it holds in
+  orthographic views too. Material-asset outputs don't have them yet (their PBR vertex code gets no alpha unless the
+  material uses vertex colour): an open question below.
+- Editor fields: Initialize's Bounds (Auto/Fixed, centre and size); Output's Cutout (Auto/Off, vertices, threshold,
+  not for meshes, trails or material outputs), Camera fade (on/off, near, far) and Max screen size.
+
 ## Alternatives considered
 
 - **Octagon with a crop factor (VFX Graph)** — one number per output, texture-agnostic, tuned by hand. Fitted
@@ -120,6 +152,10 @@ without fixed bounds.
 - Per-frame cutout polygons for flipbooks.
 - Indirect draws (alive count from the GPU) on WebGPU once Babylon supports them.
 - Drawing a system's bounds box in the scene view and the Particle Graph preview.
+- Camera fade and the screen-size cap on material-asset outputs.
+- Camera fade and screen caps on the other built-in and sample effects. The Pirates fog cloud's two outputs have
+  `cameraFade: [2, 8]` and `maxScreenSize: 0.5` (its look with the camera inside a cloud is to be checked in a
+  browser); the water bursts are small and short-lived and draw nothing once finished (§2), so they have none.
 
 ## References
 

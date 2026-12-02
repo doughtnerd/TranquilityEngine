@@ -41,6 +41,11 @@ export class JsKernel {
   readonly history: Float32Array | null;
   /** Particles alive after the last step (counted while stepping). */
   private aliveAfter = 0;
+  /** One past the highest live slot after the last step (ADR 0670 §2), measured while stepping. */
+  private high = 0;
+  /** The live particles' box after the last step (ADR 0670 §3, the system's space: min x y z, max x y z) and fastest speed. */
+  private readonly box = new Float64Array(6);
+  private fastest = 0;
 
   constructor(
     readonly kernel: KernelSystem,
@@ -65,6 +70,7 @@ export class JsKernel {
   clear(): void {
     this.state.fill(0);
     this.aliveAfter = 0;
+    this.high = 0;
     const free = this.free;
     if (!free) return;
     // Popped from the top, so slots fill from 0 up.
@@ -83,6 +89,50 @@ export class JsKernel {
     return this.aliveAfter;
   }
 
+  /** One past the highest live slot after the last step: the instances a draw needs (ADR 0670 §2). */
+  get drawCount(): number {
+    return this.high;
+  }
+
+  /**
+   * The live particles after the last step (ADR 0670 §3): their positions' box in the system's space and their
+   * fastest speed; null when none lives.
+   */
+  liveBox(): { min: [number, number, number]; max: [number, number, number]; speed: number } | null {
+    if (!this.aliveAfter) return null;
+    const b = this.box;
+    return { min: [b[0], b[1], b[2]], max: [b[3], b[4], b[5]], speed: this.fastest };
+  }
+
+  /** The drawn size of output `k`'s largest live particle (what the draw shader computes), 0 when none lives. */
+  largestSize(k: number): number {
+    let size = 0;
+    const out: OutputValues = { color: [0, 0, 0, 0], size: 0, tile: 0 };
+    for (let i = 0; i < this.high; i++) if (this.alive(i)) size = Math.max(size, this.output(i, k, out).size);
+    return size;
+  }
+
+  /** Measuring restarts with a step. */
+  private resetMeasure(): void {
+    this.high = 0;
+    this.fastest = 0;
+    this.box.set([Infinity, Infinity, Infinity, -Infinity, -Infinity, -Infinity]);
+  }
+
+  /** Slot `idx` (state offset `o`) lives after this step: into the draw count, box and speed. */
+  private measure(idx: number, o: number): void {
+    const s = this.state;
+    const b = this.box;
+    if (idx >= this.high) this.high = idx + 1;
+    for (let a = 0; a < 3; a++) {
+      const p = s[o + a];
+      if (p < b[a]) b[a] = p;
+      if (p > b[a + 3]) b[a + 3] = p;
+    }
+    const v2 = s[o + 4] * s[o + 4] + s[o + 5] * s[o + 5] + s[o + 6] * s[o + 6];
+    if (v2 > this.fastest * this.fastest) this.fastest = Math.sqrt(v2);
+  }
+
   /** Advance one frame with the uniforms already written. `parent`: the event parent's executor, stepped this frame. */
   step(parent: JsKernel | null = null): void {
     const { state: s, uniforms: u, f } = this;
@@ -93,6 +143,7 @@ export class JsKernel {
     const seed = u[U.misc * 4 + 1];
     const dt = u[U.time * 4 + 1];
     const ev = this.kernel.event && parent ? this.eventMask(parent) : null;
+    this.resetMeasure();
     if (this.free) {
       this.stepDeadList(count, frame, seed, dt);
       this.writeHistory(frame);
@@ -113,7 +164,10 @@ export class JsKernel {
         f.loc.t[0] = 0;
         f.loc.speedMod[0] = 1; // a newborn's speed is its velocity's length
         for (const run of this.init) run();
-        if (s[o + 7] > 0) alive++;
+        if (s[o + 7] > 0) {
+          alive++;
+          this.measure(idx, o);
+        }
         continue;
       }
       const life = s[o + 7];
@@ -129,7 +183,10 @@ export class JsKernel {
         for (const run of this.update) run();
         if (f.dies) s[o + 7] = -s[o + 7];
       }
-      if (s[o + 7] > 0) alive++;
+      if (s[o + 7] > 0) {
+        alive++;
+        this.measure(idx, o);
+      }
     }
     this.aliveAfter = alive;
     this.writeHistory(frame);
@@ -177,7 +234,10 @@ export class JsKernel {
         for (const run of this.update) run();
         if (f.dies) s[o + 7] = -s[o + 7];
       }
-      if (s[o + 7] > 0) alive++;
+      if (s[o + 7] > 0) {
+        alive++;
+        this.measure(idx, o);
+      }
     }
     // A full system drops the rest of the frame's spawns (no oldest particle is replaced).
     for (let t = 0; t < count && this.freeCount > 0; t++) {
@@ -193,8 +253,10 @@ export class JsKernel {
       f.loc.t[0] = 0;
       f.loc.speedMod[0] = 1;
       for (const run of this.init) run();
-      if (s[o + 7] > 0) alive++;
-      else s[o + 7] = -1e-20; // born without a lifetime: freed by the next step, as on the GPU
+      if (s[o + 7] > 0) {
+        alive++;
+        this.measure(idx, o);
+      } else s[o + 7] = -1e-20; // born without a lifetime: freed by the next step, as on the GPU
     }
     this.aliveAfter = alive;
   }
