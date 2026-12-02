@@ -33,12 +33,14 @@
  * propagation, renderer hooks), `hostRegistry` (live trees, elements by component, change listeners, layout reads),
  * `hostElement` (the element), `hostTree` (the tree's operations and late sync), `hostStyler` (restyling and generated
  * content), `hostReferences` (id references), `hostMarkup` (attributes as content and markup), `hostPseudoElements`,
- * `hostComputedStyle`, `hostValues` and `hostWarnings`.
+ * `hostComputedStyle`, `hostValues`, `hostWarnings` and `hostUpdateRate` (ADR 0667: a tree's frame work capped to a rate,
+ * `capUIHostUpdates`; input to one of its elements updates it at once).
  */
 import { defineBuiltinSystem } from "../../core/systems";
 import { addUIEventFrontEnd, dispatchUIEvents } from "../events";
 import { dispatchHostRecord, eventElementOf, hasFrameHooks, runFrameHooks } from "./hostEvents";
 import { treesOf, uiHostElementOf } from "./hostRegistry";
+import { beginUIHostUpdate, requestUIHostUpdate, uiHostUpdating } from "./hostUpdateRate";
 
 export { loadUIHostSupport, matchesUISelector } from "./hostCascade";
 export { setUIHostStyles } from "./hostStyles";
@@ -46,11 +48,13 @@ export { UIHostEvent, onUIHostBubbleOut, onUIHostEdit, onUIHostFrame, type UIHos
 export { UIHostElement, type UIHostSource } from "./hostElement";
 export { uiHostElementOf, onUIHostChanged, uiHostViewport, uiHostCanvas, uiHostFocused } from "./hostRegistry";
 export { UIHostTree } from "./hostTree";
+export { capUIHostUpdates } from "./hostUpdateRate";
 
 // ADR 0426: the frame's event records on hosted elements go to their tree.
 addUIEventFrontEnd((r) => {
   const own = r.target ? uiHostElementOf(r.target) : null;
   if (!own) return false;
+  requestUIHostUpdate(own.tree); // ADR 0667: input updates a capped tree at once
   // A label the renderer made for a text node isn't an element of the component: its events are its parent's (as a text node's are).
   if (own.synthetic && (r.type === "pointerenter" || r.type === "pointerleave")) return true; // its parent has its own
   const el = eventElementOf(own)!;
@@ -77,6 +81,7 @@ defineBuiltinSystem({
   },
 });
 // After behaviors' lateUpdate and before the UI sync: renderers flush the updates their handlers queued (Svelte's microtasks).
-defineBuiltinSystem({ name: "engine.UIHostFlush", phase: "lateUpdate", after: ["engine.LateUpdateScripts"], run: (w) => treesOf(w).forEach((t) => t._flush()) });
+// ADR 0667: a tree capped to an update rate does this and its late sync only on its update frames.
+defineBuiltinSystem({ name: "engine.UIHostFlush", phase: "lateUpdate", after: ["engine.LateUpdateScripts"], run: (w) => treesOf(w).forEach((t) => beginUIHostUpdate(t) && t._flush()) });
 // Then restyles, so the flushed changes show this frame.
-defineBuiltinSystem({ name: "engine.UIHostSync", phase: "lateUpdate", after: ["engine.UIHostFlush"], run: (w) => treesOf(w).forEach((t) => t._lateSync()) });
+defineBuiltinSystem({ name: "engine.UIHostSync", phase: "lateUpdate", after: ["engine.UIHostFlush"], run: (w) => treesOf(w).forEach((t) => uiHostUpdating(t) && t._lateSync()) });

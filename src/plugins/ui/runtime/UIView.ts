@@ -15,7 +15,7 @@ import { Vector2 } from "../../../engine/core/math";
 import { AssetRef, component, field } from "../../../engine/core/registry";
 import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
 import type { UICanvasMode } from "../../../engine/ui/components";
-import { loadUIHostSupport, UIHostTree, type UIHostElement } from "../../../engine/ui/host/UIHost";
+import { capUIHostUpdates, loadUIHostSupport, UIHostTree, type UIHostElement } from "../../../engine/ui/host/UIHost";
 
 /** A mounted component: the renderer's `MountedView`, as far as `UIView` uses it. */
 interface Mounted {
@@ -81,6 +81,19 @@ export class UIView extends Component {
   @field(String) firstSelected = "";
   /** The local player whose UI actions drive it; -1: any local player. */
   @field(Number) player = -1;
+  /**
+   * How many times a second its UI updates at most; 0: every frame (ADR 0667, as Ultralight's `set_max_render_fps`).
+   * Between updates the component's queued changes wait and its elements aren't restyled, so they hold still and cost
+   * nothing to lay out; each update catches up on what changed since. Counted in the World's unscaled time, so a
+   * paused game's UI still updates. Input to one of its elements, a resize of its canvas and enabling the view update it
+   * at once. For secondary views (a scoreboard, a world-space panel) whose changes needn't show every frame.
+   *
+   * Not capped: CSS transitions and keyframe animations already running, `requestAnimationFrame` callbacks, and changes
+   * Svelte applies outside this view's frame flush (its own microtask between frames, or another view's flush: Svelte
+   * flushes every component at once). Text and elements those write show when they happen; the restyles they cause
+   * (classes, inline styles) still wait for the next update.
+   */
+  @field(Number) maxUpdateRate = 0;
 
   /**
    * Svelte's `transformError` (ADR 0423): turns an error a `<svelte:boundary>` catches into what its `failed` snippet
@@ -195,6 +208,7 @@ export class UIView extends Component {
     this.tree = tree;
     this.firstSelectedWritten = ""; // a new canvas has no attributes
     this.copyCanvasFields();
+    capUIHostUpdates(tree, () => this.maxUpdateRate);
     // Each frame, before the tree restyles: hot reload, the canvas settings, then Svelte's queued updates.
     this.stopFlush = tree.onFlush(() => {
       if (this.sourceChanged()) {
