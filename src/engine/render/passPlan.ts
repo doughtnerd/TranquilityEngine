@@ -7,9 +7,10 @@
  * task property, updated each frame without a rebuild.
  */
 import { AO_SETTINGS, type PostEffects } from "./postEffects";
+import type { FroxelGrid } from "./volumetricGrid";
 
 /** One kind of pass in a camera's part of the frame. */
-export type PassKind = "clear" | "geometry" | "lights2d" | "render" | "ao" | "dof" | "bloom" | "ca" | "finish" | "fxaa" | "lowres";
+export type PassKind = "clear" | "geometry" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "ao" | "dof" | "bloom" | "ca" | "finish" | "fxaa" | "lowres";
 
 export interface CameraPassPlan {
   /**
@@ -31,6 +32,11 @@ export interface CameraPassPlan {
    * whether it has the directional textures; their scale of the camera's size; how many shadow textures (4 lights each).
    */
   readonly lights2D: Light2DLayout | null;
+  /**
+   * Volumetric fog's froxel grid (ADR 0675), or null without it: its passes run before the render pass (`volumetric`)
+   * and its apply-to-opaque pass after it (`volumetricApply`), reading the geometry pass's depth.
+   */
+  readonly volumetric: VolumetricLayout | null;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
 }
@@ -49,20 +55,34 @@ export interface Light2DLayout {
 }
 
 /**
+ * Volumetric fog's layout (ADR 0675): only what decides which textures and shader variants exist. The fog's density,
+ * colours, lights and particles are uniforms and draw data.
+ */
+export interface VolumetricLayout {
+  readonly grid: FroxelGrid;
+  /** Whether the grid keeps a history and blends it (the Fog's `temporal`). */
+  readonly temporal: boolean;
+  /** How the sun's shadow is read: its cascades, a plain map, or not at all (no shadow-casting sun). */
+  readonly shadow: "cascades" | "map" | "none";
+}
+
+/**
  * The pass plan for a camera's effects on this tier (null: none) when `depth` says something asked for
  * the scene depth (ADR 0109). Babylon's frame graph has no SMAA: FXAA stands in for it, so the two plan
  * the same pass. With `lowRes` (the camera's scene has a half-res particle output, ADR 0673) a `lowres` pass follows
  * the render pass, and the geometry pass runs for its depth.
  */
-export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false): CameraPassPlan {
+export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
-  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes;
+  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
   const lit = lights2D && lights2D.batches.length > 0 ? lights2D : null;
   if (lit) passes.push("lights2d");
+  if (volumetric) passes.push("volumetric");
   passes.push("render");
+  if (volumetric) passes.push("volumetricApply");
   if (lowRes) passes.push("lowres");
   if (ao) passes.push("ao");
   if (effects?.depthOfField) passes.push("dof");
@@ -77,6 +97,7 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
     aoRatio: ao ? AO_SETTINGS[ao.quality].ratio : null,
     finishToLdr: fxaa,
     lights2D: lit,
+    volumetric,
   };
   return { ...plan, key: layoutKey(plan) };
 }
@@ -94,6 +115,8 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
           return `ao@${p.aoRatio}`;
         case "lights2d":
           return `lights2d(${p.lights2D!.batches.map((b) => `${b.styles}${b.directional ? "d" : ""}`).join(",")}@${p.lights2D!.scale}${p.lights2D!.lowPrecision ? "/8" : ""}+${p.lights2D!.shadowTextures}s)`;
+        case "volumetric":
+          return `volumetric(${p.volumetric!.grid.join("x")},${p.volumetric!.temporal ? "t" : "-"},${p.volumetric!.shadow})`;
         case "finish":
           return p.finishToLdr ? "finish>ldr" : "finish";
         default:

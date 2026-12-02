@@ -17,9 +17,19 @@
  * has a closed form, set per frame with `setFogVolumes` (the fog feature chooses them, `render/fogVolumes.ts`)
  * and compiled in with their own define, `MYCO_FOG_VOLUMES`, applied after height fog.
  *
+ * Volumetric fog (ADR 0675) rides them too: while it is on (`setVolumetricFogOn`, the volumetric fog module), opaque
+ * surfaces skip their own fog (its apply pass fogs them from the scene depth) and transparent ones and custom shaders
+ * compile `MYCO_VOLUMETRIC_FOG`, which reads the camera's integrated froxel atlas (`froxelLookup.ts`) instead of the
+ * analytic fog, analytic only beyond the grid.
+ *
  * The fog maths is written once in KSL (ADR 0250) and compiled to WGSL and GLSL for both.
  */
+import type { Camera } from "@babylonjs/core/Cameras/camera.js";
 import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import { Constants } from "@babylonjs/core/Engines/constants.js";
+import type { Effect } from "@babylonjs/core/Materials/effect.js";
+import { RawTexture } from "@babylonjs/core/Materials/Textures/rawTexture.js";
+import type { ThinTexture } from "@babylonjs/core/Materials/Textures/thinTexture.js";
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { ShaderMaterial } from "@babylonjs/core/Materials/shaderMaterial.js";
 import { StandardMaterial } from "@babylonjs/core/Materials/standardMaterial.js";
@@ -34,6 +44,7 @@ import type { SubMesh } from "@babylonjs/core/Meshes/subMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
+import { FROXEL_ATLAS, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS } from "./froxelLookup";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 
 /** A scene's height fog: off, or its values (colour linear). */
@@ -126,36 +137,70 @@ export function heightFogOn(scene: Scene): boolean {
   return !!states.get(scene)?.on;
 }
 
-/** The fog amount along the ray from `eye` to `p`, compiled in only with the define. */
+/**
+ * Height fog's density and its amount along a segment, compiled in only with the define. The density at a point,
+ * `d · e^(−falloff · (y − base))`, is written once: the froxel passes evaluate it per froxel (ADR 0675), and the
+ * analytic amount integrates it in closed form from the segment's start.
+ */
 const AMOUNT = shaderSource(/* KSL */ `
 UNIFORM(KV4, mycoHeightFog);
 UNIFORM(KV4, mycoHeightFogColor);
 #ifdef MYCO_HEIGHT_FOG
+FN(KF, mycoHeightFogDensity, KV3 p) {
+  return max(0.0, UNI(mycoHeightFog).x) * exp(-max(1e-4, UNI(mycoHeightFog).z) * (p.y - UNI(mycoHeightFog).y));
+}
 FN(KF, mycoHeightFogAmount, KV3 p, KV3 eye) {
   VAR(KF, f) = max(1e-4, UNI(mycoHeightFog).z);
   VAR(KF, dy) = p.y - eye.y;
   VAR(KF, fd) = f * dy;
   VAR(KF, k) = 1.0;
   if (abs(fd) > 1e-4) { k = (1.0 - exp(-fd)) / fd; }
-  VAR(KF, integral) = max(0.0, UNI(mycoHeightFog).x) * exp(-f * (eye.y - UNI(mycoHeightFog).y)) * distance(p, eye) * k;
+  VAR(KF, integral) = mycoHeightFogDensity(eye) * distance(p, eye) * k;
   return clamp(1.0 - exp(-integral), 0.0, 1.0);
 }
 #endif
 `);
 
 /**
- * Fog volumes (ADR 0672) along the ray from `eye` to `p`: their colour (weighted by optical depth) in
- * xyz and their amount `1 − e^(−opticalDepth)` in w. Each volume is `FOG_VOLUME_VEC4S` vec4s of
- * `mycoFogVolumes`: the world-to-unit-sphere matrix's three rows, (colour, density), (falloff, 0, 0, 0);
- * `mycoFogVolumeInfo.x` is how many there are. In unit-sphere space the ray is `e + t·d` (t from 0 at the
- * eye to 1 at the pixel), so `r² = |e|² + 2t(e·d) + t²|d|²` and the density `density · (1 − falloff · r²)`
- * integrates over the segment inside the sphere `[t0, t1]` in closed form (a cubic); times the ray's
- * world length, since t measures it.
+ * Fog volumes (ADR 0672): each is `FOG_VOLUME_VEC4S` vec4s of `mycoFogVolumes`: the world-to-unit-sphere matrix's three
+ * rows, (colour, density), (falloff, 0, 0, 0); `mycoFogVolumeInfo.x` is how many there are. A volume's unit-sphere point
+ * and its density `density · (1 − falloff · r²)` inside are written once (`mycoFogVolumeUnit`, `mycoFogVolumeDensityAt`,
+ * which the froxel passes evaluate per froxel, ADR 0675).
+ *
+ * `mycoFogVolumesAt` integrates them from `eye` to `p`: their colour (weighted by optical depth) in xyz and their amount
+ * `1 − e^(−opticalDepth)` in w. In unit-sphere space the ray is `e + t·d` (t from 0 at the eye to 1 at the pixel), so
+ * `r² = |e|² + 2t(e·d) + t²|d|²` and the density integrates over the segment inside the sphere `[t0, t1]` in closed form
+ * (a cubic); times the ray's world length, since t measures it.
  */
 const VOLUMES = shaderSource(/* KSL */ `
 UNIFORM(KV4, mycoFogVolumeInfo);
 UNIFORM(KV4[${FOG_VOLUME_MAX * FOG_VOLUME_VEC4S}], mycoFogVolumes);
 #ifdef MYCO_FOG_VOLUMES
+FN(KV3, mycoFogVolumeUnit, KI b, KV3 p) {
+  VAR(KV4, r0) = UNI(mycoFogVolumes)[b];
+  VAR(KV4, r1) = UNI(mycoFogVolumes)[b + 1];
+  VAR(KV4, r2) = UNI(mycoFogVolumes)[b + 2];
+  return KV3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
+}
+FN(KV4, mycoFogVolumeDensityAt, KV3 p) {
+  VAR(KF, sigma) = 0.0;
+  VAR(KV3, col) = KV3(0.0, 0.0, 0.0);
+  VAR(KI, n) = KI(UNI(mycoFogVolumeInfo).x + 0.5);
+  for (VAR(KI, i) = 0; i < ${FOG_VOLUME_MAX}; i++) {
+    if (i >= n) { break; }
+    VAR(KI, b) = i * ${FOG_VOLUME_VEC4S};
+    VAR(KV3, q) = mycoFogVolumeUnit(b, p);
+    VAR(KF, r2) = dot(q, q);
+    if (r2 < 1.0) {
+      VAR(KV4, cd) = UNI(mycoFogVolumes)[b + 3];
+      VAR(KF, f) = clamp(UNI(mycoFogVolumes)[b + 4].x, 0.0, 1.0);
+      VAR(KF, d) = max(0.0, cd.w) * max(0.0, 1.0 - f * r2);
+      sigma = sigma + d;
+      col = col + cd.xyz * d;
+    }
+  }
+  return KV4(col.x, col.y, col.z, sigma);
+}
 FN(KV4, mycoFogVolumesAt, KV3 p, KV3 eye) {
   VAR(KF, len) = distance(p, eye);
   VAR(KF, tau) = 0.0;
@@ -164,12 +209,8 @@ FN(KV4, mycoFogVolumesAt, KV3 p, KV3 eye) {
   for (VAR(KI, i) = 0; i < ${FOG_VOLUME_MAX}; i++) {
     if (i >= n) { break; }
     VAR(KI, b) = i * ${FOG_VOLUME_VEC4S};
-    VAR(KV4, r0) = UNI(mycoFogVolumes)[b];
-    VAR(KV4, r1) = UNI(mycoFogVolumes)[b + 1];
-    VAR(KV4, r2) = UNI(mycoFogVolumes)[b + 2];
-    VAR(KV3, e) = KV3(dot(r0.xyz, eye) + r0.w, dot(r1.xyz, eye) + r1.w, dot(r2.xyz, eye) + r2.w);
-    VAR(KV3, q) = KV3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
-    VAR(KV3, d) = q - e;
+    VAR(KV3, e) = mycoFogVolumeUnit(b, eye);
+    VAR(KV3, d) = mycoFogVolumeUnit(b, p) - e;
     VAR(KF, a) = dot(d, d);
     VAR(KF, hb) = dot(e, d);
     VAR(KF, c0) = dot(e, e);
@@ -198,44 +239,82 @@ FN(KV4, mycoFogVolumesAt, KV3 p, KV3 eye) {
 `);
 
 /**
- * The fog code every fogged draw shares: height fog then fog volumes, each compiled in only with its
- * define. `mycoApplyHeightFog` returns the fogged colour; `mycoHeightFogFactor` how much fog covers the
- * pixel (both kinds), for additive draws that fade towards black.
+ * The fog code every fogged draw shares. `mycoAnalyticFog(p, eye)` is the analytic fog along a segment as light added
+ * (rgb) and transmittance (a): height fog, then fog volumes nearer the eye, each compiled in only with its define, so a
+ * colour `c` behind it shows as `c · a + rgb`. `mycoApplyHeightFog` returns the fogged colour; `mycoHeightFogFactor` how
+ * much fog covers the pixel (both kinds), for additive draws that fade towards black.
+ *
+ * With `MYCO_VOLUMETRIC_FOG` (ADR 0675: transparent surfaces while volumetric fog is on) both read the camera's
+ * integrated froxel atlas at the fragment instead (`mycoVolumetricSegment`): within the grid its value, beyond it the far
+ * slice's composed with the analytic fog from the grid's end to the fragment. A camera without a grid this frame
+ * (`mycoVolInfo.x` 0) falls back to the analytic fog.
  */
 const FOG = shaderSource(
   AMOUNT,
   VOLUMES,
   /* KSL */ `
-FN(KF, mycoHeightFogFactor, KV3 p, KV3 eye) {
-  VAR(KF, clear) = 1.0;
+FN(KV4, mycoAnalyticFog, KV3 p, KV3 eye) {
+  VAR(KV4, r) = KV4(0.0, 0.0, 0.0, 1.0);
 #ifdef MYCO_HEIGHT_FOG
-  clear = clear * (1.0 - mycoHeightFogAmount(p, eye));
-#endif
-#ifdef MYCO_FOG_VOLUMES
-  clear = clear * (1.0 - mycoFogVolumesAt(p, eye).w);
-#endif
-  return 1.0 - clear;
-}
-FN(KV3, mycoApplyHeightFog, KV3 c, KV3 p, KV3 eye) {
-  VAR(KV3, r) = c;
-#ifdef MYCO_HEIGHT_FOG
-  r = mix(r, UNI(mycoHeightFogColor).xyz, mycoHeightFogAmount(p, eye));
+  VAR(KF, h) = mycoHeightFogAmount(p, eye);
+  r = KV4(UNI(mycoHeightFogColor).x * h, UNI(mycoHeightFogColor).y * h, UNI(mycoHeightFogColor).z * h, 1.0 - h);
 #endif
 #ifdef MYCO_FOG_VOLUMES
   VAR(KV4, v) = mycoFogVolumesAt(p, eye);
-  r = mix(r, v.xyz, v.w);
+  VAR(KF, keep) = 1.0 - v.w;
+  r = KV4(r.x * keep + v.x * v.w, r.y * keep + v.y * v.w, r.z * keep + v.z * v.w, r.w * keep);
 #endif
   return r;
+}
+#ifdef MYCO_VOLUMETRIC_FOG
+`,
+  FROXEL_LOOKUP,
+  /* KSL */ `
+FN(KV4, mycoVolumetricSegment, KV3 p, KV3 eye) {
+  VAR(KV3, v) = mycoFroxelToView(p, UNI(mycoVolView)[0], UNI(mycoVolView)[1], UNI(mycoVolView)[2]);
+  VAR(KV2, uv) = mycoFroxelUv(v, UNI(mycoVolProj), UNI(mycoVolProj2));
+  if (v.z <= UNI(mycoVolInfo).w) { return mycoFroxelIntegrated(uv, v.z); }
+  VAR(KV4, g) = mycoFroxelIntegrated(uv, UNI(mycoVolInfo).w);
+  VAR(KV4, a) = mycoAnalyticFog(p, mycoFroxelEnd(p, eye, v.z));
+  return KV4(g.x + g.w * a.x, g.y + g.w * a.y, g.z + g.w * a.z, g.w * a.w);
+}
+#endif
+FN(KV4, mycoFogSegment, KV3 p, KV3 eye) {
+#ifdef MYCO_VOLUMETRIC_FOG
+  if (UNI(mycoVolInfo).x > 0.5) { return mycoVolumetricSegment(p, eye); }
+#endif
+  return mycoAnalyticFog(p, eye);
+}
+FN(KF, mycoHeightFogFactor, KV3 p, KV3 eye) {
+  return 1.0 - mycoFogSegment(p, eye).w;
+}
+FN(KV3, mycoApplyHeightFog, KV3 c, KV3 p, KV3 eye) {
+  VAR(KV4, s) = mycoFogSegment(p, eye);
+  return c * s.w + s.xyz;
 }
 `,
 );
 
+/** The volumetric lookup's vec4 uniforms after the analytic ones (`FROXEL_LOOKUP_UNIFORMS`; `mycoVolView` is three). */
+const VOLUMETRIC_UBO = [
+  { name: "mycoVolInfo", size: 4, type: "vec4" },
+  { name: "mycoVolGrid", size: 4, type: "vec4" },
+  { name: "mycoVolView", size: 4, type: "vec4", arraySize: 3 },
+  { name: "mycoVolProj", size: 4, type: "vec4" },
+  { name: "mycoVolProj2", size: 4, type: "vec4" },
+];
+
 class HeightFogDefines extends MaterialDefines {
   MYCO_HEIGHT_FOG = false;
   MYCO_FOG_VOLUMES = false;
+  MYCO_VOLUMETRIC_FOG = false;
 }
 
-/** @internal Height fog and fog volumes on one PBR or standard material. */
+/** The atlas sampler's declaration, in the plugin's code (its uniform buffer declares the uniforms, not the sampler). */
+const ATLAS_WGSL = `#ifdef MYCO_VOLUMETRIC_FOG\nvar ${FROXEL_ATLAS}Sampler: sampler;\nvar ${FROXEL_ATLAS}: texture_2d<f32>;\n#endif\n`;
+const ATLAS_GLSL = `#ifdef MYCO_VOLUMETRIC_FOG\nuniform sampler2D ${FROXEL_ATLAS};\n#endif\n`;
+
+/** @internal Height fog, fog volumes and volumetric fog's lookup (ADR 0675) on one PBR or standard material. */
 export class MycoHeightFogPlugin extends MycoMaterialPlugin {
   /** Standard materials fog `color` before Babylon's own fog; PBR ones `finalColor` at the end. */
   private readonly standard: boolean;
@@ -250,9 +329,21 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
     return "MycoHeightFogPlugin";
   }
 
+  /**
+   * While volumetric fog is on (ADR 0675), opaque surfaces skip their own height fog and fog volumes (its apply pass fogs
+   * them once, from the scene depth) and transparent ones read the froxel atlas; otherwise the analytic fog.
+   */
   override prepareDefines(defines: HeightFogDefines, scene: Scene, mesh: AbstractMesh): void {
-    defines.MYCO_HEIGHT_FOG = !!states.get(scene)?.on && mesh.applyFog;
-    defines.MYCO_FOG_VOLUMES = fogVolumesOn(scene) && mesh.applyFog;
+    const fogged = mesh.applyFog;
+    const volumetric = fogged && volumetricFogOn(scene);
+    const skip = volumetric && !this._material.needAlphaBlendingForMesh(mesh);
+    defines.MYCO_HEIGHT_FOG = !skip && !!states.get(scene)?.on && fogged;
+    defines.MYCO_FOG_VOLUMES = !skip && fogVolumesOn(scene) && fogged;
+    defines.MYCO_VOLUMETRIC_FOG = volumetric && !skip;
+  }
+
+  override getSamplers(samplers: string[]): void {
+    samplers.push(FROXEL_ATLAS);
   }
 
   override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize?: number }[]; fragment: string } {
@@ -262,12 +353,13 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
         { name: "mycoHeightFogColor", size: 4, type: "vec4" },
         { name: "mycoFogVolumeInfo", size: 4, type: "vec4" },
         { name: "mycoFogVolumes", size: 4, type: "vec4", arraySize: FOG_VOLUME_MAX * FOG_VOLUME_VEC4S },
+        ...VOLUMETRIC_UBO,
       ],
       fragment: "",
     };
   }
 
-  override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, _subMesh: SubMesh): void {
+  override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine, subMesh: SubMesh): void {
     const s = states.get(scene);
     if (s?.on) {
       ubo.updateFloat4("mycoHeightFog", s.density, s.base, s.falloff, 1);
@@ -278,13 +370,23 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
       ubo.updateFloat4("mycoFogVolumeInfo", v.count, 0, 0, 0);
       ubo.updateFloatArray("mycoFogVolumes", v.data);
     }
+    if ((subMesh?.materialDefines as HeightFogDefines | null)?.MYCO_VOLUMETRIC_FOG) {
+      const view = volumetricView(scene, scene.activeCamera);
+      const d = view?.data ?? VOLUMETRIC_OFF;
+      ubo.updateFloat4("mycoVolInfo", d[0]!, d[1]!, d[2]!, d[3]!);
+      ubo.updateFloat4("mycoVolGrid", d[4]!, d[5]!, d[6]!, d[7]!);
+      ubo.updateFloatArray("mycoVolView", d.subarray(8, 20));
+      ubo.updateFloat4("mycoVolProj", d[20]!, d[21]!, d[22]!, d[23]!);
+      ubo.updateFloat4("mycoVolProj2", d[24]!, d[25]!, d[26]!, d[27]!);
+      ubo.setTexture(FROXEL_ATLAS, view?.texture ?? volumetricPlaceholder(scene));
+    }
   }
 
   override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
     if (shaderType !== "fragment") return null;
     const wgsl = shaderLanguage === ShaderLanguage.WGSL;
-    const definitions = FOG.text(wgsl ? "wgsl" : "glsl", { declarations: "omit" });
-    const on = "#if defined(MYCO_HEIGHT_FOG) || defined(MYCO_FOG_VOLUMES)\n";
+    const definitions = (wgsl ? ATLAS_WGSL : ATLAS_GLSL) + FOG.text(wgsl ? "wgsl" : "glsl", { declarations: "omit" });
+    const on = "#if defined(MYCO_HEIGHT_FOG) || defined(MYCO_FOG_VOLUMES) || defined(MYCO_VOLUMETRIC_FOG)\n";
     if (this.standard) {
       return {
         CUSTOM_FRAGMENT_DEFINITIONS: definitions,
@@ -310,12 +412,102 @@ registerHeightFog();
 // test): register again after it does, or engines made later would have no height fog.
 EngineStore.OnEnginesDisposedObservable.add(registerHeightFog);
 
+// --- volumetric fog's lookup state (ADR 0675) -------------------------------------------------------------------
+
+/** Floats in a camera's packed lookup uniforms: info, grid, three view rows, the two projection vec4s. */
+export const VOLUMETRIC_VIEW_FLOATS = 28;
+
+/** @internal A camera's volumetric lookup this frame: its integrated atlas and packed uniforms (`FROXEL_LOOKUP_UNIFORMS` in order). */
+export interface VolumetricViewState {
+  texture: ThinTexture;
+  data: Float32Array;
+}
+
+/** No grid: the lookup falls back to analytic fog. */
+const VOLUMETRIC_OFF = new Float32Array(VOLUMETRIC_VIEW_FLOATS);
+VOLUMETRIC_OFF.set([0, 1, 0.1, 1, 1, 1, 1, 1]);
+
+const volumetricScenes = new WeakMap<Scene, { on: boolean; views: Map<Camera, VolumetricViewState>; placeholder: RawTexture | null }>();
+
+function volumetricState(scene: Scene): { on: boolean; views: Map<Camera, VolumetricViewState>; placeholder: RawTexture | null } {
+  let s = volumetricScenes.get(scene);
+  if (!s) volumetricScenes.set(scene, (s = { on: false, views: new Map(), placeholder: null }));
+  return s;
+}
+
+/**
+ * @internal Whether volumetric fog runs for `scene` (the volumetric fog module, `volumetricFog.ts`, each frame). Turning
+ * it on or off recompiles lit materials once, as height fog does: opaque surfaces then leave their fog to the apply
+ * pass, transparent ones and custom shaders read the froxel atlas.
+ */
+export function setVolumetricFogOn(scene: Scene, on: boolean): void {
+  const s = volumetricState(scene);
+  if (s.on === on) return;
+  s.on = on;
+  if (!on) s.views.clear();
+  scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
+  for (const m of shaderUsers.get(scene) ?? []) syncDefines(m, scene);
+}
+
+/** Whether volumetric fog runs for the scene (ADR 0675). */
+export function volumetricFogOn(scene: Scene): boolean {
+  return !!volumetricScenes.get(scene)?.on;
+}
+
+/** @internal Set (or with null clear) a camera's lookup state for this frame (the volumetric fog module). */
+export function setVolumetricView(scene: Scene, camera: Camera, view: VolumetricViewState | null): void {
+  const s = volumetricState(scene);
+  if (view) s.views.set(camera, view);
+  else s.views.delete(camera);
+}
+
+function volumetricView(scene: Scene, camera: Camera | null): VolumetricViewState | null {
+  return camera ? (volumetricScenes.get(scene)?.views.get(camera) ?? null) : null;
+}
+
+/** A 1×1 atlas (no fog) bound where the camera drawing has no grid, so the declared sampler always has a texture. */
+function volumetricPlaceholder(scene: Scene): RawTexture {
+  const s = volumetricState(scene);
+  if (!s.placeholder || s.placeholder.getScene() !== scene) {
+    s.placeholder = RawTexture.CreateRGBATexture(new Uint8Array([0, 0, 0, 255]), 1, 1, scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE);
+    s.placeholder.name = "myco.volumetricFog.placeholder";
+  }
+  return s.placeholder;
+}
+
+/**
+ * @internal Bind the scene's analytic fog media to a froxel pass's effect (ADR 0675: the passes always compile height fog
+ * and fog volumes in, so height fog that's off binds a zero density and no volumes a count of zero).
+ */
+export function bindFogMedia(effect: Effect, scene: Scene): void {
+  const s = states.get(scene);
+  if (s?.on) effect.setFloat4("mycoHeightFog", s.density, s.base, s.falloff, 1);
+  else effect.setFloat4("mycoHeightFog", 0, 0, 1, 1);
+  effect.setFloat4("mycoHeightFogColor", s?.color[0] ?? 1, s?.color[1] ?? 1, s?.color[2] ?? 1, 1);
+  const v = volumeStates.get(scene);
+  effect.setFloat4("mycoFogVolumeInfo", v?.count ?? 0, 0, 0, 0);
+  if (v && v.count > 0) effect.setFloatArray4("mycoFogVolumes", v.data);
+}
+
+/** The analytic fog's uniforms, which a froxel pass binds with `bindFogMedia`. */
+export const FOG_MEDIA_UNIFORMS: readonly string[] = Object.freeze(["mycoHeightFog", "mycoHeightFogColor", "mycoFogVolumeInfo", "mycoFogVolumes"]);
+
+/**
+ * @internal The fog code as a shader source (ADR 0250), for the froxel passes (ADR 0675): the density functions
+ * (`mycoHeightFogDensity`, `mycoFogVolumeDensityAt`) and `mycoAnalyticFog` (the beyond-range term). Compile it with
+ * `MYCO_HEIGHT_FOG` and `MYCO_FOG_VOLUMES` defined and bind with `bindFogMedia`.
+ */
+export function fogMediaShader(): ShaderSource {
+  return FOG;
+}
+
 // --- the hook for custom shaders (ADR 0126) -----------------------------------------------------------------
 
 /** ShaderMaterials using height fog, per scene, so turning it (or the fog volumes) on or off recompiles them. */
 const shaderUsers = new WeakMap<Scene, Set<ShaderMaterial>>();
 const HEIGHT_DEFINE = "#define MYCO_HEIGHT_FOG";
 const VOLUMES_DEFINE = "#define MYCO_FOG_VOLUMES";
+const VOLUMETRIC_DEFINE = "#define MYCO_VOLUMETRIC_FOG";
 
 /** Add or remove `define` from a ShaderMaterial's defines; whether it changed. */
 function setDefine(defines: string[], define: string, on: boolean): boolean {
@@ -326,29 +518,40 @@ function setDefine(defines: string[], define: string, on: boolean): boolean {
   return true;
 }
 
+/**
+ * Custom shaders are the transparent kind (kernel particle draws): with volumetric fog on they read the froxel atlas, so
+ * the atlas's sampler joins the material's samplers while the define is on.
+ */
 function syncDefines(m: ShaderMaterial, scene: Scene): void {
   const defines = m.options.defines;
-  const height = setDefine(defines, HEIGHT_DEFINE, heightFogOn(scene));
-  const volumes = setDefine(defines, VOLUMES_DEFINE, fogVolumesOn(scene));
-  if (height || volumes) m.markDirty(true);
+  // ADR 0675: while volumetric fog runs, an opaque draw (the render pass's opaque queue) is fogged by the apply pass, so
+  // it compiles no fog of its own; a transparent one reads the grid.
+  const on = volumetricFogOn(scene);
+  const skip = on && !m.needAlphaBlending();
+  const height = setDefine(defines, HEIGHT_DEFINE, heightFogOn(scene) && !skip);
+  const volumes = setDefine(defines, VOLUMES_DEFINE, fogVolumesOn(scene) && !skip);
+  const volumetric = setDefine(defines, VOLUMETRIC_DEFINE, on && !skip);
+  if (volumetric) setDefine(m.options.samplers, FROXEL_ATLAS, on && !skip);
+  if (height || volumes || volumetric) m.markDirty(true);
 }
 
 /**
  * Fog code for a custom shader's fragment stage, as a shader source (ADR 0250). Declare its text
- * (`source.text(dialect)`) at the top level (it declares its uniforms, the `uniforms` returned, and
- * `mycoApplyHeightFog`) and call `mycoApplyHeightFog(color.rgb, worldPos, eye)` (returns the fogged rgb),
+ * (`source.text(dialect)`) at the top level (it declares its uniforms, the `uniforms` returned, the volumetric atlas
+ * sampler, and `mycoApplyHeightFog`) and call `mycoApplyHeightFog(color.rgb, worldPos, eye)` (returns the fogged rgb),
  * or read the amount with `mycoHeightFogFactor(worldPos, eye)` (additive draws fade towards black instead
- * of the fog colour). Both include the scene's fog volumes (ADR 0672). Without the scene's height fog and
- * volumes the defines are off and the function returns its colour. Pair with `useHeightFog`.
+ * of the fog colour). Both include the scene's fog volumes (ADR 0672), and read the camera's volumetric fog while it is
+ * on (ADR 0675). Without the scene's height fog, volumes and volumetric fog the defines are off and the function returns
+ * its colour. Pair with `useHeightFog`, which adds the atlas's sampler (`samplers`) to the material while it's needed.
  */
-export function heightFogShader(): { source: ShaderSource; uniforms: string[] } {
-  return { source: FOG, uniforms: ["mycoHeightFog", "mycoHeightFogColor", "mycoFogVolumeInfo", "mycoFogVolumes"] };
+export function heightFogShader(): { source: ShaderSource; uniforms: string[]; samplers: string[] } {
+  return { source: FOG, uniforms: [...FOG_MEDIA_UNIFORMS, ...FROXEL_LOOKUP_UNIFORMS], samplers: [FROXEL_ATLAS] };
 }
 
 /**
  * Keep a ShaderMaterial (whose fragment uses `heightFogShader` and lists its uniforms) in step with
- * the scene's height fog and fog volumes: the defines follow the scene, the uniforms are set each time
- * it binds. Returns a function that stops (also done when the material is disposed).
+ * the scene's height fog, fog volumes and volumetric fog: the defines (and the atlas sampler) follow the scene, the
+ * uniforms are set each time it binds. Returns a function that stops (also done when the material is disposed).
  */
 export function useHeightFog(material: ShaderMaterial, scene: Scene): () => void {
   let set = shaderUsers.get(scene);
@@ -367,6 +570,16 @@ export function useHeightFog(material: ShaderMaterial, scene: Scene): () => void
     if (v && v.count > 0) {
       effect.setFloat4("mycoFogVolumeInfo", v.count, 0, 0, 0);
       effect.setFloatArray4("mycoFogVolumes", v.data);
+    }
+    if (volumetricFogOn(scene)) {
+      const view = volumetricView(scene, scene.activeCamera);
+      const d = view?.data ?? VOLUMETRIC_OFF;
+      effect.setFloat4("mycoVolInfo", d[0]!, d[1]!, d[2]!, d[3]!);
+      effect.setFloat4("mycoVolGrid", d[4]!, d[5]!, d[6]!, d[7]!);
+      effect.setFloatArray4("mycoVolView", d.subarray(8, 20));
+      effect.setFloat4("mycoVolProj", d[20]!, d[21]!, d[22]!, d[23]!);
+      effect.setFloat4("mycoVolProj2", d[24]!, d[25]!, d[26]!, d[27]!);
+      effect.setTexture(FROXEL_ATLAS, view?.texture ?? volumetricPlaceholder(scene));
     }
   });
   const stop = (): void => {

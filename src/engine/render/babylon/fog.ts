@@ -2,7 +2,9 @@
  * The World's Fog on the Babylon backend (ADR 0071, 0110, 0130): a render feature in the `lighting`
  * phase. It sets the scene's distance and height fog, and contributes how much it covers the sky to the
  * lighting rig (ADR 0252), which dims the skybox by it when it resolves after the phase. It also gathers
- * the World's FogVolumes each frame and sets the nearest in view on the scene (ADR 0672).
+ * the World's FogVolumes each frame and sets the nearest in view on the scene (ADR 0672). With the Fog's `volumetric` on
+ * and the tier's `volumetricFog` not off, it sets the scene's volumetric fog (ADR 0675, `volumetricFog.ts`): the grid,
+ * the Fog's scattering settings, and the nearest point and spot lights.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color.js";
@@ -12,12 +14,17 @@ import { Scene as BabylonScene } from "@babylonjs/core/scene.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { World } from "../../core/World";
 import { Graphics } from "../Graphics";
-import { Fog, FogVolume } from "../components";
+import { Fog, FogVolume, Light } from "../components";
+import { worldSun } from "../sunLight";
+import { froxelGrid } from "../volumetricGrid";
 import { FOG_VOLUME_MAX, fogVolumeLimit, fogVolumeShape, selectFogVolumes, type FogVolumeBounds } from "../fogVolumes";
 import type { RenderFeatureSpec } from "../renderFeatures";
 import type { BabylonFeature, FeatureSyncContext } from "./feature";
 import { setFogVolumes, setHeightFog, type FogVolumeState } from "./heightFog";
 import type { LightingContributions } from "./lighting";
+import { hasSceneFrame } from "./frameGraph";
+import { VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S } from "./froxelPasses";
+import { setVolumetricFog, type VolumetricFogSettings } from "./volumetricFog";
 
 const HEIGHT_FOG_OFF = { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] as [number, number, number] };
 const HEIGHT_FOG_SCRATCH = { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] as [number, number, number] };
@@ -41,6 +48,12 @@ interface Gathered extends FogVolumeBounds, FogVolumeState {
   rows: Float32Array;
 }
 
+/** A point or spot light gathered for volumetric fog: its distance from the camera to its reach, and its packed vec4s. */
+interface FogLight {
+  distance: number;
+  packed: Float32Array;
+}
+
 /** @internal The World's first enabled Fog, mirrored into the scene's distance and height fog, and its FogVolumes. */
 export class FogFeature implements BabylonFeature {
   private skyFogState: { amount: number; color: Color4 } | null = null;
@@ -50,6 +63,10 @@ export class FogFeature implements BabylonFeature {
   private readonly chosen: Gathered[] = [];
   private frustum: Plane[] | null = null;
   private readonly planes: number[][] = [];
+  /** Volumetric fog's settings (ADR 0675), reused each frame, and the lights gathered for it. */
+  private volumetric: VolumetricFogSettings | null = null;
+  private readonly fogLights: FogLight[] = [];
+  private readonly litCandidates: FogLight[] = [];
 
   constructor(private readonly host: FogHost) {}
 
@@ -72,6 +89,7 @@ export class FogFeature implements BabylonFeature {
       s.fogMode = BabylonScene.FOGMODE_NONE;
       this.skyFogState = null;
       setHeightFog(s, HEIGHT_FOG_OFF);
+      setVolumetricFog(s, null);
       return;
     }
     const exp = fog.mode === "exponential";
@@ -98,6 +116,94 @@ export class FogFeature implements BabylonFeature {
     hf.color[1] = s.fogColor.g;
     hf.color[2] = s.fogColor.b;
     setHeightFog(s, hf);
+    this.syncVolumetric(world, fog, ctx?.viewCamera ?? (s.activeCamera as TargetCamera | null));
+  }
+
+  /**
+   * Volumetric fog (ADR 0675): on with the Fog's `volumetric`, a grid on this tier, and a frame graph to run it. The
+   * albedo is linear, the anisotropy within ±0.9, the ambient share within 0 to 1; the lights are the
+   * `VOLUMETRIC_LIGHT_MAX` point and spot lights nearest the camera (by how far it is outside their reach) with some
+   * intensity × `volumetricIntensity`; the sun's share is its `volumetricIntensity`.
+   */
+  private syncVolumetric(world: World, fog: Fog, camera: TargetCamera | null): void {
+    const s = this.host.scene;
+    const grid = fog.volumetric ? froxelGrid(Graphics.tier.volumetricFog ?? "off") : null;
+    if (!grid || !hasSceneFrame(s)) {
+      setVolumetricFog(s, null);
+      return;
+    }
+    const v = (this.volumetric ??= {
+      grid,
+      distance: 100,
+      albedo: [1, 1, 1],
+      anisotropy: 0,
+      ambient: 1,
+      temporal: true,
+      sunScale: 1,
+      lights: new Float32Array(VOLUMETRIC_LIGHT_MAX * VOLUMETRIC_LIGHT_VEC4S * 4),
+      lightCount: 0,
+    });
+    v.grid = grid;
+    v.distance = Math.max(1, fog.volumetricDistance);
+    colorScratch.set(fog.albedo.r, fog.albedo.g, fog.albedo.b).toLinearSpaceToRef(colorScratch);
+    v.albedo[0] = colorScratch.r;
+    v.albedo[1] = colorScratch.g;
+    v.albedo[2] = colorScratch.b;
+    v.anisotropy = Math.min(0.9, Math.max(-0.9, fog.anisotropy));
+    v.ambient = Math.min(1, Math.max(0, fog.ambient));
+    v.temporal = fog.temporal;
+    v.sunScale = Math.max(0, worldSun(world).light?.volumetricIntensity ?? 1);
+    // The point and spot lights, nearest the camera first.
+    let eye: ArrayLike<number> = ORIGIN;
+    if (camera) {
+      camera.getViewMatrix(); // refreshes globalPosition
+      const p = camera.globalPosition;
+      eye = [p.x, p.y, p.z];
+    }
+    const lit = this.litCandidates;
+    lit.length = 0;
+    for (const l of world._componentsOfType(Light)) {
+      if ((l.type !== "point" && l.type !== "spot") || !l.isActiveAndEnabled) continue;
+      const strength = Math.max(0, l.intensity) * Math.max(0, l.volumetricIntensity);
+      if (!(strength > 0)) continue;
+      const f = (this.fogLights[lit.length] ??= { distance: 0, packed: new Float32Array(VOLUMETRIC_LIGHT_VEC4S * 4) });
+      const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+      const x = m[o + 12]!, y = m[o + 13]!, z = m[o + 14]!;
+      const range = Math.max(0, l.range);
+      const d = Math.hypot(x - eye[0]!, y - eye[1]!, z - eye[2]!);
+      f.distance = range > 0 ? Math.max(0, d - range) : 0;
+      colorScratch.set(l.color.r, l.color.g, l.color.b).toLinearSpaceToRef(colorScratch);
+      const P = f.packed;
+      P[0] = x;
+      P[1] = y;
+      P[2] = z;
+      P[3] = range;
+      P[4] = colorScratch.r * strength;
+      P[5] = colorScratch.g * strength;
+      P[6] = colorScratch.b * strength;
+      if (l.type === "spot") {
+        // Babylon's spot cone (`lighting.ts`): the full angle, softened inward by `spotSoftness`.
+        const angle = (Math.min(Math.max(l.spotAngle, 1), 179) * Math.PI) / 180;
+        const inner = angle * (1 - Math.min(Math.max(l.spotSoftness, 0), 1));
+        const dx = m[o + 8]!, dy = m[o + 9]!, dz = m[o + 10]!, len = Math.hypot(dx, dy, dz) || 1;
+        P[7] = Math.cos(inner / 2);
+        P[8] = dx / len;
+        P[9] = dy / len;
+        P[10] = dz / len;
+        P[11] = Math.cos(angle / 2);
+      } else {
+        P[7] = 1;
+        P[8] = 0;
+        P[9] = 0;
+        P[10] = 1;
+        P[11] = -2; // a point light: no cone
+      }
+      lit.push(f);
+    }
+    lit.sort((a, b) => a.distance - b.distance);
+    v.lightCount = Math.min(VOLUMETRIC_LIGHT_MAX, lit.length);
+    for (let i = 0; i < v.lightCount; i++) v.lights.set(lit[i]!.packed, i * VOLUMETRIC_LIGHT_VEC4S * 4);
+    setVolumetricFog(s, v);
   }
 
   /**
@@ -152,5 +258,6 @@ export class FogFeature implements BabylonFeature {
   dispose(): void {
     this.skyFogState = null;
     setFogVolumes(this.host.scene, []);
+    setVolumetricFog(this.host.scene, null);
   }
 }

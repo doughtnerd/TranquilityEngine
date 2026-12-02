@@ -3,7 +3,7 @@ import type { ComponentChildren } from "preact";
 import { Panel } from "../widgets/panel/Panel";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { useDraftText } from "../widgets/draftText";
-import { ANTIALIAS_MODES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
+import { ANTIALIAS_MODES, LIGHTS_2D_QUALITIES, OCCLUSION_BUFFER_QUALITIES, PLATFORMS, PARTICLE_QUALITIES, PROBE_QUALITIES, SHADER_LEVELS, SHADOW_QUALITIES, VOLUMETRIC_FOG_QUALITIES, WATER_QUALITIES } from "../../engine/core/graphics";
 import { formatHex, parseHex } from "../../engine/core/colorSpace";
 import { defaultSettings, INPUT_JOIN_POLICIES } from "../../engine/core/settings";
 import { inputActionSets } from "../../engine/editor";
@@ -768,6 +768,10 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             <label title="Water interaction: the wake field's size, the bodies that ripple it, contact foam and wall spray points (ADR 0663)">
               <span class="tier-label">Water</span>
               {choice(i, "water", "water", WATER_QUALITIES)}
+            </label>
+            <label title="Lit volumetric fog for a Fog with Volumetric on: off (analytic fog), or the froxel grid it is lit in (low 96×54×32, medium 128×72×48, high 160×90×64; ADR 0675)">
+              <span class="tier-label">Volumetric fog</span>
+              {choice(i, "volumetricFog", "volumetric fog", VOLUMETRIC_FOG_QUALITIES)}
             </label>
             <label title="Scales the screen height LOD groups are chosen by: below 1 drops detail sooner (ADR 0542)">
               <span class="tier-label">LOD bias</span>

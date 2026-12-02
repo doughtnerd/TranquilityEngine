@@ -20,6 +20,7 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EffectPlayer, EffectResources, type EffectHost } from "../render/babylon/effectPlayer";
 import { BabylonFrame } from "../render/babylon/frameGraph";
+import { setVolumetricFog } from "../render/babylon/volumetricFog";
 import { LOW_RES_LINGER_FRAMES, drawAtHalfResolution, drawsAtHalfResolution, wantsLowResPass } from "../render/babylon/lowResTransparency";
 import { LOW_RES_DEPTH } from "../render/lowResDepth";
 import type { PostEffects } from "../render/postEffects";
@@ -140,6 +141,24 @@ describe("a camera's half-res passes (ADR 0673)", () => {
       // Without effects the composite feeds the finish pass.
       list = await tasks(null);
       expect(named<FrameGraphPostProcessTask>(list, "finish0").sourceTexture).toBe(named<FrameGraphPostProcessTask>(list, "lowresComposite0").outputTexture);
+
+      // With volumetric fog (ADR 0675) the transparent meshes draw in a second scene pass: it leaves the half-res mesh
+      // out too, and the composite goes over what it drew.
+      setVolumetricFog(scene, { grid: [96, 54, 32], distance: 60, albedo: [1, 1, 1], anisotropy: 0.2, ambient: 1, temporal: false, sunScale: 1, lights: new Float32Array(0), lightCount: 0 });
+      list = await tasks(null);
+      const transparent = named<FrameGraphObjectRendererTask>(list, "renderTransparent0");
+      expect(transparent.objectRenderer.customIsReadyFunction(smoke, 0, false)).toBe(false);
+      expect(named<FrameGraphObjectRendererTask>(list, "render0").objectRenderer.customIsReadyFunction(smoke, 0, false)).toBe(false);
+      expect(named<FrameGraphPostProcessTask>(list, "lowresComposite0").sourceTexture).toBe(transparent.outputTexture);
+      // The overdraw view (ADR 0674) counts layers: the fog would tint the count, so its camera has no froxel passes.
+      added.mockClear();
+      frame.render([{ ...view(null), overdraw: true }], [], [], 1);
+      await new Promise((r) => setTimeout(r, 0));
+      const overdrawNames = added.mock.calls.map(([t]) => (t as FrameGraphTask).name);
+      expect(overdrawNames).toContain("lowresDraw0");
+      expect(overdrawNames).not.toContain("volumetric0");
+      expect(overdrawNames).not.toContain("renderTransparent0");
+      setVolumetricFog(scene, null);
     } finally {
       added.mockRestore();
       build.mockRestore();

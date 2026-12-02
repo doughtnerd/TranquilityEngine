@@ -174,6 +174,11 @@ export class BabylonLighting implements LightingContributions {
    * Updated in place.
    */
   readonly mainLight = { direction: [...DEFAULT_SUN_TOWARD], color: [1, 1, 1] };
+  /**
+   * The sun volumetric fog scatters (ADR 0675): `mainLight` while it is a directional light (with that Babylon light,
+   * whose shadow map the froxel grid reads), else null (no sun lights the fog). Updated by `sync`.
+   */
+  volumetricSun: { readonly direction: readonly number[]; readonly color: readonly number[]; readonly light: unknown } | null = null;
   /** This frame's contributions so far (`contribute`), resolved and cleared by `sync`. */
   private readonly pending: Required<LightingContribution> = { sun: null, skyEnvironment: null, skyFog: 0 };
   /** The contributions the last `sync` resolved with. */
@@ -326,6 +331,7 @@ export class BabylonLighting implements LightingContributions {
 
   private syncMainLight(light: BabylonLight | null): void {
     const { direction, color } = this.mainLight;
+    this.volumetricSun = light instanceof DirectionalLight && light.isEnabled() ? { direction, color, light } : null;
     if (light instanceof DirectionalLight) {
       const d = light.direction;
       const len = Math.hypot(d.x, d.y, d.z) || 1;

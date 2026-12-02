@@ -566,6 +566,7 @@ export class BabylonRenderer {
     let held = false;
     if (views.length) {
       const draw = (): boolean => {
+        this.frame.volumetricSun = this.lighting.volumetricSun; // ADR 0675
         this.frame.render(views, this.lighting.shadows(), this.casters, Graphics.tier.antialias === "msaa" ? 4 : 1, this.lights2D);
         return this.frame.ready;
       };
