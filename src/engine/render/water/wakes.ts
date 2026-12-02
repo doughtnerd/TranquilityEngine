@@ -18,6 +18,7 @@ import { enableWaterDisturbances, takeWaterFootprints, type WaterFootprint } fro
 import { detectWaterSplashes } from "./splashes";
 import { clearWaterImpacts, detectWaterImpacts } from "./waterImpacts";
 import { WakeField, type WakeFieldSource, type WaterSolidMask } from "./wakeField";
+import { WakeFieldPlan } from "./wakeFieldPlan";
 import { firstSurface } from "./WaterSurface";
 import { WakePath, wakeStrength } from "./wakeTrail";
 import { WaterWake } from "./WaterWake";
@@ -59,6 +60,11 @@ export interface WakeFrame {
   field: Float32Array | null;
   /** Bumped whenever the texels change, so a renderer uploads only then. */
   version: number;
+  /**
+   * The GPU field's plan for this frame (ADR 0665) when the renderer runs the field (`updateWakes`' `gpu`): `field` is
+   * then null and the renderer runs this and binds what it packs. Null otherwise.
+   */
+  gpu: WakeFieldPlan | null;
 }
 
 interface WakeState {
@@ -66,7 +72,7 @@ interface WakeState {
   limits: WaterQualityLimits | null;
   time: number | null;
   tracks: Map<WaterWake, Track>;
-  sim: WakeField | null;
+  sim: WakeField | WakeFieldPlan | null;
   out: WakeFrame;
   /** The solid mask the field was last given, the map and the surface's world matrix it was made from. */
   mask: WaterSolidMask | null;
@@ -88,7 +94,7 @@ function state(world: World): WakeState {
       mask: null,
       maskMap: null,
       maskMatrix: new Float64Array(16),
-      out: { trailCount: 0, trail: new Float32Array(MAX_WAKES * TRAIL_TEXELS * 4), fieldOrigin: [0, 0], fieldSize: 1, fieldResolution: 1, field: null, version: 0 },
+      out: { trailCount: 0, trail: new Float32Array(MAX_WAKES * TRAIL_TEXELS * 4), fieldOrigin: [0, 0], fieldSize: 1, fieldResolution: 1, field: null, version: 0, gpu: null },
     };
     states.set(world, s);
   }
@@ -109,8 +115,11 @@ const num = (v: number, d: number) => (Number.isFinite(v) ? v : d);
  * finds the frame's entry splashes in all of them (`takeWaterSplashes`), and stamps those of the `limits.disturbers`
  * bodies nearest `focus` into the field; with `limits` null they are dropped. With `limits` it also finds the frame's
  * wall and hull impacts around `focus` (`takeWaterImpacts`).
+ *
+ * `gpu` (ADR 0665): the renderer runs the field on the GPU. The field is then a `WakeFieldPlan` (`out.gpu`, `out.field`
+ * null), which the renderer runs once a frame; changing it starts the field from still water.
  */
-export function updateWakes(world: World, limits: WaterQualityLimits | null, focus: { x: number; z: number } | null): WakeFrame {
+export function updateWakes(world: World, limits: WaterQualityLimits | null, focus: { x: number; z: number } | null, gpu = false): WakeFrame {
   const s = state(world);
   const out = s.out;
   if (s.frame === world.time.frameCount && s.limits === limits) return out;
@@ -158,8 +167,8 @@ export function updateWakes(world: World, limits: WaterQualityLimits | null, foc
   if (limits) {
     const resolution = Math.max(2, Math.round(limits.fieldResolution));
     const size = Math.max(1, limits.fieldSize);
-    // A new quality sizes a new field (from still water).
-    if (!s.sim || s.sim.resolution !== resolution || s.sim.size !== size) s.sim = new WakeField(resolution, size);
+    // A new quality (or the field moving between the CPU and the GPU) makes a new field, from still water.
+    if (!s.sim || s.sim.resolution !== resolution || s.sim.size !== size || s.sim instanceof WakeFieldPlan !== gpu) s.sim = gpu ? new WakeFieldPlan(resolution, size) : new WakeField(resolution, size);
     const sim = s.sim;
     const f = focus ?? (live[0] ? { x: live[0].px, z: live[0].pz } : { x: 0, z: 0 });
     sim.recenter(f.x, f.z);
@@ -171,10 +180,25 @@ export function updateWakes(world: World, limits: WaterQualityLimits | null, foc
       beam: Math.max(0.2, num(wake.width, 3) * 0.3),
       strength: track.eased,
       foam: clamp01(wake.foam),
+      footprint: wake.footprint ? {
+        image: wake.footprint,
+        sizeX: Math.max(0.01, num(wake.footprintSize?.x, 3)),
+        sizeZ: Math.max(0.01, num(wake.footprintSize?.y, 6)),
+        offsetX: num(wake.footprintOffset?.x, 0),
+        offsetZ: num(wake.footprintOffset?.y, 0),
+        draft: Math.max(0, num(wake.draft, 0.6)),
+        feather: Math.max(0, num(wake.feather, 0.3)),
+      } : null,
     }));
     sim.step(dt, sources, nearestBodies(footprints, Math.max(0, Math.floor(limits.disturbers)), f), solidMask(world, s));
-    if (!out.field || out.field.length !== resolution * resolution * 4) out.field = new Float32Array(resolution * resolution * 4);
-    sim.pack(out.field);
+    if (sim instanceof WakeFieldPlan) {
+      out.field = null;
+      out.gpu = sim;
+    } else {
+      if (!out.field || out.field.length !== resolution * resolution * 4) out.field = new Float32Array(resolution * resolution * 4);
+      sim.pack(out.field);
+      out.gpu = null;
+    }
     out.fieldOrigin = [sim.originX, sim.originZ];
     out.fieldSize = size;
     out.fieldResolution = resolution;
@@ -184,6 +208,7 @@ export function updateWakes(world: World, limits: WaterQualityLimits | null, foc
     s.sim?.clear();
     clearWaterImpacts(world);
     out.field = null;
+    out.gpu = null;
     out.trailCount = 0;
   }
   return out;

@@ -1,4 +1,5 @@
 /** Water as a lazy render feature (ADR 0130): its own module so `features.ts` doesn't import `water.ts` (ADR 0083). */
+import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { Component } from "../../core/Component";
 import type { World } from "../../core/World";
@@ -22,8 +23,8 @@ export class WaterFeature implements BabylonFeature {
   readonly water: BabylonWater;
   private readonly bursts: WaterBursts | null;
 
-  constructor(scene: Scene, probeLookup: BabylonWaterProbe, bursts?: WaterBurstHost) {
-    this.water = new BabylonWater(scene, probeLookup);
+  constructor(scene: Scene, probeLookup: BabylonWaterProbe, bursts?: WaterBurstHost, textureAt?: (reference: string) => Texture | null) {
+    this.water = new BabylonWater(scene, probeLookup, textureAt);
     this.bursts = bursts ? new WaterBursts(bursts) : null;
   }
 

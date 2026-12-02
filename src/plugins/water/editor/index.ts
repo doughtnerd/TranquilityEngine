@@ -1,5 +1,6 @@
 // The Water plugin's editor half (ADR 0663 §2): the `waterDepth` asset kind (`.waterdepth`, the baked shore maps
-// `WaterSurface.depthMap` references) and the WaterSurface Inspector's "Bake shoreline".
+// `WaterSurface.depthMap` references), the WaterSurface Inspector's "Bake shoreline" and the WaterWake Inspector's
+// "Bake footprint" (ADR 0665).
 import type { EditorPlugin } from "../../../editor/sdk";
 import { waterManifest } from "../manifest";
 
@@ -18,5 +19,6 @@ export const waterEditorPlugin: EditorPlugin = {
       referencedAs: ["waterDepth"],
     });
     context.registerInspectorSection("engine.WaterSurface", () => import("./ShorelineBakeSection").then((m) => m.ShorelineBakeSection), { single: true });
+    context.registerInspectorSection("engine.WaterWake", () => import("./WakeFootprintSection").then((m) => m.WakeFootprintSection), { single: true });
   },
 };

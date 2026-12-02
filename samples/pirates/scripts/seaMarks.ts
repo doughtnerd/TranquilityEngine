@@ -8,12 +8,19 @@
 //   ship (inside someone else's fog cloud) or it has sunk.
 // - Bow spray: two particle emitters at the stem (effects/bowspray.particles.json) throw water up and
 //   out along each side of the bow, as hard as the ship is fast.
-import { GameObject, ParticleSystem, Quaternion, Replicated, Water, WaterWake, defineSystem } from "myco";
+import { GameObject, ParticleSystem, Quaternion, Replicated, Vector2, Water, WaterWake, defineSystem } from "myco";
 import { HULL_HALF_LENGTH, SHIP_SPEED, cloudSpots, inCloudAmong, myShip, ships } from "./data";
 import { MenuBackdrop } from "./behaviors/MenuBackdrop";
 
-/** The wake every ship carries: its stem and stern, full size at full sail. */
+/**
+ * The wake every ship carries: its stem and stern, full size at full sail. The hull presses its footprint (ADR 0665):
+ * textures/ship_footprint.png, the Hull mesh's underside baked top-down (the WaterWake inspector's "Bake footprint"),
+ * pressed 0.6 m deep at the keel (its real draft is 0.32 m; the ellipse it replaces pressed 0.6 m).
+ */
 const WAKE = {
+  footprint: "asset:textures/ship_footprint.png",
+  draft: 0.6,
+  feather: 0.3,
   bow: HULL_HALF_LENGTH + 0.15,
   stern: -HULL_HALF_LENGTH + 0.3,
   fullSpeed: SHIP_SPEED,
@@ -24,6 +31,10 @@ const WAKE = {
 };
 
 /** The bow spray: where it leaves the hull (just aft of the stem, either side), and which way it flies (out, up and a little aft). */
+/** Where the footprint lies under the ship: its size (across, along) and its centre's offset, as baked. */
+const FOOTPRINT_SIZE = [2.44, 5.15] as const;
+const FOOTPRINT_OFFSET = [0, 0.075] as const;
+
 const SPRAY_EFFECT = "asset:effects/bowspray.particles.json";
 const SPRAY_AT = { side: 0.4, up: 0.2, along: HULL_HALF_LENGTH - 0.35 };
 const SPRAY_DIRECTION = { out: 0.75, up: 0.6, back: 0.3 };
@@ -85,7 +96,7 @@ defineSystem({
     const seen = new Set<GameObject>();
     const surface = Water.surface;
     for (const ship of sailing()) {
-      const wake = ship.node.getComponent(WaterWake) ?? ship.node.addComponent(WaterWake, WAKE);
+      const wake = ship.node.getComponent(WaterWake) ?? ship.node.addComponent(WaterWake, { ...WAKE, footprintSize: new Vector2(...FOOTPRINT_SIZE), footprintOffset: new Vector2(...FOOTPRINT_OFFSET) });
       wake.strength = ship.hidden || ship.sunk ? 0 : 1;
 
       // The spray, as hard as the ship is fast (its speed measured from how it moves).

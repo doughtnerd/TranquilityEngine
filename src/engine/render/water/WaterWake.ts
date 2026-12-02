@@ -6,12 +6,17 @@
  * Engine-native and renderer-neutral: the state is `wakes.ts`'s.
  */
 import { Component } from "../../core/Component";
-import { component, field } from "../../core/registry";
+import { AssetRef, component, field } from "../../core/registry";
+import { Vector2 } from "../../core/math";
 
 /**
  * Makes water surfaces draw a wake behind this node while it moves. Its speed is measured from how
  * the node moves (no script needs to feed it); `strength` scales the wake (0 hides it at once, as
  * disabling the component does). The node's +Z is its bow.
+ *
+ * ADR 0665: with a `footprint` image the hull presses that shape into the water instead of an ellipse (where the field
+ * runs on the GPU): a top-down grayscale image in the node's frame, its top row the bow, white pressed `draft` m deep,
+ * its edge softened by `feather`. The inspector's "Bake footprint" projects the node's meshes into one.
  */
 @component("engine.WaterWake")
 export class WaterWake extends Component {
@@ -31,4 +36,17 @@ export class WaterWake extends Component {
   @field(Number) foam = 0.6;
   /** 0–1: how strongly the trail's Kelvin waves (beyond the field) bend the surface. */
   @field(Number) ripples = 0.6;
+  /**
+   * The hull's footprint (ADR 0665): a grayscale image, top-down, its top row the bow and its left column the node's
+   * -X side; white is pressed `draft` m deep, black not at all. Empty: an ellipse from `bow`, `stern` and `width`.
+   */
+  @field(AssetRef, { kind: "texture" }) footprint = "";
+  /** How deep (m) the footprint's white presses the water (scaled by the wake's strength, as the ellipse is). */
+  @field(Number) draft = 0.6;
+  /** How far (m) the footprint's edge is softened, so a sharp-sided hull doesn't throw hard ripples. */
+  @field(Number) feather = 0.3;
+  /** The footprint's size on the water (m): across (x) and along the node's +Z (y). */
+  @field(Vector2) footprintSize = new Vector2(3, 6);
+  /** Where the footprint's centre lies from the node (m): across (x) and along its +Z (y). */
+  @field(Vector2) footprintOffset = new Vector2(0, 0);
 }

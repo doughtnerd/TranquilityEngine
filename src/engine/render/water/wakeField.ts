@@ -41,52 +41,68 @@ export interface WakeFieldSource {
   strength: number;
   /** How much foam it lays, 0..1. */
   foam: number;
+  /** ADR 0665: the footprint image the GPU field presses instead of the ellipse (this CPU field keeps the ellipse). */
+  footprint?: WakeFootprint | null;
+}
+
+/** A hull's footprint image (ADR 0665, `WaterWake.footprint`) and where it lies under its node. */
+export interface WakeFootprint {
+  /** The image's asset reference. */
+  image: string;
+  /** Its size (m) across and along the node's forward, and its centre's offset from the node, across and along. */
+  sizeX: number;
+  sizeZ: number;
+  offsetX: number;
+  offsetZ: number;
+  /** How deep white presses (m), and how far its edge is softened (m). */
+  draft: number;
+  feather: number;
 }
 
 /** Wave speed on the field (m/s): about the speed of 6 m deep-water waves. */
 export const WAKE_FIELD_WAVE_SPEED = 3;
 /** The field's simulation step (s): a frame's time is stepped in these, at most `MAX_STEPS` a frame. */
 export const WAKE_FIELD_STEP = 1 / 60;
-const MAX_STEPS = 4;
+export const MAX_STEPS = 4;
 /** How quickly waves lose their motion (per second; e^-t·DAMPING), and how quickly raised or lowered water settles back to level. */
-const DAMPING = 0.2;
-const SETTLE = 0.25;
+export const DAMPING = 0.2;
+export const SETTLE = 0.25;
 /**
  * The wave equation here doesn't disperse, so a steady hull would only make a smooth V front; its
  * pressing pulses `PULSE` of its depth at `PULSE_HZ`, sending out trains of ripples that the hull's motion
  * lays out in a V, as a real hull's pitching and its bow wave's breaking do.
  */
-const PULSE = 0.6;
-const PULSE_HZ = 1.6;
+export const PULSE = 0.6;
+export const PULSE_HZ = 1.6;
 /** How deep a hull at full strength presses the water at its middle (m). */
-const DEPTH = 0.6;
+export const DEPTH = 0.6;
 /** How strongly a step pulls the water under a hull toward its pressed shape (0..1). */
-const PRESS = 0.6;
+export const PRESS = 0.6;
 /**
  * The bow wave: water a hull at full strength heaps up (m) in a ridge along each side of its bow, set
  * back from the stem at the bow's own flare (the angle from the stem to the beam's widest point, kept
  * within `BOW_FLARE`), with arms as long as `BOW_ARM` metres plus `BOW_ARM_SPEED` × the strength. As
  * the hull moves on, each heap is let go and the wave equation carries it up and out: the V of a bow wave.
  */
-const BOW_RISE = 0.35;
-const BOW_PRESS = 0.5;
-const BOW_WIDTH = 0.35;
-const BOW_ARM = 1;
-const BOW_ARM_SPEED = 2.5;
-const BOW_FLARE: [number, number] = [(15 * Math.PI) / 180, (40 * Math.PI) / 180];
+export const BOW_RISE = 0.35;
+export const BOW_PRESS = 0.5;
+export const BOW_WIDTH = 0.35;
+export const BOW_ARM = 1;
+export const BOW_ARM_SPEED = 2.5;
+export const BOW_FLARE: [number, number] = [(15 * Math.PI) / 180, (40 * Math.PI) / 180];
 /** Foam: seconds to fade to 1/e; how much it spreads to neighbours per step; vertical speed (m/s) above which the water whitens. */
-const FOAM_LIFE = 1.3;
-const FOAM_SPREAD = 0.06;
-const FOAM_CHURN = 1.1;
+export const FOAM_LIFE = 1.3;
+export const FOAM_SPREAD = 0.06;
+export const FOAM_CHURN = 1.1;
 /** Cells along each edge where waves are absorbed, so they don't reflect back off the border. */
-const SPONGE = 12;
+export const SPONGE = 12;
 /** The most the occupancy may move the water in one cell per simulation step (m); the rest follows on later frames. */
 const OCC_MAX_STEP = 0.5;
 /** How far (m) the water a body pushes aside spreads past its edge: the radius of the box it is spread by. */
-const OCC_SPREAD = 0.75;
+export const OCC_SPREAD = 0.75;
 /** Foam where the occupancy changes faster than this (m/s), reaching the footprint's `foam` at this much faster again. */
-const OCC_FOAM_RATE = 0.5;
-const OCC_FOAM_RANGE = 1;
+export const OCC_FOAM_RATE = 0.5;
+export const OCC_FOAM_RANGE = 1;
 
 /** Occupancy state, allocated the first time `step` is given footprints. Rectangles are inclusive cell ranges; empty when i0 > i1. */
 interface Occupancy {

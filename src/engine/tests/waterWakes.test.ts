@@ -157,10 +157,13 @@ describe("a World's wakes and the wake shader (ADR 0459, 0663)", () => {
   };
   const fieldTexture = (frame: WakeFrame) => (uv: number[]) => {
     if (!frame.field) return [0, 0, 0, 0];
-    const n = frame.fieldResolution;
-    const i = Math.min(n - 1, Math.floor(uv[0]! * n)), j = Math.min(n - 1, Math.floor(uv[1]! * n));
-    const o = (j * n + i) * 4;
-    return Array.from(frame.field.subarray(o, o + 4));
+    // Filtered, as the renderer binds it (ADR 0665): bilinear between texel centres, clamped at the edges.
+    const n = frame.fieldResolution, f = frame.field;
+    const fx = Math.min(Math.max(uv[0]! * n - 0.5, 0), n - 1), fz = Math.min(Math.max(uv[1]! * n - 0.5, 0), n - 1);
+    const i0 = Math.floor(fx), j0 = Math.floor(fz), i1 = Math.min(i0 + 1, n - 1), j1 = Math.min(j0 + 1, n - 1);
+    const tx = fx - i0, tz = fz - j0;
+    const at = (i: number, j: number, c: number) => f[(j * n + i) * 4 + c]!;
+    return [0, 1, 2, 3].map((c) => (at(i0, j0, c) * (1 - tx) + at(i1, j0, c) * tx) * (1 - tz) + (at(i0, j1, c) * (1 - tx) + at(i1, j1, c) * tx) * tz);
   };
   /** The wake shader bound as the water's renderer binds it: the field on while the frame has one. */
   const shader = (frame: WakeFrame) =>

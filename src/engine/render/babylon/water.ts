@@ -69,6 +69,8 @@ import { waterTime, type WaterSurface } from "../water/WaterSurface";
 import { RIPPLE_SHADER, rippleTime } from "../water/ripples";
 import { WAKE_SHADER, WAKE_TEXTURES, wakeTimes } from "../water/wakeShader";
 import { MAX_WAKES, TRAIL_TEXELS, updateWakes, type WakeFrame } from "../water/wakes";
+import type { Texture } from "@babylonjs/core/Materials/Textures/texture.js";
+import { BabylonWakeField, canRunWakeFieldOnGpu } from "./wakeFieldGpu";
 import { waterLimits } from "../water/waterQuality";
 import { keepOutOfSceneDepth, requestSceneDepth, sceneDepthBehind } from "./frameGraph";
 import { useEngineLightFalloff } from "./materials";
@@ -429,7 +431,14 @@ export class BabylonWater {
   private wakeTrail: RawTexture | null = null;
   private wakeField: RawTexture | null = null;
   private wakeFieldResolution = 0;
+  /** The CPU field's texels as half floats, for the upload; and the field's 1×1 stand-in (half float, filtered like the field). */
+  private wakeFieldHalf: Uint16Array | null = null;
+  private fieldBlank: RawTexture | null = null;
   private wakeVersion = -1;
+  /** ADR 0665: the field on the GPU where the engine can render to float targets, and whether it has run (so its texture holds the field). */
+  private readonly gpuWakes: boolean;
+  private gpuField: BabylonWakeField | null = null;
+  private gpuFieldRan = false;
   /** ADR 0663 §2: the depth map's 1×1 stand-in (deep water, far from shore) and the scene depth's (nothing behind). */
   private depthBlank: RawTexture | null = null;
   private sceneBlank: RawTexture | null = null;
@@ -439,7 +448,11 @@ export class BabylonWater {
   constructor(
     private readonly scene: Scene,
     private readonly probeAt: BabylonWaterProbe = () => null,
-  ) {}
+    /** ADR 0665: a texture asset (a `WaterWake`'s footprint), linear, or null while it loads. */
+    private readonly textureAt: (reference: string) => Texture | null = () => null,
+  ) {
+    this.gpuWakes = canRunWakeFieldOnGpu(scene.getEngine());
+  }
 
   /**
    * Bring every surface's mesh up to date for this frame. `camera` is the view's: its focus on the
@@ -538,9 +551,17 @@ export class BabylonWater {
    */
   private syncWakes(world: World, surface: WaterSurface, camera: TargetCamera | null): WakeFrame {
     const limits = waterLimits(surface.interaction, Graphics.tier.water, surface.farWakes !== false);
-    const frame = updateWakes(world, limits, this.focus(camera, surface));
+    const frame = updateWakes(world, limits, this.focus(camera, surface), this.gpuWakes);
     if (frame.version === this.wakeVersion) return frame;
     this.wakeVersion = frame.version;
+    if (frame.gpu) {
+      if (this.gpuField?.resolution !== frame.gpu.resolution) {
+        this.gpuField?.dispose();
+        this.gpuField = new BabylonWakeField(this.scene, frame.gpu.resolution, this.textureAt);
+        this.gpuFieldRan = false;
+      }
+      if (this.gpuField.run(frame.gpu)) this.gpuFieldRan = true;
+    }
     if (frame.trailCount > 0) {
       this.wakeTrail ??= RawTexture.CreateRGBATexture(new Float32Array(TRAIL_TEXELS * MAX_WAKES * 4), TRAIL_TEXELS, MAX_WAKES, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
       this.wakeTrail.update(frame.trail);
@@ -549,10 +570,14 @@ export class BabylonWater {
       const n = frame.fieldResolution;
       if (this.wakeFieldResolution !== n) {
         this.wakeField?.dispose();
-        this.wakeField = RawTexture.CreateRGBATexture(new Float32Array(n * n * 4), n, n, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
+        // Half float and filtered, as the GPU field's packed target: the shader reads it once, bilinear (ADR 0665).
+        this.wakeField = new RawTexture(new Uint16Array(n * n * 4), n, n, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);
+        this.wakeFieldHalf = new Uint16Array(n * n * 4);
         this.wakeFieldResolution = n;
       }
-      this.wakeField!.update(frame.field);
+      const half = this.wakeFieldHalf!, field = frame.field;
+      for (let k = 0; k < field.length; k++) half[k] = ToHalfFloat(field[k]!);
+      this.wakeField!.update(half);
     }
     return frame;
   }
@@ -569,13 +594,15 @@ export class BabylonWater {
 
   private applyWakes(entry: WaterEntry, frame: WakeFrame | null, time: number): void {
     const s = entry.state;
-    const field = !!frame?.field && !!this.wakeField;
+    const gpu = !!frame?.gpu && this.gpuFieldRan;
+    const field = gpu || (!!frame?.field && !!this.wakeField);
     const trails = field && this.wakeTrail ? frame!.trailCount : 0;
     s.wake = [field ? 1 : 0, trails, ...wakeTimes(time)];
     s.wakeArea = frame && field ? [frame.fieldOrigin[0], frame.fieldOrigin[1], frame.fieldSize, frame.fieldResolution] : [0, 0, 1, 1];
     this.wakeBlank ??= RawTexture.CreateRGBATexture(new Float32Array(4), 1, 1, this.scene, false, false, Constants.TEXTURE_NEAREST_SAMPLINGMODE, Constants.TEXTURETYPE_FLOAT);
     s.wakeTrail = trails > 0 ? this.wakeTrail : this.wakeBlank;
-    s.wakeField = field ? this.wakeField : this.wakeBlank;
+    this.fieldBlank ??= new RawTexture(new Uint16Array(4), 1, 1, Constants.TEXTUREFORMAT_RGBA, this.scene, false, false, Constants.TEXTURE_BILINEAR_SAMPLINGMODE, Constants.TEXTURETYPE_HALF_FLOAT);
+    s.wakeField = gpu ? this.gpuField!.packed : field ? this.wakeField : this.fieldBlank;
   }
 
   private entry(w: WaterSurface): WaterEntry {
@@ -662,7 +689,11 @@ export class BabylonWater {
 
   dispose(): void {
     for (const w of [...this.entries.keys()]) this.release(w);
-    for (const t of [this.wakeBlank, this.wakeTrail, this.wakeField, this.depthBlank, this.sceneBlank]) t?.dispose();
+    for (const t of [this.wakeBlank, this.fieldBlank, this.wakeTrail, this.wakeField, this.depthBlank, this.sceneBlank]) t?.dispose();
+    this.fieldBlank = null;
+    this.wakeFieldHalf = null;
+    this.gpuField?.dispose();
+    this.gpuField = null;
     this.wakeBlank = this.wakeTrail = this.wakeField = this.depthBlank = this.sceneBlank = null;
     this.keepSceneDepth(false);
     this.wakeFieldResolution = 0;

@@ -8,7 +8,7 @@
  * - `mycoWakeArea` (the field's world origin x, z, its side and its cells per side);
  * - `mycoWakeTrail`: `MAX_WAKES` rows of `TRAIL_TEXELS` RGBA texels (layout in `wakes.ts`' `trailRow`);
  * - `mycoWakeField`: the height field, RGBA per cell (height, ∂h/∂x, ∂h/∂z, foam).
- * Both textures are float, sampled at texel centres (no filtering needed; the field is interpolated here).
+ * The trail texture is float, read at texel centres; the field is half float, filtered (ADR 0665): one bilinear read.
  *
  * `mycoWakeAt(p)` at world (x, z) returns (∂h/∂x, ∂h/∂z, foam, height): the surface's slope to add, the
  * foam to mix in and the wake's height there (the water lightens its crests by it, as it does its own
@@ -168,14 +168,9 @@ FN(KV4, mycoFieldAt, KV2 p) {
   VAR(KF, n) = area.w;
   VAR(KV2, c) = (p - area.xy) / area.z * n - KV2(0.5);
   if (UNI(mycoWake).x < 0.5 || c.x < 0.0 || c.y < 0.0 || c.x > n - 1.0 || c.y > n - 1.0) { return KV4(0.0); }
-  VAR(KV2, i) = floor(c);
-  VAR(KV2, t) = c - i;
-  VAR(KV4, c00) = KTEX(mycoWakeField, (i + KV2(0.5, 0.5)) / n);
-  VAR(KV4, c10) = KTEX(mycoWakeField, (i + KV2(1.5, 0.5)) / n);
-  VAR(KV4, c01) = KTEX(mycoWakeField, (i + KV2(0.5, 1.5)) / n);
-  VAR(KV4, c11) = KTEX(mycoWakeField, (i + KV2(1.5, 1.5)) / n);
-  // Fade to still water over the field's outer tenth, so its edge never shows (the trails take over there).
-  return mix(mix(c00, c10, t.x), mix(c01, c11, t.x), t.y) * mycoFieldFade(p);
+  // One bilinear read between cell centres (the texture filters), faded to still water over the field's outer tenth
+  // so its edge never shows (the trails take over there).
+  return KTEX(mycoWakeField, (c + KV2(0.5)) / n) * mycoFieldFade(p);
 }
 FN(KV4, mycoFieldWake, KV2 p) {
   VAR(KV4, v) = mycoFieldAt(p);
