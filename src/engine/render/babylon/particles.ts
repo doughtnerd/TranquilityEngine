@@ -224,6 +224,8 @@ export class BabylonParticles {
   private finish(f: Frame, verdict: ScalabilityVerdict): void {
     const { c, inst, player, world, dt, previewing } = f;
     player.scale = this.host.tierScale() * Math.max(0, c.emissionScale) * (verdict.run ? verdict.spawnScale : 1);
+    // ADR 0675: a culled effect (any reaction) or one the preview hides feeds the volumetric fog nothing.
+    player.feedsFog = verdict.run && (!previewing || inst.shown);
     if (this.applyCull(inst, player, verdict)) player.step(dt, world);
     const alive = player.alive;
     c._state = { playing: player.state === "playing", paused: player.state === "paused", time: player.time, count: player.count, alive };

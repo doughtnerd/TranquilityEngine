@@ -5,7 +5,7 @@
 import type { SpawnSettings } from "../../../scene/particleCompile";
 import { HEADER_VEC4, KERNEL_FLOATS, LUT_SAMPLES, U, bakeLuts, writeBindings, type KernelExecutor, type KernelSystem } from "../../../scene/particleKernelProgram";
 import type { EvalContext } from "../../../scene/particleNodes";
-import { JsKernel } from "./kernelJs";
+import { JsKernel, type OutputValues } from "./kernelJs";
 import type { ParticleRaycast } from "./kernelSteps";
 import { KernelSpawner, type LiveBox } from "./spawner";
 
@@ -49,7 +49,16 @@ export interface KernelRun {
    * space, their fastest speed and output `output`'s largest drawn size; null when none lives; absent: not known.
    */
   liveBounds?(output: number): LiveBounds | null;
+  /**
+   * Visit each live particle as output `output` draws it (ADR 0675's Volumetric Fog output feeds the fog from these),
+   * where the executor keeps the state on the CPU (JavaScript): its position in the system's space, its drawn size
+   * (world units) and its drawn colour (linear RGBA, the tint applied). Absent: not known (the GPU executors).
+   */
+  eachLive?(output: number, visit: LiveVisitor): void;
 }
+
+/** `KernelRun.eachLive`'s visitor: a live particle's position (system space), drawn size and linear colour. */
+export type LiveVisitor = (x: number, y: number, z: number, size: number, r: number, g: number, b: number, a: number) => void;
 
 /** The live particles of a system, for its bounds (ADR 0670 §3). */
 export interface LiveBounds {
@@ -88,6 +97,18 @@ export class JsRun implements KernelRun {
   liveBounds(output: number): LiveBounds | null {
     const box = this.js.liveBox();
     return box && { ...box, size: this.js.largestSize(output) };
+  }
+  eachLive(output: number, visit: LiveVisitor): void {
+    const js = this.js;
+    const s = js.state;
+    const out: OutputValues = { color: [0, 0, 0, 0], size: 0, tile: 0 };
+    for (let i = 0, n = js.drawCount; i < n; i++) {
+      if (!js.alive(i)) continue;
+      js.output(i, output, out);
+      const o = i * KERNEL_FLOATS;
+      const c = out.color;
+      visit(s[o], s[o + 1], s[o + 2], out.size, c[0], c[1], c[2], c[3]);
+    }
   }
   cpuState(): Float32Array {
     return this.js.state;

@@ -729,28 +729,7 @@ vec4 k_hist(float k) {
 }`;
   // The KSL helpers read uniforms as `ku[i]`; here they come from a texture row.
   const body = ksl(kernelOutputKsl(out) + ORIENT + (trail ? TRAIL : ""), dialect).replace(/\bku\[([^\]]+)\]/g, "k_u($1)");
-  const fetch = (tex: string, x: string, y: string) => (wgsl ? `textureLoad(${tex}, vec2i(${x}, ${y}), 0)` : `texelFetch(${tex}, ivec2(${x}, ${y}), 0)`);
-  const state = opts.interleaved
-    ? wgsl
-      ? `fn k_kpState(i: i32, a: i32) -> vec4f { let w = i32(${u("kpdraw3")}.y); return ${fetch("kpst", "(i % w) * 4 + a", "i / w")}; }`
-      : `vec4 k_kpState(int i, int a) { int w = int(kpdraw3.y); return ${fetch("kpst", "(i % w) * 4 + a", "i / w")}; }`
-    : wgsl
-      ? `fn k_kpState(i: i32, a: i32) -> vec4f {
-  let w = i32(${u("kpdraw3")}.y);
-  let c = vec2i(i % w, i / w);
-  if (a == 0) { return textureLoad(kps0, c, 0); }
-  if (a == 1) { return textureLoad(kps1, c, 0); }
-  if (a == 2) { return textureLoad(kps2, c, 0); }
-  return textureLoad(kps3, c, 0);
-}`
-      : `vec4 k_kpState(int i, int a) {
-  int w = int(kpdraw3.y);
-  ivec2 c = ivec2(i % w, i / w);
-  if (a == 0) { return texelFetch(kps0, c, 0); }
-  if (a == 1) { return texelFetch(kps1, c, 0); }
-  if (a == 2) { return texelFetch(kps2, c, 0); }
-  return texelFetch(kps3, c, 0);
-}`;
+  const state = stateFetch(dialect, opts.interleaved, wgsl ? `i32(${u("kpdraw3")}.y)` : "int(kpdraw3.y)");
   const textures = wgsl
     ? [...(opts.interleaved ? ["kpst"] : ["kps0", "kps1", "kps2", "kps3"]), "kpu", "kpl", ...(opts.sorted ? ["kpidx"] : [])].map((t) => `var ${t}: texture_2d<f32>;`).join("\n")
     : [...(opts.interleaved ? ["kpst"] : ["kps0", "kps1", "kps2", "kps3"]), "kpu", "kpl", ...(opts.sorted ? ["kpidx"] : [])].map((t) => `uniform highp sampler2D ${t};`).join("\n");
@@ -883,6 +862,116 @@ vNormalW = normalize(normalUpdated);
 #endif
 `;
   return { definitions, update, worldPos };
+}
+
+/**
+ * `k_kpState(i, a)`: vec4 `a` of slot `i`'s state, read from the state textures a run hands out (`BabylonRun.textures`):
+ * one texture of four texels a slot (`kpst`, interleaved: WebGPU's copy of its buffer) or four (`kps0`..`kps3`), `width`
+ * (an int expression) slots a row.
+ */
+function stateFetch(dialect: ShaderDialect, interleaved: boolean, width: string): string {
+  const wgsl = dialect === "wgsl";
+  if (interleaved) {
+    return wgsl
+      ? `fn k_kpState(i: i32, a: i32) -> vec4f { let w = ${width}; return textureLoad(kpst, vec2i((i % w) * 4 + a, i / w), 0); }`
+      : `vec4 k_kpState(int i, int a) { int w = ${width}; return texelFetch(kpst, ivec2((i % w) * 4 + a, i / w), 0); }`;
+  }
+  return wgsl
+    ? `fn k_kpState(i: i32, a: i32) -> vec4f {
+  let w = ${width};
+  let c = vec2i(i % w, i / w);
+  if (a == 0) { return textureLoad(kps0, c, 0); }
+  if (a == 1) { return textureLoad(kps1, c, 0); }
+  if (a == 2) { return textureLoad(kps2, c, 0); }
+  return textureLoad(kps3, c, 0);
+}`
+    : `vec4 k_kpState(int i, int a) {
+  int w = ${width};
+  ivec2 c = ivec2(i % w, i / w);
+  if (a == 0) { return texelFetch(kps0, c, 0); }
+  if (a == 1) { return texelFetch(kps1, c, 0); }
+  if (a == 2) { return texelFetch(kps2, c, 0); }
+  return texelFetch(kps3, c, 0);
+}`;
+}
+
+/** The fog sphere copy's uniforms and textures (beside the post-process vertex shader's `scale`). */
+export const FOG_SPHERE_UNIFORMS = ["kfog"] as const;
+export function fogSphereSamplers(interleaved: boolean): string[] {
+  return [...(interleaved ? ["kpst"] : ["kps0", "kps1", "kps2", "kps3"]), "kpu", "kpl"];
+}
+
+/**
+ * The fog sphere copy (ADR 0675's Volumetric Fog output, GPU executors): slot `s`'s sphere from the run's state, through
+ * output `out`'s output stage. Fragment `(s, row)` of a `slots × 3` target writes row 0 (x, y, z, radius) in world space,
+ * row 1 (r, g, b, density) linear, row 2 (falloff, 0, 0, 0); a dead slot is all 0. `kfog`: (density, falloff, slots,
+ * state width). The radius is `radius` × the drawn size (`FOG_RADIUS`).
+ */
+const FOG_SPHERE = (radius: number) => /* KSL */ `
+FN(KV4, k_fogSphere, KI row, KV4 fog) {
+  if (!(a1.w > 0.0 && a0.w < a1.w)) { return KV4(0.0, 0.0, 0.0, 0.0); }
+  k_outputStage();
+  if (row == 0) {
+    VAR(KV3, p) = a0.xyz;
+    if (ku[${U.flags}].z < 0.5) { p = k_xform(p); }
+    return KV4(p, max(0.0, k_oSize) * ${fl(radius)});
+  }
+  if (row == 1) { return KV4(k_oColor.x, k_oColor.y, k_oColor.z, fog.x * max(0.0, k_oColor.w)); }
+  return KV4(fog.y, 0.0, 0.0, 0.0);
+}
+`;
+
+/**
+ * The fog sphere copy's fragment shader for an `EffectWrapper` (Babylon's post-process vertex shader, `vUV` over the
+ * target), reading the state textures a run hands out (`BabylonRun.textures`: `interleaved` on WebGPU), the uniforms
+ * row (`kpu`) and look-up table (`kpl`). See `FOG_SPHERE`.
+ */
+export function fogSphereShader(kernel: KernelSystem, k: number, dialect: ShaderDialect, interleaved: boolean, radius: number): string {
+  const out = kernel.outputs[k];
+  const wgsl = dialect === "wgsl";
+  const body = ksl(kernelOutputKsl(out) + FOG_SPHERE(radius), dialect).replace(/\bku\[([^\]]+)\]/g, "k_u($1)");
+  const textures = fogSphereSamplers(interleaved);
+  if (wgsl) {
+    return `varying vUV: vec2f;
+uniform kfog: vec4f;
+${textures.map((t) => `var ${t}: texture_2d<f32>;`).join("\n")}
+fn k_u(i: i32) -> vec4f { return textureLoad(kpu, vec2i(i, 0), 0); }
+fn k_lutAt(row: i32, i: i32) -> vec4f { return textureLoad(kpl, vec2i(i, row), 0); }
+${stateFetch(dialect, interleaved, "i32(uniforms.kfog.w)")}
+${body}
+@fragment
+fn main(input: FragmentInputs) -> FragmentOutputs {
+  let s = min(i32(fragmentInputs.vUV.x * uniforms.kfog.z), i32(uniforms.kfog.z) - 1);
+  let row = min(i32(fragmentInputs.vUV.y * 3.0), 2);
+  a0 = k_kpState(s, 0);
+  a1 = k_kpState(s, 1);
+  a2 = k_kpState(s, 2);
+  a3 = k_kpState(s, 3);
+  k_idx = f32(s);
+  fragmentOutputs.color = k_fogSphere(row, uniforms.kfog);
+}
+`;
+  }
+  return `precision highp float;
+precision highp int;
+varying vec2 vUV;
+uniform vec4 kfog;
+${textures.map((t) => `uniform highp sampler2D ${t};`).join("\n")}
+vec4 k_u(int i) { return texelFetch(kpu, ivec2(i, 0), 0); }
+vec4 k_lutAt(int row, int i) { return texelFetch(kpl, ivec2(i, row), 0); }
+${stateFetch(dialect, interleaved, "int(kfog.w)")}
+${body}
+void main(void) {
+  int s = min(int(vUV.x * kfog.z), int(kfog.z) - 1);
+  int row = min(int(vUV.y * 3.0), 2);
+  a0 = k_kpState(s, 0);
+  a1 = k_kpState(s, 1);
+  a2 = k_kpState(s, 2);
+  a3 = k_kpState(s, 3);
+  k_idx = float(s);
+  gl_FragColor = k_fogSphere(row, kfog);
+}
+`;
 }
 
 /** Whether output `k` draws as a trail ribbon (a trail output of a system that keeps a history, ADR 0126). */

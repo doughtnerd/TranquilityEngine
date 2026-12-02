@@ -30,7 +30,7 @@
  * source)`, which returns a function that removes the source. With no source registered the grid has no particles.
  * Each frame, for each camera with a grid, every source is asked for:
  * - `spheres(out, camera)`: the live particles of JavaScript-executor systems, pushed into a `SphereList` as world-space
- *   spheres (centre, radius = the particle's size, linear colour, density = the output's density × colour alpha, falloff:
+ *   spheres (centre, radius = half the particle's size (its diameter), linear colour, density = the output's density × colour alpha, falloff:
  *   the density is `density · (1 − (r/R)²)^falloff`). The module bins them into the grid's 8 × 8-froxel screen tiles (the
  *   `FRAME_SPHERES` nearest, ≤ `TILE_SPHERES` a tile; `binSpheres`) and uploads them; pass 1 loops over its tile's list.
  * - `gpuSystems(out, camera)` (optional): GPU-executor systems, at most `VOLUMETRIC_GPU_SYSTEMS` per frame (the first

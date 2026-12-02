@@ -4,7 +4,7 @@
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type { ContextKind, OutputContext, OutputCutout, OutputResolution, OutputSettings, OutputSort, ParticleGraphSystem, SimulationChoice } from "../../../../../engine/scene/particleGraph";
-import { DEFAULT_CUTOUT_THRESHOLD, DEFAULT_CUTOUT_VERTICES, OUTPUT_TYPES } from "../../../../../engine/scene/particleGraph";
+import { DEFAULT_CUTOUT_THRESHOLD, DEFAULT_CUTOUT_VERTICES, DEFAULT_FOG_DENSITY, DEFAULT_FOG_FALLOFF, OUTPUT_TYPES, outputDraws } from "../../../../../engine/scene/particleGraph";
 import {
   contextOf,
   outputCount,
@@ -13,6 +13,8 @@ import {
   setOutputCutout,
   setOutputCutoutThreshold,
   setOutputCutoutVertices,
+  setOutputFogDensity,
+  setOutputFogFalloff,
   setOutputMaxScreenSize,
   setOutputResolution,
   setOutputSettings,
@@ -170,11 +172,29 @@ function OutputSettingsView(props: { system: ParticleGraphSystem; output: number
   const id = props.system.id;
   const o = props.output;
   const set = (patch: Partial<OutputSettings>) => commit(setOutputSettings(graph, id, patch, o));
+  const typeSetting = (
+    <Setting label="Type">
+      <ChoiceValue label="Output type" value={out.type} choices={OUTPUT_TYPES} labels={OUTPUT_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputType(graph, id, v as typeof out.type, o))} />
+    </Setting>
+  );
+  if (!outputDraws(out.type)) {
+    // Volumetric Fog (ADR 0675): no draw, so none of the drawing settings apply.
+    return (
+      <div class="pg-settings">
+        {typeSetting}
+        <Setting label="Density" title="Fog density (extinction per metre) at a particle's centre, times its colour's alpha">
+          <NumField label="Density" value={s.density ?? DEFAULT_FOG_DENSITY} min={0} disabled={readOnly} onCommit={(n) => commit(setOutputFogDensity(graph, id, n, o))} />
+        </Setting>
+        <Setting label="Falloff" title="How the density thins toward the sphere's edge: (1 − (r/R)²) to this power; 0 is even throughout">
+          <NumField label="Falloff" value={s.falloff ?? DEFAULT_FOG_FALLOFF} min={0} disabled={readOnly} onCommit={(n) => commit(setOutputFogFalloff(graph, id, n, o))} />
+        </Setting>
+        <p class="pg-hint">Each particle adds a sphere of fog (its size is the diameter, its colour tints the fog) to the scene's volumetric fog: a Fog with Volumetric on, on a quality tier that has it. It draws nothing itself, so this preview doesn't show it.</p>
+      </div>
+    );
+  }
   return (
     <div class="pg-settings">
-      <Setting label="Type">
-        <ChoiceValue label="Output type" value={out.type} choices={OUTPUT_TYPES} labels={OUTPUT_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputType(graph, id, v as typeof out.type, o))} />
-      </Setting>
+      {typeSetting}
       <Setting label="Material" title="A material asset; with none, an unlit material using the texture and blending">
         <AssetPicker class={PICKER} label="Material" value={s.material} kinds={["material"]} none="(none)" disabled={readOnly} onCommit={(v) => set({ material: v })} />
       </Setting>

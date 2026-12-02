@@ -3,7 +3,7 @@
 //
 // A system's fixed bounds (`SystemSettings.bounds`, in its space) are its box as authored. Without them ("auto"), the
 // JavaScript executor's live particles are: their positions' box, padded by how far the output draws each particle
-// from its position (half a rotated quad, a stretched streak's length, a model's reach). Trails (whose history
+// from its position (half a rotated quad, a stretched streak's length, a model's reach, a fog sphere's radius). Trails (whose history
 // trails behind the live positions) and GPU executors (whose particles aren't read back) aren't culled in auto.
 import type { KernelSystem } from "../../scene/particleKernelProgram";
 import type { LiveBounds } from "./gpu/kernelEffect";
@@ -12,6 +12,13 @@ export interface Box3 {
   min: [number, number, number];
   max: [number, number, number];
 }
+
+/**
+ * A Volumetric Fog output's sphere radius per unit of size (ADR 0675): a particle's size is the sphere's diameter, as a
+ * billboard's size is its width (and Unity's volumetric fog particles' size), so swapping a quad output for Volumetric
+ * Fog keeps a cloud's extent.
+ */
+export const FOG_RADIUS = 0.5;
 
 /** Half the diagonal of the unit quad: how far a rotated quad (or a cutout inside it) reaches per unit of size. */
 const QUAD_REACH = Math.SQRT1_2;
@@ -59,6 +66,7 @@ export function outputBox(kernel: KernelSystem, k: number, matrix: ArrayLike<num
   const size = Math.max(0, live.size);
   let pad: number;
   if (out.type === "mesh") pad = size * meshReach;
+  else if (out.type === "volumetricFog") pad = size * FOG_RADIUS;
   else if (out.type === "stretched") {
     const speed = live.speed * (local ? maxScale(matrix) : 1);
     pad = Math.max(size * QUAD_REACH, size * Math.abs(out.settings.lengthScale) + speed * Math.abs(out.settings.speedScale));
