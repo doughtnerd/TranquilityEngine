@@ -264,9 +264,8 @@ describe("the King of Pirates sample", () => {
     const mine = seen.filter((s) => s.rep.isOwnedLocally);
     expect(mine).toHaveLength(1);
     expect(mine[0].rep.isPredictedLocally).toBe(true);
-    // Ships churn the water on the client: each carries a WaterWake the sea's shader draws (ADR 0459), shown
-    // while it's afloat and seen (the wakes are only for the eye: the server World has none).
-    expect(server._componentsOfType(WaterWake)).toEqual([]);
+    // Ships churn the water on the client: each carries a WaterWake from its prefab that the sea's shader draws
+    // (ADR 0459), shown while it's afloat and seen (the server's ships carry it too, but nothing draws there).
     const wakes = client._componentsOfType(WaterWake);
     expect(wakes).toHaveLength(6);
     for (const s of seen) {
@@ -275,9 +274,9 @@ describe("the King of Pirates sample", () => {
       expect(wake.strength).toBe(s.data.sunk > 0 ? 0 : wake.strength);
     }
     expect(wakes.some((w) => w.strength === 1)).toBe(true);
-    // Each also throws bow spray, port and starboard, as hard as it is fast (none on the server; none while sunk or unseen).
+    // Each also throws bow spray, port and starboard, as hard as it is fast (never on the server; none while sunk or unseen).
     const sprays = (world: World) => world._componentsOfType(ParticleSystem).filter((p) => p.node.name.startsWith("Bow Spray"));
-    expect(sprays(server)).toEqual([]);
+    expect(sprays(server).every((p) => p.emissionScale === 0)).toBe(true);
     expect(sprays(client)).toHaveLength(12);
     expect(sprays(client).some((p) => p.emissionScale > 0)).toBe(true);
     for (const s of seen) if (s.data.sunk > 0) for (const p of s.rep.node.children.flatMap((c) => c.getComponents(ParticleSystem))) expect(p.emissionScale).toBe(0);

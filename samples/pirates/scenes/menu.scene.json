@@ -183,6 +183,89 @@
       {
        "type": "engine.Transform",
        "data": {}
+      },
+      {
+       "type": "engine.WaterWake",
+       "data": {
+        "fullSpeed": 9,
+        "width": 3.2,
+        "life": 2.6,
+        "bow": 2.25,
+        "stern": -1.8,
+        "foam": 0.6,
+        "ripples": 0.6,
+        "footprint": "asset:textures/ship_footprint.png",
+        "draft": 0.6,
+        "feather": 0.3,
+        "footprintSize": [
+         2.44,
+         5.15
+        ],
+        "footprintOffset": [
+         0,
+         0.075
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "id": "ship0-spray-port",
+     "name": "Bow Spray (port)",
+     "parent": "ship0",
+     "components": [
+      {
+       "type": "engine.Transform",
+       "data": {
+        "position": [
+         -0.4,
+         0.2,
+         1.75
+        ],
+        "rotation": [
+         0,
+         0,
+         0.4332,
+         0.9013
+        ]
+       }
+      },
+      {
+       "type": "engine.ParticleSystem",
+       "data": {
+        "effect": "asset:effects/bowspray.particles.json",
+        "emissionScale": 0
+       }
+      }
+     ]
+    },
+    {
+     "id": "ship0-spray-starboard",
+     "name": "Bow Spray (starboard)",
+     "parent": "ship0",
+     "components": [
+      {
+       "type": "engine.Transform",
+       "data": {
+        "position": [
+         0.4,
+         0.2,
+         1.75
+        ],
+        "rotation": [
+         0,
+         0,
+         -0.4332,
+         0.9013
+        ]
+       }
+      },
+      {
+       "type": "engine.ParticleSystem",
+       "data": {
+        "effect": "asset:effects/bowspray.particles.json",
+        "emissionScale": 0
+       }
       }
      ]
     },
@@ -240,6 +323,89 @@
       {
        "type": "engine.Transform",
        "data": {}
+      },
+      {
+       "type": "engine.WaterWake",
+       "data": {
+        "fullSpeed": 9,
+        "width": 3.2,
+        "life": 2.6,
+        "bow": 2.25,
+        "stern": -1.8,
+        "foam": 0.6,
+        "ripples": 0.6,
+        "footprint": "asset:textures/ship_footprint.png",
+        "draft": 0.6,
+        "feather": 0.3,
+        "footprintSize": [
+         2.44,
+         5.15
+        ],
+        "footprintOffset": [
+         0,
+         0.075
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "id": "ship1-spray-port",
+     "name": "Bow Spray (port)",
+     "parent": "ship1",
+     "components": [
+      {
+       "type": "engine.Transform",
+       "data": {
+        "position": [
+         -0.4,
+         0.2,
+         1.75
+        ],
+        "rotation": [
+         0,
+         0,
+         0.4332,
+         0.9013
+        ]
+       }
+      },
+      {
+       "type": "engine.ParticleSystem",
+       "data": {
+        "effect": "asset:effects/bowspray.particles.json",
+        "emissionScale": 0
+       }
+      }
+     ]
+    },
+    {
+     "id": "ship1-spray-starboard",
+     "name": "Bow Spray (starboard)",
+     "parent": "ship1",
+     "components": [
+      {
+       "type": "engine.Transform",
+       "data": {
+        "position": [
+         0.4,
+         0.2,
+         1.75
+        ],
+        "rotation": [
+         0,
+         0,
+         -0.4332,
+         0.9013
+        ]
+       }
+      },
+      {
+       "type": "engine.ParticleSystem",
+       "data": {
+        "effect": "asset:effects/bowspray.particles.json",
+        "emissionScale": 0
+       }
       }
      ]
     },
@@ -297,6 +463,89 @@
       {
        "type": "engine.Transform",
        "data": {}
+      },
+      {
+       "type": "engine.WaterWake",
+       "data": {
+        "fullSpeed": 9,
+        "width": 3.2,
+        "life": 2.6,
+        "bow": 2.25,
+        "stern": -1.8,
+        "foam": 0.6,
+        "ripples": 0.6,
+        "footprint": "asset:textures/ship_footprint.png",
+        "draft": 0.6,
+        "feather": 0.3,
+        "footprintSize": [
+         2.44,
+         5.15
+        ],
+        "footprintOffset": [
+         0,
+         0.075
+        ]
+       }
+      }
+     ]
+    },
+    {
+     "id": "ship2-spray-port",
+     "name": "Bow Spray (port)",
+     "parent": "ship2",
+     "components": [
+      {
+       "type": "engine.Transform",
+       "data": {
+        "position": [
+         -0.4,
+         0.2,
+         1.75
+        ],
+        "rotation": [
+         0,
+         0,
+         0.4332,
+         0.9013
+        ]
+       }
+      },
+      {
+       "type": "engine.ParticleSystem",
+       "data": {
+        "effect": "asset:effects/bowspray.particles.json",
+        "emissionScale": 0
+       }
+      }
+     ]
+    },
+    {
+     "id": "ship2-spray-starboard",
+     "name": "Bow Spray (starboard)",
+     "parent": "ship2",
+     "components": [
+      {
+       "type": "engine.Transform",
+       "data": {
+        "position": [
+         0.4,
+         0.2,
+         1.75
+        ],
+        "rotation": [
+         0,
+         0,
+         -0.4332,
+         0.9013
+        ]
+       }
+      },
+      {
+       "type": "engine.ParticleSystem",
+       "data": {
+        "effect": "asset:effects/bowspray.particles.json",
+        "emissionScale": 0
+       }
       }
      ]
     },
