@@ -219,7 +219,8 @@
           "lengthScale": 1,
           "trailLength": 20,
           "cameraFade": [2, 8],
-          "maxScreenSize": 0.5
+          "maxScreenSize": 0.5,
+          "resolution": "half"
         },
         "blocks": []
       }
@@ -431,7 +432,8 @@
           "lengthScale": 1,
           "trailLength": 20,
           "cameraFade": [2, 8],
-          "maxScreenSize": 0.5
+          "maxScreenSize": 0.5,
+          "resolution": "half"
         },
         "blocks": []
       }
