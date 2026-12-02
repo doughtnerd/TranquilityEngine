@@ -1,0 +1,7 @@
+/* A bake row under a component's fields in the Inspector: the button, its status line and an error (the
+   Navigation plugin's NavChunk bake, ADR 0065, the reflection probe's and the Water plugin's footprint bake, which
+   share the classes). Part of the SDK, so plugins get it with `myco/editor`; the editor's own UI imports it from here. */
+.nav-chunk-bake { display: flex; flex-direction: column; gap: 4px; padding: 6px 8px 8px; border-top: 1px solid var(--border); }
+.nav-chunk-bake-row { display: flex; align-items: center; gap: 8px; }
+.nav-chunk-bake-status { font-size: var(--fs-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nav-chunk-error { margin: 0; padding: 4px 6px; border: 1px solid var(--danger); border-radius: 4px; background: var(--danger-soft); color: var(--danger); font-size: var(--fs-sm); }
