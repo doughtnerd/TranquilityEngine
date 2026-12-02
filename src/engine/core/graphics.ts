@@ -162,6 +162,11 @@ export interface QualityTier {
   occluderBudget: number;
   /** How many views per frame run occlusion culling (ADR 0543 §4; a whole number, 0–8): 1 is the main camera. */
   occlusionViews: number;
+  /**
+   * Whether particle outputs set to half resolution draw at half resolution (ADR 0673); off, they draw at full
+   * resolution like the rest.
+   */
+  halfResParticles: boolean;
 }
 
 /** The occlusion culling depth buffer's size (ADR 0543 §5): off, low (256×128) or high (320×180). */
@@ -208,10 +213,10 @@ export const defaultGraphics = (): GraphicsSettings => ({
   autoDetect: false,
   targetFrameRate: 60,
   tiers: [
-    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1 },
-    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1 },
-    { name: "High", renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1 },
-    { name: "Ultra", renderScale: 1.25, antialias: "msaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 120, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1 },
+    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true },
+    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: true },
+    { name: "High", renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false },
+    { name: "Ultra", renderScale: 1.25, antialias: "msaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 120, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1, halfResParticles: false },
   ],
 });
 
@@ -232,7 +237,7 @@ export function pipelineTierKey(t: Readonly<QualityTier>): string {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const TIER_KEYS = ["name", "renderScale", "antialias", "shadows", "shadowCascades", "cascadedLights", "shadowDistance", "anisotropy", "shaderLevel", "postProcessing", "bloom", "ambientOcclusion", "depthOfField", "reflectionProbes", "particles", "lights2D", "water", ...VISIBILITY_KEYS];
+const TIER_KEYS = ["name", "renderScale", "antialias", "shadows", "shadowCascades", "cascadedLights", "shadowDistance", "anisotropy", "shaderLevel", "postProcessing", "bloom", "ambientOcclusion", "depthOfField", "reflectionProbes", "particles", "lights2D", "water", ...VISIBILITY_KEYS, "halfResParticles"];
 
 /**
  * Read a `graphics` section leniently: bad values are reported and replaced by the default
@@ -260,6 +265,8 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       // any other name), so a project's own "Low" keeps Low's LOD settings and occlusion off.
       const sameNamed = defaultGraphics().tiers.find((d) => d.name === t.name);
       if (sameNamed) Object.assign(tier, Object.fromEntries(VISIBILITY_KEYS.map((key) => [key, sameNamed[key]])));
+      // ADR 0673: a tier written before half-resolution particles existed takes the same-named default tier's value (High's, off, for any other name).
+      if (sameNamed) tier.halfResParticles = sameNamed.halfResParticles;
       for (const key of Object.keys(t)) if (!TIER_KEYS.includes(key)) problems.push(`${at} ("${t.name}"): unknown setting "${key}".`);
       const bad = (key: string, expected: string) => problems.push(`${at} ("${t.name}"): ${key} should be ${expected}; using ${JSON.stringify(tier[key as keyof QualityTier])}.`);
       if (t.renderScale !== undefined) {
@@ -315,7 +322,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       // low, medium and high (and Ultra, at shader level high) the same way.
       if (t.water === undefined) tier.water = tier.shaderLevel;
       else choice("water", WATER_QUALITIES);
-      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade"] as const) {
+      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade", "halfResParticles"] as const) {
         if (t[key] === undefined) continue;
         if (typeof t[key] === "boolean") tier[key] = t[key] as boolean;
         else bad(key, "true or false");

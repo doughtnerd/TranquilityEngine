@@ -30,6 +30,7 @@ import {
   setOutputCutoutThreshold,
   setOutputCutoutVertices,
   setOutputMaxScreenSize,
+  setOutputResolution,
   setOutputSoftness,
   setSystemBounds,
   setOutputSort,
@@ -440,6 +441,14 @@ describe("simulation, seed, softness and several outputs", () => {
     for (const key of ["cutout", "cutoutVertices", "cutoutThreshold", "cameraFade", "maxScreenSize"]) expect(key in g.systems[0].output.settings).toBe(false);
     expect("bounds" in g.systems[0].settings).toBe(false);
     expect(setSystemBounds(g, "s1", { center: [0, 0, 0], size: [-1, 1, 1] })).toBe(g); // a negative size is auto, as it was
+  });
+
+  it("sets the output's resolution (ADR 0673): half is written, full is not", () => {
+    let g = sample();
+    g = setOutputResolution(g, "s1", "half");
+    expect(g.systems[0].output.settings.resolution).toBe("half");
+    g = setOutputResolution(g, "s1", "full");
+    expect("resolution" in g.systems[0].output.settings).toBe(false);
   });
 
   it("sets softness, and 0 turns it off", () => {

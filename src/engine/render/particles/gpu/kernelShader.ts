@@ -216,6 +216,24 @@ export interface DrawShaderOptions {
    * (Babylon's `overdrawShader`), called last under `MYCO_OVERDRAW`. Absent: no overdraw output.
    */
   overdraw?: string;
+  /**
+   * Half resolution (ADR 0673): the draw renders into the camera's half-size target, so it tests its depth by hand
+   * against the half-size scene depth bound as `kdepthTex` (size `ksoft.xy`; discarded when behind it; the soft fade
+   * reads the same depth) and writes premultiplied colour (the target blends `ONE, ONE_MINUS_SRC_ALPHA`).
+   */
+  halfRes?: boolean;
+}
+
+/** Whether a draw's fragment shader reads the scene depth (`kdepthTex`, `ksoft`): soft particles, or half resolution (ADR 0673). */
+export const drawReadsDepth = (opts: DrawShaderOptions): boolean => opts.soft || !!opts.halfRes;
+
+/**
+ * The fragment code that reads the scene depth (`read`, defining `scene`), then the half-res depth test and the soft
+ * fade where the draw has them; empty for a draw that reads no depth.
+ */
+function depthCode(opts: DrawShaderOptions, read: string[], test: string, fade: string): string {
+  if (!drawReadsDepth(opts)) return "";
+  return [...read, ...(opts.halfRes ? [test] : []), ...(opts.soft ? [fade] : [])].join("\n  ");
 }
 
 /**
@@ -292,22 +310,15 @@ varying vec3 vWorld;
 varying vec3 vEye;
 uniform sampler2D ktex;
 uniform vec4 kdraw2;
-${opts.soft ? "uniform sampler2D kdepthTex;\nuniform vec4 ksoft;" : ""}
+${drawReadsDepth(opts) ? "uniform sampler2D kdepthTex;\nuniform vec4 ksoft;" : ""}
 ${opts.fog ?? ""}${opts.overdraw ? `\n${opts.overdraw}` : ""}
 void main() {
   vec4 t = texture2D(ktex, vUV);
   if (kdraw2.x > 0.5) { t = mix(t, texture2D(ktex, vUV2), vBlend); }
   vec4 col = t * vColor;
-  ${
-    opts.soft
-      ? `vec2 suv = gl_FragCoord.xy / ksoft.xy;
-  float scene = abs(texture2D(kdepthTex, suv).r);
-  if (scene == 0.0) { scene = 1e9; }
-  col.a *= clamp((scene - vDepth) / max(kdraw2.y, 0.0001), 0.0, 1.0);`
-      : ""
-  }
+  ${depthCode(opts, ["vec2 suv = gl_FragCoord.xy / ksoft.xy;", "float scene = abs(texture2D(kdepthTex, suv).r);", "if (scene == 0.0) { scene = 1e9; }"], "if (vDepth > scene) { discard; }", "col.a *= clamp((scene - vDepth) / max(kdraw2.y, 0.0001), 0.0, 1.0);")}
   ${opts.fog ? FOG_GLSL : ""}
-  if (kdraw2.z > 0.5) { col.rgb *= col.a; }${opts.overdraw ? OVERDRAW_CALL : ""}
+  ${opts.halfRes ? "col.rgb *= col.a; // half-res: premultiplied into its target (ADR 0673)" : "if (kdraw2.z > 0.5) { col.rgb *= col.a; }"}${opts.overdraw ? OVERDRAW_CALL : ""}
   gl_FragColor = col;
 }
 `;
@@ -469,7 +480,7 @@ varying vEye : vec3<f32>;
 var ktex : texture_2d<f32>;
 var ktexSampler : sampler;
 uniform kdraw2 : vec4<f32>;
-${opts.soft ? "var kdepthTex : texture_2d<f32>;\nuniform ksoft : vec4<f32>;" : ""}
+${drawReadsDepth(opts) ? "var kdepthTex : texture_2d<f32>;\nuniform ksoft : vec4<f32>;" : ""}
 ${opts.fog ?? ""}${opts.overdraw ? `\n${opts.overdraw}` : ""}
 @fragment
 fn main(input : FragmentInputs) -> FragmentOutputs {
@@ -477,17 +488,14 @@ fn main(input : FragmentInputs) -> FragmentOutputs {
   let t2 = textureSample(ktex, ktexSampler, fragmentInputs.vUV2);
   if (uniforms.kdraw2.x > 0.5) { t = mix(t, t2, fragmentInputs.vBlend); }
   var col = t * fragmentInputs.vColor;
-  ${
-    opts.soft
-      ? `let dims = vec2f(textureDimensions(kdepthTex));
-  let pc = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), dims - 1.0));
-  var scene = abs(textureLoad(kdepthTex, pc, 0).r);
-  if (scene == 0.0) { scene = 1e9; }
-  col.a = col.a * clamp((scene - fragmentInputs.vDepth) / max(uniforms.kdraw2.y, 0.0001), 0.0, 1.0);`
-      : ""
-  }
+  ${depthCode(
+    opts,
+    ["let dims = vec2f(textureDimensions(kdepthTex));", "let pc = vec2i(clamp(fragmentInputs.position.xy, vec2f(0.0), dims - 1.0));", "var scene = abs(textureLoad(kdepthTex, pc, 0).r);", "if (scene == 0.0) { scene = 1e9; }"],
+    "if (fragmentInputs.vDepth > scene) { discard; }",
+    "col.a = col.a * clamp((scene - fragmentInputs.vDepth) / max(uniforms.kdraw2.y, 0.0001), 0.0, 1.0);",
+  )}
   ${opts.fog ? FOG_WGSL : ""}
-  if (uniforms.kdraw2.z > 0.5) { col = vec4f(col.rgb * col.a, col.a); }${opts.overdraw ? OVERDRAW_CALL : ""}
+  ${opts.halfRes ? "col = vec4f(col.rgb * col.a, col.a);" : "if (uniforms.kdraw2.z > 0.5) { col = vec4f(col.rgb * col.a, col.a); }"}${opts.overdraw ? OVERDRAW_CALL : ""}
   fragmentOutputs.color = col;
 }
 `;

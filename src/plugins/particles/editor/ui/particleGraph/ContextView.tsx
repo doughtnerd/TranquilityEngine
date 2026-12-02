@@ -3,7 +3,7 @@
 // material or texture and blending), then its stack of blocks and a "+" to add one.
 import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { ContextKind, OutputContext, OutputCutout, OutputSettings, OutputSort, ParticleGraphSystem, SimulationChoice } from "../../../../../engine/scene/particleGraph";
+import type { ContextKind, OutputContext, OutputCutout, OutputResolution, OutputSettings, OutputSort, ParticleGraphSystem, SimulationChoice } from "../../../../../engine/scene/particleGraph";
 import { DEFAULT_CUTOUT_THRESHOLD, DEFAULT_CUTOUT_VERTICES, OUTPUT_TYPES } from "../../../../../engine/scene/particleGraph";
 import {
   contextOf,
@@ -14,6 +14,7 @@ import {
   setOutputCutoutThreshold,
   setOutputCutoutVertices,
   setOutputMaxScreenSize,
+  setOutputResolution,
   setOutputSettings,
   setOutputSoftness,
   setOutputSort,
@@ -38,6 +39,8 @@ const SORT_LABELS: Record<string, string> = { auto: "Auto", on: "On", off: "Off"
 const BLENDINGS: OutputSettings["blending"][] = ["additive", "alpha", "premultiplied"];
 const CUTOUTS: OutputCutout[] = ["auto", "off"];
 const CUTOUT_LABELS: Record<string, string> = { auto: "Auto", off: "Off" };
+const RESOLUTIONS: OutputResolution[] = ["full", "half"];
+const RESOLUTION_LABELS: Record<string, string> = { full: "Full", half: "Half" };
 const BOUNDS_LABELS: Record<string, string> = { auto: "Auto", fixed: "Fixed" };
 /** What a newly fixed box, and a newly switched-on camera fade, start at. */
 const NEW_BOUNDS = { center: [0, 0, 0] as [number, number, number], size: [10, 10, 10] as [number, number, number] };
@@ -224,6 +227,11 @@ function OutputSettingsView(props: { system: ParticleGraphSystem; output: number
       <Setting label="Max screen size" title="The most of the screen's height one particle may cover (0–1, 0 = no limit): limits the cost of huge particles near the camera.">
         <NumField label="Max screen size" value={s.maxScreenSize ?? 0} min={0} disabled={readOnly} onCommit={(n) => commit(setOutputMaxScreenSize(graph, id, n, o))} />
       </Setting>
+      {!s.material && (out.type === "quad" || out.type === "stretched") && (
+        <Setting label="Resolution" title="Half draws these particles at half the screen's resolution (a quarter of the pixels), for large soft smoke and fog; they show over other transparent objects. Quality tiers without half-res particles draw them full.">
+          <ChoiceValue label="Resolution" value={s.resolution ?? "full"} choices={RESOLUTIONS} labels={RESOLUTION_LABELS} readOnly={readOnly} onChange={(v) => commit(setOutputResolution(graph, id, v as OutputResolution, o))} />
+        </Setting>
+      )}
       <Setting label="Render order" title="Higher draws later">
         <NumField label="Render order" value={s.renderOrder} integer disabled={readOnly} onCommit={(n) => set({ renderOrder: n })} />
       </Setting>

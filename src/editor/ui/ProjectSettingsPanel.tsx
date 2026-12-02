@@ -601,7 +601,7 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
       }}
     />
   );
-  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade", label: string, disabled = false) => (
+  const toggle = (i: number, key: "postProcessing" | "bloom" | "depthOfField" | "lodCrossfade" | "halfResParticles", label: string, disabled = false) => (
     <input
       type="checkbox"
       aria-label={`${g.tiers[i].name} ${label}`}
@@ -756,6 +756,10 @@ function Tiers(props: { draft: SettingsDraft; problems: readonly SettingsProblem
             <label>
               <span class="tier-label">Particles</span>
               {choice(i, "particles", "particles", PARTICLE_QUALITIES)}
+            </label>
+            <label title="Particle outputs set to half resolution draw at half resolution (off: they draw at full resolution; ADR 0673)">
+              <span class="tier-label">Half-res particles</span>
+              {toggle(i, "halfResParticles", "half-res particles")}
             </label>
             <label>
               <span class="tier-label">2D lights</span>

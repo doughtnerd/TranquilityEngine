@@ -102,6 +102,8 @@ The domain terms used in Myco Engine's code, decision records and reviews. Add a
 - **Fixed bounds (particle system):** a system's authored box in its own space, used for camera culling; "auto" bounds are the JavaScript executor's live box (ADR 0670).
 - **Effect type:** a shared `*.effecttype.json` asset saying how particle effects of a kind are culled and scaled at each particle quality: max distance, time off-screen, instance cap, spawn scale and the **cull reaction** (pause, stop or kill) (ADR 0671).
 - **Fog volume:** a FogVolume component: an ellipsoid of local fog whose density integral along each view ray is closed-form, applied wherever height fog is (ADR 0672).
+- **Half-res particles:** particle outputs drawn into a half-size target and composited with a depth-aware upsample (ADR 0673).
+- **Nearest-depth upsample:** the half-res composite takes the half-size texel whose depth is closest to the full-size pixel's, unless all four agree within 10% (then bilinear) (ADR 0673).
 - **Overdraw view:** the scene view's draw mode that colours each pixel by how many transparent layers cover it, with opaque geometry shown dark grey (ADR 0674).
 - **Thumbnail renderer:** a `BabylonRenderer` made with `forThumbnail` that draws a prefab's, scene's, environment map's or sky's headless World with the real render features on the thumbnail engine (ADR 0153, 0189), under the thumbnail policy (no warm-up machinery, a shared studio room, an engine it doesn't own). The thumbnail code only frames and captures.
 - **Engine factory:** `createEngine` (`render/babylon/createEngine.ts`, ADR 0244), the one place a Babylon engine that draws into a canvas is made, for a World's surface and every preview and thumbnail: WebGPU, else, or when WebGPU can't start, WebGL2.

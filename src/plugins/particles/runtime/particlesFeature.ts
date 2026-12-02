@@ -38,6 +38,7 @@ function particleHost(host: BabylonFeatureHost): BabylonParticleHost {
     texture: (path) => host.materials.loadTexture(path),
     tierScale: () => PARTICLE_SCALE[Graphics.tier.particles],
     particleQuality: () => Graphics.tier.particles, // effect types cull by its level (ADR 0671)
+    halfResParticles: () => Graphics.tier.halfResParticles, // half-res outputs draw half only where the tier allows (ADR 0673)
     sortOrder: (layer, order, y) => host.quads.place(layer, order, { y }), // 2D systems (ADR 0415, 0440): the one place rule (ADR 0450)
     materials2D: host.materials2D, // 2D systems' lighting (ADR 0415, 0418)
     warnOnce: (key, message) => host.warnOnce(key, message),
