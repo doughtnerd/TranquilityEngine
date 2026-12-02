@@ -4,9 +4,9 @@
 // paint over afterwards; baking again overwrites it.
 import { useState } from "preact/hooks";
 import { WaterWake } from "../../../engine/render/water/WaterWake";
+import { normalizeAssetPath } from "../../../engine/scene/assetPath";
 import { editor, type InspectorSectionProps } from "../../../editor/sdk";
 import { bakeWakeFootprint } from "./wakeFootprintBake";
-import "../../../editor/ui/bake.css";
 
 const WATER_WAKE = "engine.WaterWake";
 
@@ -64,8 +64,8 @@ export function WakeFootprintSection({ scene, paths }: InspectorSectionProps) {
       </div>
       <span class="nav-chunk-bake-status" role="status">
         {confirming
-          ? `Overwrite ${wake.footprint.replace(/^asset:/, "")}, including any painting on it?`
-          : readOnly ?? (wake.footprint ? `Footprint: ${wake.footprint.replace(/^asset:/, "")}` : "No footprint: the hull presses an ellipse.")}
+          ? `Overwrite ${normalizeAssetPath(wake.footprint)}, including any painting on it?`
+          : readOnly ?? (wake.footprint ? `Footprint: ${normalizeAssetPath(wake.footprint)}` : "No footprint: the hull presses an ellipse.")}
       </span>
       {error && <p class="nav-chunk-error" role="alert">{error}</p>}
     </div>
