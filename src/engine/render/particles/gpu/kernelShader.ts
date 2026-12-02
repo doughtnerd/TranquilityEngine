@@ -211,6 +211,11 @@ export interface DrawShaderOptions {
    * and `mycoApplyHeightFog(rgb, p, eye)` (Babylon's `heightFogShader`). Absent: no fog.
    */
   fog?: string;
+  /**
+   * The overdraw view (ADR 0674): the renderer's fragment declarations providing `mycoOverdrawOut(colour)`
+   * (Babylon's `overdrawShader`), called last under `MYCO_OVERDRAW`. Absent: no overdraw output.
+   */
+  overdraw?: string;
 }
 
 /**
@@ -288,7 +293,7 @@ varying vec3 vEye;
 uniform sampler2D ktex;
 uniform vec4 kdraw2;
 ${opts.soft ? "uniform sampler2D kdepthTex;\nuniform vec4 ksoft;" : ""}
-${opts.fog ?? ""}
+${opts.fog ?? ""}${opts.overdraw ? `\n${opts.overdraw}` : ""}
 void main() {
   vec4 t = texture2D(ktex, vUV);
   if (kdraw2.x > 0.5) { t = mix(t, texture2D(ktex, vUV2), vBlend); }
@@ -302,7 +307,7 @@ void main() {
       : ""
   }
   ${opts.fog ? FOG_GLSL : ""}
-  if (kdraw2.z > 0.5) { col.rgb *= col.a; }
+  if (kdraw2.z > 0.5) { col.rgb *= col.a; }${opts.overdraw ? OVERDRAW_CALL : ""}
   gl_FragColor = col;
 }
 `;
@@ -465,7 +470,7 @@ var ktex : texture_2d<f32>;
 var ktexSampler : sampler;
 uniform kdraw2 : vec4<f32>;
 ${opts.soft ? "var kdepthTex : texture_2d<f32>;\nuniform ksoft : vec4<f32>;" : ""}
-${opts.fog ?? ""}
+${opts.fog ?? ""}${opts.overdraw ? `\n${opts.overdraw}` : ""}
 @fragment
 fn main(input : FragmentInputs) -> FragmentOutputs {
   var t = textureSample(ktex, ktexSampler, fragmentInputs.vUV);
@@ -482,7 +487,7 @@ fn main(input : FragmentInputs) -> FragmentOutputs {
       : ""
   }
   ${opts.fog ? FOG_WGSL : ""}
-  if (uniforms.kdraw2.z > 0.5) { col = vec4f(col.rgb * col.a, col.a); }
+  if (uniforms.kdraw2.z > 0.5) { col = vec4f(col.rgb * col.a, col.a); }${opts.overdraw ? OVERDRAW_CALL : ""}
   fragmentOutputs.color = col;
 }
 `;
@@ -490,6 +495,8 @@ fn main(input : FragmentInputs) -> FragmentOutputs {
   return { vertex, fragment };
 }
 
+/** The overdraw view's output (ADR 0674), the same text in both languages. */
+const OVERDRAW_CALL = "\n#ifdef MYCO_OVERDRAW\n  col = mycoOverdrawOut(col);\n#endif";
 /** Height fog in the draws' fragment shaders: additive particles fade out (`kdraw2.w` 1), the rest mix towards the fog colour. */
 const FOG_GLSL = `if (kdraw2.w > 0.5) { col.rgb *= 1.0 - mycoHeightFogFactor(vWorld, vEye); } else { col.rgb = mycoApplyHeightFog(col.rgb, vWorld, vEye); }`;
 const FOG_WGSL = `if (uniforms.kdraw2.w > 0.5) { col = vec4f(col.rgb * (1.0 - mycoHeightFogFactor(fragmentInputs.vWorld, fragmentInputs.vEye)), col.a); } else { col = vec4f(mycoApplyHeightFog(col.rgb, fragmentInputs.vWorld, fragmentInputs.vEye), col.a); }`;

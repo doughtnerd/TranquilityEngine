@@ -51,3 +51,24 @@
 /* The View popover's visibility debug choices (ADR 0543 §6). */
 .view-menu-debug { margin: 4px 0 0; padding: 4px 6px; border: 1px solid var(--border); border-radius: 3px; display: grid; gap: 4px; }
 .view-menu-debug legend { color: var(--muted); padding: 0 2px; }
+.view-menu-draw { margin: 0 0 4px; }
+
+/* The overdraw view's legend (ADR 0674): the ramp's stops, top-left of the scene view. Swatches take the ramp's own colours (data, not theme). */
+.overdraw-legend {
+  position: absolute;
+  left: 8px;
+  top: 8px;
+  padding: 4px 8px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px var(--shadow);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  pointer-events: none; /* the scene view underneath keeps its clicks */
+}
+.overdraw-legend-title { display: block; color: var(--muted); margin-bottom: 3px; }
+.overdraw-legend-stops { display: flex; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.overdraw-legend-stop { display: flex; align-items: center; gap: 4px; }
+.overdraw-legend-swatch { width: 12px; height: 12px; border: 1px solid var(--border); border-radius: 2px; }
+.editor.playing .overdraw-legend { display: none; }

@@ -79,6 +79,7 @@ import { liveWarmContent } from "../liveWarmContent";
 import type { WarmContent } from "../../scene/warmUp";
 import { _warmRecorder } from "../../scene/warmRecorder";
 import { BabylonCameras } from "./cameraRig";
+import { setOverdrawView } from "./overdrawView";
 import { loadPluginFeatures, RenderFeatureSet, type PluginFeature } from "./featureSet";
 import { onceWarner } from "../../core/onceWarnings";
 
@@ -546,6 +547,15 @@ export class BabylonRenderer {
     }
     const first = plan[0]?.output.kind === "canvas" ? views[0] : undefined;
     this.lastPost = first ? { composed: !!first.effects, toneMapping: first.toneMapping, effects: first.effects, composedCameras } : null;
+    // ADR 0674: the scene view's transparent overdraw view, on its own camera only (game views, the camera preview
+    // inset and probe captures draw as they always do), without its effects: the finish pass shows the count.
+    const overdraw = this.policy.sceneView && this.policy.debugView === "overdraw" && first ? first : null;
+    if (overdraw) {
+      views[0] = { ...overdraw, effects: null, overdraw: true };
+      // The grid and axes are Babylon line meshes, which can't write the view's encoding: left out (the next frame's view resets it).
+      overdraw.camera.layerMask &= ~EDITOR_LAYER_MASK;
+    }
+    setOverdrawView(this.scene, overdraw?.camera ?? null);
     this.cameraPreviewDrawn = previewShown && this.frame.ready;
     this.features.beforeFrame(); // the sky's bake: before the frame graph runs, like probe captures
     // ADR 0542 §3: each view's (and probe capture's) drawables from its visibility result, before anything draws.

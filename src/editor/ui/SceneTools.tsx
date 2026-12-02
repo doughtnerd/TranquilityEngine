@@ -3,13 +3,14 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { actionLabel, alignTargets, minNodes, runAlign, whyNotAlign, type AlignAction, type Axis } from "../align";
 import { statusSentence } from "../editGate";
 import { previewCamera, previewFrame, selectedCamera } from "../cameraPreview";
-import { cameraPreviewEnabled, cleanDebugMode, cleanSnap, freezeCulling, gizmoPivot, gizmoSpace, lighting2DShown, occlusionValidator, sceneOcclusion, snapSettings, toggleGizmoPivot, toggleGizmoSpace, updateSnap, visibilityDebug, type SnapSettings, type VisibilityDebugMode } from "../sceneTools";
+import { cameraPreviewEnabled, cleanDebugMode, cleanSnap, freezeCulling, gizmoPivot, gizmoSpace, lighting2DShown, occlusionValidator, sceneDebugView, sceneOcclusion, snapSettings, toggleGizmoPivot, toggleGizmoSpace, updateSnap, visibilityDebug, type SnapSettings, type VisibilityDebugMode } from "../sceneTools";
 import { docVersion, openScene, sceneCamera, selectedKeys, viewMode } from "../state";
 import { rotationAngles } from "../preferences";
 import { previewedQuality, previewQuality, qualityTiers } from "../graphicsPreview";
 import { sceneToolbarItems, type SceneToolbarItemContribution } from "../contributions";
 import { lazyComponent, type LazyComponent } from "../widgets/lazy";
 import { usePopover } from "../widgets/popover";
+import { OVERDRAW_RAMP, overdrawCss, type DebugView } from "../../engine/editor";
 import "./scene-tools.css";
 
 /**
@@ -39,7 +40,7 @@ export function SceneToolButtons() {
         </Popover>
       </div>
       <AlignMenu />
-      <Popover label="View" buttonClass="view-menu" buttonText="View ▾" title="Visibility tools: occlusion culling, freeze culling, the validator and debug views">
+      <Popover label="View" buttonClass="view-menu" buttonText="View ▾" title="Draw mode (shaded or transparent overdraw) and visibility tools: occlusion culling, freeze culling, the validator and debug views">
         <ViewMenu />
       </Popover>
       <SceneToolbarItems />
@@ -251,9 +252,15 @@ const DEBUG_MODES: { mode: VisibilityDebugMode; label: string; title: string }[]
   { mode: "occlusion", label: "Occlusion", title: "Show the occlusion buffer, what it culled (red boxes) and its numbers" },
 ];
 
+const DRAW_MODES: { mode: DebugView; label: string; title: string }[] = [
+  { mode: "none", label: "Shaded", title: "Draw the scene as it looks" },
+  { mode: "overdraw", label: "Transparent overdraw", title: "Colour each pixel by how many transparent layers cover it (particles, sprites, water, glass); opaque geometry shows dark grey" },
+];
+
 /**
- * The View popover (ADR 0543 §4, §6, 0542 §7): occlusion culling for the scene view (off by default, so editing shows
- * everything), freeze culling, the validator, and the visibility debug view.
+ * The View popover (ADR 0674, 0543 §4, §6, 0542 §7): the scene view's draw mode (shaded or transparent overdraw, per
+ * scene tab), occlusion culling for the scene view (off by default, so editing shows everything), freeze culling, the
+ * validator, and the visibility debug view.
  */
 function ViewMenu() {
   const debug = cleanDebugMode(visibilityDebug.value);
@@ -265,6 +272,15 @@ function ViewMenu() {
   );
   return (
     <div class="snap-form view-menu-form">
+      <fieldset class="view-menu-debug view-menu-draw">
+        <legend>Draw mode</legend>
+        {DRAW_MODES.map((m) => (
+          <label key={m.mode} class="snap-row check" title={m.title}>
+            <input type="radio" name="scene-draw-mode" checked={sceneDebugView.value === m.mode} aria-label={m.label} onChange={() => (sceneDebugView.value = m.mode)} />
+            <span>{m.label}</span>
+          </label>
+        ))}
+      </fieldset>
       {check("Occlusion culling", "Hide what the scene view can't see behind occluders, as game cameras do", sceneOcclusion.value === true, (on) => (sceneOcclusion.value = on))}
       {check("Freeze culling", "Keep the scene view's current LOD levels and hidden objects while the camera moves", freezeCulling.value === true, (on) => (freezeCulling.value = on))}
       {check("Validator", "Draw what occlusion hid anyway, in red: red you can see is a false occlusion", occlusionValidator.value === true, (on) => (occlusionValidator.value = on))}
@@ -287,6 +303,27 @@ const LazyDebugInset = lazyComponent(() => import("./VisibilityDebugInset").then
 /** The occlusion debug inset while the View menu's debug view is "Occlusion" (its code loads the first time). */
 export function OcclusionDebugInset() {
   return cleanDebugMode(visibilityDebug.value) === "occlusion" ? <LazyDebugInset /> : null;
+}
+
+/**
+ * The overdraw view's legend (ADR 0674), in the scene view's corner while the View menu's draw mode is
+ * "Transparent overdraw": the ramp's stops, in the colours the finish pass draws them.
+ */
+export function OverdrawLegend() {
+  if (sceneDebugView.value !== "overdraw") return null;
+  return (
+    <div class="overdraw-legend" role="region" aria-label="Overdraw legend">
+      <span class="overdraw-legend-title">Transparent layers</span>
+      <ol class="overdraw-legend-stops">
+        {OVERDRAW_RAMP.map((s, i) => (
+          <li key={s.count} class="overdraw-legend-stop">
+            <span class="overdraw-legend-swatch" style={{ background: overdrawCss(s.color) }} aria-hidden="true" />
+            <span>{i === OVERDRAW_RAMP.length - 1 ? `${s.count}+` : s.count}</span>
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
 }
 
 /** The camera preview's frame: the engine draws what the selected camera sees into the canvas under it. */

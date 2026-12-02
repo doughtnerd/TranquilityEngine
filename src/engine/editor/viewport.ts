@@ -10,6 +10,8 @@ import type { RenderDiagnostics } from "../render/RenderSurface";
 
 export type { EditorColors, EditorGrid, EditorOverlay, EditorViewport, GizmoHandlers, GizmoOptions, ScreenRect, ViewRay, WorldBox } from "../render/editorViewport";
 export type { RenderDiagnostics, RenderStats } from "../render/RenderSurface";
+export type { DebugView } from "../render/renderPolicy";
+export { OVERDRAW_RAMP, overdrawCss, type OverdrawStop } from "../render/overdraw";
 
 /** The canvas the World renders into, or null when headless. */
 export function viewportCanvas(world: World): HTMLCanvasElement | null {

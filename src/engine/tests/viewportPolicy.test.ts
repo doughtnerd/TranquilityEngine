@@ -62,6 +62,18 @@ describe("viewport handle render policy (ADR 0129)", () => {
     expect(handle.occlusionDebug(engine.world)).toBeNull(); // no visibility stage in this World
   });
 
+  it("setDebugView hands the scene view's draw mode to the policy: shaded by default, or the overdraw view (ADR 0674)", () => {
+    const { port, handle, adapter } = setup(true);
+    expect(port.policy.debugView).toBe("none");
+    handle.setDebugView("overdraw");
+    expect(port.policy.debugView).toBe("overdraw");
+    handle.setDebugView("none");
+    expect(port.policy.debugView).toBe("none");
+    handle.setDebugView("wireframe" as never); // anything else (an older editor's value): shaded
+    expect(port.policy.debugView).toBe("none");
+    expect(adapter.calls).toEqual([]); // a policy, not an editor tool: no adapter needed
+  });
+
   it("a non-eager handle sets nothing at construction and perObject once, on first use", () => {
     const { port, handle } = setup(false);
     expect(port.calls).toEqual([]);
