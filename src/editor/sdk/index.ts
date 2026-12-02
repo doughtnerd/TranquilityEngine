@@ -119,3 +119,5 @@ export { applyEdit, applyToDocument, applyToSettings } from "./editResult";
 export { renamedFlipbook } from "../flipbookRenames";
 export { parameterList, type ParameterHolder, type ParameterKind, type ParameterList, type ParameterRangePatch } from "./parameterList";
 export { ParameterCards } from "./ParameterCard";
+// The bake row's classes (`nav-chunk-bake`, `-row`, `-status`, `nav-chunk-error`) for a plugin's bake section.
+import "./bake.css";
