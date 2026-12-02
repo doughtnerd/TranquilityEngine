@@ -24,6 +24,17 @@ export interface LayoutReaderParts {
   readonly settle: ScrollSettle | null;
 }
 
+/** What an element inherits from where its parent placed it: visibility, opacity, clips, its parent's transform and filter. */
+type Inherited = Entry["readFrom"] extends infer R ? (R extends { inherited: infer I } ? I : never) : never;
+
+/** One read of a canvas's layout: `collect` lists its elements (a whole read), `at` tells this read's visits apart. */
+interface Read {
+  readonly canvas: CanvasEntry;
+  readonly tree: LayoutTree;
+  readonly collect: boolean;
+  readonly at: number;
+}
+
 /** A finite number, else 0. */
 function fin(v: number): number {
   return Number.isFinite(v) ? v : 0;
@@ -183,72 +194,102 @@ export class UILayoutReader {
     canvas.elements = [];
     const cv = canvas.comp.isActiveAndEnabled;
     canvas.box = { x: 0, y: 0, width: canvas.width, height: canvas.height, visible: cv, opacity: 1 };
-    type Walk = (visible: boolean, opacity: number, clip: UIRect | null, clipper: Entry | null, clips: readonly ClipStep[], reachClips: readonly ClipStep[], parentTransform: UIAffine | null, parentFilter: readonly UIFilterStep[] | null) => void;
-    const walk = (parent: Entry, ox: number, oy: number, ...rest: Parameters<Walk>) => {
-      for (const e of parent.children) {
-        const b = e.node.layout();
-        visit(e, ox + b.x, oy + b.y, b, ...rest);
-      }
-    };
-    /** One element, its border box at `x`, `y` (canvas UI pixels, layout space), then its children. */
-    const visit = (e: Entry, x: number, y: number, laid: LayoutBox, ...[visible, opacity, clip, clipper, clips, reachClips, parentTransform, parentFilter]: Parameters<Walk>): void => {
-      const c = e.comp as Exclude<UIComponentType, UICanvas>;
-      const v = visible && c.isActiveAndEnabled && c.visible && c.display !== "none";
-      const o = opacity * c.opacity;
-      const { width, height } = laid;
-      e.box = { x, y, width, height, visible: v, opacity: o };
-      let childClip: UIRect | null = null;
-      let scroll: UIScrollInfo | null = null;
-      if (clipsChildren(c)) {
-        const { left: bl, top: bt, right: br, bottom: bb } = laid.border;
-        childClip = { x: x + bl, y: y + bt, width: Math.max(0, width - bl - br), height: Math.max(0, height - bt - bb) };
-        scroll = scrollOf(e, childClip, bl, bt, this.parts.text, this.parts.settle);
-      }
-      // ADR 0422 wave 3: its transform composes its parent's with its own; layout above ignored both.
-      const transform = compose(parentTransform, localTransform(c as unknown as UITransformFields, e.box));
-      const inverse = transform ? invert(transform) : null;
-      // ADR 0430: its own filter (lengths through its transform) applies to it and its descendants, before its ancestors'.
-      const own = filterStepsOf(c as unknown as UIFilterFields);
-      const filter = own.length ? [...transformFilterSteps(own, transform), ...(parentFilter ?? [])] : parentFilter;
-      // ADR 0432: its backdrop filter, its own only (what's behind it, not its subtree).
-      const backdropOwn = backdropFilterStepsOf(c);
-      const backdrop = backdropOwn.length ? transformFilterSteps(backdropOwn, transform) : null;
-      e.place = { clip, clipper, childClip, order: 0, clips, transform, inverse, bounds: drawnBounds(e.box, transform, clips), reachClips, reach: drawnBounds(e.box, transform, reachClips), scroll, filter, backdrop };
-      canvas.elements.push(e);
-      // ADR 0429: a text with inline runs is laid out at its content width; its runs get their fragments' bounds.
-      if (e.kind === "text") this.placeInline(e);
-      if (e.popup) {
-        // ADR 0428: a select's list lays out at least as wide as the select, below it (above it where it wouldn't fit),
-        // outside every clip; shown only while the select is open.
-        const list = e.popup;
-        list.setMinWidth(width);
-        tree.compute(list);
-        const lb = list.layout();
-        const lh = lb.height;
-        const below = y + height;
-        const top = below + lh > canvas.height && y - lh >= 0 ? y - lh : below;
-        walk(e, x - lb.x, top - lb.y, v && (c as UISelect).open, o, null, null, [], [], transform, filter);
-        return;
-      }
-      // ADR 0427: its children are drawn moved by its scroll; only a clip that doesn't scroll keeps navigation out.
-      const sx = scroll?.x ?? 0, sy = scroll?.y ?? 0;
-      const nextClips = childClip ? withClip(clips, childClip, transform, inverse) : clips;
-      const nextReach = childClip && !isUserScroller(c) ? withClip(reachClips, childClip, transform, inverse) : reachClips;
-      const inner: Parameters<Walk> = [v, o, childClip ? intersectRect(childClip, clip) : clip, childClip ? e : clipper, nextClips, nextReach, transform, filter];
-      // ADR 0432: a text's atomic inline boxes, where its lines put them (each its own laid-out subtree), as its children.
-      for (const atom of e.kind === "text" ? (e.atoms ?? []) : []) {
-        const at = this.atomPlace(e, atom);
-        if (at) visit(atom, at.x, at.y, atom.node.layout(), ...inner);
-      }
-      walk(e, x - sx, y - sy, ...inner);
-    };
-    walk(canvas, 0, 0, cv, 1, null, null, [], [], null, null);
+    const read: Read = { canvas, tree, collect: true, at: ++this.reads };
+    this.walk(read, canvas, 0, 0, [cv, 1, null, null, [], [], null, null]);
     canvas.painted = paintOrder(canvas);
     // ADR 0428: open selects' lists draw (and take the pointer) above everything else in their canvas.
     const lists = canvas.painted.filter((e) => openSelectAbove(e));
     if (lists.length) canvas.painted = [...canvas.painted.filter((e) => !lists.includes(e)), ...lists];
     canvas.painted.forEach((e, i) => (e.place.order = i));
     canvas.hitOrder = hitOrderOf(canvas.painted);
+  }
+
+  /**
+   * ADR 0667: place again the subtrees of `changed` elements (of `canvas`, its elements in tree order) whose boxes the
+   * layout didn't move: only what places them changed (their transform, opacity, visibility, scroll, filters). Each is
+   * visited from where its parent put it at the last read, with what it inherited then; nested ones once, from the top.
+   * The draw order stays (it follows `zIndex` and clipping, layout's); the hit-testing order is made again (scrollbars).
+   */
+  replace(canvas: CanvasEntry, tree: LayoutTree, changed: (e: Entry) => boolean): boolean {
+    const read: Read = { canvas, tree, collect: false, at: ++this.reads };
+    let any = false;
+    for (const e of canvas.elements) {
+      if (e.readAt === read.at || !changed(e) || !e.readFrom) continue;
+      const from = e.readFrom;
+      this.visit(read, e, from.x, from.y, e.node.layout(), from.inherited);
+      any = true;
+    }
+    if (!any) return false;
+    canvas.painted.forEach((e, i) => (e.place.order = i));
+    canvas.hitOrder = hitOrderOf(canvas.painted);
+    return true;
+  }
+
+  private reads = 0;
+
+  private walk(read: Read, parent: Entry, ox: number, oy: number, inherited: Inherited): void {
+    for (const e of parent.children) {
+      const b = e.node.layout();
+      this.visit(read, e, ox + b.x, oy + b.y, b, inherited);
+    }
+  }
+
+  /** One element, its border box at `x`, `y` (canvas UI pixels, layout space), then its children. */
+  private visit(read: Read, e: Entry, x: number, y: number, laid: LayoutBox, inherited: Inherited): void {
+    const [visible, opacity, clip, clipper, clips, reachClips, parentTransform, parentFilter] = inherited;
+    const { canvas, tree } = read;
+    e.readFrom = { x, y, inherited };
+    e.readAt = read.at;
+    const c = e.comp as Exclude<UIComponentType, UICanvas>;
+    const v = visible && c.isActiveAndEnabled && c.visible && c.display !== "none";
+    const o = opacity * c.opacity;
+    const { width, height } = laid;
+    e.box = { x, y, width, height, visible: v, opacity: o };
+    let childClip: UIRect | null = null;
+    let scroll: UIScrollInfo | null = null;
+    if (clipsChildren(c)) {
+      const { left: bl, top: bt, right: br, bottom: bb } = laid.border;
+      childClip = { x: x + bl, y: y + bt, width: Math.max(0, width - bl - br), height: Math.max(0, height - bt - bb) };
+      scroll = scrollOf(e, childClip, bl, bt, this.parts.text, this.parts.settle);
+    }
+    // ADR 0422 wave 3: its transform composes its parent's with its own; layout above ignored both.
+    const transform = compose(parentTransform, localTransform(c as unknown as UITransformFields, e.box));
+    const inverse = transform ? invert(transform) : null;
+    // ADR 0430: its own filter (lengths through its transform) applies to it and its descendants, before its ancestors'.
+    const own = filterStepsOf(c as unknown as UIFilterFields);
+    const filter = own.length ? [...transformFilterSteps(own, transform), ...(parentFilter ?? [])] : parentFilter;
+    // ADR 0432: its backdrop filter, its own only (what's behind it, not its subtree).
+    const backdropOwn = backdropFilterStepsOf(c);
+    const backdrop = backdropOwn.length ? transformFilterSteps(backdropOwn, transform) : null;
+    const order = read.collect ? 0 : e.place.order;
+    e.place = { clip, clipper, childClip, order, clips, transform, inverse, bounds: drawnBounds(e.box, transform, clips), reachClips, reach: drawnBounds(e.box, transform, reachClips), scroll, filter, backdrop };
+    if (read.collect) canvas.elements.push(e);
+    // ADR 0429: a text with inline runs is laid out at its content width; its runs get their fragments' bounds.
+    if (e.kind === "text") this.placeInline(e);
+    if (e.popup) {
+      // ADR 0428: a select's list lays out at least as wide as the select, below it (above it where it wouldn't fit),
+      // outside every clip; shown only while the select is open.
+      const list = e.popup;
+      list.setMinWidth(width);
+      tree.compute(list);
+      const lb = list.layout();
+      const lh = lb.height;
+      const below = y + height;
+      const top = below + lh > canvas.height && y - lh >= 0 ? y - lh : below;
+      this.walk(read, e, x - lb.x, top - lb.y, [v && (c as UISelect).open, o, null, null, [], [], transform, filter]);
+      return;
+    }
+    // ADR 0427: its children are drawn moved by its scroll; only a clip that doesn't scroll keeps navigation out.
+    const sx = scroll?.x ?? 0, sy = scroll?.y ?? 0;
+    const nextClips = childClip ? withClip(clips, childClip, transform, inverse) : clips;
+    const nextReach = childClip && !isUserScroller(c) ? withClip(reachClips, childClip, transform, inverse) : reachClips;
+    const inner: Inherited = [v, o, childClip ? intersectRect(childClip, clip) : clip, childClip ? e : clipper, nextClips, nextReach, transform, filter];
+    // ADR 0432: a text's atomic inline boxes, where its lines put them (each its own laid-out subtree), as its children.
+    for (const atom of e.kind === "text" ? (e.atoms ?? []) : []) {
+      const at = this.atomPlace(e, atom);
+      if (at) this.visit(read, atom, at.x, at.y, atom.node.layout(), inner);
+    }
+    this.walk(read, e, x - sx, y - sy, inner);
   }
 
   /** ADR 0432: where an atomic inline box's border box goes on its text's lines (canvas UI pixels), or null when it's on none. */

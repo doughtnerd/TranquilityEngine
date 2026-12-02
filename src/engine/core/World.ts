@@ -1140,6 +1140,7 @@ export class World {
   /** The hierarchy changed: the tree order is recomputed, and hooks sorted again, before they're next needed. */
   private treeChanged(): void {
     this.treeDirty = true;
+    this.structureVersion++; // a node moved among its siblings: what walks the tree in order sees a new structure
     this.lifecycle.orderChanged();
   }
 

@@ -47,9 +47,10 @@ export class UITextMeasure {
 
   /**
    * The text run is the measure's dirty signature: a changed run, or a font arriving (which changes every text's size),
-   * measures again. An unchanged run keeps its object, so `elements()` compare it by identity.
+   * measures again. An unchanged run keeps its object, so `elements()` compare it by identity. True when the text has to
+   * be measured again (its size may change).
    */
-  updateRun(entry: Entry): void {
+  updateRun(entry: Entry): boolean {
     const c = entry.comp;
     const run = textRunOf(c, this.atomSizes)!;
     const epoch = fontEpoch();
@@ -64,8 +65,10 @@ export class UITextMeasure {
       if (remeasure) {
         entry.measured?.clear();
         entry.node.markDirty();
+        return true;
       }
     }
+    return false;
   }
 
   /**

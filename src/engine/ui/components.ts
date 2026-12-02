@@ -14,7 +14,9 @@
  */
 import { Component } from "../core/Component";
 import { Color, Vector2 } from "../core/math";
-import { AssetRef, component, field } from "../core/registry";
+import { AssetRef, component, field, type FieldWriteObserver } from "../core/registry";
+import { nextUIChange, UIChange, uiChangeOf, type UIChangeStamps } from "./fieldChanges";
+import { sameValue } from "./document/valueIdentity";
 import { GameObject } from "../core/GameObject";
 import { uiInteractions } from "./interactions";
 import { resetFormEvent, submitForm } from "./formControls";
@@ -98,7 +100,24 @@ const SNAP_ALIGN = ["none", "start", "end", "center"];
 const OVERFLOW = ["visible", "hidden", "auto", "scroll"];
 
 /** Releases what the render backend built for a removed UI component (its layout node and drawing). */
-abstract class UIComponent extends Component {
+abstract class UIComponent extends Component implements UIChangeStamps, FieldWriteObserver {
+  /** @internal ADR 0667: the change count of its last layout, place and paint change (`fieldChanges.ts`). */
+  _layoutChanged = 0;
+  /** @internal */
+  _placeChanged = 0;
+  /** @internal */
+  _paintChanged = 0;
+
+  /** @internal ADR 0667: a declared field changed: stamp it for the UI core (an equal colour or vector changes nothing). */
+  _fieldChanged(name: string, before: unknown, after: unknown): void {
+    if (sameValue(before, after)) return;
+    const at = nextUIChange();
+    const kind = uiChangeOf(name);
+    if (kind === UIChange.Layout) this._layoutChanged = at;
+    else if (kind === UIChange.Place) this._placeChanged = at;
+    else this._paintChanged = at;
+  }
+
   override _onDetach(): void {
     this._world.render?.release(this);
   }
@@ -113,26 +132,26 @@ abstract class UIComponent extends Component {
  */
 @component("engine.UICanvas")
 export class UICanvas extends UIComponent {
-  @field(String, { choices: ["screen", "world"] }) mode: UICanvasMode = "screen";
+  @field(String, { choices: ["screen", "world"] }) accessor mode: UICanvasMode = "screen";
   /** The UI's design size in UI pixels. */
-  @field(Vector2) referenceResolution = new Vector2(1280, 720);
+  @field(Vector2) accessor referenceResolution = new Vector2(1280, 720);
   /** 0: scale with the canvas width; 1: with its height; between: a blend (log-space, as Unity does). */
-  @field(Number) matchHeight = 1;
+  @field(Number) accessor matchHeight = 1;
   /** Screen canvases draw (and take the pointer) in ascending order: higher is on top. A whole number, as Unity's (ADR 0662): a fraction sorts rounded. */
-  @field(Number, { integer: true }) sortOrder = 0;
+  @field(Number, { integer: true }) accessor sortOrder = 0;
   /** World mode: world units per UI pixel. */
-  @field(Number) pixelSize = 0.01;
+  @field(Number) accessor pixelSize = 0.01;
   /**
    * Keyboard and gamepad navigation (ADR 0340): while this canvas has a focusable element, focus can't
    * leave it (a pause menu over a HUD keeps it), and focus elsewhere moves into it.
    */
-  @field(Boolean) modal = false;
+  @field(Boolean) accessor modal = false;
   /** Focus `firstSelected` (else the first focusable element) when the canvas becomes active. */
-  @field(Boolean) autoFocus = false;
+  @field(Boolean) accessor autoFocus = false;
   /** Where `autoFocus`, a modal canvas, and `navigate` with nothing focused put focus (null: the first focusable element). */
-  @field(GameObject) firstSelected: GameObject | null = null;
+  @field(GameObject) accessor firstSelected: GameObject | null = null;
   /** The local player whose UI actions drive this canvas; -1: any local player. */
-  @field(Number) player = -1;
+  @field(Number) accessor player = -1;
 
   /** True for the one frame the player pressed `cancel` (Escape, the east button) with focus on this canvas, in every phase of that frame. */
   get canceled(): boolean {
@@ -143,42 +162,42 @@ export class UICanvas extends UIComponent {
 /** Layout fields every element has: Yoga's flexbox, in UI pixels. */
 abstract class UIElement extends UIComponent {
   /** How this element lays out its children. */
-  @field(String, { choices: FLEX_DIRECTIONS }) flexDirection: UIFlexDirection = "row";
-  @field(String, { choices: JUSTIFY_CONTENT }) justifyContent: UIJustify = "flex-start";
-  @field(String, { choices: ALIGN_ITEMS }) alignItems: UIAlign = "stretch";
+  @field(String, { choices: FLEX_DIRECTIONS }) accessor flexDirection: UIFlexDirection = "row";
+  @field(String, { choices: JUSTIFY_CONTENT }) accessor justifyContent: UIJustify = "flex-start";
+  @field(String, { choices: ALIGN_ITEMS }) accessor alignItems: UIAlign = "stretch";
   /** Space between children. */
-  @field(Number) gap = 0;
+  @field(Number) accessor gap = 0;
   /** Space inside the element, on every side. */
-  @field(Number) padding = 0;
+  @field(Number) accessor padding = 0;
   /** Space around the element, on every side. */
-  @field(Number) margin = 0;
+  @field(Number) accessor margin = 0;
   /** Pixels (`120`), a percentage of the parent (`"50%"`) or `"auto"` (sized by its content). */
-  @field(String) width: UILength = "auto";
-  @field(String) height: UILength = "auto";
+  @field(String) accessor width: UILength = "auto";
+  @field(String) accessor height: UILength = "auto";
   /** `absolute` takes the element out of its parent's flow, placed by `top/right/bottom/left`. */
-  @field(String, { choices: ["relative", "absolute"] }) positionType: UIPositionType = "relative";
-  @field(String) top: UILength = "auto";
-  @field(String) right: UILength = "auto";
-  @field(String) bottom: UILength = "auto";
-  @field(String) left: UILength = "auto";
+  @field(String, { choices: ["relative", "absolute"] }) accessor positionType: UIPositionType = "relative";
+  @field(String) accessor top: UILength = "auto";
+  @field(String) accessor right: UILength = "auto";
+  @field(String) accessor bottom: UILength = "auto";
+  @field(String) accessor left: UILength = "auto";
   /** How much of the parent's free space this element takes, relative to its siblings. */
-  @field(Number) flexGrow = 0;
+  @field(Number) accessor flexGrow = 0;
   /** 0..1, multiplied into its children's. */
-  @field(Number) opacity = 1;
+  @field(Number) accessor opacity = 1;
   /** False hides the element and its children but keeps its space (a disabled component or inactive node takes none). */
-  @field(Boolean) visible = true;
+  @field(Boolean) accessor visible = true;
   /**
    * `none` removes the element and its children from layout, drawing and the pointer, like CSS
    * `display: none`, while its node stays active (its scripts run, and its state reads as before).
    * `flex` (the default) lays it out.
    */
-  @field(String, { choices: ["flex", "none", "inline-block", "inline-flex"] }) display: UIDisplay = "flex";
+  @field(String, { choices: ["flex", "none", "inline-block", "inline-flex"] }) accessor display: UIDisplay = "flex";
   /**
    * Its place on a text's line (`vertical-align`), as an inline run or (ADR 0432) an atomic inline box: `sub` and `super`
    * lower and raise its baseline; `middle`, `top`, `bottom`, `text-top`, `text-bottom` align its box. Outside a text it
    * does nothing.
    */
-  @field(String, { choices: ["baseline", "sub", "super", "middle", "top", "bottom", "text-top", "text-bottom"] }) verticalAlign: UIVerticalAlign = "baseline";
+  @field(String, { choices: ["baseline", "sub", "super", "middle", "top", "bottom", "text-top", "text-bottom"] }) accessor verticalAlign: UIVerticalAlign = "baseline";
   /**
    * Whether the pointer stops at this element, like Unity's `Graphic.raycastTarget` (ADR 0385). True (the default):
    * a press over it goes to the UI, never to the game (`Input.pointerOverUI` is true), and reaches the button or
@@ -187,56 +206,56 @@ abstract class UIElement extends UIComponent {
    * it; a panel only when it draws a background (even a transparent one) or a border, as a panel without either is
    * a layout box (Unity's empty RectTransform). Children aren't affected: each element has its own.
    */
-  @field(Boolean) raycastTarget = true;
+  @field(Boolean) accessor raycastTarget = true;
   /**
    * CSS `will-change` (ADR 0666): anything but `auto` draws the element and its descendants in their own layer, a texture
    * drawn as a quad, so a change inside it redraws only that texture and moving it redraws nothing. For what moves or
    * changes often (a marker, a minimap, a clock); everything else is cheapest left in the canvas's base texture. Values
    * as in CSS (`transform`, `contents`, `opacity`, a comma list); not inherited.
    */
-  @field(String) willChange = "auto";
+  @field(String) accessor willChange = "auto";
   /**
    * HTML's `inert`: the element and everything inside it are drawn as before but take no part in interaction: the
    * pointer passes through them (to what's behind), and they can't take focus or be navigated to (focus inside leaves).
    * Svelte's outros set it on outroing elements.
    */
-  @field(Boolean) inert = false;
+  @field(Boolean) accessor inert = false;
 
   // 0422 wave 1: layout
   /**
    * Space inside the element on one side (`padding-top` …; the `padding` shorthand takes one to four values, as in
    * CSS). Null (the default): `padding`, the all-sides value.
    */
-  @field(Number) paddingTop: number | null = null;
-  @field(Number) paddingRight: number | null = null;
-  @field(Number) paddingBottom: number | null = null;
-  @field(Number) paddingLeft: number | null = null;
+  @field(Number) accessor paddingTop: number | null = null;
+  @field(Number) accessor paddingRight: number | null = null;
+  @field(Number) accessor paddingBottom: number | null = null;
+  @field(Number) accessor paddingLeft: number | null = null;
   /** Space around the element on one side (`margin-top` …; the `margin` shorthand takes one to four values). Null: `margin`. */
-  @field(Number) marginTop: number | null = null;
-  @field(Number) marginRight: number | null = null;
-  @field(Number) marginBottom: number | null = null;
-  @field(Number) marginLeft: number | null = null;
+  @field(Number) accessor marginTop: number | null = null;
+  @field(Number) accessor marginRight: number | null = null;
+  @field(Number) accessor marginBottom: number | null = null;
+  @field(Number) accessor marginLeft: number | null = null;
   /** The smallest size layout gives it: pixels, a percentage of the parent, or `"auto"` (no minimum). */
-  @field(String) minWidth: UILength = "auto";
-  @field(String) minHeight: UILength = "auto";
+  @field(String) accessor minWidth: UILength = "auto";
+  @field(String) accessor minHeight: UILength = "auto";
   /** The largest size layout gives it: pixels, a percentage of the parent, or `"none"` (no maximum). */
-  @field(String) maxWidth: UILength = "none";
-  @field(String) maxHeight: UILength = "none";
+  @field(String) accessor maxWidth: UILength = "none";
+  @field(String) accessor maxHeight: UILength = "none";
   /** Whether children that don't fit on one line wrap onto more (`wrap-reverse`: new lines go before the first). */
-  @field(String, { choices: FLEX_WRAPS }) flexWrap: UIFlexWrap = "nowrap";
+  @field(String, { choices: FLEX_WRAPS }) accessor flexWrap: UIFlexWrap = "nowrap";
   /** This element's alignment across its parent's direction; `auto` takes the parent's `alignItems`. */
-  @field(String, { choices: ALIGN_SELF }) alignSelf: UIAlignSelf = "auto";
+  @field(String, { choices: ALIGN_SELF }) accessor alignSelf: UIAlignSelf = "auto";
   /** How wrapped lines share the space across the direction (only with `flexWrap`). */
-  @field(String, { choices: ALIGN_CONTENT }) alignContent: UIAlignContent = "stretch";
+  @field(String, { choices: ALIGN_CONTENT }) accessor alignContent: UIAlignContent = "stretch";
   /**
    * How much this element shrinks, relative to its siblings, when they don't fit. Null (the default): its kind's,
    * as before: text shrinks (and wraps to what's left), other elements keep their size.
    */
-  @field(Number) flexShrink: number | null = null;
+  @field(Number) accessor flexShrink: number | null = null;
   /** Its size along the parent's direction before growing and shrinking: pixels, a percentage, or `"auto"` (its `width`/`height`). */
-  @field(String) flexBasis: UILength = "auto";
+  @field(String) accessor flexBasis: UILength = "auto";
   /** Width divided by height, kept when only one of them is set (`aspect-ratio: 16 / 9`); 0: none. */
-  @field(Number) aspectRatio = 0;
+  @field(Number) accessor aspectRatio = 0;
   /**
    * `hidden` clips its children to its padding box (inside its border): they are drawn and take the pointer only
    * there. It also draws them together, at its own place in the order (as an element with a `zIndex` does).
@@ -244,11 +263,11 @@ abstract class UIElement extends UIComponent {
    * keyboard, a draggable scrollbar, navigation and `scrollX`/`scrollY`. The stylesheet's `overflow: x y` sets the
    * two axes (`overflowX`, `overflowY`).
    */
-  @field(String, { choices: OVERFLOW }) overflow: UIOverflow = "visible";
+  @field(String, { choices: OVERFLOW }) accessor overflow: UIOverflow = "visible";
   /** ADR 0427: the horizontal axis's overflow (`overflow-x`); null (the default) takes `overflow`. */
-  @field(String, { choices: OVERFLOW }) overflowX: UIOverflow | null = null;
+  @field(String, { choices: OVERFLOW }) accessor overflowX: UIOverflow | null = null;
   /** ADR 0427: the vertical axis's overflow (`overflow-y`); null takes `overflow`. */
-  @field(String, { choices: OVERFLOW }) overflowY: UIOverflow | null = null;
+  @field(String, { choices: OVERFLOW }) accessor overflowY: UIOverflow | null = null;
   /**
    * ADR 0427: how far its content is scrolled right and down, in UI pixels (`scrollLeft`/`scrollTop` on the web).
    * Scripts write them; the UI core keeps them between 0 and how far the content reaches past its padding box, at
@@ -256,65 +275,65 @@ abstract class UIElement extends UIComponent {
    * starts at its far end (`row-reverse`, `column-reverse`, `direction: rtl`) is 0 showing that end and negative
    * toward the other, as CSSOM's offsets are.
    */
-  @field(Number) scrollX = 0;
-  @field(Number) scrollY = 0;
+  @field(Number) accessor scrollX = 0;
+  @field(Number) accessor scrollY = 0;
   /** ADR 0427: `smooth` animates scripted scrolling (`scrollTo`, `scrollBy`, `scrollIntoView` and navigation's); `auto` jumps. */
-  @field(String, { choices: ["auto", "smooth"] }) scrollBehavior: UIScrollBehavior = "auto";
+  @field(String, { choices: ["auto", "smooth"] }) accessor scrollBehavior: UIScrollBehavior = "auto";
   /** ADR 0427: `contain` or `none`: once it can't scroll further, the wheel and drags don't go on to scroll its ancestors. */
-  @field(String, { choices: ["auto", "contain", "none"] }) overscrollBehavior: UIOverscrollBehavior = "auto";
+  @field(String, { choices: ["auto", "contain", "none"] }) accessor overscrollBehavior: UIOverscrollBehavior = "auto";
   /** ADR 0427: its scrollbars' thickness (`scrollbar-width`): `auto`, `thin` or `none`. */
-  @field(String, { choices: ["auto", "thin", "none"] }) scrollbarWidth: UIScrollbarWidth = "auto";
+  @field(String, { choices: ["auto", "thin", "none"] }) accessor scrollbarWidth: UIScrollbarWidth = "auto";
   /** ADR 0427: its scrollbars' thumb colour (`scrollbar-color: thumb track`); null: the default, a light grey. */
-  @field(Color) scrollbarThumbColor: Color | null = null;
+  @field(Color) accessor scrollbarThumbColor: Color | null = null;
   /** ADR 0427: its scrollbars' track colour; null: the default, a faint dark strip. */
-  @field(Color) scrollbarTrackColor: Color | null = null;
+  @field(Color) accessor scrollbarTrackColor: Color | null = null;
   /**
    * ADR 0432: whether the vertical scrollbar's space is kept (`scrollbar-gutter`): `auto` draws the bar over the content;
    * `stable` (on an element that clips) reserves it beside the padding box, on the bar's side, whether or not the bar
    * shows, so `clientWidth` is smaller and the content doesn't move when it appears; `stable both-edges` on both sides.
    */
-  @field(String, { choices: ["auto", "stable", "stable both-edges"] }) scrollbarGutter: UIScrollbarGutter = "auto";
+  @field(String, { choices: ["auto", "stable", "stable both-edges"] }) accessor scrollbarGutter: UIScrollbarGutter = "auto";
   /**
    * ADR 0432: CSS Scroll Snap on a scroller (`scroll-snap-type: <axis> [mandatory | proximity]`): the axes it snaps
    * on. After the wheel settles, a touch drag's momentum, keys, `scrollTo`/`scrollBy`, `scrollIntoView` and
    * navigation, it rests where a descendant's `scroll-snap-align` says; after a layout change it snaps again.
    */
-  @field(String, { choices: ["none", "x", "y", "block", "inline", "both"] }) scrollSnapAxis: UIScrollSnapAxis = "none";
+  @field(String, { choices: ["none", "x", "y", "block", "inline", "both"] }) accessor scrollSnapAxis: UIScrollSnapAxis = "none";
   /** ADR 0432: `mandatory` always rests on a snap position; `proximity` (the default) only near one. */
-  @field(String, { choices: ["proximity", "mandatory"] }) scrollSnapStrictness: UIScrollSnapStrictness = "proximity";
+  @field(String, { choices: ["proximity", "mandatory"] }) accessor scrollSnapStrictness: UIScrollSnapStrictness = "proximity";
   /** ADR 0432: how this element lines up in its scroller when snapped, vertically (`scroll-snap-align`'s first value). */
-  @field(String, { choices: SNAP_ALIGN }) scrollSnapAlignBlock: UIScrollSnapAlign = "none";
+  @field(String, { choices: SNAP_ALIGN }) accessor scrollSnapAlignBlock: UIScrollSnapAlign = "none";
   /** ADR 0432: …and horizontally (`scroll-snap-align`'s second value; one value sets both). */
-  @field(String, { choices: SNAP_ALIGN }) scrollSnapAlignInline: UIScrollSnapAlign = "none";
+  @field(String, { choices: SNAP_ALIGN }) accessor scrollSnapAlignInline: UIScrollSnapAlign = "none";
   /** ADR 0432: `always`: a scroll gesture stops at this element's snap position rather than passing over it. */
-  @field(String, { choices: ["normal", "always"] }) scrollSnapStop: UIScrollSnapStop = "normal";
+  @field(String, { choices: ["normal", "always"] }) accessor scrollSnapStop: UIScrollSnapStop = "normal";
   /** ADR 0432: a scroller's snapport inset from its padding box (`scroll-padding`), UI pixels per side. */
-  @field(Number) scrollPaddingTop = 0;
-  @field(Number) scrollPaddingRight = 0;
-  @field(Number) scrollPaddingBottom = 0;
-  @field(Number) scrollPaddingLeft = 0;
+  @field(Number) accessor scrollPaddingTop = 0;
+  @field(Number) accessor scrollPaddingRight = 0;
+  @field(Number) accessor scrollPaddingBottom = 0;
+  @field(Number) accessor scrollPaddingLeft = 0;
   /** ADR 0432: this element's snap area outset from its border box (`scroll-margin`), UI pixels per side. */
-  @field(Number) scrollMarginTop = 0;
-  @field(Number) scrollMarginRight = 0;
-  @field(Number) scrollMarginBottom = 0;
-  @field(Number) scrollMarginLeft = 0;
+  @field(Number) accessor scrollMarginTop = 0;
+  @field(Number) accessor scrollMarginRight = 0;
+  @field(Number) accessor scrollMarginBottom = 0;
+  @field(Number) accessor scrollMarginLeft = 0;
   /**
    * ADR 0432: its direction (CSS `direction`, HTML `dir`); null (the default) takes its parent's, and a canvas is `ltr`.
    * In `rtl` a row lays out from the right and a scroller's horizontal scrolling starts at the right: `scrollX` is 0
    * there and negative toward the left, as browsers' `scrollLeft`. A text's base direction (its runs' order, `start`/`end` alignment) is its own or an ancestor's `direction` when one is set, else the language's.
    */
-  @field(String, { choices: ["ltr", "rtl"] }) direction: UIDirection | null = null;
+  @field(String, { choices: ["ltr", "rtl"] }) accessor direction: UIDirection | null = null;
   /**
    * ADR 0426: a pointer press on it (or inside it) that moves starts a UI drag: `dragstart` on it, `drag` while it
    * moves, `dragenter`/`dragover`/`dragleave` on the elements under the pointer, `drop` where it's released (if a
    * `dragover` there was prevented), then `dragend`. HTML's `draggable` attribute.
    */
-  @field(Boolean) draggable = false;
+  @field(Boolean) accessor draggable = false;
   /**
    * Draw and pointer order among its siblings (higher on top, then document order), as in CSS. A non-zero value
    * draws the element and its children together, ordered within it.
    */
-  @field(Number) zIndex = 0;
+  @field(Number) accessor zIndex = 0;
 
   // 0422 wave 3: transforms. Drawn, not laid out: layout ignores them (siblings don't move), as on the web. They apply to
   // the element and its children, and the pointer, picking and navigation follow what's drawn.
@@ -323,115 +342,115 @@ abstract class UIElement extends UIComponent {
    * `translate: x y` or `transform: translate(x, y)` sets it with `translateY`. (The `translate` attribute stays
    * HTML's localisation marker: in markup write `transform="translate(…)"` or `translate-x`.)
    */
-  @field(String) translateX: UILength = "0";
+  @field(String) accessor translateX: UILength = "0";
   /** How far it's drawn moved down: pixels, or a percentage of its own height. */
-  @field(String) translateY: UILength = "0";
+  @field(String) accessor translateY: UILength = "0";
   /** How much it's drawn stretched across (`scale: 2` sets both; `scale: 2 1` each), about its transform origin. 1: as laid out. */
-  @field(Number) scaleX = 1;
-  @field(Number) scaleY = 1;
+  @field(Number) accessor scaleX = 1;
+  @field(Number) accessor scaleY = 1;
   /** How far it's drawn turned clockwise about its transform origin, in degrees (`rotate: 45deg`, `0.25turn`, `1rad`). */
-  @field(Number) rotate = 0;
+  @field(Number) accessor rotate = 0;
   /**
    * The point it turns and scales about, across its own box: pixels from its left edge, or a percentage of its width
    * (`transform-origin: left top`, `25% 75%`, `10px 4px`). Default: the middle.
    */
-  @field(String) transformOriginX: UILength = "50%";
-  @field(String) transformOriginY: UILength = "50%";
+  @field(String) accessor transformOriginX: UILength = "50%";
+  @field(String) accessor transformOriginY: UILength = "50%";
   /**
    * ADR 0430: a full 2D matrix applied after translate, rotate and scale, as `matrix(a, b, c, d, e, f)` (pixels); "" (the
    * default) for none. A stylesheet's `transform` list that doesn't fold into the three (one with `skew()`, `skewX()`,
    * `skewY()` or `matrix()`, or a rotation after an unequal scale) sets it. It animates as CSS interpolates matrices.
    */
-  @field(String) transformMatrix = "";
+  @field(String) accessor transformMatrix = "";
 
   // ADR 0430: CSS filters, drawn over the element and its children (a stylesheet's `filter` sets them). Each function is a
   // field, so transitions and keyframes animate them; they apply in this order whatever order `filter` lists them in.
   /** `blur()`: a Gaussian blur, its standard deviation in UI pixels. 0: none. */
-  @field(Number) filterBlur = 0;
+  @field(Number) accessor filterBlur = 0;
   /** `brightness()`: 1 as it is, 0 black, above 1 brighter. */
-  @field(Number) filterBrightness = 1;
+  @field(Number) accessor filterBrightness = 1;
   /** `contrast()`: 1 as it is, 0 flat grey. */
-  @field(Number) filterContrast = 1;
+  @field(Number) accessor filterContrast = 1;
   /** `grayscale()`: 0 as it is, 1 fully grey. */
-  @field(Number) filterGrayscale = 0;
+  @field(Number) accessor filterGrayscale = 0;
   /** `hue-rotate()`, in degrees. */
-  @field(Number) filterHueRotate = 0;
+  @field(Number) accessor filterHueRotate = 0;
   /** `invert()`: 0 as it is, 1 inverted. */
-  @field(Number) filterInvert = 0;
+  @field(Number) accessor filterInvert = 0;
   /** `opacity()`: like `opacity`, applied as a filter step (after the ones before it). 1 as it is. */
-  @field(Number) filterOpacity = 1;
+  @field(Number) accessor filterOpacity = 1;
   /** `saturate()`: 1 as it is, 0 grey, above 1 more saturated. */
-  @field(Number) filterSaturate = 1;
+  @field(Number) accessor filterSaturate = 1;
   /** `sepia()`: 0 as it is, 1 fully sepia. */
-  @field(Number) filterSepia = 0;
+  @field(Number) accessor filterSepia = 0;
   /** `drop-shadow()`'s colour: a shadow of what's drawn (its shape, not its box). Null: none. */
-  @field(Color) filterDropShadowColor: Color | null = null;
+  @field(Color) accessor filterDropShadowColor: Color | null = null;
   /** The drop shadow's offset right and down, and its blur, in UI pixels. */
-  @field(Number) filterDropShadowOffsetX = 0;
-  @field(Number) filterDropShadowOffsetY = 0;
-  @field(Number) filterDropShadowBlur = 0;
+  @field(Number) accessor filterDropShadowOffsetX = 0;
+  @field(Number) accessor filterDropShadowOffsetY = 0;
+  @field(Number) accessor filterDropShadowBlur = 0;
 
   // ADR 0432: `backdrop-filter`, the same functions applied to what's drawn behind the element within its box (and its
   // rounded corners), under its background. Each is a field, so transitions and keyframes animate them. Drawing one reads
   // back the UI texture under the box each time the element is redrawn (the 3D scene behind the UI isn't sampled).
-  @field(Number) backdropBlur = 0;
-  @field(Number) backdropBrightness = 1;
-  @field(Number) backdropContrast = 1;
-  @field(Number) backdropGrayscale = 0;
-  @field(Number) backdropHueRotate = 0;
-  @field(Number) backdropInvert = 0;
-  @field(Number) backdropOpacity = 1;
-  @field(Number) backdropSaturate = 1;
-  @field(Number) backdropSepia = 0;
-  @field(Color) backdropDropShadowColor: Color | null = null;
-  @field(Number) backdropDropShadowOffsetX = 0;
-  @field(Number) backdropDropShadowOffsetY = 0;
-  @field(Number) backdropDropShadowBlur = 0;
+  @field(Number) accessor backdropBlur = 0;
+  @field(Number) accessor backdropBrightness = 1;
+  @field(Number) accessor backdropContrast = 1;
+  @field(Number) accessor backdropGrayscale = 0;
+  @field(Number) accessor backdropHueRotate = 0;
+  @field(Number) accessor backdropInvert = 0;
+  @field(Number) accessor backdropOpacity = 1;
+  @field(Number) accessor backdropSaturate = 1;
+  @field(Number) accessor backdropSepia = 0;
+  @field(Color) accessor backdropDropShadowColor: Color | null = null;
+  @field(Number) accessor backdropDropShadowOffsetX = 0;
+  @field(Number) accessor backdropDropShadowOffsetY = 0;
+  @field(Number) accessor backdropDropShadowBlur = 0;
 }
 
 /** A box: background, border and rounded corners, laying out its children. */
 @component("engine.UIPanel")
 export class UIPanel extends UIElement {
   /** Null: transparent. */
-  @field(Color) backgroundColor: Color | null = null;
+  @field(Color) accessor backgroundColor: Color | null = null;
   /** Every corner's radius, for the corners whose own radius below is -1. */
-  @field(Number) borderRadius = 0;
+  @field(Number) accessor borderRadius = 0;
   /** The border's width on every side (`border-width` takes one to four values; `border` a width, `solid` or `none`, and a colour). */
-  @field(Number) borderWidth = 0;
-  @field(Color) borderColor = Color.black;
+  @field(Number) accessor borderWidth = 0;
+  @field(Color) accessor borderColor = Color.black;
   // 0422 wave 1: layout
   /** The border's width on one side (`border-top-width` …). Null (the default): `borderWidth`. Unequal sides draw each side as its own edge. */
-  @field(Number) borderTopWidth: number | null = null;
-  @field(Number) borderRightWidth: number | null = null;
-  @field(Number) borderBottomWidth: number | null = null;
-  @field(Number) borderLeftWidth: number | null = null;
+  @field(Number) accessor borderTopWidth: number | null = null;
+  @field(Number) accessor borderRightWidth: number | null = null;
+  @field(Number) accessor borderBottomWidth: number | null = null;
+  @field(Number) accessor borderLeftWidth: number | null = null;
 
   // 0422 wave 2: paint
   /**
    * One corner's radius in UI pixels; -1 (the default) takes `borderRadius`. A stylesheet's `border-radius` with two
    * to four values sets these, as CSS does (top-left, top-right, bottom-right, bottom-left).
    */
-  @field(Number) borderTopLeftRadius = -1;
-  @field(Number) borderTopRightRadius = -1;
-  @field(Number) borderBottomRightRadius = -1;
-  @field(Number) borderBottomLeftRadius = -1;
+  @field(Number) accessor borderTopLeftRadius = -1;
+  @field(Number) accessor borderTopRightRadius = -1;
+  @field(Number) accessor borderBottomRightRadius = -1;
+  @field(Number) accessor borderBottomLeftRadius = -1;
   /**
    * Drawn over the background: `url(asset:images/wood.png)` (stretched to the box), `linear-gradient(angle, stops…)`
    * or `radial-gradient(stops…)` (a circle at the centre), stops being a colour and an optional position in `%`.
    * A gradient replaces `backgroundColor`. Empty: none.
    */
-  @field(String) backgroundImage = "";
+  @field(String) accessor backgroundImage = "";
   /**
    * A shadow under the background, `box-shadow: offset-x offset-y blur colour` in a stylesheet (ADR 0422). It's
    * drawn by the background, so a panel without a `backgroundColor` or gradient casts none. Null: no shadow.
    */
-  @field(Color) boxShadowColor: Color | null = null;
+  @field(Color) accessor boxShadowColor: Color | null = null;
   /** The shadow's offset to the right, in UI pixels. */
-  @field(Number) boxShadowOffsetX = 0;
+  @field(Number) accessor boxShadowOffsetX = 0;
   /** The shadow's offset down, in UI pixels. */
-  @field(Number) boxShadowOffsetY = 0;
+  @field(Number) accessor boxShadowOffsetY = 0;
   /** How far the shadow blurs, in UI pixels (CSS's blur radius). */
-  @field(Number) boxShadowBlur = 0;
+  @field(Number) accessor boxShadowBlur = 0;
 }
 
 /**
@@ -441,52 +460,52 @@ export class UIPanel extends UIElement {
  */
 @component("engine.UIText")
 export class UIText extends UIElement {
-  @field(String) text = "";
+  @field(String) accessor text = "";
   /**
    * A font file in the project (`asset:fonts/Pirata.ttf`; `.ttf`, `.otf`, `.woff` or `.woff2`), loaded
    * the first time it's used; empty is the bundled Inter. Characters the font lacks use Inter.
    */
-  @field(AssetRef, { kind: "font" }) font = "";
-  @field(Number) fontSize = 16;
-  @field(Color) color = Color.white;
+  @field(AssetRef, { kind: "font" }) accessor font = "";
+  @field(Number) accessor fontSize = 16;
+  @field(Color) accessor color = Color.white;
   /** `"light"` (300), `"normal"` (400), `"medium"` (500), `"semi-bold"` (600), `"bold"` (700), or a whole number 1–1000 (anything else is 400). */
-  @field(String, { choices: ["light", "normal", "medium", "semi-bold", "bold"] }) fontWeight = "normal";
+  @field(String, { choices: ["light", "normal", "medium", "semi-bold", "bold"] }) accessor fontWeight = "normal";
   /** `start` (the default) and `end` follow the language's direction: `start` is left in English, right in Arabic. */
-  @field(String, { choices: ["start", "end", "left", "center", "right", "justify"] }) textAlign: UITextAlign = "start";
+  @field(String, { choices: ["start", "end", "left", "center", "right", "justify"] }) accessor textAlign: UITextAlign = "start";
   /** How lines wrap: at word boundaries, anywhere, or never. */
-  @field(String, { choices: ["break-word", "break-all", "keep-all"] }) wordBreak: UIWordBreak = "break-word";
+  @field(String, { choices: ["break-word", "break-all", "keep-all"] }) accessor wordBreak: UIWordBreak = "break-word";
   /**
    * The colour of an outline drawn around the glyphs (ADR 0421; `text-outline-color` in a stylesheet, inherited like
    * `color`); null draws none. It shows only with a `textOutlineWidth` above 0.
    */
-  @field(Color) textOutlineColor: Color | null = null;
+  @field(Color) accessor textOutlineColor: Color | null = null;
   /** How far the outline reaches outside the glyphs, in UI pixels (`text-outline-width`, inherited); 0 draws none. It doesn't change the layout. */
-  @field(Number) textOutlineWidth = 0;
+  @field(Number) accessor textOutlineWidth = 0;
 
   // 0422 wave 2: paint
   /** A shadow under the glyphs (`text-shadow: offset-x offset-y blur colour`, inherited); null draws none. */
-  @field(Color) textShadowColor: Color | null = null;
+  @field(Color) accessor textShadowColor: Color | null = null;
   /** The text shadow's offset to the right, in UI pixels (`text-shadow-offset-x`, inherited). */
-  @field(Number) textShadowOffsetX = 0;
+  @field(Number) accessor textShadowOffsetX = 0;
   /** The text shadow's offset down, in UI pixels (`text-shadow-offset-y`, inherited). */
-  @field(Number) textShadowOffsetY = 0;
+  @field(Number) accessor textShadowOffsetY = 0;
   /** How far the text shadow blurs, in UI pixels (`text-shadow-blur`, inherited). */
-  @field(Number) textShadowBlur = 0;
+  @field(Number) accessor textShadowBlur = 0;
 
   // ADR 0429: inline runs. A text element's inline children (`<b>`, `<span>`, `<a>`, `<img>`, `<br>`…) are runs of it,
   // laid out and drawn with it; these fields style a run (and, where it makes sense, the whole text).
   /** `italic` (or `oblique`, drawn italic) slants the glyphs (`font-style`, inherited). */
-  @field(String, { choices: ["normal", "italic", "oblique"] }) fontStyle: UIFontStyle = "normal";
+  @field(String, { choices: ["normal", "italic", "oblique"] }) accessor fontStyle: UIFontStyle = "normal";
   /** Lines drawn with the glyphs (`text-decoration`): `none`, or any of `underline`, `line-through` and `overline`, space-separated. A run's reach its inline children. */
-  @field(String) textDecoration = "none";
+  @field(String) accessor textDecoration = "none";
   /** Painted behind the text: an inline run's glyphs (and its inline children's), or the whole box of a text element; null paints nothing. */
-  @field(Color) backgroundColor: Color | null = null;
+  @field(Color) accessor backgroundColor: Color | null = null;
   /** `contenteditable`: the player edits the text (a press puts the caret, typing and the IME go through the hidden input, `input` events follow); whitespace is kept as typed. */
-  @field(Boolean) contentEditable = false;
+  @field(Boolean) accessor contentEditable = false;
   /** ADR 0432: an editable text's selected glyphs (`::selection`'s `color`); null keeps their own colour. */
-  @field(Color) selectionColor: Color | null = null;
+  @field(Color) accessor selectionColor: Color | null = null;
   /** ADR 0432: painted behind an editable text's selection (`::selection`'s `background-color`); null: the default highlight. */
-  @field(Color) selectionBackgroundColor: Color | null = null;
+  @field(Color) accessor selectionBackgroundColor: Color | null = null;
   /** @internal A run of text between a text element's inline children (not an element): events on it go to its parent. */
   _textPiece = false;
   /** @internal ADR 0432: a `<br>`: a forced line break, whatever the white space rules. */
@@ -494,23 +513,23 @@ export class UIText extends UIElement {
 
   // ADR 0432: white space, and borders (an inline run's box, or the text's own).
   /** How spaces and line breaks show (`white-space-collapse`, inherited; a stylesheet's `white-space` sets it with `textWrapMode`). An editable text keeps them as typed. */
-  @field(String, { choices: ["collapse", "preserve", "preserve-breaks", "break-spaces"] }) whiteSpaceCollapse: UIWhiteSpaceCollapse = "collapse";
+  @field(String, { choices: ["collapse", "preserve", "preserve-breaks", "break-spaces"] }) accessor whiteSpaceCollapse: UIWhiteSpaceCollapse = "collapse";
   /** Whether lines wrap at the text's width (`text-wrap-mode`, inherited); `nowrap` keeps them whole, so only line breaks break them. */
-  @field(String, { choices: ["wrap", "nowrap"] }) textWrapMode: UITextWrapMode = "wrap";
+  @field(String, { choices: ["wrap", "nowrap"] }) accessor textWrapMode: UITextWrapMode = "wrap";
   /**
    * A border on every side, in UI pixels (`border-width`; `border` takes a width, `solid` or `none`, and a colour). It
    * lays out and draws around a text's box; on an inline run, around its part of each line (its start and end sides
    * only where the run starts and ends, as CSS slices an inline box), taking room on the line only at those sides.
    */
-  @field(Number) borderWidth = 0;
+  @field(Number) accessor borderWidth = 0;
   /** The border's width on one side (`border-top-width` …). Null (the default): `borderWidth`. */
-  @field(Number) borderTopWidth: number | null = null;
-  @field(Number) borderRightWidth: number | null = null;
-  @field(Number) borderBottomWidth: number | null = null;
-  @field(Number) borderLeftWidth: number | null = null;
-  @field(Color) borderColor = Color.black;
+  @field(Number) accessor borderTopWidth: number | null = null;
+  @field(Number) accessor borderRightWidth: number | null = null;
+  @field(Number) accessor borderBottomWidth: number | null = null;
+  @field(Number) accessor borderLeftWidth: number | null = null;
+  @field(Color) accessor borderColor = Color.black;
   /** Rounds the corners of its border and background, in UI pixels (`border-radius` with one value). */
-  @field(Number) borderRadius = 0;
+  @field(Number) accessor borderRadius = 0;
   /** @internal ADR 0432: a generated `::before`/`::after` run of a text element (its run comes before or after the element's own text). */
   _pseudo: "before" | "after" | null = null;
 }
@@ -519,12 +538,12 @@ export class UIText extends UIElement {
 @component("engine.UIImage")
 export class UIImage extends UIElement {
   /** Texture asset (`asset:images/logo.png`). */
-  @field(AssetRef, { kind: "texture" }) image = "";
+  @field(AssetRef, { kind: "texture" }) accessor image = "";
   /**
    * `fill` stretches it to the element; `cover` fills the element and crops; `contain` keeps the
    * texture's aspect ratio when the element's size comes from it (one side `auto`).
    */
-  @field(String, { choices: ["cover", "contain", "fill"] }) fit: UIImageFit = "fill";
+  @field(String, { choices: ["cover", "contain", "fill"] }) accessor fit: UIImageFit = "fill";
 }
 
 /**
@@ -536,9 +555,9 @@ export class UIImage extends UIElement {
 @component("engine.UISvg")
 export class UISvg extends UIImage {
   /** The SVG document drawn, as text (`<svg xmlns="http://www.w3.org/2000/svg" …>…</svg>`). Empty: nothing. */
-  @field(String) markup = "";
+  @field(String) accessor markup = "";
   /** What `currentColor` is in it (`color`, inherited as text's is). */
-  @field(Color) color = Color.white;
+  @field(Color) accessor color = Color.white;
 
   constructor() {
     super();
@@ -566,15 +585,15 @@ interface UIMediaElement {
 @component("engine.UIVideo")
 export class UIVideo extends UIImage implements UIMediaElement, UIMediaFields {
   /** The video: a file in the project (`asset:videos/intro.webm`) or a URL. */
-  @field(String) src = "";
+  @field(String) accessor src = "";
   /** Start playing once it's shown (browsers allow only muted video to start without a gesture). */
-  @field(Boolean) autoplay = false;
-  @field(Boolean) loop = false;
-  @field(Boolean) muted = false;
+  @field(Boolean) accessor autoplay = false;
+  @field(Boolean) accessor loop = false;
+  @field(Boolean) accessor muted = false;
   /** 0..1. */
-  @field(Number) volume = 1;
+  @field(Number) accessor volume = 1;
   /** 1: normal speed. */
-  @field(Number) playbackRate = 1;
+  @field(Number) accessor playbackRate = 1;
 
   /** @internal */
   readonly _player: UIMediaPlayer = new UIMediaPlayer(this, () => makeVideoSource());
@@ -651,13 +670,13 @@ export class UIVideo extends UIImage implements UIMediaElement, UIMediaFields {
 @component("engine.UIAudio")
 export class UIAudio extends UIPanel implements UIMediaElement, UIMediaFields {
   /** The sound: a clip in the project (`asset:sounds/theme.ogg`). */
-  @field(String) src = "";
-  @field(Boolean) autoplay = false;
-  @field(Boolean) loop = false;
-  @field(Boolean) muted = false;
-  @field(Number) volume = 1;
+  @field(String) accessor src = "";
+  @field(Boolean) accessor autoplay = false;
+  @field(Boolean) accessor loop = false;
+  @field(Boolean) accessor muted = false;
+  @field(Number) accessor volume = 1;
   /** 1: normal speed. Through the engine's audio it changes the pitch too. */
-  @field(Number) playbackRate = 1;
+  @field(Number) accessor playbackRate = 1;
 
   /** @internal */
   readonly _player: UIMediaPlayer = new UIMediaPlayer(this, (o) => new AudioSourceMedia(o.node));
@@ -735,21 +754,21 @@ export class UIAudio extends UIPanel implements UIMediaElement, UIMediaFields {
  */
 abstract class UIFocusable extends UIPanel {
   /** False takes it out of focus: navigation skips it and a click doesn't focus it. */
-  @field(Boolean) focusable = true;
+  @field(Boolean) accessor focusable = true;
   /**
    * False: it ignores the pointer (it still blocks it from the game), can't take focus, and matches `:disabled` (HTML's
    * `disabled` attribute sets it false). ADR 0428: every control has it (buttons, fields, checkboxes, sliders, selects…).
    */
-  @field(Boolean) interactable = true;
+  @field(Boolean) accessor interactable = true;
   /** Drawn while it has focus and the last UI input was navigation, not the pointer. */
-  @field(Color) focusColor = new Color(0.29, 0.45, 0.75, 1);
+  @field(Color) accessor focusColor = new Color(0.29, 0.45, 0.75, 1);
   /** `auto`: explicit neighbours, else the nearest element that way; `explicit`: neighbours only; `none`: `navigate` doesn't leave it. */
-  @field(String, { choices: ["auto", "explicit", "none"] }) navigation: UINavigationMode = "auto";
+  @field(String, { choices: ["auto", "explicit", "none"] }) accessor navigation: UINavigationMode = "auto";
   /** Explicit neighbours: where `navigate` up, down, left and right goes from here (null: the search, in `auto`). */
-  @field(GameObject) navUp: GameObject | null = null;
-  @field(GameObject) navDown: GameObject | null = null;
-  @field(GameObject) navLeft: GameObject | null = null;
-  @field(GameObject) navRight: GameObject | null = null;
+  @field(GameObject) accessor navUp: GameObject | null = null;
+  @field(GameObject) accessor navDown: GameObject | null = null;
+  @field(GameObject) accessor navLeft: GameObject | null = null;
+  @field(GameObject) accessor navRight: GameObject | null = null;
 
   /** True while it has focus (a click, a script or navigation gave it). Set it to focus or unfocus it. */
   get focused(): boolean {
@@ -792,13 +811,13 @@ export type UITextAreaWrap = "soft" | "off";
  */
 @component("engine.UIButton")
 export class UIButton extends UIFocusable {
-  @field(Color) hoverColor = new Color(0.33, 0.36, 0.43, 1);
-  @field(Color) pressedColor = new Color(0.17, 0.19, 0.23, 1);
+  @field(Color) accessor hoverColor = new Color(0.33, 0.36, 0.43, 1);
+  @field(Color) accessor pressedColor = new Color(0.17, 0.19, 0.23, 1);
   /**
    * ADR 0428: what a click does inside a `UIForm`: `submit` (the default, as in HTML) sends the form's `submit` event,
    * `reset` puts its controls back as they were built, `button` nothing.
    */
-  @field(String, { choices: ["submit", "reset", "button"] }) type: UIButtonType = "submit";
+  @field(String, { choices: ["submit", "reset", "button"] }) accessor type: UIButtonType = "submit";
 
   constructor() {
     super();
@@ -836,31 +855,31 @@ export class UIButton extends UIFocusable {
  */
 @component("engine.UIInputField")
 export class UIInputField extends UIFocusable {
-  @field(String) value = "";
-  @field(String) placeholder = "";
+  @field(String) accessor value = "";
+  @field(String) accessor placeholder = "";
   /** 0: no limit. */
-  @field(Number) maxLength = 0;
+  @field(Number) accessor maxLength = 0;
   /** A font file in the project, as `UIText.font`; empty is the bundled Inter. The text is drawn at weight 400. */
-  @field(AssetRef, { kind: "font" }) font = "";
-  @field(Number) fontSize = 16;
-  @field(Color) color = Color.white;
+  @field(AssetRef, { kind: "font" }) accessor font = "";
+  @field(Number) accessor fontSize = 16;
+  @field(Color) accessor color = Color.white;
   /** The placeholder's colour: browsers' default, `darkgray` (#a9a9a9, Chromium's user-agent stylesheet), legible on light and dark fields. */
-  @field(Color) placeholderColor = new Color(169 / 255, 169 / 255, 169 / 255, 1);
+  @field(Color) accessor placeholderColor = new Color(169 / 255, 169 / 255, 169 / 255, 1);
   /** ADR 0432: the placeholder's slant (`::placeholder`'s `font-style`): `italic` or `oblique` draw it italic. */
-  @field(String, { choices: ["normal", "italic", "oblique"] }) placeholderFontStyle: UIFontStyle = "normal";
+  @field(String, { choices: ["normal", "italic", "oblique"] }) accessor placeholderFontStyle: UIFontStyle = "normal";
   /** ADR 0432: selected text's colour while typing (`::selection`'s `color`); null keeps the text's. */
-  @field(Color) selectionColor: Color | null = null;
+  @field(Color) accessor selectionColor: Color | null = null;
   /** ADR 0432: painted behind selected text while typing (`::selection`'s `background-color`); null: the default highlight. */
-  @field(Color) selectionBackgroundColor: Color | null = null;
+  @field(Color) accessor selectionBackgroundColor: Color | null = null;
   /**
    * ADR 0428: `text`; `password`, drawn as dots; or `number`, whose arrow keys (while typing) step `value` by `step`
    * between `min` and `max`. The value stays text, as on the web.
    */
-  @field(String, { choices: ["text", "password", "number"] }) type: UIInputType = "text";
+  @field(String, { choices: ["text", "password", "number"] }) accessor type: UIInputType = "text";
   /** ADR 0428, `number` fields: the lowest and highest values the arrow keys step to (null: no limit), and the step. */
-  @field(Number) min: number | null = null;
-  @field(Number) max: number | null = null;
-  @field(Number) step = 1;
+  @field(Number) accessor min: number | null = null;
+  @field(Number) accessor max: number | null = null;
+  @field(Number) accessor step = 1;
 
   constructor() {
     super();
@@ -911,9 +930,9 @@ export const UI_DEFAULT_ACCENT = new Color(0.27, 0.53, 1, 1);
 @component("engine.UITextArea")
 export class UITextArea extends UIInputField {
   /** Its height in lines when `height` is `auto`. */
-  @field(Number) rows = 2;
+  @field(Number) accessor rows = 2;
   /** `soft`: lines wrap at its width; `off`: only at line breaks. */
-  @field(String, { choices: ["soft", "off"] }) wrap: UITextAreaWrap = "soft";
+  @field(String, { choices: ["soft", "off"] }) accessor wrap: UITextAreaWrap = "soft";
 
   constructor() {
     super();
@@ -928,14 +947,14 @@ export class UITextArea extends UIInputField {
  */
 @component("engine.UIToggle")
 export class UIToggle extends UIFocusable {
-  @field(Boolean) checked = false;
+  @field(Boolean) accessor checked = false;
   /** Shown as a dash, and matching `:indeterminate`, until the player toggles it (a script sets it). */
-  @field(Boolean) indeterminate = false;
+  @field(Boolean) accessor indeterminate = false;
   /** The control's name in its form (Svelte's `bind:group` matches by `value`). */
-  @field(String) name = "";
-  @field(String) value = "on";
+  @field(String) accessor name = "";
+  @field(String) accessor value = "on";
   /** The fill and mark colour (`accent-color`); null: the default blue. */
-  @field(Color) accentColor: Color | null = null;
+  @field(Color) accessor accentColor: Color | null = null;
 
   constructor() {
     super();
@@ -956,10 +975,10 @@ export class UIToggle extends UIFocusable {
  */
 @component("engine.UIRadio")
 export class UIRadio extends UIFocusable {
-  @field(Boolean) checked = false;
-  @field(String) name = "";
-  @field(String) value = "on";
-  @field(Color) accentColor: Color | null = null;
+  @field(Boolean) accessor checked = false;
+  @field(String) accessor name = "";
+  @field(String) accessor value = "on";
+  @field(Color) accessor accentColor: Color | null = null;
 
   constructor() {
     super();
@@ -980,12 +999,12 @@ export class UIRadio extends UIFocusable {
  */
 @component("engine.UISlider")
 export class UISlider extends UIFocusable {
-  @field(Number) min = 0;
-  @field(Number) max = 100;
+  @field(Number) accessor min = 0;
+  @field(Number) accessor max = 100;
   /** 0: any value. */
-  @field(Number) step = 1;
-  @field(Number) value = 50;
-  @field(Color) accentColor: Color | null = null;
+  @field(Number) accessor step = 1;
+  @field(Number) accessor value = 50;
+  @field(Color) accessor accentColor: Color | null = null;
 
   constructor() {
     super();
@@ -1005,15 +1024,15 @@ export class UISlider extends UIFocusable {
  */
 @component("engine.UISelect")
 export class UISelect extends UIFocusable {
-  @field(String) value = "";
-  @field(Boolean) multiple = false;
+  @field(String) accessor value = "";
+  @field(Boolean) accessor multiple = false;
   /** True while its list shows; scripts may open and close it. */
-  @field(Boolean) open = false;
-  @field(AssetRef, { kind: "font" }) font = "";
-  @field(Number) fontSize = 16;
-  @field(Color) color = Color.white;
+  @field(Boolean) accessor open = false;
+  @field(AssetRef, { kind: "font" }) accessor font = "";
+  @field(Number) accessor fontSize = 16;
+  @field(Color) accessor color = Color.white;
   /** The arrow's and a chosen option's highlight colour; null: the default blue. */
-  @field(Color) accentColor: Color | null = null;
+  @field(Color) accessor accentColor: Color | null = null;
 
   constructor() {
     super();
@@ -1035,10 +1054,10 @@ export class UISelect extends UIFocusable {
 @component("engine.UIOption")
 export class UIOption extends UIButton {
   /** What its select's `value` becomes when it's chosen; empty: its text. */
-  @field(String) value = "";
-  @field(Boolean) selected = false;
+  @field(String) accessor value = "";
+  @field(Boolean) accessor selected = false;
   /** Its label in place of its text (HTML's `label` attribute); empty: its text. */
-  @field(String) label = "";
+  @field(String) accessor label = "";
 
   constructor() {
     super();
@@ -1062,9 +1081,9 @@ export class UIOption extends UIButton {
  */
 @component("engine.UIProgress")
 export class UIProgress extends UIPanel {
-  @field(Number) value: number | null = null;
-  @field(Number) max = 1;
-  @field(Color) accentColor: Color | null = null;
+  @field(Number) accessor value: number | null = null;
+  @field(Number) accessor max = 1;
+  @field(Color) accessor accentColor: Color | null = null;
 
   constructor() {
     super();
@@ -1081,13 +1100,13 @@ export class UIProgress extends UIPanel {
  */
 @component("engine.UIMeter")
 export class UIMeter extends UIPanel {
-  @field(Number) value = 0;
-  @field(Number) min = 0;
-  @field(Number) max = 1;
+  @field(Number) accessor value = 0;
+  @field(Number) accessor min = 0;
+  @field(Number) accessor max = 1;
   /** Null: `min` (`low`), `max` (`high`), their middle (`optimum`). */
-  @field(Number) low: number | null = null;
-  @field(Number) high: number | null = null;
-  @field(Number) optimum: number | null = null;
+  @field(Number) accessor low: number | null = null;
+  @field(Number) accessor high: number | null = null;
+  @field(Number) accessor optimum: number | null = null;
 
   constructor() {
     super();
@@ -1106,7 +1125,7 @@ export class UIMeter extends UIPanel {
 @component("engine.UILabel")
 export class UILabel extends UIPanel {
   /** The id of the control it labels; empty: the first control inside it. */
-  @field(String) for = "";
+  @field(String) accessor for = "";
 
   constructor() {
     super();

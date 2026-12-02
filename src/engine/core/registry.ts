@@ -296,7 +296,20 @@ export function behavior(id: string, options?: ComponentOptions) {
 /** Class decorator for built-in engine components. Same as `@behavior`. */
 export const component = behavior;
 
-/** Field decorator: declare a serializable field and its type (and, for netcode, how it replicates). */
+/**
+ * @internal A component that wants to know when its declared accessor fields change (ADR 0667: UI elements, so the UI
+ * core lays out only what changed). Called after a write of a value other than the one held (by identity); the observer
+ * decides whether an equal copy (a new `Color` with the same parts) counts.
+ */
+export interface FieldWriteObserver {
+  _fieldChanged(name: string, before: unknown, after: unknown): void;
+}
+
+/**
+ * Field decorator: declare a serializable field and its type (and, for netcode, how it replicates). On an auto-accessor
+ * (`@field(Number) accessor gap = 0`, ADR 0667) the field is the same to scenes, the inspector and scripts, and a write
+ * that changes it calls the component's `_fieldChanged(name, before, after)` when it has one.
+ */
 export function field(type: FieldType, options?: FieldOptions) {
   if (isListType(type) && (type.length !== 1 || isListType(type[0]) || type[0] === undefined)) {
     throw new Error(`@field: a list field names one item type in brackets, e.g. @field([Number]); lists don't nest.`);
@@ -304,7 +317,9 @@ export function field(type: FieldType, options?: FieldOptions) {
   if (options?.kind !== undefined && itemType(type) !== AssetRef) {
     throw new Error(`@field: \`kind\` is for AssetRef fields (or [AssetRef] lists) only.`);
   }
-  return function (_value: undefined, context: ClassFieldDecoratorContext): void {
+  function decorate(_value: undefined, context: ClassFieldDecoratorContext): void;
+  function decorate<This, V>(value: ClassAccessorDecoratorTarget<This, V>, context: ClassAccessorDecoratorContext<This, V>): ClassAccessorDecoratorResult<This, V>;
+  function decorate<This, V>(value: ClassAccessorDecoratorTarget<This, V> | undefined, context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext<This, V>): ClassAccessorDecoratorResult<This, V> | void {
     const meta = context.metadata as Record<symbol, FieldInfo[] | undefined>;
     // Metadata objects inherit from the parent class's metadata; copy before mutating.
     if (!Object.prototype.hasOwnProperty.call(meta, FIELDS)) {
@@ -316,7 +331,19 @@ export function field(type: FieldType, options?: FieldOptions) {
     const inherited = list.findIndex((f) => f.name === info.name);
     if (inherited >= 0) list[inherited] = info;
     else list.push(info);
-  };
+    if (context.kind !== "accessor") return;
+    const { get, set } = value as ClassAccessorDecoratorTarget<This, V>;
+    const name = info.name;
+    return {
+      get,
+      set(this: This, next: V): void {
+        const before = get.call(this);
+        set.call(this, next);
+        if (before !== next) (this as Partial<FieldWriteObserver>)._fieldChanged?.(name, before, next);
+      },
+    };
+  }
+  return decorate;
 }
 
 export function getFields(type: ComponentClass): readonly FieldInfo[] {
