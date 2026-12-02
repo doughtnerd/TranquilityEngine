@@ -65,12 +65,12 @@ export function whyNotMovable(project: EditorProject, entries: readonly string[]
   return null;
 }
 
-/** Why moving the scripts in `moves` would take one out of scripts/, or null. */
+/** Why moving the scripts in `moves` would put one where scripts aren't read (a hidden, dependency or build folder), or null. */
 function whyNotScriptMove(project: EditorProject, moves: readonly (readonly [string, string])[]): string | null {
   for (const [from, to] of moves) {
     for (const script of project.scripts.keys()) {
       if (!isWithin(script, from)) continue;
-      if (!isScriptPath(to + script.slice(from.length))) return `${script} is a script, and scripts live under scripts/`;
+      if (!isScriptPath(to + script.slice(from.length))) return `${script} is a script, and scripts aren't read from hidden, dependency or build folders`;
     }
   }
   return null;
@@ -293,7 +293,7 @@ async function copyAssets(entries: readonly string[], folder: string): Promise<s
         made.push(folderEntry(target));
       } else {
         const target = freePath(project, folder, fileName(path), true);
-        if (project.scripts.has(path) && !isScriptPath(target)) throw new Error(`${path} is a script, and scripts live under scripts/`);
+        if (project.scripts.has(path) && !isScriptPath(target)) throw new Error(`${path} is a script, and scripts aren't read from hidden, dependency or build folders`);
         await project.copyFile(path, target);
         made.push(target);
       }

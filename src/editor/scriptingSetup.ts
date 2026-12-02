@@ -1,11 +1,12 @@
 // Editing scripts outside the editor (ADR 0030). A project folder gets a `tsconfig.json` and the
 // engine's declarations, so VS Code (or any TypeScript editor) types scripts the way the Code
-// panel does; the desktop editor watches `scripts/` and reloads what changes, whatever wrote it;
+// panel does; the desktop editor watches the project's scripts (anywhere in it, ADR 0669) and reloads what changes, whatever wrote it;
 // and a script can be opened in the system's code editor.
 import { formatJson } from "../engine/core/jsonText";
 import type { FileSystem } from "../engine/platform/FileSystem";
 import { hashText } from "./document/patch";
-import { joinPath } from "./projectPaths";
+import { isScriptPath, joinPath } from "./projectPaths";
+import { projectRelative } from "./projectWatch";
 import { SCRIPT_CHECK } from "../scriptCompiler.mjs";
 
 /** Where the engine's declarations go in a project, served to TypeScript as the `"myco"` package. */
@@ -22,7 +23,9 @@ function projectTsconfig(): string {
       // "myco/editor": the editor SDK, for plugins' editor halves (ADR 0139).
       paths: { myco: [`./${TYPES_DIR}/index.d.ts`], "myco/editor": [`./${TYPES_DIR}/editor.d.ts`], tranquility: [`./${TYPES_DIR}/index.d.ts`] },
     },
-    include: ["scripts/**/*.ts", "plugins/**/*.ts"],
+    // Scripts anywhere (ADR 0669), as the editor finds them: not Svelte rune modules (UI code, ADR 0423) or skipped folders.
+    include: ["**/*.ts"],
+    exclude: ["**/*.svelte.ts", "node_modules", "dist", "target", "test-results", "playwright-report"],
   };
   return formatJson(config);
 }
@@ -57,22 +60,16 @@ export async function writeScriptingFiles(fs: FileSystem, root: string, declarat
 }
 
 /**
- * Watch a project's `scripts/` folder and call `onChange` when a script changes there (created,
- * edited, renamed or deleted). Returns a function that stops watching, or null when the file
- * system can't watch (a plain browser).
+ * Watch a project folder and call `onChange` when a script changes anywhere in it (ADR 0669; created, edited, renamed
+ * or deleted), project plugins' sources included (ADR 0139). Returns a function that stops watching, or null when the
+ * file system can't watch (a plain browser).
  */
 export async function watchScripts(fs: FileSystem, root: string, onChange: () => void): Promise<(() => void) | null> {
   if (!fs.watch) return null;
-  // By file name: a script, not a declaration file or the temp file of an atomic write (`X.ts.tmp-…`).
+  // A script by its project path: not a declaration file, a rune module, a hidden or build folder's file, or the temp
+  // file of an atomic write (`X.ts.tmp-…`).
   const changed = (paths: string[]) => {
-    if (paths.some((p) => /\.ts$/i.test(p) && !/\.d\.ts$/i.test(p))) onChange();
+    if (paths.some((p) => { const path = projectRelative(root, p); return path !== null && isScriptPath(path); })) onChange();
   };
-  const stop = await fs.watch(joinPath(root, "scripts"), changed);
-  // Project plugins' sources (ADR 0139), when the project has a plugins/ folder.
-  const stopPlugins = fs.exists && (await fs.exists(joinPath(root, "plugins")).catch(() => false)) ? await fs.watch(joinPath(root, "plugins"), changed).catch(() => null) : null;
-  if (!stopPlugins) return stop;
-  return () => {
-    stop?.();
-    stopPlugins();
-  };
+  return fs.watch(root, changed);
 }

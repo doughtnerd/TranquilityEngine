@@ -57,10 +57,10 @@ describe("script templates with odd names", () => {
     expect(works).toBe(whyNotScriptName(name, "scripts", new Map(), "behavior") === null);
   });
 
-  it("go in the Assets panel's folder when it's under scripts/", () => {
+  it("go in the Assets panel's folder, or scripts/ at the project's top (ADR 0669)", () => {
     expect(scriptFolderFor("scripts/ai")).toBe("scripts/ai");
     expect(scriptFolderFor("scripts")).toBe("scripts");
-    expect(scriptFolderFor("images")).toBe("scripts");
+    expect(scriptFolderFor("ships")).toBe("ships");
     expect(scriptFolderFor("")).toBe("scripts");
   });
 });

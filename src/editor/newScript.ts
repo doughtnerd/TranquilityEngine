@@ -1,4 +1,4 @@
-// New Script (ADR 0030): ask for a name, write `scripts/<Name>.ts` from a template, load it, open
+// New Script (ADR 0030, 0669): ask for a name, write `<folder>/<Name>.ts` from a template, load it, open
 // it in the Code panel, and (from Add Component) add the new component to the selected nodes.
 import { errorStatus } from "./messages";
 import type { GameObject } from "../engine";
@@ -9,9 +9,10 @@ import { saveScript } from "./codeFiles";
 import { currentProject, openScene, scriptProblems, status } from "./state";
 import { scriptId, scriptTemplate, type ScriptKind } from "./scriptTemplates";
 import { askNewScript } from "./newScriptRequest";
+import { isScriptPath } from "./projectPaths";
 
-/** Where a new script goes: the folder showing in the Assets panel when it's under `scripts/`, else `scripts/`. */
-export const scriptFolderFor = (assetFolder: string) => (assetFolder === "scripts" || assetFolder.startsWith("scripts/") ? assetFolder : "scripts");
+/** Where a new script goes (ADR 0669): the folder showing in the Assets panel, or `scripts/` at the project's top. */
+export const scriptFolderFor = (assetFolder: string) => (assetFolder && isScriptPath(`${assetFolder}/Script.ts`) ? assetFolder : "scripts");
 
 /**
  * Write and load a new script, and open it in the Code panel. With `addTo`, add the component it

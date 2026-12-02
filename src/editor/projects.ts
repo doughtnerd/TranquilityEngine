@@ -203,7 +203,7 @@ class MapProject implements EditorProject {
 
   async writeScript(path: string, text: string): Promise<void> {
     if (!this.write) throw new Error(readOnlyMessage(this, "save"));
-    if (!isScriptPath(path)) throw new Error(`${path} isn't a script: scripts are .ts files under scripts/ (or a plugin's folder under plugins/).`);
+    if (!isScriptPath(path)) throw new Error(`${path} isn't a script: scripts are .ts files (not .d.ts or .svelte.ts) outside hidden, dependency and build folders.`);
     await this.write(path, text);
     this.scriptMap = new Map(this.scriptMap).set(path, text);
   }
@@ -545,11 +545,8 @@ export async function openFolderProject(fs: FileSystem, root: string, options: {
   for (const p of problems) console.warn(`[editor] skipping ${p.path}: not valid JSON (${p.message})`);
   const readScripts = async () => {
     const scripts = new Map<string, string>();
-    // Scripts, and project plugins' sources, which compile like scripts (ADR 0139).
-    for (const folder of ["scripts", "plugins"]) {
-      if (!(await fs.exists(joinPath(root, folder)))) continue;
-      for (const path of await listFiles(fs, root, folder, isScriptPath)) scripts.set(path, await fs.readText(joinPath(root, path)));
-    }
+    // Scripts, anywhere in the project (ADR 0669), and project plugins' sources, which compile like scripts (ADR 0139).
+    for (const path of await listFiles(fs, root, "", isScriptPath)) scripts.set(path, await fs.readText(joinPath(root, path)));
     return scripts;
   };
   const folder = root.split(/[\\/]/).filter(Boolean).pop() ?? root;

@@ -1,5 +1,5 @@
 // Scripting files and the scripts watch for the open project folder (ADR 0030, 0139, 0562): write the `tsconfig.json`
-// and engine declarations external editors need, and watch `scripts/` (and `plugins/`) to reload scripts edited
+// and engine declarations external editors need, and watch the project's scripts (anywhere in it, ADR 0669) to reload scripts edited
 // outside the editor. One watch at a time: setting up a project stops the previous one, and a watch reloads only while
 // its project is still the open one.
 import type { EditorProject } from "./projects";
@@ -48,7 +48,7 @@ export function createProjectScripting(ports: ProjectScriptingPorts): ProjectScr
         if (ports.current() === project) stopWatching = stopNow;
         else stopNow?.();
       } catch (err) {
-        console.warn(`[editor] can't watch scripts/ for changes: ${message(err)}`);
+        console.warn(`[editor] can't watch the project's scripts for changes: ${message(err)}`);
       }
     },
   };

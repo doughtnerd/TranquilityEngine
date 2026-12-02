@@ -89,13 +89,17 @@ describe("renaming and moving", () => {
     expect(openScene.value!.doc.node("bg-a").prefab).toBe("things/prefabs/background.prefab.json");
   });
 
+  it("moves a script out of scripts/: scripts live anywhere in the project (ADR 0669)", async () => {
+    expect(await moveAssetsTo(["scripts/Spinner.ts"], "images")).toBe(true);
+    expect(project.scripts.has("images/Spinner.ts")).toBe(true);
+    expect(project.scripts.has("scripts/Spinner.ts")).toBe(false);
+  });
+
   it("refuses moves that can't work", async () => {
     expect(await moveAssets([["scenes", "other/scenes"]])).toBe(false);
     expect(status.value?.text).toMatch(/holds the scene open now/);
     expect(await moveAssets([["images", "images/inner"]])).toBe(false);
     expect(status.value?.text).toMatch(/into itself/);
-    expect(await moveAssetsTo(["scripts/Spinner.ts"], "images")).toBe(false);
-    expect(status.value?.text).toMatch(/scripts live under scripts\//);
     expect(await renameAsset("images/PipeUp.png", "PipeDown.png")).toBe(false);
     expect(status.value?.text).toMatch(/already exists/);
     expect(whyNotMoveTarget(["images/"], "images/sub")).toMatch(/inside itself/);

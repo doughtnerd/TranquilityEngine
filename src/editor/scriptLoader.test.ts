@@ -21,11 +21,26 @@ export class Spin extends GameBehavior {
 `;
 
 describe("finding scripts", () => {
-  it("counts .ts files under scripts/, not declarations or files elsewhere", () => {
+  it("counts .ts files anywhere in the project (ADR 0669), not declarations, rune modules or hidden and build folders", () => {
     expect(isScriptPath("scripts/Spin.ts")).toBe(true);
     expect(isScriptPath("scripts/ai/Enemy.ts")).toBe(true);
+    expect(isScriptPath("behaviors/Bird.ts")).toBe(true);
+    expect(isScriptPath("Main.ts")).toBe(true);
+    expect(isScriptPath("plugins/acme/runtime.ts")).toBe(true);
     expect(isScriptPath("scripts/types.d.ts")).toBe(false);
-    expect(isScriptPath("behaviors/Bird.ts")).toBe(false);
+    expect(isScriptPath("ui/counter.svelte.ts")).toBe(false);
+    expect(isScriptPath(".myco/types/myco/index.ts")).toBe(false);
+    expect(isScriptPath("node_modules/pkg/index.ts")).toBe(false);
+    expect(isScriptPath("ships/dist/Ship.ts")).toBe(false);
+  });
+
+  it("reads a project's scripts from every folder", async () => {
+    const fs = demoFolder();
+    fs.files.set(joinPath(ROOT, "ships/Ship.ts"), "export const ship = 1;\n");
+    fs.files.set(joinPath(ROOT, "node_modules/pkg/index.ts"), "export {};\n");
+    const project = await openFolderProject(fs, ROOT);
+    expect(project.scripts.has("ships/Ship.ts")).toBe(true);
+    expect(project.scripts.has("node_modules/pkg/index.ts")).toBe(false);
   });
 });
 

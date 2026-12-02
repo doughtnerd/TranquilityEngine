@@ -35,7 +35,7 @@ export function demoFolder(): MemoryFileSystem {
     fs.files.set(joinPath(ROOT, `images/${img}`), new Uint8Array([137, 80, 78, 71]));
   }
   for (const mp3 of ["foo.mp3", "town.mp3"]) fs.files.set(joinPath(ROOT, `music/${mp3}`), new Uint8Array([1, 2, 3]));
-  fs.files.set(joinPath(ROOT, "behaviors/Bird.ts"), "// not an asset");
+  fs.files.set(joinPath(ROOT, "types/game.d.ts"), "// not an asset or a script");
   fs.files.set(joinPath(ROOT, "node_modules/pkg/package.json"), "{}");
   fs.files.set(joinPath(ROOT, ".git/config.json"), "{}");
   return fs;

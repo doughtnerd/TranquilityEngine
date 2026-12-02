@@ -160,7 +160,7 @@ describe("reloading scripts (ADR 0030)", () => {
     await saveScript("scripts/Wheel.ts", wheel(`@field(Number) power = 9;`));
     expect(fs.files.get(file("scripts/Wheel.ts"))).toContain("power = 9");
     expect(valueOf("power")).toBe(9);
-    await expect(saveScript("scenes/x.ts", "")).rejects.toThrow(/isn't a script/);
+    await expect(saveScript(".myco/x.ts", "")).rejects.toThrow(/isn't a script/);
   });
 });
 

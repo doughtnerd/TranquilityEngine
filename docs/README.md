@@ -630,6 +630,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0666](decisions/0666-ui-elements-with-will-change-draw-in-their-own-layer.md) | UI elements with CSS `will-change` draw in their own layer (a texture, composited as a quad): moving one costs no redraw, a change inside one redraws only it; diagnostics point at candidates | Accepted, amended by 0667 |
 | [0667](decisions/0667-ui-work-follows-what-changed-as-ultralight-and-browsers-do.md) | UI work follows what changed (as Ultralight and browsers do): UI fields report changes, an unchanged UI costs no sync, inline style changes skip matching, layers composite opacity, a `<canvas>` element, a per-view update cap | Accepted |
 | [0668](decisions/0668-game-ui-is-layered-services-feed-views-commands-are-actions-and-screens-are-a-stack.md) | Game UI is layered: UI services (per World, by component file) feed views their model; `UIView` composes `{ model, commands, route }`; UI commands are input actions; screens are a stack of named routes (`UIScreens`, `universal-router`) | Accepted |
+| [0669](decisions/0669-scripts-and-ui-code-live-anywhere-in-the-project.md) | Scripts are `.ts` files anywhere in the project (not hidden or skipped folders, not `.d.ts` or `.svelte.ts`); Svelte UI code stays location-free; amends 0030 | Accepted |
 
 ## Working with decisions
 
