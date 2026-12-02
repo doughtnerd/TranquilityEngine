@@ -154,8 +154,12 @@ function matchedDeclarations(target: StyleTarget, sheets: readonly { rules: read
   // ADR 0429: a run of text between inline elements (`#text`) isn't an element: no rule matches it (not even `*`); it
   // only inherits, as a DOM text node's style is its parent's.
   if (target.tag === TEXT_PIECE_TAG) return matched;
+  // Only the rules whose selectors could match: those keyed by the element's id or one of its classes, and those with
+  // no such key (`ruleIndexOf`). A pseudo-element's selectors match its originating element.
+  const keyed = target.pseudoElement ? target.parent : target;
+  if (!keyed) return matched;
   for (const sheet of sheets) {
-    for (const rule of sheet.rules) {
+    for (const rule of candidateRules(sheet.rules, keyed)) {
       if (rule.media && !ruleInMedia(rule, env)) continue;
       let best: readonly [number, number, number] | null = null;
       for (const sel of rule.selectors) {
@@ -169,6 +173,62 @@ function matchedDeclarations(target: StyleTarget, sheets: readonly { rules: read
   }
   matched.sort((a, b) => compareSpecificity(a.spec, b.spec) || a.rule.order - b.rule.order || a.index - b.index);
   return matched;
+}
+
+/**
+ * A sheet's rules by the key a selector's subject compound requires (WebKit's rule sets): its id (`#id`), else its first
+ * class (`.c`); a selector with neither is in `rest`. A rule is listed under each of its selectors' keys, by position.
+ * An element can only match a rule listed under its id, one of its classes, or `rest`, so matching tries those alone
+ * instead of every rule in the sheet against every restyled element.
+ */
+interface RuleIndex {
+  readonly length: number;
+  readonly keyed: ReadonlyMap<string, readonly number[]>;
+  readonly rest: readonly number[];
+}
+
+const ruleIndexes = new WeakMap<readonly StyleRule[], RuleIndex>();
+
+function ruleIndexOf(rules: readonly StyleRule[]): RuleIndex {
+  const known = ruleIndexes.get(rules);
+  if (known && known.length === rules.length) return known;
+  const keyed = new Map<string, number[]>();
+  const rest: number[] = [];
+  rules.forEach((rule, i) => {
+    const keys = new Set<string | null>();
+    for (const sel of rule.selectors) {
+      const subject = sel.parts[sel.parts.length - 1]?.selector;
+      keys.add(subject?.id ? `#${subject.id}` : subject?.classes.length ? `.${subject.classes[0]}` : null);
+    }
+    for (const key of keys) {
+      if (key === null) rest.push(i);
+      else {
+        const list = keyed.get(key);
+        if (list) list.push(i);
+        else keyed.set(key, [i]);
+      }
+    }
+  });
+  const index: RuleIndex = { length: rules.length, keyed, rest };
+  ruleIndexes.set(rules, index);
+  return index;
+}
+
+/** The rules of a sheet `target` could match (`ruleIndexOf`), in the sheet's order. */
+function candidateRules(rules: readonly StyleRule[], target: StyleTarget): readonly StyleRule[] {
+  const index = ruleIndexOf(rules);
+  if (index.keyed.size === 0) return rules;
+  const lists: (readonly number[])[] = [];
+  if (index.rest.length) lists.push(index.rest);
+  const byId = target.id ? index.keyed.get(`#${target.id}`) : undefined;
+  if (byId) lists.push(byId);
+  for (const c of target.classes) {
+    const byClass = index.keyed.get(`.${c}`);
+    if (byClass) lists.push(byClass);
+  }
+  if (lists.length === 1) return lists[0].map((i) => rules[i]);
+  const at = [...new Set(lists.flat())].sort((a, b) => a - b);
+  return at.map((i) => rules[i]);
 }
 
 /** A font size as a resolved map holds it (a number, or the text an element without the field passes on), or undefined. */

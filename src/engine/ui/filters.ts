@@ -42,8 +42,14 @@ export interface UIFilterFields {
 export function backdropFilterFields(c: object): Partial<UIFilterFields> {
   const f = c as Record<string, unknown>;
   const out: Record<string, unknown> = {};
-  for (const key of Object.keys(FILTER_DEFAULTS)) out[key] = f[`backdrop${key.slice("filter".length)}`];
+  for (const [key, backdrop] of backdropKeys()) out[key] = f[backdrop];
   return out as Partial<UIFilterFields>;
+}
+
+/** Each filter field with its `backdrop…` field's name, made once (`backdropFilterFields` runs per element each frame). */
+let backdropKeyPairs: readonly (readonly [string, string])[] | null = null;
+function backdropKeys(): readonly (readonly [string, string])[] {
+  return (backdropKeyPairs ??= Object.keys(FILTER_DEFAULTS).map((key) => [key, `backdrop${key.slice("filter".length)}`] as const));
 }
 
 /** Each filter field's initial value (no effect). */
