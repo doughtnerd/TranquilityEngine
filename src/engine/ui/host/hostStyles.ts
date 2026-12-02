@@ -28,12 +28,14 @@ export interface HostSheets {
   readonly has: UIHasUse | null;
   /** ADR 0432: the pseudo-elements the sheets style (`::before`, `::placeholder`, form parts…). */
   readonly pseudoElements: ReadonlySet<UIPseudoElement>;
+  /** ADR 0667: an attribute selector names `style`, so an inline style change can change which rules match. */
+  readonly styleAttribute: boolean;
 }
 
 /** Each registered stylesheet by its file, in registration order: rule data, parsed when its component compiled. */
 const styleSources = new Map<string, UIStylesheet>();
 let styleVersion = 0;
-let current: HostSheets = { version: -1, sheets: [], pseudo: false, lang: false, structure: false, media: false, viewport: false, has: null, pseudoElements: new Set() };
+let current: HostSheets = { version: -1, sheets: [], pseudo: false, lang: false, structure: false, media: false, viewport: false, has: null, pseudoElements: new Set(), styleAttribute: false };
 
 /**
  * Set (or with null, remove) the stylesheet `file` contributes to every hosted tree: a Svelte component's
@@ -80,6 +82,7 @@ export function hostSheets(): HostSheets {
     viewport: P.usesViewportUnits(sheets),
     has: P.hasUse(sheets),
     pseudoElements: P.pseudoElementsUsed(sheets),
+    styleAttribute: P.usesStyleAttribute(sheets),
   };
   return current;
 }

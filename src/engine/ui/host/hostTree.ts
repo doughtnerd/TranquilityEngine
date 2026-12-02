@@ -34,6 +34,20 @@ function sameAttributes(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, s
   return true;
 }
 
+/** ADR 0667: the same attributes with the same values, in the same order, apart from `style` (which may differ, come or go). */
+function sameApartFromStyle(a: ReadonlyMap<string, string>, b: ReadonlyMap<string, string>): boolean {
+  if (a === b) return true;
+  const bs = b.entries();
+  for (const [k, v] of a) {
+    if (k === "style") continue;
+    let next = bs.next();
+    if (!next.done && next.value[0] === "style") next = bs.next();
+    if (next.done || next.value[0] !== k || next.value[1] !== v) return false;
+  }
+  for (let next = bs.next(); !next.done; next = bs.next()) if (next.value[0] !== "style") return false;
+  return true;
+}
+
 function referenceSize(canvas: UIComponentType): UIMediaEnvironment {
   const r = (canvas as UICanvas).referenceResolution;
   return { width: r.x, height: r.y };
@@ -123,14 +137,21 @@ export class UIHostTree {
    * Replace an element's attributes (all of them, as the renderer now has them, and `written` as in `create`); restyled
    * in this frame's late sync, with its siblings when the styles have sibling or structural selectors. ADR 0522: the same
    * attributes again change nothing (renderers write an element's whole set when one style property or class is set,
-   * often to the value it has), as setting an attribute to its value restyles nothing in the DOM.
+   * often to the value it has), as setting an attribute to its value restyles nothing in the DOM. ADR 0667: a change of
+   * the inline `style` alone, when no selector reads `style` or uses `:has()`, restyles the element alone with the rules
+   * it matched last time (its siblings and `:has()` anchors can't match differently).
    */
   setAttributes(el: UIHostElement, attributes: ReadonlyMap<string, string>, written?: ReadonlyMap<string, string>): void {
     if (!el._alive) return;
-    if (sameAttributes(el._attributes, attributes) && sameAttributes(el._written, written ?? attributes)) return;
+    const nextWritten = written ?? attributes;
+    if (sameAttributes(el._attributes, attributes) && sameAttributes(el._written, nextWritten)) return;
+    const styleOnly = this.styler.styleOnlyRestyles() && sameApartFromStyle(el._attributes, attributes) && sameApartFromStyle(el._written, nextWritten);
     this.applyAttributes(el, attributes, written);
-    this.styler.restyleWithSiblings(el);
-    this.styler.hasChanged(el);
+    if (styleOnly) this.styler.restyleStyleOnly(el);
+    else {
+      this.styler.restyleWithSiblings(el);
+      this.styler.hasChanged(el);
+    }
     noteHostChange();
   }
 

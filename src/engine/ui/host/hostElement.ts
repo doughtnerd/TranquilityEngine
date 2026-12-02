@@ -10,7 +10,7 @@ import { clickUI, setUIValue, uiValueOf } from "../formControls";
 import type { UIPartStyle } from "../formParts";
 import { uiInteractions } from "../interactions";
 import { boundsOf, transformRect } from "../transform2d";
-import type { MarkupElement, ResolvedValue, StyleTarget, UIMediaEnvironment, UIPseudoElement, UIPseudoState, UITag } from "../document/types";
+import type { MarkupElement, ResolvedValue, StyleTarget, UIMatchedRules, UIMediaEnvironment, UIPseudoElement, UIPseudoState, UITag } from "../document/types";
 import { cssPropertyName } from "../document/inlineStyle";
 import { uiAnimator, type UIAnimationStop, type UIPlayback, type UIPlayHooks } from "../animation/UIAnimator";
 import { addUIListener, dispatchUIEventNow, removeUIListener, uiEventRecord, uiListenerOptions, type UIListener } from "../events";
@@ -94,6 +94,7 @@ export class UIHostElement {
   /** @internal */ _children: UIHostElement[] = [];
   /** @internal */ _resolved: Map<string, ResolvedValue> = new Map();
   /** @internal */ _applied = new Set<string>();
+  /** @internal ADR 0667: the rules it matched when last resolved, reused when only its inline style changed since (null: none kept). */ _matched: UIMatchedRules | null = null;
   /** @internal */ _alive = true;
   /** @internal */ _listeners = new Map<UIHostEventType, UIListener<UIHostListener>[]>();
   /** @internal The field's value changed since the last `change` event. */ _edited = false;

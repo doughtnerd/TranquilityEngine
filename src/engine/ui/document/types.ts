@@ -265,4 +265,26 @@ export type ResolveStyle = (
   sheets: readonly UIStylesheet[],
   parent: ReadonlyMap<string, ResolvedValue> | null,
   warn: (message: string) => void,
+  /** ADR 0667: the rules `matchRules` matched to `target` in these `sheets`; absent: they're matched here. */
+  matched?: UIMatchedRules,
 ) => Map<string, ResolvedValue>;
+
+/**
+ * ADR 0667: the declarations of the rules matching one target, in cascade order, with what they were matched against
+ * (the sheets and the canvas `@media` read), so a caller can keep them while nothing selectors see has changed and
+ * resolve again without matching (WebKit's matched-properties reuse). Made only by the cascade's `matchRules`.
+ */
+export interface UIMatchedRules {
+  readonly declarations: readonly UIMatchedDeclaration[];
+  readonly sheets: readonly UIStylesheet[];
+  readonly media: UIMediaEnvironment | null;
+}
+
+/** ADR 0667: a declaration matched to an element, with what orders it: its rule's best matching specificity, then the rule's order, then its index in the rule. */
+export interface UIMatchedDeclaration {
+  readonly rule: StyleRule;
+  readonly declaration: Declaration;
+  readonly file: string;
+  readonly spec: readonly [number, number, number];
+  readonly index: number;
+}

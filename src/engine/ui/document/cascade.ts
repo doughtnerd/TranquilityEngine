@@ -23,10 +23,10 @@ import { cloneValue } from "./valueIdentity";
 import { attributeField, propertyField } from "./propertyNames";
 import { compareSpecificity, matchSelector } from "./selectorMatch";
 import { declaredFields, isKnownProperty, isTypedShorthand, longhandsOf, shorthandApplies } from "./shorthands";
-import type { Declaration, ResolvedValue, ResolveStyle, StyleRule, StyleTarget, UIMediaEnvironment, ValueSource } from "./types";
+import type { ResolvedValue, ResolveStyle, StyleRule, StyleTarget, UIMatchedDeclaration, UIMatchedRules, UIMediaEnvironment, UIStylesheet, ValueSource } from "./types";
 
 export { UI_TAGS, PSEUDO, PSEUDO_ELEMENTS, matchSelector, selectorSpecificity, isKnownTag, groupSpecificity, type SelectorGroup } from "./selectorMatch";
-export { pseudoElementsUsed, usesStructure, usesMedia, usesPseudo, hasUse, couldAnchorHas, usesViewportUnits, usesLang, type UIHasUse } from "./sheetUse";
+export { pseudoElementsUsed, usesStructure, usesMedia, usesPseudo, hasUse, couldAnchorHas, usesViewportUnits, usesLang, usesStyleAttribute, type UIHasUse } from "./sheetUse";
 export { parseColor } from "./cssColor";
 export { convertValue, fieldsOf } from "./fieldValues";
 export { cloneValue } from "./valueIdentity";
@@ -139,18 +139,21 @@ function rootVariables(sheets: readonly { rules: readonly StyleRule[]; file: str
   return out;
 }
 
-/** A declaration matched to an element, with what orders it: its rule's best matching specificity, then the rule's order, then its index in the rule. */
-interface MatchedDeclaration {
-  readonly rule: StyleRule;
-  readonly declaration: Declaration;
-  readonly file: string;
-  readonly spec: readonly [number, number, number];
-  readonly index: number;
+/**
+ * ADR 0667: the rules matching `target` in `sheets` (`resolveStyle`'s `matched`). `known`, rules matched to this target
+ * before, is returned as it is when it was matched in the same sheets and canvas `@media` environment. The caller passes
+ * it only when nothing else selectors read about the target, its ancestors or its siblings changed since (the host: an
+ * element whose inline style alone changed, with no selector reading `style` and no `:has()`).
+ */
+export function matchRules(target: StyleTarget, sheets: readonly UIStylesheet[], known?: UIMatchedRules | null): UIMatchedRules {
+  const media = mediaOf(target);
+  if (known && known.sheets === sheets && known.media === media) return known;
+  return { declarations: matchedDeclarations(target, sheets, media), sheets, media };
 }
 
 /** The declarations of the rules matching `target` (in `@media` blocks that match its canvas), in cascade order. */
-function matchedDeclarations(target: StyleTarget, sheets: readonly { rules: readonly StyleRule[]; file: string }[], env: UIMediaEnvironment | null): MatchedDeclaration[] {
-  const matched: MatchedDeclaration[] = [];
+function matchedDeclarations(target: StyleTarget, sheets: readonly { rules: readonly StyleRule[]; file: string }[], env: UIMediaEnvironment | null): UIMatchedDeclaration[] {
+  const matched: UIMatchedDeclaration[] = [];
   // ADR 0429: a run of text between inline elements (`#text`) isn't an element: no rule matches it (not even `*`); it
   // only inherits, as a DOM text node's style is its parent's.
   if (target.tag === TEXT_PIECE_TAG) return matched;
@@ -274,7 +277,7 @@ function cssWideKeyword(raw: string): "inherit" | "initial" | "unset" | null {
 
 const warnedOnce = new Set<string>();
 
-export const resolveStyle: ResolveStyle = (target, element, component, sheets, parent, warn) => {
+export const resolveStyle: ResolveStyle = (target, element, component, sheets, parent, warn, known) => {
   const out = new Map<string, ResolvedValue>();
   const fields = fieldsOf(component);
   const warnOnce = (message: string) => {
@@ -284,7 +287,7 @@ export const resolveStyle: ResolveStyle = (target, element, component, sheets, p
   };
 
   const env = mediaOf(target);
-  const matched = matchedDeclarations(target, sheets, env);
+  const matched = (known ?? matchRules(target, sheets)).declarations;
 
   // Variables: inherited (the root's from `:root`), then this element's own; an inline style's (`style="--accent: red"`,
   // and Svelte's CSS custom property props) beat the rules', as on the web. Each computes where it's declared.
