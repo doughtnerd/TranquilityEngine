@@ -4,9 +4,10 @@ import { effect } from "@preact/signals";
 import { useEffect, useRef, useState } from "preact/hooks";
 import type * as Monaco from "monaco-editor";
 import { fileName } from "../projectPath";
-import { activeScript, bufferRewrites, bufferTexts, changedUnderBuffer, closeScript, codeFilePath, codeFiles, dirtyScripts, editBuffer, openScripts, reloadBuffer, revealAt, saveBuffer, showScript } from "../code/codeBuffers";
+import { activeScript, bufferRewrites, bufferTexts, changedUnderBuffer, closeScript, codeFiles, dirtyScripts, editBuffer, isLibraryTab, openScripts, reloadBuffer, revealAt, saveBuffer, showScript, tabKeyOf } from "../code/codeBuffers";
 import { loadMonaco } from "../code/codeState";
 import { openScriptExternally, saveCodeFile } from "../codeFiles";
+import { openScript } from "../openScript";
 import { currentProject, docVersion, scriptsVersion, status } from "../state";
 import { codeAppearance } from "../theme";
 import { isScriptPath } from "../projectPaths";
@@ -18,7 +19,8 @@ import { EmptyState } from "../widgets/EmptyState";
  * a project's Node tools, `tools/*.mjs`), Markdown and text files in tabs, edited with Monaco,
  * which loads the first time the panel shows. Ctrl/Cmd+S saves (a script, or JSON a script
  * imports, reloads scripts); a dot marks unsaved edits, and "changed on disk" a file another app changed underneath
- * them, with Reload from disk (ADR 0651). Read-only projects open files read-only.
+ * them, with Reload from disk (ADR 0651). Read-only projects open files read-only. Go to definition opens the file
+ * defined in: a project file's tab, or a read-only tab for the engine's, a package's or TypeScript's declarations.
  * A view of the Code buffers (code/codeBuffers.ts, ADR 0308), which own the tabs and unsaved text.
  */
 export function CodePanel() {
@@ -51,14 +53,14 @@ export function CodePanel() {
       <div class="code-panel">
         <div class="code-tabs" role="tablist" aria-label="Open scripts">
           {tabs.map((path) => (
-            <div key={path} class={`code-tab${path === active ? " active" : ""}`} role="tab" aria-selected={path === active} title={path} onClick={() => showScript(path)}>
-              <span class="code-tab-name">{fileName(path)}</span>
+            <div key={path} class={`code-tab${path === active ? " active" : ""}`} role="tab" aria-selected={path === active} title={tabTitle(path)} onClick={() => showScript(path)}>
+              <span class="code-tab-name">{safeDecode(fileName(path))}</span>
               {dirty.has(path) && (
                 <span class="code-tab-dirty" aria-label="unsaved changes">
                   ●
                 </span>
               )}
-              {!files.has(path) ? (
+              {isLibraryTab(path) ? null : !files.has(path) ? (
                 <span class="code-tab-gone">(deleted)</span>
               ) : (
                 changedUnderBuffer(path) && (
@@ -79,13 +81,13 @@ export function CodePanel() {
               </button>
             </div>
           ))}
-          {!project.canSave && <span class="code-readonly">read-only</span>}
+          {(!project.canSave || (active !== null && isLibraryTab(active))) && <span class="code-readonly">read-only</span>}
           {active && files.has(active) && changedUnderBuffer(active) && (
             <button class="code-external" title={`Replace your unsaved changes to ${active} with its text on disk. Undo in the editor brings them back.`} onClick={() => reloadFromDisk(active)}>
               Reload from disk
             </button>
           )}
-          {active && project.fileSystem?.openExternally && (
+          {active && !isLibraryTab(active) && project.fileSystem?.openExternally && (
             <button
               class="code-external"
               title={
@@ -104,6 +106,18 @@ export function CodePanel() {
     </Panel>
   );
 }
+
+/** `decodeURIComponent`, or the text as it is where it isn't valid percent-encoding. */
+function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
+
+/** A tab's tooltip: its project path, or a declaration file's path (`node_modules/myco/index.d.ts`). */
+const tabTitle = (tab: string): string => (isLibraryTab(tab) ? `${safeDecode(new URL(tab).pathname.slice(1))} (read-only)` : tab);
 
 /** Close a tab, asking first if it has unsaved edits (closing drops them; the model returns to the file). */
 async function closeTab(path: string): Promise<void> {
@@ -157,7 +171,7 @@ function MonacoHost() {
     let stop: (() => void) | null = null;
     let cancelled = false;
     loadMonaco()
-      .then(({ monaco, modelFor, syncProject }) => {
+      .then(({ monaco, modelFor, syncProject, libraryModel, openDefinitionsWith }) => {
         if (cancelled || !host.current) return;
         editor = monaco.editor.create(host.current, {
           theme: "myco",
@@ -178,6 +192,8 @@ function MonacoHost() {
           void saveActive();
         };
         host.current.addEventListener("keydown", onSaveKey, true);
+        // Go to definition in another file opens its tab there.
+        const opener = openDefinitionsWith((tab, at) => openScript(tab, at));
         // The code font follows Settings > Appearance.
         const stopFont = effect(() => {
           const { font, size } = codeAppearance.value;
@@ -186,7 +202,8 @@ function MonacoHost() {
         });
         const applyReveal = () => {
           const at = revealAt.peek();
-          if (!at || activeScript.peek() !== at.path || codeFilePath(e.getModel()?.uri) !== at.path) return;
+          const showing = e.getModel();
+          if (!at || activeScript.peek() !== at.path || !showing || tabKeyOf(showing.uri) !== at.path) return;
           revealAt.value = null;
           e.setPosition({ lineNumber: at.line, column: at.column });
           e.revealLineInCenter(at.line);
@@ -203,13 +220,19 @@ function MonacoHost() {
           // Another project's files replace the last one's (models and the JSON the TypeScript service knows).
           const files = bufferTexts(project);
           syncProject(project, files);
-          e.updateOptions({ readOnly: !project.canSave });
+          const library = path !== null && isLibraryTab(path);
+          e.updateOptions({ readOnly: !project.canSave || library });
           if (!path) {
             setOpening(null);
             return e.setModel(null);
           }
-          const model = modelFor(path, files.get(path) ?? "");
-          if (!watchers.has(path)) {
+          // A declaration file's tab shows its library's model (null once the service no longer has it).
+          const model = library ? libraryModel(path) : modelFor(path, files.get(path) ?? "");
+          if (!model) {
+            setOpening(null);
+            return e.setModel(null);
+          }
+          if (!library && !watchers.has(path)) {
             // The buffer takes what's typed (unsaved while it differs from the file on disk).
             watchers.set(path, model.onDidChangeContent(() => editBuffer(path, model.getValue())));
             model.onWillDispose(() => {
@@ -229,6 +252,7 @@ function MonacoHost() {
           applyReveal();
         });
         stop = () => {
+          opener.dispose();
           stopFiles();
           stopFont();
           stopReveal();

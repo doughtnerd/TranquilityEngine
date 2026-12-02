@@ -53,6 +53,25 @@ test("double-clicking a script opens it in the Code panel, typed against the eng
   await expect(editor(page).locator(".squiggly-error").first()).toBeVisible({ timeout: 15_000 });
 });
 
+test("go to definition opens another script's tab, and the engine's declarations read-only", async ({ page }) => {
+  await openProject(page);
+  await page.locator(".asset-tile", { hasText: "Wheel.ts" }).dblclick();
+  const lines = editor(page).locator(".view-lines");
+  await expect(lines).toContainText('import { spin } from "./util";', { timeout: 20_000 });
+  // F12 on spin (another script's function): util.ts opens.
+  await lines.locator(".view-line", { hasText: "./util" }).getByText("spin", { exact: true }).click();
+  await page.keyboard.press("F12");
+  await expect(tab(page, "util.ts")).toHaveClass(/active/, { timeout: 15_000 });
+  await expect(lines).toContainText("export function spin(t: Transform");
+  // F12 on Transform (the engine's): its declaration file opens in a read-only tab.
+  await lines.locator(".view-line", { hasText: "import type" }).getByText("Transform", { exact: true }).click();
+  await page.keyboard.press("F12");
+  const lib = page.locator(".code-tab.active");
+  await expect(lib).toHaveAttribute("title", /^node_modules\/myco\/.*\(read-only\)$/, { timeout: 15_000 });
+  await expect(page.locator(".code-readonly")).toBeVisible();
+  await expect(lines).toContainText("Transform");
+});
+
 test("editing marks the tab; Ctrl+S saves the script, reloads scripts and leaves the scene alone", async ({ page }) => {
   await openProject(page);
   await page.locator(".asset-tile", { hasText: "Wheel.ts" }).dblclick();

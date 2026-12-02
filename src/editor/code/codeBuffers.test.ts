@@ -28,10 +28,12 @@ import {
   codeFiles,
   dirtyScripts,
   editBuffer,
+  isLibraryTab,
   openScripts,
   reloadBuffer,
   saveBuffer,
   showScript,
+  tabKeyOf,
   unsavedWithin,
   whyBuffersCantFollow,
 } from "./codeBuffers";
@@ -102,6 +104,15 @@ describe("which files the buffers hold", () => {
       expect(codeFilePath(uri)).toBe(path);
       expect(uri.toString()).toBe(codeFileUri(path)); // the same string Monaco and the TypeScript worker use
     }
+  });
+
+  it("key a project file's tab by its path, and a declaration file's (go to definition) by its URI", () => {
+    expect(tabKeyOf(URI.parse(codeFileUri("scripts/a b.ts")))).toBe("scripts/a b.ts");
+    const lib = URI.parse("file:///node_modules/@types/x/index.d.ts");
+    expect(tabKeyOf(lib)).toBe(lib.toString());
+    expect(URI.parse(tabKeyOf(lib)).toString()).toBe(tabKeyOf(lib)); // reads back as the same model
+    expect(isLibraryTab(tabKeyOf(lib))).toBe(true);
+    expect(isLibraryTab("scripts/a.ts")).toBe(false);
   });
 });
 
