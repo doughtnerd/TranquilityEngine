@@ -4,7 +4,7 @@ import { NullEngine } from "@babylonjs/core/Engines/nullEngine.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { World } from "../core/World";
-import { Assets, Engine, Fog, GameObject, Graphics, Light, ReflectionProbe, SceneManager, Vector3 } from "../index";
+import { Assets, Color, Engine, Fog, FogVolume, GameObject, Graphics, Light, ReflectionProbe, SceneManager, Vector3 } from "../index";
 import { Tilemap } from "../../plugins/tilemaps/runtime/Tilemap";
 import { ParticleSystem } from "../render/components";
 import { WaterSurface } from "../render/water/WaterSurface";
@@ -73,6 +73,61 @@ describe("render feature adapters (ADR 0130)", () => {
     fog.dispose();
   });
 
+  it("fog sets the nearest FogVolumes in the main view on the scene, 4 on low particle quality, and compiles them in only while there are some (ADR 0672)", async () => {
+    const { FreeCamera } = await import("@babylonjs/core/Cameras/freeCamera.js");
+    const { Vector3: BVector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { PBRMaterial } = await import("@babylonjs/core/Materials/PBR/pbrMaterial.js");
+    const { Mesh } = await import("@babylonjs/core/Meshes/mesh.js");
+    const fog = new FogFeature({ scene, lighting: { contribute: () => {} } });
+    const camera = new FreeCamera("eye", new BVector3(0, 0, 0), scene);
+    camera.setTarget(new BVector3(0, 0, 1)); // looking down +z
+    const view: FeatureSyncContext = { ...ctx, viewCamera: camera };
+    // What the material plugin compiles and binds: its defines, and the uniforms it writes.
+    const plugin = new PBRMaterial("m", scene).pluginManager!.getPlugin("MycoHeightFog") as unknown as {
+      prepareDefines(d: Record<string, boolean>, s: unknown, mesh: unknown): void;
+      bindForSubMesh(ubo: unknown, s: unknown): void;
+    };
+    const mesh = new Mesh("a", scene);
+    const compiled = () => {
+      const d: Record<string, boolean> = {};
+      plugin.prepareDefines(d, scene, mesh);
+      return d.MYCO_FOG_VOLUMES;
+    };
+    const bound = () => {
+      let count = 0;
+      let data: Float32Array | null = null;
+      plugin.bindForSubMesh({ updateFloat4: (n: string, x: number) => n === "mycoFogVolumeInfo" && (count = x), updateFloatArray: (_n: string, a: Float32Array) => (data = a.slice()) }, scene);
+      return { count, data: data as Float32Array | null };
+    };
+
+    fog.sync(World.require(), view);
+    expect(compiled()).toBe(false);
+
+    // Six volumes ahead at z = 10..60 (colour red), and one behind the camera.
+    const volumes = [10, 20, 30, 40, 50, 60, -10].map((z) => {
+      const n = GameObject.create(`v${z}`);
+      n.transform!.position = [0, 0, z];
+      return n.addBehavior(FogVolume, { radius: 2, density: z === 10 ? 0.5 : 0.3, color: new Color(1, 0, 0, 1), falloff: 0.25 });
+    });
+    engine.step(1 / 60);
+    fog.sync(World.require(), view);
+    expect(compiled()).toBe(true);
+    let b = bound();
+    expect(b.count).toBe(6); // the one behind is out of view
+    // The nearest first: its unit-sphere matrix maps its centre (0, 0, 10) to the origin; then its look.
+    expect(Array.from(b.data!.slice(0, 12)).map((v) => Math.round(v * 1000) / 1000)).toEqual([0.5, 0, 0, 0, 0, 0.5, 0, 0, 0, 0, 0.5, -5]);
+    expect(Array.from(b.data!.slice(12, 17))).toEqual([1, 0, 0, 0.5, 0.25]);
+
+    Graphics.quality = "Low"; // particles: low
+    fog.sync(World.require(), view);
+    expect(bound().count).toBe(4);
+
+    for (const v of volumes) v.enabled = false;
+    fog.sync(World.require(), view);
+    expect(compiled()).toBe(false);
+    fog.dispose();
+  });
+
   it("probes release frees a probe's capture now", () => {
     const probes = new BabylonProbes(scene);
     const feature = new ProbesFeature(probes, { reflecting: () => 3 });
@@ -92,7 +147,7 @@ describe("render feature adapters (ADR 0130)", () => {
 
   it("each spec declares its phase, types and loading", () => {
     expect(TILEMAPS_SPEC).toMatchObject({ name: "tilemaps", phase: "content", types: [Tilemap], lazy: false });
-    expect(FOG_SPEC).toMatchObject({ phase: "lighting", types: [Fog], lazy: false });
+    expect(FOG_SPEC).toMatchObject({ phase: "lighting", types: [Fog, FogVolume], lazy: false });
     expect(PROBES_SPEC).toMatchObject({ phase: "capture", types: [ReflectionProbe], lazy: false });
     expect(WATER_SPEC).toMatchObject({ name: "water", phase: "surfaces", types: [WaterSurface], lazy: true });
     expect(PARTICLES_SPEC).toMatchObject({ name: "particles", phase: "effects", types: [ParticleSystem], lazy: true, holdsFirstFrame: false });

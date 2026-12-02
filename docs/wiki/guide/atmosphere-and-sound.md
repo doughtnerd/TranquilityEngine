@@ -18,6 +18,31 @@ Every field can change each frame (`fog.far = lerp(...)` fades a storm in) witho
 
 A material opts out with `"fog": false` in its `.material.json` (glows, sun discs).
 
+### Fog volumes (0672)
+
+A `FogVolume` (Create > Effects > Fog Volume) is local fog: a mist bank, a cloud around a ghost ship, smoke filling a room. It's an ellipsoid of fog worked out exactly along each pixel's view ray, so it costs the same few operations a pixel however thick it is or wherever the camera is, unlike a pile of overlapping fog particles. It fogs everything distance and height fog do (lit and unlit materials, sprites, water, particles, the skybox), after them, and doesn't need a `Fog` component.
+
+| Field | Meaning |
+| --- | --- |
+| `density` | Thickness at the centre, per metre (about 1 / the distance it hides things over) |
+| `color` | Fog colour |
+| `falloff` | 0: uniform fog with a hard edge; 1: thinning quadratically from the centre to nothing at the surface |
+| `radius` | Radius of the sphere in metres; the node's scale and rotation shape it, so a flattened node makes a flat cloud |
+
+Any number may exist; the 8 nearest the camera that are in view apply (4 on the low particle quality). Every field and the node's transform can change each frame without recompiling; the first volume appearing (or the last going, or its density reaching 0) recompiles materials once. Volumes are unlit: they don't catch sunlight or cast shadows. Additive particles inside one fade towards black, as with height fog.
+
+```ts
+import { FogVolume, GameBehavior, Time, behavior } from "myco";
+
+@behavior("game.Thinning")
+export class Thinning extends GameBehavior {
+  update() {
+    const fog = this.getComponent(FogVolume)!;
+    fog.density = Math.max(0, fog.density - 0.05 * Time.deltaTime);
+  }
+}
+```
+
 ## Camera rays and screen points (0073)
 
 ```ts

@@ -1,6 +1,6 @@
 /**
  * The editor's component icons on the Babylon backend (ADR 0022, 0043, 0075 stage 8, 0128): every
- * camera, light and particle system in the edited scene shows as a clickable icon facing the view, a
+ * camera, light, particle system and fog volume (ADR 0672) in the edited scene shows as a clickable icon facing the view, a
  * constant size on screen. Cameras and lights also draw a wireframe (what a camera sees, a light's
  * direction, cone or range), in the selection colour when selected. One loop draws all three kinds
  * (`ICON_KINDS`); the icons are painted in software, so they work headless.
@@ -20,7 +20,7 @@ import { Vector3 as EngineVector3, perpendicular } from "../../core/math";
 import type { World } from "../../core/World";
 import type { GameObject } from "../../core/GameObject";
 import { frustumSegments } from "../cameraGizmo";
-import { Camera, Light, ParticleSystem } from "../components";
+import { Camera, FogVolume, Light, ParticleSystem } from "../components";
 import type { EditorColors } from "../editorViewport";
 import { b8, g8, LineBatch, OVERLAY_GROUP, overlayMaterial, r8, type View } from "./editorBatches";
 import type { BabylonEditorContext } from "./editorContext";
@@ -137,6 +137,18 @@ function particleIconPixels(): Uint8Array {
   return paintIcon(dots.map(([x, y, r]) => ({ shape: circle(x, y, r), fill: PARTICLE_FILL })));
 }
 
+const FOG_FILL: [number, number, number] = [0xc8, 0xd2, 0xdc];
+
+/** A fog volume's icon (ADR 0672): a cloud of three overlapping puffs on a flat base. */
+function fogVolumeIconPixels(): Uint8Array {
+  return paintIcon([
+    { shape: circle(22, 36, 11), fill: FOG_FILL },
+    { shape: circle(42, 36, 11), fill: FOG_FILL },
+    { shape: circle(32, 27, 14), fill: FOG_FILL },
+    { shape: roundBox(12, 34, 52, 47, 6), fill: FOG_FILL },
+  ]);
+}
+
 /** A directional light's arrow, as fractions of the view's height: its shaft, its head, the ring of rays and their length. */
 const ARROW = { length: 0.2, head: 0.035, ring: 0.045, ray: 0.12 };
 
@@ -208,7 +220,7 @@ function emitLightSegments(
 
 // --- Icon kinds --------------------------------------------------------------------------------
 
-type IconComponent = Camera | Light | ParticleSystem;
+type IconComponent = Camera | Light | ParticleSystem | FogVolume;
 type Emit = (ax: number, ay: number, az: number, bx: number, by: number, bz: number) => void;
 
 /** How a wireframe is drawn now. */
@@ -283,8 +295,45 @@ const PARTICLE_ICONS: IconKind<ParticleSystem> = {
   pixels: particleIconPixels,
 };
 
+/**
+ * Fog volumes (ADR 0672) are invisible but for their fog, so the icon is how they're picked; the wireframe is the
+ * ellipsoid's three great circles (the node's scale shapes it, as it shapes the fog).
+ */
+const FOG_VOLUME_ICONS: IconKind<FogVolume> = {
+  type: FogVolume,
+  mesh: "myco.editor.fogVolumeGizmo",
+  size: 0.055,
+  look: () => "",
+  materialName: () => "myco.editor.fogVolumeIcon",
+  pixels: fogVolumeIconPixels,
+  wires: {
+    mesh: "myco.editor.fogVolumeWires",
+    emit(v, m, o, _draw, emit) {
+      const r = Math.max(0, v.radius);
+      if (!(r > 0)) return;
+      const n = 48;
+      for (const [a, b] of [[0, 1], [1, 2], [2, 0]] as const) {
+        let prev = transformPoint(m, o, ...circlePoint(a, b, 0, r));
+        for (let i = 1; i <= n; i++) {
+          const next = transformPoint(m, o, ...circlePoint(a, b, (i / n) * Math.PI * 2, r));
+          emit(...prev, ...next);
+          prev = next;
+        }
+      }
+    },
+  },
+};
+
+/** The point at angle `t` on the circle of radius `r` in the plane of local axes `a` and `b` (0 x, 1 y, 2 z). */
+function circlePoint(a: number, b: number, t: number, r: number): [number, number, number] {
+  const p: [number, number, number] = [0, 0, 0];
+  p[a] = Math.cos(t) * r;
+  p[b] = Math.sin(t) * r;
+  return p;
+}
+
 /** Every kind, in picking order for icons equally near a click. */
-const ICON_KINDS: readonly IconKind<IconComponent>[] = [CAMERA_ICONS, LIGHT_ICONS, PARTICLE_ICONS];
+const ICON_KINDS: readonly IconKind<IconComponent>[] = [CAMERA_ICONS, LIGHT_ICONS, PARTICLE_ICONS, FOG_VOLUME_ICONS];
 
 /** One kind's icons in this scene: each component's icon, the wireframe batch, and one material per look. */
 interface IconSet {

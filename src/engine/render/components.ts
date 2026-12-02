@@ -310,6 +310,24 @@ export class Fog extends Component {
 
 export type FogMode = "linear" | "exponential" | "none";
 
+/**
+ * Local fog (ADR 0672): an ellipsoid of fog, evaluated analytically wherever height fog is (every lit and
+ * unlit material, sprites, water, particles), so it costs the same however thick it is. A sphere of
+ * `radius` metres around the node, shaped by the node's transform: scale the node to flatten or stretch
+ * it. Any number may exist; the renderer applies the 8 nearest the camera that are in view (4 on the low
+ * particle quality). Unlit: it neither catches light nor casts shadows.
+ */
+@component("engine.FogVolume")
+export class FogVolume extends Component {
+  /** How thick the fog is at the centre: about 1 / the distance it hides things over, per metre. */
+  @field(Number) density = 0.3;
+  @field(Color) color = Color.white;
+  /** 0: uniform fog with a hard edge; 1: thinning from the centre to nothing at the surface (quadratically). */
+  @field(Number) falloff = 1;
+  /** The radius of the sphere in metres, before the node's scale. */
+  @field(Number) radius = 10;
+}
+
 export type ProbeRefresh = "onLoad" | "everyFrame" | "baked";
 
 /**

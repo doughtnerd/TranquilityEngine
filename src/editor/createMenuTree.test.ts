@@ -23,7 +23,7 @@ describe("the node Create tree (ADR 0383)", () => {
       "-",
       "2D: Sprite",
       "3D Object: Capsule, Cube, Cylinder, Plane, Sphere",
-      "Effects: Fog, Water",
+      "Effects: Fog, Fog Volume, Water",
       "Light: Ambient Light, Directional Light, Point Light, Reflection Probe, Spot Light",
       "UI: UI View",
     ]);
@@ -36,7 +36,7 @@ describe("the node Create tree (ADR 0383)", () => {
     undo.push(hierarchyCreateEntries.register(entry("Vehicle", { category: "Vehicles" })));
     const t = tree();
     expect(t).toContain("2D: Sprite, Tile");
-    expect(t).toContain("Effects: Boids, Fog, Water");
+    expect(t).toContain("Effects: Boids, Fog, Fog Volume, Water");
     expect(t.slice(-2)).toEqual(["Vehicles: Vehicle", "Other: Gadget"]);
   });
 
