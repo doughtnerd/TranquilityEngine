@@ -185,6 +185,12 @@ export class Light extends Component {
    */
   @field(Boolean) castShadows = false;
   @field(Number) shadowArea = 20;
+  /**
+   * Directional, point and spot: how strongly the light lights volumetric fog (ADR 0675), times its intensity; 0 keeps
+   * it out of the fog. The sun's fog has its shadows; point and spot lights (the 8 nearest the camera) have none.
+   */
+  @field(Number, { description: "How strongly this light lights volumetric fog (times its intensity); 0 keeps it out of the fog.", shownWhen: (t) => t.type !== "ambient" })
+  volumetricIntensity = 1;
 
   override _onDetach(): void {
     this._world.render?.release(this);
@@ -306,6 +312,28 @@ export class Fog extends Component {
   @field(Number) heightFogBase = 0;
   /** How fast height fog thins with height: it falls to about a third every 1 / falloff metres up. */
   @field(Number) heightFogFalloff = 0.2;
+  /**
+   * Volumetric fog (ADR 0675): height fog, fog volumes and fog particles lit in a froxel grid near the camera (sun with
+   * shadows, point and spot lights, ambient), on tiers whose `volumetricFog` isn't off; analytic beyond the grid and on
+   * other tiers. Distance fog (`mode`) stays analytic.
+   */
+  @field(Boolean, { description: "Light the height fog and fog volumes near the camera: sunbeams, shadows in the fog, glows around lamps (ADR 0675). Off on tiers without volumetric fog, where fog stays analytic." })
+  volumetric = false;
+  /** How far from the camera the froxel grid reaches, in metres; beyond it fog is analytic. */
+  @field(Number, { description: "How far from the camera volumetric fog reaches, in metres; beyond it fog is analytic.", shownWhen: (t) => t.volumetric === true })
+  volumetricDistance = 100;
+  /** The colour fog scatters light with (its albedo); FogVolumes' colours tint it. */
+  @field(Color, { description: "The colour volumetric fog scatters light with (white keeps the light's colour). Fog volumes' colours tint it.", shownWhen: (t) => t.volumetric === true })
+  albedo = Color.white;
+  /** Henyey-Greenstein g, −0.9 to 0.9: above 0 scatters forward (bright looking toward the light), below 0 backward. */
+  @field(Number, { description: "Which way fog scatters light, -0.9 to 0.9: above 0 it glows looking toward the light (sunbeams), below 0 looking away.", shownWhen: (t) => t.volumetric === true })
+  anisotropy = 0.2;
+  /** How much of the environment's ambient light the fog scatters, 0 to 1. */
+  @field(Number, { description: "How much of the environment's ambient light volumetric fog scatters, 0 to 1.", shownWhen: (t) => t.volumetric === true })
+  ambient = 1;
+  /** Blend each frame with the last (steadier, but trails behind fast changes); off trades that for noise. */
+  @field(Boolean, { description: "Blend volumetric fog with the frames before it: steady, but it trails behind fast-moving lights and fog. Off: noisier.", shownWhen: (t) => t.volumetric === true })
+  temporal = true;
 }
 
 export type FogMode = "linear" | "exponential" | "none";

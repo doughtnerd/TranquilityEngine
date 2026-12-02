@@ -42,7 +42,7 @@ holding the Z slices side by side as tiles (`width = gridX × tilesX`, `height =
 depth slices are exponentially distributed between the camera's near plane and `volumetricDistance`, jittered per frame
 along view Z (a 8-step Halton sequence) when temporal.
 
-**The passes** (per camera, in `render/babylon/volumetricFog.ts`, added to the camera's frame graph by `passPlan.ts`'s new
+**The passes** (per camera, in `render/babylon/volumetricFog.ts` and `froxelPasses.ts`, added to the camera's frame graph by `passPlan.ts`'s new
 `volumetric` pass before `render`):
 1. **Media + lighting** (one pass): each froxel's world position → extinction from height fog (ADR 0110's density
    function), fog volumes (ADR 0672's ellipsoid density, evaluated at the point), and injected particles (below); then
@@ -122,6 +122,52 @@ volumes and a froxel pass" open question is answered here).
 - Shadowed local lights in fog; light functions and cookies.
 - Fog density textures (3D noise) on fog volumes.
 - Volumetric clouds (a different, much larger-scale technique) are out of scope.
+
+## As built (2026-12-02)
+
+Where the build differs from or adds to the decision above:
+
+- **Modules.** `render/volumetricGrid.ts` (pure: grids, atlas, slices, jitter, camera packing, sphere binning);
+  `render/babylon/froxelLookup.ts` (the lookup KSL shared by the apply pass and the height-fog hook);
+  `render/babylon/froxelPasses.ts` (the four passes' KSL, glue, uniforms and samplers); `render/babylon/volumetricFog.ts`
+  (settings, the particle port, the per-camera `BabylonVolumetricView` and its frame-graph tasks). The density functions
+  (`mycoHeightFogDensity`, `mycoFogVolumeDensityAt`) and the analytic segment (`mycoAnalyticFog`) live once in
+  `heightFog.ts`; the froxel passes compile them with both defines on and zero values when a kind is off.
+- **Opaque, then fog, then transparent.** A fog applied after the whole render pass would fog transparent surfaces and
+  particles twice (once themselves, once by the apply pass at the opaque depth behind them). So while volumetric fog runs
+  the camera's render pass draws only depth-only, opaque and alpha-tested meshes; the apply pass copies that colour and
+  draws it back fogged; a second scene pass (`renderTransparent<i>`) draws transparent meshes and particles over it,
+  depth-tested against the same depth, with the same reads and shadow maps. Cost: one colour copy and one more
+  object-renderer task per camera.
+- **Who skips their own fog.** PBR/standard materials skip it when not alpha-blended for the mesh; custom shaders using
+  `useHeightFog` when `needAlphaBlending()` is false (decided when the fog state changes). Transparent ones compile
+  `MYCO_VOLUMETRIC_FOG` (and the samplers list gains `mycoVolumetricFog`), so particle shaders needed no change. Babylon's
+  own distance fog (ADR 0071) stays analytic on every surface.
+- **Temporal history.** The blend is written to a transient atlas and copied into a frame-graph history texture (reading a
+  history handle yields last frame's), and the scan reads the blend. History is rejected outside the previous frustum or
+  slice range, and on a camera's first frame after a graph rebuild.
+- **Jitter.** The 8 Halton (base 2) points moved half a step (1/16, 9/16, 5/16 …), so they are the centres of 8 equal
+  parts of the slice and their mean is the slice's middle.
+- **Sun.** The lighting rig's World sun while it is an enabled directional light (`BabylonLighting.volumetricSun`), scaled
+  by its `volumetricIntensity`. Its shadow is read from its shadow request: cascades (the first whose |ndc| < 0.98 holds
+  the froxel) or a plain map, 4 taps ±½ texel with comparison sampling, Babylon's darkness kept; the matrices are read in
+  the pass, after the shadow task drew with them (through the generator the task holds, as `cullCascades` already does).
+  A sun without shadows scatters unshadowed.
+- **Local lights.** Up to 8, nearest the camera by distance outside their range, gathered from the World's Lights by the
+  fog feature; attenuation `1/d²` with the glTF-style window `(1 − (d/r)⁴)²` (no window at range 0); spots use
+  `smoothstep`-like `((cos − cosOuter)/(cosInner − cosOuter))²` over Babylon's cone angles, not Babylon's exact falloff.
+- **Ambient.** The environment's irradiance polynomial averaged over all directions (`(xx + yy + zz)/3 ×
+  environmentIntensity`) plus hemispheric lights' mean of sky and ground colour × intensity, times the Fog's `ambient`.
+- **Scattering colour.** Height fog scatters with `albedo` alone; fog volumes and fog particles with their colour ×
+  `albedo`. The Fog's `color` is used only by the analytic fog (beyond the grid, tiers without it).
+- **The particle port.** GPU-executor systems are read through a small *sphere texture* contract (RGBA float, `width`
+  texels, three rows per slot: (x, y, z, R), (r, g, b, density), (falloff, 0, 0, 0)) rather than the kernel's state layout,
+  which ADR 0670 is changing; at most 4 systems a frame (`VOLUMETRIC_GPU_SYSTEMS`), 256 slots each, skipped per froxel by
+  the system's bounding sphere (not per tile). The source (the particle output, a separate piece of work) fills the
+  texture and warns about larger systems. CPU spheres are binned as decided; a sphere no tile has room for is dropped.
+- **Every camera** that draws through the frame graph (editor views, render-texture cameras) gets the passes while on;
+  reflection-probe captures (drawn outside the frame graph) get no fog on opaque surfaces meanwhile.
+- **Sky.** View depth ≥ 99.9% of the far plane (the geometry pass clears view depth to the far plane) takes the far slice.
 
 ## References
 

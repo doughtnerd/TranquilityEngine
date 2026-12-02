@@ -77,6 +77,7 @@ import type { RenderTarget } from "./renderTextures";
 import { BabylonLuts } from "./lutTextures";
 import type { BabylonLights2D } from "./lights2D";
 import type { ScreenLayersHook } from "./screenLayers";
+import { BabylonVolumetricView, volumetricLayout, type VolumetricSun } from "./volumetricFog";
 
 /** One camera's part of the frame. */
 export interface CameraView {
@@ -385,6 +386,8 @@ interface ViewTasks {
   depthBehind: SceneDepth | null;
   /** The camera's colour lookup table this frame (ADR 0111). */
   lutPath: string | null;
+  /** The camera's volumetric fog (ADR 0675), or null without the pass. */
+  volumetric: BabylonVolumetricView | null;
 }
 
 /** A camera's clear task, and the geometry pass's depth buffer (cleared) when it has one. */
@@ -533,6 +536,13 @@ export class BabylonFrame {
   private readonly luts: BabylonLuts;
   /** The 2D lighting rig this frame draws through (ADR 0399), or null. */
   private lights2D: BabylonLights2D | null = null;
+  /**
+   * The lighting rig's sun for volumetric fog (ADR 0675), set by the renderer each frame before `render`: its direction,
+   * colour, and Babylon light (whose shadow task the froxel grid reads). Null: the fog has no sun.
+   */
+  volumetricSun: VolumetricSun | null = null;
+  /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
+  private buildShadows: ShadowRequest[] = [];
 
   constructor(private readonly scene: Scene) {
     this.casterList.meshes = this.casterMeshes;
@@ -625,7 +635,8 @@ export class BabylonFrame {
     const depth = this.depthConsumers.size > 0;
     const layout = lights2D?.layout() ?? null;
     this.lights2D = lights2D;
-    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout));
+    const volumetric = volumetricLayout(this.scene, shadows, this.volumetricSun);
+    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, volumetric));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
@@ -715,6 +726,7 @@ export class BabylonFrame {
     // target, behind the frame graph's back, and a clear right after it lands on the wrong target.
     const targets = views.map((v, i) => this.viewTargets(graph, v, plans[i], i, samples));
     this.shadowTasks = shadows.map((s, i) => this.shadowTask(graph, s, i, views[0].camera));
+    this.buildShadows = shadows;
     this.views = views.map((v, i) => {
       const tasks = this.viewTasks(graph, v, plans[i], i, targets[i], writeBacks[i]);
       if (v.overlay && this.overlay && !this.overlayTask) {
@@ -874,6 +886,17 @@ export class BabylonFrame {
       graph.addTask(new FrameGraphLights2DTask(`lights2d${i}`, graph, this.lights2D, v.camera, lights2D, lightSize));
     }
 
+    // Volumetric fog (ADR 0675): the froxel grid lit and integrated before the render pass, whose transparent materials
+    // read it (behind the graph's back, so the render pass names it as a read).
+    let volumetric: BabylonVolumetricView | null = null;
+    if (plan.volumetric && geometry) {
+      const sunLight = this.volumetricSun?.light;
+      const index = plan.volumetric.shadow === "none" ? -1 : this.buildShadows.findIndex((s) => s.light === sunLight);
+      const shadowTask = index >= 0 ? (this.shadowTasks[index] ?? null) : null;
+      volumetric = new BabylonVolumetricView(graph, this.scene, v.camera, i, plan.volumetric, shadowTask);
+      graph.addTask(volumetric.task);
+    }
+
     // Clustered lights (ADR 0079): the task runs the clustering pass before drawing. Babylon clusters
     // once a frame, for the first camera; first in line, this makes it cluster again for this one.
     const render = new FrameGraphSceneRendererTask(`render${i}`, graph, this.scene, { enableClusteredLights: true });
@@ -881,6 +904,7 @@ export class BabylonFrame {
     // written-back meshes by those meshes (ADR 0663).
     if (geometry) render.reads.push(geometry.geometryViewDepthTexture);
     if (behind) render.reads.push(behind.outputTexture);
+    if (volumetric) render.reads.push(volumetric.integrated);
     render.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(this.scene), undefined, true);
     render.objectRenderer.onBeforeRenderObservable.add(() => {
       this.beforeView?.(v.camera, this.current[i]);
@@ -899,6 +923,29 @@ export class BabylonFrame {
     render.resolveMSAAColors = true; // the passes after it sample the resolved colours
     graph.addTask(render);
     let source = render.outputTexture;
+    // ADR 0675: with volumetric fog the render pass draws the opaque scene only; it's fogged from its view depth, then a
+    // second pass draws the transparent surfaces and particles over it (they read the grid themselves).
+    if (volumetric && geometry) {
+      render.renderTransparentMeshes = false;
+      render.renderParticles = false;
+      volumetric.addApply(render.outputTexture, geometry.geometryViewDepthTexture, size);
+      const transparent = new FrameGraphSceneRendererTask(`renderTransparent${i}`, graph, this.scene, { enableClusteredLights: true });
+      transparent.reads.push(...render.reads);
+      transparent.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(this.scene), undefined, true);
+      transparent.targetTexture = render.outputTexture;
+      if (clear.depthTexture) transparent.depthTexture = render.outputDepthTexture;
+      transparent.camera = v.camera;
+      transparent.objectList = cull.outputObjectList;
+      transparent.shadowGenerators = this.shadowTasks;
+      transparent.forceLayerMaskCheck = true;
+      transparent.disableImageProcessing = true;
+      transparent.resolveMSAAColors = true;
+      transparent.renderDepthOnlyMeshes = false;
+      transparent.renderOpaqueMeshes = false;
+      transparent.renderAlphaTestMeshes = false;
+      graph.addTask(transparent);
+      source = transparent.outputTexture;
+    }
 
     let ao: FrameGraphSSAO2RenderingPipelineTask | null = null;
     if (plan.aoRatio !== null && geometry) {
@@ -979,7 +1026,7 @@ export class BabylonFrame {
       if (!v.target) finish.viewport = viewport;
       graph.addTask(finish);
     }
-    return { render, objects, lights2D, geometry, behind, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null };
+    return { render, objects, lights2D, geometry, behind, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, volumetric };
   }
 
   /** Values that change without changing the graph's layout. */
@@ -996,6 +1043,7 @@ export class BabylonFrame {
       const t = this.views[i];
       if (!t) return;
       t.objects.meshes = (v.objects as AbstractMesh[] | undefined) ?? this.scene.meshes;
+      t.volumetric?.prepare(this.volumetricSun);
       if (v.overlay && this.overlayTask) this.overlayTask.view = v;
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
       t.clear.color.copyFrom(v.backdrop ? (transparent as Color4) : (v.clear ?? (transparent as Color4)));
