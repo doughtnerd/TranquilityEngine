@@ -2,19 +2,25 @@
 // World for its backdrop ships), never on the server: they're only for the eye. (Rain rings the water
 // in its own effect, effects/rain.particles.json: drops die where they meet the scene's depth, and
 // some deaths spawn a flat ring there.)
-// - Wakes are the water's own (ADR 0459): each ship carries a WaterWake, and the sea's shader draws
-//   its bow wave and stern wake as strongly as the ship is fast. This script only hides a ship's
-//   wake while this client can't see the ship (inside someone else's fog cloud) or it has sunk.
+// - Wakes are the water's own (ADR 0459, 0663): each ship carries a WaterWake, and the sea draws its
+//   bow wave and stern wake as strongly as the ship is fast (a simulated height field near the camera,
+//   a foam trail beyond it). This script only hides a ship's wake while this client can't see the
+//   ship (inside someone else's fog cloud) or it has sunk.
 // - Bow spray: two particle emitters at the stem (effects/bowspray.particles.json) throw water up and
-//   out along each side of the bow, as hard as the ship is fast, in either wake mode.
-// - V switches how the sea draws wakes, to compare them: a foam trail with Kelvin ripples along each
-//   stern's path ("trail"), or a simulated wave height field the hulls press into ("field").
-import { GameObject, Input, ParticleSystem, Quaternion, Replicated, Water, WaterWake, defineSystem, type WaterWakeMode } from "myco";
+//   out along each side of the bow, as hard as the ship is fast.
+import { GameObject, ParticleSystem, Quaternion, Replicated, Vector2, Water, WaterWake, defineSystem } from "myco";
 import { HULL_HALF_LENGTH, SHIP_SPEED, cloudSpots, inCloudAmong, myShip, ships } from "./data";
 import { MenuBackdrop } from "./behaviors/MenuBackdrop";
 
-/** The wake every ship carries: its stem and stern, full size at full sail. */
+/**
+ * The wake every ship carries: its stem and stern, full size at full sail. The hull presses its footprint (ADR 0665):
+ * textures/ship_footprint.png, the Hull mesh's underside baked top-down (the WaterWake inspector's "Bake footprint"),
+ * pressed 0.6 m deep at the keel (its real draft is 0.32 m; the ellipse it replaces pressed 0.6 m).
+ */
 const WAKE = {
+  footprint: "asset:textures/ship_footprint.png",
+  draft: 0.6,
+  feather: 0.3,
   bow: HULL_HALF_LENGTH + 0.15,
   stern: -HULL_HALF_LENGTH + 0.3,
   fullSpeed: SHIP_SPEED,
@@ -25,6 +31,10 @@ const WAKE = {
 };
 
 /** The bow spray: where it leaves the hull (just aft of the stem, either side), and which way it flies (out, up and a little aft). */
+/** Where the footprint lies under the ship: its size (across, along) and its centre's offset, as baked. */
+const FOOTPRINT_SIZE = [2.44, 5.15] as const;
+const FOOTPRINT_OFFSET = [0, 0.075] as const;
+
 const SPRAY_EFFECT = "asset:effects/bowspray.particles.json";
 const SPRAY_AT = { side: 0.4, up: 0.2, along: HULL_HALF_LENGTH - 0.35 };
 const SPRAY_DIRECTION = { out: 0.75, up: 0.6, back: 0.3 };
@@ -54,9 +64,6 @@ function buildBow(node: GameObject): Bow {
   return { x: p.x, z: p.z, speed: 0, sprays };
 }
 
-/** The wake mode picked with V (kept across scenes), or null to leave each scene's own. */
-let picked: WaterWakeMode | null = null;
-
 /** The ships to mark: the match's (each hidden from this client while it's inside someone else's fog cloud), and the menu backdrop's. */
 function sailing(): { node: GameObject; hidden: boolean; sunk: boolean }[] {
   const out: { node: GameObject; hidden: boolean; sunk: boolean }[] = [];
@@ -76,10 +83,7 @@ function sailing(): { node: GameObject; hidden: boolean; sunk: boolean }[] {
   return out;
 }
 
-/**
- * Gives every ship its wake and bow spray, hidden while this client can't see the ship or it has sunk;
- * V switches the sea's wake mode.
- */
+/** Gives every ship its wake and bow spray, hidden while this client can't see the ship or it has sunk. */
 defineSystem({
   name: "pirates.ShipWakes",
   phase: "lateUpdate",
@@ -91,13 +95,8 @@ defineSystem({
     const dt = ctx.dt;
     const seen = new Set<GameObject>();
     const surface = Water.surface;
-    if (surface && Input.getKeyDown("v")) {
-      picked = surface.wakeMode === "field" ? "trail" : "field";
-      console.info(`[pirates] wakes: ${picked}`);
-    }
-    if (surface && picked && surface.wakeMode !== picked) surface.wakeMode = picked;
     for (const ship of sailing()) {
-      const wake = ship.node.getComponent(WaterWake) ?? ship.node.addComponent(WaterWake, WAKE);
+      const wake = ship.node.getComponent(WaterWake) ?? ship.node.addComponent(WaterWake, { ...WAKE, footprintSize: new Vector2(...FOOTPRINT_SIZE), footprintOffset: new Vector2(...FOOTPRINT_OFFSET) });
       wake.strength = ship.hidden || ship.sunk ? 0 : 1;
 
       // The spray, as hard as the ship is fast (its speed measured from how it moves).

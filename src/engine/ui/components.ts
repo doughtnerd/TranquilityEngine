@@ -189,6 +189,13 @@ abstract class UIElement extends UIComponent {
    */
   @field(Boolean) raycastTarget = true;
   /**
+   * CSS `will-change` (ADR 0666): anything but `auto` draws the element and its descendants in their own layer, a texture
+   * drawn as a quad, so a change inside it redraws only that texture and moving it redraws nothing. For what moves or
+   * changes often (a marker, a minimap, a clock); everything else is cheapest left in the canvas's base texture. Values
+   * as in CSS (`transform`, `contents`, `opacity`, a comma list); not inherited.
+   */
+  @field(String) willChange = "auto";
+  /**
    * HTML's `inert`: the element and everything inside it are drawn as before but take no part in interaction: the
    * pointer passes through them (to what's behind), and they can't take focus or be navigated to (focus inside leaves).
    * Svelte's outros set it on outroing elements.

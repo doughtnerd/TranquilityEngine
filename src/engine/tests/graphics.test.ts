@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultGraphics, detectPlatform, PARTICLE_SCALE, parseGraphics, pipelineTierKey, SHADOW_MAP_SIZE, type QualityTier } from "../core/graphics";
+import { defaultGraphics, detectPlatform, PARTICLE_SCALE, parseGraphics, pipelineTierKey, SHADOW_MAP_SIZE, WATER_QUALITY, type QualityTier } from "../core/graphics";
 import { resolveSettings } from "../core/settings";
 import { Graphics, QUALITY_KEY } from "../render/Graphics";
 import { MemoryStorage, Storage } from "../platform/Storage";
@@ -8,7 +8,7 @@ import { MemoryStorage, Storage } from "../platform/Storage";
 // Graphics class that switches the active tier.
 
 const DEFAULT_NAMES = ["Low", "Medium", "High", "Ultra"];
-const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1 };
+const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1 };
 
 afterEach(() => {
   Graphics._configure(defaultGraphics());
@@ -26,8 +26,8 @@ describe("parseGraphics", () => {
     const raw = {
       defaultTier: "Only",
       tiers: [
-        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0 },
-        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2 },
+        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0 },
+        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2 },
       ],
     };
     const { graphics, problems } = parseGraphics(raw);
@@ -352,6 +352,23 @@ describe("platform defaults", () => {
     const g = { ...defaultGraphics(), autoDetect: true, platformDefaults: { web: "Low" } };
     Graphics._configure(g, undefined, "Medium", "web");
     expect(Graphics.quality).toBe("Medium");
+  });
+});
+
+describe("the water tier field (ADR 0663)", () => {
+  it("defaults by tier, a tier written without it follows its shader level, and a bad value is reported", () => {
+    expect(defaultGraphics().tiers.map((t) => t.water)).toEqual(["low", "medium", "high", "high"]);
+    const { graphics, problems } = parseGraphics({ defaultTier: "A", tiers: [{ name: "A", shaderLevel: "medium" }, { name: "B", shaderLevel: "low", water: "high" }, { name: "C", water: "ultra" }] });
+    expect(graphics.tiers.map((t) => t.water)).toEqual(["medium", "high", "high"]);
+    expect(problems).toEqual(['graphics.tiers[2] ("C"): water should be "low", "medium", "high"; using "high".']);
+  });
+
+  it("each quality sizes the field, the disturbers, contact foam, wall points and far wakes (ADR 0663's table)", () => {
+    expect(WATER_QUALITY).toEqual({
+      low: { fieldResolution: 128, fieldSize: 64, disturbers: 8, contactFoam: false, wallImpactPoints: 16, farWakes: 8 },
+      medium: { fieldResolution: 192, fieldSize: 80, disturbers: 16, contactFoam: true, wallImpactPoints: 32, farWakes: 12 },
+      high: { fieldResolution: 256, fieldSize: 96, disturbers: 32, contactFoam: true, wallImpactPoints: 64, farWakes: 16 },
+    });
   });
 });
 

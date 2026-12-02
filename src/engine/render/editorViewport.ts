@@ -19,6 +19,7 @@ import type { UIViewportQueries } from "../ui/draw/contract";
 import type { Camera, ReflectionProbe } from "./components";
 import { LODGroup, SpriteRenderer } from "./components";
 import type { LocalPose } from "./gizmoMath";
+import type { DownRayGrid, DownRayHits } from "./downRays";
 import type { ParticlePreviewSettings } from "./RenderSurface";
 import type { World } from "../core/World";
 import { visibilityService, type OcclusionDebug } from "./visibility/service";
@@ -183,6 +184,12 @@ export interface EditorViewport {
   uiElementBox(c: Component): { points: [number, number][]; size: readonly [number, number]; clip?: [number, number][] | null } | null;
   /** Editor (ADR 0110): a reflection probe's current capture as a prefiltered `.env` file. Rejects until ready. */
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer>;
+  /**
+   * Editor (ADR 0663 §2, the shoreline bake): cast `grid`'s rows straight down against the meshes drawn now for
+   * `components` (others, sprites, gizmos and icons are never hit). Null until the renderer's editor tools have loaded,
+   * and headless.
+   */
+  castRaysDown(grid: DownRayGrid, components: ReadonlySet<Component>): DownRayHits | null;
 }
 
 /**
@@ -210,6 +217,7 @@ export interface ViewportAdapter {
   /** The UI core once loaded, or null. */
   ui(): ViewportUI | null;
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer>;
+  castRaysDown(grid: DownRayGrid, components: ReadonlySet<Component>): DownRayHits;
 }
 
 /**
@@ -505,5 +513,9 @@ export class ViewportHandle implements EditorViewport {
   bakeReflectionProbe(probe: ReflectionProbe): Promise<ArrayBuffer> {
     const a = this.live();
     return a ? a.bakeReflectionProbe(probe) : Promise.reject(new Error("the renderer hasn't started yet"));
+  }
+
+  castRaysDown(grid: DownRayGrid, components: ReadonlySet<Component>): DownRayHits | null {
+    return this.live()?.castRaysDown(grid, components) ?? null;
   }
 }

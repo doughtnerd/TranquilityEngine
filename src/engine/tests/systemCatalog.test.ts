@@ -125,12 +125,13 @@ describe("the system catalog (T2)", () => {
     expect(engine.world.scheduler.order("fixedUpdate")).toEqual(["engine.NetReceiveTick", "engine.NetInputTick", "engine.PhysicsRestoreInterpolated", "engine.Physics3DRestoreInterpolated", "engine.InputTick", "engine.PredictionTick", "engine.InputNetSend", "engine.InputNetApply", "engine.InputTickEventScripts", "engine.InputNetReplay", "engine.FixedUpdateScripts", "engine.NavSync", "engine.NavStep", "engine.NavWriteBack", "animation.PredictedRootMotion", "animation.FixedEvaluate", "ragdoll.Drive", "engine.PhysicsPush", "engine.PhysicsStep", "engine.PhysicsWriteBack", "engine.PhysicsEvents", "engine.Buoyancy", "engine.Physics3DPush", "engine.Physics3DStep", "engine.Physics3DWriteBack", "ragdoll.ReadBack", "engine.Physics3DEvents"]);
     // The input systems (ADR 0335–0337) do nothing in a World without input devices or action sets;
     // UI navigation (ADR 0340) does nothing without a focused element or laid-out UI.
-    expect(engine.world.scheduler.order("input")).toEqual(["engine.InputDevices", "engine.InputPairing", "engine.InputRebind", "engine.InputEvaluate", "engine.UINavigation", "engine.InputEventScripts"]);
+    expect(engine.world.scheduler.order("input")).toEqual(["engine.InputDevices", "engine.InputPairing", "engine.InputRebind", "engine.InputEvaluate", "engine.UINavigation", "engine.InputEventScripts", "water.DepthMaps"]);
     expect(engine.world.scheduler.order("update")).toEqual(["engine.NetReceive", "engine.Lobby", "engine.ReplicationReceive", "engine.ReplicationInterpolate", "engine.PredictionSmooth", "engine.CameraViewOffsets", "engine.UIEventDispatch", "engine.InputFrame", "engine.UIHostEvents", "engine.UIHostFrame", "engine.UIControlMapper", "engine.UpdateScripts", "test.cat.Default"]);
     // Camera view offsets are zeroed before the update scripts (ADR 0436).
     // The Lines plugin samples trails, the Decals plugin ages spawned decals and the Camera Shake plugin sends and
-    // sums impulses after late scripts (ADR 0395, 0396, 0436).
-    expect(engine.world.scheduler.order("lateUpdate")).toEqual(["animation.Timeline", "animation.Gather", "animation.Evaluate", "animation.Apply", "engine.LateUpdateScripts", "engine.NetInputSend", "engine.ReplicationSend", "engine.NetSend", "engine.UIHostFlush", "engine.UIHostSync", "engine.UIMedia", "engine.UIAnimation", "lines.Trails", "decals.Pool", "cameraShake.Sources", "cameraShake.Listen", "engine.AudioZones", "engine.Audio"]);
+    // sums impulses after late scripts (ADR 0395, 0396, 0436). Buoyancy bodies and the Water plugin push the frame's
+    // water footprints after late scripts too, and do nothing in a World that draws no water (ADR 0663).
+    expect(engine.world.scheduler.order("lateUpdate")).toEqual(["animation.Timeline", "animation.Gather", "animation.Evaluate", "animation.Apply", "engine.LateUpdateScripts", "engine.NetInputSend", "engine.ReplicationSend", "engine.NetSend", "engine.UIHostFlush", "engine.UIHostSync", "engine.UIMedia", "engine.UIAnimation", "engine.BuoyancyWater", "water.Disturbers", "water.Events", "lines.Trails", "decals.Pool", "cameraShake.Sources", "cameraShake.Listen", "engine.AudioZones", "engine.Audio"]);
     engine.dispose();
   });
 });

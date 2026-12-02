@@ -39,6 +39,7 @@ import type { ProbeHit } from "./probes";
 import type { BabylonQuadBatches } from "./quadBatches";
 import type { CascadeExpander } from "./shadowCulling";
 import type { VisibilityResult, VisibilityView } from "../visibility/types";
+import type { ScreenLayersHook } from "./screenLayers";
 
 /**
  * @internal A view the frame draws (ADR 0542 §3): a planned camera view (ADR 0129) or a probe capture, with its
@@ -265,9 +266,9 @@ export interface BabylonFeatureHost {
   /** The view's device-pixel grid (ADR 0154): the canvas's CSS size and the pixel ratio applied to it. */
   pixelGrid(): PixelGrid;
   /** Set (or clear with null) the layer the frame graph draws over the screen views (`BabylonFrame.ui`). */
-  setScreenLayer(draw: (() => Layer | null) | null): void;
+  setScreenLayer(draw: ScreenLayersHook | null): void;
   /** Set (or clear) the layer it draws over the camera preview inset (`BabylonFrame.previewUI`); while set, the inset's overlay counts as built. */
-  setPreviewLayer(draw: (() => Layer | null) | null): void;
+  setPreviewLayer(draw: ScreenLayersHook | null): void;
   /**
    * Sorted, textured quad batches (ADR 0136): what the Tilemaps plugin draws its tiles with, and lone sprites their
    * mesh (ADR 0450). Also where every layered 2D draw gets its place (`place`, ADR 0450: batched sprites, 2D particles).

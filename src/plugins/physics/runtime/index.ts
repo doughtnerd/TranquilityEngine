@@ -9,7 +9,7 @@
 // Runtime code: never imports from `src/editor/` or the plugin's `editor/` folder.
 import type { RuntimePlugin } from "../../runtimeContext";
 import { physicsManifest } from "../manifest";
-import { Buoyancy, BUOYANCY_SYSTEM } from "./Buoyancy";
+import { Buoyancy, BUOYANCY_SYSTEM, BUOYANCY_WATER_SYSTEM } from "./Buoyancy";
 import { PHYSICS_2D_SERVICE, PHYSICS_3D_SERVICE, PHYSICS_DIMENSIONS, PHYSICS_SYSTEMS } from "./dimensions";
 
 export * from "./public";
@@ -28,7 +28,7 @@ export const physicsRuntimePlugin: RuntimePlugin = {
     // Each dimension's Components and systems come from its description (ADR 0283); Buoyancy is in neither.
     for (const d of PHYSICS_DIMENSIONS) context.registerComponents(d.components);
     context.registerComponents([Buoyancy]);
-    context.registerEngineSystems([...PHYSICS_SYSTEMS, BUOYANCY_SYSTEM]);
+    context.registerEngineSystems([...PHYSICS_SYSTEMS, BUOYANCY_SYSTEM, BUOYANCY_WATER_SYSTEM]);
     context.registerWorldService(PHYSICS_2D_SERVICE);
     context.registerWorldService(PHYSICS_3D_SERVICE);
   },

@@ -7,6 +7,11 @@
  *   its projection has the rectangle's aspect ratio.
  * - Its effects follow (ADR 0051, filtered by the quality tier): ambient occlusion and depth of
  *   field (fed by a geometry pass of view depth and normals), bloom, chromatic aberration.
+ * - ADR 0663: opaque meshes kept out of the geometry pass so they can read the depth behind themselves (water's
+ *   contact foam) are written back into it right after it: the pass's view depth is first copied (the depth behind
+ *   them, `sceneDepthBehind`), then they are drawn alone into its view depth and normals, depth-tested against its
+ *   depth buffer. Everything that reads the scene depth afterwards (the render pass's decals and soft particles,
+ *   ambient occlusion, depth of field) sees them again.
  * - The finish pass (`finishShader.ts`) grades, vignettes, tone maps and sRGB-encodes into the
  *   camera's rectangle of the canvas; a camera without a background colour blends over the ones
  *   before it. FXAA follows on tiers that ask for it.
@@ -46,6 +51,9 @@ import { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks
 import { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
 import { FrameGraphShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/shadowGeneratorTask.js";
 import { FrameGraphClearTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/clearTextureTask.js";
+import { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
+import type { FrameGraphRenderContext } from "@babylonjs/core/FrameGraph/frameGraphRenderContext.js";
+import type { FrameGraphRenderPass } from "@babylonjs/core/FrameGraph/Passes/renderPass.js";
 import type { IShadowLight } from "@babylonjs/core/Lights/shadowLight.js";
 import type { CascadedShadowGenerator } from "@babylonjs/core/Lights/Shadows/cascadedShadowGenerator.js";
 import { ShadowGenerator } from "@babylonjs/core/Lights/Shadows/shadowGenerator.js";
@@ -68,6 +76,7 @@ import { cascadeCasterList, type CascadeExpander, type CustomRenderList } from "
 import type { RenderTarget } from "./renderTextures";
 import { BabylonLuts } from "./lutTextures";
 import type { BabylonLights2D } from "./lights2D";
+import type { ScreenLayersHook } from "./screenLayers";
 
 /** One camera's part of the frame. */
 export interface CameraView {
@@ -121,12 +130,15 @@ export interface SceneDepth {
   far: number;
 }
 
-/** Runs a draw callback onto the canvas (the game's screen UI), without owning what it draws. */
+/**
+ * Draws the screen UI's layers onto the canvas, without owning them: each over the whole canvas or, for a UI layer
+ * (ADR 0666), in its rectangle.
+ */
 class FrameGraphDrawTask extends FrameGraphTask {
   targetTexture: FrameGraphTextureHandle | undefined;
   readonly outputTexture: FrameGraphTextureHandle;
 
-  constructor(name: string, graph: FrameGraph, private readonly draw: () => Layer | null) {
+  constructor(name: string, graph: FrameGraph, private readonly draw: ScreenLayersHook) {
     super(name, graph);
     this.outputTexture = this._frameGraph.textureManager.createDanglingHandle();
   }
@@ -141,13 +153,16 @@ class FrameGraphDrawTask extends FrameGraphTask {
     const pass = this._frameGraph.addRenderPass(this.name);
     pass.setRenderTarget(this.outputTexture);
     pass.setExecuteFunc((context) => {
-      const layer = this.draw();
-      if (!layer) return;
+      const layers = this.draw();
+      if (!layers.length) return;
       // A layer draws into the engine's current viewport, which a camera drawn before (the editor's camera
-      // preview inset) may have left on its rectangle: the UI texture covers the whole canvas.
+      // preview inset) may have left on its rectangle: each is set here, the whole canvas unless it has its own.
       (context as unknown as { _applyRenderTarget(): void })._applyRenderTarget();
+      for (const { layer, viewport } of layers) {
+        this._frameGraph.engine.setViewport(viewport ?? DRAW_VIEWPORT);
+        context.render(layer);
+      }
       this._frameGraph.engine.setViewport(DRAW_VIEWPORT);
-      context.render(layer);
     });
     const disabled = this._frameGraph.addRenderPass(this.name + "_disabled", true);
     disabled.setRenderTarget(this.outputTexture);
@@ -296,6 +311,56 @@ class FrameGraphLights2DTask extends FrameGraphTask {
   }
 }
 
+/**
+ * ADR 0663: draws the meshes written back into the scene depth (`keepOutOfSceneDepth` with `writeBack`) into an earlier
+ * geometry pass's own textures (view depth, normals), without clearing them, depth-tested against its depth buffer: so
+ * where such a mesh is nearer than what the pass drew, the scene depth holds the mesh. Only those meshes are drawn.
+ */
+class FrameGraphDepthWriteBackTask extends FrameGraphGeometryRendererTask {
+  private attachments: number[] | null = null;
+
+  constructor(name: string, graph: FrameGraph, scene: Scene, readonly geometry: FrameGraphGeometryRendererTask) {
+    super(name, graph, scene);
+    this.camera = geometry.camera;
+    this.objectList = geometry.objectList;
+    this.size = { ...geometry.size };
+    this.sizeIsPercentage = geometry.sizeIsPercentage;
+    this.samples = geometry.samples;
+    this.depthTexture = geometry.outputDepthTexture;
+    this.textureDescriptions = geometry.textureDescriptions.map((d) => ({ ...d }));
+    this.shadowGenerators = geometry.shadowGenerators; // so it doesn't switch the lights' shadows either
+    this.objectRenderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (writtenBack(mesh) ? mesh.isReady(!!preWarm || refreshRate === 0) : !!preWarm);
+  }
+
+  getClassName(): string {
+    return "FrameGraphDepthWriteBackTask";
+  }
+
+  /** The geometry pass's textures, in the order of its descriptions (so each material output lands in its own). */
+  protected override _getTargetHandles(): FrameGraphTextureHandle[] {
+    const g = this.geometry;
+    return this.textureDescriptions.map((d) => (d.type === Constants.PREPASS_NORMAL_TEXTURE_TYPE ? g.geometryViewNormalTexture : g.geometryViewDepthTexture));
+  }
+
+  /** Depth states only: what the geometry pass drew stays (Babylon's geometry pass clears its textures here). */
+  protected override _prepareRendering(context: FrameGraphRenderContext, depthEnabled: boolean): number[] {
+    context.setDepthStates(this.depthTest && depthEnabled, this.depthWrite && depthEnabled);
+    return (this.attachments ??= this._engine.buildTextureLayout(this.textureDescriptions.map(() => false)));
+  }
+}
+
+/** The camera's render pass, which also declares the textures its objects sample behind the graph's back. */
+class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
+  /** Textures the pass's materials sample (the scene depth, the depth behind written-back meshes): kept until it has run. */
+  readonly reads: FrameGraphTextureHandle[] = [];
+
+  override record(skipCreationOfDisabledPasses?: boolean, additionalExecute?: (context: FrameGraphRenderContext) => void): FrameGraphRenderPass {
+    const pass = super.record(skipCreationOfDisabledPasses, additionalExecute);
+    if (this.reads.length) pass.addDependencies(this.reads);
+    return pass;
+  }
+}
+
 interface ViewTasks {
   render: FrameGraphObjectRendererTask;
   /** The object list its cull task reads (ADR 0542 §3). */
@@ -303,6 +368,8 @@ interface ViewTasks {
   /** The camera's 2D light textures (ADR 0399), or null without the pass. */
   lights2D: ViewLights2D | null;
   geometry: FrameGraphGeometryRendererTask | null;
+  /** ADR 0663: the copy of the geometry pass's view depth made before meshes are written back into it, or null without. */
+  behind: FrameGraphCopyToTextureTask | null;
   ao: FrameGraphSSAO2RenderingPipelineTask | null;
   dof: FrameGraphDepthOfFieldTask | null;
   bloom: FrameGraphBloomTask | null;
@@ -314,6 +381,8 @@ interface ViewTasks {
   finishValues: Record<string, [number, number, number, number]>;
   /** The camera's scene depth once built (ADR 0109), wrapped on first request. */
   depth: SceneDepth | null;
+  /** The depth behind written-back meshes once built (ADR 0663), wrapped on first request. */
+  depthBehind: SceneDepth | null;
   /** The camera's colour lookup table this frame (ADR 0111). */
   lutPath: string | null;
 }
@@ -333,8 +402,59 @@ const frames = new WeakMap<Scene, BabylonFrame>();
  * system appears, say), not per frame: the frame graph rebuilds when the first consumer arrives and
  * after the last leaves. A no-op before the scene's renderer exists.
  */
-export function requestSceneDepth(scene: Scene, consumer: object): () => void {
-  return frames.get(scene)?.requestSceneDepth(consumer) ?? (() => {});
+export function requestSceneDepth(scene: Scene, consumer: object, options?: SceneDepthRequest): () => void {
+  return frames.get(scene)?.requestSceneDepth(consumer, options) ?? (() => {});
+}
+
+/** How a consumer reads the scene depth (ADR 0663). */
+export interface SceneDepthRequest {
+  /**
+   * It reads only `sceneDepthBehind` (water's contact foam). It needs no mesh written back into the scene depth, so
+   * meshes are written back only while another consumer, ambient occlusion or depth of field reads it.
+   */
+  behindOnly?: boolean;
+}
+
+/** Meshes the scene depth leaves out though their materials write depth (ADR 0663). */
+const outOfSceneDepth = new WeakSet<AbstractMesh>();
+/** Of those, the ones written back into it after the depth pass (opaque ones), per scene; a mesh leaves when disposed. */
+const writeBackMeshes = new WeakMap<Scene, Set<AbstractMesh>>();
+
+function writtenBack(mesh: AbstractMesh): boolean {
+  return !!writeBackMeshes.get(mesh.getScene())?.has(mesh);
+}
+
+/** Whether `scene` has an enabled mesh to write back into the scene depth (ADR 0663). */
+function hasWriteBacks(scene: Scene): boolean {
+  const set = writeBackMeshes.get(scene);
+  if (set) for (const m of set) if (m.isEnabled()) return true;
+  return false;
+}
+
+/**
+ * @internal ADR 0663: keep `mesh` out of the scene depth (`out` true) or put it back. For a surface that reads the
+ * depth behind itself while it draws (water's contact foam): in the depth it would only find itself. Materials that
+ * don't write depth are left out already.
+ *
+ * With `writeBack` (an opaque mesh) the mesh is drawn into the scene depth right after the depth pass, once its view
+ * depth has been copied: the mesh reads the depth behind itself with `sceneDepthBehind`, and everything else that reads
+ * the scene depth (decals, soft particles, ambient occlusion, depth of field) sees the mesh, as for any opaque mesh.
+ * The cost, per camera with a depth pass and while something else reads it: one more draw of the mesh (view depth and
+ * normals only) and a copy of the view depth (one half-float channel). Without `writeBack` (a transparent mesh) those
+ * readers see what is behind the mesh, as they do for transparent meshes that don't write depth.
+ */
+export function keepOutOfSceneDepth(mesh: AbstractMesh, out: boolean, writeBack = false): void {
+  if (out) outOfSceneDepth.add(mesh);
+  else outOfSceneDepth.delete(mesh);
+  const scene = mesh.getScene();
+  let set = writeBackMeshes.get(scene);
+  if (out && writeBack) {
+    if (!set) writeBackMeshes.set(scene, (set = new Set()));
+    if (!set.has(mesh)) {
+      set.add(mesh);
+      mesh.onDisposeObservable.addOnce(() => writeBackMeshes.get(scene)?.delete(mesh));
+    }
+  } else set?.delete(mesh);
 }
 
 /**
@@ -344,6 +464,15 @@ export function requestSceneDepth(scene: Scene, consumer: object): () => void {
  */
 export function sceneDepth(scene: Scene, camera: TargetCamera): SceneDepth | null {
   return frames.get(scene)?.sceneDepth(camera) ?? null;
+}
+
+/**
+ * @internal ADR 0663: for a mesh kept out of the scene depth (`keepOutOfSceneDepth`) that reads what is behind itself:
+ * the depth `camera` drew this frame before meshes were written back into it, the same as `sceneDepth` while nothing
+ * is written back. Fetch it each frame, as `sceneDepth`.
+ */
+export function sceneDepthBehind(scene: Scene, camera: TargetCamera): SceneDepth | null {
+  return frames.get(scene)?.sceneDepthBehind(camera) ?? null;
 }
 
 /**
@@ -382,9 +511,9 @@ export class BabylonFrame {
    * The game's screen UI (ADR 0076): returns what to draw this frame (a GUI texture's layer, made
    * current), or null. Drawn after the camera marked `ui`.
    */
-  ui: (() => Layer | null) | null = null;
+  ui: ScreenLayersHook | null = null;
   /** Editor: the game's screen UI laid out for the camera preview inset, drawn after the view marked `previewUI`. */
-  previewUI: (() => Layer | null) | null = null;
+  previewUI: ScreenLayersHook | null = null;
   /** Called just before each camera draws its objects (the renderer fits the skybox to it), with its view when in a frame. */
   beforeView: ((camera: TargetCamera, view?: CameraView) => void) | null = null;
   /**
@@ -395,8 +524,11 @@ export class BabylonFrame {
   /** The meshes that cast shadows, refilled each frame. */
   private readonly casterList = new FrameGraphObjectList();
   private readonly casterMeshes: AbstractMesh[] = [];
-  /** What asked for the scene depth (ADR 0109); while any is left, every camera gets a depth pass. */
-  private readonly depthConsumers = new Set<object>();
+  /**
+   * What asked for the scene depth (ADR 0109), and whether it reads only the depth behind written-back meshes (ADR
+   * 0663); while any is left, every camera gets a depth pass.
+   */
+  private readonly depthConsumers = new Map<object, boolean>();
   /** Colour lookup tables for the finish pass (ADR 0111). */
   private readonly luts: BabylonLuts;
   /** The 2D lighting rig this frame draws through (ADR 0399), or null. */
@@ -419,8 +551,8 @@ export class BabylonFrame {
    * function is called. The frame graph rebuilds with a depth pass per camera (shared with ambient
    * occlusion and depth of field when a camera has them).
    */
-  requestSceneDepth(consumer: object): () => void {
-    this.depthConsumers.add(consumer);
+  requestSceneDepth(consumer: object, options?: SceneDepthRequest): () => void {
+    this.depthConsumers.set(consumer, !!options?.behindOnly);
     return () => {
       this.depthConsumers.delete(consumer);
     };
@@ -439,6 +571,21 @@ export class BabylonFrame {
     t.depth.near = camera.minZ;
     t.depth.far = camera.maxZ;
     return t.depth;
+  }
+
+  /** @internal ADR 0663: a camera's depth behind written-back meshes this frame (see `sceneDepthBehind`), or null. */
+  sceneDepthBehind(camera: TargetCamera): SceneDepth | null {
+    if (!this.graph || this.building) return null;
+    const t = this.views.find((v) => v.render.camera === camera);
+    if (!t?.behind) return this.sceneDepth(camera);
+    if (!t.depthBehind) {
+      const internal = this.graph.textureManager.getTextureFromHandle(t.behind.outputTexture);
+      if (!internal) return null;
+      t.depthBehind = { texture: new ThinTexture(internal), internal, width: internal.width, height: internal.height, near: camera.minZ, far: camera.maxZ };
+    }
+    t.depthBehind.near = camera.minZ;
+    t.depthBehind.far = camera.maxZ;
+    return t.depthBehind;
   }
 
   /** @internal ADR 0399: a camera's 2D light textures this frame (see `Lights2DTextures`), or null. */
@@ -479,24 +626,29 @@ export class BabylonFrame {
     const layout = lights2D?.layout() ?? null;
     this.lights2D = lights2D;
     const plans = views.map((v) => planCameraPasses(v.effects, depth, layout));
+    // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
+    let others = false;
+    for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
+    const writeBack = hasWriteBacks(this.scene);
+    const writeBacks = plans.map((p) => writeBack && !!p.geometry && (others || p.aoRatio !== null || p.passes.includes("dof")));
     // A view's position and "clear"/"over" decide whether its finish pass blends over the views before it.
     const key = JSON.stringify({
       samples,
       shadows: shadows.map((s) => [s.light.uniqueId, s.cascaded, s.mapSize, s.numCascades]),
-      views: views.map((v, i) => [v.camera.uniqueId, this.viewSize(v), v.clear ? "clear" : "over", plans[i].key, !!v.overlay && !!this.overlay, !!v.ui && !!this.ui, !!v.previewUI && !!this.previewUI, v.target?.key ?? "", !!v.backdrop]),
+      views: views.map((v, i) => [v.camera.uniqueId, this.viewSize(v), v.clear ? "clear" : "over", plans[i].key, !!v.overlay && !!this.overlay, !!v.ui && !!this.ui, !!v.previewUI && !!this.previewUI, v.target?.key ?? "", !!v.backdrop, writeBacks[i]]),
     });
     if (!this.building) {
       if (key !== this.key) {
         this.retry.reset(); // a new layout is a new try
-        this.rebuild(key, views, plans, shadows, samples);
-      } else if (this.retry.due()) this.rebuild(key, views, plans, shadows, samples); // ADR 0641
+        this.rebuild(key, views, plans, writeBacks, shadows, samples);
+      } else if (this.retry.due()) this.rebuild(key, views, plans, writeBacks, shadows, samples); // ADR 0641
     }
     if (!this.graph || this.building) return;
     this.update(views, shadows);
     this.scene.render();
   }
 
-  private rebuild(key: string, views: CameraView[], plans: CameraPassPlan[], shadows: ShadowRequest[], samples: number): void {
+  private rebuild(key: string, views: CameraView[], plans: CameraPassPlan[], writeBacks: boolean[], shadows: ShadowRequest[], samples: number): void {
     this.key = key;
     this.scene.frameGraph = null;
     this.graph?.dispose();
@@ -507,7 +659,7 @@ export class BabylonFrame {
     if (!views.length) return;
     const graph = new FrameGraph(this.scene, false);
     try {
-      this.addTasks(graph, views, plans, shadows, samples);
+      this.addTasks(graph, views, plans, writeBacks, shadows, samples);
     } catch (err) {
       try {
         graph.dispose();
@@ -555,7 +707,7 @@ export class BabylonFrame {
   }
 
   /** Adds every task of the layout to `graph` (ADR 0075 stage 3). */
-  private addTasks(graph: FrameGraph, views: CameraView[], plans: CameraPassPlan[], shadows: ShadowRequest[], samples: number): void {
+  private addTasks(graph: FrameGraph, views: CameraView[], plans: CameraPassPlan[], writeBacks: boolean[], shadows: ShadowRequest[], samples: number): void {
     // The lit 2D material samples the 2D light textures in the render pass, behind the graph's back (ADR 0399): don't
     // let the graph reuse their memory for a texture made after the light pass.
     if (plans.some((p) => p.lights2D)) graph.optimizeTextureAllocation = false;
@@ -564,7 +716,7 @@ export class BabylonFrame {
     const targets = views.map((v, i) => this.viewTargets(graph, v, plans[i], i, samples));
     this.shadowTasks = shadows.map((s, i) => this.shadowTask(graph, s, i, views[0].camera));
     this.views = views.map((v, i) => {
-      const tasks = this.viewTasks(graph, v, plans[i], i, targets[i]);
+      const tasks = this.viewTasks(graph, v, plans[i], i, targets[i], writeBacks[i]);
       if (v.overlay && this.overlay && !this.overlayTask) {
         const task = new FrameGraphOverlayTask(`overlay${i}`, graph, this.overlay, v);
         task.targetTexture = backbufferColorTextureHandle;
@@ -647,7 +799,7 @@ export class BabylonFrame {
     return { clear, geometryDepth };
   }
 
-  private viewTasks(graph: FrameGraph, v: CameraView, plan: CameraPassPlan, i: number, { clear, geometryDepth }: ViewTargets): ViewTasks {
+  private viewTasks(graph: FrameGraph, v: CameraView, plan: CameraPassPlan, i: number, { clear, geometryDepth }: ViewTargets, writeBack: boolean): ViewTasks {
     const tm = graph.textureManager;
     const size = this.viewSize(v);
     const has = (pass: CameraPassPlan["passes"][number]) => plan.passes.includes(pass);
@@ -675,12 +827,31 @@ export class BabylonFrame {
       geometry.sizeIsPercentage = false; // the default reads the size as a percentage of the canvas
       geometry.samples = 1;
       if (geometryDepth) geometry.depthTexture = geometryDepth; // depth-tested, like the render pass
+      // The render pass's shadow maps: Babylon switches off every light's shadows for a pass that has no map for it and
+      // back on after, and each switch marks every mesh it lights as needing new shader defines (`setShadowEnabled`).
+      geometry.shadowGenerators = this.shadowTasks;
       geometry.textureDescriptions = [
         // Half float: WebGPU can't filter 32-bit float textures, and the AO and depth-of-field passes sample with filtering.
         { type: Constants.PREPASS_DEPTH_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_R },
       ];
       if (plan.geometry.normals) geometry.textureDescriptions.push({ type: Constants.PREPASS_NORMAL_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
+      // ADR 0663: meshes kept out of the scene depth are skipped as Babylon skips materials that don't write depth
+      // (ready while pre-warming, so they don't hold the pass back).
+      const renderer = geometry.objectRenderer;
+      const ready = renderer.customIsReadyFunction;
+      renderer.customIsReadyFunction = (mesh, refreshRate, preWarm) => (outOfSceneDepth.has(mesh) ? !!preWarm : ready ? ready(mesh, refreshRate, preWarm) : mesh.isReady(!!preWarm || refreshRate === 0));
       graph.addTask(geometry);
+    }
+
+    // ADR 0663: opaque meshes kept out of the geometry pass are written back into it before anything reads it, once its
+    // view depth is copied for them (they read what is behind them while the render pass draws them).
+    let behind: FrameGraphCopyToTextureTask | null = null;
+    if (writeBack && geometry) {
+      behind = new FrameGraphCopyToTextureTask(`depthBehind${i}`, graph);
+      behind.sourceTexture = geometry.geometryViewDepthTexture;
+      behind.targetTexture = tm.createRenderTargetTexture(`depthBehind${i}`, { size, sizeIsPercentage: false, options: { createMipMaps: false, samples: 1, types: [Constants.TEXTURETYPE_HALF_FLOAT], formats: [Constants.TEXTUREFORMAT_R], useSRGBBuffers: [false], labels: [`depthBehind${i}`] } });
+      graph.addTask(behind);
+      graph.addTask(new FrameGraphDepthWriteBackTask(`depthWriteBack${i}`, graph, this.scene, geometry));
     }
 
     // The 2D light textures (ADR 0399): drawn before the render pass, which samples them in the lit 2D material.
@@ -705,7 +876,11 @@ export class BabylonFrame {
 
     // Clustered lights (ADR 0079): the task runs the clustering pass before drawing. Babylon clusters
     // once a frame, for the first camera; first in line, this makes it cluster again for this one.
-    const render = new FrameGraphObjectRendererTask(`render${i}`, graph, this.scene, { enableClusteredLights: true });
+    const render = new FrameGraphSceneRendererTask(`render${i}`, graph, this.scene, { enableClusteredLights: true });
+    // The scene depth is sampled while the camera draws (soft particles, decals; ADR 0109), and the depth behind
+    // written-back meshes by those meshes (ADR 0663).
+    if (geometry) render.reads.push(geometry.geometryViewDepthTexture);
+    if (behind) render.reads.push(behind.outputTexture);
     render.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(this.scene), undefined, true);
     render.objectRenderer.onBeforeRenderObservable.add(() => {
       this.beforeView?.(v.camera, this.current[i]);
@@ -804,7 +979,7 @@ export class BabylonFrame {
       if (!v.target) finish.viewport = viewport;
       graph.addTask(finish);
     }
-    return { render, objects, lights2D, geometry, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, lutPath: null };
+    return { render, objects, lights2D, geometry, behind, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null };
   }
 
   /** Values that change without changing the graph's layout. */

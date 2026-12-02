@@ -5,10 +5,16 @@
  */
 import { Component } from "../../core/Component";
 import { Color, Vector3 } from "../../core/math";
-import { PlainObject, component, field } from "../../core/registry";
+import { AssetRef, PlainObject, component, field } from "../../core/registry";
 import { World } from "../../core/World";
-import type { WaterWakeMode } from "./wakes";
+import { WATER_INTERACTIONS, type WaterInteraction } from "./waterQuality";
 import { MAX_WAVES, WATER_PRESET, cleanWaves, createPackedWaves, packWaves, sampleWaves, type PackedWaves, type WaterWave } from "./gerstner";
+import { sampleDepthMap, surfaceDepthMap, type DepthMapSample, type WaterDepthMap } from "./depthMap";
+
+declare module "../../core/waterEvents" {
+  /** `onWaterSplash` and `onWaterImpact` events (ADR 0663 §3) name the `WaterSurface` they happened on. */
+  interface WaterEventSurface extends WaterSurface {}
+}
 
 /** The water surface at a point, in world space. */
 export interface WaterSample {
@@ -16,6 +22,12 @@ export interface WaterSample {
   height: number;
   /** World-space unit normal of the surface there. */
   normal: Vector3;
+  /** World-space velocity of the water there (units per second): the waves' orbital motion (ADR 0663). */
+  velocity: Vector3;
+  /** Crest-to-trough height the waves reach there, in world units (twice their summed amplitudes, after shoaling). */
+  waveHeight: number;
+  /** 0–1: how much the waves break there, where a baked depth map makes them shoal (ADR 0663); 0 in deep water. */
+  breaking: number;
 }
 
 /**
@@ -61,11 +73,37 @@ export class WaterSurface extends Component {
   /** Strength of the Fresnel reflection of the environment (0–1). */
   @field(Number) reflectivity = 0.5;
   /**
-   * How the surface draws the wakes of `WaterWake` nodes on it (ADR 0459): "trail" (foam and Kelvin
-   * ripples along each stern's path, shaded per pixel), "field" (a simulated wave height field around
-   * the camera that hulls press into; it also raises the surface) or "off".
+   * How much the water reacts to what is in it (ADR 0663 §4): the wake field around the camera that `WaterWake` hulls
+   * and moving bodies press into, splash and impact spray, and contact foam. "auto" follows the graphics tier's water
+   * quality; "low", "medium" and "high" fix it; "off" turns them all off. The World's first enabled surface decides it
+   * for every surface. Shoaling and shore foam from `depthMap` don't follow it: buoyancy mustn't change with settings.
+   * (Replaces ADR 0459's `wakeMode`; older scenes load "off" as "off" and its other values as "auto".)
    */
-  @field(String, { choices: ["trail", "field", "off"] }) wakeMode: WaterWakeMode = "trail";
+  @field(String, { choices: WATER_INTERACTIONS }) interaction: WaterInteraction = "auto";
+  /**
+   * Draw wakes beyond the field as trails along their sterns' paths (ADR 0459's far LOD; how many: the water quality's
+   * `farWakes`). Off, wakes end at the field's edge. The World's first enabled surface decides it, as with `interaction`.
+   */
+  @field(Boolean) farWakes = true;
+  /**
+   * The baked shore map (ADR 0663 §2, asset kind "waterDepth"): the depth to the ground and the distance to the shore
+   * over the surface, and the wall points waves throw spray off. It makes waves shoal and break into surf, lays foam
+   * along shores and makes wake ripples bounce off walls. Made by the inspector's "Bake shoreline"; empty: open water.
+   */
+  @field(AssetRef, { kind: "waterDepth" }) depthMap = "";
+  /** Texels per side of the shore map when it is baked (ADR 0663 §2). */
+  @field(Number) shoreResolution = 256;
+  /** Foam along the shore line, out to this many metres from it (ADR 0663 §2; 0: none). Needs `depthMap`. */
+  @field(Number) shoreFoam = 1.5;
+  /**
+   * Foam where things not in the shore map (hulls, moving bodies) meet the water, within this many metres of the
+   * scene's depth (ADR 0663 §2; 0: none). Medium and high water quality only.
+   */
+  @field(Number) contactFoam = 0.4;
+  /** The particle effect played where something falls into the water (ADR 0663 §3); empty: the engine's own splash. */
+  @field(AssetRef, { kind: "particles" }) splashEffect = "";
+  /** The particle effect played where waves strike a wall or a hull (ADR 0663 §3); empty: the engine's own spray. */
+  @field(AssetRef, { kind: "particles" }) impactEffect = "";
 
   private readonly packed: PackedWaves = createPackedWaves();
   /** What `packed` was made from: time, waveScale, wave count, then 4 numbers per wave. */
@@ -112,13 +150,23 @@ export class WaterSurface extends Component {
   }
 }
 
-/** @internal `surface.sample` at an explicit water time. */
+const depthScratch: DepthMapSample = { depth: 0, shore: 0, gx: 0, gz: 0 };
+let depthSource: WaterDepthMap | null = null;
+const depthOf = (px: number, pz: number) => sampleDepthMap(depthSource!, px, pz, depthScratch).depth;
+
+/**
+ * @internal `surface.sample` at an explicit water time. With a depth map loaded (`setSurfaceDepthMap`), the waves are
+ * shoaled over its depth, as the shader shoals them, so buoyancy floats on the drawn surf.
+ */
 export function sampleSurface(surface: WaterSurface, x: number, z: number, time: number): WaterSample {
   const packed = surface._pack(time);
+  const map = surfaceDepthMap(surface);
+  depthSource = map;
+  const depthAt = map ? depthOf : undefined;
   const node = surface.node;
   if (!node.transform) {
-    const s = sampleWaves(packed, x, z);
-    return { height: s.height, normal: new Vector3(s.nx, s.ny, s.nz) };
+    const s = sampleWaves(packed, x, z, 6, depthAt);
+    return { height: s.height, normal: new Vector3(s.nx, s.ny, s.nz), velocity: new Vector3(s.vx, s.vy, s.vz), waveHeight: s.waveHeight, breaking: s.breaking };
   }
   const e = node.entity;
   const m = surface._world.worldMatrix(e);
@@ -129,7 +177,7 @@ export function sampleSurface(surface: WaterSurface, x: number, z: number, time:
   const rx = x - m[o + 12], rz = z - m[o + 14];
   const lx = det ? (d * rx - b * rz) / det : rx;
   const lz = det ? (-c * rx + a * rz) / det : rz;
-  const s = sampleWaves(packed, lx, lz);
+  const s = sampleWaves(packed, lx, lz, 6, depthAt);
   const height = m[o + 1] * lx + m[o + 5] * s.height + m[o + 9] * lz + m[o + 13];
   // Normals transform by the cofactor matrix (the inverse transpose up to scale).
   const c0x = m[o + 5] * m[o + 10] - m[o + 6] * m[o + 9], c0y = m[o + 6] * m[o + 8] - m[o + 4] * m[o + 10], c0z = m[o + 4] * m[o + 9] - m[o + 5] * m[o + 8];
@@ -141,7 +189,9 @@ export function sampleSurface(surface: WaterSurface, x: number, z: number, time:
   const len = Math.hypot(nx, ny, nz) || 1;
   const sign = ny < 0 ? -1 : 1; // a mirrored node still faces up
   nx = (nx / len) * sign; ny = (ny / len) * sign; nz = (nz / len) * sign;
-  return { height, normal: new Vector3(nx, ny, nz) };
+  // Velocities are directions: the matrix's linear part.
+  const velocity = new Vector3(m[o] * s.vx + m[o + 4] * s.vy + m[o + 8] * s.vz, m[o + 1] * s.vx + m[o + 5] * s.vy + m[o + 9] * s.vz, m[o + 2] * s.vx + m[o + 6] * s.vy + m[o + 10] * s.vz);
+  return { height, normal: new Vector3(nx, ny, nz), velocity, waveHeight: Math.abs(m[o + 5]) * s.waveHeight, breaking: s.breaking };
 }
 
 /** Water queries for the current World (ADR 0072). */

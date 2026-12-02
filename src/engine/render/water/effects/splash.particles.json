@@ -1,0 +1,806 @@
+{
+  "format": "myco.particles@2",
+  "properties": [
+    {
+      "name": "burstSize",
+      "type": "number",
+      "value": 1,
+      "exposed": true
+    }
+  ],
+  "systems": [
+    {
+      "id": "crown",
+      "name": "Crown",
+      "position": [
+        0,
+        0
+      ],
+      "settings": {
+        "space": "world",
+        "capacity": 160
+      },
+      "spawn": {
+        "settings": {
+          "duration": 0.2,
+          "looping": false,
+          "startDelay": 0,
+          "prewarm": false
+        },
+        "blocks": [
+          {
+            "id": "crownb1",
+            "type": "spawn.burst",
+            "inputs": {
+              "time": 0,
+              "count": 48,
+              "probability": 1
+            }
+          }
+        ]
+      },
+      "initialize": {
+        "blocks": [
+          {
+            "id": "crownb2",
+            "type": "init.lifetime",
+            "inputs": {
+              "lifetime": {
+                "random": [
+                  0.55,
+                  0.95
+                ]
+              }
+            }
+          },
+          {
+            "id": "crownb3",
+            "type": "init.velocity",
+            "inputs": {
+              "speed": {
+                "random": [
+                  2.6,
+                  4.4
+                ]
+              }
+            }
+          },
+          {
+            "id": "crownb4",
+            "type": "init.size",
+            "inputs": {
+              "size": {
+                "random": [
+                  0.05,
+                  0.11
+                ]
+              }
+            }
+          },
+          {
+            "id": "crownb5",
+            "type": "init.rotation",
+            "inputs": {
+              "rotation": {
+                "random": [
+                  0,
+                  360
+                ]
+              }
+            }
+          },
+          {
+            "id": "crownb6",
+            "type": "init.color",
+            "inputs": {
+              "color": {
+                "random": [
+                  "#f4fafcf2",
+                  "#d6e8eee6"
+                ]
+              }
+            }
+          },
+          {
+            "type": "init.positionCone",
+            "inputs": {
+              "thickness": 0,
+              "mode": "random",
+              "spread": 0,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ],
+              "arc": 360,
+              "radius": 0.35,
+              "angle": 38
+            },
+            "id": "crownb7"
+          }
+        ]
+      },
+      "update": {
+        "blocks": [
+          {
+            "id": "crownb8",
+            "type": "update.gravity",
+            "inputs": {
+              "strength": 1.0
+            }
+          },
+          {
+            "id": "crownb9",
+            "type": "update.sizeOverLife",
+            "inputs": {
+              "size": {
+                "curve": [
+                  [
+                    0,
+                    1
+                  ],
+                  [
+                    1,
+                    0.6
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "crownb10",
+            "type": "update.colorOverLife",
+            "inputs": {
+              "color": {
+                "gradient": {
+                  "colors": [
+                    [
+                      0,
+                      "#ffffff"
+                    ],
+                    [
+                      1,
+                      "#ffffff"
+                    ]
+                  ],
+                  "alphas": [
+                    [
+                      0,
+                      0.95
+                    ],
+                    [
+                      0.7,
+                      0.8
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "stretched",
+        "settings": {
+          "material": "",
+          "texture": "",
+          "blending": "alpha",
+          "renderOrder": 0,
+          "mesh": "builtin:cube",
+          "speedScale": 0.06,
+          "lengthScale": 1.2,
+          "trailLength": 20
+        },
+        "blocks": []
+      }
+    },
+    {
+      "id": "column",
+      "name": "Column",
+      "position": [
+        320,
+        0
+      ],
+      "settings": {
+        "space": "world",
+        "capacity": 40
+      },
+      "spawn": {
+        "settings": {
+          "duration": 0.2,
+          "looping": false,
+          "startDelay": 0,
+          "prewarm": false
+        },
+        "blocks": [
+          {
+            "id": "columnb1",
+            "type": "spawn.burst",
+            "inputs": {
+              "time": 0,
+              "count": 12,
+              "probability": 1
+            }
+          }
+        ]
+      },
+      "initialize": {
+        "blocks": [
+          {
+            "id": "columnb2",
+            "type": "init.lifetime",
+            "inputs": {
+              "lifetime": {
+                "random": [
+                  0.6,
+                  1.0
+                ]
+              }
+            }
+          },
+          {
+            "id": "columnb3",
+            "type": "init.velocity",
+            "inputs": {
+              "speed": {
+                "random": [
+                  3.2,
+                  5.6
+                ]
+              }
+            }
+          },
+          {
+            "id": "columnb4",
+            "type": "init.size",
+            "inputs": {
+              "size": {
+                "random": [
+                  0.06,
+                  0.12
+                ]
+              }
+            }
+          },
+          {
+            "id": "columnb5",
+            "type": "init.rotation",
+            "inputs": {
+              "rotation": {
+                "random": [
+                  0,
+                  360
+                ]
+              }
+            }
+          },
+          {
+            "id": "columnb6",
+            "type": "init.color",
+            "inputs": {
+              "color": {
+                "random": [
+                  "#f4fafcf2",
+                  "#e2eff3e6"
+                ]
+              }
+            }
+          },
+          {
+            "type": "init.positionCone",
+            "inputs": {
+              "thickness": 1,
+              "mode": "random",
+              "spread": 0,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ],
+              "arc": 360,
+              "radius": 0.1,
+              "angle": 10
+            },
+            "id": "columnb7"
+          }
+        ]
+      },
+      "update": {
+        "blocks": [
+          {
+            "id": "columnb8",
+            "type": "update.gravity",
+            "inputs": {
+              "strength": 1.0
+            }
+          },
+          {
+            "id": "columnb9",
+            "type": "update.sizeOverLife",
+            "inputs": {
+              "size": {
+                "curve": [
+                  [
+                    0,
+                    1
+                  ],
+                  [
+                    1,
+                    0.7
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "columnb10",
+            "type": "update.colorOverLife",
+            "inputs": {
+              "color": {
+                "gradient": {
+                  "colors": [
+                    [
+                      0,
+                      "#ffffff"
+                    ],
+                    [
+                      1,
+                      "#ffffff"
+                    ]
+                  ],
+                  "alphas": [
+                    [
+                      0,
+                      0.95
+                    ],
+                    [
+                      0.7,
+                      0.8
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "stretched",
+        "settings": {
+          "material": "",
+          "texture": "",
+          "blending": "alpha",
+          "renderOrder": 0,
+          "mesh": "builtin:cube",
+          "speedScale": 0.05,
+          "lengthScale": 1.2,
+          "trailLength": 20
+        },
+        "blocks": []
+      }
+    },
+    {
+      "id": "mist",
+      "name": "Mist",
+      "position": [
+        640,
+        0
+      ],
+      "settings": {
+        "space": "world",
+        "capacity": 24
+      },
+      "spawn": {
+        "settings": {
+          "duration": 0.2,
+          "looping": false,
+          "startDelay": 0,
+          "prewarm": false
+        },
+        "blocks": [
+          {
+            "id": "mistb1",
+            "type": "spawn.burst",
+            "inputs": {
+              "time": 0,
+              "count": 8,
+              "probability": 1
+            }
+          }
+        ]
+      },
+      "initialize": {
+        "blocks": [
+          {
+            "id": "mistb2",
+            "type": "init.lifetime",
+            "inputs": {
+              "lifetime": {
+                "random": [
+                  0.8,
+                  1.4
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb3",
+            "type": "init.velocity",
+            "inputs": {
+              "speed": {
+                "random": [
+                  0.3,
+                  1.0
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb4",
+            "type": "init.size",
+            "inputs": {
+              "size": {
+                "random": [
+                  0.35,
+                  0.7
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb5",
+            "type": "init.rotation",
+            "inputs": {
+              "rotation": {
+                "random": [
+                  0,
+                  360
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb6",
+            "type": "init.color",
+            "inputs": {
+              "color": {
+                "random": [
+                  "#ffffff99",
+                  "#e6f1f480"
+                ]
+              }
+            }
+          },
+          {
+            "type": "init.positionHemisphere",
+            "inputs": {
+              "thickness": 1,
+              "mode": "random",
+              "spread": 0,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ],
+              "arc": 360,
+              "radius": 0.4
+            },
+            "id": "mistb7"
+          }
+        ]
+      },
+      "update": {
+        "blocks": [
+          {
+            "id": "mistb8",
+            "type": "update.gravity",
+            "inputs": {
+              "strength": 0.05
+            }
+          },
+          {
+            "id": "mistb11",
+            "type": "update.speedOverLife",
+            "inputs": {
+              "speed": {
+                "curve": [
+                  [
+                    0,
+                    1
+                  ],
+                  [
+                    1,
+                    0.2
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb9",
+            "type": "update.sizeOverLife",
+            "inputs": {
+              "size": {
+                "curve": [
+                  [
+                    0,
+                    0.6
+                  ],
+                  [
+                    1,
+                    2.0
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "mistb10",
+            "type": "update.colorOverLife",
+            "inputs": {
+              "color": {
+                "gradient": {
+                  "colors": [
+                    [
+                      0,
+                      "#ffffff"
+                    ],
+                    [
+                      1,
+                      "#ffffff"
+                    ]
+                  ],
+                  "alphas": [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0.15,
+                      0.45
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "quad",
+        "settings": {
+          "material": "",
+          "texture": "",
+          "blending": "alpha",
+          "renderOrder": 0,
+          "mesh": "builtin:cube",
+          "speedScale": 0.0,
+          "lengthScale": 1.0,
+          "trailLength": 20
+        },
+        "blocks": []
+      }
+    }
+  ],
+  "nodes": [
+    {
+      "id": "crownn1",
+      "type": "particle.random",
+      "position": [
+        -420,
+        300
+      ],
+      "settings": {
+        "seed": 1
+      }
+    },
+    {
+      "id": "crownn2",
+      "type": "lerp",
+      "position": [
+        -300,
+        300
+      ],
+      "inputs": {
+        "a": 0.05,
+        "b": 0.11
+      }
+    },
+    {
+      "id": "crownn3",
+      "type": "property",
+      "position": [
+        -300,
+        420
+      ],
+      "settings": {
+        "name": "burstSize"
+      }
+    },
+    {
+      "id": "crownn4",
+      "type": "multiply",
+      "position": [
+        -160,
+        340
+      ]
+    },
+    {
+      "id": "columnn1",
+      "type": "particle.random",
+      "position": [
+        -100,
+        300
+      ],
+      "settings": {
+        "seed": 2
+      }
+    },
+    {
+      "id": "columnn2",
+      "type": "lerp",
+      "position": [
+        20,
+        300
+      ],
+      "inputs": {
+        "a": 0.06,
+        "b": 0.12
+      }
+    },
+    {
+      "id": "columnn3",
+      "type": "property",
+      "position": [
+        20,
+        420
+      ],
+      "settings": {
+        "name": "burstSize"
+      }
+    },
+    {
+      "id": "columnn4",
+      "type": "multiply",
+      "position": [
+        160,
+        340
+      ]
+    },
+    {
+      "id": "mistn1",
+      "type": "particle.random",
+      "position": [
+        220,
+        300
+      ],
+      "settings": {
+        "seed": 3
+      }
+    },
+    {
+      "id": "mistn2",
+      "type": "lerp",
+      "position": [
+        340,
+        300
+      ],
+      "inputs": {
+        "a": 0.35,
+        "b": 0.7
+      }
+    },
+    {
+      "id": "mistn3",
+      "type": "property",
+      "position": [
+        340,
+        420
+      ],
+      "settings": {
+        "name": "burstSize"
+      }
+    },
+    {
+      "id": "mistn4",
+      "type": "multiply",
+      "position": [
+        480,
+        340
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "from": "crownn1.out",
+      "to": "crownn2.t"
+    },
+    {
+      "from": "crownn2.out",
+      "to": "crownn4.a"
+    },
+    {
+      "from": "crownn3.out",
+      "to": "crownn4.b"
+    },
+    {
+      "from": "crownn4.out",
+      "to": "crown.crownb4.size"
+    },
+    {
+      "from": "columnn1.out",
+      "to": "columnn2.t"
+    },
+    {
+      "from": "columnn2.out",
+      "to": "columnn4.a"
+    },
+    {
+      "from": "columnn3.out",
+      "to": "columnn4.b"
+    },
+    {
+      "from": "columnn4.out",
+      "to": "column.columnb4.size"
+    },
+    {
+      "from": "mistn1.out",
+      "to": "mistn2.t"
+    },
+    {
+      "from": "mistn2.out",
+      "to": "mistn4.a"
+    },
+    {
+      "from": "mistn3.out",
+      "to": "mistn4.b"
+    },
+    {
+      "from": "mistn4.out",
+      "to": "mist.mistb4.size"
+    }
+  ],
+  "events": [],
+  "notes": [
+    {
+      "id": "note1",
+      "position": [
+        0,
+        -220
+      ],
+      "size": [
+        460,
+        120
+      ],
+      "text": "Water splash (ADR 0657 \u00a73): played where something falls into a WaterSurface without a splashEffect. Space is world; the burst's matrix scales spread and speed, its emission scale the count, and the burstSize property the start size."
+    }
+  ],
+  "groups": []
+}

@@ -420,6 +420,11 @@ export interface UILaidOutElement<C = UIDrawnComponent, K = UIDrawnComponent> {
    * a progress bar's fill, a select's arrow), in its box's frame; null for other elements and when there's nothing.
    */
   readonly parts: readonly UIPart[] | null;
+  /**
+   * ADR 0666: the element whose layer it draws in: itself when its `will-change` isn't `auto`, else the nearest such
+   * ancestor's; null or absent: its canvas's base texture.
+   */
+  readonly layer?: C | null;
 }
 
 /**

@@ -96,6 +96,7 @@
         {
           "type": "engine.WaterSurface",
           "data": {
+            "depthMap": "asset:scenes/island-bay.water/sea.waterdepth",
             "size": 360.0,
             "resolution": 200,
             "waveScale": 1.0

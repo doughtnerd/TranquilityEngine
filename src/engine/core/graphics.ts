@@ -77,6 +77,34 @@ export const LIGHTS_2D_QUALITY: Record<Lights2DQuality, Lights2DLimits> = {
   high: { textureScale: 0.5, shadowedLights: 16, softShadows: true, normalMaps: true, layerBatches: 8, accurateLights: 8 },
 };
 
+/**
+ * Water interaction quality (ADR 0663 §4): how large and fine the wake field around the camera is, how many moving
+ * bodies press into it, whether contact foam reads the scene depth, how many wall impact points are checked, and how
+ * many wakes beyond the field are drawn as trails (ADR 0459).
+ */
+export type WaterQuality = "low" | "medium" | "high";
+export const WATER_QUALITIES: readonly WaterQuality[] = ["low", "medium", "high"];
+/** What each water quality allows (ADR 0663's table). */
+export interface WaterQualityLimits {
+  /** The wake field's cells per side. */
+  fieldResolution: number;
+  /** The wake field's side, in metres. */
+  fieldSize: number;
+  /** Disturbance footprints stamped into the field a frame (the nearest to the camera's focus). */
+  disturbers: number;
+  /** Foam where the scene depth meets the water (things not in the shore map). */
+  contactFoam: boolean;
+  /** Wall impact points checked for spray a frame (round-robin). */
+  wallImpactPoints: number;
+  /** Most wakes drawn as trails beyond the field (ADR 0459's far LOD; 0: none), the nearest to the camera's focus. */
+  farWakes: number;
+}
+export const WATER_QUALITY: Record<WaterQuality, WaterQualityLimits> = {
+  low: { fieldResolution: 128, fieldSize: 64, disturbers: 8, contactFoam: false, wallImpactPoints: 16, farWakes: 8 },
+  medium: { fieldResolution: 192, fieldSize: 80, disturbers: 16, contactFoam: true, wallImpactPoints: 32, farWakes: 12 },
+  high: { fieldResolution: 256, fieldSize: 96, disturbers: 32, contactFoam: true, wallImpactPoints: 64, farWakes: 16 },
+};
+
 /** One quality tier. */
 export interface QualityTier {
   /** Shown in menus and used to pick the tier (`Graphics.quality = "High"`). Unique. */
@@ -117,6 +145,8 @@ export interface QualityTier {
   particles: ParticleQuality;
   /** 2D lighting quality (ADR 0399): light texture scale, shadowed lights, soft shadows, normal maps, layer batches (`LIGHTS_2D_QUALITY`). */
   lights2D: Lights2DQuality;
+  /** Water interaction quality (ADR 0663 §4): the wake field's size, disturbers, contact foam and wall impact points (`WATER_QUALITY`). */
+  water: WaterQuality;
   /**
    * Multiplies every `LODGroup`'s screen-relative height before its level is chosen (ADR 0542 §5; 0.1–5): above 1 keeps
    * detail longer, below 1 drops it sooner.
@@ -178,10 +208,10 @@ export const defaultGraphics = (): GraphicsSettings => ({
   autoDetect: false,
   targetFrameRate: 60,
   tiers: [
-    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1 },
-    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1 },
-    { name: "High", renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1 },
-    { name: "Ultra", renderScale: 1.25, antialias: "msaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 120, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1 },
+    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1 },
+    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1 },
+    { name: "High", renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1 },
+    { name: "Ultra", renderScale: 1.25, antialias: "msaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 120, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1 },
   ],
 });
 
@@ -202,7 +232,7 @@ export function pipelineTierKey(t: Readonly<QualityTier>): string {
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const TIER_KEYS = ["name", "renderScale", "antialias", "shadows", "shadowCascades", "cascadedLights", "shadowDistance", "anisotropy", "shaderLevel", "postProcessing", "bloom", "ambientOcclusion", "depthOfField", "reflectionProbes", "particles", "lights2D", ...VISIBILITY_KEYS];
+const TIER_KEYS = ["name", "renderScale", "antialias", "shadows", "shadowCascades", "cascadedLights", "shadowDistance", "anisotropy", "shaderLevel", "postProcessing", "bloom", "ambientOcclusion", "depthOfField", "reflectionProbes", "particles", "lights2D", "water", ...VISIBILITY_KEYS];
 
 /**
  * Read a `graphics` section leniently: bad values are reported and replaced by the default
@@ -265,7 +295,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       whole("lodFirstLevel", 7);
       whole("occluderBudget", 200000);
       whole("occlusionViews", 8);
-      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "occlusionBuffer">(key: K, options: readonly QualityTier[K][]) => {
+      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "water" | "occlusionBuffer">(key: K, options: readonly QualityTier[K][]) => {
         const v = t[key];
         if (v === undefined) return;
         if (options.includes(v as QualityTier[K])) tier[key] = v as QualityTier[K];
@@ -281,6 +311,10 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       // A tier written before 2D lighting existed follows its shader level (the same low/medium/high scale) rather than High's value.
       if (t.lights2D === undefined) tier.lights2D = tier.shaderLevel;
       else choice("lights2D", LIGHTS_2D_QUALITIES);
+      // A tier written before water quality existed (ADR 0663) follows its shader level too: the default tiers map
+      // low, medium and high (and Ultra, at shader level high) the same way.
+      if (t.water === undefined) tier.water = tier.shaderLevel;
+      else choice("water", WATER_QUALITIES);
       for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade"] as const) {
         if (t[key] === undefined) continue;
         if (typeof t[key] === "boolean") tier[key] = t[key] as boolean;

@@ -441,7 +441,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0456](decisions/0456-the-audio-runtime-has-one-decibel-law-and-one-meter-reader.md) | The audio runtime has one decibel law (−60 dB is silence) and one meter reader | Accepted |
 | [0457](decisions/0457-the-codec-owns-how-field-types-travel-and-one-catalogue-owns-the-net-messages.md) | The codec owns how field types travel, and one catalogue owns the net messages a handshake lists | Accepted |
 | [0458](decisions/0458-one-mapping-shape-module-names-each-composites-parts-and-their-control-paths.md) | One mapping-shape module names each composite's parts and their control paths | Accepted |
-| [0459](decisions/0459-water-surfaces-draw-wakes-in-their-shader-from-waterwake-components.md) | Water surfaces draw wakes in their own shader from WaterWake components on moving nodes; two modes (per-pixel trail, CPU height field) built for comparison | Proposed |
+| [0459](decisions/0459-water-surfaces-draw-wakes-in-their-shader-from-waterwake-components.md) | Water surfaces draw wakes in their own shader from WaterWake components on moving nodes; the CPU height field near the camera, per-pixel trails beyond it as the far LOD (amended with 0663) | Accepted |
 | [0460](decisions/0460-one-classifier-names-what-an-animation-clip-reference-is.md) | One classifier names what an animation clip reference is | Accepted |
 | [0461](decisions/0461-one-colour-codec-hex-text-and-the-srgb-transfer-function.md) | One colour codec: hex text and the sRGB transfer function | Accepted |
 | [0462](decisions/0462-one-rule-picks-the-audio-listener.md) | One rule picks the audio listener | Accepted |
@@ -624,6 +624,10 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0660](decisions/0660-a-script-play-claims-its-world-key-and-an-unload-releases-a-starting-service.md) | A script's play claims its World's key, and an unload releases a service still starting | Accepted |
 | [0661](decisions/0661-connections-report-buffered-bytes-and-earlier-open-gaps-close.md) | Connections report what they have buffered, and six open gaps from recent waves close | Accepted |
 | [0662](decisions/0662-canvas-sort-orders-and-decal-batches-are-whole-and-the-lobby-watches-its-arena-load.md) | Canvas sort orders and decal batches are whole, and the lobby watches its arena load | Accepted |
+| [0663](decisions/0663-water-reacts-to-what-is-in-it-colliders-press-the-wake-field-a-baked-depth-map-makes-surf-and-impacts-throw-spray.md) | Water reacts to what is in it: moving colliders press into the wake field, a baked depth map shoals waves into surf and shore foam, splashes and wall/hull impact spray are particles, cost follows a `water` graphics tier | Accepted |
+| [0664](decisions/0664-water-surfaces-draw-through-a-water-target-shader-graph-with-a-default-ocean-graph.md) | Water surfaces draw through a `water` shader-graph target (fixed wave vertex stage, water nodes wrapping the KSL functions), with a shipped Ocean graph as the default and `WaterSurface.material` | Proposed |
+| [0665](decisions/0665-the-wake-field-runs-on-the-gpu-and-bodies-press-it-through-zero-sum-footprint-stamps.md) | The wake field runs on the GPU (ping-pong float targets, KSL kernels, one submit a frame); bodies press it through zero-sum stamps, hulls through a footprint image (`WaterWake.footprint`, draft, feather; baked from the meshes as a starting PNG) | Proposed |
+| [0666](decisions/0666-ui-elements-with-will-change-draw-in-their-own-layer.md) | UI elements with CSS `will-change` draw in their own layer (a texture, composited as a quad): moving one costs no redraw, a change inside one redraws only it; diagnostics point at candidates | Accepted |
 
 ## Working with decisions
 

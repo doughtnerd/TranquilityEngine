@@ -9,6 +9,7 @@ import type { World } from "../core/World";
 import type { WarmContent } from "../scene/warmUp";
 import type { GameObject } from "../core/GameObject";
 import type { ReflectionProbe, SpriteRenderer } from "./components";
+import { castDownRays, type DownRayGrid, type DownRayHits, type WorldTriangles } from "./downRays";
 import {
   ViewportHandle,
   type EditorColors,
@@ -144,6 +145,21 @@ export class FakeViewportAdapter implements ViewportAdapter {
 
   bakeReflectionProbe(_probe: ReflectionProbe): Promise<ArrayBuffer> {
     return this.bakeResult instanceof Error ? Promise.reject(this.bakeResult) : Promise.resolve(this.bakeResult);
+  }
+
+  /** What each Component "draws" for `castRaysDown`, as world-space triangles (the shoreline bake, ADR 0663 §2). */
+  readonly triangles = new Map<Component, WorldTriangles>();
+  /** The Components each `castRaysDown` call was asked about, in order. */
+  readonly rayCasts: ReadonlySet<Component>[] = [];
+
+  castRaysDown(grid: DownRayGrid, components: ReadonlySet<Component>): DownRayHits {
+    this.rayCasts.push(components);
+    const meshes: WorldTriangles[] = [];
+    for (const c of components) {
+      const t = this.triangles.get(c);
+      if (t) meshes.push(t);
+    }
+    return castDownRays(grid, meshes);
   }
 }
 

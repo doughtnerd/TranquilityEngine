@@ -225,7 +225,7 @@ describe("scene format 3: quaternion rotations (ADR 0163)", () => {
 
   it("converts every version 2 Transform rotation to the quaternion it meant", () => {
     const out = migrateSceneFile(structuredClone(v2)); // through format 4 (mirrored): undo the mirror to compare
-    expect(out.format).toBe("myco.scene@5");
+    expect(out.format).toBe("myco.scene@6");
     const unmirror = (q: number[]) => [-q[0] + 0, -q[1] + 0, q[2], q[3]];
     for (const n of out.nodes) for (const c of n.components ?? []) if (Array.isArray(c.data?.rotation)) c.data!.rotation = unmirror(c.data!.rotation as number[]);
     for (const o of out.nodes[3].overrides!) {
