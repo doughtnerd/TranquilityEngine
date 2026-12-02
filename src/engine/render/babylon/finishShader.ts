@@ -5,8 +5,12 @@
  * with the AgX, ACES Filmic and Khronos PBR Neutral curves three.js uses (the look scenes were made
  * with before ADR 0081). The maths is written once in KSL (ADR 0250) and compiled to WGSL for WebGPU and
  * GLSL for the WebGL2 fallback; only the entry point is written per language.
+ *
+ * In the scene view's overdraw view (ADR 0674, `tone.w` 1) it shows the overdraw count through the ramp
+ * instead (`render/overdraw.ts`), replacing grading and tone mapping.
  */
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
+import { OVERDRAW_FINISH } from "../overdraw";
 import { shaderSource } from "../shaderSource/shaderSource";
 
 /** The post-process name `FrameGraphCustomPostProcessTask` looks up ("<name>PixelShader"). */
@@ -27,7 +31,7 @@ TEXTURE2D(textureSampler);
 // Five vec4s keep the parameters few and aligned.
 // grade: brightness, contrast, saturation, hue (radians)
 UNIFORM(KV4, grade);
-// tone: exposure, tone mapping (TONE_MAPPING_CODE, -1 linear out), vignette on (0/1), -
+// tone: exposure, tone mapping (TONE_MAPPING_CODE, -1 linear out), vignette on (0/1), overdraw view (0/1, ADR 0674)
 UNIFORM(KV4, tone);
 // vignetteShape: darkness, offset, -, -
 UNIFORM(KV4, vignetteShape);
@@ -133,10 +137,15 @@ FN(KV3, displayColor, KV3 c0) {
 const WGSL = /* wgsl */ `
 varying vUV: vec2f;
 ${FINISH.text("wgsl")}
+${OVERDRAW_FINISH.text("wgsl")}
 #define CUSTOM_FRAGMENT_DEFINITIONS
 @fragment
 fn main(input: FragmentInputs) -> FragmentOutputs {
   let source = textureSample(textureSampler, textureSamplerSampler, input.vUV);
+  if (uniforms.tone.w > 0.5) {
+    fragmentOutputs.color = mycoOverdrawView(source, uniforms.backdrop);
+    return fragmentOutputs;
+  }
   let c = gradeColor(source.rgb, input.vUV);
   // -1: an HDR render texture (ADR 0109) keeps linear, unclamped colour.
   if (uniforms.tone.y < -0.5) {
@@ -156,9 +165,14 @@ fn main(input: FragmentInputs) -> FragmentOutputs {
 const GLSL = /* glsl */ `
 varying vec2 vUV;
 ${FINISH.text("glsl")}
+${OVERDRAW_FINISH.text("glsl")}
 #define CUSTOM_FRAGMENT_DEFINITIONS
 void main(void) {
   vec4 source = texture2D(textureSampler, vUV);
+  if (tone.w > 0.5) {
+    gl_FragColor = mycoOverdrawView(source, backdrop);
+    return;
+  }
   vec3 c = gradeColor(source.rgb, vUV);
   // -1: an HDR render texture (ADR 0109) keeps linear, unclamped colour.
   if (tone.y < -0.5) {

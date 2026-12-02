@@ -5,7 +5,7 @@ import { computed, effect, signal } from "@preact/signals";
 import { Camera, type Engine, type GameObject } from "../engine";
 import { addEditorOverlay, removeEditorOverlay, viewport } from "../engine/editor";
 import { boxLines } from "./visibilityDebugLogic";
-import { cameraPreviewEnabled, cleanDebugMode, cleanSnap, freezeCulling, installSceneToolKeys, lighting2DShown, occlusionValidator, sceneOcclusion, snapSettings, visibilityDebug } from "./sceneTools";
+import { cameraPreviewEnabled, cleanDebugMode, cleanSnap, freezeCulling, installSceneToolKeys, lighting2DShown, occlusionValidator, sceneDebugView, sceneOcclusion, snapSettings, visibilityDebug } from "./sceneTools";
 import { theme, visibilityColors } from "./theme";
 import { docVersion, playState, selectedWorldNode } from "./state";
 
@@ -35,6 +35,8 @@ export function installSceneView(engine: Engine): () => void {
   });
   const stopPreview = effect(() => viewport(world).setCameraPreview(previewCamera.value?.getBehavior(Camera) ?? null, previewFrame.value));
   const stopLighting = effect(() => viewport(world).setLighting2D(lighting2DShown.value));
+  // The View menu's draw mode (ADR 0674): shaded or the transparent overdraw view, per scene tab.
+  const stopDebugView = effect(() => viewport(world).setDebugView(sceneDebugView.value));
   // The View menu's visibility tools (ADR 0543 §6), tinted from the theme's --lod0..7 and --danger tokens.
   const stopVisibility = effect(() => {
     const colors = visibilityColors(theme.value);
@@ -60,6 +62,7 @@ export function installSceneView(engine: Engine): () => void {
     stopGrid();
     stopPreview();
     stopLighting();
+    stopDebugView();
     stopVisibility();
     stopCulledBoxes();
     removeEditorOverlay(world, CULLED_OVERLAY);

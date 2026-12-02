@@ -9,6 +9,7 @@ import type { HistoryLocation } from "./historyPersistence";
 import { OrbitCamera } from "./OrbitCamera";
 import { sceneOpenMigrations } from "./contributions";
 import { createSceneTabs, tabsToClose, type SceneTabs } from "./sceneTabs";
+import { sceneDebugView } from "./sceneTools";
 import { openScene, openScenes, sceneCamera, selectedKeys, status, type OpenScene } from "./state";
 import { select } from "./inspectorTarget";
 import { HierarchyView } from "./hierarchyView";
@@ -112,6 +113,23 @@ describe("scene tabs (ADR 0026, 0027)", () => {
     await sceneTabs.open("prefabs/ground.prefab.json"); // its node sits at y = -13
     expect(orbit.focusPoint.y).toBeCloseTo(-13);
     expect(orbit.focusPoint.x).toBeCloseTo(0);
+  });
+
+  it("keeps each tab's draw mode (ADR 0674): a new tab opens shaded, a tab switched back to shows what it showed", async () => {
+    await sceneTabs.open(DEMO_SCENE);
+    const main = openScene.value!;
+    expect(sceneDebugView.value).toBe("none");
+    sceneDebugView.value = "overdraw";
+    await sceneTabs.open(PREFAB);
+    const prefab = openScene.value!;
+    expect(sceneDebugView.value).toBe("none"); // not carried into the new tab
+    sceneTabs.activate(main);
+    expect(sceneDebugView.value).toBe("overdraw");
+    sceneTabs.activate(prefab);
+    expect(sceneDebugView.value).toBe("none");
+    // Not saved in the scene: the document holds no trace of it.
+    expect(JSON.stringify(main.doc.toJSON())).not.toContain("overdraw");
+    expect(main.stack.canUndo).toBe(false); // nor an edit
   });
 
   it("keeps each tab's Hierarchy rows open or closed on their own", async () => {

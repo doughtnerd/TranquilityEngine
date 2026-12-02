@@ -110,6 +110,8 @@ export interface CameraView {
    * same set), or absent for every mesh in the scene.
    */
   objects?: readonly AbstractMesh[];
+  /** Editor (ADR 0674): the finish pass shows the transparent overdraw count instead of grading and tone mapping. */
+  overdraw?: boolean;
 }
 
 /**
@@ -1025,7 +1027,7 @@ export class BabylonFrame {
       const g = e?.colorGrading;
       f.grade = [g?.brightness ?? 0, Math.min(0.99, g?.contrast ?? 0), g?.saturation ?? 0, ((g?.hue ?? 0) * Math.PI) / 180];
       // An HDR render texture (ADR 0109) keeps linear colour: no tone mapping, clamp or sRGB encode.
-      f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, 0];
+      f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, v.overdraw ? 1 : 0];
       f.vignetteShape = [e?.vignette?.darkness ?? 0, e?.vignette?.offset ?? 0, 0, 0];
       t.lutPath = e?.lut?.path ?? null;
       f.lut = [e?.lut?.intensity ?? 0, 2, 0, 0];

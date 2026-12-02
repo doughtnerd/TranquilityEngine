@@ -28,6 +28,7 @@ import { STATE_WIDTH, WebGl2Run, supportsTextureKernels } from "../particles/gpu
 import { WebGl2Sorter, WebGpuSorter, depthRow, sortLayout, sortPairsJs } from "../particles/gpu/sort";
 import { outputSorts } from "../../scene/particleGraph";
 import { heightFogShader, useHeightFog } from "./heightFog";
+import { overdrawShader, useOverdraw } from "./overdrawView";
 import type { KernelTextures } from "./kernelMaterial";
 import type { GpuBuffer, GpuDevice } from "../gpuKernels/webgpu";
 import { WebGpuRun } from "../particles/gpu/webgpuRun";
@@ -814,9 +815,10 @@ export class KernelDraw implements Draw {
     const fade = out.settings.cameraFade;
     this.limits = [fade?.[0] ?? 0, fade?.[1] ?? 0, out.settings.maxScreenSize ?? 0];
     const fog = heightFogShader();
-    const shaderOpts = { soft: !!this.soft, sorted: this.sorted, fog: fog.source.text(webgpu ? "wgsl" : "glsl") };
+    const overdraw = overdrawShader("transparent"); // ADR 0674: every kernel draw counts in the overdraw view
+    const shaderOpts = { soft: !!this.soft, sorted: this.sorted, fog: fog.source.text(webgpu ? "wgsl" : "glsl"), overdraw: overdraw.source.text(webgpu ? "wgsl" : "glsl") };
     const shaders = webgpu ? wgslDraw(kernel, output, shaderOpts) : glslDraw(kernel, output, shaderOpts);
-    const uniforms = ["viewProjection", "view", "kcam", "kdraw", "kdraw2", "kdraw3", "kdraw4", ...(this.trail ? ["ktrail"] : []), ...fog.uniforms, ...(this.soft ? ["ksoft"] : []), ...(webgpu ? [] : ["ku", "kw", ...(this.sorted ? ["kidxW"] : [])])];
+    const uniforms = ["viewProjection", "view", "kcam", "kdraw", "kdraw2", "kdraw3", "kdraw4", ...(this.trail ? ["ktrail"] : []), ...fog.uniforms, ...overdraw.uniforms, ...(this.soft ? ["ksoft"] : []), ...(webgpu ? [] : ["ku", "kw", ...(this.sorted ? ["kidxW"] : [])])];
     this.material = new ShaderMaterial(
       `${name} material`,
       scene,
@@ -826,7 +828,7 @@ export class KernelDraw implements Draw {
         uniforms,
         samplers: webgpu ? ["ktex", ...(this.soft ? ["kdepthTex"] : [])] : ["ktex", "ks0", "ks1", "ks2", "ks3", "kl", ...(this.sorted ? ["kidx"] : []), ...(this.trail ? ["khist"] : []), ...(this.soft ? ["kdepthTex"] : [])],
         ...(webgpu ? { storageBuffers: ["ks", "ku", "kl", ...(this.sorted ? ["kidx"] : []), ...(this.trail ? ["khist"] : [])], shaderLanguage: ShaderLanguage.WGSL } : {}),
-        defines: [],
+        defines: [...overdraw.defines],
         needAlphaBlending: true,
       },
     );
@@ -838,6 +840,7 @@ export class KernelDraw implements Draw {
     m.setVector4("kdraw", new Vector4(DRAW_MODE[out.type] ?? 0, out.settings.speedScale, out.settings.lengthScale, out.tiles[0]));
     m.setVector4("kdraw2", new Vector4(out.blendTiles ? 1 : 0, this.soft?.softness ?? 0, out.settings.blending === "premultiplied" ? 1 : 0, out.settings.blending === "additive" ? 1 : 0));
     useHeightFog(m, scene);
+    useOverdraw(m, scene, "transparent");
     m.setVector4("kdraw3", new Vector4(out.tiles[1], 0, 0, 0));
     m.setVector4("kdraw4", new Vector4(this.limits[0], this.limits[1], this.limits[2], 1));
     m.onBindObservable.add(() => {

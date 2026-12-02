@@ -23,7 +23,7 @@ import type { DownRayGrid, DownRayHits } from "./downRays";
 import type { ParticlePreviewSettings } from "./RenderSurface";
 import type { World } from "../core/World";
 import { visibilityService, type OcclusionDebug } from "./visibility/service";
-import { sameInset, SCENE_VISIBILITY_OFF, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
+import { sameInset, SCENE_VISIBILITY_OFF, type DebugView, type ParticlePreview, type PreviewInset, type RenderPolicyPort, type SceneVisibilityTools } from "./renderPolicy";
 
 /** @internal Editor gizmo settings (ADR 0022). */
 export interface GizmoOptions {
@@ -143,6 +143,11 @@ export interface EditorViewport {
    * debug view and its tints. Unset fields keep their value; all are off until set.
    */
   setSceneVisibility(tools: Partial<SceneVisibilityTools>): void;
+  /**
+   * The scene view's draw mode (ADR 0674): shaded ("none", the default) or the transparent overdraw view. Game views
+   * ignore it.
+   */
+  setDebugView(view: DebugView): void;
 
   // --- Queries (canvas CSS pixels, origin top-left) ------------------------------------------
   /** The grid as drawn, or null. */
@@ -396,6 +401,10 @@ export class ViewportHandle implements EditorViewport {
     };
     this.sceneVisibility = next;
     this.policy.setPolicy({ sceneVisibility: next });
+  }
+
+  setDebugView(view: DebugView): void {
+    this.policy.setPolicy({ debugView: view === "overdraw" ? "overdraw" : "none" });
   }
 
   // --- Queries -----------------------------------------------------------------------------------

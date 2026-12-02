@@ -8,7 +8,7 @@
 import { batch, type ReadonlySignal } from "@preact/signals";
 import { Assets, Camera, GameObject, type Engine } from "../engine";
 import type { World } from "../engine/core/World";
-import { treeBounds } from "../engine/editor";
+import { treeBounds, type DebugView } from "../engine/editor";
 import { isPrefabPath } from "../engine/scene/scenePath";
 import { CommandStack, SceneDocument, WorldSync, type SceneFile } from "./document";
 import { liveKeys } from "./nodeKey";
@@ -21,6 +21,7 @@ import { sceneOpenMigrations } from "./contributions";
 import { docVersion, openScene, openScenes, sceneCamera, selectedKeys, setViewMode, status, viewMode, type OpenScene } from "./state";
 import { select } from "./inspectorTarget";
 import { editorTextFiles } from "./textFiles";
+import { sceneDebugView } from "./sceneTools";
 import type { ConfirmOptions } from "./confirm";
 
 // --- which tabs a "close" command closes (pure) ------------------------------------------------
@@ -88,10 +89,11 @@ export interface SceneTabs {
   settled(): Promise<void>;
 }
 
-/** What a tab remembers while another is active: its selection and the scene view's camera. */
+/** What a tab remembers while another is active: its selection, the scene view's camera and draw mode (ADR 0674). */
 interface TabView {
   selection: readonly string[];
   camera: { mode: ViewMode; focus: number[]; distance: number; yaw: number; pitch: number } | null;
+  debugView: DebugView;
 }
 const tabViews = new WeakMap<OpenScene, TabView>();
 /** Each open tab's edit history on disk (ADR 0027, 0316), kept saving while the tab is open. */
@@ -148,6 +150,7 @@ function build(world: World, path: string, { doc, stack }: ReadScene): OpenScene
 function enter(tabs: readonly OpenScene[], scene: OpenScene, world: World): void {
   show(tabs, scene);
   select([]);
+  sceneDebugView.value = "none"; // a new tab opens shaded (ADR 0674)
   docVersion.value++;
   if (isPrefabPath(scene.path)) framePrefab(scene);
   else frameSceneCamera(world);
@@ -159,6 +162,7 @@ function putAside(scene: OpenScene): void {
   tabViews.set(scene, {
     selection: selectedKeys.peek(),
     camera: orbit ? { mode: viewMode.peek(), focus: orbit.focusPoint.toArray(), distance: orbit.distance, yaw: orbit.yaw, pitch: orbit.pitch } : null,
+    debugView: sceneDebugView.peek(),
   });
   scene.sync.dispose();
 }
@@ -173,6 +177,7 @@ function bringBack(tabs: readonly OpenScene[], scene: OpenScene): void {
   show(tabs, scene);
   const view = tabViews.get(scene);
   select(liveKeys(scene.doc, view?.selection ?? []));
+  sceneDebugView.value = view?.debugView ?? "none";
   const orbit = sceneCamera.peek();
   if (view?.camera && orbit) {
     setViewMode(view.camera.mode);

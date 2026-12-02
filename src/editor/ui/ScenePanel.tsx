@@ -6,7 +6,7 @@ import { cleanSnap, snapSettings } from "../sceneTools";
 import { openScene, pickTool, sceneCamera, setViewMode, snapping, tool, viewMode, type Tool } from "../state";
 import { ViewportDropHighlight } from "./AssetDragOverlay";
 import { MoveIcon, RotateIcon, ScaleIcon, SelectIcon } from "./toolIcons";
-import { CameraPreviewFrame, OcclusionDebugInset, SceneToolButtons } from "./SceneTools";
+import { CameraPreviewFrame, OcclusionDebugInset, OverdrawLegend, SceneToolButtons } from "./SceneTools";
 import { PanelExtensions } from "./panelExtensions";
 import { SceneTabs } from "./SceneTabs";
 import { viewportElements } from "../viewportElements";
@@ -56,6 +56,7 @@ export function ScenePanel() {
           <ViewportHint />
           <CameraPreviewFrame />
           <OcclusionDebugInset />
+          <OverdrawLegend />
           <PanelExtensions panel="scene" />
           <ViewportDropHighlight />
         </div>

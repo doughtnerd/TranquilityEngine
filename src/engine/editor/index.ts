@@ -47,12 +47,16 @@ export { componentCatalog, isDataComponent, isEditableComponent, type ComponentT
 
 export {
   addEditorOverlay,
+  OVERDRAW_RAMP,
+  overdrawCss,
   removeEditorOverlay,
   renderDiagnostics,
   resumeEditorWorld,
   setEditorOverlayFilter,
   viewport,
   viewportCanvas,
+  type DebugView,
+  type OverdrawStop,
   type EditorColors,
   type EditorGrid,
   type EditorOverlay,

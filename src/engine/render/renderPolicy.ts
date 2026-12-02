@@ -37,7 +37,16 @@ export interface RenderPolicy {
   lodPreview: { node: GameObject; level: number } | null;
   /** The scene view's visibility tools (ADR 0542 §7, 0543 §6). Game views never see them. */
   sceneVisibility: SceneVisibilityTools;
+  /**
+   * The scene view's draw mode (ADR 0674, its View menu): shaded ("none"), or the transparent overdraw view, where
+   * opaque geometry shows dark grey and each pixel's colour says how many transparent layers cover it. Game views
+   * ignore it.
+   */
+  debugView: DebugView;
 }
+
+/** @internal The scene view's draw modes (ADR 0674). */
+export type DebugView = "none" | "overdraw";
 
 /**
  * @internal The scene view's visibility tools (ADR 0542 §7, 0543 §6), from the editor's View menu. All off by default,
@@ -117,7 +126,7 @@ export function sameInset(a: PreviewInset | null, b: PreviewInset | null): boole
 }
 
 /** @internal A game's policy: everything off. */
-export const GAME_POLICY: Readonly<RenderPolicy> = Object.freeze({ sceneView: false, drawPolicy: "batched", cameraPreview: null, particlePreview: null, lighting2D: true, lodPreview: null, sceneVisibility: SCENE_VISIBILITY_OFF });
+export const GAME_POLICY: Readonly<RenderPolicy> = Object.freeze({ sceneView: false, drawPolicy: "batched", cameraPreview: null, particlePreview: null, lighting2D: true, lodPreview: null, sceneVisibility: SCENE_VISIBILITY_OFF, debugView: "none" });
 
 /**
  * @internal What a render surface gives its editor viewport handle (ADR 0129): live from the start,
