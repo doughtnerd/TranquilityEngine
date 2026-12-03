@@ -169,8 +169,8 @@ describe("strings on the wire (ADR 0068)", () => {
     expect(() => World._runIn(client, () => Chat.send({ team: 1, text: 5 as never, from: "" }))).toThrow(/field "text" must be a string/);
   });
 
-  it("str isn't allowed in data components or inputs", () => {
-    expect(() => defineComponent("test.strings.Bad", { name: str } as never)).toThrow(/strings are for RPCs only/);
+  it("the RPC str isn't a data component or input field (ADR 0680: data components use str16…str512)", () => {
+    expect(() => defineComponent("test.strings.Bad", { name: str } as never)).toThrow(/is str, the RPC string; data components use fixed-size strings/);
     expect(() => defineInput("test.strings.BadInput", { name: str } as never)).toThrow(/inputs hold numbers/);
   });
 
