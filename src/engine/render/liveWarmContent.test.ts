@@ -29,6 +29,17 @@ describe("liveWarmContent", () => {
     expect(meshes.find((m) => m.mesh === "builtin:sphere")?.blended).toBe(true);
   });
 
+  it("warms the blended variant of a renderer under a scripted node", async () => {
+    const engine = await Engine.create({ headless: true });
+    engines.push(engine);
+    const ship = GameObject.create("ship");
+    ship.addComponent(Fader);
+    const sails = GameObject.create("sails");
+    sails.setParent(ship);
+    sails.addComponent(MeshRenderer).mesh = "builtin:cone";
+    expect(liveWarmContent(engine.world).meshes.find((m) => m.mesh === "builtin:cone")?.blended).toBe(true);
+  });
+
   it("keeps the blended item when a plain and a scripted renderer draw the same thing", async () => {
     const engine = await Engine.create({ headless: true });
     engines.push(engine);

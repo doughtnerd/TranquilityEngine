@@ -1,6 +1,6 @@
 # 0675. Volumetric fog is a lit froxel grid fed by height fog, fog volumes and particles, on both WebGPU and WebGL2
 
-- **Status:** Accepted, amended by 0676 (media from fog shader graphs)
+- **Status:** Accepted, amended by 0676 (media from fog shader graphs) and 0677 (sampling choice)
 - **Date:** 2026-12-02
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

@@ -85,6 +85,25 @@ describe("the warm set (ADR 0080)", () => {
     expect(warmSet("scenes/main.scene.json").meshes.find((m) => m.mesh === "builtin:cube")!.blended).toBe(false);
   });
 
+  it("takes the blended variant for a renderer under a scripted node too: a ship's script fades its sails", () => {
+    Assets.addSource(
+      Assets.fromObject({
+        "prefabs/ship.prefab.json": {
+          format: "myco.scene@1",
+          nodes: [
+            { id: "ship", name: "Ship", components: [{ type: "game.Fade", data: {} }] },
+            { id: "visual", name: "Visual", parent: "ship", components: [] },
+            { id: "sails", name: "Sails", parent: "visual", components: [renderer({ mesh: "asset:models/sails.glb" })] },
+          ],
+        },
+      }),
+    );
+    _setScriptAssetRefs(["prefabs/ship.prefab.json"]);
+    const set = warmSet("scenes/main.scene.json");
+    expect(set.meshes.find((m) => m.mesh === "asset:models/sails.glb")!.blended).toBe(true);
+    expect(set.meshes.find((m) => m.mesh === "builtin:cube")!.blended).toBe(false); // nothing above it has a script
+  });
+
   it("keeps a renderer's slot materials, as a warm mesh of its own (ADR 0089)", () => {
     Assets.addSource(
       Assets.fromObject({

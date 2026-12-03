@@ -83,4 +83,49 @@ describe("height fog (ADR 0110)", () => {
     scene.dispose();
     engine.dispose();
   });
+
+  it("keeps fog volumes compiled in while the scene has fog, so a volume coming or going changes no shader", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { PBRMaterial } = await import("@babylonjs/core/Materials/PBR/pbrMaterial.js");
+    const { ShaderMaterial } = await import("@babylonjs/core/Materials/shaderMaterial.js");
+    const { Mesh } = await import("@babylonjs/core/Meshes/mesh.js");
+    const { setFogVolumes, setHeightFog, useHeightFog } = await import("../render/babylon/heightFog");
+    const engine = new NullEngine();
+    const scene = new Scene(engine);
+    const plugin = new PBRMaterial("m", scene).pluginManager!.getPlugin("MycoHeightFog") as unknown as { prepareDefines(d: { MYCO_FOG_VOLUMES: boolean }, s: unknown, mesh: unknown): void };
+    const mesh = new Mesh("a", scene);
+    const custom = new ShaderMaterial("c", scene, { vertex: "c", fragment: "c" }, { needAlphaBlending: true, defines: [] });
+    useHeightFog(custom, scene);
+    const volumesIn = () => {
+      const d = { MYCO_FOG_VOLUMES: false };
+      plugin.prepareDefines(d, scene, mesh);
+      return [d.MYCO_FOG_VOLUMES, custom.options.defines.includes("#define MYCO_FOG_VOLUMES")];
+    };
+    const volume = { rows: new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0]), color: [1, 1, 1] as [number, number, number], density: 0.1, falloff: 1 };
+    // No fog at all: a volume alone compiles them in, and its leaving out.
+    expect(volumesIn()).toEqual([false, false]);
+    setFogVolumes(scene, [volume]);
+    expect(volumesIn()).toEqual([true, true]);
+    setFogVolumes(scene, []);
+    expect(volumesIn()).toEqual([false, false]);
+    // With height fog they stay in, with or without volumes.
+    setHeightFog(scene, { on: true, density: 0.1, base: 0, falloff: 0.5, color: [1, 1, 1] });
+    expect(volumesIn()).toEqual([true, true]);
+    setFogVolumes(scene, [volume]);
+    expect(volumesIn()).toEqual([true, true]);
+    setFogVolumes(scene, []);
+    expect(volumesIn()).toEqual([true, true]);
+    // A custom shader lists them in one order, whichever came on first (the order is part of its shader's cache key).
+    const later = new ShaderMaterial("d", scene, { vertex: "c", fragment: "c" }, { needAlphaBlending: true, defines: [] });
+    setHeightFog(scene, { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] });
+    setFogVolumes(scene, [volume]);
+    useHeightFog(later, scene);
+    expect(later.options.defines).toEqual(["#define MYCO_FOG_VOLUMES"]);
+    setHeightFog(scene, { on: true, density: 0.1, base: 0, falloff: 0.5, color: [1, 1, 1] });
+    expect(later.options.defines).toEqual(["#define MYCO_HEIGHT_FOG", "#define MYCO_FOG_VOLUMES"]);
+    expect(custom.options.defines).toEqual(later.options.defines);
+    scene.dispose();
+    engine.dispose();
+  });
 });

@@ -214,9 +214,11 @@ describe("fog volumes on custom shaders (ADR 0672)", () => {
     setFogVolumes(scene, [v]);
     expect(m.options.defines).toEqual(["#define MYCO_FOG_VOLUMES"]);
     setHeightFog(scene, { on: true, density: 0.1, base: 0, falloff: 0.5, color: [1, 1, 1] });
-    expect([...m.options.defines].sort()).toEqual(["#define MYCO_FOG_VOLUMES", "#define MYCO_HEIGHT_FOG"]);
-    setFogVolumes(scene, []);
-    expect(m.options.defines).toEqual(["#define MYCO_HEIGHT_FOG"]);
+    expect(m.options.defines).toEqual(["#define MYCO_HEIGHT_FOG", "#define MYCO_FOG_VOLUMES"]);
+    setFogVolumes(scene, []); // still compiled in beside height fog, so a volume coming back changes no shader
+    expect(m.options.defines).toEqual(["#define MYCO_HEIGHT_FOG", "#define MYCO_FOG_VOLUMES"]);
+    setHeightFog(scene, { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] });
+    expect(m.options.defines).toEqual([]);
     scene.dispose();
     engine.dispose();
   });

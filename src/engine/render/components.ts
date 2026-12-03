@@ -285,6 +285,9 @@ export class Environment extends Component {
   @field(Number) rotation = 0;
 }
 
+/** How volumetric fog reads each depth slice (ADR 0677; `Fog.volumetricSampling`). */
+export type VolumetricSampling = "stable" | "jittered" | "jitteredSupersampled";
+
 /**
  * Distance fog for the World (ADR 0071): the first enabled one applies to every material that
  * takes fog. Every field can change each frame (a storm fading in) without recompiling materials.
@@ -334,6 +337,18 @@ export class Fog extends Component {
   /** Blend each frame with the last (steadier, but trails behind fast changes); off trades that for noise. */
   @field(Boolean, { description: "Blend volumetric fog with the frames before it: steady, but it trails behind fast-moving lights and fog. Off: noisier.", shownWhen: (t) => t.volumetric === true })
   temporal = true;
+  /**
+   * How each froxel reads the fog within its depth slice (ADR 0677): `stable`, four fixed points (steady; may band faintly
+   * on very thin, dense fog); `jittered`, one point a frame moved through the slice for the blend to average (ADR 0675's
+   * method: cheapest, flickers on dense, sharp-edged fog); `jitteredSupersampled`, four points each moved within its
+   * quarter. Without `temporal` the jittered ones read fixed points.
+   */
+  @field(String, {
+    choices: ["stable", "jittered", "jitteredSupersampled"],
+    description: "How volumetric fog is sampled within each depth slice. Stable: four fixed points, steady (may band faintly on thin, dense fog). Jittered: one point a frame, moved for the blend to average; cheapest, flickers on dense, sharp-edged fog. Jittered supersampled: four moving points, no banding, a quarter of jittered's flicker.",
+    shownWhen: (t) => t.volumetric === true,
+  })
+  volumetricSampling: VolumetricSampling = "stable";
   /**
    * The fog graph (ADR 0676) that makes volumetric fog's medium: a material whose shader graph has the Fog target, or
    * empty for the built-in one (height fog broken up by drifting noise). The fields below are values it reads.

@@ -189,12 +189,15 @@ FN(KV4, mycoVolGpuParticles${k}, KV3 p) {
   return s;
 }
 
+/** The most points a froxel's media is read at through its slice (pass 1; `mycoVolSampling.x` says how many, ADR 0677). */
+const MEDIA_SAMPLES = 4;
+
 /**
  * Pass 1: media and lighting. With the sun's shadow read (`VOL_SUN_CSM`, `VOL_SUN_MAP`), `mycoVolShadowTap(uvz, layer)` is
  * the language glue's (a depth-array or depth texture compared); without, it's lit.
  */
 const MEDIA = shaderSource(/* KSL */ `
-UNIFORM(KV4, mycoVolJitter);
+UNIFORM(KV4, mycoVolSampling);
 UNIFORM(KV4, mycoVolAlbedo);
 UNIFORM(KV4, mycoVolAmbient);
 UNIFORM(KV4, mycoVolSun);
@@ -301,13 +304,33 @@ FN(KV4, mycoVolMediaAt, KV2 uv) {
   VAR(KV4, f) = mycoFroxelAt(uv);
   if (f.z >= UNI(mycoVolInfo).y) { return KV4(0.0, 0.0, 0.0, 0.0); }
   VAR(KV2, suv) = mycoFroxelScreen(f);
-  VAR(KF, z) = mycoFroxelDepth(f.z + UNI(mycoVolJitter).x, UNI(mycoVolInfo));
-  VAR(KV3, p) = mycoFroxelWorld(suv, z);
+  // The media is the mean of n points through the slice, point i at (i + j) / n (ADR 0677; mycoVolSampling: n, the
+  // frame's jitter, how much a froxel's own hash moves it, whether the lighting follows the point). Stable: four points,
+  // j = 0.5, the centres of the slice's quarters every frame. Jittered: one point, j the frame's Halton step turned by a
+  // hash of the froxel (Hoskins; interleaved gradient noise's structure shows as lines once a froxel spans many pixels),
+  // for the temporal blend to average. Jittered supersampled: four points, each jittered within its quarter. The
+  // lighting is read once: at the point when there's one (jittered), at the slice's middle otherwise.
+  VAR(KV4, smp) = UNI(mycoVolSampling);
+  VAR(KV3, h) = fract(KV3(f.x, f.y, f.x + f.z * 7.0) * 0.1031);
+  VAR(KF, hd) = dot(h, KV3(h.y, h.z, h.x) + 33.33);
+  h = h + hd;
+  VAR(KF, j) = fract(smp.y + fract((h.x + h.y) * h.z) * smp.z);
+  VAR(KF, n) = max(smp.x, 1.0);
+  VAR(KV3, p) = mycoFroxelWorld(suv, mycoFroxelDepth(f.z + mix(0.5, j, smp.w), UNI(mycoVolInfo)));
   mycoVolEmit = KV3(0.0, 0.0, 0.0);
-  VAR(KV4, g) = mycoVolGlobalMedia(p) + mycoVolVolumeMedia(p);
-  VAR(KV4, m) = mycoVolCpuParticles(p, f);
+  VAR(KV4, g) = KV4(0.0, 0.0, 0.0, 0.0);
+  VAR(KV4, m) = KV4(0.0, 0.0, 0.0, 0.0);
   VAR(KF, gpu) = UNI(mycoVolLightInfo).w;
-${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `  if (gpu > ${k}.5) { m = m + mycoVolGpuParticles${k}(p); }`).join("\n")}
+  for (VAR(KI, i) = 0; i < ${MEDIA_SAMPLES}; i++) {
+    if (KF(i) >= n) { break; }
+    VAR(KV3, ps) = mycoFroxelWorld(suv, mycoFroxelDepth(f.z + (KF(i) + j) / n, UNI(mycoVolInfo)));
+    g = g + mycoVolGlobalMedia(ps) + mycoVolVolumeMedia(ps);
+    m = m + mycoVolCpuParticles(ps, f);
+${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `    if (gpu > ${k}.5) { m = m + mycoVolGpuParticles${k}(ps); }`).join("\n")}
+  }
+  g = g / n;
+  m = m / n;
+  mycoVolEmit = mycoVolEmit / n;
   VAR(KF, sigma) = g.w + m.w;
   if (sigma <= 1e-7 && dot(mycoVolEmit, mycoVolEmit) <= 0.0) { return KV4(0.0, 0.0, 0.0, 0.0); }
   VAR(KV3, vdir) = mycoFroxelViewDir(p);
@@ -349,7 +372,31 @@ FN(KV4, mycoVolTemporalAt, KV2 uv) {
   VAR(KV4, h0) = KTEX(mycoVolHistory, mycoFroxelAtlasUv(puv, k0, UNI(mycoVolGrid)));
   VAR(KV4, h1) = KTEX(mycoVolHistory, mycoFroxelAtlasUv(puv, min(k0 + 1.0, n - 1.0), UNI(mycoVolGrid)));
   VAR(KV4, h) = max(mix(h0, h1, s - k0), KV4(0.0, 0.0, 0.0, 0.0));
-  return mix(cur, h, 0.9);
+  // The history, clamped to what this frame has around the froxel (its six neighbours and itself). Reprojection holds
+  // only for still fog; fog that moves (a graph's noise drifting with the wind) left its last frames behind as fading
+  // echoes of its edges, lines along one side of a cloud. Clamped, history only steadies what this frame agrees with.
+  VAR(KV2, d) = KV2(1.0 / UNI(mycoVolGrid).x, 1.0 / UNI(mycoVolGrid).y);
+  VAR(KV4, lo) = cur;
+  VAR(KV4, hi) = cur;
+  VAR(KV4, nb) = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x - d.x, suv.y), f.z, UNI(mycoVolGrid)));
+  lo = min(lo, nb);
+  hi = max(hi, nb);
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x + d.x, suv.y), f.z, UNI(mycoVolGrid)));
+  lo = min(lo, nb);
+  hi = max(hi, nb);
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x, suv.y - d.y), f.z, UNI(mycoVolGrid)));
+  lo = min(lo, nb);
+  hi = max(hi, nb);
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(KV2(suv.x, suv.y + d.y), f.z, UNI(mycoVolGrid)));
+  lo = min(lo, nb);
+  hi = max(hi, nb);
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(suv, max(f.z - 1.0, 0.0), UNI(mycoVolGrid)));
+  lo = min(lo, nb);
+  hi = max(hi, nb);
+  nb = KTEX(mycoVolCurrent, mycoFroxelAtlasUv(suv, min(f.z + 1.0, n - 1.0), UNI(mycoVolGrid)));
+  lo = min(lo, nb);
+  hi = max(hi, nb);
+  return mix(cur, min(max(h, lo), hi), 0.9);
 }
 `);
 
@@ -473,7 +520,7 @@ export function mediaPass(code: FogMediaCode): PassShader {
     entry: "mycoVolMediaAt",
     glsl: SHADOW_GLSL,
     wgsl: SHADOW_WGSL,
-    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolJitter", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
+    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolSampling", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
     samplers: ["mycoVolSpheres", "mycoVolTiles", ...Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `mycoVolGpu${k}`)],
   };
 }

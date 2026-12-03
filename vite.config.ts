@@ -7,9 +7,10 @@
 import { defineConfig } from "vite";
 import { engineTypes, playerFiles, rendezvousFile, samples, svelteCheckPath, svelteUI, typescriptTranspile, uiRuntimeFiles, UNWATCHED } from "./vite.shared.ts";
 import { rendezvous } from "./src/vite/rendezvousPlugin";
+import { dependencyFingerprint } from "./src/vite/dependencyFingerprint";
 
 export default defineConfig({
-  plugins: [svelteUI(), svelteCheckPath(), typescriptTranspile(), engineTypes(), samples(), playerFiles(), rendezvousFile(), rendezvous(), uiRuntimeFiles()],
+  plugins: [svelteUI(), svelteCheckPath(), typescriptTranspile(), engineTypes(), samples(), playerFiles(), rendezvousFile(), rendezvous(), uiRuntimeFiles(), dependencyFingerprint(["src", "samples"])],
   // Monaco's language workers (the editor's Code panel, ADR 0030) and the navigation bake worker (ADR 0065)
   // are ES modules; worker bundles get their own plugins, so TypeScript is transpiled there too.
   worker: { format: "es", plugins: () => [typescriptTranspile()] },
@@ -30,6 +31,8 @@ export default defineConfig({
     // tsc (typescriptTranspile) adds, so on a cold cache it was found late, re-bundled, and every open
     // page reloaded: both desktop windows started over (ADR 0082).
     include: ["preact/jsx-runtime"],
+    // A cache built from older sources lacked modules newer ones import, found late with a reload of every page:
+    // `dependencyFingerprint` (plugins, above) rescans when the sources' imports change.
     // svelte2tsx's `path` (ADR 0432), in the bundle of dependencies as in the build.
     rolldownOptions: { plugins: [svelteCheckPath()] },
   },

@@ -279,7 +279,7 @@ describe("Volumetric Fog outputs feed the scene's volumetric fog (ADR 0675)", ()
       for (let i = 0; i < 4; i++) player.step(1 / 60);
       expect(warnings.filter((w) => w.includes("Volumetric Fog output draws nothing"))).toHaveLength(1);
       warnings.length = 0;
-      volumetricFog.setVolumetricFog(scene, { grid: [96, 54, 32], distance: 60, albedo: [1, 1, 1], anisotropy: 0.2, ambient: 1, temporal: false, sunScale: 1, lights: new Float32Array(0), lightCount: 0, media: new FogMediaBuilder(() => {}).build("", [], []), ...volumetricFog.emptyFogGraphValues() });
+      volumetricFog.setVolumetricFog(scene, { grid: [96, 54, 32], distance: 60, albedo: [1, 1, 1], anisotropy: 0.2, ambient: 1, temporal: false, sampling: "stable", sunScale: 1, lights: new Float32Array(0), lightCount: 0, media: new FogMediaBuilder(() => {}).build("", [], []), ...volumetricFog.emptyFogGraphValues() });
       for (let i = 0; i < 4; i++) player.step(1 / 60);
       expect(warnings).toEqual([]);
     } finally {

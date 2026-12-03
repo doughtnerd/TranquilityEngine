@@ -90,6 +90,29 @@ export function sliceJitter(frame: number, temporal: boolean): number {
   return halton(((Math.floor(frame) % JITTER_STEPS) + JITTER_STEPS) % JITTER_STEPS, 2) + 0.5 / JITTER_STEPS;
 }
 
+/**
+ * Where a froxel reads the media in its slice on frame `frame` (ADR 0677), as the media pass's `mycoVolSampling`: the
+ * point count n, the frame's jitter j (point i is at (i + j) / n of the slice), how far a froxel's own hash turns j
+ * (0 to 1), and 1 when the lighting is read at the point rather than the slice's middle. `stable`: four points, j = ½
+ * (the quarters' centres). `jittered`: one point at `sliceJitter`, turned by the froxel's hash, lit there.
+ * `jitteredSupersampled`: four points, each jittered within its quarter. Without `temporal` nothing jitters: there is
+ * no blend to average it.
+ */
+export function slicePoints(
+  sampling: "stable" | "jittered" | "jitteredSupersampled",
+  temporal: boolean,
+  frame: number,
+  out: Float32Array = new Float32Array(4),
+): Float32Array {
+  const n = sampling === "jittered" ? 1 : 4;
+  const jitter = temporal && sampling !== "stable";
+  out[0] = n;
+  out[1] = jitter ? sliceJitter(frame, true) : 0.5;
+  out[2] = jitter ? 1 : 0;
+  out[3] = n === 1 ? 1 : 0;
+  return out;
+}
+
 // --- a camera, packed for the shaders ----------------------------------------------------------------------
 
 /** A camera as the froxel shaders read it: world-to-view rows, the projection's terms, and the slice range. */
