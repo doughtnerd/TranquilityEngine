@@ -155,7 +155,7 @@ export class FogMediaBuilder {
     if (!entry) {
       let graph: ShaderGraph | null;
       try {
-        graph = parseShaderGraph(graphRaw);
+        graph = parseShaderGraph(graphRaw).graph;
       } catch {
         graph = null;
       }

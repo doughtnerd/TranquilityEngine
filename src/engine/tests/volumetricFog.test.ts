@@ -10,6 +10,7 @@ import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { describe, expect, it, vi } from "vitest";
 import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, mediaPass, type FogMediaCode } from "../render/babylon/froxelPasses";
 import { FROXEL_LOOKUP } from "../render/babylon/froxelLookup";
+import { FogMediaBuilder, type FogMedia } from "../render/babylon/fogMedia";
 import { FOG_VOLUME_MAX, } from "../render/fogVolumes";
 import { FOG_VOLUME_VEC4S, heightFogShader } from "../render/babylon/heightFog";
 import { planCameraPasses, type VolumetricLayout } from "../render/passPlan";
@@ -134,7 +135,9 @@ interface MediaScene {
   /** Fog volumes: each its eight rows as `fog.ts` packs them (world → unit sphere in rows 0–2, s0…s3, graph index). */
   volumes?: V[][];
   time?: number;
-  code?: FogMediaCode;
+  code?: FogMediaCode | FogMedia;
+  /** The Fog's s0…s3 in place of the ones made from `albedo` and `heightFog`. */
+  fog?: V[];
 }
 
 /**
@@ -194,7 +197,8 @@ function media(cam: Camera, s: MediaScene = {}) {
     uniforms: {
       ...cam.uniforms,
       mycoVolTime: [s.time ?? 0, 0, 0, 0],
-      mycoVolFog: [[...(s.albedo ?? [1, 1, 1]).slice(0, 3), 0], s.heightFog ?? [0, 0, 1, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+      ...Object.fromEntries((s.code && "values" in s.code ? s.code.values : []).map((u) => [u.name, u.size === 1 ? u.value[0]! : [...u.value]])),
+      mycoVolFog: s.fog ?? [[...(s.albedo ?? [1, 1, 1]).slice(0, 3), 0], s.heightFog ?? [0, 0, 1, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
       mycoVolVolumeInfo: [s.volumes?.length ?? 0, 0, 0, 0],
       mycoVolVolumes: volumes,
       mycoVolJitter: [s.jitter ?? 0.5, 0, 0, 0],
@@ -319,6 +323,27 @@ describe("the media and lighting pass (ADR 0675)", () => {
     const two = media(cam, { ambient: amb, volumes: [volumeRows(c, 3, [1, 1, 1], 0.1), volumeRows(c, 3, [1, 1, 1], 0.2)] }).at(1, 1, 4);
     expect(two[3]).toBeCloseTo(0.3, 3);
     expect(media(cam, { heightFog: uniformFog(0.05, cam), volumes: [volumeRows(c, 3, [1, 1, 1], 0.1)] }).at(1, 1, 4)[3]).toBeCloseTo(0.15, 3);
+  });
+
+  it("runs the built-in fog graph: height fog broken up by noise that keeps its mean and drifts with the wind", () => {
+    const cam = camera([0, 1, 0], [0, 0, 1], 60);
+    const code = new FogMediaBuilder(() => {}).build("", [], []);
+    const sigma = (noise: number, time: number) => {
+      const fog: V[] = [[1, 1, 1, 0], [0.05, cam.eye[1]!, 1e-4, 0], [noise, 4, 0, 0], [3, 0, 0, 0]];
+      const m = media(cam, { code, fog, time });
+      const out: number[] = [];
+      for (let k = 0; k < Z; k++) for (let j = 0; j < Y; j++) for (let i = 0; i < X; i++) out.push(m.at(i, j, k)[3]!);
+      return out;
+    };
+    // No noise: height fog's density everywhere (uniform here).
+    for (const d of sigma(0, 0)) expect(d).toBeCloseTo(0.05, 3);
+    // Noise: patchy, about the same mean, and different a moment later (the patches drift).
+    const a = sigma(1, 0), b = sigma(1, 2.5);
+    const mean = a.reduce((x, y) => x + y, 0) / a.length;
+    expect(Math.max(...a) - Math.min(...a)).toBeGreaterThan(0.03);
+    expect(mean).toBeGreaterThan(0.03);
+    expect(mean).toBeLessThan(0.07);
+    expect(a.some((d, n) => Math.abs(d - b[n]!) > 0.01)).toBe(true);
   });
 
   it("adds GPU systems' sphere textures within their bounds", () => {

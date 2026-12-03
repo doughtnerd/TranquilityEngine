@@ -12,6 +12,7 @@ import { EffectPlayer, EffectResources } from "../render/babylon/effectPlayer";
 import { BabylonFrame } from "../render/babylon/frameGraph";
 import { BabylonParticles } from "../render/babylon/particles";
 import * as volumetricFog from "../render/babylon/volumetricFog";
+import { FogMediaBuilder } from "../render/babylon/fogMedia";
 import type { VolumetricGpuSystem, VolumetricMediaSource } from "../render/babylon/volumetricFog";
 import { fogSphereSamplers, fogSphereShader } from "../render/particles/gpu/kernelShader";
 import { outputBox } from "../render/particles/particleBounds";
@@ -278,7 +279,7 @@ describe("Volumetric Fog outputs feed the scene's volumetric fog (ADR 0675)", ()
       for (let i = 0; i < 4; i++) player.step(1 / 60);
       expect(warnings.filter((w) => w.includes("Volumetric Fog output draws nothing"))).toHaveLength(1);
       warnings.length = 0;
-      volumetricFog.setVolumetricFog(scene, { grid: [96, 54, 32], distance: 60, albedo: [1, 1, 1], anisotropy: 0.2, ambient: 1, temporal: false, sunScale: 1, lights: new Float32Array(0), lightCount: 0 });
+      volumetricFog.setVolumetricFog(scene, { grid: [96, 54, 32], distance: 60, albedo: [1, 1, 1], anisotropy: 0.2, ambient: 1, temporal: false, sunScale: 1, lights: new Float32Array(0), lightCount: 0, media: new FogMediaBuilder(() => {}).build("", [], []), ...volumetricFog.emptyFogGraphValues() });
       for (let i = 0; i < 4; i++) player.step(1 / 60);
       expect(warnings).toEqual([]);
     } finally {
