@@ -64,6 +64,8 @@ export interface VolumetricLayout {
   readonly temporal: boolean;
   /** How the sun's shadow is read: its cascades, a plain map, or not at all (no shadow-casting sun). */
   readonly shadow: "cascades" | "map" | "none";
+  /** The key of the fog graphs its media pass runs (ADR 0676): another set is another shader. */
+  readonly media: string;
 }
 
 /**
@@ -116,7 +118,7 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
         case "lights2d":
           return `lights2d(${p.lights2D!.batches.map((b) => `${b.styles}${b.directional ? "d" : ""}`).join(",")}@${p.lights2D!.scale}${p.lights2D!.lowPrecision ? "/8" : ""}+${p.lights2D!.shadowTextures}s)`;
         case "volumetric":
-          return `volumetric(${p.volumetric!.grid.join("x")},${p.volumetric!.temporal ? "t" : "-"},${p.volumetric!.shadow})`;
+          return `volumetric(${p.volumetric!.grid.join("x")},${p.volumetric!.temporal ? "t" : "-"},${p.volumetric!.shadow},${p.volumetric!.media})`;
         case "finish":
           return p.finishToLdr ? "finish>ldr" : "finish";
         default:

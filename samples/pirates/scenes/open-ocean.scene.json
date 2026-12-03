@@ -81,7 +81,18 @@
             "far": 300,
             "affectsSkybox": true,
             "skyboxFog": 1,
-            "volumetric": true
+            "heightFog": true,
+            "heightFogDensity": 0.035,
+            "heightFogBase": 0,
+            "heightFogFalloff": 0.3,
+            "volumetric": true,
+            "noise": 0.75,
+            "noiseScale": 16,
+            "wind": [
+              2,
+              0,
+              0.8
+            ]
           }
         }
       ]
