@@ -86,6 +86,11 @@ today; `rows()` also gives typed-array columns (`column(def)`, ADR 0064). Severa
 several `Query` fields. The prediction filter (only locally predicted ghosts, 0033) applies to every query a system in
 the predicted group makes.
 
+**Zero allocation.** Core engine systems aim to allocate nothing per frame, and the system machinery must not get in
+the way: `SystemState` is made once per system per World; iterating a `Query` reuses its row buffer, its `Row` object
+and its iterator (no generator, no per-loop object); `rows()` returns a reused view. A frame of systems that only read
+and write numeric fields allocates nothing.
+
 **3. Update groups.** A group is a class that holds systems and other groups:
 
 ```ts

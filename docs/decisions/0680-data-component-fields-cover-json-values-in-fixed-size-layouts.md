@@ -53,10 +53,36 @@ s.captain = "Calico Jack";   // strings are plain strings
 (`length`, index, iteration, `push`, `clear`, `set`), strings as strings, booleans as booleans. Users never see bytes,
 offsets or strides. Typed views keep their TypeScript types from the schema.
 
+**Zero allocation in steady state.** The engine's goal is that core systems allocate nothing per frame; field access
+must not undo that:
+
+- **Views are reused.** A row view's nested object (`s.hull`) and list (`s.crew`) views are created once per row view
+  and re-pointed when the row view moves to another row, as row views already are (`Row`'s properties are reused
+  between rows). Reading `s.hull.hp` or iterating `s.crew` allocates nothing. List iteration uses a reused iterator.
+- **Columns are the hot path.** `rows.column(def)` exposes the flat typed arrays, including nested leaves
+  (`columns["hull.hp"]`) and list slots, for loops that want no views at all.
+- **Strings allocate only when a value changes and is read** (below).
+
 **Strings:** a fixed number of bytes per row holding UTF-8 with a one-byte length prefix (`str32` holds up to 31
 bytes; ASCII is one byte a character). The setter cuts at the last whole UTF-8 character that fits (never
 mid-character) and warns once per component and field. `rows.column(def)` gives a string field as `{ bytes, stride }`
 for hot loops that compare or copy without decoding.
+
+How strings stay (nearly) allocation-free, at runtime, the same in the editor and in builds:
+
+- **Writes never allocate.** The setter encodes straight into the row's bytes with the engine's own UTF-8 loop (no
+  `TextEncoder`, no temporary arrays). Copying a string field to another row or component is a byte copy.
+- **Reads decode once per change.** Each string column keeps a version per row (bumped by writes) and the last string
+  it decoded; reading an unchanged field returns that same JS string. Decoding goes through an intern table keyed by
+  a hash of the bytes, so equal values (a team name on 40 ships) share one string, and a value seen before is found
+  without making a new one. A steady-state game reading the same names every frame allocates nothing.
+- **Comparisons without decoding.** `Ship.fields.captain.equals(row, "Anne")` and `rows.column` byte compares check
+  bytes against a literal's encoding, cached per literal on first use.
+- **Authored strings** (scenes, prefabs) are encoded once at load, straight into their columns.
+
+No build-time step is needed for any of this. A build pass that hoists string literals in scripts into pre-encoded
+byte constants would only save the per-literal cache lookup, and would make builds behave differently from editor
+play; it stays an option if profiling ever shows that lookup matters.
 
 **Lists:** `list(type, capacity)` holds up to `capacity` elements (a `u16` length column plus `capacity` slots of the
 element's columns). Pushing past capacity drops the element and warns once. Elements may be any field type, including
@@ -99,7 +125,8 @@ items in a 16-slot list cost what they hold; `bool`s pack to bits. `quantize` ap
 - Memory per row is known from the schema; what's in use is all that goes on the wire.
 
 **Negative / costs**
-- Reading a string allocates (decode); hot loops should use the byte column.
+- Strings allocate when a changed value is read (one decode, interned); everything else is allocation-free in steady
+  state. The per-row string version, decode cache and intern table cost memory and some code.
 - Fixed capacities: a long name or a long list is cut, visibly (lint, Inspector, warnings).
 - Every generic column walk (snapshots, replication layout, prediction's restore, the editor's data view) must handle
   flattened nested columns, strided string bytes and list lengths. This is most of the build.
