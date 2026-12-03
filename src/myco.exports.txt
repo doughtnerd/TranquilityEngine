@@ -494,6 +494,7 @@ Subtitles: value
 SunPlacement: type
 SystemContext: type
 SystemDef: type
+SystemLifecycleContext: type
 SystemSelection: type
 TOUCH_SLOTS: value
 TerrainDef: type
