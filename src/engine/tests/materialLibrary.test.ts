@@ -171,6 +171,13 @@ describe("the Babylon material library (ADR 0127)", () => {
       expect((lib.material(GRAPHED) as PBRMaterial).unlit).toBe(true);
     });
 
+    it("draws the default material for a fog graph, which can't shade a surface (ADR 0676)", () => {
+      useProject({ "shaders/pulse.shadergraph.json": { format: "myco.shadergraph@1", target: "fog", properties: [], nodes: [{ id: "output", type: "output", position: [0, 0] }], edges: [] } });
+      expect(lib.material(GRAPHED)).toBeNull();
+      expect(lib.material(GRAPHED)).toBeNull();
+      expect(warnings.filter((w) => w.includes("a fog graph can't shade a surface"))).toHaveLength(1);
+    });
+
     it("builds a physical material's clearcoat and transmission from its saved fields (the Material inspector's)", () => {
       useProject({ "materials/red.material.json": { format: "myco.material@1", shader: "physical", color: "#ff0000", clearcoat: 1, transmission: 0.5, ior: 1.33 } });
       const m = lib.material(RED) as PBRMaterial;

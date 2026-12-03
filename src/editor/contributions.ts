@@ -66,6 +66,12 @@ export interface AssetKindContribution<T = any> {
    */
   readonly create?: AssetKindCreate<T>;
   /**
+   * More New… entries for files of this kind, after `create`, each placed and written as `create` is: a kind whose new
+   * files can start from different values (ADR 0676: the Shader Graph's Fog Shader Graph, a copy of the built-in fog
+   * graph). `editor.assets.create` uses `create`.
+   */
+  readonly moreCreates?: readonly AssetKindCreate<T>[];
+  /**
    * Capability (ADR 0149): files of this kind are images that can be cut into slices (ADR 0040). A
    * `#slice` entry of one is a `sprite` that adds and opens as its file does, the Assets panel shows the
    * file itself as its thumbnail and lists its slices under it, and Open is "Sprite Editor…".

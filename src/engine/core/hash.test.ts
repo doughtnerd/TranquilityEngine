@@ -92,7 +92,7 @@ const SRC = join(__dirname, "../..");
  * The owning module; the shader graph's two-part name hash (FNV-1a and a second, different mix in one pass); and
  * navigation, frozen until its upstream merge (CLAUDE.md).
  */
-const ALLOWED = new Set(["engine/core/hash.ts", "engine/render/shaderGraph/compile.ts"]);
+const ALLOWED = new Set(["engine/core/hash.ts", "engine/render/shaderGraph/graphWalk.ts"]);
 const FROZEN = ["engine/nav/", "plugins/navigation/"];
 
 function sources(dir: string, out: string[] = []): string[] {

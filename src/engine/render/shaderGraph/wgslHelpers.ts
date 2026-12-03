@@ -1,11 +1,14 @@
 /**
  * The shader graph's WGSL helper library (ADR 0047, 0551): the functions a node's WGSL may call, by name. A node asks
  * for one through `EmitContext.helper`; the compiler adds it, with the helpers it needs first, to the stage's
- * declarations. The node library (`nodes.ts`) names helpers; this module holds their text.
+ * declarations. The node library (`nodes.ts`) names helpers; this module holds their text. Fog graphs (ADR 0676) use
+ * the KSL twins in `kslHelpers.ts`; Noise 3D is written once there and translated to WGSL here.
  */
+import { shaderSource } from "../shaderSource/shaderSource";
+import { NOISE3D_KSL } from "./kslHelpers";
 
 /** The helpers names a node can ask for (`EmitContext.helper`). */
-export type HelperName = "random" | "valueNoise" | "simpleNoise" | "gradientNoise" | "voronoi" | "hsv" | "rotate" | "mainLight" | "tangentFrame";
+export type HelperName = "random" | "valueNoise" | "simpleNoise" | "gradientNoise" | "voronoi" | "hsv" | "rotate" | "mainLight" | "tangentFrame" | "noise3D";
 
 /**
  * Helper functions in WGSL, hand-written. WGSL has no overloading, so `mod` is spelled out as
@@ -112,7 +115,21 @@ fn mycoMainLightColor() -> vec3f {
   let scale: f32 = select(inverseSqrt(det), 0.0, det == 0.0);
   return mat3x3f(T * scale, B * scale, n);
 }`,
+  // ADR 0676: written once in KSL (fog graphs run it there), so every target's Noise 3D is the same noise.
+  noise3D: shaderSource(NOISE3D_KSL).text("wgsl").trimEnd(),
 };
 
 /** Helpers each helper needs first. */
 export const HELPER_DEPS: Partial<Record<HelperName, HelperName[]>> = { valueNoise: ["random"], simpleNoise: ["valueNoise"] };
+
+/** `names` with the helpers each needs, those first, each once (the order a listing of their text needs). */
+export function helperOrder(names: Iterable<HelperName>): HelperName[] {
+  const out: HelperName[] = [];
+  const add = (h: HelperName) => {
+    if (out.includes(h)) return;
+    for (const dep of HELPER_DEPS[h] ?? []) add(dep);
+    out.push(h);
+  };
+  for (const h of names) add(h);
+  return out;
+}

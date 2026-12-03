@@ -1,0 +1,49 @@
+{
+  "format": "myco.shadergraph@1",
+  "target": "fog",
+  "properties": [],
+  "nodes": [
+    { "id": "output", "type": "output", "position": [2480, 0] },
+    { "id": "settings", "type": "fogSettings", "position": [0, 0] },
+    { "id": "time", "type": "time", "position": [0, 220] },
+    { "id": "position", "type": "position", "position": [0, 360], "settings": { "space": "world" } },
+    { "id": "drift", "type": "multiply", "position": [260, 160] },
+    { "id": "minScale", "type": "maximum", "position": [260, 380], "inputs": { "b": 0.01 } },
+    { "id": "drifted", "type": "subtract", "position": [480, 260] },
+    { "id": "scaled", "type": "divide", "position": [700, 300] },
+    { "id": "noise", "type": "noise3D", "position": [920, 300] },
+    { "id": "twice", "type": "multiply", "position": [1140, 300], "inputs": { "b": 2 } },
+    { "id": "signed", "type": "subtract", "position": [1360, 300], "inputs": { "b": 1 } },
+    { "id": "amount", "type": "multiply", "position": [1580, 200] },
+    { "id": "factor", "type": "add", "position": [1800, 200], "inputs": { "a": 1 } },
+    { "id": "positive", "type": "maximum", "position": [2020, 200] },
+    { "id": "shape", "type": "fogVolumeShape", "position": [1580, -200] },
+    { "id": "masked", "type": "multiply", "position": [1800, -100] },
+    { "id": "density", "type": "multiply", "position": [2240, 0] }
+  ],
+  "edges": [
+    { "from": "settings.wind", "to": "drift.a" },
+    { "from": "time.time", "to": "drift.b" },
+    { "from": "settings.noiseScale", "to": "minScale.a" },
+    { "from": "position.out", "to": "drifted.a" },
+    { "from": "drift.out", "to": "drifted.b" },
+    { "from": "drifted.out", "to": "scaled.a" },
+    { "from": "minScale.out", "to": "scaled.b" },
+    { "from": "scaled.out", "to": "noise.position" },
+    { "from": "noise.out", "to": "twice.a" },
+    { "from": "twice.out", "to": "signed.a" },
+    { "from": "settings.noise", "to": "amount.a" },
+    { "from": "signed.out", "to": "amount.b" },
+    { "from": "amount.out", "to": "factor.b" },
+    { "from": "factor.out", "to": "positive.a" },
+    { "from": "settings.density", "to": "masked.a" },
+    { "from": "shape.shape", "to": "masked.b" },
+    { "from": "masked.out", "to": "density.a" },
+    { "from": "positive.out", "to": "density.b" },
+    { "from": "density.out", "to": "output.density" },
+    { "from": "settings.color", "to": "output.albedo" }
+  ],
+  "groups": [
+    { "id": "noiseGroup", "title": "Noise factor: max(0, 1 + Noise × (2·Noise3D((p − Wind·t) / Noise Scale) − 1)), mean 1; world position, so it doesn't stretch with the volume", "nodes": ["time", "position", "drift", "minScale", "drifted", "scaled", "noise", "twice", "signed", "amount", "factor", "positive"] }
+  ]
+}

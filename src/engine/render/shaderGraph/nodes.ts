@@ -1,6 +1,6 @@
 /**
- * The shader graph node library (ADR 0047): each node type's ports, settings and the WGSL it
- * emits. Shared by the compiler and the editor's Shader Graph panel, so both agree on every port.
+ * The shader graph node library (ADR 0047): each node type's ports, settings and the code it emits (WGSL, or KSL in
+ * fog graphs, ADR 0676). Shared by the compiler and the editor's Shader Graph panel, so both agree on every port.
  */
 import type { GraphNode, GraphProperty, GraphPropertyType, InputValue, ShaderGraph, ShaderGraphTarget } from "../../scene/shaderGraph";
 import { OUTPUT_NODE_TYPE } from "../../scene/shaderGraph";
@@ -35,6 +35,8 @@ export interface PortDef {
   physicalOnly?: boolean;
   /** Output node: only for Sprite Lit graphs (ADR 0415). */
   spriteLitOnly?: boolean;
+  /** Output node: only for fog graphs (ADR 0676), which take these and Emission. */
+  fogOnly?: boolean;
   /** Output node: only applied when connected (or, for alpha clip, when above 0). */
   optional?: boolean;
   /** Texture inputs: the texture an unconnected input reads (a Sub Graph's texture property default). */
@@ -51,10 +53,16 @@ export interface SettingDef {
 
 export type ShaderStage = "vertex" | "fragment";
 
-/** What a node's `emit` gets: its inputs as WGSL expressions, already converted to each port's type. */
+/**
+ * What a node's `emit` gets: its inputs as expressions in the graph's language, already converted to each port's type.
+ * Surfaces are WGSL; fog graphs are KSL (ADR 0676), so an emit spells types with `typeName` and anything else the two
+ * write differently by `language`.
+ */
 export interface EmitContext {
   in: Record<string, string>;
-  /** A value type's WGSL name: `vec3f`, `f32`. */
+  /** The language the graph compiles to: "wgsl" (surfaces), "ksl" (fog graphs, ADR 0250, 0676). */
+  language: "wgsl" | "ksl";
+  /** A value type's name: `vec3f`, `f32` in WGSL; `KV3`, `KF` in KSL. */
   typeName(t: ValueType): string;
   /** Sample a texture uniform at a UV expression (WGSL also needs the uniform's sampler, and a mip level in the vertex stage). */
   sample(texture: string, uv: string): string;
@@ -96,14 +104,19 @@ export interface NodeDef {
   targets?: readonly ShaderGraphTarget[];
   type: string;
   title: string;
-  category: "Input" | "Math" | "Vector" | "Color" | "Noise" | "Lighting" | "Sprite" | "Output";
+  category: "Input" | "Math" | "Vector" | "Color" | "Noise" | "Lighting" | "Sprite" | "Fog" | "Output";
   /** More words node search matches. */
   keywords?: string;
   inputs: PortDef[];
   outputs: PortDef[];
   settings?: SettingDef[];
-  /** Only runs in the fragment shader (it can't feed the vertex offset). */
+  /** Only runs in the fragment shader (it can't feed the vertex offset). Fog graphs have one stage, so it doesn't matter there. */
   fragmentOnly?: boolean;
+  /**
+   * Doesn't work in fog graphs (ADR 0676): it reads a surface (UVs, normals, vertex colour, the view or the screen),
+   * textures, lights, keywords or WGSL. There the compiler reports it and it reads zero, and node search leaves it out.
+   */
+  notInFog?: boolean;
   /** Quality Branch: the compiler evaluates only the input for the shader level, so the other branches cost nothing. */
   branch?: boolean;
   /** Ports that depend on the node's settings or the graph, when they do. */
@@ -152,6 +165,9 @@ export function propertyPort(p: GraphProperty): PortDef {
 
 /** The output (master) node's inputs, in the order the panel shows them. */
 export const OUTPUT_INPUTS: readonly PortDef[] = [
+  // ADR 0676: a fog graph's medium at a point (extinction per metre, the colour it scatters with); Emission below too.
+  { ...float("density", "Density", 0), fogOnly: true },
+  vec("vec3", "albedo", "Albedo", [1, 1, 1], { color: true, fogOnly: true }),
   vec("vec3", "vertexOffset", "Vertex Offset", [0, 0, 0], { vertex: true, optional: true }),
   vec("vec3", "baseColor", "Base Color", [1, 1, 1], { color: true }),
   float("alpha", "Alpha", 1),
@@ -183,11 +199,14 @@ const SPRITE_TARGETS: readonly ShaderGraphTarget[] = ["sprite-lit", "sprite-unli
 
 /**
  * The output node's ports for a target: lit and physical take the lit ports (physical its own too); unlit only colour
- * and alpha; the sprite targets (ADR 0415) colour and alpha, Sprite Lit also a tangent-space normal and a mask.
+ * and alpha; the sprite targets (ADR 0415) colour and alpha, Sprite Lit also a tangent-space normal and a mask; fog
+ * (ADR 0676) Density, Albedo and Emission alone.
  */
 export function outputPorts(target: ShaderGraphTarget): PortDef[] {
+  if (target === "fog") return OUTPUT_INPUTS.filter((p) => p.fogOnly || p.id === "emission");
   const sprite = target.startsWith("sprite-");
   return OUTPUT_INPUTS.filter((p) => {
+    if (p.fogOnly) return false;
     if (p.physicalOnly) return target === "physical";
     if (p.spriteLitOnly) return target === "sprite-lit";
     if (p.id === "normal") return target === "lit" || target === "physical" || target === "sprite-lit";
@@ -234,12 +253,13 @@ export const NODES: readonly NodeDef[] = [
     outputs: [out("dynamic")],
     emit: (c) => ({ out: c.in[c.shaderLevel] }),
   },
-  { type: "uv", title: "UV", category: "Input", keywords: "texcoord coordinates", inputs: [], outputs: [out("vec2")], emit: (c) => ({ out: c.builtin("uv") }) },
+  { type: "uv", title: "UV", category: "Input", keywords: "texcoord coordinates", notInFog: true, inputs: [], outputs: [out("vec2")], emit: (c) => ({ out: c.builtin("uv") }) },
   {
     type: "particleColor",
     title: "Particle Color",
     category: "Input",
     keywords: "vertex color instance particle tint fade",
+    notInFog: true,
     inputs: [],
     outputs: [out("vec4", "rgba", "RGBA"), out("vec3", "rgb", "RGB"), out("float", "a", "A")],
     emit: (c) => {
@@ -262,17 +282,19 @@ export const NODES: readonly NodeDef[] = [
     title: "Normal Vector",
     category: "Input",
     keywords: "normal vertex",
+    notInFog: true,
     inputs: [],
     outputs: [out("vec3")],
     settings: [{ id: "space", label: "Space", kind: "select", options: SPACES, default: "world" }],
     emit: (c) => ({ out: c.builtin(c.settings.space === "object" ? "objectNormal" : c.settings.space === "view" ? "viewNormal" : "worldNormal") }),
   },
-  { type: "viewDirection", title: "View Direction", category: "Input", keywords: "camera eye", inputs: [], outputs: [out("vec3")], emit: (c) => ({ out: c.builtin("viewDirection") }) },
+  { type: "viewDirection", title: "View Direction", category: "Input", keywords: "camera eye", notInFog: true, inputs: [], outputs: [out("vec3")], emit: (c) => ({ out: c.builtin("viewDirection") }) },
   {
     type: "screenPosition",
     title: "Screen Position",
     category: "Input",
     keywords: "fragcoord pixel",
+    notInFog: true,
     fragmentOnly: true,
     inputs: [],
     outputs: [out("vec2")],
@@ -342,6 +364,7 @@ export const NODES: readonly NodeDef[] = [
     title: "Keyword",
     category: "Input",
     keywords: "variant define switch feature toggle multi_compile shader_feature ifdef",
+    notInFog: true,
     inputs: [dyn("on", "On", 1), dyn("off", "Off", 0)],
     outputs: [out("dynamic")],
     settings: [{ id: "keyword", label: "Keyword", kind: "keyword", default: "" }],
@@ -374,6 +397,7 @@ export const NODES: readonly NodeDef[] = [
     title: "Sample Texture 2D",
     category: "Input",
     keywords: "texture image sampler map",
+    notInFog: true,
     inputs: [{ id: "texture", label: "Texture", type: "texture" }, uvIn()],
     outputs: [out("vec4", "rgba", "RGBA"), out("vec3", "rgb", "RGB"), out("float", "r", "R"), out("float", "g", "G"), out("float", "b", "B"), out("float", "a", "A")],
     settings: [
@@ -442,6 +466,7 @@ export const NODES: readonly NodeDef[] = [
     title: "Texture 2D Asset",
     category: "Input",
     keywords: "texture image asset sampler",
+    notInFog: true,
     inputs: [],
     outputs: [out("texture", "out", "Texture")],
     settings: [{ id: "texture", label: "Texture", kind: "texture", default: "" }],
@@ -467,6 +492,7 @@ export const NODES: readonly NodeDef[] = [
     title: "Custom Function",
     category: "Input",
     keywords: "glsl code custom function",
+    notInFog: true,
     inputs: [],
     outputs: [],
     ports: (node) => ({
@@ -498,7 +524,8 @@ export const NODES: readonly NodeDef[] = [
   unary("ceiling", "Ceiling", (a) => `ceil(${a})`, "ceil"),
   unary("round", "Round", (a) => `floor(${a} + 0.5)`),
   unary("sign", "Sign", (a) => `sign(${a})`),
-  { ...unary("saturate", "Saturate", (a) => `clamp(${a}, 0.0, 1.0)`, "clamp01"), emit: (c) => ({ out: `saturate(${c.in.in})` }) }, // WGSL's clamp wants vector bounds for a vector
+  // WGSL's clamp wants vector bounds for a vector, so WGSL says saturate; KSL (fog graphs) has no saturate, so it spells the bounds.
+  { ...unary("saturate", "Saturate", (a) => `clamp(${a}, 0.0, 1.0)`, "clamp01"), emit: (c) => ({ out: c.language === "wgsl" ? `saturate(${c.in.in})` : c.type === "float" ? `clamp(${c.in.in}, 0.0, 1.0)` : `clamp(${c.in.in}, ${c.typeName(c.type)}(0.0), ${c.typeName(c.type)}(1.0))` }) },
   {
     type: "clamp",
     title: "Clamp",
@@ -614,7 +641,8 @@ export const NODES: readonly NodeDef[] = [
     keywords: "reflect mirror",
     inputs: [vec("vec3", "in", "In", [0, 0, 0]), vec("vec3", "normal", "Normal", [0, 1, 0])],
     outputs: [out("vec3")],
-    emit: (c) => ({ out: `reflect(${c.in.in}, ${c.in.normal})` }),
+    // KSL has no reflect (its JavaScript runner neither), so it's spelled out there: I − 2·dot(N, I)·N.
+    emit: (c) => ({ out: c.language === "wgsl" ? `reflect(${c.in.in}, ${c.in.normal})` : `(${c.in.in} - ${c.in.normal} * (2.0 * dot(${c.in.normal}, ${c.in.in})))` }),
   },
   {
     type: "tilingOffset",
@@ -711,6 +739,21 @@ export const NODES: readonly NodeDef[] = [
       return { out: `${v}.x`, cells: `${v}.y` };
     },
   },
+  {
+    // ADR 0676: fractal value noise of a 3D point, 0…1 with mean ½ (the fog graphs' noise keeps the fog's average).
+    type: "noise3D",
+    title: "Noise 3D",
+    category: "Noise",
+    keywords: "value noise 3d fractal fbm volume fog cloud",
+    inputs: [vec("vec3", "position", "Position", undefined, { bind: "worldPosition" }), float("scale", "Scale", 1)],
+    outputs: [out("float")],
+    settings: [{ id: "octaves", label: "Octaves", kind: "select", options: ["1", "2", "3", "4"], default: "3" }],
+    emit: (c) => {
+      c.helper("noise3D");
+      const octaves = Math.min(4, Math.max(1, Math.round(Number(c.settings.octaves)) || 3));
+      return { out: `mycoNoise3D(${c.in.position}, ${c.in.scale}, ${octaves}.0)` };
+    },
+  },
 
   // Lighting
   {
@@ -718,6 +761,7 @@ export const NODES: readonly NodeDef[] = [
     title: "Fresnel Effect",
     category: "Lighting",
     keywords: "rim edge glow",
+    notInFog: true,
     fragmentOnly: true,
     inputs: [vec("vec3", "normal", "Normal", undefined, { bind: "worldNormal" }), vec("vec3", "viewDir", "View Dir", undefined, { bind: "viewDirection" }), float("power", "Power", 1)],
     outputs: [out("float")],
@@ -728,6 +772,7 @@ export const NODES: readonly NodeDef[] = [
     title: "Main Light Direction",
     category: "Lighting",
     keywords: "sun directional light",
+    notInFog: true,
     fragmentOnly: true,
     inputs: [],
     outputs: [out("vec3")],
@@ -741,6 +786,7 @@ export const NODES: readonly NodeDef[] = [
     title: "Main Light Color",
     category: "Lighting",
     keywords: "sun directional light intensity",
+    notInFog: true,
     fragmentOnly: true,
     inputs: [],
     outputs: [out("vec3")],
@@ -754,6 +800,7 @@ export const NODES: readonly NodeDef[] = [
     title: "Lambert",
     category: "Lighting",
     keywords: "diffuse ndotl toon lighting",
+    notInFog: true,
     fragmentOnly: true,
     inputs: [vec("vec3", "normal", "Normal", undefined, { bind: "worldNormal" })],
     outputs: [out("float")],
@@ -762,12 +809,54 @@ export const NODES: readonly NodeDef[] = [
       return { out: `max(dot(normalize(${c.in.normal}), mycoMainLightDirection()), 0.0)` };
     },
   },
+
+  // Fog (ADR 0676): the Fog's or a FogVolume's values, which reach a fog graph's function as its parameters s0…s3
+  // (`fogGraph.ts`). Fog: s0 = (albedo, 0), s1 = (height-fog density or 0, base, falloff, 0); FogVolume: s0 = (colour,
+  // density), s1 = (falloff, 0, 0, 0); both: s2 = (noise, noise scale, 0, 0), s3 = (wind, 0).
+  {
+    type: "fogSettings",
+    title: "Fog Settings",
+    category: "Fog",
+    keywords: "fog volume color density noise scale wind settings component",
+    targets: ["fog"],
+    inputs: [],
+    outputs: [out("vec3", "color", "Color"), out("float", "density", "Density"), out("float", "noise", "Noise"), out("float", "noiseScale", "Noise Scale"), out("vec3", "wind", "Wind")],
+    emit: () => ({ color: "s0.xyz", density: "s0.w", noise: "s2.x", noiseScale: "s2.y", wind: "s3.xyz" }),
+  },
+  {
+    // ADR 0110's density at a point (`heightFog.ts`'s mycoHeightFogDensity): zero while the Fog's height fog is off.
+    type: "heightFog",
+    title: "Height Fog",
+    category: "Fog",
+    keywords: "fog height altitude exponential density falloff",
+    targets: ["fog"],
+    inputs: [vec("vec3", "position", "Position", undefined, { bind: "worldPosition" })],
+    outputs: [out("float", "density", "Density")],
+    emit: (c) => ({ density: `(max(0.0, s1.x) * exp(-max(1e-4, s1.z) * (${c.in.position}.y - s1.y)))` }),
+  },
+  {
+    // ADR 0672's profile in a volume's unit sphere (`heightFog.ts`'s mycoFogVolumeDensityAt): 1 − falloff·r² inside, 0 outside.
+    type: "fogVolumeShape",
+    title: "Fog Volume Shape",
+    category: "Fog",
+    keywords: "fog volume shape sphere ellipsoid falloff inside",
+    targets: ["fog"],
+    inputs: [vec("vec3", "position", "Position", undefined, { bind: "objectPosition" })],
+    outputs: [out("float", "shape", "Shape"), out("float", "inside", "Inside")],
+    emit: (c) => {
+      const r2 = `dot(${c.in.position}, ${c.in.position})`;
+      return { shape: `select(0.0, max(0.0, 1.0 - clamp(s1.x, 0.0, 1.0) * ${r2}), ${r2} < 1.0)`, inside: `select(0.0, 1.0, ${r2} < 1.0)` };
+    },
+  },
 ];
 
 const BY_TYPE = new Map(NODES.map((n) => [n.type, n]));
 
 /** A node type's definition, or undefined for an unknown type. */
 export const nodeDef = (type: string): NodeDef | undefined => BY_TYPE.get(type);
+
+/** True when a node works in graphs of `target`: its `targets` (ADR 0415) take it, and in fog graphs it isn't `notInFog` (ADR 0676). */
+export const nodeWorksIn = (def: NodeDef, target: ShaderGraphTarget): boolean => (!def.targets || def.targets.includes(target)) && !(target === "fog" && def.notInFog);
 
 /** A node's ports as they are now (some depend on its settings or the graph). */
 export function nodePorts(node: GraphNode, graph: ShaderGraph): { inputs: PortDef[]; outputs: PortDef[] } {

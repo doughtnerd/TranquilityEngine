@@ -139,7 +139,8 @@ export function compileMaterialShader(graphRaw: unknown, graphWhere: string, sha
     const parsed = parseShaderGraph(graphRaw, graphWhere);
     problems = parsed.problems;
     compiled = compileShaderGraph(parsed.graph, { shaderLevel: opts.shaderLevel });
-    if (opts.target !== "wgsl") warnings.push({ key: "graph|webgl", message: "shader graph materials need WebGPU; on the WebGL2 fallback they draw as plain PBR." });
+    // Fog graphs compile to KSL for the froxel media pass (ADR 0676), which runs on WebGL2 too.
+    if (opts.target !== "wgsl" && compiled.target !== "fog") warnings.push({ key: "graph|webgl", message: "shader graph materials need WebGPU; on the WebGL2 fallback they draw as plain PBR." });
   }
   for (const p of [...problems, ...compiled.problems.map((q) => `${graphWhere}: ${q}`)]) warnings.push({ key: p, message: p });
   return { compiled, warnings };
