@@ -398,7 +398,7 @@ function ListInput(props: { kind: FieldKind; field: FieldValue; mixed: boolean; 
     <div class="list-field" role="group" aria-label={`${name} list`}>
       <div class="list-head">
         <span class="list-count">
-          {mixed ? `${MIXED} lists differ; edits replace every list` : `${items.length} item${items.length === 1 ? "" : "s"}`}
+          {mixed ? `${MIXED} lists differ; edits replace every list` : field.usage ? `${items.length} of ${field.usage.capacity} items` : `${items.length} item${items.length === 1 ? "" : "s"}`}
         </span>
         <button class="list-add" aria-label={`Add ${field.name} item`} title={`Add an item to ${name}`} onClick={add}>
           + Add

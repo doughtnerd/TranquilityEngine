@@ -7,6 +7,7 @@
 // The widget for each kind is registered by kind in `../ui/fieldRows.tsx`, keeping this module free of Preact.
 import { AssetRef, Color, GameObject, PlainObject, Quaternion, Vector2, Vector3 } from "../../engine";
 import { formatHex } from "../../engine/core/colorSpace";
+import { isFixedStringType, isListType as isDataListType, isScalarType, isSchema } from "../../engine/core/layout";
 import { isListType, type FieldChoice } from "../../engine/core/registry";
 import type { FieldValue } from "../../engine/editor";
 import { itemField } from "../fieldValues";
@@ -209,7 +210,10 @@ function scalarKind(field: FieldValue): FieldKind {
   if (t === Vector3) return FIELD_KINDS.vector3;
   if (t === GameObject) return FIELD_KINDS.node;
   if (t === PlainObject) return FIELD_KINDS.object;
-  if (t && typeof t === "object" && "kind" in t) return (t as { kind: string }).kind === "f32" ? FIELD_KINDS.number : FIELD_KINDS.integer; // data component scalars
+  // Data component field types (ADR 0680): numbers by kind, bool, fixed-size strings, nested schemas.
+  if (isScalarType(t)) return t.kind === "bool" ? FIELD_KINDS.boolean : t.kind === "f32" || t.kind === "f64" ? FIELD_KINDS.number : FIELD_KINDS.integer;
+  if (isFixedStringType(t)) return FIELD_KINDS.string;
+  if (isSchema(t)) return FIELD_KINDS.object;
   const v = field.value;
   if (typeof v === "number") return FIELD_KINDS.number;
   if (typeof v === "boolean") return FIELD_KINDS.boolean;
@@ -219,5 +223,10 @@ function scalarKind(field: FieldValue): FieldKind {
 
 /** The kind of `field`, from its declared type (a list's with its item kind), falling back to the live value's shape. */
 export function fieldKind(field: FieldValue): FieldKind {
+  if (isDataListType(field.type)) {
+    // A data list (ADR 0680): items of its element type; a list of lists edits its items as JSON objects.
+    const element = field.type.element;
+    return listKind(isDataListType(element) ? FIELD_KINDS.object : scalarKind(itemField(field, 0, undefined)));
+  }
   return isListType(field.type) ? listKind(scalarKind(itemField(field, 0, undefined))) : scalarKind(field);
 }

@@ -18,7 +18,7 @@
  *   `ConnectionPlayer` names, else its `ControlledBy` player.
  */
 import type { World } from "../core/World";
-import { defineComponent, i32, type DataComponentDef, type Schema } from "../core/data";
+import { defineComponent, i32, type DataComponentDef, type ScalarSchema, type ScalarType } from "../core/data";
 import { defineBuiltinSystem } from "../core/systems";
 import { _redefineInput, defineInput } from "../net/input";
 import type { InputDef } from "../net/messages";
@@ -41,11 +41,11 @@ export const ConnectionPlayer = defineComponent("engine.ConnectionPlayer", { ind
 const streams = new Map<ActionSetDef, InputDef>();
 
 /** The fields a networked set sends: values and phases (not the actuated time). */
-function wireSchema(def: ActionSetDef): Schema {
-  const schema: Schema = {};
+function wireSchema(def: ActionSetDef): ScalarSchema {
+  const schema: ScalarSchema = {};
   for (const a of def.actions) {
-    for (const f of a.valueFields) schema[f] = def.schema[f];
-    schema[a.phaseField] = def.schema[a.phaseField];
+    for (const f of a.valueFields) schema[f] = def.schema[f] as ScalarType;
+    schema[a.phaseField] = def.schema[a.phaseField] as ScalarType;
   }
   return schema;
 }

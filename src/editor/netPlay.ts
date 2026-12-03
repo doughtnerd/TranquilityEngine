@@ -197,14 +197,14 @@ export function createThinInput(engine: Engine, worlds: readonly string[], mode:
               values[f.name] = 0;
               continue;
             }
-            if (f.kind === "u8") {
+            if (f.kind === "u8" || f.kind === "bool") {
               values[f.name] = random() < 0.1 ? 1 : 0;
               continue;
             }
             const key = `${world}|${stream.id}|${f.name}`;
             const v = Math.min(1, Math.max(-1, (walk.get(key) ?? 0) + (random() * 2 - 1) * 0.25));
             walk.set(key, v);
-            values[f.name] = f.kind === "i32" ? Math.round(v) : v;
+            values[f.name] = f.kind === "f32" || f.kind === "f64" ? v : Math.round(v); // unsigned kinds wrap -1 as their storage does
           }
           writeWorldInput(engine, world, stream.id, values);
         }

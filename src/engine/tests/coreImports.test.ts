@@ -53,4 +53,20 @@ describe("the core's imports (ADR 0503, 0509)", () => {
     const stray = LEAVES.flatMap((leaf) => imports.get(leaf)!.filter((t) => !leafModules.has(t)).map((t) => `${leaf} -> ${t}`));
     expect(stray).toEqual([]);
   });
+
+  it("keeps the text and layout libraries pure (ADR 0680): text imports only the hash leaf, layout only text", () => {
+    const scan = (folder: string) =>
+      readdirSync(join(coreDir, folder))
+        .filter((name) => /\.ts$/.test(name) && !/\.(test|stories)\.ts$/.test(name))
+        .flatMap((name) => {
+          const text = readFileSync(join(coreDir, folder, name), "utf8");
+          return [...text.matchAll(/^\s*(?:import|export)\b[^;]*?\bfrom\s*["']([^"']+)["']/gm)].map((m) => `${folder}/${name} -> ${posix.normalize(posix.join(`engine/core/${folder}`, m[1]!))}`);
+        });
+    const text = scan("text");
+    const layout = scan("layout");
+    expect(text.length).toBeGreaterThan(0);
+    expect(layout.length).toBeGreaterThan(0);
+    expect(text.filter((edge) => !/-> engine\/core\/(text\/|hash$)/.test(edge))).toEqual([]);
+    expect(layout.filter((edge) => !/-> engine\/core\/(text|layout\/)/.test(edge))).toEqual([]);
+  });
 });

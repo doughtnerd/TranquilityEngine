@@ -4,7 +4,7 @@
  * the live client-to-server links between the Engine's own Worlds.
  */
 import type { Engine } from "../boot/Engine";
-import type { Schema } from "../core/data";
+import type { ScalarKind } from "../core/layout";
 import { World } from "../core/World";
 import { _writeSyntheticInput, definedInputs } from "../net/input";
 import { clientReplication } from "../net/replication/client";
@@ -154,12 +154,12 @@ export function netConditions(engine: Engine): Readonly<LinkConditions> | null {
 /** A defined input stream (ADR 0033 §5): its id and fields with their scalar kinds. */
 export interface InputStreamInfo {
   readonly id: string;
-  readonly fields: readonly { readonly name: string; readonly kind: "f32" | "i32" | "u8" }[];
+  readonly fields: readonly { readonly name: string; readonly kind: ScalarKind }[];
 }
 
 /** Every input stream the engine and the project's scripts define. */
 export function inputStreams(): InputStreamInfo[] {
-  return definedInputs().map((def) => ({ id: def.id, fields: Object.entries(def.schema as Schema).map(([name, type]) => ({ name, kind: type.kind })) }));
+  return definedInputs().map((def) => ({ id: def.id, fields: Object.entries(def.schema).map(([name, type]) => ({ name, kind: type.kind })) }));
 }
 
 /**

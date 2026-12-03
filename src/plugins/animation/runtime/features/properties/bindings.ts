@@ -363,17 +363,27 @@ function subPathWrite(c: Component, head: string, path: readonly string[], kind:
   }
 }
 
-/** A data component's numeric column (`f32`, `i32`, `u8`). */
+/**
+ * A data component's number or boolean (a top-level field, or a path through nested objects such as `hull.hp`, ADR
+ * 0680). Writes go to the column and mark the row changed, so views and caches see them.
+ */
 function dataWrite(r: Resolution, node: GameObject, def: DataComponentDef, field: string, kind: number, subtype: number): Write | string {
   const store = r.dataOn(def, node);
   if (!store.present[node.entity]) return "no such component on the node";
-  if (!def.fields.includes(field)) return "no such field";
+  const target = def.layout.node(field);
+  if (!target) return "no such field";
+  if (target.kind !== "scalar") return mismatch(kind, "a data component's string, object or list");
   const e = node.entity;
+  const leaf = target.leaf.index;
   if (kind === FLOAT) return (f, _u, at) => {
-    if (store.present[e]) store.arrays[field]![e] = f[at]!;
+    if (!store.present[e]) return;
+    store.cols[leaf]![e] = f[at]!;
+    store.markChanged(e);
   };
   if (kind === DISCRETE && subtype !== ASSET) return (_f, u, at) => {
-    if (store.present[e]) store.arrays[field]![e] = u[at]!;
+    if (!store.present[e]) return;
+    store.cols[leaf]![e] = u[at]!;
+    store.markChanged(e);
   };
   return mismatch(kind, "a data component's number");
 }

@@ -1,43 +1,86 @@
 /**
- * Data components and buffers (ADR 0017).
+ * Data components and buffers (ADR 0017, 0680).
  *
  * Data components are plain data declared with a schema and stored struct-of-arrays in typed
- * arrays (ADR 0012). Buffers are per-frame queues of plain records: the data-oriented
- * replacement for events. Both can be used from user systems and from GameBehaviors.
+ * arrays (ADR 0012): numbers, booleans, fixed-size strings, nested objects and fixed-capacity
+ * lists, laid out by `core/layout/` (ADR 0680). Buffers are per-frame queues of plain records:
+ * the data-oriented replacement for events. Both can be used from user systems and from
+ * GameBehaviors.
  */
+import { DataStore, viewPrototype, viewStringEquals } from "./dataStore";
+import { describe, isListType, isFixedStringType, layoutOf, type Layout, type Schema } from "./layout";
+import { onceWarner } from "./onceWarnings";
 import { _isReplacingRegistrations, _recordRegistration } from "./registry";
 import { World } from "./World";
 
-export interface ScalarType<K extends "f32" | "i32" | "u8" = "f32" | "i32" | "u8"> {
-  readonly kind: K;
-  readonly array: Float32ArrayConstructor | Int32ArrayConstructor | Uint8ArrayConstructor;
-}
-
-/** 32-bit float field. */
-export const f32: ScalarType<"f32"> = { kind: "f32", array: Float32Array };
-/** 32-bit signed integer field. */
-export const i32: ScalarType<"i32"> = { kind: "i32", array: Int32Array };
-/** 8-bit unsigned field, also used for booleans (0/1). */
-export const u8: ScalarType<"u8"> = { kind: "u8", array: Uint8Array };
-
-export type Schema = Record<string, ScalarType>;
-
-/** The typed array a field is stored in. */
-export type ColumnArray<T extends ScalarType> = T["kind"] extends "f32" ? Float32Array : T["kind"] extends "i32" ? Int32Array : Uint8Array;
-
-/** A data component's fields as their typed arrays, indexed by node slot (`rows.column`, ADR 0064). */
-export type Columns<S extends Schema> = { readonly [K in keyof S]: ColumnArray<S[K]> };
-
-/** The object you get from `node.getData(Def)` or a system row: live accessors over storage. */
-export type DataView<S extends Schema> = { [K in keyof S]: number };
+export {
+  bool,
+  f32,
+  f64,
+  i8,
+  i16,
+  i32,
+  list,
+  str16,
+  str32,
+  str64,
+  str128,
+  str256,
+  str512,
+  u8,
+  u16,
+  u32,
+  type ColumnArray,
+  type Columns,
+  type DataInit,
+  type DataView,
+  type FieldInit,
+  type FieldType,
+  type FieldValue,
+  type ListType,
+  type ListView,
+  type ScalarSchema,
+  type ScalarType,
+  type Schema,
+  type StringColumn,
+  type FixedStringType,
+} from "./layout";
+export { DataStore };
 
 export interface DataComponentDef<S extends Schema = Schema> {
   readonly id: string;
   /** Property name used for this component in system rows (`game.Scroller` → `scroller`). */
   readonly key: string;
   readonly schema: S;
+  /** Top-level field names. */
   readonly fields: readonly string[];
+  /** Bytes per row (ADR 0680), from the schema. */
+  readonly rowBytes: number;
+  /**
+   * Whether string field `field` of `view` (a row's view, or a nested object's or list element's) is `literal`,
+   * compared as UTF-8 bytes without decoding (the literal's encoding is cached).
+   */
+  equals(view: object, field: string, literal: string): boolean;
+  /** @internal The compiled layout (ADR 0680): leaves, columns, JSON and wire walks. */
+  readonly layout: Layout;
   /** @internal */ readonly viewProto: object;
+}
+
+/** Sizes over which `defineComponent` warns (ADR 0680): a row, and a single string or list field. */
+const ROW_WARN_BYTES = 256;
+const sizeWarnings = onceWarner({ prefix: "[myco] " });
+
+/** Warn once per component about the sizes ADR 0680 flags: a row over 256 bytes, any `str512`, a list over 256 bytes. */
+function warnSize(id: string, schema: Schema, layout: Layout): void {
+  if (layout.rowBytes > ROW_WARN_BYTES) sizeWarnings(`${id}:row`, `${id}: a row takes ${layout.rowBytes} bytes (over ${ROW_WARN_BYTES}); every node with it holds that much, and copies or sends more.`);
+  for (const name of Object.keys(schema)) {
+    const t = schema[name];
+    const bytes = layout.fieldBytes[name] ?? 0;
+    if (isListType(t) && bytes > ROW_WARN_BYTES) sizeWarnings(`${id}.${name}:list`, `${id}.${name} is ${describe(t)}: ${bytes} bytes a row (over ${ROW_WARN_BYTES}).`);
+  }
+  for (const l of layout.leaves) {
+    if (l.kind === "str" && isFixedStringType(l.type) && l.type.kind === "str512") sizeWarnings(`${id}.${l.path}:str512`, `${id}.${l.path} is str512: 512 bytes a string, used or not.`);
+  }
 }
 
 const dataById = new Map<string, DataComponentDef>();
@@ -59,28 +102,22 @@ export function defineComponent<S extends Schema>(id: string, schema: S, options
   }
   const fields = Object.keys(schema) as (keyof S & string)[];
   for (const f of fields) {
-    // `str` (ADR 0068) is for RPCs: data components are stored in typed arrays, numbers only.
-    if ((schema[f] as { kind: string }).kind === "str") throw new Error(`defineComponent("${id}"): field "${f}" is str; strings are for RPCs only, data components hold numbers (f32, i32, u8).`);
+    // `str` (ADR 0068) is the RPC string; data components use the fixed-size strings (ADR 0680).
+    if ((schema[f] as { kind?: unknown }).kind === "str") throw new Error(`defineComponent("${id}"): field "${f}" is str, the RPC string; data components use fixed-size strings (str16, str32, str64, str128, str256, str512).`);
   }
-  const viewProto: Record<string, unknown> = {};
-  for (const f of fields) {
-    Object.defineProperty(viewProto, f, {
-      enumerable: true,
-      get(this: ViewInstance) {
-        return this._s.arrays[f][this._e];
-      },
-      set(this: ViewInstance, v: number) {
-        this._s.arrays[f][this._e] = v;
-      },
-    });
-  }
+  const layout = layoutOf(schema, `defineComponent("${id}")`);
+  warnSize(id, schema, layout);
   const shortName = id.slice(id.lastIndexOf(".") + 1);
   const def: DataComponentDef<S> = {
     id,
     key: options.key ?? shortName.charAt(0).toLowerCase() + shortName.slice(1),
     schema,
     fields,
-    viewProto,
+    rowBytes: layout.rowBytes,
+    equals: viewStringEquals,
+    layout,
+    // One per definition, so what's added to it (an action set's methods, ADR 0433) stays on it.
+    viewProto: Object.create(viewPrototype(layout)) as object,
   };
   dataById.set(id, def as DataComponentDef);
   return def;
@@ -125,76 +162,6 @@ export function _onComponentUndefined(listener: (id: string, restored: DataCompo
 
 export function getDataComponentDef(id: string): DataComponentDef | undefined {
   return dataById.get(id);
-}
-
-interface ViewInstance {
-  _s: DataStore;
-  _e: number;
-}
-
-/** @internal Per-world storage for one data component. */
-export class DataStore {
-  arrays: Record<string, Float32Array | Int32Array | Uint8Array> = {};
-  present: Uint8Array;
-  dense: number[] = [];
-  denseIndex: Int32Array;
-  private views: (object | undefined)[] = [];
-
-  constructor(readonly def: DataComponentDef, capacity: number) {
-    for (const f of def.fields) this.arrays[f] = new def.schema[f].array(capacity);
-    this.present = new Uint8Array(capacity);
-    this.denseIndex = new Int32Array(capacity).fill(-1);
-  }
-
-  grow(capacity: number): void {
-    for (const f of this.def.fields) {
-      const next = new this.def.schema[f].array(capacity);
-      next.set(this.arrays[f]);
-      this.arrays[f] = next;
-    }
-    const present = new Uint8Array(capacity);
-    present.set(this.present);
-    this.present = present;
-    const denseIndex = new Int32Array(capacity).fill(-1);
-    denseIndex.set(this.denseIndex);
-    this.denseIndex = denseIndex;
-  }
-
-  add(entity: number, init?: Record<string, number | boolean>): void {
-    if (!this.present[entity]) {
-      this.present[entity] = 1;
-      this.denseIndex[entity] = this.dense.length;
-      this.dense.push(entity);
-    }
-    for (const f of this.def.fields) {
-      const v = init?.[f];
-      this.arrays[f][entity] = v === undefined ? 0 : Number(v);
-    }
-  }
-
-  remove(entity: number): void {
-    if (!this.present[entity]) return;
-    this.present[entity] = 0;
-    const i = this.denseIndex[entity];
-    const last = this.dense.pop()!;
-    if (last !== entity) {
-      this.dense[i] = last;
-      this.denseIndex[last] = i;
-    }
-    this.denseIndex[entity] = -1;
-    this.views[entity] = undefined;
-  }
-
-  view(entity: number): object {
-    let v = this.views[entity];
-    if (!v) {
-      v = Object.create(this.def.viewProto) as ViewInstance;
-      (v as ViewInstance)._s = this;
-      (v as ViewInstance)._e = entity;
-      this.views[entity] = v;
-    }
-    return v;
-  }
 }
 
 export interface BufferDef<T> {

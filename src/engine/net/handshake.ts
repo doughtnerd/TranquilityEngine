@@ -13,9 +13,10 @@ import { createBitReader, createBitWriter, type BitReader } from "./codec";
  * replication, ADR 0100. 5: relevancy leaves, relayouts, sibling order and disabled components,
  * ADR 0121. 6: ghost spawns, despawns, leaves, relayouts and structure changes in a reliable
  * lifecycle message, snapshots carry states only, ADR 0402. 7: acks name late snapshot parts of
- * older ticks, which the client reads, ADR 0405.)
+ * older ticks, which the client reads, ADR 0405. 8: field shapes take 4 bits of type for the data
+ * component field kinds of ADR 0680, f64, i8, i16, u16, u32 and bool.)
  */
-export const NET_PROTOCOL_VERSION = 7;
+export const NET_PROTOCOL_VERSION = 8;
 
 /** What a client's hello says. */
 export interface Hello {

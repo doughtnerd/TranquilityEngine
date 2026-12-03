@@ -4,7 +4,7 @@
  * inputs are per-tick data read per connection. Connections and RPCs are T10's (`connection.ts`,
  * `rpc.ts`, `session.ts`); inputs are T12's (`input.ts`).
  */
-import type { DataView, ScalarType, Schema } from "../core/data";
+import type { ScalarSchema, ScalarType } from "../core/data";
 import type { GameObject } from "../core/GameObject";
 
 /** The connection node a message came from or goes to. On a client, its one connection to the server. */
@@ -85,22 +85,25 @@ export interface InputStats {
  * A per-tick input stream (Unity's `IInputComponentData`). Clients write their input each fixed
  * tick; the server reads each connection's input for the tick it's simulating.
  */
-export interface InputDef<S extends Schema = Schema> {
+/** An input's values: numbers, booleans as 0 or 1 (ADR 0680: inputs hold numbers and booleans only). */
+export type InputValues<S extends ScalarSchema> = { [K in keyof S]: number };
+
+export interface InputDef<S extends ScalarSchema = ScalarSchema> {
   readonly id: string;
   readonly schema: S;
   /**
    * Client: this tick's input, writable (write it in fixedUpdate). Fields not written keep last
    * tick's values. Throws in a server World.
    */
-  readonly local: DataView<S>;
+  readonly local: InputValues<S>;
   /** Client: local player `player`'s input this tick, writable, as `local` is player 0's. Throws in a server World. */
-  localOf(player: number): DataView<S>;
+  localOf(player: number): InputValues<S>;
   /**
    * Client: set some of this tick's input fields (the rest keep last tick's values). `player` is
    * which of the client's local players it's for (default 0; local co-op over one connection):
    * each player's input travels and is applied on its own. Throws in a server World.
    */
-  write(values: Partial<Readonly<DataView<S>>>, player?: number): void;
+  write(values: Partial<Readonly<Record<keyof S, number | boolean>>>, player?: number): void;
   /**
    * Server: the input from `node`'s connection for the current server tick, or null before any
    * arrived. If this tick's is missing, the newest earlier one. Client: its own input, for its
@@ -108,7 +111,7 @@ export interface InputDef<S extends Schema = Schema> {
    * (replication, T11). `player` picks the client's local player (default 0). Null in Worlds that
    * aren't networked.
    */
-  of(node: GameObject, player?: number): Readonly<DataView<S>> | null;
+  of(node: GameObject, player?: number): Readonly<InputValues<S>> | null;
   /** Server: `node`'s connection's counters for this stream (for its local player `player`, default 0); null elsewhere or before its first input. */
   stats(node: GameObject, player?: number): InputStats | null;
 }

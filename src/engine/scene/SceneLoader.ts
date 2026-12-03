@@ -9,7 +9,7 @@ import { migrateToUnityCoordinates } from "./handednessMigration";
 import { migrateWaterWakeMode } from "./waterInteractionMigration";
 import { mapSceneFile } from "./sceneFileWalk";
 import { Component } from "../core/Component";
-import { getDataComponentDef, type DataComponentDef, type Schema } from "../core/data";
+import { getDataComponentDef, type DataComponentDef, type DataInit, type Schema } from "../core/data";
 import { parseHex } from "../core/colorSpace";
 import { Color, DEG2RAD, Quaternion, Vector2, Vector3 } from "../core/math";
 import { AssetRef, PlainObject, _componentAliasVersion, component, field, getComponentClass, getComponentId, getFields, isListType, resolveComponentId, type ComponentClass, type FieldInfo, type FieldOptions, type ScalarFieldType } from "../core/registry";
@@ -290,7 +290,7 @@ class Instantiation implements FoldAdapter<GameObject, Made> {
     const def = getDataComponentDef(entry.type);
     if (def) {
       if (!_componentAllowedIn(this.world, undefined, worlds, entry.type)) return undefined;
-      node.addData(def, data as Record<string, number>);
+      node.addData(def, data as DataInit<Schema>); // plain JSON, encoded straight into the columns (ADR 0680)
       return def;
     }
     // UI is made only by UI views (ADR 0421, 0423): saved UI components, the removed screen `Text` and `LocalizedText`
@@ -352,8 +352,7 @@ class Instantiation implements FoldAdapter<GameObject, Made> {
       return;
     }
     if (c instanceof Component) return this.fields(c, { [field]: value }, scope, source);
-    const view = node.getData(c) as Record<string, number> | null;
-    if (view) view[field] = Number(value);
+    if (node.hasData(c)) node.world._dataStore(c).writeField(node.entity, field, value);
   }
 
   fields(c: Component, data: Record<string, unknown>, scope: FoldScope<GameObject>, path: string): void {

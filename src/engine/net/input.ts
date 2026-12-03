@@ -62,12 +62,12 @@
  */
 import { World } from "../core/World";
 import { _recordRegistration } from "../core/registry";
-import type { DataView, Schema } from "../core/data";
+import { describe, isScalarType, type ScalarSchema } from "../core/layout";
 import { _isReplacingRegistrations } from "../core/registry";
 import { defineBuiltinSystem } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
 import { createBitReader, createBitWriter, recordCodec, type RecordCodec } from "./codec";
-import type { InputDef, InputOptions } from "./messages";
+import type { InputDef, InputOptions, InputValues } from "./messages";
 import { checkMessageId, defineMessage, forgetMessage, inputKindName } from "./catalogue";
 import { netSession, type NetPeer, type NetSession } from "./session";
 import { TickHistory } from "./tickHistory";
@@ -154,7 +154,7 @@ const fixedTicks = new WeakMap<World, number>();
  * if (input) body.velocity.x = input.x * speed;
  * ```
  */
-export function defineInput<S extends Schema>(id: string, schema: S, options: InputOptions = {}): InputDef<S> {
+export function defineInput<S extends ScalarSchema>(id: string, schema: S, options: InputOptions = {}): InputDef<S> {
   checkMessageId("defineInput", id);
   if (streams.has(id) && !_isReplacingRegistrations()) throw new Error(`Input "${id}" is already defined.`);
   const redundancy = options.redundancy ?? DEFAULT_INPUT_REDUNDANCY;
@@ -162,7 +162,9 @@ export function defineInput<S extends Schema>(id: string, schema: S, options: In
     throw new Error(`defineInput("${id}"): redundancy must be an integer from 0 to ${MAX_PER_PACKET - 1} (got ${redundancy}).`);
   }
   for (const f of Object.keys(schema)) {
-    if ((schema[f] as { kind: string }).kind === "str") throw new Error(`defineInput("${id}"): field "${f}" is str; inputs hold numbers (send strings with an RPC).`);
+    if ((schema[f] as { kind?: unknown }).kind === "str") throw new Error(`defineInput("${id}"): field "${f}" is str; inputs hold numbers (send strings with an RPC).`);
+    // ADR 0680: numbers and booleans only; text and records travel in RPCs.
+    if (!isScalarType(schema[f])) throw new Error(`defineInput("${id}"): field "${f}" is ${describe(schema[f])}; inputs hold numbers and booleans only (f32, f64, i8, i16, i32, u8, u16, u32, bool). Send strings, objects and lists with an RPC.`);
   }
   const encoding = options.encoding ?? {};
   for (const f of Object.keys(encoding)) if (!(f in schema)) throw new Error(`defineInput("${id}"): encoding names "${f}", which isn't a field.`);
@@ -215,11 +217,11 @@ export function defineInput<S extends Schema>(id: string, schema: S, options: In
     id,
     schema,
     get local() {
-      return writable(World.require(), 0) as DataView<S>;
+      return writable(World.require(), 0) as InputValues<S>;
     },
     localOf(player) {
       checkPlayer("localOf", player);
-      return writable(World.require(), player) as DataView<S>;
+      return writable(World.require(), player) as InputValues<S>;
     },
     write(values, player = 0) {
       checkPlayer("write", player);
@@ -228,8 +230,9 @@ export function defineInput<S extends Schema>(id: string, schema: S, options: In
         const v = (values as Record<string, unknown>)[key];
         const i = fields.indexOf(key);
         if (i < 0) throw new Error(`Input "${id}".write: there's no field "${key}" (fields: ${fields.join(", ")}).`);
-        if (typeof v !== "number") throw new Error(`Input "${id}".write: field "${key}" must be a number (got ${typeof v}).`);
-        current[key] = codec.quantizeAt(i) ? codec.coerceAt(i, v) : v;
+        if (typeof v !== "number" && typeof v !== "boolean") throw new Error(`Input "${id}".write: field "${key}" must be a number or boolean (got ${typeof v}).`);
+        const n = typeof v === "boolean" ? (v ? 1 : 0) : v;
+        current[key] = codec.quantizeAt(i) ? codec.coerceAt(i, n) : n;
       }
     },
     of(node, player = 0) {
@@ -239,7 +242,7 @@ export function defineInput<S extends Schema>(id: string, schema: S, options: In
       if (session.isServer) {
         const peer = session.connectionOf(node);
         const state = peer ? stream.servers.get(session)?.get(peer)?.get(player) : undefined;
-        return (state?.current as Readonly<DataView<S>> | undefined) ?? null;
+        return (state?.current as Readonly<InputValues<S>> | undefined) ?? null;
       }
       // A client has its own input only, for its connection node (or a node it owns, T11).
       const peer = session.connectionOf(node);
@@ -248,8 +251,8 @@ export function defineInput<S extends Schema>(id: string, schema: S, options: In
       if (!state) return null;
       // As the server will read it (f32, quantized, i32, u8), so prediction matches it.
       const replay = session.replayTick;
-      if (replay !== null) return replayed(stream, state, replay) as Readonly<DataView<S>> | null;
-      return stream.codec.coerce(state.current) as Readonly<DataView<S>>;
+      if (replay !== null) return replayed(stream, state, replay) as Readonly<InputValues<S>> | null;
+      return stream.codec.coerce(state.current) as Readonly<InputValues<S>>;
     },
     stats(node, player = 0) {
       const world = World.require();
@@ -260,7 +263,7 @@ export function defineInput<S extends Schema>(id: string, schema: S, options: In
       return state ? { ...state.stats } : null;
     },
   };
-  defs.set(id, def as unknown as InputDef<Schema>); // T15 tools
+  defs.set(id, def as unknown as InputDef<ScalarSchema>); // T15 tools
   _recordRegistration("inputs", id);
   return def;
 }
@@ -268,10 +271,10 @@ export function defineInput<S extends Schema>(id: string, schema: S, options: In
 // --- T15 tools (additive): the editor's Network panel and thin clients --------------------------
 
 /** Defined streams, by id (the newest definition of each). */
-const defs = new Map<string, InputDef<Schema>>();
+const defs = new Map<string, InputDef<ScalarSchema>>();
 
 /** @internal Editor tools: every defined input stream. */
-export function definedInputs(): InputDef<Schema>[] {
+export function definedInputs(): InputDef<ScalarSchema>[] {
   return [...defs.values()];
 }
 
@@ -295,7 +298,7 @@ export function _writeSyntheticInput(world: World, id: string, values: Readonly<
  * @internal Define `id` again in place of its stream, outside the editor's script reload: an action set asset whose
  * file changed (ADR 0433) redefines its networked set's stream.
  */
-export function _redefineInput<S extends Schema>(id: string, schema: S, options: InputOptions = {}): InputDef<S> {
+export function _redefineInput<S extends ScalarSchema>(id: string, schema: S, options: InputOptions = {}): InputDef<S> {
   if (_isReplacingRegistrations()) return defineInput(id, schema, options);
   const previous = streams.get(id);
   streams.delete(id);

@@ -52,6 +52,17 @@ function startReorder(e: PointerEvent, scene: OpenScene, path: NodePath, info: C
  * One component, shared by every node in `paths` (`infos` holds each node's copy, in the same
  * order). `siblings` (a single node's whole list) makes it reorderable.
  */
+/** A data component's row size and per-field bytes (ADR 0680), with how much of each string and list is in use. */
+function dataSizeTitle(info: ComponentInfo): string {
+  if (info.rowBytes === undefined) return "Data component";
+  const lines = info.fields.map((f) => {
+    const bytes = info.fieldBytes?.[f.name] ?? 0;
+    const used = f.usage ? ` (${f.usage.used} of ${f.usage.capacity} ${f.usage.unit} used)` : "";
+    return `${f.name}: ${bytes} B${used}`;
+  });
+  return [`Data component: ${info.rowBytes} bytes per node`, ...lines].join("\n");
+}
+
 export function ComponentCard(props: { scene: OpenScene; paths: NodePath[]; infos: ComponentInfo[]; siblings?: readonly ComponentInfo[] }) {
   const { paths, infos } = props;
   const info = infos[infos.length - 1];
@@ -121,7 +132,11 @@ export function ComponentCard(props: { scene: OpenScene; paths: NodePath[]; info
           onChange={(e) => setComponentEnabled(scene, toggleable, (e.currentTarget as HTMLInputElement).checked)}
         />
         {title}
-        {info.kind === "data" && <span class="badge">data</span>}
+        {info.kind === "data" && (
+          <span class="badge" title={dataSizeTitle(info)}>
+            data{info.rowBytes !== undefined ? ` · ${info.rowBytes} B` : ""}
+          </span>
+        )}
         {badge && (
           <span class="badge worlds-badge" title={badge === MIXED ? "The selected nodes differ in which Worlds have this component" : `Created only in Worlds tagged ${badge}`}>
             {badge}
