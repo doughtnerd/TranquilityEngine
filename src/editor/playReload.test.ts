@@ -19,7 +19,6 @@ export const Speed = defineComponent("game.Speed", { v: f32${v.speedFields ?? ""
 
 defineSystem({
   name: "game.SpeedUp",
-  phase: "update",
   query: [Speed],
   onUpdate(rows) {
     for (const row of rows) (row.speed as { v: number }).v += ${v.speedUp ?? 1};

@@ -14,7 +14,7 @@
  */
 import type { Component } from "../core/Component";
 import { getComponentClass } from "../core/registry";
-import { defineBuiltinSystem } from "../core/systems";
+import { defineBuiltinSystem, UISystemGroup } from "../core/systems";
 import type { World } from "../core/World";
 import { Assets } from "../scene/Assets";
 import type { GameObject } from "../core/GameObject";
@@ -508,10 +508,10 @@ export function _removeMediaPlayer(world: World, player: UIMediaPlayer): void {
 
 defineBuiltinSystem({
   name: "engine.UIMedia",
-  phase: "lateUpdate",
+  group: UISystemGroup,
   // After the UI syncs: a Svelte binding's write this frame reaches the source this frame.
   after: ["engine.UIHostSync"],
-  onUpdate: (w) => {
+  onUpdate: ({ world: w }) => {
     const set = players.get(w);
     if (!set?.size) return;
     const dt = w.time.unscaledDeltaTime;

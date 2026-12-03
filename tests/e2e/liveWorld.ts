@@ -7,7 +7,7 @@ import type { Page } from "./fixtures";
  * The editor's `window.playEngine` is the play Engine; `globalThis.__myco` is the engine module
  * scripts import as "myco". The default World is `playEngine.world`. Another World's nodes aren't
  * reachable from a `WorldHandle` (ADR 0032), so, like a game script, the spec defines a system
- * (`myco.defineSystem`) that runs in every World and keeps the `ctx.world` each run is given,
+ * (`myco.defineSystem`) that runs in every World and keeps the `state.world` each run is given,
  * keyed by that World's handle (`myco.Engine.findWorld`, which looks in the current World's
  * Engine, so the edit Engine's Worlds never answer for the play Engine's). A World is known once it
  * has stepped a frame; it stays readable while paused.
@@ -25,7 +25,7 @@ export interface LiveNode {
   addBehavior(type: unknown, init?: object): unknown;
 }
 
-/** A World, as page callbacks see it (`SystemContext.world` / `Engine.world`'s public members). */
+/** A World, as page callbacks see it (`SystemState.world` / `Engine.world`'s public members). */
 export interface LiveWorld {
   readonly name: string;
   readonly root: LiveNode;
@@ -82,11 +82,10 @@ export function inLiveWorld(page: Page, world: string | null, fn: (w: LiveWorld 
         const worlds = (seen = g[key] = new WeakMap());
         myco.defineSystem({
           name: "e2e.LiveWorlds",
-          phase: "update",
           worlds: ["*"],
           onUpdate(_rows: unknown, ctx: { world: LiveWorld }) {
-            const handle = myco.Engine.findWorld(ctx.world.name) as Handle | null;
-            if (handle) worlds.set(handle, ctx.world);
+            const handle = myco.Engine.findWorld(state.world.name) as Handle | null;
+            if (handle) worlds.set(handle, state.world);
           },
         });
       }

@@ -3,7 +3,7 @@
 // - client and server: the predicted movement system (on a client it moves only the player it
 //   owns, ahead of the server, and re-runs when a snapshot corrects it);
 // - the server only: a player per connection, firing, shots and hits, scores.
-import { Color, Connection, ConnectionState, GameObject, Input, Mathf, Replicated, SpriteRenderer, Transform, defineSystem, type DataView } from "myco";
+import { Color, Connection, ConnectionState, GameObject, Input, Mathf, Replicated, SpriteRenderer, Transform, defineSystem, type DataView, FixedStepSimulationSystemGroup, PredictedSimulationSystemGroup, PresentationSystemGroup } from "myco";
 import { Actors } from "./behaviors/Actors";
 import {
   FIRE_COOLDOWN,
@@ -39,7 +39,7 @@ const key = (...names: string[]) => names.some((n) => Input.getKey(n));
  */
 defineSystem({
   name: "arena.ReadInput",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["client"],
   // The predicted move reads this step's input: write it first, so client and server agree on each tick's input.
   before: ["arena.MovePlayers"],
@@ -56,21 +56,20 @@ defineSystem({
  */
 defineSystem({
   name: "arena.WatchConnection",
-  phase: "update",
   worlds: ["client"],
   query: [Connection],
-  onUpdate(rows, ctx) {
-    let state: ClientConnection = "none";
-    for (const row of rows) state = (row.connection as { state: number }).state === ConnectionState.open ? "open" : "connecting";
-    const before = connectionStates.get(ctx.time) ?? "none";
-    connectionStates.set(ctx.time, state === "none" && before !== "none" ? "lost" : state);
+  onUpdate(rows, state) {
+    let connection: ClientConnection = "none";
+    for (const row of rows) connection = (row.connection as { state: number }).state === ConnectionState.open ? "open" : "connecting";
+    const before = connectionStates.get(state.time) ?? "none";
+    connectionStates.set(state.time, connection === "none" && before !== "none" ? "lost" : connection);
   },
 });
 
 /** Colors each player by its owner and points its aim marker (a child sprite) where it last moved. */
 defineSystem({
   name: "arena.ShowPlayers",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   worlds: ["client"],
   query: [Transform, Player],
   onUpdate(rows) {
@@ -97,11 +96,10 @@ defineSystem({
  */
 defineSystem({
   name: "arena.MovePlayers",
-  phase: "fixedUpdate",
-  predicted: true,
+  group: PredictedSimulationSystemGroup,
   worlds: ["client", "server"],
   query: [Transform, Player],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     for (const row of rows) {
       const input = Move.of(row.node);
       if (!input) continue;
@@ -112,8 +110,8 @@ defineSystem({
         y /= length;
       }
       const p = row.transform.position;
-      p.x = Mathf.clamp(p.x + x * PLAYER_SPEED * ctx.dt, -HALF_WIDTH + PLAYER_RADIUS, HALF_WIDTH - PLAYER_RADIUS);
-      p.y = Mathf.clamp(p.y + y * PLAYER_SPEED * ctx.dt, -HALF_HEIGHT + PLAYER_RADIUS, HALF_HEIGHT - PLAYER_RADIUS);
+      p.x = Mathf.clamp(p.x + x * PLAYER_SPEED * state.dt, -HALF_WIDTH + PLAYER_RADIUS, HALF_WIDTH - PLAYER_RADIUS);
+      p.y = Mathf.clamp(p.y + y * PLAYER_SPEED * state.dt, -HALF_HEIGHT + PLAYER_RADIUS, HALF_HEIGHT - PLAYER_RADIUS);
       if (length > 0) {
         const data = row.player as PlayerView;
         data.aimX = input.x / length;
@@ -140,7 +138,6 @@ function spawnPoint(id: number, away?: { x: number; y: number }): readonly [numb
  */
 defineSystem({
   name: "arena.SpawnPlayers",
-  phase: "update",
   worlds: ["server"],
   query: [Connection],
   onUpdate(rows) {
@@ -169,15 +166,15 @@ defineSystem({
 /** Fires a shot while a player's fire input is held, at most every `FIRE_COOLDOWN` seconds. */
 defineSystem({
   name: "arena.Fire",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["arena.MovePlayers"],
   query: [Transform, Player],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const shots: { parent: GameObject | null; x: number; y: number; dx: number; dy: number; shooter: number }[] = [];
     for (const row of rows) {
       const data = row.player as PlayerView;
-      data.cooldown = Math.max(0, data.cooldown - ctx.dt);
+      data.cooldown = Math.max(0, data.cooldown - state.dt);
       const input = Move.of(row.node);
       if (!input?.fire || data.cooldown > 0) continue;
       data.cooldown = FIRE_COOLDOWN;
@@ -203,19 +200,19 @@ defineSystem({
  */
 defineSystem({
   name: "arena.Shots",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["arena.Fire"],
   query: [Transform, Shot],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const all = players();
     const reach = (PLAYER_RADIUS + SHOT_RADIUS) ** 2;
     for (const row of rows) {
       const shot = row.shot as ShotView;
       const p = row.transform.position;
-      p.x += shot.vx * ctx.dt;
-      p.y += shot.vy * ctx.dt;
-      shot.life -= ctx.dt;
+      p.x += shot.vx * state.dt;
+      p.y += shot.vy * state.dt;
+      shot.life -= state.dt;
       let done = shot.life <= 0 || Math.abs(p.x) > HALF_WIDTH - SHOT_RADIUS || Math.abs(p.y) > HALF_HEIGHT - SHOT_RADIUS;
       for (const target of all) {
         if (done) break;

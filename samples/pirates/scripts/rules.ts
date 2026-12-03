@@ -2,7 +2,7 @@
 // holder scores a point a second; a sunk holder drops it where it sank), power-ups growing at
 // their spots and what they do, ghost ships' fog clouds, and the storm's lightning. Weather and
 // wave height follow the replicated match state in every World (weather.ts).
-import { GameObject, Replicated, Transform, defineSystem } from "myco";
+import { GameObject, Replicated, Transform, defineSystem, FixedStepSimulationSystemGroup } from "myco";
 import { Actors } from "./behaviors/Actors";
 import {
   CLOUD_PREFAB,
@@ -104,20 +104,20 @@ function startMatch(world: object): void {
  */
 defineSystem({
   name: "pirates.Match",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   before: ["pirates.Sail"],
-  onUpdate(_rows, ctx) {
+  onUpdate(_rows, state) {
     const g = game();
     if (!g) return;
     const f = flag();
-    if (f && !flagHome.has(ctx.world)) flagHome.set(ctx.world, { x: f.node.transform!.position.x, z: f.node.transform!.position.z });
+    if (f && !flagHome.has(state.world)) flagHome.set(state.world, { x: f.node.transform!.position.x, z: f.node.transform!.position.z });
     if (g.phase === Phase.waiting) {
-      if (ships().length > 0 && (startGate?.(ctx.world) ?? true)) startMatch(ctx.world);
+      if (ships().length > 0 && (startGate?.(state.world) ?? true)) startMatch(state.world);
       return;
     }
     if (g.phase === Phase.playing) {
-      g.timeLeft = Math.max(0, g.timeLeft - ctx.dt);
+      g.timeLeft = Math.max(0, g.timeLeft - state.dt);
       if (g.timeLeft > 0) return;
       const order = ranking(ships());
       g.phase = Phase.over;
@@ -125,11 +125,11 @@ defineSystem({
       g.results = 0;
       g.storm = 0;
       const result: MatchResult = { winner: g.winner, order: order.map((s) => ({ team: s.data.team, bot: s.data.bot !== 0, score: Math.floor(s.data.score), kills: s.data.kills, sinks: s.data.sinks })) };
-      holdResults.set(ctx.world, (matchOver?.(result) ?? "restart") === "hold");
+      holdResults.set(state.world, (matchOver?.(result) ?? "restart") === "hold");
       return;
     }
-    g.results += ctx.dt;
-    if (g.results >= RESULTS_SECONDS && !holdResults.get(ctx.world)) startMatch(ctx.world);
+    g.results += state.dt;
+    if (g.results >= RESULTS_SECONDS && !holdResults.get(state.world)) startMatch(state.world);
   },
 });
 const holdResults = new WeakMap<object, boolean>();
@@ -137,16 +137,16 @@ const holdResults = new WeakMap<object, boolean>();
 /** The flag: picked up by the nearest ship that sails over it, carried above its holder, dropped where the holder sinks. Its holder scores a point a second. */
 defineSystem({
   name: "pirates.Flag",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["pirates.Collide"],
-  onUpdate(_rows, ctx) {
+  onUpdate(_rows, state) {
     const f = flag();
     const g = game();
     if (!f || !g) return;
     const all = ships();
     const p = f.node.transform!.position;
-    f.data.cooldown = Math.max(0, f.data.cooldown - ctx.dt);
+    f.data.cooldown = Math.max(0, f.data.cooldown - state.dt);
     if (f.data.carrier >= 0) {
       const holder = flagHolder(all, f.data.carrier);
       if (!holder || holder.data.sunk > 0 || g.phase === Phase.over) {
@@ -159,7 +159,7 @@ defineSystem({
       }
       const h = holder.node.transform!.position;
       p.set(h.x, 0, h.z);
-      if (g.phase === Phase.playing) holder.data.score += ctx.dt;
+      if (g.phase === Phase.playing) holder.data.score += state.dt;
       return;
     }
     if (f.data.cooldown > 0 || g.phase !== Phase.playing) return;
@@ -183,11 +183,11 @@ defineSystem({
 /** Power-ups: each spot grows one (its kind, or any), a ship that sails through takes it, and the spot grows another later. */
 defineSystem({
   name: "pirates.PickupSpots",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["pirates.Flag"],
   query: [Transform, PickupSpot],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const g = game();
     if (!g || g.phase !== Phase.playing) return;
     const pickups: { node: GameObject; data: PickupView }[] = [];
@@ -200,7 +200,7 @@ defineSystem({
       const spot = row.pickupSpot as PickupSpotView;
       spot.index = ++index;
       if (pickups.some((p) => p.data.spot === spot.index)) continue;
-      spot.timer -= ctx.dt;
+      spot.timer -= state.dt;
       if (spot.timer > 0) continue;
       const kind = spot.kind || 1 + Math.floor(Math.random() * 3);
       const w = row.transform.worldPosition;
@@ -237,13 +237,13 @@ function apply(ship: ShipInfo, kind: number): void {
 /** Power-ups wear off; a ghost ship drops its fog cloud with F (a bot, when it fires); clouds fade. */
 defineSystem({
   name: "pirates.PowerUps",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["pirates.PickupSpots"],
-  onUpdate(_rows, ctx) {
+  onUpdate(_rows, state) {
     for (const s of ships()) {
-      s.data.wind = Math.max(0, s.data.wind - ctx.dt);
-      s.data.ghost = Math.max(0, s.data.ghost - ctx.dt);
+      s.data.wind = Math.max(0, s.data.wind - state.dt);
+      s.data.ghost = Math.max(0, s.data.ghost - state.dt);
       if (s.data.ghost <= 0) s.data.cloud = 0;
       if (!s.data.cloud || s.data.sunk > 0) continue;
       const helm = helmOf(s.node, s.data);
@@ -257,7 +257,7 @@ defineSystem({
       Fx.send({ kind: FxKind.cloud, x: p.x, y: 0, z: p.z });
     }
     for (const c of clouds()) {
-      c.data.life -= ctx.dt;
+      c.data.life -= state.dt;
       if (c.data.life <= 0) GameObject.destroy(c.node);
     }
   },
@@ -272,17 +272,17 @@ const nextStrike = new WeakMap<object, number>();
  */
 defineSystem({
   name: "pirates.Storm",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["pirates.PowerUps"],
-  onUpdate(_rows, ctx) {
+  onUpdate(_rows, state) {
     const g = game();
     const storming = !!g && g.storm > 0;
-    const clock = lightningClock(nextStrike.get(ctx.world), storming, ctx.dt, Math.random());
-    if (clock.left === undefined) nextStrike.delete(ctx.world);
-    else nextStrike.set(ctx.world, clock.left);
+    const clock = lightningClock(nextStrike.get(state.world), storming, state.dt, Math.random());
+    if (clock.left === undefined) nextStrike.delete(state.world);
+    else nextStrike.set(state.world, clock.left);
     if (!g || !storming) return;
-    g.storm = Math.max(0, g.storm - ctx.dt);
+    g.storm = Math.max(0, g.storm - state.dt);
     if (!clock.strike) return;
     const target = pickLightningTarget(ships(), g.stormTeam, Math.random());
     if (target) {

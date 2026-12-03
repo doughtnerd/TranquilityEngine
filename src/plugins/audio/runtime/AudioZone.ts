@@ -20,7 +20,7 @@
 import { Component } from "../../../engine/core/Component";
 import { Vector3, type Vec3Like } from "../../../engine/core/math";
 import { AssetRef, component, field } from "../../../engine/core/registry";
-import type { BuiltinSystem } from "../../../engine/core/systems";
+import { type EngineSystem, PresentationSystemGroup, type SystemState } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
 import { isPlaylistPath } from "../../../engine/audio/playlist/format";
 import { dbToGain } from "../../../engine/audio/decibels";
@@ -216,11 +216,11 @@ function listenerIn(world: World): Vec3Like | null {
 }
 
 /** @internal ADR 0347: places and levels every enabled zone in the World that plays, before the audio frame. */
-export const AUDIO_ZONE_SYSTEM: BuiltinSystem = {
+export const AUDIO_ZONE_SYSTEM: EngineSystem = {
   name: "engine.AudioZones",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   before: ["engine.Audio"],
-  onUpdate(world: World): void {
+  onUpdate({ world }: SystemState): void {
     const zones = world._componentsOfType(AudioZone);
     if (zones.length === 0 || !worldPlays(world)) return;
     const listener = listenerIn(world);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Assets, Engine, GameBehavior, GameObject, Input, SceneManager, Time, defineSystem, type WorldConfig } from "../index";
+import { Assets, Engine, GameBehavior, GameObject, Input, SceneManager, Time, defineSystem, type WorldConfig, FixedStepSimulationSystemGroup } from "../index";
 import { _undefineSystem } from "../core/systems";
 import { onEngineLifecycle } from "../core/engineLifecycle";
 import { World } from "../core/World";
@@ -38,23 +38,22 @@ beforeEach(() => {
   Assets.addSource(Assets.fromObject(files));
   defineSystem({
     name: PROBE_FIXED,
-    phase: "fixedUpdate",
+    group: FixedStepSimulationSystemGroup,
     worlds: probeWorlds,
-    onUpdate(_rows, ctx) {
-      const s = entry(ctx.world.name);
+    onUpdate(_rows, state) {
+      const s = entry(state.world.name);
       s.fixedSteps++;
       s.fixedDeltaTime = Time.fixedDeltaTime;
-      s.current &&= World.active === ctx.world;
+      s.current &&= World.active === state.world;
     },
   });
   defineSystem({
     name: PROBE_UPDATE,
-    phase: "update",
     worlds: probeWorlds,
-    onUpdate(_rows, ctx) {
-      const s = entry(ctx.world.name);
+    onUpdate(_rows, state) {
+      const s = entry(state.world.name);
       s.frames++;
-      s.current &&= World.active === ctx.world && Time.frameCount === ctx.time.frameCount;
+      s.current &&= World.active === state.world && Time.frameCount === state.time.frameCount;
       s.scenes = SceneManager.scenes.map((n) => n.name);
       s.space = Input.getKey("space");
     },
@@ -181,10 +180,9 @@ describe("several Worlds per Engine (T1)", () => {
     let added = false;
     defineSystem({
       name: "test.engineWorlds.adder",
-      phase: "update",
       worlds: ["server"],
-      onUpdate(_rows, ctx) {
-        if (ctx.world.name === "Match" && !added) {
+      onUpdate(_rows, state) {
+        if (state.world.name === "Match" && !added) {
           added = true;
           GameObject.create("bomb").addBehavior(SelfDestruct);
         }
@@ -282,8 +280,8 @@ describe("wave 1 review fixes", () => {
   });
 
   it("still applies a World's own include and exclude", async () => {
-    defineSystem({ name: "test.review.Srv", phase: "update", worlds: ["server"], onUpdate() {} });
-    defineSystem({ name: "test.review.Dbg", phase: "update", onUpdate() {} });
+    defineSystem({ name: "test.review.Srv", worlds: ["server"], onUpdate() {} });
+    defineSystem({ name: "test.review.Dbg", onUpdate() {} });
     const engine = await Engine.create({ headless: true, bootstrap: { worlds: [{ name: "Default", systems: { include: ["test.review.Srv"], exclude: ["test.review.Dbg"] } }] } });
     expect(engine.world.systemNames()).toContain("test.review.Srv");
     expect(engine.world.systemNames()).not.toContain("test.review.Dbg");

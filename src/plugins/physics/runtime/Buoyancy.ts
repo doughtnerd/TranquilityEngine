@@ -12,7 +12,7 @@ import { physics3DOf } from "./systems3d";
 import { Component } from "../../../engine/core/Component";
 import { Quaternion, Vector2, Vector3 } from "../../../engine/core/math";
 import { component, field } from "../../../engine/core/registry";
-import type { BuiltinSystem } from "../../../engine/core/systems";
+import { type EngineSystem, FixedStepSimulationSystemGroup, PresentationSystemGroup } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
 import { pushWaterFootprint, tuneWaterFootprint, waterDisturbancesEnabled, type WaterFootprint } from "../../../engine/render/water/disturbances";
 import { WaterDisturber } from "../../../engine/render/water/WaterDisturber";
@@ -238,12 +238,12 @@ const FOOTPRINT: WaterFootprint = { key: {}, x: 0, z: 0, hx: 1, hz: 0, halfLengt
 
 // After scripts' fixedUpdate (so a script's waveScale or force this step counts) and before the 3D push.
 /** @internal Registered by the Physics 3D plugin. */
-export const BUOYANCY_SYSTEM: BuiltinSystem = {
+export const BUOYANCY_SYSTEM: EngineSystem = {
   name: "engine.Buoyancy",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   after: ["engine.FixedUpdateScripts"],
   before: ["engine.Physics3DPush"],
-  onUpdate: (world, dt) => {
+  onUpdate: ({ world, dt }) => {
     const floats = world._componentsOfType(Buoyancy);
     if (!floats.length) return;
     const time = waterTime(world);
@@ -257,11 +257,11 @@ export const BUOYANCY_SYSTEM: BuiltinSystem = {
  * step doesn't drop them (the field would let the water fill back in, and they would splash again). Only where water
  * is drawn (`waterDisturbancesEnabled`): nothing on a server.
  */
-export const BUOYANCY_WATER_SYSTEM: BuiltinSystem = {
+export const BUOYANCY_WATER_SYSTEM: EngineSystem = {
   name: "engine.BuoyancyWater",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   after: ["engine.LateUpdateScripts"],
-  onUpdate: (world) => {
+  onUpdate: ({ world }) => {
     if (!waterDisturbancesEnabled(world)) return;
     const floats = world._componentsOfType(Buoyancy);
     if (!floats.length) return;

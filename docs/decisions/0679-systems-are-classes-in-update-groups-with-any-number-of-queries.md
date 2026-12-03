@@ -211,6 +211,29 @@ case are removed. `PHASES` stays internal as the four root groups' slots.
 - Rate managers on groups other than the fixed step (Unity's `RateManager`): not now.
 - `RequireForUpdate` (skip a system until a query matches): not now; `enabled` covers manual cases.
 
+## As built (2026-12-03)
+
+- **Engine groups.** Core declares the four roots, `InputSystemGroup` (every built-in of the old `input` phase but
+  `water.DepthMaps`) and `UISystemGroup` (UI host flush and sync, media, UI animation, after `engine.LateUpdateScripts`),
+  plus the id of `PredictedSimulationSystemGroup`, whose class `engine/net/predictedGroup.ts` supplies. Other built-ins
+  (physics, network, audio, scripts) sit directly in their root group, ordered by id as before: their name constraints
+  are already between siblings. More groups (physics, network, audio) can be carved out when something needs to order
+  against them as a whole.
+- **Predicted group placement.** After `engine.FixedUpdateScripts`, `engine.NavWriteBack` and `engine.PredictionTick`;
+  before `animation.FixedEvaluate` and the physics pushes. Defined predicted systems used to run last in the fixed step
+  (after physics) by default; now they run before physics, as in Unity. `engine.InputNetReplay` (a no-op outside
+  re-simulation) and `animation.PredictedRootMotion` are its built-in members. A fixed-step system that writes input
+  the predicted systems read orders itself `before: [PredictedSimulationSystemGroup]`.
+- **Fixed step.** `FixedStepSimulationSystemGroup.onUpdate` calls `World._runFixedSteps(runChildren)`, which keeps the
+  accumulator, `maxSubSteps`, `fixedTime`, fixed waits and `fixedAlpha`; `RunChildren` takes `(filter?, dt?)`.
+- **Engine built-ins** are `EngineSystem`s (an `ISystem` object with `name` and `group`; one shared object for every
+  World). The pre-0679 `(world, dt)` shape stays only behind `registerEngineSystems` for the navigation plugin, which is
+  frozen until its upstream merge; it is adapted to an `EngineSystem` on registration.
+- `Scheduler.order(group)` still accepts the old phase names as the roots' slots (tests and tools); `Scheduler.tree()`
+  gives the group tree. `listSystemCatalog()` entries carry `kind`, `group` and `root` instead of `phase`.
+- `World._net` stays as the session's slot (typed `object`); `WorldNet`, `PredictedRun` in core and
+  `Scheduler.runPredicted` are gone (`Scheduler.runChildrenOf(group, dt, filter)` re-simulates).
+
 ## References
 
 - `src/engine/core/systems.ts` (`SystemDef`, `BuiltinSystem`, `Scheduler`), `src/engine/core/World.ts` (`step`),

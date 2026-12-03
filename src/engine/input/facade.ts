@@ -7,7 +7,7 @@ import { Vector2, Vector3 } from "../core/math";
 import { World } from "../core/World";
 import { _setInputFacade, type GameBehavior } from "../core/Component";
 import type { DataComponentDef } from "../core/data";
-import { defineBuiltinSystem } from "../core/systems";
+import { defineBuiltinSystem, FixedStepSimulationSystemGroup, InputSystemGroup } from "../core/systems";
 import { Storage } from "../platform/Storage";
 import type { GameObject } from "../core/GameObject";
 import { ActionEvents, ActionPhase, actionSets, type ActionEvent, type ActionEventPhase, type ActionInfo, type ActionSetDef } from "./actions";
@@ -440,6 +440,6 @@ function dispatch(world: World): void {
   }
 }
 
-defineBuiltinSystem({ name: "engine.InputEventScripts", phase: "input", after: ["engine.InputEvaluate"], onUpdate: (w) => dispatch(w) });
+defineBuiltinSystem({ name: "engine.InputEventScripts", group: InputSystemGroup, after: ["engine.InputEvaluate"], onUpdate: ({ world: w }) => dispatch(w) });
 // Server pawns' events come from the network in the fixed step (inputNet.ts).
-defineBuiltinSystem({ name: "engine.InputTickEventScripts", phase: "fixedUpdate", after: ["engine.InputNetApply"], before: ["engine.FixedUpdateScripts"], onUpdate: (w) => dispatch(w) });
+defineBuiltinSystem({ name: "engine.InputTickEventScripts", group: FixedStepSimulationSystemGroup, after: ["engine.InputNetApply"], before: ["engine.FixedUpdateScripts"], onUpdate: ({ world: w }) => dispatch(w) });

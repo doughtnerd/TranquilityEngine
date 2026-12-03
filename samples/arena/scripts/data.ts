@@ -55,7 +55,7 @@ export type ClientConnection = "none" | "connecting" | "open" | "lost";
 
 /**
  * Client Worlds' connection states, keyed by the World's clock (Worlds share these modules, so
- * state is per World): a behavior's `this.time` is the same object as a system's `ctx.time` in
+ * state is per World): a behavior's `this.time` is the same object as a system's `state.time` in
  * that World.
  */
 export const connectionStates = new WeakMap<object, ClientConnection>();

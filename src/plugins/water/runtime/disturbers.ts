@@ -10,7 +10,7 @@
 // Visual only: everything is skipped while the World collects no footprints (`waterDisturbancesEnabled`: a World
 // that draws no water, a server).
 import type * as PhysicsModule from "../../physics/runtime";
-import type { BuiltinSystem } from "../../../engine/core/systems";
+import { type EngineSystem, PresentationSystemGroup, type SystemState } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
 import { AXIS_INDEX, capsuleSize, sphereRadius } from "../../../engine/physics/shape3d";
 import { MeshRenderer } from "../../../engine/render/components";
@@ -241,11 +241,11 @@ function pushDisturbers(p: WaterPhysics | null, world: World, water: WaterSurfac
  * move this frame counts) and after the frame's fixed steps (so bodies are where physics put them): the footprints of
  * moving colliders and of `WaterDisturber` nodes in the World's first enabled surface. Only where water is drawn.
  */
-export const WATER_DISTURBERS_SYSTEM: BuiltinSystem = {
+export const WATER_DISTURBERS_SYSTEM: EngineSystem = {
   name: "water.Disturbers",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   after: ["engine.LateUpdateScripts"],
-  onUpdate(world) {
+  onUpdate({ world }: SystemState) {
     if (!waterDisturbancesEnabled(world)) return;
     const water = firstSurface(world);
     if (!water) return;

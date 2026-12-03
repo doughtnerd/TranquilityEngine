@@ -8,7 +8,7 @@ import { worldsMatch } from "../core/worlds";
 
 const runs: string[] = [];
 const counting = (name: string, worlds: string[]) =>
-  defineSystem({ name, phase: "update", worlds, onUpdate: (_rows, ctx) => void runs.push(`${name}@${ctx.world.name}`) });
+  defineSystem({ name, worlds, onUpdate: (_rows, state) => void runs.push(`${name}@${state.world.name}`) });
 
 counting("test.cat.Somewhere", ["somewhere"]);
 counting("test.cat.Default", ["default"]);
@@ -18,9 +18,9 @@ const world = (name: string, tags: string[]) => new World("runtime", {}, { name,
 describe("the system catalog (T2)", () => {
   it("lists built-ins for every World and defined systems with their filters", () => {
     const catalog = listSystemCatalog();
-    expect(catalog.find((s) => s.name === "engine.UpdateScripts")).toEqual({ name: "engine.UpdateScripts", phase: "update", worlds: ["*"], builtin: true });
+    expect(catalog.find((s) => s.name === "engine.UpdateScripts")).toEqual({ name: "engine.UpdateScripts", kind: "system", group: "engine.SimulationSystemGroup", root: "engine.SimulationSystemGroup", worlds: ["*"], builtin: true });
     expect(catalog.find((s) => s.name === "engine.PhysicsStep")).toMatchObject({ builtin: true, worlds: ["*"] });
-    expect(catalog.find((s) => s.name === "test.cat.Somewhere")).toEqual({ name: "test.cat.Somewhere", phase: "update", worlds: ["somewhere"], builtin: false });
+    expect(catalog.find((s) => s.name === "test.cat.Somewhere")).toMatchObject({ name: "test.cat.Somewhere", kind: "system", worlds: ["somewhere"], builtin: false });
     const builtins = catalog.map((s) => s.builtin);
     expect(builtins).toEqual([...builtins].sort((x, y) => Number(y) - Number(x))); // built-ins first
   });
@@ -106,8 +106,8 @@ describe("the system catalog (T2)", () => {
   });
 
   it("orders each World's members with after/before, built-ins first by default", () => {
-    defineSystem({ name: "test.cat.Before", phase: "update", worlds: ["ordered"], before: ["engine.UpdateScripts"], onUpdate() {} });
-    defineSystem({ name: "test.cat.After", phase: "update", worlds: ["ordered"], after: ["test.cat.Missing"], onUpdate() {} });
+    defineSystem({ name: "test.cat.Before", worlds: ["ordered"], before: ["engine.UpdateScripts"], onUpdate() {} });
+    defineSystem({ name: "test.cat.After", worlds: ["ordered"], after: ["test.cat.Missing"], onUpdate() {} });
     expect(world("O", ["ordered"]).scheduler.order("update")).toEqual(["engine.NetReceive", "engine.Lobby", "engine.ReplicationReceive", "engine.ReplicationInterpolate", "engine.PredictionSmooth", "engine.CameraViewOffsets", "engine.UIEventDispatch", "engine.InputFrame", "engine.UIHostEvents", "engine.UIScreensBack", "engine.UIHostFrame", "engine.UIControlMapper", "test.cat.Before", "engine.UpdateScripts", "test.cat.After"]);
   });
 
@@ -121,9 +121,11 @@ describe("the system catalog (T2)", () => {
     // The physics restores still run before the fixedUpdate scripts; adding the ragdoll systems (ADR 0375) moved them after
     // the network tick systems, which they don't depend on.
     // The animation systems (ADR 0370, 0372) do nothing in a World without Animators, tweens or timelines.
+    // The predicted group (ADR 0679) runs after fixed-step scripts and navigation, before the fixed animation step and the
+    // physics pushes; its replay restorer is a no-op outside re-simulation.
     // The UI systems (ADR 0423) do nothing in a World without UI views; the screen stack's cancel check (ADR 0668) nothing
     // without screens.
-    expect(engine.world.scheduler.order("fixedUpdate")).toEqual(["engine.NetReceiveTick", "engine.NetInputTick", "engine.PhysicsRestoreInterpolated", "engine.Physics3DRestoreInterpolated", "engine.InputTick", "engine.PredictionTick", "engine.InputNetSend", "engine.InputNetApply", "engine.InputTickEventScripts", "engine.InputNetReplay", "engine.FixedUpdateScripts", "engine.NavSync", "engine.NavStep", "engine.NavWriteBack", "animation.PredictedRootMotion", "animation.FixedEvaluate", "ragdoll.Drive", "engine.PhysicsPush", "engine.PhysicsStep", "engine.PhysicsWriteBack", "engine.PhysicsEvents", "engine.Buoyancy", "engine.Physics3DPush", "engine.Physics3DStep", "engine.Physics3DWriteBack", "ragdoll.ReadBack", "engine.Physics3DEvents"]);
+    expect(engine.world.scheduler.order("fixedUpdate")).toEqual(["engine.NetReceiveTick", "engine.NetInputTick", "engine.PhysicsRestoreInterpolated", "engine.Physics3DRestoreInterpolated", "engine.InputTick", "engine.PredictionTick", "engine.InputNetSend", "engine.InputNetApply", "engine.InputTickEventScripts", "engine.FixedUpdateScripts", "engine.NavSync", "engine.NavStep", "engine.NavWriteBack", "engine.InputNetReplay", "animation.PredictedRootMotion", "animation.FixedEvaluate", "ragdoll.Drive", "engine.PhysicsPush", "engine.PhysicsStep", "engine.PhysicsWriteBack", "engine.PhysicsEvents", "engine.Buoyancy", "engine.Physics3DPush", "engine.Physics3DStep", "engine.Physics3DWriteBack", "ragdoll.ReadBack", "engine.Physics3DEvents"]);
     // The input systems (ADR 0335–0337) do nothing in a World without input devices or action sets;
     // UI navigation (ADR 0340) does nothing without a focused element or laid-out UI.
     expect(engine.world.scheduler.order("input")).toEqual(["engine.InputDevices", "engine.InputPairing", "engine.InputRebind", "engine.InputEvaluate", "engine.UINavigation", "engine.InputEventScripts", "water.DepthMaps"]);

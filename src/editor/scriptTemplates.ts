@@ -60,11 +60,10 @@ export const ${name} = defineComponent("${id}", { value: f32 });
 /** ${name}: runs every frame over every node that has all the components in \`query\`. */
 defineSystem({
   name: "${id}",
-  phase: "update",
   query: [Transform],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     for (const row of rows) {
-      // row.transform is each node's Transform; ctx.dt is the frame time in seconds.
+      // row.transform is each node's Transform; state.dt is the frame time in seconds.
     }
   },
 });

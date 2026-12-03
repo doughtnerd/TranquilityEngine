@@ -8,7 +8,7 @@
  * lifetimes behave the same, and draws nothing. The `decals.Pool` system ages them in every World.
  */
 import { Color, Mat4, Quaternion, Vector2, Vector3, type QuatLike, type Vec2Input, type Vec3Input } from "../../../engine/core/math";
-import type { BuiltinSystem } from "../../../engine/core/systems";
+import { type EngineSystem, PresentationSystemGroup, type SystemState } from "../../../engine/core/systems";
 import { World } from "../../../engine/core/World";
 import type { GameObject } from "../../../engine/core/GameObject";
 import type { DecalBlend } from "../../../engine/render/decals";
@@ -292,11 +292,11 @@ export class Decals {
 const clamp01 = (v: number): number => Math.max(0, Math.min(1, v));
 
 /** The `decals.Pool` engine system: ages every World's spawned decals in `lateUpdate`. */
-export const DECAL_POOL_SYSTEM: BuiltinSystem = {
+export const DECAL_POOL_SYSTEM: EngineSystem = {
   name: "decals.Pool",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   after: ["engine.LateUpdateScripts"],
-  onUpdate(world: World, dt: number): void {
+  onUpdate({ world, dt }: SystemState): void {
     decalPoolOf(world, false)?.step(dt);
   },
 };

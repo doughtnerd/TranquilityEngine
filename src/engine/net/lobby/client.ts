@@ -23,7 +23,7 @@ import type { WorldHandle } from "../../core/worlds";
 import type { WorldChange } from "../../core/worldLifecycle";
 import type { LoadProgress } from "../../core/loadProgress";
 import { templateConfig } from "../../core/bootstrap";
-import { defineBuiltinSystem } from "../../core/systems";
+import { defineBuiltinSystem, SimulationSystemGroup } from "../../core/systems";
 import { createBitWriter, type BitWriter } from "../codec";
 import { netSession } from "../session";
 import { _matchOf } from "./match";
@@ -649,10 +649,10 @@ export class Lobby {
 // and before replication's receive (an order that used to follow from which module loaded first).
 defineBuiltinSystem({
   name: "engine.Lobby",
-  phase: "update",
+  group: SimulationSystemGroup,
   after: ["engine.NetReceive"],
   before: ["engine.ReplicationReceive", "engine.UpdateScripts"],
-  onUpdate: (world) => {
+  onUpdate: ({ world }) => {
     (lobbyServerOf(world) ?? lobbyFromConfig(world))?.update();
     _matchOf(world)?.update();
     clients.get(world)?.update(world);

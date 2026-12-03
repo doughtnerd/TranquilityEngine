@@ -1,24 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  Assets,
-  Engine,
-  GameBehavior,
-  GameObject,
-  Replicated,
-  Transform,
-  behavior,
-  defineComponent,
-  defineInput,
-  defineSystem,
-  f32,
-  field,
-  i32,
-  isResimulating,
-  predictedTick,
-  replicate,
-  type BootstrapConfig,
-  type LinkConfig,
-} from "../index";
+import { Assets, Engine, GameBehavior, GameObject, Replicated, Transform, behavior, defineComponent, defineInput, defineSystem, f32, field, i32, isResimulating, predictedTick, replicate, type BootstrapConfig, type LinkConfig, FixedStepSimulationSystemGroup, PredictedSimulationSystemGroup, PresentationSystemGroup } from "../index";
 import { World } from "../core/World";
 import { netSession } from "../net/session";
 import { clientReplication } from "../net/replication/client";
@@ -80,32 +61,32 @@ let inputOverride: ((tick: number) => number | undefined) | null = null;
 
 defineSystem({
   name: "test.pred.write",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
+  before: [PredictedSimulationSystemGroup],
   worlds: ["client"],
-  onUpdate(_rows, ctx) {
+  onUpdate(_rows, state) {
     if (!writing) return;
-    const tick = ctx.time.network!.serverTick;
+    const tick = state.time.network!.serverTick;
     const x = inputOverride?.(tick) ?? inputFor(tick);
     Steer.write({ x });
-    let log = written.get(ctx.world.name);
-    if (!log) written.set(ctx.world.name, (log = new Map()));
+    let log = written.get(state.world.name);
+    if (!log) written.set(state.world.name, (log = new Map()));
     log.set(tick, x);
   },
 });
 
 defineSystem({
   name: "test.pred.move",
-  phase: "fixedUpdate",
-  predicted: true,
+  group: PredictedSimulationSystemGroup,
   worlds: ["client", "server"],
   query: [Transform, Body],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     for (const row of rows) {
       const input = Steer.of(row.node);
-      rowsSeen.set(ctx.world.name, (rowsSeen.get(ctx.world.name) ?? 0) + 1);
-      if (netSession(ctx.world)?.isClient) {
-        let log = runs.get(ctx.world.name);
-        if (!log) runs.set(ctx.world.name, (log = []));
+      rowsSeen.set(state.world.name, (rowsSeen.get(state.world.name) ?? 0) + 1);
+      if (netSession(state.world)?.isClient) {
+        let log = runs.get(state.world.name);
+        if (!log) runs.set(state.world.name, (log = []));
         log.push({ tick: predictedTick(), x: input?.x ?? null, resim: isResimulating() });
       }
       if (!input) continue;
@@ -119,10 +100,10 @@ defineSystem({
 
 defineSystem({
   name: "test.pred.log",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   worlds: ["server"],
-  onUpdate(_rows, ctx) {
-    const session = netSession(ctx.world)!;
+  onUpdate(_rows, state) {
+    const session = netSession(state.world)!;
     for (const rep of GameObject.findObjectsOfType(Replicated)) {
       const node = rep.node;
       if (!node.getData(Body)) continue;
@@ -430,6 +411,6 @@ describe("client prediction (T13)", () => {
     expect(node.getData(Body)!.vx).toBe(0); // no session: Move.of gives null
     expect(predictionStats(solo)).toBeNull();
     expect(solo.systemNames().includes("test.pred.move")).toBe(true);
-    expect(() => defineSystem({ name: "test.pred.bad", phase: "update", predicted: true, onUpdate() {} })).toThrow(/fixedUpdate/);
+    expect(() => defineSystem({ name: "test.pred.bad", predicted: true, onUpdate() {} } as never)).toThrow(/replaced by `group`/);
   });
 });

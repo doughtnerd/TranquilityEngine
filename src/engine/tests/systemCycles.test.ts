@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Engine, defineSystem } from "../index";
-import { _undefineBuiltinSystem, _undefineSystem, defineBuiltinSystem, listSystemCatalog, type BuiltinSystem } from "../core/systems";
+import { Engine, defineSystem, PresentationSystemGroup } from "../index";
+import { _undefineBuiltinSystem, _undefineSystem, defineBuiltinSystem, listSystemCatalog, type EngineSystem } from "../core/systems";
 
 const defined: string[] = [];
-const builtins: BuiltinSystem[] = [];
+const builtins: EngineSystem[] = [];
 
 afterEach(() => {
   for (const name of defined.splice(0)) _undefineSystem(name);
@@ -13,7 +13,7 @@ afterEach(() => {
 
 function system(name: string, order: { after?: string[]; before?: string[] }, ran?: string[]) {
   defined.push(name);
-  defineSystem({ name, phase: "update", ...order, onUpdate: () => void ran?.push(name) });
+  defineSystem({ name, ...order, onUpdate: () => void ran?.push(name) });
 }
 
 describe("system ordering cycles (ADR 0397)", () => {
@@ -64,13 +64,13 @@ describe("system ordering cycles (ADR 0397)", () => {
   });
 
   it("an engine built-in that closes a loop is refused when it's defined, naming the loop", () => {
-    const x: BuiltinSystem = { name: "test.cycle.EngineX", phase: "lateUpdate", before: ["test.cycle.EngineY"], onUpdate() {} };
-    const y: BuiltinSystem = { name: "test.cycle.EngineY", phase: "lateUpdate", before: ["test.cycle.EngineX"], onUpdate() {} };
+    const x: EngineSystem = { name: "test.cycle.EngineX", group: PresentationSystemGroup, before: ["test.cycle.EngineY"], onUpdate() {} };
+    const y: EngineSystem = { name: "test.cycle.EngineY", group: PresentationSystemGroup, before: ["test.cycle.EngineX"], onUpdate() {} };
     defineBuiltinSystem(x);
     builtins.push(x);
     expect(() => defineBuiltinSystem(y)).toThrow(/test\.cycle\.Engine(X|Y) → test\.cycle\.Engine(X|Y) → test\.cycle\.Engine(X|Y)/);
     // Nothing was added: Y without the loop then goes in once.
-    const fixed: BuiltinSystem = { ...y, before: [] };
+    const fixed: EngineSystem = { ...y, before: [] };
     defineBuiltinSystem(fixed);
     builtins.push(fixed);
     expect(listSystemCatalog().filter((s) => s.name === "test.cycle.EngineY")).toHaveLength(1);

@@ -6,7 +6,8 @@
 // Worlds directly, so it also shows that none of them relies on another being loaded first.
 import { afterEach, describe, expect, it } from "vitest";
 import { defineComponent, i32 } from "../core/data";
-import { defineSystem } from "../core/systems";
+import { defineSystem, FixedStepSimulationSystemGroup,  } from "../core/systems";
+import { PredictedSimulationSystemGroup } from "../net/predictedGroup";
 import { World } from "../core/World";
 import { defineInput } from "../net/input";
 import { Interest } from "../net/interest";
@@ -89,7 +90,7 @@ describe("the network session answers net questions (ADR 0311)", () => {
     const written = new Map<number, number>();
     defineSystem({
       name: "test.session.tick.write",
-      phase: "fixedUpdate",
+      group: FixedStepSimulationSystemGroup,
       worlds: ["tick-client"],
       onUpdate: (_rows, { world }) => {
         const tick = world.time.network!.serverTick;
@@ -126,12 +127,11 @@ describe("the network session answers net questions (ADR 0311)", () => {
     const rows: Record<string, number> = {};
     defineSystem({
       name: "test.session.pass",
-      phase: "fixedUpdate",
-      predicted: true,
+      group: PredictedSimulationSystemGroup,
       query: [Mover],
       worlds: ["pass-client", "pass-server"],
-      onUpdate: (found, ctx) => {
-        rows[ctx.world.name] = (rows[ctx.world.name] ?? 0) + found.count;
+      onUpdate: (found, state) => {
+        rows[state.world.name] = (rows[state.world.name] ?? 0) + found.count;
       },
     });
     step(5, client, server);

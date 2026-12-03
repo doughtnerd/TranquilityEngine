@@ -1,4 +1,4 @@
-import { Audio, GameBehavior, GameObject, Transform, UIScreens, behavior, defineSystem } from "myco";
+import { Audio, GameBehavior, GameObject, Transform, UIScreens, behavior, defineSystem, PresentationSystemGroup } from "myco";
 import { Obstacle, SHIP_HP, myShip, type ObstacleView, type ShipInfo } from "../data";
 import { HARBOUR_SNAPSHOT, STORM_PARAMETER, UI_CLICK } from "../sounds";
 
@@ -90,7 +90,7 @@ export class Hud extends GameBehavior {
 /** Gathers the arena's islands and rocks for the minimap (they don't move, but arenas change). */
 defineSystem({
   name: "pirates.Chart",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   worlds: ["client"],
   query: [Transform, Obstacle],
   onUpdate(rows) {

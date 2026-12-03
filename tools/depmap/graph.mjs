@@ -14,6 +14,7 @@ export const CONTRACTS = [
   "engine/scene/particleKernelProgram.ts", // ADR 0537: the kernel program format the render executors run
   "engine/wasm/", // ADR 0610: the wasm loading and metering library every core loader imports
   "editor/debugLink/hostLink.ts", // ADR 0617: the host-side link setup the editor and Studio share
+  "engine/core/systemGroups.ts", // ADR 0679: the engine update groups games and plugins order against
 ];
 export const inContract = (rel) => CONTRACTS.some((c) => rel === c || (c.endsWith("/") && rel.startsWith(c)));
 export function buildGraph(ROOT = ".") {

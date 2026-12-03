@@ -117,7 +117,7 @@
  * - **which tick is simulated**: prediction runs catch-up and re-simulated ticks inside
  *   `replay(tick, …)`; `replayTick` and `simulatedTick` answer input streams and `predictedTick()`.
  *   Prediction reports each fixed step's pass (`reportPredictedPass`), and the scheduler asks
- *   `predictedRun()` (`WorldNet`) how to run predicted systems;
+ *   `predictedRun()` how the predicted group runs its systems;
  * - **whether a ghost is relevant to a connection**: each peer keeps its `interest` (set by
  *   `Interest`) and the ghost ids server replication sends it (`relevantGhosts`); `isRelevant`
  *   answers `Interest.isRelevant`.
@@ -125,7 +125,8 @@
 import { World } from "../core/World";
 import { _observeWorldLifecycle } from "../core/worldLifecycle";
 import { _runAfterIdlePump } from "./idlePump";
-import { defineBuiltinSystem, type PredictedRun, type WorldNet } from "../core/systems";
+import type { PredictedRun } from "./predictedGroup";
+import { defineBuiltinSystem, FixedStepSimulationSystemGroup, PresentationSystemGroup, SimulationSystemGroup } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
 import { handshakeSet, kindName, type RpcEntry } from "./catalogue";
 import { createBitReader, type BitWriter } from "./codec";
@@ -202,7 +203,7 @@ export function netSession(world: World = World.require()): NetSession | null {
 const NO_PREDICTED_PASS: PredictedRun = { run: false, includes: () => false };
 
 /** @internal A World's network session. See the top of this file. */
-export class NetSession implements WorldNet {
+export class NetSession {
   /** Fixed steps since the session started. */
   tick = 0;
   /** Fixed ticks per second, fixed when the session starts (the World's rate). */
@@ -366,7 +367,7 @@ export class NetSession implements WorldNet {
     return ghostId !== 0 && (this.openPeer(connectionId)?.relevantGhosts.has(ghostId) ?? false);
   }
 
-  /** The scheduler asks (`WorldNet`): on a client, how this fixed step's pass runs predicted systems, as prediction reported it; elsewhere null (like any other system). */
+  /** The predicted group asks (`predictedGroup.ts`): on a client, how this fixed step's pass runs predicted systems, as prediction reported it; elsewhere null (like any other system). */
   predictedRun(): PredictedRun | null {
     return this.role === "client" ? this.predictedPass : null;
   }
@@ -904,19 +905,19 @@ _observeWorldLifecycle<World>({
 
 defineBuiltinSystem({
   name: "engine.NetReceiveTick",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   before: ["engine.FixedUpdateScripts"],
-  onUpdate: (world) => netSession(world)?.receive(true),
+  onUpdate: ({ world }) => netSession(world)?.receive(true),
 });
 defineBuiltinSystem({
   name: "engine.NetReceive",
-  phase: "update",
+  group: SimulationSystemGroup,
   before: ["engine.UpdateScripts"],
-  onUpdate: (world) => netSession(world)?.receive(false),
+  onUpdate: ({ world }) => netSession(world)?.receive(false),
 });
 defineBuiltinSystem({
   name: "engine.NetSend",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   after: ["engine.LateUpdateScripts"],
-  onUpdate: (world) => netSession(world)?.endFrame(),
+  onUpdate: ({ world }) => netSession(world)?.endFrame(),
 });

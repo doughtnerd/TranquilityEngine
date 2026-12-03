@@ -42,7 +42,7 @@
  * Internal: the owners call it; games see only the CSS.
  */
 import type { FieldInfo } from "../../core/registry";
-import { defineBuiltinSystem } from "../../core/systems";
+import { defineBuiltinSystem, UISystemGroup } from "../../core/systems";
 import type { World } from "../../core/World";
 import type { UIAnimationSpec, UITimingFunction, UITransitionSpec } from "../document/animationValues";
 import type { UIComponentType } from "../components";
@@ -844,7 +844,7 @@ function endedPlayback(duration: number, hooks: UIPlayHooks): UIPlayback {
 // Late update, after the UI host's sync (its restyles start transitions): this frame's values.
 defineBuiltinSystem({
   name: "engine.UIAnimation",
-  phase: "lateUpdate",
+  group: UISystemGroup,
   after: ["engine.UIHostSync"],
-  onUpdate: (w) => animators.get(w)?.update(),
+  onUpdate: ({ world: w }) => animators.get(w)?.update(),
 });

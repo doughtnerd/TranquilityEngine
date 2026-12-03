@@ -6,7 +6,7 @@
  * the file mount again with the new instance). Edit mode runs no services: a view there gets its authored props.
  */
 import type { World } from "../../../engine/core/World";
-import { defineBuiltinSystem } from "../../../engine/core/systems";
+import { defineBuiltinSystem, UISystemGroup } from "../../../engine/core/systems";
 import { _isReplacingRegistrations } from "../../../engine/core/registry";
 import { worldsMatch, type WorldTag } from "../../../engine/core/worlds";
 import { _observeWorldLifecycle } from "../../../engine/core/worldLifecycle";
@@ -117,10 +117,9 @@ function disposeWorld(world: World): void {
 
 defineBuiltinSystem({
   name: "engine.UIServices",
-  phase: "lateUpdate",
-  after: ["engine.LateUpdateScripts"],
+  group: UISystemGroup,
   before: ["engine.UIHostFlush"],
-  onUpdate: (world) => {
+  onUpdate: ({ world }) => {
     const byKey = made.get(world);
     if (!byKey) return;
     for (const [slot, m] of byKey) {

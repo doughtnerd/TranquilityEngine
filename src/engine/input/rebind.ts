@@ -22,7 +22,7 @@
  */
 import type { World } from "../core/World";
 import { defineBuffer, defineComponent, i32 } from "../core/data";
-import { defineBuiltinSystem } from "../core/systems";
+import { defineBuiltinSystem, InputSystemGroup } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
 import { PRESS_POINT, control, controlById, type Control, type DeviceFamily } from "./controls";
 import { DeviceEvents, DeviceKind, InputDevice, deviceNodes } from "./deviceEntities";
@@ -409,4 +409,4 @@ function step(world: World, dt: number): void {
   }
 }
 
-defineBuiltinSystem({ name: "engine.InputRebind", phase: "input", after: ["engine.InputPairing"], before: ["engine.InputEvaluate"], onUpdate: (w, dt) => step(w, dt) });
+defineBuiltinSystem({ name: "engine.InputRebind", group: InputSystemGroup, after: ["engine.InputPairing"], before: ["engine.InputEvaluate"], onUpdate: ({ world: w, dt }) => step(w, dt) });

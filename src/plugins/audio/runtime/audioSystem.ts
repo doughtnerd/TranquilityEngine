@@ -13,7 +13,7 @@
  * Nothing in this file changes for a feature: each fills its own file.
  */
 import { mixer } from "../../../engine/audio/mixer";
-import type { BuiltinSystem } from "../../../engine/core/systems";
+import { type EngineSystem, PresentationSystemGroup, type SystemState } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
 import { _startWorldService, _worldServiceIds, _worldServiceOf } from "../../../engine/core/worldServices";
 import { activeListener, listenerNode, listenerPose } from "./AudioListener";
@@ -91,12 +91,12 @@ function bindOcclusionSources(world: World, pass: OcclusionPass): void {
  * Per frame, in the World that has the view: place the backend's listener at the first enabled
  * AudioListener (else the main camera) and move the spatial sources to their nodes (ADR 0074).
  */
-export const AUDIO_SYSTEMS: readonly BuiltinSystem[] = [
+export const AUDIO_SYSTEMS: readonly EngineSystem[] = [
   {
     name: "engine.Audio",
-    phase: "lateUpdate",
+    group: PresentationSystemGroup,
     after: ["engine.NetSend"], // as before the move: audio last in lateUpdate
-    onUpdate(world: World, dt: number): void {
+    onUpdate({ world, dt }: SystemState): void {
       reportView(world);
       startWaiting(world); // ADR 0615: play-on-awake that waited for this World to play (its service may not run yet)
       if (!worldHeard(world)) return;

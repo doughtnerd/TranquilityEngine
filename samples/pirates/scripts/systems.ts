@@ -4,7 +4,7 @@
 // - the server only: a ship per connection plus bots, broadsides, cannonballs and hits,
 //   collisions, the arena edge, sinking and respawning. The match, the flag, power-ups and the
 //   storm are in rules.ts.
-import { Connection, ConnectionState, GameObject, Mathf, Replicated, Transform, Water, defineSystem } from "myco";
+import { Connection, ConnectionState, GameObject, Mathf, Replicated, Transform, Water, defineSystem, FixedStepSimulationSystemGroup, PredictedSimulationSystemGroup } from "myco";
 import { Actors } from "./behaviors/Actors";
 import {
   ARENA_RADIUS,
@@ -95,11 +95,10 @@ export function helmOf(node: GameObject, ship: ShipView): { x: number; z: number
  */
 defineSystem({
   name: "pirates.Sail",
-  phase: "fixedUpdate",
-  predicted: true,
+  group: PredictedSimulationSystemGroup,
   worlds: ["client", "server"],
   query: [Transform, Ship],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const over = game()?.phase === Phase.over;
     for (const row of rows) {
       const ship = row.ship as ShipView;
@@ -115,15 +114,15 @@ defineSystem({
         const dx = helm.x - p.x, dz = helm.z - p.z;
         if (dx * dx + dz * dz > 4) {
           const turn = angleDelta(bearing(p.x, p.z, helm.x, helm.z), ship.heading);
-          const step = SHIP_TURN_RATE * ctx.dt;
+          const step = SHIP_TURN_RATE * state.dt;
           ship.heading = angleDelta(ship.heading + Mathf.clamp(turn, -step, step), 0);
           if (!over) wanted = full * (1 - 0.5 * Math.min(1, Math.abs(turn) / 90));
         }
       }
-      ship.speed += Mathf.clamp(wanted - ship.speed, -SHIP_ACCEL * ctx.dt, SHIP_ACCEL * ctx.dt);
+      ship.speed += Mathf.clamp(wanted - ship.speed, -SHIP_ACCEL * state.dt, SHIP_ACCEL * state.dt);
       const f = forward(ship.heading);
-      p.x += f.x * ship.speed * ctx.dt;
-      p.z += f.z * ship.speed * ctx.dt;
+      p.x += f.x * ship.speed * state.dt;
+      p.z += f.z * ship.speed * state.dt;
       row.transform.rotation = headingRotation(ship.heading);
     }
   },
@@ -174,10 +173,9 @@ function spawnShip(world: object, parent: GameObject, owner: number, bot: boolea
  */
 defineSystem({
   name: "pirates.SpawnShips",
-  phase: "update",
   worlds: ["server"],
   query: [Connection],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const actors = GameObject.findObjectOfType(Actors)?.node;
     if (!actors) return;
     const open = new Set<number>();
@@ -203,13 +201,13 @@ defineSystem({
         GameObject.destroy(bot.node);
         all = all.filter((s) => s !== bot);
       }
-      spawnShip(ctx.world, actors, id, false, team);
+      spawnShip(state.world, actors, id, false, team);
       all = ships().filter((s) => s.node.isValid);
     }
     // Bots only once someone is playing, so an empty server stays idle.
     if (players === 0) return;
     for (let n = all.length; n < shipCount(); n++) {
-      spawnShip(ctx.world, actors, 0, true, freeTeam(all));
+      spawnShip(state.world, actors, 0, true, freeTeam(all));
       all = ships().filter((s) => s.node.isValid);
     }
     // A player who took a free team can leave one bot too many.
@@ -244,17 +242,17 @@ export function setShipCount(count: (() => number) | null): void {
 /** Picks the battery and fires a broadside when fire is held and that battery is loaded. */
 defineSystem({
   name: "pirates.Fire",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["pirates.Sail"],
   query: [Transform, Ship],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const shots: { x: number; z: number; vx: number; vz: number; shooter: number; parent: GameObject | null }[] = [];
     for (const row of rows) {
       const ship = row.ship as ShipView;
-      ship.reloadPort = Math.max(0, ship.reloadPort - ctx.dt);
-      ship.reloadStarboard = Math.max(0, ship.reloadStarboard - ctx.dt);
-      ship.invulnerable = Math.max(0, ship.invulnerable - ctx.dt);
+      ship.reloadPort = Math.max(0, ship.reloadPort - state.dt);
+      ship.reloadStarboard = Math.max(0, ship.reloadStarboard - state.dt);
+      ship.invulnerable = Math.max(0, ship.invulnerable - state.dt);
       if (ship.sunk > 0 || game()?.phase === Phase.over) continue;
       const helm = helmOf(row.node, ship);
       if (!helm) continue;
@@ -317,32 +315,32 @@ export function damage(target: ShipInfo, amount: number, by = -1): void {
  */
 defineSystem({
   name: "pirates.Balls",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["pirates.Fire"],
   query: [Transform, Ball],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const all = ships();
-    const obstacles = obstacleList(ctx.world);
+    const obstacles = obstacleList(state.world);
     for (const row of rows) {
       const ball = row.ball as BallView;
       const p = row.transform.position;
-      ball.life -= ctx.dt;
+      ball.life -= state.dt;
       if (ball.sinking) {
-        const slow = Math.exp(-BALL_WATER_DRAG * ctx.dt);
+        const slow = Math.exp(-BALL_WATER_DRAG * state.dt);
         ball.vx *= slow;
         ball.vz *= slow;
-        ball.vy = ball.vy * slow - BALL_GRAVITY * 0.1 * ctx.dt;
-        p.x += ball.vx * ctx.dt;
-        p.y += ball.vy * ctx.dt;
-        p.z += ball.vz * ctx.dt;
+        ball.vy = ball.vy * slow - BALL_GRAVITY * 0.1 * state.dt;
+        p.x += ball.vx * state.dt;
+        p.y += ball.vy * state.dt;
+        p.z += ball.vz * state.dt;
         if (ball.life <= 0) GameObject.destroy(row.node);
         continue;
       }
-      ball.vy -= BALL_GRAVITY * ctx.dt;
-      p.x += ball.vx * ctx.dt;
-      p.y += ball.vy * ctx.dt;
-      p.z += ball.vz * ctx.dt;
+      ball.vy -= BALL_GRAVITY * state.dt;
+      p.x += ball.vx * state.dt;
+      p.y += ball.vy * state.dt;
+      p.z += ball.vz * state.dt;
       let done = ball.life <= 0;
       for (const target of all) {
         if (done) break;
@@ -382,18 +380,18 @@ const obstacleCache = new WeakMap<object, { x: number; z: number; r: number }[]>
 
 defineSystem({
   name: "pirates.Obstacles",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   before: ["pirates.Bots", "pirates.Sail"],
   query: [Transform, Obstacle],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const out: { x: number; z: number; r: number }[] = [];
     for (const row of rows) {
       const o = row.obstacle as ObstacleView;
       const w = row.transform.worldPosition;
       out.push({ x: w.x, z: w.z, r: o.radius * row.transform.worldScale.x });
     }
-    obstacleCache.set(ctx.world, out);
+    obstacleCache.set(state.world, out);
   },
 });
 
@@ -414,14 +412,14 @@ export function ramDamage(speed: number, into: number): number {
  */
 defineSystem({
   name: "pirates.Collide",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["pirates.Sail"],
   before: ["pirates.Balls"],
   query: [Ship],
-  onUpdate(_rows, ctx) {
+  onUpdate(_rows, state) {
     const all = ships().filter((s) => s.data.sunk <= 0);
-    const obstacles = obstacleList(ctx.world);
+    const obstacles = obstacleList(state.world);
     for (const s of all) {
       const p = s.node.transform!.position;
       const f = forward(s.data.heading);
@@ -443,7 +441,7 @@ defineSystem({
         }
       }
       const radius = arenaRadius();
-      if (p.x * p.x + p.z * p.z > radius * radius) damage(s, OUTSIDE_DAMAGE * ctx.dt);
+      if (p.x * p.x + p.z * p.z > radius * radius) damage(s, OUTSIDE_DAMAGE * state.dt);
     }
     for (let i = 0; i < all.length; i++) {
       for (let j = i + 1; j < all.length; j++) {
@@ -458,8 +456,8 @@ defineSystem({
         b.x += nx * push;
         b.z += nz * push;
         const closing = Math.abs(all[i].data.speed - all[j].data.speed) + 1;
-        damage(all[i], closing * ctx.dt * 4);
-        damage(all[j], closing * ctx.dt * 4);
+        damage(all[i], closing * state.dt * 4);
+        damage(all[j], closing * state.dt * 4);
       }
     }
   },
@@ -468,16 +466,16 @@ defineSystem({
 /** Counts down sunk ships and brings them back at their spawn point, briefly invulnerable. */
 defineSystem({
   name: "pirates.Respawn",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   after: ["pirates.Balls"],
   query: [Transform, Ship],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     for (const row of rows) {
       const ship = row.ship as ShipView;
       if (ship.sunk <= 0) continue;
-      ship.sunk -= ctx.dt;
-      if (ship.sunk <= 0) resetShip(row.node, ship, ctx.world);
+      ship.sunk -= state.dt;
+      if (ship.sunk <= 0) resetShip(row.node, ship, state.world);
     }
   },
 });

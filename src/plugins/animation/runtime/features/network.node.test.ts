@@ -10,25 +10,7 @@
 // server state (ADR 0033 §6).
 import { readFileSync } from "node:fs";
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import {
-  Animator,
-  AnimatorStateChanges,
-  Assets,
-  Engine,
-  GameBehavior,
-  GameObject,
-  Quaternion,
-  Replicated,
-  Skeleton,
-  Transform,
-  Vector3,
-  defineInput,
-  defineSystem,
-  i32,
-  predictedTick,
-  type AnimatorStateChange,
-  type BootstrapConfig,
-} from "../../../../myco";
+import { Animator, AnimatorStateChanges, Assets, Engine, GameBehavior, GameObject, Quaternion, Replicated, Skeleton, Transform, Vector3, defineInput, defineSystem, i32, predictedTick, type AnimatorStateChange, type BootstrapConfig, FixedStepSimulationSystemGroup, PredictedSimulationSystemGroup, PresentationSystemGroup } from "../../../../myco";
 import { World } from "../../../../engine/core/World";
 import { netSession } from "../../../../engine/net/session";
 import { predictionStats } from "../../../../engine/net/prediction";
@@ -208,10 +190,10 @@ let serverRefuses = false;
 
 defineSystem({
   name: "test.animnet.write",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["client"],
-  onUpdate(_rows, ctx) {
-    const tick = ctx.time.network!.serverTick;
+  onUpdate(_rows, state) {
+    const tick = state.time.network!.serverTick;
     Roll.write({ roll: tick === rollTick ? 1 : tick === stillTick ? 2 : 0 });
   },
 });
@@ -222,15 +204,14 @@ defineSystem({
  */
 defineSystem({
   name: "test.animnet.roll",
-  phase: "fixedUpdate",
-  predicted: true,
+  group: PredictedSimulationSystemGroup,
   worlds: ["client", "server"],
   query: [Transform],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     for (const row of rows) {
       const anim = row.node.getBehavior(Animator);
       const roll = anim ? Roll.of(row.node)?.roll : 0;
-      if (roll === 1 && !(serverRefuses && netSession(ctx.world)?.isServer)) void anim!.play(WALK, { slot: "Full" });
+      if (roll === 1 && !(serverRefuses && netSession(state.world)?.isServer)) void anim!.play(WALK, { slot: "Full" });
       else if (roll === 2) void anim!.play(WALK, { slot: "Full", section: { start: walkInfo.duration } });
     }
   },
@@ -240,10 +221,10 @@ defineSystem({
 const serverLog = new Map<number, { p: Vector3; yaw: number }>();
 defineSystem({
   name: "test.animnet.log",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   worlds: ["server"],
-  onUpdate(_rows, ctx) {
-    const tick = netSession(ctx.world)!.time.tick;
+  onUpdate(_rows, state) {
+    const tick = netSession(state.world)!.time.tick;
     for (const a of GameObject.findObjectsOfType(Animator)) if (a.node.name === "Roller") serverLog.set(tick, { p: a.node.transform!.worldPosition, yaw: yawOf(a.node.transform!.worldRotation) });
   },
 });

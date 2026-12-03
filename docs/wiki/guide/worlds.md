@@ -80,13 +80,13 @@ The editor and the dedicated server load the script themselves. Code that calls 
 `defineSystem` registers a system in a catalog. It doesn't run anywhere by itself. A World runs the catalog systems whose `worlds` filter matches one of its tags:
 
 ```ts
-import { defineSystem } from "myco";
+import { FixedStepSimulationSystemGroup, defineSystem } from "myco";
 
 defineSystem({
   name: "game.ApplyDamage",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server", "local"], // the authoritative game, online or offline
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     // …
   },
 });
@@ -95,28 +95,27 @@ defineSystem({
 - Without `worlds`, the filter is `["default", "local"]`. So a system you write for a single-player game runs in the default World, but **not** in a World tagged only `client` or `server`. Give multiplayer systems an explicit filter.
 - `"*"` matches every World. Engine built-ins (script hooks, physics, networking) use it.
 - A World can add or drop systems by name: `systems.include` / `systems.exclude` in its config, or `addSystem(name)` / `removeSystem(name)` on its handle at runtime.
-- Order (`phase`, `after`, `before`) works within each World's own list.
+- Order (`group`, `after`, `before`) works within each World's own tree of groups.
 - Scripts loaded later (in the editor, say) join the Worlds whose tags match.
 
 ### System lifecycle
 
-A system has three methods. `onUpdate(rows, ctx)` is required and runs every frame in its phase. `onCreate(ctx)` and `onDestroy(ctx)` are optional, and run once **per World**: `onCreate` before the system's first update in that World, `onDestroy` when it stops running there (the World is unloaded, the system is removed from it, or a script reload replaces it, in which case the new version's `onCreate` follows).
+A system has three methods. `onUpdate(rows, state)` is required and runs each time its group runs. `onCreate(state)` and `onDestroy(state)` are optional, and run once **per World**: `onCreate` before the system's first update in that World, `onDestroy` when it stops running there (the World is unloaded, the system is removed from it, or a script reload replaces it, in which case the new version's `onCreate` follows).
 
-Use them for the system's own setup and cleanup. Game state, such as a timer or a score, belongs in a data component in the World (often on one node, read with `ctx.single`), not in the system, so other systems, the editor and replication can see it:
+Use them for the system's own setup and cleanup. Game state, such as a timer or a score, belongs in a data component in the World (often on one node, read with `state.single`), not in the system, so other systems, the editor and replication can see it:
 
 ```ts
 const Spawner = defineComponent("game.Spawner", { interval: f32, timer: f32 });
 
 defineSystem({
   name: "game.Spawn",
-  phase: "update",
-  onCreate(ctx) {
-    const s = ctx.single<{ interval: number; timer: number }>(Spawner);
+  onCreate(state) {
+    const s = state.single<{ interval: number; timer: number }>(Spawner);
     if (s) s.timer = s.interval; // start the first wait
   },
-  onUpdate(_rows, ctx) {
-    const s = ctx.single<{ interval: number; timer: number }>(Spawner);
-    if (!s || (s.timer -= ctx.dt) > 0) return;
+  onUpdate(_rows, state) {
+    const s = state.single<{ interval: number; timer: number }>(Spawner);
+    if (!s || (s.timer -= state.dt) > 0) return;
     s.timer = s.interval;
     // spawn…
   },
@@ -124,6 +123,63 @@ defineSystem({
 ```
 
 `handle.systems()` lists a World's systems in execution order. The Worlds panel shows the same list with the reason for each one.
+
+### Update groups
+
+Systems run in groups, as in Unity's ECS. Four root groups make up the frame, in order:
+
+| Group | Runs |
+|---|---|
+| `InitializationSystemGroup` | first, before behaviours' `start()`; holds `InputSystemGroup` (devices, pairing, actions, input events) |
+| `FixedStepSimulationSystemGroup` | once per fixed step (`state.dt` is the fixed step); holds `PredictedSimulationSystemGroup` |
+| `SimulationSystemGroup` | once per frame; the default when a system names no group |
+| `PresentationSystemGroup` | once per frame, before transforms propagate and the frame renders; holds `UISystemGroup` |
+
+`group` puts a system in a group. `after` and `before` order it against **siblings**, the other systems and groups in the same group, by class or id. Naming a system in another group is ignored with a warning: order the groups instead. A system that writes what UI views show runs `before: [UISystemGroup]` in `PresentationSystemGroup`.
+
+Your own groups are classes:
+
+```ts
+import { SimulationSystemGroup, SystemGroup, systemGroup, updateInGroup } from "myco";
+
+@systemGroup("game.Combat")
+@updateInGroup(SimulationSystemGroup)
+export class CombatSystemGroup extends SystemGroup {}
+```
+
+A group's `onUpdate(state, runChildren)` runs its children once; override it to run them conditionally or several times. Setting `state.enabled = false` on a system skips its `onUpdate`; on a group, everything inside it.
+
+### Class systems
+
+`defineSystem` is the shorthand for a system with one query. A system that needs several queries, or caches something, is a class. The engine makes one instance per World it runs in:
+
+```ts
+import { Transform, system, updateInGroup, SimulationSystemGroup, type ISystem, type Query, type SystemState } from "myco";
+
+@system("game.Steering")
+@updateInGroup(SimulationSystemGroup)
+export class SteeringSystem implements ISystem {
+  private ships!: Query;
+  private zones!: Query;
+
+  onCreate(state: SystemState): void {
+    this.ships = state.query(Transform, Ship);
+    this.zones = state.query(WindZone, Transform);
+  }
+
+  onUpdate(state: SystemState): void {
+    for (const ship of this.ships) {
+      for (const zone of this.zones) {
+        // …
+      }
+    }
+  }
+}
+```
+
+- The id in `@system(id)` names the system in World configs and the editor; class names don't survive minified builds.
+- `state.query(...)` returns the same query for the same terms, so making queries in `onCreate` costs nothing per frame. Iterating a query matches the nodes as they are now.
+- Instance fields are for what the system needs to run (queries, buffers). Game state still goes in components.
 
 ### Components per World
 
@@ -149,8 +205,8 @@ Each World has its own clock. `Time` reads the clock of the World that's running
 - `Time.deltaTime`, `Time.time`, `Time.fixedDeltaTime` and the rest are that World's.
 - `Time.timeScale` scales that World only. At 0, its fixed steps stop and `update` runs with `deltaTime` 0.
 - `tickRate` in a World's config sets its fixed step. A 30 Hz World runs `fixedUpdate` on about every other frame of a 60 Hz display; a 120 Hz one runs it twice per frame.
-- In a behavior, `this.time` is its own World's clock. In a system, `ctx.time` is.
-- `Time.network` (and `this.time.network`, `ctx.time.network`) is set on networked Worlds. See [Multiplayer](multiplayer.md#ticks-and-time).
+- In a behavior, `this.time` is its own World's clock. In a system, `state.time` is.
+- `Time.network` (and `this.time.network`, `state.time.network`) is set on networked Worlds. See [Multiplayer](multiplayer.md#ticks-and-time).
 
 The Engine has one loop. Each frame it steps every running World once, in creation order. Each World turns the frame's real time into as many fixed steps as its accumulator and tick rate call for, capped at `time.maxSubSteps`.
 

@@ -12,7 +12,8 @@ import { Component, GameBehavior, type FrameHook, type MessageHook, type Message
 import type { BufferDef, DataComponentDef, DataStore } from "./data";
 import { Mat4 } from "./math";
 import { QueryRows, type Rows } from "./rows";
-import { Scheduler, defineBuiltinSystem, type QueryTerm, type WorldNet } from "./systems";
+import { Scheduler, defineBuiltinSystem, FixedStepSimulationSystemGroup, PresentationSystemGroup, SimulationSystemGroup, type QueryTerm, type RowFilter, type RunChildren } from "./systems";
+import { FIXED_STEP_GROUP, INITIALIZATION_GROUP, PRESENTATION_GROUP, SIMULATION_GROUP } from "./systemCatalog";
 import { resolveSettings, type ProjectSettings, type ProjectSettingsInput } from "./settings";
 
 import type { NetworkTime } from "./networkTime";
@@ -113,7 +114,7 @@ export class World {
     this.scheduler.removeSystem(name);
   }
 
-  /** The systems this World runs, by name, in execution order per phase. */
+  /** The systems this World runs, by name, in execution order (groups left out). */
   systemNames(): string[] {
     return this.scheduler.names();
   }
@@ -157,8 +158,8 @@ export class World {
   }
   /** @internal The owner of this World, its Engine (ADR 0032, 0281): set when the Engine creates it; null for a World made directly. */
   _owner: WorldOwner | null = null;
-  /** @internal The World's network session, if it's networked (ADR 0033, 0311): set by `net/session.ts`; the scheduler asks it how predicted systems run. */
-  _net: WorldNet | null = null;
+  /** @internal The World's network session, if it's networked (ADR 0033, 0311): set and read by `net/session.ts`. */
+  _net: object | null = null;
   /** @internal Transports this World owns (ADR 0033), closed when it's destroyed: see `createWorldTransport`. */
   readonly _transports = new Set<{ close(): void }>();
   /** @internal Whether local input reaches this World (`WorldConfig.input`): set by the Engine (T1), read by Input (T3). */
@@ -612,38 +613,22 @@ export class World {
       // 1. Begin frame
       this.advanceClock(dt);
 
-      // 2b. The input phase (ADR 0335): the Engine's device snapshot becomes this World's input data
-      this.scheduler.run("input", time.unscaledDeltaTime);
+      // 2b. The initialization group (ADR 0335, 0679): the Engine's device snapshot becomes this World's input data
+      this.scheduler.run(INITIALIZATION_GROUP, time.unscaledDeltaTime);
 
       // 3. start() for newly enabled behaviors
       this.lifecycle.runPendingStarts();
 
-      // 4. Fixed steps, at this World's own rate
-      const fdt = time.fixedDeltaTime;
-      // ADR 0635: a fixed step of 0, negative or non-finite seconds, or a non-finite scale (written straight to
-      // `time`), runs no fixed steps, rather than maxSubSteps steps of no time every frame.
-      if (time.timeScale > 0 && time.timeScale < Infinity && fdt > 0 && fdt < Infinity) {
-        this._accumulator += time.deltaTime;
-        let steps = 0;
-        while (this._accumulator >= fdt && steps < settings.maxSubSteps) {
-          time.fixedStepCount++;
-          time.fixedTime += fdt;
-          this.lifecycle.resolveWaits("fixed", time);
-          this.scheduler.run("fixedUpdate", fdt);
-          this._accumulator -= fdt;
-          steps++;
-        }
-        if (steps === settings.maxSubSteps) this._accumulator = Math.min(this._accumulator, fdt);
-      }
-      time.fixedAlpha = fdt > 0 ? this._accumulator / fdt : 0;
+      // 4. Fixed steps, at this World's own rate: the fixed-step group accumulates and runs its children (ADR 0679)
+      this.scheduler.run(FIXED_STEP_GROUP, time.deltaTime);
       // Rendered Worlds show interpolating bodies between their last two fixed steps (ADR 0093).
       if (surface) _interpolateWorldServices(this, time.fixedAlpha);
       if (timings) [fixedMs, mark] = [performance.now() - mark, performance.now()];
 
       // 5–6. update and lateUpdate
       this.lifecycle.resolveWaits("update", time);
-      this.scheduler.run("update", time.deltaTime);
-      this.scheduler.run("lateUpdate", time.deltaTime);
+      this.scheduler.run(SIMULATION_GROUP, time.deltaTime);
+      this.scheduler.run(PRESENTATION_GROUP, time.deltaTime);
 
       // 7. Transform propagation
       this.propagateTransforms();
@@ -1004,6 +989,64 @@ export class World {
     });
   }
 
+  /**
+   * @internal The fixed-step group's loop (ADR 0011 step 4, 0679): add this frame's scaled time to the accumulator and
+   * run the group's children once per whole fixed step (at most `maxSubSteps`), then set `fixedAlpha`.
+   */
+  _runFixedSteps(runChildren: RunChildren): void {
+    const time = this.time;
+    const settings = this.settings.time;
+    const fdt = time.fixedDeltaTime;
+    // ADR 0635: a fixed step of 0, negative or non-finite seconds, or a non-finite scale (written straight to
+    // `time`), runs no fixed steps, rather than maxSubSteps steps of no time every frame.
+    if (time.timeScale > 0 && time.timeScale < Infinity && fdt > 0 && fdt < Infinity) {
+      this._accumulator += time.deltaTime;
+      let steps = 0;
+      while (this._accumulator >= fdt && steps < settings.maxSubSteps) {
+        time.fixedStepCount++;
+        time.fixedTime += fdt;
+        this.lifecycle.resolveWaits("fixed", time);
+        runChildren(undefined, fdt);
+        this._accumulator -= fdt;
+        steps++;
+      }
+      if (steps === settings.maxSubSteps) this._accumulator = Math.min(this._accumulator, fdt);
+    }
+    time.fixedAlpha = fdt > 0 ? this._accumulator / fdt : 0;
+  }
+
+  /**
+   * @internal A reusable query's rows (ADR 0064, 0679): fill `into.buffer`, growing it, with the nodes active in the
+   * hierarchy (outside edit mode) that hold every store's component (and a Transform if `needsTransform`) and that
+   * `filter` accepts. Returns how many. Allocates only to grow the buffer.
+   */
+  _matchRows(stores: readonly DataStore[], needsTransform: boolean, filter: RowFilter | null, into: { buffer: Int32Array }): number {
+    let smallest: DataStore | null = null;
+    for (const s of stores) if (!smallest || s.dense.length < smallest.dense.length) smallest = s;
+    const bound = smallest ? smallest.dense.length : this.highWater;
+    if (into.buffer.length < bound) into.buffer = new Int32Array(Math.max(16, bound * 1.5) | 0);
+    const out = into.buffer;
+    let count = 0;
+    const n = smallest ? smallest.dense.length : this.highWater;
+    for (let i = smallest ? 0 : 1; i < n; i++) {
+      const e = smallest ? smallest.dense[i] : i;
+      if (!smallest && !this.hasTransform[e]) continue;
+      if (!this.alive[e] || !this.inWorld[e] || !this.activeInHierarchy[e]) continue;
+      if (needsTransform && !this.hasTransform[e]) continue;
+      let all = true;
+      for (let k = 0; k < stores.length; k++) {
+        if (!stores[k].present[e]) {
+          all = false;
+          break;
+        }
+      }
+      if (!all || this.inEditMode(e)) continue;
+      if (filter && !filter(this.handle(e))) continue;
+      out[count++] = e;
+    }
+    return count;
+  }
+
   /** @internal For `QueryRows`: whether a collected row's node still exists. */
   isRowAlive(e: number): boolean {
     return this.alive[e] === 1;
@@ -1189,9 +1232,9 @@ export class World {
 }
 
 // Script hooks as built-in catalog systems, in every World (ADR 0011, 0032).
-defineBuiltinSystem({ name: "engine.FixedUpdateScripts", phase: "fixedUpdate", onUpdate: (w) => w._runHook("fixedUpdate") });
-defineBuiltinSystem({ name: "engine.UpdateScripts", phase: "update", onUpdate: (w) => w._runHook("update") });
-defineBuiltinSystem({ name: "engine.LateUpdateScripts", phase: "lateUpdate", onUpdate: (w) => w._runHook("lateUpdate") });
+defineBuiltinSystem({ name: "engine.FixedUpdateScripts", group: FixedStepSimulationSystemGroup, onUpdate: (s) => s.world._runHook("fixedUpdate") });
+defineBuiltinSystem({ name: "engine.UpdateScripts", group: SimulationSystemGroup, onUpdate: (s) => s.world._runHook("update") });
+defineBuiltinSystem({ name: "engine.LateUpdateScripts", group: PresentationSystemGroup, onUpdate: (s) => s.world._runHook("lateUpdate") });
 
 // `worldService(key)` (ADR 0135) finds the current World through this.
 _setWorldServiceLookup(() => World.active);

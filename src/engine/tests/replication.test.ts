@@ -1,23 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  Assets,
-  Connection,
-  Engine,
-  GameBehavior,
-  GameObject,
-  Replicated,
-  Vector3,
-  behavior,
-  defineComponent,
-  defineInput,
-  defineSystem,
-  f32,
-  field,
-  i32,
-  replicate,
-  type BootstrapConfig,
-  type LinkConfig,
-} from "../index";
+import { Assets, Connection, Engine, GameBehavior, GameObject, Replicated, Vector3, behavior, defineComponent, defineInput, defineSystem, f32, field, i32, replicate, type BootstrapConfig, type LinkConfig, FixedStepSimulationSystemGroup } from "../index";
 import { World } from "../core/World";
 import { netSession } from "../net/session";
 import { serverReplication } from "../net/replication/server";
@@ -511,7 +493,7 @@ describe("wave 3 review fixes", () => {
     const p1Id = clientReplication(world(engine, "P1"))!.session.serverPeer!.id;
     const player = inWorld(server, () => GameObject.instantiate("prefabs/crate.json"));
     inWorld(server, () => (player.getBehavior(Replicated)!.ownerId = p1Id));
-    defineSystem({ name: "test.review.steer", phase: "fixedUpdate", worlds: ["client"], onUpdate: () => Steer.write({ x: 0.5 }) });
+    defineSystem({ name: "test.review.steer", group: FixedStepSimulationSystemGroup, worlds: ["client"], onUpdate: () => Steer.write({ x: 0.5 }) });
     step(engine, 60);
     expect(inWorld(server, () => Steer.of(player))?.x).toBe(0.5);
   });
@@ -563,7 +545,7 @@ describe("wave 3 review fixes", () => {
     step(engine, 5);
     const restarted = engine.createWorld({ name: "Server2", tags: ["server"] });
     engine.findWorld("P1")!.connect(restarted, "loopback", { now, latencyMs: 20 });
-    defineSystem({ name: "test.review.push", phase: "fixedUpdate", worlds: ["client"], onUpdate: () => Push.write({ x: 1 }) });
+    defineSystem({ name: "test.review.push", group: FixedStepSimulationSystemGroup, worlds: ["client"], onUpdate: () => Push.write({ x: 1 }) });
     step(engine, 60);
     const net = world(engine, "P1").time.network!;
     expect(net.serverTick).toBeLessThan(100);

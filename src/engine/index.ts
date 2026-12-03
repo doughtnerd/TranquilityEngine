@@ -30,7 +30,32 @@ export type { Curve } from "./core/curve";
 export { evaluateGradient, type Gradient } from "./core/gradient";
 export { ASSET_FIELD_KINDS, AssetRef, PlainObject, behavior, component, field, getComponentClass, getComponentId, getComponentOptions, getFields, registerComponent, registerComponentAlias, resolveComponentId, type AssetFieldKind, type KnownAssetFieldKind, type ComponentOptions, type FieldChoice, type FieldChoices, type FieldOptions, type FieldType, type ListFieldType } from "./core/registry";
 export { defineBuffer, defineComponent, f32, i32, u8, type BufferDef, type ColumnArray, type Columns, type DataComponentDef, type DataView, type ScalarType, type Schema } from "./core/data";
-export { defineSystem, type Phase, type Row, type SystemContext, type SystemDef, type SystemLifecycleContext } from "./core/systems";
+export {
+  defineSystem,
+  system,
+  systemGroup,
+  updateAfter,
+  updateBefore,
+  updateInGroup,
+  SystemGroup,
+  InitializationSystemGroup,
+  FixedStepSimulationSystemGroup,
+  SimulationSystemGroup,
+  PresentationSystemGroup,
+  InputSystemGroup,
+  UISystemGroup,
+  type ISystem,
+  type Query,
+  type QueryTerm,
+  type Row,
+  type RowFilter,
+  type RunChildren,
+  type SystemDef,
+  type SystemOptions,
+  type SystemRef,
+  type SystemState,
+} from "./core/systems";
+export { PredictedSimulationSystemGroup } from "./net/predictedGroup";
 export type { Rows } from "./core/rows";
 export { defineWorldService, worldService, type WorldServiceKey } from "./core/worldServices";
 export type { InputJoinPolicy, ProjectSettings, ProjectSettingsInput, ScaleMode } from "./core/settings";

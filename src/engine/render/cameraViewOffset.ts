@@ -10,15 +10,15 @@
  * ones included.
  */
 import { defineComponent, f32 } from "../core/data";
-import { defineBuiltinSystem } from "../core/systems";
+import { defineBuiltinSystem, SimulationSystemGroup, type SystemState } from "../core/systems";
 
 export const CameraViewOffset = defineComponent("engine.CameraViewOffset", { px: f32, py: f32, pz: f32, rx: f32, ry: f32, rz: f32 });
 
 defineBuiltinSystem({
   name: "engine.CameraViewOffsets",
-  phase: "update",
+  group: SimulationSystemGroup,
   before: ["engine.UpdateScripts"],
-  onUpdate(world) {
+  onUpdate({ world }: SystemState) {
     const store = world._dataStore(CameraViewOffset);
     if (store.dense.length === 0) return;
     for (const f of CameraViewOffset.fields) store.arrays[f]!.fill(0);

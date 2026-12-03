@@ -1,3 +1,4 @@
+import type { SystemState } from "../../../engine/core/systems";
 // ADR 0162 E7 (#158): live tuning of the AudioSource M3 fields and the AudioListener velocity override. Every field is
 // edited on a playing source, and the change must reach the backend on the next audio frame: first as the
 // `setSpatialOptions` call a backend voice receives (a fake voice that records it), then in the core backend's voice
@@ -19,7 +20,7 @@ import { Op, PLAY_FLAGS_SPATIAL, readPlay } from "./wire.generated";
 let world: World;
 const system = AUDIO_SYSTEMS[0]!;
 /** One engine frame of the audio system (it calls `_sync` on every source). */
-const frame = (): void => system.onUpdate(world, 0.016);
+const frame = (): void => system.onUpdate({ world, dt: 0.016 } as SystemState);
 
 beforeEach(async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});

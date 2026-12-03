@@ -1,7 +1,7 @@
 // The weather follows the match's replicated storm (rules.ts): the waves grow in every World, so
 // the server's cannonballs splash on the same sea the clients draw; clients also darken the sky
 // and fog, dim the sun, and turn on the rain and its sound. Lightning flashes come as effects.
-import { Audio, Camera, Fog, GameObject, Light, ParticleSystem, Time, WaterSurface, defineSystem } from "myco";
+import { Audio, Camera, Fog, GameObject, Light, ParticleSystem, Time, WaterSurface, defineSystem, PresentationSystemGroup } from "myco";
 import { STORM_WAVES, game } from "./data";
 import { STORM_PARAMETER } from "./sounds";
 
@@ -21,7 +21,7 @@ interface Calm {
 }
 const calm = new WeakMap<object, Calm>();
 
-function state(world: object): Calm {
+function calmOf(world: object): Calm {
   let c = calm.get(world);
   if (!c) {
     c = { storm: 0, waves: new WeakMap(), fog: new WeakMap(), lights: new WeakMap(), seas: new WeakMap(), flash: 0, heard: -1 };
@@ -32,18 +32,17 @@ function state(world: object): Calm {
 
 /** Light up the sky for a moment (a lightning strike). */
 export function flash(world: object): void {
-  state(world).flash = 0.18;
+  calmOf(world).flash = 0.18;
 }
 
 /** Eases the storm in and out and scales every water surface's waves with it. */
 defineSystem({
   name: "pirates.Waves",
-  phase: "update",
   worlds: ["client", "server"],
-  onUpdate(_rows, ctx) {
-    const s = state(ctx.world);
+  onUpdate(_rows, state) {
+    const s = calmOf(state.world);
     const target = (game()?.storm ?? 0) > 0 ? 1 : 0;
-    s.storm += (target - s.storm) * Math.min(1, ctx.dt * 0.6);
+    s.storm += (target - s.storm) * Math.min(1, state.dt * 0.6);
     for (const water of GameObject.findObjectsOfType(WaterSurface)) {
       if (!s.waves.has(water)) s.waves.set(water, water.waveScale);
       const scale = s.waves.get(water)! * (1 + (STORM_WAVES - 1) * s.storm);
@@ -62,10 +61,10 @@ const STORM_FOG: [number, number, number] = [0.2, 0.23, 0.28];
  */
 defineSystem({
   name: "pirates.Weather",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   worlds: ["client"],
-  onUpdate(_rows, ctx) {
-    const s = state(ctx.world);
+  onUpdate(_rows, state) {
+    const s = calmOf(state.world);
     const k = s.storm;
     s.flash = Math.max(0, s.flash - Time.deltaTime);
     if (Math.abs(k - s.heard) > 0.005 || (k === 0 && s.heard !== 0)) {

@@ -52,7 +52,7 @@ describe("runtime plugin activation (ADR 0135)", () => {
 
   it("adds systems, World services and render features, and removes them all", () => {
     const p = plugin("t.all", {}, (ctx) => {
-      ctx.registerSystems([{ name: "t.all.System", phase: "update", onUpdate: () => {} }]);
+      ctx.registerSystems([{ name: "t.all.System", onUpdate: () => {} }]);
       ctx.registerWorldService({ id: "t.all.service", neededBy: {}, load: async () => 1, create: () => ({}), dispose: () => {} });
       ctx.registerRenderFeature({ spec: { name: "t.all.feature", phase: "effects", types: [], lazy: true }, after: ["particles"], load: async () => () => ({}) });
     });
@@ -68,7 +68,7 @@ describe("runtime plugin activation (ADR 0135)", () => {
 
   it("rolls back a plugin that throws", () => {
     const p = plugin("t.bad", {}, (ctx) => {
-      ctx.registerSystems([{ name: "t.bad.System", phase: "update", onUpdate: () => {} }]);
+      ctx.registerSystems([{ name: "t.bad.System", onUpdate: () => {} }]);
       throw new Error("boom");
     });
     expect(() => runtimeActivator.activate(p)).toThrow("boom");
@@ -80,7 +80,7 @@ describe("runtime plugin activation (ADR 0135)", () => {
     const point = { id: "t.point", register: () => () => { throw new Error("owner stuck"); } };
     runtimeActivator.activate(plugin("t.undo", {}, (ctx) => {
       ctx.registerComponents([Thing]);
-      ctx.registerSystems([{ name: "t.undo.System", phase: "update", onUpdate: () => {} }]);
+      ctx.registerSystems([{ name: "t.undo.System", onUpdate: () => {} }]);
       ctx.contribute(point, 1);
     }));
     expect(() => runtimeActivator.deactivate("t.undo")).toThrow("owner stuck");
@@ -124,10 +124,10 @@ describe("runtime plugin activation (ADR 0135)", () => {
     // Components (the stub, which registers no systems, gets through).
     @component("test.rt.Clashing")
     class Clashing extends Component {}
-    defineSystem({ name: "t.clash.System", phase: "update", onUpdate: () => {} });
+    defineSystem({ name: "t.clash.System", onUpdate: () => {} });
     try {
       const p = plugin("t.clash", {}, (ctx) => {
-        ctx.registerSystems([{ name: "t.clash.System", phase: "update", onUpdate: () => {} }]);
+        ctx.registerSystems([{ name: "t.clash.System", onUpdate: () => {} }]);
         ctx.registerComponents([Clashing]);
       });
       const set = createPluginSet<RuntimePlugin>({ runtime: runtimeActivator });

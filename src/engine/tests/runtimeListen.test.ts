@@ -158,7 +158,7 @@ describe("strings on the wire (ADR 0068)", () => {
 
   it("sends str RPC fields as UTF-8, capped at 255 bytes", async () => {
     const got: { team: number; text: string; from: string }[] = [];
-    defineSystem({ name: "test.strings.read", phase: "update", worlds: ["strings-server"], onUpdate: () => void got.push(...[...Chat.read()].map(({ team, text, from }) => ({ team, text, from }))) });
+    defineSystem({ name: "test.strings.read", worlds: ["strings-server"], onUpdate: () => void got.push(...[...Chat.read()].map(({ team, text, from }) => ({ team, text, from }))) });
     const engine = await create(linked);
     for (let i = 0; i < 5; i++) engine.step(1 / 60);
     const client = engine._world("Client")!;

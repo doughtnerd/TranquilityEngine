@@ -69,7 +69,9 @@
  * last and largest error, rollbacks, re-simulated ticks, and the timeline's catch-ups and skips.
  */
 import { World } from "../core/World";
-import { defineBuiltinSystem, type PredictedRun } from "../core/systems";
+import type { PredictedRun } from "./predictedGroup";
+import "./predictedGroup"; // registers the predicted group (ADR 0679)
+import { defineBuiltinSystem, PREDICTED_SIMULATION_GROUP, FixedStepSimulationSystemGroup, SimulationSystemGroup } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
 import { clientReplication, type ClientGhost, type ClientReplication } from "./replication/client";
 import { predictedPlan, type Binding, type PredictedPlan } from "./replication/layout";
@@ -275,7 +277,7 @@ export class ClientPrediction {
   /** Run the predicted systems for `tick`, on the ghosts in `nodes`, with that tick's input. */
   private simulate(tick: number, nodes: ReadonlySet<GameObject>): void {
     const world = this.world;
-    this.session.replay(tick, () => world.scheduler.runPredicted(world.time.fixedDeltaTime, (node) => nodes.has(node)));
+    this.session.replay(tick, () => world.scheduler.runChildrenOf(PREDICTED_SIMULATION_GROUP, world.time.fixedDeltaTime, (node) => nodes.has(node)));
   }
 
   /** Compare new snapshot states with the predictions for their ticks; roll back and re-simulate on a difference. */
@@ -435,15 +437,15 @@ export function isResimulating(world: World = World.require()): boolean {
 
 defineBuiltinSystem({
   name: "engine.PredictionTick",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   after: ["engine.NetInputTick"],
   before: ["engine.FixedUpdateScripts"],
-  onUpdate: (world) => clientPrediction(world)?.tick(),
+  onUpdate: ({ world }) => clientPrediction(world)?.tick(),
 });
 defineBuiltinSystem({
   name: "engine.PredictionSmooth",
-  phase: "update",
+  group: SimulationSystemGroup,
   after: ["engine.ReplicationInterpolate"],
   before: ["engine.UpdateScripts"],
-  onUpdate: (world) => predictions.get(world)?.smooth(),
+  onUpdate: ({ world }) => predictions.get(world)?.smooth(),
 });

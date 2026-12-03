@@ -54,7 +54,7 @@ describe("network sessions over WebSocket in Node (T10)", () => {
       links: [{ from: "Client", to: "Server", transport: "websocket", options: { port: 0 } }],
     });
     const got: number[] = [];
-    defineSystem({ name: "test.sessionWs.read", phase: "update", worlds: ["ws-server"], onUpdate: () => got.push(...[...Hello.read()].map((m) => m.n)) });
+    defineSystem({ name: "test.sessionWs.read", worlds: ["ws-server"], onUpdate: () => got.push(...[...Hello.read()].map((m) => m.n)) });
     const client = engine._world("Client")!;
     const server = engine._world("Server")!;
     await stepUntil([engine], () => states(client)[0] === ConnectionState.open && states(server).length === 1);

@@ -38,7 +38,7 @@
 import { Component } from "../../../engine/core/Component";
 import { Color } from "../../../engine/core/math";
 import { component, field, getComponentClass } from "../../../engine/core/registry";
-import { defineBuiltinSystem } from "../../../engine/core/systems";
+import { defineBuiltinSystem, SimulationSystemGroup } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
 import type { GameObject } from "../../../engine/core/GameObject";
 import { DEFAULT_CONTEXT } from "../../../engine/input/contexts";
@@ -709,4 +709,4 @@ function mappersOf(world: World): UIControlMapper[] {
 }
 
 // After the UI's events (so clicks are read the frame scripts see them) and before behaviors' update.
-defineBuiltinSystem({ name: "engine.UIControlMapper", phase: "update", after: ["engine.UIHostEvents", "engine.InputFrame"], before: ["engine.UpdateScripts"], onUpdate: (w) => mappersOf(w).forEach((m) => m._frame(w)) });
+defineBuiltinSystem({ name: "engine.UIControlMapper", group: SimulationSystemGroup, after: ["engine.UIHostEvents", "engine.InputFrame"], before: ["engine.UpdateScripts"], onUpdate: ({ world: w }) => mappersOf(w).forEach((m) => m._frame(w)) });

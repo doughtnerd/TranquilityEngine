@@ -6,7 +6,7 @@
 // inside others' fog clouds, spots a ghost ship only close by, and knows where the flag's holder is
 // only when a captain's minimap would show it or it spots the holder itself. Route-finding around
 // obstacles is `steer` (navigation.ts swaps in navmesh paths when the arena has one).
-import { GameObject, Replicated, Transform, defineSystem } from "myco";
+import { GameObject, Replicated, Transform, defineSystem, FixedStepSimulationSystemGroup } from "myco";
 import { botSpots, flagChartedBy, type SeaShip } from "./awareness";
 import { BALL_GRAVITY, BALL_LIFT, BALL_SPEED, Battery, Pickup, Ship, angleDelta, bearing, cloudSpots, flag, forward, ships, starboard, type ShipView } from "./data";
 import { arenaRadius, obstacleList } from "./systems";
@@ -78,11 +78,11 @@ export const avoidObstacles = avoid;
 
 defineSystem({
   name: "pirates.Bots",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   before: ["pirates.Sail"],
   query: [Transform, Ship],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const all = ships();
     const theFlag = flag();
     const holder = theFlag ? theFlag.data.carrier : -1;
@@ -116,10 +116,10 @@ defineSystem({
       const knowsFlag = !!f && (holder < 0 || !!flagChartedBy(ship.team, { x: f.x, z: f.z, carrier: holder }, sea, clouds));
       let goal: { x: number; z: number };
       if (f && holder < 0) goal = { x: f.x, z: f.z };
-      else if (holder === ship.team) goal = wanderPoint(ctx.world, ship.team, p.x, p.z);
+      else if (holder === ship.team) goal = wanderPoint(state.world, ship.team, p.x, p.z);
       else {
         const near = pickups.find((q) => Math.hypot(q.x - p.x, q.z - p.z) < PICKUP_SIGHT);
-        goal = near ? { x: near.x, z: near.z } : target ? { x: target.x, z: target.z } : f && knowsFlag ? { x: f.x, z: f.z } : wanderPoint(ctx.world, ship.team, p.x, p.z);
+        goal = near ? { x: near.x, z: near.z } : target ? { x: target.x, z: target.z } : f && knowsFlag ? { x: f.x, z: f.z } : wanderPoint(state.world, ship.team, p.x, p.z);
       }
 
       ship.fire = 0;
@@ -140,7 +140,7 @@ defineSystem({
         // A ghost holding the flag drops its cloud when someone's close (a bot's drop is "fire" while it has a cloud).
         if (ship.cloud && holder === ship.team && target.d < 25) ship.fire = 1;
       }
-      let heading = steer(ctx.world, ship.team, p.x, p.z, goal.x, goal.z, ship.heading);
+      let heading = steer(state.world, ship.team, p.x, p.z, goal.x, goal.z, ship.heading);
 
       if (Math.hypot(p.x, p.z) > arenaRadius() * 0.85) heading = bearing(p.x, p.z, 0, 0);
       const aim = forward(heading);

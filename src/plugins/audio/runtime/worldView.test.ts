@@ -1,3 +1,4 @@
+import type { SystemState } from "../../../engine/core/systems";
 // A3.4b: "only the World that has the view plays sound" reaches the core (architecture §3.9). Plays carry their World's
 // key (`worldKeyOf`), and the audio system reports every attached World's view to `CoreBackend.setWorldAudible`, so the
 // voices of a World without the view go virtual (in time, silent) and come back in time when the view returns. Run on the
@@ -38,7 +39,7 @@ async function rig() {
   const system = AUDIO_SYSTEMS[0]!;
   /** One engine frame: the system runs in each World the way `Engine.step` does (a World with no view only reports), then 4 quanta. */
   const frame = async (worlds: FakeWorld[]): Promise<number> => {
-    for (const w of worlds) system.onUpdate(asWorld(w), 0.003);
+    for (const w of worlds) system.onUpdate({ world: asWorld(w), dt: 0.003 } as SystemState);
     const { left } = audio.render(4);
     await Promise.resolve();
     return left[left.length - 1]!;
@@ -132,7 +133,7 @@ describe("the World that has the view plays (A3.4b)", () => {
     if (!r) return ctx.skip();
     setAudioBackend(null);
     // (a new backend would be made by `audioBackend()`; the system must not call it before first sound)
-    expect(() => AUDIO_SYSTEMS[0]!.onUpdate(asWorld(r.other), 0.01)).not.toThrow();
+    expect(() => AUDIO_SYSTEMS[0]!.onUpdate({ world: asWorld(r.other), dt: 0.01 } as SystemState)).not.toThrow();
   });
 });
 

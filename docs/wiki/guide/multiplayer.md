@@ -123,7 +123,6 @@ const players = new Map<number, GameObject>(); // assumes one server World in th
 
 defineSystem({
   name: "game.SpawnPlayers",
-  phase: "update",
   worlds: ["server"],
   query: [Connection],
   onUpdate(rows) {
@@ -146,7 +145,7 @@ Destroying a connection node on the server kicks that client.
 
 ## Ticks and time
 
-Networked Worlds simulate in fixed ticks. Clients and servers must use the same tick rate (`tickRate`, or the project's `time.fixedDeltaTime`). `Time.network` (also `this.time.network` and `ctx.time.network`) is set on a networked World and undefined elsewhere:
+Networked Worlds simulate in fixed ticks. Clients and servers must use the same tick rate (`tickRate`, or the project's `time.fixedDeltaTime`). `Time.network` (also `this.time.network` and `state.time.network`) is set on a networked World and undefined elsewhere:
 
 | Field | Server | Client |
 | --- | --- | --- |
@@ -174,7 +173,6 @@ ChooseTeam.send({ team: 1 });
 // The server answers the client that asked:
 defineSystem({
   name: "game.Teams",
-  phase: "update",
   worlds: ["server"],
   onUpdate() {
     for (const m of ChooseTeam.read()) TeamChosen.send({ team: m.team }, m.connection);
@@ -263,7 +261,6 @@ import { Connection, ConnectionState, Interest, defineSystem } from "myco";
 
 defineSystem({
   name: "game.TeamInterest",
-  phase: "update",
   worlds: ["server"],
   query: [Connection],
   onUpdate(rows) {
@@ -290,13 +287,13 @@ Clients draw ghosts they don't predict at `interpolationTick`, between the two s
 Player input is a per-tick stream, declared with `defineInput`. The client writes it every fixed tick. Each packet repeats the last few ticks (`redundancy`, default 3), so a lost packet loses nothing. The server applies each input at the tick it was written for.
 
 ```ts
-import { Input, defineInput, defineSystem, f32 } from "myco";
+import { FixedStepSimulationSystemGroup, Input, defineInput, defineSystem, f32 } from "myco";
 
 export const Move = defineInput("game.Move", { x: f32, y: f32 });
 
 defineSystem({
   name: "game.ReadMove",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["client"],
   onUpdate() {
     Move.write({
@@ -318,10 +315,10 @@ Interpolated ghosts lag behind by RTT/2 plus `interpolationMs`. For the player's
 
 1. Make the ghost predicted: `"mode": "predicted"` on its `Replicated`, with `ownerId` set to the client's connection id.
 2. Say which values are predicted: the transform (if replicated), data-component fields in `replicate(def, { predicted: [...] })`, and behavior fields declared `@field(Number, { predicted: true })` (which implies `replicate`).
-3. Move them in a `predicted` system that runs on both ends:
+3. Move them in a system in `PredictedSimulationSystemGroup` that runs on both ends (it runs in the fixed step, after fixed-step scripts and before physics):
 
 ```ts
-import { Transform, defineComponent, defineSystem, f32, replicate } from "myco";
+import { PredictedSimulationSystemGroup, Transform, defineComponent, defineSystem, f32, replicate } from "myco";
 import { Move } from "./input";
 
 export const Player = defineComponent("game.Player", { speed: f32, vx: f32, vy: f32 });
@@ -329,19 +326,18 @@ replicate(Player, { predicted: ["vx", "vy"] });
 
 defineSystem({
   name: "game.MovePlayers",
-  phase: "fixedUpdate",
-  predicted: true,
+  group: PredictedSimulationSystemGroup,
   worlds: ["client", "server"],
   query: [Transform, Player],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     for (const row of rows) {
       const input = Move.of(row.node);
       if (!input) continue;
       const p = row.node.getData(Player)!;
       p.vx = input.x * p.speed;
       p.vy = input.y * p.speed;
-      row.transform.position.x += p.vx * ctx.dt;
-      row.transform.position.y += p.vy * ctx.dt;
+      row.transform.position.x += p.vx * state.dt;
+      row.transform.position.y += p.vy * state.dt;
     }
   },
 });
@@ -476,7 +472,6 @@ import { Match, defineSystem } from "myco";
 
 defineSystem({
   name: "game.Setup",
-  phase: "update",
   worlds: ["match"],
   onUpdate() {
     const match = Match.current;

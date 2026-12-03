@@ -205,10 +205,9 @@ interface InputRead {
 const inputReads: Record<string, InputRead> = {};
 defineSystem({
   name: "test.isolation.inputProbe",
-  phase: "update",
   worlds: ["client", "server"],
-  onUpdate(_rows, ctx) {
-    inputReads[ctx.world.name] = {
+  onUpdate(_rows, state) {
+    inputReads[state.world.name] = {
       keyDown: Input.getKeyDown("space"),
       key: Input.getKey("space"),
       keyUp: Input.getKeyUp("space"),

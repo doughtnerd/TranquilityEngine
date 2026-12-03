@@ -8,11 +8,10 @@ const log: string[] = [];
 const traced = (name: string, extra: Partial<SystemDef> = {}): SystemDef =>
   defineSystem({
     name,
-    phase: "update",
     worlds: ["lifecycle"],
-    onCreate: (ctx) => log.push(`create ${name} ${ctx.world.name}`),
-    onUpdate: (_rows, ctx) => log.push(`update ${name} ${ctx.world.name}`),
-    onDestroy: (ctx) => log.push(`destroy ${name} ${ctx.world.name}`),
+    onCreate: (state) => log.push(`create ${name} ${state.world.name}`),
+    onUpdate: (_rows, state) => log.push(`update ${name} ${state.world.name}`),
+    onDestroy: (state) => log.push(`destroy ${name} ${state.world.name}`),
     ...extra,
   } as SystemDef);
 
@@ -53,7 +52,7 @@ describe("system lifecycle (ADR 0678)", () => {
   it("destroys a system removed from a World and creates one added to it", async () => {
     define("test.life.Removed");
     defined.push("test.life.Added");
-    defineSystem({ name: "test.life.Added", phase: "update", worlds: ["elsewhere"], onCreate: (ctx) => log.push(`create Added ${ctx.world.name}`), onUpdate() {} });
+    defineSystem({ name: "test.life.Added", worlds: ["elsewhere"], onCreate: (state) => log.push(`create Added ${state.world.name}`), onUpdate() {} });
     const engine = await Engine.create({ headless: true });
     const world = engine.createWorld({ name: "W", tags: ["lifecycle"] });
     engine.step(1 / 60);
@@ -73,7 +72,7 @@ describe("system lifecycle (ADR 0678)", () => {
     log.length = 0;
     _setReplacingRegistrations(true);
     try {
-      defineSystem({ name: "test.life.Reloaded", phase: "update", worlds: ["lifecycle"], onCreate: () => log.push("create new"), onUpdate: () => log.push("update new") });
+      defineSystem({ name: "test.life.Reloaded", worlds: ["lifecycle"], onCreate: () => log.push("create new"), onUpdate: () => log.push("update new") });
     } finally {
       _setReplacingRegistrations(false);
     }

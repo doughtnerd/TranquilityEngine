@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
-import { Engine, GameObject, Input, defineInput, defineSystem, f32, i32, u8, type BootstrapConfig, type BootstrapSetting, type ProjectSettingsInput } from "../engine";
+import { Engine, GameObject, Input, defineInput, defineSystem, f32, i32, u8, type BootstrapConfig, type BootstrapSetting, type ProjectSettingsInput, FixedStepSimulationSystemGroup } from "../engine";
 import { World } from "../engine/core/World";
 import { engineWorld, netWorldInfo, type NetTrafficInfo, worldViewStates } from "../engine/editor";
 import { netSession } from "../engine/net/session";
@@ -260,7 +260,7 @@ const Drive = defineInput("test.netplay.Drive", { x: f32, steps: i32, fire: u8 }
 /** A game system that writes the keyboard into `Drive` every tick, as samples/arena's `arena.ReadInput` does (zeros without input). */
 defineSystem({
   name: "test.netplay.WriteKeyboard",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["keyboard-writer"],
   onUpdate() {
     Drive.write({ x: 0, steps: 0, fire: 0 });

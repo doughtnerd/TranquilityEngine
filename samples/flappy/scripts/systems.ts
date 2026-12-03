@@ -1,4 +1,4 @@
-import { GameObject, Transform, defineSystem, type DataView } from "myco";
+import { GameObject, Transform, defineSystem, type DataView, PresentationSystemGroup } from "myco";
 import { Despawn, GameState, Scroller } from "./data";
 
 type ScrollerView = DataView<typeof Scroller.schema>;
@@ -7,15 +7,14 @@ type DespawnView = DataView<typeof Despawn.schema>;
 /** Scrolls ground, background and pipes; stops when the game state says so. */
 defineSystem({
   name: "game.Scroll",
-  phase: "update",
   query: [Transform, Scroller],
-  onUpdate(rows, ctx) {
-    const state = ctx.single<{ scrolling: number }>(GameState);
-    if (state && !state.scrolling) return;
+  onUpdate(rows, state) {
+    const game = state.single<{ scrolling: number }>(GameState);
+    if (game && !game.scrolling) return;
     for (const row of rows) {
       const s = row.scroller as ScrollerView;
       const p = row.transform.position;
-      p.x -= s.speed * ctx.dt;
+      p.x -= s.speed * state.dt;
       if (s.wrapWidth > 0 && p.x <= -s.wrapWidth) p.x += 2 * s.wrapWidth;
     }
   },
@@ -24,7 +23,7 @@ defineSystem({
 /** Removes pipes once they have left the screen. */
 defineSystem({
   name: "game.Despawn",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   query: [Transform, Despawn],
   onUpdate(rows) {
     for (const row of rows) {

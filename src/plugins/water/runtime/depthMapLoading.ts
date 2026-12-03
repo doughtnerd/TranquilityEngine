@@ -16,7 +16,7 @@
  *
  * Decoded maps are shared by every surface and World that names the same file at the same URL; they're read-only.
  */
-import type { BuiltinSystem } from "../../../engine/core/systems";
+import { type EngineSystem, InitializationSystemGroup, type SystemState } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
 import type { WorldServiceDef } from "../../../engine/core/worldServices";
 import { decodeWaterDepthMap, setSurfaceDepthMap, type WaterDepthMap } from "../../../engine/render/water/depthMap";
@@ -194,10 +194,10 @@ export const WATER_DEPTH_MAPS_SERVICE: WorldServiceDef<null, WaterDepthMaps> = {
  * @internal Before `start()` and the fixed steps, so a surface instantiated by a scene load has its (preloaded) map
  * when buoyancy first samples it. Cheap: a few string compares per surface.
  */
-export const WATER_DEPTH_MAPS_SYSTEM: BuiltinSystem = {
+export const WATER_DEPTH_MAPS_SYSTEM: EngineSystem = {
   name: "water.DepthMaps",
-  phase: "input",
-  onUpdate(world: World): void {
+  group: InitializationSystemGroup,
+  onUpdate({ world }: SystemState): void {
     mapsOf(world)?.sync();
   },
 };

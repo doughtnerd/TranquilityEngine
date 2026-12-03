@@ -1,10 +1,10 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Engine, defineSystem } from "../index";
-import { _undefineBuiltinSystem, _undefineSystem, defineBuiltinSystem, type BuiltinSystem } from "../core/systems";
+import { Engine, defineSystem, PresentationSystemGroup, SimulationSystemGroup } from "../index";
+import { _undefineBuiltinSystem, _undefineSystem, defineBuiltinSystem, type EngineSystem } from "../core/systems";
 
 // ADR 0582: an engine system that throws is contained like a defined system: logged, and the frame goes on.
 
-const builtins: BuiltinSystem[] = [];
+const builtins: EngineSystem[] = [];
 const defined: string[] = [];
 const engines: Engine[] = [];
 
@@ -19,14 +19,14 @@ describe("engine systems that throw (ADR 0582)", () => {
   it("are logged once per message, and every other system keeps running each frame", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     let message = "first failure";
-    const broken: BuiltinSystem = { name: "engine.test.Broken", phase: "update", onUpdate: () => { throw new Error(message); } };
+    const broken: EngineSystem = { name: "engine.test.Broken", group: SimulationSystemGroup, onUpdate: () => { throw new Error(message); } };
     builtins.push(broken);
     defineBuiltinSystem(broken);
     let ranAfter = 0;
     let ranLate = 0;
     defined.push("test.errors.After", "test.errors.Late");
-    defineSystem({ name: "test.errors.After", phase: "update", after: ["engine.test.Broken"], onUpdate: () => void ranAfter++ });
-    defineSystem({ name: "test.errors.Late", phase: "lateUpdate", onUpdate: () => void ranLate++ });
+    defineSystem({ name: "test.errors.After", after: ["engine.test.Broken"], onUpdate: () => void ranAfter++ });
+    defineSystem({ name: "test.errors.Late", group: PresentationSystemGroup, onUpdate: () => void ranLate++ });
     const engine = await Engine.create({ headless: true });
     engines.push(engine);
 

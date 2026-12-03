@@ -64,7 +64,7 @@ import { World } from "../core/World";
 import { _recordRegistration } from "../core/registry";
 import type { DataView, Schema } from "../core/data";
 import { _isReplacingRegistrations } from "../core/registry";
-import { defineBuiltinSystem } from "../core/systems";
+import { defineBuiltinSystem, FixedStepSimulationSystemGroup, PresentationSystemGroup, type SystemState } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
 import { createBitReader, createBitWriter, recordCodec, type RecordCodec } from "./codec";
 import type { InputDef, InputOptions } from "./messages";
@@ -472,10 +472,10 @@ function receive(stream: Stream, players: Map<number, PeerState>, tick: number, 
 
 defineBuiltinSystem({
   name: "engine.NetInputTick",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   after: ["engine.NetReceiveTick"],
   before: ["engine.FixedUpdateScripts"],
-  onUpdate(world) {
+  onUpdate({ world }: SystemState) {
     const session = netSession(world);
     if (session?.isServer) serverTick(session);
     else if (session?.isClient) clientTick(world, session);
@@ -483,9 +483,9 @@ defineBuiltinSystem({
 });
 defineBuiltinSystem({
   name: "engine.NetInputSend",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   before: ["engine.ReplicationSend", "engine.NetSend"], // the first: as before input loaded replication (ADR 0311)
-  onUpdate(world) {
+  onUpdate({ world }: SystemState) {
     const session = netSession(world);
     if (session?.isClient) clientSend(world, session);
   },

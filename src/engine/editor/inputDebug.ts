@@ -16,7 +16,7 @@
  *   debugger's Record.
  */
 import type { World } from "../core/World";
-import { _undefineBuiltinSystem, defineBuiltinSystem, type BuiltinSystem } from "../core/systems";
+import { _undefineBuiltinSystem, defineBuiltinSystem, type EngineSystem, PresentationSystemGroup } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
 import { ActionEvents, ActionPhase, actionSetClashes, actionSetSource, actionSets, actionView, type ActionEventPhase, type ActionKind, type ActionPhaseName } from "../input/actions";
 import { DEFAULT_CONTEXT, registeredContexts } from "../input/contexts";
@@ -252,7 +252,7 @@ function record(world: World): void {
 }
 
 /** Records every World that something watches; defined while anything does. lateUpdate: after everything that appends to the buffers, before they're cleared. */
-const LOG_SYSTEM: BuiltinSystem = { name: "engine.InputDebugLog", phase: "lateUpdate", onUpdate: (w) => record(w) };
+const LOG_SYSTEM: EngineSystem = { name: "engine.InputDebugLog", group: PresentationSystemGroup, onUpdate: ({ world: w }) => record(w) };
 
 /** Start recording `world`'s input events, keeping the newest `limit`. */
 export function watchInput(world: World, limit = 200): InputLog {

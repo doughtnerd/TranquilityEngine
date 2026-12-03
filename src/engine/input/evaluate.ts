@@ -24,7 +24,7 @@
  * - `engine.InputFrame` (update, first): writes the frame's values back for update and lateUpdate.
  */
 import type { World } from "../core/World";
-import { defineBuiltinSystem } from "../core/systems";
+import { defineBuiltinSystem, FixedStepSimulationSystemGroup, InputSystemGroup, SimulationSystemGroup } from "../core/systems";
 import type { DataComponentDef } from "../core/data";
 import type { GameObject } from "../core/GameObject";
 import { ActionEvents, ActionPhase, EDGE_FLAGS, actionSets, actionSetsVersion, type ActionEventPhase, type ActionInfo, type ActionSetDef } from "./actions";
@@ -288,22 +288,22 @@ function evaluate(world: World, dt: number): void {
   writeOut(world, "frame");
 }
 
-defineBuiltinSystem({ name: "engine.InputEvaluate", phase: "input", after: ["engine.InputPairing"], onUpdate: (w, dt) => evaluate(w, dt) });
+defineBuiltinSystem({ name: "engine.InputEvaluate", group: InputSystemGroup, after: ["engine.InputPairing"], onUpdate: ({ world: w, dt }) => evaluate(w, dt) });
 defineBuiltinSystem({
   name: "engine.InputTick",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   // Pinned on both sides so the order doesn't depend on which module registered first.
   after: ["engine.NetInputTick", "engine.PhysicsRestoreInterpolated", "engine.Physics3DRestoreInterpolated"],
   before: ["engine.PredictionTick", "engine.FixedUpdateScripts"],
-  onUpdate: (w) => {
+  onUpdate: ({ world: w }) => {
     if (takesLocalInput(w)) writeOut(w, "tick");
   },
 });
 defineBuiltinSystem({
   name: "engine.InputFrame",
-  phase: "update",
+  group: SimulationSystemGroup,
   before: ["engine.UpdateScripts"],
-  onUpdate: (w) => {
+  onUpdate: ({ world: w }) => {
     if (takesLocalInput(w)) writeOut(w, "frame");
   },
 });

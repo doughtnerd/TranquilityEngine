@@ -58,7 +58,7 @@ onEnable() {
 **In systems**, query the action set like any data component:
 
 ```ts
-defineSystem({ name: "game.Move", phase: "fixedUpdate", query: [Transform, PlayerActions], onUpdate(rows) {
+defineSystem({ name: "game.Move", group: FixedStepSimulationSystemGroup, query: [Transform, PlayerActions], onUpdate(rows) {
   for (const r of rows) r.transform.position.x += r.playerActions.vector2("move").x * 0.1;
 } });
 ```

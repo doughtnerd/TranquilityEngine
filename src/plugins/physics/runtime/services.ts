@@ -7,7 +7,7 @@
  */
 import type { ComponentClass } from "../../../engine/core/registry";
 import { getComponentId } from "../../../engine/core/registry";
-import type { BuiltinSystem } from "../../../engine/core/systems";
+import { type EngineSystem, FixedStepSimulationSystemGroup } from "../../../engine/core/systems";
 import type { World } from "../../../engine/core/World";
 import type { WorldServiceDef } from "../../../engine/core/worldServices";
 import { physicsBackends, selectPhysicsBackend, type PhysicsDimension } from "./backend";
@@ -93,19 +93,19 @@ export function physicsWorldService<I extends PhysicsInstance>(d: PhysicsDimensi
  * doing nothing in a World without that dimension's physics world (ADR 0032). Each dimension pushes after
  * fixed-step scripts and after the dimension before it has dispatched its events.
  */
-export function physicsSystems(dimensions: readonly PhysicsDimensionInfo[]): BuiltinSystem[] {
-  const out: BuiltinSystem[] = [];
+export function physicsSystems(dimensions: readonly PhysicsDimensionInfo[]): EngineSystem[] {
+  const out: EngineSystem[] = [];
   let previousEvents: string | null = null;
   for (const d of dimensions) {
     const of = (w: World) => w.service<PhysicsInstance>(d.serviceId);
     const name = (step: string) => `${d.systemStem}${step}`;
     out.push(
       // Interpolated bodies (ADR 0093) go back to their simulated pose before fixed-step scripts read them.
-      { name: name("RestoreInterpolated"), phase: "fixedUpdate", before: ["engine.FixedUpdateScripts"], onUpdate: (w) => of(w)?.restoreInterpolated() },
-      { name: name("Push"), phase: "fixedUpdate", after: previousEvents ? ["engine.FixedUpdateScripts", previousEvents] : ["engine.FixedUpdateScripts"], onUpdate: (w) => of(w)?.push() },
-      { name: name("Step"), phase: "fixedUpdate", after: [name("Push")], onUpdate: (w, dt) => of(w)?.step(dt) },
-      { name: name("WriteBack"), phase: "fixedUpdate", after: [name("Step")], onUpdate: (w) => of(w)?.writeBack() },
-      { name: name("Events"), phase: "fixedUpdate", after: [name("WriteBack")], onUpdate: (w) => of(w)?.dispatchEvents() },
+      { name: name("RestoreInterpolated"), group: FixedStepSimulationSystemGroup, before: ["engine.FixedUpdateScripts"], onUpdate: ({ world: w }) => of(w)?.restoreInterpolated() },
+      { name: name("Push"), group: FixedStepSimulationSystemGroup, after: previousEvents ? ["engine.FixedUpdateScripts", previousEvents] : ["engine.FixedUpdateScripts"], onUpdate: ({ world: w }) => of(w)?.push() },
+      { name: name("Step"), group: FixedStepSimulationSystemGroup, after: [name("Push")], onUpdate: ({ world: w, dt }) => of(w)?.step(dt) },
+      { name: name("WriteBack"), group: FixedStepSimulationSystemGroup, after: [name("Step")], onUpdate: ({ world: w }) => of(w)?.writeBack() },
+      { name: name("Events"), group: FixedStepSimulationSystemGroup, after: [name("WriteBack")], onUpdate: ({ world: w }) => of(w)?.dispatchEvents() },
     );
     previousEvents = name("Events");
   }

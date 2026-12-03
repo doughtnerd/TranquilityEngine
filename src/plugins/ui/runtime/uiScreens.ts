@@ -8,7 +8,7 @@
 import UniversalRouterSync from "universal-router/sync";
 import generateUrls from "universal-router/generate-urls";
 import { World } from "../../../engine/core/World";
-import { defineBuiltinSystem } from "../../../engine/core/systems";
+import { defineBuiltinSystem, SimulationSystemGroup } from "../../../engine/core/systems";
 import { UICanvas } from "../../../engine/ui/components";
 import { onceWarner } from "../../../engine/core/onceWarnings";
 import { _worldOf } from "../../../engine/core/worldHandles";
@@ -287,10 +287,10 @@ export class UIScreens {
 // Cancel: the UI `cancel` action on the top screen's canvas takes it off (unless its view says not to: a root menu that stays).
 defineBuiltinSystem({
   name: "engine.UIScreensBack",
-  phase: "update",
+  group: SimulationSystemGroup,
   after: ["engine.UIHostEvents"],
   before: ["engine.UpdateScripts"],
-  onUpdate: (world) => {
+  onUpdate: ({ world }) => {
     const s = perWorld.get(world);
     // Views gone (destroyed, or their World's scene unloaded) leave the stack.
     if (s && s.stack.some((e) => !e.view._screenAlive())) apply(world, s.stack.filter((e) => e.view._screenAlive()));

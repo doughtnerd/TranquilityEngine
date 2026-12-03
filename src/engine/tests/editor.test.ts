@@ -21,7 +21,7 @@ class Boss extends Probe {}
 
 const Spin = defineComponent("test.editor.Spin", { rate: f32 });
 let systemRows = 0;
-defineSystem({ name: "test.editor.CountSpin", phase: "update", query: [Spin], onUpdate(rows) { for (const _ of rows) systemRows++; } });
+defineSystem({ name: "test.editor.CountSpin", query: [Spin], onUpdate(rows) { for (const _ of rows) systemRows++; } });
 
 const prefab: SceneFile = {
   format: "myco.scene@1",

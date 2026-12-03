@@ -16,7 +16,7 @@
  */
 import type { World } from "../core/World";
 import { defineBuffer, defineComponent, i32, u8 } from "../core/data";
-import { defineBuiltinSystem } from "../core/systems";
+import { defineBuiltinSystem, InputSystemGroup } from "../core/systems";
 import type { GameObject } from "../core/GameObject";
 import { PRESS_POINT } from "./controls";
 import { actionSets } from "./actions";
@@ -184,4 +184,4 @@ export function familyName(code: number): (typeof DEVICE_FAMILIES)[number] {
   return DEVICE_FAMILIES[code] ?? "keyboard";
 }
 
-defineBuiltinSystem({ name: "engine.InputPairing", phase: "input", after: ["engine.InputDevices"], onUpdate: (w) => pair(w) });
+defineBuiltinSystem({ name: "engine.InputPairing", group: InputSystemGroup, after: ["engine.InputDevices"], onUpdate: ({ world: w }) => pair(w) });

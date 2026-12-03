@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Engine, GameBehavior, GameObject, behavior, defineSystem, field, getComponentOptions, getFields } from "../index";
+import { Engine, GameBehavior, GameObject, behavior, defineSystem, field, getComponentOptions, getFields, FixedStepSimulationSystemGroup } from "../index";
 import { resolveSettings } from "../core/settings";
 import { World } from "../core/World";
 import { DEFAULT_WORLD_TAGS, worldsMatch } from "../core/worlds";
@@ -58,9 +58,9 @@ describe("bootstrap contract (C1)", () => {
   it("selects catalog systems by tags, include and exclude", async () => {
     const { selectSystems } = await import("../core/bootstrap");
     const catalog = [
-      { name: "a", phase: "update" as const, worlds: ["default", "local"], builtin: false },
-      { name: "srv", phase: "update" as const, worlds: ["server"], builtin: false },
-      { name: "dbg", phase: "update" as const, worlds: ["default"], builtin: false },
+      { name: "a", kind: "system" as const, group: "engine.SimulationSystemGroup", root: "engine.SimulationSystemGroup", worlds: ["default", "local"], builtin: false },
+      { name: "srv", kind: "system" as const, group: "engine.SimulationSystemGroup", root: "engine.SimulationSystemGroup", worlds: ["server"], builtin: false },
+      { name: "dbg", kind: "system" as const, group: "engine.SimulationSystemGroup", root: "engine.SimulationSystemGroup", worlds: ["default"], builtin: false },
     ];
     expect(selectSystems({ name: "D" }, catalog)).toEqual(["a", "dbg"]);
     expect(selectSystems({ name: "S", tags: ["server"], systems: { include: ["a"] } }, catalog)).toEqual(["a", "srv"]);
@@ -82,8 +82,8 @@ describe("bootstrap contract (C1)", () => {
 describe("a declarative client+server bootstrap (wave 1)", () => {
   it("creates both Worlds, each running the systems its tags pick, at its own tick rate", async () => {
     const ran: string[] = [];
-    defineSystem({ name: "test.wave1.Server", phase: "fixedUpdate", worlds: ["server"], onUpdate: (_rows, ctx) => void ran.push(`server@${ctx.world.name}`) });
-    defineSystem({ name: "test.wave1.Client", phase: "update", worlds: ["client"], onUpdate: (_rows, ctx) => void ran.push(`client@${ctx.world.name}`) });
+    defineSystem({ name: "test.wave1.Server", group: FixedStepSimulationSystemGroup, worlds: ["server"], onUpdate: (_rows, state) => void ran.push(`server@${state.world.name}`) });
+    defineSystem({ name: "test.wave1.Client", worlds: ["client"], onUpdate: (_rows, state) => void ran.push(`client@${state.world.name}`) });
     const engine = await Engine.create({
       headless: true,
       bootstrap: {

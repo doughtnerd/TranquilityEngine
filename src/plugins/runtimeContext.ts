@@ -4,7 +4,7 @@
 // (`pluginSet.ts`, ADR 0144), which drives this module through `runtimeActivator`, before
 // `Engine.create`; `src/engine/` never imports `src/plugins/`.
 import { _unregisterComponent, getComponentClass, getComponentId, getComponentOptions, registerComponent, type ComponentClass } from "../engine/core/registry";
-import { _undefineBuiltinSystem, _undefineSystem, defineBuiltinSystem, defineSystem, type BuiltinSystem, type SystemDef } from "../engine/core/systems";
+import { _registerEngineSystem, _undefineBuiltinSystem, _undefineSystem, defineSystem, type BuiltinSystem, type EngineSystem, type SystemDef } from "../engine/core/systems";
 import { _registerWorldService, type WorldServiceDef } from "../engine/core/worldServices";
 import { _registerRenderFeature, type RenderFeatureRegistration, type RenderFeatureSpec } from "../engine/render/renderFeatures";
 import { registerDebugTopic, type DebugTopicLoader } from "../engine/debugLink/topics";
@@ -50,11 +50,11 @@ export interface RuntimePluginContext {
   /** Systems for the system catalog (ADR 0032); removed again when the plugin is deactivated. */
   registerSystems(defs: readonly SystemDef[]): void;
   /**
-   * @internal First-party only (ADR 0133): engine systems (`onUpdate(world, dt)`, optional `onCreate`/`onDestroy`, every World unless `worlds`
+   * @internal First-party only (ADR 0133): engine systems (`ISystem`s in an engine group, ADR 0679; every World unless `worlds`
    * says otherwise), listed with the engine's in the catalog, such as the physics steps. Removed again on
    * deactivation.
    */
-  registerEngineSystems(defs: readonly BuiltinSystem[]): void;
+  registerEngineSystems(defs: readonly (EngineSystem | BuiltinSystem)[]): void;
   /** A lazily loaded per-World subsystem (ADR 0135). */
   registerWorldService<L, I>(service: WorldServiceDef<L, I>): void;
   /** @internal First-party only (ADR 0133): a render feature, for renderers created from now on. */
@@ -172,7 +172,7 @@ function activateRuntimePlugin(plugin: RuntimePlugin, plugins: PluginsView = { i
     },
     registerEngineSystems: (defs) => {
       for (const def of defs) {
-        defineBuiltinSystem(def);
+        _registerEngineSystem(def);
         undo.push(() => _undefineBuiltinSystem(def));
       }
     },

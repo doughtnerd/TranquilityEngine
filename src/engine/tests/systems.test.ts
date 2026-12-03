@@ -6,16 +6,14 @@ const Hits = defineBuffer<{ who: string }>("test.Hits");
 
 defineSystem({
   name: "test.Move",
-  phase: "update",
   query: [Transform, Velocity],
-  onUpdate(rows, ctx) {
-    for (const r of rows) r.transform.position.addScaled(r.velocity as { x: number; y: number; z: number }, ctx.dt);
+  onUpdate(rows, state) {
+    for (const r of rows) r.transform.position.addScaled(r.velocity as { x: number; y: number; z: number }, state.dt);
   },
 });
 
 defineSystem({
   name: "test.First",
-  phase: "update",
   before: ["engine.UpdateScripts"],
   onUpdate() {
     order.push("system:first");

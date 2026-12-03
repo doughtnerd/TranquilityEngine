@@ -17,7 +17,7 @@
  * frame reads what arrived, applies ghosts' newest state at once (spawns and despawns included), and
  * sends the ack. Paused Worlds read nothing: the session keeps it until they play.
  */
-import { defineBuiltinSystem } from "../../core/systems";
+import { defineBuiltinSystem, PresentationSystemGroup, SimulationSystemGroup } from "../../core/systems";
 import { _afterIdlePump } from "../idlePump";
 import { clientReplication } from "./client";
 import { serverReplication } from "./server";
@@ -26,24 +26,24 @@ import "../prediction";
 
 defineBuiltinSystem({
   name: "engine.ReplicationReceive",
-  phase: "update",
+  group: SimulationSystemGroup,
   after: ["engine.NetReceive"],
   before: ["engine.UpdateScripts"],
-  onUpdate: (world) => clientReplication(world)?.receive(),
+  onUpdate: ({ world }) => clientReplication(world)?.receive(),
 });
 defineBuiltinSystem({
   name: "engine.ReplicationInterpolate",
-  phase: "update",
+  group: SimulationSystemGroup,
   after: ["engine.ReplicationReceive"],
   before: ["engine.UpdateScripts"],
-  onUpdate: (world) => clientReplication(world)?.interpolate(),
+  onUpdate: ({ world }) => clientReplication(world)?.interpolate(),
 });
 defineBuiltinSystem({
   name: "engine.ReplicationSend",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   after: ["engine.LateUpdateScripts"],
   before: ["engine.NetSend"],
-  onUpdate: (world) => serverReplication(world)?.run(),
+  onUpdate: ({ world }) => serverReplication(world)?.run(),
 });
 
 // After the session's idle pump each frame, so it reads what the pump just received.

@@ -13,7 +13,7 @@
 //   activates it and it takes the screen, and from its first playing frame it tells the server
 //   `ClientReady`. The match World keeps the match waiting until every player's client is ready, or
 //   for `READY_WAIT_SECONDS` at most; bots are always ready.
-import { Connection, ConnectionState, GameObject, Lobby, Match, SceneManager, defineRpc, defineSystem, str, u8, type MatchInfo } from "myco";
+import { Connection, ConnectionState, GameObject, Lobby, Match, SceneManager, defineRpc, defineSystem, str, u8, type MatchInfo, FixedStepSimulationSystemGroup } from "myco";
 import { DEFAULT_SHIPS, MATCH_SECONDS, Phase, game, myShip, ships } from "./data";
 import { Hud, setCaptainNames } from "./behaviors/Hud";
 import { onMatchOver, setMatchLength, setMatchStartGate, type MatchResult } from "./rules";
@@ -104,7 +104,7 @@ onMatchOver((result: MatchResult) => {
 /** The room's match length, set before each World's clock runs (it's read when a match starts). */
 defineSystem({
   name: "pirates.MatchLength",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["server"],
   before: ["pirates.Match"],
   onUpdate() {
@@ -145,16 +145,15 @@ setMatchStartGate((world) => {
  */
 defineSystem({
   name: "pirates.LobbyMatch",
-  phase: "update",
   worlds: ["match"],
   after: ["pirates.SpawnShips"],
   query: [Connection],
-  onUpdate(rows, ctx) {
+  onUpdate(rows, state) {
     const match = Match.current;
     if (!match || match.ended) return;
-    let st = serverMatches.get(ctx.world);
-    if (!st) serverMatches.set(ctx.world, (st = { loading: false, told: new Set(), names: "", ready: new Set(), connected: new Set(), waited: 0 }));
-    st.waited += ctx.dt;
+    let st = serverMatches.get(state.world);
+    if (!st) serverMatches.set(state.world, (st = { loading: false, told: new Set(), names: "", ready: new Set(), connected: new Set(), waited: 0 }));
+    st.waited += state.dt;
     for (const p of match.players) if (!p.bot && p.connectionId > 0) st.connected.add(p.slot);
     for (const m of ClientReady.read()) {
       const c = m.connection.getData(Connection) as { id: number } | null;
@@ -219,11 +218,10 @@ setCaptainNames(() => {
 /** A match client World loads the arena the server names, and fills in the HUD's names and results note. */
 defineSystem({
   name: "pirates.LobbyMatchClient",
-  phase: "update",
   worlds: ["match-client"],
-  onUpdate(_rows, ctx) {
-    let st = clientMatches.get(ctx.world);
-    if (!st) clientMatches.set(ctx.world, (st = { scene: "", names: new Map(), loaded: false, readySent: false }));
+  onUpdate(_rows, state) {
+    let st = clientMatches.get(state.world);
+    if (!st) clientMatches.set(state.world, (st = { scene: "", names: new Map(), loaded: false, readySent: false }));
     // Once, from the first playing frame after the arena swapped in: the World was held until the lobby
     // activated it, so this is after activation, with the match on screen (ADR 0616).
     if (st.loaded && !st.readySent) {
@@ -249,7 +247,7 @@ defineSystem({
     // The HUD's Leave button: back to the room. The match server sees the connection close and
     // removes the ship (a flag it held drops where it was), and a bot takes the slot
     // (systems.ts `pirates.SpawnShips`); a match every player has left ends.
-    const ours = Lobby.matchWorld?.name === ctx.world.name;
+    const ours = Lobby.matchWorld?.name === state.world.name;
     if (ours && !hud.leaveMatch) {
       hud.leaveMatch = () => {
         leftEarly = true;

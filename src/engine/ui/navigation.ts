@@ -19,7 +19,7 @@
  *   moves to is scrolled into view (`nearest`, smoothly where `scroll-behavior` says so).
  */
 import { getDataComponentDef } from "../core/data";
-import { defineBuiltinSystem } from "../core/systems";
+import { defineBuiltinSystem, InputSystemGroup } from "../core/systems";
 import type { World } from "../core/World";
 import type { GameObject } from "../core/GameObject";
 import { actionView, button, defineActions, vec2 } from "../input/actions";
@@ -538,4 +538,4 @@ function step(log: UIInteractions, layout: Layout, canvas: UICanvas | null, delt
 }
 
 // After the actions are evaluated, before action event scripts (which are scripts: they see this frame's UI events).
-defineBuiltinSystem({ name: "engine.UINavigation", phase: "input", after: ["engine.InputEvaluate"], before: ["engine.InputEventScripts"], onUpdate: (w) => run(w) });
+defineBuiltinSystem({ name: "engine.UINavigation", group: InputSystemGroup, after: ["engine.InputEvaluate"], before: ["engine.InputEventScripts"], onUpdate: ({ world: w }) => run(w) });

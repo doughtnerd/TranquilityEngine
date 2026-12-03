@@ -3,7 +3,7 @@
 // a cloud when this client can still see them), carry the flag above its holder, bob power-ups,
 // thin out fading clouds, mark the arena's edge on the water, and play the effects the server
 // reports.
-import { Audio, Camera, Color, FogVolume, GameObject, Input, InputPlayers, Mathf, MeshRenderer, ParticleSystem, Plane, Quaternion, Replicated, Transform, Vector3, Water, defineSystem } from "myco";
+import { Audio, Camera, Color, FogVolume, GameObject, Input, InputPlayers, Mathf, MeshRenderer, ParticleSystem, Plane, Quaternion, Replicated, Transform, Vector3, Water, defineSystem, FixedStepSimulationSystemGroup, PresentationSystemGroup } from "myco";
 import {
   BOLT_PREFAB,
   CLOUD_SECONDS,
@@ -74,15 +74,15 @@ function mouseAim(): { x: number; z: number } | null {
  */
 defineSystem({
   name: "pirates.ReadHelm",
-  phase: "fixedUpdate",
+  group: FixedStepSimulationSystemGroup,
   worlds: ["client"],
   before: ["pirates.Sail"],
-  onUpdate(_rows, ctx) {
+  onUpdate(_rows, state) {
     const input = InputPlayers.get(0);
     if (!input) return;
     const leaving = GameObject.findObjectOfType(Hud)?.leaving ?? false;
-    if (input.held("port")) chosenBattery.set(ctx.world, Battery.port);
-    if (input.held("starboard")) chosenBattery.set(ctx.world, Battery.starboard);
+    if (input.held("port")) chosenBattery.set(state.world, Battery.port);
+    if (input.held("starboard")) chosenBattery.set(state.world, Battery.starboard);
     let aim: { x: number; z: number } | null;
     if (isGamepad(input.lastFamily)) {
       const p = myShip()?.node.transform?.position;
@@ -93,7 +93,7 @@ defineSystem({
       x: aim?.x ?? 0,
       z: aim?.z ?? 0,
       steer: aim ? 1 : 0,
-      battery: chosenBattery.get(ctx.world) ?? Battery.none,
+      battery: chosenBattery.get(state.world) ?? Battery.none,
       fire: input.held("fire") ? 1 : 0,
       drop: input.held("drop") ? 1 : 0,
     };
@@ -133,11 +133,11 @@ function show(node: GameObject | null | undefined, on: boolean): void {
  */
 defineSystem({
   name: "pirates.ShipVisuals",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   worlds: ["client"],
   query: [Transform, Ship],
-  onUpdate(rows, ctx) {
-    const now = ctx.world.time.time;
+  onUpdate(rows, state) {
+    const now = state.world.time.time;
     const me = myShip();
     const spots = cloudSpots();
     for (const row of rows) {
@@ -193,10 +193,10 @@ const CLOUD_FOG_FLOOR = 0.002;
  */
 defineSystem({
   name: "pirates.Props",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   worlds: ["client"],
-  onUpdate(_rows, ctx) {
-    const now = ctx.world.time.time;
+  onUpdate(_rows, state) {
+    const now = state.world.time.time;
     for (const rep of GameObject.findObjectsOfType(Replicated)) {
       const node = rep.node;
       if (!node.isValid || !node.transform) continue;
@@ -240,9 +240,8 @@ defineSystem({
 /** Plays what the server reports: its sound (sounds.ts) where it happened, a burst where something broke or sank, a lightning bolt. */
 defineSystem({
   name: "pirates.PlayFx",
-  phase: "update",
   worlds: ["client"],
-  onUpdate(_rows, ctx) {
+  onUpdate(_rows, state) {
     for (const fx of Fx.read()) {
       // The playlist holds the level, variation, bus and falloff; a flat one ignores the position.
       const sound = FX_SOUNDS[fx.kind];
@@ -255,7 +254,7 @@ defineSystem({
       }
       if (fx.kind === FxKind.lightning) {
         GameObject.instantiate(BOLT_PREFAB, { position: [fx.x, 0, fx.z] });
-        flash(ctx.world);
+        flash(state.world);
       }
     }
   },
@@ -297,16 +296,16 @@ function buildEdge(radius: number): Edge {
 /** Builds the arena's edge once its radius is known (again when the arena changes) and floats it on the waves. */
 defineSystem({
   name: "pirates.ArenaEdge",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   worlds: ["client"],
-  onUpdate(_rows, ctx) {
+  onUpdate(_rows, state) {
     if (!game()) return;
     const radius = arenaRadius();
-    let edge = edges.get(ctx.world);
+    let edge = edges.get(state.world);
     if (!edge || !edge.root.isValid || edge.radius !== radius) {
       if (edge?.root.isValid) GameObject.destroy(edge.root);
       edge = buildEdge(radius);
-      edges.set(ctx.world, edge);
+      edges.set(state.world, edge);
     }
     for (const f of edge.floats) f.transform.position.y = (Water.sample(f.x, f.z)?.height ?? 0) + f.lift;
   },

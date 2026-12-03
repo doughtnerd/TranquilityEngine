@@ -31,9 +31,9 @@ import {
 } from "./worldsConfig";
 
 const CATALOG: SystemCatalogEntry[] = [
-  { name: "engine.UpdateScripts", phase: "update", worlds: ["*"], builtin: true },
-  { name: "game.Scroll", phase: "update", worlds: ["default", "local"], builtin: false },
-  { name: "net.Replicate", phase: "lateUpdate", worlds: ["server"], builtin: false },
+  { name: "engine.UpdateScripts", kind: "system", group: "engine.SimulationSystemGroup", root: "engine.SimulationSystemGroup", worlds: ["*"], builtin: true },
+  { name: "game.Scroll", kind: "system", group: "engine.SimulationSystemGroup", root: "engine.SimulationSystemGroup", worlds: ["default", "local"], builtin: false },
+  { name: "net.Replicate", kind: "system", group: "engine.PresentationSystemGroup", root: "engine.PresentationSystemGroup", worlds: ["server"], builtin: false },
 ];
 const [scripts, scroll, replicate] = CATALOG;
 

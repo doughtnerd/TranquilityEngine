@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { Assets, Engine, GameObject, Replicated, SceneManager, Transform, defineComponent, defineSystem, f32, i32, u8, type BootstrapConfig, type Rows } from "../index";
+import { Assets, Engine, GameObject, Replicated, SceneManager, Transform, defineComponent, defineSystem, f32, i32, u8, type BootstrapConfig, type Rows, PredictedSimulationSystemGroup } from "../index";
 import { World } from "../core/World";
 import { Mat4 } from "../core/math";
 import { NO_ROWS } from "../core/rows";
@@ -18,28 +18,24 @@ const handlers: Record<string, Handler | null> = { full: null, data: null, none:
 
 defineSystem({
   name: "test.rows.full",
-  phase: "update",
   query: [Transform, Pos, Info],
-  onUpdate: (rows, ctx) => handlers.full?.(rows, ctx.world),
+  onUpdate: (rows, state) => handlers.full?.(rows, state.world),
 });
 defineSystem({
   name: "test.rows.data",
-  phase: "update",
   query: [Tag],
-  onUpdate: (rows, ctx) => handlers.data?.(rows, ctx.world),
+  onUpdate: (rows, state) => handlers.data?.(rows, state.world),
 });
 defineSystem({
   name: "test.rows.none",
-  phase: "update",
-  onUpdate: (rows, ctx) => handlers.none?.(rows, ctx.world),
+  onUpdate: (rows, state) => handlers.none?.(rows, state.world),
 });
 defineSystem({
   name: "test.rows.pred",
-  phase: "fixedUpdate",
-  predicted: true,
+  group: PredictedSimulationSystemGroup,
   worlds: ["client"],
   query: [PBody],
-  onUpdate: (rows, ctx) => handlers.pred?.(rows, ctx.world),
+  onUpdate: (rows, state) => handlers.pred?.(rows, state.world),
 });
 
 const engines: Engine[] = [];

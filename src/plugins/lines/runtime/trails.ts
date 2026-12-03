@@ -6,7 +6,7 @@
  * emitting. An engine system, so it runs in every World, headless ones included: the history is game state.
  */
 import type { World } from "../../../engine/core/World";
-import type { BuiltinSystem } from "../../../engine/core/systems";
+import { type EngineSystem, PresentationSystemGroup, type SystemState } from "../../../engine/core/systems";
 import { GameObject } from "../../../engine/core/GameObject";
 import { MAX_TRAIL_POINTS, TrailRenderer } from "./TrailRenderer";
 
@@ -53,11 +53,11 @@ export function stepTrail(trail: TrailRenderer, dt: number, x: number, y: number
 }
 
 /** The `lines.Trails` engine system: every World, `lateUpdate`, after late scripts. */
-export const TRAIL_SYSTEM: BuiltinSystem = {
+export const TRAIL_SYSTEM: EngineSystem = {
   name: "lines.Trails",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   after: ["engine.LateUpdateScripts"],
-  onUpdate(world: World, dt: number): void {
+  onUpdate({ world, dt }: SystemState): void {
     const doomed: GameObject[] = [];
     for (const trail of world._componentsOfType(TrailRenderer)) {
       if (!trail.isActiveAndEnabled || !trail.node.transform) continue;

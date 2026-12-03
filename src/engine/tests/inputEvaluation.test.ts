@@ -88,7 +88,6 @@ const performedLog = (action: string): number[] => {
   let frame = 0;
   defineSystem({
     name: `test.inputEvaluation.log.${action}.${Math.random()}`,
-    phase: "update",
     onUpdate: () => {
       frame++;
       for (const e of ActionEvents.read()) if (e.action === action && e.phase === "performed") frames.push(frame);
@@ -228,7 +227,7 @@ describe("rebinding conflicts (ADR 0337)", () => {
 
 it("tags local events with the player's node and index", () => {
   const seen: ActionEvent[] = [];
-  defineSystem({ name: "test.inputEvaluation.events", phase: "update", onUpdate: () => { for (const e of ActionEvents.read()) if (e.action === "jump") seen.push(e); } });
+  defineSystem({ name: "test.inputEvaluation.events", onUpdate: () => { for (const e of ActionEvents.read()) if (e.action === "jump") seen.push(e); } });
   step();
   Input.inject.keyDown("space");
   step();

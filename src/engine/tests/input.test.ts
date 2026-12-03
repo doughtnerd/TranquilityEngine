@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Engine, defineInput, defineSystem, f32, i32, u8, type BootstrapConfig, type GameObject } from "../index";
+import { Engine, defineInput, defineSystem, f32, i32, u8, type BootstrapConfig, type GameObject, FixedStepSimulationSystemGroup } from "../index";
 import { World } from "../core/World";
 import { netSession } from "../net/session";
 import type { LinkConditions, TransportConnection } from "../net/Transport";
@@ -72,22 +72,22 @@ function drive(tag: string, clients = ["Client"]) {
   let enabled = true;
   defineSystem({
     name: `test.input.${tag}.write`,
-    phase: "fixedUpdate",
+    group: FixedStepSimulationSystemGroup,
     worlds: [`${tag}-client`],
-    onUpdate(_rows, ctx) {
+    onUpdate(_rows, state) {
       if (!enabled) return;
-      const net = ctx.time.network!;
-      const values = inputFor(net.serverTick, clients.indexOf(ctx.world.name) * 100);
+      const net = state.time.network!;
+      const values = inputFor(net.serverTick, clients.indexOf(state.world.name) * 100);
       Move.write(values);
-      written.get(ctx.world.name)!.set(net.serverTick, values);
+      written.get(state.world.name)!.set(net.serverTick, values);
     },
   });
   defineSystem({
     name: `test.input.${tag}.apply`,
-    phase: "fixedUpdate",
+    group: FixedStepSimulationSystemGroup,
     worlds: [`${tag}-server`],
-    onUpdate(_rows, ctx) {
-      const session = netSession(ctx.world)!;
+    onUpdate(_rows, state) {
+      const session = netSession(state.world)!;
       for (const peer of session.openPeers()) {
         const input = Move.of(peer.node!);
         let log = applied.get(peer.id);
@@ -216,7 +216,7 @@ describe("input streams (T12)", () => {
     const client = world(engine, "Client");
     const server = world(engine, "Server");
     let writes: (() => void)[] = [];
-    defineSystem({ name: "test.input.carry.write", phase: "fixedUpdate", worlds: ["carry-client"], onUpdate: () => writes.shift()?.() });
+    defineSystem({ name: "test.input.carry.write", group: FixedStepSimulationSystemGroup, worlds: ["carry-client"], onUpdate: () => writes.shift()?.() });
     step(engine, 30);
     expect(World._runIn(server, () => Move.of(serverNode(engine)))).toBeNull();
     expect(World._runIn(server, () => Move.stats(serverNode(engine)))).toBeNull();
@@ -248,7 +248,7 @@ describe("input streams (T12)", () => {
     const Stick = defineInput("test.input.Stick", { x: f32, y: f32, fire: u8 });
     const engine = await create(layout("size", { latencyMs: 20 }));
     let x = 0.25;
-    defineSystem({ name: "test.input.size.write", phase: "fixedUpdate", worlds: ["size-client"], onUpdate: () => Stick.write({ x, y: -0.5, fire: 1 }) });
+    defineSystem({ name: "test.input.size.write", group: FixedStepSimulationSystemGroup, worlds: ["size-client"], onUpdate: () => Stick.write({ x, y: -0.5, fire: 1 }) });
     step(engine, 200); // ticks above 127, so the header's tick takes 2 bytes
     const link = netSession(world(engine, "Client"))!.serverPeer!.link;
     const sizes: number[] = [];
@@ -260,7 +260,7 @@ describe("input streams (T12)", () => {
     step(engine, 10);
     const still = [...sizes];
     sizes.length = 0;
-    defineSystem({ name: "test.input.size.move", phase: "fixedUpdate", worlds: ["size-client"], before: ["test.input.size.write"], onUpdate: () => (x += 0.01) });
+    defineSystem({ name: "test.input.size.move", group: FixedStepSimulationSystemGroup, worlds: ["size-client"], before: ["test.input.size.write"], onUpdate: () => (x += 0.01) });
     step(engine, 10);
     const moving = [...sizes];
 
@@ -278,24 +278,24 @@ describe("input streams (T12)", () => {
     const applied = new Map<number, Record<string, number> | null>();
     defineSystem({
       name: "test.input.wire.write",
-      phase: "fixedUpdate",
+      group: FixedStepSimulationSystemGroup,
       worlds: ["wire-client"],
-      onUpdate(_rows, ctx) {
-        const tick = ctx.time.network!.serverTick;
+      onUpdate(_rows, state) {
+        const tick = state.time.network!.serverTick;
         Aim.write({ x: 0.1 + tick * 1e-3 });
         Aim.local.y = 0.123 + tick * 1e-4; // written directly, unquantized
         Aim.local.n = 2.7;
-        const node = netSession(ctx.world)!.serverPeer?.node;
+        const node = netSession(state.world)!.serverPeer?.node;
         const mine = node && Aim.of(node);
         if (mine) seen.set(tick, { ...mine });
       },
     });
     defineSystem({
       name: "test.input.wire.apply",
-      phase: "fixedUpdate",
+      group: FixedStepSimulationSystemGroup,
       worlds: ["wire-server"],
-      onUpdate(_rows, ctx) {
-        const session = netSession(ctx.world)!;
+      onUpdate(_rows, state) {
+        const session = netSession(state.world)!;
         const peer = session.openPeers()[0];
         const input = peer && Aim.of(peer.node!);
         applied.set(session.tick, input && { ...input });
@@ -327,20 +327,20 @@ describe("input streams (T12)", () => {
     const applied = new Map<number, Record<string, number> | null>();
     defineSystem({
       name: "test.input.nonfinite.write",
-      phase: "fixedUpdate",
+      group: FixedStepSimulationSystemGroup,
       worlds: ["nonfinite-client"],
-      onUpdate(_rows, ctx) {
-        const tick = ctx.time.network!.serverTick;
+      onUpdate(_rows, state) {
+        const tick = state.time.network!.serverTick;
         Joy.local.x = tick % 2 ? NaN : Infinity; // e.g. a divide by zero in game code
         Joy.write({ y: -Infinity });
       },
     });
     defineSystem({
       name: "test.input.nonfinite.apply",
-      phase: "fixedUpdate",
+      group: FixedStepSimulationSystemGroup,
       worlds: ["nonfinite-server"],
-      onUpdate(_rows, ctx) {
-        const session = netSession(ctx.world)!;
+      onUpdate(_rows, state) {
+        const session = netSession(state.world)!;
         const peer = session.openPeers()[0];
         const input = peer && Joy.of(peer.node!);
         applied.set(session.tick, input && { ...input });
@@ -359,10 +359,10 @@ describe("input streams (T12)", () => {
     let steps = 0;
     defineSystem({
       name: "test.input.held.write",
-      phase: "fixedUpdate",
+      group: FixedStepSimulationSystemGroup,
       worlds: ["held-client"],
-      onUpdate(_rows, ctx) {
-        const tick = ctx.time.network!.serverTick;
+      onUpdate(_rows, state) {
+        const tick = state.time.network!.serverTick;
         const values = { x: Math.fround(++steps * 0.25), y: steps, jump: steps % 2 };
         Move.write(values);
         if (!first.has(tick)) first.set(tick, values);
@@ -371,10 +371,10 @@ describe("input streams (T12)", () => {
     const applied = new Map<number, Input | null>();
     defineSystem({
       name: "test.input.held.apply",
-      phase: "fixedUpdate",
+      group: FixedStepSimulationSystemGroup,
       worlds: ["held-server"],
-      onUpdate(_rows, ctx) {
-        const session = netSession(ctx.world)!;
+      onUpdate(_rows, state) {
+        const session = netSession(state.world)!;
         const peer = session.openPeers()[0];
         const input = peer && Move.of(peer.node!);
         applied.set(session.tick, input && { ...input });

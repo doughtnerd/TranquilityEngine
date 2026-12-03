@@ -1,17 +1,17 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { BootstrapError, assertValidBootstrap, bootstrapLinks, resolveBootstrap, selectSystems, templateConfig } from "../core/bootstrap";
 import { defaultSettings, validateBootstrap } from "../core/settings";
-import { _undefineSystem, defineSystem, listSystemCatalog } from "../core/systems";
+import { _undefineSystem, defineSystem, listSystemCatalog, FixedStepSimulationSystemGroup, PresentationSystemGroup } from "../core/systems";
 import type { BootstrapConfig, BootstrapEngine, WorldConfig, WorldHandle } from "../core/worlds";
 
 // ADR 0032, task T4. A fake BootstrapEngine records createWorld calls and the systems each World
 // would get, so these tests don't depend on the Engine.
 
 const testSystems = ["t4.Movement", "t4.ServerAI", "t4.ClientFX", "t4.DebugDraw"];
-defineSystem({ name: "t4.Movement", phase: "fixedUpdate", worlds: ["default", "local", "client", "server"], onUpdate() {} });
-defineSystem({ name: "t4.ServerAI", phase: "fixedUpdate", worlds: ["server", "local"], onUpdate() {} });
-defineSystem({ name: "t4.ClientFX", phase: "update", worlds: ["client", "local"], onUpdate() {} });
-defineSystem({ name: "t4.DebugDraw", phase: "lateUpdate", worlds: ["default"], onUpdate() {} });
+defineSystem({ name: "t4.Movement", group: FixedStepSimulationSystemGroup, worlds: ["default", "local", "client", "server"], onUpdate() {} });
+defineSystem({ name: "t4.ServerAI", group: FixedStepSimulationSystemGroup, worlds: ["server", "local"], onUpdate() {} });
+defineSystem({ name: "t4.ClientFX", worlds: ["client", "local"], onUpdate() {} });
+defineSystem({ name: "t4.DebugDraw", group: PresentationSystemGroup, worlds: ["default"], onUpdate() {} });
 afterAll(() => testSystems.forEach(_undefineSystem));
 
 interface Created {
@@ -172,7 +172,7 @@ describe("bootstraps (T4)", () => {
   });
 
   it("selectSystems throws for unknown include and exclude names instead of ignoring them", () => {
-    const catalog = [{ name: "a", phase: "update" as const, worlds: ["default"], builtin: false }];
+    const catalog = [{ name: "a", kind: "system" as const, group: "engine.SimulationSystemGroup", root: "engine.SimulationSystemGroup", worlds: ["default"], builtin: false }];
     expect(() => selectSystems({ name: "W", systems: { include: ["b"], exclude: ["c"] } }, catalog)).toThrow(
       /Invalid systems for the World "W":\n {2}- systems\.include names an unknown system: "b"\. Known systems: a\.\n {2}- systems\.exclude names an unknown system: "c"/,
     );

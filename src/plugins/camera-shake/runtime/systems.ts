@@ -12,7 +12,7 @@
  */
 import type { World } from "../../../engine/core/World";
 import { Vector3 } from "../../../engine/core/math";
-import type { BuiltinSystem } from "../../../engine/core/systems";
+import { type EngineSystem, PresentationSystemGroup, type SystemState } from "../../../engine/core/systems";
 import { Camera } from "../../../engine/render/components";
 import { CameraViewOffset } from "../../../engine/render/cameraViewOffset";
 import { ShakeImpulses, type ShakeImpulse } from "./buffers";
@@ -135,11 +135,11 @@ function triggerNodes({ TriggerEvents, TriggerEvents2D }: ShakePhysics): Set<num
   return out;
 }
 
-export const SOURCES_SYSTEM: BuiltinSystem = {
+export const SOURCES_SYSTEM: EngineSystem = {
   name: "cameraShake.Sources",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   after: ["engine.LateUpdateScripts"],
-  onUpdate(world, dt) {
+  onUpdate({ world, dt }: SystemState) {
     const sources = world._componentsOfType(ShakeImpulseSource);
     if (sources.length === 0) return;
     const out = world._buffer(ShakeImpulses);
@@ -189,11 +189,11 @@ export const SOURCES_SYSTEM: BuiltinSystem = {
   },
 };
 
-export const LISTEN_SYSTEM: BuiltinSystem = {
+export const LISTEN_SYSTEM: EngineSystem = {
   name: "cameraShake.Listen",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   after: ["engine.LateUpdateScripts", "cameraShake.Sources"],
-  onUpdate(world) {
+  onUpdate({ world }: SystemState) {
     const s = stateOf(world);
     for (const imp of world._buffer(ShakeImpulses)) {
       const live = toLive(world, s, imp);

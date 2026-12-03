@@ -10,7 +10,7 @@
 //   ship (inside someone else's fog cloud) or it has sunk.
 // - Bow spray: the ship's two "Bow Spray" emitters at the stem (effects/bowspray.particles.json) throw
 //   water up and out along each side of the bow, as hard as the ship is fast.
-import { GameObject, ParticleSystem, Replicated, Water, WaterWake, defineSystem } from "myco";
+import { GameObject, ParticleSystem, Replicated, Water, WaterWake, defineSystem, PresentationSystemGroup } from "myco";
 import { SHIP_SPEED, cloudSpots, inCloudAmong, myShip, ships } from "./data";
 import { MenuBackdrop } from "./behaviors/MenuBackdrop";
 
@@ -60,13 +60,13 @@ function sailing(): { node: GameObject; hidden: boolean; sunk: boolean }[] {
 /** Drives every ship's wake and bow spray, hidden while this client can't see the ship or it has sunk. */
 defineSystem({
   name: "pirates.ShipWakes",
-  phase: "lateUpdate",
+  group: PresentationSystemGroup,
   worlds: ["client", "local"],
   after: ["pirates.ShipVisuals"],
-  onUpdate(_rows, ctx) {
-    let map = bows.get(ctx.world);
-    if (!map) bows.set(ctx.world, (map = new Map()));
-    const dt = ctx.dt;
+  onUpdate(_rows, state) {
+    let map = bows.get(state.world);
+    if (!map) bows.set(state.world, (map = new Map()));
+    const dt = state.dt;
     const seen = new Set<GameObject>();
     const surface = Water.surface;
     for (const ship of sailing()) {

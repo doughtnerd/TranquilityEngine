@@ -9,7 +9,7 @@ describe("finding the script for a type", () => {
   const scripts = new Map([
     ["scripts/Wheel.ts", `@behavior("game.Wheel")\nexport class Wheel extends GameBehavior {}`],
     ["scripts/data.ts", `export const Wind = defineComponent( 'game.Wind', { strength: f32 });`],
-    ["scripts/systems.ts", `defineSystem({ name: "game.Blow", phase: "update", query: [], onUpdate() {} });`],
+    ["scripts/systems.ts", `defineSystem({ name: "game.Blow", query: [], onUpdate() {} });`],
     ["scripts/notes.ts", `// mentions "game.Wheelbarrow" and game.Wheel in passing`],
   ]);
 

@@ -1,22 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  ActionEvents,
-  ConnectionPlayer,
-  Engine,
-  GameBehavior,
-  GameObject,
-  Input,
-  InputPlayers,
-  Replicated,
-  button,
-  defineActions,
-  defineInput,
-  defineSystem,
-  f32,
-  vec2,
-  type ActionEvent,
-  type BootstrapConfig,
-} from "../index";
+import { ActionEvents, ConnectionPlayer, Engine, GameBehavior, GameObject, Input, InputPlayers, Replicated, button, defineActions, defineInput, defineSystem, f32, vec2, type ActionEvent, type BootstrapConfig, FixedStepSimulationSystemGroup } from "../index";
 import { World } from "../core/World";
 import { netSession } from "../net/session";
 
@@ -53,13 +36,13 @@ it("carries a client's actions to its pawn on the server, quantized at the sourc
   const moves: number[] = [];
   defineSystem({
     name: "test.inputNet.server",
-    phase: "fixedUpdate",
+    group: FixedStepSimulationSystemGroup,
     worlds: ["inet-server"],
     query: [Net],
-    onUpdate(rows, ctx) {
+    onUpdate(rows, state) {
       for (const r of rows) {
         const actions = (r as unknown as { actions: { performed(a: string): boolean; vector2(a: string): { x: number } } }).actions;
-        if (actions.performed("fire")) fired.push(ctx.time.network!.serverTick ?? 0);
+        if (actions.performed("fire")) fired.push(state.time.network!.serverTick ?? 0);
         moves.push(actions.vector2("move").x);
       }
     },
@@ -141,7 +124,7 @@ describe("server pawns and several local players per connection (ADR 0337)", () 
     const events: string[] = [];
     defineSystem({
       name: "test.inputNet.events",
-      phase: "fixedUpdate",
+      group: FixedStepSimulationSystemGroup,
       worlds: ["inet-server"],
       after: ["engine.InputNetApply"],
       onUpdate: () => {
@@ -198,7 +181,7 @@ it("keeps a defineInput stream per local player, and refuses a bad player index"
   const server = engine._world("Server")!;
   defineSystem({
     name: "test.inputNet.lane",
-    phase: "fixedUpdate",
+    group: FixedStepSimulationSystemGroup,
     worlds: ["client"],
     onUpdate: () => {
       Lane.write({ x: 1 });

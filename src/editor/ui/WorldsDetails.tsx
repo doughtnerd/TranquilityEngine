@@ -216,7 +216,7 @@ function Systems(props: { s: PanelState; model: WorldsModel; target: WorldRef; c
           {entries.map((entry) => {
             const st = systemStatus(config, entry);
             return (
-              <label key={entry.name} class={`worlds-system${st.runs ? " on" : ""}`} data-system={entry.name} title={`${entry.name} (${entry.phase}); for Worlds tagged ${entry.worlds.join(", ")}`}>
+              <label key={entry.name} class={`worlds-system${st.runs ? " on" : ""}`} data-system={entry.name} title={`${entry.name} (${entry.kind === "group" ? "group, " : ""}${entry.group ? `in ${entry.group}` : "root group"}); for Worlds tagged ${entry.worlds.join(", ")}`}>
                 <input
                   type="checkbox"
                   checked={st.runs}

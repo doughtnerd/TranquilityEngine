@@ -55,11 +55,11 @@ describe("the Animation plugin's manifest and halves", () => {
 });
 
 describe("the built-in systems (ADR 0370's frame order)", () => {
-  it("are in the catalogue as engine built-ins in their phases, for every World", () => {
+  it("are in the catalogue as engine built-ins in their groups, for every World", () => {
     const cat = catalogue();
-    expect(cat.get("animation.FixedEvaluate")).toMatchObject({ phase: "fixedUpdate", builtin: true, worlds: ["*"] });
-    for (const name of FRAME_SYSTEMS) expect(cat.get(name)).toMatchObject({ phase: "lateUpdate", builtin: true, worlds: ["*"] });
-    expect(cat.get("animation.PredictedRootMotion")).toMatchObject({ phase: "fixedUpdate", builtin: true });
+    expect(cat.get("animation.FixedEvaluate")).toMatchObject({ group: "engine.FixedStepSimulationSystemGroup", builtin: true, worlds: ["*"] });
+    for (const name of FRAME_SYSTEMS) expect(cat.get(name)).toMatchObject({ group: "engine.PresentationSystemGroup", builtin: true, worlds: ["*"] });
+    expect(cat.get("animation.PredictedRootMotion")).toMatchObject({ group: "engine.PredictedSimulationSystemGroup", builtin: true });
   });
 
   it("run in order: fixed animation after scripts and navigation, before the physics pushes; frame animation before lateUpdate scripts", async () => {
