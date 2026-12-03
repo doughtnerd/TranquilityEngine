@@ -82,7 +82,7 @@ defineSystem({
   worlds: ["server"],
   before: ["pirates.Sail"],
   query: [Transform, Ship],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const all = ships();
     const theFlag = flag();
     const holder = theFlag ? theFlag.data.carrier : -1;

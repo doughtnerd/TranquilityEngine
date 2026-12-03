@@ -99,7 +99,7 @@ defineSystem({
   predicted: true,
   worlds: ["client", "server"],
   query: [Transform, Ship],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const over = game()?.phase === Phase.over;
     for (const row of rows) {
       const ship = row.ship as ShipView;
@@ -177,7 +177,7 @@ defineSystem({
   phase: "update",
   worlds: ["server"],
   query: [Connection],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const actors = GameObject.findObjectOfType(Actors)?.node;
     if (!actors) return;
     const open = new Set<number>();
@@ -248,7 +248,7 @@ defineSystem({
   worlds: ["server"],
   after: ["pirates.Sail"],
   query: [Transform, Ship],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const shots: { x: number; z: number; vx: number; vz: number; shooter: number; parent: GameObject | null }[] = [];
     for (const row of rows) {
       const ship = row.ship as ShipView;
@@ -321,7 +321,7 @@ defineSystem({
   worlds: ["server"],
   after: ["pirates.Fire"],
   query: [Transform, Ball],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const all = ships();
     const obstacles = obstacleList(ctx.world);
     for (const row of rows) {
@@ -386,7 +386,7 @@ defineSystem({
   worlds: ["server"],
   before: ["pirates.Bots", "pirates.Sail"],
   query: [Transform, Obstacle],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const out: { x: number; z: number; r: number }[] = [];
     for (const row of rows) {
       const o = row.obstacle as ObstacleView;
@@ -419,7 +419,7 @@ defineSystem({
   after: ["pirates.Sail"],
   before: ["pirates.Balls"],
   query: [Ship],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const all = ships().filter((s) => s.data.sunk <= 0);
     const obstacles = obstacleList(ctx.world);
     for (const s of all) {
@@ -472,7 +472,7 @@ defineSystem({
   worlds: ["server"],
   after: ["pirates.Balls"],
   query: [Transform, Ship],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     for (const row of rows) {
       const ship = row.ship as ShipView;
       if (ship.sunk <= 0) continue;

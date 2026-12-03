@@ -296,7 +296,7 @@ export const DECAL_POOL_SYSTEM: BuiltinSystem = {
   name: "decals.Pool",
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts"],
-  run(world: World, dt: number): void {
+  onUpdate(world: World, dt: number): void {
     decalPoolOf(world, false)?.step(dt);
   },
 };

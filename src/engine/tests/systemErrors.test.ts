@@ -19,14 +19,14 @@ describe("engine systems that throw (ADR 0582)", () => {
   it("are logged once per message, and every other system keeps running each frame", async () => {
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
     let message = "first failure";
-    const broken: BuiltinSystem = { name: "engine.test.Broken", phase: "update", run: () => { throw new Error(message); } };
+    const broken: BuiltinSystem = { name: "engine.test.Broken", phase: "update", onUpdate: () => { throw new Error(message); } };
     builtins.push(broken);
     defineBuiltinSystem(broken);
     let ranAfter = 0;
     let ranLate = 0;
     defined.push("test.errors.After", "test.errors.Late");
-    defineSystem({ name: "test.errors.After", phase: "update", after: ["engine.test.Broken"], run: () => void ranAfter++ });
-    defineSystem({ name: "test.errors.Late", phase: "lateUpdate", run: () => void ranLate++ });
+    defineSystem({ name: "test.errors.After", phase: "update", after: ["engine.test.Broken"], onUpdate: () => void ranAfter++ });
+    defineSystem({ name: "test.errors.Late", phase: "lateUpdate", onUpdate: () => void ranLate++ });
     const engine = await Engine.create({ headless: true });
     engines.push(engine);
 

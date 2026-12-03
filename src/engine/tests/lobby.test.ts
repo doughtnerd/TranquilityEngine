@@ -490,7 +490,7 @@ describe("lobby over loopback (ADR 0068)", () => {
 
   it("game systems in client Worlds don't run in the hidden lobby World", async () => {
     const ran: string[] = [];
-    defineSystem({ name: "test.lobby.clientSystem", phase: "update", worlds: ["client"], run: (_rows, ctx) => void ran.push(ctx.world.name) });
+    defineSystem({ name: "test.lobby.clientSystem", phase: "update", worlds: ["client"], onUpdate: (_rows, ctx) => void ran.push(ctx.world.name) });
     const engine = await create(bootstrap());
     const a = playLocal(engine, "Anne");
     await stepUntil([engine], () => a.state === "lobby", "lobby");

@@ -101,11 +101,11 @@ export function physicsSystems(dimensions: readonly PhysicsDimensionInfo[]): Bui
     const name = (step: string) => `${d.systemStem}${step}`;
     out.push(
       // Interpolated bodies (ADR 0093) go back to their simulated pose before fixed-step scripts read them.
-      { name: name("RestoreInterpolated"), phase: "fixedUpdate", before: ["engine.FixedUpdateScripts"], run: (w) => of(w)?.restoreInterpolated() },
-      { name: name("Push"), phase: "fixedUpdate", after: previousEvents ? ["engine.FixedUpdateScripts", previousEvents] : ["engine.FixedUpdateScripts"], run: (w) => of(w)?.push() },
-      { name: name("Step"), phase: "fixedUpdate", after: [name("Push")], run: (w, dt) => of(w)?.step(dt) },
-      { name: name("WriteBack"), phase: "fixedUpdate", after: [name("Step")], run: (w) => of(w)?.writeBack() },
-      { name: name("Events"), phase: "fixedUpdate", after: [name("WriteBack")], run: (w) => of(w)?.dispatchEvents() },
+      { name: name("RestoreInterpolated"), phase: "fixedUpdate", before: ["engine.FixedUpdateScripts"], onUpdate: (w) => of(w)?.restoreInterpolated() },
+      { name: name("Push"), phase: "fixedUpdate", after: previousEvents ? ["engine.FixedUpdateScripts", previousEvents] : ["engine.FixedUpdateScripts"], onUpdate: (w) => of(w)?.push() },
+      { name: name("Step"), phase: "fixedUpdate", after: [name("Push")], onUpdate: (w, dt) => of(w)?.step(dt) },
+      { name: name("WriteBack"), phase: "fixedUpdate", after: [name("Step")], onUpdate: (w) => of(w)?.writeBack() },
+      { name: name("Events"), phase: "fixedUpdate", after: [name("WriteBack")], onUpdate: (w) => of(w)?.dispatchEvents() },
     );
     previousEvents = name("Events");
   }

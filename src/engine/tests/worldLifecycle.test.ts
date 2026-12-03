@@ -53,7 +53,7 @@ beforeEach(() => {
   startCost = 0;
   systemRuns = {};
   Assets.addSource(Assets.fromObject(files));
-  defineSystem({ name: SYSTEM, phase: "update", worlds: ["*"], run: (_rows, ctx) => void (systemRuns[ctx.world.name] = (systemRuns[ctx.world.name] ?? 0) + 1) });
+  defineSystem({ name: SYSTEM, phase: "update", worlds: ["*"], onUpdate: (_rows, ctx) => void (systemRuns[ctx.world.name] = (systemRuns[ctx.world.name] ?? 0) + 1) });
 });
 afterEach(() => {
   _undefineSystem(SYSTEM);

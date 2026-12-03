@@ -13,7 +13,7 @@ afterEach(() => {
 
 function system(name: string, order: { after?: string[]; before?: string[] }, ran?: string[]) {
   defined.push(name);
-  defineSystem({ name, phase: "update", ...order, run: () => void ran?.push(name) });
+  defineSystem({ name, phase: "update", ...order, onUpdate: () => void ran?.push(name) });
 }
 
 describe("system ordering cycles (ADR 0397)", () => {
@@ -64,8 +64,8 @@ describe("system ordering cycles (ADR 0397)", () => {
   });
 
   it("an engine built-in that closes a loop is refused when it's defined, naming the loop", () => {
-    const x: BuiltinSystem = { name: "test.cycle.EngineX", phase: "lateUpdate", before: ["test.cycle.EngineY"], run() {} };
-    const y: BuiltinSystem = { name: "test.cycle.EngineY", phase: "lateUpdate", before: ["test.cycle.EngineX"], run() {} };
+    const x: BuiltinSystem = { name: "test.cycle.EngineX", phase: "lateUpdate", before: ["test.cycle.EngineY"], onUpdate() {} };
+    const y: BuiltinSystem = { name: "test.cycle.EngineY", phase: "lateUpdate", before: ["test.cycle.EngineX"], onUpdate() {} };
     defineBuiltinSystem(x);
     builtins.push(x);
     expect(() => defineBuiltinSystem(y)).toThrow(/test\.cycle\.Engine(X|Y) → test\.cycle\.Engine(X|Y) → test\.cycle\.Engine(X|Y)/);

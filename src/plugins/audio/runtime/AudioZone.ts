@@ -220,7 +220,7 @@ export const AUDIO_ZONE_SYSTEM: BuiltinSystem = {
   name: "engine.AudioZones",
   phase: "lateUpdate",
   before: ["engine.Audio"],
-  run(world: World): void {
+  onUpdate(world: World): void {
     const zones = world._componentsOfType(AudioZone);
     if (zones.length === 0 || !worldPlays(world)) return;
     const listener = listenerIn(world);

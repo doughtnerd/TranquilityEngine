@@ -84,7 +84,7 @@ export function inLiveWorld(page: Page, world: string | null, fn: (w: LiveWorld 
           name: "e2e.LiveWorlds",
           phase: "update",
           worlds: ["*"],
-          run(_rows: unknown, ctx: { world: LiveWorld }) {
+          onUpdate(_rows: unknown, ctx: { world: LiveWorld }) {
             const handle = myco.Engine.findWorld(ctx.world.name) as Handle | null;
             if (handle) worlds.set(handle, ctx.world);
           },

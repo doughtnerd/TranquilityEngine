@@ -438,12 +438,12 @@ defineBuiltinSystem({
   phase: "fixedUpdate",
   after: ["engine.NetInputTick"],
   before: ["engine.FixedUpdateScripts"],
-  run: (world) => clientPrediction(world)?.tick(),
+  onUpdate: (world) => clientPrediction(world)?.tick(),
 });
 defineBuiltinSystem({
   name: "engine.PredictionSmooth",
   phase: "update",
   after: ["engine.ReplicationInterpolate"],
   before: ["engine.UpdateScripts"],
-  run: (world) => predictions.get(world)?.smooth(),
+  onUpdate: (world) => predictions.get(world)?.smooth(),
 });

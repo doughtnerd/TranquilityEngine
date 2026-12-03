@@ -73,7 +73,7 @@ describe("loading into the editor", () => {
     const data = (speed: number) => `
       import { defineComponent, defineSystem, f32, GameBehavior, behavior, field } from "myco";
       export const Wind = defineComponent("game.Wind", { strength: f32 });
-      defineSystem({ name: "game.Blow", phase: "update", query: [Wind], run() {} });
+      defineSystem({ name: "game.Blow", phase: "update", query: [Wind], onUpdate() {} });
       @behavior("game.Fan") export class Fan extends GameBehavior { @field(Number) speed = ${speed}; }
     `;
     await loadScripts(new Map([["scripts/Fan.ts", data(1)]]));

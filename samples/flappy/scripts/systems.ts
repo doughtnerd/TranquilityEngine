@@ -9,7 +9,7 @@ defineSystem({
   name: "game.Scroll",
   phase: "update",
   query: [Transform, Scroller],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const state = ctx.single<{ scrolling: number }>(GameState);
     if (state && !state.scrolling) return;
     for (const row of rows) {
@@ -26,7 +26,7 @@ defineSystem({
   name: "game.Despawn",
   phase: "lateUpdate",
   query: [Transform, Despawn],
-  run(rows) {
+  onUpdate(rows) {
     for (const row of rows) {
       if (row.transform.worldPosition.x < (row.despawn as DespawnView).minX) GameObject.destroy(row.node);
     }

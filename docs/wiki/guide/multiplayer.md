@@ -126,7 +126,7 @@ defineSystem({
   phase: "update",
   worlds: ["server"],
   query: [Connection],
-  run(rows) {
+  onUpdate(rows) {
     for (const row of rows) {
       const c = row.node.getData(Connection)!;
       if (c.state === ConnectionState.open && !players.has(c.id)) {
@@ -176,7 +176,7 @@ defineSystem({
   name: "game.Teams",
   phase: "update",
   worlds: ["server"],
-  run() {
+  onUpdate() {
     for (const m of ChooseTeam.read()) TeamChosen.send({ team: m.team }, m.connection);
   },
 });
@@ -266,7 +266,7 @@ defineSystem({
   phase: "update",
   worlds: ["server"],
   query: [Connection],
-  run(rows) {
+  onUpdate(rows) {
     for (const row of rows) {
       const c = row.node.getData(Connection)!;
       if (c.state !== ConnectionState.open) continue;
@@ -298,7 +298,7 @@ defineSystem({
   name: "game.ReadMove",
   phase: "fixedUpdate",
   worlds: ["client"],
-  run() {
+  onUpdate() {
     Move.write({
       x: (Input.getKey("d") ? 1 : 0) - (Input.getKey("a") ? 1 : 0),
       y: (Input.getKey("w") ? 1 : 0) - (Input.getKey("s") ? 1 : 0),
@@ -333,7 +333,7 @@ defineSystem({
   predicted: true,
   worlds: ["client", "server"],
   query: [Transform, Player],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     for (const row of rows) {
       const input = Move.of(row.node);
       if (!input) continue;
@@ -478,7 +478,7 @@ defineSystem({
   name: "game.Setup",
   phase: "update",
   worlds: ["match"],
-  run() {
+  onUpdate() {
     const match = Match.current;
     if (!match) return;
     for (const p of match.players) if (p.bot && !p.name) p.name = `Captain ${p.slot + 1}`;

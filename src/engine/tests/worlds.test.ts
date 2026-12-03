@@ -82,8 +82,8 @@ describe("bootstrap contract (C1)", () => {
 describe("a declarative client+server bootstrap (wave 1)", () => {
   it("creates both Worlds, each running the systems its tags pick, at its own tick rate", async () => {
     const ran: string[] = [];
-    defineSystem({ name: "test.wave1.Server", phase: "fixedUpdate", worlds: ["server"], run: (_rows, ctx) => void ran.push(`server@${ctx.world.name}`) });
-    defineSystem({ name: "test.wave1.Client", phase: "update", worlds: ["client"], run: (_rows, ctx) => void ran.push(`client@${ctx.world.name}`) });
+    defineSystem({ name: "test.wave1.Server", phase: "fixedUpdate", worlds: ["server"], onUpdate: (_rows, ctx) => void ran.push(`server@${ctx.world.name}`) });
+    defineSystem({ name: "test.wave1.Client", phase: "update", worlds: ["client"], onUpdate: (_rows, ctx) => void ran.push(`client@${ctx.world.name}`) });
     const engine = await Engine.create({
       headless: true,
       bootstrap: {

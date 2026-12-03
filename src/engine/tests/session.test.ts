@@ -204,7 +204,7 @@ describe("connections (T10)", () => {
     vi.spyOn(console, "warn").mockImplementation(() => {});
     const engine = await create(clientServer({}, { worlds: [{ name: "Client", tags: ["client", "closing-test"] }, { name: "Server", tags: ["server"] }] }));
     const states: number[] = [];
-    defineSystem({ name: "test.session.closingProbe", phase: "update", worlds: ["closing-test"], run: (_rows, ctx) => states.push(...connections(ctx.world).map((c) => c.state)) });
+    defineSystem({ name: "test.session.closingProbe", phase: "update", worlds: ["closing-test"], onUpdate: (_rows, ctx) => states.push(...connections(ctx.world).map((c) => c.state)) });
     step(engine, 3);
     engine.findWorld("Server")!.destroy();
     states.length = 0;
@@ -345,19 +345,19 @@ describe("RPCs (T10)", () => {
     const serverFixed: number[] = [];
     const serverUpdate: { n: number; from: unknown }[] = [];
     const clientUpdate: { n: number; team: number; from: unknown }[] = [];
-    defineSystem({ name: "test.session.serverFixed", phase: "fixedUpdate", worlds: ["rpc-server"], run: () => serverFixed.push(...[...Ping.read()].map((m) => m.n)) });
+    defineSystem({ name: "test.session.serverFixed", phase: "fixedUpdate", worlds: ["rpc-server"], onUpdate: () => serverFixed.push(...[...Ping.read()].map((m) => m.n)) });
     defineSystem({
       name: "test.session.serverUpdate",
       phase: "update",
       worlds: ["rpc-server"],
-      run() {
+      onUpdate() {
         for (const m of Ping.read()) {
           serverUpdate.push({ n: m.n, from: m.connection });
           Pong.send({ n: m.n * 10, team: 3 }, m.connection);
         }
       },
     });
-    defineSystem({ name: "test.session.clientUpdate", phase: "update", worlds: ["rpc-client"], run: () => clientUpdate.push(...[...Pong.read()].map((m) => ({ n: m.n, team: m.team, from: m.connection }))) });
+    defineSystem({ name: "test.session.clientUpdate", phase: "update", worlds: ["rpc-client"], onUpdate: () => clientUpdate.push(...[...Pong.read()].map((m) => ({ n: m.n, team: m.team, from: m.connection }))) });
 
     // Sent before the handshake completes: they wait for it.
     World._runIn(client, () => {
@@ -391,8 +391,8 @@ describe("RPCs (T10)", () => {
     const server = world(engine, "Server");
     const fromLiveNode: boolean[] = [];
     // The client keeps sending every frame; the server notes whether each row's connection node still lives.
-    defineSystem({ name: "test.session.kickSend", phase: "update", worlds: ["kick-client"], run: () => void (netSession(client)?.serverPeer?.state === "open" && Ping.send({ n: 1 })) });
-    defineSystem({ name: "test.session.kickRead", phase: "fixedUpdate", worlds: ["kick-server"], run: () => fromLiveNode.push(...[...Ping.read()].map((m) => m.connection.isValid)) });
+    defineSystem({ name: "test.session.kickSend", phase: "update", worlds: ["kick-client"], onUpdate: () => void (netSession(client)?.serverPeer?.state === "open" && Ping.send({ n: 1 })) });
+    defineSystem({ name: "test.session.kickRead", phase: "fixedUpdate", worlds: ["kick-server"], onUpdate: () => fromLiveNode.push(...[...Ping.read()].map((m) => m.connection.isValid)) });
     step(engine, 5);
     expect(fromLiveNode).toContain(true);
     const [s] = connections(server);
@@ -417,8 +417,8 @@ describe("RPCs (T10)", () => {
     });
     const fixed: number[] = [];
     const update: number[] = [];
-    defineSystem({ name: "test.session.burstFixed", phase: "fixedUpdate", worlds: ["rpc-burst"], run: () => fixed.push(...[...Ping.read()].map((m) => m.n)) });
-    defineSystem({ name: "test.session.burstUpdate", phase: "update", worlds: ["rpc-burst"], run: () => update.push(...[...Ping.read()].map((m) => m.n)) });
+    defineSystem({ name: "test.session.burstFixed", phase: "fixedUpdate", worlds: ["rpc-burst"], onUpdate: () => fixed.push(...[...Ping.read()].map((m) => m.n)) });
+    defineSystem({ name: "test.session.burstUpdate", phase: "update", worlds: ["rpc-burst"], onUpdate: () => update.push(...[...Ping.read()].map((m) => m.n)) });
     step(engine, 3);
     World._runIn(world(engine, "Client"), () => Ping.send({ n: 7 }));
     step(engine, 1, DT / 4); // client sends; no fixed step anywhere this frame
@@ -444,7 +444,7 @@ describe("RPCs (T10)", () => {
       ],
     });
     const got: string[] = [];
-    defineSystem({ name: "test.session.allProbe", phase: "update", worlds: ["rpc-all"], run: (_r, ctx) => got.push(...[...Pong.read()].map((m) => `${ctx.world.name}:${m.n}`)) });
+    defineSystem({ name: "test.session.allProbe", phase: "update", worlds: ["rpc-all"], onUpdate: (_r, ctx) => got.push(...[...Pong.read()].map((m) => `${ctx.world.name}:${m.n}`)) });
     step(engine, 3);
     World._runIn(world(engine, "Server"), () => Pong.send({ n: 5, team: 0 }, "all"));
     step(engine, 3);

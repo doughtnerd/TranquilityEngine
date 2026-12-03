@@ -82,7 +82,7 @@ defineSystem({
   name: "test.pred.write",
   phase: "fixedUpdate",
   worlds: ["client"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     if (!writing) return;
     const tick = ctx.time.network!.serverTick;
     const x = inputOverride?.(tick) ?? inputFor(tick);
@@ -99,7 +99,7 @@ defineSystem({
   predicted: true,
   worlds: ["client", "server"],
   query: [Transform, Body],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     for (const row of rows) {
       const input = Steer.of(row.node);
       rowsSeen.set(ctx.world.name, (rowsSeen.get(ctx.world.name) ?? 0) + 1);
@@ -121,7 +121,7 @@ defineSystem({
   name: "test.pred.log",
   phase: "lateUpdate",
   worlds: ["server"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const session = netSession(ctx.world)!;
     for (const rep of GameObject.findObjectsOfType(Replicated)) {
       const node = rep.node;
@@ -430,6 +430,6 @@ describe("client prediction (T13)", () => {
     expect(node.getData(Body)!.vx).toBe(0); // no session: Move.of gives null
     expect(predictionStats(solo)).toBeNull();
     expect(solo.systemNames().includes("test.pred.move")).toBe(true);
-    expect(() => defineSystem({ name: "test.pred.bad", phase: "update", predicted: true, run() {} })).toThrow(/fixedUpdate/);
+    expect(() => defineSystem({ name: "test.pred.bad", phase: "update", predicted: true, onUpdate() {} })).toThrow(/fixedUpdate/);
   });
 });

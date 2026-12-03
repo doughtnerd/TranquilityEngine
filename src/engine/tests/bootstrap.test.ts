@@ -8,10 +8,10 @@ import type { BootstrapConfig, BootstrapEngine, WorldConfig, WorldHandle } from 
 // would get, so these tests don't depend on the Engine.
 
 const testSystems = ["t4.Movement", "t4.ServerAI", "t4.ClientFX", "t4.DebugDraw"];
-defineSystem({ name: "t4.Movement", phase: "fixedUpdate", worlds: ["default", "local", "client", "server"], run() {} });
-defineSystem({ name: "t4.ServerAI", phase: "fixedUpdate", worlds: ["server", "local"], run() {} });
-defineSystem({ name: "t4.ClientFX", phase: "update", worlds: ["client", "local"], run() {} });
-defineSystem({ name: "t4.DebugDraw", phase: "lateUpdate", worlds: ["default"], run() {} });
+defineSystem({ name: "t4.Movement", phase: "fixedUpdate", worlds: ["default", "local", "client", "server"], onUpdate() {} });
+defineSystem({ name: "t4.ServerAI", phase: "fixedUpdate", worlds: ["server", "local"], onUpdate() {} });
+defineSystem({ name: "t4.ClientFX", phase: "update", worlds: ["client", "local"], onUpdate() {} });
+defineSystem({ name: "t4.DebugDraw", phase: "lateUpdate", worlds: ["default"], onUpdate() {} });
 afterAll(() => testSystems.forEach(_undefineSystem));
 
 interface Created {

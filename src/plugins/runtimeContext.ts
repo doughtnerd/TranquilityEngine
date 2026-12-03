@@ -50,7 +50,7 @@ export interface RuntimePluginContext {
   /** Systems for the system catalog (ADR 0032); removed again when the plugin is deactivated. */
   registerSystems(defs: readonly SystemDef[]): void;
   /**
-   * @internal First-party only (ADR 0133): engine systems (`run(world, dt)`, every World unless `worlds`
+   * @internal First-party only (ADR 0133): engine systems (`onUpdate(world, dt)`, optional `onCreate`/`onDestroy`, every World unless `worlds`
    * says otherwise), listed with the engine's in the catalog, such as the physics steps. Removed again on
    * deactivation.
    */

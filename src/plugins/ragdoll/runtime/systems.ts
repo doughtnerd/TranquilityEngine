@@ -21,7 +21,7 @@ export const RAGDOLL_SYSTEMS: readonly BuiltinSystem[] = [
     phase: "fixedUpdate",
     after: ["animation.FixedEvaluate"],
     before: ["engine.PhysicsPush", "engine.Physics3DPush"],
-    run: (world, dt) => {
+    onUpdate: (world, dt) => {
       const ragdolls = world._componentsOfType(Ragdoll);
       if (ragdolls.length) driveRagdolls(world, ragdolls, dt);
     },
@@ -31,6 +31,6 @@ export const RAGDOLL_SYSTEMS: readonly BuiltinSystem[] = [
     phase: "fixedUpdate",
     after: ["engine.Physics3DWriteBack"],
     before: ["engine.Physics3DEvents"],
-    run: (world) => readBackRagdolls(world),
+    onUpdate: (world) => readBackRagdolls(world),
   },
 ];

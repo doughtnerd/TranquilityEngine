@@ -262,7 +262,7 @@ defineSystem({
   name: "test.netplay.WriteKeyboard",
   phase: "fixedUpdate",
   worlds: ["keyboard-writer"],
-  run() {
+  onUpdate() {
     Drive.write({ x: 0, steps: 0, fire: 0 });
   },
 });

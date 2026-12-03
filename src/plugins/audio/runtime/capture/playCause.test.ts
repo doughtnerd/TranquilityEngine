@@ -60,7 +60,7 @@ describe("an instance's cause (ADR 0435)", () => {
 
   it("Audio.play from a defined system names the system", async () => {
     let once = false;
-    defineSystem({ name: SYSTEM, phase: "update", run: () => { if (!once) { once = true; Audio.play("impact.playlist.json"); } } });
+    defineSystem({ name: SYSTEM, phase: "update", onUpdate: () => { if (!once) { once = true; Audio.play("impact.playlist.json"); } } });
     await kit.boot(IMPACT);
     const rec = recordingSink();
     taps.sink = rec.sink;

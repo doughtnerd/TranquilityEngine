@@ -184,4 +184,4 @@ export function familyName(code: number): (typeof DEVICE_FAMILIES)[number] {
   return DEVICE_FAMILIES[code] ?? "keyboard";
 }
 
-defineBuiltinSystem({ name: "engine.InputPairing", phase: "input", after: ["engine.InputDevices"], run: (w) => pair(w) });
+defineBuiltinSystem({ name: "engine.InputPairing", phase: "input", after: ["engine.InputDevices"], onUpdate: (w) => pair(w) });

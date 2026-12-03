@@ -511,7 +511,7 @@ defineBuiltinSystem({
   phase: "lateUpdate",
   // After the UI syncs: a Svelte binding's write this frame reaches the source this frame.
   after: ["engine.UIHostSync"],
-  run: (w) => {
+  onUpdate: (w) => {
     const set = players.get(w);
     if (!set?.size) return;
     const dt = w.time.unscaledDeltaTime;

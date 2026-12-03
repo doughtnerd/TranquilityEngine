@@ -252,7 +252,7 @@ function record(world: World): void {
 }
 
 /** Records every World that something watches; defined while anything does. lateUpdate: after everything that appends to the buffers, before they're cleared. */
-const LOG_SYSTEM: BuiltinSystem = { name: "engine.InputDebugLog", phase: "lateUpdate", run: (w) => record(w) };
+const LOG_SYSTEM: BuiltinSystem = { name: "engine.InputDebugLog", phase: "lateUpdate", onUpdate: (w) => record(w) };
 
 /** Start recording `world`'s input events, keeping the newest `limit`. */
 export function watchInput(world: World, limit = 200): InputLog {

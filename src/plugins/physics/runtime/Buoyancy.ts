@@ -243,7 +243,7 @@ export const BUOYANCY_SYSTEM: BuiltinSystem = {
   phase: "fixedUpdate",
   after: ["engine.FixedUpdateScripts"],
   before: ["engine.Physics3DPush"],
-  run: (world, dt) => {
+  onUpdate: (world, dt) => {
     const floats = world._componentsOfType(Buoyancy);
     if (!floats.length) return;
     const time = waterTime(world);
@@ -261,7 +261,7 @@ export const BUOYANCY_WATER_SYSTEM: BuiltinSystem = {
   name: "engine.BuoyancyWater",
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts"],
-  run: (world) => {
+  onUpdate: (world) => {
     if (!waterDisturbancesEnabled(world)) return;
     const floats = world._componentsOfType(Buoyancy);
     if (!floats.length) return;

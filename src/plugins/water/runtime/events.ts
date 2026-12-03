@@ -9,7 +9,7 @@ export const WATER_EVENTS_SYSTEM: BuiltinSystem = {
   name: "water.Events",
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts"],
-  run(world) {
+  onUpdate(world) {
     deliverWaterEvents(world);
   },
 };

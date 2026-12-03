@@ -288,14 +288,14 @@ function evaluate(world: World, dt: number): void {
   writeOut(world, "frame");
 }
 
-defineBuiltinSystem({ name: "engine.InputEvaluate", phase: "input", after: ["engine.InputPairing"], run: (w, dt) => evaluate(w, dt) });
+defineBuiltinSystem({ name: "engine.InputEvaluate", phase: "input", after: ["engine.InputPairing"], onUpdate: (w, dt) => evaluate(w, dt) });
 defineBuiltinSystem({
   name: "engine.InputTick",
   phase: "fixedUpdate",
   // Pinned on both sides so the order doesn't depend on which module registered first.
   after: ["engine.NetInputTick", "engine.PhysicsRestoreInterpolated", "engine.Physics3DRestoreInterpolated"],
   before: ["engine.PredictionTick", "engine.FixedUpdateScripts"],
-  run: (w) => {
+  onUpdate: (w) => {
     if (takesLocalInput(w)) writeOut(w, "tick");
   },
 });
@@ -303,7 +303,7 @@ defineBuiltinSystem({
   name: "engine.InputFrame",
   phase: "update",
   before: ["engine.UpdateScripts"],
-  run: (w) => {
+  onUpdate: (w) => {
     if (takesLocalInput(w)) writeOut(w, "frame");
   },
 });

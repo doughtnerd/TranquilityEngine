@@ -49,7 +49,7 @@ describe("runningScript (ADR 0435)", () => {
   });
 
   it("names the defined system its scheduler is running, and nothing once it returns", async () => {
-    defineSystem({ name: SYSTEM, phase: "update", run: () => void seen.push({ label: "system", at: runningScript() }) });
+    defineSystem({ name: SYSTEM, phase: "update", onUpdate: () => void seen.push({ label: "system", at: runningScript() }) });
     const engine = await Engine.create({ headless: true });
     engines.push(engine);
     engine.step(1 / 60);

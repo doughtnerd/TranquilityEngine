@@ -96,7 +96,7 @@ export const AUDIO_SYSTEMS: readonly BuiltinSystem[] = [
     name: "engine.Audio",
     phase: "lateUpdate",
     after: ["engine.NetSend"], // as before the move: audio last in lateUpdate
-    run(world: World, dt: number): void {
+    onUpdate(world: World, dt: number): void {
       reportView(world);
       startWaiting(world); // ADR 0615: play-on-awake that waited for this World to play (its service may not run yet)
       if (!worldHeard(world)) return;

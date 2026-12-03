@@ -62,7 +62,7 @@ defineSystem({
   name: "${id}",
   phase: "update",
   query: [Transform],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     for (const row of rows) {
       // row.transform is each node's Transform; ctx.dt is the frame time in seconds.
     }

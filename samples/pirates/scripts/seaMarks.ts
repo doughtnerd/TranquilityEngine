@@ -63,7 +63,7 @@ defineSystem({
   phase: "lateUpdate",
   worlds: ["client", "local"],
   after: ["pirates.ShipVisuals"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     let map = bows.get(ctx.world);
     if (!map) bows.set(ctx.world, (map = new Map()));
     const dt = ctx.dt;

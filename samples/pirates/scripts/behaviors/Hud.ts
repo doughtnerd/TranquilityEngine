@@ -93,7 +93,7 @@ defineSystem({
   phase: "lateUpdate",
   worlds: ["client"],
   query: [Transform, Obstacle],
-  run(rows) {
+  onUpdate(rows) {
     const hud = GameObject.findObjectOfType(Hud);
     if (!hud) return;
     const out: { x: number; z: number; r: number }[] = [];

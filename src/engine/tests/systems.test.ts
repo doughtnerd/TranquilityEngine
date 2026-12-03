@@ -8,7 +8,7 @@ defineSystem({
   name: "test.Move",
   phase: "update",
   query: [Transform, Velocity],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     for (const r of rows) r.transform.position.addScaled(r.velocity as { x: number; y: number; z: number }, ctx.dt);
   },
 });
@@ -17,7 +17,7 @@ defineSystem({
   name: "test.First",
   phase: "update",
   before: ["engine.UpdateScripts"],
-  run() {
+  onUpdate() {
     order.push("system:first");
   },
 });

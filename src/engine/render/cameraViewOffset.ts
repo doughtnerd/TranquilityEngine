@@ -18,7 +18,7 @@ defineBuiltinSystem({
   name: "engine.CameraViewOffsets",
   phase: "update",
   before: ["engine.UpdateScripts"],
-  run(world) {
+  onUpdate(world) {
     const store = world._dataStore(CameraViewOffset);
     if (store.dense.length === 0) return;
     for (const f of CameraViewOffset.fields) store.arrays[f]!.fill(0);

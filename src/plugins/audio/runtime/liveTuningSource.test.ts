@@ -19,7 +19,7 @@ import { Op, PLAY_FLAGS_SPATIAL, readPlay } from "./wire.generated";
 let world: World;
 const system = AUDIO_SYSTEMS[0]!;
 /** One engine frame of the audio system (it calls `_sync` on every source). */
-const frame = (): void => system.run(world, 0.016);
+const frame = (): void => system.onUpdate(world, 0.016);
 
 beforeEach(async () => {
   vi.spyOn(console, "warn").mockImplementation(() => {});

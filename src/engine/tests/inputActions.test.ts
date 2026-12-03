@@ -83,7 +83,7 @@ const pad = (id: number, family: "xbox" | "playstation" = "xbox") => {
 describe("devices as entities (ADR 0335)", () => {
   it("mirrors the keyboard, pointer and gamepads as device nodes, and this frame's presses as DeviceEvents", () => {
     const events: [string, string][] = [];
-    defineSystem({ name: "test.inputActions.devices", phase: "update", run: () => { for (const e of DeviceEvents.read()) events.push([e.device.name, e.control]); } });
+    defineSystem({ name: "test.inputActions.devices", phase: "update", onUpdate: () => { for (const e of DeviceEvents.read()) events.push([e.device.name, e.control]); } });
     Input.inject.keyDown("q");
     pad(7);
     step();
@@ -129,7 +129,7 @@ describe("devices as entities (ADR 0335)", () => {
 describe("actions and the default context (ADR 0336)", () => {
   it("presses, holds and releases a button, with phases and ActionEvents", () => {
     const phases: string[] = [];
-    defineSystem({ name: "test.inputActions.events", phase: "update", run: () => { for (const e of ActionEvents.read()) if (e.action === "jump") phases.push(e.phase); } });
+    defineSystem({ name: "test.inputActions.events", phase: "update", onUpdate: () => { for (const e of ActionEvents.read()) if (e.action === "jump") phases.push(e.phase); } });
     step();
     Input.inject.keyDown("space");
     step();
@@ -176,7 +176,7 @@ describe("actions and the default context (ADR 0336)", () => {
 
   it("reads touch controls: the primary touch, a finger by slot, the drag with +Y up, and the pinch", () => {
     const events: [string, string, number][] = [];
-    defineSystem({ name: "test.inputActions.touchEvents", phase: "update", run: () => { for (const e of DeviceEvents.read()) events.push([e.device.name, e.control, e.value]); } });
+    defineSystem({ name: "test.inputActions.touchEvents", phase: "update", onUpdate: () => { for (const e of DeviceEvents.read()) events.push([e.device.name, e.control, e.value]); } });
     Input.inject.touchStart(1, 100, 100);
     step();
     expect(p0().performed("tap")).toBe(true);
@@ -266,7 +266,7 @@ describe("actions and the default context (ADR 0336)", () => {
 
   it("gives a fixed step a press that happened in a frame without one, exactly once", () => {
     const seen: boolean[] = [];
-    defineSystem({ name: "test.inputActions.tick", phase: "fixedUpdate", query: [Player], run: (rows) => { for (const r of rows) seen.push((r as unknown as { player: { performed(a: string): boolean } }).player.performed("jump")); } });
+    defineSystem({ name: "test.inputActions.tick", phase: "fixedUpdate", query: [Player], onUpdate: (rows) => { for (const r of rows) seen.push((r as unknown as { player: { performed(a: string): boolean } }).player.performed("jump")); } });
     step(1, DT / 4); // no fixed step
     Input.inject.keyDown("space");
     step(1, DT / 4); // the press, still no fixed step
@@ -342,7 +342,7 @@ describe("players and pawns (ADR 0337)", () => {
     engine.dispose();
     engine = await Engine.create({ headless: true, project: { input: { join: "onePerDevice", maxPlayers: 4 } } });
     const joined: number[] = [];
-    defineSystem({ name: "test.inputActions.joined", phase: "update", run: () => { for (const j of PlayerJoined.read()) joined.push(j.index); } });
+    defineSystem({ name: "test.inputActions.joined", phase: "update", onUpdate: () => { for (const j of PlayerJoined.read()) joined.push(j.index); } });
     pad(10);
     pad(11);
     step();
@@ -574,7 +574,7 @@ describe("presses at a low frame rate (ADR 0336, snapshot rules)", () => {
       name: "test.inputActions.slowTicks",
       phase: "fixedUpdate",
       query: [Player],
-      run: (rows) => {
+      onUpdate: (rows) => {
         for (const r of rows) {
           const p = (r as unknown as { player: { performed(a: string): boolean; released(a: string): boolean } }).player;
           ticks.push(p.performed("jump") ? "performed" : p.released("jump") ? "released" : "-");

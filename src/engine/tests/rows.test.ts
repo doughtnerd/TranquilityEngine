@@ -20,18 +20,18 @@ defineSystem({
   name: "test.rows.full",
   phase: "update",
   query: [Transform, Pos, Info],
-  run: (rows, ctx) => handlers.full?.(rows, ctx.world),
+  onUpdate: (rows, ctx) => handlers.full?.(rows, ctx.world),
 });
 defineSystem({
   name: "test.rows.data",
   phase: "update",
   query: [Tag],
-  run: (rows, ctx) => handlers.data?.(rows, ctx.world),
+  onUpdate: (rows, ctx) => handlers.data?.(rows, ctx.world),
 });
 defineSystem({
   name: "test.rows.none",
   phase: "update",
-  run: (rows, ctx) => handlers.none?.(rows, ctx.world),
+  onUpdate: (rows, ctx) => handlers.none?.(rows, ctx.world),
 });
 defineSystem({
   name: "test.rows.pred",
@@ -39,7 +39,7 @@ defineSystem({
   predicted: true,
   worlds: ["client"],
   query: [PBody],
-  run: (rows, ctx) => handlers.pred?.(rows, ctx.world),
+  onUpdate: (rows, ctx) => handlers.pred?.(rows, ctx.world),
 });
 
 const engines: Engine[] = [];

@@ -290,7 +290,7 @@ defineBuiltinSystem({
   phase: "update",
   after: ["engine.UIHostEvents"],
   before: ["engine.UpdateScripts"],
-  run: (world) => {
+  onUpdate: (world) => {
     const s = perWorld.get(world);
     // Views gone (destroyed, or their World's scene unloaded) leave the stack.
     if (s && s.stack.some((e) => !e.view._screenAlive())) apply(world, s.stack.filter((e) => e.view._screenAlive()));

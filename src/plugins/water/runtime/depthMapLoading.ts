@@ -197,7 +197,7 @@ export const WATER_DEPTH_MAPS_SERVICE: WorldServiceDef<null, WaterDepthMaps> = {
 export const WATER_DEPTH_MAPS_SYSTEM: BuiltinSystem = {
   name: "water.DepthMaps",
   phase: "input",
-  run(world: World): void {
+  onUpdate(world: World): void {
     mapsOf(world)?.sync();
   },
 };

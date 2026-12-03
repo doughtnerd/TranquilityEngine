@@ -809,6 +809,7 @@ export class World {
    * onDisable/onDestroy, audio stops, renderers release) and free the physics world.
    */
   _destroyAll(): void {
+    this.scheduler.dispose(); // systems' onDestroy, while the World's nodes are still there (ADR 0678)
     this.tearingDownWorld = true; // what scenes' teardown creates goes with them, unannounced: the whole World is going
     try {
       for (const e of this.childEntities(0)) this._destroyNode(e);
@@ -1188,9 +1189,9 @@ export class World {
 }
 
 // Script hooks as built-in catalog systems, in every World (ADR 0011, 0032).
-defineBuiltinSystem({ name: "engine.FixedUpdateScripts", phase: "fixedUpdate", run: (w) => w._runHook("fixedUpdate") });
-defineBuiltinSystem({ name: "engine.UpdateScripts", phase: "update", run: (w) => w._runHook("update") });
-defineBuiltinSystem({ name: "engine.LateUpdateScripts", phase: "lateUpdate", run: (w) => w._runHook("lateUpdate") });
+defineBuiltinSystem({ name: "engine.FixedUpdateScripts", phase: "fixedUpdate", onUpdate: (w) => w._runHook("fixedUpdate") });
+defineBuiltinSystem({ name: "engine.UpdateScripts", phase: "update", onUpdate: (w) => w._runHook("update") });
+defineBuiltinSystem({ name: "engine.LateUpdateScripts", phase: "lateUpdate", onUpdate: (w) => w._runHook("lateUpdate") });
 
 // `worldService(key)` (ADR 0135) finds the current World through this.
 _setWorldServiceLookup(() => World.active);

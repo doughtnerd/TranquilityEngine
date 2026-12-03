@@ -43,7 +43,7 @@ defineSystem({
   worlds: ["client"],
   // The predicted move reads this step's input: write it first, so client and server agree on each tick's input.
   before: ["arena.MovePlayers"],
-  run() {
+  onUpdate() {
     const x = (key("d", "arrowright") ? 1 : 0) - (key("a", "arrowleft") ? 1 : 0);
     const y = (key("w", "arrowup") ? 1 : 0) - (key("s", "arrowdown") ? 1 : 0);
     Move.write({ x, y, fire: key("space") ? 1 : 0 });
@@ -59,7 +59,7 @@ defineSystem({
   phase: "update",
   worlds: ["client"],
   query: [Connection],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     let state: ClientConnection = "none";
     for (const row of rows) state = (row.connection as { state: number }).state === ConnectionState.open ? "open" : "connecting";
     const before = connectionStates.get(ctx.time) ?? "none";
@@ -73,7 +73,7 @@ defineSystem({
   phase: "lateUpdate",
   worlds: ["client"],
   query: [Transform, Player],
-  run(rows) {
+  onUpdate(rows) {
     for (const row of rows) {
       const rep = row.node.getBehavior(Replicated);
       const sprite = row.node.getBehavior(SpriteRenderer);
@@ -101,7 +101,7 @@ defineSystem({
   predicted: true,
   worlds: ["client", "server"],
   query: [Transform, Player],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     for (const row of rows) {
       const input = Move.of(row.node);
       if (!input) continue;
@@ -143,7 +143,7 @@ defineSystem({
   phase: "update",
   worlds: ["server"],
   query: [Connection],
-  run(rows) {
+  onUpdate(rows) {
     const actors = GameObject.findObjectOfType(Actors)?.node;
     if (!actors) return; // the arena scene isn't loaded yet
     const open = new Set<number>();
@@ -173,7 +173,7 @@ defineSystem({
   worlds: ["server"],
   after: ["arena.MovePlayers"],
   query: [Transform, Player],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const shots: { parent: GameObject | null; x: number; y: number; dx: number; dy: number; shooter: number }[] = [];
     for (const row of rows) {
       const data = row.player as PlayerView;
@@ -207,7 +207,7 @@ defineSystem({
   worlds: ["server"],
   after: ["arena.Fire"],
   query: [Transform, Shot],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const all = players();
     const reach = (PLAYER_RADIUS + SHOT_RADIUS) ** 2;
     for (const row of rows) {

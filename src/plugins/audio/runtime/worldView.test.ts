@@ -38,7 +38,7 @@ async function rig() {
   const system = AUDIO_SYSTEMS[0]!;
   /** One engine frame: the system runs in each World the way `Engine.step` does (a World with no view only reports), then 4 quanta. */
   const frame = async (worlds: FakeWorld[]): Promise<number> => {
-    for (const w of worlds) system.run(asWorld(w), 0.003);
+    for (const w of worlds) system.onUpdate(asWorld(w), 0.003);
     const { left } = audio.render(4);
     await Promise.resolve();
     return left[left.length - 1]!;
@@ -132,7 +132,7 @@ describe("the World that has the view plays (A3.4b)", () => {
     if (!r) return ctx.skip();
     setAudioBackend(null);
     // (a new backend would be made by `audioBackend()`; the system must not call it before first sound)
-    expect(() => AUDIO_SYSTEMS[0]!.run(asWorld(r.other), 0.01)).not.toThrow();
+    expect(() => AUDIO_SYSTEMS[0]!.onUpdate(asWorld(r.other), 0.01)).not.toThrow();
   });
 });
 

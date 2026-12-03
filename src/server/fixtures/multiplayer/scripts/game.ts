@@ -18,7 +18,7 @@ defineSystem({
   phase: "fixedUpdate",
   worlds: ["server"],
   query: [Transform, Drift],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     for (const row of rows) row.transform.position.x += (row.drift as DataView<typeof Drift.schema>).speed * ctx.dt;
   },
 });
@@ -28,7 +28,7 @@ defineSystem({
   name: "fixture.Echo",
   phase: "update",
   worlds: ["server"],
-  run() {
+  onUpdate() {
     for (const m of Ping.read()) Pong.send({ n: m.n * 2 }, m.connection);
   },
 });

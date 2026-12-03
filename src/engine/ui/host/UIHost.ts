@@ -66,22 +66,22 @@ addUIEventFrontEnd((r) => {
 
 // Right after UI input routing (which runs as the frame begins) and before behaviors' update: every UI event record of
 // the frame, in order (ADR 0309, 0426), each to the front end that owns its target (a hosted element's tree).
-defineBuiltinSystem({ name: "engine.UIEventDispatch", phase: "update", after: ["engine.Lobby", "engine.PredictionSmooth"], before: ["engine.InputFrame", "engine.UpdateScripts"], run: (w) => dispatchUIEvents(w) });
+defineBuiltinSystem({ name: "engine.UIEventDispatch", phase: "update", after: ["engine.Lobby", "engine.PredictionSmooth"], before: ["engine.InputFrame", "engine.UpdateScripts"], onUpdate: (w) => dispatchUIEvents(w) });
 // Then the trees' own events (transition and animation events), before behaviors' update.
-defineBuiltinSystem({ name: "engine.UIHostEvents", phase: "update", after: ["engine.Lobby", "engine.PredictionSmooth", "engine.UIEventDispatch"], before: ["engine.UpdateScripts"], run: (w) => treesOf(w).forEach((t) => t._collectEvents()) });
+defineBuiltinSystem({ name: "engine.UIHostEvents", phase: "update", after: ["engine.Lobby", "engine.PredictionSmooth", "engine.UIEventDispatch"], before: ["engine.UpdateScripts"], onUpdate: (w) => treesOf(w).forEach((t) => t._collectEvents()) });
 // Then the renderers' per-frame hooks (global events), before behaviors' update.
 defineBuiltinSystem({
   name: "engine.UIHostFrame",
   phase: "update",
   after: ["engine.UIHostEvents"],
   before: ["engine.UpdateScripts"],
-  run: (w) => {
+  onUpdate: (w) => {
     if (!hasFrameHooks() || !treesOf(w).some((t) => !w.inEditMode(t.root._node.entity))) return;
     runFrameHooks(w);
   },
 });
 // After behaviors' lateUpdate and before the UI sync: renderers flush the updates their handlers queued (Svelte's microtasks).
 // ADR 0667: a tree capped to an update rate does this and its late sync only on its update frames.
-defineBuiltinSystem({ name: "engine.UIHostFlush", phase: "lateUpdate", after: ["engine.LateUpdateScripts"], run: (w) => treesOf(w).forEach((t) => beginUIHostUpdate(t) && t._flush()) });
+defineBuiltinSystem({ name: "engine.UIHostFlush", phase: "lateUpdate", after: ["engine.LateUpdateScripts"], onUpdate: (w) => treesOf(w).forEach((t) => beginUIHostUpdate(t) && t._flush()) });
 // Then restyles, so the flushed changes show this frame.
-defineBuiltinSystem({ name: "engine.UIHostSync", phase: "lateUpdate", after: ["engine.UIHostFlush"], run: (w) => treesOf(w).forEach((t) => uiHostUpdating(t) && t._lateSync()) });
+defineBuiltinSystem({ name: "engine.UIHostSync", phase: "lateUpdate", after: ["engine.UIHostFlush"], onUpdate: (w) => treesOf(w).forEach((t) => uiHostUpdating(t) && t._lateSync()) });

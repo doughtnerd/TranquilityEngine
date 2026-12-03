@@ -245,7 +245,7 @@ export const WATER_DISTURBERS_SYSTEM: BuiltinSystem = {
   name: "water.Disturbers",
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts"],
-  run(world) {
+  onUpdate(world) {
     if (!waterDisturbancesEnabled(world)) return;
     const water = firstSurface(world);
     if (!water) return;

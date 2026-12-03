@@ -409,4 +409,4 @@ function step(world: World, dt: number): void {
   }
 }
 
-defineBuiltinSystem({ name: "engine.InputRebind", phase: "input", after: ["engine.InputPairing"], before: ["engine.InputEvaluate"], run: (w, dt) => step(w, dt) });
+defineBuiltinSystem({ name: "engine.InputRebind", phase: "input", after: ["engine.InputPairing"], before: ["engine.InputEvaluate"], onUpdate: (w, dt) => step(w, dt) });

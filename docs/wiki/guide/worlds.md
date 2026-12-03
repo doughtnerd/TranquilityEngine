@@ -86,7 +86,7 @@ defineSystem({
   name: "game.ApplyDamage",
   phase: "fixedUpdate",
   worlds: ["server", "local"], // the authoritative game, online or offline
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     // …
   },
 });
@@ -97,6 +97,22 @@ defineSystem({
 - A World can add or drop systems by name: `systems.include` / `systems.exclude` in its config, or `addSystem(name)` / `removeSystem(name)` on its handle at runtime.
 - Order (`phase`, `after`, `before`) works within each World's own list.
 - Scripts loaded later (in the editor, say) join the Worlds whose tags match.
+
+### System lifecycle
+
+A system has three methods. `onUpdate(rows, ctx)` is required and runs every frame in its phase. `onCreate(ctx)` and `onDestroy(ctx)` are optional, and run once **per World**: `onCreate` before the system's first update in that World, `onDestroy` when it stops running there (the World is unloaded, the system is removed from it, or a script reload replaces it, in which case the new version's `onCreate` follows). One definition serves every World, so keep per-World state keyed by `ctx.world`:
+
+```ts
+const trails = new WeakMap<object, Trail[]>();
+
+defineSystem({
+  name: "game.Trails",
+  phase: "lateUpdate",
+  onCreate(ctx) { trails.set(ctx.world, []); },
+  onUpdate(rows, ctx) { /* trails.get(ctx.world)… */ },
+  onDestroy(ctx) { trails.delete(ctx.world); },
+});
+```
 
 `handle.systems()` lists a World's systems in execution order. The Worlds panel shows the same list with the reason for each one.
 

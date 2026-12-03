@@ -40,7 +40,7 @@ beforeEach(() => {
     name: PROBE_FIXED,
     phase: "fixedUpdate",
     worlds: probeWorlds,
-    run(_rows, ctx) {
+    onUpdate(_rows, ctx) {
       const s = entry(ctx.world.name);
       s.fixedSteps++;
       s.fixedDeltaTime = Time.fixedDeltaTime;
@@ -51,7 +51,7 @@ beforeEach(() => {
     name: PROBE_UPDATE,
     phase: "update",
     worlds: probeWorlds,
-    run(_rows, ctx) {
+    onUpdate(_rows, ctx) {
       const s = entry(ctx.world.name);
       s.frames++;
       s.current &&= World.active === ctx.world && Time.frameCount === ctx.time.frameCount;
@@ -183,7 +183,7 @@ describe("several Worlds per Engine (T1)", () => {
       name: "test.engineWorlds.adder",
       phase: "update",
       worlds: ["server"],
-      run(_rows, ctx) {
+      onUpdate(_rows, ctx) {
         if (ctx.world.name === "Match" && !added) {
           added = true;
           GameObject.create("bomb").addBehavior(SelfDestruct);
@@ -265,7 +265,7 @@ describe("several Worlds per Engine (T1)", () => {
 describe("wave 1 review fixes", () => {
   it("lets tags keep deciding a World's systems when a system's filter changes later", async () => {
     const { _setReplacingRegistrations } = await import("../core/registry");
-    const def = { name: "test.review.Retag", phase: "update" as const, run() {} };
+    const def = { name: "test.review.Retag", phase: "update" as const, onUpdate() {} };
     defineSystem(def);
     const engine = await Engine.create({ headless: true, bootstrap: { worlds: [{ name: "Default" }, { name: "Server", tags: ["server"] }] } });
     const server = engine.findWorld("Server")!;
@@ -282,8 +282,8 @@ describe("wave 1 review fixes", () => {
   });
 
   it("still applies a World's own include and exclude", async () => {
-    defineSystem({ name: "test.review.Srv", phase: "update", worlds: ["server"], run() {} });
-    defineSystem({ name: "test.review.Dbg", phase: "update", run() {} });
+    defineSystem({ name: "test.review.Srv", phase: "update", worlds: ["server"], onUpdate() {} });
+    defineSystem({ name: "test.review.Dbg", phase: "update", onUpdate() {} });
     const engine = await Engine.create({ headless: true, bootstrap: { worlds: [{ name: "Default", systems: { include: ["test.review.Srv"], exclude: ["test.review.Dbg"] } }] } });
     expect(engine.world.systemNames()).toContain("test.review.Srv");
     expect(engine.world.systemNames()).not.toContain("test.review.Dbg");

@@ -906,17 +906,17 @@ defineBuiltinSystem({
   name: "engine.NetReceiveTick",
   phase: "fixedUpdate",
   before: ["engine.FixedUpdateScripts"],
-  run: (world) => netSession(world)?.receive(true),
+  onUpdate: (world) => netSession(world)?.receive(true),
 });
 defineBuiltinSystem({
   name: "engine.NetReceive",
   phase: "update",
   before: ["engine.UpdateScripts"],
-  run: (world) => netSession(world)?.receive(false),
+  onUpdate: (world) => netSession(world)?.receive(false),
 });
 defineBuiltinSystem({
   name: "engine.NetSend",
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts"],
-  run: (world) => netSession(world)?.endFrame(),
+  onUpdate: (world) => netSession(world)?.endFrame(),
 });

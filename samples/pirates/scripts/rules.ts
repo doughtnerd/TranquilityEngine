@@ -107,7 +107,7 @@ defineSystem({
   phase: "fixedUpdate",
   worlds: ["server"],
   before: ["pirates.Sail"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const g = game();
     if (!g) return;
     const f = flag();
@@ -140,7 +140,7 @@ defineSystem({
   phase: "fixedUpdate",
   worlds: ["server"],
   after: ["pirates.Collide"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const f = flag();
     const g = game();
     if (!f || !g) return;
@@ -187,7 +187,7 @@ defineSystem({
   worlds: ["server"],
   after: ["pirates.Flag"],
   query: [Transform, PickupSpot],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const g = game();
     if (!g || g.phase !== Phase.playing) return;
     const pickups: { node: GameObject; data: PickupView }[] = [];
@@ -240,7 +240,7 @@ defineSystem({
   phase: "fixedUpdate",
   worlds: ["server"],
   after: ["pirates.PickupSpots"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     for (const s of ships()) {
       s.data.wind = Math.max(0, s.data.wind - ctx.dt);
       s.data.ghost = Math.max(0, s.data.ghost - ctx.dt);
@@ -275,7 +275,7 @@ defineSystem({
   phase: "fixedUpdate",
   worlds: ["server"],
   after: ["pirates.PowerUps"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const g = game();
     const storming = !!g && g.storm > 0;
     const clock = lightningClock(nextStrike.get(ctx.world), storming, ctx.dt, Math.random());

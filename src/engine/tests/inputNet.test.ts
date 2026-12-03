@@ -56,7 +56,7 @@ it("carries a client's actions to its pawn on the server, quantized at the sourc
     phase: "fixedUpdate",
     worlds: ["inet-server"],
     query: [Net],
-    run(rows, ctx) {
+    onUpdate(rows, ctx) {
       for (const r of rows) {
         const actions = (r as unknown as { actions: { performed(a: string): boolean; vector2(a: string): { x: number } } }).actions;
         if (actions.performed("fire")) fired.push(ctx.time.network!.serverTick ?? 0);
@@ -144,7 +144,7 @@ describe("server pawns and several local players per connection (ADR 0337)", () 
       phase: "fixedUpdate",
       worlds: ["inet-server"],
       after: ["engine.InputNetApply"],
-      run: () => {
+      onUpdate: () => {
         for (const e of ActionEvents.read()) if (e.action === "fire") events.push(e.phase);
       },
     });
@@ -200,7 +200,7 @@ it("keeps a defineInput stream per local player, and refuses a bad player index"
     name: "test.inputNet.lane",
     phase: "fixedUpdate",
     worlds: ["client"],
-    run: () => {
+    onUpdate: () => {
       Lane.write({ x: 1 });
       Lane.write({ x: 2 }, 3);
     },

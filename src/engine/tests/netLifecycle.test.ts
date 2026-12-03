@@ -137,7 +137,7 @@ describe("networked Worlds across the lifecycle (ADR 0615)", () => {
       const received: number[] = [];
       const name = `test.netLife.read${seconds}`;
       systems.push(name);
-      defineSystem({ name, phase: "update", worlds: ["netlife-client"], run: () => void received.push(...[...Note.read()].map((m) => m.n)) });
+      defineSystem({ name, phase: "update", worlds: ["netlife-client"], onUpdate: () => void received.push(...[...Note.read()].map((m) => m.n)) });
       const engine = await create(["P1"]);
       const server = world(engine, "Server");
       const client = world(engine, "P1");

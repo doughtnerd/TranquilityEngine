@@ -652,7 +652,7 @@ defineBuiltinSystem({
   phase: "update",
   after: ["engine.NetReceive"],
   before: ["engine.ReplicationReceive", "engine.UpdateScripts"],
-  run: (world) => {
+  onUpdate: (world) => {
     (lobbyServerOf(world) ?? lobbyFromConfig(world))?.update();
     _matchOf(world)?.update();
     clients.get(world)?.update(world);

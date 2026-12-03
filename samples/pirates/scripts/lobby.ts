@@ -107,7 +107,7 @@ defineSystem({
   phase: "fixedUpdate",
   worlds: ["server"],
   before: ["pirates.Match"],
-  run() {
+  onUpdate() {
     setMatchLength(Match.current ? lengthOf(Match.current.settings) : MATCH_SECONDS);
   },
 });
@@ -149,7 +149,7 @@ defineSystem({
   worlds: ["match"],
   after: ["pirates.SpawnShips"],
   query: [Connection],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const match = Match.current;
     if (!match || match.ended) return;
     let st = serverMatches.get(ctx.world);
@@ -221,7 +221,7 @@ defineSystem({
   name: "pirates.LobbyMatchClient",
   phase: "update",
   worlds: ["match-client"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     let st = clientMatches.get(ctx.world);
     if (!st) clientMatches.set(ctx.world, (st = { scene: "", names: new Map(), loaded: false, readySent: false }));
     // Once, from the first playing frame after the arena swapped in: the World was held until the lobby

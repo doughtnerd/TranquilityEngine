@@ -8,7 +8,7 @@ import { worldsMatch } from "../core/worlds";
 
 const runs: string[] = [];
 const counting = (name: string, worlds: string[]) =>
-  defineSystem({ name, phase: "update", worlds, run: (_rows, ctx) => void runs.push(`${name}@${ctx.world.name}`) });
+  defineSystem({ name, phase: "update", worlds, onUpdate: (_rows, ctx) => void runs.push(`${name}@${ctx.world.name}`) });
 
 counting("test.cat.Somewhere", ["somewhere"]);
 counting("test.cat.Default", ["default"]);
@@ -106,8 +106,8 @@ describe("the system catalog (T2)", () => {
   });
 
   it("orders each World's members with after/before, built-ins first by default", () => {
-    defineSystem({ name: "test.cat.Before", phase: "update", worlds: ["ordered"], before: ["engine.UpdateScripts"], run() {} });
-    defineSystem({ name: "test.cat.After", phase: "update", worlds: ["ordered"], after: ["test.cat.Missing"], run() {} });
+    defineSystem({ name: "test.cat.Before", phase: "update", worlds: ["ordered"], before: ["engine.UpdateScripts"], onUpdate() {} });
+    defineSystem({ name: "test.cat.After", phase: "update", worlds: ["ordered"], after: ["test.cat.Missing"], onUpdate() {} });
     expect(world("O", ["ordered"]).scheduler.order("update")).toEqual(["engine.NetReceive", "engine.Lobby", "engine.ReplicationReceive", "engine.ReplicationInterpolate", "engine.PredictionSmooth", "engine.CameraViewOffsets", "engine.UIEventDispatch", "engine.InputFrame", "engine.UIHostEvents", "engine.UIScreensBack", "engine.UIHostFrame", "engine.UIControlMapper", "test.cat.Before", "engine.UpdateScripts", "test.cat.After"]);
   });
 

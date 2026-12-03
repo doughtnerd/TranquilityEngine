@@ -29,21 +29,21 @@ defineBuiltinSystem({
   phase: "update",
   after: ["engine.NetReceive"],
   before: ["engine.UpdateScripts"],
-  run: (world) => clientReplication(world)?.receive(),
+  onUpdate: (world) => clientReplication(world)?.receive(),
 });
 defineBuiltinSystem({
   name: "engine.ReplicationInterpolate",
   phase: "update",
   after: ["engine.ReplicationReceive"],
   before: ["engine.UpdateScripts"],
-  run: (world) => clientReplication(world)?.interpolate(),
+  onUpdate: (world) => clientReplication(world)?.interpolate(),
 });
 defineBuiltinSystem({
   name: "engine.ReplicationSend",
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts"],
   before: ["engine.NetSend"],
-  run: (world) => serverReplication(world)?.run(),
+  onUpdate: (world) => serverReplication(world)?.run(),
 });
 
 // After the session's idle pump each frame, so it reads what the pump just received.

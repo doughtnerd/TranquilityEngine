@@ -41,7 +41,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0014](decisions/0014-unified-2d-and-3d.md) | 2D and 3D share one pipeline | Accepted, partly superseded by 0164 |
 | [0015](decisions/0015-vite-build-tooling.md) | Vite build tooling | Accepted |
 | [0016](decisions/0016-world-root-and-scenes-as-nodes.md) | A World root node; scenes are nodes | Accepted, amended by 0032 |
-| [0017](decisions/0017-user-systems-and-data-components.md) | User systems and data components in v1; no engine event system | Accepted, amended by 0032 |
+| [0017](decisions/0017-user-systems-and-data-components.md) | User systems and data components in v1; no engine event system | Accepted, amended by 0032, 0678 |
 | [0018](decisions/0018-promise-based-waits.md) | Promise-based waits for scripts | Accepted |
 | [0019](decisions/0019-public-api-conventions.md) | Public API conventions: names, angles, live vectors | Accepted, amended by 0163 and 0164 |
 | [0020](decisions/0020-in-canvas-ui-with-uikit.md) | In-canvas UI built on pmndrs uikit | Accepted; partly superseded by 0076 (uikit); partly superseded by 0421 (`Text` removed) |
@@ -639,6 +639,7 @@ How to use the engine. The user docs (guides, FAQ, news) are written in [wiki/](
 | [0675](decisions/0675-volumetric-fog-is-a-lit-froxel-grid-fed-by-height-fog-fog-volumes-and-particles.md) | Volumetric fog: a froxel grid in 2D atlases (fragment passes only, WebGPU and WebGL2) fed by height fog, fog volumes and Volumetric Fog particle outputs, lit by the shadowed sun, local lights and ambient, temporally blended, integrated by a prefix scan, applied to opaque and transparent surfaces; amends 0672 | Accepted, amended by 0676 (media from fog graphs) and 0677 (sampling choice) |
 | [0676](decisions/0676-volumetric-fog-media-come-from-fog-shader-graphs-the-fog-and-fog-volume-components-set-their-values.md) | Volumetric fog's media come from "fog" shader graphs (a KSL-compiled target with Density, Albedo, Emission; Fog Settings, Height Fog, Fog Volume Shape and Noise 3D nodes; built-in fog and volume graphs with drifting noise); Fog and FogVolume gain `material`, `noise`, `noiseScale`, `wind`; fixes instanced meshes vanishing under volumetric fog | Accepted |
 | [0677](decisions/0677-volumetric-fog-sampling-is-a-choice-on-the-fog-component.md) | Volumetric fog's sampling is a Fog dropdown (`volumetricSampling`): stable (four fixed points per slice, default), jittered (0675's one Halton-jittered point a frame) or jittered ×4; a uniform, no recompile; amends 0675 | Accepted |
+| [0678](decisions/0678-systems-have-oncreate-onupdate-and-ondestroy.md) | Every system, defined and built-in, has `onUpdate` (replaces `run`, removed) and optional `onCreate`/`onDestroy`, run once per World: before its first update there, and when it leaves (removed, undefined, replaced by a reload, World torn down) | Accepted |
 
 ## Working with decisions
 

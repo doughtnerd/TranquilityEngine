@@ -30,11 +30,11 @@ const LATE_SCRIPTS = "engine.LateUpdateScripts";
 
 /** @internal The systems every activation registers, in frame order. */
 export const ANIMATION_SYSTEMS: readonly BuiltinSystem[] = [
-  { name: "animation.FixedEvaluate", phase: "fixedUpdate", after: FIXED_AFTER, before: PHYSICS_PUSHES, run: fixedEvaluate },
-  { name: "animation.Timeline", phase: "lateUpdate", before: ["animation.Gather", LATE_SCRIPTS], run: timeline },
-  { name: "animation.Gather", phase: "lateUpdate", after: ["animation.Timeline"], before: [LATE_SCRIPTS], run: gather },
-  { name: "animation.Evaluate", phase: "lateUpdate", after: ["animation.Gather"], before: [LATE_SCRIPTS], run: evaluate },
-  { name: "animation.Apply", phase: "lateUpdate", after: ["animation.Evaluate"], before: [LATE_SCRIPTS], run: apply },
+  { name: "animation.FixedEvaluate", phase: "fixedUpdate", after: FIXED_AFTER, before: PHYSICS_PUSHES, onUpdate: fixedEvaluate },
+  { name: "animation.Timeline", phase: "lateUpdate", before: ["animation.Gather", LATE_SCRIPTS], onUpdate: timeline },
+  { name: "animation.Gather", phase: "lateUpdate", after: ["animation.Timeline"], before: [LATE_SCRIPTS], onUpdate: gather },
+  { name: "animation.Evaluate", phase: "lateUpdate", after: ["animation.Gather"], before: [LATE_SCRIPTS], onUpdate: evaluate },
+  { name: "animation.Apply", phase: "lateUpdate", after: ["animation.Evaluate"], before: [LATE_SCRIPTS], onUpdate: apply },
 ];
 
 /**
@@ -48,5 +48,5 @@ export const PREDICTED_ROOT_MOTION_SYSTEM: BuiltinSystem = {
   predicted: true,
   after: ["engine.PredictionTick", ...FIXED_AFTER],
   before: ["animation.FixedEvaluate", ...PHYSICS_PUSHES],
-  run: predictedRootMotion,
+  onUpdate: predictedRootMotion,
 };

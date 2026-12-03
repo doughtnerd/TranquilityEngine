@@ -38,7 +38,7 @@ const p0 = () => InputPlayers.get(0)!;
 describe("touchpad fingers", () => {
   it("reaches GamepadState, DeviceEvents and actions, in 0..1 of the touchpad", () => {
     const events: [string, number][] = [];
-    defineSystem({ name: "test.inputGamepadExtras.events", phase: "update", run: () => { for (const e of DeviceEvents.read()) events.push([e.control, e.value]); } });
+    defineSystem({ name: "test.inputGamepadExtras.events", phase: "update", onUpdate: () => { for (const e of DeviceEvents.read()) events.push([e.control, e.value]); } });
     pad(5);
     step();
     const node = engine.world.root.find("Input/Pad 5")!;

@@ -40,7 +40,7 @@ defineSystem({
   name: "pirates.Waves",
   phase: "update",
   worlds: ["client", "server"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const s = state(ctx.world);
     const target = (game()?.storm ?? 0) > 0 ? 1 : 0;
     s.storm += (target - s.storm) * Math.min(1, ctx.dt * 0.6);
@@ -64,7 +64,7 @@ defineSystem({
   name: "pirates.Weather",
   phase: "lateUpdate",
   worlds: ["client"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const s = state(ctx.world);
     const k = s.storm;
     s.flash = Math.max(0, s.flash - Time.deltaTime);

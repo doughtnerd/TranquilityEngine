@@ -99,7 +99,7 @@ describe("myco-server (T14)", SOCKET_TESTS, () => {
     const server = await start();
     const { Ping, Pong } = (await scriptExports("scripts/game.ts")) as Record<"Ping" | "Pong", RpcDef<{ n: typeof i32 }>>;
     const got: number[] = [];
-    defineSystem({ name: "test.server.readPong", phase: "update", worlds: ["client"], run: () => got.push(...[...Pong.read()].map((m) => m.n)) });
+    defineSystem({ name: "test.server.readPong", phase: "update", worlds: ["client"], onUpdate: () => got.push(...[...Pong.read()].map((m) => m.n)) });
     const player = await client(server.listeners[0].url);
     await until(() => connectionStates(player)[0] === ConnectionState.open);
     World._runIn(player, () => Ping.send({ n: 21 }));
@@ -334,7 +334,7 @@ defineSystem({
   name: "fixture.Spawner",
   phase: "update",
   worlds: ["spawner"],
-  run() {
+  onUpdate() {
     if (spawned) return;
     spawned = true;
     void Engine.createWorld("Arena").listen("websocket", { path: "/mine" });

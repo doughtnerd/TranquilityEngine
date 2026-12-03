@@ -207,7 +207,7 @@ defineSystem({
   name: "test.isolation.inputProbe",
   phase: "update",
   worlds: ["client", "server"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     inputReads[ctx.world.name] = {
       keyDown: Input.getKeyDown("space"),
       key: Input.getKey("space"),

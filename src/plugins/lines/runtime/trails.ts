@@ -57,7 +57,7 @@ export const TRAIL_SYSTEM: BuiltinSystem = {
   name: "lines.Trails",
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts"],
-  run(world: World, dt: number): void {
+  onUpdate(world: World, dt: number): void {
     const doomed: GameObject[] = [];
     for (const trail of world._componentsOfType(TrailRenderer)) {
       if (!trail.isActiveAndEnabled || !trail.node.transform) continue;

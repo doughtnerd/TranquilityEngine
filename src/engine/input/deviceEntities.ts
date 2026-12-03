@@ -248,4 +248,4 @@ function sync(world: World): void {
   }
 }
 
-defineBuiltinSystem({ name: "engine.InputDevices", phase: "input", run: (w) => sync(w) });
+defineBuiltinSystem({ name: "engine.InputDevices", phase: "input", onUpdate: (w) => sync(w) });

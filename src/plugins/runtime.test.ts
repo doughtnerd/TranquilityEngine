@@ -15,7 +15,7 @@ describe("activateGamePlugins", () => {
     const broken: RuntimePlugin = {
       manifest: manifest("acme.broken"),
       activate(context) {
-        context.registerSystems([{ name: "acme.BrokenSystem", phase: "update", run: () => {} }]);
+        context.registerSystems([{ name: "acme.BrokenSystem", phase: "update", onUpdate: () => {} }]);
         registered = true;
         throw new Error("boom");
       },

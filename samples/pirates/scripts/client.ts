@@ -77,7 +77,7 @@ defineSystem({
   phase: "fixedUpdate",
   worlds: ["client"],
   before: ["pirates.Sail"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const input = InputPlayers.get(0);
     if (!input) return;
     const leaving = GameObject.findObjectOfType(Hud)?.leaving ?? false;
@@ -136,7 +136,7 @@ defineSystem({
   phase: "lateUpdate",
   worlds: ["client"],
   query: [Transform, Ship],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     const now = ctx.world.time.time;
     const me = myShip();
     const spots = cloudSpots();
@@ -195,7 +195,7 @@ defineSystem({
   name: "pirates.Props",
   phase: "lateUpdate",
   worlds: ["client"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const now = ctx.world.time.time;
     for (const rep of GameObject.findObjectsOfType(Replicated)) {
       const node = rep.node;
@@ -242,7 +242,7 @@ defineSystem({
   name: "pirates.PlayFx",
   phase: "update",
   worlds: ["client"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     for (const fx of Fx.read()) {
       // The playlist holds the level, variation, bus and falloff; a flat one ignores the position.
       const sound = FX_SOUNDS[fx.kind];
@@ -299,7 +299,7 @@ defineSystem({
   name: "pirates.ArenaEdge",
   phase: "lateUpdate",
   worlds: ["client"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     if (!game()) return;
     const radius = arenaRadius();
     let edge = edges.get(ctx.world);

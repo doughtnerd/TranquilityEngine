@@ -210,7 +210,7 @@ defineSystem({
   name: "test.animnet.write",
   phase: "fixedUpdate",
   worlds: ["client"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const tick = ctx.time.network!.serverTick;
     Roll.write({ roll: tick === rollTick ? 1 : tick === stillTick ? 2 : 0 });
   },
@@ -226,7 +226,7 @@ defineSystem({
   predicted: true,
   worlds: ["client", "server"],
   query: [Transform],
-  run(rows, ctx) {
+  onUpdate(rows, ctx) {
     for (const row of rows) {
       const anim = row.node.getBehavior(Animator);
       const roll = anim ? Roll.of(row.node)?.roll : 0;
@@ -242,7 +242,7 @@ defineSystem({
   name: "test.animnet.log",
   phase: "lateUpdate",
   worlds: ["server"],
-  run(_rows, ctx) {
+  onUpdate(_rows, ctx) {
     const tick = netSession(ctx.world)!.time.tick;
     for (const a of GameObject.findObjectsOfType(Animator)) if (a.node.name === "Roller") serverLog.set(tick, { p: a.node.transform!.worldPosition, yaw: yawOf(a.node.transform!.worldRotation) });
   },

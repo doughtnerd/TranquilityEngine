@@ -26,15 +26,22 @@ export interface Row {
   [key: string]: unknown;
 }
 
-export interface SystemContext {
+/** What a system's `onCreate` and `onDestroy` get (ADR 0678). */
+export interface SystemLifecycleContext {
   readonly world: World;
   readonly time: TimeState;
-  /** `fixedDeltaTime` in the fixedUpdate phase, `deltaTime` otherwise. */
-  readonly dt: number;
   /** The view of the first node that has `def`, or null. Handy for singleton state. */
   single<V = Record<string, number>>(def: DataComponentDef): V | null;
 }
 
+export interface SystemContext extends SystemLifecycleContext {
+  /** `fixedDeltaTime` in the fixedUpdate phase, `deltaTime` otherwise. */
+  readonly dt: number;
+}
+
+/**
+ * A defined system (ADR 0017, 0678): `onUpdate` runs every frame in its phase; `onCreate` and `onDestroy` are optional.
+ */
 export interface SystemDef {
   /** Unique name, e.g. `game.ScrollSystem`. Other systems can order against it. */
   readonly name: string;
@@ -65,8 +72,18 @@ export interface SystemDef {
    * `{ predicted: true }`). On a client, predicted systems always run after `engine.PredictionTick`.
    */
   readonly predicted?: boolean;
-  /** `rows` iterates row by row, and gives typed-array columns for hot loops (`rows.column`, ADR 0064). */
-  run(rows: Rows, ctx: SystemContext): void;
+  /**
+   * Once per World, when the system starts running there (ADR 0678): before its first update in that World, or when
+   * it joins a running World (defined later, added by name, replaced by a script reload).
+   */
+  onCreate?(ctx: SystemLifecycleContext): void;
+  /**
+   * Once per World it was created in, when it stops running there (ADR 0678): the World is torn down, the system is
+   * removed from it or undefined, or a script reload replaces it (the new definition's `onCreate` follows).
+   */
+  onDestroy?(ctx: SystemLifecycleContext): void;
+  /** Every frame in its phase. `rows` iterates row by row, and gives typed-array columns for hot loops (`rows.column`, ADR 0064). */
+  onUpdate(rows: Rows, ctx: SystemContext): void;
 }
 
 /** @internal Built-in system: a named function in a phase, run against the World passed in. */
@@ -82,7 +99,11 @@ export interface BuiltinSystem {
    * bridge restores each replayed tick's actions before the predicted systems read them).
    */
   readonly predicted?: boolean;
-  run(world: World, dt: number): void;
+  /** Once per World, before its first update there (ADR 0678). */
+  onCreate?(world: World): void;
+  onUpdate(world: World, dt: number): void;
+  /** Once per World it was created in, when it stops running there (ADR 0678). */
+  onDestroy?(world: World): void;
 }
 
 const ALL_WORLDS: readonly WorldTag[] = ["*"];
@@ -123,6 +144,7 @@ let definitions = 0;
  * recently added constraint on it, so the game keeps running (ADR 0397).
  */
 export function defineSystem(def: SystemDef): SystemDef {
+  if (typeof def.onUpdate !== "function") throw new Error(`System "${def.name}" has no onUpdate.`);
   if (def.predicted && def.phase !== "fixedUpdate") throw new Error(`System "${def.name}": predicted systems run in fixedUpdate (got "${def.phase}").`);
   if (builtinSystems.some((s) => s.name === def.name)) throw new Error(`System "${def.name}" is an engine built-in.`);
   const existing = userSystems.findIndex((s) => s.name === def.name);
@@ -201,6 +223,8 @@ const warnBuiltinThrew = onceWarner({ prefix: "[myco] ", log: (m) => console.err
 
 type Scheduled = { name: string; builtin?: BuiltinSystem; user?: SystemDef };
 
+const systemOf = (s: Scheduled): BuiltinSystem | SystemDef => (s.builtin ?? s.user)!;
+
 /**
  * @internal A World's systems (ADR 0032): the catalog entries whose `worlds` filter matches the
  * World's tags, plus those added by name, minus those removed. Membership follows the catalog, so
@@ -213,6 +237,12 @@ export class Scheduler {
   private builtMembershipVersion = -1;
   private builtCatalogVersion = -1;
   private ordered: Record<Phase, Scheduled[]> = { input: [], fixedUpdate: [], update: [], lateUpdate: [] };
+  /** Systems whose `onCreate` ran in this World, in creation order (ADR 0678); destroyed in reverse. */
+  private readonly live: Scheduled[] = [];
+  /** Bumped by every rebuild; `live` was last synced with `syncedBuild`. */
+  private builds = 0;
+  private syncedBuild = -1;
+  private disposed = false;
 
   constructor(private readonly world: World) {}
 
@@ -239,7 +269,7 @@ export class Scheduler {
   }
 
   run(phase: Phase, dt: number): void {
-    if (this.stale()) this.rebuild();
+    this.prepare();
     // Asked when the first predicted system is reached, so after engine.PredictionTick has run.
     let predicted: PredictedRun | null | undefined;
     for (const s of this.ordered[phase]) {
@@ -254,7 +284,7 @@ export class Scheduler {
 
   /** @internal Prediction (T13): run this World's predicted systems once, in order, on the rows `includes` accepts. */
   runPredicted(dt: number, includes: (node: GameObject) => boolean): void {
-    if (this.stale()) this.rebuild();
+    this.prepare();
     for (const s of this.ordered.fixedUpdate) {
       if (s.builtin?.predicted) this.runBuiltin(s.builtin, dt);
       else if (s.user?.predicted) this.runUser(s.user, dt, includes);
@@ -265,6 +295,58 @@ export class Scheduler {
   order(phase: Phase): string[] {
     if (this.stale()) this.rebuild();
     return this.ordered[phase].map((s) => s.name);
+  }
+
+  /**
+   * @internal The World is torn down (ADR 0678): every created system's `onDestroy`, in reverse creation order. The
+   * scheduler creates nothing after this.
+   */
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    while (this.live.length) this.destroy(this.live.pop()!);
+  }
+
+  /** Before running: order is current, systems that left are destroyed and systems that joined are created (ADR 0678). */
+  private prepare(): void {
+    if (this.stale()) this.rebuild();
+    if (this.syncedBuild === this.builds || this.disposed) return;
+    this.syncedBuild = this.builds;
+    const members = new Set<BuiltinSystem | SystemDef>();
+    for (const phase of PHASES) for (const s of this.ordered[phase]) members.add(systemOf(s));
+    for (let i = this.live.length - 1; i >= 0; i--) {
+      const s = this.live[i];
+      if (members.has(systemOf(s))) continue;
+      this.live.splice(i, 1);
+      this.destroy(s);
+    }
+    const created = new Set(this.live.map(systemOf));
+    for (const phase of PHASES) {
+      for (const s of this.ordered[phase]) {
+        if (created.has(systemOf(s))) continue;
+        this.live.push(s);
+        this.create(s);
+      }
+    }
+  }
+
+  private lifecycleContext(): SystemLifecycleContext {
+    const world = this.world;
+    return { world, time: world.time, single: <V>(d: DataComponentDef) => world._singleData(d) as V | null };
+  }
+
+  private create(s: Scheduled): void {
+    const b = s.builtin;
+    if (b) {
+      if (b.onCreate) this.guardBuiltin(b, "onCreate", () => b.onCreate!(this.world));
+    } else if (s.user?.onCreate) this.guardUser(s.user, "onCreate", (def) => def.onCreate!(this.lifecycleContext()));
+  }
+
+  private destroy(s: Scheduled): void {
+    const b = s.builtin;
+    if (b) {
+      if (b.onDestroy) this.guardBuiltin(b, "onDestroy", () => b.onDestroy!(this.world));
+    } else if (s.user?.onDestroy) this.guardUser(s.user, "onDestroy", (def) => def.onDestroy!(this.lifecycleContext()));
   }
 
   private stale(): boolean {
@@ -288,6 +370,7 @@ export class Scheduler {
     }
     this.builtCatalogVersion = catalogVersion;
     this.builtMembershipVersion = this.membershipVersion;
+    this.builds++;
   }
 
   /**
@@ -295,30 +378,37 @@ export class Scheduler {
    * (once per system and message, since a built-in that throws usually throws every frame) and the frame goes on.
    */
   private runBuiltin(system: BuiltinSystem, dt: number): void {
+    this.guardBuiltin(system, "onUpdate", () => system.onUpdate(this.world, dt));
+  }
+
+  private guardBuiltin(system: BuiltinSystem, hook: string, call: () => void): void {
     try {
-      system.run(this.world, dt);
+      call();
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       const detail = err instanceof Error && err.stack ? err.stack : message;
-      warnBuiltinThrew(`${system.name}\u0000${message}`, `Engine system "${system.name}" threw (logged once per message): ${detail}`);
+      const where = hook === "onUpdate" ? "" : ` in ${hook}`;
+      warnBuiltinThrew(`${system.name}\u0000${hook}\u0000${message}`, `Engine system "${system.name}" threw${where} (logged once per message): ${detail}`);
     }
   }
 
   private runUser(def: SystemDef, dt: number, includes?: (node: GameObject) => boolean): void {
-    const world = this.world;
-    const ctx: SystemContext = {
-      world,
-      time: world.time,
-      dt,
-      single: <V>(d: DataComponentDef) => world._singleData(d) as V | null,
-    };
+    const ctx: SystemContext = { ...this.lifecycleContext(), dt };
+    // The query runs inside the guard, as before: a system's rows are its own business.
+    this.guardUser(def, "onUpdate", (d) => {
+      const rows = d.query ? this.world._query(d.query, includes) : NO_ROWS;
+      d.onUpdate(rows, ctx);
+    });
+  }
+
+  private guardUser(def: SystemDef, hook: string, call: (def: SystemDef) => void): void {
     // ADR 0435: note the running system, for services that say who asked.
     const outer = _running.system;
     _running.system = def.name;
     try {
-      def.run(def.query ? world._query(def.query, includes) : NO_ROWS, ctx);
+      call(def);
     } catch (err) {
-      console.error(`[myco] System "${def.name}" threw:`, err);
+      console.error(`[myco] System "${def.name}" threw${hook === "onUpdate" ? "" : ` in ${hook}`}:`, err);
     } finally {
       _running.system = outer;
     }

@@ -440,6 +440,6 @@ function dispatch(world: World): void {
   }
 }
 
-defineBuiltinSystem({ name: "engine.InputEventScripts", phase: "input", after: ["engine.InputEvaluate"], run: (w) => dispatch(w) });
+defineBuiltinSystem({ name: "engine.InputEventScripts", phase: "input", after: ["engine.InputEvaluate"], onUpdate: (w) => dispatch(w) });
 // Server pawns' events come from the network in the fixed step (inputNet.ts).
-defineBuiltinSystem({ name: "engine.InputTickEventScripts", phase: "fixedUpdate", after: ["engine.InputNetApply"], before: ["engine.FixedUpdateScripts"], run: (w) => dispatch(w) });
+defineBuiltinSystem({ name: "engine.InputTickEventScripts", phase: "fixedUpdate", after: ["engine.InputNetApply"], before: ["engine.FixedUpdateScripts"], onUpdate: (w) => dispatch(w) });

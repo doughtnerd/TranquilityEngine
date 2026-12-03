@@ -846,5 +846,5 @@ defineBuiltinSystem({
   name: "engine.UIAnimation",
   phase: "lateUpdate",
   after: ["engine.UIHostSync"],
-  run: (w) => animators.get(w)?.update(),
+  onUpdate: (w) => animators.get(w)?.update(),
 });

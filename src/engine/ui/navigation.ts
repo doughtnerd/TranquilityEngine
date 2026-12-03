@@ -538,4 +538,4 @@ function step(log: UIInteractions, layout: Layout, canvas: UICanvas | null, delt
 }
 
 // After the actions are evaluated, before action event scripts (which are scripts: they see this frame's UI events).
-defineBuiltinSystem({ name: "engine.UINavigation", phase: "input", after: ["engine.InputEvaluate"], before: ["engine.InputEventScripts"], run: (w) => run(w) });
+defineBuiltinSystem({ name: "engine.UINavigation", phase: "input", after: ["engine.InputEvaluate"], before: ["engine.InputEventScripts"], onUpdate: (w) => run(w) });

@@ -91,7 +91,7 @@ describe("the network session answers net questions (ADR 0311)", () => {
       name: "test.session.tick.write",
       phase: "fixedUpdate",
       worlds: ["tick-client"],
-      run: (_rows, { world }) => {
+      onUpdate: (_rows, { world }) => {
         const tick = world.time.network!.serverTick;
         written.set(tick, tick % 5);
         Aim.write({ x: tick % 5 });
@@ -130,7 +130,7 @@ describe("the network session answers net questions (ADR 0311)", () => {
       predicted: true,
       query: [Mover],
       worlds: ["pass-client", "pass-server"],
-      run: (found, ctx) => {
+      onUpdate: (found, ctx) => {
         rows[ctx.world.name] = (rows[ctx.world.name] ?? 0) + found.count;
       },
     });

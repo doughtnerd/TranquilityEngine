@@ -139,7 +139,7 @@ export const SOURCES_SYSTEM: BuiltinSystem = {
   name: "cameraShake.Sources",
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts"],
-  run(world, dt) {
+  onUpdate(world, dt) {
     const sources = world._componentsOfType(ShakeImpulseSource);
     if (sources.length === 0) return;
     const out = world._buffer(ShakeImpulses);
@@ -193,7 +193,7 @@ export const LISTEN_SYSTEM: BuiltinSystem = {
   name: "cameraShake.Listen",
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts", "cameraShake.Sources"],
-  run(world) {
+  onUpdate(world) {
     const s = stateOf(world);
     for (const imp of world._buffer(ShakeImpulses)) {
       const live = toLive(world, s, imp);

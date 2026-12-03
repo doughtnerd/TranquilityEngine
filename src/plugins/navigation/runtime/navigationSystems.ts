@@ -164,15 +164,15 @@ export function navDebugOf(world: World): NavDebugSettings {
 const NAV_WORLDS = ["default", "local", "server"];
 /** @internal */
 export const NAV_SYSTEMS: readonly BuiltinSystem[] = [
-  { name: "engine.NavSync", phase: "fixedUpdate", after: ["engine.FixedUpdateScripts"], worlds: NAV_WORLDS, run: (w) => navigationOf(w)?.sync() },
-  { name: "engine.NavStep", phase: "fixedUpdate", after: ["engine.NavSync"], worlds: NAV_WORLDS, run: (w, dt) => navigationOf(w)?.step(dt) },
+  { name: "engine.NavSync", phase: "fixedUpdate", after: ["engine.FixedUpdateScripts"], worlds: NAV_WORLDS, onUpdate: (w) => navigationOf(w)?.sync() },
+  { name: "engine.NavStep", phase: "fixedUpdate", after: ["engine.NavSync"], worlds: NAV_WORLDS, onUpdate: (w, dt) => navigationOf(w)?.step(dt) },
   {
     name: "engine.NavWriteBack",
     phase: "fixedUpdate",
     after: ["engine.NavStep"],
     before: ["engine.PhysicsPush", "engine.Physics3DPush"],
     worlds: NAV_WORLDS,
-    run: (w) => navigationOf(w)?.writeBack(),
+    onUpdate: (w) => navigationOf(w)?.writeBack(),
   },
 ];
 

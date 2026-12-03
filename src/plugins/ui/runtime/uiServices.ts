@@ -120,7 +120,7 @@ defineBuiltinSystem({
   phase: "lateUpdate",
   after: ["engine.LateUpdateScripts"],
   before: ["engine.UIHostFlush"],
-  run: (world) => {
+  onUpdate: (world) => {
     const byKey = made.get(world);
     if (!byKey) return;
     for (const [slot, m] of byKey) {

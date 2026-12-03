@@ -475,7 +475,7 @@ defineBuiltinSystem({
   phase: "fixedUpdate",
   after: ["engine.NetReceiveTick"],
   before: ["engine.FixedUpdateScripts"],
-  run(world) {
+  onUpdate(world) {
     const session = netSession(world);
     if (session?.isServer) serverTick(session);
     else if (session?.isClient) clientTick(world, session);
@@ -485,7 +485,7 @@ defineBuiltinSystem({
   name: "engine.NetInputSend",
   phase: "lateUpdate",
   before: ["engine.ReplicationSend", "engine.NetSend"], // the first: as before input loaded replication (ADR 0311)
-  run(world) {
+  onUpdate(world) {
     const session = netSession(world);
     if (session?.isClient) clientSend(world, session);
   },

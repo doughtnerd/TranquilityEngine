@@ -90,7 +90,7 @@ describe("UI interaction events (ADR 0309)", () => {
     name.on("change", (e) => changes.push(e));
     systems.push("test.uiInteractions.write");
     let n = 0;
-    defineSystem({ name: "test.uiInteractions.write", phase: "update", before: ["engine.UIEventDispatch"], run: () => void (uiAs(name, UIInputField).value = `frame ${n++}`) });
+    defineSystem({ name: "test.uiInteractions.write", phase: "update", before: ["engine.UIEventDispatch"], onUpdate: () => void (uiAs(name, UIInputField).value = `frame ${n++}`) });
     for (let i = 0; i < 3; i++) engine.step(DT);
     expect(n).toBe(3);
     expect(changes).toHaveLength(0);
