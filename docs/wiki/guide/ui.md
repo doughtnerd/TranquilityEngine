@@ -48,7 +48,7 @@ To show a component, put a node with a `UIView` in the scene and set its `compon
 | `matchHeight` | Screen mode. 1 (the default) scales the UI with the canvas height, 0 with its width, in between a blend, like Unity's Canvas Scaler. At 1, a 1280×720 design on a 2560×1440 canvas draws twice as big, and on a wider canvas gets more room at the sides. |
 | `sortOrder` | Screen canvases draw in ascending order: higher is on top, and gets the pointer first. |
 | `pixelSize` | World mode: world units per UI pixel (default 0.01, so a 1280×720 canvas is 12.8×7.2 units). |
-| `modal`, `autoFocus`, `firstSelected`, `player` | Keyboard and gamepad navigation: see [below](#keyboard-and-gamepad-navigation). |
+| `modal`, `autoFocus`, `firstSelected` | Keyboard and gamepad navigation: see [below](#keyboard-and-gamepad-navigation). A view's player is the nearest `ControlledBy { player }` up its hierarchy (none: any local player). |
 
 A screen canvas covers the game canvas. Its children lay out in a row by default (flexbox's default); for a full-screen layout, give the component one root element with `width: 100%; height: 100%`.
 
@@ -499,7 +499,7 @@ Pressing a button focuses it, so Space and Enter then press it until focus moves
 | `autoFocus` | When the canvas becomes active, focus `firstSelected`, else its first focusable element: a pause menu gets focus without script. |
 | `firstSelected` | The element `autoFocus`, `modal` and `navigate` with nothing focused start on. On a `UIView`, the id of an element its component renders (`options` or `#options`), which follows the element that has the id as the view renders; empty: the first focusable element. |
 | `modal` | While it has a focusable element, focus can't leave it: focus elsewhere moves in, and presses outside don't take it (they still press what they hit). |
-| `player` | The local player whose UI actions drive it (-1, the default: any local player), for split-screen menus. The `ui` context is on only for that player. |
+| `player` | The local player whose UI actions drive it (-1, the default: any local player), for split-screen menus. The `ui` context is on only for that player. A `UIView`'s canvas takes the nearest `ControlledBy { player }` up the view's hierarchy ([ADR 0681](../../decisions/0681-ui-views-show-data-components-and-ui-services-are-removed.md)): put one on the view's prefab, or spawn the view under the player's rig. |
 
 With nothing focused, navigation acts on the highest `sortOrder` screen canvas that has a focusable element (but the `ui` context is off then, so only your own bindings of `engine.UIActions` reach it).
 
@@ -507,7 +507,7 @@ With nothing focused, navigation acts on the highest `sortOrder` screen canvas t
 
 **Showing focus.** `focusColor` is a button's fill (under hover and pressed) and an input field's border, drawn while it has focus and the last UI input was navigation. Moving or pressing the pointer hides it, so mouse users don't see a stray highlight.
 
-**In a component.** The same rules, as attributes: `focusable="false"`, `focus-color`, `navigation="explicit"`, `nav-up`, `nav-down`, `nav-left` and `nav-right` (element ids in the same view, which follow the element that has the id as the view renders). The canvas's `autoFocus`, `modal`, `firstSelected` and `player` are the `UIView`'s fields (`firstSelected` an element id: `firstSelected: "resume"`).
+**In a component.** The same rules, as attributes: `focusable="false"`, `focus-color`, `navigation="explicit"`, `nav-up`, `nav-down`, `nav-left` and `nav-right` (element ids in the same view, which follow the element that has the id as the view renders). The canvas's `autoFocus`, `modal` and `firstSelected` are the `UIView`'s fields (`firstSelected` an element id: `firstSelected: "resume"`), and its `player` the nearest `ControlledBy` up the view's hierarchy.
 
 ```svelte
 <div flex-direction="column" gap="12">
@@ -522,7 +522,7 @@ With nothing focused, navigation acts on the highest `sortOrder` screen canvas t
 ## Svelte components and `UIView`
 
 Make a component with the Assets panel's **Create > UI > New Svelte Component** (it goes in `ui/`), add a `UIView` to a node and set its `component` to the `.svelte` asset.
- The view makes the canvas itself (its fields are the canvas settings: `mode`, `referenceResolution`, `matchHeight`, `sortOrder`, `pixelSize`, `modal`, `autoFocus`, `player`), so a component never writes a canvas tag:
+ The view makes the canvas itself (its fields are the canvas settings: `mode`, `referenceResolution`, `matchHeight`, `sortOrder`, `pixelSize`, `modal`, `autoFocus`), so a component never writes a canvas tag:
 
 ```svelte
 <script lang="ts">
@@ -553,6 +553,16 @@ Make a component with the Assets panel's **Create > UI > New Svelte Component** 
 - **Localised text:** `import { t } from "myco"` and write `{t("menu.start")}` or `{t("hud.coins", { count })}`: the message in the current language, as `Locale.t`, which follows `Locale.setLanguage` (and string table edits) in the same frame. A message with inline tags (`You have <b>{count}</b> coins`) draws as runs through `{@html tHtml("hud.coins", { count })}` ([below](#inline-text-runs-links-html-and-editable-text)). In the editor, select an element with literal text and use the Inspector's **Localisation** section: **Localise…** picks a key, **Extract to string table…** adds the text to a table under a new key; either writes `{t("key")}` (or `placeholder={t("key")}`) into the source and imports `t` (Ctrl+Z undoes it), and **Unlink** writes the text back. The Localisation panel's Report lists literal text that isn't localised yet (Dismiss leaves one out; `translate="no"` on an element leaves out its text) and **Check text fit** lays each language out in the boxes the open scene's views render.
 - **Styles** are Svelte's: a component's `<style>` is scoped to it (`<svelte:options css="injected" />` works too); `:global(...)` rules apply to every `UIView` in the World (one theme for the HUD and the pause menu). Selectors match the tag as written (`button`, `div`), in any case, and `:is()`/`:where()` work (`:where()` adds no specificity), as do the [wave 5 selectors, `calc()` and `@media`, and `:has()` and relative lengths](#selectors-calc-relative-lengths-and-media).
 - **Scripts** pass data through `view.props`, which is reactive (`view.props.coins = 10` shows that frame), wait for `await view.ready`, and find elements with `view.query("#play")`/`view.queryAll(".row")`. Disabling or removing the view unmounts the component; enabling it mounts it again with fresh state and the same props.
+- **Data components as props** ([ADR 0681](../../decisions/0681-ui-views-show-data-components-and-ui-services-are-removed.md)): game state lives in data components, and a view shows the ones it lists. `dataProps` names components of the view's own node by prop name; `bind` names queries, each a list of component ids. Author them on the prefab, with the components themselves:
+
+  ```jsonc
+  { "type": "engine.UIView", "data": { "component": "asset:ui/Hud.svelte",
+      "dataProps": { "player": "game.HudPlayer" },
+      "bind": { "ships": ["game.ScoreCard", "game.Awareness"] } } },
+  { "type": "game.HudPlayer", "data": { "hp": 100, "maxHp": 100 } }
+  ```
+
+  Each prop is a store: `$player.hp` (the component's fields as plain values, strings as strings, nested objects and lists as objects and arrays; null while the node doesn't have it), and `$ships`, an array of rows, one per active node with every listed component: `{ entity, id, scoreCard: {…}, awareness: {…} }` (key a `{#each $ships as row (row.entity)}` by `entity`; `id` is the node's id). `engine.UIViewBind` sets a store, before the UI lays out, only when a row's change version moved (any write to it: change only what changed, so an unchanged fact wakes nothing) or a row joined or left; it refreshes the same objects and array in place, so a steady view allocates nothing. Iterate `$rows` itself in a keyed `{#each}` to see rows change in place (a `$derived` that maps them to new objects works too). Game systems write the data (`group: PresentationSystemGroup, before: [UISystemGroup]`) and never know views exist. Only listed components become props, never the node's others. It runs in the editor too: a view there shows its prefab's authored values, and binds the rows of the scene being edited. `UIView.player` is gone: a view's player (whose actions its `commands` press) is the nearest `ControlledBy` up its hierarchy.
 - **The component's exports:** `view.exports` holds what the root component exports (`export function reset() {…}` in its `<script>` is `view.exports.reset()`), null until it's mounted and a new object each time it mounts again.
 - **Errors in boundaries:** set `view.transformError = (error) => …` to turn an error a `<svelte:boundary>` catches into what its `failed` snippet and `onerror` get (a message safe to show, an error id), as Svelte's `mount` option of that name; it's read when the error is caught.
 - **`inert`** (HTML's attribute) takes an element and everything inside it out of the pointer (presses pass to what's behind), focus and navigation, while it's still drawn. Svelte's outros set it on outroing elements.

@@ -1,7 +1,7 @@
 // King of Pirates' controls (ADR 0336, 0337): the captain's actions, bound to the keyboard and mouse
 // and to a gamepad as their defaults (the default context). The client reads them each tick and
 // turns them into the `Helm` it sends (client.ts); the HUD names them in its help line with the
-// player's own bindings (`controlsHelp`), following the device they last used.
+// player's own bindings (`controlLabels`), following the device they last used.
 import { button, defineActions, vec2, type DeviceFamily, type PlayerInput } from "myco";
 
 export const CaptainActions = defineActions("pirates.Captain", {
@@ -57,20 +57,25 @@ function label(input: PlayerInput, action: string, fallback: string): string {
   return input.prompt(action, isGamepad(family) ? family : "keyboard")?.label ?? fallback;
 }
 
-/** The two battery labels, with the player's bindings for the device they last used: "[A] Port", "Starboard [D]". */
-export function batteryLabels(input: PlayerInput): { port: string; starboard: string } {
-  return { port: `[${label(input, "port", "A")}] Port`, starboard: `Starboard [${label(input, "starboard", "D")}]` };
+/** The names of the controls the HUD shows: the player's own bindings for the device they last used. */
+export interface ControlLabels {
+  /** "Mouse" unless they last used a gamepad (whose stick steers). */
+  readonly steer: string;
+  readonly port: string;
+  readonly starboard: string;
+  readonly fire: string;
+  readonly drop: string;
+  readonly leave: string;
 }
 
-/** The HUD's help line, naming the player's own bindings for the device they last used. */
-export function controlsHelp(input: PlayerInput): string {
-  const pad = isGamepad(input.lastFamily);
-  const steer = pad ? `${label(input, "steer", "Left stick")}: steer` : "Mouse: steer";
-  return [
-    steer,
-    `${label(input, "port", "A")} / ${label(input, "starboard", "D")}: battery`,
-    `${label(input, "fire", "Space")}: fire`,
-    `${label(input, "drop", "F")}: fog cloud (ghost ship)`,
-    `${label(input, "leave", "Esc")}: leave the match`,
-  ].join("   |   ");
+/** The player's bindings for the device they last used, as the HUD names them (its battery boxes and help line, hudFormat.ts). */
+export function controlLabels(input: PlayerInput): ControlLabels {
+  return {
+    steer: isGamepad(input.lastFamily) ? label(input, "steer", "Left stick") : "Mouse",
+    port: label(input, "port", "A"),
+    starboard: label(input, "starboard", "D"),
+    fire: label(input, "fire", "Space"),
+    drop: label(input, "drop", "F"),
+    leave: label(input, "leave", "Esc"),
+  };
 }

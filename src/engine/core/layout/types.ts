@@ -177,6 +177,22 @@ export type DataInit<S extends Schema> = { readonly [K in keyof S]?: FieldInit<S
 /** The object you get from `node.getData(Def)` or a system row: live accessors over storage. */
 export type DataView<S extends Schema> = { -readonly [K in keyof S]: FieldValue<S[K]> };
 
+/** A field's value as plain data: what a UI view's props and bound rows hold (ADR 0681), refreshed from the row in place. */
+export type PlainFieldValue<T> = T extends ScalarType<"bool">
+  ? boolean
+  : T extends ScalarType
+    ? number
+    : T extends FixedStringType
+      ? string
+      : T extends ListType<infer E>
+        ? readonly PlainFieldValue<E>[]
+        : T extends Schema
+          ? DataValues<T>
+          : never;
+
+/** A data component's fields as plain data (ADR 0681): `$hudPlayer.hp` in a UI view bound to `HudPlayer`. */
+export type DataValues<S extends Schema> = { readonly [K in keyof S]: PlainFieldValue<S[K]> };
+
 /**
  * A list field's view: array-like, reused (never made again per row). Iterating it reuses one iterator object.
  */

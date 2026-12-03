@@ -2,48 +2,24 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets, Engine, GameObject, Input, InputPlayers, button, defineActions } from "../../../engine/index";
 import { UIButton, UICanvas, UIText } from "../../../engine/ui/components";
 import { UIPointer } from "../../../engine/tests/uiPointer";
-import { writable } from "svelte/store";
 import { UIView } from "./UIView";
-import { defineUIService } from "./uiServices";
 import { UIScreens } from "./uiScreens";
-import * as ServiceViewModule from "./testComponents/ServiceView.svelte";
+import * as CommandViewModule from "./testComponents/CommandView.svelte";
 import * as ScreenViewModule from "./testComponents/ScreenView.svelte";
 
-// ADR 0668: UI services feed views their model; `commands.perform` presses input actions; routed views are a stack.
+// ADR 0668: `commands.perform` presses input actions; routed views are a stack. (Its UI services went in ADR 0681.)
 
-defineActions("test.uiServicesScreens.Game", { honk: button("<Keyboard>/h") });
+defineActions("test.uiViewScreens.Game", { honk: button("<Keyboard>/h") });
 
 const DT = 1 / 60;
 let engine: Engine;
 let pointer: UIPointer | null = null;
-const label = writable("from the service");
-const made: number[] = [];
-const disposed: number[] = [];
-let updates = 0;
-
-defineUIService("ui/service.svelte", {
-  create({ world }) {
-    made.push(made.length);
-    return {
-      model: { label },
-      update: () => {
-        updates++;
-        expect(world).toBeTruthy();
-      },
-      dispose: () => disposed.push(disposed.length),
-    };
-  },
-});
 
 beforeEach(async () => {
   Input.reset();
   Assets.clearSources();
-  Assets.addSource(Assets.fromObject({ "ui/service.svelte": ServiceViewModule, "ui/plain.svelte": ServiceViewModule, "ui/screen.svelte": ScreenViewModule }));
+  Assets.addSource(Assets.fromObject({ "ui/plain.svelte": CommandViewModule, "ui/screen.svelte": ScreenViewModule }));
   engine = await Engine.create({ headless: true });
-  made.length = 0;
-  disposed.length = 0;
-  updates = 0;
-  label.set("from the service");
 });
 
 afterEach(() => {
@@ -62,29 +38,7 @@ const step = (n = 1) => {
   for (let i = 0; i < n; i++) engine.step(DT);
 };
 
-describe("UI services (ADR 0668)", () => {
-  it("mounts a view with its file's service model, made once per World, updated every frame", async () => {
-    const a = GameObject.create("A").addBehavior(UIView, { component: "asset:ui/service.svelte" });
-    const b = GameObject.create("B").addBehavior(UIView, { component: "asset:ui/service.svelte" });
-    await a.ready;
-    await b.ready;
-    expect(text(a, "#label")).toBe("from the service");
-    expect(text(b, "#label")).toBe("from the service");
-    expect(made).toEqual([0]);
-    step(3);
-    expect(updates).toBe(3);
-    label.set("changed");
-    step();
-    expect(text(a, "#label")).toBe("changed");
-  });
-
-  it("gives a view without a service no model, and refuses a second service for a file", async () => {
-    const v = GameObject.create("Plain").addBehavior(UIView, { component: "asset:ui/plain.svelte" });
-    await v.ready;
-    expect(text(v, "#label")).toBe("none");
-    expect(() => defineUIService("UI/service.svelte", { create: () => ({}) })).toThrow(/already has a service/);
-  });
-
+describe("commands (ADR 0668)", () => {
   it("presses an input action for the view's player from commands.perform, leaving its device family", async () => {
     const v = GameObject.create("A").addBehavior(UIView, { component: "asset:ui/plain.svelte" });
     await v.ready;

@@ -168,9 +168,9 @@ export const props: import("svelte").ComponentProps<typeof Badge> = { title: 2 }
       "samples/pirates/ui/Hud.svelte",
       "samples/pirates/ui/LeaveDialog.svelte",
       "samples/pirates/ui/Menu.svelte",
-      "samples/pirates/scripts/hudModel.ts", // Hud.svelte's model types
+      "samples/pirates/scripts/hudData.ts", // Hud.svelte's data types
+      "samples/pirates/scripts/teams.ts", // its ranking and team bits
       "samples/pirates/scripts/hudFormat.ts", // and how it formats them
-      "samples/pirates/scripts/data.ts", // the hull and reload of its empty model
       "samples/sound-lab/ui/Events.svelte",
       "samples/sound-lab/ui/Main.svelte",
       "samples/sound-lab/ui/Mixer.svelte",

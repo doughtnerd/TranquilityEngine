@@ -11,13 +11,76 @@
         },
         {
           "type": "engine.UIView",
+          "worlds": ["client"],
           "data": {
-            "component": "asset:ui/Hud.svelte"
+            "component": "asset:ui/Hud.svelte",
+            "dataProps": {
+              "player": "pirates.HudPlayer",
+              "match": "pirates.HudMatch",
+              "timers": "pirates.HudTimers",
+              "scores": "pirates.HudScores",
+              "screen": "pirates.HudScreen",
+              "controls": "pirates.HudControls"
+            },
+            "bind": {
+              "captains": ["pirates.ScoreCard"],
+              "chart": ["pirates.ChartSpot"],
+              "fleet": ["pirates.ChartSpot", "pirates.Awareness", "pirates.ScoreCard"]
+            }
           }
         },
         {
           "type": "pirates.Hud",
           "data": {}
+        },
+        {
+          "type": "pirates.HudPlayer",
+          "worlds": ["client"],
+          "data": {
+            "team": -1,
+            "hp": 100,
+            "maxHp": 100,
+            "battery": "starboard",
+            "reloadTime": 2.4
+          }
+        },
+        {
+          "type": "pirates.HudMatch",
+          "worlds": ["client"],
+          "data": {
+            "phase": "waiting",
+            "winner": -1
+          }
+        },
+        {
+          "type": "pirates.HudTimers",
+          "worlds": ["client"],
+          "data": {}
+        },
+        {
+          "type": "pirates.HudScores",
+          "worlds": ["client"],
+          "data": {
+            "holder": -1,
+            "flag": "hidden"
+          }
+        },
+        {
+          "type": "pirates.HudScreen",
+          "worlds": ["client"],
+          "data": {}
+        },
+        {
+          "type": "pirates.HudControls",
+          "worlds": ["client"],
+          "data": {
+            "steer": "Mouse",
+            "port": "A",
+            "starboard": "D",
+            "fire": "Space",
+            "drop": "F",
+            "leave": "Esc"
+          }
         }
       ]
     },
@@ -32,11 +95,22 @@
         },
         {
           "type": "engine.UIView",
+          "worlds": ["client"],
           "data": {
             "component": "asset:ui/LeaveDialog.svelte",
             "route": "leave",
             "sortOrder": 10,
-            "firstSelected": "leave-stay"
+            "firstSelected": "leave-stay",
+            "dataProps": {
+              "choice": "pirates.LeaveChoice"
+            }
+          }
+        },
+        {
+          "type": "pirates.LeaveChoice",
+          "worlds": ["client"],
+          "data": {
+            "canLeave": true
           }
         }
       ]

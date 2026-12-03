@@ -14,6 +14,13 @@
           "data": {
             "radius": 2.6
           }
+        },
+        {
+          "type": "pirates.ChartSpot",
+          "worlds": ["client"],
+          "data": {
+            "kind": "land"
+          }
         }
       ]
     },

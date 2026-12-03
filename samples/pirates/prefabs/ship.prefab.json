@@ -29,6 +29,23 @@
           }
         },
         {
+          "type": "pirates.ScoreCard",
+          "worlds": ["client"],
+          "data": {}
+        },
+        {
+          "type": "pirates.Awareness",
+          "worlds": ["client"],
+          "data": {}
+        },
+        {
+          "type": "pirates.ChartSpot",
+          "worlds": ["client"],
+          "data": {
+            "kind": "ship"
+          }
+        },
+        {
           "type": "pirates.Surf",
           "data": {}
         },

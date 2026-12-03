@@ -1,10 +1,13 @@
-import { Audio, GameBehavior, GameObject, Transform, UIScreens, behavior, defineSystem, PresentationSystemGroup } from "myco";
-import { Obstacle, SHIP_HP, myShip, type ObstacleView, type ShipInfo } from "../data";
+import { Audio, GameBehavior, UIScreens, behavior } from "myco";
+import { SHIP_HP, myShip } from "../data";
 import { HARBOUR_SNAPSHOT, STORM_PARAMETER, UI_CLICK } from "../sounds";
+// The HUD's data components (ADR 0681) are authored on prefabs and scenes (ChartSpot on rocks, clouds, flags), so
+// whatever loads the HUD registers them too.
+import "../hudData";
 
-/** A ship's name on the scoreboard. */
-export function captain(s: ShipInfo, names?: ReadonlyMap<number, string>): string {
-  return names?.get(s.data.team) ?? (s.rep.isOwnedLocally ? "You" : s.data.bot ? `Bot ${s.data.team + 1}` : `Captain ${s.data.team + 1}`);
+/** A ship's name on the scoreboard: the lobby's name for its team, else "You" for this client's own, else its seat. */
+export function captainName(ship: { readonly team: number; readonly bot: number }, mine: boolean, names?: ReadonlyMap<number, string>): string {
+  return names?.get(ship.team) ?? (mine ? "You" : ship.bot ? `Bot ${ship.team + 1}` : `Captain ${ship.team + 1}`);
 }
 
 /** Names by team, from the lobby when there is one (lobby.ts sets it). */
@@ -14,8 +17,8 @@ export function setCaptainNames(names: (() => ReadonlyMap<number, string>) | nul
 }
 
 /**
- * The heads-up display's game side (ADR 0668). What it shows comes from its UI service (hudService.ts) into ui/Hud.svelte;
- * this script owns what the game does around it: the "Leave the match?" dialog (a screen, `leave`, pushed and popped on the
+ * The heads-up display's game side (ADR 0668, 0681). What it shows is data on its node and the nodes its view binds
+ * (hudData.ts), written by hudSystems.ts and shown by ui/Hud.svelte; this script owns what the game does around it: the "Leave the match?" dialog (a screen, `leave`, pushed and popped on the
  * `leave` action, and closed by the UI's cancel), leaving the match from it (the `confirmLeave` action its Leave button
  * performs), a gamepad's rumble on hits, and the mix (the `Harbour` snapshot under the dialog; no storm once it's gone).
  */
@@ -29,9 +32,6 @@ export class Hud extends GameBehavior {
 
   /** Replaces "Next match in…" under the results (a lobby's match says where players go next). */
   resultsNote: string | null = null;
-
-  /** The arena's islands and rocks, as circles (`pirates.Chart` gathers them). */
-  land: readonly { x: number; z: number; r: number }[] = [];
 
   /** Whether the dialog was open last frame (the mix changes when it opens or closes; Escape closing it isn't a reopen). */
   private wasLeaving = false;
@@ -86,21 +86,3 @@ export class Hud extends GameBehavior {
     this.lastHp = ship ? hp : SHIP_HP;
   }
 }
-
-/** Gathers the arena's islands and rocks for the minimap (they don't move, but arenas change). */
-defineSystem({
-  name: "pirates.Chart",
-  group: PresentationSystemGroup,
-  worlds: ["client"],
-  query: [Transform, Obstacle],
-  onUpdate(rows) {
-    const hud = GameObject.findObjectOfType(Hud);
-    if (!hud) return;
-    const out: { x: number; z: number; r: number }[] = [];
-    for (const row of rows) {
-      const w = row.transform.worldPosition;
-      out.push({ x: w.x, z: w.z, r: (row.obstacle as ObstacleView).radius * row.transform.worldScale.x });
-    }
-    hud.land = out;
-  },
-});

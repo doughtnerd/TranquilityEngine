@@ -41,7 +41,7 @@ import { Hud } from "../../../samples/pirates/scripts/behaviors/Hud";
 import { Menu } from "../../../samples/pirates/scripts/behaviors/Menu";
 import "../../../samples/pirates/scripts/behaviors/MenuBackdrop";
 import "../../../samples/pirates/scripts/lobby";
-import "../../../samples/pirates/scripts/hudService";
+import "../../../samples/pirates/scripts/hudSystems";
 
 const SAMPLE = fileURLToPath(new URL("../../../samples/pirates", import.meta.url));
 const STEP = 1 / 60;

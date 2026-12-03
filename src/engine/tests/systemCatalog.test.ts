@@ -134,7 +134,7 @@ describe("the system catalog (T2)", () => {
     // The Lines plugin samples trails, the Decals plugin ages spawned decals and the Camera Shake plugin sends and
     // sums impulses after late scripts (ADR 0395, 0396, 0436). Buoyancy bodies and the Water plugin push the frame's
     // water footprints after late scripts too, and do nothing in a World that draws no water (ADR 0663).
-    expect(engine.world.scheduler.order("lateUpdate")).toEqual(["animation.Timeline", "animation.Gather", "animation.Evaluate", "animation.Apply", "engine.LateUpdateScripts", "engine.NetInputSend", "engine.ReplicationSend", "engine.NetSend", "engine.UIServices", "engine.UIHostFlush", "engine.UIHostSync", "engine.UIMedia", "engine.UIAnimation", "engine.BuoyancyWater", "water.Disturbers", "water.Events", "lines.Trails", "decals.Pool", "cameraShake.Sources", "cameraShake.Listen", "engine.AudioZones", "engine.Audio"]);
+    expect(engine.world.scheduler.order("lateUpdate")).toEqual(["animation.Timeline", "animation.Gather", "animation.Evaluate", "animation.Apply", "engine.LateUpdateScripts", "engine.NetInputSend", "engine.ReplicationSend", "engine.NetSend", "engine.UIViewBind", "engine.UIHostFlush", "engine.UIHostSync", "engine.UIMedia", "engine.UIAnimation", "engine.BuoyancyWater", "water.Disturbers", "water.Events", "lines.Trails", "decals.Pool", "cameraShake.Sources", "cameraShake.Listen", "engine.AudioZones", "engine.Audio"]);
     engine.dispose();
   });
 });

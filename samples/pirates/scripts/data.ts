@@ -2,6 +2,7 @@
 // every World uses. Client and server load the same scripts, so both define the same replicated
 // components, inputs and RPCs, as the handshake requires.
 import { GameObject, Mathf, Quaternion, Replicated, defineComponent, defineInput, defineRpc, f32, i32, replicate, u8, type DataView } from "myco";
+import { compareStanding } from "./teams";
 
 export const SHIP_PREFAB = "prefabs/ship.prefab.json";
 export const BALL_PREFAB = "prefabs/cannonball.prefab.json";
@@ -359,5 +360,5 @@ export function lightningClock(left: number | undefined, storming: boolean, dt: 
 
 /** Ships ranked: score, then enemy ships sunk (the tiebreaker), then fewest times sunk. */
 export function ranking<T extends { data: ShipView }>(all: readonly T[]): T[] {
-  return [...all].sort((a, b) => b.data.score - a.data.score || b.data.kills - a.data.kills || a.data.sinks - b.data.sinks || a.data.team - b.data.team);
+  return [...all].sort((a, b) => compareStanding(a.data, b.data));
 }

@@ -119,6 +119,40 @@ components, and order against `UISystemGroup` from core's group contract (0679).
 ship rows with an `Awareness` component written by a system from `awareness.ts`'s rules; the leave dialog's
 `canLeave` becomes a `u8` field on a component of the dialog's node.
 
+## As built (2026-12-03)
+
+Differences from the decision above, and what it left open:
+
+- **The field is `dataProps`, not `props`.** `UIView.props` already is the mounted component's props (`view.props.coins =
+  10`), which every sample's script uses (the navigation sample's is frozen). The type stays `engine.UIView`, as before.
+- **Bound rows are `{ entity, id, <key>: {…} }`.** Nodes made at runtime have no node id (`id` is empty), so a keyed
+  `{#each}` keys by `entity` (the node's index, unique among the rows); each component's values sit under its `key`
+  (`scoreCard`), as in system rows. Rows keep join order. Only active nodes match; a view in a scene being edited binds
+  that scene's nodes and a playing view the others.
+- **Stores.** The UI plugin still imports no Svelte (0425): `BindStore` is the store contract (`subscribe`, `set`),
+  notifying on every `set`. A listed component the node doesn't have gives `null`. In runes mode a keyed `{#each}`
+  over a `$derived` array doesn't redraw rows whose objects stayed the same, so a component iterates `$rows` itself or
+  derives new objects (Pirates sorts its score cards into a new array).
+- **When it binds.** `dataProps` and `bind` are read when the view mounts; replacing either object mounts it again
+  (mutating one in place isn't seen). The names `commands` and `route` stay the view's own (warned, not bound).
+- **The player.** `UIView.player` is a getter now (the nearest `ControlledBy`), so scripts and the canvas read it as
+  before. `UIControlMapper` owns its view's node, so it puts `ControlledBy { player }` there (none under a game canvas,
+  whose hierarchy then decides).
+- **`DataValues<S>`** (`myco`): a component's fields as plain values, the type of a prop's store value.
+- **Writers write only changes.** Any write bumps a row's version, so Pirates' systems compare before writing (`put`:
+  an `f32` holds `Math.fround` of what's written).
+- **Pirates.** Text fields are strings where the HUD showed words (`phase`, `battery`, `flag`, `edge`, `fog`), so
+  `hudFormat.ts` stays pure. Beyond the six HUD components: `LeaveChoice { canLeave: bool }` on the dialog's node;
+  `ScoreCard` on ships (the leaderboard's row: name, colour, whole score; `pirates.Captain` is the action set's id);
+  `Awareness { seenBy, chartedBy }` on ships, with bit 31 for a viewer without a ship (`teams.ts`); and `ChartSpot`
+  (kind, place on the chart, size, colour, shown) on everything the minimap shows (ships, the obstacle, cloud and power-up
+  prefabs, the arenas' flag nodes), replacing `Hud.land` and the `pirates.Chart` system. The view binds `captains`
+  (`ScoreCard`), `chart` (`ChartSpot`) and `fleet` (`ChartSpot`, `Awareness`, `ScoreCard`), and keeps the ships whose
+  `chartedBy` has its team's bit itself (`hudFormat.ts dotsOf`): the bind system knows nothing of viewers.
+  `HudControls` holds the controls' names; the view words the battery boxes and help line. The HUD's views and data are
+  for `client` Worlds (`worlds` on their prefab entries), as the services were. Its node has no `ControlledBy`: player 0
+  drives it, as before.
+
 ## Alternatives considered
 
 - **Keep `defineUIService` (0668).** Works today, but keeps view state outside ECS, a second lifetime keyed by file

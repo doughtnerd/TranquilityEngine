@@ -1,26 +1,41 @@
 <script lang="ts">
-  // The heads-up display (ADR 0423, 0668), on the HUD node of prefabs/hud.prefab.json. Its UI service
-  // (scripts/hudService.ts) gives it the game's facts in stores (`model`, scripts/hudModel.ts: this ship, the match, its
-  // clocks, the scores, the chart's marks, the edge markers, the banners, the controls), each set when it changed;
-  // everything shown here is derived from them (scripts/hudFormat.ts formats), so a text whose facts didn't change isn't
-  // touched. Banners are shown and hidden with the "hidden" class (display: none). Dynamic texts go in the `text`
-  // attribute, which keeps their runs of spaces and line breaks (text content collapses them, as in HTML).
-  import { createHudModel, emptyHudFacts, type HudModel, type MarkerView as Marker } from "../scripts/hudModel";
-  import { batteryOf, boardOf, clockText, dotsOf, edgeOf, fogText, hullOf, LAYERS, legendOf, middleBackground, nextText, powersText, resultLines, statusText, type BatteryView as Battery } from "../scripts/hudFormat";
+  // The heads-up display (ADR 0423, 0681), on the HUD node of prefabs/hud.prefab.json. Its UIView gives it the HUD's data
+  // components (scripts/hudData.ts: this ship, the match, its clocks, the flag, the banners and markers, the controls) and
+  // the rows it binds (every ship's score card, everything on the chart, and the ships with who can tell they're there),
+  // each a store set when it changed; everything shown here is derived from them (scripts/hudFormat.ts formats), so a
+  // text whose facts didn't change isn't touched. In edit mode they hold the prefab's authored values. Banners are shown
+  // and hidden with the "hidden" class (display: none). Dynamic texts go in the `text` attribute, which keeps their runs
+  // of spaces and line breaks (text content collapses them, as in HTML).
+  import type { Readable } from "svelte/store";
+  import type { ChartRow, FleetRow, HudControlsValues, HudMatchValues, HudPlayerValues, HudScoresValues, HudScreenValues, HudTimersValues, MarkerValues, ScoreCardRow } from "../scripts/hudData";
+  import { batteryOf, boardOf, clockText, dotsOf, edgeOf, fogText, helpText, hullOf, LAYERS, legendOf, middleBackground, nextText, powersText, resultLines, standings, statusText, type BatteryView as Battery } from "../scripts/hudFormat";
 
-  // ADR 0667: stores at the boundary (the service writes them), runes inside: each value below is derived from the stores
-  // it reads and recomputed only when one of them changed. The service exists before the view mounts (ADR 0668); edit
-  // mode runs no services, so there the view mounts without a model and shows the empty HUD.
-  let { model = createHudModel(emptyHudFacts()) }: { model?: HudModel } = $props();
+  type Marker = Omit<MarkerValues, "shown">;
+  interface Props {
+    player: Readable<HudPlayerValues>;
+    match: Readable<HudMatchValues>;
+    timers: Readable<HudTimersValues>;
+    scores: Readable<HudScoresValues>;
+    screen: Readable<HudScreenValues>;
+    controls: Readable<HudControlsValues>;
+    captains: Readable<readonly ScoreCardRow[]>;
+    chart: Readable<readonly ChartRow[]>;
+    fleet: Readable<readonly FleetRow[]>;
+  }
+
+  // ADR 0667, 0681: stores at the boundary (the engine sets them when the data's change version moves), runes inside: each
+  // value below is derived from the stores it reads and recomputed only when one of them changed.
+  let props: Props = $props();
   // svelte-ignore state_referenced_locally
-  const { player, match, timers, scores, chart, markers, screen, controls } = model;
+  const { player, match, timers, scores, screen, controls, captains, chart, fleet } = props;
 
   // Strings and numbers where a binding reads them: a derived value that comes out the same wakes nothing.
+  const order = $derived(standings($captains));
   const clock = $derived(clockText($match, $timers));
-  const status = $derived(statusText($player, $match, $scores));
-  const lines = $derived(resultLines($match, $scores));
+  const status = $derived(statusText($player, $match, order));
+  const lines = $derived(resultLines($match, order));
   const next = $derived(nextText($match, $timers));
-  const background = $derived(middleBackground($match, $scores));
+  const background = $derived(middleBackground($match, order));
   const powers = $derived(powersText($player, $match, $timers));
   const hull = $derived(hullOf($player));
   const hullLabel = $derived(hull.label);
@@ -29,11 +44,18 @@
   const hullSwatch = $derived(hull.swatch);
   const port = $derived(batteryOf($player, $controls, "port"));
   const starboard = $derived(batteryOf($player, $controls, "starboard"));
-  const board = $derived(boardOf($scores));
+  const help = $derived(helpText($controls));
+  const board = $derived(boardOf(order, $scores));
   const legend = $derived(legendOf($scores));
-  const dotLayers = $derived(dotsOf($chart.marks));
+  const dotLayers = $derived(dotsOf($chart, $fleet, $player.team, $scores.holder));
   const edge = $derived(edgeOf($screen));
   const fog = $derived(fogText($screen));
+  const flagMarker = $derived(markerOf($screen.flagMarker));
+  const homeMarker = $derived(markerOf($screen.homeMarker));
+
+  function markerOf(m: MarkerValues): Marker | null {
+    return m.shown ? { left: m.left, top: m.top, label: m.label } : null;
+  }
 
   // The minimap's dots are drawn into a <canvas> (ADR 0667): the parts of its 2D context used here. Drawing touches no
   // styles or layout, and the canvas redraws its own layer alone (ADR 0666).
@@ -129,7 +151,7 @@
         {@render battery("starboard", starboard)}
       </div>
       <!-- The text attribute keeps runs of spaces and line breaks, which text content collapses, as in HTML. -->
-      <span id="help" text={$controls.help}></span>
+      <span id="help" text={help}></span>
     </div>
   </div>
 
@@ -160,8 +182,8 @@
     </div>
 
     <!-- Markers at the screen's edge: the flag (or its holder) off screen, and the way back from outside the arena. -->
-    {@render marker("flag-marker", $markers.flag, "flag")}
-    {@render marker("home-marker", $markers.home, "home")}
+    {@render marker("flag-marker", flagMarker, "flag")}
+    {@render marker("home-marker", homeMarker, "home")}
 
     <div id="edge" class:hidden={!edge}>
       <div id="edge-box" class="box" style:background-color={edge?.background ?? null} style:opacity={edge?.opacity ?? null}>

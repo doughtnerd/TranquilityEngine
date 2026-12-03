@@ -7,6 +7,7 @@ import { UIAudio, UIButton, UICanvas, UICanvasElement, UIForm, UIImage, UIInputF
 import { setUIHostStyles, type UIHostElement } from "../ui/host/UIHost";
 import { parseStylesheet } from "../ui/document/stylesheet";
 import { UIView } from "../../plugins/ui/runtime/UIView";
+import { ControlledBy } from "../input/players";
 import * as TreeModule from "../../plugins/ui/runtime/testComponents/Tree.svelte";
 
 // Test helpers that make game UI the one way a game can (ADR 0421, 0423): a `UIView` mounting a Svelte component, through
@@ -94,7 +95,6 @@ const VIEW_FIELDS: Readonly<Record<string, (value: string) => [string, unknown]>
   modal: (v) => ["modal", v === "true" || v === ""],
   "auto-focus": (v) => ["autoFocus", v === "true" || v === ""],
   "first-selected": (v) => ["firstSelected", v],
-  player: (v) => ["player", Number(v)],
 };
 
 /** The `UIView` fields that are its canvas's settings. */
@@ -150,7 +150,13 @@ export function buildUI(markup: string, options: { parent?: GameObject | null; c
   }
   const init: Record<string, unknown> = { component: `asset:${TREE}`, props: { nodes } };
   const rest = new Map<string, string>();
+  let player: number | undefined;
   for (const [name, value] of Object.entries(canvas)) {
+    // A view's player is its node's ControlledBy (ADR 0681).
+    if (name === "player") {
+      player = Number(value);
+      continue;
+    }
     const field = VIEW_FIELDS[name];
     if (field) {
       const [key, v] = field(value);
@@ -158,6 +164,7 @@ export function buildUI(markup: string, options: { parent?: GameObject | null; c
     } else rest.set(name, value);
   }
   const node = GameObject.create(options.name ?? "UI", { parent: options.parent ?? null });
+  if (player !== undefined) node.addData(ControlledBy, { player });
   const view = node.addBehavior(UIView, init as never);
   const root = view.root;
   if (!root || !view.exports) throw new Error(`The test view wasn't mounted (is loadUITestSupport() awaited?): ${markup}`);
@@ -251,7 +258,10 @@ export function uiElement<T extends UIComponentType>(name: string, parent: GameO
     const ui = buildUI("", { parent, name });
     ui.root.node.name = name;
     // The canvas settings are the view's too (it copies them onto its canvas each frame).
-    for (const [key, value] of Object.entries(init)) if (VIEW_OWNED.has(key)) (ui.view as unknown as Record<string, unknown>)[key] = value;
+    for (const [key, value] of Object.entries(init)) {
+      if (key === "player") ui.node.addData(ControlledBy, { player: value as number }); // ADR 0681: the node's ControlledBy
+      else if (VIEW_OWNED.has(key)) (ui.view as unknown as Record<string, unknown>)[key] = value;
+    }
     return Object.assign(uiAs(ui.root, type), init);
   }
   const tag = TAGS.get(type);

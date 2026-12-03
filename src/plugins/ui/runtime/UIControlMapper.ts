@@ -45,6 +45,7 @@ import { DEFAULT_CONTEXT } from "../../../engine/input/contexts";
 import { control } from "../../../engine/input/controls";
 import { DeviceEvents, InputDevice } from "../../../engine/input/deviceEntities";
 import { InputPlayers, type PlayerInput } from "../../../engine/input/facade";
+import { ControlledBy } from "../../../engine/input/players";
 import { controlGroup } from "../../../engine/input/prompts";
 import { DEFAULT_REBIND_CANCEL, RebindResults, cancelRebind, type RebindResult } from "../../../engine/input/rebind";
 import { UIButton, UICanvas, UIPanel, type UILength } from "../../../engine/ui/components";
@@ -442,7 +443,8 @@ export class UIControlMapper extends Component {
       v.matchHeight = above.matchHeight;
       v.sortOrder = above.sortOrder + 1;
       v.pixelSize = above.pixelSize;
-      v.player = above.player;
+      // Its player is the game canvas's: the hierarchy's (ADR 0681), with no ControlledBy of its own.
+      viewPlayerOf(built.root, null);
       v.autoFocus = false;
       v.modal = false;
       return;
@@ -450,7 +452,7 @@ export class UIControlMapper extends Component {
     v.mode = "screen";
     v.sortOrder = 100;
     v.autoFocus = true;
-    v.player = this.player;
+    viewPlayerOf(built.root, this.player);
     v.modal = this.modal;
   }
 
@@ -698,6 +700,18 @@ export class UIControlMapper extends Component {
     if (!model.unbind.enabled) off.push(built.unbind);
     for (const b of off) if (b?.focused) this.refocus(built, b);
   }
+}
+
+/**
+ * ADR 0681: the mapper owns its view's node, so it says whose it is: `ControlledBy { player }` on it, or none (null),
+ * leaving the player to the hierarchy. Written only when it changes.
+ */
+function viewPlayerOf(node: GameObject, player: number | null): void {
+  const by = node.getData(ControlledBy);
+  if (player === null) {
+    if (by) node.removeData(ControlledBy);
+  } else if (!by) node.addData(ControlledBy, { player });
+  else if (by.player !== player) by.player = player;
 }
 
 function cellView(c: CellState): UIControlMapperCell {

@@ -1,15 +1,17 @@
 <script lang="ts">
   // "Leave the match?" (ADR 0668): a screen (route `leave`) the HUD script pushes on the `leave` action (Escape, Start)
-  // and pops on it again; the UI's cancel (Escape, the east button) closes it too. Its UI service (scripts/hudService.ts)
-  // says whether the match has a harbour to go back to. Its buttons perform input actions: Leave `confirmLeave`, which the
-  // HUD script answers by leaving, and Keep sailing `leave`, which closes it. Keep sailing has focus when it opens.
-  import { readable, type Readable } from "svelte/store";
+  // and pops on it again; the UI's cancel (Escape, the east button) closes it too. `choice`, the `LeaveChoice` on its node
+  // (ADR 0681, written by scripts/hudSystems.ts), says whether the match has a harbour to go back to (as authored, yes, in
+  // edit mode). Its buttons perform input actions: Leave `confirmLeave`, which the HUD script answers by leaving, and Keep
+  // sailing `leave`, which closes it. Keep sailing has focus when it opens.
+  import type { Readable } from "svelte/store";
+  import type { LeaveChoiceValues } from "../scripts/hudData";
 
-  // Edit mode runs no services (ADR 0668): there the view mounts without a model and shows the dialog as in a lobby match.
-  let { model = { canLeave: readable(true) }, commands }: { model?: { canLeave: Readable<boolean> }; commands: { perform(action: string): boolean } } = $props();
+  let { choice, commands }: { choice: Readable<LeaveChoiceValues>; commands: { perform(action: string): boolean } } = $props();
   // svelte-ignore state_referenced_locally
-  const { canLeave } = model;
-  const detail = $derived($canLeave ? "A bot takes your ship's place." : "This match has no harbour to go back to.");
+  const leaveChoice = choice;
+  const canLeave = $derived($leaveChoice.canLeave);
+  const detail = $derived(canLeave ? "A bot takes your ship's place." : "This match has no harbour to go back to.");
 </script>
 
 <div id="leave">
@@ -17,7 +19,7 @@
     <span class="title">Leave the match?</span>
     <span class="detail" text={detail}></span>
     <div id="leave-buttons">
-      <button id="leave-go" class:hidden={!$canLeave} onclick={() => commands.perform("confirmLeave")}><span>Leave</span></button>
+      <button id="leave-go" class:hidden={!canLeave} onclick={() => commands.perform("confirmLeave")}><span>Leave</span></button>
       <button id="leave-stay" onclick={() => commands.perform("leave")}><span>Keep sailing</span></button>
     </div>
     <span id="leave-hint">Esc: keep sailing</span>

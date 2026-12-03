@@ -33,6 +33,7 @@ export {
   type ColumnArray,
   type Columns,
   type DataInit,
+  type DataValues,
   type DataView,
   type FieldInit,
   type FieldType,

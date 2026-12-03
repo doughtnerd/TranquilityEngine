@@ -29,7 +29,7 @@ import "../../../samples/pirates/scripts/behaviors/Hud";
 import { Menu } from "../../../samples/pirates/scripts/behaviors/Menu";
 import "../../../samples/pirates/scripts/behaviors/MenuBackdrop";
 import "../../../samples/pirates/scripts/lobby";
-import "../../../samples/pirates/scripts/hudService";
+import "../../../samples/pirates/scripts/hudSystems";
 import { Hud } from "../../../samples/pirates/scripts/behaviors/Hud";
 import { STICK_REACH } from "../../../samples/pirates/scripts/controls";
 

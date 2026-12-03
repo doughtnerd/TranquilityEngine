@@ -20,6 +20,13 @@
           "data": {}
         },
         {
+          "type": "pirates.ChartSpot",
+          "worlds": ["client"],
+          "data": {
+            "kind": "cloud"
+          }
+        },
+        {
           "type": "engine.NavCostVolume",
           "data": {
             "size": [

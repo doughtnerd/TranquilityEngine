@@ -9,14 +9,19 @@
  * own bundle at export. The cascade loads the first time a World has a view. The view mounts once it has
  * (`ready`); it unmounts when disabled or removed, and mounts again (fresh state) when enabled. A new
  * version of the component (hot reload) mounts again in the frame it appears.
+ *
+ * ADR 0681: its data is data components. `dataProps` lists the components of its own node it shows (prop name →
+ * component id) and `bind` the queries it binds (prop name → component ids); each prop is a store of plain values that
+ * `engine.UIViewBind` refreshes when a row's change version moves (`uiViewBind.ts`). Its player is the nearest
+ * `ControlledBy` up its hierarchy (none: any local player); it never sets one.
  */
 import { Component } from "../../../engine/core/Component";
 import { Vector2 } from "../../../engine/core/math";
-import { AssetRef, component, field } from "../../../engine/core/registry";
+import { AssetRef, PlainObject, component, field } from "../../../engine/core/registry";
 import { Assets, normalizeAssetPath } from "../../../engine/scene/Assets";
 import type { UICanvas, UICanvasMode } from "../../../engine/ui/components";
 import { pressFromUI } from "../../../engine/input/uiPresses";
-import { uiServiceCurrent, uiServiceExcludes, uiServiceFor, type UIServiceInstance } from "./uiServices";
+import { closeViewBinding, openViewBinding, viewPlayer, ViewBinding } from "./uiViewBind";
 import { _setScreenViews, keepScreenSnapshot, screenPlace, takeScreenSnapshot, type ScreenView } from "./uiScreens";
 import { capUIHostUpdates, loadUIHostSupport, UIHostTree, type UIHostElement } from "../../../engine/ui/host/UIHost";
 
@@ -82,8 +87,19 @@ export class UIView extends Component implements ScreenView {
    * once it's gone). Empty: the first focusable element.
    */
   @field(String) firstSelected = "";
-  /** The local player whose UI actions drive it; -1: any local player. */
-  @field(Number) player = -1;
+  /**
+   * ADR 0681: the data components of its node it shows, by the prop name its component reads (`{ hudPlayer:
+   * "pirates.HudPlayer" }`). Each prop is a store of the component's fields as plain values (`$hudPlayer.hp`), set when
+   * the row changes; null while the node doesn't have it. Read when it mounts: replacing the object mounts it again.
+   */
+  @field(PlainObject) dataProps: Record<string, string> = {};
+  /**
+   * ADR 0681: queries it binds, by prop name (`{ ships: ["pirates.Captain", "pirates.Awareness"] }`). Each prop is a
+   * store of plain rows, one per node with every listed component (`{ entity, id, captain: {…}, awareness: {…} }`:
+   * `entity` for a keyed `{#each}`, `id` the node's id), updated as nodes join, leave or change. Nodes in a scene being edited match only a
+   * view that is too. Read when it mounts: replacing the object mounts it again.
+   */
+  @field(PlainObject) bind: Record<string, string[]> = {};
   /**
    * How many times a second its UI updates at most; 0: every frame (ADR 0667, as Ultralight's `set_max_render_fps`).
    * Between updates the component's queued changes wait and its elements aren't restyled, so they hold still and cost
@@ -115,11 +131,14 @@ export class UIView extends Component implements ScreenView {
   transformError: ((error: unknown) => unknown) | null = null;
 
   private staging: Record<string, unknown> = {};
-  /** ADR 0668: the service instance it mounted with (null: none), to mount again when a reload replaces it. */
-  private service: UIServiceInstance | null = null;
+  /** ADR 0681: the stores of its data props and bound queries while it's mounted. */
+  private binding: ViewBinding | null = null;
   /** What `commands` its component gets: presses of input actions for its player. */
   private readonly commands = {
-    perform: (action: string): boolean => pressFromUI(this._world, this.player < 0 ? 0 : this.player, action),
+    perform: (action: string): boolean => {
+      const player = this.player;
+      return pressFromUI(this._world, player < 0 ? 0 : player, action);
+    },
   };
   private tree: UIHostTree | null = null;
   private mounted: Mounted | null = null;
@@ -141,7 +160,8 @@ export class UIView extends Component implements ScreenView {
 
   set props(value: Record<string, unknown>) {
     const target = this.props;
-    for (const k of Object.keys(target)) if (!(k in value)) delete target[k];
+    // The props it gives its component itself (commands, its route, its data) stay.
+    for (const k of Object.keys(target)) if (!(k in value) && !this.ownProp(k)) delete target[k];
     Object.assign(target, value);
     if (target !== this.staging) this.staging = { ...value };
   }
@@ -152,6 +172,14 @@ export class UIView extends Component implements ScreenView {
    */
   get exports(): Record<string, unknown> | null {
     return this.mounted?.exports ?? null;
+  }
+
+  /**
+   * The local player whose UI actions drive it (ADR 0681): the nearest `ControlledBy { player }` up its hierarchy; -1
+   * without one (any local player).
+   */
+  get player(): number {
+    return this.node?.isValid ? viewPlayer(this._world, this.node.entity) : -1;
   }
 
   /** Resolves once the component is mounted (at once if it is). */
@@ -222,8 +250,6 @@ export class UIView extends Component implements ScreenView {
     // ADR 0668: a screen mounts only while it's in its World's stack (edit mode shows it as authored).
     if (this.route && !this.editing() && !screenPlace(this._world, this)) return;
     const path = normalizeAssetPath(this.component);
-    // A view whose file's service doesn't run in this World isn't for it (a HUD in a server World): it doesn't mount.
-    if (!this.editing() && uiServiceExcludes(this._world, path)) return;
     const value = path && Assets.has(path) ? Assets.get(path) : undefined;
     this.mountedFrom = { path, value };
     const tree = new UIHostTree(this._world, this.node, path || "ui");
@@ -248,7 +274,7 @@ export class UIView extends Component implements ScreenView {
       return;
     }
     try {
-      this.mounted = mount(tree, this.composedProps(path), { transformError: (error) => (this.transformError ? this.transformError(error) : error) });
+      this.mounted = mount(tree, this.composedProps(), { transformError: (error) => (this.transformError ? this.transformError(error) : error) });
     } catch (err) {
       console.error(`[myco] UIView on "${this.node.name}": "${path}" threw while mounting:`, err);
       return;
@@ -266,8 +292,10 @@ export class UIView extends Component implements ScreenView {
     if (!from) return false;
     const path = normalizeAssetPath(this.component);
     if (path !== from.path) return true;
-    // ADR 0668: its service was declared again (scripts reloaded), or one now exists for a view that mounted without.
-    if (!this.editing() && !uiServiceCurrent(this._world, path, this.player, this.service)) return true;
+    // ADR 0681: what it binds was replaced.
+    const bound = this.binding?.from;
+    if (bound && (bound.dataProps !== this.dataProps || bound.bind !== this.bind)) return true;
+    if (!bound && this.mounted && hasData(this)) return true;
     const now = path && Assets.has(path) ? Assets.get(path) : undefined;
     return now !== from.value;
   }
@@ -295,19 +323,38 @@ export class UIView extends Component implements ScreenView {
     }
   }
 
-  /** Edit mode: no services or screen stack; the view shows as authored. */
+  /** Edit mode: no screen stack; the view shows as authored (its data components' authored values, ADR 0681). */
   private editing(): boolean {
     return this._world.inEditMode(this.node.entity);
   }
 
-  /** ADR 0668: what the component mounts with: its props, its service's `model`, its `commands` and, as a screen, its `route`. */
-  private composedProps(path: string): Record<string, unknown> {
-    this.service = this.editing() ? null : uiServiceFor(this._world, path, this.player, false);
+  /** ADR 0668, 0681: what the component mounts with: its props, its data's stores, its `commands` and, as a screen, its `route`. */
+  private composedProps(): Record<string, unknown> {
     const props: Record<string, unknown> = { ...this.staging, commands: this.commands };
-    if (this.service && this.service.model !== undefined) props.model = this.service.model;
+    this.openBinding();
+    this.binding?.addTo(props);
     const place = this.route && !this.editing() ? screenPlace(this._world, this) : null;
     if (place) props.route = { name: place.entry.name, path: place.entry.path, params: place.entry.params };
     return props;
+  }
+
+  /** ADR 0681: make the stores of its data props and bound queries, filled from the data now, and keep them updated. */
+  private openBinding(): void {
+    this.closeBinding();
+    if (!hasData(this)) return;
+    this.binding = new ViewBinding(this._world, this.node.entity, { dataProps: this.dataProps, bind: this.bind }, RESERVED_PROPS, this.node.name);
+    openViewBinding(this._world, this.binding);
+  }
+
+  private closeBinding(): void {
+    if (!this.binding) return;
+    closeViewBinding(this._world, this.binding);
+    this.binding = null;
+  }
+
+  /** A prop it gives its component itself: `commands`, `route`, or one of its data's. */
+  private ownProp(name: string): boolean {
+    return (RESERVED_PROPS as readonly string[]).includes(name) || Object.hasOwn(this.dataProps ?? {}, name) || Object.hasOwn(this.bind ?? {}, name);
   }
 
   /** ADR 0668: give a screen back the snapshot it gave when it was last taken off at this path (`export const snapshot`). */
@@ -388,7 +435,8 @@ export class UIView extends Component implements ScreenView {
     const mounted = this.mounted;
     this.mounted = null;
     if (mounted) {
-      const { model: _model, commands: _commands, route: _route, ...own } = mounted.props;
+      const own: Record<string, unknown> = {};
+      for (const [k, v] of Object.entries(mounted.props)) if (!this.ownProp(k)) own[k] = v;
       this.staging = own;
       try {
         mounted.unmount();
@@ -396,10 +444,21 @@ export class UIView extends Component implements ScreenView {
         console.error(`[myco] UIView on "${this.node.name}": unmounting threw:`, err);
       }
     }
+    this.closeBinding();
     this.tree?.dispose(flush);
     this.tree = null;
     this.mountedFrom = null;
   }
+}
+
+/** Props a view gives its component itself (ADR 0668), which its data can't take. */
+const RESERVED_PROPS = ["commands", "route"] as const;
+
+/** Whether a view lists data components or binds queries (ADR 0681). */
+function hasData(view: UIView): boolean {
+  for (const _ in view.dataProps ?? {}) return true;
+  for (const _ in view.bind ?? {}) return true;
+  return false;
 }
 
 /** ADR 0668: a screen's canvas order: its own, raised past the screen below it in the stack. */
