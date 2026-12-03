@@ -7,8 +7,11 @@
  * 2. With `replicateTransform`: local position x, y, z (to 1 mm), rotation as a quaternion
  *    x, y, z, w (steps of 0.0005, under 0.06° of error), scale x, y, z (to 0.001). A 2D node only
  *    changes x, y and the quaternion's z and w, and an unchanged field costs one bit.
- * 3. Each replicated data component (`replicate(def, …)`) on the node, by id: its chosen fields,
- *    with their `encoding`.
+ * 3. Each replicated data component (`replicate(def, …)`) on the node, by id: its chosen fields'
+ *    slots, leaf by leaf through the component's layout (ADR 0680): numbers and booleans at any
+ *    depth (with their `encoding`), a list's length and its element slots, a string's bytes (its
+ *    length prefix first). Unused list slots and string bytes are zero, so a delta sends one bit
+ *    for each.
  * 4. Each of the node's own behaviors with fields declared `@field(Number | Boolean,
  *    { replicate: true })` (or `predicted`), in component order: numbers as f32 (with their
  *    `quantize`), booleans as u8. String fields replicate outside the layout, whole when they
@@ -24,7 +27,8 @@
  * decoded and ignored (warned once) instead of making the whole snapshot unreadable.
  */
 import type { Component } from "../../core/Component";
-import { getDataComponentDef, f32, i32, u8, type DataComponentDef, type ScalarType } from "../../core/data";
+import { getDataComponentDef, type DataComponentDef, type DataStore } from "../../core/data";
+import { f32, i32, SCALAR_TYPES, u8, type ScalarKind, type ScalarType, type Slots } from "../../core/layout";
 import { getComponentClass, getComponentId, getFields, type ComponentClass } from "../../core/registry";
 import type { World } from "../../core/World";
 import type { GameObject } from "../../core/GameObject";
@@ -33,8 +37,6 @@ import { fieldSignature, recordCodec, type FieldEncoding, type RecordCodec } fro
 import type { Replicated } from "../Replicated";
 import { replicationOf } from "../replication";
 import { onceWarner } from "../../core/onceWarnings";
-
-const SCALARS: Record<ScalarType["kind"], ScalarType> = { f32, i32, u8 };
 
 /** Position step: 1 mm. */
 export const POSITION_STEP = 0.001;
@@ -48,7 +50,7 @@ export type GhostState = readonly number[];
 
 /** One replicated field as it's encoded: its type and quantize step (0: full precision). */
 export interface FieldShape {
-  readonly kind: ScalarType["kind"];
+  readonly kind: ScalarKind;
   readonly quantize: number;
 }
 
@@ -76,7 +78,7 @@ interface BehaviorField {
 
 type Part =
   | { readonly kind: "transform"; readonly at: number }
-  | { readonly kind: "data"; readonly def: DataComponentDef; readonly fields: readonly string[]; readonly at: number }
+  | { readonly kind: "data"; readonly def: DataComponentDef; readonly slots: Slots; readonly at: number }
   | { readonly kind: "behavior"; readonly type: ComponentClass; readonly index: number; readonly fields: readonly BehaviorField[]; readonly at: number }
   /** A component this end doesn't know, or knows differently: decoded (the shapes say how) and ignored. */
   | { readonly kind: "ignored"; readonly at: number };
@@ -122,14 +124,34 @@ function specKey(spec: LayoutSpec): string {
   return `${spec.transform ? "T" : "-"}|${spec.data.map((d) => `${d.id}(${shapesKey(d.fields)})`).join(",")}|${spec.behaviors.map((b) => `${b.id}#${b.index}(${shapesKey(b.fields)})`).join(",")}`;
 }
 
+/** The slots of a data component's replicated fields (ADR 0680: every leaf under them, in leaf order). */
+function dataSlots(def: DataComponentDef): Slots {
+  return def.layout.slots(replicationOf(def)?.fields);
+}
+
 /** The shapes of a data component's replicated fields, as this end defines them. */
 function dataShapes(def: DataComponentDef): FieldShape[] {
   const options = replicationOf(def);
   if (!options) return [];
-  return (options.fields ?? def.fields).map((f) => {
-    const kind = def.schema[f].kind;
-    return { kind, quantize: kind === "f32" ? Math.fround(options.encoding?.[f]?.quantize ?? 0) : 0 }; // float32, as the spawn carries it
-  });
+  const slots = dataSlots(def);
+  const out: FieldShape[] = [];
+  for (let i = 0; i < slots.length; i++) {
+    const kind = slots.kinds[i]!;
+    out.push({ kind, quantize: kind === "f32" ? Math.fround(quantizeOf(options.encoding, slots.paths[i]!)) : 0 }); // float32, as the spawn carries it
+  }
+  return out;
+}
+
+/** A leaf's quantize step: its own `encoding`, else the nearest enclosing field's (`"hull"` covers `"hull.hp"`). */
+function quantizeOf(encoding: Readonly<Record<string, { quantize?: number }>> | undefined, path: string): number {
+  if (!encoding) return 0;
+  for (let p = path; ; ) {
+    const q = encoding[p]?.quantize;
+    if (q !== undefined) return q;
+    const dot = p.lastIndexOf(".");
+    if (dot < 0) return 0;
+    p = p.slice(0, dot);
+  }
 }
 
 /** The shapes of a behavior class's replicated fields, as this end defines them. */
@@ -169,13 +191,13 @@ export function layoutOf(spec: LayoutSpec): Layout {
     for (let i = 0; i < 3; i++) add(f32, LERP, SCALE_STEP);
   }
   const addShapes = (fields: readonly FieldShape[]) => {
-    for (const f of fields) add(SCALARS[f.kind], f.kind === "f32" ? LERP : SNAP, f.quantize || undefined);
+    for (const f of fields) add(SCALAR_TYPES[f.kind], f.kind === "f32" || f.kind === "f64" ? LERP : SNAP, f.quantize || undefined);
   };
   for (const d of spec.data) {
     const def = getDataComponentDef(d.id);
     const at = interpolation.length;
     if (def && replicationOf(def) && sameShapes(dataShapes(def), d.fields)) {
-      parts.push({ kind: "data", def, fields: replicationOf(def)!.fields ?? def.fields, at });
+      parts.push({ kind: "data", def, slots: dataSlots(def), at });
     } else {
       warnOnce(`data:${d.id}`, `Replicated data component "${d.id}" ${def ? "is replicated differently here than on the server" : "isn't defined here"}; its values are ignored.`);
       parts.push({ kind: "ignored", at });
@@ -261,8 +283,14 @@ export function readState(layout: Layout, node: GameObject, rep: Replicated): Gh
     } else if (part.kind === "ignored") {
       continue; // only a client builds these
     } else if (part.kind === "data") {
-      const view = node.getData(part.def) as Record<string, number> | null;
-      for (const f of part.fields) out[at++] = view ? finite(view[f]) : 0;
+      const store = world._dataStore(part.def);
+      const { slots } = part;
+      const leaves = part.def.layout.leaves;
+      const present = store.present[e] === 1;
+      for (let i = 0; i < slots.length; i++) {
+        const li = slots.leaves[i]!;
+        out[at++] = present ? finite(store.cols[li]![e * leaves[li]!.stride + slots.offsets[i]!]!) : 0;
+      }
     } else {
       const c = componentAt(node, part.type as abstract new () => Component, part.index) as unknown as Record<string, unknown> | undefined;
       for (const f of part.fields) {
@@ -285,10 +313,15 @@ export function sameState(layout: Layout, a: GhostState, b: GhostState): boolean
 
 /** Client: where a ghost's values go on its node. Resolved once per node. */
 export interface Binding {
+  /** The layout it was bound for. */
+  readonly layout: Layout;
   readonly node: GameObject;
   readonly rep: Replicated;
-  /** Per part: a data view or a behavior, or null if the node has no such behavior here (per-World components). */
-  readonly targets: readonly (Record<string, unknown> | null)[];
+  /**
+   * Per part: a data component's store (the node's row is `node.entity`), a behavior, or null if the node has no such
+   * behavior here (per-World components).
+   */
+  readonly targets: readonly (DataStore | Record<string, unknown> | null)[];
 }
 
 /** Client: bind a layout to a ghost's node. Replicated data components the node lacks are added. */
@@ -299,10 +332,13 @@ export function bind(layout: Layout, node: GameObject, rep: Replicated): Binding
       return null;
     }
     if (part.kind === "ignored") return null;
-    if (part.kind === "data") return (node.getData(part.def) ?? node.addData(part.def)) as Record<string, unknown>;
+    if (part.kind === "data") {
+      if (!node.hasData(part.def)) node.addData(part.def);
+      return node.world._dataStore(part.def);
+    }
     return (componentAt(node, part.type as abstract new () => Component, part.index) as unknown as Record<string, unknown> | undefined) ?? null;
   });
-  return { node, rep, targets };
+  return { layout, node, rep, targets };
 }
 
 /**
@@ -338,13 +374,12 @@ export function applyState(layout: Layout, binding: Binding, values: ArrayLike<n
     const target = binding.targets[p];
     if (!target || part.kind === "ignored") return;
     if (part.kind === "data") {
-      for (const f of part.fields) {
-        if (!skip?.[at]) target[f] = values[at];
-        at++;
-      }
+      const store = target as DataStore;
+      if (store.present[e]) store.writeSlots(e, part.slots, values, at, skip);
     } else {
+      const behavior = target as Record<string, unknown>;
       for (const f of part.fields) {
-        if (!skip?.[at]) target[f.name] = f.boolean ? values[at] !== 0 : values[at];
+        if (!skip?.[at]) behavior[f.name] = f.boolean ? values[at] !== 0 : values[at];
         at++;
       }
     }
@@ -373,12 +408,14 @@ type Slot =
   | { readonly kind: "scale"; readonly at: number; readonly tolerance: number }
   /** 4 values, a quaternion; compared as a rotation (the angle between, q and -q the same). */
   | { readonly kind: "rotation"; readonly at: number }
-  /** 1 value: a data or behavior field (its part and name in the binding). */
+  /** 1 value: a data slot or behavior field (its part in the binding, and its slot in the part's or its name). */
   | {
       readonly kind: "field";
       readonly at: number;
       readonly part: number;
       readonly name: string;
+      /** For a data component's slot: its index in the part's slots (else -1). */
+      readonly slot: number;
       readonly boolean: boolean;
       /** Integer (i32, u8, booleans): exact. Step: within `tolerance`. Relative (unquantized f32): within `tolerance` times its size (at least 1). */
       readonly compare: "integer" | "step" | "relative";
@@ -411,15 +448,17 @@ export class PredictedPlan {
         slots.push({ kind: "scale", at: part.at + 7, tolerance: SCALE_STEP });
       } else if (part.kind === "data") {
         const predicted = replicationOf(part.def)?.predicted ?? [];
+        const covers = (name: string, path: string) => path === name || path.startsWith(`${name}.`);
         for (const name of predicted) {
-          if (!part.fields.includes(name)) warnOnce(`predicted:${part.def.id}.${name}`, `${part.def.id}.${name} is listed as predicted but isn't replicated (not in "fields"); it isn't predicted.`);
+          if (!part.slots.paths.some((path) => covers(name, path))) warnOnce(`predicted:${part.def.id}.${name}`, `${part.def.id}.${name} is listed as predicted but isn't replicated (not in "fields"); it isn't predicted.`);
         }
-        part.fields.forEach((name, i) => {
-          if (predicted.includes(name)) slots.push(fieldSlot(layout, part.at + i, p, name, false));
-        });
+        for (let i = 0; i < part.slots.length; i++) {
+          const path = part.slots.paths[i]!;
+          if (predicted.some((name) => covers(name, path))) slots.push(fieldSlot(layout, part.at + i, p, path, i, false));
+        }
       } else if (part.kind === "behavior") {
         part.fields.forEach((f, i) => {
-          if (f.predicted) slots.push(fieldSlot(layout, part.at + i, p, f.name, f.boolean));
+          if (f.predicted) slots.push(fieldSlot(layout, part.at + i, p, f.name, -1, f.boolean));
         });
       }
     });
@@ -452,8 +491,9 @@ export class PredictedPlan {
       if (s.kind === "position") for (let i = 0; i < 3; i++) out.push(world.tPos[e * 3 + i]);
       else if (s.kind === "rotation") for (let i = 0; i < 4; i++) out.push(world.tRot[e * 4 + i]);
       else if (s.kind === "scale") for (let i = 0; i < 3; i++) out.push(world.tScl[e * 3 + i]);
+      else if (s.slot >= 0) out.push(readDataSlot(binding, s.part, s.slot));
       else {
-        const v = binding.targets[s.part]?.[s.name];
+        const v = (binding.targets[s.part] as Record<string, unknown> | null)?.[s.name];
         out.push(s.boolean ? (v ? 1 : 0) : typeof v === "number" ? v : 0);
       }
     }
@@ -475,8 +515,10 @@ export class PredictedPlan {
         for (let i = 0; i < 4; i++) world.tRot[e * 4 + i] = values[at++] / len;
       } else if (s.kind === "scale") {
         for (let i = 0; i < 3; i++) world.tScl[e * 3 + i] = values[at++];
+      } else if (s.slot >= 0) {
+        writeDataSlot(binding, s.part, s.slot, values[at++]);
       } else {
-        const target = binding.targets[s.part];
+        const target = binding.targets[s.part] as Record<string, unknown> | null;
         const v = values[at++];
         if (target) target[s.name] = s.boolean ? v !== 0 : v;
       }
@@ -507,13 +549,43 @@ export class PredictedPlan {
   }
 }
 
-function fieldSlot(layout: Layout, at: number, part: number, name: string, boolean: boolean): Slot {
+function fieldSlot(layout: Layout, at: number, part: number, name: string, slot: number, boolean: boolean): Slot {
   // A quantized value is off by up to half a step; allow one step, so float noise never trips it.
   const { codec } = layout;
   const step = codec.quantizeAt(at);
-  if (step > 0) return { kind: "field", at, part, name, boolean, compare: "step", tolerance: step };
-  if (codec.schema[codec.fields[at]].kind === "f32") return { kind: "field", at, part, name, boolean, compare: "relative", tolerance: F32_TOLERANCE };
-  return { kind: "field", at, part, name, boolean, compare: "integer", tolerance: 0 };
+  if (step > 0) return { kind: "field", at, part, name, slot, boolean, compare: "step", tolerance: step };
+  const kind = codec.schema[codec.fields[at]].kind;
+  if (kind === "f32" || kind === "f64") return { kind: "field", at, part, name, slot, boolean, compare: "relative", tolerance: F32_TOLERANCE };
+  return { kind: "field", at, part, name, slot, boolean, compare: "integer", tolerance: 0 };
+}
+
+/** A data part's store and slots in a binding. */
+function dataPart(binding: Binding, part: number): { store: DataStore; slots: Slots; def: DataComponentDef } | null {
+  const store = binding.targets[part] as DataStore | null;
+  const p = binding.layout.parts[part];
+  return store && p?.kind === "data" ? { store, slots: p.slots, def: p.def } : null;
+}
+
+/** The bound node's value of data slot `slot` of part `part` (0 when it has no row). */
+function readDataSlot(binding: Binding, part: number, slot: number): number {
+  const d = dataPart(binding, part);
+  const e = binding.node.entity;
+  if (!d || !d.store.present[e]) return 0;
+  const li = d.slots.leaves[slot]!;
+  return d.store.cols[li]![e * d.def.layout.leaves[li]!.stride + d.slots.offsets[slot]!]!;
+}
+
+/** Write data slot `slot` of part `part` on the bound node (its change version moves only when the value does). */
+function writeDataSlot(binding: Binding, part: number, slot: number, v: number): void {
+  const d = dataPart(binding, part);
+  const e = binding.node.entity;
+  if (!d || !d.store.present[e]) return;
+  const li = d.slots.leaves[slot]!;
+  const col = d.store.cols[li]!;
+  const k = e * d.def.layout.leaves[li]!.stride + d.slots.offsets[slot]!;
+  const before = col[k]!;
+  col[k] = v;
+  if (!Object.is(col[k], before)) d.store.markChanged(e);
 }
 
 /** One value's difference beyond its tolerance (0 within it; Infinity for NaN). */

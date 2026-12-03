@@ -164,6 +164,10 @@ DEFAULT_REBIND_CANCEL: value
 DEFAULT_SEND_CURVE: value
 DEG2RAD: value
 DataComponentDef: type
+DataFieldInit: type
+DataFieldType: type
+DataFieldValue: type
+DataInit: type
 DataReplication: type
 DataView: type
 Decal2D: value
@@ -198,6 +202,7 @@ FieldType: type
 FixedJoint2D: value
 FixedJoint: value
 FixedStepSimulationSystemGroup: value
+FixedStringType: type
 Fog: value
 FogMode: type
 FogVolume: value
@@ -236,6 +241,7 @@ InputProfileRemoval: type
 InputPrompt: type
 InputStats: type
 InputSystemGroup: value
+InputValues: type
 InstanceOptions: type
 InstantiateOptions: type
 Interest: value
@@ -264,6 +270,8 @@ LineOptions: type
 LineRenderer: value
 LinkConfig: type
 ListFieldType: type
+ListType: type
+ListView: type
 LoadPhase: type
 LoadProgress: type
 LoadProgressCallback: type
@@ -447,6 +455,7 @@ SHAKE_IMPULSE_PRESETS: value
 SKY_FORMAT: value
 SKY_PRESETS: value
 SayOptions: type
+ScalarSchema: type
 ScalarType: type
 ScaleMode: type
 SceneBuilder: value
@@ -497,6 +506,7 @@ SpriteRenderer: value
 SpriteSlice: type
 Storage: value
 StorageBackend: type
+StringColumn: type
 StringType: type
 SubtitleDisplay: value
 SubtitleSettings: type
@@ -667,6 +677,7 @@ asset: value
 axis: value
 axisOf: value
 behavior: value
+bool: value
 button: value
 chordOf: value
 component: value
@@ -686,6 +697,7 @@ defineWorldService: value
 dpad: value
 evaluateGradient: value
 f32: value
+f64: value
 field: value
 formatCubemap: value
 formatSky: value
@@ -693,8 +705,11 @@ getComponentClass: value
 getComponentId: value
 getComponentOptions: value
 getFields: value
+i16: value
 i32: value
+i8: value
 isResimulating: value
+list: value
 parallel: value
 parseCubemap: value
 parseSky: value
@@ -712,12 +727,20 @@ scene: value
 sequence: value
 setField: value
 skyPreset: value
+str128: value
+str16: value
+str256: value
+str32: value
+str512: value
+str64: value
 str: value
 system: value
 systemGroup: value
 t: value
 tHtml: value
 tween: value
+u16: value
+u32: value
 u8: value
 updateAfter: value
 updateBefore: value

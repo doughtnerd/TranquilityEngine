@@ -3,7 +3,9 @@
  * scene documents in edit mode, and the structural edits and field writes editor commands make.
  */
 import type { Component } from "../core/Component";
-import { getDataComponentDef, type DataComponentDef, type ScalarType } from "../core/data";
+import { getDataComponentDef, type DataComponentDef } from "../core/data";
+import { isFixedStringType, isListType, type FieldType as DataFieldType } from "../core/layout";
+import { utf8ByteLength } from "../core/text";
 import { Quaternion, Vector3 } from "../core/math";
 import { getComponentClass, getComponentId, getFields, type ComponentClass, type FieldOptions, type FieldType } from "../core/registry";
 import type { World } from "../core/World";
@@ -71,11 +73,16 @@ export function nodeCount(world: World): number {
 /** A field of a component with its declared type and live value. */
 export interface FieldValue {
   readonly name: string;
-  /** Declared type: a field type (`Number`, `Vector3`, `GameObject`, `AssetRef`…) or a data component scalar type. */
-  readonly type: FieldType | ScalarType;
+  /**
+   * Declared type: a field type (`Number`, `Vector3`, `GameObject`, `AssetRef`…) or a data component field type (a
+   * scalar, a fixed-size string, a nested schema or a list, ADR 0680).
+   */
+  readonly type: FieldType | DataFieldType;
   readonly value: unknown;
   /** The field's declared options (choices for a dropdown, netcode settings), if any. */
   readonly options?: FieldOptions;
+  /** A data component's string or list field (ADR 0680): bytes (strings) or elements (lists) used, and the capacity. */
+  readonly usage?: { readonly used: number; readonly capacity: number; readonly unit: "bytes" | "elements" };
 }
 
 export type ComponentKind = "transform" | "behavior" | "data";
@@ -91,6 +98,9 @@ export interface ComponentInfo {
   readonly component: Component | null;
   readonly enabled: boolean;
   readonly fields: readonly FieldValue[];
+  /** A data component's bytes per row (ADR 0680), and each top-level field's. */
+  readonly rowBytes?: number;
+  readonly fieldBytes?: Readonly<Record<string, number>>;
 }
 
 /** The registered id a component is listed and written under: its class's id, else its class name. */
@@ -133,17 +143,30 @@ export function listComponents(node: GameObject): ComponentInfo[] {
     });
   }
   for (const def of world._dataComponentsOf(node.entity)) {
-    const view = node.getData(def) as Record<string, number>;
+    // Values as plain JSON (ADR 0680): nested objects as objects, lists as arrays, strings and booleans as such.
+    const store = world._dataStore(def);
     out.push({
       kind: "data",
       type: def.id,
       index: 0,
       component: null,
       enabled: true,
-      fields: def.fields.map((f) => ({ name: f, type: def.schema[f], value: view[f] })),
+      fields: def.fields.map((f) => dataField(f, def.schema[f]!, store.readField(node.entity, f))),
+      rowBytes: def.rowBytes,
+      fieldBytes: def.layout.fieldBytes,
     });
   }
   return out;
+}
+
+/** A data component's field as listed, with how much of a string's or list's capacity it uses. */
+function dataField(name: string, type: DataFieldType, value: unknown): FieldValue {
+  if (isFixedStringType(type)) {
+    const capacity = type.bytes - (type.bytes > 256 ? 2 : 1);
+    return { name, type, value, usage: { used: utf8ByteLength(String(value)), capacity, unit: "bytes" } };
+  }
+  if (isListType(type)) return { name, type, value, usage: { used: Array.isArray(value) ? value.length : 0, capacity: type.capacity, unit: "elements" } };
+  return { name, type, value };
 }
 
 /**
@@ -167,10 +190,8 @@ export function writeField(
   }
   const def: DataComponentDef | undefined = getDataComponentDef(type);
   if (def) {
-    const view = node.getData(def) as Record<string, number> | null;
-    if (!view || !def.fields.includes(field)) return false;
-    view[field] = Number(raw);
-    return true;
+    if (!node.hasData(def) || !def.fields.includes(field)) return false;
+    return node.world._dataStore(def).writeField(node.entity, field, raw); // plain JSON through the layout (ADR 0680)
   }
   const cls = getComponentClass(type) as (abstract new () => Component) | undefined;
   const c = cls ? componentAt(node, cls, index) : undefined;

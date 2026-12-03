@@ -366,13 +366,14 @@ export class StringTableIn {
   }
 }
 
-const SHAPE_KINDS: readonly FieldShape["kind"][] = ["f32", "i32", "u8"];
+// ADR 0680 widened this from 2 bits (f32, i32, u8) to 4 (NET_PROTOCOL_VERSION 8).
+const SHAPE_KINDS: readonly FieldShape["kind"][] = ["f32", "i32", "u8", "f64", "i8", "i16", "u16", "u32", "bool"];
 
-/** Field shapes: a count, then per field 2 bits of type and a quantize step (a bit, then float32). */
+/** Field shapes: a count, then per field 4 bits of type and a quantize step (a bit, then float32). */
 function writeShapes(w: BitWriter, fields: readonly FieldShape[]): void {
   w.writeVarUint(fields.length);
   for (const f of fields) {
-    w.writeBits(SHAPE_KINDS.indexOf(f.kind), 2);
+    w.writeBits(SHAPE_KINDS.indexOf(f.kind), 4);
     w.writeBool(f.quantize > 0);
     if (f.quantize > 0) w.writeFloat32(f.quantize);
   }
@@ -380,10 +381,10 @@ function writeShapes(w: BitWriter, fields: readonly FieldShape[]): void {
 
 function readShapes(r: BitReader): FieldShape[] {
   const n = r.readVarUint();
-  if (n > 1024) throw new RangeError("too many replicated fields");
+  if (n > 65536) throw new RangeError("too many replicated fields"); // list and string slots count one each (ADR 0680)
   const out: FieldShape[] = [];
   for (let i = 0; i < n; i++) {
-    const kind = SHAPE_KINDS[r.readBits(2)];
+    const kind = SHAPE_KINDS[r.readBits(4)];
     if (!kind) throw new RangeError("unknown field type");
     const quantize = r.readBool() ? r.readFloat32() : 0;
     if (!(quantize >= 0 && Number.isFinite(quantize))) throw new RangeError("bad quantize step");

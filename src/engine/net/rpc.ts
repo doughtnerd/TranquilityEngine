@@ -12,7 +12,7 @@
  * (ADR 0068) in schema order, each UTF-8 with a varuint byte length, at most `MAX_STR_BYTES`.
  */
 import { World } from "../core/World";
-import type { Schema } from "../core/data";
+import type { ScalarSchema, ScalarType } from "../core/data";
 import { _isReplacingRegistrations, _recordRegistration } from "../core/registry";
 import { checkMessageId, defineRpcEntry, forgetRpc, hasRpc } from "./catalogue";
 import { createBitReader, createBitWriter, recordCodec, schemaSignature } from "./codec";
@@ -37,8 +37,8 @@ export function defineRpc<S extends RpcSchema>(id: string, schema: S): RpcDef<S>
   if ("connection" in schema) throw new Error(`defineRpc("${id}"): a field can't be named "connection"; received rows use it for the connection node.`);
   const all = Object.keys(schema);
   const strings = all.filter((f) => schema[f].kind === "str");
-  const numeric: Schema = {};
-  for (const f of all) if (schema[f].kind !== "str") numeric[f] = schema[f] as Schema[string];
+  const numeric: ScalarSchema = {};
+  for (const f of all) if (schema[f].kind !== "str") numeric[f] = schema[f] as ScalarType;
   const codec = recordCodec(numeric);
   const numbers = codec.fields;
   const descriptor = `${id}(${schemaSignature(schema)})`;

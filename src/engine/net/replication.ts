@@ -10,7 +10,8 @@
  * `replication/server.ts`.
  */
 import type { DataComponentDef } from "../core/data";
-import type { FieldEncoding } from "./codec";
+import { onceWarner } from "../core/onceWarnings";
+import { worstCaseBits, type FieldEncoding } from "./codec";
 
 /** How remote clients show a replicated node. */
 export type ReplicationMode =
@@ -41,15 +42,22 @@ export interface ReplicatedSettings {
   group: string;
 }
 
-/** Replicate a data component's fields on replicated nodes. */
+/**
+ * Replicate a data component's fields on replicated nodes. Fields are named by top-level name or by path through
+ * nested objects (`"hull"` or `"hull.hp"`, ADR 0680); a name covers every leaf under it.
+ */
 export interface DataReplication {
   /** Fields to send. Default: all. */
   fields?: readonly string[];
   /** Fields the owning client predicts and rolls back (T13). */
   predicted?: readonly string[];
-  /** Per-field encoding (quantization). */
+  /** Per-field encoding (quantization of `f32` leaves; a name's step applies to the `f32` leaves under it). */
   encoding?: Readonly<Record<string, FieldEncoding>>;
 }
+
+/** A replicated row over this many bytes is warned about (ADR 0680). */
+const REPLICATED_WARN_BYTES = 64;
+const warnOnce = onceWarner({ prefix: "[myco] " });
 
 const replicatedData = new Map<DataComponentDef, DataReplication>();
 
@@ -64,9 +72,29 @@ const replicatedData = new Map<DataComponentDef, DataReplication>();
  */
 export function replicate(def: DataComponentDef, options: DataReplication = {}): void {
   for (const f of options.fields ?? []) {
-    if (!def.fields.includes(f)) throw new Error(`replicate(${def.id}): "${f}" isn't a field of it (fields: ${def.fields.join(", ")}).`);
+    if (!def.layout.node(f)) throw new Error(`replicate(${def.id}): "${f}" isn't a field of it (fields: ${def.fields.join(", ")}).`);
+  }
+  for (const f of Object.keys(options.encoding ?? {})) {
+    if (!def.layout.node(f)) throw new Error(`replicate(${def.id}): encoding names "${f}", which isn't a field of it (fields: ${def.fields.join(", ")}).`);
   }
   replicatedData.set(def, options);
+  warnSize(def, options);
+}
+
+/** ADR 0680: warn once when what a node sends of `def` is over 64 bytes a row, with the worst case per tick. */
+function warnSize(def: DataComponentDef, options: DataReplication): void {
+  const slots = def.layout.slots(options.fields);
+  let bytes = 0;
+  let bits = 0;
+  for (let i = 0; i < slots.length; i++) {
+    const leaf = def.layout.leaves[slots.leaves[i]!]!;
+    bytes += leaf.kind === "str" ? 1 : leaf.elementBytes;
+    const quantized = slots.kinds[i] === "f32" && Object.keys(options.encoding ?? {}).some((p) => slots.paths[i] === p || slots.paths[i]!.startsWith(`${p}.`));
+    bits += 1 + worstCaseBits(slots.kinds[i]!, quantized);
+  }
+  if (bytes > REPLICATED_WARN_BYTES) {
+    warnOnce(`${def.id}:replicated`, `replicate(${def.id}): a replicated row is ${bytes} bytes (over ${REPLICATED_WARN_BYTES}); at worst ${Math.ceil(bits / 8)} bytes per node per tick when every value changes (unchanged values cost a bit each).`);
+  }
 }
 
 /** @internal How a data component replicates, or null if it doesn't. */

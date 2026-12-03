@@ -8,8 +8,12 @@
  *   saturate there (ADR 0582): game code writing NaN never makes `write` throw.
  * - `i32`: a zigzag varint (1 byte for -64..63, 5 at most for any int32).
  * - `u8`: 8 bits.
+ * - `bool` (ADR 0680): 1 bit.
+ * - `f64`: an IEEE float64 (64 bits).
+ * - `i8`, `i16`: zigzag varints, like `i32`; `u16`, `u32`: varints of the value as an int32 (so a
+ *   delta wraps the same way).
  * Values are coerced as the receiver's typed arrays would store them (`Math.fround`, `| 0`,
- * `& 0xff`), and `read` returns them that way: quantized fields come back rounded to the step.
+ * `& 0xff`…), and `read` returns them that way: quantized fields come back rounded to the step.
  *
  * With a baseline, `write` sends a changed bit per field, then only the changed fields. Quantized
  * fields compare step counts, so noise below the step isn't a change. Changed `i32` and quantized
@@ -22,7 +26,7 @@
  * on-wire description for the handshake (`signature`, `schemaSignature`) ask it instead of
  * repeating the rules.
  */
-import type { Schema } from "../core/data";
+import type { ScalarSchema } from "../core/layout";
 import { BitReaderImpl, BitWriterImpl } from "./bits";
 
 /** Writes bits into a growing buffer. */
@@ -58,7 +62,7 @@ export interface FieldEncoding {
 }
 
 /** How to encode a record of a schema. */
-export interface RecordCodec<S extends Schema = Schema> {
+export interface RecordCodec<S extends ScalarSchema = ScalarSchema> {
   readonly schema: S;
   readonly fields: readonly string[];
   /**
@@ -106,6 +110,15 @@ export function schemaSignature(schema: Readonly<Record<string, { readonly kind:
     .join(",");
 }
 
+/**
+ * The most bits one field of `kind` can take in a record (its changed bit not counted): the bound replication's size
+ * warning quotes (ADR 0680). A quantized `f32` is a varint of up to 8 bytes; `i32` and `u32` up to 5.
+ */
+export function worstCaseBits(kind: string, quantized = false): number {
+  if (kind === "f32") return quantized ? 64 : 32;
+  return ({ f64: 64, i8: 16, i16: 24, i32: 40, u8: 8, u16: 24, u32: 40, bool: 1 } as Record<string, number>)[kind] ?? 64;
+}
+
 export function createBitWriter(): BitWriter {
   return new BitWriterImpl();
 }
@@ -118,10 +131,21 @@ const F32 = 0;
 const F32Q = 1;
 const I32 = 2;
 const U8 = 3;
+const BOOL = 4;
+const F64 = 5;
+const I8 = 6;
+const I16 = 7;
+const U16 = 8;
+const U32 = 9;
+const KIND_CODES: Readonly<Record<string, number>> = { f32: F32, i32: I32, u8: U8, bool: BOOL, f64: F64, i8: I8, i16: I16, u16: U16, u32: U32 };
+
+/** f64 as two 32-bit words. */
+const f64Scratch = new Float64Array(1);
+const f64Words = new Uint32Array(f64Scratch.buffer);
 const MAX_STEPS = 2 ** 51 - 1; // so a delta of two step counts still zigzags within 2^53
 
 /** A codec for records of `schema` (a data component's, an RPC's or an input's). */
-export function recordCodec<S extends Schema>(schema: S, encoding: Partial<Record<keyof S, FieldEncoding>> = {}): RecordCodec<S> {
+export function recordCodec<S extends ScalarSchema>(schema: S, encoding: Partial<Record<keyof S, FieldEncoding>> = {}): RecordCodec<S> {
   // The field plan, computed once.
   const fields = Object.keys(schema);
   const count = fields.length;
@@ -137,7 +161,9 @@ export function recordCodec<S extends Schema>(schema: S, encoding: Partial<Recor
       kinds[i] = F32Q;
       steps[i] = step;
     } else {
-      kinds[i] = kind === "f32" ? F32 : kind === "i32" ? I32 : U8;
+      const code = KIND_CODES[kind];
+      if (code === undefined) throw new Error(`recordCodec: field "${name}" is ${kind}; only numbers and booleans are encoded (f32, f64, i8, i16, i32, u8, u16, u32, bool)`);
+      kinds[i] = code;
     }
   }
   // Which fields changed, between write's two passes (writes are synchronous, so one is enough).
@@ -161,7 +187,21 @@ export function recordCodec<S extends Schema>(schema: S, encoding: Partial<Recor
         break;
       }
       case I32:
-        w.writeVarInt(base === undefined ? v | 0 : ((v | 0) - (base | 0)) | 0);
+      case I8:
+      case I16:
+      case U16:
+      case U32: {
+        const c = coerceAt(i, v) | 0;
+        w.writeVarInt(base === undefined ? c : (c - (coerceAt(i, base) | 0)) | 0);
+        break;
+      }
+      case BOOL:
+        w.writeBits(v ? 1 : 0, 1);
+        break;
+      case F64:
+        f64Scratch[0] = v;
+        w.writeBits(f64Words[0]!, 32);
+        w.writeBits(f64Words[1]!, 32);
         break;
       default:
         w.writeBits(v & 0xff, 8);
@@ -176,10 +216,20 @@ export function recordCodec<S extends Schema>(schema: S, encoding: Partial<Recor
         const d = r.readVarInt();
         return Math.fround((base === undefined ? d : stepCount(i, base) + d) * steps[i]);
       }
-      case I32: {
+      case I32:
+      case I8:
+      case I16:
+      case U16:
+      case U32: {
         const d = r.readVarInt();
-        return base === undefined ? d | 0 : ((base | 0) + d) | 0;
+        return coerceAt(i, base === undefined ? d : (coerceAt(i, base) | 0) + d);
       }
+      case BOOL:
+        return r.readBits(1);
+      case F64:
+        f64Words[0] = r.readBits(32);
+        f64Words[1] = r.readBits(32);
+        return f64Scratch[0]!;
       default:
         return r.readBits(8);
     }
@@ -191,10 +241,10 @@ export function recordCodec<S extends Schema>(schema: S, encoding: Partial<Recor
         return Object.is(Math.fround(a), Math.fround(b));
       case F32Q:
         return stepCount(i, a) === stepCount(i, b);
-      case I32:
-        return (a | 0) === (b | 0);
+      case F64:
+        return Object.is(+a, +b);
       default:
-        return (a & 0xff) === (b & 0xff);
+        return coerceAt(i, a) === coerceAt(i, b);
     }
   }
 
@@ -207,6 +257,18 @@ export function recordCodec<S extends Schema>(schema: S, encoding: Partial<Recor
         return Math.fround(stepCount(i, v) * steps[i]);
       case I32:
         return v | 0;
+      case I8:
+        return (v << 24) >> 24;
+      case I16:
+        return (v << 16) >> 16;
+      case U16:
+        return v & 0xffff;
+      case U32:
+        return v >>> 0;
+      case BOOL:
+        return v ? 1 : 0;
+      case F64:
+        return +v;
       default:
         return v & 0xff;
     }

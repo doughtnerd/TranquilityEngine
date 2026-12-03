@@ -116,7 +116,7 @@ class QueryView implements Rows, Iterator<Row> {
     const i = this.defs.indexOf(def as unknown as DataComponentDef);
     if (i < 0) throw new Error(`rows.column(${def.id}): the query doesn't include it.`);
     this.collect();
-    return this.stores[i].arrays as unknown as Columns<S>;
+    return this.stores[i].columns() as unknown as Columns<S>;
   }
 
   node(index: number): GameObject {

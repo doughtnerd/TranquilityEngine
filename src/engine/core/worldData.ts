@@ -72,18 +72,15 @@ export class WorldData {
 
   /**
    * A script reload (ADR 0125): move each store whose definition `dataFor` replaces to the new definition, keeping
-   * the fields both have.
+   * the fields both have. Values move as plain JSON through the layouts (ADR 0680), so a field whose type changed
+   * (a number's kind, a string's size, a list's capacity) keeps what still fits.
    */
   swapDefinitions(dataFor: (old: DataComponentDef) => DataComponentDef | undefined): void {
     for (const [def, store] of [...this.stores]) {
       const next = dataFor(def);
       if (!next || next === def) continue;
       const moved = new DataStore(next, this.capacity);
-      for (const e of store.dense) {
-        const init: Record<string, number> = {};
-        for (const f of next.fields) if (store.arrays[f]) init[f] = store.arrays[f][e];
-        moved.add(e, init);
-      }
+      for (const e of store.dense) moved.add(e, store.read(e));
       this.stores.delete(def);
       this.stores.set(next, moved);
     }

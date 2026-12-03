@@ -1,5 +1,5 @@
 import { Component } from "./Component";
-import type { DataComponentDef, DataView, Schema } from "./data";
+import type { DataComponentDef, DataInit, DataView, Schema } from "./data";
 import { Vector3, type Vec3Input } from "./math";
 import { getComponentId, getComponentOptions, type ComponentClass } from "./registry";
 import { World } from "./World";
@@ -257,10 +257,10 @@ export class GameObject {
 
   // --- data components (ADR 0017) ---------------------------------------------------------------
 
-  addData<S extends Schema>(def: DataComponentDef<S>, init?: Partial<Record<keyof S, number | boolean>>): DataView<S> {
+  addData<S extends Schema>(def: DataComponentDef<S>, init?: DataInit<S>): DataView<S> {
     this.check();
     const store = this.world._dataStore(def as DataComponentDef);
-    store.add(this.entity, init as Record<string, number | boolean>);
+    store.add(this.entity, init as Readonly<Record<string, unknown>> | undefined);
     return store.view(this.entity) as DataView<S>;
   }
 

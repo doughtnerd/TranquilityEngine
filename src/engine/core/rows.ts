@@ -17,9 +17,12 @@ export interface Rows extends Iterable<Row> {
   /** How many rows matched. */
   readonly count: number;
   /**
-   * A data component's fields, as the typed arrays storing them, indexed by `indices`. Writes
-   * change the components. `def` must be one of the query's terms. Valid during this run: adding
-   * the component to more nodes, or creating nodes, can replace the arrays, so fetch it again after.
+   * A data component's leaves, as the typed arrays storing them, indexed by `indices` (ADR 0680):
+   * numbers and booleans by path (`columns["hull.hp"]`), list lengths at `"<list>.$length"` with
+   * `capacity` element slots per row, strings as `{ bytes, stride }`. Writes change the components
+   * but not their change versions: call `columns.markChanged(index)` when views and caches should
+   * see them. `def` must be one of the query's terms. Valid during this run: adding the component
+   * to more nodes, or creating nodes, can replace the arrays, so fetch it again after.
    */
   column<S extends Schema>(def: DataComponentDef<S>): Columns<S>;
   /** The node at an index. */
@@ -60,7 +63,7 @@ export class QueryRows implements Rows {
   column<S extends Schema>(def: DataComponentDef<S>): Columns<S> {
     const i = this.defs.indexOf(def as unknown as DataComponentDef);
     if (i < 0) throw new Error(`rows.column(${def.id}): the system's query doesn't include it.`);
-    return this.stores[i].arrays as unknown as Columns<S>;
+    return this.stores[i].columns() as unknown as Columns<S>;
   }
 
   node(index: number): GameObject {
