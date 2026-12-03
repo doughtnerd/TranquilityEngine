@@ -12,7 +12,7 @@ import { showPanel } from "./layout/store";
 import type { EditorProject } from "./projects";
 import { readOnlyMessage } from "./readOnly";
 
-import { assetKinds } from "./contributions";
+import { assetKinds, type AssetKindCreate } from "./contributions";
 import { messages } from "./messageSurface";
 import { currentProject, docVersion } from "./state";
 
@@ -79,9 +79,13 @@ function defaultFolder(kind: string): string {
  * given and it has a format. Its path, or null when nothing was written (read-only, a failed write, no such kind).
  */
 export function createAsset<T>(kind: string, options: CreateAssetOptions<T> = {}): Promise<string | null> {
+  return createWith(kind, registeredKind(kind)?.create as AssetKindCreate<T> | undefined, options);
+}
+
+/** `createAsset` by one of the kind's New… entries: its `create`, or one of its `moreCreates` (ADR 0676). */
+function createWith<T>(kind: string, create: AssetKindCreate<T> | undefined, options: CreateAssetOptions<T>): Promise<string | null> {
   const k = registeredKind(kind);
   const folder = options.folder ?? defaultFolder(kind);
-  const create = k?.create;
   const custom = create && "create" in create ? create : null;
   if (custom && !(k?.format && ("value" in options || options.name !== undefined))) return custom.create(folder);
   if (k?.format) {
@@ -106,14 +110,16 @@ export interface KindCreator {
 }
 
 /**
- * The New… menu's file entries (ADR 0149): every registered kind's `create`, in registration order (the core kinds
- * first). A disabled plugin's kinds, and so its entries, are gone.
+ * The New… menu's file entries (ADR 0149): every registered kind's `create`, then its `moreCreates` (ADR 0676), in
+ * registration order (the core kinds first). A disabled plugin's kinds, and so its entries, are gone.
  */
 export function kindCreators(): KindCreator[] {
   void assetKinds.version.value;
   return assetKinds
     .list()
-    .flatMap((k) => (k.create ? [{ kind: k.id, label: k.create.label, category: k.create.category, create: (folder: string) => createAsset(k.id, folder === "" ? {} : { folder }) }] : []));
+    .flatMap((k) =>
+      [...(k.create ? [k.create] : []), ...(k.moreCreates ?? [])].map((c) => ({ kind: k.id, label: c.label, category: c.category, create: (folder: string) => createWith(k.id, c, folder === "" ? {} : { folder }) })),
+    );
 }
 
 /** The file each panel has open, with the project it was opened in. */

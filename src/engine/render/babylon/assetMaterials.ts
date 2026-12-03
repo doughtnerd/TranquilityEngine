@@ -70,7 +70,11 @@ export class AssetMaterials {
     const resolved = this.resolve(path, level);
     const entry: AssetEntry = { resolved, material: null, owned: [], uses: new Set() };
     this.assets.set(path, entry);
-    if (resolved.kind === "graph") {
+    if (resolved.kind === "graph" && resolved.compiled!.target === "fog") {
+      // ADR 0676: a fog graph is volumetric fog's medium (the Fog's and FogVolumes' `material`), not a surface.
+      const message = `${resolved.where}: a fog graph can't shade a surface; drawing with the default material.`;
+      this.deps.warn({ key: message, message });
+    } else if (resolved.kind === "graph") {
       const load = (p: string, linear: boolean) => {
         entry.uses.add(normalizeAssetPath(p));
         return this.deps.loadGraphTexture(p, linear);

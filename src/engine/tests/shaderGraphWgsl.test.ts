@@ -74,7 +74,7 @@ describe("WGSL output of the shader graph compiler", () => {
   });
 
   it("has every helper a node asks for, every function typed", () => {
-    expect(Object.keys(HELPERS_WGSL).sort()).toEqual(["gradientNoise", "hsv", "mainLight", "random", "rotate", "simpleNoise", "tangentFrame", "valueNoise", "voronoi"]);
+    expect(Object.keys(HELPERS_WGSL).sort()).toEqual(["gradientNoise", "hsv", "mainLight", "noise3D", "random", "rotate", "simpleNoise", "tangentFrame", "valueNoise", "voronoi"]);
     for (const [name, text] of Object.entries(HELPERS_WGSL)) {
       checkShape(text, name);
       for (const m of text.matchAll(/\bfn\s+\w+\([^)]*\)\s*(->)?/g)) expect(m[1], `${name}: ${m[0]}`).toBe("->");

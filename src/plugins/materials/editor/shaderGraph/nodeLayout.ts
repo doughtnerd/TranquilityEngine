@@ -23,8 +23,12 @@ export interface NodeBox {
   previewTop: number | null;
 }
 
-/** True if a node can show a preview: it has a number output and isn't the output node or a property (as in Unity). */
-const hasPreview = (node: GraphNode, graph: ShaderGraph) => node.type !== "output" && node.type !== "property" && nodePorts(node, graph).outputs.some((p) => p.type !== "texture");
+/**
+ * True if a node can show a preview: it has a number output and isn't the output node or a property (as in Unity), and
+ * the graph isn't a fog graph, whose nodes read what only the fog's media pass has (ADR 0676).
+ */
+const hasPreview = (node: GraphNode, graph: ShaderGraph) =>
+  node.type !== "output" && node.type !== "property" && !(graph.target === "fog" && !graph.subgraph) && nodePorts(node, graph).outputs.some((p) => p.type !== "texture");
 
 /** How many number fields an input shows inline (0: none). */
 export function inlineFields(port: PortDef, connected: boolean, dynamic: ValueType): number {

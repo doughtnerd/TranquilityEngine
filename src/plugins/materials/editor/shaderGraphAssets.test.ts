@@ -5,6 +5,8 @@ import { materialsEditorPlugin } from ".";
 import { moveAssets } from "../../../editor/assetOps";
 import { joinPath, openFolderProject, type EditorProject } from "../../../editor/projects";
 import { assetKinds } from "../../../editor/contributions";
+import { kindCreators } from "../../../editor/assetKindHost";
+import { builtinFogGraph, FOG_GRAPH_BUILTIN } from "../../../engine/render/shaderGraph/fogGraph";
 import { editor } from "../../../editor/sdk";
 import type { ShaderGraph } from "../../../engine/scene/shaderGraph";
 import { addNode, moveNodes } from "./shaderGraph/graphEdit";
@@ -55,6 +57,22 @@ describe("shader graph formats (ADR 0134)", () => {
     const read = shaderSubgraphFormat.parse(JSON.parse(formatShaderGraph(defaultShaderSubGraph())), SUB);
     expect(read.problems).toEqual([]);
     expect(shaderSubgraphFormat.format(read.value)).toBe(formatShaderGraph(defaultShaderSubGraph()));
+  });
+});
+
+describe("New Fog Shader Graph (ADR 0676)", () => {
+  it("is a Shader entry after New Shader Graph that writes a copy of the built-in fog graph", async () => {
+    const entries = kindCreators().filter((c) => c.kind === "shadergraph");
+    expect(entries.map((c) => [c.label, c.category])).toEqual([
+      ["New Shader Graph", "Shader"],
+      ["New Fog Shader Graph", "Shader"],
+    ]);
+    const path = await entries[1].create("");
+    expect(path).toBe("shaders/New Fog Graph.shadergraph.json");
+    expect(onDisk(path!)).toBe(formatShaderGraph(builtinFogGraph(FOG_GRAPH_BUILTIN)!));
+    expect(editor.assets.read<ShaderGraph>(project, path!).value.target).toBe("fog");
+    // New Shader Graph still writes the default graph.
+    expect(onDisk((await entries[0].create(""))!)).toBe(formatShaderGraph(defaultShaderGraph()));
   });
 });
 

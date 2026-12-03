@@ -19,6 +19,9 @@ import { ShaderGraphToolbar } from "./ShaderGraphToolbar";
 import "../../../editor/graph/graph.css";
 import "./shaderGraph.css";
 
+/** What a fog graph's preview card says (ADR 0676): it has no surface to draw. */
+const FOG_PREVIEW_NOTE = "Fog graphs show in the scene, in volumetric fog.";
+
 /** The Shader Graph panel (ADR 0046): the graph open from the Assets panel, or how to open one. */
 export function ShaderGraphPanel() {
   const path = editor.assets.openIn(SHADER_GRAPH_PANEL);
@@ -202,9 +205,11 @@ function GraphEditor(props: { project: EditorProject; path: string }) {
   const previewHost = useRef<HTMLDivElement>(null);
   const preview = useRef<MaterialPreview | null>(null);
   const mesh = graph.previewMesh ?? "sphere";
+  /** A fog graph (ADR 0676) shades no surface: its preview card says where it shows instead. */
+  const fog = graph.target === "fog" && !graph.subgraph;
   // Made while the preview card is shown (docked in the canvas's corner), freed when it's hidden.
   useEffect(() => {
-    if (!showPreview || !previewHost.current) return;
+    if (!showPreview || fog || !previewHost.current) return;
     const p = new MaterialPreview(previewHost.current);
     p.onShaderError = setShaderError;
     preview.current = p;
@@ -213,13 +218,13 @@ function GraphEditor(props: { project: EditorProject; path: string }) {
       preview.current = null;
       setShaderError(null); // only the preview compiles the shader
     };
-  }, [showPreview]);
+  }, [showPreview, fog]);
   // Rebuild the preview's material when anything but node positions changes.
   const codeKey = JSON.stringify({ ...graph, previewMesh: 0, nodes: graph.nodes.map((n) => ({ ...n, position: 0 })) });
   useEffect(() => {
     preview.current?.setGraph(graph);
-  }, [codeKey, showPreview]);
-  useEffect(() => preview.current?.setMesh(mesh), [mesh, showPreview]); // and a newly shown preview
+  }, [codeKey, showPreview, fog]);
+  useEffect(() => preview.current?.setMesh(mesh), [mesh, showPreview, fog]); // and a newly shown preview
 
   // Node previews (ADR 0048): one offscreen renderer draws each node's preview about ten times a second.
   const previewGraphs = useMemo(() => {
@@ -390,16 +395,18 @@ function GraphEditor(props: { project: EditorProject; path: string }) {
               onResize={setPreviewSize}
               onClose={() => setShowPreview(false)}
               controls={
-                <select aria-label="Preview mesh" title="The mesh the preview draws (saved with the graph)" disabled={readOnly} value={mesh} onChange={(e) => commit(setGraphPreviewMesh(graph, (e.currentTarget as HTMLSelectElement).value as GraphPreviewMesh))}>
-                  {GRAPH_PREVIEW_MESHES.map((m) => (
-                    <option key={m} value={m}>
-                      {m[0].toUpperCase() + m.slice(1)}
-                    </option>
-                  ))}
-                </select>
+                fog ? undefined : (
+                  <select aria-label="Preview mesh" title="The mesh the preview draws (saved with the graph)" disabled={readOnly} value={mesh} onChange={(e) => commit(setGraphPreviewMesh(graph, (e.currentTarget as HTMLSelectElement).value as GraphPreviewMesh))}>
+                    {GRAPH_PREVIEW_MESHES.map((m) => (
+                      <option key={m} value={m}>
+                        {m[0].toUpperCase() + m.slice(1)}
+                      </option>
+                    ))}
+                  </select>
+                )
               }
             >
-              <div class="sg-preview" ref={previewHost} aria-label="Shader preview" title="Drag to turn" />
+              {fog ? <p class="sg-preview-note">{FOG_PREVIEW_NOTE}</p> : <div class="sg-preview" ref={previewHost} aria-label="Shader preview" title="Drag to turn" />}
             </GraphPreviewCard>
           )}
           {(problems.length > 0 || shaderError) && (
@@ -413,7 +420,7 @@ function GraphEditor(props: { project: EditorProject; path: string }) {
           )}
           {readOnly && <p class="sg-readonly">This project is read-only.</p>}
         </div>
-        {showCode && <pre class="sg-glsl" aria-label="Generated WGSL">{shaderGraphListing(compiled)}</pre>}
+        {showCode && <pre class="sg-glsl" aria-label={fog ? "Generated KSL" : "Generated WGSL"}>{shaderGraphListing(compiled)}</pre>}
       </div>
     </div>
   );
