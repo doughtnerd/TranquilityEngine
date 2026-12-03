@@ -3,6 +3,7 @@
  * ParticleSystems play. Activation warms what of it no warm-up drew yet: content that scripts made in `start()`
  * (the pirates sample's buoys), which no scene file names, so no load's warm set had it. No renderer types.
  */
+import type { GameObject } from "../core/GameObject";
 import type { World } from "../core/World";
 import { normalizeAssetPath } from "../scene/assetPath";
 import { getComponentId, type ComponentClass } from "../core/registry";
@@ -12,7 +13,8 @@ import { MeshRenderer, ParticleSystem } from "./components";
 
 /**
  * @internal The warm content of what `world` shows now (meshes deduplicated by what they draw, a blended one covering
- * the plain one). A renderer on a node with a script warms its blended variant too, as a scene's warm set does (`warmsBlended`).
+ * the plain one). A renderer on a node with a script on it or an ancestor warms its blended variant too, as a scene's warm
+ * set does (`warmsBlended`).
  */
 export function liveWarmContent(world: World): WarmContent {
   const meshes = new Map<string, WarmMesh>();
@@ -33,7 +35,10 @@ export function liveWarmContent(world: World): WarmContent {
   return { meshes: [...meshes.values()], effects: [...effects.values()], worldUI: false };
 }
 
-/** Whether the renderer's node has a script (`warmsBlended` over its components' type ids). */
+/** Whether the renderer's node or an ancestor has a script (`warmsBlended` over its components' type ids). */
 function scripted(r: MeshRenderer): boolean {
-  return warmsBlended(r._world._componentsOf(r.node.entity).map((c) => getComponentId(c.constructor as ComponentClass)));
+  for (let node: GameObject | null = r.node; node; node = node.parent) {
+    if (warmsBlended(r._world._componentsOf(node.entity).map((c) => getComponentId(c.constructor as ComponentClass)))) return true;
+  }
+  return false;
 }

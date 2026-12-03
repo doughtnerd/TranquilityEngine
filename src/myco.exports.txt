@@ -619,6 +619,7 @@ Vec3Input: type
 Vec3Like: type
 Vector2: value
 Vector3: value
+VolumetricSampling: type
 VoxelChange2D: type
 VoxelLink2D: type
 WORLD_STATES: value

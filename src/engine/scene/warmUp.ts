@@ -29,7 +29,8 @@ export interface WarmMesh {
   receiveShadows: boolean;
   /**
    * Also warm its alpha-blended variant: a script can fade the renderer (`setMaterialProperty("color")`
-   * with alpha below 1 switches a material to blending), so it's assumed for any node with a script.
+   * with alpha below 1 switches a material to blending), so it's assumed for any node with a script on it or on an
+   * ancestor (a ship's script fades its sails, a child node).
    */
   blended: boolean;
 }
@@ -135,9 +136,11 @@ export function warmSet(path: string | null, extra: readonly string[] = []): War
     if (isPrefabPath(p)) prefabs.add(p);
     for (const f of scene.files) if (isPrefabPath(f)) prefabs.add(normalizeAssetPath(f));
     const referenced: string[] = [];
+    const scriptedIds = new Set<string>(); // nodes with a script on them or an ancestor (parents come first)
     for (const node of scene.nodes) {
       const components = node.components;
-      const scripted = warmsBlended(components.map((c) => c.type));
+      const scripted = (node.parent !== undefined && scriptedIds.has(node.parent)) || warmsBlended(components.map((c) => c.type));
+      if (scripted) scriptedIds.add(node.id);
       for (const c of components) {
         const data = (c.data ?? {}) as Record<string, unknown>;
         if (c.type === "engine.MeshRenderer") {

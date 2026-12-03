@@ -21,6 +21,7 @@ import {
   sliceDepth,
   sliceJitter,
   sliceOf,
+  slicePoints,
   sliceRange,
   sphereBins,
   tileCounts,
@@ -105,6 +106,23 @@ describe("the depth jitter (ADR 0675)", () => {
     expect(sliceJitter(8, true)).toBe(sliceJitter(0, true));
     expect(sliceJitter(1003, true)).toBe(sliceJitter(3, true));
     expect(sliceJitter(5, false)).toBe(0.5);
+  });
+
+  it("says where froxels read the media for each sampling method (ADR 0677): count, jitter, per-froxel turn, lighting at the point", () => {
+    const at = (m: Parameters<typeof slicePoints>[0], temporal: boolean, frame: number) => [...slicePoints(m, temporal, frame)];
+    // Stable: four fixed points, the quarters' centres, every frame.
+    for (const f of [0, 3, 7]) expect(at("stable", true, f)).toEqual([4, 0.5, 0, 0]);
+    // Jittered: one point at the frame's Halton step, turned per froxel, lit there.
+    expect(at("jittered", true, 0)).toEqual([1, sliceJitter(0, true), 1, 1]);
+    expect(at("jittered", true, 5)).toEqual([1, sliceJitter(5, true), 1, 1]);
+    // Jittered supersampled: four points, each jittered within its quarter by the same step, lit at the middle.
+    expect(at("jitteredSupersampled", true, 2)).toEqual([4, sliceJitter(2, true), 1, 0]);
+    // Without the temporal blend nothing jitters.
+    expect(at("jittered", false, 5)).toEqual([1, 0.5, 0, 1]);
+    expect(at("jitteredSupersampled", false, 5)).toEqual([4, 0.5, 0, 0]);
+    // It fills the array it's given.
+    const out = new Float32Array(4);
+    expect(slicePoints("jittered", true, 1, out)).toBe(out);
   });
 });
 

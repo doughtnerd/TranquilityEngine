@@ -86,7 +86,7 @@ const volumeStates = new WeakMap<Scene, VolumesState>();
 export function setFogVolumes(scene: Scene, volumes: readonly FogVolumeState[]): void {
   let s = volumeStates.get(scene);
   if (!s) volumeStates.set(scene, (s = { count: 0, data: new Float32Array(FOG_VOLUME_MAX * FOG_VOLUME_VEC4S * 4) }));
-  const was = s.count > 0;
+  const was = fogVolumesCompiled(scene);
   const n = Math.min(FOG_VOLUME_MAX, volumes.length);
   const d = s.data;
   d.fill(0);
@@ -100,15 +100,25 @@ export function setFogVolumes(scene: Scene, volumes: readonly FogVolumeState[]):
     d[o + 16] = Math.min(1, Math.max(0, v.falloff));
   }
   s.count = n;
-  if (was !== n > 0) {
+  if (was !== fogVolumesCompiled(scene)) {
     scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag
     for (const m of shaderUsers.get(scene) ?? []) syncDefines(m, scene);
   }
 }
 
-/** Whether the scene has fog volumes (draws compile them in only then). */
+/** Whether the scene has fog volumes. */
 export function fogVolumesOn(scene: Scene): boolean {
   return (volumeStates.get(scene)?.count ?? 0) > 0;
+}
+
+/**
+ * Whether fogged draws compile fog volumes in (`MYCO_FOG_VOLUMES`): while the scene has any, and also while it has height
+ * fog or volumetric fog, with none, so the first volume to appear (a spawned fog cloud) or the last to leave the view
+ * changes no shader. Compiling them in made every transparent material compile again at once, a stall of seconds the
+ * first time; with no volumes the shader's loop ends at once.
+ */
+function fogVolumesCompiled(scene: Scene): boolean {
+  return fogVolumesOn(scene) || heightFogOn(scene) || volumetricFogOn(scene);
 }
 
 /**
@@ -339,7 +349,7 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
     const volumetric = fogged && volumetricFogOn(scene);
     const skip = volumetric && !this._material.needAlphaBlendingForMesh(mesh);
     defines.MYCO_HEIGHT_FOG = !skip && !!states.get(scene)?.on && fogged;
-    defines.MYCO_FOG_VOLUMES = !skip && fogVolumesOn(scene) && fogged;
+    defines.MYCO_FOG_VOLUMES = !skip && fogVolumesCompiled(scene) && fogged;
     defines.MYCO_VOLUMETRIC_FOG = volumetric && !skip;
   }
 
@@ -367,10 +377,9 @@ export class MycoHeightFogPlugin extends MycoMaterialPlugin {
       ubo.updateFloat4("mycoHeightFogColor", s.color[0], s.color[1], s.color[2], 1);
     }
     const v = volumeStates.get(scene);
-    if (v && v.count > 0) {
-      ubo.updateFloat4("mycoFogVolumeInfo", v.count, 0, 0, 0);
-      ubo.updateFloatArray("mycoFogVolumes", v.data);
-    }
+    // The count every time, 0 too: the define stays on with no volumes (`fogVolumesCompiled`), and a stale count drew the last ones.
+    ubo.updateFloat4("mycoFogVolumeInfo", v?.count ?? 0, 0, 0, 0);
+    if (v && v.count > 0) ubo.updateFloatArray("mycoFogVolumes", v.data);
     if ((subMesh?.materialDefines as HeightFogDefines | null)?.MYCO_VOLUMETRIC_FOG) {
       const view = volumetricView(scene, scene.activeCamera);
       const d = view?.data ?? VOLUMETRIC_OFF;
@@ -509,6 +518,8 @@ const shaderUsers = new WeakMap<Scene, Set<ShaderMaterial>>();
 const HEIGHT_DEFINE = "#define MYCO_HEIGHT_FOG";
 const VOLUMES_DEFINE = "#define MYCO_FOG_VOLUMES";
 const VOLUMETRIC_DEFINE = "#define MYCO_VOLUMETRIC_FOG";
+/** The three, in the order a ShaderMaterial lists them. */
+const FOG_DEFINES = [HEIGHT_DEFINE, VOLUMES_DEFINE, VOLUMETRIC_DEFINE];
 
 /** Add or remove `define` from a ShaderMaterial's defines; whether it changed. */
 function setDefine(defines: string[], define: string, on: boolean): boolean {
@@ -529,11 +540,15 @@ function syncDefines(m: ShaderMaterial, scene: Scene): void {
   // it compiles no fog of its own; a transparent one reads the grid.
   const on = volumetricFogOn(scene);
   const skip = on && !m.needAlphaBlending();
-  const height = setDefine(defines, HEIGHT_DEFINE, heightFogOn(scene) && !skip);
-  const volumes = setDefine(defines, VOLUMES_DEFINE, fogVolumesOn(scene) && !skip);
-  const volumetric = setDefine(defines, VOLUMETRIC_DEFINE, on && !skip);
-  if (volumetric) setDefine(m.options.samplers, FROXEL_ATLAS, on && !skip);
-  if (height || volumes || volumetric) m.markDirty(true);
+  // In one order whatever order they came on in: the defines are part of the shader's cache key, so another order is
+  // another compile, and a variant the warm-up made (ADR 0080) wasn't found when a fog effect first drew in play.
+  const want = FOG_DEFINES.filter((d) => (d === HEIGHT_DEFINE ? heightFogOn(scene) : d === VOLUMES_DEFINE ? fogVolumesCompiled(scene) : on) && !skip);
+  const have = defines.filter((d) => FOG_DEFINES.includes(d));
+  if (have.length === want.length && have.every((d, i) => d === want[i])) return;
+  for (let i = defines.length - 1; i >= 0; i--) if (FOG_DEFINES.includes(defines[i]!)) defines.splice(i, 1);
+  defines.push(...want);
+  setDefine(m.options.samplers, FROXEL_ATLAS, want.includes(VOLUMETRIC_DEFINE));
+  m.markDirty(true);
 }
 
 /**
@@ -568,10 +583,8 @@ export function useHeightFog(material: ShaderMaterial, scene: Scene): () => void
       effect.setFloat4("mycoHeightFogColor", s.color[0], s.color[1], s.color[2], 1);
     }
     const v = volumeStates.get(scene);
-    if (v && v.count > 0) {
-      effect.setFloat4("mycoFogVolumeInfo", v.count, 0, 0, 0);
-      effect.setFloatArray4("mycoFogVolumes", v.data);
-    }
+    effect.setFloat4("mycoFogVolumeInfo", v?.count ?? 0, 0, 0, 0); // 0 too (see bindForSubMesh)
+    if (v && v.count > 0) effect.setFloatArray4("mycoFogVolumes", v.data);
     if (volumetricFogOn(scene)) {
       const view = volumetricView(scene, scene.activeCamera);
       const d = view?.data ?? VOLUMETRIC_OFF;

@@ -157,6 +157,7 @@ export class FogFeature implements BabylonFeature {
       anisotropy: 0,
       ambient: 1,
       temporal: true,
+      sampling: "stable",
       sunScale: 1,
       lights: new Float32Array(VOLUMETRIC_LIGHT_MAX * VOLUMETRIC_LIGHT_VEC4S * 4),
       lightCount: 0,
@@ -172,6 +173,7 @@ export class FogFeature implements BabylonFeature {
     v.anisotropy = Math.min(0.9, Math.max(-0.9, fog.anisotropy));
     v.ambient = Math.min(1, Math.max(0, fog.ambient));
     v.temporal = fog.temporal;
+    v.sampling = fog.volumetricSampling;
     v.sunScale = Math.max(0, worldSun(world).light?.volumetricIntensity ?? 1);
     this.syncGraphs(world, fog, v);
     // The point and spot lights, nearest the camera first.
