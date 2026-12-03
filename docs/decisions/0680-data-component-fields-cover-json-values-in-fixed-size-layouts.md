@@ -128,6 +128,31 @@ generic: they go in `core/text/`, which the layout module and views import, and 
 
 **Defaults:** `0`, `false`, empty string, empty list; nested objects default leaf by leaf.
 
+## As built (2026-12-03)
+
+Differences from the decision above, recorded rather than rewriting it:
+
+- **`str512` has a two-byte length** (little-endian), so it holds 510 bytes, not 511; the other sizes have the one-byte
+  prefix as decided.
+- **String comparisons are `def.equals(view, field, literal)`**, not `Ship.fields.captain.equals(row, …)`: `def.fields`
+  stays the array of top-level names that callers already use. `view` is a row's view or a nested object's or list
+  element's. `rows.column` string columns compare with `columns.captain.equals(index, literal, element?)`.
+- **List lengths are their own leaves** at `"<list>.$length"` (`u16`); a list of numbers' elements are at the list's own
+  path (`columns["crew"]`, `capacity` per row), a list of objects' at `"crew.name"`. Field names may use letters,
+  digits, `_` and `$` but not `$length`; `markChanged` and `changeVersion` are reserved at the top level (they're
+  `Columns` methods).
+- **Change versions** come from one clock per store (unique across its rows); `columns.changeVersion(index)` reads one.
+- **Replication sends strings and lists as fixed slots**: a string's bytes (length first) and a list's length plus every
+  element slot, one codec field each. Unused bytes and slots are always zero, so a delta costs one bit for each, but a
+  send without a baseline sends them all. Sending only the used elements (length-dependent records) is left for later.
+  Field shapes in spawns take 4 bits of kind (`NET_PROTOCOL_VERSION` 8).
+- **There is no project lint in the repo**, so the size warnings are console warnings, once each: at `defineComponent`
+  (row over 256 bytes, any `str512`, a list over 256 bytes) and at `replicate()` (a replicated row over 64 bytes, with
+  the worst-case bytes per node per tick). The Inspector shows a data component's row size on its badge, with per-field
+  bytes and string/list usage in its tooltip and "n of capacity items" on lists. Authored values that don't fit are cut
+  with a warning on load.
+- **Inputs** read booleans as 0 or 1 (`InputValues<S>`), as the codec carries them; writes take `true`/`false` too.
+
 ## Alternatives considered
 
 - **Strings only (this record's first draft).** Covers names, but records and short lists would still live outside
