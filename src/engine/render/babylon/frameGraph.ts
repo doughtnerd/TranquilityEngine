@@ -509,6 +509,42 @@ export function hasSceneFrame(scene: Scene): boolean {
 }
 
 /** @internal The frame graph of one Babylon scene (ADR 0075 stage 3). */
+/**
+ * After a render pass that skips some of the submeshes it sorts (ADR 0675's split opaque and transparent passes), clear
+ * the "active this pass" mark Babylon put on each skipped submesh's mesh. Babylon clears it only when the mesh draws, and
+ * an instance's source mesh that keeps it is skipped by every later pass, so every instanced mesh vanished while
+ * volumetric fog was on. Babylon's shadow generator does the same for the transparent submeshes it skips.
+ */
+function releaseUndrawn(task: FrameGraphObjectRendererTask): void {
+  const renderer = task.objectRenderer;
+  renderer.onFinishRenderingObservable.add(() => {
+    const groups = (renderer as unknown as { _renderingManager: { _renderingGroups: (RenderingGroupLists | undefined)[] } })._renderingManager._renderingGroups;
+    for (const g of groups) {
+      if (!g) continue;
+      if (!renderer.renderDepthOnlyMeshes) release(g._depthOnlySubMeshes);
+      if (!renderer.renderOpaqueMeshes) release(g._opaqueSubMeshes);
+      if (!renderer.renderAlphaTestMeshes) release(g._alphaTestSubMeshes);
+      if (!renderer.renderTransparentMeshes) release(g._transparentSubMeshes);
+    }
+  });
+}
+
+interface SubMeshList {
+  data: { getEffectiveMesh(): { _internalAbstractMeshDataInfo: { _isActiveIntermediate: boolean } } }[];
+  length: number;
+}
+interface RenderingGroupLists {
+  _depthOnlySubMeshes: SubMeshList;
+  _opaqueSubMeshes: SubMeshList;
+  _alphaTestSubMeshes: SubMeshList;
+  _transparentSubMeshes: SubMeshList;
+}
+
+function release(list: SubMeshList | undefined): void {
+  if (!list) return;
+  for (let k = 0; k < list.length; k++) list.data[k]!.getEffectiveMesh()._internalAbstractMeshDataInfo._isActiveIntermediate = false;
+}
+
 export class BabylonFrame {
   private graph: FrameGraph | null = null;
   private key = "";
@@ -954,6 +990,7 @@ export class BabylonFrame {
     if (volumetric && geometry) {
       render.renderTransparentMeshes = false;
       render.renderParticles = false;
+      releaseUndrawn(render);
       volumetric.addApply(render.outputTexture, geometry.geometryViewDepthTexture, size);
       transparent = new FrameGraphSceneRendererTask(`renderTransparent${i}`, graph, this.scene, { enableClusteredLights: true });
       transparent.reads.push(...render.reads);
@@ -969,6 +1006,7 @@ export class BabylonFrame {
       transparent.renderDepthOnlyMeshes = false;
       transparent.renderOpaqueMeshes = false;
       transparent.renderAlphaTestMeshes = false;
+      releaseUndrawn(transparent);
       graph.addTask(transparent);
       source = transparent.outputTexture;
     }

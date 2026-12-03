@@ -569,6 +569,65 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     engine.dispose();
   });
 
+  it("keeps drawing instanced meshes in the split passes: each clears the mark on the meshes it sorts but doesn't draw", async () => {
+    // Babylon marks a mesh active when a pass sorts it and clears the mark only when it draws; an instance's source mesh
+    // still marked is skipped by every later pass. The transparent pass sorts the opaque meshes without drawing them, so
+    // before the fix every instanced mesh (hulls, sails, palms) vanished from the frame after volumetric fog came on.
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { CreateBox } = await import("@babylonjs/core/Meshes/Builders/boxBuilder.js");
+    const { StandardMaterial } = await import("@babylonjs/core/Materials/standardMaterial.js");
+    await import("@babylonjs/core/Meshes/instancedMesh.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const { setVolumetricFog } = await import("../render/babylon/volumetricFog");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", new Vector3(0, 0, -10), scene);
+    const source = CreateBox("hull", { size: 1 }, scene);
+    source.material = new StandardMaterial("wood", scene);
+    source.isVisible = false;
+    const instance = source.createInstance("hull1");
+    const frame = new BabylonFrame(scene);
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.reject(new Error("no GPU")));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const drawn = vi.spyOn(source, "render");
+    try {
+      setVolumetricFog(scene, settings());
+      frame.render([{ camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects: null, toneMapping: "agx" as const, exposure: 1 }], [], [], 1);
+      await new Promise((r) => setTimeout(r, 0));
+      type Renderer = { renderList: unknown[] | null; activeCamera: unknown; initRender(w: number, h: number): void; render(): void; finishRender(): void };
+      const renderer = (name: string) => (added.mock.calls.map(([t]) => t).find((t) => t.name === name) as unknown as { objectRenderer: Renderer }).objectRenderer;
+      const passes = [renderer("render0"), renderer("renderTransparent0")];
+      for (const r of passes) {
+        r.renderList = [instance];
+        r.activeCamera = camera;
+      }
+      for (let f = 0; f < 3; f++) {
+        scene.incrementRenderId();
+        drawn.mockClear();
+        for (const r of passes) {
+          r.initRender(1, 1);
+          r.render();
+          r.finishRender();
+        }
+        expect(drawn, `frame ${f}`).toHaveBeenCalled();
+      }
+    } finally {
+      setVolumetricFog(scene, null);
+      drawn.mockRestore();
+      added.mockRestore();
+      build.mockRestore();
+      logged.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+
   it("adds each camera's froxel task before its render pass, then fogs the opaque scene before drawing transparent surfaces and particles over it", async () => {
     const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
     const { Scene } = await import("@babylonjs/core/scene.js");
