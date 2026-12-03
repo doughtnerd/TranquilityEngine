@@ -130,7 +130,7 @@ ship rows with an `Awareness` component written by a system from `awareness.ts`'
 - Breaking: `defineUIService` and `UIView.player` are removed; Pirates' HUD and leave dialog are rewritten.
 - Lists need entities and components where a service could build arrays ad hoc; view-relative lists need data (masks)
   written by a system.
-- Depends on 0679 (groups, `state`) and 0680 (string fields) for the HUD's names and labels.
+- Depends on 0679 (groups, `state`) and 0680 (strings, nested and list fields) for the HUD's names, labels and records.
 
 ## Deprecates
 

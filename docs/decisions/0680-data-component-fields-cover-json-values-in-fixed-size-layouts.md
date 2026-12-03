@@ -1,0 +1,121 @@
+# 0680. Data component fields cover JSON values (numbers, booleans, strings, nested objects, arrays) in fixed-size layouts
+
+- **Status:** Proposed
+- **Date:** 2026-12-03
+- **Deciders:** Chris Carlson
+- **Supersedes:** —
+- **Related:** 0013, 0017 (amends), 0033, 0064, 0100
+
+## Context
+
+Data component fields are `f32`, `i32` or `u8` (`core/data.ts`): one typed-array column per field. 0017 left
+"field types beyond numbers (strings, node refs, enums)" open (open question O5). Game state that views and other
+systems need includes text (captain names, a status line), flags, small records (a colour, a range) and short lists
+(a loadout, the last few hits). Today such state lives on behaviours or in module state, out of reach of queries,
+replication by schema and the editor's data view.
+
+RPCs already carry variable-length strings (`str` in `net/messages.ts`); inputs refuse them. Unity's ECS answer is
+fixed-size value types: `FixedString32Bytes`/`64`/`128`/`512`/`4096`, `FixedList32Bytes<T>` and up, and nested
+structs.
+
+The rule the owner set: **anything JSON can hold is available as a field type, as long as it has a layout that is fast
+to store and send.** JSON values are numbers, booleans, strings, objects, arrays and null; each gets a fixed-size
+layout below.
+
+## Decision
+
+**Field types, by JSON value:**
+
+| JSON value | Field types | Layout |
+|---|---|---|
+| number | `f32`, `f64`, `i8`, `i16`, `i32`, `u8`, `u16`, `u32` | one typed-array column (adds `f64`, `i8`, `i16`, `u16`, `u32` to today's three) |
+| boolean | `bool` | a `u8` column; one bit on the wire |
+| string | `str16`, `str32`, `str64`, `str128`, `str256`, `str512` | UTF-8, length-prefixed, fixed bytes per row (below) |
+| object | a nested schema: `{ x: f32, y: f32 }` | flattened into one column per leaf (`pos.x`, `pos.y`), struct of arrays |
+| array | `list(type, capacity)` | a length plus `capacity` elements of `type`, each element laid out as its own columns |
+| null | none | not a value type; a field is never null (use a `bool` beside it, or an empty string/list) |
+
+```ts
+export const Ship = defineComponent("pirates.Ship", {
+  captain: str32,
+  sinking: bool,
+  hull: { hp: f32, max: f32 },
+  crew: list({ name: str16, role: u8 }, 8),
+});
+
+const s = node.addData(Ship, { captain: "Anne Bonny", hull: { hp: 100, max: 100 } });
+s.hull.hp -= 10;             // nested objects read and write as objects
+s.crew.push({ name: "Mary", role: 2 });
+s.captain = "Calico Jack";   // strings are plain strings
+```
+
+**Public API is plain JSON values.** A row view exposes nested objects as objects, lists as array-like views
+(`length`, index, iteration, `push`, `clear`, `set`), strings as strings, booleans as booleans. Users never see bytes,
+offsets or strides. Typed views keep their TypeScript types from the schema.
+
+**Strings:** a fixed number of bytes per row holding UTF-8 with a one-byte length prefix (`str32` holds up to 31
+bytes; ASCII is one byte a character). The setter cuts at the last whole UTF-8 character that fits (never
+mid-character) and warns once per component and field. `rows.column(def)` gives a string field as `{ bytes, stride }`
+for hot loops that compare or copy without decoding.
+
+**Lists:** `list(type, capacity)` holds up to `capacity` elements (a `u16` length column plus `capacity` slots of the
+element's columns). Pushing past capacity drops the element and warns once. Elements may be any field type, including
+nested objects and strings; lists of lists are allowed, but count toward size like anything else.
+
+**Size is the user's choice, with warnings.** Every component's per-row byte size is known from its schema. Nothing is
+refused for being large; the user is told:
+
+- the editor's Inspector shows a component's row size, and bytes used / capacity for each string and list field;
+- the project lint warns for a component row over 256 bytes, for `str512` and lists over 256 bytes on any component,
+  and for replicated components whose row is over 64 bytes, with the worst-case bandwidth per entity per tick;
+- authored values that don't fit (a long name in a scene) are flagged by the lint and cut with a warning on load.
+
+**Scene and prefab files (0013)** store fields as plain JSON: numbers, booleans, strings, objects, arrays.
+
+**Replication (0033)** sends by schema, column by column as today, delta-compressed against the last acknowledged
+value. Strings and lists send their length and only the elements in use, so a short name in a `str128` field or two
+items in a 16-slot list cost what they hold; `bool`s pack to bits. `quantize` applies to numeric leaves at any depth.
+
+**Inputs (`defineInput`)** accept numbers and `bool`s only, as now (send text and records with an RPC).
+
+**Defaults:** `0`, `false`, empty string, empty list; nested objects default leaf by leaf.
+
+## Alternatives considered
+
+- **Strings only (this record's first draft).** Covers names, but records and short lists would still live outside
+  components.
+- **Arbitrary JSON in a field (`json` type, stored as a JS object).** Most flexible, but not columnar, no fixed size,
+  no cheap delta or snapshot, and every system pays for object identity. The fixed layouts cover the same values.
+- **A string table (interned ids in an `i32` field).** Compact, and 0100 interns spawn strings per connection, but
+  values stop being self-contained in the row. Games can still do this themselves.
+- **Variable-length lists (Unity's `DynamicBuffer`).** Unbounded, but per-entity heap storage and variable snapshots;
+  left open (also 0681's open question).
+
+## Consequences
+
+**Positive**
+- Game state of every everyday shape lives in components: queryable, replicated by schema, saved in scenes, shown in
+  the editor and bindable by views (0681).
+- Memory per row is known from the schema; what's in use is all that goes on the wire.
+
+**Negative / costs**
+- Reading a string allocates (decode); hot loops should use the byte column.
+- Fixed capacities: a long name or a long list is cut, visibly (lint, Inspector, warnings).
+- Every generic column walk (snapshots, replication layout, prediction's restore, the editor's data view) must handle
+  flattened nested columns, strided string bytes and list lengths. This is most of the build.
+
+## Deprecates
+
+Nothing. Answers 0017's open question O5 for strings and structured values (node references and enums stay open).
+
+## Open questions
+
+- `str4096` (Unity's largest fixed string): add when a use appears.
+- Node references and enums as field types (the rest of O5).
+- Variable-length per-entity buffers (see Alternatives).
+
+## References
+
+- `src/engine/core/data.ts` (`ScalarType`, `Schema`, `DataStore`), `src/engine/net/messages.ts` (`str` for RPCs),
+  `src/engine/net/input.ts` (inputs refuse strings), `docs/architecture/open-questions.md` (O5).
+- Unity Collections: `FixedString32Bytes` to `FixedString4096Bytes`, `FixedList32Bytes<T>` and siblings.
