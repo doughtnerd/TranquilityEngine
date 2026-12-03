@@ -1,6 +1,6 @@
 # 0668. Game UI is layered: services feed views, commands are input actions, and screens are a stack of named routes
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by [0681](0681-ui-views-show-data-components-and-ui-services-are-removed.md) (UI services removed; views show data components)
 - **Date:** 2026-12-02
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

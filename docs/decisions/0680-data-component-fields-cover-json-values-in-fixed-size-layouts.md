@@ -1,6 +1,6 @@
 # 0680. Data component fields cover JSON values (numbers, booleans, strings, nested objects, arrays) in fixed-size layouts
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

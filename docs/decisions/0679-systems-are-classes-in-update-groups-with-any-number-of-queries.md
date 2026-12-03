@@ -1,6 +1,6 @@
 # 0679. Systems are classes in update groups, with any number of queries; `defineSystem` stays as the shorthand
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

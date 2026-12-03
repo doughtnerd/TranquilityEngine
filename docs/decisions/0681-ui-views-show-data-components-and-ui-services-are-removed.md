@@ -1,6 +1,6 @@
 # 0681. UI views show data components: a view's props are the components it lists on its node and the rows it binds; UI services are removed
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-03
 - **Deciders:** Chris Carlson
 - **Supersedes:** 0668 in part (UI services, its part 1, and the service half of part 2)

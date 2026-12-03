@@ -1,6 +1,6 @@
 # 0678. Systems have onCreate, onUpdate and onDestroy, run once per World
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [0679](0679-systems-are-classes-in-update-groups-with-any-number-of-queries.md) (systems are classes with `SystemState`; per-World state lives in components, so `onCreate` returning state is dropped)
 - **Date:** 2026-12-03
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

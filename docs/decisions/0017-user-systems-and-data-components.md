@@ -1,6 +1,6 @@
 # 0017. User systems and data components in v1; no engine event system
 
-- **Status:** Accepted, amended by 0032 (several Worlds, each with its own loop, clock and tick rate); amended by [0397](0397-system-ordering-loops-fail-at-definition-for-the-engine-and-are-broken-for-scripts.md) (ordering loops); amended by [0678](0678-systems-have-oncreate-onupdate-and-ondestroy.md) (`run` is `onUpdate`; `onCreate`/`onDestroy`)
+- **Status:** Accepted, amended by 0032 (several Worlds, each with its own loop, clock and tick rate); amended by [0397](0397-system-ordering-loops-fail-at-definition-for-the-engine-and-are-broken-for-scripts.md) (ordering loops); amended by [0678](0678-systems-have-oncreate-onupdate-and-ondestroy.md) (`run` is `onUpdate`; `onCreate`/`onDestroy`); amended by [0679](0679-systems-are-classes-in-update-groups-with-any-number-of-queries.md) (class systems, update groups replace phases); amended by [0680](0680-data-component-fields-cover-json-values-in-fixed-size-layouts.md) (field types beyond numbers)
 - **Date:** 2026-10-31
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0007)

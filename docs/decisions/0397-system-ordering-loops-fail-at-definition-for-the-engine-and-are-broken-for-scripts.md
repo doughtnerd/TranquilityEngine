@@ -1,6 +1,6 @@
 # 0397. System ordering loops fail at definition for the engine and are broken for scripts; a fixed timestep may be longer than the max frame time
 
-- **Status:** Accepted
+- **Status:** Accepted, amended by [0679](0679-systems-are-classes-in-update-groups-with-any-number-of-queries.md) (loops are found and broken per update group)
 - **Date:** 2026-11-24
 - **Deciders:** Chris Carlson
 - **Supersedes:** — (amends 0017 and 0032 on system ordering; amends the `time` checks of 0272)
