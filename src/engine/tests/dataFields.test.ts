@@ -142,7 +142,7 @@ describe("zero allocation in steady state (ADR 0680)", () => {
 });
 
 describe("change versions (ADR 0680)", () => {
-  it("move on every write through a view and on add; raw column writes need markChanged", () => {
+  it("move on a write through a view that changes a value, and on add; raw column writes need markChanged", () => {
     const world = new World();
     const n = node(world);
     const store = world._dataStore(Ship);
@@ -162,6 +162,44 @@ describe("change versions (ADR 0680)", () => {
     cols.markChanged(n.entity);
     expect(cols.changeVersion(n.entity)).not.toBe(before);
     expect(s.hull.max).toBe(9);
+  });
+
+  it("stay put when a write leaves every stored value as it was", () => {
+    const world = new World();
+    const n = node(world);
+    const store = world._dataStore(Ship);
+    const s = n.addData(Ship, { captain: "Anne", sinking: true, hull: { hp: 0.1, max: 5 }, crew: [{ name: "Mary", role: 2 }] });
+    const nums = n.addData(Numbers, { d: 7, e: 1 });
+    const numStore = world._dataStore(Numbers);
+    const version = store.changeVersion(n.entity);
+    const numVersion = numStore.changeVersion(n.entity);
+    s.hull.hp = 0.1; // an f32 holds Math.fround(0.1): writing 0.1 again is the same stored value
+    s.hull.max = 5;
+    s.sinking = true;
+    s.captain = "Anne";
+    s.crew[0]!.name = "Mary";
+    s.crew.set(0, { name: "Mary", role: 2 });
+    s.hull = { hp: 0.1, max: 5 };
+    nums.d = 7;
+    nums.e = 257; // wraps to 1 in a u8
+    expect(store.changeVersion(n.entity)).toBe(version);
+    expect(numStore.changeVersion(n.entity)).toBe(numVersion);
+    s.captain = "x".repeat(40); // cut to 30 bytes: a change
+    const cut = store.changeVersion(n.entity);
+    expect(cut).not.toBe(version);
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    s.captain = "x".repeat(50); // cut to the same 30 bytes: no change
+    expect(store.changeVersion(n.entity)).toBe(cut);
+    s.crew[0]!.role = 3;
+    const moved = store.changeVersion(n.entity);
+    expect(moved).not.toBe(cut);
+    s.crew.clear();
+    const cleared = store.changeVersion(n.entity);
+    expect(cleared).not.toBe(moved);
+    s.crew.clear(); // already empty
+    expect(store.changeVersion(n.entity)).toBe(cleared);
+    s.crew.push({ name: "", role: 0 }); // the length changed, though the element holds defaults
+    expect(store.changeVersion(n.entity)).not.toBe(cleared);
   });
 
   it("let a cached string see a raw byte write once it's marked changed", () => {

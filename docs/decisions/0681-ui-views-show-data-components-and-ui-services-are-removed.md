@@ -139,8 +139,8 @@ Differences from the decision above, and what it left open:
   before. `UIControlMapper` owns its view's node, so it puts `ControlledBy { player }` there (none under a game canvas,
   whose hierarchy then decides).
 - **`DataValues<S>`** (`myco`): a component's fields as plain values, the type of a prop's store value.
-- **Writers write only changes.** Any write bumps a row's version, so Pirates' systems compare before writing (`put`:
-  an `f32` holds `Math.fround` of what's written).
+- **Writers just write.** A write that leaves the stored value as it was doesn't bump a row's version (0680's
+  amendment, 2026-12-03), so Pirates' systems assign every field every frame; the `put` compare-first helper is gone.
 - **Pirates.** Text fields are strings where the HUD showed words (`phase`, `battery`, `flag`, `edge`, `fog`), so
   `hudFormat.ts` stays pure. Beyond the six HUD components: `LeaveChoice { canLeave: bool }` on the dialog's node;
   `ScoreCard` on ships (the leaderboard's row: name, colour, whole score; `pirates.Captain` is the action set's id);

@@ -1,6 +1,7 @@
 // The systems that write the HUD's data (ADR 0681, hudData.ts): what this client knows, once a frame before the UI takes
 // it (`before: [UISystemGroup]`). They never know views exist; the engine gives a view what changed (by change version).
-// Each writes a field only when its value differs (`put`), so an unchanged fact doesn't wake the view.
+// They write every field every frame: a write that leaves the stored value as it was isn't a change, so an unchanged
+// fact doesn't wake the view.
 import { Camera, GameObject, InputPlayers, PresentationSystemGroup, Time, Transform, UISystemGroup, Vector3, defineSystem, type DataView } from "myco";
 import { chartPoint, chartedBy, compass, edgeMarker, edgeStatus, flagChartedBy, flagSeenBy, seenBy, type SeaShip } from "./awareness";
 import { Battery, CLOUD_RADIUS, Cloud, FlagState, Obstacle, Phase, Pickup, PowerUp, RELOAD, RESULTS_SECONDS, SHIP_HP, Ship, TEAM_COLORS, cloudSpots, flag, game, inCloudAmong, myShip, ships, type CloudSpot, type ShipInfo } from "./data";
@@ -21,13 +22,6 @@ const MINIMAP = { left: 12 + 176, bottom: 12 + 196 };
 const PICKUP_COLORS: Record<number, string> = { [PowerUp.wind]: "#66b3ff", [PowerUp.ghost]: "#b48cff", [PowerUp.storm]: "#8c99b0" };
 /** Teams a mask has a bit for (`teamBit`): every team colour. */
 const TEAMS = TEAM_COLORS.length;
-
-/** Write `value` to field `key` of a row's view, only when it differs (an `f32` field holds `Math.fround` of what's written). */
-function put<T extends object, K extends keyof T>(view: T, key: K, value: T[K]): void {
-  const now = view[key];
-  if (now === value || (typeof value === "number" && now === Math.fround(value))) return;
-  view[key] = value;
-}
 
 /** The HUD's own facts, on its node: this ship, the match, its clocks, the flag, the banners and markers, the controls. */
 defineSystem({
@@ -59,49 +53,49 @@ defineSystem({
 
     for (const r of rows) {
       const p = r.hudPlayer as DataView<typeof HudPlayer.schema>;
-      put(p, "present", !!ship);
-      put(p, "team", viewer);
-      put(p, "hp", ship ? Math.max(0, ship.data.hp) : SHIP_HP);
-      put(p, "maxHp", SHIP_HP);
-      put(p, "color", ship ? (TEAM_COLORS[ship.data.team] ?? "") : "");
-      put(p, "sunk", ship ? Math.max(0, ship.data.sunk) : 0);
-      put(p, "battery", (ship?.data.battery ?? Battery.starboard) === Battery.port ? "port" : "starboard");
-      put(p, "reloadPort", ship?.data.reloadPort ?? 0);
-      put(p, "reloadStarboard", ship?.data.reloadStarboard ?? 0);
-      put(p, "reloadTime", RELOAD);
-      put(p, "wind", ship?.data.wind ?? 0);
-      put(p, "ghost", ship?.data.ghost ?? 0);
-      put(p, "cloud", !!ship?.data.cloud);
+      p.present = !!ship;
+      p.team = viewer;
+      p.hp = ship ? Math.max(0, ship.data.hp) : SHIP_HP;
+      p.maxHp = SHIP_HP;
+      p.color = ship ? (TEAM_COLORS[ship.data.team] ?? "") : "";
+      p.sunk = ship ? Math.max(0, ship.data.sunk) : 0;
+      p.battery = (ship?.data.battery ?? Battery.starboard) === Battery.port ? "port" : "starboard";
+      p.reloadPort = ship?.data.reloadPort ?? 0;
+      p.reloadStarboard = ship?.data.reloadStarboard ?? 0;
+      p.reloadTime = RELOAD;
+      p.wind = ship?.data.wind ?? 0;
+      p.ghost = ship?.data.ghost ?? 0;
+      p.cloud = !!ship?.data.cloud;
 
       const m = r.hudMatch as DataView<typeof HudMatch.schema>;
-      put(m, "phase", g?.phase === Phase.over ? "over" : playing ? "playing" : "waiting");
-      put(m, "winner", g?.phase === Phase.over ? g.winner : -1);
-      put(m, "resultsNote", hud.resultsNote ?? "");
-      put(m, "stormIsMine", !!g && g.stormTeam === ship?.data.team);
+      m.phase = g?.phase === Phase.over ? "over" : playing ? "playing" : "waiting";
+      m.winner = g?.phase === Phase.over ? g.winner : -1;
+      m.resultsNote = hud.resultsNote ?? "";
+      m.stormIsMine = !!g && g.stormTeam === ship?.data.team;
 
       const t = r.hudTimers as DataView<typeof HudTimers.schema>;
-      put(t, "timeLeft", g?.timeLeft ?? 0);
-      put(t, "storm", g?.storm ?? 0);
-      put(t, "resultsLeft", g ? RESULTS_SECONDS - g.results : 0);
+      t.timeLeft = g?.timeLeft ?? 0;
+      t.storm = g?.storm ?? 0;
+      t.resultsLeft = g ? RESULTS_SECONDS - g.results : 0;
 
       const s = r.hudScores as DataView<typeof HudScores.schema>;
-      put(s, "holder", seenFlag?.carrier ?? -1);
+      s.holder = seenFlag?.carrier ?? -1;
       const flagState = chartedFlag ? (chartedFlag.carrier < 0 ? "loose" : "held") : seenFlag ? "ghost" : "hidden";
-      put(s, "flag", flagState);
-      put(s, "flagHolder", flagState === "held" ? captainOf(all, chartedFlag!.carrier, names) : flagState === "ghost" ? captainOf(all, seenFlag!.carrier, names) : "");
+      s.flag = flagState;
+      s.flagHolder = flagState === "held" ? captainOf(all, chartedFlag!.carrier, names) : flagState === "ghost" ? captainOf(all, seenFlag!.carrier, names) : "";
 
       const screen = r.hudScreen as DataView<typeof HudScreen.schema>;
       writeEdge(screen, afloat ? ship : null, radius);
-      put(screen, "fog", fog(afloat ? ship : null, clouds));
+      screen.fog = fog(afloat ? ship : null, clouds);
       writeMarkers(screen, ship, playing ? chartedFlag : null, afloat ? edgeStatus(ship.node.transform!.position.x, ship.node.transform!.position.z, radius) : null, all.length);
 
       const c = r.hudControls as DataView<typeof HudControls.schema>;
-      put(c, "steer", labels.steer);
-      put(c, "port", labels.port);
-      put(c, "starboard", labels.starboard);
-      put(c, "fire", labels.fire);
-      put(c, "drop", labels.drop);
-      put(c, "leave", labels.leave);
+      c.steer = labels.steer;
+      c.port = labels.port;
+      c.starboard = labels.starboard;
+      c.fire = labels.fire;
+      c.drop = labels.drop;
+      c.leave = labels.leave;
     }
   },
 });
@@ -121,14 +115,14 @@ defineSystem({
       const data = r.ship as DataView<typeof Ship.schema>;
       const c = r.scoreCard as DataView<typeof ScoreCard.schema>;
       const mine = r.node === me;
-      put(c, "team", data.team);
-      put(c, "name", captainName(data, mine, names));
-      put(c, "color", TEAM_COLORS[data.team] ?? "#ffffff");
-      put(c, "score", Math.floor(data.score));
-      put(c, "kills", data.kills);
-      put(c, "sinks", data.sinks);
-      put(c, "mine", mine);
-      put(c, "sunk", data.sunk > 0);
+      c.team = data.team;
+      c.name = captainName(data, mine, names);
+      c.color = TEAM_COLORS[data.team] ?? "#ffffff";
+      c.score = Math.floor(data.score);
+      c.kills = data.kills;
+      c.sinks = data.sinks;
+      c.mine = mine;
+      c.sunk = data.sunk > 0;
 
       clouds ??= cloudSpots();
       const p = r.transform.position;
@@ -140,8 +134,8 @@ defineSystem({
         if (chartedBy(team, sea, clouds)) charted |= teamBit(team);
       }
       const a = r.awareness as DataView<typeof Awareness.schema>;
-      put(a, "seenBy", seen);
-      put(a, "chartedBy", charted);
+      a.seenBy = seen;
+      a.chartedBy = charted;
     }
   },
 });
@@ -157,11 +151,11 @@ defineSystem({
     const scale = CHART / (radius * 2);
     const place = (spot: DataView<typeof ChartSpot.schema>, x: number, z: number, size: number, color: string, shown: boolean): void => {
       const at = chartPoint(x, z, radius, CHART);
-      put(spot, "x", at.x);
-      put(spot, "y", at.y);
-      put(spot, "size", size);
-      put(spot, "color", color);
-      put(spot, "shown", shown);
+      spot.x = at.x;
+      spot.y = at.y;
+      spot.size = size;
+      spot.color = color;
+      spot.shown = shown;
     };
     for (const r of state.query(Transform, ChartSpot, Ship)) {
       const data = r.ship as DataView<typeof Ship.schema>;
@@ -197,7 +191,7 @@ defineSystem({
   query: [LeaveChoice],
   onUpdate(rows) {
     const canLeave = !!GameObject.findObjectOfType(Hud)?.leaveMatch;
-    for (const r of rows) put(r.leaveChoice as DataView<typeof LeaveChoice.schema>, "canLeave", canLeave);
+    for (const r of rows) (r.leaveChoice as DataView<typeof LeaveChoice.schema>).canLeave = canLeave;
   },
 });
 
@@ -206,12 +200,12 @@ function writeEdge(screen: DataView<typeof HudScreen.schema>, ship: ShipInfo | n
   const p = ship?.node.transform!.position;
   const at = p ? edgeStatus(p.x, p.z, radius) : null;
   if (!at || at.state === "inside") {
-    put(screen, "edge", "");
+    screen.edge = "";
     return;
   }
-  put(screen, "edge", at.state);
-  put(screen, "way", compass(at.homeX, at.homeZ));
-  put(screen, "pulse", at.state === "outside" ? Math.round((0.75 + 0.25 * Math.sin(Time.time * 8)) * 20) / 20 : 1);
+  screen.edge = at.state;
+  screen.way = compass(at.homeX, at.homeZ);
+  screen.pulse = at.state === "outside" ? Math.round((0.75 + 0.25 * Math.sin(Time.time * 8)) * 20) / 20 : 1;
 }
 
 /** Whether this ship is inside a fog cloud: its own ("own"), another's ("other"), or none (""). */
@@ -260,11 +254,11 @@ function writeMarkers(screen: DataView<typeof HudScreen.schema>, ship: ShipInfo 
 }
 
 function writeMarker(view: DataView<typeof HudScreen.schema>["flagMarker"], marker: { left: number; top: number; label: string } | null): void {
-  put(view, "shown", !!marker);
+  view.shown = !!marker;
   if (!marker) return;
-  put(view, "left", marker.left);
-  put(view, "top", marker.top);
-  put(view, "label", marker.label);
+  view.left = marker.left;
+  view.top = marker.top;
+  view.label = marker.label;
 }
 
 function seaShip(s: ShipInfo): SeaShip {

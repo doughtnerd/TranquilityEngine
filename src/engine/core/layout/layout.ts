@@ -235,10 +235,12 @@ export class Layout {
 
   /**
    * Write plain JSON `value` to row `row`: every field it has, others left as they are. A field is written whole: a
-   * nested object's missing leaves and a list's unlisted elements take their defaults. Unknown keys are ignored.
+   * nested object's missing leaves and a list's unlisted elements take their defaults. Unknown keys are ignored. Returns whether any stored value changed.
    */
-  write(cols: readonly NumericArray[], row: number, value: Readonly<Record<string, unknown>>, warn?: FitWarning): void {
-    for (const f of this.root.fields) if (value[f.name] !== undefined) writeNode(f.node, cols, row, 0, value[f.name], warn);
+  write(cols: readonly NumericArray[], row: number, value: Readonly<Record<string, unknown>>, warn?: FitWarning): boolean {
+    let changed = false;
+    for (const f of this.root.fields) if (value[f.name] !== undefined && writeNode(f.node, cols, row, 0, value[f.name], warn)) changed = true;
+    return changed;
   }
 
   /** Write field (or object path) `path` of row `row` whole from plain JSON. Returns false if there's no such field. */
@@ -318,20 +320,37 @@ export function readString(leaf: Leaf, cols: readonly NumericArray[], row: numbe
   return intern ? intern.get(bytes, start + leaf.prefix, n) : sharedIntern.get(bytes, start + leaf.prefix, n);
 }
 
+/** Scratch for `storeString`: a string's new bytes, compared with the stored ones before they are copied in. */
+let scratch = new Uint8Array(512);
+
+/** What `storeString` did: bit 1, a byte changed; bit 2, the text was cut to fit. */
+const STRING_CHANGED = 1;
+const STRING_CUT = 2;
+
 /**
- * Write `text` as the string at flat element `j` of row `row`: encoded in place (no allocation), cut at the last
- * whole character that fits, the rest zeroed. Returns false if it was cut.
+ * Write `text` as the string at flat element `j` of row `row`: encoded without allocating, cut at the last whole
+ * character that fits, the rest zeroed. The stored bytes are touched only when they differ.
  */
-export function writeString(leaf: Leaf, cols: readonly NumericArray[], row: number, j: number, text: string): boolean {
+function storeString(leaf: Leaf, cols: readonly NumericArray[], row: number, j: number, text: string): number {
   const bytes = cols[leaf.index] as Uint8Array;
   const start = row * leaf.stride + j * leaf.width;
   const room = leaf.width - leaf.prefix;
-  const n = encodeUtf8Into(text, bytes, start + leaf.prefix, room);
+  if (scratch.length < room) scratch = new Uint8Array(room);
+  const n = encodeUtf8Into(text, scratch, 0, room);
+  // The encoder stops only at a character that doesn't fit (4 bytes at most), so with 4 or more left it all fit.
+  const cut = room - n >= 4 || utf8ByteLength(text) === n ? 0 : STRING_CUT;
+  // Bytes past the stored length are always zero, so equal lengths and equal bytes mean an equal string.
+  if (stringLength(leaf, bytes, start) === n && bytesEqual(bytes, start + leaf.prefix, scratch, 0, n)) return cut;
   bytes[start] = n & 0xff;
   if (leaf.prefix === 2) bytes[start + 1] = n >> 8;
+  bytes.set(scratch.subarray(0, n), start + leaf.prefix);
   bytes.fill(0, start + leaf.prefix + n, start + leaf.width);
-  // The encoder stops only at a character that doesn't fit (4 bytes at most), so with 4 or more left it all fit.
-  return room - n >= 4 || utf8ByteLength(text) === n;
+  return cut | STRING_CHANGED;
+}
+
+/** Write `text` as the string at flat element `j` of row `row` (see `storeString`). Returns false if it was cut. */
+export function writeString(leaf: Leaf, cols: readonly NumericArray[], row: number, j: number, text: string): boolean {
+  return (storeString(leaf, cols, row, j, text) & STRING_CUT) === 0;
 }
 
 /** Whether the string at flat element `j` of row `row` holds exactly `encoded` (UTF-8), compared as bytes. */
@@ -376,60 +395,82 @@ function readNode(node: LayoutNode, cols: readonly NumericArray[], row: number, 
   }
 }
 
-/** Set the values under `node` at flat element `j` to their defaults. */
-export function clearNode(node: LayoutNode, cols: readonly NumericArray[], row: number, j: number): void {
+/** Set the values under `node` at flat element `j` to their defaults. Returns whether any stored value changed. */
+export function clearNode(node: LayoutNode, cols: readonly NumericArray[], row: number, j: number): boolean {
   switch (node.kind) {
     case "scalar":
     case "string": {
       const l = node.leaf;
+      const col = cols[l.index]!;
       const start = row * l.stride + j * l.width;
-      cols[l.index]!.fill(0, start, start + l.width);
-      return;
+      for (let k = start; k < start + l.width; k++) {
+        if (col[k] !== 0 || Object.is(col[k], -0)) {
+          col.fill(0, start, start + l.width);
+          return true;
+        }
+      }
+      return false;
     }
-    case "object":
-      for (const f of node.fields) clearNode(f.node, cols, row, j);
-      return;
+    case "object": {
+      let changed = false;
+      for (const f of node.fields) if (clearNode(f.node, cols, row, j)) changed = true;
+      return changed;
+    }
     case "list": {
-      cols[node.length.index]![row * node.length.stride + j] = 0;
-      for (let k = 0; k < node.capacity; k++) clearNode(node.element, cols, row, j * node.capacity + k);
-      return;
+      const at = row * node.length.stride + j;
+      const lengths = cols[node.length.index]!;
+      let changed = lengths[at] !== 0;
+      lengths[at] = 0;
+      for (let k = 0; k < node.capacity; k++) if (clearNode(node.element, cols, row, j * node.capacity + k)) changed = true;
+      return changed;
     }
   }
 }
 
 const toNumber = (v: unknown): number => (typeof v === "number" ? v : typeof v === "boolean" ? (v ? 1 : 0) : Number(v ?? 0) || 0);
 
-/** Write plain JSON `value` whole at `node`'s flat element `j` (missing parts default). */
-export function writeNode(node: LayoutNode, cols: readonly NumericArray[], row: number, j: number, value: unknown, warn?: FitWarning): void {
+/**
+ * Write plain JSON `value` whole at `node`'s flat element `j` (missing parts default). Returns whether any stored value
+ * changed: a number compares as stored (after `f32` rounding or integer wrapping), so writing the same value again is
+ * no change.
+ */
+export function writeNode(node: LayoutNode, cols: readonly NumericArray[], row: number, j: number, value: unknown, warn?: FitWarning): boolean {
   switch (node.kind) {
     case "scalar": {
       const l = node.leaf;
-      cols[l.index]![row * l.stride + j] = l.kind === "bool" ? (value ? 1 : 0) : toNumber(value);
-      return;
+      const col = cols[l.index]!;
+      const k = row * l.stride + j;
+      const before = col[k]!;
+      col[k] = l.kind === "bool" ? (value ? 1 : 0) : toNumber(value);
+      return !Object.is(col[k], before);
     }
     case "string": {
       const text = typeof value === "string" ? value : value === undefined || value === null ? "" : String(value);
-      if (!writeString(node.leaf, cols, row, j, text)) warn?.(node.leaf.path, `"${node.leaf.path}" holds ${node.leaf.width - node.leaf.prefix} bytes of UTF-8 (${node.leaf.type.kind}); a longer string was cut.`);
-      return;
+      const r = storeString(node.leaf, cols, row, j, text);
+      if (r & STRING_CUT) warn?.(node.leaf.path, `"${node.leaf.path}" holds ${node.leaf.width - node.leaf.prefix} bytes of UTF-8 (${node.leaf.type.kind}); a longer string was cut.`);
+      return (r & STRING_CHANGED) !== 0;
     }
     case "object": {
       const v = (value !== null && typeof value === "object" ? value : {}) as Record<string, unknown>;
+      let changed = false;
       for (const f of node.fields) {
-        if (v[f.name] === undefined) clearNode(f.node, cols, row, j);
-        else writeNode(f.node, cols, row, j, v[f.name], warn);
+        if (v[f.name] === undefined ? clearNode(f.node, cols, row, j) : writeNode(f.node, cols, row, j, v[f.name], warn)) changed = true;
       }
-      return;
+      return changed;
     }
     case "list": {
       const items = Array.isArray(value) ? value : [];
       const n = Math.min(items.length, node.capacity);
       if (items.length > node.capacity) warn?.(node.path, `"${node.path}" holds ${node.capacity} elements; ${items.length - node.capacity} more were dropped.`);
-      cols[node.length.index]![row * node.length.stride + j] = n;
+      const at = row * node.length.stride + j;
+      const lengths = cols[node.length.index]!;
+      let changed = lengths[at] !== n;
+      lengths[at] = n;
       for (let k = 0; k < node.capacity; k++) {
-        if (k < n) writeNode(node.element, cols, row, j * node.capacity + k, items[k], warn);
-        else clearNode(node.element, cols, row, j * node.capacity + k);
+        const e = j * node.capacity + k;
+        if (k < n ? writeNode(node.element, cols, row, e, items[k], warn) : clearNode(node.element, cols, row, e)) changed = true;
       }
-      return;
+      return changed;
     }
   }
 }

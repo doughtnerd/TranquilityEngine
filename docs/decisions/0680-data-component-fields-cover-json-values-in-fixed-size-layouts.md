@@ -142,6 +142,12 @@ Differences from the decision above, recorded rather than rewriting it:
   digits, `_` and `$` but not `$length`; `markChanged` and `changeVersion` are reserved at the top level (they're
   `Columns` methods).
 - **Change versions** come from one clock per store (unique across its rows); `columns.changeVersion(index)` reads one.
+- **A write bumps the version only when a stored value changes** (amended 2026-12-03). The decision above bumps on
+  every write; writers then had to compare before writing so an unchanged fact didn't wake views (Pirates had a `put`
+  helper for it). Now view setters, `push`/`set`/`clear`, whole object and list writes, and the store's `write` and
+  `writeField` compare as stored: after `f32` rounding or integer wrapping (writing `0.1` to an `f32` again, or `257` to a
+  `u8` holding `1`, is no change), strings as their bytes after any cut, a list's length counting. A `push` always
+  changes the length; `add` and `remove` always bump. Writing every field every frame is free when nothing changed.
 - **Replication sends strings and lists as fixed slots**: a string's bytes (length first) and a list's length plus every
   element slot, one codec field each. Unused bytes and slots are always zero, so a delta costs one bit for each, but a
   send without a baseline sends them all. Sending only the used elements (length-dependent records) is left for later.

@@ -2,8 +2,10 @@
  * @internal Per-World storage for one data component (ADR 0017, 0680), and the views over it.
  *
  * Columns come from the component's layout (`core/layout/`): one typed array per leaf. Each row has a change version,
- * bumped by every write through a view or the store's own methods (and by `markChanged`, for code writing raw
- * columns); string reads decode once per change through it and the shared intern table.
+ * bumped by a write through a view or the store's own methods only when a stored value changes (a number compares as
+ * stored, after `f32` rounding or integer wrapping, so writing the same value again every frame is free), and by
+ * `markChanged`, for code writing raw columns; string reads decode once per change through it and the shared intern
+ * table.
  *
  * Views are made once per node and kept (as before, ADR 0064): a view's nested object and list views are made the
  * first time they're read and kept with it, and a list view keeps one iterator, so reading and iterating allocate
@@ -128,7 +130,7 @@ export class DataStore {
     }
     this.layout.clearRow(this.cols, entity);
     if (init) this.layout.write(this.cols, entity, init, this.fitWarning);
-    this.markChanged(entity);
+    this.markChanged(entity); // adding always counts, even with every value at its default
   }
 
   remove(entity: number): void {
@@ -157,15 +159,15 @@ export class DataStore {
 
   /** Write field (or object path) `path` of row `entity` whole from plain JSON. False if there's no such field. */
   writeField(entity: number, path: string, value: unknown): boolean {
-    if (!this.layout.writeField(this.cols, entity, path, value, this.fitWarning)) return false;
-    this.markChanged(entity);
+    const node = this.layout.node(path);
+    if (!node) return false;
+    if (writeNode(node, this.cols, entity, 0, value, this.fitWarning)) this.markChanged(entity);
     return true;
   }
 
   /** Write the fields `value` has (plain JSON) to row `entity`. */
   write(entity: number, value: Readonly<Record<string, unknown>>): void {
-    this.layout.write(this.cols, entity, value, this.fitWarning);
-    this.markChanged(entity);
+    if (this.layout.write(this.cols, entity, value, this.fitWarning)) this.markChanged(entity);
   }
 
   /** Write wire slots (replication) to row `entity`; bumps its version only when a value changed. */
@@ -191,8 +193,7 @@ export class DataStore {
 
   /** Write `text` to the string at flat element `j` of `leaf` in row `entity` (cut to fit, warned once). */
   setString(leaf: Leaf, entity: number, j: number, text: string): void {
-    writeNode({ kind: "string", leaf }, this.cols, entity, j, text, this.fitWarning);
-    this.markChanged(entity);
+    if (writeNode({ kind: "string", leaf }, this.cols, entity, j, text, this.fitWarning)) this.markChanged(entity);
   }
 
   /** Whether that string is `literal`, compared as bytes (the literal's encoding is cached). */
@@ -300,7 +301,10 @@ function accessor(f: LayoutNode, nextSlot: () => number, strings: Record<string,
                 return this._s.cols[index]![this._e] !== 0;
               },
               set(this: ViewBase, v: unknown) {
-                this._s.cols[index]![this._e] = v ? 1 : 0;
+                const col = this._s.cols[index]!;
+                const b = v ? 1 : 0;
+                if (col[this._e] === b) return;
+                col[this._e] = b;
                 this._s.markChanged(this._e);
               },
             }
@@ -309,8 +313,11 @@ function accessor(f: LayoutNode, nextSlot: () => number, strings: Record<string,
                 return this._s.cols[index]![this._e];
               },
               set(this: ViewBase, v: number) {
-                this._s.cols[index]![this._e] = v;
-                this._s.markChanged(this._e);
+                // Compared after the write, so a value that rounds (f32) or wraps (integers) to what's stored is no change.
+                const col = this._s.cols[index]!;
+                const before = col[this._e]!;
+                col[this._e] = v;
+                if (!Object.is(col[this._e], before)) this._s.markChanged(this._e);
               },
             };
       }
@@ -320,8 +327,11 @@ function accessor(f: LayoutNode, nextSlot: () => number, strings: Record<string,
           return bool ? v !== 0 : v;
         },
         set(this: ViewBase, v: unknown) {
-          this._s.cols[index]![this._e * stride + this._j] = bool ? (v ? 1 : 0) : (v as number);
-          this._s.markChanged(this._e);
+          const col = this._s.cols[index]!;
+          const k = this._e * stride + this._j;
+          const before = col[k]!;
+          col[k] = bool ? (v ? 1 : 0) : (v as number);
+          if (!Object.is(col[k], before)) this._s.markChanged(this._e);
         },
       };
     }
@@ -346,8 +356,7 @@ function accessor(f: LayoutNode, nextSlot: () => number, strings: Record<string,
           return child(this, slot, proto, this._j);
         },
         set(this: ViewBase, v: unknown) {
-          writeNode(f, this._s.cols, this._e, this._j, v, (p, m) => this._s.warnFit(p, m));
-          this._s.markChanged(this._e);
+          if (writeNode(f, this._s.cols, this._e, this._j, v, (p, m) => this._s.warnFit(p, m))) this._s.markChanged(this._e);
         },
       };
     }
@@ -381,8 +390,9 @@ function listProto(node: ListNode): object {
         return child(v, k, elementProto!, j);
     }
   };
+  /** Write element `k`; bumps the row's version only when a stored value changed. */
   const put = (v: ViewBase, k: number, value: unknown) => {
-    writeNode(element, v._s.cols, v._e, v._j * capacity + k, value, (p, m) => v._s.warnFit(p, m));
+    if (writeNode(element, v._s.cols, v._e, v._j * capacity + k, value, (p, m) => v._s.warnFit(p, m))) v._s.markChanged(v._e);
   };
   const proto: Record<string, unknown> = {};
   const hidden = (name: string | symbol, value: unknown) => Object.defineProperty(proto, name, { value });
@@ -398,19 +408,17 @@ function listProto(node: ListNode): object {
       this._s.warnFit(node.path, `"${node.path}" holds ${capacity} elements; a push past that was dropped.`);
       return false;
     }
-    put(this, n, value);
+    writeNode(element, this._s.cols, this._e, this._j * capacity + n, value, (p, m) => this._s.warnFit(p, m));
     this._s.cols[lengthLeaf.index]![this._e * lengthLeaf.stride + this._j] = n + 1;
-    this._s.markChanged(this._e);
+    this._s.markChanged(this._e); // the length changed
     return true;
   });
   hidden("set", function (this: ViewBase, k: number, value: unknown): void {
     if (!(Number.isInteger(k) && k >= 0 && k < len(this))) throw new RangeError(`${node.path}.set(${k}): the list has ${len(this)} elements.`);
     put(this, k, value);
-    this._s.markChanged(this._e);
   });
   hidden("clear", function (this: ViewBase): void {
-    clearNode(node, this._s.cols, this._e, this._j);
-    this._s.markChanged(this._e);
+    if (clearNode(node, this._s.cols, this._e, this._j)) this._s.markChanged(this._e);
   });
   hidden("toJSON", function (this: ViewBase) {
     return readJSON(node, this);
@@ -454,7 +462,6 @@ function listProto(node: ListNode): object {
       set(this: ViewBase, value: unknown) {
         if (k >= len(this)) throw new RangeError(`${node.path}[${k}]: the list has ${len(this)} elements (push to add one).`);
         put(this, k, value);
-        this._s.markChanged(this._e);
       },
     });
   }
