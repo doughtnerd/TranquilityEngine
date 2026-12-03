@@ -191,6 +191,7 @@ let serverRefuses = false;
 defineSystem({
   name: "test.animnet.write",
   group: FixedStepSimulationSystemGroup,
+  before: [PredictedSimulationSystemGroup],
   worlds: ["client"],
   onUpdate(_rows, state) {
     const tick = state.time.network!.serverTick;

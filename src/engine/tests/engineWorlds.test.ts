@@ -263,7 +263,7 @@ describe("several Worlds per Engine (T1)", () => {
 describe("wave 1 review fixes", () => {
   it("lets tags keep deciding a World's systems when a system's filter changes later", async () => {
     const { _setReplacingRegistrations } = await import("../core/registry");
-    const def = { name: "test.review.Retag", phase: "update" as const, onUpdate() {} };
+    const def = { name: "test.review.Retag", onUpdate() {} };
     defineSystem(def);
     const engine = await Engine.create({ headless: true, bootstrap: { worlds: [{ name: "Default" }, { name: "Server", tags: ["server"] }] } });
     const server = engine.findWorld("Server")!;

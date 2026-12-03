@@ -191,7 +191,7 @@ export class Scheduler {
     if (!instance || !slot.state.enabled) return;
     const entry = slot.entry;
     const outer = _running.system;
-    _running.system = entry.id; // ADR 0435: services say which system asked
+    if (!entry.builtin) _running.system = entry.id; // ADR 0435: services say which defined system asked
     try {
       if (node.run) (instance as SystemGroup).onUpdate(slot.state, node.run);
       else (instance as ISystem).onUpdate(slot.state);
@@ -250,7 +250,7 @@ export class Scheduler {
 
   private guard(entry: CatalogEntry, hook: string, call: () => void): void {
     const outer = _running.system;
-    _running.system = entry.id;
+    if (!entry.builtin) _running.system = entry.id;
     try {
       call();
     } catch (err) {

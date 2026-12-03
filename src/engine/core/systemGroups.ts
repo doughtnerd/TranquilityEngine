@@ -36,7 +36,7 @@ export class PresentationSystemGroup extends SystemGroup {}
 /** In `InitializationSystemGroup`: the device snapshot, pairing, rebinding, action evaluation and input events (ADR 0335). */
 export class InputSystemGroup extends SystemGroup {}
 
-/** In `PresentationSystemGroup`, after `lateUpdate()` scripts: UI views take their data, then the UI hosts lay out and sync. */
+/** In `PresentationSystemGroup`, after `lateUpdate()` scripts and the network send: UI views take their data, then the UI hosts lay out and sync. */
 export class UISystemGroup extends SystemGroup {}
 
 export const INPUT_GROUP = "engine.InputSystemGroup";
@@ -49,4 +49,4 @@ defineEngineGroup(FIXED_STEP_GROUP, FixedStepSimulationSystemGroup, { group: nul
 defineEngineGroup(SIMULATION_GROUP, SimulationSystemGroup, { group: null });
 defineEngineGroup(PRESENTATION_GROUP, PresentationSystemGroup, { group: null });
 defineEngineGroup(INPUT_GROUP, InputSystemGroup, { group: InitializationSystemGroup });
-defineEngineGroup(UI_GROUP, UISystemGroup, { group: PresentationSystemGroup, after: ["engine.LateUpdateScripts"] });
+defineEngineGroup(UI_GROUP, UISystemGroup, { group: PresentationSystemGroup, after: ["engine.LateUpdateScripts", "engine.NetSend"] });
