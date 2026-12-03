@@ -50,7 +50,7 @@ const expectKsl = (text: string, label: string) => {
   expect(() => shaderSource(text).text("glsl"), label).not.toThrow();
 };
 
-const heightFog = (p: V3, s1: V4) => Math.max(0, s1[0]) * Math.exp(Math.min(8, -Math.max(1e-4, s1[2]) * (p[1] - s1[1])));
+const heightFog = (p: V3, s1: V4) => Math.max(0, s1[0]) * Math.exp(-Math.max(1e-4, s1[2]) * Math.max(0, p[1] - s1[1]));
 const volumeShape = (l: V3, falloff: number) => {
   const r2 = l[0] * l[0] + l[1] * l[1] + l[2] * l[2];
   return r2 < 1 ? Math.max(0, 1 - Math.min(Math.max(falloff, 0), 1) * r2) : 0;
@@ -235,8 +235,8 @@ describe("the built-in fog graphs", () => {
       expect(b.albedo).toEqual(colour);
       expect(b.emission).toEqual([0, 0, 0]);
     }
-    // Far below the base (froxels under the sea), the exponent is capped at 8: finite, not Infinity.
-    expect(fog([0, -400, 0], [0, -400, 0], 0, settings([1, 1, 1], 0, [0.01, 0, 0.35, 0], 0, 12, [1, 0, 0])).density).toBeCloseTo(0.01 * Math.exp(8), 6);
+    // Below the base (froxels under the sea), the base's density: it doesn't grow (unclamped it overflowed to Infinity).
+    expect(fog([0, -400, 0], [0, -400, 0], 0, settings([1, 1, 1], 0, [0.01, 0, 0.35, 0], 0, 12, [1, 0, 0])).density).toBeCloseTo(0.01, 9);
     // Height fog off, and outside a volume: nothing.
     expect(fog([0, 0, 0], [0, 0, 0], 0, settings([1, 1, 1], 0, [0, 0, 0.1, 0], 0.5, 12, [1, 0, 0])).density).toBe(0);
     expect(volume([0, 0, 0], [0, 1.01, 0], 0, settings([1, 1, 1], 1, [0.5, 0, 0, 0], 0.5, 4, [1, 0, 0])).density).toBe(0);
