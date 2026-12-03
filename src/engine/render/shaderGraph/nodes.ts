@@ -832,7 +832,7 @@ export const NODES: readonly NodeDef[] = [
     targets: ["fog"],
     inputs: [vec("vec3", "position", "Position", undefined, { bind: "worldPosition" })],
     outputs: [out("float", "density", "Density")],
-    emit: (c) => ({ density: `(max(0.0, s1.x) * exp(-max(1e-4, s1.z) * (${c.in.position}.y - s1.y)))` }),
+    emit: (c) => ({ density: `(max(0.0, s1.x) * exp(-max(1e-4, s1.z) * max(0.0, ${c.in.position}.y - s1.y)))` }),
   },
   {
     // ADR 0672's profile in a volume's unit sphere (`heightFog.ts`'s mycoFogVolumeDensityAt): 1 − falloff·r² inside, 0 outside.

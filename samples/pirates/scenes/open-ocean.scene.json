@@ -82,10 +82,17 @@
             "affectsSkybox": true,
             "skyboxFog": 1,
             "heightFog": true,
-            "heightFogDensity": 0.035,
+            "heightFogDensity": 0.004,
             "heightFogBase": 0,
-            "heightFogFalloff": 0.3,
+            "heightFogFalloff": 0.6,
             "volumetric": true,
+            "material": "asset:materials/seamist.material.json",
+            "albedo": [
+              0.7,
+              0.8,
+              0.88,
+              1
+            ],
             "noise": 0.75,
             "noiseScale": 16,
             "wind": [

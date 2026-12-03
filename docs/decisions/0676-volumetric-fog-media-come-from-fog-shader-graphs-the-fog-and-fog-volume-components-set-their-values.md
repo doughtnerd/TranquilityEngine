@@ -74,6 +74,10 @@ Fog starts from a copy of the built-in fog graph.
 meshes without drawing them, which left Babylon's per-pass "active" mark on each instance's source mesh, so later
 passes skipped them. Each split pass now clears the mark on what it sorts but doesn't draw.
 
+**Also fixed with it:** height fog's density no longer grows below its base: `d · e^(−falloff · max(0, y − base))`, the
+same in `heightFog.ts` and the Height Fog node. Unclamped, froxels far below the base (under the sea, about 250 m down)
+overflowed to infinity and the frame went black. Height fog had never been on in a volumetric scene before.
+
 ## Alternatives considered
 
 - **More fields on the components** (noise, gradients, shapes). Each look needs engine work, and the grid stays a
@@ -104,6 +108,15 @@ passes skipped them. Each split pass now clears the mark on what it sorts but do
 ## Deprecates
 
 Nothing. The hand-written media functions stay for the analytic fog.
+
+## Notes from the build
+
+- Fog under a transparent surface is fogged too: the apply pass fogs the opaque scene, sea floor included, before the
+  water draws over it. Pirates' sea mist is a fog graph of its own (`samples/pirates/shaders/seamist.shadergraph.json`):
+  the built-in graph with no density below sea level. This is a case graphs handle without engine changes.
+- The fog's colour is the light it scatters (ambient, sun, lamps) times its albedo, not the Fog's `color`. A density
+  that reads as a light haze in the analytic fog reads thicker lit. The Pirates scenes set `albedo` to their fog colour
+  and use 0.004 per metre.
 
 ## Open questions
 

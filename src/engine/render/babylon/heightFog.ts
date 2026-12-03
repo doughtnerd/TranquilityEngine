@@ -139,7 +139,8 @@ export function heightFogOn(scene: Scene): boolean {
 
 /**
  * Height fog's density and its amount along a segment, compiled in only with the define. The density at a point,
- * `d · e^(−falloff · (y − base))`, is written once: the froxel passes evaluate it per froxel (ADR 0675), and the
+ * `d · e^(−falloff · (y − base))` (the exponent capped at 8, so points far below the base, such as froxels under the
+ * sea, don't overflow), is written once: the froxel passes evaluate it per froxel (ADR 0675), and the
  * analytic amount integrates it in closed form from the segment's start.
  */
 const AMOUNT = shaderSource(/* KSL */ `
@@ -147,7 +148,7 @@ UNIFORM(KV4, mycoHeightFog);
 UNIFORM(KV4, mycoHeightFogColor);
 #ifdef MYCO_HEIGHT_FOG
 FN(KF, mycoHeightFogDensity, KV3 p) {
-  return max(0.0, UNI(mycoHeightFog).x) * exp(-max(1e-4, UNI(mycoHeightFog).z) * (p.y - UNI(mycoHeightFog).y));
+  return max(0.0, UNI(mycoHeightFog).x) * exp(-max(1e-4, UNI(mycoHeightFog).z) * max(0.0, p.y - UNI(mycoHeightFog).y));
 }
 FN(KF, mycoHeightFogAmount, KV3 p, KV3 eye) {
   VAR(KF, f) = max(1e-4, UNI(mycoHeightFog).z);
