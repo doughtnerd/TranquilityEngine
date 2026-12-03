@@ -30,7 +30,8 @@ export class TransformSystem implements ISystem {
 }
 ```
 
-and one definition holding per-World state today needs a `WeakMap` keyed by World. The repo already compiles standard
+and a definition that caches anything per World (its queries, a scratch buffer) today needs a `WeakMap` keyed by
+World. The repo already compiles standard
 decorators (`typescriptTranspile()`, `oxc: false`) and uses them for components (`@behavior("game.Id")`).
 
 ## Decision
@@ -62,8 +63,12 @@ export class SteeringSystem implements ISystem {
   survive minified script builds, and World configs and the editor name systems in data). Options: `worlds` (0032's
   filter, same default).
 - The engine makes **one instance per World** the system runs in, before its `onCreate` there, and drops it after
-  `onDestroy` (0678's timing is unchanged). Fields on the instance are that World's system-owned state: queries,
-  scratch buffers, handles. No `WeakMap`s.
+  `onDestroy` (0678's timing is unchanged). Instance fields hold what the system itself needs to run: cached queries,
+  scratch buffers, subscriptions and handles it releases in `onDestroy`. No `WeakMap`s.
+- **Game state doesn't live in systems.** Per-World state (a spawn timer, a score, a match phase) belongs in a
+  component in the World, usually on a singleton entity (`state.single(def)`), so queries, replication, saves, the
+  editor and other systems can see it. A system may keep state on its instance, but that is the exception for data no
+  one else needs, not the pattern.
 - `onUpdate` is required; `onCreate` and `onDestroy` are optional. No `onStartRunning`/`onStopRunning` for now.
 
 **2. `SystemState`: what a system gets.** One object per system per World, passed to every hook:
@@ -126,7 +131,8 @@ defineSystem({
   a shorthand system can still make more queries with `state.query(...)`. `ctx: SystemContext` becomes `state`.
 - `phase` and `predicted` are removed in favour of `group` (replaced, not deprecated; every sample, test, template and
   guide migrates, as 0678 did with `run`).
-- Per-World state belongs in a class system; the shorthand is for systems that keep none.
+- The shorthand keeps no instance fields; a system that caches queries or buffers is a class. Game state goes in
+  components either way.
 
 **5. Engine built-ins** (`BuiltinSystem`, internal) take the same shape: an id, a group, before/after, and
 `onCreate`/`onUpdate`/`onDestroy`. They stay object literals internally.
@@ -147,7 +153,8 @@ defineSystem({
 ## Consequences
 
 **Positive**
-- Systems that need several entity sets are one system. Per-World system state lives on the instance.
+- Systems that need several entity sets are one system. What a system caches lives on its instance; game state stays in
+  components.
 - Ordering reads as structure ("in Physics, after Input") instead of lists of engine names; sets of systems switch off
   together.
 - The predicted timeline is a group, not a flag threaded through the scheduler.

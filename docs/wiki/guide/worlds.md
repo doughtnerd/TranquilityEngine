@@ -100,17 +100,26 @@ defineSystem({
 
 ### System lifecycle
 
-A system has three methods. `onUpdate(rows, ctx)` is required and runs every frame in its phase. `onCreate(ctx)` and `onDestroy(ctx)` are optional, and run once **per World**: `onCreate` before the system's first update in that World, `onDestroy` when it stops running there (the World is unloaded, the system is removed from it, or a script reload replaces it, in which case the new version's `onCreate` follows). One definition serves every World, so keep per-World state keyed by `ctx.world`:
+A system has three methods. `onUpdate(rows, ctx)` is required and runs every frame in its phase. `onCreate(ctx)` and `onDestroy(ctx)` are optional, and run once **per World**: `onCreate` before the system's first update in that World, `onDestroy` when it stops running there (the World is unloaded, the system is removed from it, or a script reload replaces it, in which case the new version's `onCreate` follows).
+
+Use them for the system's own setup and cleanup. Game state, such as a timer or a score, belongs in a data component in the World (often on one node, read with `ctx.single`), not in the system, so other systems, the editor and replication can see it:
 
 ```ts
-const trails = new WeakMap<object, Trail[]>();
+const Spawner = defineComponent("game.Spawner", { interval: f32, timer: f32 });
 
 defineSystem({
-  name: "game.Trails",
-  phase: "lateUpdate",
-  onCreate(ctx) { trails.set(ctx.world, []); },
-  onUpdate(rows, ctx) { /* trails.get(ctx.world)… */ },
-  onDestroy(ctx) { trails.delete(ctx.world); },
+  name: "game.Spawn",
+  phase: "update",
+  onCreate(ctx) {
+    const s = ctx.single<{ interval: number; timer: number }>(Spawner);
+    if (s) s.timer = s.interval; // start the first wait
+  },
+  onUpdate(_rows, ctx) {
+    const s = ctx.single<{ interval: number; timer: number }>(Spawner);
+    if (!s || (s.timer -= ctx.dt) > 0) return;
+    s.timer = s.interval;
+    // spawn…
+  },
 });
 ```
 
