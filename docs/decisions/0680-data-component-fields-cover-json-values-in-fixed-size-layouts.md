@@ -72,10 +72,13 @@ How strings stay (nearly) allocation-free, at runtime, the same in the editor an
 
 - **Writes never allocate.** The setter encodes straight into the row's bytes with the engine's own UTF-8 loop (no
   `TextEncoder`, no temporary arrays). Copying a string field to another row or component is a byte copy.
-- **Reads decode once per change.** Each string column keeps a version per row (bumped by writes) and the last string
-  it decoded; reading an unchanged field returns that same JS string. Decoding goes through an intern table keyed by
-  a hash of the bytes, so equal values (a team name on 40 ships) share one string, and a value seen before is found
-  without making a new one. A steady-state game reading the same names every frame allocates nothing.
+- **Reads decode once per change.** Each string column keeps the last string it decoded per row, checked against the
+  row's change version (below); reading an unchanged field returns that same JS string. This per-row cache is the main
+  mechanism. Decoding a changed value goes through a **bounded** intern table (a fixed number of slots keyed by a hash
+  of the bytes, oldest evicted), so equal values (a team name on 40 ships) share one string and a value seen recently
+  is found without making a new one. Unique strings (chat lines, generated names) can't grow it without limit; a burst
+  of them costs only the decodes it would anyway. A steady-state game reading the same names every frame allocates
+  nothing.
 - **Comparisons without decoding.** `Ship.fields.captain.equals(row, "Anne")` and `rows.column` byte compares check
   bytes against a literal's encoding, cached per literal on first use.
 - **Authored strings** (scenes, prefabs) are encoded once at load, straight into their columns.
@@ -83,6 +86,12 @@ How strings stay (nearly) allocation-free, at runtime, the same in the editor an
 No build-time step is needed for any of this. A build pass that hoists string literals in scripts into pre-encoded
 byte constants would only save the per-literal cache lookup, and would make builds behave differently from editor
 play; it stays an option if profiling ever shows that lookup matters.
+
+**Change versions, in core, for every component.** Each data store keeps a write version per row, bumped whenever a
+field of that row is written through a view or the layout API. String decode caches (above) and UI view binding
+(0681) read it, and so can any system that wants to skip unchanged rows (Unity's change filters). Writing a raw
+typed-array column in a hot loop doesn't bump it; such code calls `markChanged(row)` (or `column.markChanged(index)`)
+when the change should be seen.
 
 **Lists:** `list(type, capacity)` holds up to `capacity` elements (a `u16` length column plus `capacity` slots of the
 element's columns). Pushing past capacity drops the element and warns once. Elements may be any field type, including
@@ -102,7 +111,20 @@ refused for being large; the user is told:
 value. Strings and lists send their length and only the elements in use, so a short name in a `str128` field or two
 items in a 16-slot list cost what they hold; `bool`s pack to bits. `quantize` applies to numeric leaves at any depth.
 
-**Inputs (`defineInput`)** accept numbers and `bool`s only, as now (send text and records with an RPC).
+**Inputs (`defineInput`)** accept numeric types and `bool`s only, as now (send text and records with an RPC).
+
+**One layout module owns the format.** About ten files read schemas today (`net/replication/layout.ts`,
+`net/messages.ts`, `input/inputNet.ts`, `editor/fields/kinds.ts`, scene nodes, net tools…) and about twenty walk
+stores and columns (`core/worldData.ts`, `core/rows.ts`, particles, animation bindings…). None of them learns nested
+leaves, strides or list lengths separately. `core/layout/` compiles a schema once into a flat list of **leaves**
+(path, kind, byte width, stride, count, and the length column for lists) with generic read, write, copy, compare,
+encode and decode over them; data stores, row views, snapshots and prediction's restore, replication's layout and
+wire, input streams, `quantize`, scene serialization and the editor's field kinds iterate leaves. Strings and lists
+are just leaves with a stride and a count. Every new number type therefore reaches inputs, quantize and replication
+through this one module. It is most of the build and carries the deep tests.
+
+**Text lives in a library module.** The UTF-8 encoder/decoder, the byte hash and the bounded intern table are pure and
+generic: they go in `core/text/`, which the layout module and views import, and are tested there.
 
 **Defaults:** `0`, `false`, empty string, empty list; nested objects default leaf by leaf.
 
@@ -128,8 +150,9 @@ items in a 16-slot list cost what they hold; `bool`s pack to bits. `quantize` ap
 - Strings allocate when a changed value is read (one decode, interned); everything else is allocation-free in steady
   state. The per-row string version, decode cache and intern table cost memory and some code.
 - Fixed capacities: a long name or a long list is cut, visibly (lint, Inspector, warnings).
-- Every generic column walk (snapshots, replication layout, prediction's restore, the editor's data view) must handle
-  flattened nested columns, strided string bytes and list lengths. This is most of the build.
+- Every generic column walk moves onto the layout module's leaves (snapshots, replication layout, prediction's restore,
+  the editor's data view, scene serialization). This is most of the build.
+- Hot loops writing raw columns must call `markChanged` for the change to be seen by caches and views.
 
 ## Deprecates
 
@@ -142,6 +165,9 @@ Nothing. Answers 0017's open question O5 for strings and structured values (node
 - Variable-length per-entity buffers (see Alternatives).
 
 ## References
+
+- Architecture review (2026-12-03): one layout module, text library module, bounded intern table, change versions in
+  core.
 
 - `src/engine/core/data.ts` (`ScalarType`, `Schema`, `DataStore`), `src/engine/net/messages.ts` (`str` for RPCs),
   `src/engine/net/input.ts` (inputs refuse strings), `docs/architecture/open-questions.md` (O5).

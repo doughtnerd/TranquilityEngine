@@ -62,6 +62,10 @@ export class SteeringSystem implements ISystem {
 - `@system(id, options?)` registers the class under a stable id, as `@behavior` does for components (class names don't
   survive minified script builds, and World configs and the editor name systems in data). Options: `worlds` (0032's
   filter, same default).
+- **Decorator order doesn't matter.** Standard decorators apply bottom-up, so `@updateInGroup` and friends only record
+  metadata (in a module-private `WeakMap` keyed by the class); `@system` registers the class with whatever was
+  recorded, using `context.addInitializer` so it runs after every decorator on the class. No `Symbol.metadata`
+  polyfill.
 - The engine makes **one instance per World** the system runs in, before its `onCreate` there, and drops it after
   `onDestroy` (0678's timing is unchanged). Instance fields hold what the system itself needs to run: cached queries,
   scratch buffers, subscriptions and handles it releases in `onDestroy`. No `WeakMap`s.
@@ -83,8 +87,11 @@ export class SteeringSystem implements ISystem {
 
 A `Query` is reusable across frames. Iterating it (or calling `rows()`) matches the nodes **now** and yields `Row`s as
 today; `rows()` also gives typed-array columns (`column(def)`, ADR 0064). Several queries in one system are just
-several `Query` fields. The prediction filter (only locally predicted ghosts, 0033) applies to every query a system in
-the predicted group makes.
+several `Query` fields.
+
+**The run context, not the query, carries filters.** A `Query` is cached and reused, inside and outside prediction's
+re-simulation, so it holds no per-run filter. A group's run context gives its systems' queries any row filter it needs
+(the predicted group's "only locally predicted ghosts", 0033); the query applies it when iterated in that run.
 
 **Zero allocation.** Core engine systems aim to allocate nothing per frame, and the system machinery must not get in
 the way: `SystemState` is made once per system per World; iterating a `Query` reuses its row buffer, its `Row` object
@@ -112,11 +119,22 @@ export class CombatSystemGroup extends SystemGroup {}
 | `lateUpdate` | `PresentationSystemGroup` | before transform propagation and rendering |
 
   The steps between them (behaviours' `start()`, fixed-step accumulation, transform propagation) stay the World loop's.
-- `predicted: true` becomes membership of `PredictedSimulationSystemGroup`, nested in the fixed-step group after
-  `engine.PredictionTick`. Its re-simulation (0033 §6) runs that group.
-- Engine built-ins move into named groups: `InputSystemGroup`, `ScriptSystemGroup` per root (the behaviour hooks),
-  `PhysicsSystemGroup`, `NetworkReceiveSystemGroup`/`NetworkSendSystemGroup`, `UISystemGroup`, `AudioSystemGroup`… The
-  exact list comes from the 45 built-ins during the build. Games order against groups, not `engine.*` names.
+- **Groups own their update loop.** `SystemGroup.onUpdate(state, runChildren)` defaults to running its children once;
+  a group may override it to run them conditionally, several times, or with a row filter (Unity's
+  `ComponentSystemGroup.OnUpdate`). The scheduler is a generic tree walk that knows no special groups:
+  - `FixedStepSimulationSystemGroup` runs its children once per accumulated fixed step (the accumulation moves from
+    `World.step` into the group; `start()` and transform propagation stay the World loop's).
+  - `PredictedSimulationSystemGroup` lives in `engine/net/` (`predicted: true` becomes membership of it), nested in the
+    fixed-step group after `engine.PredictionTick`. It runs its children once per predicted tick, again for each
+    re-simulated tick (0033 §6), with the "locally predicted" row filter. The scheduler's `WorldNet.predictedRun`
+    special case goes away; a guard test keeps `core/systems*` from importing `engine/net/`.
+- **Engine groups are a core contract.** Core declares every engine group (ids and classes) in one module,
+  `core/systemGroups.ts`: the roots plus `InputSystemGroup`, `ScriptSystemGroup` per root (the behaviour hooks),
+  `PhysicsSystemGroup`, `NetworkReceiveSystemGroup`/`NetworkSendSystemGroup`, `UISystemGroup`, `AudioSystemGroup`…
+  (the exact list comes from the 45 built-ins during the build). Plugins place their built-ins in them through 0135's
+  contribution point (`registerEngineSystems`); a group's update override that needs a domain (the predicted group)
+  is supplied by that domain through the same point. Games and plugins order against these core classes or by id,
+  never by importing another plugin's group. The module is added to `CONTRACTS` in `tools/depmap/graph.mjs`.
 - A group's `enabled` switches off everything inside it. World configs' `systems.include`/`exclude` (0032) take
   system and group ids.
 
@@ -139,8 +157,17 @@ defineSystem({
 - The shorthand keeps no instance fields; a system that caches queries or buffers is a class. Game state goes in
   components either way.
 
-**5. Engine built-ins** (`BuiltinSystem`, internal) take the same shape: an id, a group, before/after, and
-`onCreate`/`onUpdate`/`onDestroy`. They stay object literals internally.
+**5. One internal shape.** The scheduler handles exactly one kind of system: an `ISystem` instance with
+`SystemState`. The shorthand compiles to a class through a small adapter (`onUpdate(state)` runs the shorthand's query
+and calls its `onUpdate(rows, state)`), and engine built-ins are `ISystem`s too; `BuiltinSystem` and its
+`(world, dt)` signature are removed.
+
+**6. Modules.** `core/systems.ts` (567 lines today) splits by job as the build adds groups:
+- `systemCatalog.ts`: registration, ids, hot reload (`_isReplacingRegistrations`), `listSystemCatalog`;
+- `systemOrder.ts`: per-group topological order and 0397's loop handling;
+- `scheduler.ts`: the per-World runtime (instances, `SystemState`, lifecycle, the tree walk, error containment);
+- `systemDecorators.ts`: `@system`, `@systemGroup`, `@updateInGroup`/`Before`/`After`, `defineSystem`'s adapter;
+- `systemGroups.ts`: the engine group contract (above).
 
 ## Alternatives considered
 
@@ -162,7 +189,8 @@ defineSystem({
   components.
 - Ordering reads as structure ("in Physics, after Input") instead of lists of engine names; sets of systems switch off
   together.
-- The predicted timeline is a group, not a flag threaded through the scheduler.
+- The predicted timeline and the fixed step are groups with their own loops; the scheduler knows nothing of networking.
+- One system shape internally; the catalog, ordering and runtime are separate modules.
 
 **Negative / costs**
 - Breaking: `phase`, `predicted` and `ctx` are replaced across every system (about 60 files, plus guides and the
@@ -174,7 +202,8 @@ defineSystem({
 ## Deprecates
 
 `SystemDef.phase`, `SystemDef.predicted`, `SystemContext` (becomes `SystemState`) and the `Phase` type in the public
-API: removed, migrated. `PHASES` stays internal as the four root groups' slots.
+API: removed, migrated. Internally, `BuiltinSystem`, `WorldNet.predictedRun` and the scheduler's predicted special
+case are removed. `PHASES` stays internal as the four root groups' slots.
 
 ## Open questions
 
@@ -186,4 +215,6 @@ API: removed, migrated. `PHASES` stays internal as the four root groups' slots.
 
 - `src/engine/core/systems.ts` (`SystemDef`, `BuiltinSystem`, `Scheduler`), `src/engine/core/World.ts` (`step`),
   `src/engine/core/rows.ts` (`Rows`), `src/engine/core/registry.ts` (`@behavior`).
+- Architecture review (2026-12-03): group update loops, core group contract, one internal shape, module split,
+  decorator order, filters on the run context.
 - Unity Entities: `ISystem`, `SystemState`, `ComponentSystemGroup`, `UpdateInGroup`/`UpdateBefore`/`UpdateAfter`.

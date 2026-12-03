@@ -1,4 +1,4 @@
-# 0681. UI views show data components: a view's props are the data on its node and the rows it binds; UI services are removed
+# 0681. UI views show data components: a view's props are the components it lists on its node and the rows it binds; UI services are removed
 
 - **Status:** Proposed
 - **Date:** 2026-12-03
@@ -26,13 +26,16 @@ what this captain can see (`awareness.ts`).
 
 ## Decision
 
-**1. A view's model is the data on its node.** The data components on a `UIView`'s node are its props, one prop per
-component, named by the component's last id segment in camelCase (`pirates.HudTimers` → `hudTimers`):
+**1. A view's model is data on its node, listed by the view.** A `UIView` names the data components it shows, under
+the prop names its component uses (`props`: prop name → component id). Only listed components are bound; engine
+components on the same node (`ControlledBy`, input components) never leak into props, two components with the same
+short name can't collide, and a renamed component shows up in the data:
 
 ```jsonc
 // prefabs/Hud.prefab.json
 { "name": "Hud", "components": [
-  { "type": "ui.UIView", "component": "ui/Hud.svelte" },
+  { "type": "ui.UIView", "component": "ui/Hud.svelte",
+    "props": { "hudPlayer": "pirates.HudPlayer", "hudTimers": "pirates.HudTimers" } },
   { "type": "pirates.HudPlayer", "hp": 100, "reload": 0, "powerUp": 0 },
   { "type": "pirates.HudTimers", "clock": 300, "results": 0 }
 ]}
@@ -66,11 +69,14 @@ defineSystem({
 
 **2. The engine binds data to views.** A built-in in `UISystemGroup` (`engine.UIViewBind`, before `engine.UIHostFlush`):
 
-- for each mounted `UIView`, compares each bound component's fields with what it last gave the view (per field, in
-  the typed-array columns, so an unchanged HUD costs a compare per field, 0667);
-- sets that component's store when any of its fields changed. One store per component keeps 0667's "split by how often
-  it changes": a component is the unit of change. Stores are the UI plugin's detail; game code never makes one.
-- String fields (0680) arrive as strings.
+- for each mounted `UIView`, compares each bound row's **change version** (0680, kept by core's data stores) with the
+  version it last gave the view: one number per bound component per view, no copies of field values, so an unchanged
+  HUD costs a compare per bound component (0667);
+- sets that component's store when its version moved. One store per component keeps 0667's "split by how often it
+  changes": a component is the unit of change. Stores are the UI plugin's detail; game code never makes one.
+- String fields (0680) arrive as strings, through 0680's decode cache.
+- **No per-frame allocation.** The prop object for a component is made once per view and updated in place; Svelte's
+  `writable` notifies on `set` even with the same object, so reuse is safe.
 
 **3. Lists are entities, bound by query.** A `UIView` may bind queries, authored as data:
 
@@ -80,7 +86,8 @@ defineSystem({
 ```
 
 The view gets `ships`: a store of plain row objects (each with the node's id, for keyed `{#each}`), updated when a row
-joins, leaves, or changes a field. Per-viewer filtering is data too: a system writes what each team can see as bit masks
+joins, leaves, or changes (by change version). One object per bound entity is made when it joins and updated in place
+after; the array is reused, so a steady list allocates nothing. Per-viewer filtering is data too: a system writes what each team can see as bit masks
 (`Awareness { seenBy: i32, chartedBy: i32 }`), and the view keeps the rows whose mask has its team's bit. Presentation
 (texts, colours, layout from rows) stays in the component, as `hudFormat.ts` does today.
 
@@ -95,15 +102,20 @@ local player drives it (today's `-1`). Commands (0668: input actions pressed fro
   player's pawn and gives it `ControlledBy` (0337); putting the view under the player's rig gives it the player by the
   hierarchy rule, with nothing set at all.
 
-**5. Edit mode** runs no game systems; a view shows its node's authored component values, so the HUD previews with the
-data a designer typed into its prefab.
+**5. Edit mode** runs no game systems, but `engine.UIViewBind` is an engine system and runs in the editor World too
+(its `worlds` filter is `["*"]`): a view shows its node's authored component values, so the HUD previews with the data
+a designer typed into its prefab.
 
 **6. What stays from 0668:** commands as input actions, the screen stack and routes (`UIScreens`), `UIView` composition
 of props, and views that don't run in a World (a view bound to components no system in that World writes simply shows
 their values; a HUD prefab that shouldn't exist on a server isn't spawned there).
 
+**7. Dependencies.** The UI plugin reads core's data stores and `engine/input`'s `ControlledBy`; it already imports
+`engine/input` (`UIView.ts`, `UIControlMapper.ts`), so no new edge. Game systems never import the UI plugin: they write
+components, and order against `UISystemGroup` from core's group contract (0679).
+
 **Pirates migration:** `hudService.ts` becomes data components (`HudPlayer`, `HudMatch`, `HudTimers`, `HudScores`,
-`HudScreen`, `HudControls`) authored on `Hud.prefab.json` and systems that write them; the leaderboard and markers bind
+`HudScreen`, `HudControls`) authored on `Hud.prefab.json`, listed in its `UIView`'s `props`, and systems that write them; the leaderboard and markers bind
 ship rows with an `Awareness` component written by a system from `awareness.ts`'s rules; the leave dialog's
 `canLeave` becomes a `u8` field on a component of the dialog's node.
 
@@ -115,6 +127,8 @@ ship rows with an `Awareness` component written by a system from `awareness.ts`'
   store objects and per-World state in systems; still not data.
 - **`UIView` adds the player component from its own setting.** Convenient, but mixes the view's job (show data) with
   assigning players, which belongs to whoever spawns the player's things.
+- **Every data component on the node becomes a prop (this record's first draft).** Less to author, but leaks engine
+  components into props, lets short names collide, and couples a view to whatever else is on its node.
 - **One store per field instead of per component.** Finer updates, but many stores for a big HUD; the component is
   already the author's chosen unit of change.
 
@@ -143,6 +157,9 @@ ship rows with an `Awareness` component written by a system from `awareness.ts`'
 - Whether a bound query may be written in code (a component class's static) as well as in the prefab.
 
 ## References
+
+- Architecture review (2026-12-03): explicit `props` list, change versions instead of snapshots, allocation-free list
+  binds, the bind system in the editor World, dependency directions.
 
 - `src/plugins/ui/runtime/uiServices.ts`, `src/plugins/ui/runtime/UIView.ts`, `src/engine/input/players.ts`
   (`ControlledBy`), `samples/pirates/scripts/hudService.ts`, `hudModel.ts`, `awareness.ts`.
