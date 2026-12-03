@@ -28,6 +28,7 @@ describe("ShaderGraphInspector", () => {
     ["physical", "Physical, opaque"],
     ["sprite-lit", "Sprite Lit, opaque"],
     ["sprite-unlit", "Sprite Unlit, opaque"],
+    ["fog", "Fog; 1 nodes"], // ADR 0676: no surface or sides
   ])("names a %s graph's target", async (target, summary) => {
     const fs = new MemoryFileSystem();
     fs.files.set(joinPath(ROOT, "project.json"), "{}");

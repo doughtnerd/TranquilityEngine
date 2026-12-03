@@ -4,9 +4,14 @@
  * glue (the sun's shadow taps), uniforms and samplers. `volumetricFog.ts` registers and runs them; the lookup they share
  * with the height-fog hook is `froxelLookup.ts`, the fog densities `heightFog.ts`'s. Conventions (atlas layout, slices,
  * matrix rows) are `render/volumetricGrid.ts`'s.
+ *
+ * The media pass's medium comes from fog graphs (ADR 0676): the Fog's graph and up to `FOG_GRAPH_MAX` fog-volume
+ * graphs, each a KSL function compiled from a shader graph with the Fog target. `mediaPass(code)` builds the pass for
+ * one set of them; equal keys are the same shader.
  */
 import { shaderSource, type ShaderSource } from "../shaderSource/shaderSource";
 import { SPHERE_TEXTURE, SPHERES_PER_ROW, TILE_FROXELS, TILE_SPHERES, TILE_TEXELS } from "../volumetricGrid";
+import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { FROXEL_ATLAS, FROXEL_CAMERA, FROXEL_LOOKUP, FROXEL_LOOKUP_UNIFORMS, FROXEL_MATH } from "./froxelLookup";
 import { FOG_MEDIA_UNIFORMS, fogMediaShader } from "./heightFog";
 
@@ -18,6 +23,86 @@ export const VOLUMETRIC_LIGHT_VEC4S = 3;
 export const VOLUMETRIC_GPU_SYSTEMS = 4;
 /** The most slots of one GPU-executor system pass 1 reads. */
 export const VOLUMETRIC_GPU_SLOTS = 256;
+/** The most distinct fog-volume graphs one media pass runs (ADR 0676); volumes beyond them take the first. */
+export const FOG_GRAPH_MAX = 4;
+/**
+ * vec4s per fog volume in `mycoVolVolumes` (ADR 0676): the world-to-unit-sphere matrix's three rows, the graph's `s0`…`s3`
+ * (colour and density; falloff; noise and its scale; wind) and (graph index, 0, 0, 0).
+ */
+export const FOG_GRAPH_VOLUME_VEC4S = 8;
+
+/**
+ * The fog graphs one media pass runs (ADR 0676), as the fog feature hands them over: each a KSL function
+ * `FN(KV4, fn, KV3 p, KV3 l, KF t, KV4 s0, KV4 s1, KV4 s2, KV4 s3)` returning (albedo, density) and setting the global
+ * `emission`.
+ */
+export interface FogMediaCode {
+  /** Equal keys: the same code. */
+  readonly key: string;
+  /** The KSL: helpers once, then each graph's uniforms and functions. */
+  readonly code: string;
+  /** The Fog's graph. */
+  readonly global: { readonly fn: string; readonly emission: string };
+  /** The fog-volume graphs, by the index a volume's last vec4 names (at most `FOG_GRAPH_MAX`; at least one). */
+  readonly volumes: readonly { readonly fn: string; readonly emission: string }[];
+  /** The uniforms the graphs declare (their properties), which the pass binds. */
+  readonly uniforms: readonly string[];
+}
+
+/** The media pass's own uniforms for the graphs: the time, the Fog's `s0`…`s3`, the volumes and how many. */
+const GRAPH_UNIFORMS = ["mycoVolTime", "mycoVolFog", "mycoVolVolumeInfo", "mycoVolVolumes"];
+
+/** The KSL calling one set of fog graphs: the Fog's, and each fog volume's whose unit sphere holds the point. */
+function graphMediaKsl(code: FogMediaCode): string {
+  const V = FOG_GRAPH_VOLUME_VEC4S;
+  const volumes = code.volumes.slice(0, FOG_GRAPH_MAX);
+  const call = (g: { fn: string; emission: string }, l: string, s: string) =>
+    `v = ${g.fn}(p, ${l}, t, ${s}0, ${s}1, ${s}2, ${s}3);\n      mycoVolEmit = mycoVolEmit + ${g.emission};`;
+  const dispatch = volumes
+    .map((g, k) => (k === 0 ? `      if (k <= 0) {\n      ${call(g, "l", "s")}\n      }` : `      if (k == ${k}) {\n      ${call(g, "l", "s")}\n      }`))
+    .join("\n");
+  return `
+UNIFORM(KV4, mycoVolTime);
+UNIFORM(KV4[4], mycoVolFog);
+UNIFORM(KV4, mycoVolVolumeInfo);
+UNIFORM(KV4[${FOG_VOLUME_MAX * V}], mycoVolVolumes);
+GLOBAL(KV3, mycoVolEmit);
+FN(KV4, mycoVolGlobalMedia, KV3 p) {
+  VAR(KF, t) = UNI(mycoVolTime).x;
+  VAR(KV4, v) = KV4(0.0, 0.0, 0.0, 0.0);
+  VAR(KV4, f0) = UNI(mycoVolFog)[0];
+  VAR(KV4, f1) = UNI(mycoVolFog)[1];
+  VAR(KV4, f2) = UNI(mycoVolFog)[2];
+  VAR(KV4, f3) = UNI(mycoVolFog)[3];
+  ${call(code.global, "p", "f").replace(/\n\s+/g, "\n  ")}
+  return KV4(v.x * v.w, v.y * v.w, v.z * v.w, v.w);
+}
+FN(KV4, mycoVolVolumeMedia, KV3 p) {
+  VAR(KF, t) = UNI(mycoVolTime).x;
+  VAR(KV4, acc) = KV4(0.0, 0.0, 0.0, 0.0);
+  VAR(KI, n) = KI(UNI(mycoVolVolumeInfo).x + 0.5);
+  for (VAR(KI, i) = 0; i < ${FOG_VOLUME_MAX}; i++) {
+    if (i >= n) { break; }
+    VAR(KI, b) = i * ${V};
+    VAR(KV4, r0) = UNI(mycoVolVolumes)[b];
+    VAR(KV4, r1) = UNI(mycoVolVolumes)[b + 1];
+    VAR(KV4, r2) = UNI(mycoVolVolumes)[b + 2];
+    VAR(KV3, l) = KV3(dot(r0.xyz, p) + r0.w, dot(r1.xyz, p) + r1.w, dot(r2.xyz, p) + r2.w);
+    if (dot(l, l) < 1.0) {
+      VAR(KV4, s0) = UNI(mycoVolVolumes)[b + 3];
+      VAR(KV4, s1) = UNI(mycoVolVolumes)[b + 4];
+      VAR(KV4, s2) = UNI(mycoVolVolumes)[b + 5];
+      VAR(KV4, s3) = UNI(mycoVolVolumes)[b + 6];
+      VAR(KI, k) = KI(UNI(mycoVolVolumes)[b + 7].x + 0.5);
+      VAR(KV4, v) = KV4(0.0, 0.0, 0.0, 0.0);
+${dispatch}
+      acc = acc + KV4(v.x * v.w, v.y * v.w, v.z * v.w, v.w);
+    }
+  }
+  return acc;
+}
+`;
+}
 
 
 /** The froxel passes' segment maths: phase, a froxel's own segment, composing two, the ray's length per unit of depth. */
@@ -218,21 +303,23 @@ FN(KV4, mycoVolMediaAt, KV2 uv) {
   VAR(KV2, suv) = mycoFroxelScreen(f);
   VAR(KF, z) = mycoFroxelDepth(f.z + UNI(mycoVolJitter).x, UNI(mycoVolInfo));
   VAR(KV3, p) = mycoFroxelWorld(suv, z);
-  VAR(KF, h) = mycoHeightFogDensity(p);
-  VAR(KV4, m) = KV4(h, h, h, h) + mycoFogVolumeDensityAt(p) + mycoVolCpuParticles(p, f);
+  mycoVolEmit = KV3(0.0, 0.0, 0.0);
+  VAR(KV4, g) = mycoVolGlobalMedia(p) + mycoVolVolumeMedia(p);
+  VAR(KV4, m) = mycoVolCpuParticles(p, f);
   VAR(KF, gpu) = UNI(mycoVolLightInfo).w;
 ${Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `  if (gpu > ${k}.5) { m = m + mycoVolGpuParticles${k}(p); }`).join("\n")}
-  if (m.w <= 1e-7) { return KV4(0.0, 0.0, 0.0, 0.0); }
+  VAR(KF, sigma) = g.w + m.w;
+  if (sigma <= 1e-7 && dot(mycoVolEmit, mycoVolEmit) <= 0.0) { return KV4(0.0, 0.0, 0.0, 0.0); }
   VAR(KV3, vdir) = mycoFroxelViewDir(p);
-  VAR(KF, g) = UNI(mycoVolAlbedo).w;
-  VAR(KV3, light) = UNI(mycoVolAmbient).xyz + mycoVolLocalLights(p, vdir, g);
+  VAR(KF, aniso) = UNI(mycoVolAlbedo).w;
+  VAR(KV3, light) = UNI(mycoVolAmbient).xyz + mycoVolLocalLights(p, vdir, aniso);
   VAR(KV4, sun) = UNI(mycoVolSun);
   if (sun.x + sun.y + sun.z > 0.0) {
-    light = light + sun.xyz * (mycoHGPhase(dot(vdir, UNI(mycoVolSunDir).xyz), g) * mycoVolSunShadow(p));
+    light = light + sun.xyz * (mycoHGPhase(dot(vdir, UNI(mycoVolSunDir).xyz), aniso) * mycoVolSunShadow(p));
   }
-  VAR(KV3, scat) = KV3(m.x, m.y, m.z) * UNI(mycoVolAlbedo).xyz;
-  VAR(KV3, ls) = scat * light;
-  return KV4(ls.x, ls.y, ls.z, m.w);
+  VAR(KV3, scat) = KV3(g.x, g.y, g.z) + KV3(m.x, m.y, m.z) * UNI(mycoVolAlbedo).xyz;
+  VAR(KV3, ls) = scat * light + mycoVolEmit;
+  return KV4(ls.x, ls.y, ls.z, sigma);
 }
 `);
 
@@ -346,17 +433,8 @@ export interface PassShader {
 
 const CAMERA_UNIFORMS = [...FROXEL_LOOKUP_UNIFORMS, "mycoVolInvView"];
 
-/** The four froxel passes' shaders. */
-export const VOLUMETRIC_PASSES: Readonly<Record<"media" | "temporal" | "scan" | "apply", PassShader>> = {
-  media: {
-    name: "mycoVolMedia",
-    source: shaderSource(fogMediaShader(), FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, MEDIA),
-    entry: "mycoVolMediaAt",
-    glsl: SHADOW_GLSL,
-    wgsl: SHADOW_WGSL,
-    uniforms: [...CAMERA_UNIFORMS, ...FOG_MEDIA_UNIFORMS, "mycoVolJitter", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
-    samplers: ["mycoVolSpheres", "mycoVolTiles", ...Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `mycoVolGpu${k}`)],
-  },
+/** The froxel passes' shaders after the media pass (which `mediaPass` builds for a set of fog graphs). */
+export const VOLUMETRIC_PASSES: Readonly<Record<"temporal" | "scan" | "apply", PassShader>> = {
   temporal: {
     name: "mycoVolTemporal",
     source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, TEMPORAL),
@@ -382,3 +460,20 @@ export const VOLUMETRIC_PASSES: Readonly<Record<"media" | "temporal" | "scan" | 
 
 /** The passes compile the analytic fog in always; its values (zero when off) are uniforms. */
 export const MEDIA_DEFINES = "#define MYCO_HEIGHT_FOG\n#define MYCO_FOG_VOLUMES\n";
+
+/**
+ * Pass 1, media and lighting, for one set of fog graphs (ADR 0676): the graphs' code before the pass, called for the Fog
+ * and each fog volume holding the froxel; named after the set's key, so each set registers its own shader.
+ */
+export function mediaPass(code: FogMediaCode): PassShader {
+  if (code.volumes.length === 0) throw new Error("mediaPass: a set of fog graphs needs at least one fog-volume graph");
+  return {
+    name: `mycoVolMedia_${code.key}`,
+    source: shaderSource(FROXEL_MATH, FROXEL_CAMERA, PASS_COMMON, FROXEL_SEGMENTS, code.code, graphMediaKsl(code), MEDIA),
+    entry: "mycoVolMediaAt",
+    glsl: SHADOW_GLSL,
+    wgsl: SHADOW_WGSL,
+    uniforms: [...CAMERA_UNIFORMS, ...GRAPH_UNIFORMS, ...code.uniforms, "mycoVolJitter", "mycoVolAlbedo", "mycoVolAmbient", "mycoVolSun", "mycoVolSunDir", "mycoVolCascades", "mycoVolShadowInfo", "mycoVolLightInfo", "mycoVolLights", "mycoVolGpuInfo"],
+    samplers: ["mycoVolSpheres", "mycoVolTiles", ...Array.from({ length: VOLUMETRIC_GPU_SYSTEMS }, (_, k) => `mycoVolGpu${k}`)],
+  };
+}

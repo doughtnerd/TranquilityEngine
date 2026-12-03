@@ -205,6 +205,7 @@ describe("compiling shader graphs to WGSL", () => {
   it("compiles every node type without problems", () => {
     for (const def of NODES) {
       if (def.type === "output" || def.type === "subgraph" || def.type === "customFunction") continue; // they need files or code of their own (tested below)
+      if (def.targets?.every((t) => t === "fog")) continue; // fog nodes compile to KSL (fogGraph.test.ts)
       const n = node("n", def.type, def.type === "property" ? { settings: { property: "P" } } : def.type === "keyword" ? { settings: { keyword: "K" } } : {});
       // In a target it works in (ADR 0415: the 2D light reads only in Sprite Custom Lit).
       const g = graph([n], [], { properties: [{ name: "P", type: "vector3", value: [1, 2, 3] }], keywords: [{ name: "K" }], target: def.targets?.[0] ?? "lit" });

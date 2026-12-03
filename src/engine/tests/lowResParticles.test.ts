@@ -20,7 +20,8 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EffectPlayer, EffectResources, type EffectHost } from "../render/babylon/effectPlayer";
 import { BabylonFrame } from "../render/babylon/frameGraph";
-import { setVolumetricFog } from "../render/babylon/volumetricFog";
+import { emptyFogGraphValues, setVolumetricFog } from "../render/babylon/volumetricFog";
+import { FogMediaBuilder } from "../render/babylon/fogMedia";
 import { LOW_RES_LINGER_FRAMES, drawAtHalfResolution, drawsAtHalfResolution, wantsLowResPass } from "../render/babylon/lowResTransparency";
 import { LOW_RES_DEPTH } from "../render/lowResDepth";
 import type { PostEffects } from "../render/postEffects";
@@ -144,7 +145,7 @@ describe("a camera's half-res passes (ADR 0673)", () => {
 
       // With volumetric fog (ADR 0675) the transparent meshes draw in a second scene pass: it leaves the half-res mesh
       // out too, and the composite goes over what it drew.
-      setVolumetricFog(scene, { grid: [96, 54, 32], distance: 60, albedo: [1, 1, 1], anisotropy: 0.2, ambient: 1, temporal: false, sunScale: 1, lights: new Float32Array(0), lightCount: 0 });
+      setVolumetricFog(scene, { grid: [96, 54, 32], distance: 60, albedo: [1, 1, 1], anisotropy: 0.2, ambient: 1, temporal: false, sunScale: 1, lights: new Float32Array(0), lightCount: 0, media: new FogMediaBuilder(() => {}).build("", [], []), ...emptyFogGraphValues() });
       list = await tasks(null);
       const transparent = named<FrameGraphObjectRendererTask>(list, "renderTransparent0");
       expect(transparent.objectRenderer.customIsReadyFunction(smoke, 0, false)).toBe(false);

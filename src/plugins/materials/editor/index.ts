@@ -3,6 +3,7 @@
 // graphs in the Shader Graph panel, accepted by material fields, thumbnails), their asset formats and
 // the Shader Graph panel. Other editor code still compares these kind ids (dropping a material on a
 // mesh, model material slots, the particle graph's material list); only the definitions live here.
+import { builtinFogGraph, FOG_GRAPH_BUILTIN } from "../../../engine/render/shaderGraph/fogGraph";
 import { materialsManifest } from "../manifest";
 import { materialFormat, shaderAssetFormat } from "./materialFormat";
 import { createShader } from "./shaderAssets";
@@ -56,6 +57,8 @@ export const materialsEditorPlugin: EditorPlugin = {
       panel: SHADER_GRAPH_PANEL,
       inspector: shaderGraphInspector,
       create: { label: "New Shader Graph", category: "Shader", what: "shader graphs" },
+      // ADR 0676: a fog graph starts as a copy of the built-in one (height fog with drifting noise).
+      moreCreates: [{ label: "New Fog Shader Graph", category: "Shader", name: "New Fog Graph", what: "shader graphs", value: () => builtinFogGraph(FOG_GRAPH_BUILTIN)! }],
       // A material field takes a graph too: it draws with the graph's defaults.
       referencedAs: ["material"],
       preview: "shadergraph",

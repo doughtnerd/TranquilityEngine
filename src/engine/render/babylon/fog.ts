@@ -4,7 +4,8 @@
  * lighting rig (ADR 0252), which dims the skybox by it when it resolves after the phase. It also gathers
  * the World's FogVolumes each frame and sets the nearest in view on the scene (ADR 0672). With the Fog's `volumetric` on
  * and the tier's `volumetricFog` not off, it sets the scene's volumetric fog (ADR 0675, `volumetricFog.ts`): the grid,
- * the Fog's scattering settings, and the nearest point and spot lights.
+ * the Fog's scattering settings, and the nearest point and spot lights; and the fog graphs (ADR 0676) that make the
+ * medium, the Fog's and each chosen volume's (`fogMedia.ts`), with the values they read.
  */
 import type { TargetCamera } from "@babylonjs/core/Cameras/targetCamera.js";
 import { Color3, Color4 } from "@babylonjs/core/Maths/math.color.js";
@@ -23,8 +24,9 @@ import type { BabylonFeature, FeatureSyncContext } from "./feature";
 import { setFogVolumes, setHeightFog, type FogVolumeState } from "./heightFog";
 import type { LightingContributions } from "./lighting";
 import { hasSceneFrame } from "./frameGraph";
-import { VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S } from "./froxelPasses";
-import { setVolumetricFog, type VolumetricFogSettings } from "./volumetricFog";
+import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S } from "./froxelPasses";
+import { FogMediaBuilder } from "./fogMedia";
+import { emptyFogGraphValues, setVolumetricFog, type VolumetricFogSettings } from "./volumetricFog";
 
 const HEIGHT_FOG_OFF = { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] as [number, number, number] };
 const HEIGHT_FOG_SCRATCH = { on: false, density: 0, base: 0, falloff: 1, color: [1, 1, 1] as [number, number, number] };
@@ -46,6 +48,11 @@ interface Gathered extends FogVolumeBounds, FogVolumeState {
   center: ArrayLike<number>;
   radius: number;
   rows: Float32Array;
+  /** The fog graph's material and values for volumetric fog (ADR 0676). */
+  material: string;
+  noise: number;
+  noiseScale: number;
+  wind: [number, number, number];
 }
 
 /** A point or spot light gathered for volumetric fog: its distance from the camera to its reach, and its packed vec4s. */
@@ -67,8 +74,19 @@ export class FogFeature implements BabylonFeature {
   private volumetric: VolumetricFogSettings | null = null;
   private readonly fogLights: FogLight[] = [];
   private readonly litCandidates: FogLight[] = [];
+  /** The fog graphs (ADR 0676), and the chosen volumes' materials and graph indices (reused each frame). */
+  private readonly media = new FogMediaBuilder((key, message) => this.warnOnce(key, message));
+  private readonly volumeMaterials: string[] = [];
+  private readonly volumeGraphs: number[] = [];
+  private readonly warned = new Set<string>();
 
   constructor(private readonly host: FogHost) {}
+
+  private warnOnce(key: string, message: string): void {
+    if (this.warned.has(key)) return;
+    this.warned.add(key);
+    console.warn(`[myco] ${message}`);
+  }
 
   /** The fog the sky fades to (the frame plan reads it), or null when the fog doesn't affect the sky. */
   skyFog(): { amount: number; color: Color4 } | null {
@@ -142,6 +160,8 @@ export class FogFeature implements BabylonFeature {
       sunScale: 1,
       lights: new Float32Array(VOLUMETRIC_LIGHT_MAX * VOLUMETRIC_LIGHT_VEC4S * 4),
       lightCount: 0,
+      media: null!,
+      ...emptyFogGraphValues(),
     });
     v.grid = grid;
     v.distance = Math.max(1, fog.volumetricDistance);
@@ -153,6 +173,7 @@ export class FogFeature implements BabylonFeature {
     v.ambient = Math.min(1, Math.max(0, fog.ambient));
     v.temporal = fog.temporal;
     v.sunScale = Math.max(0, worldSun(world).light?.volumetricIntensity ?? 1);
+    this.syncGraphs(world, fog, v);
     // The point and spot lights, nearest the camera first.
     let eye: ArrayLike<number> = ORIGIN;
     if (camera) {
@@ -207,6 +228,51 @@ export class FogFeature implements BabylonFeature {
   }
 
   /**
+   * The fog graphs (ADR 0676): the set for the Fog's material and the chosen volumes', and the values they read, in
+   * ADR 0676's layout. Fog: (albedo, 0), (height fog's density or 0, base, falloff, 0), (noise, scale, 0, 0), (wind, 0).
+   * A volume: its matrix rows, (colour, density), (falloff, 0, 0, 0), (noise, scale, 0, 0), (wind, 0), (graph, 0, 0, 0).
+   */
+  private syncGraphs(world: World, fog: Fog, v: VolumetricFogSettings): void {
+    const chosen = this.chosen;
+    const mats = this.volumeMaterials;
+    mats.length = 0;
+    for (const g of chosen) mats.push(g.material);
+    v.media = this.media.build(fog.material, mats, this.volumeGraphs);
+    v.time = world.time.time;
+    const F = v.fog;
+    F.fill(0);
+    F[0] = v.albedo[0];
+    F[1] = v.albedo[1];
+    F[2] = v.albedo[2];
+    F[4] = fog.heightFog ? Math.max(0, fog.heightFogDensity) : 0;
+    F[5] = fog.heightFogBase;
+    F[6] = Math.max(1e-4, fog.heightFogFalloff);
+    F[8] = Math.min(1, Math.max(0, fog.noise));
+    F[9] = Math.max(0.01, fog.noiseScale);
+    F[12] = fog.wind.x;
+    F[13] = fog.wind.y;
+    F[14] = fog.wind.z;
+    const V = v.volumes, n = FOG_GRAPH_VOLUME_VEC4S * 4;
+    V.fill(0);
+    v.volumeCount = Math.min(chosen.length, V.length / n);
+    for (let i = 0; i < v.volumeCount; i++) {
+      const g = chosen[i]!, o = i * n;
+      V.set(g.rows, o);
+      V[o + 12] = g.color[0];
+      V[o + 13] = g.color[1];
+      V[o + 14] = g.color[2];
+      V[o + 15] = g.density;
+      V[o + 16] = g.falloff;
+      V[o + 20] = g.noise;
+      V[o + 21] = g.noiseScale;
+      V[o + 24] = g.wind[0];
+      V[o + 25] = g.wind[1];
+      V[o + 26] = g.wind[2];
+      V[o + 28] = this.volumeGraphs[i] ?? 0;
+    }
+  }
+
+  /**
    * The World's enabled FogVolumes with some density and size (ADR 0672): each one's shape from its node,
    * then the nearest whose bounds are in `camera`'s view (without a camera: the nearest the origin), up to
    * the particle quality's limit, set on the scene. Colours are linear, like the Fog's.
@@ -216,7 +282,7 @@ export class FogFeature implements BabylonFeature {
     candidates.length = 0;
     for (const v of world._componentsOfType(FogVolume)) {
       if (!v.isActiveAndEnabled || !(v.density > 0)) continue;
-      const g = (this.gathered[candidates.length] ??= { center: ORIGIN, radius: 0, rows: new Float32Array(12), density: 0, falloff: 0, color: [1, 1, 1] });
+      const g = (this.gathered[candidates.length] ??= { center: ORIGIN, radius: 0, rows: new Float32Array(12), density: 0, falloff: 0, color: [1, 1, 1], material: "", noise: 0, noiseScale: 1, wind: [0, 0, 0] });
       const node = v.node, e = node.entity;
       const bounds = node.transform ? fogVolumeShape(world.worldMatrix(e), e * 16, v.radius, g.rows, 0) : fogVolumeShape(IDENTITY, 0, v.radius, g.rows, 0);
       if (!bounds) continue;
@@ -224,6 +290,12 @@ export class FogFeature implements BabylonFeature {
       g.radius = bounds.radius;
       g.density = v.density;
       g.falloff = v.falloff;
+      g.material = v.material;
+      g.noise = Math.min(1, Math.max(0, v.noise));
+      g.noiseScale = Math.max(0.01, v.noiseScale);
+      g.wind[0] = v.wind.x;
+      g.wind[1] = v.wind.y;
+      g.wind[2] = v.wind.z;
       colorScratch.set(v.color.r, v.color.g, v.color.b).toLinearSpaceToRef(colorScratch);
       g.color[0] = colorScratch.r;
       g.color[1] = colorScratch.g;

@@ -108,6 +108,8 @@ The domain terms used in Myco Engine's code, decision records and reviews. Add a
 - **Froxel:** a frustum-aligned voxel, one cell of the volumetric fog grid (screen column × row × exponential depth slice) (ADR 0675).
 - **Integrated atlas:** the 2D texture holding the froxel grid's slices as tiles; each froxel holds the light scattered toward the camera and the transmittance from the camera to that slice's far edge (ADR 0675).
 - **VolumetricMediaSource:** the port through which fog particles feed the volumetric fog grid (CPU spheres, GPU sphere textures) (ADR 0675).
+- **Fog graph:** a shader graph with the Fog target: it gives the medium's Density, Albedo and Emission at a point, compiled to KSL and run per froxel by volumetric fog; the Fog's and each FogVolume's `material` names one, and their fields reach it through Fog Settings (ADR 0676).
+- **Fog Settings (node):** the fog-graph node that reads the component's values: Color, Density, Noise, Noise Scale, Wind (ADR 0676).
 - **Volumetric Fog output:** a particle output that draws nothing and adds each particle as a sphere of density (diameter = size) to the volumetric fog grid (ADR 0675).
 - **Thumbnail renderer:** a `BabylonRenderer` made with `forThumbnail` that draws a prefab's, scene's, environment map's or sky's headless World with the real render features on the thumbnail engine (ADR 0153, 0189), under the thumbnail policy (no warm-up machinery, a shared studio room, an engine it doesn't own). The thumbnail code only frames and captures.
 - **Engine factory:** `createEngine` (`render/babylon/createEngine.ts`, ADR 0244), the one place a Babylon engine that draws into a canvas is made, for a World's surface and every preview and thumbnail: WebGPU, else, or when WebGPU can't start, WebGL2.

@@ -334,6 +334,21 @@ export class Fog extends Component {
   /** Blend each frame with the last (steadier, but trails behind fast changes); off trades that for noise. */
   @field(Boolean, { description: "Blend volumetric fog with the frames before it: steady, but it trails behind fast-moving lights and fog. Off: noisier.", shownWhen: (t) => t.volumetric === true })
   temporal = true;
+  /**
+   * The fog graph (ADR 0676) that makes volumetric fog's medium: a material whose shader graph has the Fog target, or
+   * empty for the built-in one (height fog broken up by drifting noise). The fields below are values it reads.
+   */
+  @field(AssetRef, { kind: "material", description: "A Fog material (a shader graph with the Fog target) that makes volumetric fog. Empty: the built-in one, height fog broken up by drifting noise.", shownWhen: (t) => t.volumetric === true })
+  material = "";
+  /** How much drifting noise breaks the volumetric fog up, 0 (smooth) to 1 (patchy); the built-in graph reads it. */
+  @field(Number, { description: "How much drifting noise breaks volumetric fog up, 0 (smooth) to 1 (patchy).", shownWhen: (t) => t.volumetric === true })
+  noise = 0.5;
+  /** The size of the noise's patches, in metres. */
+  @field(Number, { description: "The size of the fog's patches, in metres.", shownWhen: (t) => t.volumetric === true })
+  noiseScale = 12;
+  /** How the noise drifts, in metres per second. */
+  @field(Vector3, { description: "How the fog's patches drift, in metres per second.", shownWhen: (t) => t.volumetric === true })
+  wind = new Vector3(1, 0, 0.4);
 }
 
 export type FogMode = "linear" | "exponential" | "none";
@@ -354,6 +369,21 @@ export class FogVolume extends Component {
   @field(Number) falloff = 1;
   /** The radius of the sphere in metres, before the node's scale. */
   @field(Number) radius = 10;
+  /**
+   * The fog graph (ADR 0676) that makes the volume's medium in volumetric fog: a material whose shader graph has the
+   * Fog target, or empty for the built-in one (this shape broken up by drifting noise). The analytic fog ignores it.
+   */
+  @field(AssetRef, { kind: "material", description: "A Fog material (a shader graph with the Fog target) that makes this volume in volumetric fog. Empty: the built-in one, the sphere broken up by drifting noise." })
+  material = "";
+  /** How much drifting noise breaks the volume up in volumetric fog, 0 (smooth) to 1 (patchy). */
+  @field(Number, { description: "How much drifting noise breaks the volume up in volumetric fog, 0 (smooth) to 1 (patchy)." })
+  noise = 0.5;
+  /** The size of the noise's patches, in metres. */
+  @field(Number, { description: "The size of the volume's patches in volumetric fog, in metres." })
+  noiseScale = 4;
+  /** How the noise drifts, in metres per second. */
+  @field(Vector3, { description: "How the volume's patches drift in volumetric fog, in metres per second." })
+  wind = new Vector3(1, 0, 0.4);
 }
 
 export type ProbeRefresh = "onLoad" | "everyFrame" | "baked";

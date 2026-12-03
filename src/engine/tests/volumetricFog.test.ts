@@ -8,8 +8,9 @@ import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import { Matrix, Vector3 } from "@babylonjs/core/Maths/math.vector.js";
 import { describe, expect, it, vi } from "vitest";
-import { VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES } from "../render/babylon/froxelPasses";
+import { FOG_GRAPH_VOLUME_VEC4S, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, mediaPass, type FogMediaCode } from "../render/babylon/froxelPasses";
 import { FROXEL_LOOKUP } from "../render/babylon/froxelLookup";
+import { FogMediaBuilder, type FogMedia } from "../render/babylon/fogMedia";
 import { FOG_VOLUME_MAX, } from "../render/fogVolumes";
 import { FOG_VOLUME_VEC4S, heightFogShader } from "../render/babylon/heightFog";
 import { planCameraPasses, type VolumetricLayout } from "../render/passPlan";
@@ -131,6 +132,46 @@ interface MediaScene {
   spheres?: SphereList;
   gpu?: { texture: Texels; slots: number; center: V; radius: number }[];
   jitter?: number;
+  /** Fog volumes: each its eight rows as `fog.ts` packs them (world → unit sphere in rows 0–2, s0…s3, graph index). */
+  volumes?: V[][];
+  time?: number;
+  code?: FogMediaCode | FogMedia;
+  /** The Fog's s0…s3 in place of the ones made from `albedo` and `heightFog`. */
+  fog?: V[];
+}
+
+/**
+ * Fog graphs in the compiled contract's shape (ADR 0676), written by hand so the pass is checked apart from the
+ * compiler: the Fog's is height fog's density from s1 (density, base, falloff) with s0's albedo; volume graph 0 is
+ * s0.w × (1 − |l|²) with s0's colour and emission s2.xyz; volume graph 1 is the same density, tinted red.
+ */
+const TEST_FOG: FogMediaCode = {
+  key: "test",
+  code: `
+GLOBAL(KV3, tFogGEmission);
+GLOBAL(KV3, tFogV0Emission);
+GLOBAL(KV3, tFogV1Emission);
+FN(KV4, tFogG, KV3 p, KV3 l, KF t, KV4 s0, KV4 s1, KV4 s2, KV4 s3) {
+  tFogGEmission = KV3(0.0, 0.0, 0.0);
+  return KV4(s0.x, s0.y, s0.z, s1.x * exp(-s1.z * (p.y - s1.y)));
+}
+FN(KV4, tFogV0, KV3 p, KV3 l, KF t, KV4 s0, KV4 s1, KV4 s2, KV4 s3) {
+  tFogV0Emission = s2.xyz;
+  return KV4(s0.x, s0.y, s0.z, s0.w * (1.0 - dot(l, l)));
+}
+FN(KV4, tFogV1, KV3 p, KV3 l, KF t, KV4 s0, KV4 s1, KV4 s2, KV4 s3) {
+  tFogV1Emission = KV3(0.0, 0.0, 0.0);
+  return KV4(1.0, 0.0, 0.0, s0.w * (1.0 - dot(l, l)));
+}`,
+  global: { fn: "tFogG", emission: "tFogGEmission" },
+  volumes: [{ fn: "tFogV0", emission: "tFogV0Emission" }, { fn: "tFogV1", emission: "tFogV1Emission" }],
+  uniforms: [],
+};
+
+/** A fog volume's packed rows: a sphere of `radius` at `centre`, colour, density, emission, graph index. */
+function volumeRows(centre: V, radius: number, colour: V, density: number, graph = 0, emission: V = [0, 0, 0]): V[] {
+  const k = 1 / radius;
+  return [[k, 0, 0, -centre[0]! * k], [0, k, 0, -centre[1]! * k], [0, 0, k, -centre[2]! * k], [...colour, density], [0, 0, 0, 0], [...emission, 0], [0, 0, 0, 0], [graph, 0, 0, 0]];
 }
 
 function media(cam: Camera, s: MediaScene = {}) {
@@ -150,14 +191,16 @@ function media(cam: Camera, s: MediaScene = {}) {
       gpuInfo[k * 2 + 1] = [sys.slots, sys.texture.width, 0, 0];
     }
   }
-  const program = VOLUMETRIC_PASSES.media.source.js({
-    defines: ["MYCO_HEIGHT_FOG", "MYCO_FOG_VOLUMES"],
+  const volumes = Array.from({ length: FOG_VOLUME_MAX * FOG_GRAPH_VOLUME_VEC4S }, ZERO);
+  (s.volumes ?? []).forEach((rows, n) => rows.forEach((v, r) => (volumes[n * FOG_GRAPH_VOLUME_VEC4S + r] = v)));
+  const program = mediaPass(s.code ?? TEST_FOG).source.js({
     uniforms: {
       ...cam.uniforms,
-      mycoHeightFog: s.heightFog ?? [0, 0, 1, 1],
-      mycoHeightFogColor: [1, 1, 1, 1],
-      mycoFogVolumeInfo: [0, 0, 0, 0],
-      mycoFogVolumes: Array.from({ length: FOG_VOLUME_MAX * FOG_VOLUME_VEC4S }, ZERO),
+      mycoVolTime: [s.time ?? 0, 0, 0, 0],
+      ...Object.fromEntries((s.code && "values" in s.code ? s.code.values : []).map((u) => [u.name, u.size === 1 ? u.value[0]! : [...u.value]])),
+      mycoVolFog: s.fog ?? [[...(s.albedo ?? [1, 1, 1]).slice(0, 3), 0], s.heightFog ?? [0, 0, 1, 0], [0, 0, 0, 0], [0, 0, 0, 0]],
+      mycoVolVolumeInfo: [s.volumes?.length ?? 0, 0, 0, 0],
+      mycoVolVolumes: volumes,
       mycoVolJitter: [s.jitter ?? 0.5, 0, 0, 0],
       mycoVolAlbedo: s.albedo ?? [1, 1, 1, 0],
       mycoVolAmbient: s.ambient ?? [0, 0, 0, 0],
@@ -258,6 +301,49 @@ describe("the media and lighting pass (ADR 0675)", () => {
     const off = new SphereList();
     off.push(centre[0]! + 0.025, centre[1]!, centre[2]!, 0.05, 1, 1, 1, 3, 2);
     expect(media(cam, { spheres: off }).at(1, 0, 3)[3]).toBeCloseTo(3 * (1 - 0.25) ** 2, 4);
+  });
+
+  it("runs the Fog's graph: its density and albedo at the froxel (ADR 0676)", () => {
+    const cam = camera();
+    const m = media(cam, { heightFog: uniformFog(0.05, cam), albedo: [0.2, 0.4, 0.8, 0], ambient: [1, 1, 1, 0] });
+    close(m.at(2, 1, 5), [0.2 * 0.05, 0.4 * 0.05, 0.8 * 0.05, 0.05], 4);
+  });
+
+  it("runs each fog volume's graph inside its unit sphere, by its graph index, with its own colour and emission", () => {
+    const cam = camera();
+    const c = froxelWorld(cam, 1, 1, 4.5);
+    const amb: V = [2, 2, 2, 0];
+    // At the centre, |l| = 0: the density in full; colour × density × ambient, plus the emission (light per metre).
+    const v = media(cam, { ambient: amb, volumes: [volumeRows(c, 3, [0.5, 1, 0.25], 0.1, 0, [0.03, 0, 0])] });
+    close(v.at(1, 1, 4), [0.5 * 0.1 * 2 + 0.03, 0.1 * 2, 0.25 * 0.1 * 2, 0.1], 3);
+    // Graph 1 (red) for the same volume; outside the sphere, nothing.
+    close(media(cam, { ambient: amb, volumes: [volumeRows(c, 3, [0.5, 1, 0.25], 0.1, 1)] }).at(1, 1, 4), [0.1 * 2, 0, 0, 0.1], 3);
+    expect(media(cam, { ambient: amb, volumes: [volumeRows([c[0]! + 50, c[1]!, c[2]!], 3, [1, 1, 1], 0.1)] }).at(1, 1, 4)).toEqual([0, 0, 0, 0]);
+    // Two overlapping volumes add; the Fog's own density adds to theirs.
+    const two = media(cam, { ambient: amb, volumes: [volumeRows(c, 3, [1, 1, 1], 0.1), volumeRows(c, 3, [1, 1, 1], 0.2)] }).at(1, 1, 4);
+    expect(two[3]).toBeCloseTo(0.3, 3);
+    expect(media(cam, { heightFog: uniformFog(0.05, cam), volumes: [volumeRows(c, 3, [1, 1, 1], 0.1)] }).at(1, 1, 4)[3]).toBeCloseTo(0.15, 3);
+  });
+
+  it("runs the built-in fog graph: height fog broken up by noise that keeps its mean and drifts with the wind", () => {
+    const cam = camera([0, 1, 0], [0, 0, 1], 60);
+    const code = new FogMediaBuilder(() => {}).build("", [], []);
+    const sigma = (noise: number, time: number) => {
+      const fog: V[] = [[1, 1, 1, 0], [0.05, cam.eye[1]!, 1e-4, 0], [noise, 4, 0, 0], [3, 0, 0, 0]];
+      const m = media(cam, { code, fog, time });
+      const out: number[] = [];
+      for (let k = 0; k < Z; k++) for (let j = 0; j < Y; j++) for (let i = 0; i < X; i++) out.push(m.at(i, j, k)[3]!);
+      return out;
+    };
+    // No noise: height fog's density everywhere (uniform here).
+    for (const d of sigma(0, 0)) expect(d).toBeCloseTo(0.05, 3);
+    // Noise: patchy, about the same mean, and different a moment later (the patches drift).
+    const a = sigma(1, 0), b = sigma(1, 2.5);
+    const mean = a.reduce((x, y) => x + y, 0) / a.length;
+    expect(Math.max(...a) - Math.min(...a)).toBeGreaterThan(0.03);
+    expect(mean).toBeGreaterThan(0.03);
+    expect(mean).toBeLessThan(0.07);
+    expect(a.some((d, n) => Math.abs(d - b[n]!) > 0.01)).toBe(true);
   });
 
   it("adds GPU systems' sphere textures within their bounds", () => {
@@ -506,17 +592,26 @@ describe("the froxel passes' shaders (ADR 0675)", () => {
         expect(glsl).toContain(`uniform sampler2D ${s};`);
       }
     }
-    // The sun's shadow glue only with its define; without, the KSL fallback (lit).
-    const media = ShaderStore.ShadersStoreWGSL["mycoVolMediaPixelShader"]!;
-    expect(media).toContain("#ifdef VOL_SUN_CSM\nvar volShadowSampler: sampler_comparison;\nvar volShadow: texture_depth_2d_array;");
-    expect(ShaderStore.ShadersStore["mycoVolMediaPixelShader"]).toContain("uniform highp sampler2DArrayShadow volShadow;");
+    // The media pass is built per set of fog graphs (ADR 0676): the graphs' code, their uniforms, and the sun's shadow
+    // glue only with its define (without, the KSL fallback: lit).
+    const media = mediaPass(TEST_FOG);
+    expect(media.name).toBe("mycoVolMedia_test");
+    const wgsl = media.source.text("wgsl"), glsl = media.source.text("glsl");
+    for (const u of media.uniforms) {
+      expect(wgsl).toMatch(new RegExp(`uniform ${u}: `));
+      expect(glsl).toMatch(new RegExp(`uniform vec4 ${u}[;\\[]`));
+    }
+    expect(wgsl).toContain("fn tFogV1(");
+    expect(media.wgsl).toContain("#ifdef VOL_SUN_CSM\nvar volShadowSampler: sampler_comparison;\nvar volShadow: texture_depth_2d_array;");
+    expect(media.glsl).toContain("uniform highp sampler2DArrayShadow volShadow;");
+    expect(() => mediaPass({ ...TEST_FOG, volumes: [] })).toThrow();
   });
 });
 
 const fx = (over: Partial<PostEffects> = {}): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, ...over });
 
 describe("a camera's passes with volumetric fog (ADR 0675)", () => {
-  const layout: VolumetricLayout = { grid: [128, 72, 48], temporal: true, shadow: "cascades" };
+  const layout: VolumetricLayout = { grid: [128, 72, 48], temporal: true, shadow: "cascades", media: "m1" };
 
   it("adds the froxel passes before the render pass and the apply pass after it, with the geometry pass for depth", () => {
     expect(planCameraPasses(null, false, null, false, layout).passes).toEqual(["clear", "geometry", "volumetric", "render", "volumetricApply", "finish"]);
@@ -526,12 +621,13 @@ describe("a camera's passes with volumetric fog (ADR 0675)", () => {
     expect(planCameraPasses(null, false, null, true, layout).passes).toEqual(["clear", "geometry", "volumetric", "render", "volumetricApply", "lowres", "finish"]);
   });
 
-  it("rebuilds for a new grid, temporal or shadow source, not for the fog's values", () => {
+  it("rebuilds for a new grid, temporal, shadow source or set of fog graphs, not for the fog's values", () => {
     const key = (l: VolumetricLayout | null) => planCameraPasses(null, false, null, false, l).key;
-    expect(key(layout)).toBe("clear geometry(depth) volumetric(128x72x48,t,cascades) render(msaa) volumetricApply finish");
+    expect(key(layout)).toBe("clear geometry(depth) volumetric(128x72x48,t,cascades,m1) render(msaa) volumetricApply finish");
     expect(key({ ...layout, grid: [160, 90, 64] })).not.toBe(key(layout));
     expect(key({ ...layout, temporal: false })).not.toBe(key(layout));
     expect(key({ ...layout, shadow: "none" })).not.toBe(key(layout));
+    expect(key({ ...layout, media: "m2" })).not.toBe(key(layout)); // another set of fog graphs (ADR 0676)
     expect(key(null)).toBe("clear render(msaa) finish");
   });
 });
@@ -547,6 +643,11 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     sunScale: 1,
     lights: new Float32Array(VOLUMETRIC_LIGHT_MAX * VOLUMETRIC_LIGHT_VEC4S * 4),
     lightCount: 0,
+    media: { ...TEST_FOG, values: [] },
+    time: 0,
+    fog: new Float32Array(16),
+    volumes: new Float32Array(FOG_VOLUME_MAX * FOG_GRAPH_VOLUME_VEC4S * 4),
+    volumeCount: 0,
   });
 
   it("reads the sun's shadow from its shadow request: its cascades, a plain map, or none", async () => {
@@ -559,7 +660,7 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     const sun = { direction: [0, 1, 0], color: [1, 1, 1], light: sunLight };
     expect(volumetricLayout(scene, [], sun)).toBeNull(); // off
     setVolumetricFog(scene, settings());
-    expect(volumetricLayout(scene, [{ light: other, cascaded: true }, { light: sunLight, cascaded: true }], sun)).toEqual({ grid: [96, 54, 32], temporal: true, shadow: "cascades" });
+    expect(volumetricLayout(scene, [{ light: other, cascaded: true }, { light: sunLight, cascaded: true }], sun)).toEqual({ grid: [96, 54, 32], temporal: true, shadow: "cascades", media: "test" });
     expect(volumetricLayout(scene, [{ light: sunLight, cascaded: false }], sun)?.shadow).toBe("map");
     expect(volumetricLayout(scene, [{ light: other, cascaded: true }], sun)?.shadow).toBe("none");
     expect(volumetricLayout(scene, [{ light: sunLight, cascaded: true }], null)?.shadow).toBe("none");
@@ -567,6 +668,65 @@ describe("volumetric fog on the Babylon backend (ADR 0675)", () => {
     expect(volumetricLayout(scene, [], sun)).toBeNull();
     scene.dispose();
     engine.dispose();
+  });
+
+  it("keeps drawing instanced meshes in the split passes: each clears the mark on the meshes it sorts but doesn't draw", async () => {
+    // Babylon marks a mesh active when a pass sorts it and clears the mark only when it draws; an instance's source mesh
+    // still marked is skipped by every later pass. The transparent pass sorts the opaque meshes without drawing them, so
+    // before the fix every instanced mesh (hulls, sails, palms) vanished from the frame after volumetric fog came on.
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { CreateBox } = await import("@babylonjs/core/Meshes/Builders/boxBuilder.js");
+    const { StandardMaterial } = await import("@babylonjs/core/Materials/standardMaterial.js");
+    await import("@babylonjs/core/Meshes/instancedMesh.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const { setVolumetricFog } = await import("../render/babylon/volumetricFog");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", new Vector3(0, 0, -10), scene);
+    const source = CreateBox("hull", { size: 1 }, scene);
+    source.material = new StandardMaterial("wood", scene);
+    source.isVisible = false;
+    const instance = source.createInstance("hull1");
+    const frame = new BabylonFrame(scene);
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    const build = vi.spyOn(FrameGraph.prototype, "buildAsync").mockImplementation(() => Promise.reject(new Error("no GPU")));
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const drawn = vi.spyOn(source, "render");
+    try {
+      setVolumetricFog(scene, settings());
+      frame.render([{ camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects: null, toneMapping: "agx" as const, exposure: 1 }], [], [], 1);
+      await new Promise((r) => setTimeout(r, 0));
+      type Renderer = { renderList: unknown[] | null; activeCamera: unknown; initRender(w: number, h: number): void; render(): void; finishRender(): void };
+      const renderer = (name: string) => (added.mock.calls.map(([t]) => t).find((t) => t.name === name) as unknown as { objectRenderer: Renderer }).objectRenderer;
+      const passes = [renderer("render0"), renderer("renderTransparent0")];
+      for (const r of passes) {
+        r.renderList = [instance];
+        r.activeCamera = camera;
+      }
+      for (let f = 0; f < 3; f++) {
+        scene.incrementRenderId();
+        drawn.mockClear();
+        for (const r of passes) {
+          r.initRender(1, 1);
+          r.render();
+          r.finishRender();
+        }
+        expect(drawn, `frame ${f}`).toHaveBeenCalled();
+      }
+    } finally {
+      setVolumetricFog(scene, null);
+      drawn.mockRestore();
+      added.mockRestore();
+      build.mockRestore();
+      logged.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
   });
 
   it("adds each camera's froxel task before its render pass, then fogs the opaque scene before drawing transparent surfaces and particles over it", async () => {

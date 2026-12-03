@@ -36,6 +36,8 @@ export interface ShaderGraphToolbarProps {
 export function ShaderGraphToolbar(props: ShaderGraphToolbarProps) {
   const { path, graph, readOnly, commit, selectedNode, showPreview, showCode, maximized } = props;
   const sub = !!graph.subgraph;
+  /** A fog graph (ADR 0676) has no surface or sides, and compiles to KSL. */
+  const fog = !sub && graph.target === "fog";
   return (
   <div class="sg-toolbar">
     <span class="sg-name" title={path}>
@@ -54,6 +56,8 @@ export function ShaderGraphToolbar(props: ShaderGraphToolbarProps) {
         ))}
       </select>
     </label>
+    {!fog && (
+      <>
     <label>
       Surface{" "}
       <select aria-label="Surface" disabled={readOnly} value={graph.surface} onChange={(e) => commit(setGraphOptions(graph, { surface: (e.currentTarget as HTMLSelectElement).value as ShaderGraph["surface"] }))}>
@@ -66,6 +70,10 @@ export function ShaderGraphToolbar(props: ShaderGraphToolbarProps) {
     </label>
       </>
     )}
+      </>
+    )}
+    {/* A fog graph's nodes have no previews (they read what only the fog's media pass has). */}
+    {!fog && (
     <label>
       Previews{" "}
       <select aria-label="Node preview shape" title="The shape node previews are drawn on" disabled={readOnly} value={graph.previewShape ?? "quad"} onChange={(e) => commit(setGraphPreviewShape(graph, (e.currentTarget as HTMLSelectElement).value as NodePreviewShape))}>
@@ -76,7 +84,8 @@ export function ShaderGraphToolbar(props: ShaderGraphToolbarProps) {
         ))}
       </select>
     </label>
-    {selectedNode && selectedNode.type !== "output" && selectedNode.type !== "property" && (
+    )}
+    {!fog && selectedNode && selectedNode.type !== "output" && selectedNode.type !== "property" && (
       <label>
         Selected{" "}
         <select aria-label="Selected node preview shape" title="The shape this node's preview is drawn on" disabled={readOnly} value={selectedNode.previewShape ?? ""} onChange={(e) => commit(setNodePreviewShape(graph, selectedNode.id, ((e.currentTarget as HTMLSelectElement).value || null) as NodePreviewShape | null))}>
@@ -114,8 +123,8 @@ export function ShaderGraphToolbar(props: ShaderGraphToolbarProps) {
     <button class={showPreview ? "active" : ""} aria-pressed={showPreview} title="Show the preview" onClick={() => props.setShowPreview(!showPreview)}>
       Preview
     </button>
-    <button class={showCode ? "active" : ""} aria-pressed={showCode} title="Show the WGSL this graph compiles to" onClick={() => props.setShowCode(!showCode)}>
-      WGSL
+    <button class={showCode ? "active" : ""} aria-pressed={showCode} title={`Show the ${fog ? "KSL" : "WGSL"} this graph compiles to`} onClick={() => props.setShowCode(!showCode)}>
+      {fog ? "KSL" : "WGSL"}
     </button>
     {!sub && (
       <button title="Create a material that draws with this graph" disabled={readOnly} onClick={() => void createMaterialForGraph(path)}>

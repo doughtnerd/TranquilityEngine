@@ -320,7 +320,7 @@ export function ShaderGraphInspector(props: { path: string }) {
         <p class="asset-inspector-note">
           {sub
             ? `${graph.properties.length} inputs, ${graph.subgraph!.outputs.length} outputs; ${graph.nodes.length} nodes. Use it in a graph with a Sub Graph node.`
-            : `${GRAPH_TARGET_LABELS[graph.target]}, ${graph.surface}${graph.doubleSided ? ", double-sided" : ""}; ${graph.nodes.length} nodes, ${graph.properties.length} properties.`}
+            : `${GRAPH_TARGET_LABELS[graph.target]}${graph.target === "fog" ? "" : `, ${graph.surface}${graph.doubleSided ? ", double-sided" : ""}`}; ${graph.nodes.length} nodes, ${graph.properties.length} properties.`}
         </p>
         <div class="material-pair">
           <button class="primary" onClick={() => editor.assets.open(props.path)}>Open in Shader Graph</button>

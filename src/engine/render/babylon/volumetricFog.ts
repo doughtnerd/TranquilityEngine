@@ -80,7 +80,9 @@ import {
   type SphereBins,
 } from "../volumetricGrid";
 import { FROXEL_ATLAS } from "./froxelLookup";
-import { MEDIA_DEFINES, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, type PassShader } from "./froxelPasses";
+import { FOG_GRAPH_VOLUME_VEC4S, MEDIA_DEFINES, VOLUMETRIC_GPU_SLOTS, VOLUMETRIC_GPU_SYSTEMS, VOLUMETRIC_LIGHT_MAX, VOLUMETRIC_LIGHT_VEC4S, VOLUMETRIC_PASSES, mediaPass, type PassShader } from "./froxelPasses";
+import type { FogMedia } from "./fogMedia";
+import { FOG_VOLUME_MAX } from "../fogVolumes";
 import { VOLUMETRIC_VIEW_FLOATS, bindFogMedia, setVolumetricFogOn, setVolumetricView } from "./heightFog";
 
 // --- settings and the particle port ------------------------------------------------------------------------------
@@ -102,6 +104,20 @@ export interface VolumetricFogSettings {
   /** Point and spot lights packed (`VOLUMETRIC_LIGHT_VEC4S` vec4s each; a point light has cos outer −2), and how many. */
   lights: Float32Array;
   lightCount: number;
+  /** The fog graphs making the medium (ADR 0676) and their property values. */
+  media: FogMedia;
+  /** Seconds the fog graphs read as Time. */
+  time: number;
+  /** The Fog's graph values `s0`…`s3` (16 floats; ADR 0676's layout). */
+  fog: Float32Array;
+  /** Fog volumes for the graphs, `FOG_GRAPH_VOLUME_VEC4S` vec4s each (`froxelPasses.ts`), and how many. */
+  volumes: Float32Array;
+  volumeCount: number;
+}
+
+/** A settings object's fog-graph fields at rest (no Fog values, no volumes), for the fog feature to fill. */
+export function emptyFogGraphValues(): { time: number; fog: Float32Array; volumes: Float32Array; volumeCount: number } {
+  return { time: 0, fog: new Float32Array(16), volumes: new Float32Array(FOG_VOLUME_MAX * FOG_GRAPH_VOLUME_VEC4S * 4), volumeCount: 0 };
 }
 
 /** A GPU-executor system's spheres for pass 1 (see the module's port notes). */
@@ -168,13 +184,16 @@ export function volumetricLayout(scene: Scene, shadows: readonly { light: unknow
   const s = settingsByScene.get(scene);
   if (!s) return null;
   const request = sun?.light ? shadows.find((r) => r.light === sun.light) : undefined;
-  return { grid: s.grid, temporal: s.temporal, shadow: !request ? "none" : request.cascaded ? "cascades" : "map" };
+  return { grid: s.grid, temporal: s.temporal, shadow: !request ? "none" : request.cascaded ? "cascades" : "map", media: s.media.key };
 }
 
-for (const pass of Object.values(VOLUMETRIC_PASSES)) {
+/** Put a pass's shader in Babylon's shader store, in both languages (once per name). */
+function registerPass(pass: PassShader): void {
+  if (ShaderStore.ShadersStore[`${pass.name}PixelShader`] && ShaderStore.ShadersStoreWGSL[`${pass.name}PixelShader`]) return;
   ShaderStore.ShadersStore[`${pass.name}PixelShader`] = `varying vec2 vUV;\n${pass.glsl ?? ""}${pass.source.text("glsl")}\nvoid main(void) {\n  gl_FragColor = ${pass.entry}(vUV);\n}\n`;
   ShaderStore.ShadersStoreWGSL[`${pass.name}PixelShader`] = `varying vUV: vec2f;\n${pass.wgsl ?? ""}${pass.source.text("wgsl")}\n@fragment\nfn main(input: FragmentInputs) -> FragmentOutputs {\n  fragmentOutputs.color = ${pass.entry}(input.vUV);\n}\n`;
 }
+for (const pass of Object.values(VOLUMETRIC_PASSES)) registerPass(pass);
 
 function passEffect(scene: Scene, pass: PassShader, defines = ""): EffectWrapper {
   const engine = scene.getEngine();
@@ -477,6 +496,8 @@ function fullScreenPass(graph: FrameGraph, name: string, target: FrameGraphTextu
 /** Passes 1–3 of one camera (ADR 0675): media and lighting, the temporal blend, the prefix scan. */
 class VolumetricFogTask extends FrameGraphTask {
   private readonly media: EffectWrapper;
+  /** The fog graphs the media pass was built for (their property values change in place each frame). */
+  private readonly mediaValues: FogMedia;
   private readonly temporal: EffectWrapper | null;
   private readonly scan: EffectWrapper;
 
@@ -489,7 +510,13 @@ class VolumetricFogTask extends FrameGraphTask {
     super(name, graph);
     const scene = graph.scene;
     const shadow = view.layout.shadow === "cascades" ? "#define VOL_SUN_CSM\n" : view.layout.shadow === "map" ? "#define VOL_SUN_MAP\n" : "";
-    this.media = passEffect(scene, VOLUMETRIC_PASSES.media, MEDIA_DEFINES + shadow);
+    // The media pass for the scene's fog graphs now (ADR 0676); another set of graphs is another layout, so a new task.
+    const media = settingsByScene.get(scene)?.media;
+    if (!media) throw new Error("volumetric fog: no settings for the scene's fog graphs");
+    const pass = mediaPass(media);
+    registerPass(pass);
+    this.mediaValues = media;
+    this.media = passEffect(scene, pass, MEDIA_DEFINES + shadow);
     this.temporal = textures.temporal ? passEffect(scene, VOLUMETRIC_PASSES.temporal) : null;
     this.scan = passEffect(scene, VOLUMETRIC_PASSES.scan);
   }
@@ -511,7 +538,21 @@ class VolumetricFogTask extends FrameGraphTask {
     fullScreenPass(g, `${this.name}_media`, lit, shadowTask ? [shadowTask.outputTexture] : [], this.media, (_context, effect) => {
       const v = view.frame;
       bindCamera(effect, v);
-      bindFogMedia(effect, g.scene);
+      // The fog graphs' inputs (ADR 0676): time, the Fog's values, the volumes, the graphs' properties.
+      const fs = settingsByScene.get(g.scene);
+      if (fs) {
+        effect.setFloat4("mycoVolTime", fs.time, 0, 0, 0);
+        effect.setFloatArray4("mycoVolFog", fs.fog);
+        effect.setFloat4("mycoVolVolumeInfo", fs.volumeCount, 0, 0, 0);
+        effect.setFloatArray4("mycoVolVolumes", fs.volumes);
+      }
+      for (const u of this.mediaValues.values) {
+        const x = u.value;
+        if (u.size === 1) effect.setFloat(u.name, x[0]!);
+        else if (u.size === 2) effect.setFloat2(u.name, x[0]!, x[1]!);
+        else if (u.size === 3) effect.setFloat3(u.name, x[0]!, x[1]!, x[2]!);
+        else effect.setFloat4(u.name, x[0]!, x[1]!, x[2]!, x[3]!);
+      }
       effect.setFloat4("mycoVolJitter", v.jitter, 0, 0, 0);
       effect.setFloat4("mycoVolAlbedo", v.albedo[0]!, v.albedo[1]!, v.albedo[2]!, v.albedo[3]!);
       effect.setFloat4("mycoVolAmbient", v.ambient[0]!, v.ambient[1]!, v.ambient[2]!, 0);

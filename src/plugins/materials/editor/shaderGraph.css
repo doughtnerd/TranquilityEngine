@@ -31,6 +31,7 @@
 
 /* The live preview fills its card (GraphPreviewCard, docked in the canvas's bottom-right corner). */
 .sg-preview { width: 100%; height: 100%; background: var(--bg-sunken); overflow: hidden; cursor: grab; }
+.sg-preview-note { width: 100%; height: 100%; margin: 0; padding: 12px; box-sizing: border-box; display: flex; align-items: center; justify-content: center; text-align: center; background: var(--bg-sunken); color: var(--muted); }
 
 .sg-wire.t-float .sg-wire-line { stroke: var(--sg-float); }
 .sg-wire.t-vec2 .sg-wire-line { stroke: var(--sg-vec2); }
