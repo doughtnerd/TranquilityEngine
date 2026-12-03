@@ -1,0 +1,177 @@
+# 0679. Systems are classes in update groups, with any number of queries; `defineSystem` stays as the shorthand
+
+- **Status:** Proposed
+- **Date:** 2026-12-03
+- **Deciders:** Chris Carlson
+- **Supersedes:** —
+- **Related:** 0011, 0017, 0032 (amends), 0064, 0135, 0336, 0397 (amends), 0582, 0678 (amends)
+
+## Context
+
+A system today (0017, 0678) is an object passed to `defineSystem`: one `phase` of four (`input`, `fixedUpdate`,
+`update`, `lateUpdate`), `after`/`before` lists of names, at most **one** `query`, and `onCreate`/`onUpdate`/`onDestroy`.
+Two limits show up in real systems:
+
+- **One query per system.** A system that needs two sets of entities (ships and wind zones, views and the ships they
+  show) either splits into several systems that pass data through singletons, or walks the World by hand. More code
+  than the problem needs.
+- **Flat ordering.** Every system orders against a list of names, 45 of them engine built-ins (`engine.UpdateScripts`,
+  `engine.UIHostFlush`…). There is no way to say "in the UI step" or "with physics", or to switch a set of systems
+  off together. `predicted: true` is a flag that is really a place in the frame.
+
+The owner's earlier ECS (another repo) wrote systems as classes, ordered into groups as Unity ECS does:
+
+```ts
+@updateInGroup(TransformSystemGroup)
+export class TransformSystem implements ISystem {
+  onCreate(state: SystemState): void {}
+  onUpdate(state: SystemState): void { state.world.queryComponents(Transform).forEach(this.propagate); }
+  onDestroy(): void {}
+}
+```
+
+and one definition holding per-World state today needs a `WeakMap` keyed by World. The repo already compiles standard
+decorators (`typescriptTranspile()`, `oxc: false`) and uses them for components (`@behavior("game.Id")`).
+
+## Decision
+
+**1. A system is a class, one instance per World.**
+
+```ts
+@system("game.Steering", { worlds: ["default", "local"] })
+@updateInGroup(SimulationSystemGroup)
+@updateAfter(InputSystemGroup)
+export class SteeringSystem implements ISystem {
+  private ships!: Query;
+  private zones!: Query;
+
+  onCreate(state: SystemState): void {
+    this.ships = state.query(Transform, Velocity, Ship);
+    this.zones = state.query(WindZone, Transform);
+  }
+
+  onUpdate(state: SystemState): void {
+    for (const ship of this.ships) for (const zone of this.zones) { /* … */ }
+  }
+
+  onDestroy(state: SystemState): void {}
+}
+```
+
+- `@system(id, options?)` registers the class under a stable id, as `@behavior` does for components (class names don't
+  survive minified script builds, and World configs and the editor name systems in data). Options: `worlds` (0032's
+  filter, same default).
+- The engine makes **one instance per World** the system runs in, before its `onCreate` there, and drops it after
+  `onDestroy` (0678's timing is unchanged). Fields on the instance are that World's system-owned state: queries,
+  scratch buffers, handles. No `WeakMap`s.
+- `onUpdate` is required; `onCreate` and `onDestroy` are optional. No `onStartRunning`/`onStopRunning` for now.
+
+**2. `SystemState`: what a system gets.** One object per system per World, passed to every hook:
+
+| Member | |
+|---|---|
+| `world` | the World |
+| `time`, `dt` | the World's clock; `dt` is the group's step (`fixedDeltaTime` in fixed-step groups) |
+| `query(...terms): Query` | a query over `Transform` and data components, cached by its terms: calling it again with the same terms returns the same `Query`, so inline use in `onUpdate` is fine |
+| `single(def)` | the first node's view of `def`, or null (as today) |
+| `enabled` | read/write: a disabled system skips `onUpdate` (it stays created) |
+
+A `Query` is reusable across frames. Iterating it (or calling `rows()`) matches the nodes **now** and yields `Row`s as
+today; `rows()` also gives typed-array columns (`column(def)`, ADR 0064). Several queries in one system are just
+several `Query` fields. The prediction filter (only locally predicted ghosts, 0033) applies to every query a system in
+the predicted group makes.
+
+**3. Update groups.** A group is a class that holds systems and other groups:
+
+```ts
+@systemGroup("game.Combat")
+@updateInGroup(SimulationSystemGroup)
+export class CombatSystemGroup extends SystemGroup {}
+```
+
+- `@updateInGroup(G)`, `@updateBefore(X)`, `@updateAfter(X)` take classes (or ids, for systems defined in data or
+  another plugin). Before/after order **siblings** in one group; naming a system in another group is a warning and is
+  ignored (Unity's rule): order the groups instead. Loops are handled as 0397 says, per group.
+- **Root groups replace phases**, at the same places in the frame (0011, 0335):
+
+| Was phase | Root group | Notes |
+|---|---|---|
+| `input` | `InitializationSystemGroup` | input snapshot, before behaviours' `start()` |
+| `fixedUpdate` | `FixedStepSimulationSystemGroup` | runs once per fixed step |
+| `update` | `SimulationSystemGroup` | default for systems that name no group |
+| `lateUpdate` | `PresentationSystemGroup` | before transform propagation and rendering |
+
+  The steps between them (behaviours' `start()`, fixed-step accumulation, transform propagation) stay the World loop's.
+- `predicted: true` becomes membership of `PredictedSimulationSystemGroup`, nested in the fixed-step group after
+  `engine.PredictionTick`. Its re-simulation (0033 §6) runs that group.
+- Engine built-ins move into named groups: `InputSystemGroup`, `ScriptSystemGroup` per root (the behaviour hooks),
+  `PhysicsSystemGroup`, `NetworkReceiveSystemGroup`/`NetworkSendSystemGroup`, `UISystemGroup`, `AudioSystemGroup`… The
+  exact list comes from the 45 built-ins during the build. Games order against groups, not `engine.*` names.
+- A group's `enabled` switches off everything inside it. World configs' `systems.include`/`exclude` (0032) take
+  system and group ids.
+
+**4. The shorthand stays.** `defineSystem` is sugar for a one-class system, for the common simple case:
+
+```ts
+defineSystem({
+  name: "game.Scroll",
+  group: FixedStepSimulationSystemGroup,   // default SimulationSystemGroup; replaces `phase`
+  after: [InputSystemGroup],               // classes or ids
+  query: [Transform, Scroll],              // optional: the rows `onUpdate` gets
+  onUpdate(rows, state) { for (const r of rows) r.transform.position.x -= r.scroll.speed * state.dt; },
+});
+```
+
+- Signature: `onCreate?(state)`, `onUpdate(rows, state)`, `onDestroy?(state)`; `state` is the `SystemState` above, so
+  a shorthand system can still make more queries with `state.query(...)`. `ctx: SystemContext` becomes `state`.
+- `phase` and `predicted` are removed in favour of `group` (replaced, not deprecated; every sample, test, template and
+  guide migrates, as 0678 did with `run`).
+- Per-World state belongs in a class system; the shorthand is for systems that keep none.
+
+**5. Engine built-ins** (`BuiltinSystem`, internal) take the same shape: an id, a group, before/after, and
+`onCreate`/`onUpdate`/`onDestroy`. They stay object literals internally.
+
+## Alternatives considered
+
+- **Keep one query per system.** Encourages small systems, but forces singleton plumbing between systems that are one
+  piece of logic. The shorthand keeps the one-query case short; classes cover the rest.
+- **Keep phases, add tags for grouping.** Smaller change, but no nesting, no group-level enable, and `predicted` stays a
+  flag. Groups are what Unity users know.
+- **Systems named by class name.** No extra decorator argument, but minified script builds rename classes and World
+  configs name systems in JSON. An explicit id matches `@behavior`.
+- **Cross-group before/after.** Convenient, but makes group order depend on its members' constraints and hides cycles;
+  Unity forbids it for the same reason.
+- **Replace `defineSystem` with classes only.** One way to write a system, but simple systems get longer. The owner
+  prefers keeping the shorthand.
+
+## Consequences
+
+**Positive**
+- Systems that need several entity sets are one system. Per-World system state lives on the instance.
+- Ordering reads as structure ("in Physics, after Input") instead of lists of engine names; sets of systems switch off
+  together.
+- The predicted timeline is a group, not a flag threaded through the scheduler.
+
+**Negative / costs**
+- Breaking: `phase`, `predicted` and `ctx` are replaced across every system (about 60 files, plus guides and the
+  script template).
+- The scheduler becomes a tree of groups; the editor's Worlds panel (`WorldsPanel.tsx`, `WorldsDetails.tsx`) shows
+  groups instead of phases.
+- Engine built-ins need grouping and their `after`/`before` lists rewritten against groups.
+
+## Deprecates
+
+`SystemDef.phase`, `SystemDef.predicted`, `SystemContext` (becomes `SystemState`) and the `Phase` type in the public
+API: removed, migrated. `PHASES` stays internal as the four root groups' slots.
+
+## Open questions
+
+- The final list of engine groups and which built-ins go in each (decided while building).
+- Rate managers on groups other than the fixed step (Unity's `RateManager`): not now.
+- `RequireForUpdate` (skip a system until a query matches): not now; `enabled` covers manual cases.
+
+## References
+
+- `src/engine/core/systems.ts` (`SystemDef`, `BuiltinSystem`, `Scheduler`), `src/engine/core/World.ts` (`step`),
+  `src/engine/core/rows.ts` (`Rows`), `src/engine/core/registry.ts` (`@behavior`).
+- Unity Entities: `ISystem`, `SystemState`, `ComponentSystemGroup`, `UpdateInGroup`/`UpdateBefore`/`UpdateAfter`.
