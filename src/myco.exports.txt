@@ -425,6 +425,9 @@ RebindOptions: type
 RebindRequest: value
 RebindResult: type
 RebindResults: value
+RefJSON: type
+RefTarget: type
+RefType: type
 ReflectionProbe: value
 Replicated: value
 ReplicatedSettings: type

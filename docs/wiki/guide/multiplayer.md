@@ -238,6 +238,8 @@ On the server, game code sets `ownerId` and `mode`. On clients, read them. `Repl
 
   Numbers, booleans and strings replicate. `quantize` rounds a number to a step before sending, to save bandwidth. A `String` field (`@field(String, { replicate: true }) captain = ""`) is sent whole, reliably, when it changes (capped at 255 bytes), not in every snapshot, so it suits names and labels rather than values that change every tick.
 
+A replicated data component's `ref(...)` field ([ADR 0683](../../decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md)) travels as the ghost id of the node it points at: on a client it points at that client's node for the ghost, and reads `null` until that ghost has spawned there (or if the node isn't replicated to it). References can't be `predicted`.
+
 Components added to a ghost later (a replicated data component, or a behavior with replicated fields) are sent too, and ones removed are removed on clients; a client that joins later gets the components as they are then. Turning such a behavior's `enabled` off or on on the server does the same on clients, at the interpolation tick. Adding, removing or disabling other components (with nothing replicated) stays local to each World. A ghost's order among its sibling ghosts follows the server's too (non-ghost siblings may sit in a different order).
 
 ### Prefab ghosts and scene ghosts

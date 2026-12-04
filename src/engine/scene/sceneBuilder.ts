@@ -23,10 +23,8 @@ import { CURRENT_FORMAT_VERSION, SCENE_FORMAT, type ComponentEntry, type NodeEnt
 
 export type { ComponentEntry, NodeEntry, OverrideEntry, SceneFile };
 
-/** A reference to another node in the same scene, as stored in component data. */
-export function ref(nodeId: string): { $node: string } {
-  return { $node: nodeId };
-}
+/** `ref("id")`: a reference to another node in the same scene, as stored in component data (ADR 0683). */
+export { ref } from "../core/layout";
 
 /** An asset reference, relative to the assets root: `asset("images/a.png")` → `"asset:images/a.png"`. */
 export function asset(path: string): string {

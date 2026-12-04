@@ -29,7 +29,7 @@ export { Color, Mathf, Plane, Quaternion, Ray, Vector2, Vector3, DEG2RAD, RAD2DE
 export type { Curve } from "./core/curve";
 export { evaluateGradient, type Gradient } from "./core/gradient";
 export { ASSET_FIELD_KINDS, AssetRef, PlainObject, behavior, component, field, getComponentClass, getComponentId, getComponentOptions, getFields, registerComponent, registerComponentAlias, resolveComponentId, type AssetFieldKind, type KnownAssetFieldKind, type ComponentOptions, type FieldChoice, type FieldChoices, type FieldOptions, type FieldType, type ListFieldType } from "./core/registry";
-export { bool, defineBuffer, defineComponent, f32, f64, i8, i16, i32, list, str16, str32, str64, str128, str256, str512, u8, u16, u32, type BufferDef, type ColumnArray, type Columns, type DataComponentDef, type DataInit, type DataValues, type DataView, type KeyOfId, type FieldInit as DataFieldInit, type FieldType as DataFieldType, type FieldValue as DataFieldValue, type FixedStringType, type ListType, type ListView, type ScalarSchema, type ScalarType, type Schema, type StringColumn } from "./core/data";
+export { bool, defineBuffer, defineComponent, f32, f64, i8, i16, i32, list, ref, str16, str32, str64, str128, str256, str512, u8, u16, u32, type BufferDef, type ColumnArray, type Columns, type DataComponentDef, type DataInit, type DataValues, type DataView, type KeyOfId, type FieldInit as DataFieldInit, type FieldType as DataFieldType, type FieldValue as DataFieldValue, type FixedStringType, type ListType, type ListView, type RefJSON, type RefTarget, type RefType, type ScalarSchema, type ScalarType, type Schema, type StringColumn } from "./core/data";
 export {
   defineSystem,
   system,
@@ -67,7 +67,7 @@ export { Transform } from "./core/Transform";
 export { LocalToWorld } from "./core/LocalToWorld";
 export { SceneManager, type LoadSceneOptions } from "./scene/SceneManager";
 export { SceneInstance, registerSceneMigration, type SceneFile } from "./scene/SceneLoader";
-export { scene, prefab, ref, asset, setField, SceneBuilder, PrefabBuilder, NodeBuilder, type InstanceOptions, type NodeComponentOptions, type ComponentEntry, type NodeEntry, type OverrideEntry } from "./scene/sceneBuilder";
+export { scene, prefab, asset, setField, SceneBuilder, PrefabBuilder, NodeBuilder, type InstanceOptions, type NodeComponentOptions, type ComponentEntry, type NodeEntry, type OverrideEntry } from "./scene/sceneBuilder";
 export { Assets, type AssetSource } from "./scene/Assets";
 export type { ImportPlatform, ImportSettings, PlatformOverrides, TextureCompression, ModelNormals, ModelUpAxis, SpriteSlice, TextureFilter, TextureWrap } from "./scene/importSettings";
 export type { MaterialSettings, MaterialShader } from "./scene/material";

@@ -1,4 +1,5 @@
-import { Audio, GameBehavior, UIScreens, behavior } from "myco";
+import { Audio, GameBehavior, UIScreens, behavior, bool, defineComponent, ref, type DataValues } from "myco";
+import type { LeaveChoiceValues } from "../hudData";
 import { SHIP_HP, myShip } from "../data";
 import { HARBOUR_SNAPSHOT, STORM_PARAMETER, UI_CLICK } from "../sounds";
 // The HUD's data components (ADR 0681) are authored on prefabs and scenes (ChartSpot on rocks, clouds, flags), so
@@ -10,9 +11,9 @@ export function captainName(ship: { readonly team: number; readonly bot: number 
   return names?.get(ship.team) ?? (mine ? "You" : ship.bot ? `Bot ${ship.team + 1}` : `Captain ${ship.team + 1}`);
 }
 
-/** Names by team, from the lobby when there is one (lobby.ts sets it). */
-export let captainNames: (() => ReadonlyMap<number, string>) | null = null;
-export function setCaptainNames(names: (() => ReadonlyMap<number, string>) | null): void {
+/** Names by team in a World, from the lobby when there is one (lobby.ts sets it). */
+export let captainNames: ((world: object) => ReadonlyMap<number, string>) | null = null;
+export function setCaptainNames(names: ((world: object) => ReadonlyMap<number, string>) | null): void {
   captainNames = names;
 }
 
@@ -86,3 +87,12 @@ export class Hud extends GameBehavior {
     this.lastHp = ship ? hp : SHIP_HP;
   }
 }
+
+/**
+ * On the leave dialog's node: whether this match has a harbour to go back to (a lobby's match does), and the HUD the
+ * dialog belongs to (ADR 0683; the prefab points it at its `hud` node), which knows.
+ */
+export const LeaveChoice = defineComponent("pirates.LeaveChoice", { canLeave: bool, hud: ref(Hud) });
+// hudData.ts spells out the view's type (the Svelte check reads that file alone); this keeps the two the same.
+const sameValues: (v: DataValues<typeof LeaveChoice.schema>) => LeaveChoiceValues = (v) => v;
+void sameValues;

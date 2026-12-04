@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Assets, ControlledBy, Engine, GameObject, defineComponent, f32, i32, list, str16, str32 } from "../../../engine/index";
+import { Assets, ControlledBy, Engine, GameObject, defineComponent, f32, i32, list, ref, str16, str32 } from "../../../engine/index";
 import { UICanvas, UIText } from "../../../engine/ui/components";
 import { UIView } from "./UIView";
 import * as BoundModule from "./testComponents/Bound.svelte";
@@ -10,6 +10,7 @@ import * as BoundModule from "./testComponents/Bound.svelte";
 const Stats = defineComponent("test.uiViewBind.Stats", { hp: f32, name: str16, pos: { x: f32 }, tags: list(str16, 4) });
 const Unit = defineComponent("test.uiViewBind.Unit", { name: str32, hp: i32 });
 const Other = defineComponent("test.uiViewBind.Other", { n: i32 });
+const Aim = defineComponent("test.uiViewBind.Aim", { target: ref(GameObject), crew: list(ref(GameObject), 2) });
 
 const DT = 1 / 60;
 let engine: Engine;
@@ -48,6 +49,26 @@ function boundView(node: GameObject): UIView {
 }
 
 describe("UIView data props (ADR 0681)", () => {
+  it("give references as plain { $node } values (ADR 0683)", async () => {
+    const node = GameObject.create("Hud");
+    const target = GameObject.create("Target");
+    const aim = node.addData(Aim, { target, crew: [target] });
+    const view = node.addBehavior(UIView, { component: "asset:ui/bound.svelte", dataProps: { aim: "test.uiViewBind.Aim" } });
+    await view.ready;
+    const seen = watch<{ target: unknown; crew: unknown[] }>(view, "aim");
+    const plain = `#${target.entity}:${target.generation}`;
+    const first = seen.values[0]!;
+    expect(first).toEqual({ target: { $node: plain }, crew: [{ $node: plain }] });
+    const held = first.target;
+    aim.crew.push(node);
+    step();
+    expect(first.target).toBe(held); // the same reference keeps its object
+    expect(first.crew[1]).toEqual({ $node: `#${node.entity}:${node.generation}` });
+    aim.target = null;
+    step();
+    expect(first.target).toBeNull();
+  });
+
   it("gives a listed component's fields as plain values, and sets its store only when the row's change version moves", async () => {
     const node = GameObject.create("Hud");
     const stats = node.addData(Stats, { hp: 10, name: "Anne", pos: { x: 2 }, tags: ["a", "b"] });

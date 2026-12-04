@@ -36,7 +36,7 @@ function ghost() {
     return n;
   });
   const rep = World._runIn(world, () => node.addBehavior(Replicated));
-  return { world, node, binding: bind(layoutOf(spec), node, rep) };
+  return { world, node, binding: bind(layoutOf(spec), node, rep, () => null) };
 }
 
 describe("the predicted plan (ADR 0312)", () => {

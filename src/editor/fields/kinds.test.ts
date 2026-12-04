@@ -1,7 +1,7 @@
 // Field kinds (ADR 0273): every kind's scene-file form, sameness, blank value, unset rule and axis edits, through
 // `fieldKind(field)` and the table, as the Inspector's callers use them.
 import { describe, expect, it } from "vitest";
-import { AssetRef, Color, GameObject, PlainObject, Quaternion, Vector2, Vector3 } from "../../engine";
+import { AssetRef, Color, GameObject, PlainObject, Quaternion, Vector2, Vector3, list, ref } from "../../engine";
 import type { FieldValue } from "../../engine/editor";
 import { FIELD_KINDS, fieldKind, noNodeRefs, type FieldKindName, type NodeIds } from "./kinds";
 import { rotationCodec } from "./rotationCodec";
@@ -27,12 +27,14 @@ describe("picking a field's kind", () => {
       [PlainObject, "object"],
       [{ kind: "f32" }, "number"],
       [{ kind: "u8" }, "integer"],
+      [ref(GameObject), "node"], // ADR 0683
       [Symbol, "unknown"],
     ];
     for (const [type, name] of names) expect(kindOf(type).name, String(name)).toBe(name);
     expect(kindOf(String, "", { choices: ["a", "b"] }).name).toBe("choice");
     expect(kindOf(Number, 0, { integer: true }).name).toBe("integer"); // ADR 0657: whole-number fields
     expect(kindOf([Number], [], { integer: true }).item).toBe(FIELD_KINDS.integer);
+    expect(kindOf(list(ref(GameObject), 2), []).item).toBe(FIELD_KINDS.node);
     expect(kindOf(undefined, 2).name).toBe("number");
     expect(kindOf(undefined, true).name).toBe("boolean");
     expect(kindOf(undefined, "x").name).toBe("string");

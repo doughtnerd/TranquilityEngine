@@ -15,8 +15,10 @@ import type { DataComponentDef } from "./data";
 import {
   clearNode,
   listLength,
+  plainRefs,
   readString,
   sharedIntern,
+  storeRef,
   stringEquals,
   writeNode,
   writeSlots,
@@ -24,6 +26,8 @@ import {
   type LayoutNode,
   type Leaf,
   type NumericArray,
+  type RefJson,
+  type RefTarget,
   type Slots,
   type StringColumn,
 } from "./layout";
@@ -36,6 +40,25 @@ const literals = new EncodedStrings();
 
 type ObjectNode = LayoutNode & { kind: "object" };
 type ListNode = LayoutNode & { kind: "list" };
+
+/**
+ * How a store's references meet the World's nodes (ADR 0683): the World that owns the store supplies it. A store
+ * without one (tests of the layout alone) keeps references as plain slot and generation numbers.
+ */
+export interface RefResolver extends RefJson {
+  /** The node (for `GameObject`) or its component of class `target` at (`slot`, `generation`), or null. */
+  resolve(slot: number, generation: number, target: RefTarget): object | null;
+  /** Write `value` (a node or a component of this World, or null) as a slot and generation into `out`. Throws otherwise. */
+  locate(value: unknown, target: RefTarget, out: Uint32Array): void;
+}
+
+const plainResolver: RefResolver = {
+  ...plainRefs,
+  resolve: () => null,
+  locate: (value, target, out) => plainRefs.write(value, target, out),
+};
+
+const locateScratch = new Uint32Array(2);
 
 /** What every view holds: its store, node slot, flat element index (in the lists around it) and child views. */
 interface ViewBase {
@@ -68,6 +91,8 @@ export class DataStore {
   constructor(
     readonly def: DataComponentDef,
     capacity: number,
+    /** @internal How references resolve: the owning World (ADR 0683). */
+    readonly refs: RefResolver = plainResolver,
   ) {
     this.layout = def.layout;
     this.capacity = capacity;
@@ -129,7 +154,7 @@ export class DataStore {
       this.dense.push(entity);
     }
     this.layout.clearRow(this.cols, entity);
-    if (init) this.layout.write(this.cols, entity, init, this.fitWarning);
+    if (init) this.layout.write(this.cols, entity, init, this.fitWarning, this.refs);
     this.markChanged(entity); // adding always counts, even with every value at its default
   }
 
@@ -149,25 +174,25 @@ export class DataStore {
 
   /** Row `entity` as plain JSON (strings decoded). */
   read(entity: number): Record<string, unknown> {
-    return this.layout.read(this.cols, entity, sharedIntern);
+    return this.layout.read(this.cols, entity, sharedIntern, this.refs);
   }
 
   /** Field (or object path) `path` of row `entity` as plain JSON. */
   readField(entity: number, path: string): unknown {
-    return this.layout.readField(this.cols, entity, path, sharedIntern);
+    return this.layout.readField(this.cols, entity, path, sharedIntern, this.refs);
   }
 
   /** Write field (or object path) `path` of row `entity` whole from plain JSON. False if there's no such field. */
   writeField(entity: number, path: string, value: unknown): boolean {
     const node = this.layout.node(path);
     if (!node) return false;
-    if (writeNode(node, this.cols, entity, 0, value, this.fitWarning)) this.markChanged(entity);
+    if (writeNode(node, this.cols, entity, 0, value, this.fitWarning, this.refs)) this.markChanged(entity);
     return true;
   }
 
   /** Write the fields `value` has (plain JSON) to row `entity`. */
   write(entity: number, value: Readonly<Record<string, unknown>>): void {
-    if (this.layout.write(this.cols, entity, value, this.fitWarning)) this.markChanged(entity);
+    if (this.layout.write(this.cols, entity, value, this.fitWarning, this.refs)) this.markChanged(entity);
   }
 
   /** Write wire slots (replication) to row `entity`; bumps its version only when a value changed. */
@@ -347,6 +372,15 @@ function accessor(f: LayoutNode, nextSlot: () => number, strings: Record<string,
         },
       };
     }
+    case "ref":
+      return {
+        get(this: ViewBase) {
+          return resolveRef(f, this._s, this._e, this._j);
+        },
+        set(this: ViewBase, v: unknown) {
+          assignRef(f, this._s, this._e, this._j, v);
+        },
+      };
     case "object":
     case "list": {
       const slot = nextSlot();
@@ -356,7 +390,7 @@ function accessor(f: LayoutNode, nextSlot: () => number, strings: Record<string,
           return child(this, slot, proto, this._j);
         },
         set(this: ViewBase, v: unknown) {
-          if (writeNode(f, this._s.cols, this._e, this._j, v, (p, m) => this._s.warnFit(p, m))) this._s.markChanged(this._e);
+          if (writeNode(f, this._s.cols, this._e, this._j, v, (p, m) => this._s.warnFit(p, m), this._s.refs)) this._s.markChanged(this._e);
         },
       };
     }
@@ -386,13 +420,15 @@ function listProto(node: ListNode): object {
       }
       case "string":
         return v._s.string(element.leaf, v._e, j);
+      case "ref":
+        return resolveRef(element, v._s, v._e, j);
       default:
         return child(v, k, elementProto!, j);
     }
   };
   /** Write element `k`; bumps the row's version only when a stored value changed. */
   const put = (v: ViewBase, k: number, value: unknown) => {
-    if (writeNode(element, v._s.cols, v._e, v._j * capacity + k, value, (p, m) => v._s.warnFit(p, m))) v._s.markChanged(v._e);
+    if (writeNode(element, v._s.cols, v._e, v._j * capacity + k, value, (p, m) => v._s.warnFit(p, m), v._s.refs)) v._s.markChanged(v._e);
   };
   const proto: Record<string, unknown> = {};
   const hidden = (name: string | symbol, value: unknown) => Object.defineProperty(proto, name, { value });
@@ -408,7 +444,7 @@ function listProto(node: ListNode): object {
       this._s.warnFit(node.path, `"${node.path}" holds ${capacity} elements; a push past that was dropped.`);
       return false;
     }
-    writeNode(element, this._s.cols, this._e, this._j * capacity + n, value, (p, m) => this._s.warnFit(p, m));
+    writeNode(element, this._s.cols, this._e, this._j * capacity + n, value, (p, m) => this._s.warnFit(p, m), this._s.refs);
     this._s.cols[lengthLeaf.index]![this._e * lengthLeaf.stride + this._j] = n + 1;
     this._s.markChanged(this._e); // the length changed
     return true;
@@ -488,7 +524,24 @@ function readJSON(node: LayoutNode, v: ViewBase): unknown {
       const x = v._s.cols[node.leaf.index]![v._e * node.leaf.stride + v._j]!;
       return node.leaf.kind === "bool" ? x !== 0 : x;
     }
+    case "ref": {
+      const k = v._e * node.slot.stride + v._j;
+      return v._s.refs.read(v._s.cols[node.slot.index]![k]!, v._s.cols[node.generation.index]![k]!);
+    }
   }
+}
+
+/** The node or component a reference at flat element `j` of row `entity` points at, or null (ADR 0683). */
+function resolveRef(node: LayoutNode & { kind: "ref" }, store: DataStore, entity: number, j: number): object | null {
+  const k = entity * node.slot.stride + j;
+  const slot = store.cols[node.slot.index]![k]!;
+  return slot === 0 ? null : store.refs.resolve(slot, store.cols[node.generation.index]![k]!, node.target);
+}
+
+/** Point the reference at flat element `j` of row `entity` at `value`; bumps the row's version only if it changed. */
+function assignRef(node: LayoutNode & { kind: "ref" }, store: DataStore, entity: number, j: number, value: unknown): void {
+  store.refs.locate(value, node.target, locateScratch);
+  if (storeRef(node, store.cols, entity, j, locateScratch[0]!, locateScratch[1]!)) store.markChanged(entity);
 }
 
 /** @internal Whether string field `field` of view `view` is `literal`, compared as bytes (ADR 0680). */

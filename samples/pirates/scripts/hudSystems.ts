@@ -2,15 +2,15 @@
 // it (`before: [UISystemGroup]`). They never know views exist; the engine gives a view what changed (by change version).
 // They write every field every frame: a write that leaves the stored value as it was isn't a change, so an unchanged
 // fact doesn't wake the view.
-import { Camera, GameObject, InputPlayers, PresentationSystemGroup, Time, Transform, UISystemGroup, Vector3, defineSystem, type DataView } from "myco";
+import { Camera, ControlledBy, InputPlayers, PresentationSystemGroup, Time, Transform, UISystemGroup, Vector3, defineSystem, type DataView } from "myco";
 import { chartPoint, chartedBy, compass, edgeMarker, edgeStatus, flagChartedBy, flagSeenBy, seenBy, type SeaShip } from "./awareness";
-import { Battery, CLOUD_RADIUS, Cloud, FlagState, Obstacle, Phase, Pickup, PowerUp, RELOAD, RESULTS_SECONDS, SHIP_HP, Ship, TEAM_COLORS, cloudSpots, flag, game, inCloudAmong, myShip, ships, type CloudSpot, type ShipInfo } from "./data";
+import { Battery, CLOUD_RADIUS, Cloud, FlagState, Obstacle, Phase, Pickup, PowerUp, RELOAD, RESULTS_SECONDS, SHIP_HP, Ship, TEAM_COLORS, cloudSpots, flag, game, inCloudAmong, myShip, shipOf, ships, type CloudSpot, type ShipInfo } from "./data";
 import { controlLabels } from "./controls";
 import { arenaRadius } from "./systems";
-import { Awareness, ScoreCard, ChartSpot, HudControls, HudMatch, HudPlayer, HudScores, HudScreen, HudTimers, LeaveChoice } from "./hudData";
+import { Awareness, ScoreCard, ChartSpot, HudControls, HudMatch, HudPlayer, HudScores, HudScreen, HudTimers } from "./hudData";
 import { CHART } from "./hudFormat";
 import { teamBit } from "./teams";
-import { Hud, captainName, captainNames } from "./behaviors/Hud";
+import { Hud, LeaveChoice, captainName, captainNames } from "./behaviors/Hud";
 
 /** UI pixels the screen is designed for, upright (the HUD canvas scales with the canvas height). */
 const UI_HEIGHT = 720;
@@ -23,35 +23,40 @@ const PICKUP_COLORS: Record<number, string> = { [PowerUp.wind]: "#66b3ff", [Powe
 /** Teams a mask has a bit for (`teamBit`): every team colour. */
 const TEAMS = TEAM_COLORS.length;
 
-/** The HUD's own facts, on its node: this ship, the match, its clocks, the flag, the banners and markers, the controls. */
+/**
+ * Each HUD's own facts, on its node: its player's ship, the match, its clocks, the flag, the banners and markers, the
+ * controls. A HUD is a local player's (`ControlledBy`, on its prefab): it shows the ship that player steers (also
+ * `ControlledBy` them, client.ts `pirates.ClaimShip`), that player's controls, and its own `Hud`'s results note.
+ */
 defineSystem({
   name: "pirates.HudFacts",
   group: PresentationSystemGroup,
   before: [UISystemGroup],
   worlds: ["client"],
-  query: [HudPlayer, HudMatch, HudTimers, HudScores, HudScreen, HudControls],
-  onUpdate(huds) {
-    const hud = GameObject.findObjectOfType(Hud);
-    const input = InputPlayers.get(0);
-    if (!hud || !input) return;
-    const ship = myShip();
+  query: [ControlledBy, HudPlayer, HudMatch, HudTimers, HudScores, HudScreen, HudControls],
+  onUpdate(huds, state) {
     const g = game();
-    const names = captainNames?.();
+    const names = captainNames?.(state.world);
     const all = ships();
-    const viewer = ship?.data.team ?? -1;
     const clouds = cloudSpots();
     const sea = all.map(seaShip);
     const f = flag();
     const theFlag = f ? { x: f.node.transform!.position.x, z: f.node.transform!.position.z, carrier: f.data.carrier } : null;
-    // What this captain can tell: fog clouds hide other ships (and the flag with a hidden holder); ghosts are left off the chart.
-    const seenFlag = flagSeenBy(viewer, theFlag, sea, clouds);
-    const chartedFlag = flagChartedBy(viewer, theFlag, sea, clouds);
     const playing = g?.phase === Phase.playing;
-    const afloat = !!ship && ship.data.sunk <= 0 && playing;
     const radius = arenaRadius();
-    const labels = controlLabels(input);
 
-    for (const { hudPlayer: p, hudMatch: m, hudTimers: t, hudScores: s, hudScreen: screen, hudControls: c } of huds) {
+    for (const { node, controlledBy, hudPlayer: p, hudMatch: m, hudTimers: t, hudScores: s, hudScreen: screen, hudControls: c } of huds) {
+      const hud = node.getBehavior(Hud);
+      const input = InputPlayers.get(controlledBy.player);
+      if (!hud || !input) continue;
+      const ship = shipOf(all, controlledBy.player);
+      const viewer = ship?.data.team ?? -1;
+      // What this captain can tell: fog clouds hide other ships (and the flag with a hidden holder); ghosts are left off the chart.
+      const seenFlag = flagSeenBy(viewer, theFlag, sea, clouds);
+      const chartedFlag = flagChartedBy(viewer, theFlag, sea, clouds);
+      const afloat = !!ship && ship.data.sunk <= 0 && playing;
+      const labels = controlLabels(input);
+
       p.present = !!ship;
       p.team = viewer;
       p.hp = ship ? Math.max(0, ship.data.hp) : SHIP_HP;
@@ -101,9 +106,9 @@ defineSystem({
   before: [UISystemGroup],
   worlds: ["client"],
   query: [Transform, Ship, ScoreCard, Awareness],
-  onUpdate(captains) {
+  onUpdate(captains, state) {
     const me = myShip()?.node ?? null;
-    const names = captainNames?.();
+    const names = captainNames?.(state.world);
     let clouds: CloudSpot[] | null = null;
     for (const { node, transform, ship: data, scoreCard: c, awareness: a } of captains) {
       const mine = node === me;
@@ -173,7 +178,7 @@ defineSystem({
   },
 });
 
-/** The leave dialog: whether this match has a harbour to go back to (the lobby gives the HUD a way to leave). */
+/** The leave dialog: whether this match has a harbour to go back to (the lobby gives its HUD a way to leave). */
 defineSystem({
   name: "pirates.LeaveChoice",
   group: PresentationSystemGroup,
@@ -181,8 +186,7 @@ defineSystem({
   worlds: ["client"],
   query: [LeaveChoice],
   onUpdate(dialogs) {
-    const canLeave = !!GameObject.findObjectOfType(Hud)?.leaveMatch;
-    for (const { leaveChoice } of dialogs) leaveChoice.canLeave = canLeave;
+    for (const { leaveChoice } of dialogs) leaveChoice.canLeave = !!leaveChoice.hud?.leaveMatch;
   },
 });
 

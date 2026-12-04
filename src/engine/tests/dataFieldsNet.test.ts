@@ -2,7 +2,7 @@
 // and replication sends a data component's leaves at any depth (nested numbers with quantize, booleans as bits,
 // list lengths and slots, string bytes) through the layout.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { bool, defineComponent, defineInput, f32, f64, i8, i16, i32, list, str16, u8, u16, u32, replicate } from "../index";
+import { bool, defineComponent, defineInput, f32, f64, i8, i16, i32, list, ref, str16, u8, u16, u32, replicate } from "../index";
 import { World } from "../core/World";
 import { GameObject } from "../core/GameObject";
 import { Replicated } from "../net/Replicated";
@@ -111,10 +111,10 @@ describe("replicating nested, boolean, string and list fields (ADR 0680)", () =>
     server.node.addData(Ship, { name: "Anne Bonny", sinking: true, hull: { hp: 70.3, max: 100 }, crew: [{ role: 2, age: -3 }], score: 12 });
     const spec = specOf(server.world, server.node, server.rep);
     const layout = layoutOf(spec);
-    const state = readState(layout, server.node, server.rep);
+    const state = readState(layout, server.node, server.rep, () => 0);
 
     const client = clientNode();
-    const binding = bind(layout, client.node, client.rep);
+    const binding = bind(layout, client.node, client.rep, () => null);
     const store = client.world._dataStore(Ship);
     applyState(layout, binding, received(layout, state));
     expect(store.read(client.node.entity)).toEqual({ name: "Anne Bonny", sinking: true, hull: { hp: 70.25, max: 100 }, crew: [{ role: 2, age: -3 }], score: 12 });
@@ -133,10 +133,10 @@ describe("replicating nested, boolean, string and list fields (ADR 0680)", () =>
     server.node.addData(Ship, { sinking: true, hull: { hp: 50, max: 80 } });
     const layout = layoutOf(specOf(server.world, server.node, server.rep));
     const plan = predictedPlan(layout);
-    const state = readState(layout, server.node, server.rep);
+    const state = readState(layout, server.node, server.rep, () => 0);
     expect(plan.pick(state)).toEqual([1, 50]); // sinking, hull.hp, in layout order
     const client = clientNode();
-    const binding = bind(layout, client.node, client.rep);
+    const binding = bind(layout, client.node, client.rep, () => null);
     plan.apply(binding, [0, 12.5]);
     const s = client.node.getData(Ship)!;
     expect(s.sinking).toBe(false);
@@ -163,5 +163,37 @@ describe("replicating nested, boolean, string and list fields (ADR 0680)", () =>
   it("refuses replicating a field that isn't there, by name or path", () => {
     expect(() => replicate(Ship, { fields: ["hull.nope"] })).toThrow(/isn't a field/);
     expect(() => replicate(Ship, { encoding: { nope: { quantize: 1 } } })).toThrow(/isn't a field/);
+  });
+});
+
+const Flag = defineComponent("test.netfields.Flag", { holder: ref(GameObject), team: i32, past: list(ref(GameObject), 2) });
+replicate(Flag);
+
+describe("replicating references (ADR 0683)", () => {
+  it("sends the ghost id a reference points at, and points the client's at its node of that ghost", () => {
+    const server = serverNode();
+    const [carrier, unsent] = World._runIn(server.world, () => [GameObject.create("Carrier"), GameObject.create("Plain")]);
+    server.node.addData(Flag, { holder: carrier, team: 2, past: [unsent!, carrier!] });
+    const layout = layoutOf(specOf(server.world, server.node, server.rep));
+    const state = readState(layout, server.node, server.rep, (n) => (n === carrier ? 41 : 0));
+    // ownerId, mode, then holder's ghost id and generation, team, past's length, past's ghost ids, past's generations
+    expect(state.slice(2)).toEqual([41, 0, 2, 2, 0, 41, 0, 0]);
+
+    const client = clientNode();
+    const mine = World._runIn(client.world, () => GameObject.create("Carrier ghost"));
+    let shown: GameObject | null = null; // ghost 41 isn't on the client yet
+    const binding = bind(layout, client.node, client.rep, (id) => (id === 41 ? shown : null));
+    const flag = client.node.getData(Flag)!;
+    applyState(layout, binding, received(layout, state));
+    expect(flag.holder).toBeNull();
+    expect(flag.team).toBe(2);
+    shown = mine;
+    applyState(layout, binding, received(layout, state));
+    expect(flag.holder).toBe(mine);
+    expect([...flag.past]).toEqual([null, mine]);
+  });
+
+  it("refuses predicting a reference", () => {
+    expect(() => replicate(Flag, { predicted: ["holder", "team"] })).toThrow(/references can't be predicted \(holder\)/);
   });
 });

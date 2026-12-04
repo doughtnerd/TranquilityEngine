@@ -25,6 +25,7 @@ import { BehaviourLifecycle } from "./behaviourLifecycle";
 import { ComponentIndex } from "./componentIndex";
 import { ScriptSwap } from "./scriptSwap";
 import { WorldData } from "./worldData";
+import { WorldRefs } from "./worldRefs";
 import { onceWarner } from "./onceWarnings";
 
 export type WorldKind = "runtime" | "editor" | "server";
@@ -254,7 +255,7 @@ export class World {
     inEditMode: (e) => this.inEditMode(e),
     treeOrder: () => this.treeOrder(),
   });
-  private readonly data = new WorldData(0);
+  private readonly data = new WorldData(0, new WorldRefs(this));
   /** Nodes flagged as scenes, alive (so `activeScene` needn't look when there are none). */
   private sceneNodeCount = 0;
   /** Scene nodes whose subtree `reallyDestroyNode` is taking down, innermost last (`_defaultParent`). */

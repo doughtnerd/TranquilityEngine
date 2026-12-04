@@ -1,10 +1,10 @@
 # 0683. Data components hold references to nodes and their components as generational ids (`ref(GameObject)`, `ref(Hud)`)
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-04
 - **Deciders:** Chris Carlson
 - **Supersedes:** —
-- **Related:** 0012, 0013, 0017, 0032, 0124, 0401, 0679, 0680, 0681, 0682
+- **Related:** 0009, 0012, 0013, 0017, 0032, 0124, 0401, 0679, 0680, 0681, 0682
 
 ## Context
 
@@ -28,7 +28,8 @@ What Myco already has:
 ## Decision
 
 **1. One field type, `ref(Class)`.** `ref(GameObject)` holds a node; `ref(Hud)` (any component or behaviour class)
-holds a node and reads that node's component of that class. Both are stored as two `u32` leaves, the node's slot and
+holds a node and reads that node's component of that class, attached or on one of its component nodes (0009), as
+`node.getBehaviorInComponents(Hud)` finds it. Both are stored as two `u32` leaves, the node's slot and
 generation (8 bytes; `0, 0` is "none": slot 0 is never a node). It's blittable: columns, snapshots, prediction
 restores and change versions treat it like any other leaf.
 
@@ -41,10 +42,16 @@ for (const { localPlayer } of query) {
 spawned.addData(LocalPlayer, { player: 0, hud: hudNode.getBehavior(Hud), camera: rig });
 ```
 
+`ref("id")` with a string is the plain form of a reference, `{ "$node": "id" }`, for scene builders (what the scene
+builder's `ref` already made); one name covers both.
+
 **2. Reading resolves, writing records.** A view reads `GameObject | null` (`world.isAlive(slot, generation)`, then
-`handle`) or, for a component class, `node.getComponent(Class) ?? null`. Writing takes the node, a component on it
-(its node is stored), or `null`. A destroyed target reads `null` without anyone writing: the row's change version
-doesn't move (0680), so code that caches by version (UI binding, 0681) re-reads refs when it reads the row.
+`handle`) or, for a component class, `node.getBehaviorInComponents(Class)`. Writing takes the node, a component on it
+(its node is stored), `{ "$node": … }` or `null`; anything else throws a `TypeError`. A view's property is typed as
+what it reads (`Hud | null`), so assigning a node to a `ref(Hud)` property is a type error even though it's accepted;
+`addData` takes the node, typed. A destroyed target reads `null` without anyone writing: the row's change version
+doesn't move (0680), so code that caches by version keeps what it read: UI binding (0681) shows the old `{ $node }`
+until the row changes for another reason. Code that needs to know reads the ref.
 
 **3. Same World only.** A ref points into its row's World. Writing a node from another World throws, like reparenting
 across Worlds (0032).
@@ -52,14 +59,15 @@ across Worlds (0032).
 **4. Columns.** `query.column(def)` gives a ref as its two leaves, `"<field>.$slot"` and `"<field>.$generation"`
 (`Uint32Array`), named like list lengths (`"$length"`, 0680). Comparing refs in a hot loop is comparing two numbers.
 
-**5. Scenes and prefabs** save a ref as `{"$node": "<id>"}`, as behaviour fields do, resolved after the scene's
-nodes exist; a component ref saves the node (the class is in the schema). Prefab overrides and references to scene
-nodes from a prefab follow 0401. The Inspector edits a ref with the node picker behaviour fields use, filtered to
-nodes with that component for `ref(Hud)`.
+**5. Scenes and prefabs** save a ref as `{"$node": "<id>"}`, as behaviour fields do, resolved among the file's own nodes after they all
+exist (a prefab instanced twice points each copy at its own node); a component ref saves the node (the class is in
+the schema). Prefab overrides and references to scene nodes from a prefab follow 0401. The Inspector lists a ref as
+its node and edits it with the node picker behaviour fields use.
 
 **6. Replication.** A ref to a replicated node goes on the wire as its ghost id and resolves to the client's ghost
 (arriving before or after its target: unresolved until the target spawns, then resolved). A ref to a node that isn't
-replicated arrives as none, with a once-per-field warning on the server. `NET_PROTOCOL_VERSION` moves on.
+replicated, or isn't sent to that client, arrives as none. A ref can't be `predicted` (it travels as a ghost id, with
+no local value to compare): `replicate` refuses it. `NET_PROTOCOL_VERSION` moves on.
 
 **7. Not a general object handle.** A ref names a node, and through it one of its components. References to plain JS
 objects, assets or functions (`Hud.leaveMatch`) stay on behaviours: they can't be saved, replicated or rolled back.
@@ -92,19 +100,52 @@ Asset paths in data stay strings (`str128`).
 - A ref read is a generation check plus, for a component ref, a component lookup on the node (not free in very hot
   loops; columns give the raw ids).
 - Replication needs the ghost-id mapping for ref leaves, including a ref that arrives before its target.
-- A destroyed target doesn't bump the row's version: version-based caches must re-resolve refs (documented, and done
-  by UI binding).
+- A destroyed target doesn't bump the row's version: version-based caches (UI props) keep showing it until the row
+  changes.
 
 ## Deprecates
 
-Nothing. Pirates' HUD systems move from `findObjectOfType(Hud)` to a data ref as the first user. Answers O5's node
-reference part (enums stay open).
+Nothing. Pirates' HUD systems no longer call `findObjectOfType(Hud)` (see Example). Answers O5's node reference part
+(enums stay open).
 
 ## Open questions
 
-- Lists of refs (`list(ref(Ship), 8)`): the layout allows it; worth building in the first round?
 - Whether `ref(Class)` should also accept a data component def (`ref(Ship)`, reading the view on that node).
 - Asset references as a field type (today a path string).
+- The Inspector's picker lists every node for `ref(Hud)`; filtering it to nodes with a `Hud` is still to do.
+- A warning when a replicated ref points at a node that isn't a ghost (it arrives as none, silently).
+
+## Example: Pirates
+
+Two ways out of `findObjectOfType(Hud)`, both in the sample:
+
+- **Join on `ControlledBy`** when the relation is "this player's": the HUD prefab carries `ControlledBy { player: 0 }`
+  and so does the ship this client owns (`pirates.ClaimShip`), so `pirates.HudFacts` queries
+  `[ControlledBy, HudPlayer, …]` and finds each HUD's ship by its player. No reference needed.
+- **A `ref`** when one node points at a particular other: the Leave dialog's `LeaveChoice { canLeave, hud: ref(Hud) }`
+  is set in the HUD prefab as `{ "$node": "hud" }`, and the flag's `FlagState.holder: ref(GameObject)` is replicated,
+  replacing the search for the carrier team's ship.
+
+## As built
+
+- **Layout** (`core/layout/types.ts`, `layout.ts`): `ref(Class)` (and `ref("id")`), `RefType`, `isRefType`; a ref
+  node of two `u32` leaves (`Leaf.ref` is `"slot"` or `"generation"`); `RefJson` (how plain JSON reads and writes
+  refs; `plainRefs` without a World), `storeRef`, `refId`/`parseRefId`. `$slot` and `$generation` can't be field
+  names. Types: `FieldValue` is `InstanceOf<C> | null`, `FieldInit` takes an object or `RefJSON`, `PlainFieldValue`
+  is `RefJSON | null`, `Columns` has the two leaves.
+- **Stores** (`core/dataStore.ts`, `worldRefs.ts`, `worldData.ts`, `World.ts`): a `RefResolver` per store, the World's
+  `WorldRefs` (resolve, locate, JSON by scene id or `#slot:generation`; another World throws); views read and assign
+  refs, lists of refs; a write bumps the version only when the slot or generation changed.
+- **Scenes** (`scene/SceneLoader.ts`): data fields holding `{ "$node" }` (or lists of them) are written empty, then
+  again by the instantiation's fixups in the file's scope, for components and overrides alike.
+- **Replication** (`net/replication/layout.ts`, `ghosts.ts`, `client.ts`, `net/replication.ts`): `readState` sends
+  ghost ids, `Binding.nodeOfGhost` maps them back on every apply (so a ref to a ghost that spawns later resolves the
+  next frame); predicted refs refused; `NET_PROTOCOL_VERSION` 9.
+- **Editor**: `sceneNodes.listComponents` lists refs as nodes; `writeField` resolves `{ "$node" }` as the document's;
+  `fields/kinds.ts` edits `ref` as a node field (lists too). Animation tracks refuse refs (only scalar leaves animate).
+- **UI** (`plugins/ui/runtime/uiViewBind.ts`): props show refs as `{ "$node" }`, the same object while it's unchanged.
+- **Tests**: `engine/tests/dataRefs.test.ts`, `dataFieldsNet.test.ts` (replicating refs), `piratesRules.test.ts` (the
+  flag holder), `editor/liveEdits.test.ts`, `editor/fields/kinds.test.ts`, `plugins/ui/runtime/uiViewBind.test.ts`.
 
 ## References
 

@@ -15,10 +15,12 @@ import { bytesEqual, encodeUtf8Into, InternTable, utf8ByteLength } from "../text
 import {
   describe,
   isListType,
+  isRefType,
   isScalarType,
   isSchema,
   isFixedStringType,
   u16,
+  u32,
   type NumericArray,
   type NumericArrayConstructor,
   type ScalarKind,
@@ -26,6 +28,7 @@ import {
   type Schema,
   type FieldType,
   type FixedStringType,
+  type RefTarget,
 } from "./types";
 
 /** What a leaf holds. */
@@ -55,6 +58,8 @@ export interface Leaf {
   readonly prefix: number;
   /** The length leaf of the innermost list around it (null outside lists, and for a top-level list's own length). */
   readonly lengthOf: Leaf | null;
+  /** A reference's slot or generation leaf (ADR 0683; both `u32`), else null. */
+  readonly ref: "slot" | "generation" | null;
 }
 
 /** A layout's tree: how JSON values map onto leaves. */
@@ -62,7 +67,45 @@ export type LayoutNode =
   | { readonly kind: "scalar"; readonly leaf: Leaf }
   | { readonly kind: "string"; readonly leaf: Leaf }
   | { readonly kind: "object"; readonly fields: readonly { readonly name: string; readonly node: LayoutNode }[] }
-  | { readonly kind: "list"; readonly capacity: number; readonly length: Leaf; readonly element: LayoutNode; readonly path: string };
+  | { readonly kind: "list"; readonly capacity: number; readonly length: Leaf; readonly element: LayoutNode; readonly path: string }
+  | { readonly kind: "ref"; readonly slot: Leaf; readonly generation: Leaf; readonly target: RefTarget; readonly path: string };
+
+/**
+ * How references become plain JSON and back (ADR 0683), supplied by the World that owns the columns: this module
+ * knows slots and generations, not nodes. Without one, a reference reads `{ "$node": "#slot:generation" }`, and only
+ * that form (or null) can be written.
+ */
+export interface RefJson {
+  /** The plain form of the reference at (`slot`, `generation`): `{ $node }`, or null for none or a node that's gone. */
+  read(slot: number, generation: number): unknown;
+  /** Write `value` (a node, a component, `{ $node }` or null) as a slot and generation into `out[0]`, `out[1]`. */
+  write(value: unknown, target: RefTarget, out: Uint32Array): void;
+}
+
+const refScratch = new Uint32Array(2);
+
+/** `"#slot:generation"`, the plain form of a reference to a node that has no scene id. */
+export const refId = (slot: number, generation: number): string => `#${slot}:${generation}`;
+
+/** The slot and generation in a `"#slot:generation"` id into `out`, or false if it isn't one. */
+export function parseRefId(id: unknown, out: Uint32Array): boolean {
+  if (typeof id !== "string") return false;
+  const m = /^#(\d+):(\d+)$/.exec(id);
+  if (!m) return false;
+  out[0] = Number(m[1]);
+  out[1] = Number(m[2]);
+  return true;
+}
+
+/** The default `RefJson`: slots and generations as `"#slot:generation"`. */
+export const plainRefs: RefJson = {
+  read: (slot, generation) => (slot === 0 ? null : { $node: refId(slot, generation) }),
+  write(value, _target, out) {
+    out[0] = out[1] = 0;
+    if (value === null || value === undefined) return;
+    if (!parseRefId((value as { $node?: unknown }).$node, out)) throw new Error(`a reference takes a node, a component, null or { "$node": "#slot:generation" } here (got ${describe(value)}).`);
+  },
+};
 
 /** One value of a layout's columns at a row: a leaf and the array element (from the row's start) it's at. */
 export interface Slots {
@@ -118,6 +161,7 @@ export class Layout {
           stride: width * count,
           prefix: str ? (width > 256 ? 2 : 1) : 0,
           lengthOf,
+          ref: null,
         };
         leaves.push(leaf);
         return { kind: str ? "string" : "scalar", leaf };
@@ -136,20 +180,30 @@ export class Layout {
           stride: count,
           prefix: 0,
           lengthOf,
+          ref: null,
         };
         leaves.push(length);
         const element = build(t.element, path, field, count * t.capacity, length, depth + 1);
         return { kind: "list", capacity: t.capacity, length, element, path };
       }
+      if (isRefType(t)) {
+        const leaf = (part: "slot" | "generation"): Leaf => {
+          const l: Leaf = { index: leaves.length, path: `${path}.$${part}`, field, kind: "u32", type: u32, array: Uint32Array, elementBytes: 4, width: 1, count, stride: count, prefix: 0, lengthOf, ref: part };
+          leaves.push(l);
+          return l;
+        };
+        const slot = leaf("slot");
+        return { kind: "ref", slot, generation: leaf("generation"), target: t.target, path };
+      }
       // An object-shaped value is walked field by field (not checked whole first), so an error names the bad field.
       if (isSchema(t) || isPlainObject(t)) {
         const fields = Object.keys(t).map((name) => {
-          if (!NAME.test(name) || name === "$length") throw new Error(`${what}: field "${path ? `${path}.` : ""}${name}" must be a name of letters, digits, _ and $ (no dots; "$length" names list lengths).`);
+          if (!NAME.test(name) || name === "$length" || name === "$slot" || name === "$generation") throw new Error(`${what}: field "${path ? `${path}.` : ""}${name}" must be a name of letters, digits, _ and $ (no dots; "$length", "$slot" and "$generation" name list lengths and reference parts).`);
           return { name, node: build(t[name]!, path ? `${path}.${name}` : name, field || name, count, lengthOf, depth + 1) };
         });
         return { kind: "object", fields };
       }
-      throw new Error(`${what}: "${path}" isn't a field type (${describe(t)}); use f32, f64, i8, i16, i32, u8, u16, u32, bool, str16…str512, a nested { … } or list(type, capacity).`);
+      throw new Error(`${what}: "${path}" isn't a field type (${describe(t)}); use f32, f64, i8, i16, i32, u8, u16, u32, bool, str16…str512, ref(Class), a nested { … } or list(type, capacity).`);
     };
     for (const name of Object.keys(schema)) if (RESERVED.has(name)) throw new Error(`${what}: "${name}" is reserved (query.column's columns have a ${name} method); rename the field.`);
     const root = build(schema, "", "", 1, null, 0) as LayoutNode & { kind: "object" };
@@ -222,32 +276,32 @@ export class Layout {
   // --- JSON ------------------------------------------------------------------------------------------------------
 
   /** Row `row` as plain JSON (strings decoded through `intern` when given). */
-  read(cols: readonly NumericArray[], row: number, intern?: InternTable): Record<string, unknown> {
-    return readNode(this.root, cols, row, 0, intern) as Record<string, unknown>;
+  read(cols: readonly NumericArray[], row: number, intern?: InternTable, refs?: RefJson): Record<string, unknown> {
+    return readNode(this.root, cols, row, 0, intern, refs) as Record<string, unknown>;
   }
 
   /** Top-level field (or object path) `path` of row `row` as plain JSON. */
-  readField(cols: readonly NumericArray[], row: number, path: string, intern?: InternTable): unknown {
+  readField(cols: readonly NumericArray[], row: number, path: string, intern?: InternTable, refs?: RefJson): unknown {
     const node = this.node(path);
     if (!node) throw new Error(`no field "${path}"`);
-    return readNode(node, cols, row, 0, intern);
+    return readNode(node, cols, row, 0, intern, refs);
   }
 
   /**
    * Write plain JSON `value` to row `row`: every field it has, others left as they are. A field is written whole: a
    * nested object's missing leaves and a list's unlisted elements take their defaults. Unknown keys are ignored. Returns whether any stored value changed.
    */
-  write(cols: readonly NumericArray[], row: number, value: Readonly<Record<string, unknown>>, warn?: FitWarning): boolean {
+  write(cols: readonly NumericArray[], row: number, value: Readonly<Record<string, unknown>>, warn?: FitWarning, refs?: RefJson): boolean {
     let changed = false;
-    for (const f of this.root.fields) if (value[f.name] !== undefined && writeNode(f.node, cols, row, 0, value[f.name], warn)) changed = true;
+    for (const f of this.root.fields) if (value[f.name] !== undefined && writeNode(f.node, cols, row, 0, value[f.name], warn, refs)) changed = true;
     return changed;
   }
 
   /** Write field (or object path) `path` of row `row` whole from plain JSON. Returns false if there's no such field. */
-  writeField(cols: readonly NumericArray[], row: number, path: string, value: unknown, warn?: FitWarning): boolean {
+  writeField(cols: readonly NumericArray[], row: number, path: string, value: unknown, warn?: FitWarning, refs?: RefJson): boolean {
     const node = this.node(path);
     if (!node) return false;
-    writeNode(node, cols, row, 0, value, warn);
+    writeNode(node, cols, row, 0, value, warn, refs);
     return true;
   }
 
@@ -375,7 +429,7 @@ const scalarAt = (leaf: Leaf, cols: readonly NumericArray[], row: number, j: num
 export const listLength = (node: LayoutNode & { kind: "list" }, cols: readonly NumericArray[], row: number, j: number): number =>
   Math.min(cols[node.length.index]![row * node.length.stride + j]!, node.capacity);
 
-function readNode(node: LayoutNode, cols: readonly NumericArray[], row: number, j: number, intern?: InternTable): unknown {
+function readNode(node: LayoutNode, cols: readonly NumericArray[], row: number, j: number, intern?: InternTable, refs: RefJson = plainRefs): unknown {
   switch (node.kind) {
     case "scalar":
       return scalarAt(node.leaf, cols, row, j);
@@ -383,15 +437,17 @@ function readNode(node: LayoutNode, cols: readonly NumericArray[], row: number, 
       return readString(node.leaf, cols, row, j, intern);
     case "object": {
       const out: Record<string, unknown> = {};
-      for (const f of node.fields) out[f.name] = readNode(f.node, cols, row, j, intern);
+      for (const f of node.fields) out[f.name] = readNode(f.node, cols, row, j, intern, refs);
       return out;
     }
     case "list": {
       const n = listLength(node, cols, row, j);
       const out = new Array<unknown>(n);
-      for (let k = 0; k < n; k++) out[k] = readNode(node.element, cols, row, j * node.capacity + k, intern);
+      for (let k = 0; k < n; k++) out[k] = readNode(node.element, cols, row, j * node.capacity + k, intern, refs);
       return out;
     }
+    case "ref":
+      return refs.read(cols[node.slot.index]![row * node.slot.stride + j]!, cols[node.generation.index]![row * node.generation.stride + j]!);
   }
 }
 
@@ -424,7 +480,20 @@ export function clearNode(node: LayoutNode, cols: readonly NumericArray[], row: 
       for (let k = 0; k < node.capacity; k++) if (clearNode(node.element, cols, row, j * node.capacity + k)) changed = true;
       return changed;
     }
+    case "ref":
+      return storeRef(node, cols, row, j, 0, 0);
   }
+}
+
+/** Store a reference's slot and generation at flat element `j`; returns whether either changed. */
+export function storeRef(node: LayoutNode & { kind: "ref" }, cols: readonly NumericArray[], row: number, j: number, slot: number, generation: number): boolean {
+  const slots = cols[node.slot.index]!;
+  const gens = cols[node.generation.index]!;
+  const k = row * node.slot.stride + j;
+  if (slots[k] === slot && gens[k] === generation) return false;
+  slots[k] = slot;
+  gens[k] = generation;
+  return true;
 }
 
 const toNumber = (v: unknown): number => (typeof v === "number" ? v : typeof v === "boolean" ? (v ? 1 : 0) : Number(v ?? 0) || 0);
@@ -434,7 +503,7 @@ const toNumber = (v: unknown): number => (typeof v === "number" ? v : typeof v =
  * changed: a number compares as stored (after `f32` rounding or integer wrapping), so writing the same value again is
  * no change.
  */
-export function writeNode(node: LayoutNode, cols: readonly NumericArray[], row: number, j: number, value: unknown, warn?: FitWarning): boolean {
+export function writeNode(node: LayoutNode, cols: readonly NumericArray[], row: number, j: number, value: unknown, warn?: FitWarning, refs: RefJson = plainRefs): boolean {
   switch (node.kind) {
     case "scalar": {
       const l = node.leaf;
@@ -454,7 +523,7 @@ export function writeNode(node: LayoutNode, cols: readonly NumericArray[], row: 
       const v = (value !== null && typeof value === "object" ? value : {}) as Record<string, unknown>;
       let changed = false;
       for (const f of node.fields) {
-        if (v[f.name] === undefined ? clearNode(f.node, cols, row, j) : writeNode(f.node, cols, row, j, v[f.name], warn)) changed = true;
+        if (v[f.name] === undefined ? clearNode(f.node, cols, row, j) : writeNode(f.node, cols, row, j, v[f.name], warn, refs)) changed = true;
       }
       return changed;
     }
@@ -468,10 +537,13 @@ export function writeNode(node: LayoutNode, cols: readonly NumericArray[], row: 
       lengths[at] = n;
       for (let k = 0; k < node.capacity; k++) {
         const e = j * node.capacity + k;
-        if (k < n ? writeNode(node.element, cols, row, e, items[k], warn) : clearNode(node.element, cols, row, e)) changed = true;
+        if (k < n ? writeNode(node.element, cols, row, e, items[k], warn, refs) : clearNode(node.element, cols, row, e)) changed = true;
       }
       return changed;
     }
+    case "ref":
+      refs.write(value, node.target, refScratch);
+      return storeRef(node, cols, row, j, refScratch[0]!, refScratch[1]!);
   }
 }
 

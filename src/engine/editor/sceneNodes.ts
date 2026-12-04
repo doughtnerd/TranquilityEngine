@@ -4,7 +4,7 @@
  */
 import type { Component } from "../core/Component";
 import { getDataComponentDef, type DataComponentDef } from "../core/data";
-import { isFixedStringType, isListType, type FieldType as DataFieldType } from "../core/layout";
+import { isFixedStringType, isListType, isRefType, type FieldType as DataFieldType } from "../core/layout";
 import { utf8ByteLength } from "../core/text";
 import { Quaternion, Vector3 } from "../core/math";
 import { getComponentClass, getComponentId, getFields, type ComponentClass, type FieldOptions, type FieldType } from "../core/registry";
@@ -13,6 +13,7 @@ import type { GameObject } from "../core/GameObject";
 import { componentAt, numberComponents } from "../core/componentNumbering";
 import { SceneInstance, _instantiatedPrefabOf, applyTransform, assignField, instantiateFile, type InstantiateHooks, type SceneFile } from "../scene/SceneLoader";
 import { sceneNodeName } from "../scene/scenePath";
+import { nodeRefId } from "../scene/nodeReferences";
 
 export type { InstantiateHooks } from "../scene/SceneLoader";
 
@@ -151,12 +152,21 @@ export function listComponents(node: GameObject): ComponentInfo[] {
       index: 0,
       component: null,
       enabled: true,
-      fields: def.fields.map((f) => dataField(f, def.schema[f]!, store.readField(node.entity, f))),
+      fields: def.fields.map((f) => dataField(f, def.schema[f]!, refs(def.schema[f]!) ? liveRefs((store.view(node.entity) as Record<string, unknown>)[f]) : store.readField(node.entity, f))),
       rowBytes: def.rowBytes,
       fieldBytes: def.layout.fieldBytes,
     });
   }
   return out;
+}
+
+/** Whether a data field holds references (ADR 0683): a `ref(…)`, or a list of them. */
+const refs = (type: DataFieldType): boolean => isRefType(type) || (isListType(type) && isRefType(type.element));
+
+/** A reference field's live value as the Inspector edits node fields: the node (not its component), or a list of them. */
+function liveRefs(value: unknown): unknown {
+  const nodeOf = (v: unknown) => (v === null || v === undefined ? null : ((v as { node?: GameObject }).node ?? v));
+  return typeof value === "object" && value !== null && Symbol.iterator in value ? [...(value as Iterable<unknown>)].map(nodeOf) : nodeOf(value);
 }
 
 /** A data component's field as listed, with how much of a string's or list's capacity it uses. */
@@ -191,7 +201,9 @@ export function writeField(
   const def: DataComponentDef | undefined = getDataComponentDef(type);
   if (def) {
     if (!node.hasData(def) || !def.fields.includes(field)) return false;
-    return node.world._dataStore(def).writeField(node.entity, field, raw); // plain JSON through the layout (ADR 0680)
+    // Plain JSON through the layout (ADR 0680); a reference's `{"$node": id}` resolves as the document's (ADR 0683).
+    const one = (item: unknown) => (nodeRefId(item) === null ? item : resolve(nodeRefId(item)!));
+    return node.world._dataStore(def).writeField(node.entity, field, Array.isArray(raw) ? raw.map(one) : one(raw));
   }
   const cls = getComponentClass(type) as (abstract new () => Component) | undefined;
   const c = cls ? componentAt(node, cls, index) : undefined;

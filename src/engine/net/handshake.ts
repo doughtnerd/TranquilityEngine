@@ -14,9 +14,10 @@ import { createBitReader, createBitWriter, type BitReader } from "./codec";
  * ADR 0121. 6: ghost spawns, despawns, leaves, relayouts and structure changes in a reliable
  * lifecycle message, snapshots carry states only, ADR 0402. 7: acks name late snapshot parts of
  * older ticks, which the client reads, ADR 0405. 8: field shapes take 4 bits of type for the data
- * component field kinds of ADR 0680, f64, i8, i16, u16, u32 and bool.)
+ * component field kinds of ADR 0680, f64, i8, i16, u16, u32 and bool. 9: a data component's `ref(…)` field
+ * sends the ghost id it points at, ADR 0683.)
  */
-export const NET_PROTOCOL_VERSION = 8;
+export const NET_PROTOCOL_VERSION = 9;
 
 /** What a client's hello says. */
 export interface Hello {

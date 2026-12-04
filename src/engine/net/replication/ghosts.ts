@@ -89,7 +89,8 @@ export class GhostRegistry {
 
   /** Read every ghost's values for this sent tick. */
   readStates(): void {
-    for (const g of this.byRep.values()) g.state = readState(g.layout, g.node, g.rep);
+    const ghostIdOf = (node: GameObject) => this.ofNode(node)?.id ?? 0;
+    for (const g of this.byRep.values()) g.state = readState(g.layout, g.node, g.rep, ghostIdOf);
   }
 
   /** Find new ghosts and gone ones, relayouts and structure changes (ADR 0100, 0121). Returns the ids that despawned. */

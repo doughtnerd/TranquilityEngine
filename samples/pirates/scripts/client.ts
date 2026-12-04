@@ -3,7 +3,7 @@
 // a cloud when this client can still see them), carry the flag above its holder, bob power-ups,
 // thin out fading clouds, mark the arena's edge on the water, and play the effects the server
 // reports.
-import { Audio, Camera, Color, FogVolume, GameObject, Input, InputPlayers, Mathf, MeshRenderer, ParticleSystem, Plane, Quaternion, Replicated, Transform, Vector3, Water, defineSystem, FixedStepSimulationSystemGroup, PresentationSystemGroup } from "myco";
+import { Audio, Camera, Color, ControlledBy, FogVolume, GameObject, Input, InputPlayers, Mathf, MeshRenderer, ParticleSystem, Plane, Quaternion, Replicated, Transform, Vector3, Water, defineSystem, FixedStepSimulationSystemGroup, PresentationSystemGroup } from "myco";
 import {
   BOLT_PREFAB,
   CLOUD_SECONDS,
@@ -29,6 +29,7 @@ import {
   type ShipView,
 } from "./data";
 import { Hud } from "./behaviors/Hud";
+import { HudPlayer } from "./hudData";
 import { isGamepad, stickAim } from "./controls";
 import { FX_SOUNDS } from "./sounds";
 import { arenaRadius } from "./systems";
@@ -80,7 +81,9 @@ defineSystem({
   onUpdate(_rows, state) {
     const input = InputPlayers.get(0);
     if (!input) return;
-    const leaving = GameObject.findObjectOfType(Hud)?.leaving ?? false;
+    // Player 0's own HUD (ControlledBy on its prefab): while its leave dialog is open the helm holds.
+    let leaving = false;
+    for (const { node, controlledBy } of state.query(ControlledBy, HudPlayer)) if (controlledBy.player === 0) leaving ||= node.getBehavior(Hud)?.leaving ?? false;
     if (input.held("port")) chosenBattery.set(state.world, Battery.port);
     if (input.held("starboard")) chosenBattery.set(state.world, Battery.starboard);
     let aim: { x: number; z: number } | null;
@@ -131,6 +134,27 @@ function show(node: GameObject | null | undefined, on: boolean): void {
  * hidden (unless the cloud is this client's own); this client's ship, or one it can still see
  * there, draws faded and see-through, so its captain can tell the fog hides it.
  */
+/**
+ * The ship this client owns is local player 0's pawn: `ControlledBy { player: 0 }` on it, as on the HUD (its prefab), so
+ * the HUD's systems join each HUD to its player's ship by `ControlledBy` instead of searching. A ship this client no
+ * longer owns (a bot took the slot) stops being one.
+ */
+defineSystem({
+  name: "pirates.ClaimShip",
+  group: PresentationSystemGroup,
+  worlds: ["client"],
+  before: ["pirates.HudFacts"],
+  query: [Ship],
+  onUpdate(rows) {
+    for (const { node } of rows) {
+      const owned = node.getBehavior(Replicated)?.isOwnedLocally ?? false;
+      const by = node.getData(ControlledBy);
+      if (owned && !by) node.addData(ControlledBy, { player: 0 });
+      else if (!owned && by) node.removeData(ControlledBy);
+    }
+  },
+});
+
 defineSystem({
   name: "pirates.ShipVisuals",
   group: PresentationSystemGroup,

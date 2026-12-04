@@ -7,7 +7,7 @@
 // The widget for each kind is registered by kind in `../ui/fieldRows.tsx`, keeping this module free of Preact.
 import { AssetRef, Color, GameObject, PlainObject, Quaternion, Vector2, Vector3 } from "../../engine";
 import { formatHex } from "../../engine/core/colorSpace";
-import { isFixedStringType, isListType as isDataListType, isScalarType, isSchema } from "../../engine/core/layout";
+import { isFixedStringType, isListType as isDataListType, isRefType, isScalarType, isSchema } from "../../engine/core/layout";
 import { isListType, type FieldChoice } from "../../engine/core/registry";
 import type { FieldValue } from "../../engine/editor";
 import { itemField } from "../fieldValues";
@@ -214,6 +214,7 @@ function scalarKind(field: FieldValue): FieldKind {
   if (isScalarType(t)) return t.kind === "bool" ? FIELD_KINDS.boolean : t.kind === "f32" || t.kind === "f64" ? FIELD_KINDS.number : FIELD_KINDS.integer;
   if (isFixedStringType(t)) return FIELD_KINDS.string;
   if (isSchema(t)) return FIELD_KINDS.object;
+  if (isRefType(t)) return FIELD_KINDS.node; // ADR 0683: picked and saved as a node, `{ $node }`
   const v = field.value;
   if (typeof v === "number") return FIELD_KINDS.number;
   if (typeof v === "boolean") return FIELD_KINDS.boolean;

@@ -4,6 +4,7 @@
  * and each system query's row buffer, reused run to run. Which nodes a query accepts is the World's (`World._query`).
  */
 import { DataStore, type BufferDef, type DataComponentDef } from "./data";
+import type { RefResolver } from "./dataStore";
 import type { QueryTerm } from "./systems";
 
 export class WorldData {
@@ -16,12 +17,16 @@ export class WorldData {
    */
   private rowBuffers = new WeakMap<readonly QueryTerm[], Int32Array>();
 
-  constructor(private capacity: number) {}
+  constructor(
+    private capacity: number,
+    /** How the stores' references resolve (ADR 0683). */
+    private readonly refs?: RefResolver,
+  ) {}
 
   /** The store of `def`, made on first use. */
   store(def: DataComponentDef): DataStore {
     let s = this.stores.get(def);
-    if (!s) this.stores.set(def, (s = new DataStore(def, this.capacity)));
+    if (!s) this.stores.set(def, (s = new DataStore(def, this.capacity, this.refs)));
     return s;
   }
 
@@ -79,7 +84,7 @@ export class WorldData {
     for (const [def, store] of [...this.stores]) {
       const next = dataFor(def);
       if (!next || next === def) continue;
-      const moved = new DataStore(next, this.capacity);
+      const moved = new DataStore(next, this.capacity, this.refs);
       for (const e of store.dense) moved.add(e, store.read(e));
       this.stores.delete(def);
       this.stores.set(next, moved);

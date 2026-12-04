@@ -91,6 +91,7 @@ function startMatch(world: object): void {
   const home = flagHome.get(world);
   if (f && home) {
     f.data.carrier = -1;
+    f.data.holder = null;
     f.data.cooldown = 0;
     f.node.transform!.position.set(home.x, 0, home.z);
   }
@@ -147,10 +148,11 @@ defineSystem({
     const p = f.node.transform!.position;
     f.data.cooldown = Math.max(0, f.data.cooldown - state.dt);
     if (f.data.carrier >= 0) {
-      const holder = flagHolder(all, f.data.carrier);
+      const holder = flagHolder(f);
       if (!holder || holder.data.sunk > 0 || g.phase === Phase.over) {
         if (holder) holder.data.flag = 0;
         f.data.carrier = -1;
+        f.data.holder = null;
         f.data.cooldown = FLAG_COOLDOWN;
         p.y = 0;
         if (holder && holder.data.sunk > 0) Fx.send({ kind: FxKind.flag, x: p.x, y: 0, z: p.z });
@@ -174,6 +176,7 @@ defineSystem({
     }
     if (!best) return;
     f.data.carrier = best.data.team;
+    f.data.holder = best.node;
     best.data.flag = 1;
     Fx.send({ kind: FxKind.flag, x: p.x, y: 1, z: p.z });
   },

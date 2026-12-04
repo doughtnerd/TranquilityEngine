@@ -111,6 +111,11 @@ export interface ClientGhost {
 /** @internal A client World's replication state. */
 export class ClientReplication {
   readonly ghosts = new Map<number, ClientGhost>();
+  /** This World's node of ghost `id`, once found or made (where received references point, ADR 0683). */
+  private readonly nodeOfGhost = (id: number): GameObject | null => {
+    const node = this.ghosts.get(id)?.binding?.node;
+    return node?.isValid ? node : null;
+  };
   /** The newest snapshot tick read. */
   newestTick = -1;
   /** The tick of the newest lifecycle message applied (ADR 0402); a snapshot part older than it is late, and may be stale for its ghosts (ADR 0405). */
@@ -513,7 +518,7 @@ export class ClientReplication {
     const binding = g.binding;
     if (!binding?.node.isValid) return;
     matchComponents(binding.node, spec, old);
-    g.binding = bind(g.layout, binding.node, binding.rep);
+    g.binding = bind(g.layout, binding.node, binding.rep, this.nodeOfGhost);
     // Enabled flags refer to the layout's behaviors: apply them to the new ones.
     if (g.applied) this.applyOrderAndEnabled(g, binding.node, { ...g.applied, after: AFTER_UNSPECIFIED });
   }
@@ -621,7 +626,7 @@ export class ClientReplication {
     g.node = node;
     // Components added or removed on the server before this client saw the ghost (ADR 0121).
     matchComponents(node, g.layout.spec, null);
-    g.binding = bind(g.layout, node, rep);
+    g.binding = bind(g.layout, node, rep, this.nodeOfGhost);
     const newest = g.states[g.states.length - 1];
     if (newest) applyState(g.layout, g.binding, newest.values);
     // Its newest structure at once (a scene or nested ghost moved before this client found it, say).

@@ -10,6 +10,11 @@
           "data": {}
         },
         {
+          "type": "engine.ControlledBy",
+          "worlds": ["client"],
+          "data": { "player": 0 }
+        },
+        {
           "type": "engine.UIView",
           "worlds": ["client"],
           "data": {
@@ -110,7 +115,8 @@
           "type": "pirates.LeaveChoice",
           "worlds": ["client"],
           "data": {
-            "canLeave": true
+            "canLeave": true,
+            "hud": { "$node": "hud" }
           }
         }
       ]

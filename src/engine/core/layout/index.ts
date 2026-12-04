@@ -7,6 +7,10 @@ export {
   Layout,
   layoutOf,
   listLength,
+  parseRefId,
+  plainRefs,
+  refId,
+  storeRef,
   readSlots,
   readString,
   sharedIntern,
@@ -19,5 +23,6 @@ export {
   type Leaf,
   type LayoutNode,
   type LeafKind,
+  type RefJson,
   type Slots,
 } from "./layout";

@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { LIGHTNING_EVERY, LIGHTNING_SCORE_SCALE, RAM_DAMAGE, SHIP_HP, SHIP_SPEED, STORM_SECONDS, flagHolder, lightningClock, lightningWeight, pickLightningTarget } from "../../../samples/pirates/scripts/data";
+import { FlagState, LIGHTNING_EVERY, LIGHTNING_SCORE_SCALE, RAM_DAMAGE, SHIP_HP, SHIP_SPEED, STORM_SECONDS, Ship, flagHolder, lightningClock, lightningWeight, pickLightningTarget } from "../../../samples/pirates/scripts/data";
+import { GameObject, Replicated } from "../index";
+import { World } from "../core/World";
 import { ramDamage } from "../../../samples/pirates/scripts/systems";
 import { heldHelm } from "../../../samples/pirates/scripts/client";
 
@@ -95,19 +97,42 @@ describe("King of Pirates: lightning", () => {
 });
 
 describe("King of Pirates: the flag's holder", () => {
-  const sailing = (team: number, flag: number) => ({ data: { team, flag } });
+  /** A World with a flag and replicated ships of `teams`, each with its `flag` mark. */
+  function sea(fleet: { team: number; flag: number }[]) {
+    const world = new World();
+    return World._runIn(world, () => {
+      const ships = fleet.map(({ team, flag }) => {
+        const node = GameObject.create(`ship ${team}`);
+        node.addBehavior(Replicated);
+        node.addData(Ship, { team, flag });
+        return node;
+      });
+      const flagNode = GameObject.create("Flag");
+      return { world, ships, flag: { node: flagNode, data: flagNode.addData(FlagState, { carrier: -1 }) } };
+    });
+  }
 
-  it("is the carrier team's ship that took the flag", () => {
-    const fleet = [sailing(0, 0), sailing(2, 1), sailing(3, 0)];
-    expect(flagHolder(fleet, 2)).toBe(fleet[1]);
-    expect(flagHolder(fleet, -1)).toBeNull(); // nobody carries it
+  it("is the ship the flag points at, while it has the flag", () => {
+    const { ships, flag } = sea([{ team: 0, flag: 0 }, { team: 2, flag: 1 }]);
+    expect(flagHolder(flag)).toBeNull(); // nobody carries it
+    flag.data.holder = ships[1]!;
+    expect(flagHolder(flag)?.node).toBe(ships[1]);
   });
 
-  it("isn't a ship that has just taken over the carrier's slot, so the flag drops instead of jumping to its spawn point", () => {
+  it("isn't a ship that has just taken over the holder's slot, so the flag drops instead of jumping to its spawn point", () => {
     // A joining player took a flag-holding bot's slot (or a bot took a leaving holder's) in one update: the newcomer
     // sails the carrier's team but never picked the flag up.
-    const fleet = [sailing(1, 0), sailing(2, 0)];
-    expect(flagHolder(fleet, 2)).toBeNull();
+    const { ships, flag } = sea([{ team: 2, flag: 0 }]);
+    flag.data.holder = ships[0]!;
+    expect(flagHolder(flag)).toBeNull();
+  });
+
+  it("is gone with its ship", () => {
+    const { world, ships, flag } = sea([{ team: 2, flag: 1 }]);
+    flag.data.holder = ships[0]!;
+    GameObject.destroy(ships[0]!);
+    world.applyDestroys();
+    expect(flagHolder(flag)).toBeNull();
   });
 });
 

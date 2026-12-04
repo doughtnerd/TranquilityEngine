@@ -20,6 +20,7 @@ import type { World } from "../../../engine/core/World";
 import { getDataComponentDef, type DataComponentDef, type DataStore } from "../../../engine/core/data";
 import type { LayoutNode } from "../../../engine/core/layout";
 import { onceWarner } from "../../../engine/core/onceWarnings";
+import { plainRefOf } from "../../../engine/core/worldRefs";
 import { defineBuiltinSystem, UISystemGroup } from "../../../engine/core/systems";
 import { ControlledBy } from "../../../engine/input/players";
 
@@ -76,7 +77,8 @@ function fillObject(target: Plain, view: ViewLike, node: ObjectNode): void {
       let a = target[name] as unknown[] | undefined;
       if (!a) target[name] = a = [];
       fillList(a, value as ViewLike, f);
-    } else target[name] = value;
+    } else if (f.kind === "ref") target[name] = plainRef(target[name], value);
+    else target[name] = value;
   }
 }
 
@@ -95,8 +97,15 @@ function fillList(target: unknown[], list: ViewLike, node: ListNode): void {
       let a = target[k] as unknown[] | undefined;
       if (!a) target[k] = a = [];
       fillList(a, value as ViewLike, el);
-    } else target[k] = value;
+    } else if (el.kind === "ref") target[k] = plainRef(target[k], value);
+    else target[k] = value;
   }
+}
+
+/** A reference as plain data, `{ $node }` (ADR 0683), keeping the object the props already hold when it's the same. */
+function plainRef(had: unknown, value: unknown): unknown {
+  const now = plainRefOf(value);
+  return now && (had as { $node?: string } | null)?.$node === now.$node ? had : now;
 }
 
 /** Fill `target` from row `entity` of `store` (whose definition is `def`). */

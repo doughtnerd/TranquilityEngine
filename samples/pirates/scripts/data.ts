@@ -1,7 +1,7 @@
 // King of Pirates' shared data (ADR 0017, 0033): components, the input stream, RPCs and the rules
 // every World uses. Client and server load the same scripts, so both define the same replicated
 // components, inputs and RPCs, as the handshake requires.
-import { GameObject, Mathf, Quaternion, Replicated, defineComponent, defineInput, defineRpc, f32, i32, replicate, u8, type DataView } from "myco";
+import { ControlledBy, GameObject, Mathf, Quaternion, Replicated, defineComponent, defineInput, defineRpc, f32, i32, ref, replicate, u8, type DataView } from "myco";
 import { compareStanding } from "./teams";
 
 export const SHIP_PREFAB = "prefabs/ship.prefab.json";
@@ -162,9 +162,9 @@ replicate(Game, { fields: ["phase", "timeLeft", "storm", "stormTeam", "winner", 
 export type GameView = DataView<typeof Game.schema>;
 export const Phase = { waiting: 0, playing: 1, over: 2 } as const;
 
-/** The flag, on the scene's replicated `Flag` node: the team carrying it (-1: nobody) and its pickup cooldown. */
-export const FlagState = defineComponent("pirates.Flag", { carrier: i32, cooldown: f32 });
-replicate(FlagState, { fields: ["carrier"] });
+/** The flag, on the scene's replicated `Flag` node: the team carrying it (-1: nobody), the ship holding it (ADR 0683) and its pickup cooldown. */
+export const FlagState = defineComponent("pirates.Flag", { carrier: i32, holder: ref(GameObject), cooldown: f32 });
+replicate(FlagState, { fields: ["carrier", "holder"] });
 export type FlagView = DataView<typeof FlagState.schema>;
 
 /** A power-up floating on the water (a replicated prefab). */
@@ -215,6 +215,11 @@ export function ships(): ShipInfo[] {
 /** The ship this client steers, if it has one yet. */
 export function myShip(): ShipInfo | null {
   return ships().find((s) => s.rep.isOwnedLocally) ?? null;
+}
+
+/** The ship local player `player` steers (the one marked `ControlledBy` it, client.ts `pirates.ClaimShip`), if any yet. */
+export function shipOf(all: readonly ShipInfo[], player: number): ShipInfo | null {
+  return all.find((s) => s.node.getData(ControlledBy)?.player === player) ?? null;
 }
 
 /** Unit vector a heading points along, on the water (0 = +Z, 90 = +X). */
@@ -271,13 +276,15 @@ export function flag(): { node: GameObject; data: FlagView } | null {
 }
 
 /**
- * The ship holding the flag: the one of the carrier's team (`FlagState.carrier`) that took it (`flag`
- * set). A ship that has just taken over the team's slot (a player for a bot, a bot for a player who
- * left) never took the flag, so it isn't the holder and the flag drops. Null for no carrier.
+ * The ship holding the flag: the one `FlagState.holder` points at, while it still has the flag (`flag` set). A ship
+ * that has taken over another's slot (a player for a bot, a bot for a player who left) never took the flag, so it
+ * isn't the holder and the flag drops. Null for none.
  */
-export function flagHolder<T extends { data: Pick<ShipView, "team" | "flag"> }>(all: readonly T[], carrier: number): T | null {
-  if (carrier < 0) return null;
-  return all.find((s) => s.data.team === carrier && s.data.flag !== 0) ?? null;
+export function flagHolder(f: { data: FlagView }): ShipInfo | null {
+  const node = f.data.holder;
+  const data = node?.getData(Ship) as ShipView | null | undefined;
+  const rep = node?.getBehavior(Replicated);
+  return node && data && rep && data.flag !== 0 ? { node, rep, data } : null;
 }
 
 /** The fog clouds in the current World. */

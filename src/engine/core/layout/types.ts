@@ -56,6 +56,18 @@ export interface ListType<E extends FieldType = FieldType> {
   readonly capacity: number;
 }
 
+/**
+ * What a reference field points at (ADR 0683): `GameObject` (the node itself) or a component class (that component on
+ * the node). Typed loosely: this module knows no engine classes.
+ */
+export type RefTarget = abstract new (...args: never[]) => object;
+
+/** A reference field: a node, or a component on one, stored as the node's slot and generation (two `u32`s). */
+export interface RefType<C extends RefTarget = RefTarget> {
+  readonly kind: "ref";
+  readonly target: C;
+}
+
 /** A data component's (or nested object's) fields by name. */
 export type Schema = { [name: string]: FieldType };
 
@@ -63,7 +75,7 @@ export type Schema = { [name: string]: FieldType };
 export type ScalarSchema = { [name: string]: ScalarType };
 
 /** Any field type: a scalar, a string, a list, or a nested schema. */
-export type FieldType = ScalarType | FixedStringType | ListType | Schema;
+export type FieldType = ScalarType | FixedStringType | ListType | RefType | Schema;
 
 const scalar = <K extends ScalarKind>(kind: K, array: NumericArrayConstructor): ScalarType<K> => Object.freeze({ kind, array });
 
@@ -101,6 +113,20 @@ export const str256: FixedStringType<"str256"> = string("str256", 256);
 /** String of up to 510 UTF-8 bytes (512 per row, a two-byte length). */
 export const str512: FixedStringType<"str512"> = string("str512", 512);
 
+/**
+ * A reference field (ADR 0683): `ref(GameObject)` holds a node, `ref(Hud)` a node and reads its `Hud` (attached, or on
+ * one of its component nodes). Stored as the node's slot and generation, so it reads `null` once the node is gone,
+ * even if its slot is reused. A reference points into its own World.
+ */
+export function ref<C extends RefTarget>(target: C): RefType<C>;
+/** The plain form of a reference to the node with scene id `nodeId`, for scene files and builders: `{ "$node": nodeId }`. */
+export function ref(nodeId: string): RefJSON;
+export function ref(target: RefTarget | string): RefType<RefTarget> | RefJSON {
+  if (typeof target === "string") return { $node: target };
+  if (typeof target !== "function") throw new Error(`ref(): the target must be GameObject, a component class or a node id (got ${describe(target)}).`);
+  return Object.freeze({ kind: "ref" as const, target });
+}
+
 /** Largest list capacity (lengths are `u16`). */
 export const MAX_LIST_CAPACITY = 0xffff;
 
@@ -123,6 +149,7 @@ export const SCALAR_TYPES: Readonly<Record<ScalarKind, ScalarType>> = { f32, f64
 export const isScalarType = (t: unknown): t is ScalarType => typeof t === "object" && t !== null && SCALAR_KINDS.has((t as { kind?: unknown }).kind as string);
 export const isFixedStringType = (t: unknown): t is FixedStringType => typeof t === "object" && t !== null && STRING_KINDS.has((t as { kind?: unknown }).kind as string);
 export const isListType = (t: unknown): t is ListType => typeof t === "object" && t !== null && (t as { kind?: unknown }).kind === "list";
+export const isRefType = (t: unknown): t is RefType => typeof t === "object" && t !== null && (t as { kind?: unknown }).kind === "ref" && typeof (t as { target?: unknown }).target === "function";
 /** A nested schema: a plain object (no string `kind` of its own) whose values are all field types. */
 export const isSchema = (t: unknown): t is Schema =>
   typeof t === "object" &&
@@ -131,12 +158,13 @@ export const isSchema = (t: unknown): t is Schema =>
   Object.getPrototypeOf(t) === Object.prototype &&
   typeof (t as { kind?: unknown }).kind !== "string" &&
   Object.values(t).every((v) => isFieldType(v));
-export const isFieldType = (t: unknown): t is FieldType => isScalarType(t) || isFixedStringType(t) || isListType(t) || isSchema(t);
+export const isFieldType = (t: unknown): t is FieldType => isScalarType(t) || isFixedStringType(t) || isListType(t) || isRefType(t) || isSchema(t);
 
 /** A field type as text, for messages: `f32`, `str32`, `list(u8, 4)`, `{ x: f32 }`. */
 export function describe(t: unknown): string {
   if (isScalarType(t) || isFixedStringType(t)) return t.kind;
   if (isListType(t)) return `list(${describe(t.element)}, ${t.capacity})`;
+  if (isRefType(t)) return `ref(${t.target.name || "?"})`;
   if (isSchema(t)) return `{ ${Object.keys(t).map((k) => `${k}: ${describe(t[k])}`).join(", ")} }`;
   try {
     return JSON.stringify(t) ?? String(t);
@@ -147,6 +175,9 @@ export function describe(t: unknown): string {
 
 // --- the values a schema gives (TypeScript only) ---------------------------------------------------------------------
 
+/** The instance type of a reference target. */
+type InstanceOf<C> = C extends abstract new (...args: never[]) => infer I ? I : never;
+
 /** A field's value as views read it. */
 export type FieldValue<T> = T extends ScalarType<"bool">
   ? boolean
@@ -156,9 +187,14 @@ export type FieldValue<T> = T extends ScalarType<"bool">
       ? string
       : T extends ListType<infer E>
         ? ListView<E>
-        : T extends Schema
-          ? DataView<T>
-          : never;
+        : T extends RefType<infer C>
+          ? InstanceOf<C> | null
+          : T extends Schema
+            ? DataView<T>
+            : never;
+
+/** A reference's plain form (scene files, `toJSON`, UI props): the node's scene id, or `"#slot:generation"`. */
+export type RefJSON = { readonly $node: string };
 
 /** What a field accepts when written, or in `addData`'s init: plain JSON. */
 export type FieldInit<T> = T extends ScalarType
@@ -167,9 +203,12 @@ export type FieldInit<T> = T extends ScalarType
     ? string
     : T extends ListType<infer E>
       ? readonly FieldInit<E>[]
-      : T extends Schema
-        ? DataInit<T>
-        : never;
+      : T extends RefType
+        ? // The node, a component on it (its node is stored), or null.
+          object | RefJSON | null
+        : T extends Schema
+          ? DataInit<T>
+          : never;
 
 /** A data component's fields as plain JSON, every one optional (missing ones take their defaults). */
 export type DataInit<S extends Schema> = { readonly [K in keyof S]?: FieldInit<S[K]> };
@@ -186,9 +225,11 @@ export type PlainFieldValue<T> = T extends ScalarType<"bool">
       ? string
       : T extends ListType<infer E>
         ? readonly PlainFieldValue<E>[]
-        : T extends Schema
-          ? DataValues<T>
-          : never;
+        : T extends RefType
+          ? RefJSON | null
+          : T extends Schema
+            ? DataValues<T>
+            : never;
 
 /** A data component's fields as plain data (ADR 0681): `$hudPlayer.hp` in a UI view bound to `HudPlayer`. */
 export type DataValues<S extends Schema> = { readonly [K in keyof S]: PlainFieldValue<S[K]> };
@@ -236,7 +277,9 @@ type ColumnsOfField<T, P extends string> = T extends ScalarType
     ? { readonly [Q in P]: StringColumn }
     : T extends ListType<infer E>
       ? { readonly [Q in `${P}.$length`]: Uint16Array } & ColumnsOfField<E, P>
-      : T extends Schema
+      : T extends RefType
+        ? { readonly [Q in `${P}.$slot` | `${P}.$generation`]: Uint32Array }
+        : T extends Schema
         ? ColumnsOfSchema<T, P>
         : never;
 type ColumnsOfSchema<S extends Schema, P extends string> = UnionToIntersection<{ [K in keyof S & string]: ColumnsOfField<S[K], Join<P, K>> }[keyof S & string]>;
@@ -252,6 +295,6 @@ export interface ColumnChanges {
 /**
  * A data component's leaves as their typed arrays, indexed by node slot (`query.column`, ADR 0064, 0680): numbers
  * and booleans by path (`"hull.hp"`), list lengths at `"<list>.$length"` and list elements `capacity` per row,
- * strings as `{ bytes, stride }`.
+ * strings as `{ bytes, stride }`, references as `"<field>.$slot"` and `"<field>.$generation"` (ADR 0683).
  */
 export type Columns<S extends Schema> = (string extends keyof S ? { readonly [path: string]: NumericArray | StringColumn } : ColumnsOfSchema<S, "">) & ColumnChanges;

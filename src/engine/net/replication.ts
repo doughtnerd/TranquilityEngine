@@ -77,6 +77,9 @@ export function replicate(def: DataComponentDef, options: DataReplication = {}):
   for (const f of Object.keys(options.encoding ?? {})) {
     if (!def.layout.node(f)) throw new Error(`replicate(${def.id}): encoding names "${f}", which isn't a field of it (fields: ${def.fields.join(", ")}).`);
   }
+  // A reference travels as a ghost id (ADR 0683): there's no local value to simulate and compare it against.
+  const predictedRefs = options.predicted?.length ? def.layout.slots(options.predicted).paths.filter((p, i, all) => /\.\$slot$/.test(p) && all.indexOf(p) === i) : [];
+  if (predictedRefs.length) throw new Error(`replicate(${def.id}): references can't be predicted (${predictedRefs.map((p) => p.replace(/\.\$slot$/, "")).join(", ")}); take them out of \`predicted\`.`);
   replicatedData.set(def, options);
   warnSize(def, options);
 }

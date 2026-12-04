@@ -17,7 +17,7 @@ import { _setPrefabLoader, type World } from "../core/World";
 import { Assets } from "./Assets";
 import { GameObject, UI_FROM_VIEWS, _componentAllowedIn, _viewOnlyComponentId, type InstantiateOptions } from "../core/GameObject";
 import { assetRefs } from "./resolvedScene";
-import { nodeRefId } from "./nodeReferences";
+import { fieldNodeRefs, nodeRefId } from "./nodeReferences";
 import { foldNodes, type FoldAdapter, type FoldPath, type FoldScope, type NodeStep } from "./overrideFold";
 import { normalizeAssetPath } from "./assetPath";
 import { sceneNodeName } from "./scenePath";
@@ -290,7 +290,7 @@ class Instantiation implements FoldAdapter<GameObject, Made> {
     const def = getDataComponentDef(entry.type);
     if (def) {
       if (!_componentAllowedIn(this.world, undefined, worlds, entry.type)) return undefined;
-      node.addData(def, data as DataInit<Schema>); // plain JSON, encoded straight into the columns (ADR 0680)
+      node.addData(def, this.dataNow(node, def, data, scope) as DataInit<Schema>); // plain JSON, encoded straight into the columns (ADR 0680)
       return def;
     }
     // UI is made only by UI views (ADR 0421, 0423): saved UI components, the removed screen `Text` and `LocalizedText`
@@ -352,7 +352,30 @@ class Instantiation implements FoldAdapter<GameObject, Made> {
       return;
     }
     if (c instanceof Component) return this.fields(c, { [field]: value }, scope, source);
-    if (node.hasData(c)) node.world._dataStore(c).writeField(node.entity, field, value);
+    if (node.hasData(c)) node.world._dataStore(c).write(node.entity, this.dataNow(node, c, { [field]: value }, scope));
+  }
+
+  /**
+   * A data component's fields as they can be written now: a `ref(…)` field's `{"$node": id}` (or a list of them) is
+   * left empty, and written once every node exists, resolved in the file's scope like a behaviour's node fields (ADR 0683).
+   */
+  private dataNow(node: GameObject, def: DataComponentDef<Schema>, data: Record<string, unknown>, scope: FoldScope<GameObject>): Record<string, unknown> {
+    let now: Record<string, unknown> | null = null;
+    for (const [key, value] of Object.entries(data)) {
+      if (fieldNodeRefs(value).length === 0) continue;
+      now ??= { ...data };
+      now[key] = Array.isArray(value) ? value.map((item) => (nodeRefId(item) === null ? item : null)) : null;
+      this.fixups.push({
+        apply: (resolve) => {
+          const one = (item: unknown) => {
+            const id = nodeRefId(item);
+            return id === null ? item : resolve(scope, id);
+          };
+          if (node.isValid && node.hasData(def)) node.world._dataStore(def).write(node.entity, { [key]: Array.isArray(value) ? value.map(one) : one(value) });
+        },
+      });
+    }
+    return now ?? data;
   }
 
   fields(c: Component, data: Record<string, unknown>, scope: FoldScope<GameObject>, path: string): void {

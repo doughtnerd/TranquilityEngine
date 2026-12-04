@@ -1,7 +1,7 @@
 // Structural edits to a live World (ADR 0124): nodes created, renamed, deleted and reparented;
 // components added and removed; node references set, all through the public API, applied at once.
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { Engine, GameBehavior, GameObject, Input, behavior, defineComponent, f32, field } from "../engine";
+import { Engine, GameBehavior, GameObject, Input, behavior, defineComponent, f32, field, list, ref } from "../engine";
 import type { World } from "../engine/core/World";
 import { engineWorld, instantiateDocument, listComponents, listNodes } from "../engine/editor";
 import { addLiveComponent, createLiveNode, createLiveSibling, deleteLive, liveNodeChoices, moveLive, removeLiveComponent, renameLive, setLiveNodeRef, whyNotDeleteLive, whyNotMoveLive, whyNotRemoveLive } from "./liveEdits";
@@ -20,6 +20,7 @@ class Follow extends GameBehavior {
 }
 
 const Health = defineComponent("test.liveEdits.Health", { hp: f32 });
+const Aim = defineComponent("test.liveEdits.Aim", { target: ref(Follow), past: list(ref(GameObject), 2) });
 
 let engine: Engine;
 let world: World;
@@ -126,5 +127,17 @@ describe("live components", () => {
     expect(follow.target).toBeNull();
     deleteLive(b);
     expect(setLiveNodeRef(a, info(), "target", b)).toBe("that node has been destroyed");
+  });
+
+  it("lists a data component's references as nodes and points them at a node (ADR 0683)", () => {
+    const a = createLiveNode(world, null, undefined, "A");
+    const b = createLiveNode(world, null, undefined, "B");
+    const follow = b.addBehavior(Follow);
+    const aim = a.addData(Aim, { past: [b] });
+    const info = () => listComponents(a).find((c) => c.type === "test.liveEdits.Aim")!;
+    expect(info().fields.map((f) => f.value)).toEqual([null, [b]]);
+    expect(setLiveNodeRef(a, info(), "target", b)).toBeNull();
+    expect(aim.target).toBe(follow); // the node's Follow, as ref(Follow) reads
+    expect(info().fields[0]!.value).toBe(b); // listed as the node the Inspector picked
   });
 });

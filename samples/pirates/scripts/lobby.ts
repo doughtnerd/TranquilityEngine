@@ -13,9 +13,10 @@
 //   activates it and it takes the screen, and from its first playing frame it tells the server
 //   `ClientReady`. The match World keeps the match waiting until every player's client is ready, or
 //   for `READY_WAIT_SECONDS` at most; bots are always ready.
-import { Connection, ConnectionState, GameObject, Lobby, Match, SceneManager, defineRpc, defineSystem, str, u8, type MatchInfo, FixedStepSimulationSystemGroup } from "myco";
+import { Connection, ConnectionState, Lobby, Match, SceneManager, defineRpc, defineSystem, str, u8, type MatchInfo, FixedStepSimulationSystemGroup } from "myco";
 import { DEFAULT_SHIPS, MATCH_SECONDS, Phase, game, myShip, ships } from "./data";
 import { Hud, setCaptainNames } from "./behaviors/Hud";
+import { HudPlayer } from "./hudData";
 import { onMatchOver, setMatchLength, setMatchStartGate, type MatchResult } from "./rules";
 import { setPlayerTeam, setShipCount } from "./systems";
 
@@ -208,12 +209,9 @@ interface ClientMatch {
   readySent: boolean;
 }
 const clientMatches = new WeakMap<object, ClientMatch>();
-/** Captains' names by the HUD they're shown on (one HUD per client World). */
-const namesByHud = new WeakMap<Hud, ReadonlyMap<number, string>>();
-setCaptainNames(() => {
-  const hud = GameObject.findObjectOfType(Hud);
-  return (hud && namesByHud.get(hud)) ?? new Map();
-});
+/** Captains' names by the match client World whose HUDs show them. */
+const namesByWorld = new WeakMap<object, ReadonlyMap<number, string>>();
+setCaptainNames((world) => namesByWorld.get(world) ?? new Map());
 
 /** A match client World loads the arena the server names, and fills in the HUD's names and results note. */
 defineSystem({
@@ -242,26 +240,25 @@ defineSystem({
     }
     for (const m of CaptainNamed.read()) st.names.set(m.team, m.name);
 
-    const hud = GameObject.findObjectOfType(Hud);
-    if (!hud) return;
-    // The HUD's Leave button: back to the room. The match server sees the connection close and
+    const mine = myShip()?.data.team ?? -1;
+    namesByWorld.set(state.world, new Map([...st.names].filter(([team]) => team !== mine))); // your own ship is "You"
+    // Each HUD's Leave button: back to the room. The match server sees the connection close and
     // removes the ship (a flag it held drops where it was), and a bot takes the slot
     // (systems.ts `pirates.SpawnShips`); a match every player has left ends.
     const ours = Lobby.matchWorld?.name === state.world.name;
-    if (ours && !hud.leaveMatch) {
-      hud.leaveMatch = () => {
-        leftEarly = true;
-        Lobby.leaveMatch();
-      };
-    }
-    else if (!ours && hud.leaveMatch) hud.leaveMatch = null;
-    const mine = myShip()?.data.team ?? -1;
-    const names = new Map([...st.names].filter(([team]) => team !== mine)); // your own ship is "You"
-    namesByHud.set(hud, names);
     const g = game();
-    if (g?.phase === Phase.over) {
-      const left = Math.max(0, Math.ceil(LOBBY_RESULTS_SECONDS - g.results));
-      hud.resultsNote = left > 0 ? `Back to the harbour in ${left}` : "Back to the harbour";
-    } else hud.resultsNote = null;
+    const left = g?.phase === Phase.over ? Math.max(0, Math.ceil(LOBBY_RESULTS_SECONDS - g.results)) : -1;
+    for (const { node } of state.query(HudPlayer)) {
+      const hud = node.getBehavior(Hud);
+      if (!hud) continue;
+      if (ours && !hud.leaveMatch) {
+        hud.leaveMatch = () => {
+          leftEarly = true;
+          Lobby.leaveMatch();
+        };
+      }
+      else if (!ours && hud.leaveMatch) hud.leaveMatch = null;
+      hud.resultsNote = left < 0 ? null : left > 0 ? `Back to the harbour in ${left}` : "Back to the harbour";
+    }
   },
 });

@@ -4,7 +4,7 @@
 // by query (`bind`): every ship's `ScoreCard` (the leaderboard), and every `ChartSpot` with the `Awareness` of ships (the
 // minimap). Systems in hudSystems.ts write them; the view derives what it shows (hudFormat.ts). Nothing here is
 // presentation but the strings the HUD shows as they are (names, the controls' labels) and the team colours.
-import { bool, defineComponent, f32, i32, str16, str32, str64, type DataValues } from "myco";
+import { bool, defineComponent, f32, i32, str16, str32, str64, type DataValues, type RefJSON } from "myco";
 
 /** This client's ship: changes while it reloads, sails under a power-up or takes hits. */
 export const HudPlayer = defineComponent("pirates.HudPlayer", {
@@ -90,9 +90,6 @@ export const HudControls = defineComponent("pirates.HudControls", {
   leave: str16,
 });
 
-/** On the leave dialog's node: whether this match has a harbour to go back to (a lobby's match does). */
-export const LeaveChoice = defineComponent("pirates.LeaveChoice", { canLeave: bool });
-
 /** On a ship: the leaderboard's row, as this client sees it (its own ship is "You"). */
 export const ScoreCard = defineComponent("pirates.ScoreCard", {
   team: i32,
@@ -126,7 +123,8 @@ export type HudTimersValues = DataValues<typeof HudTimers.schema>;
 export type HudScoresValues = DataValues<typeof HudScores.schema>;
 export type HudScreenValues = DataValues<typeof HudScreen.schema>;
 export type HudControlsValues = DataValues<typeof HudControls.schema>;
-export type LeaveChoiceValues = DataValues<typeof LeaveChoice.schema>;
+/** The leave dialog's `LeaveChoice` (behaviors/Hud.ts, beside the `Hud` it points at) as its view gets it. */
+export type LeaveChoiceValues = { readonly canLeave: boolean; readonly hud: RefJSON | null };
 export type MarkerValues = HudScreenValues["flagMarker"];
 export type ScoreCardValues = DataValues<typeof ScoreCard.schema>;
 

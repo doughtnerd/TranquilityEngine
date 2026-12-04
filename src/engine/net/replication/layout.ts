@@ -11,7 +11,9 @@
  *    slots, leaf by leaf through the component's layout (ADR 0680): numbers and booleans at any
  *    depth (with their `encoding`), a list's length and its element slots, a string's bytes (its
  *    length prefix first). Unused list slots and string bytes are zero, so a delta sends one bit
- *    for each.
+ *    for each. A `ref(…)` field (ADR 0683) sends the ghost id of the node it points at in its slot
+ *    leaf (0: none, or a node that isn't a ghost) and 0 in its generation leaf; a client points it
+ *    at its own node of that ghost, null until that ghost is there (or if it's never sent to it).
  * 4. Each of the node's own behaviors with fields declared `@field(Number | Boolean,
  *    { replicate: true })` (or `predicted`), in component order: numbers as f32 (with their
  *    `quantize`), booleans as u8. String fields replicate outside the layout, whole when they
@@ -78,7 +80,14 @@ interface BehaviorField {
 
 type Part =
   | { readonly kind: "transform"; readonly at: number }
-  | { readonly kind: "data"; readonly def: DataComponentDef; readonly slots: Slots; readonly at: number }
+  | {
+      readonly kind: "data";
+      readonly def: DataComponentDef;
+      readonly slots: Slots;
+      readonly at: number;
+      /** Its references (ADR 0683): each one's slot index, and its generation's (both indices into `slots`). */
+      readonly refs: readonly (readonly [slot: number, generation: number])[];
+    }
   | { readonly kind: "behavior"; readonly type: ComponentClass; readonly index: number; readonly fields: readonly BehaviorField[]; readonly at: number }
   /** A component this end doesn't know, or knows differently: decoded (the shapes say how) and ignored. */
   | { readonly kind: "ignored"; readonly at: number };
@@ -127,6 +136,23 @@ function specKey(spec: LayoutSpec): string {
 /** The slots of a data component's replicated fields (ADR 0680: every leaf under them, in leaf order). */
 function dataSlots(def: DataComponentDef): Slots {
   return def.layout.slots(replicationOf(def)?.fields);
+}
+
+/** The references among `slots`: each slot leaf's slot index, with its generation leaf's (built right after it, ADR 0683). */
+function refSlots(def: DataComponentDef, slots: Slots): [number, number][] {
+  const leaves = def.layout.leaves;
+  const out: [number, number][] = [];
+  for (let i = 0; i < slots.length; i++) {
+    const li = slots.leaves[i]!;
+    if (leaves[li]!.ref !== "slot") continue;
+    for (let j = 0; j < slots.length; j++) {
+      if (slots.leaves[j] === li + 1 && slots.offsets[j] === slots.offsets[i]) {
+        out.push([i, j]);
+        break;
+      }
+    }
+  }
+  return out;
 }
 
 /** The shapes of a data component's replicated fields, as this end defines them. */
@@ -197,7 +223,8 @@ export function layoutOf(spec: LayoutSpec): Layout {
     const def = getDataComponentDef(d.id);
     const at = interpolation.length;
     if (def && replicationOf(def) && sameShapes(dataShapes(def), d.fields)) {
-      parts.push({ kind: "data", def, slots: dataSlots(def), at });
+      const slots = dataSlots(def);
+      parts.push({ kind: "data", def, slots, at, refs: refSlots(def, slots) });
     } else {
       warnOnce(`data:${d.id}`, `Replicated data component "${d.id}" ${def ? "is replicated differently here than on the server" : "isn't defined here"}; its values are ignored.`);
       parts.push({ kind: "ignored", at });
@@ -268,7 +295,7 @@ export function specOf(world: World, node: GameObject, rep: Replicated): LayoutS
  * never receive one, quantized or full-precision. (The codec also sends a quantized one as 0 rather
  * than throwing, ADR 0582, the rule this follows.)
  */
-export function readState(layout: Layout, node: GameObject, rep: Replicated): GhostState {
+export function readState(layout: Layout, node: GameObject, rep: Replicated, ghostIdOf: (node: GameObject) => number): GhostState {
   const world = node.world;
   const e = node.entity;
   const out = new Array<number>(layout.size);
@@ -287,9 +314,16 @@ export function readState(layout: Layout, node: GameObject, rep: Replicated): Gh
       const { slots } = part;
       const leaves = part.def.layout.leaves;
       const present = store.present[e] === 1;
+      const start = at;
       for (let i = 0; i < slots.length; i++) {
         const li = slots.leaves[i]!;
         out[at++] = present ? finite(store.cols[li]![e * leaves[li]!.stride + slots.offsets[i]!]!) : 0;
+      }
+      // References travel as ghost ids (ADR 0683): a slot and generation mean nothing in another World.
+      for (const [i, j] of part.refs) {
+        const slot = out[start + i]!;
+        out[start + i] = slot !== 0 && world.isAlive(slot, out[start + j]!) ? ghostIdOf(world.handle(slot)) : 0;
+        out[start + j] = 0;
       }
     } else {
       const c = componentAt(node, part.type as abstract new () => Component, part.index) as unknown as Record<string, unknown> | undefined;
@@ -322,10 +356,12 @@ export interface Binding {
    * behavior here (per-World components).
    */
   readonly targets: readonly (DataStore | Record<string, unknown> | null)[];
+  /** This World's node of ghost `id`, if it has found or made it: where a received reference points (ADR 0683). */
+  readonly nodeOfGhost: (id: number) => GameObject | null;
 }
 
 /** Client: bind a layout to a ghost's node. Replicated data components the node lacks are added. */
-export function bind(layout: Layout, node: GameObject, rep: Replicated): Binding {
+export function bind(layout: Layout, node: GameObject, rep: Replicated, nodeOfGhost: (id: number) => GameObject | null): Binding {
   const targets = layout.parts.map((part) => {
     if (part.kind === "transform") {
       if (!node.transform) node.world._addTransform(node.entity);
@@ -338,7 +374,7 @@ export function bind(layout: Layout, node: GameObject, rep: Replicated): Binding
     }
     return (componentAt(node, part.type as abstract new () => Component, part.index) as unknown as Record<string, unknown> | undefined) ?? null;
   });
-  return { layout, node, rep, targets };
+  return { layout, node, rep, targets, nodeOfGhost };
 }
 
 /**
@@ -375,7 +411,16 @@ export function applyState(layout: Layout, binding: Binding, values: ArrayLike<n
     if (!target || part.kind === "ignored") return;
     if (part.kind === "data") {
       const store = target as DataStore;
-      if (store.present[e]) store.writeSlots(e, part.slots, values, at, skip);
+      if (!store.present[e]) return;
+      if (part.refs.length === 0) return void store.writeSlots(e, part.slots, values, at, skip);
+      // Received ghost ids become this World's slot and generation (0, 0 until the ghost is here).
+      const local = Array.prototype.slice.call(values, at, at + part.slots.length) as number[];
+      for (const [i, j] of part.refs) {
+        const target = local[i] === 0 ? null : binding.nodeOfGhost(local[i]!);
+        local[i] = target?.isValid ? target.entity : 0;
+        local[j] = target?.isValid ? target.generation : 0;
+      }
+      store.writeSlots(e, part.slots, local, 0, skip && skip.subarray(at, at + part.slots.length));
     } else {
       const behavior = target as Record<string, unknown>;
       for (const f of part.fields) {

@@ -183,6 +183,22 @@ export class SteeringSystem implements ISystem {
 - `defineSystem`'s `onUpdate(query, state)` gets its `query` the same way. For hot loops, read typed-array columns at the matched indices: `const hp = query.column(Ship).hp; for (const i of query.indices) hp[i] -= 1;` (column writes don't move change versions; call `markChanged`).
 - Instance fields are for what the system needs to run (queries, buffers). Game state still goes in components.
 
+### References between nodes
+
+A data component can point at a node, or at a node's component, with `ref(...)` ([ADR 0683](../../decisions/0683-data-components-hold-references-to-nodes-and-their-components-as-generational-ids.md)), instead of searching for it with `GameObject.find…` every frame:
+
+```ts
+const LeaveChoice = defineComponent("game.LeaveChoice", { canLeave: bool, hud: ref(Hud) });
+
+for (const { leaveChoice } of query) leaveChoice.canLeave = !!leaveChoice.hud?.leaveMatch; // Hud | null
+```
+
+- `ref(GameObject)` reads the node; `ref(Hud)` reads the node's `Hud` (attached, or on one of its component nodes). Either reads `null` when nothing is set, once the node is destroyed (even if its slot is reused), or when the node has no `Hud`.
+- Assign a node, a component on one, or `null`. A reference stays in its own World: a node from another World throws. `list(ref(GameObject), 8)` holds several.
+- In scene and prefab files a reference is `{ "$node": "<id>" }`, resolved among the file's own nodes, so each copy of a prefab points at its own node; `ref("id")` builds that in code. The Inspector picks it like a behaviour's node field.
+- A reference is the node's slot and generation, two `u32` columns (`"hud.$slot"`, `"hud.$generation"`), so it copies, snapshots and compares like a number.
+- When the relation is "belongs to this player", a query can join on a shared component instead, such as `ControlledBy` on the HUD and on the player's ship.
+
 ### Components per World
 
 GameBehaviors run in every World where their component exists. By default a component exists in every World that loads its scene. To keep one out of some Worlds, give it a filter:
