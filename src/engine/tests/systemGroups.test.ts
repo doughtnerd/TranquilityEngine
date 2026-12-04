@@ -8,6 +8,8 @@ import {
   SimulationSystemGroup,
   SystemGroup,
   Transform,
+  button,
+  defineActions,
   defineComponent,
   defineSystem,
   f32,
@@ -17,7 +19,7 @@ import {
   updateBefore,
   updateInGroup,
   type ISystem,
-  type Query,
+  type QueryOf,
   type RunChildren,
   type SystemState,
 } from "../index";
@@ -48,8 +50,8 @@ describe("class systems (ADR 0679)", () => {
     defined.push("test.groups.Pull");
     @system("test.groups.Pull", { worlds: WORLDS })
     class Pull implements ISystem {
-      private movers!: Query;
-      private zones!: Query;
+      private movers!: QueryOf<typeof Transform, typeof Speed>;
+      private zones!: QueryOf<typeof Zone>;
       private seen: SystemState | null = null;
       onCreate(state: SystemState): void {
         instances.push(this);
@@ -61,9 +63,9 @@ describe("class systems (ADR 0679)", () => {
       onUpdate(state: SystemState): void {
         expect(state).toBe(this.seen);
         let pull = 0;
-        for (const z of this.zones) pull += (z.zone as { pull: number }).pull;
-        for (const m of this.movers) (m.speed as { v: number }).v += pull;
-        log.push(`${state.world.name} ${this.movers.rows().count}`);
+        for (const z of this.zones) pull += z.zone.pull;
+        for (const m of this.movers) m.speed.v += pull;
+        log.push(`${state.world.name} ${this.movers.count}`);
       }
     }
     void Pull;
@@ -104,6 +106,91 @@ describe("class systems (ADR 0679)", () => {
     expect(order.indexOf("test.groups.First")).toBeLessThan(order.indexOf("test.groups.Second"));
     engine.step(1 / 60);
     expect(log).toEqual(["first", "second"]);
+    engine.dispose();
+  });
+});
+
+describe("typed queries (ADR 0682)", () => {
+  it("type rows from the query's terms, and pass the query itself to a defineSystem's onUpdate", async () => {
+    defined.push("test.groups.Typed");
+    const Odd = defineComponent("test.groups.Odd", { n: f32 }, { key: "weird" });
+    let seenCount = -1;
+    defineSystem({
+      name: "test.groups.Typed",
+      worlds: WORLDS,
+      query: [Transform, Speed, Odd],
+      onUpdate(query) {
+        seenCount = query.count;
+        for (const row of query) {
+          row.speed.v += row.weird.n + row.transform.position.x;
+          // @ts-expect-error Zone isn't in the query
+          void row.zone;
+        }
+        const cols = query.column(Speed);
+        for (const i of query.indices) cols.v[i] += 100;
+        // @ts-expect-error Zone isn't in the query
+        void (() => query.column(Zone));
+      },
+    });
+    defined.push("test.groups.WithActions");
+    const Pad = defineActions("test.groups.Pad", { jump: button() });
+    defineSystem({
+      name: "test.groups.WithActions",
+      worlds: WORLDS,
+      query: [Speed, Pad],
+      onUpdate(query) {
+        // An action set's key isn't a literal type: its view is unknown, the others stay typed.
+        for (const row of query) row.speed.v += row.pad === undefined ? 1 : 0;
+      },
+    });
+    defined.push("test.groups.NoTransform");
+    defineSystem({
+      name: "test.groups.NoTransform",
+      worlds: WORLDS,
+      query: [Zone],
+      onUpdate(query) {
+        // @ts-expect-error no Transform term, so no transform on the row
+        for (const row of query) void row.transform;
+      },
+    });
+    const { engine, world: w } = await world();
+    const n = World._runIn(w, () => GameObject.create("N"));
+    n.transform!.position.x = 1;
+    n.addData(Speed, { v: 0 });
+    n.addData(Odd, { n: 2 });
+    engine.step(1 / 60);
+    expect(seenCount).toBe(1);
+    expect(n.getData(Speed)!.v).toBe(103);
+    engine.dispose();
+  });
+
+  it("match once per run: two loops in one onUpdate share a match, the next run matches again", async () => {
+    defined.push("test.groups.Twice2");
+    const counts: number[] = [];
+    let added: GameObject | null = null;
+    @system("test.groups.Twice2", { worlds: WORLDS })
+    class TwiceOver implements ISystem {
+      private movers!: QueryOf<typeof Speed>;
+      onCreate(state: SystemState): void {
+        this.movers = state.query(Speed);
+      }
+      onUpdate(state: SystemState): void {
+        counts.push(this.movers.count);
+        if (!added) {
+          added = World._runIn(state.world, () => GameObject.create("late"));
+          added.addData(Speed, { v: 0 });
+        }
+        let n = 0;
+        for (const _ of this.movers) n++;
+        counts.push(n);
+      }
+    }
+    void TwiceOver;
+    const { engine, world: w } = await world();
+    World._runIn(w, () => GameObject.create("first")).addData(Speed, { v: 0 });
+    engine.step(1 / 60);
+    engine.step(1 / 60);
+    expect(counts.slice(0, 4)).toEqual([1, 1, 2, 2]);
     engine.dispose();
   });
 });

@@ -5,7 +5,7 @@
  * which knows no special groups: a group's `onUpdate` decides when and how its children run. Errors are contained
  * (ADR 0582).
  */
-import type { DataComponentDef } from "./data";
+import type { DataComponentDef, DataView, Schema } from "./data";
 import { onceWarner } from "./onceWarnings";
 import { WorldQuery, type QuerySource } from "./query";
 import { _running } from "./runningScript";
@@ -55,15 +55,15 @@ class State implements SystemState {
     return this.scheduler.dt;
   }
 
-  query(...terms: QueryTerm[]): Query {
-    for (const q of this.queries) if (q.matches(terms)) return q;
+  query<const T extends readonly QueryTerm[]>(...terms: T): Query<T> {
+    for (const q of this.queries) if (q.matches(terms)) return q as unknown as Query<T>;
     const q = new WorldQuery(this.world as unknown as QuerySource, this.scheduler, terms);
     this.queries.push(q);
-    return q;
+    return q as unknown as Query<T>;
   }
 
-  single<V = Record<string, number>>(def: DataComponentDef): V | null {
-    return this.world._singleData(def) as V | null;
+  single<S extends Schema>(def: DataComponentDef<S>): DataView<S> | null {
+    return this.world._singleData(def as unknown as DataComponentDef) as DataView<S> | null;
   }
 }
 
@@ -104,6 +104,8 @@ export class Scheduler {
   dt = 0;
   /** @internal The row filter of the run now (ADR 0679: the run context, not the query, carries filters). */
   filter: RowFilter | null = null;
+  /** @internal Moves on before each system or group runs: a query matches its nodes once per run (ADR 0682). */
+  serial = 0;
 
   constructor(private readonly world: World) {}
 
@@ -192,6 +194,7 @@ export class Scheduler {
     const entry = slot.entry;
     const outer = _running.system;
     if (!entry.builtin) _running.system = entry.id; // ADR 0435: services say which defined system asked
+    this.serial++;
     try {
       if (node.run) (instance as SystemGroup).onUpdate(slot.state, node.run);
       else (instance as ISystem).onUpdate(slot.state);

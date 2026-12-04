@@ -1,6 +1,6 @@
 # 0679. Systems are classes in update groups, with any number of queries; `defineSystem` stays as the shorthand
 
-- **Status:** Accepted
+- **Status:** Accepted; partly superseded by [0682](0682-queries-type-their-rows-from-their-terms-and-systems-get-the-query.md) (`Query.rows()` and `onUpdate(rows)`: queries are typed and a `defineSystem` gets its query)
 - **Date:** 2026-12-03
 - **Deciders:** Chris Carlson
 - **Supersedes:** —

@@ -1,12 +1,11 @@
 /**
- * @internal A system's reusable query (ADR 0679): made once by `state.query(...)`, matched again each time it is
- * iterated or its `rows()` read, with the row filter of the run it is read in. Allocation-free in steady state: the
- * row buffer, the `Rows` view, the row object and the iterator are all reused.
+ * @internal A system's reusable query (ADR 0679, 0682): made once by `state.query(...)` (or a `defineSystem`'s
+ * `query`), matched again the first time it's read in each run of the system, with the row filter of that run.
+ * Allocation-free in steady state: the row buffer, the row object and the iterator are all reused.
  */
 import type { GameObject } from "./GameObject";
 import { Transform } from "./Transform";
-import type { Columns, DataComponentDef, DataStore, Schema } from "./data";
-import type { Rows } from "./rows";
+import type { Columns, DataComponentDef, DataStore } from "./data";
 import type { Query, QueryTerm, Row, RowFilter } from "./systemTypes";
 
 /** What a query needs from its World. */
@@ -19,49 +18,31 @@ export interface QuerySource {
   isRowAlive(e: number): boolean;
 }
 
-/** The scheduler's current run: the row filter queries apply. */
+/** The scheduler's current run: the row filter queries apply, and a serial that moves on before each system runs. */
 export interface QueryRun {
   readonly filter: RowFilter | null;
+  readonly serial: number;
 }
 
-export class WorldQuery implements Query {
+/** A row object: its node and transform looked up only when read (most systems read one or neither). */
+interface RowHolder {
+  readonly source: QuerySource;
+  current: number;
+}
+
+export class WorldQuery implements Query, Iterator<Row> {
   readonly terms: readonly QueryTerm[];
-  private readonly view: QueryView;
-
-  constructor(source: QuerySource, run: QueryRun, terms: readonly QueryTerm[]) {
-    this.terms = [...terms];
-    this.view = new QueryView(source, run, this.terms);
-  }
-
-  /** Whether this query is over exactly `terms`, in order. */
-  matches(terms: readonly QueryTerm[]): boolean {
-    if (terms.length !== this.terms.length) return false;
-    for (let i = 0; i < terms.length; i++) if (terms[i] !== this.terms[i]) return false;
-    return true;
-  }
-
-  rows(): Rows {
-    this.view.reset();
-    return this.view;
-  }
-
-  [Symbol.iterator](): Iterator<Row> {
-    return this.rows()[Symbol.iterator]();
-  }
-}
-
-class QueryView implements Rows, Iterator<Row> {
   buffer = new Int32Array(16);
   private readonly defs: readonly DataComponentDef[];
   private readonly needsTransform: boolean;
   private readonly stores: DataStore[] = [];
-  private collected = false;
-  private filter: RowFilter | null = null;
+  /** The run serial the rows were matched at (-1: never). */
+  private matchedAt = -1;
   private matched = 0;
   private sliced: Int32Array = new Int32Array(0);
   /** Iteration: the position in the matched rows, and the node of the current row. */
   private k = 0;
-  private current = 0;
+  private readonly holder: RowHolder;
   private readonly row: Row;
   private readonly result: IteratorResult<Row>;
   private readonly done: IteratorResult<Row> = { value: undefined, done: true };
@@ -71,34 +52,36 @@ class QueryView implements Rows, Iterator<Row> {
     private readonly run: QueryRun,
     terms: readonly QueryTerm[],
   ) {
-    this.defs = terms.filter((t): t is DataComponentDef => t !== Transform);
-    this.needsTransform = terms.includes(Transform);
-    const view = this;
-    // `node` and `transform` are looked up only when read; most systems read one or neither.
+    this.terms = [...terms];
+    this.defs = this.terms.filter((t): t is DataComponentDef => t !== Transform);
+    this.needsTransform = this.terms.includes(Transform);
+    const holder: RowHolder = (this.holder = { source, current: 0 });
     this.row = {
       get node() {
-        return source.handle(view.current);
+        return holder.source.handle(holder.current);
       },
       get transform() {
-        return source.transformOf(view.current)!;
+        return holder.source.transformOf(holder.current)!;
       },
     } as Row;
     this.result = { value: this.row, done: false };
   }
 
-  /** A new read: rows are matched again when first used, with the run's filter as it is now. */
-  reset(): void {
-    this.collected = false;
-    this.filter = this.run.filter;
+  /** Whether this query is over exactly `terms`, in order. */
+  matches(terms: readonly QueryTerm[]): boolean {
+    if (terms.length !== this.terms.length) return false;
+    for (let i = 0; i < terms.length; i++) if (terms[i] !== this.terms[i]) return false;
+    return true;
   }
 
+  /** Match the nodes, once per run of the system (a system that returns early costs nothing). */
   private collect(): void {
-    if (this.collected) return;
-    this.collected = true;
+    if (this.matchedAt === this.run.serial) return;
+    this.matchedAt = this.run.serial;
     const stores = this.stores;
     stores.length = this.defs.length;
     for (let i = 0; i < this.defs.length; i++) stores[i] = this.source._dataStore(this.defs[i]);
-    this.matched = this.source._matchRows(stores, this.needsTransform, this.filter, this);
+    this.matched = this.source._matchRows(stores, this.needsTransform, this.run.filter, this);
     if (this.sliced.buffer !== this.buffer.buffer || this.sliced.length !== this.matched) this.sliced = this.buffer.subarray(0, this.matched);
   }
 
@@ -112,11 +95,11 @@ class QueryView implements Rows, Iterator<Row> {
     return this.matched;
   }
 
-  column<S extends Schema>(def: DataComponentDef<S>): Columns<S> {
-    const i = this.defs.indexOf(def as unknown as DataComponentDef);
-    if (i < 0) throw new Error(`rows.column(${def.id}): the query doesn't include it.`);
+  column<D extends DataComponentDef>(def: D): Columns<D["schema"]> {
+    const i = this.defs.indexOf(def);
+    if (i < 0) throw new Error(`query.column(${def.id}): the query doesn't include it.`);
     this.collect();
-    return this.stores[i].columns() as unknown as Columns<S>;
+    return this.stores[i].columns() as unknown as Columns<D["schema"]>;
   }
 
   node(index: number): GameObject {
@@ -125,7 +108,7 @@ class QueryView implements Rows, Iterator<Row> {
 
   transform(index: number): Transform {
     const t = this.source.transformOf(index);
-    if (!t) throw new Error(`rows.transform(${index}): that node has no Transform.`);
+    if (!t) throw new Error(`query.transform(${index}): that node has no Transform.`);
     return t;
   }
 
@@ -136,16 +119,34 @@ class QueryView implements Rows, Iterator<Row> {
   }
 
   next(): IteratorResult<Row> {
-    const { source, stores, defs, buffer, row } = this;
+    const { source, stores, defs, buffer, holder } = this;
+    const row = this.row as Record<string, unknown>;
     outer: while (this.k < this.matched) {
       const e = buffer[this.k++];
       // Data removed, or the node destroyed, earlier in this run.
       if (!source.isRowAlive(e)) continue;
       for (let i = 0; i < stores.length; i++) if (!stores[i].present[e]) continue outer;
-      this.current = e;
+      holder.current = e;
       for (let i = 0; i < stores.length; i++) row[defs[i].key] = stores[i].view(e);
       return this.result;
     }
     return this.done;
   }
 }
+
+/** The query a `defineSystem` without one gets: always empty. */
+export const EMPTY_QUERY: Query = {
+  terms: [],
+  indices: new Int32Array(0),
+  count: 0,
+  column(def) {
+    throw new Error(`query.column(${def.id}): the system has no query.`);
+  },
+  node() {
+    throw new Error("query.node: the system has no query.");
+  },
+  transform() {
+    throw new Error("query.transform: the system has no query.");
+  },
+  [Symbol.iterator]: () => [][Symbol.iterator](),
+};

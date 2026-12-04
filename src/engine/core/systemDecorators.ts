@@ -3,7 +3,7 @@
  * `@updateBefore`, `@updateAfter`), the `defineSystem` shorthand (one query, compiled to a system through a small
  * adapter), and the engine's own registration (`defineBuiltinSystem`, `defineEngineGroup`).
  */
-import { NO_ROWS, type Rows } from "./rows";
+import { EMPTY_QUERY } from "./query";
 import { FIXED_STEP_GROUP, INITIALIZATION_GROUP, PRESENTATION_GROUP, SIMULATION_GROUP, addBuiltin, addDefined, defaultWorlds, removeBuiltin, type CatalogEntry } from "./systemCatalog";
 import type { ISystem, Query, QueryTerm, SystemClass, SystemGroup, SystemGroupClass, SystemRef, SystemState } from "./systemTypes";
 import type { World } from "./World";
@@ -95,10 +95,10 @@ export function updateAfter(...refs: SystemRef[]) {
 }
 
 /**
- * A system written as one definition (ADR 0017, 0678, 0679): the shorthand for a simple system. `onUpdate` gets the
- * rows of `query` (if any) and the `SystemState`; `onCreate` and `onDestroy` are optional.
+ * A system written as one definition (ADR 0017, 0678, 0679, 0682): the shorthand for a simple system. `onUpdate` gets
+ * `query` (if any; rows typed from its terms) and the `SystemState`; `onCreate` and `onDestroy` are optional.
  */
-export interface SystemDef {
+export interface SystemDef<T extends readonly QueryTerm[] = readonly QueryTerm[]> {
   /** Unique id, e.g. `game.ScrollSystem`. Other systems can order against it. */
   readonly name: string;
   /** The group it updates in. Default `SimulationSystemGroup`. */
@@ -107,8 +107,8 @@ export interface SystemDef {
   readonly after?: readonly SystemRef[];
   /** Siblings (in the same group) it runs before. */
   readonly before?: readonly SystemRef[];
-  /** The rows `onUpdate` gets: nodes active in the hierarchy with every term. More queries: `state.query(...)`. */
-  readonly query?: readonly QueryTerm[];
+  /** The query `onUpdate` gets: nodes active in the hierarchy with every term. More queries: `state.query(...)`. */
+  readonly query?: T;
   /**
    * Tags of the Worlds this system is meant for (ADR 0032): it runs in Worlds with any of them (`"*"`: every World).
    * Default `["default", "local"]`. Adding it to a World by name works regardless.
@@ -116,25 +116,28 @@ export interface SystemDef {
   readonly worlds?: readonly WorldTag[];
   /** Once per World, before its first update there (ADR 0678). */
   onCreate?(state: SystemState): void;
-  /** Every time its group runs. `rows` iterates row by row, and gives typed-array columns for hot loops (`rows.column`, ADR 0064). */
-  onUpdate(rows: Rows, state: SystemState): void;
+  /**
+   * Every time its group runs. `query` iterates row by row (`for (const { ship } of query)`), and gives typed-array
+   * columns for hot loops (`query.column`, ADR 0064); without a `query`, it's empty.
+   */
+  onUpdate(query: Query<T>, state: SystemState): void;
   /** Once per World it was created in, when it stops running there (ADR 0678). */
   onDestroy?(state: SystemState): void;
 }
 
-/** The shorthand compiled to a system: its query made once per World, its rows passed to `onUpdate`. */
+/** The shorthand compiled to a system: its query made once per World and passed to `onUpdate`. */
 class ShorthandSystem implements ISystem {
-  private query: Query | null = null;
+  private query: Query = EMPTY_QUERY;
 
   constructor(private readonly def: SystemDef) {}
 
   onCreate(state: SystemState): void {
-    if (this.def.query) this.query = state.query(...this.def.query);
+    if (this.def.query) this.query = state.query(...(this.def.query as QueryTerm[])) as unknown as Query;
     this.def.onCreate?.(state);
   }
 
   onUpdate(state: SystemState): void {
-    this.def.onUpdate(this.query ? this.query.rows() : NO_ROWS, state);
+    this.def.onUpdate(this.query, state);
   }
 
   onDestroy(state: SystemState): void {
@@ -149,7 +152,7 @@ class ShorthandSystem implements ISystem {
  * If its `after`/`before` close an ordering loop, the loop is logged once and broken at the most recently added
  * constraint on it, so the game keeps running (ADR 0397).
  */
-export function defineSystem(def: SystemDef): SystemDef {
+export function defineSystem<const T extends readonly QueryTerm[] = readonly []>(def: SystemDef<T>): SystemDef<T> {
   if (typeof def.onUpdate !== "function") throw new Error(`System "${def.name}" has no onUpdate.`);
   const old = def as { phase?: unknown; predicted?: unknown };
   if (old.phase !== undefined || old.predicted !== undefined) {
@@ -163,7 +166,7 @@ export function defineSystem(def: SystemDef): SystemDef {
     after: def.after ?? [],
     before: def.before ?? [],
     worlds: def.worlds ?? defaultWorlds(false, "system"),
-    create: () => new ShorthandSystem(def),
+    create: () => new ShorthandSystem(def as unknown as SystemDef),
     source: def,
   });
   return def;

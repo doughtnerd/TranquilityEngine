@@ -11,7 +11,7 @@ import { Transform } from "./Transform";
 import { Component, GameBehavior, type FrameHook, type MessageHook, type MessageArgs, type NamedMessage, type PendingWait } from "./Component";
 import type { BufferDef, DataComponentDef, DataStore } from "./data";
 import { Mat4 } from "./math";
-import { QueryRows, type Rows } from "./rows";
+import { QueryRows } from "./rows";
 import { Scheduler, defineBuiltinSystem, FixedStepSimulationSystemGroup, PresentationSystemGroup, SimulationSystemGroup, type QueryTerm, type RowFilter, type RunChildren } from "./systems";
 import { FIXED_STEP_GROUP, INITIALIZATION_GROUP, PRESENTATION_GROUP, SIMULATION_GROUP } from "./systemCatalog";
 import { resolveSettings, type ProjectSettings, type ProjectSettingsInput } from "./settings";
@@ -966,7 +966,7 @@ export class World {
    * with every term, and accepted by `includes` (predicted systems), collected once into a buffer
    * reused by the same query next run.
    */
-  _query(terms: readonly QueryTerm[], includes?: (node: GameObject) => boolean): Rows {
+  _query(terms: readonly QueryTerm[], includes?: (node: GameObject) => boolean): QueryRows {
     const dataTerms = terms.filter((t): t is DataComponentDef => t !== Transform);
     const needsTransform = terms.includes(Transform);
     const stores = dataTerms.map((d) => this._dataStore(d));

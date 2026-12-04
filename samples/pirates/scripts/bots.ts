@@ -94,7 +94,7 @@ defineSystem({
       return { team: o.data.team, x: q.x, z: q.z, sunk: o.data.sunk > 0, mine: false, ghost: o.data.ghost > 0 };
     });
     for (const row of rows) {
-      const ship = row.ship as ShipView;
+      const ship = row.ship;
       if (!ship.bot || ship.sunk > 0) continue;
       const p = row.transform.position;
       const s = starboard(ship.heading);

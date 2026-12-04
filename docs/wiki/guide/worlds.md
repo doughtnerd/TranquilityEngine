@@ -86,7 +86,7 @@ defineSystem({
   name: "game.ApplyDamage",
   group: FixedStepSimulationSystemGroup,
   worlds: ["server", "local"], // the authoritative game, online or offline
-  onUpdate(rows, state) {
+  onUpdate(query, state) {
     // …
   },
 });
@@ -100,7 +100,7 @@ defineSystem({
 
 ### System lifecycle
 
-A system has three methods. `onUpdate(rows, state)` is required and runs each time its group runs. `onCreate(state)` and `onDestroy(state)` are optional, and run once **per World**: `onCreate` before the system's first update in that World, `onDestroy` when it stops running there (the World is unloaded, the system is removed from it, or a script reload replaces it, in which case the new version's `onCreate` follows).
+A system has three methods. `onUpdate(query, state)` is required and runs each time its group runs. `onCreate(state)` and `onDestroy(state)` are optional, and run once **per World**: `onCreate` before the system's first update in that World, `onDestroy` when it stops running there (the World is unloaded, the system is removed from it, or a script reload replaces it, in which case the new version's `onCreate` follows).
 
 Use them for the system's own setup and cleanup. Game state, such as a timer or a score, belongs in a data component in the World (often on one node, read with `state.single`), not in the system, so other systems, the editor and replication can see it:
 
@@ -110,11 +110,11 @@ const Spawner = defineComponent("game.Spawner", { interval: f32, timer: f32 });
 defineSystem({
   name: "game.Spawn",
   onCreate(state) {
-    const s = state.single<{ interval: number; timer: number }>(Spawner);
+    const s = state.single(Spawner); // typed from Spawner's fields
     if (s) s.timer = s.interval; // start the first wait
   },
-  onUpdate(_rows, state) {
-    const s = state.single<{ interval: number; timer: number }>(Spawner);
+  onUpdate(_query, state) {
+    const s = state.single(Spawner);
     if (!s || (s.timer -= state.dt) > 0) return;
     s.timer = s.interval;
     // spawn…
@@ -154,13 +154,13 @@ A group's `onUpdate(state, runChildren)` runs its children once; override it to 
 `defineSystem` is the shorthand for a system with one query. A system that needs several queries, or caches something, is a class. The engine makes one instance per World it runs in:
 
 ```ts
-import { Transform, system, updateInGroup, SimulationSystemGroup, type ISystem, type Query, type SystemState } from "myco";
+import { Transform, system, updateInGroup, SimulationSystemGroup, type ISystem, type QueryOf, type SystemState } from "myco";
 
 @system("game.Steering")
 @updateInGroup(SimulationSystemGroup)
 export class SteeringSystem implements ISystem {
-  private ships!: Query;
-  private zones!: Query;
+  private ships!: QueryOf<typeof Transform, typeof Ship>;
+  private zones!: QueryOf<typeof WindZone, typeof Transform>;
 
   onCreate(state: SystemState): void {
     this.ships = state.query(Transform, Ship);
@@ -168,9 +168,9 @@ export class SteeringSystem implements ISystem {
   }
 
   onUpdate(state: SystemState): void {
-    for (const ship of this.ships) {
-      for (const zone of this.zones) {
-        // …
+    for (const { ship, transform } of this.ships) {
+      for (const { windZone } of this.zones) {
+        // ship and windZone are typed from their components' fields
       }
     }
   }
@@ -178,7 +178,9 @@ export class SteeringSystem implements ISystem {
 ```
 
 - The id in `@system(id)` names the system in World configs and the editor; class names don't survive minified builds.
-- `state.query(...)` returns the same query for the same terms, so making queries in `onCreate` costs nothing per frame. Iterating a query matches the nodes as they are now.
+- `state.query(...)` returns the same query for the same terms, so making queries in `onCreate` costs nothing per frame. A query matches its nodes once per run of the system, the first time it's read (iterated, or `count`, `indices` or `column` read), so two loops in one `onUpdate` see the same nodes.
+- A row has `node`, `transform` when the query has `Transform`, and each data component's view under its key (`game.WindZone` → `windZone`; `defineComponent`'s `key` option changes it). Rows are typed from the query's terms: a component that isn't in the query, or `transform` without `Transform`, doesn't compile. `QueryOf<...>` is the type of a query over those terms, in order, for a field.
+- `defineSystem`'s `onUpdate(query, state)` gets its `query` the same way. For hot loops, read typed-array columns at the matched indices: `const hp = query.column(Ship).hp; for (const i of query.indices) hp[i] -= 1;` (column writes don't move change versions; call `markChanged`).
 - Instance fields are for what the system needs to run (queries, buffers). Game state still goes in components.
 
 ### Components per World

@@ -256,6 +256,7 @@ JointLimits: type
 JointMotor: type
 JointSettings: type
 JointSpring: type
+KeyOfId: type
 KnownAssetFieldKind: type
 LODGroup: value
 LifecycleHooks: type
@@ -406,6 +407,7 @@ Projection: type
 QualityTier: type
 Quaternion: value
 Query: type
+QueryOf: type
 QueryShape2D: type
 QueryShape3D: type
 QueryTerm: type
@@ -442,7 +444,6 @@ RopeJoint: value
 RotationOrder: type
 Row: type
 RowFilter: type
-Rows: type
 RpcDef: type
 RpcRow: type
 RpcSchema: type

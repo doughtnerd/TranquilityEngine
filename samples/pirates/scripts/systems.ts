@@ -48,7 +48,6 @@ import {
   ships,
   starboard,
   type BallView,
-  type ObstacleView,
   type ShipInfo,
   type ShipView,
 } from "./data";
@@ -101,7 +100,7 @@ defineSystem({
   onUpdate(rows, state) {
     const over = game()?.phase === Phase.over;
     for (const row of rows) {
-      const ship = row.ship as ShipView;
+      const ship = row.ship;
       const p = row.transform.position;
       if (ship.sunk > 0) {
         ship.speed = 0;
@@ -180,7 +179,7 @@ defineSystem({
     if (!actors) return;
     const open = new Set<number>();
     for (const row of rows) {
-      const c = row.connection as { id: number; state: number };
+      const c = row.connection;
       if (c.state === ConnectionState.open) open.add(c.id);
     }
     let all = ships();
@@ -249,7 +248,7 @@ defineSystem({
   onUpdate(rows, state) {
     const shots: { x: number; z: number; vx: number; vz: number; shooter: number; parent: GameObject | null }[] = [];
     for (const row of rows) {
-      const ship = row.ship as ShipView;
+      const ship = row.ship;
       ship.reloadPort = Math.max(0, ship.reloadPort - state.dt);
       ship.reloadStarboard = Math.max(0, ship.reloadStarboard - state.dt);
       ship.invulnerable = Math.max(0, ship.invulnerable - state.dt);
@@ -323,7 +322,7 @@ defineSystem({
     const all = ships();
     const obstacles = obstacleList(state.world);
     for (const row of rows) {
-      const ball = row.ball as BallView;
+      const ball = row.ball;
       const p = row.transform.position;
       ball.life -= state.dt;
       if (ball.sinking) {
@@ -387,7 +386,7 @@ defineSystem({
   onUpdate(rows, state) {
     const out: { x: number; z: number; r: number }[] = [];
     for (const row of rows) {
-      const o = row.obstacle as ObstacleView;
+      const o = row.obstacle;
       const w = row.transform.worldPosition;
       out.push({ x: w.x, z: w.z, r: o.radius * row.transform.worldScale.x });
     }
@@ -472,7 +471,7 @@ defineSystem({
   query: [Transform, Ship],
   onUpdate(rows, state) {
     for (const row of rows) {
-      const ship = row.ship as ShipView;
+      const ship = row.ship;
       if (ship.sunk <= 0) continue;
       ship.sunk -= state.dt;
       if (ship.sunk <= 0) resetShip(row.node, ship, state.world);

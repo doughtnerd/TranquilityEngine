@@ -151,7 +151,7 @@ export class Layout {
       }
       throw new Error(`${what}: "${path}" isn't a field type (${describe(t)}); use f32, f64, i8, i16, i32, u8, u16, u32, bool, str16…str512, a nested { … } or list(type, capacity).`);
     };
-    for (const name of Object.keys(schema)) if (RESERVED.has(name)) throw new Error(`${what}: "${name}" is reserved (rows.column's columns have a ${name} method); rename the field.`);
+    for (const name of Object.keys(schema)) if (RESERVED.has(name)) throw new Error(`${what}: "${name}" is reserved (query.column's columns have a ${name} method); rename the field.`);
     const root = build(schema, "", "", 1, null, 0) as LayoutNode & { kind: "object" };
     this.root = root;
     this.leaves = leaves;

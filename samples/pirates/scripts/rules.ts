@@ -34,7 +34,6 @@ import {
   ranking,
   ships,
   type CloudView,
-  type PickupSpotView,
   type PickupView,
   type ShipInfo,
 } from "./data";
@@ -197,7 +196,7 @@ defineSystem({
     }
     let index = 0;
     for (const row of rows) {
-      const spot = row.pickupSpot as PickupSpotView;
+      const spot = row.pickupSpot;
       spot.index = ++index;
       if (pickups.some((p) => p.data.spot === spot.index)) continue;
       spot.timer -= state.dt;

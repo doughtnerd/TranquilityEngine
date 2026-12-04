@@ -60,7 +60,7 @@ defineSystem({
   query: [Connection],
   onUpdate(rows, state) {
     let connection: ClientConnection = "none";
-    for (const row of rows) connection = (row.connection as { state: number }).state === ConnectionState.open ? "open" : "connecting";
+    for (const row of rows) connection = row.connection.state === ConnectionState.open ? "open" : "connecting";
     const before = connectionStates.get(state.time) ?? "none";
     connectionStates.set(state.time, connection === "none" && before !== "none" ? "lost" : connection);
   },
@@ -79,7 +79,7 @@ defineSystem({
       const color = PLAYER_COLORS[((rep?.ownerId ?? 1) - 1 + PLAYER_COLORS.length) % PLAYER_COLORS.length];
       if (sprite && sprite.color.toHex() !== color) sprite.color = Color.from(color);
       const aim = row.node.find("Aim")?.transform;
-      const data = row.player as PlayerView;
+      const data = row.player;
       if (aim) aim.position.set(data.aimX * 0.42, data.aimY * 0.42, 0);
     }
   },
@@ -113,7 +113,7 @@ defineSystem({
       p.x = Mathf.clamp(p.x + x * PLAYER_SPEED * state.dt, -HALF_WIDTH + PLAYER_RADIUS, HALF_WIDTH - PLAYER_RADIUS);
       p.y = Mathf.clamp(p.y + y * PLAYER_SPEED * state.dt, -HALF_HEIGHT + PLAYER_RADIUS, HALF_HEIGHT - PLAYER_RADIUS);
       if (length > 0) {
-        const data = row.player as PlayerView;
+        const data = row.player;
         data.aimX = input.x / length;
         data.aimY = input.y / length;
       }
@@ -145,7 +145,7 @@ defineSystem({
     if (!actors) return; // the arena scene isn't loaded yet
     const open = new Set<number>();
     for (const row of rows) {
-      const c = row.connection as { id: number; state: number };
+      const c = row.connection;
       if (c.state === ConnectionState.open) open.add(c.id);
     }
     const existing = players();
@@ -173,7 +173,7 @@ defineSystem({
   onUpdate(rows, state) {
     const shots: { parent: GameObject | null; x: number; y: number; dx: number; dy: number; shooter: number }[] = [];
     for (const row of rows) {
-      const data = row.player as PlayerView;
+      const data = row.player;
       data.cooldown = Math.max(0, data.cooldown - state.dt);
       const input = Move.of(row.node);
       if (!input?.fire || data.cooldown > 0) continue;
@@ -208,7 +208,7 @@ defineSystem({
     const all = players();
     const reach = (PLAYER_RADIUS + SHOT_RADIUS) ** 2;
     for (const row of rows) {
-      const shot = row.shot as ShotView;
+      const shot = row.shot;
       const p = row.transform.position;
       p.x += shot.vx * state.dt;
       p.y += shot.vy * state.dt;

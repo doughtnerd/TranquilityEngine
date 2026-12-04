@@ -141,7 +141,7 @@ defineSystem({
     const me = myShip();
     const spots = cloudSpots();
     for (const row of rows) {
-      const ship = row.ship as ShipView;
+      const ship = row.ship;
       const visual = row.node.find("Visual");
       if (!visual?.transform) continue;
       const mine = row.node.getBehavior(Replicated)?.isOwnedLocally ?? false;

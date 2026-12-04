@@ -30,7 +30,7 @@ defineSystem({
   before: [UISystemGroup],
   worlds: ["client"],
   query: [HudPlayer, HudMatch, HudTimers, HudScores, HudScreen, HudControls],
-  onUpdate(rows) {
+  onUpdate(huds) {
     const hud = GameObject.findObjectOfType(Hud);
     const input = InputPlayers.get(0);
     if (!hud || !input) return;
@@ -51,8 +51,7 @@ defineSystem({
     const radius = arenaRadius();
     const labels = controlLabels(input);
 
-    for (const r of rows) {
-      const p = r.hudPlayer as DataView<typeof HudPlayer.schema>;
+    for (const { hudPlayer: p, hudMatch: m, hudTimers: t, hudScores: s, hudScreen: screen, hudControls: c } of huds) {
       p.present = !!ship;
       p.team = viewer;
       p.hp = ship ? Math.max(0, ship.data.hp) : SHIP_HP;
@@ -67,29 +66,24 @@ defineSystem({
       p.ghost = ship?.data.ghost ?? 0;
       p.cloud = !!ship?.data.cloud;
 
-      const m = r.hudMatch as DataView<typeof HudMatch.schema>;
       m.phase = g?.phase === Phase.over ? "over" : playing ? "playing" : "waiting";
       m.winner = g?.phase === Phase.over ? g.winner : -1;
       m.resultsNote = hud.resultsNote ?? "";
       m.stormIsMine = !!g && g.stormTeam === ship?.data.team;
 
-      const t = r.hudTimers as DataView<typeof HudTimers.schema>;
       t.timeLeft = g?.timeLeft ?? 0;
       t.storm = g?.storm ?? 0;
       t.resultsLeft = g ? RESULTS_SECONDS - g.results : 0;
 
-      const s = r.hudScores as DataView<typeof HudScores.schema>;
       s.holder = seenFlag?.carrier ?? -1;
       const flagState = chartedFlag ? (chartedFlag.carrier < 0 ? "loose" : "held") : seenFlag ? "ghost" : "hidden";
       s.flag = flagState;
       s.flagHolder = flagState === "held" ? captainOf(all, chartedFlag!.carrier, names) : flagState === "ghost" ? captainOf(all, seenFlag!.carrier, names) : "";
 
-      const screen = r.hudScreen as DataView<typeof HudScreen.schema>;
       writeEdge(screen, afloat ? ship : null, radius);
       screen.fog = fog(afloat ? ship : null, clouds);
       writeMarkers(screen, ship, playing ? chartedFlag : null, afloat ? edgeStatus(ship.node.transform!.position.x, ship.node.transform!.position.z, radius) : null, all.length);
 
-      const c = r.hudControls as DataView<typeof HudControls.schema>;
       c.steer = labels.steer;
       c.port = labels.port;
       c.starboard = labels.starboard;
@@ -107,14 +101,12 @@ defineSystem({
   before: [UISystemGroup],
   worlds: ["client"],
   query: [Transform, Ship, ScoreCard, Awareness],
-  onUpdate(rows) {
+  onUpdate(captains) {
     const me = myShip()?.node ?? null;
     const names = captainNames?.();
     let clouds: CloudSpot[] | null = null;
-    for (const r of rows) {
-      const data = r.ship as DataView<typeof Ship.schema>;
-      const c = r.scoreCard as DataView<typeof ScoreCard.schema>;
-      const mine = r.node === me;
+    for (const { node, transform, ship: data, scoreCard: c, awareness: a } of captains) {
+      const mine = node === me;
       c.team = data.team;
       c.name = captainName(data, mine, names);
       c.color = TEAM_COLORS[data.team] ?? "#ffffff";
@@ -125,7 +117,7 @@ defineSystem({
       c.sunk = data.sunk > 0;
 
       clouds ??= cloudSpots();
-      const p = r.transform.position;
+      const p = transform.position;
       const sea: SeaShip = { team: data.team, x: p.x, z: p.z, sunk: data.sunk > 0, mine: false, ghost: data.ghost > 0 };
       let seen = 0;
       let charted = 0;
@@ -133,7 +125,6 @@ defineSystem({
         if (seenBy(team, sea, clouds)) seen |= teamBit(team);
         if (chartedBy(team, sea, clouds)) charted |= teamBit(team);
       }
-      const a = r.awareness as DataView<typeof Awareness.schema>;
       a.seenBy = seen;
       a.chartedBy = charted;
     }
@@ -146,7 +137,7 @@ defineSystem({
   group: PresentationSystemGroup,
   before: [UISystemGroup],
   worlds: ["client"],
-  onUpdate(_rows, state) {
+  onUpdate(_none, state) {
     const radius = arenaRadius();
     const scale = CHART / (radius * 2);
     const place = (spot: DataView<typeof ChartSpot.schema>, x: number, z: number, size: number, color: string, shown: boolean): void => {
@@ -158,26 +149,26 @@ defineSystem({
       spot.shown = shown;
     };
     for (const r of state.query(Transform, ChartSpot, Ship)) {
-      const data = r.ship as DataView<typeof Ship.schema>;
+      const data = r.ship;
       const p = r.transform.position;
-      place(r.chartSpot as DataView<typeof ChartSpot.schema>, p.x, p.z, 0, TEAM_COLORS[data.team] ?? "#ffffff", data.sunk <= 0);
+      place(r.chartSpot, p.x, p.z, 0, TEAM_COLORS[data.team] ?? "#ffffff", data.sunk <= 0);
     }
     for (const r of state.query(Transform, ChartSpot, Obstacle)) {
       const w = r.transform.worldPosition;
-      const size = (r.obstacle as DataView<typeof Obstacle.schema>).radius * r.transform.worldScale.x * 2 * scale;
-      place(r.chartSpot as DataView<typeof ChartSpot.schema>, w.x, w.z, size, "", true);
+      const size = r.obstacle.radius * r.transform.worldScale.x * 2 * scale;
+      place(r.chartSpot, w.x, w.z, size, "", true);
     }
     for (const r of state.query(Transform, ChartSpot, Cloud)) {
       const p = r.transform.position;
-      place(r.chartSpot as DataView<typeof ChartSpot.schema>, p.x, p.z, CLOUD_RADIUS * 2 * scale, "", true);
+      place(r.chartSpot, p.x, p.z, CLOUD_RADIUS * 2 * scale, "", true);
     }
     for (const r of state.query(Transform, ChartSpot, Pickup)) {
       const p = r.transform.position;
-      place(r.chartSpot as DataView<typeof ChartSpot.schema>, p.x, p.z, 0, PICKUP_COLORS[(r.pickup as DataView<typeof Pickup.schema>).kind] ?? "#ffffff", true);
+      place(r.chartSpot, p.x, p.z, 0, PICKUP_COLORS[r.pickup.kind] ?? "#ffffff", true);
     }
     for (const r of state.query(Transform, ChartSpot, FlagState)) {
       const p = r.transform.position;
-      place(r.chartSpot as DataView<typeof ChartSpot.schema>, p.x, p.z, 0, "", (r.flag as DataView<typeof FlagState.schema>).carrier < 0);
+      place(r.chartSpot, p.x, p.z, 0, "", r.flag.carrier < 0);
     }
   },
 });
@@ -189,9 +180,9 @@ defineSystem({
   before: [UISystemGroup],
   worlds: ["client"],
   query: [LeaveChoice],
-  onUpdate(rows) {
+  onUpdate(dialogs) {
     const canLeave = !!GameObject.findObjectOfType(Hud)?.leaveMatch;
-    for (const r of rows) (r.leaveChoice as DataView<typeof LeaveChoice.schema>).canLeave = canLeave;
+    for (const { leaveChoice } of dialogs) leaveChoice.canLeave = canLeave;
   },
 });
 

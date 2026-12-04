@@ -8,7 +8,7 @@ defineSystem({
   name: "test.Move",
   query: [Transform, Velocity],
   onUpdate(rows, state) {
-    for (const r of rows) r.transform.position.addScaled(r.velocity as { x: number; y: number; z: number }, state.dt);
+    for (const r of rows) r.transform.position.addScaled(r.velocity, state.dt);
   },
 });
 

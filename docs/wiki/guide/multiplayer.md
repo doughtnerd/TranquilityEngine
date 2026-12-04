@@ -125,9 +125,8 @@ defineSystem({
   name: "game.SpawnPlayers",
   worlds: ["server"],
   query: [Connection],
-  onUpdate(rows) {
-    for (const row of rows) {
-      const c = row.node.getData(Connection)!;
+  onUpdate(connections) {
+    for (const { connection: c } of connections) {
       if (c.state === ConnectionState.open && !players.has(c.id)) {
         const player = GameObject.instantiate("prefabs/player.prefab.json");
         player.getBehavior(Replicated)!.ownerId = c.id;
@@ -263,12 +262,11 @@ defineSystem({
   name: "game.TeamInterest",
   worlds: ["server"],
   query: [Connection],
-  onUpdate(rows) {
-    for (const row of rows) {
-      const c = row.node.getData(Connection)!;
+  onUpdate(connections) {
+    for (const { node, connection: c } of connections) {
       if (c.state !== ConnectionState.open) continue;
       const team = c.id % 2 ? "red" : "blue";
-      if (!Interest.inGroup(row.node, team)) Interest.join(row.node, team);
+      if (!Interest.inGroup(node, team)) Interest.join(node, team);
     }
   },
 });
@@ -329,11 +327,11 @@ defineSystem({
   group: PredictedSimulationSystemGroup,
   worlds: ["client", "server"],
   query: [Transform, Player],
-  onUpdate(rows, state) {
-    for (const row of rows) {
+  onUpdate(players, state) {
+    for (const row of players) {
       const input = Move.of(row.node);
       if (!input) continue;
-      const p = row.node.getData(Player)!;
+      const p = row.player;
       p.vx = input.x * p.speed;
       p.vy = input.y * p.speed;
       row.transform.position.x += p.vx * state.dt;

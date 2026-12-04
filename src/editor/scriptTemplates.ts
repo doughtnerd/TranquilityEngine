@@ -61,9 +61,10 @@ export const ${name} = defineComponent("${id}", { value: f32 });
 defineSystem({
   name: "${id}",
   query: [Transform],
-  onUpdate(rows, state) {
-    for (const row of rows) {
-      // row.transform is each node's Transform; state.dt is the frame time in seconds.
+  onUpdate(query, state) {
+    for (const { transform } of query) {
+      // Each row has its node's Transform and, under their keys, the views of the query's data components
+      // (\`MyData\` → \`row.myData\`); state.dt is the frame time in seconds.
     }
   },
 });

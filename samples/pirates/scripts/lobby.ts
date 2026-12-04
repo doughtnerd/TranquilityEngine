@@ -171,7 +171,7 @@ defineSystem({
     const changed = key !== st.names;
     st.names = key;
     for (const row of rows) {
-      const c = row.connection as { id: number; state: number };
+      const c = row.connection;
       if (c.state !== ConnectionState.open) continue;
       const fresh = !st.told.has(c.id);
       if (fresh) {

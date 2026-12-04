@@ -19,7 +19,7 @@ defineSystem({
   worlds: ["server"],
   query: [Transform, Drift],
   onUpdate(rows, state) {
-    for (const row of rows) row.transform.position.x += (row.drift as DataView<typeof Drift.schema>).speed * state.dt;
+    for (const row of rows) row.transform.position.x += row.drift.speed * state.dt;
   },
 });
 

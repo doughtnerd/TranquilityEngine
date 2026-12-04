@@ -21,7 +21,7 @@ defineSystem({
   name: "game.SpeedUp",
   query: [Speed],
   onUpdate(rows) {
-    for (const row of rows) (row.speed as { v: number }).v += ${v.speedUp ?? 1};
+    for (const row of rows) row.speed.v += ${v.speedUp ?? 1};
   },
 });
 

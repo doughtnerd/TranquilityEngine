@@ -3,7 +3,7 @@
  * `systemTypes.ts`; defining systems and groups in `systemDecorators.ts`; the catalog in `systemCatalog.ts`; sibling
  * ordering in `systemOrder.ts`; a World's run time in `scheduler.ts`; the engine's groups in `systemGroups.ts`.
  */
-export type { ISystem, Query, QueryTerm, Row, RowFilter, RunChildren, SystemClass, SystemGroupClass, SystemRef, SystemState } from "./systemTypes";
+export type { ISystem, Query, QueryOf, QueryTerm, Row, RowFilter, RunChildren, SystemClass, SystemGroupClass, SystemRef, SystemState } from "./systemTypes";
 export { SystemGroup } from "./systemTypes";
 export {
   defineSystem,

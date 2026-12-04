@@ -211,7 +211,7 @@ export interface ListView<E extends FieldType = FieldType> extends Iterable<Fiel
   clear(): void;
 }
 
-// --- columns (`rows.column`, ADR 0064) -------------------------------------------------------------------------------
+// --- columns (`query.column`, ADR 0064) -------------------------------------------------------------------------------
 
 /** A string leaf's column: its bytes, `stride` bytes per row (`width` per string; more in a list). */
 export interface StringColumn {
@@ -250,7 +250,7 @@ export interface ColumnChanges {
 }
 
 /**
- * A data component's leaves as their typed arrays, indexed by node slot (`rows.column`, ADR 0064, 0680): numbers
+ * A data component's leaves as their typed arrays, indexed by node slot (`query.column`, ADR 0064, 0680): numbers
  * and booleans by path (`"hull.hp"`), list lengths at `"<list>.$length"` and list elements `capacity` per row,
  * strings as `{ bytes, stride }`.
  */

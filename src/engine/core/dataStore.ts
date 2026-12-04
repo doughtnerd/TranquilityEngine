@@ -211,7 +211,7 @@ export class DataStore {
     return v;
   }
 
-  /** The columns `rows.column` gives (ADR 0064, 0680), made again only when the arrays are replaced (growth). */
+  /** The columns `query.column` gives (ADR 0064, 0680), made again only when the arrays are replaced (growth). */
   columns(): object {
     if (this.columnSet?.cols === this.cols) return this.columnSet.value;
     const value: Record<string, unknown> = {};

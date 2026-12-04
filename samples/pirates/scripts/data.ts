@@ -173,7 +173,6 @@ export type PickupView = DataView<typeof Pickup.schema>;
 
 /** Where power-ups grow: `kind` (0: any), and the time until the next one. */
 export const PickupSpot = defineComponent("pirates.PickupSpot", { kind: u8, timer: f32, index: i32 });
-export type PickupSpotView = DataView<typeof PickupSpot.schema>;
 
 /** A ghost ship's fog cloud (a replicated prefab): who dropped it and how long it has left. */
 export const Cloud = defineComponent("pirates.Cloud", { team: i32, life: f32 });
@@ -182,7 +181,6 @@ export type CloudView = DataView<typeof Cloud.schema>;
 
 /** An island or rock ships can't sail through: a circle on the water. */
 export const Obstacle = defineComponent("pirates.Obstacle", { radius: f32 });
-export type ObstacleView = DataView<typeof Obstacle.schema>;
 
 /**
  * Each client's per-tick helm: the point on the water the mouse is over (`steer` 0 when it points

@@ -1,11 +1,10 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { Assets, Engine, GameObject, Replicated, SceneManager, Transform, defineComponent, defineSystem, f32, i32, u8, type BootstrapConfig, type Rows, PredictedSimulationSystemGroup } from "../index";
+import { Assets, Engine, GameObject, Replicated, SceneManager, Transform, defineComponent, defineSystem, f32, i32, u8, type BootstrapConfig, type Query, PredictedSimulationSystemGroup } from "../index";
 import { World } from "../core/World";
 import { Mat4 } from "../core/math";
-import { NO_ROWS } from "../core/rows";
 import { clientReplication } from "../net/replication/client";
 
-// ADR 0064: system rows with column access, the buffered query, activeScene and affine matrices.
+// ADR 0064, 0682: a system's query with column access, the buffered query, activeScene and affine matrices.
 
 const Pos = defineComponent("test.rows.Pos", { x: f32, y: f32 });
 const Info = defineComponent("test.rows.Info", { count: i32, flag: u8 });
@@ -13,7 +12,7 @@ const Other = defineComponent("test.rows.Other", { v: f32 });
 const Tag = defineComponent("test.rows.Tag", { n: i32 });
 const PBody = defineComponent("test.rows.PBody", { vx: f32 });
 
-type Handler = (rows: Rows, world: World) => void;
+type Handler = (rows: Query, world: World) => void;
 const handlers: Record<string, Handler | null> = { full: null, data: null, none: null, pred: null };
 
 defineSystem({
@@ -52,7 +51,7 @@ async function make(config: Record<string, unknown> = {}): Promise<Engine> {
 }
 
 /** Run the "full" system once and return what `fn` computed. */
-function runFull<T>(engine: Engine, fn: (rows: Rows, world: World) => T): T {
+function runFull<T>(engine: Engine, fn: (rows: Query, world: World) => T): T {
   let out!: T;
   handlers.full = (rows, w) => {
     out = fn(rows, w);
@@ -63,12 +62,12 @@ function runFull<T>(engine: Engine, fn: (rows: Rows, world: World) => T): T {
 }
 
 /** The row object is reused, so read each row inside the loop. */
-function nodesOf(rows: Rows): GameObject[] {
+function nodesOf(rows: Query): GameObject[] {
   const out: GameObject[] = [];
   for (const r of rows) out.push(r.node);
   return out;
 }
-function pairsOf(rows: Rows): unknown[][] {
+function pairsOf(rows: Query): unknown[][] {
   const out: unknown[][] = [];
   for (const r of rows) out.push([r.node, r.transform]);
   return out;
@@ -156,11 +155,11 @@ describe("rows columns (ADR 0064)", () => {
     expectSame(seen, [good, noTransform]);
   });
 
-  it("column() of a def outside the query throws; a system with no query gets NO_ROWS", async () => {
+  it("column() of a def outside the query throws; a system with no query gets an empty one", async () => {
     const engine = await make();
     agent("a", 0, 0, 1);
     let threw = false;
-    let noneRows: Rows | null = null;
+    let noneRows: Query | null = null;
     handlers.full = (rows) => {
       try {
         rows.column(Other);
@@ -173,7 +172,6 @@ describe("rows columns (ADR 0064)", () => {
     };
     engine.step(1 / 60);
     expect(threw).toBe(true);
-    expect(noneRows).toBe(NO_ROWS);
     expect(noneRows!.count).toBe(0);
     expect([...noneRows!]).toEqual([]);
     expect(() => noneRows!.column(Pos)).toThrow();

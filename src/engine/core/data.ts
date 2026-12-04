@@ -48,10 +48,19 @@ export {
 } from "./layout";
 export { DataStore };
 
-export interface DataComponentDef<S extends Schema = Schema> {
+/**
+ * The row key `defineComponent` derives from an id, as a type (ADR 0682): the last dot-separated segment with its first
+ * letter lower-cased (`"pirates.HudPlayer"` → `"hudPlayer"`).
+ */
+export type KeyOfId<Id extends string> = Id extends `${string}.${infer Rest}` ? KeyOfId<Rest> : Uncapitalize<Id>;
+
+export interface DataComponentDef<S extends Schema = Schema, K extends string = string> {
   readonly id: string;
-  /** Property name used for this component in system rows (`game.Scroller` → `scroller`). */
-  readonly key: string;
+  /**
+   * Property name used for this component in system rows (`game.Scroller` → `scroller`), kept as a literal type so a
+   * query's rows are typed from its terms (ADR 0682).
+   */
+  readonly key: K;
   readonly schema: S;
   /** Top-level field names. */
   readonly fields: readonly string[];
@@ -93,7 +102,11 @@ const dataById = new Map<string, DataComponentDef>();
  * export const Velocity = defineComponent("game.Velocity", { x: f32, y: f32, z: f32 });
  * ```
  */
-export function defineComponent<S extends Schema>(id: string, schema: S, options: { key?: string } = {}): DataComponentDef<S> {
+export function defineComponent<const Id extends string, S extends Schema, const K extends string = KeyOfId<Id>>(
+  id: Id,
+  schema: S,
+  options: { key?: K } = {},
+): DataComponentDef<S, K> {
   const existing = dataById.get(id);
   if (existing && !_isReplacingRegistrations()) throw new Error(`Data component "${id}" is already defined.`);
   if (_isReplacingRegistrations()) {
@@ -109,9 +122,9 @@ export function defineComponent<S extends Schema>(id: string, schema: S, options
   const layout = layoutOf(schema, `defineComponent("${id}")`);
   warnSize(id, schema, layout);
   const shortName = id.slice(id.lastIndexOf(".") + 1);
-  const def: DataComponentDef<S> = {
+  const def: DataComponentDef<S, K> = {
     id,
-    key: options.key ?? shortName.charAt(0).toLowerCase() + shortName.slice(1),
+    key: options.key ?? ((shortName.charAt(0).toLowerCase() + shortName.slice(1)) as K),
     schema,
     fields,
     rowBytes: layout.rowBytes,
@@ -120,7 +133,7 @@ export function defineComponent<S extends Schema>(id: string, schema: S, options
     // One per definition, so what's added to it (an action set's methods, ADR 0433) stays on it.
     viewProto: Object.create(viewPrototype(layout)) as object,
   };
-  dataById.set(id, def as DataComponentDef);
+  dataById.set(id, def as unknown as DataComponentDef);
   return def;
 }
 
