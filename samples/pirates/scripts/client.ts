@@ -3,7 +3,7 @@
 // a cloud when this client can still see them), carry the flag above its holder, bob power-ups,
 // thin out fading clouds, mark the arena's edge on the water, and play the effects the server
 // reports.
-import { Audio, Camera, Color, ControlledBy, FogVolume, GameObject, Input, InputPlayers, Mathf, MeshRenderer, ParticleSystem, Plane, Quaternion, Replicated, Transform, Vector3, Water, defineSystem, FixedStepSimulationSystemGroup, PresentationSystemGroup } from "myco";
+import { Audio, Camera, Color, ControlledBy, FogVolume, GameObject, Input, InputPlayers, Mathf, MeshRenderer, ParticleSystem, Plane, Quaternion, Replicated, Transform, Vector3, Water, defineSystem, none, FixedStepSimulationSystemGroup, PresentationSystemGroup } from "myco";
 import {
   BOLT_PREFAB,
   CLOUD_SECONDS,
@@ -136,22 +136,18 @@ function show(node: GameObject | null | undefined, on: boolean): void {
  */
 /**
  * The ship this client owns is local player 0's pawn: `ControlledBy { player: 0 }` on it, as on the HUD (its prefab), so
- * the HUD's systems join each HUD to its player's ship by `ControlledBy` instead of searching. A ship this client no
- * longer owns (a bot took the slot) stops being one.
+ * the HUD's systems join each HUD to its player's ship by `ControlledBy` instead of searching. Only unclaimed ships are
+ * looked at (`none`, ADR 0684), and only claimed ones for a ship this client no longer owns (a bot took the slot).
  */
 defineSystem({
   name: "pirates.ClaimShip",
   group: PresentationSystemGroup,
   worlds: ["client"],
   before: ["pirates.HudFacts"],
-  query: [Ship],
-  onUpdate(rows) {
-    for (const { node } of rows) {
-      const owned = node.getBehavior(Replicated)?.isOwnedLocally ?? false;
-      const by = node.getData(ControlledBy);
-      if (owned && !by) node.addData(ControlledBy, { player: 0 });
-      else if (!owned && by) node.removeData(ControlledBy);
-    }
+  query: [Ship, none(ControlledBy)],
+  onUpdate(unclaimed, state) {
+    for (const { node } of unclaimed) if (node.getBehavior(Replicated)?.isOwnedLocally) node.addData(ControlledBy, { player: 0 });
+    for (const { node } of state.query(Ship, ControlledBy)) if (!node.getBehavior(Replicated)?.isOwnedLocally) node.removeData(ControlledBy);
   },
 });
 

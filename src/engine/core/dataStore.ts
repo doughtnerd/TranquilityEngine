@@ -243,6 +243,7 @@ export class DataStore {
     for (const l of this.layout.leaves) value[l.path] = l.kind === "str" ? stringColumn(this, l) : this.cols[l.index];
     Object.defineProperty(value, "markChanged", { value: (index: number) => this.markChanged(index) });
     Object.defineProperty(value, "changeVersion", { value: (index: number) => this.changeVersion(index) });
+    Object.defineProperty(value, "has", { value: (index: number) => this.present[index] === 1 });
     this.columnSet = { cols: this.cols, value };
     return value;
   }

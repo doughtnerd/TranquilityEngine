@@ -101,6 +101,10 @@ const FLAG_SCENE_NODE = 2;
 const FLAG_PENDING_DESTROY = 4;
 const FLAG_EDIT_MODE = 8;
 
+/** No `any(…)` groups, no `none(…)` stores: a query of required terms only. */
+const NO_GROUPS: readonly (readonly DataStore[])[] = [];
+const NO_STORES: readonly DataStore[] = [];
+
 export class World {
   /** The world static facades (Time, Input, GameObject.instantiate…) act on. */
   static active: World | null = null;
@@ -967,7 +971,7 @@ export class World {
    * with every term, and accepted by `includes` (predicted systems), collected once into a buffer
    * reused by the same query next run.
    */
-  _query(terms: readonly QueryTerm[], includes?: (node: GameObject) => boolean): QueryRows {
+  _query(terms: readonly (typeof Transform | DataComponentDef)[], includes?: (node: GameObject) => boolean): QueryRows {
     const dataTerms = terms.filter((t): t is DataComponentDef => t !== Transform);
     const needsTransform = terms.includes(Transform);
     const stores = dataTerms.map((d) => this._dataStore(d));
@@ -1021,7 +1025,7 @@ export class World {
    * hierarchy (outside edit mode) that hold every store's component (and a Transform if `needsTransform`) and that
    * `filter` accepts. Returns how many. Allocates only to grow the buffer.
    */
-  _matchRows(stores: readonly DataStore[], needsTransform: boolean, filter: RowFilter | null, into: { buffer: Int32Array }): number {
+  _matchRows(stores: readonly DataStore[], needsTransform: boolean, filter: RowFilter | null, into: { buffer: Int32Array }, anyOf: readonly (readonly DataStore[])[] = NO_GROUPS, noneOf: readonly DataStore[] = NO_STORES): number {
     let smallest: DataStore | null = null;
     for (const s of stores) if (!smallest || s.dense.length < smallest.dense.length) smallest = s;
     const bound = smallest ? smallest.dense.length : this.highWater;
@@ -1031,7 +1035,8 @@ export class World {
     const n = smallest ? smallest.dense.length : this.highWater;
     for (let i = smallest ? 0 : 1; i < n; i++) {
       const e = smallest ? smallest.dense[i] : i;
-      if (!smallest && !this.hasTransform[e]) continue;
+      // Without required data, a query of Transform (and none(…)) walks the transforms; one with any(…) walks every node.
+      if (!smallest && anyOf.length === 0 && !this.hasTransform[e]) continue;
       if (!this.alive[e] || !this.inWorld[e] || !this.activeInHierarchy[e]) continue;
       if (needsTransform && !this.hasTransform[e]) continue;
       let all = true;
@@ -1040,6 +1045,14 @@ export class World {
           all = false;
           break;
         }
+      }
+      if (!all) continue;
+      for (let k = 0; k < noneOf.length && all; k++) if (noneOf[k].present[e]) all = false;
+      for (let g = 0; g < anyOf.length && all; g++) {
+        const group = anyOf[g];
+        let has = false;
+        for (let k = 0; k < group.length && !has; k++) has = group[k].present[e] === 1;
+        all = has;
       }
       if (!all || this.inEditMode(e)) continue;
       if (filter && !filter(this.handle(e))) continue;

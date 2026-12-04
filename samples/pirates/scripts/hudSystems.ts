@@ -2,7 +2,7 @@
 // it (`before: [UISystemGroup]`). They never know views exist; the engine gives a view what changed (by change version).
 // They write every field every frame: a write that leaves the stored value as it was isn't a change, so an unchanged
 // fact doesn't wake the view.
-import { Camera, ControlledBy, InputPlayers, PresentationSystemGroup, Time, Transform, UISystemGroup, Vector3, defineSystem, type DataView } from "myco";
+import { Camera, ControlledBy, InputPlayers, PresentationSystemGroup, Time, Transform, UISystemGroup, Vector3, any, defineSystem, type DataView } from "myco";
 import { chartPoint, chartedBy, compass, edgeMarker, edgeStatus, flagChartedBy, flagSeenBy, seenBy, type SeaShip } from "./awareness";
 import { Battery, CLOUD_RADIUS, Cloud, FlagState, Obstacle, Phase, Pickup, PowerUp, RELOAD, RESULTS_SECONDS, SHIP_HP, Ship, TEAM_COLORS, cloudSpots, flag, game, inCloudAmong, myShip, shipOf, ships, type CloudSpot, type ShipInfo } from "./data";
 import { controlLabels } from "./controls";
@@ -136,13 +136,14 @@ defineSystem({
   },
 });
 
-/** Everything on the minimap, placed on the chart: ships, land, fog clouds, power-ups and the flag (shown while loose). */
+/** Everything on the minimap, placed on the chart: ships, land, fog clouds, power-ups and the flag (shown while loose). One pass over the spots (ADR 0684). */
 defineSystem({
   name: "pirates.ChartSpots",
   group: PresentationSystemGroup,
   before: [UISystemGroup],
   worlds: ["client"],
-  onUpdate(_none, state) {
+  query: [Transform, ChartSpot, any(Ship, Obstacle, Cloud, Pickup, FlagState)],
+  onUpdate(spots) {
     const radius = arenaRadius();
     const scale = CHART / (radius * 2);
     const place = (spot: DataView<typeof ChartSpot.schema>, x: number, z: number, size: number, color: string, shown: boolean): void => {
@@ -153,27 +154,16 @@ defineSystem({
       spot.color = color;
       spot.shown = shown;
     };
-    for (const r of state.query(Transform, ChartSpot, Ship)) {
-      const data = r.ship;
-      const p = r.transform.position;
-      place(r.chartSpot, p.x, p.z, 0, TEAM_COLORS[data.team] ?? "#ffffff", data.sunk <= 0);
-    }
-    for (const r of state.query(Transform, ChartSpot, Obstacle)) {
-      const w = r.transform.worldPosition;
-      const size = r.obstacle.radius * r.transform.worldScale.x * 2 * scale;
-      place(r.chartSpot, w.x, w.z, size, "", true);
-    }
-    for (const r of state.query(Transform, ChartSpot, Cloud)) {
-      const p = r.transform.position;
-      place(r.chartSpot, p.x, p.z, CLOUD_RADIUS * 2 * scale, "", true);
-    }
-    for (const r of state.query(Transform, ChartSpot, Pickup)) {
-      const p = r.transform.position;
-      place(r.chartSpot, p.x, p.z, 0, PICKUP_COLORS[r.pickup.kind] ?? "#ffffff", true);
-    }
-    for (const r of state.query(Transform, ChartSpot, FlagState)) {
-      const p = r.transform.position;
-      place(r.chartSpot, p.x, p.z, 0, "", r.flag.carrier < 0);
+    for (const { transform, chartSpot, ship, obstacle, cloud, pickup, flag: flagSpot } of spots) {
+      const p = transform.position;
+      if (ship) place(chartSpot, p.x, p.z, 0, TEAM_COLORS[ship.team] ?? "#ffffff", ship.sunk <= 0);
+      else if (obstacle) {
+        const w = transform.worldPosition;
+        place(chartSpot, w.x, w.z, obstacle.radius * transform.worldScale.x * 2 * scale, "", true);
+      }
+      else if (cloud) place(chartSpot, p.x, p.z, CLOUD_RADIUS * 2 * scale, "", true);
+      else if (pickup) place(chartSpot, p.x, p.z, 0, PICKUP_COLORS[pickup.kind] ?? "#ffffff", true);
+      else if (flagSpot) place(chartSpot, p.x, p.z, 0, "", flagSpot.carrier < 0);
     }
   },
 });

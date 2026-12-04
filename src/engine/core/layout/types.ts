@@ -290,6 +290,8 @@ export interface ColumnChanges {
   markChanged(index: number): void;
   /** Row `index`'s change version: it moves on every write through a view, the layout API or `markChanged`. */
   changeVersion(index: number): number;
+  /** Whether row `index` has the component (always, for a query's required terms; ADR 0684's `any(…)` terms may not). */
+  has(index: number): boolean;
 }
 
 /**

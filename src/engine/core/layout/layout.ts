@@ -126,7 +126,7 @@ export type FitWarning = (path: string, message: string) => void;
 
 const NAME = /^[A-Za-z_$][A-Za-z0-9_$]*$/;
 /** Field names a component can't use at the top level: they're `Columns`' methods. */
-const RESERVED = new Set(["markChanged", "changeVersion"]);
+const RESERVED = new Set(["markChanged", "changeVersion", "has"]);
 
 export class Layout {
   readonly leaves: readonly Leaf[];

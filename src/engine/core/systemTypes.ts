@@ -7,11 +7,26 @@ import type { Transform } from "./Transform";
 import type { Columns, DataComponentDef, DataView, Schema } from "./data";
 import type { TimeState, World } from "./World";
 
-/** A query term: the Transform facade or a data component. */
-export type QueryTerm = typeof Transform | DataComponentDef;
+/** `any(A, B, …)` (ADR 0684): nodes with at least one of `defs`; each one's view is in the row, or null. */
+export interface AnyTerm<D extends readonly DataComponentDef[] = readonly DataComponentDef[]> {
+  readonly kind: "any";
+  readonly defs: D;
+}
 
-/** A query's data component terms. */
+/** `none(A, …)` (ADR 0684): nodes with none of `defs`. */
+export interface NoneTerm<D extends readonly DataComponentDef[] = readonly DataComponentDef[]> {
+  readonly kind: "none";
+  readonly defs: D;
+}
+
+/** A query term: the Transform facade, a data component (required), or `any(…)` / `none(…)` of data components. */
+export type QueryTerm = typeof Transform | DataComponentDef | AnyTerm | NoneTerm;
+
+/** A query's required data component terms. */
 type DefsOf<T extends readonly QueryTerm[]> = Extract<T[number], DataComponentDef>;
+
+/** A query's `any(…)` data components. */
+type AnyDefsOf<T extends readonly QueryTerm[]> = Extract<T[number], AnyTerm>["defs"][number];
 
 /**
  * A row of a query whose terms aren't known when it's typed (`Query` without terms): every component's view under its
@@ -24,13 +39,16 @@ type LooseRow = { readonly node: GameObject; readonly transform?: Transform; rea
  * `transform` when `T` has Transform. A component whose key isn't known as a literal type (an action set) is read as
  * `unknown`, under any key. Properties are reused between rows: don't keep references to the row itself.
  */
-export type Row<T extends readonly QueryTerm[] = readonly QueryTerm[]> = string extends DefsOf<T>["key"]
+export type Row<T extends readonly QueryTerm[] = readonly QueryTerm[]> = string extends DefsOf<T>["key"] | AnyDefsOf<T>["key"]
   ? // Some term's key isn't a literal (an action set, or a query whose terms aren't known when it's typed).
-    LooseRow & ViewsOf<T> & (number extends T["length"] ? unknown : TransformOf<T>)
-  : { readonly node: GameObject } & TransformOf<T> & ViewsOf<T>;
+    LooseRow & ViewsOf<T> & AnyViewsOf<T> & (number extends T["length"] ? unknown : TransformOf<T>)
+  : { readonly node: GameObject } & TransformOf<T> & ViewsOf<T> & AnyViewsOf<T>;
 
 /** The views of a query's data components, under their keys (components without a literal key left out). */
 type ViewsOf<T extends readonly QueryTerm[]> = { readonly [D in DefsOf<T> as string extends D["key"] ? never : D["key"]]: DataView<D["schema"]> };
+
+/** The views of a query's `any(…)` components, each null when the row's node lacks it (ADR 0684). */
+type AnyViewsOf<T extends readonly QueryTerm[]> = { readonly [D in AnyDefsOf<T> as string extends D["key"] ? never : D["key"]]: DataView<D["schema"]> | null };
 
 /** `transform`, when the query has Transform. */
 type TransformOf<T extends readonly QueryTerm[]> = typeof Transform extends T[number] ? { readonly transform: Transform } : unknown;
@@ -39,7 +57,7 @@ type TransformOf<T extends readonly QueryTerm[]> = typeof Transform extends T[nu
 export type RowFilter = (node: GameObject) => boolean;
 
 /**
- * A query over `Transform` and data components (ADR 0679, 0682), made with `state.query(...)` (or a `defineSystem`'s
+ * A query over `Transform` and data components (ADR 0679, 0682; `any(…)` and `none(…)`, ADR 0684), made with `state.query(...)` (or a `defineSystem`'s
  * `query`) and reused across frames. Its nodes (active in the hierarchy, with every term, accepted by the run's row
  * filter) are matched once per run of the system, the first time it's read: iterate it row by row (rows typed from its
  * terms), or read `column()`s at `indices` for hot loops (ADR 0064). The row object and iterator are reused: don't keep
@@ -58,11 +76,12 @@ export interface Query<T extends readonly QueryTerm[] = readonly QueryTerm[]> ex
    * A data component's leaves, as the typed arrays storing them, indexed by `indices` (ADR 0680): numbers and booleans
    * by path (`columns["hull.hp"]`), list lengths at `"<list>.$length"` with `capacity` element slots per row, strings
    * as `{ bytes, stride }`. Writes change the components but not their change versions: call
-   * `columns.markChanged(index)` when views and caches should see them. `def` must be one of the query's terms. Valid
+   * `columns.markChanged(index)` when views and caches should see them. `def` must be one of the query's terms, or in
+   * one of its `any(…)` terms (then `columns.has(index)` says whether that row has it, ADR 0684). Valid
    * during this run: adding the component to more nodes, or creating nodes, can replace the arrays, so fetch it again
    * after.
    */
-  column<D extends DefsOf<T>>(def: D): Columns<D["schema"]>;
+  column<D extends DefsOf<T> | AnyDefsOf<T>>(def: D): Columns<D["schema"]>;
   /** The node at an index. */
   node(index: number): GameObject;
   /** The node's Transform at an index (the query must include Transform, or the node have one). */

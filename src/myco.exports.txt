@@ -42,6 +42,7 @@ AnimatorTravelResult: type
 AnimatorUpdateMode: type
 AnimatorWarpTarget: type
 AntialiasMode: type
+AnyTerm: type
 AssetFieldKind: type
 AssetRef: value
 AssetSource: type
@@ -353,6 +354,7 @@ NetworkTime: type
 NodeBuilder: value
 NodeComponentOptions: type
 NodeEntry: type
+NoneTerm: type
 OcclusionBufferQuality: type
 OcclusionRole: type
 OneShotOptions: type
@@ -674,6 +676,7 @@ WorldUnloadedError: value
 actionSetFromData: value
 actionSetProblems: value
 animatorParams: value
+any: value
 asset: value
 axis: value
 axisOf: value
@@ -710,6 +713,7 @@ i32: value
 i8: value
 isResimulating: value
 list: value
+none: value
 parallel: value
 parseCubemap: value
 parseSky: value

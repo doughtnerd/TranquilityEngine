@@ -1,5 +1,5 @@
 /**
- * @internal A system's reusable query (ADR 0679, 0682): made once by `state.query(...)` (or a `defineSystem`'s
+ * @internal A system's reusable query (ADR 0679, 0682, 0684's `any(…)`/`none(…)`): made once by `state.query(...)` (or a `defineSystem`'s
  * `query`), matched again the first time it's read in each run of the system, with the row filter of that run.
  * Allocation-free in steady state: the row buffer, the row object and the iterator are all reused.
  */
@@ -7,12 +7,16 @@ import type { GameObject } from "./GameObject";
 import { Transform } from "./Transform";
 import type { Columns, DataComponentDef, DataStore } from "./data";
 import type { Query, QueryTerm, Row, RowFilter } from "./systemTypes";
+import { isAnyTerm, isNoneTerm, sameTerm } from "./queryTerms";
 
 /** What a query needs from its World. */
 export interface QuerySource {
   _dataStore(def: DataComponentDef): DataStore;
-  /** Fill `into.buffer` (growing it) with the nodes matching `stores` (and a Transform if `needsTransform`) that `filter` accepts; returns how many. */
-  _matchRows(stores: readonly DataStore[], needsTransform: boolean, filter: RowFilter | null, into: { buffer: Int32Array }): number;
+  /**
+   * Fill `into.buffer` (growing it) with the nodes matching `stores` (and a Transform if `needsTransform`), with at least
+   * one store of each of `anyOf`, with none of `noneOf`, that `filter` accepts; returns how many.
+   */
+  _matchRows(stores: readonly DataStore[], needsTransform: boolean, filter: RowFilter | null, into: { buffer: Int32Array }, anyOf?: readonly (readonly DataStore[])[], noneOf?: readonly DataStore[]): number;
   handle(e: number): GameObject;
   transformOf(e: number): Transform | null;
   isRowAlive(e: number): boolean;
@@ -33,9 +37,14 @@ interface RowHolder {
 export class WorldQuery implements Query, Iterator<Row> {
   readonly terms: readonly QueryTerm[];
   buffer = new Int32Array(16);
+  /** Required data components, then each `any(…)` group's (ADR 0684), then the `none(…)` ones. */
   private readonly defs: readonly DataComponentDef[];
+  private readonly anyDefs: readonly (readonly DataComponentDef[])[];
+  private readonly noneDefs: readonly DataComponentDef[];
   private readonly needsTransform: boolean;
   private readonly stores: DataStore[] = [];
+  private readonly anyStores: DataStore[][];
+  private readonly noneStores: DataStore[] = [];
   /** The run serial the rows were matched at (-1: never). */
   private matchedAt = -1;
   private matched = 0;
@@ -53,7 +62,10 @@ export class WorldQuery implements Query, Iterator<Row> {
     terms: readonly QueryTerm[],
   ) {
     this.terms = [...terms];
-    this.defs = this.terms.filter((t): t is DataComponentDef => t !== Transform);
+    this.defs = this.terms.filter((t): t is DataComponentDef => t !== Transform && !isAnyTerm(t) && !isNoneTerm(t));
+    this.anyDefs = this.terms.filter(isAnyTerm).map((t) => t.defs);
+    this.noneDefs = this.terms.filter(isNoneTerm).flatMap((t) => t.defs);
+    this.anyStores = this.anyDefs.map(() => []);
     this.needsTransform = this.terms.includes(Transform);
     const holder: RowHolder = (this.holder = { source, current: 0 });
     this.row = {
@@ -70,7 +82,7 @@ export class WorldQuery implements Query, Iterator<Row> {
   /** Whether this query is over exactly `terms`, in order. */
   matches(terms: readonly QueryTerm[]): boolean {
     if (terms.length !== this.terms.length) return false;
-    for (let i = 0; i < terms.length; i++) if (terms[i] !== this.terms[i]) return false;
+    for (let i = 0; i < terms.length; i++) if (!sameTerm(terms[i], this.terms[i])) return false;
     return true;
   }
 
@@ -81,7 +93,14 @@ export class WorldQuery implements Query, Iterator<Row> {
     const stores = this.stores;
     stores.length = this.defs.length;
     for (let i = 0; i < this.defs.length; i++) stores[i] = this.source._dataStore(this.defs[i]);
-    this.matched = this.source._matchRows(stores, this.needsTransform, this.run.filter, this);
+    for (let g = 0; g < this.anyDefs.length; g++) {
+      const defs = this.anyDefs[g], group = this.anyStores[g];
+      group.length = defs.length;
+      for (let i = 0; i < defs.length; i++) group[i] = this.source._dataStore(defs[i]);
+    }
+    this.noneStores.length = this.noneDefs.length;
+    for (let i = 0; i < this.noneDefs.length; i++) this.noneStores[i] = this.source._dataStore(this.noneDefs[i]);
+    this.matched = this.source._matchRows(stores, this.needsTransform, this.run.filter, this, this.anyStores, this.noneStores);
     if (this.sliced.buffer !== this.buffer.buffer || this.sliced.length !== this.matched) this.sliced = this.buffer.subarray(0, this.matched);
   }
 
@@ -96,10 +115,9 @@ export class WorldQuery implements Query, Iterator<Row> {
   }
 
   column<D extends DataComponentDef>(def: D): Columns<D["schema"]> {
-    const i = this.defs.indexOf(def);
-    if (i < 0) throw new Error(`query.column(${def.id}): the query doesn't include it.`);
+    if (!this.defs.includes(def) && !this.anyDefs.some((g) => g.includes(def))) throw new Error(`query.column(${def.id}): the query doesn't include it${this.noneDefs.includes(def) ? " (it's in none(…))" : ""}.`);
     this.collect();
-    return this.stores[i].columns() as unknown as Columns<D["schema"]>;
+    return this.source._dataStore(def).columns() as unknown as Columns<D["schema"]>;
   }
 
   node(index: number): GameObject {
@@ -119,15 +137,26 @@ export class WorldQuery implements Query, Iterator<Row> {
   }
 
   next(): IteratorResult<Row> {
-    const { source, stores, defs, buffer, holder } = this;
+    const { source, stores, defs, buffer, holder, anyStores, anyDefs, noneStores } = this;
     const row = this.row as Record<string, unknown>;
     outer: while (this.k < this.matched) {
       const e = buffer[this.k++];
-      // Data removed, or the node destroyed, earlier in this run.
+      // Data added or removed, or the node destroyed, earlier in this run.
       if (!source.isRowAlive(e)) continue;
       for (let i = 0; i < stores.length; i++) if (!stores[i].present[e]) continue outer;
+      for (let i = 0; i < noneStores.length; i++) if (noneStores[i].present[e]) continue outer;
+      for (let g = 0; g < anyStores.length; g++) {
+        const group = anyStores[g];
+        let has = false;
+        for (let i = 0; i < group.length && !has; i++) has = group[i].present[e] === 1;
+        if (!has) continue outer;
+      }
       holder.current = e;
       for (let i = 0; i < stores.length; i++) row[defs[i].key] = stores[i].view(e);
+      for (let g = 0; g < anyStores.length; g++) {
+        const group = anyStores[g];
+        for (let i = 0; i < group.length; i++) row[anyDefs[g][i].key] = group[i].present[e] ? group[i].view(e) : null;
+      }
       return this.result;
     }
     return this.done;
