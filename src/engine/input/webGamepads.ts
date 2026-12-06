@@ -6,7 +6,7 @@
  * loaded the first time a gamepad connects, so games that never see a gamepad never download it.
  *
  * Desktop builds never use this: under Tauri the SDL3 adapter (`tauriGamepads.ts`) is the only
- * gamepad source.
+ * gamepad source. Tauri builds on Android do use it: their shell has no SDL3.
  */
 import { GAMEPAD_AXES, GAMEPAD_BUTTONS, GAMEPAD_FAMILIES, type DeviceFamily } from "./controls";
 import type { DeviceEventSink, GamepadOutput } from "./devices";

@@ -27,10 +27,14 @@ function live(): boolean {
   return World.active?._takesInput ?? true;
 }
 
-/** Start the gamepad adapter: SDL3 under Tauri (ADR 0335), else the browser's Gamepad API. */
+/**
+ * Start the gamepad adapter: SDL3 under Tauri on desktop (ADR 0335), else the browser's Gamepad API. A Tauri
+ * game on Android has no SDL3 (the exported shell leaves it out there), so it reads its WebView's Gamepad API.
+ */
 function attachGamepads(): void {
   if (detachGamepads || typeof window === "undefined") return;
-  if ("__TAURI_INTERNALS__" in window) {
+  const android = typeof navigator !== "undefined" && /\bAndroid\b/.test(navigator.userAgent);
+  if ("__TAURI_INTERNALS__" in window && !android) {
     const native = tauriGamepads(devices);
     devices.output = native.output;
     detachGamepads = native.stop;

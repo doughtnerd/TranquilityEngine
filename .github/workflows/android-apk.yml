@@ -1,0 +1,124 @@
+# Builds a game as an Android APK and attaches it to a draft GitHub release.
+#
+# The exporter has no `--target android` yet (ADR 0155), so this follows the manual route of
+# docs/wiki/guide/debug-link.md: a desktop export (`--platform android` converts images and audio for
+# Android), then `tauri android init` and `tauri android build` on its generated Tauri project.
+#
+# The APK is a debug build: signed with the Android debug key, so it installs by sideloading with no
+# keystore. It is not for Google Play (which needs a release-signed AAB, ADR 0155 "Signing").
+# Gamepads come from the WebView's Gamepad API: the exported shell leaves SDL3 out on Android.
+#
+# Run it from Actions > Android APK > Run workflow. It also runs when this file changes.
+name: Android APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      project:
+        description: Project folder to export
+        default: samples/flappy
+        type: string
+      targets:
+        description: ABIs in the APK (space-separated; aarch64 for phones, x86_64 for the emulator)
+        default: aarch64
+        type: string
+  push:
+    paths: [ '.github/workflows/android-apk.yml' ]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PROJECT: ${{ inputs.project || 'samples/flappy' }}
+  TARGETS: ${{ inputs.targets || 'aarch64' }}
+  EXPORT_DIR: ${{ github.workspace }}/build/android-export
+  NDK_VERSION: 28.2.13676358
+
+jobs:
+  apk:
+    name: Build APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # The runner image ships the Android SDK (ANDROID_HOME) with its command-line tools.
+      - name: Install the NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "ndk;${NDK_VERSION}"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Install the Rust Android targets
+        run: |
+          rustup update stable
+          rustup default stable
+          for t in $TARGETS; do
+            case "$t" in
+              aarch64) rustup target add aarch64-linux-android ;;
+              armv7)   rustup target add armv7-linux-androideabi ;;
+              i686)    rustup target add i686-linux-android ;;
+              x86_64)  rustup target add x86_64-linux-android ;;
+              *) echo "::error::Unknown target '$t' (aarch64, armv7, i686 or x86_64)"; exit 1 ;;
+            esac
+          done
+
+      - name: Export the game
+        run: npm run export -- "$PROJECT" --target desktop --platform android --no-build --out "$EXPORT_DIR"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: build/android-export/src-tauri
+          key: android-${{ env.TARGETS }}
+
+      # Gradle calls the Tauri CLI back during the build, by the command init ran: give the export folder
+      # its own package.json with the repo's CLI version, so that command is `npm run tauri`.
+      - name: Generate the Android project
+        working-directory: ${{ env.EXPORT_DIR }}
+        run: |
+          cli=$(node -p "require('$GITHUB_WORKSPACE/node_modules/@tauri-apps/cli/package.json').version")
+          printf '{ "private": true, "scripts": { "tauri": "tauri" } }\n' > package.json
+          npm install --no-audit --no-fund --save-dev "@tauri-apps/cli@$cli"
+          npm run tauri -- android init --ci
+
+      - name: Build the APK
+        working-directory: ${{ env.EXPORT_DIR }}
+        run: |
+          # shellcheck disable=SC2086
+          npm run tauri -- android build --ci --debug --apk --target $TARGETS
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
+          if [ -z "$apk" ]; then echo "::error::No APK was built"; exit 1; fi
+          name="$(basename "$PROJECT")-${GITHUB_SHA::7}-debug.apk"
+          cp "$apk" "$GITHUB_WORKSPACE/$name"
+          echo "APK_NAME=$name" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ env.APK_NAME }}
+          path: ${{ env.APK_NAME }}
+
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="android-$(basename "$PROJECT")-${GITHUB_RUN_NUMBER}"
+          gh release create "$tag" "$APK_NAME" \
+            --draft \
+            --target "$GITHUB_SHA" \
+            --title "Android: $(basename "$PROJECT") (${GITHUB_REF_NAME}, ${GITHUB_SHA::7})" \
+            --notes "Debug APK of \`$PROJECT\` built from ${GITHUB_SHA} on ${GITHUB_REF_NAME}. ABIs: ${TARGETS}. Signed with the Android debug key: sideload it (allow installs from unknown sources); not for Google Play."
