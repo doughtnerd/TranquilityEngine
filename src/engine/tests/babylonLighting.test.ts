@@ -6,6 +6,8 @@ import type { ClusteredLightContainer } from "@babylonjs/core/Lights/Clustered/c
 import type { DirectionalLight } from "@babylonjs/core/Lights/directionalLight.js";
 import type { PointLight } from "@babylonjs/core/Lights/pointLight.js";
 import type { SpotLight } from "@babylonjs/core/Lights/spotLight.js";
+import { RectAreaLight } from "@babylonjs/core/Lights/rectAreaLight.js";
+import { readFileSync } from "node:fs";
 import { RGBE_ReadHeader, RGBE_ReadPixels } from "@babylonjs/core/Misc/HighDynamicRange/hdr.js";
 import { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { Scene } from "@babylonjs/core/scene.js";
@@ -473,6 +475,91 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
     expect(dirty()).toBe(false);
     byName("light:light point")!.shadowEnabled = true; // what the probe sees when a toggle does dirty meshes
     expect(dirty()).toBe(true);
+  });
+
+  describe("area lights, IES profiles and soft shadows (ADR 0688)", () => {
+    type Edges = { _width: Vector3; _height: Vector3 };
+    const areaLights = () => scene.lights.filter((l): l is RectAreaLight => l instanceof RectAreaLight);
+
+    it("makes a Babylon RectAreaLight for an area Light, width × height facing its node's +Z, with the engine's own LTC tables", async () => {
+      Graphics.quality = "High";
+      light({ type: "area", width: 2, height: 0.5, intensity: 3 }, [1, 2, 3]);
+      sync();
+      const [area] = areaLights();
+      expect(area.name).toBe("light:light area");
+      expect(area.position.asArray()).toEqual([1, 2, 3]);
+      expect(area.intensity).toBe(3);
+      const edges = area as unknown as Edges;
+      // Babylon lights the side -(width × height) faces: (-X) × Y = -Z, so the light faces +Z, the node's forward.
+      expect(edges._width.asArray().map((v) => v + 0)).toEqual([-2, 0, 0]);
+      expect(edges._height.asArray()).toEqual([0, 0.5, 0]);
+      const n = Vector3.Cross(edges._width, edges._height).scale(-1);
+      expect(n.z).toBeGreaterThan(0);
+      const tables = (scene as unknown as { _ltcTextures?: { LTC1: BaseTexture; LTC2: BaseTexture } })._ltcTextures;
+      expect(tables).toBeDefined(); // filled before Babylon would fetch its own from its CDN
+      expect(tables!.LTC1.getSize()).toEqual({ width: 64, height: 64 });
+      // The engine's copy loads into them: texel 0 of LTC1 and of LTC2 are the file's first eight half floats (NullEngine
+      // keeps a raw texture's data as its buffer view; it never marks one ready).
+      const file = new Uint16Array(new Uint8Array(readFileSync(new URL("../render/babylon/ltc/areaLightsLTC.bin", import.meta.url))).buffer);
+      const data = (t: BaseTexture) => (t.getInternalTexture() as unknown as { _bufferView: Uint16Array | null })._bufferView;
+      await vi.waitFor(() => expect(data(tables!.LTC2)).not.toBeNull());
+      expect([...data(tables!.LTC1)!.slice(0, 4), ...data(tables!.LTC2)!.slice(0, 4)]).toEqual([...file.slice(0, 8)]);
+      expect(data(tables!.LTC1)!.length).toBe(64 * 64 * 4);
+      expect(shadows).toEqual([]); // area lights cast no shadow maps
+    });
+
+    it("lights only the tier's areaLights nearest the camera, and makes none on a tier without them", () => {
+      Graphics.quality = "Low"; // areaLights 0
+      for (let i = 0; i < 6; i++) light({ type: "area", castShadows: true }, [i * 10, 0, 0]);
+      sync();
+      expect(areaLights()).toHaveLength(0);
+      Graphics.quality = "Medium"; // 4
+      const camera = new TargetCamera("view", new Vector3(55, 0, 0), scene);
+      camera.computeWorldMatrix();
+      engine.step(1 / 60);
+      lighting.sync(World.require(), camera, 1000);
+      const lit = areaLights().filter((l) => l.intensity > 0).map((l) => l.position.x).sort((a, b) => a - b);
+      expect(lit).toEqual([20, 30, 40, 50]); // the four nearest x = 55
+      expect(areaLights()).toHaveLength(4); // the others were never made
+      camera.position.set(-5, 0, 0);
+      camera.computeWorldMatrix();
+      engine.step(1 / 60);
+      lighting.sync(World.require(), camera, 1000);
+      expect(areaLights().filter((l) => l.intensity > 0).map((l) => l.position.x).sort((a, b) => a - b)).toEqual([0, 10, 20, 30]);
+    });
+
+    it("asks for PCSS shadow maps with the light's bias where the tier has soft shadows, and PCF where it hasn't", () => {
+      Graphics.quality = "High"; // softShadows
+      light({ type: "directional", castShadows: true, shadowQuality: "pcss", lightSize: 2, shadowBias: 0.001, shadowNormalBias: 0.05 }, [0, 10, 0], [90, 0, 0]);
+      light({ type: "point", castShadows: true, shadowQuality: "pcss", shadowSoftness: 1 }, [0, 2, 0]);
+      sync();
+      expect(shadows.map((s) => s.filter)).toEqual(["pcss", "pcf"]); // point lights' cube maps have no PCSS
+      expect(shadows[0].bias).toBe(0.001);
+      expect(shadows[0].normalBias).toBe(0.05);
+      expect(shadows[0].lightSizeUV).toBeCloseTo(4 * Math.tan(Math.PI / 180));
+      expect(shadows[1].kernel).toBe("high");
+      expect([shadows[1].bias, shadows[1].normalBias]).toEqual([0.0005, 0.02]); // the defaults the shadow task had fixed
+      Graphics.quality = "Medium"; // no soft shadows
+      sync();
+      expect(shadows.map((s) => s.filter)).toEqual(["pcf", "pcf"]);
+      expect(shadows[0].lightSizeUV).toBe(0);
+    });
+
+    it("shapes a spot light by its IES profile once the profile loads, as a light of the scene's own", async () => {
+      const ies = readFileSync(new URL("../render/lights/fixtures/downlight.ies", import.meta.url));
+      Assets.addSource(Assets.fromObject({ "lamps/down.ies": `data:text/plain;base64,${ies.toString("base64")}` }));
+      light({ type: "spot", iesProfile: "lamps/down.ies" });
+      sync();
+      const spot = byName("light:light spot") as SpotLight;
+      expect(spot.iesProfileTexture).toBeNull(); // still loading
+      await vi.waitFor(() => {
+        sync();
+        expect(spot.iesProfileTexture).not.toBeNull();
+      });
+      expect(spot.iesProfileTexture!.getSize()).toEqual({ width: 180, height: 1 });
+      lighting.dispose();
+      expect(spot.isDisposed()).toBe(true);
+    });
   });
 });
 

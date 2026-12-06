@@ -231,6 +231,14 @@ export interface ShadowRequest {
   mapSize: number;
   numCascades: number;
   shadowMaxZ: number;
+  /** ADR 0688: the filter (`pcss` only where the tier has soft shadows, `render/lights/lightRules.ts`) and PCF's kernel. */
+  filter: "pcf" | "pcss";
+  kernel: "low" | "medium" | "high";
+  /** The light's depth and normal bias. */
+  bias: number;
+  normalBias: number;
+  /** PCSS: the light's size as a share of the shadow map (`pcssLightSizeUV`); 0 with PCF. */
+  lightSizeUV: number;
 }
 
 /** A camera's 2D light textures (ADR 0399): handles per layer batch and style slot, and their wrapped textures once built. */
@@ -819,10 +827,7 @@ export class BabylonFrame {
     task.camera = camera;
     task.objectList = this.casterList;
     task.mapSize = s.mapSize;
-    task.filter = ShadowGenerator.FILTER_PCF;
-    task.filteringQuality = ShadowGenerator.QUALITY_MEDIUM;
-    task.bias = 0.0005;
-    task.normalBias = 0.02;
+    this.shadowFilter(task, s);
     if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
       task.numCascades = s.numCascades;
       task.stabilizeCascades = true;
@@ -832,6 +837,20 @@ export class BabylonFrame {
     }
     graph.addTask(task);
     return task;
+  }
+
+  /**
+   * A light's shadow filter and bias (ADR 0688), at build and each frame: the task hands each value to its generator
+   * as it changes (a filter change recompiles the lit materials, not the graph), and nothing when it doesn't.
+   */
+  private shadowFilter(task: FrameGraphShadowGeneratorTask, s: ShadowRequest): void {
+    const pcss = s.filter === "pcss";
+    task.filter = pcss ? ShadowGenerator.FILTER_PCSS : ShadowGenerator.FILTER_PCF;
+    task.filteringQuality = pcss || s.kernel === "medium" ? ShadowGenerator.QUALITY_MEDIUM : s.kernel === "high" ? ShadowGenerator.QUALITY_HIGH : ShadowGenerator.QUALITY_LOW;
+    task.bias = s.bias;
+    task.normalBias = s.normalBias;
+    const generator = task.shadowGenerator;
+    if (pcss && generator && generator.contactHardeningLightSizeUVRatio !== s.lightSizeUV) generator.contactHardeningLightSizeUVRatio = s.lightSizeUV;
   }
 
   /**
@@ -1107,6 +1126,7 @@ export class BabylonFrame {
     this.current = views;
     shadows.forEach((s, i) => {
       const task = this.shadowTasks[i];
+      if (task) this.shadowFilter(task, s); // ADR 0688
       if (task instanceof FrameGraphCascadedShadowGeneratorTask) {
         task.shadowMaxZ = s.shadowMaxZ;
         cullCascades(task, this.expander);
