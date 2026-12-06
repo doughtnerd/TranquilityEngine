@@ -253,7 +253,7 @@ describe("the surface's diagnostics (ADR 0154, 0050)", () => {
     const surface = new BabylonSurface(fakeDom(), new FakeSettings() as never, "runtime");
     expect(await surface.started).toBe(true);
     const world = {} as World; // the surface only claims it and hands it to the renderer
-    expect(surface.diagnostics().quality).toEqual({ tier: "High", pixelRatio: 1, shadows: true, shadowMapSize: 2048, msaa: true });
+    expect(surface.diagnostics().quality).toEqual({ tier: "High", pixelRatio: 1, shadows: true, shadowMapSize: 2048, msaa: false }); // High smooths edges with TAA (ADR 0685), single-sampled
 
     Graphics.quality = "Low";
     expect(surface.diagnostics().quality).toMatchObject({ tier: "Low", pixelRatio: 1, shadows: false, shadowMapSize: 0, msaa: false });
@@ -263,7 +263,7 @@ describe("the surface's diagnostics (ADR 0154, 0050)", () => {
 
     Graphics.quality = "Ultra";
     surface.sync(world);
-    expect(surface.diagnostics().quality).toEqual({ tier: "Ultra", pixelRatio: 1.25, shadows: true, shadowMapSize: 4096, msaa: true });
+    expect(surface.diagnostics().quality).toEqual({ tier: "Ultra", pixelRatio: 1.25, shadows: true, shadowMapSize: 4096, msaa: false });
     expect(resize).toHaveBeenLastCalledWith(1.25);
     surface.dispose();
   });

@@ -684,7 +684,7 @@ describe("a camera's passes with volumetric fog (ADR 0675)", () => {
     expect(planCameraPasses(null, false, null, false, layout).passes).toEqual(["clear", "geometry", "volumetric", "render", "volumetricApply", "finish"]);
     const all = planCameraPasses(fx({ ambientOcclusion: { intensity: 1, radius: 1, quality: "low" }, bloom: { intensity: 1, threshold: 0.9, radius: 0.85 } }), false, null, false, layout);
     expect(all.passes).toEqual(["clear", "geometry", "volumetric", "render", "volumetricApply", "ao", "bloom", "finish"]);
-    expect(planCameraPasses(null, false, null, false, layout).geometry).toEqual({ normals: false });    // Half-res particles (ADR 0673) composite after the opaque surfaces are fogged and the transparent ones drawn.
+    expect(planCameraPasses(null, false, null, false, layout).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false });    // Half-res particles (ADR 0673) composite after the opaque surfaces are fogged and the transparent ones drawn.
     expect(planCameraPasses(null, false, null, true, layout).passes).toEqual(["clear", "geometry", "volumetric", "render", "volumetricApply", "lowres", "finish"]);
   });
 
