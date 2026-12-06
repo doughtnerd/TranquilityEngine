@@ -86,16 +86,21 @@ jobs:
           workspaces: build/android-export/src-tauri
           key: android-${{ env.TARGETS }}
 
+      # Gradle calls the Tauri CLI back during the build, by the command init ran: give the export folder
+      # its own package.json with the repo's CLI version, so that command is `npm run tauri`.
       - name: Generate the Android project
         working-directory: ${{ env.EXPORT_DIR }}
         run: |
-          "$GITHUB_WORKSPACE/node_modules/.bin/tauri" android init --ci
+          cli=$(node -p "require('$GITHUB_WORKSPACE/node_modules/@tauri-apps/cli/package.json').version")
+          printf '{ "private": true, "scripts": { "tauri": "tauri" } }\n' > package.json
+          npm install --no-audit --no-fund --save-dev "@tauri-apps/cli@$cli"
+          npm run tauri -- android init --ci
 
       - name: Build the APK
         working-directory: ${{ env.EXPORT_DIR }}
         run: |
           # shellcheck disable=SC2086
-          "$GITHUB_WORKSPACE/node_modules/.bin/tauri" android build --ci --debug --apk --target $TARGETS
+          npm run tauri -- android build --ci --debug --apk --target $TARGETS
           apk=$(find src-tauri/gen/android/app/build/outputs/apk -name '*.apk' | head -n 1)
           if [ -z "$apk" ]; then echo "::error::No APK was built"; exit 1; fi
           name="$(basename "$PROJECT")-${GITHUB_SHA::7}-debug.apk"
