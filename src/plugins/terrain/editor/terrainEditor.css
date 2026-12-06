@@ -1,0 +1,13 @@
+/* The Terrain card's tools in the Inspector (ADR 0689 §2): tool buttons, brush sliders, layers, import and undo. */
+.terrain-editor { display: flex; flex-direction: column; gap: 6px; padding: 6px 8px 8px; border-top: 1px solid var(--border); outline: none; }
+.terrain-tools, .terrain-layers { display: flex; flex-wrap: wrap; gap: 4px; }
+.terrain-tools button, .terrain-layers button { padding: 2px 8px; }
+.terrain-tools button.active, .terrain-layers button.active { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.terrain-layer-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 4px; border: 1px solid var(--border-strong); border-radius: 2px; vertical-align: middle; }
+.terrain-brush-row { display: grid; grid-template-columns: 70px 1fr 56px; align-items: center; gap: 6px; }
+.terrain-brush-row input[type="range"] { width: 100%; accent-color: var(--accent); }
+.terrain-brush-label { color: var(--muted); font-size: var(--fs-sm); }
+.terrain-brush-value { font-size: var(--fs-sm); text-align: right; font-variant-numeric: tabular-nums; }
+.terrain-editor-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.terrain-editor-note { margin: 0; font-size: var(--fs-sm); color: var(--muted); }
+.terrain-editor-error { margin: 0; padding: 4px 6px; border: 1px solid var(--danger); border-radius: 4px; background: var(--danger-soft); color: var(--danger); font-size: var(--fs-sm); }

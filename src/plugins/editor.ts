@@ -13,6 +13,7 @@ import { physicsEditorPlugin } from "./physics/editor";
 import { particlesEditorPlugin } from "./particles/editor";
 import { skyEditorPlugin } from "./sky/editor";
 import { subtitlesEditorPlugin } from "./subtitles/editor";
+import { terrainEditorPlugin } from "./terrain/editor";
 import { tilemapsEditorPlugin } from "./tilemaps/editor";
 import { meshesEditorPlugin } from "./meshes/editor";
 import { environmentEditorPlugin } from "./environment/editor";
@@ -46,6 +47,7 @@ const EDITOR_HALVES: { readonly [K in FirstPartyPlugin]?: EditorPlugin } = {
   animation: animationEditorPlugin,
   ragdoll: ragdollEditorPlugin,
   water: waterEditorPlugin,
+  terrain: terrainEditorPlugin,
 };
 
 /** The first-party editor halves, in registration order (panels, settings categories). */
