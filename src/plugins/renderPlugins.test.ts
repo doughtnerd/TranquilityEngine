@@ -43,7 +43,7 @@ const TODAY = ["sprites", "tilemaps", "meshes", "fog", "sky", "particles", "prob
  * them; the Lines plugin's ribbons (ADR 0396) after the meshes in `content` (their shadow casters are collected with
  * them), the Lights 2D plugin's light volumes (ADR 0415) in `content`, and the Decals plugin's (ADR 0395) in `effects`.
  */
-const TODAY_ALL = ["sprites", "tilemaps", "meshes", "lines", "lights2dVolumes", "skinning", "skinnedSprites", "fog", "sky", "particles", "decals", "probes", "water", "ui"];
+const TODAY_ALL = ["sprites", "tilemaps", "meshes", "lines", "lights2dVolumes", "skinning", "skinnedSprites", "fog", "sky", "particles", "decals", "probes", "lightProbeVolumes", "water", "ui"];
 
 afterEach(() => applyTestPlugins()); // as Vitest's setup file leaves it
 

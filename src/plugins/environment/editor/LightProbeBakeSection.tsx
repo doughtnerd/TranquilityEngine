@@ -6,7 +6,6 @@ import { LightProbeVolume, type LightProbeBakeProgress } from "../../../engine/r
 import { probeGrid } from "../../../engine/render/probeVolume/grid";
 import { editor, type InspectorSectionProps } from "../../../editor/sdk";
 import { bakeLightProbes } from "./lightProbeBake";
-import "../../../editor/ui/bake.css";
 
 const LIGHT_PROBE_VOLUME = "engine.LightProbeVolume";
 

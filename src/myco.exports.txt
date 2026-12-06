@@ -267,6 +267,9 @@ Light2DOverlap: type
 Light2DType: type
 Light: value
 LightBlendStyle: type
+LightProbeBakeProgress: type
+LightProbeRefresh: type
+LightProbeVolume: value
 LightType: type
 Lighting2DSettings: type
 LineOptions: type
