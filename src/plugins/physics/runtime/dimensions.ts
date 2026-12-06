@@ -8,7 +8,7 @@
 import type { PhysicsBackend2D, PhysicsBackend3D, PhysicsDimension } from "./backend";
 import { CharacterController } from "./CharacterController";
 import { CharacterController2D } from "./CharacterController2D";
-import { BoxCollider, CapsuleCollider, MeshCollider, SphereCollider } from "./Collider";
+import { BoxCollider, CapsuleCollider, MeshCollider, SphereCollider, TerrainCollider } from "./Collider";
 import { BoxCollider2D, CircleCollider2D, EdgeCollider2D, PolygonCollider2D } from "./Collider2D";
 import type { PhysicsWorld2D } from "./core/PhysicsWorld2D";
 import type { PhysicsWorld3D } from "./core/PhysicsWorld3D";
@@ -32,7 +32,7 @@ const PHYSICS_2D_DIMENSION: PhysicsDimensionDescription<PhysicsWorld2D> = {
 const PHYSICS_3D_DIMENSION: PhysicsDimensionDescription<PhysicsWorld3D> = {
   dimension: "3d",
   serviceId: PHYSICS_3D,
-  components: [RigidBody, BoxCollider, SphereCollider, CapsuleCollider, MeshCollider, CharacterController, FixedJoint, HingeJoint, SliderJoint, BallJoint, RopeJoint, SpringJoint],
+  components: [RigidBody, BoxCollider, SphereCollider, CapsuleCollider, MeshCollider, TerrainCollider, CharacterController, FixedJoint, HingeJoint, SliderJoint, BallJoint, RopeJoint, SpringJoint],
   systemStem: "engine.Physics3D",
   create: (world, core, backend) => new core.PhysicsWorld3D(world, backend as PhysicsBackend3D),
   raycast: (p, origin, dir, maxDistance) => p?.raycast(origin, dir, maxDistance) ?? null,

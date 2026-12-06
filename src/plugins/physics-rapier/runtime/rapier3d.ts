@@ -310,6 +310,13 @@ class RapierWorld3D implements PhysicsWorld3DBackend {
         }
         return RAPIER.ColliderDesc.trimesh(s.vertices, s.indices);
       }
+      case "heightfield": {
+        // Rapier's grid is column-major, rows along z and columns along x, centred, cells counted (not samples).
+        const { columns, rows, heights } = s;
+        const m = new Float32Array(columns * rows);
+        for (let r = 0; r < rows; r++) for (let c = 0; c < columns; c++) m[r + c * rows] = heights[r * columns + c];
+        return RAPIER.ColliderDesc.heightfield(rows - 1, columns - 1, m, new RAPIER.Vector3(s.sizeX, 1, s.sizeZ));
+      }
     }
   }
 

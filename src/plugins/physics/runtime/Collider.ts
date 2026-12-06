@@ -4,6 +4,7 @@ import { Vector3 } from "../../../engine/core/math";
 import { AssetRef, PlainObject, component, field } from "../../../engine/core/registry";
 import type { GameObject } from "../../../engine/core/GameObject";
 import { AXIS_INDEX, type ShapeFields3D } from "../../../engine/physics/shape3d";
+import { findHeightfieldSource3D, type HeightfieldSource3D } from "../../../engine/physics/heightfieldSource";
 import type { PhysicsMaterial } from "../../../engine/physics/types";
 import type { Dim3 } from "./backend";
 import type { ColliderState } from "./core/state";
@@ -91,6 +92,22 @@ export class MeshCollider extends Collider {
 
   override _shapeFields(): ShapeFields3D {
     return { kind: "mesh", mesh: this.mesh, convex: this.convex };
+  }
+}
+
+/**
+ * A heightfield collider (ADR 0689 §2): the shape of the heightfield source on its node (a Terrain), scaled with the
+ * node. It collides like ground, with no thickness below the surface, and has no shape until its source has loaded.
+ */
+@component("engine.TerrainCollider")
+export class TerrainCollider extends Collider {
+  /** The source it builds from: the first Component on its node that offers a heightfield, or null. */
+  get source(): HeightfieldSource3D | null {
+    return findHeightfieldSource3D(this.node);
+  }
+
+  override _shapeFields(): ShapeFields3D {
+    return { kind: "heightfield" };
   }
 }
 
