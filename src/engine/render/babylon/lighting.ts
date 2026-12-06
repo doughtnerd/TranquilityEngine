@@ -39,6 +39,7 @@ import { BabylonIesProfiles } from "./iesTextures";
 import { contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "../lights/lightRules";
 import { CONTACT_LIGHT_FLOATS, contactShadowLights, type ContactShadowLights } from "../lights/contactShadowMarch";
 import { setContactShadowLights } from "./contactShadowMaterial";
+import { effectiveLightUnit, lightIntensityScale } from "../exposure";
 
 import { onceWarner } from "../../core/onceWarnings";
 
@@ -486,8 +487,23 @@ export class BabylonLighting implements LightingContributions {
     }
     // In place: no new colours or vectors per light per frame (Babylon reads them by value).
     const color = light.diffuse.set(l.color.r, l.color.g, l.color.b).toLinearSpaceToRef(light.diffuse);
-    light.intensity = Math.max(0, l.intensity);
+    light.intensity = this.intensityOf(l);
     return this.pose(world, l, light, color);
+  }
+
+  /**
+   * ADR 0686: a Light's intensity in the shader's scale (Babylon's photometric one: lux, candela, nits), from its unit.
+   * A spot light with an IES profile in candela shines at the profile's peak candela times `intensity` (once loaded).
+   */
+  private intensityOf(l: Light): number {
+    const intensity = Math.max(0, l.intensity);
+    const unit = effectiveLightUnit(l.type, l.unit ?? "legacy");
+    if (unit === "legacy") return intensity;
+    if (unit === "candela" && l.type === "spot" && l.iesProfile) {
+      const peak = this.ies.peakCandela(l.iesProfile);
+      if (peak !== null) return intensity * peak;
+    }
+    return intensity * lightIntensityScale(l.type, unit, l.width, l.height);
   }
 
   /**

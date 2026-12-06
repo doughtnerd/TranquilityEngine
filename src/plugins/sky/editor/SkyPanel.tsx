@@ -33,7 +33,7 @@ const num = (label: string, path: Path, min: number, max: number, step: number, 
 const SUN_POSITION = "Sun position";
 
 const SECTIONS: Section[] = [
-  { title: "Sky", fields: [{ kind: "choice", label: "Mode", path: ["mode"], options: [["atmosphere", "Atmosphere (physically based)"], ["gradient", "Gradient"]] }, num("Exposure", ["exposure"], -6, 6, 0.1, "Stops: +1 is twice as bright")] },
+  { title: "Sky", fields: [{ kind: "choice", label: "Mode", path: ["mode"], options: [["atmosphere", "Atmosphere (physically based)"], ["gradient", "Gradient"]] }, num("Exposure", ["exposure"], -6, 6, 0.1, "Stops: +1 is twice as bright"), { kind: "bool", label: "Physical units", path: ["physicalUnits"], hint: "The sky in nits and its sun in lux (noon intensity 3 = 100,000 lux), for physical lights and exposure" }] },
   {
     title: "Atmosphere",
     when: (s) => s.mode === "atmosphere",

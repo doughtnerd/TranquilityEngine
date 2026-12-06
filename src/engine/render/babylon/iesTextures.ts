@@ -14,6 +14,8 @@ import { iesSpotRow, parseIes, IES_SPOT_SAMPLES } from "../lights/ies";
 
 interface Entry {
   texture: RawTexture | null;
+  /** The profile's highest candela (ADR 0686), once loaded. */
+  peak: number | null;
 }
 
 /** @internal IES profile textures for one Babylon scene. */
@@ -27,7 +29,7 @@ export class BabylonIesProfiles {
     const key = normalizeAssetPath(path);
     let e = this.entries.get(key);
     if (!e) {
-      const entry: Entry = { texture: null };
+      const entry: Entry = { texture: null, peak: null };
       this.entries.set(key, entry);
       e = entry;
       Promise.resolve()
@@ -37,10 +39,17 @@ export class BabylonIesProfiles {
           for (const p of profile.problems) console.warn(`[myco] ${p}`);
           if (this.entries.get(key) !== entry) return;
           entry.texture = this.upload(iesSpotRow(profile));
+          entry.peak = profile.maxCandela;
         })
         .catch((err) => console.error(`[myco] IES profile "${key}" couldn't load: ${(err as Error).message}`));
     }
     return e.texture;
+  }
+
+  /** ADR 0686: the profile's peak candela, for a spot light set in candela; null while it loads or when it failed. */
+  peakCandela(path: string): number | null {
+    this.get(path); // starts the load on first use
+    return this.entries.get(normalizeAssetPath(path))?.peak ?? null;
   }
 
   private upload(row: Float32Array): RawTexture {

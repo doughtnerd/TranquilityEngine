@@ -25,17 +25,28 @@ today's behaviour).
   to a 64-bin log2 histogram of luminance between `autoExposureMin` and `autoExposureMax` (EV100, −4 and 16). The
   average of the bins between the `autoExposureLowPercent` (50) and `autoExposureHighPercent` (95) percentiles is the
   scene EV; exposure adapts towards it at `adaptationSpeedUp` (3 EV/s) and `adaptationSpeedDown` (1 EV/s), plus
-  `exposureCompensation`. On WebGPU the histogram is a compute shader; on WebGL2 a mip chain of log luminance
-  (average, no percentiles) stands in. The result stays on the GPU: the finish pass reads a 1×1 exposure texture, so
-  there is no read-back stall.
+  `exposureCompensation`. The colour is first written as EV100 (log2 luminance + 3) into a 256×256 texture. On WebGPU
+  the histogram is a compute shader and a second one adapts into a storage buffer and a 1×1 storage texture; on WebGL2
+  a chain of 4×4 reductions (256 → 1, the average EV, no percentiles) stands in, adapting into a 1×1 history texture
+  that the finish pass reads one frame behind. The result stays on the GPU: the finish pass reads a 1×1 texture of the
+  adapted EV100 and multiplies by 1 / (1.2 · 2^EV), so there is no read-back stall. Adaptation is linear in EV,
+  clamped to the range; the first frame after a build jumps straight to the metered value.
 - The pure rules (EV100, the percentile average, adaptation steps) live in `render/exposure.ts`, renderer-neutral and
-  unit-tested; Babylon only runs the passes.
+  unit-tested; the shaders (`render/exposureShaders.ts`, KSL plus WGSL compute) repeat them, and the KSL kernels are
+  tested as JavaScript. Babylon (`render/babylon/autoExposure.ts`) only runs the passes. `manual` is unchanged.
 
 **Physical light units.** `Light` gains `unit: "legacy" | "lux" | "lumen" | "candela" | "nits"` (default `"legacy"`).
-Directional lights take `lux`; point and spot `lumen` or `candela`; area lights (ADR 0688) `lumen` or `nits`. Babylon's
-light `intensityMode` and our conversion constants turn them into the shader's radiometric scale, so a 100,000 lux sun
-with a physical camera at f/16, 1/100 s, ISO 100 reads as a sunny day. `legacy` keeps every existing scene unchanged.
-The sky asset gains `physicalUnits` (false): on, its sun disc and sky radiance are in nits, matching a lux sun.
+Directional lights take `lux`; point and spot `lumen` or `candela`; area lights (ADR 0688) `lumen` or `nits`; any other
+pairing reads as `legacy`. The shader's scale is Babylon's own photometric one (its automatic intensity mode reads a
+directional light's intensity as lux, a point or spot light's as candela, and an area light's as nits), so lux, candela
+and nits pass through unchanged and only lumen is converted (1 / 4π for point and spot, as Babylon's luminous-power
+mode and Unreal do; 1 / (π · width · height) for a Lambertian area light), in `render/exposure.ts`; Babylon's
+`intensityMode` is left automatic. A 100,000 lux sun with a physical camera at f/16, 1/100 s, ISO 100 reads as a sunny
+day. `legacy` keeps every existing scene unchanged (its values read as those units, a very dim scene that manual
+exposure 1 suits). A spot light with an IES profile in `candela` shines at the profile's peak candela times its
+`intensity`. The sky asset gains `physicalUnits` (false, written only when on): on, its radiance (sun disc, moon, sky,
+clouds, and its horizon's fog blend) is in nits and the light it drives in lux, both `SKY_PHYSICAL_SCALE` (100,000 / 3)
+times the unitless values, so the default noon sun (`sunIntensity` 3) is a 100,000 lux sun.
 
 **Tiers.** Automatic exposure is always allowed (its cost is one small pass); the tier gains nothing.
 
@@ -56,7 +67,9 @@ The sky asset gains `physicalUnits` (false): on, its sun disc and sky radiance a
 
 **Negative / costs**
 - Two code paths for the histogram (compute on WebGPU, mip chain on WebGL2).
-- Mixed `legacy` and physical lights in one scene are easy to misbalance; the inspector warns when a World mixes them.
+- Mixed `legacy` and physical lights in one scene are easy to misbalance; the inspector warns under a Light when its
+  scene mixes them (an Inspector section, ADR 0131).
+- The WebGL2 path averages without percentiles and lags a frame.
 
 ## Deprecates
 
@@ -65,6 +78,7 @@ Nothing. `exposure` keeps its meaning in `manual` mode.
 ## Open questions
 
 - A metering mask (centre-weighted, spot) for automatic exposure.
+- The World's Fog colour stays unitless: with physical units, fog on meshes needs a matching colour scale.
 - A physical camera component shared by depth of field (aperture → bokeh) once ADR 0051's depth of field is reworked.
 
 ## References

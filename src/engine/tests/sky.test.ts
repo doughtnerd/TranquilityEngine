@@ -439,3 +439,31 @@ describe("a Light flagged sun places the sky's sun (ADR 0539)", () => {
     close(w.sky.sunDirection.toArray(), directionFromAngles(elevation, azimuth + 40));
   });
 });
+
+describe("a sky in physical units (ADR 0686)", async () => {
+  const { packSkyUniforms } = await import("../render/babylon/sky/skyUniforms");
+  const { SKY_UNIFORMS } = await import("../render/babylon/sky/skyShader");
+  const { SKY_PHYSICAL_SCALE } = await import("../sky/skyFormat");
+  const at = (u: Float32Array, name: string) => Array.from(u.slice(SKY_UNIFORMS.indexOf(name as never) * 4, SKY_UNIFORMS.indexOf(name as never) * 4 + 4));
+  const frame = (settings = defaultSky()) => ({ settings, time: 12, seconds: 0, rotation: 0, intensity: 1, fog: { color: [0.5, 0.5, 0.5], amount: 0 }, baking: false, moonTexture: false, milkyWayTexture: false });
+  const physical = () => ({ ...defaultSky(), physicalUnits: true });
+
+  it("is off by default and saved only when on, so existing skies save as before", () => {
+    expect(defaultSky().physicalUnits).toBe(false);
+    expect(formatSky(defaultSky())).not.toContain("physicalUnits");
+    const text = formatSky(physical());
+    expect(JSON.parse(text).physicalUnits).toBe(true);
+    expect(parseSky(JSON.parse(text)).settings.physicalUnits).toBe(true);
+    expect(parseSky({ format: SKY_FORMAT, physicalUnits: "yes" }).problems[0]?.message).toContain("physicalUnits");
+  });
+
+  it("draws its radiance (and its horizon's fog) in nits, and drives the sun in lux: the default noon sun is 100,000 lux", () => {
+    const plain = packSkyUniforms(frame());
+    const nits = packSkyUniforms(frame(physical()));
+    near(at(nits, "skyOut")[0] / at(plain, "skyOut")[0], SKY_PHYSICAL_SCALE, SKY_PHYSICAL_SCALE * 1e-5); // float32 uniforms
+    near(at(nits, "fogCol")[0] / at(plain, "fogCol")[0], SKY_PHYSICAL_SCALE, SKY_PHYSICAL_SCALE * 1e-5);
+    expect(at(nits, "fogCol")[3]).toBe(at(plain, "fogCol")[3]);
+    expect(defaultSky().lighting.sunIntensity * SKY_PHYSICAL_SCALE).toBeCloseTo(100000);
+    near(skyLight(physical(), 12).intensity / skyLight(defaultSky(), 12).intensity, SKY_PHYSICAL_SCALE, 1e-6 * SKY_PHYSICAL_SCALE);
+  });
+});

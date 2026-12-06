@@ -401,6 +401,7 @@ button:disabled:hover { background: var(--button); }
 .inner-name { color: var(--link); }
 .prefab-actions { display: flex; align-items: center; gap: 6px; margin: -4px 0 8px; flex-wrap: wrap; }
 .prefab-actions .override-count { color: var(--muted); font-size: var(--fs-md); margin-right: auto; }
+.light-units-warning { margin: -4px 0 8px; font-size: var(--fs-sm); color: var(--warning); }
 .fields .label-cell.overridden { border-left-color: var(--accent); }
 .fields .label-cell.overridden > label { color: var(--text); font-weight: 600; }
 .fields .revert { padding: 0 4px; line-height: 1.2; font-size: var(--fs-md); background: none; border: none; color: var(--accent); }

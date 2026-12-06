@@ -222,6 +222,23 @@ describe("screen-space reflections and GI (ADR 0687)", () => {
   });
 });
 
+describe("automatic exposure's pass (ADR 0686)", () => {
+  const auto = { minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1 };
+
+  it("follows TAA, before the effects, only with automatic exposure", () => {
+    expect(planCameraPasses(effects()).passes).not.toContain("exposure");
+    expect(planCameraPasses(effects({ autoExposure: null })).passes).not.toContain("exposure");
+    const passes = planCameraPasses(effects({ antialias: "taa", autoExposure: auto, bloom })).passes;
+    expect(passes.indexOf("exposure")).toBe(passes.indexOf("taa") + 1);
+    expect(passes.indexOf("exposure")).toBeLessThan(passes.indexOf("bloom"));
+  });
+
+  it("rebuilds when it comes or goes, not when its settings change (uniforms)", () => {
+    expect(key(effects({ autoExposure: auto }))).not.toBe(key(effects()));
+    expect(key(effects({ autoExposure: { ...auto, minEv: 0, speedUp: 10 } }))).toBe(key(effects({ autoExposure: auto })));
+  });
+});
+
 describe("contact shadows (ADR 0688)", () => {
   it("run after the geometry pass, whose depth they march, and before the render pass", () => {
     expect(planCameraPasses(null, false, null, false, null, 2).passes).toEqual(["clear", "geometry", "contactShadows", "render", "finish"]);

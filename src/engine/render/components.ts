@@ -9,6 +9,9 @@ import { Color, Vector2, Vector3 } from "../core/math";
 import { AssetRef, PlainObject, component, field } from "../core/registry";
 import { World } from "../core/World";
 import { sampleLights2D } from "./lights2D/sample";
+import type { LightUnit } from "./exposure";
+
+export type { LightUnit } from "./exposure";
 
 export { Camera, type Projection } from "./camera";
 export { LODGroup, MeshRenderer, type LodFade, type MaterialPropertyValue } from "./meshRenderer";
@@ -173,6 +176,17 @@ export class Light extends Component {
   @field(String, { choices: ["directional", "point", "spot", "ambient", "area"] }) type: LightType = "directional";
   @field(Color) color = Color.white;
   @field(Number) intensity = 1;
+  /**
+   * ADR 0686: what `intensity` is measured in. `legacy` (the default) keeps the unitless scale above. Directional
+   * lights take `lux`; point and spot `lumen` or `candela`; area lights `lumen` or `nits`; any other pairing reads as
+   * `legacy`. A spot light with an IES profile in `candela` shines at the profile's own candela times `intensity`.
+   */
+  @field(String, {
+    choices: ["legacy", "lux", "lumen", "candela", "nits"],
+    description: "What intensity is measured in. Legacy keeps the engine's unitless scale; physical units (lux for the sun, lumen or candela for lamps, nits for area lights) pair with a physical or automatic exposure.",
+    shownWhen: (t) => t.type !== "ambient",
+  })
+  unit: LightUnit = "legacy";
   /** Point and spot: how far the light reaches, in metres (0 = no limit). */
   @field(Number) range = 10;
   /** Spot: the cone's full angle in degrees. */
@@ -248,6 +262,9 @@ export class Light extends Component {
 
 export type ToneMapping = "none" | "aces" | "agx" | "neutral";
 
+/** How a camera's exposure is set (ADR 0686). */
+export type ExposureMode = "manual" | "physical" | "automatic";
+
 /**
  * Post-processing for the camera on the same node (ADR 0051). Effects run when this component
  * asks for them and the graphics quality tier allows them. The main (lowest-depth) camera gets
@@ -257,8 +274,34 @@ export type ToneMapping = "none" | "aces" | "agx" | "neutral";
 export class PostProcessing extends Component {
   /** Tone mapping curve applied to the HDR scene. */
   @field(String, { choices: ["none", "aces", "agx", "neutral"] }) toneMapping: ToneMapping = "agx";
-  /** Exposure multiplier applied before tone mapping (1 = unchanged). */
-  @field(Number) exposure = 1;
+  /**
+   * ADR 0686: `manual` multiplies by `exposure`; `physical` exposes like a camera (`aperture`, `shutterSpeed`, `iso`);
+   * `automatic` adapts to the scene's brightness like an eye.
+   */
+  @field(String, { choices: ["manual", "physical", "automatic"], description: "Manual multiplies by Exposure; Physical exposes like a camera (aperture, shutter, ISO); Automatic adapts to the scene's brightness like an eye." })
+  exposureMode: ExposureMode = "manual";
+  /** Exposure multiplier applied before tone mapping (1 = unchanged), in `manual` mode. */
+  @field(Number, { shownWhen: (t) => t.exposureMode !== "physical" && t.exposureMode !== "automatic" }) exposure = 1;
+  /** Physical: the lens's f-number (16 = the sunny 16 rule). */
+  @field(Number, { description: "The lens's f-number: higher lets in less light.", shownWhen: (t) => t.exposureMode === "physical" }) aperture = 16;
+  /** Physical: the shutter time in seconds. */
+  @field(Number, { description: "How long the shutter is open, in seconds (0.01 = 1/100 s).", shownWhen: (t) => t.exposureMode === "physical" }) shutterSpeed = 0.01;
+  /** Physical: the sensor's sensitivity. */
+  @field(Number, { description: "The sensor's sensitivity (ISO): higher is brighter.", shownWhen: (t) => t.exposureMode === "physical" }) iso = 100;
+  /** Physical and automatic: stops added to the exposure (+1 = twice as bright). */
+  @field(Number, { description: "Stops added to the exposure: +1 is twice as bright, -1 half.", shownWhen: (t) => t.exposureMode === "physical" || t.exposureMode === "automatic" }) exposureCompensation = 0;
+  /** Automatic: the darkest scene brightness (EV100) it adapts to; darker scenes look darker. */
+  @field(Number, { description: "The darkest scene brightness it adapts to, in EV100 (darker scenes look darker).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureMin = -4;
+  /** Automatic: the brightest scene brightness (EV100) it adapts to. */
+  @field(Number, { description: "The brightest scene brightness it adapts to, in EV100 (brighter scenes look brighter).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureMax = 16;
+  /** Automatic: pixels darker than this percentile (0 to 100) are left out of the average. */
+  @field(Number, { description: "Pixels darker than this percentile are left out of the average (0 to 100).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureLowPercent = 50;
+  /** Automatic: pixels brighter than this percentile (a sky, a lamp; 0 to 100) are left out of the average. */
+  @field(Number, { description: "Pixels brighter than this percentile (a sky, a lamp) are left out of the average (0 to 100).", shownWhen: (t) => t.exposureMode === "automatic" }) autoExposureHighPercent = 95;
+  /** Automatic: how fast it adapts to a brighter scene, in stops per second. */
+  @field(Number, { description: "How fast it adapts to a brighter scene, in stops per second.", shownWhen: (t) => t.exposureMode === "automatic" }) adaptationSpeedUp = 3;
+  /** Automatic: how fast it adapts to a darker scene, in stops per second. */
+  @field(Number, { description: "How fast it adapts to a darker scene, in stops per second.", shownWhen: (t) => t.exposureMode === "automatic" }) adaptationSpeedDown = 1;
 
   /** Bloom glow around bright areas. */
   @field(Boolean) bloom = false;

@@ -167,7 +167,21 @@ export interface SkySettings {
   horizon: SkyHorizon;
   /** Exposure in stops (0 = unchanged, +1 = twice as bright). */
   exposure: number;
+  /**
+   * ADR 0686: physical units. On, the sky's radiance (sun disc, moon, sky, clouds) is in nits and the light it drives in
+   * lux, `SKY_PHYSICAL_SCALE` times the unitless values (the default noon sun, `sunIntensity` 3, is a 100,000 lux sun),
+   * to pair with Lights in physical units and a physical or automatic exposure. Off (the default): unitless.
+   */
+  physicalUnits: boolean;
   lighting: SkyLighting;
+}
+
+/** ADR 0686: how much a sky with `physicalUnits` scales its radiance and driven light: `sunIntensity` 3 reads as 100,000 lux. */
+export const SKY_PHYSICAL_SCALE = 100000 / 3;
+
+/** The factor a sky's radiance and driven light are drawn at (ADR 0686): `SKY_PHYSICAL_SCALE` with physical units, else 1. */
+export function skyUnitScale(s: Pick<SkySettings, "physicalUnits">): number {
+  return s.physicalUnits ? SKY_PHYSICAL_SCALE : 1;
 }
 
 export function defaultCloudLayer(): SkyCloudLayer {
@@ -187,6 +201,7 @@ export function defaultSky(): SkySettings {
     stars: { enabled: true, density: 0.5, brightness: 1, twinkle: 0.5, milkyWay: "", milkyWayIntensity: 0.5 },
     horizon: { fogBlend: 0, height: 10, color: "#c8d2dc" },
     exposure: 0,
+    physicalUnits: false,
     lighting: { driveSunLight: true, sunIntensity: 3, moonIntensity: 0.15, bake: true, bakeSize: 128, rebakeHours: 0.25, rebakeInterval: 0.5 },
   };
 }
@@ -239,6 +254,10 @@ export function parseSky(input: unknown, path = "sky"): { settings: SkySettings;
   if (raw.exposure !== undefined) {
     if (typeof raw.exposure === "number" && Number.isFinite(raw.exposure)) settings.exposure = clamp(raw.exposure, -16, 16);
     else warn("exposure", "isn't a number");
+  }
+  if (raw.physicalUnits !== undefined) {
+    if (typeof raw.physicalUnits === "boolean") settings.physicalUnits = raw.physicalUnits;
+    else warn("physicalUnits", "isn't true or false");
   }
   if (raw.clouds !== undefined) {
     if (!Array.isArray(raw.clouds)) warn("clouds", "isn't a list");
@@ -299,9 +318,10 @@ function bakeSizeOf(size: number): number {
   return 2 ** p;
 }
 
-/** The file text for a sky asset: stable key order, two-space indent, trailing newline. */
+/** The file text for a sky asset: stable key order, two-space indent, trailing newline. `physicalUnits` is written only when on (ADR 0686), so existing skies save as before. */
 export function formatSky(settings: SkySettings): string {
-  return formatJson({ format: SKY_FORMAT, ...settings });
+  const { physicalUnits, ...rest } = settings;
+  return formatJson(physicalUnits ? { format: SKY_FORMAT, ...rest, physicalUnits } : { format: SKY_FORMAT, ...rest });
 }
 
 /** A deep copy of a sky's settings. */

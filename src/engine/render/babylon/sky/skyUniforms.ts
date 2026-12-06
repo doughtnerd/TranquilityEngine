@@ -3,7 +3,7 @@
  * `SKY_UNIFORMS` in `skyShader.ts` lists each one). No Babylon types, so it's tested headless.
  */
 import type { ShaderLevel, VolumetricCloudQuality } from "../../../core/graphics";
-import { hexToLinear, type SkySettings } from "../../../sky/skyFormat";
+import { hexToLinear, skyUnitScale, type SkySettings } from "../../../sky/skyFormat";
 import { bodyDirections, cloudLight, moonPhase, smoothstep, starRotation, sunElevation, sunTint } from "../../../sky/skyMath";
 import { SKY_UNIFORMS, type SkyUniform } from "./skyShader";
 
@@ -122,7 +122,9 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
 
   // The World's Fog colour is as authored; the asset's own horizon colour dims with daylight.
   const fogColor = f.fog ? f.fog.color : hexToLinear(s.horizon.color).map((c) => c * Math.max(day, 0.03));
-  set3("fogCol", fogColor, s.horizon.fogBlend);
+  // ADR 0686: with physical units the horizon blends to the fog colour at the sky's scale (a colour lit like the sky).
+  const units = skyUnitScale(s);
+  set("fogCol", fogColor[0]! * units, fogColor[1]! * units, fogColor[2]! * units, s.horizon.fogBlend);
   set("fogShape", Math.sin((Math.max(0.5, s.horizon.height) * Math.PI) / 180), f.fog ? Math.min(1, Math.max(0, f.fog.amount)) : 0);
 
   const moonLit = s.moon.enabled ? 0.5 * (1 - Math.cos(2 * Math.PI * moonPhase(s))) : 0;
@@ -130,7 +132,7 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   set("nightCol", 0.004 * night, 0.006 * night, 0.012 * night);
   const q = SKY_QUALITY[f.baking ? "high" : (f.level ?? "high")];
   set("quality", q.viewSteps, q.lightSteps, q.cloudOctaves);
-  set("skyOut", 2 ** s.exposure * (f.baking ? 1 : f.intensity));
+  set("skyOut", 2 ** s.exposure * units * (f.baking ? 1 : f.intensity)); // ADR 0686: nits with physical units
   const rows = f.clouds?.rows;
   for (let r = 0; r < 4; r++) {
     const name = `cloudVP${r}` as SkyUniform;

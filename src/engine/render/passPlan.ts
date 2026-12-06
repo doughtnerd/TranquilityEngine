@@ -12,7 +12,7 @@ import { SSR_SETTINGS } from "./ssr";
 import type { FroxelGrid } from "./volumetricGrid";
 
 /** One kind of pass in a camera's part of the frame. */
-export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
+export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "exposure" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
 
 export interface CameraPassPlan {
   /**
@@ -120,6 +120,8 @@ export interface VolumetricLayout {
  * ADR 0687: screen-space GI (`ssgi`) and then reflections (`ssr`) follow the render pass and its composites, before TAA,
  * which resolves their noise; so reflections show the bounced light. Both read the geometry pass's normals, SSR its
  * reflectivity and SSGI its albedo and motion vectors.
+ *
+ * ADR 0686: automatic exposure (`exposure`) meters the image after TAA, before the effects, on every tier.
  */
 export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
@@ -143,6 +145,7 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   if (ssgi) passes.push("ssgi");
   if (ssr) passes.push("ssr");
   if (taa) passes.push("taa");
+  if (effects?.autoExposure) passes.push("exposure"); // ADR 0686: metered on the anti-aliased image, before the effects
   if (ao) passes.push("ao");
   if (effects?.depthOfField) passes.push("dof");
   if (motionBlur) passes.push("motionBlur");

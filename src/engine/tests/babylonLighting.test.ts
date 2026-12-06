@@ -583,6 +583,44 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
       expect(spot.isDisposed()).toBe(true);
     });
   });
+
+  describe("physical light units (ADR 0686)", () => {
+    it("draws lux, candela and nits as they are, spreads lumen over the sphere or the rectangle, and leaves legacy and mismatched units alone", () => {
+      light({ type: "directional", intensity: 100000, unit: "lux" });
+      light({ type: "point", intensity: 800, unit: "lumen" });
+      light({ type: "spot", intensity: 500, unit: "candela" });
+      const area = light({ type: "area", intensity: 1000, unit: "lumen", width: 2, height: 0.5 });
+      light({ type: "ambient", intensity: 0.5, unit: "lux" });
+      sync();
+      expect(byName("light:light directional")!.intensity).toBe(100000);
+      expect(byName("light:light point")!.intensity).toBeCloseTo(800 / (4 * Math.PI));
+      expect(byName("light:light spot")!.intensity).toBe(500);
+      expect(byName("light:light area")!.intensity).toBeCloseTo(1000 / Math.PI);
+      expect(byName("light:light ambient")!.intensity).toBe(0.5); // ambient lights have no unit
+      area.unit = "nits";
+      sync();
+      expect(byName("light:light area")!.intensity).toBe(1000);
+      area.unit = "lux"; // not an area light's unit: legacy
+      sync();
+      expect(byName("light:light area")!.intensity).toBe(1000);
+    });
+
+    it("shines a spot light with an IES profile in candela at the profile's peak candela times its intensity, once loaded", async () => {
+      const ies = readFileSync(new URL("../render/lights/fixtures/downlight.ies", import.meta.url));
+      Assets.addSource(Assets.fromObject({ "lamps/down.ies": `data:text/plain;base64,${ies.toString("base64")}` }));
+      const l = light({ type: "spot", iesProfile: "lamps/down.ies", intensity: 2, unit: "candela" });
+      sync();
+      const spot = byName("light:light spot") as SpotLight;
+      expect(spot.intensity).toBe(2); // the profile is still loading: candela as given
+      await vi.waitFor(() => {
+        sync();
+        expect(spot.intensity).toBe(2000); // the fixture's 1,000 cd peak, twice
+      });
+      l.unit = "legacy";
+      sync();
+      expect(spot.intensity).toBe(2);
+    });
+  });
 });
 
 describe("clustered point and spot lights (ADR 0079)", () => {

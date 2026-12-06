@@ -247,3 +247,46 @@ describe("screen-space reflections and GI (ADR 0687)", () => {
     expect(bad?.ssgi?.radius).toBe(5);
   });
 });
+
+describe("exposure modes (ADR 0686)", () => {
+  const [lowTier, , highTier] = defaultGraphics().tiers;
+
+  it("keeps manual mode, the default, as it was: exposure multiplies, with no automatic exposure", () => {
+    const r = resolvePostEffects(settings({ exposure: 1.5, bloom: true }), highTier!);
+    expect(r.exposure).toBe(1.5);
+    expect(r.composer?.exposure).toBe(1.5);
+    expect(r.composer?.autoExposure ?? null).toBeNull();
+    expect(resolvePostEffects(settings({ exposureMode: "manual", exposure: 1.5 }), highTier!).exposure).toBe(1.5);
+  });
+
+  it("exposes like a camera in physical mode, plus the compensation", () => {
+    const sunny16 = 1 / (1.2 * 25600);
+    const r = resolvePostEffects(settings({ exposureMode: "physical", exposure: 5, aperture: 16, shutterSpeed: 0.01, iso: 100 }), highTier!);
+    expect(r.exposure).toBeCloseTo(sunny16, 10);
+    expect(resolvePostEffects(settings({ exposureMode: "physical", aperture: 16, shutterSpeed: 0.01, iso: 100, exposureCompensation: 1 }), highTier!).exposure).toBeCloseTo(2 * sunny16, 10);
+    expect(resolvePostEffects(settings({ exposureMode: "physical", aperture: 8, shutterSpeed: 0.01, iso: 100 }), highTier!).exposure).toBeCloseTo(4 * sunny16, 10);
+  });
+
+  it("asks for automatic exposure on every tier (the composer runs for it), its exposure the compensation alone", () => {
+    for (const tier of [lowTier!, highTier!]) {
+      const r = resolvePostEffects(settings({ exposureMode: "automatic", exposureCompensation: -1 }), tier);
+      expect(r.composer?.autoExposure).toEqual({ minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1 });
+      expect(r.exposure).toBe(0.5);
+      expect(r.composer?.exposure).toBe(0.5);
+    }
+  });
+
+  it("makes automatic settings valid: a range at least a stop wide, percentiles in order within 0–100, speeds not negative", () => {
+    const a = resolvePostEffects(
+      settings({ exposureMode: "automatic", autoExposureMin: 5, autoExposureMax: 5, autoExposureLowPercent: 120, autoExposureHighPercent: -3, adaptationSpeedUp: -2, adaptationSpeedDown: NaN }),
+      highTier!,
+    ).composer!.autoExposure!;
+    expect(a).toEqual({ minEv: 5, maxEv: 6, lowPercent: 0, highPercent: 100, speedUp: 0, speedDown: 1 });
+  });
+
+  it("reads exposure 1 and no automatic exposure while the component is off", () => {
+    const r = resolvePostEffects(settings({ enabled: false, exposureMode: "automatic" }), highTier!);
+    expect(r.exposure).toBe(1);
+    expect(r.composer?.autoExposure ?? null).toBeNull();
+  });
+});

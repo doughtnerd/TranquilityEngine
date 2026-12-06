@@ -568,3 +568,66 @@ describe("per-frame work the Babylon backend skips when nothing changed (ADR 007
     expect(matrixChanged(entry, world, 16)).toBe(false);
   });
 });
+
+describe("automatic exposure (ADR 0686)", () => {
+  it("samples the adapted EV in the finish pass, in WGSL and GLSL, times tone.x", () => {
+    const wgsl = ShaderStore.ShadersStoreWGSL[`${FINISH_SHADER}PixelShader`]!;
+    const glsl = ShaderStore.ShadersStore[`${FINISH_SHADER}PixelShader`]!;
+    expect(FINISH_SAMPLERS).toContain("exposureSampler");
+    expect(FINISH_UNIFORMS).toContain("autoExposure");
+    expect(wgsl).toContain("var exposureSampler: texture_2d<f32>;");
+    expect(glsl).toContain("uniform sampler2D exposureSampler;");
+    for (const text of [wgsl, glsl]) {
+      expect(text).toMatch(/exposureScale\(\)/);
+      expect(text).toContain("1.0 / (1.2 * exp2(ev))");
+    }
+  });
+
+  const build = async (autoExposure: PostEffects["autoExposure"]) => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const effects: PostEffects = { toneMapping: "agx", exposure: 1, autoExposure, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null };
+    const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {}); // the GPU build itself fails on NullEngine
+    try {
+      frame.render([view], [], [], 1);
+      return added.mock.calls.map(([task]) => task);
+    } finally {
+      added.mockRestore();
+      logged.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  };
+
+  it("adds its passes only in automatic mode: after TAA, metering what TAA wrote, before the finish pass, which samples the result", async () => {
+    const manual = (await build(null)).map((t) => t.name);
+    expect(manual.filter((n) => n.startsWith("exposure"))).toEqual([]);
+
+    const tasks = await build({ minEv: -4, maxEv: 16, lowPercent: 50, highPercent: 95, speedUp: 3, speedDown: 1 });
+    const names = tasks.map((t) => t.name);
+    // WebGL2 (NullEngine): the EV texture, four reductions to 1×1, then the adaptation step.
+    expect(names.filter((n) => n.startsWith("exposure"))).toEqual(["exposureLuminance0", "exposureReduce0_0", "exposureReduce0_1", "exposureReduce0_2", "exposureReduce0_3", "exposureAdapt0"]);
+    const at = (name: string) => names.indexOf(name);
+    expect(at("taa0")).toBeLessThan(at("exposureLuminance0"));
+    expect(at("exposureAdapt0")).toBeLessThan(at("finish0"));
+    const taa = tasks[at("taa0")] as FrameGraphTAATask;
+    expect((tasks[at("exposureLuminance0")] as unknown as { sourceTexture: unknown }).sourceTexture).toBe(taa.outputTexture);
+    // The finish pass still reads the image (metering doesn't change it) and samples the adapted EV the adapt pass writes.
+    const finish = tasks[at("finish0")] as unknown as { sourceTexture: unknown; handles: { name: string; handle: unknown }[] };
+    expect(finish.sourceTexture).toBe(taa.outputTexture);
+    const adapt = tasks[at("exposureAdapt0")] as unknown as { targetTexture: unknown };
+    expect(finish.handles).toEqual([{ name: "exposureSampler", handle: adapt.targetTexture }]);
+  });
+});

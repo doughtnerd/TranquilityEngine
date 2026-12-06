@@ -6,7 +6,7 @@
  * World axes (left-handed, ADR 0164): Y up, +Z north (before `northOffset`), +X east, so an unrotated
  * camera, looking along +Z, faces north.
  */
-import { hexToLinear, type SkySettings } from "./skyFormat";
+import { hexToLinear, skyUnitScale, type SkySettings } from "./skyFormat";
 
 export type Vec3 = [number, number, number];
 
@@ -200,12 +200,13 @@ export function skyLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay, volume
   const p = moonPhase(sky);
   const lit = 0.5 * (1 - Math.cos(2 * Math.PI * p));
   const moonIntensity = sky.moon.enabled ? sky.lighting.moonIntensity * lit * smoothstep(-2, 5, moonEl) * cloudDim * (1 - smoothstep(-8, 0, sunEl)) : 0;
+  const units = skyUnitScale(sky); // ADR 0686: lux with physical units
   if (moonIntensity > sunIntensity) {
     const mc = hexToLinear(sky.moon.color);
     const mm = Math.max(mc[0], mc[1], mc[2], 1e-6);
-    return { direction: moon, color: [mc[0] / mm, mc[1] / mm, mc[2] / mm], intensity: moonIntensity, body: "moon" };
+    return { direction: moon, color: [mc[0] / mm, mc[1] / mm, mc[2] / mm], intensity: moonIntensity * units, body: "moon" };
   }
-  return { direction: sun, color: sunColor, intensity: sunIntensity, body: "sun" };
+  return { direction: sun, color: sunColor, intensity: sunIntensity * units, body: "sun" };
 }
 
 /**
@@ -217,7 +218,7 @@ export function cloudLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay): { l
   const { sun } = bodyDirections(sky, timeOfDay);
   const day = smoothstep(-6, 10, sunElevation(sun));
   const light = skyLight(sky, timeOfDay);
-  const sunScale = sky.lighting.sunIntensity > 0 ? light.intensity / sky.lighting.sunIntensity : day;
+  const sunScale = sky.lighting.sunIntensity > 0 ? light.intensity / (sky.lighting.sunIntensity * skyUnitScale(sky)) : day;
   const k = light.body === "sun" ? 0.9 * Math.min(1.5, sunScale) : 0.05;
   return {
     lit: [light.color[0]! * k, light.color[1]! * k, light.color[2]! * k],

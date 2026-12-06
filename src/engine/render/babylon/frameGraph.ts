@@ -9,6 +9,8 @@
  *   anti-aliasing (ADR 0685), ambient occlusion,
  *   depth of field, motion blur (fed by a geometry pass of view depth, normals and motion vectors), bloom, chromatic
  *   aberration.
+ * - ADR 0686: automatic exposure meters the image after TAA (`autoExposure.ts`) and leaves the adapted EV in a 1×1
+ *   texture the finish pass samples, on every tier.
  * - ADR 0663: opaque meshes kept out of the geometry pass so they can read the depth behind themselves (water's
  *   contact foam) are written back into it right after it: the pass's view depth is first copied (the depth behind
  *   them, `sceneDepthBehind`), then they are drawn alone into its view depth and normals, depth-tested against its
@@ -91,6 +93,7 @@ import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture
 import { BabylonVolumetricView, volumetricLayout, type VolumetricSun } from "./volumetricFog";
 import { addContactShadowPass, type ContactShadowPass } from "./contactShadowPass";
 import type { ContactShadowLights } from "../lights/contactShadowMarch";
+import { BabylonAutoExposure, FrameGraphExposedPostProcessTask } from "./autoExposure";
 import { SSR_SETTINGS, ssrStepPixels } from "../ssr";
 import { FrameGraphSSGITask } from "./ssgiPasses";
 
@@ -433,6 +436,8 @@ interface ViewTasks {
   ssr: FrameGraphSSRRenderingPipelineTask | null;
   /** Temporal anti-aliasing (ADR 0685), or null without it. */
   taa: FrameGraphTAATask | null;
+  /** Automatic exposure's passes (ADR 0686), or null without them. */
+  exposure: BabylonAutoExposure | null;
   /** Whether this frame's camera pose is a cut from the last, which resets the TAA and SSGI histories (ADR 0685, 0687). */
   cut: CameraCutDetector;
   ao: FrameGraphSSAO2RenderingPipelineTask | null;
@@ -632,6 +637,8 @@ export class BabylonFrame {
   /** ADR 0641: each distinct build error is logged once per frame graph, not on every retry. */
   private readonly logError = onceWarner({ log: (m) => console.error(m) });
   private views: ViewTasks[] = [];
+  /** Automatic exposure's buffers and textures outside the graph (ADR 0686), freed with the graph they were made for. */
+  private exposures: BabylonAutoExposure[] = [];
   /** The views of the frame being drawn (`beforeView` hands each its own). */
   private current: CameraView[] = [];
   private readonly expander = (): CascadeExpander | null => this.cascades;
@@ -823,6 +830,7 @@ export class BabylonFrame {
     this.graph?.dispose();
     this.graph = null;
     this.views = [];
+    this.disposeExposures();
     this.shadowTasks = [];
     this.overlayTask = null;
     if (!views.length) return;
@@ -836,6 +844,7 @@ export class BabylonFrame {
         // a half-made graph may not dispose cleanly; the retry makes a new one
       }
       this.views = [];
+      this.disposeExposures();
       this.shadowTasks = [];
       this.overlayTask = null;
       this.buildFailed(err);
@@ -1193,6 +1202,13 @@ export class BabylonFrame {
       source = taa.outputTexture;
     }
 
+    // ADR 0686: automatic exposure meters the anti-aliased image; the finish pass reads the adapted EV it leaves on the GPU.
+    let exposure: BabylonAutoExposure | null = null;
+    if (has("exposure")) {
+      exposure = new BabylonAutoExposure(graph, this.scene, i, source);
+      this.exposures.push(exposure);
+    }
+
     let ao: FrameGraphSSAO2RenderingPipelineTask | null = null;
     if (plan.aoRatio !== null && geometry) {
       ao = new FrameGraphSSAO2RenderingPipelineTask(`ao${i}`, graph, plan.aoRatio, 1, Constants.TEXTURETYPE_HALF_FLOAT);
@@ -1239,7 +1255,7 @@ export class BabylonFrame {
     }
 
     const webgpu = this.scene.getEngine().isWebGPU;
-    const finish = new FrameGraphCustomPostProcessTask(`finish${i}`, graph, {
+    const finish = new FrameGraphExposedPostProcessTask(`finish${i}`, graph, {
       name: FINISH_SHADER,
       fragmentShader: FINISH_SHADER,
       useShaderStore: true,
@@ -1254,6 +1270,7 @@ export class BabylonFrame {
       const path = lutPath();
       const lut = path ? this.luts.get(path) : null;
       effect.setTexture(FINISH_SAMPLERS[0], lut?.texture ?? this.luts.identity());
+      if (!exposure) effect.setTexture(FINISH_SAMPLERS[1], this.luts.identity()); // unread while autoExposure.x is 0 (ADR 0686)
       const l = finishValues.lut ?? [0, 2, 0, 0];
       effect.setFloat4("lut", lut ? l[0] : 0, lut?.size ?? 2, 0, 0);
       for (const u of FINISH_UNIFORMS) {
@@ -1263,6 +1280,7 @@ export class BabylonFrame {
       }
     });
     finish.sourceTexture = source;
+    exposure?.bindTo(finish);
     // A render texture asset (ADR 0109) is the whole target; otherwise the camera's rectangle of the canvas.
     const output = v.target ? tm.importTexture(`target${i}`, v.target.texture) : backbufferColorTextureHandle;
     const viewport = { x: v.viewport.x, y: v.viewport.y, width: v.viewport.width, height: v.viewport.height };
@@ -1282,7 +1300,7 @@ export class BabylonFrame {
       if (!v.target) finish.viewport = viewport;
       graph.addTask(finish);
     }
-    return { render, objects, lights2D, geometry, behind, ssgi, ssr, taa, cut: new CameraCutDetector(), ao, dof, motionBlur, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric, contact };
+    return { render, objects, lights2D, geometry, behind, ssgi, ssr, taa, exposure, cut: new CameraCutDetector(), ao, dof, motionBlur, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric, contact };
   }
 
   /** Values that change without changing the graph's layout. */
@@ -1358,6 +1376,9 @@ export class BabylonFrame {
       // An HDR render texture (ADR 0109) keeps linear colour: no tone mapping, clamp or sRGB encode.
       f.tone = [v.exposure, v.target?.hdr ? -1 : TONE_MAPPING_CODE[v.toneMapping], e?.vignette ? 1 : 0, v.overdraw ? 1 : 0];
       f.vignetteShape = [e?.vignette?.darkness ?? 0, e?.vignette?.offset ?? 0, 0, 0];
+      // ADR 0686: with automatic exposure, `tone.x` is its compensation on top of the adapted EV.
+      if (t.exposure && e?.autoExposure) t.exposure.prepare(e.autoExposure, this.scene.getEngine().getDeltaTime() / 1000);
+      f.autoExposure = [t.exposure && e?.autoExposure ? 1 : 0, 0, 0, 0];
       t.lutPath = e?.lut?.path ?? null;
       f.lut = [e?.lut?.intensity ?? 0, 2, 0, 0];
       const b = v.backdrop;
@@ -1371,6 +1392,12 @@ export class BabylonFrame {
     this.scene.frameGraph = null;
     this.graph?.dispose();
     this.graph = null;
+    this.disposeExposures();
+  }
+
+  private disposeExposures(): void {
+    for (const x of this.exposures) x.dispose();
+    this.exposures = [];
   }
 }
 
