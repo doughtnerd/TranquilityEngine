@@ -7,6 +7,7 @@ import { DEG2RAD, Mat4, Quat, Quaternion, Vector3, type QuatLike } from "../../.
 import type { World } from "../../../../engine/core/World";
 import { shapeSignature } from "../../../../engine/physics/shape2d";
 import { capsuleSize, scaledCenter, shapeSize3D, type ShapeFields3D } from "../../../../engine/physics/shape3d";
+import { findHeightfieldSource3D, type Heightfield3D } from "../../../../engine/physics/heightfieldSource";
 import { MeshRenderer } from "../../../../engine/render/components";
 import type { GameObject } from "../../../../engine/core/GameObject";
 import { meshesIfLoaded, meshTriangles, type ModelMesh } from "../../../../engine/scene/models";
@@ -44,6 +45,15 @@ const CAPSULE_TURN: readonly Quaternion[] = [Quat.fromAxisAngle(0, 0, 1, -Math.P
 const plain = (q: QuatLike): Q => ({ x: q.x, y: q.y, z: q.z, w: q.w });
 const quat = (q: Q): Quaternion => new Quaternion(q.x, q.y, q.z, q.w);
 const v3 = (v: { x: number; y: number; z: number }): Vec3 => ({ x: v.x, y: v.y, z: v.z });
+
+/** A heightfield collider's shape (ADR 0689 §2): its source's grid scaled with the node (heights by its y scale). */
+function heightfieldShape(field: Heightfield3D | null, ws: readonly number[]): ShapeDesc3D {
+  if (!field || field.columns < 2 || field.rows < 2) return { kind: "sphere", radius: 1e-4 };
+  const sy = ws[1];
+  const heights = sy === 1 ? field.heights : field.heights.map((h) => h * sy);
+  const sizeX = Math.max(Math.abs(field.sizeX * ws[0]), 1e-4), sizeZ = Math.max(Math.abs(field.sizeZ * ws[2]), 1e-4);
+  return { kind: "heightfield", columns: field.columns, rows: field.rows, sizeX, sizeZ, heights };
+}
 
 /** A drive target as a unit quaternion (a zero or non-finite one is the identity). */
 function unitQuat(q: Q): Q {
@@ -198,6 +208,15 @@ export class PhysicsWorld3D extends PhysicsCore<Dim3, Types3D> {
     const ws = this.worldScale(c);
     const fields = c._shapeFields();
     const signature = [shapeSignature(fields), c.isTrigger, c.layer, c.material?.friction, c.material?.bounciness, ...ws.map((v) => v.toFixed(4)), c.center.x, c.center.y, c.center.z].join("|");
+    if (fields.kind === "heightfield") {
+      const src = findHeightfieldSource3D(c.node);
+      const field = src?.heightfield() ?? null;
+      if (active && !field) {
+        if (!src) this.warnOnce(`noheights:${c.node.entity}`, `${c.node.name}: TerrainCollider has no Terrain (or other heightfield source) on its node.`);
+        return null; // loading, or nothing to build from
+      }
+      return { signature: `${signature}|${src?.heightfieldSignature() ?? ""}`, scale: ws, source: field ? [field] : null };
+    }
     const meshes = fields.kind === "mesh" && active ? this.colliderMeshes(c, fields.mesh) : null;
     if (fields.kind === "mesh" && active && meshes === null) return null; // its model is loading
     return { signature, scale: ws, source: meshes };
@@ -206,6 +225,7 @@ export class PhysicsWorld3D extends PhysicsCore<Dim3, Types3D> {
   protected colliderShape(c: Collider, ws: readonly number[], body: RigidBody | null, source: readonly unknown[] | null | undefined): ShapeDesc3D {
     const fields = c._shapeFields();
     if (fields.kind === "mesh") return this.meshShape(c, fields, (source ?? []) as readonly ModelMesh[], ws, body);
+    if (fields.kind === "heightfield") return heightfieldShape((source?.[0] ?? null) as Heightfield3D | null, ws);
     const size = shapeSize3D(fields, ws);
     if (size.kind === "box") return { kind: "box", halfExtents: { x: size.halfExtents[0], y: size.halfExtents[1], z: size.halfExtents[2] } };
     return size.kind === "sphere" ? size : { kind: "capsule", radius: size.radius, halfHeight: size.halfHeight };
@@ -231,13 +251,16 @@ export class PhysicsWorld3D extends PhysicsCore<Dim3, Types3D> {
     return { kind: "mesh", vertices: new Float32Array(verts), indices: new Uint32Array(tris), convex: convex || !this.capabilities.meshColliders, label: `${c.node.name}: MeshCollider` };
   }
 
-  /** World pose of the collider's shape: the node's pose plus its turned, scaled `center` (and a capsule's axis). */
+  /** World pose of the collider's shape: the node's pose plus its turned, scaled `center` (and a capsule's axis, or a heightfield's middle). */
   protected colliderWorldPose(c: Collider, scale?: readonly number[]): P3 {
     if (!c.node.transform) return { position: { x: c.center.x, y: c.center.y, z: c.center.z }, rotation: this.identity };
     const ws = scale ?? this.worldScale(c);
     const { p, q } = this.worldPose(c.node.entity);
-    const center = new Vector3(...scaledCenter([c.center.x, c.center.y, c.center.z], ws));
     const fields = c._shapeFields();
+    // A heightfield's corner is at the node's origin; the backend's is centred on the collider's.
+    const field = fields.kind === "heightfield" ? (findHeightfieldSource3D(c.node)?.heightfield() ?? null) : null;
+    const hx = field ? field.sizeX / 2 : 0, hz = field ? field.sizeZ / 2 : 0;
+    const center = new Vector3(...scaledCenter([c.center.x + hx, c.center.y, c.center.z + hz], ws));
     // An upright capsule (a character controller's) stays upright, whichever way its node turns.
     if (fields.kind === "capsule" && fields.upright) return { position: v3(p.add(center)), rotation: this.identity };
     const offset = Quat.rotate(q, center);

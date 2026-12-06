@@ -1,0 +1,259 @@
+/**
+ * Terrain drawing (ADR 0689 §2), renderer-neutral: the Terrain plugin's render feature. Each frame, for each Terrain
+ * with loaded data, it uploads what changed (heights, splat weights, layers), chooses the patches from the frame's
+ * main view (`PatchSelection`: screen-space error against the tier's `terrainDetail`, scaled by the Terrain's
+ * `lodBias`, balanced and stitched) and hands them to the backend's drawing (`TerrainDrawingPort`, the Babylon one in
+ * `render/babylon/terrain/`). No Babylon here: it is unit-tested against a fake port.
+ *
+ * Patches are chosen once a frame for every view (the backend's instance buffers serve all of a frame's views), and
+ * not culled to a frustum: what a view doesn't see the GPU clips, and shadow maps need patches behind the camera.
+ * Without a view (a headless frame) the whole terrain draws as its root patch.
+ */
+import { srgbToLinear, parseHex } from "../../../engine/core/colorSpace";
+import type { Component } from "../../../engine/core/Component";
+import { TERRAIN_PIXEL_ERROR } from "../../../engine/core/graphics";
+import { Mat4 } from "../../../engine/core/math";
+import type { World } from "../../../engine/core/World";
+import type { BabylonFeature, DrawnNode, FeatureSyncContext } from "../../../engine/render/babylon/feature";
+import { PICK_ORDER } from "../../../engine/render/babylon/feature";
+import type { TerrainCameraInfo, TerrainDrawLayer, TerrainDrawPatches } from "../../../engine/render/babylon/terrain/terrainDrawing";
+import { Graphics } from "../../../engine/render/Graphics";
+import { PatchSelection, type TerrainTree, type TerrainView } from "./quadtree";
+import { Terrain } from "./Terrain";
+import type { TerrainData } from "./terrainData";
+
+type Casters = Parameters<NonNullable<BabylonFeature["casters"]>>[0];
+
+/** What the terrain drawing asks of one terrain's backend objects. */
+export interface TerrainDrawingPort {
+  setShape(sizeX: number, sizeZ: number, height: number, minY: number, maxY: number): void;
+  setHeights(resolution: number, data: Uint16Array, z0?: number, z1?: number): void;
+  setSplat(resolution: number, maps: readonly Uint8Array[]): void;
+  setLayers(layers: readonly TerrainDrawLayer[], triplanarAngleDeg: number): void;
+  setMatrix(m: ArrayLike<number> | null, offset?: number): void;
+  setPatches(patches: TerrainDrawPatches, cells: number, skirt: (level: number) => number): void;
+  setVisible(visible: boolean): void;
+  setCastShadows(on: boolean): void;
+  casters(out: Casters): void;
+  loaded(): boolean;
+  dispose(): void;
+}
+
+/** What the terrain drawing borrows from the renderer. */
+export interface TerrainRenderHost {
+  /** A new terrain's backend objects. */
+  create(name: string): TerrainDrawingPort;
+  /** The frame's main view into `out`; false when there is none. */
+  view(ctx: FeatureSyncContext | undefined, out: TerrainCameraInfo): boolean;
+}
+
+interface Entry {
+  readonly terrain: Terrain;
+  readonly drawing: TerrainDrawingPort;
+  data: TerrainData | null;
+  selection: PatchSelection | null;
+  /** What the selection reads of the terrain, refreshed each frame (no object per frame). */
+  readonly shape: { tree: TerrainTree; sizeX: number; sizeZ: number; height: number };
+  heightVersion: number;
+  splatVersion: number;
+  settingsVersion: number;
+  /** Metres a cell spans (the larger side), for the skirt depth. */
+  cell: number;
+  readonly skirt: (level: number) => number;
+  /** The world box of what it draws (the unit cube's world matrix), and its drawing report. */
+  readonly box: Float32Array;
+  readonly drawn: DrawnNode;
+  seen: number;
+  visible: boolean;
+}
+
+const inv = new Float64Array(16);
+const eyeLocal = new Float64Array(3);
+const boxLocal = new Float64Array(16);
+const boxWorld = new Float64Array(16);
+const boxPos = [0, 0, 0];
+const boxRot = [0, 0, 0, 1];
+const boxScale = [1, 1, 1];
+const ROOT_VIEW: TerrainView = { eye: [0, 1e12, 0], pixelsPerMetre: 1, orthographic: false, threshold: Infinity, planes: null };
+
+/** @internal The Terrain plugin's render feature. */
+export class TerrainRenderer implements BabylonFeature {
+  private readonly entries = new Map<Terrain, Entry>();
+  private readonly camera: TerrainCameraInfo = { eye: new Float64Array(3), fovY: 1, orthographic: false, orthoHalfHeight: 1, heightPx: 1 };
+  private readonly view: { eye: Float64Array; pixelsPerMetre: number; orthographic: boolean; threshold: number; planes: null } = { eye: eyeLocal, pixelsPerMetre: 1, orthographic: false, threshold: 4, planes: null };
+  private pass = 0;
+  private waiting = false;
+  private readonly counts = { terrains: 0, patches: 0, balanced: 0 };
+
+  constructor(private readonly host: TerrainRenderHost) {}
+
+  sync(world: World, ctx?: FeatureSyncContext): void {
+    const pass = ++this.pass;
+    const haveView = this.host.view(ctx, this.camera);
+    const pixelError = TERRAIN_PIXEL_ERROR[Graphics.tier.terrainDetail] ?? 4;
+    this.waiting = false;
+    this.counts.terrains = 0;
+    this.counts.patches = 0;
+    this.counts.balanced = 0;
+    for (const t of world._componentsOfType(Terrain)) {
+      const entry = this.entry(t);
+      entry.seen = pass;
+      const data = t._data;
+      if (!data) {
+        if (t.terrain) this.waiting = true;
+        entry.visible = false;
+        entry.drawing.setVisible(false);
+        continue;
+      }
+      this.upload(entry, data);
+      const e = t.node.entity, m = t.node.transform ? world.worldMatrix(e) : null, o = e * 16;
+      entry.drawing.setMatrix(m, o);
+      const sel = entry.selection!;
+      const shape = entry.shape;
+      shape.tree = data.tree;
+      shape.sizeX = data.settings.size[0];
+      shape.sizeZ = data.settings.size[1];
+      shape.height = data.settings.height;
+      if (haveView) sel.select(shape, this.localView(m, o, t.lodBias, pixelError));
+      else sel.select(shape, ROOT_VIEW);
+      entry.drawing.setPatches(sel, data.tree.cells, entry.skirt);
+      entry.drawing.setCastShadows(t.castShadows);
+      entry.visible = t.isActiveAndEnabled;
+      entry.drawing.setVisible(entry.visible);
+      this.updateBox(entry, data, m, o);
+      if (entry.visible) {
+        this.counts.terrains++;
+        this.counts.patches += sel.count;
+        this.counts.balanced += sel.balanced;
+      }
+    }
+    for (const [t, entry] of this.entries) if (entry.seen !== pass) this.release(t);
+  }
+
+  /** The main view in a terrain's local space (`m`: its node's world matrix, or null for identity). */
+  private localView(m: Float32Array | null, o: number, lodBias: number, pixelError: number): TerrainView {
+    const cam = this.camera, view = this.view;
+    let scale = 1;
+    if (m) {
+      Mat4.invert(inv, 0, m, o);
+      const x = cam.eye[0]!, y = cam.eye[1]!, z = cam.eye[2]!;
+      eyeLocal[0] = inv[0]! * x + inv[4]! * y + inv[8]! * z + inv[12]!;
+      eyeLocal[1] = inv[1]! * x + inv[5]! * y + inv[9]! * z + inv[13]!;
+      eyeLocal[2] = inv[2]! * x + inv[6]! * y + inv[10]! * z + inv[14]!;
+      scale = Math.hypot(m[o + 4]!, m[o + 5]!, m[o + 6]!) || 1;
+    } else eyeLocal.set(cam.eye);
+    view.orthographic = cam.orthographic;
+    // Perspective error is scale-free (error and distance scale together); orthographic error is per world metre.
+    view.pixelsPerMetre = cam.orthographic ? (cam.heightPx / (2 * Math.max(cam.orthoHalfHeight, 1e-6))) * scale : cam.heightPx / (2 * Math.tan(Math.max(cam.fovY, 1e-3) / 2));
+    view.threshold = pixelError / Math.max(Number.isFinite(lodBias) ? lodBias : 1, 0.05);
+    return view;
+  }
+
+  /** Hand the drawing what changed in its data since it last looked. */
+  private upload(entry: Entry, data: TerrainData): void {
+    const d = entry.drawing;
+    if (entry.data !== data) {
+      entry.data = data;
+      entry.selection = null;
+      entry.heightVersion = entry.splatVersion = entry.settingsVersion = -1;
+    }
+    if (!entry.selection || entry.selection.tree !== data.tree) entry.selection = new PatchSelection(data.tree);
+    const s = data.settings;
+    if (entry.heightVersion !== data.heightVersion) {
+      const change = data.lastHeightChange;
+      if (change && entry.heightVersion === data.heightVersion - 1) d.setHeights(data.heights.resolution, data.heights.data, change.z0, change.z1);
+      else d.setHeights(data.heights.resolution, data.heights.data);
+      entry.heightVersion = data.heightVersion;
+    }
+    if (entry.settingsVersion !== data.settingsVersion) {
+      d.setLayers(s.layers.map((l) => ({ albedo: l.albedo, normal: l.normal, mask: l.mask, tiling: l.tiling, tint: linearTint(l.tint) })), s.triplanarAngle);
+      entry.cell = Math.max(s.size[0], s.size[1]) / data.tree.cells;
+      entry.settingsVersion = data.settingsVersion;
+    }
+    if (entry.splatVersion !== data.splatVersion) {
+      d.setSplat(data.splat.resolution, data.splat.maps);
+      entry.splatVersion = data.splatVersion;
+    }
+    d.setShape(s.size[0], s.size[1], s.height, data.tree.min[0]! * s.height, data.tree.max[0]! * s.height);
+  }
+
+  /** The unit cube's world matrix around what the terrain draws (its box), for framing and outlines. */
+  private updateBox(entry: Entry, data: TerrainData, m: Float32Array | null, o: number): void {
+    const { size, height } = data.settings;
+    const y0 = data.tree.min[0]! * height, y1 = data.tree.max[0]! * height;
+    boxPos[0] = size[0] / 2;
+    boxPos[1] = (y0 + y1) / 2;
+    boxPos[2] = size[1] / 2;
+    boxScale[0] = size[0];
+    boxScale[1] = Math.max(y1 - y0, 1e-3);
+    boxScale[2] = size[1];
+    Mat4.compose(boxLocal, 0, boxPos, 0, boxRot, 0, boxScale, 0);
+    if (m) Mat4.multiply(boxWorld, 0, m as unknown as Float64Array, o, boxLocal, 0);
+    else boxWorld.set(boxLocal);
+    entry.box.set(boxWorld);
+  }
+
+  private entry(t: Terrain): Entry {
+    let e = this.entries.get(t);
+    if (e) return e;
+    const box = new Float32Array(16);
+    const created: Entry = {
+      terrain: t,
+      drawing: this.host.create(t.node.name),
+      data: null,
+      selection: null,
+      shape: { tree: null as unknown as TerrainTree, sizeX: 1, sizeZ: 1, height: 1 },
+      heightVersion: -1,
+      splatVersion: -1,
+      settingsVersion: -1,
+      cell: 1,
+      skirt: (level: number) => {
+        const tree = created.data?.tree;
+        return tree ? (tree.cells >> level) * created.cell * 0.02 + 0.5 : 1;
+      },
+      box,
+      drawn: { component: t, shape: { kind: "box", matrix: box }, order: PICK_ORDER.depthTested, pickable: false },
+      seen: 0,
+      visible: false,
+    };
+    this.entries.set(t, (e = created));
+    return e;
+  }
+
+  release(c: Component): void {
+    const e = this.entries.get(c as Terrain);
+    if (!e) return;
+    e.drawing.dispose();
+    this.entries.delete(c as Terrain);
+  }
+
+  *drawn(): Iterable<DrawnNode> {
+    for (const e of this.entries.values()) if (e.visible && e.data) yield e.drawn;
+  }
+
+  casters(out: Casters): void {
+    for (const e of this.entries.values()) if (e.visible) e.drawing.casters(out);
+  }
+
+  /** Whether every Terrain's data has loaded and been uploaded (a World's first frames wait for it). */
+  loaded(): boolean {
+    if (this.waiting) return false;
+    for (const e of this.entries.values()) if (e.data && !e.drawing.loaded()) return false;
+    return true;
+  }
+
+  diagnostics(): { terrains: number; patches: number; balanced: number } {
+    return this.counts;
+  }
+
+  dispose(): void {
+    for (const e of this.entries.values()) e.drawing.dispose();
+    this.entries.clear();
+  }
+}
+
+/** A layer's `#rrggbb` tint as linear rgb. */
+function linearTint(hex: string): [number, number, number] {
+  const c = parseHex(hex) ?? [0.5, 0.5, 0.5, 1];
+  return [srgbToLinear(c[0]), srgbToLinear(c[1]), srgbToLinear(c[2])];
+}
