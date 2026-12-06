@@ -129,6 +129,7 @@ CharacterController: value
 CharacterHit: type
 CharacterSettings: type
 CircleCollider2D: value
+CloudLayerType: type
 Collider2D: value
 Collider: value
 ColliderDesc: type
@@ -530,6 +531,8 @@ SystemRef: type
 SystemSelection: type
 SystemState: type
 TOUCH_SLOTS: value
+Terrain: value
+TerrainCollider: value
 TerrainDef: type
 TextureCompression: type
 TextureFilter: type
