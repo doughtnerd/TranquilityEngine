@@ -263,6 +263,13 @@ export class PostProcessing extends Component {
   @field(Boolean) chromaticAberration = false;
   /** Offset of the colour split, as a fraction of the screen (0.002 = default). */
   @field(Number) chromaticAberrationAmount = 0.002;
+
+  /** Blurs moving objects along their motion (ADR 0685; the quality tier must allow it). */
+  @field(Boolean) motionBlur = false;
+  /** The shutter, as a fraction of the frame, 0 to 1 (0.5 = default): how far the blur reaches along the motion. */
+  @field(Number) motionBlurIntensity = 0.5;
+  /** The most samples taken along a pixel's motion, 2 to 64 (16 = default). */
+  @field(Number, { integer: true }) motionBlurSamples = 16;
 }
 
 /**

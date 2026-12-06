@@ -675,7 +675,7 @@ describe("the froxel passes' shaders (ADR 0675)", () => {
   });
 });
 
-const fx = (over: Partial<PostEffects> = {}): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, ...over });
+const fx = (over: Partial<PostEffects> = {}): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ...over });
 
 describe("a camera's passes with volumetric fog (ADR 0675)", () => {
   const layout: VolumetricLayout = { grid: [128, 72, 48], temporal: true, shadow: "cascades", media: "m1" };

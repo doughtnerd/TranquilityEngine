@@ -10,7 +10,7 @@ import { AO_SETTINGS, type PostEffects } from "./postEffects";
 import type { FroxelGrid } from "./volumetricGrid";
 
 /** One kind of pass in a camera's part of the frame. */
-export type PassKind = "clear" | "geometry" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "ao" | "dof" | "bloom" | "ca" | "finish" | "fxaa" | "lowres";
+export type PassKind = "clear" | "geometry" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "lowres" | "taa" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
 
 export interface CameraPassPlan {
   /**
@@ -19,9 +19,16 @@ export interface CameraPassPlan {
    * (ADR 0109). The finish pass grades, vignettes, applies the LUT and tone maps (all uniforms).
    */
   readonly passes: readonly PassKind[];
-  /** The geometry pass's textures, or null without one: view depth (with its own depth buffer), and normals when ambient occlusion reads them. */
-  readonly geometry: { readonly normals: boolean } | null;
-  /** Whether the camera's colour and depth may be multisampled: not when ambient occlusion's geometry pass would need to share a multisampled depth. */
+  /**
+   * The geometry pass's textures, or null without one: view depth (with its own depth buffer), normals when ambient
+   * occlusion reads them, and motion vectors (ADR 0685): `velocity` (linear screen-space motion, RG half float) for
+   * what reprojects history (`needsVelocity`), `blurVelocity` (Babylon's encoded motion, RGBA half float) for motion blur.
+   */
+  readonly geometry: GeometryTextures | null;
+  /**
+   * Whether the camera's colour and depth may be multisampled: not when ambient occlusion's geometry pass would need to
+   * share a multisampled depth, nor with temporal anti-aliasing (ADR 0685), which resolves edges itself.
+   */
   readonly multisample: boolean;
   /** Ambient occlusion's share of the camera's resolution (a build-time choice), or null without it. */
   readonly aoRatio: number | null;
@@ -39,6 +46,22 @@ export interface CameraPassPlan {
   readonly volumetric: VolumetricLayout | null;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
+}
+
+/** The geometry pass's textures beside view depth (see `CameraPassPlan.geometry`). */
+export interface GeometryTextures {
+  readonly normals: boolean;
+  readonly velocity: boolean;
+  readonly blurVelocity: boolean;
+}
+
+/**
+ * Whether a camera's effects read linear motion vectors (ADR 0685): the one rule for `geometry.velocity`. Temporal
+ * anti-aliasing reprojects its history through them; a later pass that reprojects history (ADR 0687's SSR and SSGI)
+ * joins here. Motion blur reads Babylon's encoded motion instead (`geometry.blurVelocity`).
+ */
+export function needsVelocity(effects: PostEffects | null): boolean {
+  return effects?.antialias === "taa";
 }
 
 /**
@@ -73,10 +96,16 @@ export interface VolumetricLayout {
  * the scene depth (ADR 0109). Babylon's frame graph has no SMAA: FXAA stands in for it, so the two plan
  * the same pass. With `lowRes` (the camera's scene has a half-res particle output, ADR 0673) a `lowres` pass follows
  * the render pass, and the geometry pass runs for its depth.
+ *
+ * ADR 0685: temporal anti-aliasing (`taa`) runs after the render pass and its composites (volumetric, low-res), before
+ * ambient occlusion; motion blur after depth of field, before bloom. Each adds motion vectors to the geometry pass.
  */
 export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
-  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric;
+  const taa = effects?.antialias === "taa";
+  const velocity = needsVelocity(effects);
+  const motionBlur = !!effects?.motionBlur;
+  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
@@ -86,16 +115,18 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
   passes.push("render");
   if (volumetric) passes.push("volumetricApply");
   if (lowRes) passes.push("lowres");
+  if (taa) passes.push("taa");
   if (ao) passes.push("ao");
   if (effects?.depthOfField) passes.push("dof");
+  if (motionBlur) passes.push("motionBlur");
   if (effects?.bloom) passes.push("bloom");
   if (effects?.chromaticAberration) passes.push("ca");
   passes.push("finish");
   if (fxaa) passes.push("fxaa");
   const plan = {
     passes,
-    geometry: geometry ? { normals: !!ao } : null,
-    multisample: !ao,
+    geometry: geometry ? { normals: !!ao, velocity, blurVelocity: motionBlur } : null,
+    multisample: !ao && !taa,
     aoRatio: ao ? AO_SETTINGS[ao.quality].ratio : null,
     finishToLdr: fxaa,
     lights2D: lit,
@@ -109,8 +140,10 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
   return p.passes
     .map((pass) => {
       switch (pass) {
-        case "geometry":
-          return p.geometry?.normals ? "geometry(depth,normals)" : "geometry(depth)";
+        case "geometry": {
+          const g = p.geometry!;
+          return `geometry(depth${g.normals ? ",normals" : ""}${g.velocity ? ",velocity" : ""}${g.blurVelocity ? ",blurVelocity" : ""})`;
+        }
         case "render":
           return p.multisample ? "render(msaa)" : "render";
         case "ao":

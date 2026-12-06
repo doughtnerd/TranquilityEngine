@@ -5,8 +5,9 @@
  *   for the one the lighting chose (ADR 0053).
  * - Each camera renders into its own HDR texture the size of its viewport rectangle (ADR 0056), so
  *   its projection has the rectangle's aspect ratio.
- * - Its effects follow (ADR 0051, filtered by the quality tier): ambient occlusion and depth of
- *   field (fed by a geometry pass of view depth and normals), bloom, chromatic aberration.
+ * - Its effects follow (ADR 0051, filtered by the quality tier): temporal anti-aliasing (ADR 0685), ambient occlusion,
+ *   depth of field, motion blur (fed by a geometry pass of view depth, normals and motion vectors), bloom, chromatic
+ *   aberration.
  * - ADR 0663: opaque meshes kept out of the geometry pass so they can read the depth behind themselves (water's
  *   contact foam) are written back into it right after it: the pass's view depth is first copied (the depth behind
  *   them, `sceneDepthBehind`), then they are drawn alone into its view depth and normals, depth-tested against its
@@ -47,6 +48,8 @@ import { FrameGraphChromaticAberrationTask } from "@babylonjs/core/FrameGraph/Ta
 import { FrameGraphCustomPostProcessTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/customPostProcessTask.js";
 import { FrameGraphDepthOfFieldTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/depthOfFieldTask.js";
 import { FrameGraphFXAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/fxaaTask.js";
+import { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/motionBlurTask.js";
+import { FrameGraphTAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/taaTask.js";
 import { FrameGraphCullObjectsTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/cullObjectsTask.js";
 import { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssao2RenderingPipelineTask.js";
 import { FrameGraphCascadedShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/csmShadowGeneratorTask.js";
@@ -72,6 +75,7 @@ import { onceWarner } from "../../core/onceWarnings";
 import { refillIfChanged } from "../changeDetection";
 import { AO_SETTINGS, type PostEffects, type ToneMappingName } from "../postEffects";
 import { planCameraPasses, type CameraPassPlan } from "../passPlan";
+import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS, TONE_MAPPING_CODE } from "./finishShader";
 import { reclusterForNextCamera } from "./lighting";
 import "./cascadesGuard";
@@ -118,6 +122,11 @@ export interface CameraView {
   objects?: readonly AbstractMesh[];
   /** Editor (ADR 0674): the finish pass shows the transparent overdraw count instead of grading and tone mapping. */
   overdraw?: boolean;
+  /**
+   * Editor (ADR 0685): the scene view's own camera, moved by the user's hand. Its temporal anti-aliasing history resets
+   * on any change of view (each navigation step), not only on a cut, so the view never smears while it moves.
+   */
+  resetHistoryOnMove?: boolean;
 }
 
 /**
@@ -347,7 +356,18 @@ class FrameGraphDepthWriteBackTask extends FrameGraphGeometryRendererTask {
   /** The geometry pass's textures, in the order of its descriptions (so each material output lands in its own). */
   protected override _getTargetHandles(): FrameGraphTextureHandle[] {
     const g = this.geometry;
-    return this.textureDescriptions.map((d) => (d.type === Constants.PREPASS_NORMAL_TEXTURE_TYPE ? g.geometryViewNormalTexture : g.geometryViewDepthTexture));
+    return this.textureDescriptions.map((d) => {
+      switch (d.type) {
+        case Constants.PREPASS_NORMAL_TEXTURE_TYPE:
+          return g.geometryViewNormalTexture;
+        case Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE: // ADR 0685: written-back meshes write their motion too
+          return g.geometryLinearVelocityTexture;
+        case Constants.PREPASS_VELOCITY_TEXTURE_TYPE:
+          return g.geometryVelocityTexture;
+        default:
+          return g.geometryViewDepthTexture;
+      }
+    });
   }
 
   /** Depth states only: what the geometry pass drew stays (Babylon's geometry pass clears its textures here). */
@@ -369,6 +389,18 @@ class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
   }
 }
 
+/**
+ * ADR 0685: Babylon's temporal anti-aliasing task, which also declares the motion vectors it reads (Babylon's declares
+ * only its source), so the graph keeps the geometry pass's velocity texture until it has run.
+ */
+class FrameGraphTemporalAATask extends FrameGraphTAATask {
+  override record(): FrameGraphRenderPass {
+    const pass = super.record();
+    if (this.velocityTexture !== undefined) pass.addDependencies(this.velocityTexture);
+    return pass;
+  }
+}
+
 interface ViewTasks {
   render: FrameGraphObjectRendererTask;
   /** The object list its cull task reads (ADR 0542 §3). */
@@ -378,8 +410,13 @@ interface ViewTasks {
   geometry: FrameGraphGeometryRendererTask | null;
   /** ADR 0663: the copy of the geometry pass's view depth made before meshes are written back into it, or null without. */
   behind: FrameGraphCopyToTextureTask | null;
+  /** Temporal anti-aliasing (ADR 0685), or null without it. */
+  taa: FrameGraphTAATask | null;
+  /** Whether this frame's camera pose is a cut from the last, which resets the TAA history (ADR 0685). */
+  cut: CameraCutDetector;
   ao: FrameGraphSSAO2RenderingPipelineTask | null;
   dof: FrameGraphDepthOfFieldTask | null;
+  motionBlur: FrameGraphMotionBlurTask | null;
   bloom: FrameGraphBloomTask | null;
   ca: FrameGraphChromaticAberrationTask | null;
   finish: FrameGraphCustomPostProcessTask;
@@ -908,6 +945,10 @@ export class BabylonFrame {
         { type: Constants.PREPASS_DEPTH_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_R },
       ];
       if (plan.geometry.normals) geometry.textureDescriptions.push({ type: Constants.PREPASS_NORMAL_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
+      // ADR 0685: motion vectors. TAA reprojects through the linear ones (Babylon's TAA requires them); Babylon's motion
+      // blur decodes the other encoding (cube-rooted, biased, alpha as coverage), so it gets its own target.
+      if (plan.geometry.velocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RG });
+      if (plan.geometry.blurVelocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
       // ADR 0663: meshes kept out of the scene depth are skipped as Babylon skips materials that don't write depth
       // (ready while pre-warming, so they don't hold the pass back).
       const renderer = geometry.objectRenderer;
@@ -1020,6 +1061,22 @@ export class BabylonFrame {
       source = lowres.output;
     }
 
+    // ADR 0685: temporal anti-aliasing on the whole drawn image, before the effects, so they work on a stable one. The
+    // jitter goes into the materials' vertex stage (Babylon's TAA material plugin), leaving the motion vectors unjittered;
+    // the history reprojects through them and is clamped to the current pixel's neighbourhood.
+    let taa: FrameGraphTAATask | null = null;
+    if (has("taa") && geometry) {
+      taa = new FrameGraphTemporalAATask(`taa${i}`, graph);
+      taa.postProcess.reprojectHistory = true;
+      taa.postProcess.clampHistory = true;
+      taa.postProcess.disableOnCameraMove = false; // reprojection follows the camera; cuts reset the history (`update`)
+      taa.sourceTexture = source;
+      taa.objectRendererTask = render;
+      taa.velocityTexture = geometry.geometryLinearVelocityTexture;
+      graph.addTask(taa);
+      source = taa.outputTexture;
+    }
+
     let ao: FrameGraphSSAO2RenderingPipelineTask | null = null;
     if (plan.aoRatio !== null && geometry) {
       ao = new FrameGraphSSAO2RenderingPipelineTask(`ao${i}`, graph, plan.aoRatio, 1, Constants.TEXTURETYPE_HALF_FLOAT);
@@ -1038,6 +1095,16 @@ export class BabylonFrame {
       dof.camera = v.camera;
       graph.addTask(dof);
       source = dof.outputTexture;
+    }
+    // ADR 0685: object motion blur from the geometry pass's motion vectors; its strength and samples are set in `update`.
+    let motionBlur: FrameGraphMotionBlurTask | null = null;
+    if (has("motionBlur") && geometry) {
+      motionBlur = new FrameGraphMotionBlurTask(`motionBlur${i}`, graph);
+      motionBlur.postProcess.isObjectBased = true;
+      motionBlur.sourceTexture = source;
+      motionBlur.velocityTexture = geometry.geometryVelocityTexture;
+      graph.addTask(motionBlur);
+      source = motionBlur.outputTexture;
     }
     let bloom: FrameGraphBloomTask | null = null;
     if (has("bloom")) {
@@ -1099,7 +1166,7 @@ export class BabylonFrame {
       if (!v.target) finish.viewport = viewport;
       graph.addTask(finish);
     }
-    return { render, objects, lights2D, geometry, behind, ao, dof, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric };
+    return { render, objects, lights2D, geometry, behind, taa, cut: new CameraCutDetector(), ao, dof, motionBlur, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric };
   }
 
   /** Values that change without changing the graph's layout. */
@@ -1121,6 +1188,19 @@ export class BabylonFrame {
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
       t.clear.color.copyFrom(v.backdrop ? (transparent as Color4) : (v.clear ?? (transparent as Color4)));
       const e = v.effects;
+      if (t.taa) {
+        // ADR 0685: a camera cut (or, in the editor's scene view, any navigation step) leaves nothing to reproject.
+        const c = v.camera;
+        const viewMatrix = c.getViewMatrix().m;
+        const p = c.globalPosition;
+        if (t.cut.step(p.x, p.y, p.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE)) t.taa.postProcess._reset();
+      }
+      if (t.motionBlur && e?.motionBlur) {
+        const blur = t.motionBlur.postProcess;
+        blur.motionStrength = e.motionBlur.intensity;
+        // Only on a change: the sample count is a shader define, so setting it recompiles.
+        if (blur.motionBlurSamples !== e.motionBlur.samples) blur.motionBlurSamples = e.motionBlur.samples;
+      }
       if (t.ao && e?.ambientOcclusion) {
         t.ao.ssao.totalStrength = e.ambientOcclusion.intensity * 0.5;
         t.ao.ssao.radius = e.ambientOcclusion.radius;

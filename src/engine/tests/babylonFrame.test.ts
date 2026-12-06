@@ -5,6 +5,8 @@ import { FrameGraph } from "@babylonjs/core/FrameGraph/frameGraph.js";
 import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
 import type { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssao2RenderingPipelineTask.js";
 import type { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
+import type { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/motionBlurTask.js";
+import type { FrameGraphTAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/taaTask.js";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { _ObserveArray } from "@babylonjs/core/Misc/arrayTools.js";
 import { matrixChanged, refillIfChanged } from "../render/changeDetection";
@@ -142,7 +144,7 @@ describe("the geometry pass's depth (ADR 0075)", () => {
     const frame = new BabylonFrame(scene);
     const sea = new Mesh("sea", scene);
     const rock = new Mesh("rock", scene);
-    const fx = (over: Partial<PostEffects>): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, ...over });
+    const fx = (over: Partial<PostEffects>): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ...over });
     const ao = fx({ ambientOcclusion: { intensity: 1, radius: 1, quality: "high" } });
     const view = (effects: PostEffects | null) => ({ camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 });
     const added = vi.spyOn(FrameGraph.prototype, "addTask");
@@ -294,7 +296,7 @@ describe("rebuilding the frame graph (ADR 0274)", () => {
     const scene = new Scene(engine);
     const camera = new TargetCamera("c", Vector3.Zero(), scene);
     const frame = new BabylonFrame(scene);
-    const fx = (over: Partial<PostEffects>): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, ...over });
+    const fx = (over: Partial<PostEffects>): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ...over });
     const view = (effects: PostEffects | null) => ({ camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: effects?.toneMapping ?? ("none" as const), exposure: 1 });
     const added = vi.spyOn(FrameGraph.prototype, "addTask");
     const logged = vi.spyOn(console, "error").mockImplementation(() => {}); // the GPU build itself fails on NullEngine
@@ -316,6 +318,55 @@ describe("rebuilding the frame graph (ADR 0274)", () => {
       expect(await builds(fx({ bloom, antialias: "smaa" }))).toBe(true);
       expect(await builds(fx({ bloom, antialias: "fxaa" }))).toBe(false); // SMAA and FXAA are the same pass
       expect(await builds(fx({ antialias: "fxaa" }))).toBe(true); // bloom off
+    } finally {
+      added.mockRestore();
+      logged.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
+describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
+  it("add motion vectors to the geometry pass, TAA after the render pass and motion blur after it, reading them", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { Constants } = await import("@babylonjs/core/Engines/constants.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: { intensity: 0.5, samples: 16 } };
+    const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {}); // the GPU build itself fails on NullEngine
+    try {
+      frame.render([view], [], [], 1);
+      const tasks = added.mock.calls.map(([task]) => task);
+      const names = tasks.map((t) => t.name);
+      const at = (name: string) => names.indexOf(name);
+      expect(at("geometry0")).toBeLessThan(at("render0"));
+      expect(at("render0")).toBeLessThan(at("taa0"));
+      expect(at("taa0")).toBeLessThan(at("motionBlur0"));
+      expect(at("motionBlur0")).toBeLessThan(at("finish0"));
+      const geometry = tasks[at("geometry0")] as FrameGraphGeometryRendererTask;
+      expect(geometry.textureDescriptions.map((d) => d.type)).toEqual([Constants.PREPASS_DEPTH_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_TEXTURE_TYPE]);
+      const taa = tasks[at("taa0")] as FrameGraphTAATask;
+      expect(taa.objectRendererTask).toBe(tasks[at("render0")]);
+      expect(taa.velocityTexture).toBe(geometry.geometryLinearVelocityTexture);
+      expect(taa.postProcess.reprojectHistory).toBe(true);
+      expect(taa.postProcess.clampHistory).toBe(true);
+      const blur = tasks[at("motionBlur0")] as FrameGraphMotionBlurTask;
+      expect(blur.sourceTexture).toBe(taa.outputTexture);
+      expect(blur.velocityTexture).toBe(geometry.geometryVelocityTexture);
+      // The finish pass reads what motion blur wrote.
+      expect((tasks[at("finish0")] as unknown as { sourceTexture: unknown }).sourceTexture).toBe(blur.outputTexture);
     } finally {
       added.mockRestore();
       logged.mockRestore();

@@ -22,6 +22,8 @@ export interface PostEffects {
   vignette: { darkness: number; offset: number } | null;
   depthOfField: { focusDistance: number; focusRange: number; bokehScale: number } | null;
   chromaticAberration: { amount: number } | null;
+  /** Object motion blur (ADR 0685): the shutter fraction (`intensity`) and the most samples along a pixel's motion. */
+  motionBlur: { intensity: number; samples: number } | null;
 }
 
 /**
@@ -56,6 +58,9 @@ export type PostSettings = Pick<
   | "bokehScale"
   | "chromaticAberration"
   | "chromaticAberrationAmount"
+  | "motionBlur"
+  | "motionBlurIntensity"
+  | "motionBlurSamples"
 >;
 
 export interface ResolvedPost {
@@ -69,7 +74,7 @@ export interface ResolvedPost {
 /**
  * The effects to run for a camera with these settings (null: no PostProcessing component) on
  * this tier. The composer runs when the tier allows post-processing and the camera asks for any
- * effect, or when the tier's anti-aliasing needs it (SMAA, FXAA).
+ * effect, or when the tier's anti-aliasing needs it (SMAA, FXAA, and TAA: ADR 0685).
  */
 export function resolvePostEffects(s: PostSettings | null, tier: QualityTier): ResolvedPost {
   const on = !!s?.enabled;
@@ -89,10 +94,16 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier): R
     vignette: post && s!.vignette ? { darkness: s!.vignetteDarkness, offset: s!.vignetteOffset } : null,
     depthOfField: post && tier.depthOfField && s!.depthOfField ? { focusDistance: s!.focusDistance, focusRange: s!.focusRange, bokehScale: s!.bokehScale } : null,
     chromaticAberration: post && s!.chromaticAberration ? { amount: s!.chromaticAberrationAmount } : null,
+    motionBlur: post && tier.motionBlur && s!.motionBlur && s!.motionBlurIntensity > 0 ? { intensity: Math.min(1, s!.motionBlurIntensity), samples: motionBlurSamples(s!.motionBlurSamples) } : null,
   };
-  const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration);
-  const needsComposer = (post && anyEffect) || tier.antialias === "smaa" || tier.antialias === "fxaa";
+  const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration || effects.motionBlur);
+  const needsComposer = (post && anyEffect) || tier.antialias === "smaa" || tier.antialias === "fxaa" || tier.antialias === "taa";
   return { composer: needsComposer ? effects : null, toneMapping, exposure };
+}
+
+/** Motion blur's sample count (ADR 0685): a whole number from 2 to 64 (non-finite: the default 16). Each count is a shader variant. */
+function motionBlurSamples(n: number): number {
+  return Number.isFinite(n) ? Math.min(64, Math.max(2, Math.round(n))) : 16;
 }
 
 /**

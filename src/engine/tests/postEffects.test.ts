@@ -31,14 +31,19 @@ const settings = (overrides: Partial<PostSettings> = {}): PostSettings => ({
   bokehScale: 2,
   chromaticAberration: false,
   chromaticAberrationAmount: 0.002,
+  motionBlur: false,
+  motionBlurIntensity: 0.5,
+  motionBlurSamples: 16,
   ...overrides,
 });
 
 const [low, medium, high] = defaultGraphics().tiers;
+// High with MSAA: nothing needs the composer unless the camera asks for an effect (TAA does, ADR 0685).
+const highMsaa = { ...high!, antialias: "msaa" as const };
 
 describe("resolvePostEffects without a component", () => {
-  it("runs no composer on Low and High, with no tone mapping", () => {
-    for (const tier of [low, high]) {
+  it("runs no composer on Low and on High with MSAA, with no tone mapping", () => {
+    for (const tier of [low, highMsaa]) {
       const r = resolvePostEffects(null, tier);
       expect(r.composer).toBeNull();
       expect(r.toneMapping).toBe("none");
@@ -61,8 +66,8 @@ describe("resolvePostEffects without a component", () => {
 });
 
 describe("resolvePostEffects with only tone mapping", () => {
-  it("renders directly on High, keeping the component's tone mapping", () => {
-    const r = resolvePostEffects(settings(), high);
+  it("renders directly on High with MSAA, keeping the component's tone mapping", () => {
+    const r = resolvePostEffects(settings(), highMsaa);
     expect(r.composer).toBeNull();
     expect(r.toneMapping).toBe("agx");
   });
@@ -121,7 +126,7 @@ describe("resolvePostEffects enabled flag", () => {
 
 describe("resolvePostEffects colour grading", () => {
   it("is null when brightness, contrast, saturation and hue are all 0", () => {
-    const r = resolvePostEffects(settings(), high);
+    const r = resolvePostEffects(settings(), highMsaa);
     expect(r.composer).toBeNull();
     const withComposer = resolvePostEffects(settings({ vignette: true }), high);
     expect(withComposer.composer!.colorGrading).toBeNull();
@@ -158,7 +163,7 @@ describe("colour lookup tables (ADR 0111)", () => {
   const base = (over: Partial<PostSettings>): PostSettings => ({
     enabled: true, toneMapping: "agx", exposure: 1, bloom: false, bloomIntensity: 1, bloomThreshold: 0.9, bloomRadius: 0.85, ambientOcclusion: false, aoIntensity: 2, aoRadius: 1,
     brightness: 0, contrast: 0, saturation: 0, hue: 0, lut: "", lutIntensity: 1, vignette: false, vignetteDarkness: 0.5, vignetteOffset: 0.5, depthOfField: false, focusDistance: 10, focusRange: 5, bokehScale: 2,
-    chromaticAberration: false, chromaticAberrationAmount: 0.002, ...over,
+    chromaticAberration: false, chromaticAberrationAmount: 0.002, motionBlur: false, motionBlurIntensity: 0.5, motionBlurSamples: 16, ...over,
   });
 
   it("run when the camera names one and the tier allows post-processing, capped at full strength", () => {
@@ -166,5 +171,37 @@ describe("colour lookup tables (ADR 0111)", () => {
     expect(resolvePostEffects(base({ lut: "grades/warm.cube" }), low).composer).toBeNull();
     expect(resolvePostEffects(base({ lut: "grades/warm.cube", lutIntensity: 0 }), high).composer?.lut ?? null).toBeNull();
     expect(resolvePostEffects(base({}), high).composer?.lut ?? null).toBeNull();
+  });
+});
+
+describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
+  it("runs the composer for TAA with or without a component, like FXAA, even on a tier without post-processing", () => {
+    expect(high!.antialias).toBe("taa");
+    expect(resolvePostEffects(null, high!).composer?.antialias).toBe("taa");
+    expect(resolvePostEffects(settings(), high!).composer?.antialias).toBe("taa");
+    const noPost = { ...high!, postProcessing: false };
+    const r = resolvePostEffects(settings({ bloom: true, motionBlur: true }), noPost);
+    expect(r.composer?.antialias).toBe("taa");
+    expect(r.composer?.bloom).toBeNull();
+    expect(r.composer?.motionBlur).toBeNull();
+  });
+
+  it("runs motion blur only when the camera asks, the tier allows it and post-processing is on", () => {
+    expect(resolvePostEffects(settings({ motionBlur: true }), high!).composer?.motionBlur).toEqual({ intensity: 0.5, samples: 16 });
+    expect(resolvePostEffects(settings(), high!).composer?.motionBlur).toBeNull();
+    expect(resolvePostEffects(settings({ motionBlur: true }), medium!).composer?.motionBlur ?? null).toBeNull(); // Medium's tier: off
+    expect(resolvePostEffects(settings({ motionBlur: true }), { ...highMsaa, motionBlur: false }).composer).toBeNull();
+    // Motion blur alone is an effect: it brings the composer on a tier that otherwise draws directly.
+    expect(resolvePostEffects(settings({ motionBlur: true }), highMsaa).composer?.motionBlur).not.toBeNull();
+  });
+
+  it("keeps motion blur's values in range: intensity at most 1 (0 is off), samples a whole number from 2 to 64", () => {
+    const blur = (over: Partial<PostSettings>) => resolvePostEffects(settings({ motionBlur: true, ...over }), high!).composer?.motionBlur ?? null;
+    expect(blur({ motionBlurIntensity: 3 })?.intensity).toBe(1);
+    expect(blur({ motionBlurIntensity: 0 })).toBeNull();
+    expect(blur({ motionBlurSamples: 200 })?.samples).toBe(64);
+    expect(blur({ motionBlurSamples: 0 })?.samples).toBe(2);
+    expect(blur({ motionBlurSamples: 7.6 })?.samples).toBe(8);
+    expect(blur({ motionBlurSamples: NaN })?.samples).toBe(16);
   });
 });

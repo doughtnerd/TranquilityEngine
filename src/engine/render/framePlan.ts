@@ -102,7 +102,7 @@ export function planFrame(input: FrameInput): PlannedView[] {
   let scenePost: PostSettings | null = null;
   if (input.sceneView) {
     const first = input.cameras.find((c) => c.post !== null);
-    if (first) scenePost = { ...first.post!, enabled: true, depthOfField: false };
+    if (first) scenePost = { ...first.post!, enabled: true, depthOfField: false, motionBlur: false }; // ADR 0685: navigating doesn't smear
   }
   const views: PlannedView[] = [];
   canvas.forEach((cam, i) => {

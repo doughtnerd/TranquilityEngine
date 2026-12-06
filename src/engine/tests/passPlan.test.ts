@@ -1,7 +1,7 @@
 // A camera's pass plan (ADR 0274): its passes in order, the textures they need, and a layout key built
 // only from those passes, so a value that is a uniform never rebuilds the frame graph.
 import { describe, expect, it } from "vitest";
-import { planCameraPasses } from "../render/passPlan";
+import { needsVelocity, planCameraPasses } from "../render/passPlan";
 import type { PostEffects } from "../render/postEffects";
 
 const effects = (over: Partial<PostEffects> = {}): PostEffects => ({
@@ -15,6 +15,7 @@ const effects = (over: Partial<PostEffects> = {}): PostEffects => ({
   vignette: null,
   depthOfField: null,
   chromaticAberration: null,
+  motionBlur: null,
   ...over,
 });
 const bloom = { intensity: 1, threshold: 0.9, radius: 0.85 };
@@ -45,7 +46,7 @@ describe("a camera's passes", () => {
   it("add the half-res pass after the render pass and before the effects, forcing the geometry pass for its depth (ADR 0673)", () => {
     const plain = planCameraPasses(null, false, null, true);
     expect(plain.passes).toEqual(["clear", "geometry", "render", "lowres", "finish"]);
-    expect(plain.geometry).toEqual({ normals: false });
+    expect(plain.geometry).toEqual({ normals: false, velocity: false, blurVelocity: false });
     const all = effects({ bloom, ambientOcclusion: ao(), depthOfField: dof });
     expect(planCameraPasses(all, true, null, true).passes).toEqual(["clear", "geometry", "render", "lowres", "ao", "dof", "bloom", "finish"]);
     // The key says whether the pass is there, so the frame graph rebuilds when half-res outputs appear or go.
@@ -63,9 +64,9 @@ describe("a camera's passes", () => {
 describe("a camera's textures", () => {
   it("give the geometry pass depth, and normals only when ambient occlusion reads them", () => {
     expect(planCameraPasses(null).geometry).toBeNull();
-    expect(planCameraPasses(effects({ depthOfField: dof })).geometry).toEqual({ normals: false });
-    expect(planCameraPasses(null, true).geometry).toEqual({ normals: false });
-    expect(planCameraPasses(effects({ ambientOcclusion: ao() })).geometry).toEqual({ normals: true });
+    expect(planCameraPasses(effects({ depthOfField: dof })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false });
+    expect(planCameraPasses(null, true).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false });
+    expect(planCameraPasses(effects({ ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: false, blurVelocity: false });
   });
 
   it("turn multisampling off when ambient occlusion's geometry pass would share the depth", () => {
@@ -138,5 +139,45 @@ describe("the 2D light pass (ADR 0399)", () => {
     expect(k(layout(1, true))).not.toBe(k(layout()));
     expect(k(layout(1, false, 1))).not.toBe(k(layout()));
     expect(k({ ...layout(), scale: 0.25 })).not.toBe(k(layout()));
+  });
+});
+
+describe("motion vectors, temporal anti-aliasing and motion blur (ADR 0685)", () => {
+  const blur = { intensity: 0.5, samples: 16 };
+
+  it("run TAA after the render pass and its composites, before ambient occlusion", () => {
+    expect(planCameraPasses(effects({ antialias: "taa" })).passes).toEqual(["clear", "geometry", "render", "taa", "finish"]);
+    const all = effects({ antialias: "taa", bloom, ambientOcclusion: ao(), depthOfField: dof, motionBlur: blur, chromaticAberration: { amount: 0.002 } });
+    expect(planCameraPasses(all, false, null, true).passes).toEqual(["clear", "geometry", "render", "lowres", "taa", "ao", "dof", "motionBlur", "bloom", "ca", "finish"]);
+  });
+
+  it("run motion blur after depth of field and before bloom", () => {
+    expect(planCameraPasses(effects({ motionBlur: blur })).passes).toEqual(["clear", "geometry", "render", "motionBlur", "finish"]);
+    expect(planCameraPasses(effects({ motionBlur: blur, depthOfField: dof, bloom })).passes).toEqual(["clear", "geometry", "render", "dof", "motionBlur", "bloom", "finish"]);
+  });
+
+  it("ask the geometry pass for linear motion with TAA and for the blur's encoded motion with motion blur", () => {
+    expect(needsVelocity(effects({ antialias: "taa" }))).toBe(true);
+    expect(needsVelocity(effects({ antialias: "msaa", motionBlur: blur }))).toBe(false);
+    expect(needsVelocity(null)).toBe(false);
+    expect(planCameraPasses(effects({ antialias: "taa" })).geometry).toEqual({ normals: false, velocity: true, blurVelocity: false });
+    expect(planCameraPasses(effects({ motionBlur: blur })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: true });
+    expect(planCameraPasses(effects({ antialias: "taa", motionBlur: blur, ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: true, blurVelocity: true });
+  });
+
+  it("turn multisampling off with TAA, and draw no FXAA pass", () => {
+    const taa = planCameraPasses(effects({ antialias: "taa" }));
+    expect(taa.multisample).toBe(false);
+    expect(taa.finishToLdr).toBe(false);
+    expect(planCameraPasses(effects({ motionBlur: blur })).multisample).toBe(true);
+  });
+
+  it("key the motion targets and passes, but not motion blur's strength or samples", () => {
+    expect(key(effects({ antialias: "taa" }))).toBe("clear geometry(depth,velocity) render taa finish");
+    expect(key(effects({ antialias: "taa", motionBlur: blur, ambientOcclusion: ao("high") }))).toBe("clear geometry(depth,normals,velocity,blurVelocity) render taa ao@1 motionBlur finish");
+    expect(key(effects({ motionBlur: { intensity: 1, samples: 64 } }))).toBe(key(effects({ motionBlur: blur })));
+    expect(key(effects({ antialias: "taa" }))).not.toBe(key(effects({ antialias: "off" })));
+    // The scene depth alone wants depth only: TAA's velocity target is another texture.
+    expect(key(effects({ antialias: "taa" }), true)).not.toBe(key(effects(), true));
   });
 });

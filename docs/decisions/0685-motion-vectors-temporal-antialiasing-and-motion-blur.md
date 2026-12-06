@@ -21,9 +21,12 @@ history reprojection by velocity, neighbourhood clamping) and `FrameGraphMotionB
 
 ## Decision
 
-**Motion vectors.** The pass plan gains `geometry.velocity`. When anything in a camera's plan reads motion (TAA, motion
-blur, ADR 0687's SSR/SSGI), the geometry pass adds a velocity target (RG half float). Velocity is the plan's to request:
-a pass that needs it says so in `planCameraPasses`, and the key includes it (`geometry(depth,normals,velocity)`).
+**Motion vectors.** The pass plan gains `geometry.velocity`. When anything in a camera's plan reprojects history (TAA,
+ADR 0687's SSR/SSGI), the geometry pass adds a linear velocity target (RG half float). Velocity is the plan's to
+request: the one rule is `needsVelocity` in `passPlan.ts`, and the key includes it (`geometry(depth,normals,velocity)`).
+Babylon's motion blur decodes a different encoding (cube-rooted, biased, alpha as coverage) and its TAA requires the
+linear one, so motion blur gets its own target, `geometry.blurVelocity` (RGBA half float, keyed `blurVelocity`); with
+both on the pass writes both. Meshes written back into the scene depth (ADR 0663) write their motion too.
 Particles write neutral velocity (Babylon's rule); they are drawn after TAA's history is formed only through the clamp.
 
 **Temporal anti-aliasing.** `AntialiasMode` gains `"taa"`. With it the camera's render pass is not multisampled, the
@@ -31,21 +34,31 @@ projection is jittered (8-sample Halton, Babylon's), and a `taa` pass runs right
 volumetric/low-res composites, before ambient occlusion, depth of field and bloom: the effects then work on a stable
 image, and the finish pass stays last. History reprojects through velocity and is clamped to the current neighbourhood
 (`reprojectHistory`, `clampHistory` on). The history resets when the camera cuts (a teleport further than
-`taaResetDistance`, default 5 m a frame, or a projection change) and when the graph rebuilds.
+`taaResetDistance`, 5 m a frame, or a projection change) and when the graph rebuilds. The reset distance is a constant
+(`TAA_RESET_DISTANCE` in `render/temporalHistory.ts`, the renderer-neutral cut rule), not a setting. TAA runs whenever
+the tier asks for it, even on a tier without post-processing (it needs the composer, as FXAA does). The jitter goes into
+materials' vertex stage through Babylon's TAA material plugin, so motion vectors stay unjittered; materials without
+plugin support (raw shader materials) aren't jittered and get no anti-aliasing from it.
 
-**Temporal upscaling.** With `taa`, a tier's `renderScale` below 1 renders the scene at that scale and TAA resolves into
-the camera's full-size texture (jitter covers the sub-pixel grid). Above 1 it supersamples as today. This is TAAU, not
-FSR 2 or DLSS: no vendor library and no new dependency.
+**Temporal upscaling (deferred).** The intent: with `taa`, a tier's `renderScale` below 1 renders the scene at that
+scale and TAA resolves into the camera's full-size texture. Babylon 9.32's `FrameGraphTAATask` sizes its history and
+output to its source texture, so it can't resolve into a larger one, and `renderScale` is applied as the canvas's
+hardware scaling (the whole canvas, not per camera texture). TAAU therefore waits for our own resolve pass (or a
+Babylon task that takes an output size); until then `renderScale` behaves as before, with or without TAA.
 
 **Motion blur.** `PostProcessing` gains `motionBlur` (off), `motionBlurIntensity` (shutter fraction, 0.5) and
 `motionBlurSamples` (16). The tier gains `motionBlur: boolean`. The `motionBlur` pass runs after depth of field and
-before bloom, reading velocity and depth.
+before bloom. It is Babylon's object-based blur, which reads velocity only (camera motion is in the velocity too);
+strength and samples are set each frame without a rebuild (a new sample count recompiles the shader).
 
 **Tiers.** Defaults: Low `off`, Medium `fxaa` (unchanged), High `taa`, Ultra `taa`; `motionBlur` false/false/true/true.
 A tier written before this keeps its stored `antialias`. `pipelineTierKey` takes `motionBlur`.
 
 **Editor.** Editor viewports keep their tier's anti-aliasing except while the camera moves under the user's hand: TAA
-resets on each navigation step so the view never smears. The overdraw view (ADR 0674) draws without TAA.
+resets on each navigation step so the view never smears. The renderer marks the scene view's own camera
+(`RenderPolicy.sceneView`), and for it any change of view, turning included, is a cut; no editor input hook is needed.
+The scene view's preview of the scene camera's post-processing leaves motion blur out, as it does depth of field. The
+overdraw view (ADR 0674) draws without effects, so without TAA.
 
 ## Alternatives considered
 
@@ -61,12 +74,15 @@ resets on each navigation step so the view never smears. The overdraw view (ADR 
 **Positive**
 - Shader and geometric aliasing resolved; MSAA no longer fights ambient occlusion.
 - One velocity target shared by TAA, motion blur, SSR and SSGI.
-- Lower `renderScale` with TAA keeps a sharp output: a cheap performance lever.
+- Once temporal upscaling lands (deferred, see above), a lower `renderScale` with TAA keeps a sharp output.
 
 **Negative / costs**
 - One more geometry-pass target (4 bytes/pixel) and a history texture per camera (8 bytes/pixel).
 - Temporal ghosting on fast, thin or particle content; the clamp limits it, it doesn't remove it.
 - Objects moved by teleport (not physics) smear for one frame unless the camera-cut rule catches it.
+- With both TAA and motion blur, two velocity targets (Babylon's two encodings).
+- Babylon's jitter plugin applies to every plugin-capable material while a TAA task lives (render textures and the
+  editor's overlay included), and a graph rebuild with TAA recompiles those materials (the plugin is switched off and on).
 
 ## Deprecates
 
@@ -74,11 +90,12 @@ Nothing. MSAA, SMAA/FXAA stay as tier choices.
 
 ## Open questions
 
+- Temporal upscaling: our own resolve pass (or a Babylon TAA task with an output size), then per-camera render scale.
 - A sharpening pass after TAAU (CAS-style) if users report softness.
 - Per-object "no velocity" flag for scripted teleports.
 
 ## References
 
-- `src/engine/render/passPlan.ts`, `src/engine/render/postEffects.ts`, `src/engine/render/babylon/frameGraph.ts`
+- `src/engine/render/passPlan.ts`, `src/engine/render/postEffects.ts`, `src/engine/render/temporalHistory.ts`, `src/engine/render/babylon/frameGraph.ts`
 - Babylon `FrameGraph/Tasks/PostProcesses/taaTask`, `motionBlurTask`, `Rendering/geometryRendererTask`
 - Karis, "High Quality Temporal Supersampling", SIGGRAPH 2014

@@ -72,7 +72,7 @@ function frameScene() {
 }
 
 describe("a camera's half-res passes (ADR 0673)", () => {
-  const fx = (over: Partial<PostEffects> = {}): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, ...over });
+  const fx = (over: Partial<PostEffects> = {}): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ...over });
 
   it("registers its two shaders in both languages", () => {
     for (const name of ["mycoLowResDepthPixelShader", "mycoLowResCompositePixelShader"]) {
