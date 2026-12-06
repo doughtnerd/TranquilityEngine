@@ -35,6 +35,19 @@ geometry).
   overlapping volumes take the smaller one. Specular stays with reflection probes.
 - The rules (grid layout, SH projection and evaluation, validity fill, the file format) live renderer-neutral in
   `render/probeVolume/`, unit-tested; the Babylon side bakes and binds.
+- *As built (2026-12-06).* The component's fields are `size` (10×5×10), `spacing` (2), `bounces` (2), `refresh`
+  (`onLoad` by default), `normalBias` (0.3, a share of the spacing), `blendDistance` (1) and `bakedData` (the `.lpv`
+  file, asset kind `lightProbes`); `bake()` bakes now and resolves with the file's bytes (what the editor saves). The
+  box is axis-aligned at the node's world position (the node's rotation and scale don't turn or stretch it, as with
+  reflection probes). The three channel textures are one RGBA16F 3D texture per volume (`3·nx × ny × nz`, the
+  channels' slabs side by side; the shader clamps to texel centres inside a slab), so each volume costs a material one
+  sampler and all 4 nearest volumes are bound. Stored SH are pre-convolved (`c0 + c1·n` is irradiance over π, what
+  Babylon's environment irradiance holds). Validity: 16 rays per probe, as long as the grid's step, picked against the
+  captured meshes (a back face first counts as inside; thin-instance batches aren't hit); it acts at bake time through
+  the fill, and the shader interpolates the filled probes without a per-texel validity weight. Baking captures 8
+  probes a frame and waits until every captured mesh's material is ready for the capture; a bake again over an earlier
+  one starts from it (its first bounce is lit by the old probes). The **Bake light probes** command is the
+  component's Inspector button only: the editor SDK has no Scene-menu contribution point for plugins.
 
 **2. Screen-space reflections.** `PostProcessing` gains `screenSpaceReflections` (off), `ssrIntensity` (1),
 `ssrMaxDistance` (50 m), `ssrThickness` (0.5 m). Babylon's `FrameGraphSSRRenderingPipelineTask` runs after the render

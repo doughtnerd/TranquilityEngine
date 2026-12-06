@@ -44,6 +44,11 @@ export const PBR_POINTS = {
   reflectanceFactors: "fragment",
   /** Fragment: after Babylon computes the primary probe's reflection. */
   probeReflection: "fragment",
+  /**
+   * Fragment: after `finalIrradiance` takes the environment's diffuse irradiance (before energy conservation, albedo and
+   * ambient occlusion scale it); code here may set `finalIrradiance` (light probe volumes, ADR 0687). Inside `#ifdef REFLECTION`.
+   */
+  irradiance: "fragment",
   /** Fragment, WGSL only: reads of the clear coat's (intensity, roughness). */
   clearcoatParams: "fragment",
   /** Fragment, WGSL only: reads of the sheen's (colour, intensity). */
@@ -113,6 +118,11 @@ const DEFINITIONS: { [P in PbrPoint]: Definition } = {
     kind: "after",
     wgsl: statement("!#define CUSTOM_REFLECTION\\s*#endif\\s*#endif", "#define CUSTOM_REFLECTION\n#endif\n#endif"),
     glsl: statement("!#define CUSTOM_REFLECTION\\s*#endif\\s*#endif", "#define CUSTOM_REFLECTION\n#endif\n#endif"),
+  },
+  irradiance: {
+    kind: "after",
+    wgsl: statement("!var\\s+finalIrradiance\\s*:\\s*vec3f\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;", "var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;"),
+    glsl: statement("!vec3\\s+finalIrradiance\\s*=\\s*reflectionOut\\.environmentIrradiance\\s*;", "vec3 finalIrradiance = reflectionOut.environmentIrradiance;"),
   },
   clearcoatParams: uniformRead("vClearCoatParams"),
   sheenColor: uniformRead("vSheenColor"),

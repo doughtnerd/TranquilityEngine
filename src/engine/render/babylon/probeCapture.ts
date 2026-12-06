@@ -166,6 +166,11 @@ export class ProbeCapture {
     this.probe.renderList = meshes;
   }
 
+  /** Whether every mesh it draws can be drawn into its faces now; asking starts compiling those that can't. */
+  ready(): boolean {
+    return this.probe.cubeTexture.isReadyForRendering();
+  }
+
   /** Draw the six faces from the probe's position, and make them what materials sample. */
   capture(copier: CubeCopier): void {
     this.probe.cubeTexture.render();
