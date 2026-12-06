@@ -2,9 +2,9 @@
  * Packs a sky's settings, time and the World's fog into the sky shader's vec4 uniforms (ADR 0112;
  * `SKY_UNIFORMS` in `skyShader.ts` lists each one). No Babylon types, so it's tested headless.
  */
-import type { ShaderLevel } from "../../../core/graphics";
+import type { ShaderLevel, VolumetricCloudQuality } from "../../../core/graphics";
 import { hexToLinear, type SkySettings } from "../../../sky/skyFormat";
-import { bodyDirections, moonPhase, skyLight, smoothstep, starRotation, sunElevation, sunTint } from "../../../sky/skyMath";
+import { bodyDirections, cloudLight, moonPhase, smoothstep, starRotation, sunElevation, sunTint } from "../../../sky/skyMath";
 import { SKY_UNIFORMS, type SkyUniform } from "./skyShader";
 
 /**
@@ -39,6 +39,13 @@ export interface SkyFrame {
   milkyWayTexture: boolean;
   /** The quality tier's shader level (default high). */
   level?: ShaderLevel;
+  /** The tier's volumetric cloud quality (ADR 0689; default off): off draws volumetric layers flat. */
+  cloudQuality?: VolumetricCloudQuality;
+  /**
+   * Volumetric clouds this frame (ADR 0689), or null when none draw: `rows`, the rotation-only view-projection the
+   * march target was drawn with (four row vec4s; unused by the bake, which marches inline).
+   */
+  clouds?: { rows: ArrayLike<number> | null } | null;
 }
 
 /** The uniforms in `SKY_UNIFORMS` order, four floats each. Reuses `out` when given. */
@@ -48,7 +55,6 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   const sky: SkySettings = f.rotation ? { ...s, sun: { ...s.sun, northOffset: s.sun.northOffset + f.rotation } } : s;
   const { sun, moon } = bodyDirections(sky, f.time);
   const sunEl = sunElevation(sun);
-  const light = skyLight(sky, f.time);
   const day = smoothstep(-6, 10, sunEl);
   const set = (name: SkyUniform, x: number, y = 0, z = 0, w = 0) => {
     const o = SKY_UNIFORMS.indexOf(name) * 4;
@@ -81,11 +87,10 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   set3("groundGrad", hexToLinear(s.gradient.ground));
 
   // Clouds: the light on them follows the sky's light; at night they take a faint blue ambient.
-  const sunScale = s.lighting.sunIntensity > 0 ? light.intensity / s.lighting.sunIntensity : day;
-  const lit = light.body === "sun" ? light.color.map((c) => c * 0.9 * Math.min(1.5, sunScale)) : light.color.map((c) => c * 0.05);
+  const { lit, ambient } = cloudLight(sky, f.time);
   set3("cloudLit", lit);
-  const amb = [0.02 + 0.33 * day, 0.025 + 0.39 * day, 0.035 + 0.47 * day];
-  set3("cloudAmb", amb);
+  set3("cloudAmb", ambient);
+  const marching = (f.cloudQuality ?? "off") !== "off";
   const layers: [SkyUniform, SkyUniform, SkyUniform][] = [
     ["cloudA", "cloudADrift", "cloudACol"],
     ["cloudB", "cloudBDrift", "cloudBCol"],
@@ -102,7 +107,8 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
     const wind = ((c.direction + sky.sun.northOffset) * Math.PI) / 180;
     const travel = (c.speed * f.seconds) / 60;
     set(shape, c.coverage, c.density, 1.2 / Math.max(c.scale, 0.05), 0.08 + 0.04 * c.altitude);
-    set(drift, -Math.sin(wind) * travel + i * 37.3, Math.cos(wind) * travel + i * 11.7, 1);
+    // w: a volumetric layer the clouds' march draws (ADR 0689), drawn flat only where it doesn't reach.
+    set(drift, -Math.sin(wind) * travel + i * 37.3, Math.cos(wind) * travel + i * 11.7, 1, marching && c.type === "volumetric" ? 1 : 0);
     set3(col, hexToLinear(c.color));
   }
 
@@ -125,5 +131,12 @@ export function packSkyUniforms(f: SkyFrame, out = new Float32Array(SKY_UNIFORMS
   const q = SKY_QUALITY[f.baking ? "high" : (f.level ?? "high")];
   set("quality", q.viewSteps, q.lightSteps, q.cloudOctaves);
   set("skyOut", 2 ** s.exposure * (f.baking ? 1 : f.intensity));
+  const rows = f.clouds?.rows;
+  for (let r = 0; r < 4; r++) {
+    const name = `cloudVP${r}` as SkyUniform;
+    if (rows) set(name, rows[r * 4]!, rows[r * 4 + 1]!, rows[r * 4 + 2]!, rows[r * 4 + 3]!);
+    else set(name, 0);
+  }
+  set("cloudVol", marching && f.clouds ? 1 : 0);
   return out;
 }

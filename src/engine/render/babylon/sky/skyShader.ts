@@ -14,6 +14,8 @@
 import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
 import { OVERDRAW_OUTPUT } from "../../overdraw";
 import { shaderSource } from "../../shaderSource/shaderSource";
+import { CLOUD_VOLUME } from "../../clouds/cloudShader";
+import { CLOUD_UNIFORMS } from "../../clouds/cloudFrame";
 
 export const SKY_SHADER = "mycoSky";
 export const SKY_BAKE_SHADER = "mycoSkyBake";
@@ -49,12 +51,23 @@ export const SKY_UNIFORMS = [
   "nightCol", // rgb night-sky glow
   "quality", // atmosphere view steps (≤ 12), light steps (≤ 6), cloud octaves (≤ 5), - (`SKY_QUALITY`)
   "skyOut", // multiplier (exposure × skybox intensity), -, -, -
+  "cloudVP0", // volumetric clouds (ADR 0689): rows of the rotation-only view-projection the march target was drawn with
+  "cloudVP1",
+  "cloudVP2",
+  "cloudVP3",
+  "cloudVol", // 1 if volumetric clouds draw (from `cloudTex`, or marched inline in the bake), -, -, -
 ] as const;
 
 export type SkyUniform = (typeof SKY_UNIFORMS)[number];
 
-/** The textures the sky samples (always bound; a 1×1 placeholder when unused). */
-export const SKY_SAMPLERS = ["moonTex", "milkyTex"] as const;
+/** The textures the sky samples (always bound; a 1×1 placeholder when unused): `cloudTex` is the volumetric clouds' resolved march. */
+export const SKY_SAMPLERS = ["moonTex", "milkyTex", "cloudTex"] as const;
+
+/** The bake's uniforms and samplers: the sky's, and the volumetric clouds' it marches inline at reduced steps (ADR 0689). */
+export const SKY_BAKE_UNIFORMS = [...SKY_UNIFORMS, ...CLOUD_UNIFORMS] as const;
+export const SKY_BAKE_SAMPLERS = [...SKY_SAMPLERS, "cloudBase", "cloudDetail"] as const;
+/** The define the bake compiles with: it marches volumetric clouds itself instead of reading `cloudTex`. */
+export const SKY_BAKE_DEFINE = "MYCO_CLOUD_BAKE";
 
 // --- the sky (KSL) -----------------------------------------------------------------------------------
 
@@ -63,6 +76,10 @@ const SKY = shaderSource(/* KSL */ `
 ${SKY_UNIFORMS.map((u) => `UNIFORM(KV4, ${u});`).join("\n")}
 TEXTURE2D(moonTex);
 TEXTURE2D(milkyTex);
+TEXTURE2D(cloudTex);
+#ifdef MYCO_CLOUD_BAKE
+${CLOUD_VOLUME.ksl}
+#endif
 
 CONST(KF, PI) = 3.14159265;
 CONST(KF, RE) = 6371e3;
@@ -168,9 +185,9 @@ FN(KF, fbm, KV2 p0) {
   return v;
 }
 
-// One cloud layer over the base colour.
-FN(KV3, cloudLayer, KV3 base, KV3 dir, KV3 sun, KV4 shape, KV4 drift, KV3 tint) {
-  if (drift.z < 0.5 || dir.y <= 0.0) { return base; }
+// One flat cloud layer over the base colour; none for a volumetric layer (drift.w) while volumetric clouds draw.
+FN(KV3, cloudLayer, KV3 base, KV3 dir, KV3 sun, KV4 shape, KV4 drift, KV3 tint, KB marched) {
+  if (drift.z < 0.5 || dir.y <= 0.0 || (marched && drift.w > 0.5)) { return base; }
   // z mirrored: the pattern from when north was -Z
   VAR(KV2, uv) = KV2(dir.x, -dir.z) / (dir.y + shape.w) * shape.z + drift.xy;
   VAR(KF, n) = fbm(uv);
@@ -246,8 +263,29 @@ FN(KV3, skyColor, KV3 dir) {
       }
     }
   }
-  col = cloudLayer(col, dir, sun, UNI(cloudA), UNI(cloudADrift), UNI(cloudACol).rgb);
-  col = cloudLayer(col, dir, sun, UNI(cloudB), UNI(cloudBDrift), UNI(cloudBCol).rgb);
+  // Volumetric clouds (ADR 0689): the resolved march where it covers this direction (else the layers draw flat), or
+  // in the bake a reduced march here. They go over the flat layers.
+  VAR(KV4, vol) = KV4(0.0, 0.0, 0.0, 1.0);
+  VAR(KB, marched) = false;
+  if (UNI(cloudVol).x > 0.5) {
+#ifdef MYCO_CLOUD_BAKE
+    vol = cloudMarch(dir, 0.5);
+    marched = true;
+#else
+    VAR(KV4, d4) = KV4(dir, 1.0);
+    VAR(KV4, clip) = KV4(dot(UNI(cloudVP0), d4), dot(UNI(cloudVP1), d4), dot(UNI(cloudVP2), d4), dot(UNI(cloudVP3), d4));
+    if (clip.w > 0.0) {
+      VAR(KV2, cuv) = KV2(clip.x / clip.w, clip.y / clip.w) * 0.5 + 0.5;
+      if (cuv.x >= 0.0 && cuv.x <= 1.0 && cuv.y >= 0.0 && cuv.y <= 1.0) {
+        vol = KTEX(cloudTex, cuv);
+        marched = true;
+      }
+    }
+#endif
+  }
+  col = cloudLayer(col, dir, sun, UNI(cloudA), UNI(cloudADrift), UNI(cloudACol).rgb, marched);
+  col = cloudLayer(col, dir, sun, UNI(cloudB), UNI(cloudBDrift), UNI(cloudBCol).rgb, marched);
+  col = col * vol.w + vol.xyz;
   // Horizon blend towards the fog colour, then the World's fog over the whole sky (ADR 0071).
   col *= UNI(skyOut).x;
   VAR(KF, hb) = UNI(fogCol).w * (1.0 - smoothstep(0.0, max(UNI(fogShape).x, 1e-3), max(up, 0.0)));

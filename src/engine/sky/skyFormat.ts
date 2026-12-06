@@ -17,6 +17,9 @@ export const SKY_FORMAT = "myco.sky@1";
 /** The most cloud layers a sky draws. */
 export const MAX_CLOUD_LAYERS = 2;
 
+/** The thinnest a volumetric cloud shell may be, in metres (`top` - `bottom`). */
+export const MIN_CLOUD_THICKNESS = 100;
+
 export type SkyMode = "atmosphere" | "gradient";
 export type SunPlacement = "timeOfDay" | "manual";
 
@@ -82,20 +85,35 @@ export interface SkyMoon {
   texture: string;
 }
 
+/** How a cloud layer draws (ADR 0689): flat noise on the sky dome, or a ray-marched shell with thickness. */
+export type CloudLayerType = "flat" | "volumetric";
+export const CLOUD_LAYER_TYPES: readonly CloudLayerType[] = ["flat", "volumetric"];
+
 export interface SkyCloudLayer {
   enabled: boolean;
+  /**
+   * `flat` (noise on the sky dome at `altitude`) or `volumetric` (a shell between `bottom` and `top`, ray-marched,
+   * ADR 0689). A volumetric layer draws flat when the quality tier's `volumetricClouds` is `off`.
+   */
+  type: CloudLayerType;
   /** How much of the sky is covered, 0–1. */
   coverage: number;
   /** How thick and opaque the clouds are, 0–1. */
   density: number;
   /** Size of the cloud shapes (larger = bigger clouds). */
   scale: number;
-  /** Drift speed (cloud widths per minute, roughly). */
+  /** Drift speed (flat: cloud widths per minute, roughly; volumetric: tens of metres per second). */
   speed: number;
   /** Degrees clockwise from north the wind blows towards. */
   direction: number;
-  /** Height of the layer in km: lower layers curve down to the horizon faster. */
+  /** Height of the layer in km: lower layers curve down to the horizon faster. Flat layers only. */
   altitude: number;
+  /** Volumetric layers: the shell's base, metres above the ground. */
+  bottom: number;
+  /** Volumetric layers: the shell's top, metres above the ground (at least `MIN_CLOUD_THICKNESS` above `bottom`). */
+  top: number;
+  /** Volumetric layers: the cloud shape over the shell's height, 0 (stratus, flat sheets) to 1 (cumulus, towers). */
+  cloudType: number;
   color: string;
 }
 
@@ -153,7 +171,7 @@ export interface SkySettings {
 }
 
 export function defaultCloudLayer(): SkyCloudLayer {
-  return { enabled: true, coverage: 0.4, density: 0.6, scale: 1, speed: 1, direction: 60, altitude: 2, color: "#ffffff" };
+  return { enabled: true, type: "flat", coverage: 0.4, density: 0.6, scale: 1, speed: 1, direction: 60, altitude: 2, bottom: 1500, top: 4000, cloudType: 0.75, color: "#ffffff" };
 }
 
 /** A clear midsummer morning at mid latitudes. */
@@ -229,7 +247,13 @@ export function parseSky(input: unknown, path = "sky"): { settings: SkySettings;
       settings.clouds = raw.clouds.slice(0, MAX_CLOUD_LAYERS).map((c, i) => {
         const layer = defaultCloudLayer();
         if (!isObj(c)) warn(`clouds[${i}]`, "isn't an object");
-        else readInto(`clouds[${i}].`, c, layer, { coverage: [0, 1], density: [0, 1], scale: [0.05, 20], speed: [-100, 100], direction: [-360, 360], altitude: [0.1, 20] }, {}, warn);
+        else {
+          readInto(`clouds[${i}].`, c, layer, { coverage: [0, 1], density: [0, 1], scale: [0.05, 20], speed: [-100, 100], direction: [-360, 360], altitude: [0.1, 20], bottom: [0, 20000], top: [100, 30000], cloudType: [0, 1] }, { type: CLOUD_LAYER_TYPES }, warn);
+          if (layer.top < layer.bottom + MIN_CLOUD_THICKNESS) {
+            problems.push({ severity: "warning", message: `${path}: clouds[${i}].top is less than ${MIN_CLOUD_THICKNESS} m above its bottom; using bottom + ${MIN_CLOUD_THICKNESS}.` });
+            layer.top = layer.bottom + MIN_CLOUD_THICKNESS;
+          }
+        }
         return layer;
       });
     }
