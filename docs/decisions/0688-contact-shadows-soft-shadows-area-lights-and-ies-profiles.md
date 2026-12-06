@@ -43,6 +43,24 @@ depth (16 steps, ADR 0109's depth) writes a contact shadow mask (one channel per
 the PBR shader multiplies the light's shadow by its channel (`pbrInjection.ts`, a `lightShadow` point). The tier gains
 `contactShadows: boolean` (Low false).
 
+**As built (amended 2026-12-06).**
+- The LTC table loads from the engine's file by URL (`new URL(…, import.meta.url)`, shipped beside the engine
+  bundle like the UI font), not inlined; if it can't load, Babylon's own CDN fetch runs as a fallback. Area lights
+  draw once it has loaded. The rectangle's edges are `width` along the node's X and `height` along its Y, in metres
+  whatever the node's scale. Area lights past the tier's slots are never made; ones that had a slot stay, dark.
+- **Point-light IES is deferred.** Babylon's light loop is unrolled per light index and point lights mostly live in
+  the clustered container, so a per-light profile through a `lightAttenuation` point needs per-index samplers and a
+  container path; not built. `iesProfile` shows for spot lights only; a spot light with a profile is kept out of the
+  clustered container (its shader has no IES). Babylon's spot IES replaces the cone's edge and is rotationally
+  symmetric (the profile is averaged around the axis). Using the file's candela with `unit: "candela"` waits for
+  ADR 0686's `unit` field; the parsed profile carries `maxCandela` for it.
+- **Soft shadows:** PCSS applies to directional and spot lights; point lights stay PCF (Babylon samples cube maps with
+  Poisson discs). `shadowSoftness` picks PCF's kernel (below 0.15 low, up to 0.6 medium, above high; the default 0.3
+  is the old medium) and scales PCSS's light size (0.3 = the light's physical size). `lightSize` defaults to 0.53°
+  and `sourceRadius` to 0.05 m. Filter, kernel, biases and light size reach the shadow task every frame; Babylon's
+  task forwards each change to its generator, so changing them recompiles lit materials but never rebuilds the graph.
+- Contact-shadow fields are saved and shown; the pass is a later wave.
+
 **Pure rules** (which lights get contact-shadow channels and area-light slots, unit conversion, IES parsing into a
 renderer-neutral profile) live in `render/lights/`, unit-tested.
 

@@ -1,0 +1,59 @@
+// ADR 0688: area-light slots per camera (nearest first) and the shadow filter rules (PCSS → PCF fallback).
+import { describe, expect, it } from "vitest";
+import { pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "./lightRules";
+
+describe("selectNearest (area-light slots)", () => {
+  it("chooses the nearest `max`, nearest first", () => {
+    const out: number[] = [];
+    expect(selectNearest([9, 1, 25, 4, 16], 5, 3, out)).toBe(3);
+    expect(out).toEqual([1, 3, 0]);
+  });
+
+  it("keeps index order on ties, chooses all when there are fewer than `max`, and none at 0", () => {
+    const out: number[] = [];
+    selectNearest([4, 1, 4, 4], 4, 3, out);
+    expect(out).toEqual([1, 0, 2]);
+    selectNearest([3, 2], 2, 8, out);
+    expect(out).toEqual([1, 0]);
+    expect(selectNearest([3, 2], 2, 0, out)).toBe(0);
+    expect(out).toEqual([]);
+  });
+
+  it("reads only the first `count` distances, so a reused scratch array can be longer", () => {
+    const out: number[] = [];
+    selectNearest([5, 6, 0, 0], 2, 4, out);
+    expect(out).toEqual([0, 1]);
+  });
+});
+
+describe("shadow filters", () => {
+  it("uses PCSS only where asked, the tier has soft shadows, and the light is directional or spot", () => {
+    expect(shadowFilterFor("pcss", "directional", true)).toBe("pcss");
+    expect(shadowFilterFor("pcss", "spot", true)).toBe("pcss");
+    expect(shadowFilterFor("pcss", "directional", false)).toBe("pcf"); // Low and Medium tiers
+    expect(shadowFilterFor("pcss", "point", true)).toBe("pcf"); // cube maps have no PCSS
+    expect(shadowFilterFor("pcf", "spot", true)).toBe("pcf");
+  });
+
+  it("picks the PCF kernel from shadowSoftness, the default 0.3 being today's medium", () => {
+    expect(shadowKernel(0)).toBe("low");
+    expect(shadowKernel(0.3)).toBe("medium");
+    expect(shadowKernel(0.6)).toBe("medium");
+    expect(shadowKernel(1)).toBe("high");
+  });
+
+  it("sizes a directional PCSS light from its angular size, scaled by softness (0.3 = physical, 0 = hard)", () => {
+    const sun = { type: "directional", lightSize: 2, sourceRadius: 0, shadowSoftness: 0.3, spotAngle: 30, range: 10 };
+    expect(pcssLightSizeUV(sun)).toBeCloseTo(4 * Math.tan(Math.PI / 180));
+    expect(pcssLightSizeUV({ ...sun, shadowSoftness: 0.6 })).toBeCloseTo(2 * pcssLightSizeUV(sun));
+    expect(pcssLightSizeUV({ ...sun, shadowSoftness: 0 })).toBe(0);
+  });
+
+  it("sizes a spot PCSS light from its source radius: larger sources and narrower cones soften more", () => {
+    const spot = { type: "spot", lightSize: 0, sourceRadius: 0.1, shadowSoftness: 0.3, spotAngle: 60, range: 8 };
+    const base = pcssLightSizeUV(spot);
+    expect(base).toBeCloseTo((0.1 * 8) / (2 * 2 * Math.tan(Math.PI / 6)));
+    expect(pcssLightSizeUV({ ...spot, sourceRadius: 0.2 })).toBeCloseTo(2 * base);
+    expect(pcssLightSizeUV({ ...spot, spotAngle: 30 })).toBeGreaterThan(base);
+  });
+});

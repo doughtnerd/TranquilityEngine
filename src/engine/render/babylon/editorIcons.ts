@@ -105,7 +105,7 @@ function cameraIconPixels(): Uint8Array {
   ]);
 }
 
-/** A light's icon: a sun (directional), a bulb (point), a lamp shade (spot) or a soft disc (ambient). */
+/** A light's icon: a sun (directional), a bulb (point), a lamp shade (spot), a panel (area) or a soft disc (ambient). */
 function lightIconPixels(type: string): Uint8Array {
   const layers: Parameters<typeof paintIcon>[0] = [];
   if (type === "directional") {
@@ -117,6 +117,10 @@ function lightIconPixels(type: string): Uint8Array {
   } else if (type === "spot") {
     layers.push({ shape: polygon([[24, 10], [40, 10], [54, 46], [10, 46]]), fill: LIGHT_FILL });
     layers.push({ shape: circle(32, 52, 6), fill: LIGHT_FILL, stroke: 4 });
+  } else if (type === "area") {
+    // ADR 0688: a glowing panel with rays below it.
+    layers.push({ shape: roundBox(10, 14, 54, 34, 3), fill: LIGHT_FILL });
+    for (const x of [18, 32, 46]) layers.push({ shape: segment(x, 40, x, 52, 2), fill: LIGHT_FILL, stroke: 4 });
   } else if (type === "ambient") {
     layers.push({ shape: circle(32, 32, 22), fill: LIGHT_FILL, alpha: 0.9 });
     layers.push({ shape: segment(24, 41, 32, 22, 1.5), fill: OUTLINE_RGB, stroke: 0, alpha: 0.9 }); // an "A"
@@ -161,7 +165,7 @@ const ARROW = { length: 0.2, head: 0.035, ring: 0.045, ray: 0.12 };
  * numbers column by column starting at `offset`.
  */
 function emitLightSegments(
-  l: Pick<Light, "type" | "range" | "spotAngle">,
+  l: Pick<Light, "type" | "range" | "spotAngle" | "width" | "height">,
   m: ArrayLike<number>,
   offset: number,
   selected: boolean,
@@ -211,6 +215,17 @@ function emitLightSegments(
     const bx = px + fx * d, by = py + fy * d, bz = pz + fz * d;
     for (const [dx, dy] of spokes) emit(px, py, pz, bx + xx * dx * r + yx * dy * r, by + xy * dx * r + yy * dy * r, bz + xz * dx * r + yz * dy * r);
     ring(bx, by, bz, xx, xy, xz, yx, yy, yz, r);
+  } else if (l.type === "area") {
+    // ADR 0688: the rectangle in the node's XY plane, and a short stroke from its centre the way it shines (+Z).
+    const hw = Math.max(0, l.width) / 2, hh = Math.max(0, l.height) / 2;
+    const wx = xx * hw, wy = xy * hw, wz = xz * hw, hx = yx * hh, hy = yy * hh, hz = yz * hh;
+    for (let i = 0; i < 4; i++) {
+      // Corners in order (-,-), (+,-), (+,+), (-,+): edge i runs from corner i to corner i + 1.
+      const sa = i === 1 || i === 2 ? 1 : -1, ta = i >= 2 ? 1 : -1, sb = i === 0 || i === 1 ? 1 : -1, tb = i === 1 || i === 2 ? 1 : -1;
+      emit(px + wx * sa + hx * ta, py + wy * sa + hy * ta, pz + wz * sa + hz * ta, px + wx * sb + hx * tb, py + wy * sb + hy * tb, pz + wz * sb + hz * tb);
+    }
+    const reach = Math.max(hw, hh, 0.25);
+    emit(px, py, pz, px + fx * reach, py + fy * reach, pz + fz * reach);
   } else if (l.type === "point" && selected && l.range > 0) {
     ring(px, py, pz, xx, xy, xz, yx, yy, yz, l.range);
     ring(px, py, pz, xx, xy, xz, fx, fy, fz, l.range);
@@ -274,7 +289,7 @@ const CAMERA_ICONS: IconKind<Camera> = {
   },
 };
 
-/** Lights show their type's icon and a wireframe: a directional light's direction, a spot light's cone, and (selected) a point light's range. */
+/** Lights show their type's icon and a wireframe: a directional light's direction, a spot light's cone, an area light's rectangle, and (selected) a point light's range. */
 const LIGHT_ICONS: IconKind<Light> = {
   type: Light,
   mesh: "myco.editor.lightGizmo",

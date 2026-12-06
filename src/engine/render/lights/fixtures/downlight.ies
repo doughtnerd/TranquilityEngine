@@ -1,0 +1,11 @@
+IESNA:LM-63-2002
+[TEST] Myco test fixture
+[MANUFAC] None (hand-written for the engine's tests)
+[LUMCAT] DOWNLIGHT-1
+[LUMINAIRE] Narrow downlight, axially symmetric
+TILT=NONE
+1 1000 2.0 5 1 1 2 0.1 0.1 0.05
+1.0 1.0 12
+0 22.5 45 67.5 90
+0
+500 400 200 50 0
