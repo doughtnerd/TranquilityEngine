@@ -60,6 +60,22 @@ resets on each navigation step so the view never smears. The renderer marks the 
 The scene view's preview of the scene camera's post-processing leaves motion blur out, as it does depth of field. The
 overdraw view (ADR 0674) draws without effects, so without TAA.
 
+**As built (2026-12-06).**
+- **The engine's own resolve** (`render/babylon/temporalAA.ts`, `taaShaders.ts`) replaces Babylon's
+  `FrameGraphTAATask`. Babylon's resolve has three flaws: it reads the history bilinearly, which blurs it a little
+  more each frame; its RGB min/max clamp starts from fixed values; and it blends a fixed 5 %. Moving things and
+  anything drawn without motion vectors (particles, sprites) smeared.
+
+  The new resolve is written once in KSL and compiled to WGSL and GLSL. It reprojects along the longest motion
+  vector of the 3×3 neighbourhood and reads the history with a 5-tap Catmull-Rom filter. It then clips the history
+  toward the neighbourhood's mean, inside one standard deviation in YCoCg, and blends in a tonemapped space. The
+  current frame weighs 10 %, rising with speed to 50 %. Off screen or after a cut the current frame is used alone.
+
+  The jitter is a Halton (2, 3) sequence of 8 offsets, put into the scene's materials only while the camera's own
+  pass draws (`taaJitter.ts`). The history is the task's own half-float history texture.
+- **Orthographic cameras get SMAA where the tier says TAA** (`resolvePostEffects`): 2D scenes are mostly sprites and
+  particles without motion vectors, which TAA can only clip or blur.
+
 ## Alternatives considered
 
 - **FSR 2/3 or DLSS** — vendor SDKs are native (DLSS) or need a port to WGSL/GLSL with their own licensing and

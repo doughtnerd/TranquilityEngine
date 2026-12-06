@@ -6,15 +6,13 @@
  * editor's scene view, anti-aliased, jittered what the game view drew without TAA: its picture never settled), and the
  * Inspector's previews and thumbnails, in scenes of their own.
  *
- * Here one manager per scene holds the offset its materials read, and it is zero except while a TAA camera's own pass
- * draws: `adoptJitter` takes a TAA post-process's manager away (its offsets go into a vector of its own) and returns the
- * hooks that put them into the scene's manager around that camera's pass.
+ * Here one manager per scene holds the offset its materials read (`sceneJitter`), and the TAA task (`temporalAA.ts`)
+ * sets it only while its own camera's pass draws.
  */
 import type { Material } from "@babylonjs/core/Materials/material.js";
 import type { MaterialPluginBase } from "@babylonjs/core/Materials/materialPluginBase.js";
 import { RegisterMaterialPlugin, UnregisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
-import { Vector2 } from "@babylonjs/core/Maths/math.vector.js";
-import type { ThinTAAPostProcess } from "@babylonjs/core/PostProcesses/thinTAAPostProcess.js";
+import type { Vector2 } from "@babylonjs/core/Maths/math.vector.js";
 import { TAAMaterialManager } from "@babylonjs/core/PostProcesses/RenderPipeline/Pipelines/taaMaterialManager.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 
@@ -52,29 +50,10 @@ function sceneManager(scene: Scene): TAAMaterialManager {
   return manager;
 }
 
-/** A stand-in for the manager a TAA post-process makes: it holds that post-process's offsets and claims nothing. */
-class OwnJitter {
-  readonly jitter = new Vector2();
-  isEnabled = true;
-  dispose(): void {}
-}
-
 /**
- * Take `post`'s jitter (set `reprojectHistory` first: that makes Babylon's manager) into a vector of its own; `begin`
- * puts it into the scene's materials before the camera's pass draws and `end` puts zero back after. Allocates nothing
- * per frame.
+ * The offset the scene's materials read, in clip space (x, y). Set it before a TAA camera's own pass draws and back to
+ * zero after; zero everywhere else. The vector is the scene's own: set it, don't keep another.
  */
-export function adoptJitter(post: ThinTAAPostProcess, scene: Scene): { begin(): void; end(): void } {
-  const internals = post as unknown as { _taaMaterialManager: { dispose(): void } | null };
-  internals._taaMaterialManager?.dispose(); // its plugins let go of their materials
-  UnregisterMaterialPlugin(BABYLON_FACTORY);
-  const own = new OwnJitter();
-  internals._taaMaterialManager = own;
-  const manager = sceneManager(scene);
-  const claim = manager as unknown as ManagerInternals;
-  for (const m of scene.materials) claim._getPlugin(m); // back to the scene's manager
-  return {
-    begin: () => manager.jitter.copyFrom(own.jitter),
-    end: () => manager.jitter.set(0, 0),
-  };
+export function sceneJitter(scene: Scene): Vector2 {
+  return sceneManager(scene).jitter;
 }

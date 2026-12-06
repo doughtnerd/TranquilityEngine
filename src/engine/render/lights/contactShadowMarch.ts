@@ -10,7 +10,8 @@
  * direction to a directional light, toward a point, spot or area light's position) up to the light's
  * `contactShadowLength`, and at each step compares the step's depth with the scene depth there: a surface in front of
  * the step by more than a small bias and less than a thickness tolerance shadows the pixel. The mask is 1 lit … 0
- * shadowed per channel, fading out toward the end of the march (a hit at a share f of the way gives f²), so the
+ * shadowed per channel (the bias also scales with the surface's own depth slope, so ground seen at a grazing angle
+ * doesn't shadow itself), fading out toward the end of the march (a hit at a share f of the way gives f²), so the
  * shadow's reach has no hard edge. A per-pixel offset of the first step (interleaved gradient noise) trades banding
  * for fine noise.
  */
@@ -155,7 +156,9 @@ FN(KV2, csScreen, KV3 q) {
 }
 
 // One channel: 1 lit, 0 shadowed. light.w 0 none, 1 directional (xyz toward it), 2 positional (xyz its position).
-FN(KF, csMarch, KV3 p, KV4 light, KF len, KF jitter) {
+// slope: the surface's depth change over one texel at p (a slope-scaled bias: a step reads its texel's centre, up to a
+// texel from where the step is, and on a surface seen at a grazing angle that texel is much nearer).
+FN(KF, csMarch, KV3 p, KV4 light, KF len, KF jitter, KF slope) {
   if (light.w < 0.5 || len <= 0.0) {
     return 1.0;
   }
@@ -187,7 +190,9 @@ FN(KF, csMarch, KV3 p, KV4 light, KF len, KF jitter) {
       continue;
     }
     VAR(KF, ahead) = q.z - d;
-    VAR(KF, slack) = 0.0005 + q.z * 0.002;
+    // A surface's depth change per texel grows with depth squared (perspective), so the bias follows the step's depth.
+    VAR(KF, grow) = q.z / p.z;
+    VAR(KF, slack) = 0.0005 + q.z * 0.002 + slope * grow * grow;
     if (ahead > slack && ahead < thickness) {
       VAR(KF, f) = t / reach;
       return f * f;
@@ -205,7 +210,13 @@ FN(KV4, contactShadows, KV2 uv) {
   VAR(KV3, p) = csViewAt(uv, z);
   VAR(KV2, px) = floor(uv / UNI(csTexel).xy);
   VAR(KF, jitter) = fract(52.9829189 * fract(0.06711056 * px.x + 0.00583715 * px.y));
+  // The depth's change over one texel: the smaller of each axis's two sides (so an edge beside the pixel isn't taken for
+  // its slope), the larger axis.
+  VAR(KV2, texel) = UNI(csTexel).xy;
+  VAR(KF, sx) = min(abs(csDepth(uv + KV2(texel.x, 0.0)) - z), abs(csDepth(uv - KV2(texel.x, 0.0)) - z));
+  VAR(KF, sy) = min(abs(csDepth(uv + KV2(0.0, texel.y)) - z), abs(csDepth(uv - KV2(0.0, texel.y)) - z));
+  VAR(KF, slope) = max(sx, sy);
   VAR(KV4, len) = UNI(csLength);
-  return KV4(csMarch(p, UNI(csLight0), len.x, jitter), csMarch(p, UNI(csLight1), len.y, jitter), csMarch(p, UNI(csLight2), len.z, jitter), csMarch(p, UNI(csLight3), len.w, jitter));
+  return KV4(csMarch(p, UNI(csLight0), len.x, jitter, slope), csMarch(p, UNI(csLight1), len.y, jitter, slope), csMarch(p, UNI(csLight2), len.z, jitter, slope), csMarch(p, UNI(csLight3), len.w, jitter, slope));
 }
 `);

@@ -6,7 +6,8 @@ import type { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/
 import type { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssao2RenderingPipelineTask.js";
 import type { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
 import type { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/motionBlurTask.js";
-import type { FrameGraphTAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/taaTask.js";
+import type { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
+import type { FrameGraphMycoTAATask } from "../render/babylon/temporalAA";
 import type { FrameGraphSSRRenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssrRenderingPipelineTask.js";
 import type { FrameGraphSSGITask } from "../render/babylon/ssgiPasses";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
@@ -359,11 +360,9 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
       expect(at("motionBlur0")).toBeLessThan(at("finish0"));
       const geometry = tasks[at("geometry0")] as FrameGraphGeometryRendererTask;
       expect(geometry.textureDescriptions.map((d) => d.type)).toEqual([Constants.PREPASS_DEPTH_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_TEXTURE_TYPE]);
-      const taa = tasks[at("taa0")] as FrameGraphTAATask;
-      expect(taa.objectRendererTask).toBe(tasks[at("render0")]);
+      const taa = tasks[at("taa0")] as FrameGraphMycoTAATask;
+      expect(taa.objectRenderer).toBe((tasks[at("render0")] as FrameGraphObjectRendererTask).objectRenderer);
       expect(taa.velocityTexture).toBe(geometry.geometryLinearVelocityTexture);
-      expect(taa.postProcess.reprojectHistory).toBe(true);
-      expect(taa.postProcess.clampHistory).toBe(true);
       const blur = tasks[at("motionBlur0")] as FrameGraphMotionBlurTask;
       expect(blur.sourceTexture).toBe(taa.outputTexture);
       expect(blur.velocityTexture).toBe(geometry.geometryVelocityTexture);
@@ -429,7 +428,7 @@ describe("screen-space GI and reflections (ADR 0687)", () => {
       expect(ssr.ssr.ssrDownsample).toBe(1); // medium: half resolution
       expect(ssr.ssr.inputTextureColorIsInGammaSpace).toBe(false); // linear HDR in and out
       expect(ssr.ssr.generateOutputInGammaSpace).toBe(false);
-      expect((tasks[at("taa0")] as FrameGraphTAATask).sourceTexture).toBe(ssr.outputTexture);
+      expect((tasks[at("taa0")] as FrameGraphMycoTAATask).sourceTexture).toBe(ssr.outputTexture);
       // Recording the SSGI task (Babylon's build) didn't fail for want of an input.
       expect(logged.mock.calls.flat().join(" ")).not.toContain("SSGI task");
     } finally {
@@ -622,7 +621,7 @@ describe("automatic exposure (ADR 0686)", () => {
     const at = (name: string) => names.indexOf(name);
     expect(at("taa0")).toBeLessThan(at("exposureLuminance0"));
     expect(at("exposureAdapt0")).toBeLessThan(at("finish0"));
-    const taa = tasks[at("taa0")] as FrameGraphTAATask;
+    const taa = tasks[at("taa0")] as FrameGraphMycoTAATask;
     expect((tasks[at("exposureLuminance0")] as unknown as { sourceTexture: unknown }).sourceTexture).toBe(taa.outputTexture);
     // The finish pass still reads the image (metering doesn't change it) and samples the adapted EV the adapt pass writes.
     const finish = tasks[at("finish0")] as unknown as { sourceTexture: unknown; handles: { name: string; handle: unknown }[] };

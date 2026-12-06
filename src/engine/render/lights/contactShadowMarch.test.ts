@@ -91,6 +91,22 @@ describe("contact shadow march (ADR 0688)", () => {
     expect(near).toBeLessThan(far); // a hit later along the ray is lighter
   });
 
+  it("never shadows an open floor with itself, even seen at a grazing angle under a low sun", () => {
+    // Far floor (grazing: one texel spans many centimetres of depth) under suns low over it from several sides. The
+    // depth read at a step a fraction of a pixel away is a neighbouring texel's: no bias tied to that slope striped it.
+    const low = 0.15, flat = Math.sqrt(1 - low * low);
+    const { mask } = program(lightsOf([1, flat, low, 0, 0.5], [1, 0, low, flat, 0.5], [1, 0, low, -flat, 0.5], [1, -flat * Math.SQRT1_2, low, flat * Math.SQRT1_2, 0.5]));
+    let shadowed = 0;
+    for (let px = 0; px < 64; px++) {
+      for (let py = 0; py < 16; py++) {
+        // Rows 4 to 19 texels under the horizon, columns on the box's left (x < 0 there, away from it).
+        const uv = [(px + 0.5) / SIZE + 0.1, 0.5 - (py + 4.5) / SIZE];
+        for (const c of mask(uv)) if (c < 1) shadowed++;
+      }
+    }
+    expect(shadowed).toBe(0);
+  });
+
   it("sees the same scene from a right-handed camera (view z negated)", () => {
     // Right-handed: the scene is at view z < 0; the view matrix flips z, the projection's w is -z.
     const p = perspective();

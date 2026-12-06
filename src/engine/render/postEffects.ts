@@ -124,9 +124,10 @@ export interface ResolvedPost {
  * The effects to run for a camera with these settings (null: no PostProcessing component) on
  * this tier. The composer runs when the tier allows post-processing and the camera asks for any
  * effect, or when the tier's anti-aliasing needs it (SMAA, FXAA, and TAA: ADR 0685), or for automatic exposure on any
- * tier (ADR 0686).
+ * tier (ADR 0686). An orthographic camera (2D, pixel art) takes SMAA where the tier says TAA: jittering a flat picture
+ * only blurs it, and sprites have no motion vectors.
  */
-export function resolvePostEffects(s: PostSettings | null, tier: QualityTier): ResolvedPost {
+export function resolvePostEffects(s: PostSettings | null, tier: QualityTier, orthographic = false): ResolvedPost {
   const on = !!s?.enabled;
   const toneMapping: ToneMappingName = on ? s!.toneMapping : "none";
   const mode = on ? (s!.exposureMode ?? "manual") : "manual";
@@ -138,7 +139,7 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier): R
     toneMapping,
     exposure,
     autoExposure,
-    antialias: tier.antialias,
+    antialias: orthographic && tier.antialias === "taa" ? "smaa" : tier.antialias,
     bloom: post && tier.bloom && s!.bloom ? { intensity: s!.bloomIntensity, threshold: s!.bloomThreshold, radius: s!.bloomRadius } : null,
     ambientOcclusion: post && tier.ambientOcclusion !== "off" && s!.ambientOcclusion ? { intensity: s!.aoIntensity, radius: s!.aoRadius, quality: tier.ambientOcclusion } : null,
     colorGrading: grading ? { brightness: s!.brightness, contrast: s!.contrast, saturation: s!.saturation, hue: s!.hue } : null,
@@ -151,7 +152,7 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier): R
     ssgi: post && tier.ssgi !== "off" && s!.screenSpaceGI && s!.ssgiIntensity > 0 ? { intensity: s!.ssgiIntensity, radius: positive(s!.ssgiRadius, 5), quality: tier.ssgi } : null,
   };
   const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration || effects.motionBlur || effects.ssr || effects.ssgi);
-  const needsComposer = (post && anyEffect) || !!autoExposure || tier.antialias === "smaa" || tier.antialias === "fxaa" || tier.antialias === "taa";
+  const needsComposer = (post && anyEffect) || !!autoExposure || effects.antialias === "smaa" || effects.antialias === "fxaa" || effects.antialias === "taa";
   return { composer: needsComposer ? effects : null, toneMapping, exposure };
 }
 

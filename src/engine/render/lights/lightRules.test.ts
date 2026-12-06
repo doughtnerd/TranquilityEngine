@@ -1,7 +1,7 @@
 // ADR 0688: area-light slots per camera (nearest first), the shadow filter rules (PCSS → PCF fallback) and which lights
 // get contact-shadow channels.
 import { describe, expect, it } from "vitest";
-import { CONTACT_SHADOW_CHANNELS, contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "./lightRules";
+import { CONTACT_SHADOW_CHANNELS, cascadeNormalBias, contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "./lightRules";
 
 describe("selectNearest (area-light slots)", () => {
   it("chooses the nearest `max`, nearest first", () => {
@@ -34,6 +34,17 @@ describe("shadow filters", () => {
     expect(shadowFilterFor("pcss", "directional", false)).toBe("pcf"); // Low and Medium tiers
     expect(shadowFilterFor("pcss", "point", true)).toBe("pcf"); // cube maps have no PCSS
     expect(shadowFilterFor("pcf", "spot", true)).toBe("pcf");
+  });
+
+  it("grows a cascade's normal bias with its texel, on top of the Light's own", () => {
+    // An 80 m cascade on a 1024 map: texels of 7.8 cm; a 3×3 kernel's bias spans 1.5 of them.
+    expect(cascadeNormalBias(0.02, 2 / 80, 1024, "medium")).toBeCloseTo(0.02 + 1.5 * (80 / 1024), 6);
+    // A 10 m cascade on a 2048 map: under a centimetre more.
+    expect(cascadeNormalBias(0.02, 2 / 10, 2048, "medium")).toBeLessThan(0.03);
+    expect(cascadeNormalBias(0.02, 2 / 80, 1024, "high")).toBeGreaterThan(cascadeNormalBias(0.02, 2 / 80, 1024, "low"));
+    // A flipped axis is the same size; no projection yet leaves the Light's bias.
+    expect(cascadeNormalBias(0.02, -2 / 80, 1024, "medium")).toBeCloseTo(cascadeNormalBias(0.02, 2 / 80, 1024, "medium"), 9);
+    expect(cascadeNormalBias(0.02, 0, 1024, "medium")).toBe(0.02);
   });
 
   it("picks the PCF kernel from shadowSoftness, the default 0.3 being today's medium", () => {

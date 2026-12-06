@@ -72,6 +72,15 @@ the PBR shader multiplies the light's shadow by its channel (`pbrInjection.ts`, 
   clustered container's lights have no index, so a point or spot Light with `contactShadows` on (where the tier has
   them) is a light of the scene's own, not clustered. Meshes that don't receive shadows don't take contact shadows,
   and a draw into a target of another size (a probe, a half-res pass) reads no mask.
+- **Shadow bias by texel (2026-12-06).** Babylon gives a cascaded generator one normal bias in metres for every
+  cascade. On Medium (a 1024 map, 2 cascades over 50 m) the far cascade's texels span about 8 cm, and 2 cm of normal
+  bias left the sun-lit ground shadowing itself in diagonal bands (acne). TAA had hidden this on High. Each cascade
+  now gets the Light's `shadowNormalBias` plus 1, 1.5 or 2 of its own texels (low, medium and high PCF kernel; PCSS
+  as medium), set as that cascade renders (`render/babylon/cascadeBias.ts`, `cascadeNormalBias` in
+  `render/lights/lightRules.ts`). Single maps (spot, a non-cascaded sun) keep the Light's bias. The contact-shadow
+  march also takes a slope-scaled bias: the surface's own depth change over one texel, which grows with depth squared
+  along the ray. A step reads its texel's centre, and on ground seen at a grazing angle that texel is much nearer, so
+  a fixed bias let the ground shadow itself.
 
 **Pure rules** (which lights get contact-shadow channels and area-light slots, unit conversion, IES parsing into a
 renderer-neutral profile) live in `render/lights/`, unit-tested.

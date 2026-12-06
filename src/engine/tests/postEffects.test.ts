@@ -193,6 +193,13 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
     expect(r.composer?.motionBlur).toBeNull();
   });
 
+  it("gives an orthographic camera SMAA where the tier says TAA (a flat picture only blurs under jitter)", () => {
+    expect(resolvePostEffects(null, high!, true).composer?.antialias).toBe("smaa");
+    expect(resolvePostEffects(settings(), high!, true).composer?.antialias).toBe("smaa");
+    const msaa = { ...high!, antialias: "msaa" as const };
+    expect(resolvePostEffects(settings(), msaa, true).composer?.antialias ?? "msaa").toBe("msaa");
+  });
+
   it("runs motion blur only when the camera asks, the tier allows it and post-processing is on", () => {
     expect(resolvePostEffects(settings({ motionBlur: true }), high!).composer?.motionBlur).toEqual({ intensity: 0.5, samples: 16 });
     expect(resolvePostEffects(settings(), high!).composer?.motionBlur).toBeNull();

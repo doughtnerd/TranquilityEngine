@@ -52,7 +52,6 @@ import { FrameGraphCustomPostProcessTask } from "@babylonjs/core/FrameGraph/Task
 import { FrameGraphDepthOfFieldTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/depthOfFieldTask.js";
 import { FrameGraphFXAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/fxaaTask.js";
 import { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/motionBlurTask.js";
-import { FrameGraphTAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/taaTask.js";
 import { FrameGraphCullObjectsTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/cullObjectsTask.js";
 import { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssao2RenderingPipelineTask.js";
 import { FrameGraphSSRRenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssrRenderingPipelineTask.js";
@@ -80,7 +79,8 @@ import { refillIfChanged } from "../changeDetection";
 import { AO_SETTINGS, type PostEffects, type ToneMappingName } from "../postEffects";
 import { planCameraPasses, type CameraPassPlan } from "../passPlan";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
-import { adoptJitter } from "./taaJitter";
+import { FrameGraphMycoTAATask } from "./temporalAA";
+import { biasCascadesByTexel, type CascadedGenerator } from "./cascadeBias";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS, TONE_MAPPING_CODE } from "./finishShader";
 import { reclusterForNextCamera } from "./lighting";
 import "./cascadesGuard";
@@ -411,44 +411,6 @@ class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
   }
 }
 
-/**
- * ADR 0685: Babylon's temporal anti-aliasing task, which also declares the motion vectors it reads (Babylon's declares
- * only its source), so the graph keeps the geometry pass's velocity texture until it has run.
- */
-class FrameGraphTemporalAATask extends FrameGraphTAATask {
-  /** Puts this camera's jitter into its scene's materials around its own pass only (`taaJitter.ts`). */
-  private readonly jitter: { begin(): void; end(): void };
-  private jitterObservers: { remove(): void }[] = [];
-
-  constructor(name: string, frameGraph: FrameGraph) {
-    super(name, frameGraph);
-    this.postProcess.reprojectHistory = true;
-    this.jitter = adoptJitter(this.postProcess, frameGraph.scene);
-  }
-
-  override record(): FrameGraphRenderPass {
-    const pass = super.record();
-    if (this.velocityTexture !== undefined) pass.addDependencies(this.velocityTexture);
-    this.unhook();
-    const renderer = this.objectRendererTask!.objectRenderer;
-    const begin = renderer.onInitRenderingObservable.add(() => !this.disabled && this.jitter.begin());
-    const end = renderer.onFinishRenderingObservable.add(() => this.jitter.end());
-    this.jitterObservers = [{ remove: () => renderer.onInitRenderingObservable.remove(begin) }, { remove: () => renderer.onFinishRenderingObservable.remove(end) }];
-    return pass;
-  }
-
-  private unhook(): void {
-    for (const o of this.jitterObservers) o.remove();
-    this.jitterObservers = [];
-    this.jitter.end();
-  }
-
-  override dispose(): void {
-    this.unhook();
-    super.dispose();
-  }
-}
-
 interface ViewTasks {
   render: FrameGraphObjectRendererTask;
   /** The object list its cull task reads (ADR 0542 §3). */
@@ -462,7 +424,7 @@ interface ViewTasks {
   ssgi: FrameGraphSSGITask | null;
   ssr: FrameGraphSSRRenderingPipelineTask | null;
   /** Temporal anti-aliasing (ADR 0685), or null without it. */
-  taa: FrameGraphTAATask | null;
+  taa: FrameGraphMycoTAATask | null;
   /** Automatic exposure's passes (ADR 0686), or null without them. */
   exposure: BabylonAutoExposure | null;
   /** Whether this frame's camera pose is a cut from the last, which resets the TAA and SSGI histories (ADR 0685, 0687). */
@@ -976,6 +938,8 @@ export class BabylonFrame {
     task.normalBias = s.normalBias;
     const generator = task.shadowGenerator;
     if (pcss && generator && generator.contactHardeningLightSizeUVRatio !== s.lightSizeUV) generator.contactHardeningLightSizeUVRatio = s.lightSizeUV;
+    // Each cascade's normal bias grows with its texel (a far cascade's lit ground shadowed itself in bands).
+    if (task instanceof FrameGraphCascadedShadowGeneratorTask && task.shadowGenerator) biasCascadesByTexel(task.shadowGenerator as unknown as CascadedGenerator, s.normalBias, pcss ? "medium" : s.kernel, s.mapSize);
   }
 
   /**
@@ -1052,7 +1016,7 @@ export class BabylonFrame {
         { type: Constants.PREPASS_DEPTH_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_R },
       ];
       if (plan.geometry.normals) geometry.textureDescriptions.push({ type: Constants.PREPASS_NORMAL_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
-      // ADR 0685: motion vectors. TAA reprojects through the linear ones (Babylon's TAA requires them); Babylon's motion
+      // ADR 0685: motion vectors. TAA reprojects through the linear ones (the engine's resolve, `temporalAA.ts`); Babylon's motion
       // blur decodes the other encoding (cube-rooted, biased, alpha as coverage), so it gets its own target.
       if (plan.geometry.velocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RG });
       // The geometry pass reads instances' previous world matrices (instanced and thin-instance batches: LOD levels, auto
@@ -1220,13 +1184,11 @@ export class BabylonFrame {
     // ADR 0685: temporal anti-aliasing on the whole drawn image, before the effects, so they work on a stable one. The
     // jitter goes into the materials' vertex stage (Babylon's TAA material plugin), leaving the motion vectors unjittered;
     // the history reprojects through them and is clamped to the current pixel's neighbourhood.
-    let taa: FrameGraphTAATask | null = null;
+    let taa: FrameGraphMycoTAATask | null = null;
     if (has("taa") && geometry) {
-      taa = new FrameGraphTemporalAATask(`taa${i}`, graph); // jittered around its own pass only
-      taa.postProcess.clampHistory = true;
-      taa.postProcess.disableOnCameraMove = false; // reprojection follows the camera; cuts reset the history (`update`)
+      taa = new FrameGraphMycoTAATask(`taa${i}`, graph); // jittered around its own pass only; cuts reset the history (`update`)
       taa.sourceTexture = source;
-      taa.objectRendererTask = render;
+      taa.objectRenderer = render.objectRenderer;
       taa.velocityTexture = geometry.geometryLinearVelocityTexture;
       graph.addTask(taa);
       source = taa.outputTexture;
@@ -1359,7 +1321,7 @@ export class BabylonFrame {
         const viewMatrix = c.getViewMatrix().m;
         const p = c.globalPosition;
         const cut = t.cut.step(p.x, p.y, p.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE);
-        if (cut) t.taa?.postProcess._reset();
+        t.taa?.prepare(cut);
         // ADR 0687: the SSGI accumulation starts again on a cut too.
         if (t.ssgi && e?.ssgi) t.ssgi.prepare(e.ssgi, cut);
       }

@@ -43,6 +43,21 @@ export function shadowFilterFor(quality: ShadowFilter, type: string, softShadows
   return quality === "pcss" && softShadows && (type === "directional" || type === "spot") ? "pcss" : "pcf";
 }
 
+/** Shadow texels a cascade's normal bias spans, by PCF kernel: its taps reach further from the pixel's own texel. */
+const NORMAL_BIAS_TEXELS: Record<ShadowKernel, number> = { low: 1, medium: 1.5, high: 2 };
+
+/**
+ * A shadow cascade's normal bias in metres: the Light's own `shadowNormalBias` plus a share of the cascade's texel, so
+ * the bias grows with the texel (a far cascade's texel can span ten centimetres, which no fixed bias covers: lit ground
+ * shadowed itself in diagonal bands) and stays small where texels are small. `projectionScaleX` is the cascade's
+ * orthographic projection's x scale (2 / width in metres); `mapSize` the shadow map's size in texels.
+ */
+export function cascadeNormalBias(normalBias: number, projectionScaleX: number, mapSize: number, kernel: ShadowKernel): number {
+  const scale = Math.abs(projectionScaleX);
+  if (!(scale > 0) || !(mapSize > 0)) return normalBias;
+  return normalBias + (NORMAL_BIAS_TEXELS[kernel] * 2) / (scale * mapSize);
+}
+
 /** A PCF shadow's kernel from the Light's `shadowSoftness`: 0 up to 0.15 low, up to 0.6 medium (the default 0.3), above high. */
 export function shadowKernel(softness: number): ShadowKernel {
   return softness < 0.15 ? "low" : softness <= 0.6 ? "medium" : "high";
