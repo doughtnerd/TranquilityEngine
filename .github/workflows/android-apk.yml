@@ -6,6 +6,7 @@
 #
 # The APK is a debug build: signed with the Android debug key, so it installs by sideloading with no
 # keystore. It is not for Google Play (which needs a release-signed AAB, ADR 0155 "Signing").
+# Gamepads come from the WebView's Gamepad API: the exported shell leaves SDL3 out on Android.
 #
 # Run it from Actions > Android APK > Run workflow. It also runs when this file changes.
 name: Android APK

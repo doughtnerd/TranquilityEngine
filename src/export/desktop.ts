@@ -181,6 +181,7 @@ export function desktopProjectFiles(options: DesktopOptions): Map<string, string
     bundle: { active: true, targets: "all", icon: ICON_FILES },
   };
   const listener = options.debug === true && options.debugListener !== undefined && options.debugListener.size > 0;
+  const handlerCommands = listener ? DEBUG_LISTENER_COMMANDS.map((command) => `            debug_link_tauri::commands::${command},`) : [];
   const files = new Map<string, string>();
   files.set("tauri.conf.json", formatJson(config));
   files.set(
@@ -202,7 +203,11 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-fs = "2"
 serde = { version = "1", features = ["derive"] }
-${options.debug ? 'serde_json = "1"\n' : ""}${listener ? `${DEBUG_LISTENER_DEPENDENCY}\n${DEBUG_MULTICAST_DEPENDENCY}\n` : ""}${GAMEPAD_DEPENDENCIES}
+${options.debug ? 'serde_json = "1"\n' : ""}${listener ? `${DEBUG_LISTENER_DEPENDENCY}\n${DEBUG_MULTICAST_DEPENDENCY}\n` : ""}
+# SDL3 doesn't build for Android (its Android port needs its own Java activity): there the game reads gamepads
+# through the WebView's Gamepad API instead (ADR 0335).
+[target.'cfg(not(target_os = "android"))'.dependencies]
+${GAMEPAD_DEPENDENCIES}
 
 [dev-dependencies]
 serde_json = "1"
@@ -228,16 +233,34 @@ fn main() {
   files.set(
     "src/lib.rs",
     `// The game's window loads the web build (../web). The fs plugin keeps saves and settings in the
-// app data folder (Myco Engine's Storage, ADR 0024); gamepad.rs streams gamepads to it (ADR 0335).
+// app data folder (Myco Engine's Storage, ADR 0024); gamepad.rs streams gamepads to it (ADR 0335), except on
+// Android, where SDL3 doesn't build and the WebView's Gamepad API serves instead.
+#[cfg(not(target_os = "android"))]
 mod gamepad;
+
+#[cfg(not(target_os = "android"))]
+macro_rules! handlers {
+    () => {
+        tauri::generate_handler![
+${[...GAMEPAD_COMMANDS.map((command) => `            gamepad::${command},`), ...handlerCommands].map((line) => `    ${line}`).join("\n")}
+        ]
+    };
+}
+
+#[cfg(target_os = "android")]
+macro_rules! handlers {
+    () => {
+        tauri::generate_handler![
+${handlerCommands.map((line) => `    ${line}`).join("\n")}
+        ]
+    };
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
 ${options.debug ? `    let mut builder = tauri::Builder::default();\n${DEBUG_LINK_FLAG_RUST}${DEBUG_CODE_FLAG_RUST}${listener ? DEBUG_LISTENER_MANAGE_RUST : ""}    builder` : "    tauri::Builder::default()"}
         .plugin(tauri_plugin_fs::init())
-${listener ? "        .plugin(tauri_plugin_myco_multicast::init())\n" : ""}        .invoke_handler(tauri::generate_handler![
-${[...GAMEPAD_COMMANDS.map((command) => `            gamepad::${command},`), ...(listener ? DEBUG_LISTENER_COMMANDS.map((command) => `            debug_link_tauri::commands::${command},`) : [])].join("\n")}
-        ])
+${listener ? "        .plugin(tauri_plugin_myco_multicast::init())\n" : ""}        .invoke_handler(handlers!())
         .run(tauri::generate_context!())
         .expect("error while running the game");
 }

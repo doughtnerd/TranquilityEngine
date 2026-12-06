@@ -461,9 +461,10 @@ describe("desktop project", () => {
   it("includes the editor's native gamepad module, its dependencies and its commands (ADR 0335)", () => {
     const files = desktopProjectFiles({ name: "x", settings: {}, gamepadModule: "// gamepads\n" });
     expect(files.get("src/gamepad.rs")).toBe("// gamepads\n");
-    expect(files.get("src/lib.rs")).toContain("mod gamepad;");
+    expect(files.get("src/lib.rs")).toContain('#[cfg(not(target_os = "android"))]\nmod gamepad;');
     for (const command of GAMEPAD_COMMANDS) expect(files.get("src/lib.rs")).toContain(`gamepad::${command},`);
-    expect(files.get("Cargo.toml")).toContain(GAMEPAD_DEPENDENCIES);
+    // SDL3 doesn't build for Android: the dependencies are for other targets only.
+    expect(files.get("Cargo.toml")).toContain(`[target.'cfg(not(target_os = "android"))'.dependencies]\n${GAMEPAD_DEPENDENCIES}`);
     // The same SDL3 build as the editor's shell, and the commands gamepad.rs defines and the editor registers.
     expect(readFileSync(join(SRC_TAURI, "Cargo.toml"), "utf8")).toContain(GAMEPAD_DEPENDENCIES);
     const module = readFileSync(join(SRC_TAURI, "src", "gamepad.rs"), "utf8");
