@@ -16,6 +16,8 @@ const effects = (over: Partial<PostEffects> = {}): PostEffects => ({
   depthOfField: null,
   chromaticAberration: null,
   motionBlur: null,
+  ssr: null,
+  ssgi: null,
   ...over,
 });
 const bloom = { intensity: 1, threshold: 0.9, radius: 0.85 };
@@ -46,7 +48,7 @@ describe("a camera's passes", () => {
   it("add the half-res pass after the render pass and before the effects, forcing the geometry pass for its depth (ADR 0673)", () => {
     const plain = planCameraPasses(null, false, null, true);
     expect(plain.passes).toEqual(["clear", "geometry", "render", "lowres", "finish"]);
-    expect(plain.geometry).toEqual({ normals: false, velocity: false, blurVelocity: false });
+    expect(plain.geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false });
     const all = effects({ bloom, ambientOcclusion: ao(), depthOfField: dof });
     expect(planCameraPasses(all, true, null, true).passes).toEqual(["clear", "geometry", "render", "lowres", "ao", "dof", "bloom", "finish"]);
     // The key says whether the pass is there, so the frame graph rebuilds when half-res outputs appear or go.
@@ -64,9 +66,9 @@ describe("a camera's passes", () => {
 describe("a camera's textures", () => {
   it("give the geometry pass depth, and normals only when ambient occlusion reads them", () => {
     expect(planCameraPasses(null).geometry).toBeNull();
-    expect(planCameraPasses(effects({ depthOfField: dof })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false });
-    expect(planCameraPasses(null, true).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false });
-    expect(planCameraPasses(effects({ ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: false, blurVelocity: false });
+    expect(planCameraPasses(effects({ depthOfField: dof })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false });
+    expect(planCameraPasses(null, true).geometry).toEqual({ normals: false, velocity: false, blurVelocity: false, reflectivity: false, albedo: false });
+    expect(planCameraPasses(effects({ ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: false, blurVelocity: false, reflectivity: false, albedo: false });
   });
 
   it("turn multisampling off when ambient occlusion's geometry pass would share the depth", () => {
@@ -160,9 +162,9 @@ describe("motion vectors, temporal anti-aliasing and motion blur (ADR 0685)", ()
     expect(needsVelocity(effects({ antialias: "taa" }))).toBe(true);
     expect(needsVelocity(effects({ antialias: "msaa", motionBlur: blur }))).toBe(false);
     expect(needsVelocity(null)).toBe(false);
-    expect(planCameraPasses(effects({ antialias: "taa" })).geometry).toEqual({ normals: false, velocity: true, blurVelocity: false });
-    expect(planCameraPasses(effects({ motionBlur: blur })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: true });
-    expect(planCameraPasses(effects({ antialias: "taa", motionBlur: blur, ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: true, blurVelocity: true });
+    expect(planCameraPasses(effects({ antialias: "taa" })).geometry).toEqual({ normals: false, velocity: true, blurVelocity: false, reflectivity: false, albedo: false });
+    expect(planCameraPasses(effects({ motionBlur: blur })).geometry).toEqual({ normals: false, velocity: false, blurVelocity: true, reflectivity: false, albedo: false });
+    expect(planCameraPasses(effects({ antialias: "taa", motionBlur: blur, ambientOcclusion: ao() })).geometry).toEqual({ normals: true, velocity: true, blurVelocity: true, reflectivity: false, albedo: false });
   });
 
   it("turn multisampling off with TAA, and draw no FXAA pass", () => {
@@ -179,5 +181,43 @@ describe("motion vectors, temporal anti-aliasing and motion blur (ADR 0685)", ()
     expect(key(effects({ antialias: "taa" }))).not.toBe(key(effects({ antialias: "off" })));
     // The scene depth alone wants depth only: TAA's velocity target is another texture.
     expect(key(effects({ antialias: "taa" }), true)).not.toBe(key(effects(), true));
+  });
+});
+
+describe("screen-space reflections and GI (ADR 0687)", () => {
+  const ssr = (quality: "low" | "medium" | "high" = "medium", intensity = 1) => ({ intensity, maxDistance: 50, thickness: 0.5, quality });
+  const ssgi = (quality: "low" | "medium" | "high" = "low", intensity = 1) => ({ intensity, radius: 5, quality });
+
+  it("run SSGI then SSR after the render pass and its composites, before TAA", () => {
+    expect(planCameraPasses(effects({ ssr: ssr() })).passes).toEqual(["clear", "geometry", "render", "ssr", "finish"]);
+    expect(planCameraPasses(effects({ ssgi: ssgi() })).passes).toEqual(["clear", "geometry", "render", "ssgi", "finish"]);
+    const all = effects({ antialias: "taa", ssr: ssr(), ssgi: ssgi(), ambientOcclusion: ao(), bloom });
+    expect(planCameraPasses(all, false, null, true).passes).toEqual(["clear", "geometry", "render", "lowres", "ssgi", "ssr", "taa", "ao", "bloom", "finish"]);
+  });
+
+  it("ask the geometry pass for normals and reflectivity with SSR, normals, albedo and motion with SSGI", () => {
+    expect(planCameraPasses(effects({ ssr: ssr() })).geometry).toEqual({ normals: true, velocity: false, blurVelocity: false, reflectivity: true, albedo: false });
+    expect(planCameraPasses(effects({ ssgi: ssgi() })).geometry).toEqual({ normals: true, velocity: true, blurVelocity: false, reflectivity: false, albedo: true });
+    expect(needsVelocity(effects({ ssgi: ssgi() }))).toBe(true);
+    expect(needsVelocity(effects({ ssr: ssr() }))).toBe(false); // reflections keep no history
+    expect(planCameraPasses(effects({ ssr: ssr(), ssgi: ssgi() })).multisample).toBe(true); // they read the resolved colour
+  });
+
+  it("take each quality's resolution and rays", () => {
+    expect([planCameraPasses(effects({ ssr: ssr("low") })).ssrRatio, planCameraPasses(effects({ ssr: ssr("medium") })).ssrRatio, planCameraPasses(effects({ ssr: ssr("high") })).ssrRatio]).toEqual([0.5, 0.5, 1]);
+    expect(planCameraPasses(effects({ ssgi: ssgi("low") })).ssgi).toEqual({ ratio: 0.25, rays: 1 });
+    expect(planCameraPasses(effects({ ssgi: ssgi("medium") })).ssgi).toEqual({ ratio: 0.5, rays: 1 });
+    expect(planCameraPasses(effects({ ssgi: ssgi("high") })).ssgi).toEqual({ ratio: 0.5, rays: 2 });
+    expect(planCameraPasses(effects()).ssrRatio).toBeNull();
+    expect(planCameraPasses(effects()).ssgi).toBeNull();
+  });
+
+  it("key the targets, passes, resolutions and rays, but not strengths, distances or steps", () => {
+    expect(key(effects({ ssr: ssr("high"), ssgi: ssgi("high") }))).toBe("clear geometry(depth,normals,velocity,reflectivity,albedo) render(msaa) ssgi@0.5x2 ssr@1 finish");
+    expect(key(effects({ ssr: ssr("low") }))).not.toBe(key(effects({ ssr: ssr("high") })));
+    expect(key(effects({ ssr: ssr("low") }))).toBe(key(effects({ ssr: ssr("medium") }))); // only the steps differ: a uniform
+    expect(key(effects({ ssgi: ssgi("medium") }))).not.toBe(key(effects({ ssgi: ssgi("high") })));
+    expect(key(effects({ ssr: { intensity: 3, maxDistance: 10, thickness: 0.1, quality: "medium" } }))).toBe(key(effects({ ssr: ssr() })));
+    expect(key(effects({ ssgi: { intensity: 2, radius: 1, quality: "low" } }))).toBe(key(effects({ ssgi: ssgi() })));
   });
 });

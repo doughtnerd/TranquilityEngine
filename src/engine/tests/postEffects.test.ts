@@ -34,6 +34,13 @@ const settings = (overrides: Partial<PostSettings> = {}): PostSettings => ({
   motionBlur: false,
   motionBlurIntensity: 0.5,
   motionBlurSamples: 16,
+  screenSpaceReflections: false,
+  ssrIntensity: 1,
+  ssrMaxDistance: 50,
+  ssrThickness: 0.5,
+  screenSpaceGI: false,
+  ssgiIntensity: 1,
+  ssgiRadius: 5,
   ...overrides,
 });
 
@@ -163,7 +170,7 @@ describe("colour lookup tables (ADR 0111)", () => {
   const base = (over: Partial<PostSettings>): PostSettings => ({
     enabled: true, toneMapping: "agx", exposure: 1, bloom: false, bloomIntensity: 1, bloomThreshold: 0.9, bloomRadius: 0.85, ambientOcclusion: false, aoIntensity: 2, aoRadius: 1,
     brightness: 0, contrast: 0, saturation: 0, hue: 0, lut: "", lutIntensity: 1, vignette: false, vignetteDarkness: 0.5, vignetteOffset: 0.5, depthOfField: false, focusDistance: 10, focusRange: 5, bokehScale: 2,
-    chromaticAberration: false, chromaticAberrationAmount: 0.002, motionBlur: false, motionBlurIntensity: 0.5, motionBlurSamples: 16, ...over,
+    chromaticAberration: false, chromaticAberrationAmount: 0.002, motionBlur: false, motionBlurIntensity: 0.5, motionBlurSamples: 16, screenSpaceReflections: false, ssrIntensity: 1, ssrMaxDistance: 50, ssrThickness: 0.5, screenSpaceGI: false, ssgiIntensity: 1, ssgiRadius: 5, ...over,
   });
 
   it("run when the camera names one and the tier allows post-processing, capped at full strength", () => {
@@ -203,5 +210,40 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
     expect(blur({ motionBlurSamples: 0 })?.samples).toBe(2);
     expect(blur({ motionBlurSamples: 7.6 })?.samples).toBe(8);
     expect(blur({ motionBlurSamples: NaN })?.samples).toBe(16);
+  });
+});
+
+describe("screen-space reflections and GI (ADR 0687)", () => {
+  const [lowTier, mediumTier, highTier, ultraTier] = defaultGraphics().tiers;
+  const both = (over: Partial<PostSettings> = {}) => settings({ screenSpaceReflections: true, screenSpaceGI: true, ...over });
+
+  it("follow the tier's quality when the camera asks and post-processing is on", () => {
+    expect(resolvePostEffects(both(), lowTier!).composer).toBeNull(); // Low: no post-processing, both off
+    expect(resolvePostEffects(both(), mediumTier!).composer?.ssr).toEqual({ intensity: 1, maxDistance: 50, thickness: 0.5, quality: "low" });
+    expect(resolvePostEffects(both(), mediumTier!).composer?.ssgi).toBeNull(); // Medium's SSGI: off
+    expect(resolvePostEffects(both(), highTier!).composer?.ssr?.quality).toBe("medium");
+    expect(resolvePostEffects(both(), highTier!).composer?.ssgi).toEqual({ intensity: 1, radius: 5, quality: "low" });
+    expect(resolvePostEffects(both(), ultraTier!).composer?.ssr?.quality).toBe("high");
+    expect(resolvePostEffects(both(), ultraTier!).composer?.ssgi?.quality).toBe("medium");
+  });
+
+  it("are off when the tier's quality is off, post-processing is off, the component is disabled or doesn't ask", () => {
+    const off = resolvePostEffects(both(), { ...highTier!, ssr: "off", ssgi: "off" }).composer;
+    expect(off?.ssr).toBeNull();
+    expect(off?.ssgi).toBeNull();
+    const noPost = resolvePostEffects(both(), { ...highTier!, postProcessing: false }).composer;
+    expect(noPost?.ssr).toBeNull();
+    expect(noPost?.ssgi).toBeNull();
+    expect(resolvePostEffects(both({ enabled: false }), highMsaa).composer).toBeNull();
+    expect(resolvePostEffects(settings(), highTier!).composer?.ssr).toBeNull();
+    expect(resolvePostEffects(both({ ssrIntensity: 0, ssgiIntensity: 0 }), highMsaa).composer).toBeNull();
+  });
+
+  it("bring the composer on their own, and keep their distances positive", () => {
+    expect(resolvePostEffects(settings({ screenSpaceReflections: true }), highMsaa).composer?.ssr).not.toBeNull();
+    expect(resolvePostEffects(settings({ screenSpaceGI: true }), highMsaa).composer?.ssgi).not.toBeNull();
+    const bad = resolvePostEffects(both({ ssrMaxDistance: -1, ssrThickness: NaN, ssgiRadius: 0 }), highTier!).composer;
+    expect(bad?.ssr).toMatchObject({ maxDistance: 50, thickness: 0.5 });
+    expect(bad?.ssgi?.radius).toBe(5);
   });
 });

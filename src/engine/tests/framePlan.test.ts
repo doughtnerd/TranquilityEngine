@@ -24,7 +24,7 @@ const post = (over: Partial<PostSettings> = {}): PostSettings => ({
   enabled: true, toneMapping: "aces", exposure: 1, bloom: true, bloomIntensity: 1, bloomThreshold: 1, bloomRadius: 1,
   ambientOcclusion: false, aoIntensity: 1, aoRadius: 1, brightness: 0, contrast: 0, saturation: 0, hue: 0, lut: "", lutIntensity: 1,
   vignette: false, vignetteDarkness: 0.5, vignetteOffset: 0.5, depthOfField: true, focusDistance: 10, focusRange: 5, bokehScale: 1,
-  chromaticAberration: false, chromaticAberrationAmount: 0, motionBlur: false, motionBlurIntensity: 0.5, motionBlurSamples: 16, ...over,
+  chromaticAberration: false, chromaticAberrationAmount: 0, motionBlur: false, motionBlurIntensity: 0.5, motionBlurSamples: 16, screenSpaceReflections: false, ssrIntensity: 1, ssrMaxDistance: 50, ssrThickness: 0.5, screenSpaceGI: false, ssgiIntensity: 1, ssgiRadius: 5, ...over,
 });
 const CLEAR: Rgb = [0.1, 0.2, 0.3];
 const input = (cameras: FrameCamera[], over: Partial<FrameInput> = {}): FrameInput => ({

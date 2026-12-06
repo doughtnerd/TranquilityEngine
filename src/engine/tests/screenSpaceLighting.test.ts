@@ -1,0 +1,178 @@
+// ADR 0687 §2-3: screen-space reflections' steps and screen-space GI's samples and passes. The SSGI passes' maths is
+// checked by running their own shader source (KSL, whose WGSL and GLSL outputs the frame graph compiles, ADR 0250) as
+// JavaScript with the textures as functions of UV.
+import { ShaderStore } from "@babylonjs/core/Engines/shaderStore.js";
+import { describe, expect, it } from "vitest";
+import { SSGI_PASSES, SSGI_COMMON } from "../render/babylon/ssgiShaders";
+import { SSGI_SETTINGS, ssgiSamples } from "../render/ssgi";
+import { SSR_SETTINGS, ssrStepPixels } from "../render/ssr";
+
+type V = number[];
+const dot = (a: V, b: V) => a[0]! * b[0]! + a[1]! * b[1]! + a[2]! * b[2]!;
+const close = (a: V, b: V, digits = 5) => a.forEach((x, i) => expect(x).toBeCloseTo(b[i]!, digits));
+
+describe("screen-space reflections' settings (ADR 0687 §2)", () => {
+  it("trace low and medium at half resolution, high at full, with 32, 64 and 128 steps", () => {
+    expect([SSR_SETTINGS.low, SSR_SETTINGS.medium, SSR_SETTINGS.high]).toEqual([{ ratio: 0.5, steps: 32 }, { ratio: 0.5, steps: 64 }, { ratio: 1, steps: 128 }]);
+  });
+
+  it("stride so the steps cross half the image's longest side, at least a pixel a step", () => {
+    expect(ssrStepPixels(1920, 1080, 128)).toBe(8); // 960 / 128 = 7.5
+    expect(ssrStepPixels(1080, 1920, 32)).toBe(30);
+    expect(ssrStepPixels(64, 64, 128)).toBe(1);
+    expect(ssrStepPixels(0, 0, 0)).toBe(1);
+  });
+});
+
+describe("screen-space GI's settings and samples (ADR 0687 §3)", () => {
+  it("trace low at quarter resolution with one ray, medium at half with one, high at half with two", () => {
+    expect([SSGI_SETTINGS.low, SSGI_SETTINGS.medium, SSGI_SETTINGS.high]).toEqual([{ ratio: 0.25, rays: 1 }, { ratio: 0.5, rays: 1 }, { ratio: 0.5, rays: 2 }]);
+  });
+
+  it("give each ray of each frame a new pair in [0, 1), the same for the same frame", () => {
+    const a = new Float32Array(4), b = new Float32Array(4), c = new Float32Array(4);
+    ssgiSamples(7, 2, a);
+    ssgiSamples(7, 2, b);
+    ssgiSamples(8, 2, c);
+    expect(Array.from(a)).toEqual(Array.from(b));
+    expect(Array.from(a)).not.toEqual(Array.from(c));
+    expect([a[0], a[1]]).not.toEqual([a[2], a[3]]);
+    for (const x of [...a, ...c]) {
+      expect(x).toBeGreaterThanOrEqual(0);
+      expect(x).toBeLessThan(1);
+    }
+  });
+
+  it("fill the square evenly over frames (a low-discrepancy sequence)", () => {
+    const cells = new Set<number>();
+    const out = [0, 0];
+    let sum0 = 0, sum1 = 0;
+    for (let f = 0; f < 64; f++) {
+      ssgiSamples(f, 1, out);
+      cells.add(Math.floor(out[0]! * 4) * 4 + Math.floor(out[1]! * 4));
+      sum0 += out[0]!;
+      sum1 += out[1]!;
+    }
+    expect(cells.size).toBe(16); // every cell of a 4 × 4 grid within 64 frames
+    expect(sum0 / 64).toBeCloseTo(0.5, 1);
+    expect(sum1 / 64).toBeCloseTo(0.5, 1);
+  });
+});
+
+describe("screen-space GI's shared shader maths (ADR 0687 §3)", () => {
+  const p = SSGI_COMMON.js();
+  const viewPos = p.fn("mycoSsgiViewPos");
+  const screenUv = p.fn("mycoSsgiScreenUv");
+  const cosineDir = p.fn("mycoSsgiCosineDir");
+  const edge = p.fn("mycoSsgiEdgeFade");
+
+  it("projects a view position back to the UV it came from, perspective and orthographic, off-centre too", () => {
+    const perspective = [1.2, 2.1, 0.1, -0.05];
+    for (const [uv, d] of [[[0.3, 0.7], 4], [[0.9, 0.1], 25]] as [V, number][]) {
+      const q = viewPos(uv, d, perspective, 0) as V;
+      expect(q[2]).toBe(d);
+      close(screenUv(q, perspective, 0) as V, uv);
+    }
+    const ortho = [0.1, 0.2, 0, 0];
+    const q = viewPos([0.75, 0.5], 8, ortho, 1) as V;
+    close(q, [5, 0, 8]); // (0.5 × 2 − 1 … ) / 0.1: half a width of 20 m
+    close(screenUv([5, 0, 30], ortho, 1) as V, [0.75, 0.5]); // depth doesn't move an orthographic projection
+  });
+
+  it("turns samples into unit directions around the normal, cosine-weighted (mean cos θ = 2/3)", () => {
+    for (const n of [[0, 0, -1], [0, 1, 0], [0.6, 0, 0.8]]) {
+      let sum = 0, count = 0;
+      for (let i = 0; i < 32; i++) {
+        for (let j = 0; j < 32; j++) {
+          const d = cosineDir(n, (i + 0.5) / 32, (j + 0.5) / 32) as V;
+          expect(Math.hypot(d[0]!, d[1]!, d[2]!)).toBeCloseTo(1, 5);
+          const c = dot(d, n);
+          expect(c).toBeGreaterThanOrEqual(0);
+          sum += c;
+          count++;
+        }
+      }
+      expect(sum / count).toBeCloseTo(2 / 3, 2);
+    }
+  });
+
+  it("fades gathered light over the screen's edge and to nothing off it", () => {
+    expect(edge([0.5, 0.5])).toBe(1);
+    expect(edge([0.05, 0.5])).toBeCloseTo(0.5, 5);
+    expect(edge([0.5, 1])).toBe(0);
+    expect(edge([-0.2, 0.5])).toBe(0);
+  });
+});
+
+describe("screen-space GI's passes (ADR 0687 §3)", () => {
+  const proj = [1, 1, 0, 0];
+  /** A uniform for the trace: perspective, radius 5 m, far plane 1000 m, `thickness`; a 64 × 64 trace, near 0.1 m. */
+  const traceUniforms = (thickness: number) => ({ ssgiProj: proj, ssgiInfo: [0, 5, 1000, thickness], ssgiFrame: [64, 64, 0.1, 0], ssgiSamples: [0.3, 0.6, 0.7, 0.2] });
+  const facing = () => [0, 0, -1, 1]; // view-space normal towards the camera
+  const lit = () => [1, 0.5, 0.25, 1];
+  const still = () => [0, 0, 0, 0];
+
+  it("gathers last frame's lit colour where rays pass behind nearer geometry, for each ray count", () => {
+    // A pixel at the bottom of a hole: 10 m away, everything around it 5 m away. Rays towards the camera pass behind it.
+    const depth = (uv: V) => [Math.abs(uv[0]! - 0.5) < 1e-6 && Math.abs(uv[1]! - 0.5) < 1e-6 ? 10 : 5, 0, 0, 1];
+    for (const pass of [SSGI_PASSES.trace1, SSGI_PASSES.trace2]) {
+      const trace = pass.source.js({ uniforms: traceUniforms(100), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit } }).fn("mycoSsgiTrace");
+      close(trace([0.5, 0.5]) as V, [1, 0.5, 0.25, 10], 4);
+    }
+  });
+
+  it("gathers nothing from a wall facing the camera (rays never pass behind it), nor from the sky", () => {
+    const wall = () => [5, 0, 0, 1];
+    const trace = SSGI_PASSES.trace2.source.js({ uniforms: traceUniforms(0.5), textures: { ssgiDepth: wall, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit } }).fn("mycoSsgiTrace");
+    close(trace([0.5, 0.5]) as V, [0, 0, 0, 5]);
+    const sky = () => [1000, 0, 0, 1];
+    const skyTrace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(0.5), textures: { ssgiDepth: sky, ssgiNormal: facing, ssgiVelocity: still, ssgiLit: lit } }).fn("mycoSsgiTrace");
+    close(skyTrace([0.5, 0.5]) as V, [0, 0, 0, 1000]);
+  });
+
+  it("gathers nothing where last frame's colour is off the screen", () => {
+    const depth = (uv: V) => [Math.abs(uv[0]! - 0.5) < 1e-6 && Math.abs(uv[1]! - 0.5) < 1e-6 ? 10 : 5, 0, 0, 1];
+    const away = () => [0.7, 0, 0, 0]; // everything moved: last frame it was 0.7 of the screen to the right
+    const trace = SSGI_PASSES.trace1.source.js({ uniforms: traceUniforms(100), textures: { ssgiDepth: depth, ssgiNormal: facing, ssgiVelocity: away, ssgiLit: lit } }).fn("mycoSsgiTrace");
+    close(trace([0.5, 0.5]) as V, [0, 0, 0, 10]);
+  });
+
+  it("accumulates over frames through the motion vectors, starting again off screen, on disocclusion and on a cut", () => {
+    const current = () => [1, 1, 1, 10];
+    const run = (weight: number, velocity: V, historyDepth = 10) =>
+      SSGI_PASSES.accumulate.source.js({ uniforms: { ssgiTemporal: [weight, 0.1, 0, 0] }, textures: { ssgiCurrent: current, ssgiHistory: () => [0, 0, 0, historyDepth], ssgiVelocity: () => velocity } }).fn("mycoSsgiAccumulate")([0.5, 0.5]) as V;
+    close(run(0.9, [0.1, 0, 0, 0]), [0.1, 0.1, 0.1, 10]);
+    close(run(0.9, [0.6, 0, 0, 0]), [1, 1, 1, 10]); // reprojected off screen
+    close(run(0.9, [0, 0, 0, 0], 20), [1, 1, 1, 10]); // the history saw something else there
+    close(run(0, [0, 0, 0, 0]), [1, 1, 1, 10]); // a cut
+  });
+
+  it("blurs across neighbours at the same depth and facing, not across a depth edge", () => {
+    const blur = (input: (uv: V) => V) => SSGI_PASSES.blur.source.js({ uniforms: { ssgiBlur: [0.01, 0, 0, 0] }, textures: { ssgiInput: input, ssgiNormal: facing } }).fn("mycoSsgiBlur")([0.5, 0.5]) as V;
+    close(blur(() => [0.4, 0.4, 0.4, 7]), [0.4, 0.4, 0.4, 7]);
+    // Right of the pixel is another surface twice as far, much brighter: it doesn't bleed in.
+    close(blur((uv) => (uv[0]! > 0.5 + 1e-6 ? [9, 9, 9, 14] : [0.4, 0.4, 0.4, 7])), [0.4, 0.4, 0.4, 7]);
+  });
+
+  it("adds the bounced light times albedo times intensity to the colour, keeping its alpha", () => {
+    const composite = SSGI_PASSES.composite.source.js({ uniforms: { ssgiComposite: [2, 0, 0, 0] }, textures: { ssgiColor: () => [0.1, 0.2, 0.3, 0.5], ssgiResult: () => [1, 0.5, 0.25, 7], ssgiAlbedo: () => [0.5, 0.5, 1, 1] } }).fn("mycoSsgiComposite");
+    close(composite([0.3, 0.3]) as V, [1.1, 0.7, 0.8, 0.5]);
+  });
+
+  it("registers every pass in WGSL and GLSL, declaring its uniforms and textures", () => {
+    for (const pass of Object.values(SSGI_PASSES)) {
+      const wgsl = ShaderStore.ShadersStoreWGSL[`${pass.name}PixelShader`]!;
+      const glsl = ShaderStore.ShadersStore[`${pass.name}PixelShader`]!;
+      expect(wgsl).toContain(`fragmentOutputs.color = ${pass.entry}(input.vUV);`);
+      expect(glsl).toContain(`gl_FragColor = ${pass.entry}(vUV);`);
+      for (const u of pass.uniforms) {
+        expect(wgsl).toContain(`uniform ${u}: vec4f;`);
+        expect(glsl).toContain(`uniform vec4 ${u};`);
+      }
+      for (const s of pass.samplers) {
+        expect(wgsl).toContain(`var ${s}: texture_2d<f32>;`);
+        expect(glsl).toContain(`uniform sampler2D ${s};`);
+      }
+    }
+  });
+});
