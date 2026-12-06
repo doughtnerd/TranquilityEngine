@@ -80,6 +80,7 @@ import { refillIfChanged } from "../changeDetection";
 import { AO_SETTINGS, type PostEffects, type ToneMappingName } from "../postEffects";
 import { planCameraPasses, type CameraPassPlan } from "../passPlan";
 import { CameraCutDetector, TAA_RESET_DISTANCE } from "../temporalHistory";
+import { adoptJitter } from "./taaJitter";
 import { FINISH_SAMPLERS, FINISH_SHADER, FINISH_UNIFORMS, TONE_MAPPING_CODE } from "./finishShader";
 import { reclusterForNextCamera } from "./lighting";
 import "./cascadesGuard";
@@ -415,10 +416,36 @@ class FrameGraphSceneRendererTask extends FrameGraphObjectRendererTask {
  * only its source), so the graph keeps the geometry pass's velocity texture until it has run.
  */
 class FrameGraphTemporalAATask extends FrameGraphTAATask {
+  /** Puts this camera's jitter into its scene's materials around its own pass only (`taaJitter.ts`). */
+  private readonly jitter: { begin(): void; end(): void };
+  private jitterObservers: { remove(): void }[] = [];
+
+  constructor(name: string, frameGraph: FrameGraph) {
+    super(name, frameGraph);
+    this.postProcess.reprojectHistory = true;
+    this.jitter = adoptJitter(this.postProcess, frameGraph.scene);
+  }
+
   override record(): FrameGraphRenderPass {
     const pass = super.record();
     if (this.velocityTexture !== undefined) pass.addDependencies(this.velocityTexture);
+    this.unhook();
+    const renderer = this.objectRendererTask!.objectRenderer;
+    const begin = renderer.onInitRenderingObservable.add(() => !this.disabled && this.jitter.begin());
+    const end = renderer.onFinishRenderingObservable.add(() => this.jitter.end());
+    this.jitterObservers = [{ remove: () => renderer.onInitRenderingObservable.remove(begin) }, { remove: () => renderer.onFinishRenderingObservable.remove(end) }];
     return pass;
+  }
+
+  private unhook(): void {
+    for (const o of this.jitterObservers) o.remove();
+    this.jitterObservers = [];
+    this.jitter.end();
+  }
+
+  override dispose(): void {
+    this.unhook();
+    super.dispose();
   }
 }
 
@@ -1028,6 +1055,10 @@ export class BabylonFrame {
       // ADR 0685: motion vectors. TAA reprojects through the linear ones (Babylon's TAA requires them); Babylon's motion
       // blur decodes the other encoding (cube-rooted, biased, alpha as coverage), so it gets its own target.
       if (plan.geometry.velocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RG });
+      // The geometry pass reads instances' previous world matrices (instanced and thin-instance batches: LOD levels, auto
+      // batching), which Babylon keeps only while the scene asks for them: without, their buffers were unbound, the
+      // motion vectors garbage and the TAA history of every batched mesh flickered. Never switched back off (cheap).
+      if (plan.geometry.velocity || plan.geometry.blurVelocity) this.scene.needsPreviousWorldMatrices = true;
       if (plan.geometry.blurVelocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
       // ADR 0687: specular colour and smoothness for screen-space reflections, albedo for screen-space GI (8 bits each).
       if (plan.geometry.reflectivity) geometry.textureDescriptions.push({ type: Constants.PREPASS_REFLECTIVITY_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_UNSIGNED_BYTE, textureFormat: Constants.TEXTUREFORMAT_RGBA });
@@ -1191,13 +1222,7 @@ export class BabylonFrame {
     // the history reprojects through them and is clamped to the current pixel's neighbourhood.
     let taa: FrameGraphTAATask | null = null;
     if (has("taa") && geometry) {
-      // Babylon's TAA puts a jitter plugin on every material made from now on, and the plugin marks its material's
-      // meshes dirty as it attaches. A mesh without a material then reads `scene.defaultMaterial`, whose first read makes
-      // a material, which gets the plugin, which reads it again: the stack overflowed whenever a material was made while
-      // the default one didn't exist yet (a material switched to "physical" in the inspector). Made here first, it exists.
-      void this.scene.defaultMaterial;
-      taa = new FrameGraphTemporalAATask(`taa${i}`, graph);
-      taa.postProcess.reprojectHistory = true;
+      taa = new FrameGraphTemporalAATask(`taa${i}`, graph); // jittered around its own pass only
       taa.postProcess.clampHistory = true;
       taa.postProcess.disableOnCameraMove = false; // reprojection follows the camera; cuts reset the history (`update`)
       taa.sourceTexture = source;

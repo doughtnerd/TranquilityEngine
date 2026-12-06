@@ -88,3 +88,18 @@ index 4e54dfc..54c66d4 100644
          context.pushDebugGroup(`Clear attachments`);
          this._clearAttachmentsLayout.forEach((layout, clearType) => {
              context.clearColorAttachments(ClearColors[clearType], layout);
+diff --git a/node_modules/@babylonjs/core/Materials/materialHelper.functions.js b/node_modules/@babylonjs/core/Materials/materialHelper.functions.js
+index 81218c3..6150006 100644
+--- a/node_modules/@babylonjs/core/Materials/materialHelper.functions.js
++++ b/node_modules/@babylonjs/core/Materials/materialHelper.functions.js
+@@ -515,7 +515,9 @@ export function PrepareAttributesForBones(attribs, mesh, defines, fallbacks) {
+  */
+ export function PrepareAttributesForInstances(attribs, defines) {
+     if (defines["INSTANCES"] || defines["THIN_INSTANCES"]) {
+-        PushAttributesForInstances(attribs, !!defines["PREPASS_VELOCITY"]);
++        // Myco patch (ADR 0685): linear motion vectors (TAA's) read the instances' previous matrices too. Without them the
++        // attributes were unbound and every instanced or thin-instanced mesh's motion vectors pointed at the world origin.
++        PushAttributesForInstances(attribs, !!defines["PREPASS_VELOCITY"] || !!defines["PREPASS_VELOCITY_LINEAR"]);
+     }
+     if (defines.INSTANCESCOLOR) {
+         attribs.push(`instanceColor`);
