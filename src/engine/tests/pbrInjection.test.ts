@@ -80,6 +80,8 @@ describe("pbrInjections", () => {
 
   it("puts a point's code where its kind says: after the matched lines, as the call's argument, as a variable's value", () => {
     expect(Object.values(pbrInjections("wgsl", "fragment", { probeReflection: "CODE" }))[0]).toBe("#define CUSTOM_REFLECTION\n#endif\n#endif\nCODE");
+    expect(Object.values(pbrInjections("wgsl", "fragment", { irradiance: "CODE" }))[0]).toBe("var finalIrradiance: vec3f = reflectionOut.environmentIrradiance;\nCODE");
+    expect(Object.values(pbrInjections("glsl", "fragment", { irradiance: "CODE" }))[0]).toBe("vec3 finalIrradiance = reflectionOut.environmentIrradiance;\nCODE");
     expect(Object.values(pbrInjections("wgsl", "fragment", { reflectivity: "vec4f(1.0)" }))[0]).toBe("reflectivityBlock(vec4f(1.0)");
     expect(Object.values(pbrInjections("glsl", "fragment", { clearcoatNormal: "n" }))[0]).toBe("clearcoatOut = clearcoatBlock(vPositionW, n");
     expect(Object.values(pbrInjections("wgsl", "fragment", { reflectanceFactors: "vec4f(1.0)" }))[0]).toBe("var metallicReflectanceFactors: vec4f = vec4f(1.0);");

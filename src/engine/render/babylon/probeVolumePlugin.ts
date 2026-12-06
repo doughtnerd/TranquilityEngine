@@ -1,0 +1,207 @@
+/**
+ * Sampling light probe volumes in Babylon's PBR materials (ADR 0687 §1). Where a point lies inside a volume, the
+ * material's diffuse ambient light (Babylon's environment irradiance: the scene environment's or a reflection probe's
+ * spherical harmonics) is replaced by the volume's L1 SH, trilinearly interpolated between probes, looked up a little
+ * along the normal against leaks, and faded to the environment across the volume's `blendDistance` inside its faces.
+ * Up to `PROBE_VOLUMES_PER_VIEW` volumes, smallest first: the first that holds a point wins, fading to the next, then
+ * to the environment. Specular is untouched.
+ *
+ * The code goes at the `irradiance` point (`pbrInjection.ts`, ADR 0222), just after `finalIrradiance` takes the
+ * environment's irradiance and before energy conservation, albedo and ambient occlusion scale it. Each volume is one
+ * RGBA16F 3D texture (the three channels' slabs side by side, `render/probeVolume/pack.ts`) and three vec4s
+ * (`render/probeVolume/selection.ts`). The volumes are the scene's, chosen once a frame for the main view
+ * (`setProbeVolumes`); every PBR material binds the same ones. `MYCO_PV1`…`MYCO_PV4` compile in as many as the scene
+ * has (at most 4), so a scene without volumes runs plain PBR, and changing how many recompiles lit materials once.
+ *
+ * The plugin is registered for every PBR material made once this module loads (`RegisterMaterialPlugin`), and
+ * `attachProbeVolumes` adds it to a scene's existing ones (the feature loads lazily, after some were made).
+ */
+import type { AbstractEngine } from "@babylonjs/core/Engines/abstractEngine.js";
+import { EngineStore } from "@babylonjs/core/Engines/engineStore.js";
+import type { Material } from "@babylonjs/core/Materials/material.js";
+import { MaterialDefines } from "@babylonjs/core/Materials/materialDefines.js";
+import { RegisterMaterialPlugin } from "@babylonjs/core/Materials/materialPluginManager.js";
+import { PBRBaseMaterial } from "@babylonjs/core/Materials/PBR/pbrBaseMaterial.js";
+import { ShaderLanguage } from "@babylonjs/core/Materials/shaderLanguage.js";
+import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
+import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+import { PROBE_VOLUME_VEC4S, PROBE_VOLUMES_PER_VIEW } from "../probeVolume/selection";
+import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
+import { pbrInjections } from "./pbrInjection";
+
+/** A scene's volumes as the shaders read them: how many (0–4), their packed vec4s and their textures. */
+interface ProbeVolumesState {
+  count: number;
+  readonly data: Float32Array;
+  readonly textures: (BaseTexture | null)[];
+}
+
+const states = new WeakMap<Scene, ProbeVolumesState>();
+
+/** The sampler of volume slot `i`. */
+const sampler = (i: number): string => `mycoPV${i}`;
+const DEFINE = (i: number): string => `MYCO_PV${i + 1}`;
+
+/**
+ * @internal Set a scene's volumes for this frame: `count` of them (already chosen and ordered, at most 4), their vec4s
+ * (`writeVolumeUniforms`) and textures. Changing the count marks the scene's materials dirty so they compile that many.
+ */
+export function setProbeVolumes(scene: Scene, count: number, data: Float32Array, textures: readonly BaseTexture[]): void {
+  let s = states.get(scene);
+  if (!s) states.set(scene, (s = { count: 0, data: new Float32Array(PROBE_VOLUMES_PER_VIEW * PROBE_VOLUME_VEC4S * 4), textures: [null, null, null, null] }));
+  const n = Math.max(0, Math.min(PROBE_VOLUMES_PER_VIEW, count));
+  s.data.set(data.subarray(0, s.data.length));
+  for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) s.textures[i] = i < n ? textures[i]! : null;
+  if (s.count !== n) {
+    s.count = n;
+    scene.markAllMaterialsAsDirty(16); // Material.MiscDirtyFlag: compile in as many volumes as there are now
+  }
+}
+
+/** How many volumes the scene's materials sample now. */
+export function probeVolumeCount(scene: Scene): number {
+  return states.get(scene)?.count ?? 0;
+}
+
+class ProbeVolumeDefines extends MaterialDefines {
+  MYCO_PV1 = false;
+  MYCO_PV2 = false;
+  MYCO_PV3 = false;
+  MYCO_PV4 = false;
+}
+
+const declarations = (wgsl: boolean): string => {
+  let out = "";
+  for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) {
+    out += `#ifdef ${DEFINE(i)}\n`;
+    out += wgsl ? `var ${sampler(i)}Sampler: sampler;\nvar ${sampler(i)}: texture_3d<f32>;\n` : `uniform highp sampler3D ${sampler(i)};\n`;
+    out += "#endif\n";
+  }
+  return out;
+};
+
+/** One volume's weight (w) and irradiance (rgb) at `p` with normal `n`. `i` is its slot (three vec4s each). */
+const SAMPLE_WGSL = /* wgsl */ `
+fn mycoPVSample(t: texture_3d<f32>, s: sampler, i: i32, p: vec3f, n: vec3f) -> vec4f {
+  let a = uniforms.mycoProbeVolumes[i * 3];
+  let b = uniforms.mycoProbeVolumes[i * 3 + 1];
+  let c = uniforms.mycoProbeVolumes[i * 3 + 2];
+  let d = min(p - a.xyz, a.xyz + b.xyz - p);
+  let edge = min(min(d.x, d.y), d.z);
+  let w = select(select(0.0, 1.0, edge >= 0.0), clamp(edge / max(a.w, 1e-4), 0.0, 1.0), a.w > 0.0);
+  let g = clamp((p + n * b.w - a.xyz) / b.xyz, vec3f(0.0), vec3f(1.0)) * (c.xyz - vec3f(1.0));
+  let uvw = (g + vec3f(0.5)) / vec3f(3.0 * c.x, c.y, c.z);
+  let third = 1.0 / 3.0;
+  let sh = vec4f(1.0, n);
+  let e = vec3f(
+    dot(textureSampleLevel(t, s, uvw, 0.0), sh),
+    dot(textureSampleLevel(t, s, uvw + vec3f(third, 0.0, 0.0), 0.0), sh),
+    dot(textureSampleLevel(t, s, uvw + vec3f(2.0 * third, 0.0, 0.0), 0.0), sh));
+  return vec4f(max(e, vec3f(0.0)) * c.w, w);
+}
+`;
+
+const SAMPLE_GLSL = /* glsl */ `
+vec4 mycoPVSample(highp sampler3D t, int i, vec3 p, vec3 n) {
+  vec4 a = mycoProbeVolumes[i * 3];
+  vec4 b = mycoProbeVolumes[i * 3 + 1];
+  vec4 c = mycoProbeVolumes[i * 3 + 2];
+  vec3 d = min(p - a.xyz, a.xyz + b.xyz - p);
+  float edge = min(min(d.x, d.y), d.z);
+  float w = a.w > 0.0 ? clamp(edge / a.w, 0.0, 1.0) : (edge >= 0.0 ? 1.0 : 0.0);
+  vec3 g = clamp((p + n * b.w - a.xyz) / b.xyz, 0.0, 1.0) * (c.xyz - 1.0);
+  vec3 uvw = (g + 0.5) / vec3(3.0 * c.x, c.y, c.z);
+  float third = 1.0 / 3.0;
+  vec4 sh = vec4(1.0, n);
+  vec3 e = vec3(
+    dot(textureLod(t, uvw, 0.0), sh),
+    dot(textureLod(t, uvw + vec3(third, 0.0, 0.0), 0.0), sh),
+    dot(textureLod(t, uvw + vec3(2.0 * third, 0.0, 0.0), 0.0), sh));
+  return vec4(max(e, vec3(0.0)) * c.w, w);
+}
+`;
+
+/** The blend over the volumes compiled in: the first holding the point wins, fading to the next, then to `environment`. */
+function blend(wgsl: boolean): string {
+  let body = "";
+  for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) {
+    const call = wgsl ? `mycoPVSample(${sampler(i)}, ${sampler(i)}Sampler, ${i}, p, n)` : `mycoPVSample(${sampler(i)}, ${i}, p, n)`;
+    body += `#ifdef ${DEFINE(i)}\n  s = ${call};\n  sum += left * s.w * s.rgb;\n  left *= 1.0 - s.w;\n#endif\n`;
+  }
+  return wgsl
+    ? `fn mycoProbeIrradiance(environment: vec3f, p: vec3f, n: vec3f) -> vec3f {\n  var sum = vec3f(0.0);\n  var left = 1.0;\n  var s: vec4f;\n${body}  return sum + left * environment;\n}\n`
+    : `vec3 mycoProbeIrradiance(vec3 environment, vec3 p, vec3 n) {\n  vec3 sum = vec3(0.0);\n  float left = 1.0;\n  vec4 s;\n${body}  return sum + left * environment;\n}\n`;
+}
+
+const definitions = (wgsl: boolean): string => `${declarations(wgsl)}#ifdef MYCO_PV1\n${wgsl ? SAMPLE_WGSL : SAMPLE_GLSL}${blend(wgsl)}#endif\n`;
+
+/** At the `irradiance` point: the volumes' irradiance in place of the environment's. */
+const APPLY_WGSL = "#ifdef MYCO_PV1\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, fragmentInputs.vPositionW, normalW);\n#endif";
+const APPLY_GLSL = "#ifdef MYCO_PV1\nfinalIrradiance = mycoProbeIrradiance(finalIrradiance, vPositionW, normalW);\n#endif";
+
+/** @internal Light probe volumes on one PBR material. */
+export class MycoProbeVolumePlugin extends MycoMaterialPlugin {
+  constructor(material: PBRBaseMaterial) {
+    super(material, "MycoProbeVolumes", 205, new ProbeVolumeDefines());
+    this.register();
+  }
+
+  override getClassName(): string {
+    return "MycoProbeVolumePlugin";
+  }
+
+  override isReadyForSubMesh(): boolean {
+    const s = states.get(this._material.getScene());
+    if (!s) return true;
+    for (let i = 0; i < s.count; i++) if (s.textures[i] && !s.textures[i]!.isReady()) return false;
+    return true;
+  }
+
+  override prepareDefines(defines: ProbeVolumeDefines, scene: Scene): void {
+    const n = states.get(scene)?.count ?? 0;
+    defines.MYCO_PV1 = n >= 1;
+    defines.MYCO_PV2 = n >= 2;
+    defines.MYCO_PV3 = n >= 3;
+    defines.MYCO_PV4 = n >= 4;
+  }
+
+  override getSamplers(samplers: string[]): void {
+    for (let i = 0; i < PROBE_VOLUMES_PER_VIEW; i++) samplers.push(sampler(i));
+  }
+
+  override getUniforms(): { ubo: { name: string; size: number; type: string; arraySize?: number }[]; fragment: string } {
+    return { ubo: [{ name: "mycoProbeVolumes", size: 4, type: "vec4", arraySize: PROBE_VOLUMES_PER_VIEW * PROBE_VOLUME_VEC4S }], fragment: "" };
+  }
+
+  override bindForSubMesh(ubo: UniformBuffer, scene: Scene, _engine: AbstractEngine): void {
+    const s = states.get(scene);
+    if (!s || s.count === 0) return;
+    ubo.updateFloatArray("mycoProbeVolumes", s.data);
+    for (let i = 0; i < s.count; i++) if (s.textures[i]) ubo.setTexture(sampler(i), s.textures[i]);
+  }
+
+  override getCustomCode(shaderType: string, shaderLanguage?: ShaderLanguage): { [point: string]: string } | null {
+    if (shaderType !== "fragment") return null;
+    const wgsl = shaderLanguage === ShaderLanguage.WGSL;
+    return {
+      CUSTOM_FRAGMENT_DEFINITIONS: definitions(wgsl),
+      ...pbrInjections(wgsl ? "wgsl" : "glsl", "fragment", { irradiance: wgsl ? APPLY_WGSL : APPLY_GLSL }), // ADR 0222
+    };
+  }
+}
+
+const isPbr = (material: Material): material is PBRBaseMaterial => material instanceof PBRBaseMaterial;
+
+/** @internal Give the scene's existing PBR materials the plugin (those made from now on get it when they're made). */
+export function attachProbeVolumes(scene: Scene): void {
+  for (const m of scene.materials) {
+    if (isPbr(m) && !m.pluginManager?.getPlugin("MycoProbeVolumes")) new MycoProbeVolumePlugin(m);
+  }
+}
+
+// Every PBR material made after this module loads carries the plugin (dormant until a scene has volumes).
+const registerProbeVolumes = (): void => RegisterMaterialPlugin("MycoProbeVolumes", (material: Material) => (isPbr(material) ? new MycoProbeVolumePlugin(material) : null));
+registerProbeVolumes();
+// Babylon drops every registered plugin when its last engine is disposed: register again after it does.
+EngineStore.OnEnginesDisposedObservable.add(registerProbeVolumes);

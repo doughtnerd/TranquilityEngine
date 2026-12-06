@@ -44,7 +44,7 @@ const TODAY = ["sprites", "tilemaps", "meshes", "fog", "sky", "particles", "prob
  * them), the Lights 2D plugin's light volumes (ADR 0415) in `content`, the Decals plugin's (ADR 0395) in `effects`,
  * and the Terrain plugin's (ADR 0689 §2) last in `content`.
  */
-const TODAY_ALL = ["sprites", "tilemaps", "meshes", "lines", "lights2dVolumes", "skinning", "skinnedSprites", "terrain", "fog", "sky", "particles", "decals", "probes", "water", "ui"];
+  const TODAY_ALL = ["sprites", "tilemaps", "meshes", "lines", "lights2dVolumes", "skinning", "skinnedSprites", "terrain", "fog", "sky", "particles", "decals", "probes", "lightProbeVolumes", "water", "ui"];
 
 afterEach(() => applyTestPlugins()); // as Vitest's setup file leaves it
 
