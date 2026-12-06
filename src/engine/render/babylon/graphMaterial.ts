@@ -332,10 +332,13 @@ function glslCustomCode(c: CompiledShaderGraph, shaderType: string, depth = fals
 }
 
 /**
- * @internal Names Babylon's injected shadow-map vertex code reads, remapped to the PBR vertex shader's:
- * its world normal is the varying (`worldPos` is already a `var` of that name).
+ * @internal Names Babylon's injected shadow-map vertex code reads, remapped to the PBR vertex shader's. In WGSL the
+ * world normal is the varying `vertexOutputs.vNormalW` (`worldPos` is already a `var` of that name); in GLSL the
+ * varying is `vNormalW` itself, so nothing is remapped (the WGSL name broke every GLSL shadow-depth shader on WebGL2).
  */
-const SHADOW_REMAPPED_VARIABLES = ["vNormalW", "vertexOutputs.vNormalW"];
+export function shadowRemappedVariables(scene: Scene): string[] | undefined {
+  return scene.getEngine().isWebGPU ? ["vNormalW", "vertexOutputs.vNormalW"] : undefined;
+}
 
 /** A graph material's values: each uniform's numbers and each texture slot's texture, refreshed by `setProperties`. */
 export interface GraphState {
@@ -578,7 +581,7 @@ function graphShadowDepth(scene: Scene, name: string, c: CompiledShaderGraph, sh
   depth.unlit = true;
   depth.disableLighting = true;
   const plugin = new MycoGraphPlugin(depth, c, shared, state, true);
-  const wrapper = new ShadowDepthWrapper(depth, scene, { standalone: true, remappedVariables: SHADOW_REMAPPED_VARIABLES });
+  const wrapper = new ShadowDepthWrapper(depth, scene, { standalone: true, remappedVariables: shadowRemappedVariables(scene) });
   shareShadowEffects(wrapper);
   material.shadowDepthWrapper = wrapper;
   return { depth, wrapper, plugin };

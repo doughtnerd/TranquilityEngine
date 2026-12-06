@@ -28,7 +28,7 @@ import { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { VertexBuffer } from "@babylonjs/core/Buffers/buffer.js";
 import "@babylonjs/core/Meshes/thinInstanceMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
-import { shareShadowEffects } from "../graphMaterial";
+import { shadowRemappedVariables, shareShadowEffects } from "../graphMaterial";
 import { TERRAIN_SHADER_LAYERS, TerrainMaterialPlugin, type TerrainShaderState } from "./terrainMaterial";
 
 /** Texels a side of each layer's textures in the layer arrays. */
@@ -345,7 +345,7 @@ export class BabylonTerrainDrawing {
       depth.unlit = true;
       depth.disableLighting = true;
       new TerrainMaterialPlugin(depth, this.state, true);
-      const wrapper = new ShadowDepthWrapper(depth, this.scene, { standalone: true, remappedVariables: ["vNormalW", "vertexOutputs.vNormalW"] });
+      const wrapper = new ShadowDepthWrapper(depth, this.scene, { standalone: true, remappedVariables: shadowRemappedVariables(this.scene) });
       shareShadowEffects(wrapper);
       this.material.shadowDepthWrapper = wrapper;
       this.depth = { material: depth, wrapper };

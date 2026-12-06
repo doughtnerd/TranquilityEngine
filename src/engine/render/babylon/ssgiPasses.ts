@@ -172,6 +172,13 @@ export class FrameGraphSSGITask extends FrameGraphTask {
     keep.setRenderTarget(lit);
     keep.addDependencies(this.outputTexture);
     keep.setExecuteFunc((context) => context.copyTexture(this.outputTexture));
+    // Babylon requires a task's last enabled pass to target the same texture as its disabled pass (it threw "The output
+    // texture of the task is different when it is enabled or disabled" and the graph never built): this pass names the
+    // output as the task's last target and draws nothing.
+    const output = g.addRenderPass(`${this.name}_output`);
+    output.setRenderTarget(this.outputTexture);
+    output.addDependencies(lit);
+    output.setExecuteFunc(() => {});
 
     const disabled = g.addRenderPass(`${this.name}_disabled`, true);
     disabled.addDependencies(source);

@@ -1191,6 +1191,11 @@ export class BabylonFrame {
     // the history reprojects through them and is clamped to the current pixel's neighbourhood.
     let taa: FrameGraphTAATask | null = null;
     if (has("taa") && geometry) {
+      // Babylon's TAA puts a jitter plugin on every material made from now on, and the plugin marks its material's
+      // meshes dirty as it attaches. A mesh without a material then reads `scene.defaultMaterial`, whose first read makes
+      // a material, which gets the plugin, which reads it again: the stack overflowed whenever a material was made while
+      // the default one didn't exist yet (a material switched to "physical" in the inspector). Made here first, it exists.
+      void this.scene.defaultMaterial;
       taa = new FrameGraphTemporalAATask(`taa${i}`, graph);
       taa.postProcess.reprojectHistory = true;
       taa.postProcess.clampHistory = true;
