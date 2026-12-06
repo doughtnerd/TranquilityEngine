@@ -24,7 +24,7 @@ describe("the node Create tree (ADR 0383)", () => {
       "2D: Sprite",
       "3D Object: Capsule, Cube, Cylinder, Plane, Sphere",
       "Effects: Fog, Fog Volume, Water",
-      "Light: Ambient Light, Directional Light, Point Light, Reflection Probe, Spot Light",
+      "Light: Ambient Light, Area Light, Directional Light, Point Light, Reflection Probe, Spot Light",
       "UI: UI View",
     ]);
   });
