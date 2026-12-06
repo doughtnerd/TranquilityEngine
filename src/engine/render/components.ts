@@ -319,6 +319,22 @@ export class PostProcessing extends Component {
   @field(Number) motionBlurIntensity = 0.5;
   /** The most samples taken along a pixel's motion, 2 to 64 (16 = default). */
   @field(Number, { integer: true }) motionBlurSamples = 16;
+
+  /** Screen-space reflections of what's on screen (ADR 0687; the quality tier must allow it). Misses keep the probe or environment reflection. */
+  @field(Boolean) screenSpaceReflections = false;
+  /** Strength of the screen-space reflections (1 = default). */
+  @field(Number) ssrIntensity = 1;
+  /** The farthest a reflected ray travels, in metres. */
+  @field(Number) ssrMaxDistance = 50;
+  /** How thick surfaces are assumed to be behind the depth buffer, in metres: thicker hides gaps, thinner avoids false hits. */
+  @field(Number) ssrThickness = 0.5;
+
+  /** Screen-space global illumination: light bounced from what's on screen (ADR 0687; the quality tier must allow it). */
+  @field(Boolean) screenSpaceGI = false;
+  /** Strength of the bounced light (1 = default). */
+  @field(Number) ssgiIntensity = 1;
+  /** How far the bounce rays reach, in metres. */
+  @field(Number) ssgiRadius = 5;
 }
 
 /**

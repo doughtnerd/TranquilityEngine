@@ -7,6 +7,8 @@ import type { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/Frame
 import type { FrameGraphCopyToTextureTask } from "@babylonjs/core/FrameGraph/Tasks/Texture/copyToTextureTask.js";
 import type { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/motionBlurTask.js";
 import type { FrameGraphTAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/taaTask.js";
+import type { FrameGraphSSRRenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssrRenderingPipelineTask.js";
+import type { FrameGraphSSGITask } from "../render/babylon/ssgiPasses";
 import type { Mesh } from "@babylonjs/core/Meshes/mesh.js";
 import { _ObserveArray } from "@babylonjs/core/Misc/arrayTools.js";
 import { matrixChanged, refillIfChanged } from "../render/changeDetection";
@@ -144,7 +146,7 @@ describe("the geometry pass's depth (ADR 0075)", () => {
     const frame = new BabylonFrame(scene);
     const sea = new Mesh("sea", scene);
     const rock = new Mesh("rock", scene);
-    const fx = (over: Partial<PostEffects>): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ...over });
+    const fx = (over: Partial<PostEffects>): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null, ...over });
     const ao = fx({ ambientOcclusion: { intensity: 1, radius: 1, quality: "high" } });
     const view = (effects: PostEffects | null) => ({ camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 });
     const added = vi.spyOn(FrameGraph.prototype, "addTask");
@@ -296,7 +298,7 @@ describe("rebuilding the frame graph (ADR 0274)", () => {
     const scene = new Scene(engine);
     const camera = new TargetCamera("c", Vector3.Zero(), scene);
     const frame = new BabylonFrame(scene);
-    const fx = (over: Partial<PostEffects>): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ...over });
+    const fx = (over: Partial<PostEffects>): PostEffects => ({ toneMapping: "agx", exposure: 1, antialias: "off", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null, ssr: null, ssgi: null, ...over });
     const view = (effects: PostEffects | null) => ({ camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: effects?.toneMapping ?? ("none" as const), exposure: 1 });
     const added = vi.spyOn(FrameGraph.prototype, "addTask");
     const logged = vi.spyOn(console, "error").mockImplementation(() => {}); // the GPU build itself fails on NullEngine
@@ -342,7 +344,7 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
     const scene = new Scene(engine);
     const camera = new TargetCamera("c", Vector3.Zero(), scene);
     const frame = new BabylonFrame(scene);
-    const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: { intensity: 0.5, samples: 16 } };
+    const effects: PostEffects = { toneMapping: "agx", exposure: 1, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: { intensity: 0.5, samples: 16 }, ssr: null, ssgi: null };
     const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
     const added = vi.spyOn(FrameGraph.prototype, "addTask");
     const logged = vi.spyOn(console, "error").mockImplementation(() => {}); // the GPU build itself fails on NullEngine
@@ -367,6 +369,69 @@ describe("temporal anti-aliasing and motion blur (ADR 0685)", () => {
       expect(blur.velocityTexture).toBe(geometry.geometryVelocityTexture);
       // The finish pass reads what motion blur wrote.
       expect((tasks[at("finish0")] as unknown as { sourceTexture: unknown }).sourceTexture).toBe(blur.outputTexture);
+    } finally {
+      added.mockRestore();
+      logged.mockRestore();
+      frame.dispose();
+      scene.dispose();
+      engine.dispose();
+    }
+  });
+});
+
+describe("screen-space GI and reflections (ADR 0687)", () => {
+  it("add reflectivity and albedo to the geometry pass, and SSGI then SSR between the render pass and TAA, reading them", async () => {
+    const { NullEngine } = await import("@babylonjs/core/Engines/nullEngine.js");
+    const { Scene } = await import("@babylonjs/core/scene.js");
+    const { TargetCamera } = await import("@babylonjs/core/Cameras/targetCamera.js");
+    const { Color4 } = await import("@babylonjs/core/Maths/math.color.js");
+    const { Vector3 } = await import("@babylonjs/core/Maths/math.vector.js");
+    const { Constants } = await import("@babylonjs/core/Engines/constants.js");
+    const { BabylonFrame } = await import("../render/babylon/frameGraph");
+    const engine = new NullEngine();
+    (engine as unknown as { buildTextureLayout(): number[] }).buildTextureLayout = () => [];
+    const scene = new Scene(engine);
+    const camera = new TargetCamera("c", Vector3.Zero(), scene);
+    const frame = new BabylonFrame(scene);
+    const effects: PostEffects = {
+      toneMapping: "agx", exposure: 1, antialias: "taa", bloom: null, ambientOcclusion: null, colorGrading: null, lut: null, vignette: null, depthOfField: null, chromaticAberration: null, motionBlur: null,
+      ssr: { intensity: 1, maxDistance: 50, thickness: 0.5, quality: "medium" },
+      ssgi: { intensity: 1, radius: 5, quality: "high" },
+    };
+    const view = { camera, viewport: { x: 0, y: 0, width: 1, height: 1 }, clear: new Color4(0, 0, 0, 1), effects, toneMapping: "agx" as const, exposure: 1 };
+    const added = vi.spyOn(FrameGraph.prototype, "addTask");
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {}); // the GPU build itself fails on NullEngine
+    try {
+      frame.render([view], [], [], 1);
+      const tasks = added.mock.calls.map(([task]) => task);
+      const names = tasks.map((t) => t.name);
+      const at = (name: string) => names.indexOf(name);
+      expect(at("geometry0")).toBeLessThan(at("render0"));
+      expect(at("render0")).toBeLessThan(at("ssgi0"));
+      expect(at("ssgi0")).toBeLessThan(at("ssr0"));
+      expect(at("ssr0")).toBeLessThan(at("taa0"));
+      const geometry = tasks[at("geometry0")] as FrameGraphGeometryRendererTask;
+      expect(geometry.textureDescriptions.map((d) => d.type)).toEqual([Constants.PREPASS_DEPTH_TEXTURE_TYPE, Constants.PREPASS_NORMAL_TEXTURE_TYPE, Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, Constants.PREPASS_REFLECTIVITY_TEXTURE_TYPE, Constants.PREPASS_ALBEDO_TEXTURE_TYPE]);
+      const render = tasks[at("render0")] as unknown as { outputTexture: unknown };
+      const ssgi = tasks[at("ssgi0")] as FrameGraphSSGITask;
+      expect(ssgi.sourceTexture).toBe(render.outputTexture);
+      expect(ssgi.depthTexture).toBe(geometry.geometryViewDepthTexture);
+      expect(ssgi.normalTexture).toBe(geometry.geometryViewNormalTexture);
+      expect(ssgi.albedoTexture).toBe(geometry.geometryAlbedoTexture);
+      expect(ssgi.velocityTexture).toBe(geometry.geometryLinearVelocityTexture);
+      expect([ssgi.ratio, ssgi.rays]).toEqual([0.5, 2]); // high
+      const ssr = tasks[at("ssr0")] as FrameGraphSSRRenderingPipelineTask;
+      expect(ssr.sourceTexture).toBe(ssgi.outputTexture);
+      expect(ssr.depthTexture).toBe(geometry.geometryViewDepthTexture);
+      expect(ssr.normalTexture).toBe(geometry.geometryViewNormalTexture);
+      expect(ssr.reflectivityTexture).toBe(geometry.geometryReflectivityTexture);
+      expect(ssr.camera).toBe(camera);
+      expect(ssr.ssr.ssrDownsample).toBe(1); // medium: half resolution
+      expect(ssr.ssr.inputTextureColorIsInGammaSpace).toBe(false); // linear HDR in and out
+      expect(ssr.ssr.generateOutputInGammaSpace).toBe(false);
+      expect((tasks[at("taa0")] as FrameGraphTAATask).sourceTexture).toBe(ssr.outputTexture);
+      // Recording the SSGI task (Babylon's build) didn't fail for want of an input.
+      expect(logged.mock.calls.flat().join(" ")).not.toContain("SSGI task");
     } finally {
       added.mockRestore();
       logged.mockRestore();

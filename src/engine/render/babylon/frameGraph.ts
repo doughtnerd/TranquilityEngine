@@ -5,7 +5,8 @@
  *   for the one the lighting chose (ADR 0053).
  * - Each camera renders into its own HDR texture the size of its viewport rectangle (ADR 0056), so
  *   its projection has the rectangle's aspect ratio.
- * - Its effects follow (ADR 0051, filtered by the quality tier): temporal anti-aliasing (ADR 0685), ambient occlusion,
+ * - Its effects follow (ADR 0051, filtered by the quality tier): screen-space GI and reflections (ADR 0687), temporal
+ *   anti-aliasing (ADR 0685), ambient occlusion,
  *   depth of field, motion blur (fed by a geometry pass of view depth, normals and motion vectors), bloom, chromatic
  *   aberration.
  * - ADR 0663: opaque meshes kept out of the geometry pass so they can read the depth behind themselves (water's
@@ -52,6 +53,7 @@ import { FrameGraphMotionBlurTask } from "@babylonjs/core/FrameGraph/Tasks/PostP
 import { FrameGraphTAATask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/taaTask.js";
 import { FrameGraphCullObjectsTask } from "@babylonjs/core/FrameGraph/Tasks/Misc/cullObjectsTask.js";
 import { FrameGraphSSAO2RenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssao2RenderingPipelineTask.js";
+import { FrameGraphSSRRenderingPipelineTask } from "@babylonjs/core/FrameGraph/Tasks/PostProcesses/ssrRenderingPipelineTask.js";
 import { FrameGraphCascadedShadowGeneratorTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/csmShadowGeneratorTask.js";
 import { FrameGraphGeometryRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/geometryRendererTask.js";
 import { FrameGraphObjectRendererTask } from "@babylonjs/core/FrameGraph/Tasks/Rendering/objectRendererTask.js";
@@ -87,6 +89,8 @@ import type { ScreenLayersHook } from "./screenLayers";
 import { addLowResTasks, keepHalfResOut, wantsLowResPass, type LowResTasks } from "./lowResTransparency";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { BabylonVolumetricView, volumetricLayout, type VolumetricSun } from "./volumetricFog";
+import { SSR_SETTINGS, ssrStepPixels } from "../ssr";
+import { FrameGraphSSGITask } from "./ssgiPasses";
 
 /** One camera's part of the frame. */
 export interface CameraView {
@@ -372,6 +376,10 @@ class FrameGraphDepthWriteBackTask extends FrameGraphGeometryRendererTask {
           return g.geometryLinearVelocityTexture;
         case Constants.PREPASS_VELOCITY_TEXTURE_TYPE:
           return g.geometryVelocityTexture;
+        case Constants.PREPASS_REFLECTIVITY_TEXTURE_TYPE: // ADR 0687
+          return g.geometryReflectivityTexture;
+        case Constants.PREPASS_ALBEDO_TEXTURE_TYPE:
+          return g.geometryAlbedoTexture;
         default:
           return g.geometryViewDepthTexture;
       }
@@ -418,9 +426,12 @@ interface ViewTasks {
   geometry: FrameGraphGeometryRendererTask | null;
   /** ADR 0663: the copy of the geometry pass's view depth made before meshes are written back into it, or null without. */
   behind: FrameGraphCopyToTextureTask | null;
+  /** Screen-space GI and reflections (ADR 0687), or null without them. */
+  ssgi: FrameGraphSSGITask | null;
+  ssr: FrameGraphSSRRenderingPipelineTask | null;
   /** Temporal anti-aliasing (ADR 0685), or null without it. */
   taa: FrameGraphTAATask | null;
-  /** Whether this frame's camera pose is a cut from the last, which resets the TAA history (ADR 0685). */
+  /** Whether this frame's camera pose is a cut from the last, which resets the TAA and SSGI histories (ADR 0685, 0687). */
   cut: CameraCutDetector;
   ao: FrameGraphSSAO2RenderingPipelineTask | null;
   dof: FrameGraphDepthOfFieldTask | null;
@@ -968,6 +979,9 @@ export class BabylonFrame {
       // blur decodes the other encoding (cube-rooted, biased, alpha as coverage), so it gets its own target.
       if (plan.geometry.velocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_LINEAR_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RG });
       if (plan.geometry.blurVelocity) geometry.textureDescriptions.push({ type: Constants.PREPASS_VELOCITY_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_HALF_FLOAT, textureFormat: Constants.TEXTUREFORMAT_RGBA });
+      // ADR 0687: specular colour and smoothness for screen-space reflections, albedo for screen-space GI (8 bits each).
+      if (plan.geometry.reflectivity) geometry.textureDescriptions.push({ type: Constants.PREPASS_REFLECTIVITY_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_UNSIGNED_BYTE, textureFormat: Constants.TEXTUREFORMAT_RGBA });
+      if (plan.geometry.albedo) geometry.textureDescriptions.push({ type: Constants.PREPASS_ALBEDO_TEXTURE_TYPE, textureType: Constants.TEXTURETYPE_UNSIGNED_BYTE, textureFormat: Constants.TEXTUREFORMAT_RGBA });
       // ADR 0663: meshes kept out of the scene depth are skipped as Babylon skips materials that don't write depth
       // (ready while pre-warming, so they don't hold the pass back).
       const renderer = geometry.objectRenderer;
@@ -1080,6 +1094,39 @@ export class BabylonFrame {
       source = lowres.output;
     }
 
+    // ADR 0687: screen-space GI, then reflections (which then show the bounced light), on the whole drawn image before TAA,
+    // which resolves their noise. Their strengths, distances and steps are set in `update`.
+    let ssgi: FrameGraphSSGITask | null = null;
+    if (plan.ssgi && geometry) {
+      ssgi = new FrameGraphSSGITask(`ssgi${i}`, graph, plan.ssgi.ratio, plan.ssgi.rays);
+      ssgi.sourceTexture = source;
+      ssgi.depthTexture = geometry.geometryViewDepthTexture;
+      ssgi.normalTexture = geometry.geometryViewNormalTexture;
+      ssgi.albedoTexture = geometry.geometryAlbedoTexture;
+      ssgi.velocityTexture = geometry.geometryLinearVelocityTexture;
+      ssgi.camera = v.camera;
+      graph.addTask(ssgi);
+      source = ssgi.outputTexture;
+    }
+    let ssr: FrameGraphSSRRenderingPipelineTask | null = null;
+    if (plan.ssrRatio !== null && geometry) {
+      ssr = new FrameGraphSSRRenderingPipelineTask(`ssr${i}`, graph, Constants.TEXTURETYPE_HALF_FLOAT);
+      const r = ssr.ssr;
+      r.ssrDownsample = plan.ssrRatio < 1 ? Math.round(1 / plan.ssrRatio) - 1 : 0; // Babylon's: 0 full size, 1 half
+      r.inputTextureColorIsInGammaSpace = false; // linear HDR in and out; the finish pass tone maps
+      r.generateOutputInGammaSpace = false;
+      r.enableSmoothReflections = true; // refine hits between steps (the stride is over a pixel)
+      r.useFresnel = true;
+      r.reflectivityThreshold = 0.02; // below dielectrics' 0.04, so glossy floors reflect too
+      ssr.sourceTexture = source;
+      ssr.depthTexture = geometry.geometryViewDepthTexture; // linear view depth, as Babylon's SSR reads by default
+      ssr.normalTexture = geometry.geometryViewNormalTexture; // view-space, signed
+      ssr.reflectivityTexture = geometry.geometryReflectivityTexture;
+      ssr.camera = v.camera;
+      graph.addTask(ssr);
+      source = ssr.outputTexture;
+    }
+
     // ADR 0685: temporal anti-aliasing on the whole drawn image, before the effects, so they work on a stable one. The
     // jitter goes into the materials' vertex stage (Babylon's TAA material plugin), leaving the motion vectors unjittered;
     // the history reprojects through them and is clamped to the current pixel's neighbourhood.
@@ -1185,7 +1232,7 @@ export class BabylonFrame {
       if (!v.target) finish.viewport = viewport;
       graph.addTask(finish);
     }
-    return { render, objects, lights2D, geometry, behind, taa, cut: new CameraCutDetector(), ao, dof, motionBlur, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric };
+    return { render, objects, lights2D, geometry, behind, ssgi, ssr, taa, cut: new CameraCutDetector(), ao, dof, motionBlur, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric };
   }
 
   /** Values that change without changing the graph's layout. */
@@ -1208,12 +1255,25 @@ export class BabylonFrame {
       const transparent = { r: 0, g: 0, b: 0, a: 0 };
       t.clear.color.copyFrom(v.backdrop ? (transparent as Color4) : (v.clear ?? (transparent as Color4)));
       const e = v.effects;
-      if (t.taa) {
+      if (t.taa || t.ssgi) {
         // ADR 0685: a camera cut (or, in the editor's scene view, any navigation step) leaves nothing to reproject.
         const c = v.camera;
         const viewMatrix = c.getViewMatrix().m;
         const p = c.globalPosition;
-        if (t.cut.step(p.x, p.y, p.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE)) t.taa.postProcess._reset();
+        const cut = t.cut.step(p.x, p.y, p.z, viewMatrix, c.getProjectionMatrix().m, v.resetHistoryOnMove ? 0 : TAA_RESET_DISTANCE);
+        if (cut) t.taa?.postProcess._reset();
+        // ADR 0687: the SSGI accumulation starts again on a cut too.
+        if (t.ssgi && e?.ssgi) t.ssgi.prepare(e.ssgi, cut);
+      }
+      if (t.ssr && e?.ssr) {
+        const r = t.ssr.ssr;
+        const engine = this.scene.getEngine();
+        r.strength = e.ssr.intensity;
+        r.maxDistance = e.ssr.maxDistance;
+        r.thickness = e.ssr.thickness;
+        r.maxSteps = SSR_SETTINGS[e.ssr.quality].steps;
+        // Steps are in the camera's pixels (its drawing-buffer size, as `viewSize`, without allocating).
+        r.step = v.target ? ssrStepPixels(v.target.width, v.target.height, r.maxSteps) : ssrStepPixels(v.viewport.width * engine.getRenderWidth(), v.viewport.height * engine.getRenderHeight(), r.maxSteps);
       }
       if (t.motionBlur && e?.motionBlur) {
         const blur = t.motionBlur.postProcess;

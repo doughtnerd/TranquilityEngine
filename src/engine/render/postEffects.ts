@@ -4,6 +4,8 @@
  */
 import type { QualityTier } from "../core/graphics";
 import type { PostProcessing } from "./components";
+import type { SSGIQuality } from "./ssgi";
+import type { SSRQuality } from "./ssr";
 
 export type ToneMappingName = PostProcessing["toneMapping"];
 /** Ambient occlusion quality once the tier allows it (the tier's "off" leaves `ambientOcclusion` null). */
@@ -24,6 +26,10 @@ export interface PostEffects {
   chromaticAberration: { amount: number } | null;
   /** Object motion blur (ADR 0685): the shutter fraction (`intensity`) and the most samples along a pixel's motion. */
   motionBlur: { intensity: number; samples: number } | null;
+  /** Screen-space reflections (ADR 0687): strength, the farthest a ray goes and the surfaces' assumed thickness (metres). */
+  ssr: { intensity: number; maxDistance: number; thickness: number; quality: SSRQuality } | null;
+  /** Screen-space global illumination (ADR 0687): strength and how far its rays go (metres). */
+  ssgi: { intensity: number; radius: number; quality: SSGIQuality } | null;
 }
 
 /**
@@ -61,6 +67,13 @@ export type PostSettings = Pick<
   | "motionBlur"
   | "motionBlurIntensity"
   | "motionBlurSamples"
+  | "screenSpaceReflections"
+  | "ssrIntensity"
+  | "ssrMaxDistance"
+  | "ssrThickness"
+  | "screenSpaceGI"
+  | "ssgiIntensity"
+  | "ssgiRadius"
 >;
 
 export interface ResolvedPost {
@@ -95,8 +108,10 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier): R
     depthOfField: post && tier.depthOfField && s!.depthOfField ? { focusDistance: s!.focusDistance, focusRange: s!.focusRange, bokehScale: s!.bokehScale } : null,
     chromaticAberration: post && s!.chromaticAberration ? { amount: s!.chromaticAberrationAmount } : null,
     motionBlur: post && tier.motionBlur && s!.motionBlur && s!.motionBlurIntensity > 0 ? { intensity: Math.min(1, s!.motionBlurIntensity), samples: motionBlurSamples(s!.motionBlurSamples) } : null,
+    ssr: post && tier.ssr !== "off" && s!.screenSpaceReflections && s!.ssrIntensity > 0 ? { intensity: s!.ssrIntensity, maxDistance: positive(s!.ssrMaxDistance, 50), thickness: positive(s!.ssrThickness, 0.5), quality: tier.ssr } : null,
+    ssgi: post && tier.ssgi !== "off" && s!.screenSpaceGI && s!.ssgiIntensity > 0 ? { intensity: s!.ssgiIntensity, radius: positive(s!.ssgiRadius, 5), quality: tier.ssgi } : null,
   };
-  const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration || effects.motionBlur);
+  const anyEffect = !!(effects.bloom || effects.ambientOcclusion || effects.colorGrading || effects.lut || effects.vignette || effects.depthOfField || effects.chromaticAberration || effects.motionBlur || effects.ssr || effects.ssgi);
   const needsComposer = (post && anyEffect) || tier.antialias === "smaa" || tier.antialias === "fxaa" || tier.antialias === "taa";
   return { composer: needsComposer ? effects : null, toneMapping, exposure };
 }
@@ -104,6 +119,11 @@ export function resolvePostEffects(s: PostSettings | null, tier: QualityTier): R
 /** Motion blur's sample count (ADR 0685): a whole number from 2 to 64 (non-finite: the default 16). Each count is a shader variant. */
 function motionBlurSamples(n: number): number {
   return Number.isFinite(n) ? Math.min(64, Math.max(2, Math.round(n))) : 16;
+}
+
+/** A distance that must be positive and finite (ADR 0687's SSR and SSGI distances), else `fallback`. */
+function positive(n: number, fallback: number): number {
+  return Number.isFinite(n) && n > 0 ? n : fallback;
 }
 
 /**
