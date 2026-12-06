@@ -267,6 +267,7 @@ Light2DOverlap: type
 Light2DType: type
 Light: value
 LightBlendStyle: type
+LightShadowQuality: type
 LightType: type
 Lighting2DSettings: type
 LineOptions: type
