@@ -16,19 +16,34 @@ volumetric clouds. There is no 3D terrain either: the only "terrain" is tile pai
 ## Decision
 
 **1. Volumetric clouds.** A sky cloud layer gains `type: "flat" | "volumetric"` (default `flat`, today's). A volumetric
-layer is a shell between `bottom` and `top` (metres above the ground: 1,500 and 4,000) ray-marched in the sky pass:
-- density from a tiling 3D noise (Perlin-Worley base 128³, Worley detail 32³; generated once on the GPU at load, not
-  shipped), shaped by `coverage`, `density`, `scale`, wind `speed` and direction (the layer's existing fields) and a
-  height gradient per `cloudType` (stratus 0 … cumulus 1);
-- lit by the sun with Beer–Powder extinction, a dual-lobe Henyey–Greenstein phase and a short light march (6 steps),
-  plus the sky's ambient from the atmosphere;
-- marched at quarter resolution with blue-noise offsets and resolved temporally (its own history, reprojected by the
-  camera's motion), then upsampled into the sky; `steps` by tier;
-- distant geometry is drawn in front of or behind clouds by the scene depth (ADR 0109): clouds composite over the
-  render pass's sky pixels only, so terrain never pierces them wrongly; geometry inside the shell is out of scope;
-- the sun's light on the ground is dimmed by a cloud shadow map (a 2D top-down density projection, 512²) that the
-  lighting rig multiplies into the sun's intensity at the camera and that the PBR shader samples per pixel
-  (`pbrInjection.ts`, a `sunShadow` point).
+layer is a shell between `bottom` and `top` (metres above the ground at y = 0: 1,500 and 4,000; `top` at least 100 above
+`bottom`, a thinner shell is reported and widened) ray-marched before the frame graph and composited by the sky:
+- density from a tiling 3D noise (Perlin-Worley base 128³, Worley detail 32³; generated once on the GPU at first use, not
+  shipped, each stored as a 2D atlas of its z slices with a texel of wrapped border, since KSL (ADR 0250) samples 2D
+  textures only), shaped by `coverage`, `density`, `scale` (a base noise period of 12 km × scale), wind `speed` (× 10
+  m/s) and direction (the layer's existing fields) and a height gradient per `cloudType` (0 stratus … 1 cumulus,
+  default 0.75), on a planet of Earth's radius so the shells curve to the horizon (marched to 50 km, fading over the
+  second half);
+- lit by the sun (the moon at night) with Beer–Powder extinction, a dual-lobe Henyey–Greenstein phase and a short light
+  march (6 steps), plus the sky's ambient, with Hillaire's energy-conserving integration step;
+- marched at a quarter of the view's pixels (half each way) with interleaved-gradient-noise offsets moved each frame by
+  the golden ratio (a blue-noise-like pattern without a texture), resolved temporally (its own history, reprojected
+  by the camera's turn, the clouds treated as at infinity, clamped to the new march's neighbourhood, reset on a cut),
+  then sampled bilinearly by direction in the sky shader; `steps` by tier. The march is drawn for the main view's
+  camera; other views (the camera preview, probe captures, other cameras) use it where it covers their directions and
+  draw volumetric layers flat elsewhere;
+- clouds composite over the sky box only, which draws only where no geometry did, so geometry is always in front of
+  them and the scene depth (ADR 0109) isn't read; geometry inside the shell, and a camera inside or above the shells,
+  are out of scope (the march handles the geometry of both, but two layers are composited as seen from below);
+- flat layers draw under volumetric ones;
+- the sun's light on the ground is dimmed by a cloud shadow map (a 2D top-down density projection, 512², 16 km a side
+  round the camera, redrawn every 8 frames) whose centre texels are read back asynchronously and eased: the sky
+  multiplies the result into the sun it contributes to the lighting rig (ADR 0252; `skyLight`'s `volumetricShadow`,
+  which replaces the coverage dimming for volumetric layers), so the rig itself is unchanged. Per-pixel sampling of the
+  map in the PBR shader (`pbrInjection.ts`, a `sunShadow` point) is not built yet;
+- the sky bake (environment cubemap, ADR 0112) marches the clouds inline at reduced steps (24 view, 3 light) behind a
+  `MYCO_CLOUD_BAKE` define, so reflections and image-based lighting include them; the bake still follows the sky's
+  rebake schedule, not the wind.
 The tier gains `volumetricClouds: "off" | "low" | "medium" | "high"` (off draws volumetric layers as flat: Low; low 48
 steps; medium 64; high 96).
 

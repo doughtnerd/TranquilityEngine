@@ -177,13 +177,18 @@ export const sunTint = (sky: SkySettings, elevation: number): Vec3 => sunThrough
  * The light the sky casts on the scene: the sun through the atmosphere, dimmed by cloud cover and
  * fading out at the horizon; the moon when it's brighter (at night). Gradient skies take the sun disc's
  * colour with a warm tint near the horizon.
+ *
+ * `volumetricShadow` (ADR 0689): when volumetric clouds are ray-marched, the sunlight their shadow map lets through
+ * at the camera, 0–1. Volumetric layers then dim the light by it instead of by their coverage (flat layers still
+ * dim by theirs). Left out, every layer dims by its coverage.
  */
-export function skyLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay): SkyLight {
+export function skyLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay, volumetricShadow?: number): SkyLight {
   const { sun, moon } = bodyDirections(sky, timeOfDay);
   const sunEl = sunElevation(sun);
   const moonEl = sunElevation(moon);
-  const cover = sky.clouds.reduce((m, c) => (c.enabled ? Math.max(m, c.coverage * (0.4 + 0.6 * c.density)) : m), 0);
-  const cloudDim = 1 - 0.75 * cover;
+  const marched = volumetricShadow !== undefined;
+  const cover = sky.clouds.reduce((m, c) => (c.enabled && !(marched && c.type === "volumetric") ? Math.max(m, c.coverage * (0.4 + 0.6 * c.density)) : m), 0);
+  const cloudDim = (1 - 0.75 * cover) * (marched ? Math.min(1, Math.max(0, volumetricShadow)) : 1);
   const disc = hexToLinear(sky.sunDisc.color);
   const through = sunThrough(sky, sunEl);
   let sunColor = through.tint;
@@ -201,6 +206,23 @@ export function skyLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay): SkyLi
     return { direction: moon, color: [mc[0] / mm, mc[1] / mm, mc[2] / mm], intensity: moonIntensity, body: "moon" };
   }
   return { direction: sun, color: sunColor, intensity: sunIntensity, body: "sun" };
+}
+
+/**
+ * The light on clouds (flat and volumetric, ADR 0112, 0689): `lit`, the direct light, follows the sky's light (the
+ * sun's colour and strength by day, a faint moonlight at night); `ambient`, the sky's light from all around, a blue
+ * that fades towards night. Linear RGB, about 0–1.
+ */
+export function cloudLight(sky: SkySettings, timeOfDay = sky.sun.timeOfDay): { lit: Vec3; ambient: Vec3 } {
+  const { sun } = bodyDirections(sky, timeOfDay);
+  const day = smoothstep(-6, 10, sunElevation(sun));
+  const light = skyLight(sky, timeOfDay);
+  const sunScale = sky.lighting.sunIntensity > 0 ? light.intensity / sky.lighting.sunIntensity : day;
+  const k = light.body === "sun" ? 0.9 * Math.min(1.5, sunScale) : 0.05;
+  return {
+    lit: [light.color[0]! * k, light.color[1]! * k, light.color[2]! * k],
+    ambient: [0.02 + 0.33 * day, 0.025 + 0.39 * day, 0.035 + 0.47 * day],
+  };
 }
 
 /**
