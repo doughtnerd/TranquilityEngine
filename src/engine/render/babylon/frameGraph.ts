@@ -89,6 +89,8 @@ import type { ScreenLayersHook } from "./screenLayers";
 import { addLowResTasks, keepHalfResOut, wantsLowResPass, type LowResTasks } from "./lowResTransparency";
 import type { BaseTexture } from "@babylonjs/core/Materials/Textures/baseTexture.js";
 import { BabylonVolumetricView, volumetricLayout, type VolumetricSun } from "./volumetricFog";
+import { addContactShadowPass, type ContactShadowPass } from "./contactShadowPass";
+import type { ContactShadowLights } from "../lights/contactShadowMarch";
 import { SSR_SETTINGS, ssrStepPixels } from "../ssr";
 import { FrameGraphSSGITask } from "./ssgiPasses";
 
@@ -453,6 +455,16 @@ interface ViewTasks {
   lowres: LowResTasks | null;
   /** The camera's volumetric fog (ADR 0675), or null without the pass. */
   volumetric: BabylonVolumetricView | null;
+  /** ADR 0688: the camera's contact-shadow pass and its mask once wrapped, or null without the pass. */
+  contact: { pass: ContactShadowPass; mask: SceneMask | null } | null;
+}
+
+/** @internal ADR 0688: a camera's contact-shadow mask this frame (RGBA8, the camera's drawing size; 1 lit … 0 shadowed per channel). */
+export interface SceneMask {
+  /** For `Effect.setTexture`. */
+  texture: ThinTexture;
+  width: number;
+  height: number;
 }
 
 /** A camera's clear task, and the geometry pass's depth buffer (cleared) when it has one. */
@@ -559,6 +571,14 @@ export function lowResDepth(scene: Scene, camera: TargetCamera): BaseTexture | n
   return frames.get(scene)?.lowResDepth(camera) ?? null;
 }
 
+/**
+ * @internal ADR 0688: `camera`'s contact-shadow mask this frame, or null when it has no contact-shadow pass (or the
+ * graph is rebuilding). Fetch it at each draw, as `sceneDepth`; don't keep it across frames.
+ */
+export function contactShadowMask(scene: Scene, camera: TargetCamera): SceneMask | null {
+  return frames.get(scene)?.contactShadowMask(camera) ?? null;
+}
+
 /** @internal Whether `scene` is drawn by a frame graph (a World's renderer), so `sceneDepth` can serve it; previews and tools draw their own scenes. */
 export function hasSceneFrame(scene: Scene): boolean {
   return frames.has(scene);
@@ -650,6 +670,11 @@ export class BabylonFrame {
    * colour, and Babylon light (whose shadow task the froxel grid reads). Null: the fog has no sun.
    */
   volumetricSun: VolumetricSun | null = null;
+  /**
+   * ADR 0688: the lighting rig's contact-shadow lights, set by the renderer each frame before `render` (null: none). Their
+   * count is in each camera's pass plan; the lights themselves are read when the pass runs.
+   */
+  contactShadows: ContactShadowLights | null = null;
   /** The shadow requests of the graph being built (the volumetric passes find the sun's task among them). */
   private buildShadows: ShadowRequest[] = [];
 
@@ -707,6 +732,22 @@ export class BabylonFrame {
     return t.depthBehind;
   }
 
+  /** @internal ADR 0688: a camera's contact-shadow mask this frame (see `contactShadowMask`), or null. */
+  contactShadowMask(camera: TargetCamera): SceneMask | null {
+    if (!this.graph || this.building) return null;
+    const views = this.views;
+    let t: ViewTasks | undefined;
+    for (let k = 0; k < views.length; k++) if (views[k].render.camera === camera) t = views[k];
+    const c = t?.contact;
+    if (!c) return null;
+    if (!c.mask) {
+      const internal = this.graph.textureManager.getTextureFromHandle(c.pass.mask);
+      if (!internal) return null;
+      c.mask = { texture: new ThinTexture(internal), width: internal.width, height: internal.height };
+    }
+    return c.mask;
+  }
+
   /** @internal ADR 0673: a camera's half-size scene depth this frame (see `lowResDepth`), or null. */
   lowResDepth(camera: TargetCamera): BaseTexture | null {
     if (!this.graph || this.building) return null;
@@ -753,7 +794,7 @@ export class BabylonFrame {
     const lowRes = wantsLowResPass(this.scene); // ADR 0673
     const volumetric = volumetricLayout(this.scene, shadows, this.volumetricSun);
     // The overdraw view (ADR 0674) shows layer counts: fogging them would tint the count, so it draws without the grid.
-    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric));
+    const plans = views.map((v) => planCameraPasses(v.effects, depth, layout, lowRes, v.overdraw ? null : volumetric, this.contactShadows?.count ?? 0));
     // ADR 0663: meshes are written back into a camera's scene depth while one is drawn and something besides them reads it.
     let others = false;
     for (const behindOnly of this.depthConsumers.values()) if (!behindOnly) others = true;
@@ -1021,6 +1062,14 @@ export class BabylonFrame {
       graph.addTask(new FrameGraphLights2DTask(`lights2d${i}`, graph, this.lights2D, v.camera, lights2D, lightSize));
     }
 
+    // ADR 0688: the contact-shadow mask, marched through the finished scene depth (after any write-back) before the render
+    // pass, whose lit materials read it behind the graph's back (so the render pass names it as a read).
+    let contact: ViewTasks["contact"] = null;
+    if (plan.contactShadows > 0 && geometry) {
+      const pass = addContactShadowPass(graph, this.scene, { index: i, camera: v.camera, size, depth: geometry.geometryViewDepthTexture, lights: () => this.contactShadows });
+      contact = { pass, mask: null };
+    }
+
     // Volumetric fog (ADR 0675): the froxel grid lit and integrated before the render pass, whose transparent materials
     // read it (behind the graph's back, so the render pass names it as a read).
     let volumetric: BabylonVolumetricView | null = null;
@@ -1040,6 +1089,7 @@ export class BabylonFrame {
     if (geometry) render.reads.push(geometry.geometryViewDepthTexture);
     if (behind) render.reads.push(behind.outputTexture);
     if (volumetric) render.reads.push(volumetric.integrated);
+    if (contact) render.reads.push(contact.pass.mask);
     render.objectRenderer.onInitRenderingObservable.add(() => reclusterForNextCamera(this.scene), undefined, true);
     render.objectRenderer.onBeforeRenderObservable.add(() => {
       this.beforeView?.(v.camera, this.current[i]);
@@ -1232,7 +1282,7 @@ export class BabylonFrame {
       if (!v.target) finish.viewport = viewport;
       graph.addTask(finish);
     }
-    return { render, objects, lights2D, geometry, behind, ssgi, ssr, taa, cut: new CameraCutDetector(), ao, dof, motionBlur, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric };
+    return { render, objects, lights2D, geometry, behind, ssgi, ssr, taa, cut: new CameraCutDetector(), ao, dof, motionBlur, bloom, ca, finish, fxaa, clear, finishValues, depth: null, depthBehind: null, lutPath: null, lowres, volumetric, contact };
   }
 
   /** Values that change without changing the graph's layout. */

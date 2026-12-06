@@ -545,6 +545,28 @@ describe("lights on the Babylon backend (ADR 0075 stage 2)", () => {
       expect(shadows[0].lightSizeUV).toBe(0);
     });
 
+    it("gives contact-shadow channels to the sun and then the nearest local lights with them on, none on a tier without them", () => {
+      Graphics.quality = "High"; // contactShadows
+      light({ type: "directional", contactShadows: true, contactShadowLength: 0.5 }, [0, 10, 0], [90, 0, 0]);
+      for (let i = 0; i < 5; i++) light({ type: "point", contactShadows: true }, [i * 10, 0, 0]);
+      light({ type: "point" }, [1, 0, 0]); // contact shadows off
+      const camera = new TargetCamera("view", new Vector3(45, 0, 0), scene);
+      camera.computeWorldMatrix();
+      engine.step(1 / 60);
+      lighting.sync(World.require(), camera, 1000);
+      const c = lighting.contactShadows;
+      expect(c.count).toBe(4);
+      const channel = (i: number) => Array.from(c.data.subarray(i * 5, i * 5 + 5)).map((v) => Math.round(v * 1000) / 1000 + 0);
+      expect(channel(0)).toEqual([1, 0, 1, 0, 0.5]); // toward the sun (it shines down), its length
+      expect([1, 2, 3].map((i) => channel(i)[1]).sort((a, b) => a - b)).toEqual([20, 30, 40]); // the three nearest x = 45
+      expect(channel(1)[0]).toBe(2);
+      expect(channel(1)[4]).toBe(0.3); // the default length
+      Graphics.quality = "Low"; // no contact shadows
+      engine.step(1 / 60);
+      lighting.sync(World.require(), camera, 1000);
+      expect(lighting.contactShadows.count).toBe(0);
+    });
+
     it("shapes a spot light by its IES profile once the profile loads, as a light of the scene's own", async () => {
       const ies = readFileSync(new URL("../render/lights/fixtures/downlight.ies", import.meta.url));
       Assets.addSource(Assets.fromObject({ "lamps/down.ies": `data:text/plain;base64,${ies.toString("base64")}` }));
@@ -657,6 +679,18 @@ describe("clustered point and spot lights (ADR 0079)", () => {
     sync();
     expect(ownLights().map((l) => l.name)).toContain("light:torch");
     expect(container()?.lights.some((l) => l.name === "light:torch") ?? false).toBe(false);
+  });
+
+  it("keeps a point light with contact shadows a light of the scene's own where the tier has them (ADR 0688)", () => {
+    Graphics.quality = "High";
+    light({ type: "point", contactShadows: true }, "candle");
+    light({ type: "point" }, "lantern");
+    sync();
+    expect(ownLights().map((l) => l.name)).toContain("light:candle");
+    expect(container()!.lights.map((l) => l.name)).toEqual(["light:lantern"]);
+    Graphics.quality = "Low"; // no contact shadows: it clusters
+    sync();
+    expect(container()!.lights.map((l) => l.name)).toContain("light:candle");
   });
 
   it("clusters again for each camera in a frame (Babylon caches the first camera's)", () => {

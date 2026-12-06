@@ -221,3 +221,19 @@ describe("screen-space reflections and GI (ADR 0687)", () => {
     expect(key(effects({ ssgi: { intensity: 2, radius: 1, quality: "low" } }))).toBe(key(effects({ ssgi: ssgi() })));
   });
 });
+
+describe("contact shadows (ADR 0688)", () => {
+  it("run after the geometry pass, whose depth they march, and before the render pass", () => {
+    expect(planCameraPasses(null, false, null, false, null, 2).passes).toEqual(["clear", "geometry", "contactShadows", "render", "finish"]);
+    expect(planCameraPasses(null, false, null, false, null, 2).geometry).toMatchObject({ normals: false, velocity: false, blurVelocity: false });
+    expect(planCameraPasses(null, false, null, false, null, 0).passes).toEqual(["clear", "render", "finish"]);
+    expect(planCameraPasses(null, false, null, false, null, 1).contactShadows).toBe(1);
+  });
+
+  it("key on the channel count, not on which lights hold them", () => {
+    const k = (n: number) => planCameraPasses(null, true, null, false, null, n).key;
+    expect(k(1)).not.toBe(k(2));
+    expect(k(0)).toBe(planCameraPasses(null, true).key);
+    expect(k(4)).toContain("contactShadows(4)");
+  });
+});

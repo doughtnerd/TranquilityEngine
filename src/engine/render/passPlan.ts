@@ -12,7 +12,7 @@ import { SSR_SETTINGS } from "./ssr";
 import type { FroxelGrid } from "./volumetricGrid";
 
 /** One kind of pass in a camera's part of the frame. */
-export type PassKind = "clear" | "geometry" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
+export type PassKind = "clear" | "geometry" | "contactShadows" | "lights2d" | "volumetric" | "render" | "volumetricApply" | "lowres" | "ssgi" | "ssr" | "taa" | "ao" | "dof" | "motionBlur" | "bloom" | "ca" | "finish" | "fxaa";
 
 export interface CameraPassPlan {
   /**
@@ -50,6 +50,12 @@ export interface CameraPassPlan {
    * and its apply-to-opaque pass after it (`volumetricApply`), reading the geometry pass's depth.
    */
   readonly volumetric: VolumetricLayout | null;
+  /**
+   * ADR 0688: how many contact-shadow channels the camera's mask has (0: no `contactShadows` pass). The pass runs after
+   * the geometry pass, whose depth it marches, and before the render pass, whose lit materials read the mask. Which
+   * lights hold the channels is per-frame data, so only the count is in the key.
+   */
+  readonly contactShadows: number;
   /** Equal keys mean the frame graph built for one plan serves the other; built from the members above only. */
   readonly key: string;
 }
@@ -115,17 +121,19 @@ export interface VolumetricLayout {
  * which resolves their noise; so reflections show the bounced light. Both read the geometry pass's normals, SSR its
  * reflectivity and SSGI its albedo and motion vectors.
  */
-export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null): CameraPassPlan {
+export function planCameraPasses(effects: PostEffects | null, depth = false, lights2D: Light2DLayout | null = null, lowRes = false, volumetric: VolumetricLayout | null = null, contactShadows = 0): CameraPassPlan {
   const ao = effects?.ambientOcclusion ?? null;
   const taa = effects?.antialias === "taa";
   const velocity = needsVelocity(effects);
   const motionBlur = !!effects?.motionBlur;
+  const contact = Math.max(0, Math.floor(contactShadows));
   const ssr = effects?.ssr ?? null;
   const ssgi = effects?.ssgi ?? null;
-  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi;
+  const geometry = depth || !!ao || !!effects?.depthOfField || lowRes || !!volumetric || velocity || motionBlur || !!ssr || !!ssgi || contact > 0;
   const fxaa = effects?.antialias === "fxaa" || effects?.antialias === "smaa";
   const passes: PassKind[] = ["clear"];
   if (geometry) passes.push("geometry");
+  if (contact > 0) passes.push("contactShadows");
   const lit = lights2D && lights2D.batches.length > 0 ? lights2D : null;
   if (lit) passes.push("lights2d");
   if (volumetric) passes.push("volumetric");
@@ -152,6 +160,7 @@ export function planCameraPasses(effects: PostEffects | null, depth = false, lig
     finishToLdr: fxaa,
     lights2D: lit,
     volumetric,
+    contactShadows: contact,
   };
   return { ...plan, key: layoutKey(plan) };
 }
@@ -177,6 +186,8 @@ function layoutKey(p: Omit<CameraPassPlan, "key">): string {
           return `lights2d(${p.lights2D!.batches.map((b) => `${b.styles}${b.directional ? "d" : ""}`).join(",")}@${p.lights2D!.scale}${p.lights2D!.lowPrecision ? "/8" : ""}+${p.lights2D!.shadowTextures}s)`;
         case "volumetric":
           return `volumetric(${p.volumetric!.grid.join("x")},${p.volumetric!.temporal ? "t" : "-"},${p.volumetric!.shadow},${p.volumetric!.media})`;
+        case "contactShadows":
+          return `contactShadows(${p.contactShadows})`;
         case "finish":
           return p.finishToLdr ? "finish>ldr" : "finish";
         default:

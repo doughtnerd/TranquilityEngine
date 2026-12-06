@@ -36,7 +36,9 @@ import { addDefaultLights, DEFAULT_RIG, DEFAULT_SUN, DEFAULT_SUN_TOWARD } from "
 import { BabylonEnvironment } from "./environmentRig";
 import { provideAreaLightTables } from "./areaLightTables";
 import { BabylonIesProfiles } from "./iesTextures";
-import { pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "../lights/lightRules";
+import { contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "../lights/lightRules";
+import { CONTACT_LIGHT_FLOATS, contactShadowLights, type ContactShadowLights } from "../lights/contactShadowMarch";
+import { setContactShadowLights } from "./contactShadowMaterial";
 
 import { onceWarner } from "../../core/onceWarnings";
 
@@ -205,6 +207,18 @@ export class BabylonLighting implements LightingContributions {
   private readonly areaDistances: number[] = [];
   private readonly areaChosen: number[] = [];
   private readonly areaLit = new Set<Light>();
+  /**
+   * ADR 0688: this frame's contact-shadow lights, channel by channel (world space; the frame graph's pass reads them),
+   * updated in place by `sync`.
+   */
+  readonly contactShadows: ContactShadowLights = contactShadowLights();
+  /** ADR 0688: scratch for choosing them (reused), and each channel's Babylon light (the materials map it to an index). */
+  private readonly contactCandidates: Light[] = [];
+  private readonly contactTypes: string[] = [];
+  private readonly contactDistances: number[] = [];
+  private readonly contactChosen: number[] = [];
+  private readonly contactScratch = { index: [] as number[], distance: [] as number[], chosen: [] as number[] };
+  private readonly contactLights: BabylonLight[] = [];
 
   constructor(
     private readonly scene: Scene,
@@ -304,6 +318,7 @@ export class BabylonLighting implements LightingContributions {
         lightSizeUV: filter === "pcss" ? pcssLightSizeUV(l) : 0,
       });
     }
+    this.selectContactShadows(world, camera, sun, tier.contactShadows);
     this.reservePointLights();
     // A World with no Light of its own gets the default ones, so meshes never draw black.
     for (const d of this.defaults) {
@@ -332,6 +347,53 @@ export class BabylonLighting implements LightingContributions {
     }
     selectNearest(distances, candidates.length, max, chosen);
     for (const i of chosen) lit.add(candidates[i]);
+  }
+
+  /**
+   * ADR 0688: the lit Lights with `contactShadows` on that get a mask channel this frame (`contactShadowChannels`: the
+   * sun first, then the nearest point, spot and area lights, 4 in all), into `contactShadows` and the materials' table.
+   */
+  private selectContactShadows(world: World, camera: BabylonCamera | null, sun: Light | null, enabled: boolean): void {
+    const { contactCandidates: candidates, contactTypes: types, contactDistances: distances, contactChosen: chosen, contactLights: lights } = this;
+    candidates.length = types.length = 0;
+    let sunIndex = -1;
+    const eye = camera?.globalPosition;
+    if (enabled) {
+      for (const l of world._componentsOfType(Light)) {
+        if (!l.contactShadows || !l.isActiveAndEnabled || l.type === "ambient" || !this.lights.has(l)) continue;
+        if (l.type === "area" && !this.areaLit.has(l)) continue;
+        const m = world.worldMatrix(l.node.entity), o = l.node.entity * 16;
+        if (l === sun) sunIndex = candidates.length;
+        distances[candidates.length] = eye ? (m[o + 12] - eye.x) ** 2 + (m[o + 13] - eye.y) ** 2 + (m[o + 14] - eye.z) ** 2 : 0;
+        types.push(l.type);
+        candidates.push(l);
+      }
+    }
+    const count = contactShadowChannels(types, distances, candidates.length, sunIndex, enabled, chosen, this.contactScratch);
+    const data = this.contactShadows.data;
+    lights.length = 0;
+    for (let c = 0; c < count; c++) {
+      const l = candidates[chosen[c]];
+      const light = this.lights.get(l)!.light;
+      const d = c * CONTACT_LIGHT_FLOATS;
+      if (light instanceof DirectionalLight) {
+        const v = light.direction, len = Math.hypot(v.x, v.y, v.z) || 1;
+        data[d] = 1;
+        data[d + 1] = -v.x / len;
+        data[d + 2] = -v.y / len;
+        data[d + 3] = -v.z / len;
+      } else {
+        const p = (light as BabylonLight & { position: Vector3 }).position;
+        data[d] = 2;
+        data[d + 1] = p.x;
+        data[d + 2] = p.y;
+        data[d + 3] = p.z;
+      }
+      data[d + 4] = Math.max(0, l.contactShadowLength);
+      lights.push(light);
+    }
+    this.contactShadows.count = count;
+    setContactShadowLights(this.scene, lights, count);
   }
 
   /**
@@ -458,6 +520,8 @@ export class BabylonLighting implements LightingContributions {
     if (l.type !== "point" && l.type !== "spot") return false;
     if (l.castShadows && SHADOW_MAP_SIZE[Graphics.tier.shadows]) return false;
     if (l.type === "spot" && l.iesProfile) return false; // the container's shader has no IES profiles (ADR 0688)
+    // ADR 0688: contact shadows multiply a light's own shadow by its index in the material; the container's lights have none.
+    if (l.contactShadows && Graphics.tier.contactShadows) return false;
     return this.clusterContainer() !== null;
   }
 

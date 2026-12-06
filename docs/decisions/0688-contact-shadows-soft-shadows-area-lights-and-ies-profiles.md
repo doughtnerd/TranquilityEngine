@@ -59,7 +59,19 @@ the PBR shader multiplies the light's shadow by its channel (`pbrInjection.ts`, 
   is the old medium) and scales PCSS's light size (0.3 = the light's physical size). `lightSize` defaults to 0.53°
   and `sourceRadius` to 0.05 m. Filter, kernel, biases and light size reach the shadow task every frame; Babylon's
   task forwards each change to its generator, so changing them recompiles lit materials but never rebuilds the graph.
-- Contact-shadow fields are saved and shown; the pass is a later wave.
+- **Contact shadows:** four channels in all, the sun included (the sun first, then the nearest point, spot and area
+  lights), as RGBA8 holds four, not the sun and four others. The mask is full resolution (one RGBA8 texture per camera), not half: a half-res mask read at
+  full res would blur or block across depth edges. The pass marches the geometry pass's view depth in the camera's
+  forward view space, 16 steps from a per-pixel offset (interleaved gradient noise), and a hit at a share f of the
+  march leaves f² of the light (the shadow fades toward `contactShadowLength`); the thickness tolerance is
+  `max(0.1, contactShadowLength) + 0.02 × depth` metres. The channel count (not which lights) is in the pass plan's
+  key. The `lightShadow` point multiplies Babylon's per-light `shadow` (1 without a map) just before Babylon adds it
+  to its totals and scales the light's diffuse, specular, clear coat and sheen, in WGSL and GLSL; it is found per light
+  by the `aggShadow` line and the light index of the `SHADOWCSMDEBUG` block after it. A light's index in the shader is
+  its place in the mesh's `lightSources`, so each draw writes the channel → index table (`hardBindForSubMesh`). The
+  clustered container's lights have no index, so a point or spot Light with `contactShadows` on (where the tier has
+  them) is a light of the scene's own, not clustered. Meshes that don't receive shadows don't take contact shadows,
+  and a draw into a target of another size (a probe, a half-res pass) reads no mask.
 
 **Pure rules** (which lights get contact-shadow channels and area-light slots, unit conversion, IES parsing into a
 renderer-neutral profile) live in `render/lights/`, unit-tested.

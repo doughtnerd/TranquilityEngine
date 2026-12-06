@@ -1,6 +1,7 @@
-// ADR 0688: area-light slots per camera (nearest first) and the shadow filter rules (PCSS → PCF fallback).
+// ADR 0688: area-light slots per camera (nearest first), the shadow filter rules (PCSS → PCF fallback) and which lights
+// get contact-shadow channels.
 import { describe, expect, it } from "vitest";
-import { pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "./lightRules";
+import { CONTACT_SHADOW_CHANNELS, contactShadowChannels, pcssLightSizeUV, selectNearest, shadowFilterFor, shadowKernel } from "./lightRules";
 
 describe("selectNearest (area-light slots)", () => {
   it("chooses the nearest `max`, nearest first", () => {
@@ -55,5 +56,32 @@ describe("shadow filters", () => {
     expect(base).toBeCloseTo((0.1 * 8) / (2 * 2 * Math.tan(Math.PI / 6)));
     expect(pcssLightSizeUV({ ...spot, sourceRadius: 0.2 })).toBeCloseTo(2 * base);
     expect(pcssLightSizeUV({ ...spot, spotAngle: 30 })).toBeGreaterThan(base);
+  });
+});
+
+describe("contactShadowChannels", () => {
+  const scratch = () => ({ index: [] as number[], distance: [] as number[], chosen: [] as number[] });
+
+  it("gives the sun channel 0, then the nearest point, spot and area lights, four in all", () => {
+    const out: number[] = [];
+    const types = ["point", "directional", "spot", "area", "point", "point"];
+    const distances = [25, 0, 4, 9, 1, 16];
+    expect(contactShadowChannels(types, distances, 6, 1, true, out, scratch())).toBe(CONTACT_SHADOW_CHANNELS);
+    expect(out).toEqual([1, 4, 2, 3]);
+  });
+
+  it("gives other directional lights none, and the local lights all four without a sun", () => {
+    const out: number[] = [];
+    contactShadowChannels(["directional", "point", "spot", "point", "area", "point"], [0, 5, 4, 3, 2, 1], 6, -1, true, out, scratch());
+    expect(out).toEqual([5, 4, 3, 2]);
+    expect(contactShadowChannels(["directional", "directional"], [0, 0], 2, -1, true, out, scratch())).toBe(0);
+  });
+
+  it("chooses none with the tier's contact shadows off, and reads only the first `count` candidates", () => {
+    const out: number[] = [1, 2];
+    expect(contactShadowChannels(["directional", "point"], [0, 1], 2, 0, false, out, scratch())).toBe(0);
+    expect(out).toEqual([]);
+    contactShadowChannels(["point", "point", "point"], [3, 2, 1], 2, -1, true, out, scratch());
+    expect(out).toEqual([1, 0]);
   });
 });

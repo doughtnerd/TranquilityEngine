@@ -25,6 +25,7 @@ async function expanded(language: PbrLanguage): Promise<ShaderText> {
 
 const noSpace = (s: string): string => s.replace(/\s+/g, "");
 const points = Object.keys(PBR_POINTS) as PbrPoint[];
+const PER_LIGHT: PbrPoint[] = ["lightShadow"];
 const READS: PbrPoint[] = ["clearcoatParams", "sheenColor", "sheenRoughness", "subSurfaceIntensity", "thicknessParam", "refractionInfos", "iridescenceParams", "anisotropy"];
 
 /** The one entry a point makes, as Babylon takes it: a regular expression key and its replacement. */
@@ -45,6 +46,21 @@ describe("PBR injection points match Babylon's shipped shaders (ADR 0222)", () =
       });
 
       for (const point of points) {
+        if (PER_LIGHT.includes(point)) {
+          it(`${point} matches once per light of the unrolled loop, capturing that light's index, and re-declares what it replaced`, () => {
+            const [regex, replacement] = entry(language, point, "CODE({X})");
+            const matches = [...source.fragment.matchAll(regex)];
+            const lights = [...source.fragment.matchAll(/aggShadow\s*\+=\s*shadow\s*;/g)].length;
+            expect(lights).toBeGreaterThan(1);
+            expect(matches).toHaveLength(lights);
+            expect(matches.map((m) => m[2])).toEqual(matches.map((_, i) => String(i)));
+            expect(replacement.startsWith("CODE($2)\n")).toBe(true);
+            // What Babylon writes back for a match: the code with the light's index, then the matched text unchanged.
+            const back = replacement.replace(/\$(\d+)/g, (_m, n: string) => matches[1][Number(n)]);
+            expect(back).toBe(`CODE(1)\n${matches[1][0].replace(/^aggShadow\s*\+=\s*shadow\s*;/, "aggShadow+=shadow;")}`);
+          });
+          continue;
+        }
         if (language === "glsl" && READS.includes(point)) {
           it(`${point} has no GLSL spelling and says so`, () => {
             expect(() => pbrInjections("glsl", PBR_POINTS[point], { [point]: "x" })).toThrow(/no GLSL spelling/);

@@ -1,7 +1,7 @@
 /**
- * The renderer-neutral rules of ADR 0688's lights: which area lights get a slot per camera, and how a Light's shadow
- * settings become a shadow map's filter (PCSS where the tier allows soft shadows, PCF otherwise), kernel and
- * PCSS light size. The Babylon backend (`babylon/lighting.ts`, `babylon/frameGraph.ts`) applies them.
+ * The renderer-neutral rules of ADR 0688's lights: which area lights get a slot per camera, which lights get a
+ * contact-shadow channel, and how a Light's shadow settings become a shadow map's filter (PCSS where the tier allows
+ * soft shadows, PCF otherwise), kernel and PCSS light size. The Babylon backend (`babylon/lighting.ts`, `babylon/frameGraph.ts`) applies them.
  */
 
 /**
@@ -84,4 +84,39 @@ export function pcssLightSizeUV(l: PcssLight): number {
   const reference = Math.max(1, range / 4);
   const half = (Math.min(Math.max(l.spotAngle, 1), 179) * Math.PI) / 360;
   return ((Math.max(0, l.sourceRadius) * range) / (reference * reference * Math.tan(half))) * scale;
+}
+
+/** Most lights with contact shadows per camera (ADR 0688): one channel each of the RGBA8 mask. */
+export const CONTACT_SHADOW_CHANNELS = 4;
+
+/** Work arrays for `contactShadowChannels`, reused across frames. */
+export interface ContactShadowScratch {
+  readonly index: number[];
+  readonly distance: number[];
+  readonly chosen: number[];
+}
+
+/**
+ * ADR 0688: which lights get a contact-shadow channel this frame. The candidates are the lit lights with
+ * `contactShadows` on: `types[i]` and `distanceSq[i]` (to the camera) for the first `count`. `sun` is the index of the
+ * World's sun among them (-1: it isn't one): it takes channel 0. The nearest point, spot and area lights take the rest,
+ * up to `CONTACT_SHADOW_CHANNELS` in all, nearest first; other directional lights get none. With the tier's
+ * `contactShadows` off (`enabled` false) no light gets one. Writes channel → candidate index into `out` (its length set
+ * to the number of channels used, which it returns). Allocates nothing once the arrays have grown.
+ */
+export function contactShadowChannels(types: ArrayLike<string>, distanceSq: ArrayLike<number>, count: number, sun: number, enabled: boolean, out: number[], scratch: ContactShadowScratch): number {
+  out.length = 0;
+  if (!enabled) return 0;
+  if (sun >= 0 && sun < count && types[sun] === "directional") out.push(sun);
+  const { index, distance, chosen } = scratch;
+  index.length = distance.length = 0;
+  for (let i = 0; i < count; i++) {
+    const t = types[i];
+    if (t !== "point" && t !== "spot" && t !== "area") continue;
+    index.push(i);
+    distance.push(distanceSq[i]);
+  }
+  selectNearest(distance, index.length, CONTACT_SHADOW_CHANNELS - out.length, chosen);
+  for (const c of chosen) out.push(index[c]);
+  return out.length;
 }
