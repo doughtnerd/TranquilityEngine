@@ -1,0 +1,86 @@
+# 0689. Skies get ray-marched volumetric clouds, and a terrain plugin draws heightmap terrain with splat layers
+
+- **Status:** Accepted
+- **Date:** 2026-12-06
+- **Deciders:** Chris Carlson
+- **Supersedes:** —
+- **Related:** 0112, 0114, 0133, 0137, 0140, 0542, 0675
+
+## Context
+
+The sky asset (ADR 0112) draws up to two flat cloud layers in the sky shader: noise on a dome, no thickness, no
+self-shadowing, no lighting from below at sunset, and nothing in front of distant geometry. Unreal and HDRP have
+volumetric clouds. There is no 3D terrain either: the only "terrain" is tile painting in the tilemaps plugin, so outdoor
+3D scenes are built from imported meshes, with no sculpting, layer painting or heightfield collider.
+
+## Decision
+
+**1. Volumetric clouds.** A sky cloud layer gains `type: "flat" | "volumetric"` (default `flat`, today's). A volumetric
+layer is a shell between `bottom` and `top` (metres above the ground: 1,500 and 4,000) ray-marched in the sky pass:
+- density from a tiling 3D noise (Perlin-Worley base 128³, Worley detail 32³; generated once on the GPU at load, not
+  shipped), shaped by `coverage`, `density`, `scale`, wind `speed` and direction (the layer's existing fields) and a
+  height gradient per `cloudType` (stratus 0 … cumulus 1);
+- lit by the sun with Beer–Powder extinction, a dual-lobe Henyey–Greenstein phase and a short light march (6 steps),
+  plus the sky's ambient from the atmosphere;
+- marched at quarter resolution with blue-noise offsets and resolved temporally (its own history, reprojected by the
+  camera's motion), then upsampled into the sky; `steps` by tier;
+- distant geometry is drawn in front of or behind clouds by the scene depth (ADR 0109): clouds composite over the
+  render pass's sky pixels only, so terrain never pierces them wrongly; geometry inside the shell is out of scope;
+- the sun's light on the ground is dimmed by a cloud shadow map (a 2D top-down density projection, 512²) that the
+  lighting rig multiplies into the sun's intensity at the camera and that the PBR shader samples per pixel
+  (`pbrInjection.ts`, a `sunShadow` point).
+The tier gains `volumetricClouds: "off" | "low" | "medium" | "high"` (off draws volumetric layers as flat: Low; low 48
+steps; medium 64; high 96).
+
+**2. Terrain plugin** (`src/plugins/terrain/`, first-party, off by default like the others; ADR 0133, 0140).
+- *Asset.* `*.terrain.json` (`myco.terrain@1`, `formatJson`): world `size` (metres, 512 × 512), `height` (metres,
+  200), a 16-bit heightmap (`heightmap`: a `.png` 16-bit greyscale, resolution 2ⁿ+1, 513–4097), up to 8 `layers` (each a
+  material's albedo, normal and mask maps, a tiling size) and splat maps (`splat`: RGBA8 `.png`s, 4 layers each).
+- *Component.* `Terrain` (asset ref, `castShadows`, `lodBias`) draws the terrain as a quadtree of 33×33-vertex patches
+  with distance-based LOD (screen-space error, 2:1 neighbour stitching by index buffers, skirts against cracks); patches
+  are culled per view through ADR 0542/0553's visibility stage. Heights are sampled from the heightmap texture in the
+  vertex shader, so sculpting updates the GPU texture, not meshes.
+- *Material.* A splat material blends up to 8 layers by their weights (height-blended when a layer has a height mask),
+  with triplanar sampling on slopes above `triplanarAngle` (45°), built as a Babylon material plugin on the shared base
+  (ADR 0225), so it takes the scene's lighting, shadows, fog, probes and ADR 0687's GI.
+- *Collider.* With the physics plugin present (optional dependency, ADR 0374), a `TerrainCollider` makes a backend
+  heightfield (Rapier's `heightfield`), updated when the heightmap changes.
+- *Editor.* The Terrain inspector has tools: **Raise/Lower**, **Smooth**, **Flatten**, **Set height**, **Paint layer**,
+  with brush size, strength and falloff; edits go through the editor's undo stack and save the heightmap and splat
+  pngs. **Import heightmap** reads a 16-bit png or `.raw`.
+- *Scripts.* `terrain.heightAt(x, z)` and `terrain.normalAt(x, z)` from the public `myco` API, read from a CPU copy of
+  the heights.
+The tier gains `terrainDetail: "low" | "medium" | "high"` (the screen-space error in pixels: 8, 4, 2).
+
+## Alternatives considered
+
+- **A clouds library** — none maintained for Babylon; the three.js ones can't be used (ADR 0081).
+- **Pre-baked cloud volumes** — large textures to ship; generating noise at load costs ~20 ms on the GPU.
+- **Terrain as meshes from an external tool** — works today but has no sculpting, painting or LOD.
+- **Clipmap terrain (geometry clipmaps)** — fewer draw calls for huge worlds; the quadtree fits the existing visibility
+  stage and is simpler to edit. Revisit with streaming.
+
+## Consequences
+
+**Positive**
+- Lit, moving, self-shadowing clouds that shadow the ground; sculpted, painted terrain with physics.
+
+**Negative / costs**
+- Clouds cost a quarter-res ray march per frame on Medium and up; temporal resolve can smear on fast camera turns.
+- Terrain brings a new asset kind, editor tools and a plugin to maintain; heightmaps of 4097² are 32 MB in memory.
+
+## Deprecates
+
+Nothing. Flat cloud layers remain.
+
+## Open questions
+
+- Flying through clouds (camera inside the shell).
+- Terrain holes, foliage/detail scattering, streaming of large worlds, virtual texturing.
+
+## References
+
+- Schneider, "The Real-Time Volumetric Cloudscapes of Horizon Zero Dawn", SIGGRAPH 2015
+- Hillaire, "Physically Based Sky, Atmosphere and Cloud Rendering in Frostbite", SIGGRAPH 2016
+- Ulrich, "Rendering Massive Terrains using Chunked Level of Detail Control", SIGGRAPH 2002
+- `src/engine/sky/skyFormat.ts`, `src/engine/render/babylon/sky/`, `src/plugins/tilemaps/` (plugin layout)

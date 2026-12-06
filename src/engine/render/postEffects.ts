@@ -13,7 +13,7 @@ export type AOQuality = "low" | "medium" | "high" | "ultra";
 export interface PostEffects {
   toneMapping: ToneMappingName;
   exposure: number;
-  antialias: "off" | "msaa" | "smaa" | "fxaa";
+  antialias: "off" | "msaa" | "smaa" | "fxaa" | "taa";
   bloom: { intensity: number; threshold: number; radius: number } | null;
   ambientOcclusion: { intensity: number; radius: number; quality: AOQuality } | null;
   colorGrading: { brightness: number; contrast: number; saturation: number; hue: number } | null; // hue in degrees

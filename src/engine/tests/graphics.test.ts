@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { defaultGraphics, detectPlatform, PARTICLE_SCALE, parseGraphics, pipelineTierKey, SHADOW_MAP_SIZE, VOLUMETRIC_FOG_GRID, WATER_QUALITY, type QualityTier } from "../core/graphics";
+import { defaultGraphics, defaultTier, detectPlatform, PARTICLE_SCALE, parseGraphics, pipelineTierKey, SHADOW_MAP_SIZE, VOLUMETRIC_FOG_GRID, WATER_QUALITY, type QualityTier } from "../core/graphics";
 import { resolveSettings } from "../core/settings";
 import { Graphics, QUALITY_KEY } from "../render/Graphics";
 import { MemoryStorage, Storage } from "../platform/Storage";
@@ -8,7 +8,7 @@ import { MemoryStorage, Storage } from "../platform/Storage";
 // Graphics class that switches the active tier.
 
 const DEFAULT_NAMES = ["Low", "Medium", "High", "Ultra"];
-const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false };
+const HIGH: Omit<QualityTier, "name"> = { renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high" };
 
 afterEach(() => {
   Graphics._configure(defaultGraphics());
@@ -26,8 +26,8 @@ describe("parseGraphics", () => {
     const raw = {
       defaultTier: "Only",
       tiers: [
-        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true },
-        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false },
+        { name: "Fast", renderScale: 0.5, antialias: "off", shadows: "off", shadowCascades: 1, cascadedLights: 1, shadowDistance: 20, anisotropy: 2, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.5, lodFirstLevel: 2, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 0, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low" },
+        { name: "Only", renderScale: 1.5, antialias: "fxaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 3, shadowDistance: 500, anisotropy: 16, shaderLevel: "medium", postProcessing: true, bloom: false, ambientOcclusion: "ultra", depthOfField: true, reflectionProbes: "high", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "high", lodBias: 2, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 30000, occlusionViews: 2, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high" },
       ],
     };
     const { graphics, problems } = parseGraphics(raw);
@@ -39,7 +39,7 @@ describe("parseGraphics", () => {
   it("reports each bad value and replaces it with the High tier's value", () => {
     const raw = {
       defaultTier: "Bad",
-      tiers: [{ name: "Bad", renderScale: 5, anisotropy: 3.5, shadows: "extreme", antialias: "taa", shaderLevel: "max" }],
+      tiers: [{ name: "Bad", renderScale: 5, anisotropy: 3.5, shadows: "extreme", antialias: "dlss", shaderLevel: "max" }],
     };
     const { graphics, problems } = parseGraphics(raw);
     expect(graphics.tiers).toEqual([{ name: "Bad", ...HIGH }]);
@@ -143,8 +143,8 @@ describe("parseGraphics", () => {
     const [low, medium, high, ultra] = defaultGraphics().tiers;
     expect([low.postProcessing, low.bloom, low.ambientOcclusion, low.depthOfField, low.antialias]).toEqual([false, false, "off", false, "off"]);
     expect([medium.postProcessing, medium.bloom, medium.ambientOcclusion, medium.depthOfField, medium.antialias]).toEqual([true, true, "off", false, "smaa"]);
-    expect([high.ambientOcclusion, high.depthOfField, high.antialias]).toEqual(["medium", true, "msaa"]);
-    expect([ultra.ambientOcclusion, ultra.depthOfField, ultra.antialias]).toEqual(["high", true, "msaa"]);
+    expect([high.ambientOcclusion, high.depthOfField, high.antialias]).toEqual(["medium", true, "taa"]);
+    expect([ultra.ambientOcclusion, ultra.depthOfField, ultra.antialias]).toEqual(["high", true, "taa"]);
   });
 
   it("skips a tier without a name", () => {
@@ -417,5 +417,32 @@ describe("the lights2D tier field (ADR 0399)", () => {
     const { graphics, problems } = parseGraphics({ defaultTier: "A", tiers: [{ name: "A", shaderLevel: "medium" }, { name: "B", shaderLevel: "low", lights2D: "high" }, { name: "C", lights2D: "ultra" }] });
     expect(graphics.tiers.map((t) => t.lights2D)).toEqual(["medium", "high", "high"]);
     expect(problems).toEqual(['graphics.tiers[2] ("C"): lights2D should be "low", "medium", "high"; using "high".']);
+  });
+});
+
+describe("the rendering tier fields (ADRs 0685–0689)", () => {
+  it("default tiers step up from Low to Ultra, and High and Ultra use TAA", () => {
+    const t = defaultGraphics().tiers;
+    expect(t.map((x) => x.antialias)).toEqual(["off", "smaa", "taa", "taa"]);
+    expect(t.map((x) => x.ssr)).toEqual(["off", "low", "medium", "high"]);
+    expect(t.map((x) => x.ssgi)).toEqual(["off", "off", "low", "medium"]);
+    expect(t.map((x) => x.areaLights)).toEqual([0, 4, 8, 16]);
+    expect(t.map((x) => x.volumetricClouds)).toEqual(["off", "low", "medium", "high"]);
+  });
+  it("a tier written before them takes the same-named default's values (High's for others) and keeps its antialias", () => {
+    const { graphics, problems } = parseGraphics({ defaultTier: "Low", tiers: [{ name: "Low", antialias: "msaa" }, { name: "Mine" }] });
+    expect(problems).toEqual([]);
+    expect(graphics.tiers[0]).toMatchObject({ antialias: "msaa", ssr: "off", motionBlur: false, terrainDetail: "low" });
+    expect(graphics.tiers[1]).toMatchObject({ ssr: "medium", ssgi: "low", areaLights: 8 });
+  });
+  it("reports bad values and keeps the default", () => {
+    const { graphics, problems } = parseGraphics({ defaultTier: "High", tiers: [{ name: "High", ssr: "ultra", areaLights: 17, motionBlur: "yes", volumetricClouds: 2, terrainDetail: "max" }] });
+    for (const key of ["ssr", "areaLights", "motionBlur", "volumetricClouds", "terrainDetail"]) expect(problems.some((p) => p.includes(key))).toBe(true);
+    expect(graphics.tiers[0]).toMatchObject({ ssr: "medium", areaLights: 8, motionBlur: true, volumetricClouds: "medium", terrainDetail: "high" });
+  });
+  it("pipeline key takes the pass-changing fields, not area lights, clouds or terrain detail", () => {
+    const high = defaultTier("High");
+    for (const change of [{ motionBlur: false }, { ssr: "off" }, { ssgi: "high" }, { softShadows: false }, { contactShadows: false }] as Partial<QualityTier>[]) expect(pipelineTierKey({ ...high, ...change })).not.toBe(pipelineTierKey(high));
+    for (const change of [{ areaLights: 2 }, { volumetricClouds: "high" }, { terrainDetail: "low" }] as Partial<QualityTier>[]) expect(pipelineTierKey({ ...high, ...change })).toBe(pipelineTierKey(high));
   });
 });

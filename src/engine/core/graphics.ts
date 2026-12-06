@@ -22,9 +22,24 @@ export const SHADOW_QUALITIES: readonly ShadowQuality[] = ["off", "low", "medium
 /** Shadow map size in pixels for each quality (0: no shadows). */
 export const SHADOW_MAP_SIZE: Record<ShadowQuality, number> = { off: 0, low: 512, medium: 1024, high: 2048, ultra: 4096 };
 
-/** Edge smoothing: none, multisampling (MSAA), or a post-process filter (SMAA, FXAA). */
-export type AntialiasMode = "off" | "msaa" | "smaa" | "fxaa";
-export const ANTIALIAS_MODES: readonly AntialiasMode[] = ["off", "msaa", "smaa", "fxaa"];
+/** Edge smoothing: none, multisampling (MSAA), a post-process filter (SMAA, FXAA), or temporal anti-aliasing (TAA, ADR 0685). */
+export type AntialiasMode = "off" | "msaa" | "smaa" | "fxaa" | "taa";
+export const ANTIALIAS_MODES: readonly AntialiasMode[] = ["off", "msaa", "smaa", "fxaa", "taa"];
+
+/** A screen-space effect's quality (ADR 0687: SSR, SSGI): off, or the steps, rays and resolution it runs at. */
+export type ScreenEffectQuality = "off" | "low" | "medium" | "high";
+export const SCREEN_EFFECT_QUALITIES: readonly ScreenEffectQuality[] = ["off", "low", "medium", "high"];
+
+/** Volumetric cloud quality (ADR 0689): off draws volumetric cloud layers flat; low/medium/high march 48/64/96 steps. */
+export type VolumetricCloudQuality = "off" | "low" | "medium" | "high";
+export const VOLUMETRIC_CLOUD_QUALITIES: readonly VolumetricCloudQuality[] = ["off", "low", "medium", "high"];
+/** Ray-march steps per volumetric cloud quality (ADR 0689); 0: drawn flat. */
+export const VOLUMETRIC_CLOUD_STEPS: Record<VolumetricCloudQuality, number> = { off: 0, low: 48, medium: 64, high: 96 };
+
+/** Terrain detail (ADR 0689): the screen-space error, in pixels, a terrain patch may show before it splits. */
+export type TerrainDetail = "low" | "medium" | "high";
+export const TERRAIN_DETAILS: readonly TerrainDetail[] = ["low", "medium", "high"];
+export const TERRAIN_PIXEL_ERROR: Record<TerrainDetail, number> = { low: 8, medium: 4, high: 2 };
 
 /** Ambient occlusion quality: off, or the sample count and resolution it runs at (ADR 0051). */
 export type AOQuality = "off" | "low" | "medium" | "high" | "ultra";
@@ -186,6 +201,22 @@ export interface QualityTier {
    * resolution like the rest.
    */
   halfResParticles: boolean;
+  /** Whether cameras' PostProcessing motion blur may run (ADR 0685; needs `postProcessing`). */
+  motionBlur: boolean;
+  /** Screen-space reflections (ADR 0687; needs `postProcessing`): off, or low (half-res, 32 steps), medium (half-res, 64), high (full-res, 128). */
+  ssr: ScreenEffectQuality;
+  /** Screen-space global illumination (ADR 0687; needs `postProcessing`): off, or low (quarter-res, 1 ray), medium (half-res, 1 ray), high (half-res, 2 rays). */
+  ssgi: ScreenEffectQuality;
+  /** Whether lights with `shadowQuality: "pcss"` get contact-hardening soft shadows (ADR 0688); off, they use PCF. */
+  softShadows: boolean;
+  /** Whether lights with `contactShadows` get screen-space contact shadows (ADR 0688). */
+  contactShadows: boolean;
+  /** The most area lights a camera draws, nearest first (ADR 0688; a whole number, 0–16). */
+  areaLights: number;
+  /** Volumetric clouds (ADR 0689): off draws volumetric cloud layers flat; low/medium/high march 48/64/96 steps. */
+  volumetricClouds: VolumetricCloudQuality;
+  /** Terrain detail (ADR 0689): a terrain patch splits past 8 (low), 4 (medium) or 2 (high) pixels of error. */
+  terrainDetail: TerrainDetail;
 }
 
 /** The occlusion culling depth buffer's size (ADR 0543 §5): off, low (256×128) or high (320×180). */
@@ -232,10 +263,10 @@ export const defaultGraphics = (): GraphicsSettings => ({
   autoDetect: false,
   targetFrameRate: 60,
   tiers: [
-    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true },
-    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "low", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: true },
-    { name: "High", renderScale: 1, antialias: "msaa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false },
-    { name: "Ultra", renderScale: 1.25, antialias: "msaa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 120, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", volumetricFog: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1, halfResParticles: false },
+    { name: "Low", renderScale: 0.75, antialias: "off", shadows: "low", shadowCascades: 1, cascadedLights: 1, shadowDistance: 30, anisotropy: 1, shaderLevel: "low", postProcessing: false, bloom: false, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "off", particles: "low", lights2D: "low", water: "low", volumetricFog: "off", lodBias: 0.6, lodFirstLevel: 1, lodCrossfade: false, occlusionBuffer: "off", occluderBudget: 0, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "off", ssgi: "off", softShadows: false, contactShadows: false, areaLights: 0, volumetricClouds: "off", terrainDetail: "low" },
+    { name: "Medium", renderScale: 1, antialias: "smaa", shadows: "medium", shadowCascades: 2, cascadedLights: 1, shadowDistance: 50, anisotropy: 4, shaderLevel: "medium", postProcessing: true, bloom: true, ambientOcclusion: "off", depthOfField: false, reflectionProbes: "low", particles: "medium", lights2D: "medium", water: "medium", volumetricFog: "low", lodBias: 0.8, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: true, motionBlur: false, ssr: "low", ssgi: "off", softShadows: false, contactShadows: true, areaLights: 4, volumetricClouds: "low", terrainDetail: "medium" },
+    { name: "High", renderScale: 1, antialias: "taa", shadows: "high", shadowCascades: 3, cascadedLights: 2, shadowDistance: 80, anisotropy: 8, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "medium", depthOfField: true, reflectionProbes: "medium", particles: "high", lights2D: "high", water: "high", volumetricFog: "medium", lodBias: 1, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "low", occluderBudget: 10000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "medium", ssgi: "low", softShadows: true, contactShadows: true, areaLights: 8, volumetricClouds: "medium", terrainDetail: "high" },
+    { name: "Ultra", renderScale: 1.25, antialias: "taa", shadows: "ultra", shadowCascades: 4, cascadedLights: 4, shadowDistance: 120, anisotropy: 16, shaderLevel: "high", postProcessing: true, bloom: true, ambientOcclusion: "high", depthOfField: true, reflectionProbes: "high", particles: "high", lights2D: "high", water: "high", volumetricFog: "high", lodBias: 1.5, lodFirstLevel: 0, lodCrossfade: true, occlusionBuffer: "high", occluderBudget: 20000, occlusionViews: 1, halfResParticles: false, motionBlur: true, ssr: "high", ssgi: "medium", softShadows: true, contactShadows: true, areaLights: 16, volumetricClouds: "high", terrainDetail: "high" },
   ],
 });
 
@@ -245,6 +276,9 @@ export const defaultTier = (name: string): QualityTier => ({ ...defaultGraphics(
 /** The LOD and occlusion fields (ADR 0542 §5, 0543 §5), which tiers written before them don't have. */
 const VISIBILITY_KEYS = ["lodBias", "lodFirstLevel", "lodCrossfade", "occlusionBuffer", "occluderBudget", "occlusionViews"] as const;
 
+/** The rendering fields of ADRs 0685–0689, which tiers written before them don't have: they take the same-named default tier's values (High's for any other name). */
+const RENDERING_KEYS = ["motionBlur", "ssr", "ssgi", "softShadows", "contactShadows", "areaLights", "volumetricClouds", "terrainDetail"] as const;
+
 /**
  * The tier settings that change the pipelines draws need (ADR 0080), as a key: the sample count, the
  * passes (post-processing, ambient occlusion, depth of field, bloom), shadow maps and cascades, the
@@ -253,14 +287,14 @@ const VISIBILITY_KEYS = ["lodBias", "lodFirstLevel", "lodCrossfade", "occlusionB
  * Not the render scale or particle budget.
  */
 export function pipelineTierKey(t: Readonly<QualityTier>): string {
-  return [t.antialias, t.shadows, t.shadowCascades, t.shaderLevel, t.postProcessing, t.bloom, t.ambientOcclusion, t.depthOfField, t.reflectionProbes, t.lodCrossfade, t.volumetricFog === "off" ? "analytic" : "volumetric"].join("|");
+  return [t.antialias, t.shadows, t.shadowCascades, t.shaderLevel, t.postProcessing, t.bloom, t.ambientOcclusion, t.depthOfField, t.reflectionProbes, t.lodCrossfade, t.volumetricFog === "off" ? "analytic" : "volumetric", t.motionBlur, t.ssr, t.ssgi, t.softShadows, t.contactShadows].join("|");
 }
 
 /** A tier without `volumetricFog` (written before ADR 0675) takes one step below its shader level. */
 const VOLUMETRIC_FOG_BY_SHADER_LEVEL: Record<ShaderLevel, VolumetricFogQuality> = { low: "off", medium: "low", high: "medium" };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const TIER_KEYS = ["name", "renderScale", "antialias", "shadows", "shadowCascades", "cascadedLights", "shadowDistance", "anisotropy", "shaderLevel", "postProcessing", "bloom", "ambientOcclusion", "depthOfField", "reflectionProbes", "particles", "lights2D", "water", "volumetricFog", ...VISIBILITY_KEYS, "halfResParticles"];
+const TIER_KEYS = ["name", "renderScale", "antialias", "shadows", "shadowCascades", "cascadedLights", "shadowDistance", "anisotropy", "shaderLevel", "postProcessing", "bloom", "ambientOcclusion", "depthOfField", "reflectionProbes", "particles", "lights2D", "water", "volumetricFog", ...VISIBILITY_KEYS, "halfResParticles", ...RENDERING_KEYS];
 
 /**
  * Read a `graphics` section leniently: bad values are reported and replaced by the default
@@ -290,6 +324,8 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       if (sameNamed) Object.assign(tier, Object.fromEntries(VISIBILITY_KEYS.map((key) => [key, sameNamed[key]])));
       // ADR 0673: a tier written before half-resolution particles existed takes the same-named default tier's value (High's, off, for any other name).
       if (sameNamed) tier.halfResParticles = sameNamed.halfResParticles;
+      // ADRs 0685–0689: the same for the rendering fields; a stored `antialias` is kept as written.
+      if (sameNamed) Object.assign(tier, Object.fromEntries(RENDERING_KEYS.map((key) => [key, sameNamed[key]])));
       for (const key of Object.keys(t)) if (!TIER_KEYS.includes(key)) problems.push(`${at} ("${t.name}"): unknown setting "${key}".`);
       const bad = (key: string, expected: string) => problems.push(`${at} ("${t.name}"): ${key} should be ${expected}; using ${JSON.stringify(tier[key as keyof QualityTier])}.`);
       if (t.renderScale !== undefined) {
@@ -312,7 +348,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
         if (typeof t.anisotropy === "number" && Number.isInteger(t.anisotropy) && t.anisotropy >= 1 && t.anisotropy <= 16) tier.anisotropy = t.anisotropy;
         else bad("anisotropy", "a whole number from 1 to 16");
       }
-      const whole = (key: "lodFirstLevel" | "occluderBudget" | "occlusionViews", max: number) => {
+      const whole = (key: "lodFirstLevel" | "occluderBudget" | "occlusionViews" | "areaLights", max: number) => {
         const v = t[key];
         if (v === undefined) return;
         if (typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= max) tier[key] = v;
@@ -325,7 +361,8 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       whole("lodFirstLevel", 7);
       whole("occluderBudget", 200000);
       whole("occlusionViews", 8);
-      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "occlusionBuffer">(key: K, options: readonly QualityTier[K][]) => {
+      whole("areaLights", 16);
+      const choice = <K extends "antialias" | "shadows" | "shaderLevel" | "ambientOcclusion" | "reflectionProbes" | "particles" | "lights2D" | "water" | "volumetricFog" | "occlusionBuffer" | "ssr" | "ssgi" | "volumetricClouds" | "terrainDetail">(key: K, options: readonly QualityTier[K][]) => {
         const v = t[key];
         if (v === undefined) return;
         if (options.includes(v as QualityTier[K])) tier[key] = v as QualityTier[K];
@@ -338,6 +375,10 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       choice("reflectionProbes", PROBE_QUALITIES);
       choice("particles", PARTICLE_QUALITIES);
       choice("occlusionBuffer", OCCLUSION_BUFFER_QUALITIES);
+      choice("ssr", SCREEN_EFFECT_QUALITIES);
+      choice("ssgi", SCREEN_EFFECT_QUALITIES);
+      choice("volumetricClouds", VOLUMETRIC_CLOUD_QUALITIES);
+      choice("terrainDetail", TERRAIN_DETAILS);
       // A tier written before 2D lighting existed follows its shader level (the same low/medium/high scale) rather than High's value.
       if (t.lights2D === undefined) tier.lights2D = tier.shaderLevel;
       else choice("lights2D", LIGHTS_2D_QUALITIES);
@@ -349,7 +390,7 @@ export function parseGraphics(raw: unknown, where = "graphics"): { graphics: Gra
       // below its shader level (low: off, medium: low, high: medium), as the default tiers do.
       if (t.volumetricFog === undefined) tier.volumetricFog = sameNamed?.volumetricFog ?? VOLUMETRIC_FOG_BY_SHADER_LEVEL[tier.shaderLevel];
       else choice("volumetricFog", VOLUMETRIC_FOG_QUALITIES);
-      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade", "halfResParticles"] as const) {
+      for (const key of ["postProcessing", "bloom", "depthOfField", "lodCrossfade", "halfResParticles", "motionBlur", "softShadows", "contactShadows"] as const) {
         if (t[key] === undefined) continue;
         if (typeof t[key] === "boolean") tier[key] = t[key] as boolean;
         else bad(key, "true or false");

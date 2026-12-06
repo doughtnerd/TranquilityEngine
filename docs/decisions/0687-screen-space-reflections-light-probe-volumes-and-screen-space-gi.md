@@ -1,0 +1,90 @@
+# 0687. Indirect light comes from light probe volumes, with screen-space reflections and screen-space GI on top
+
+- **Status:** Accepted
+- **Date:** 2026-12-06
+- **Deciders:** Chris Carlson
+- **Supersedes:** —
+- **Related:** 0053, 0054, 0110, 0222, 0274, 0685
+
+## Context
+
+Indirect light today is the environment's image-based lighting, optionally replaced inside reflection probes' boxes
+(ADR 0054, 0110). That gives one ambient colour per probe box: a room lit by a sunlit window is as bright in its dark
+corner as by the window, and a red wall casts no red. There is no reflection of nearby geometry except what a probe's
+cube captured from its centre. Unreal (Lumen) and HDRP (Adaptive Probe Volumes, SSGI, SSR) answer both. A real-time GI
+solution like Lumen needs ray tracing or signed distance fields that WebGPU and WebGL2 can't run at frame rate; probe
+volumes are what HDRP ships on every platform, and the screen-space effects add what the volumes are too coarse for.
+
+## Decision
+
+**1. Light probe volumes.** A `LightProbeVolume` component (in the `environment` plugin) fills its node's box (`size`,
+metres) with a grid of probes `spacing` metres apart (2; at most 64 per axis, 32,768 per volume). Each probe stores
+irradiance as L1 spherical harmonics (4 RGB coefficients) and a validity (the share of its rays that didn't start inside
+geometry).
+- *Baking.* For each probe the scene is rendered into a 16-pixel cube (direct light, sky, emissive; the existing probe
+  capture of ADR 0054 at another size) and projected to SH. `bounces` (2) repeats the bake with the previous result
+  lighting the scene, so light bounces. Invalid probes (validity < 0.5) take their valid neighbours' average.
+- *Refresh.* `refresh: "baked" | "onLoad"`. `baked` stores the result next to the scene
+  (`<scene>.probes/<node-id>.lpv`: a small binary, header plus half floats) and loads it; the editor's **Bake light
+  probes** command (Scene menu and the component's inspector) writes it. `onLoad` bakes on the GPU when the scene loads,
+  spread over frames, so editor play and exported games behave alike without a build step.
+- *Sampling.* The SH are uploaded as three RGBA16F 3D textures per volume. The PBR shader (through `pbrInjection.ts`, a
+  new `irradiance` point) replaces the environment's diffuse irradiance inside a volume with the trilinearly
+  interpolated SH, weighted by validity and offset along the normal (`normalBias`, 0.3 × spacing) against leaks, and
+  blends to the environment over `blendDistance` (1 m) at the box's faces. Up to 4 volumes per camera (the nearest);
+  overlapping volumes take the smaller one. Specular stays with reflection probes.
+- The rules (grid layout, SH projection and evaluation, validity fill, the file format) live renderer-neutral in
+  `render/probeVolume/`, unit-tested; the Babylon side bakes and binds.
+
+**2. Screen-space reflections.** `PostProcessing` gains `screenSpaceReflections` (off), `ssrIntensity` (1),
+`ssrMaxDistance` (50 m), `ssrThickness` (0.5 m). Babylon's `FrameGraphSSRRenderingPipelineTask` runs after the render
+pass, before TAA (so TAA resolves its noise), reading the geometry pass's depth, normals and a new reflectivity target.
+Rays that miss fall back to the probe or environment reflection already in the image. The tier gains
+`ssr: "off" | "low" | "medium" | "high"` (step count and resolution: low half-res 32 steps, medium half-res 64,
+high full-res 128).
+
+**3. Screen-space GI.** `PostProcessing` gains `screenSpaceGI` (off), `ssgiIntensity` (1), `ssgiRadius` (5 m). A
+`ssgi` pass traces short rays in the depth buffer from each pixel (cosine-weighted, `rays` per pixel by tier) and
+gathers the previous frame's lit colour where they hit, accumulates over frames through the velocity buffer (ADR 0685),
+denoises with a depth- and normal-aware blur, and adds the result times albedo (a new geometry-pass target) to the
+image before TAA, fading where rays leave the screen so the probes' irradiance stays. The tier gains
+`ssgi: "off" | "low" | "medium" | "high"` (low: quarter-res, 1 ray; medium: half-res, 1 ray; high: half-res, 2 rays).
+
+**Tiers.** Defaults: Low `ssr off, ssgi off`; Medium `low, off`; High `medium, low`; Ultra `high, medium`. Light
+probe volumes run on every tier (their cost is three texture reads).
+
+## Alternatives considered
+
+- **Lightmaps** — highest quality for static scenes, but need a UV2 unwrap at import, a CPU or GPU path tracer and a
+  baked-asset pipeline per scene; probes cover dynamic objects too and bake in seconds. Kept as an open question.
+- **DDGI (ray-traced probes updated each frame)** — needs hardware ray tracing (not in WebGPU) or SDF tracing.
+- **Voxel cone tracing** — large 3D textures and leaks; Babylon's IBL shadows voxelise for occlusion only.
+- **Store L2 SH** — 9 coefficients (7 textures) for sharper directional irradiance; L1 is HDRP's default and costs 3.
+
+## Consequences
+
+**Positive**
+- Rooms get dark corners and colour bleeding; dynamic objects pick up the same indirect light.
+- Reflections of nearby geometry; GI detail finer than the probe grid where it's on screen.
+
+**Negative / costs**
+- A bake step (seconds per volume) and a binary asset per volume when `baked`.
+- Screen-space effects miss what's off-screen; they fade to the probes there.
+- SSR and SSGI add two geometry targets (reflectivity, albedo) and several passes on High and Ultra.
+
+## Deprecates
+
+Nothing. Reflection probes keep specular; the environment remains the fallback.
+
+## Open questions
+
+- Lightmaps for fully static scenes.
+- Moving or streaming probe volumes for open worlds.
+- Light probe volumes' contribution to volumetric fog (ADR 0675) ambient.
+
+## References
+
+- Ramamoorthi & Hanrahan, "An Efficient Representation for Irradiance Environment Maps", 2001
+- Unity HDRP Adaptive Probe Volumes documentation; Wronski, "Volumetric Fog", 2014 (validity)
+- `src/engine/render/babylon/probes.ts`, `probeCapture.ts`, `pbrInjection.ts`, `frameGraph.ts`
+- Babylon `FrameGraph/Tasks/PostProcesses/ssrRenderingPipelineTask`
