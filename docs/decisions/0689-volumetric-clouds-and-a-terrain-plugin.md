@@ -52,6 +52,27 @@ steps; medium 64; high 96).
   the heights.
 The tier gains `terrainDetail: "low" | "medium" | "high"` (the screen-space error in pixels: 8, 4, 2).
 
+*As built (§2), where it differs from the above:*
+- *Default.* First-party plugins are on by default (a project lists only disabled ones), so the Terrain plugin is on,
+  as the others are.
+- *Asset.* Heightmap resolutions run 33–4097 (2ⁿ+1). A new asset names no pngs and reads as flat 513² ground; the editor
+  writes `<name>.height.png` and `<name>.splat<N>.png` beside it on the first edit and names them in it. A missing or
+  unreadable png is a problem in the console, never an error: flat ground, or all weight on the first layer. The pngs
+  go through the plugin's own png codec (`runtime/png.ts`, the platform's `CompressionStream`), not a new dependency.
+- *Drawing.* The Babylon objects are in `engine/render/babylon/terrain/` (Babylon is imported only under
+  `render/babylon/`). Patches are chosen once a frame from the main view and serve every view of the frame (shadow
+  maps too) as thin instances, one mesh per stitch mask; they aren't culled per view through the visibility stage,
+  since a view's own patch buffers would overwrite each other within a frame on WebGPU, and the GPU clips what a view
+  doesn't see. Layer textures are resized to 1024² into two texture arrays (albedo with the height mask in alpha,
+  normals). The drawn box frames the terrain but doesn't pick it.
+- *Collider.* The physics plugin's `TerrainCollider` builds from any Component on its node that offers a heightfield
+  through a core port (`engine/physics/heightfieldSource.ts`, the 3D counterpart of ADR 0136's shape sources), so
+  neither plugin depends on the other. It is rebuilt whenever the heights change.
+- *Editor.* Strokes are undo steps of a terrain history of their own (the scene's command stack holds text files
+  only): Undo in the scene view while the terrain tool (the card's **Edit Terrain** toggle) is active, or in the card.
+  Each stroke's pngs are written a moment after it. Import heightmap also reads 8-bit `.raw` files and resamples any
+  size to 2ⁿ+1.
+
 ## Alternatives considered
 
 - **A clouds library** — none maintained for Babylon; the three.js ones can't be used (ADR 0081).
