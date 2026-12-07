@@ -1,0 +1,1068 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "stall",
+      "name": "Fish Stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole-0",
+      "name": "Pole",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.5,
+              1.25,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.09,
+              1.25,
+              0.09
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/stall_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole-1",
+      "name": "Pole",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.5,
+              1.25,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.09,
+              1.25,
+              0.09
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/stall_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole-2",
+      "name": "Pole",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.5,
+              1.1,
+              -1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.09,
+              1.1,
+              0.09
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/stall_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole-3",
+      "name": "Pole",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.5,
+              1.1,
+              -1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.09,
+              1.1,
+              0.09
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/stall_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "awning",
+      "name": "Awning (sheen cloth)",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.42,
+              0.05
+            ],
+            "rotation": [
+              0.069756,
+              0,
+              0,
+              0.997564
+            ],
+            "scale": [
+              3.5,
+              0.04,
+              2.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/awning_stripe.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "counter",
+      "name": "Counter",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.42,
+              0.45
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3.1,
+              0.84,
+              0.95
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/stall_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "ice",
+      "name": "Ice Bed",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.92,
+              0.5
+            ],
+            "rotation": [
+              0.104528,
+              0,
+              0,
+              0.994522
+            ],
+            "scale": [
+              2.9,
+              0.14,
+              0.85
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/ice_bed.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "sign",
+      "name": "Price Board",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.35,
+              1.25,
+              1
+            ],
+            "rotation": [
+              -0.104528,
+              0,
+              0,
+              0.994522
+            ],
+            "scale": [
+              0.5,
+              0.36,
+              0.03
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/stall_board.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-0",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.271,
+              1.058,
+              0.32
+            ],
+            "rotation": [
+              0.498321,
+              0.498321,
+              0.501673,
+              0.501673
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-1",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.853,
+              1.058,
+              0.32
+            ],
+            "rotation": [
+              0.425125,
+              0.425125,
+              0.565038,
+              0.565038
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-2",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.433,
+              1.058,
+              0.32
+            ],
+            "rotation": [
+              0.430395,
+              0.430395,
+              0.561035,
+              0.561035
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-3",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.036,
+              1.058,
+              0.32
+            ],
+            "rotation": [
+              0.412822,
+              0.412822,
+              0.574089,
+              0.574089
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_dark.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-4",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.322,
+              1.058,
+              0.32
+            ],
+            "rotation": [
+              0.462751,
+              0.462751,
+              0.53466,
+              0.53466
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-5",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.751,
+              1.058,
+              0.32
+            ],
+            "rotation": [
+              0.437189,
+              0.437189,
+              0.555757,
+              0.555757
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-6",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.128,
+              1.058,
+              0.32
+            ],
+            "rotation": [
+              0.390178,
+              0.390178,
+              0.589713,
+              0.589713
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-7",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.219,
+              0.99,
+              0.64
+            ],
+            "rotation": [
+              0.445721,
+              0.445721,
+              0.548938,
+              0.548938
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_dark.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-8",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.865,
+              0.99,
+              0.64
+            ],
+            "rotation": [
+              0.464381,
+              0.464381,
+              0.533245,
+              0.533245
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-9",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.453,
+              0.99,
+              0.64
+            ],
+            "rotation": [
+              0.48494,
+              0.48494,
+              0.514619,
+              0.514619
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-10",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.068,
+              0.99,
+              0.64
+            ],
+            "rotation": [
+              0.396911,
+              0.396911,
+              0.585202,
+              0.585202
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-11",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.374,
+              0.99,
+              0.64
+            ],
+            "rotation": [
+              0.449713,
+              0.449713,
+              0.545672,
+              0.545672
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_dark.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-12",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.711,
+              0.99,
+              0.64
+            ],
+            "rotation": [
+              0.492469,
+              0.492469,
+              0.507419,
+              0.507419
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "fish-13",
+      "name": "Fish",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.124,
+              0.99,
+              0.64
+            ],
+            "rotation": [
+              0.47578,
+              0.47578,
+              0.5231,
+              0.5231
+            ],
+            "scale": [
+              0.09,
+              0.2,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/fish_scales.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mist",
+      "name": "Ice Mist",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.02,
+              0.55
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/ice_mist.particles.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gull",
+      "name": "Perched Gull",
+      "parent": "stall",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.9,
+              2.62,
+              -0.3
+            ],
+            "rotation": [
+              0,
+              -0.258819,
+              0,
+              0.965926
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "gull-body",
+      "name": "Body",
+      "parent": "gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.16,
+              0.16,
+              0.34
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/gull_perched_body.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gull-head",
+      "name": "Head",
+      "parent": "gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.22,
+              0.17
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.11,
+              0.11,
+              0.11
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/gull_perched_body.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gull-beak",
+      "name": "Beak",
+      "parent": "gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.21,
+              0.25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.025,
+              0.025,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gull_beak.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gull-wing-l",
+      "name": "Wing",
+      "parent": "gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.08,
+              0.13,
+              -0.02
+            ],
+            "rotation": [
+              0,
+              0,
+              0.104528,
+              0.994522
+            ],
+            "scale": [
+              0.03,
+              0.1,
+              0.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gull_perched_wing.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "gull-wing-r",
+      "name": "Wing",
+      "parent": "gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.08,
+              0.13,
+              -0.02
+            ],
+            "rotation": [
+              0,
+              0,
+              -0.104528,
+              0.994522
+            ],
+            "scale": [
+              0.03,
+              0.1,
+              0.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/gull_perched_wing.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "feathers",
+      "name": "Feathers",
+      "parent": "gull",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/gull_feathers.particles.json"
+          }
+        }
+      ]
+    }
+  ]
+}

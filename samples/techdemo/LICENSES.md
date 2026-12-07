@@ -127,6 +127,99 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `textures/generated/wet_patch.png` | `tools/village.mjs` | wet patch decal: noise blob |
 <!-- village:end -->
 
+<!-- life:begin -->
+### Market life (M4) (written by `tools/life.mjs`)
+
+| File | Made by | Notes |
+|---|---|---|
+| `audio/lines/index.json` | `tools/life.mjs` | the line index (where the runtime finds line tables and dialogue files) |
+| `audio/market/brazier_crackle.wav` | `tools/life.mjs` | brazier crackle loop (synthesised, tools/life.mjs) |
+| `audio/market/crowd_murmur.wav` | `tools/life.mjs` | market crowd murmur loop (synthesised babble and clatter, tools/life.mjs) |
+| `audio/vo/en/market/bark.fish.1.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/en/market/bark.fish.2.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/en/market/bark.fish.late.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/en/market/bark.fruit.1.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/en/market/bark.fruit.2.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/en/market/bark.fruit.late.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/en/market/bark.passer.1.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/en/market/bark.passer.2.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/en/market/bark.passer.3.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/en/market/bark.passer.4.wav` | `tools/life.mjs` | bark voice (synthesised speech-like babble; the words are in the subtitles) |
+| `audio/vo/market.dialogue.json` | `tools/life.mjs` | dialogue events: vendors' calls by topic, passers-by's greetings |
+| `audio/vo/market.lines.json` | `tools/life.mjs` | the market barks' line table |
+| `clips/townsfolk_idle.anim.json` | `tools/life.mjs` | townsfolk idle (authored for the Rigged Figure by tools/life.mjs): arms down, breathing, a slow weight shift |
+| `clips/townsfolk_talk.anim.json` | `tools/life.mjs` | townsfolk talk gesture (authored for the Rigged Figure by tools/life.mjs): the right hand comes up, a nod |
+| `clips/townsfolk_walk.anim.json` | `tools/life.mjs` | townsfolk walk cycle (authored for the Rigged Figure by tools/life.mjs): legs, knees, counter-swinging arms, pelvis bob |
+| `effects/brazier_fire.particles.json` | `tools/life.mjs` | the brazier: additive flames, sparks colliding with colliders and leaving trails, smoke |
+| `effects/chimney_smoke.particles.json` | `tools/life.mjs` | chimney smoke: ambient effect type, half resolution, soft, a volumetric fog output |
+| `effects/gull_feathers.particles.json` | `tools/life.mjs` | gull feathers: bursts that tumble down and settle on the paving's collider |
+| `effects/ice_mist.particles.json` | `tools/life.mjs` | the fish stall's ice mist: sinking, soft |
+| `graphs/townsfolk.animgraph.json` | `tools/life.mjs` | the townsfolk's graph: locomotion blend space by speed, a talk state, look-at on the neck |
+| `materials/awning_stripe.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/brazier_iron.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/coals.material.json` | `tools/life.mjs` | material |
+| `materials/fish_dark.material.json` | `tools/life.mjs` | material |
+| `materials/fish_scales.material.json` | `tools/life.mjs` | material |
+| `materials/gull_beak.material.json` | `tools/life.mjs` | material |
+| `materials/gull_perched_body.material.json` | `tools/life.mjs` | material |
+| `materials/gull_perched_wing.material.json` | `tools/life.mjs` | material |
+| `materials/ice_bed.material.json` | `tools/life.mjs` | material |
+| `materials/stall_board.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/stall_wood.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/townsfolk_blue.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/townsfolk_cream.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/townsfolk_green.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/townsfolk_grey.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/townsfolk_ochre.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/townsfolk_plum.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/townsfolk_red.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/townsfolk_teal.material.json` | `tools/life.mjs` | material: ambientCG maps (see Third-party art) |
+| `prefabs/life/brazier.prefab.json` | `tools/life.mjs` | station 6: the brazier (fire, sparks, smoke, a flickering shadowed light, its crackle) |
+| `prefabs/life/chimney_smoke.prefab.json` | `tools/life.mjs` | chimney smoke emitter |
+| `prefabs/life/fish_stall.prefab.json` | `tools/life.mjs` | station 6: the fish stall (ice bed, fish, ice mist, a gull and its feathers) |
+| `prefabs/life/townsfolk.prefab.json` | `tools/life.mjs` | station 6: a walker (Rigged Figure, Animator graph with look-at, NavAgent, speaker, barks) |
+| `prefabs/life/vendor.prefab.json` | `tools/life.mjs` | station 6: a vendor behind a stall (Animator graph with look-at, speaker, barks) |
+| `scenes/main.nav.bin` | `tools/life.mjs` | the square's navmesh, baked by `npm run nav:bake -- samples/techdemo` from the scene |
+| `strings/barks.de.strings.json` | `tools/life.mjs` | subtitles of the market barks and speaker names (de) |
+| `strings/barks.fr.strings.json` | `tools/life.mjs` | subtitles of the market barks and speaker names (fr) |
+| `strings/barks.strings.json` | `tools/life.mjs` | subtitles of the market barks and speaker names |
+| `strings/stations.de.strings.json` | `tools/life.mjs` | station captions (stations 6 and 7) (de) |
+| `strings/stations.fr.strings.json` | `tools/life.mjs` | station captions (stations 6 and 7) (fr) |
+| `strings/stations.strings.json` | `tools/life.mjs` | station captions (stations 6 and 7) |
+| `textures/generated/feather.png` | `tools/life.mjs` | gull feather sprite (SVG drawn by tools/life.mjs) |
+| `textures/generated/flame.png` | `tools/life.mjs` | flame sprite: a soft dot (tools/life.mjs) |
+| `textures/generated/spark.png` | `tools/life.mjs` | spark sprite: a soft dot (tools/life.mjs) |
+<!-- life:end -->
+
+<!-- tavern:begin -->
+### Tavern (M5) (written by `tools/tavern.mjs`)
+
+| File | Made by | Notes |
+|---|---|---|
+| `audio/tavern/fiddle_jig.wav` | `tools/tavern.mjs` | sound: generated jig for fiddle, foot taps and drone (tools/tavern.mjs, no source data) |
+| `audio/tavern/murmur.wav` | `tools/tavern.mjs` | sound: generated room murmur (speech-like babble, tools/tavern.mjs, no source data) |
+| `lights/tavern_bar.ies` | `tools/tavern.mjs` | IES profile (LM-63, generated by tools/tavern.mjs) |
+| `materials/candle_flame.material.json` | `tools/tavern.mjs` | material |
+| `materials/candle_wax.material.json` | `tools/tavern.mjs` | material |
+| `materials/lantern_glow.material.json` | `tools/tavern.mjs` | material |
+| `materials/lantern_iron.material.json` | `tools/tavern.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/tavern_bar_top.material.json` | `tools/tavern.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/tavern_barrel.material.json` | `tools/tavern.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/tavern_beam.material.json` | `tools/tavern.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/tavern_bottle_amber.material.json` | `tools/tavern.mjs` | material |
+| `materials/tavern_bottle.material.json` | `tools/tavern.mjs` | material |
+| `materials/tavern_floor.material.json` | `tools/tavern.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/tavern_glass.material.json` | `tools/tavern.mjs` | material |
+| `materials/tavern_plaster.material.json` | `tools/tavern.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/tavern_roof.material.json` | `tools/tavern.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/tavern_stone.material.json` | `tools/tavern.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/tavern_wood.material.json` | `tools/tavern.mjs` | material: ambientCG maps (see Third-party art) |
+| `prefabs/tavern/candle.prefab.json` | `tools/tavern.mjs` | station 7: a candle (a flickering point light, bakeMode mixed) |
+| `prefabs/tavern/fiddler.prefab.json` | `tools/tavern.mjs` | station 7: the fiddler (Animator idle with look-at; the jig is diegetic, a spatial source on the Music bus) |
+| `prefabs/tavern/lantern.prefab.json` | `tools/tavern.mjs` | station 7: a hanging lantern (a steady point light, bakeMode baked) |
+| `prefabs/tavern/tavern.prefab.json` | `tools/tavern.mjs` | station 7: the tavern room (shapes, probes, area/IES/point lights, fog shafts, audio occluders and reverb; lightmap-ready) |
+<!-- tavern:end -->
+
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
 Poly Haven models are decimated, compressed (meshopt) and re-encoded (WebP textures) from the sources named;

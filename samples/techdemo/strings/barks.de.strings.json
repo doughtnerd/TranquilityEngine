@@ -1,0 +1,71 @@
+{
+  "format": "myco.translation@1",
+  "language": "de",
+  "strings": {
+    "bark.fish.1": {
+      "text": "Heute früh frisch vom Boot! Makrelen, zwei für einen Groschen!",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fish.2": {
+      "text": "Riecht ihr das? Das ist das Meer. Der beste Hering der ganzen Küste.",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fish.late": {
+      "text": "Der Rest vom Fang, billig, bevor die Laternen brennen!",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fruit.1": {
+      "text": "Äpfel von den Höfen am Hang, so süß, wie ihr wollt!",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fruit.2": {
+      "text": "Zitronen vom Händler aus dem Süden. Vorsicht, Kerne!",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fruit.late": {
+      "text": "Die Angedrückten zum halben Preis, die Sonne ist fast weg!",
+      "status": "translated",
+      "source": null
+    },
+    "bark.passer.1": {
+      "text": "Guten Abend! Schönes Licht auf dem Wasser heute.",
+      "status": "translated",
+      "source": null
+    },
+    "bark.passer.2": {
+      "text": "Hast du die Pinasse um die Landspitze kommen sehen?",
+      "status": "translated",
+      "source": null
+    },
+    "bark.passer.3": {
+      "text": "Pass auf die Möwen auf, die klauen dir den Hut vom Kopf.",
+      "status": "translated",
+      "source": null
+    },
+    "bark.passer.4": {
+      "text": "Ich geh in die Taverne, heute spielt der Fiedler.",
+      "status": "translated",
+      "source": null
+    },
+    "speaker.maud": {
+      "text": "Maud",
+      "status": "translated",
+      "source": null
+    },
+    "speaker.tobias": {
+      "text": "Tobias",
+      "status": "translated",
+      "source": null
+    },
+    "speaker.townsfolk": {
+      "text": "Dorfbewohner",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

@@ -1,0 +1,210 @@
+{
+  "format": "myco.animgraph-source@1",
+  "name": "Townsfolk",
+  "skeleton": "asset:models/RiggedFigure.glb#Skeleton",
+  "output": "look",
+  "parameters": [
+    {
+      "name": "speed",
+      "type": "float",
+      "default": 0
+    },
+    {
+      "name": "lookWeight",
+      "type": "float",
+      "default": 1
+    }
+  ],
+  "nodes": [
+    {
+      "id": "idle",
+      "family": "sources",
+      "kind": "clipPlayer",
+      "params": {
+        "clip": "asset:clips/townsfolk_idle.anim.json"
+      }
+    },
+    {
+      "id": "walk",
+      "family": "sources",
+      "kind": "clipPlayer",
+      "params": {
+        "clip": "asset:clips/townsfolk_walk.anim.json"
+      }
+    },
+    {
+      "id": "brisk",
+      "family": "sources",
+      "kind": "clipPlayer",
+      "params": {
+        "clip": "asset:clips/townsfolk_walk.anim.json",
+        "speed": 1.4
+      }
+    },
+    {
+      "id": "stand",
+      "family": "sources",
+      "kind": "clipPlayer",
+      "params": {
+        "clip": "asset:clips/townsfolk_idle.anim.json"
+      }
+    },
+    {
+      "id": "move",
+      "family": "sources",
+      "kind": "blendSpace1D",
+      "name": "Locomotion by speed",
+      "inputs": [
+        "stand",
+        "walk",
+        "brisk"
+      ],
+      "params": {
+        "x": "speed",
+        "coords": [
+          0,
+          1.322,
+          1.851
+        ]
+      }
+    },
+    {
+      "id": "talk",
+      "family": "sources",
+      "kind": "clipPlayer",
+      "params": {
+        "clip": "asset:clips/townsfolk_talk.anim.json",
+        "loop": "once"
+      }
+    },
+    {
+      "id": "machine",
+      "family": "logic",
+      "kind": "stateMachine",
+      "name": "Base",
+      "machine": {
+        "entry": "Idle",
+        "states": [
+          {
+            "name": "Idle",
+            "root": "idle",
+            "transitions": [
+              {
+                "to": "Talk",
+                "if": {
+                  "request": "Talk"
+                },
+                "duration": 0.25,
+                "shape": "smoothstep"
+              },
+              {
+                "to": "Move",
+                "if": {
+                  "param": "speed",
+                  "op": ">",
+                  "value": 0.12
+                },
+                "duration": 0.3,
+                "shape": "smoothstep"
+              }
+            ]
+          },
+          {
+            "name": "Move",
+            "root": "move",
+            "transitions": [
+              {
+                "to": "Talk",
+                "if": {
+                  "request": "Talk"
+                },
+                "duration": 0.3,
+                "shape": "smoothstep"
+              },
+              {
+                "to": "Idle",
+                "if": {
+                  "param": "speed",
+                  "op": "<=",
+                  "value": 0.12
+                },
+                "duration": 0.45,
+                "shape": "smoothstep"
+              }
+            ]
+          },
+          {
+            "name": "Talk",
+            "root": "talk",
+            "transitions": [
+              {
+                "to": "Move",
+                "if": {
+                  "all": [
+                    {
+                      "operand": "normalizedTime",
+                      "op": ">=",
+                      "value": 0.92
+                    },
+                    {
+                      "param": "speed",
+                      "op": ">",
+                      "value": 0.12
+                    }
+                  ]
+                },
+                "duration": 0.3,
+                "shape": "smoothstep"
+              },
+              {
+                "to": "Idle",
+                "if": {
+                  "operand": "normalizedTime",
+                  "op": ">=",
+                  "value": 0.92
+                },
+                "duration": 0.4,
+                "shape": "smoothstep"
+              }
+            ]
+          }
+        ],
+        "anyState": []
+      }
+    },
+    {
+      "id": "look",
+      "family": "rig",
+      "kind": "lookAt",
+      "inputs": [
+        "machine"
+      ],
+      "params": {
+        "weight": "lookWeight",
+        "target": "look",
+        "maxAngle": 1.1,
+        "upWeight": 0.5,
+        "bones": [
+          "torso_joint_3",
+          "neck_joint_1",
+          "neck_joint_2"
+        ],
+        "shares": [
+          0.2,
+          0.4,
+          0.4
+        ],
+        "forward": [
+          0,
+          1,
+          0
+        ],
+        "up": [
+          0,
+          0,
+          1
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,33 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "smoke",
+      "name": "Chimney Smoke",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/chimney_smoke.particles.json"
+          }
+        }
+      ]
+    }
+  ]
+}

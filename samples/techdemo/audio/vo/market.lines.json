@@ -1,0 +1,64 @@
+{
+  "format": "myco.lines@1",
+  "folder": "market",
+  "output": "Voice",
+  "priority": 40,
+  "speakers": [
+    "maud",
+    "tobias",
+    "townsfolk"
+  ],
+  "strings": "strings/barks.strings.json",
+  "lines": [
+    {
+      "key": "bark.fish.1",
+      "speaker": "maud",
+      "cooldown": 20
+    },
+    {
+      "key": "bark.fish.2",
+      "speaker": "maud",
+      "cooldown": 20
+    },
+    {
+      "key": "bark.fish.late",
+      "speaker": "maud",
+      "cooldown": 20
+    },
+    {
+      "key": "bark.fruit.1",
+      "speaker": "tobias",
+      "cooldown": 20
+    },
+    {
+      "key": "bark.fruit.2",
+      "speaker": "tobias",
+      "cooldown": 20
+    },
+    {
+      "key": "bark.fruit.late",
+      "speaker": "tobias",
+      "cooldown": 20
+    },
+    {
+      "key": "bark.passer.1",
+      "speaker": "townsfolk",
+      "cooldown": 20
+    },
+    {
+      "key": "bark.passer.2",
+      "speaker": "townsfolk",
+      "cooldown": 20
+    },
+    {
+      "key": "bark.passer.3",
+      "speaker": "townsfolk",
+      "cooldown": 20
+    },
+    {
+      "key": "bark.passer.4",
+      "speaker": "townsfolk",
+      "cooldown": 20
+    }
+  ]
+}

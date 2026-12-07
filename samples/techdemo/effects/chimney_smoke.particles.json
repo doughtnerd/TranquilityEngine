@@ -1,0 +1,256 @@
+{
+  "format": "myco.particles@2",
+  "settings": {
+    "effectType": "builtin:effecttype/ambient"
+  },
+  "properties": [],
+  "systems": [
+    {
+      "id": "s1",
+      "name": "Smoke",
+      "position": [
+        0,
+        0
+      ],
+      "settings": {
+        "space": "world",
+        "capacity": 160
+      },
+      "spawn": {
+        "settings": {
+          "duration": 4,
+          "looping": true,
+          "startDelay": 0,
+          "prewarm": true
+        },
+        "blocks": [
+          {
+            "id": "b1",
+            "type": "spawn.rate",
+            "inputs": {
+              "rate": 6
+            }
+          }
+        ]
+      },
+      "initialize": {
+        "blocks": [
+          {
+            "id": "b2",
+            "type": "init.lifetime",
+            "inputs": {
+              "lifetime": {
+                "random": [
+                  7,
+                  10
+                ]
+              }
+            }
+          },
+          {
+            "id": "b3",
+            "type": "init.positionCone",
+            "inputs": {
+              "radius": 0.18,
+              "angle": 8,
+              "arc": 360,
+              "thickness": 1,
+              "mode": "random",
+              "spread": 0,
+              "offset": [
+                0,
+                0,
+                0
+              ],
+              "rotation": [
+                0,
+                0,
+                0
+              ]
+            }
+          },
+          {
+            "id": "b4",
+            "type": "init.velocity",
+            "inputs": {
+              "speed": {
+                "random": [
+                  0.6,
+                  0.9
+                ]
+              }
+            }
+          },
+          {
+            "id": "b5",
+            "type": "init.size",
+            "inputs": {
+              "size": {
+                "random": [
+                  0.5,
+                  0.8
+                ]
+              }
+            }
+          },
+          {
+            "id": "b6",
+            "type": "init.rotation",
+            "inputs": {
+              "rotation": {
+                "random": [
+                  0,
+                  360
+                ]
+              }
+            }
+          },
+          {
+            "id": "b7",
+            "type": "init.color",
+            "inputs": {
+              "color": {
+                "random": [
+                  "#8d8781ff",
+                  "#b2aca4ff"
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "update": {
+        "blocks": [
+          {
+            "id": "b8",
+            "type": "update.forceOverLife",
+            "inputs": {
+              "x": 0.16,
+              "y": -0.02,
+              "z": 0.03
+            }
+          },
+          {
+            "id": "b9",
+            "type": "update.noise",
+            "inputs": {
+              "frequency": 0.35,
+              "power": 0.4,
+              "positionAmount": 0.5,
+              "rotationAmount": 0.2
+            }
+          },
+          {
+            "id": "b10",
+            "type": "update.rotationOverLife",
+            "inputs": {
+              "speed": {
+                "random": [
+                  -14,
+                  14
+                ]
+              }
+            }
+          },
+          {
+            "id": "b11",
+            "type": "update.sizeOverLife",
+            "inputs": {
+              "size": {
+                "curve": [
+                  [
+                    0,
+                    0.6
+                  ],
+                  [
+                    0.3,
+                    1.6
+                  ],
+                  [
+                    1,
+                    4.2
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "id": "b12",
+            "type": "update.colorOverLife",
+            "inputs": {
+              "color": {
+                "gradient": {
+                  "colors": [
+                    [
+                      0,
+                      "#ffffff"
+                    ],
+                    [
+                      1,
+                      "#ffffff"
+                    ]
+                  ],
+                  "alphas": [
+                    [
+                      0,
+                      0
+                    ],
+                    [
+                      0.12,
+                      0.55
+                    ],
+                    [
+                      0.6,
+                      0.3
+                    ],
+                    [
+                      1,
+                      0
+                    ]
+                  ]
+                }
+              }
+            }
+          }
+        ]
+      },
+      "output": {
+        "type": "quad",
+        "settings": {
+          "material": "",
+          "texture": "asset:textures/generated/smoke.png",
+          "blending": "alpha",
+          "renderOrder": 0,
+          "mesh": "builtin:cube",
+          "speedScale": 0,
+          "lengthScale": 1,
+          "trailLength": 20,
+          "softness": 1.2,
+          "resolution": "half",
+          "cameraFade": [
+            0.5,
+            2
+          ]
+        },
+        "blocks": []
+      },
+      "extraOutputs": [
+        {
+          "type": "volumetricFog",
+          "settings": {
+            "material": "",
+            "texture": "",
+            "blending": "alpha",
+            "renderOrder": 0,
+            "mesh": "builtin:cube",
+            "speedScale": 0,
+            "lengthScale": 1,
+            "trailLength": 20,
+            "density": 0.12
+          },
+          "blocks": []
+        }
+      ]
+    }
+  ]
+}

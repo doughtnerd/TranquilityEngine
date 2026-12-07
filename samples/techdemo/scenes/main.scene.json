@@ -89,6 +89,10 @@
               0.5
             ]
           }
+        },
+        {
+          "type": "engine.AudioListener",
+          "data": {}
         }
       ]
     },
@@ -132,7 +136,8 @@
             "shadowSoftness": 0.3,
             "contactShadows": true,
             "contactShadowLength": 0.4,
-            "volumetricIntensity": 1.2
+            "volumetricIntensity": 1.2,
+            "bakeMode": "mixed"
           }
         }
       ]
@@ -13396,6 +13401,3055 @@
               0.216143,
               -0.011328,
               0.974958
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-market-life",
+      "name": "Market Life (station 6)",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-navchunk",
+      "name": "Square Navigation",
+      "parent": "l-market-life",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.NavChunk",
+          "data": {
+            "bake": "asset:scenes/main.nav.bin",
+            "useChunkBounds": true,
+            "center": [
+              65,
+              7.715,
+              14
+            ],
+            "size": [
+              32,
+              6,
+              30
+            ],
+            "collect": "colliders",
+            "scope": "scene"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-obstacles",
+      "name": "Stall Footprints (colliders, nav obstacles)",
+      "parent": "l-market-life",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-stall-0",
+      "name": "Footprint v-stall-0",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              58,
+              8.815,
+              20
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              4.9,
+              2.2,
+              2.4
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-stall-1",
+      "name": "Footprint v-stall-1",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              66,
+              8.815,
+              21
+            ],
+            "rotation": [
+              0,
+              1,
+              0,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              4.9,
+              2.2,
+              2.4
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-stall-2",
+      "name": "Footprint v-stall-2",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              74,
+              8.815,
+              20
+            ],
+            "rotation": [
+              0,
+              -0.984808,
+              0,
+              0.173648
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              4.9,
+              2.2,
+              2.4
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-stall-3",
+      "name": "Footprint v-stall-3",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              60,
+              8.815,
+              7
+            ],
+            "rotation": [
+              0,
+              0.087156,
+              0,
+              0.996195
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              4.9,
+              2.2,
+              2.4
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-stall-4",
+      "name": "Footprint v-stall-4",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              70,
+              8.815,
+              6
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              4.9,
+              2.2,
+              2.4
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-sq-barrel-0",
+      "name": "Footprint v-sq-barrel-0",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              52,
+              8.265,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.8,
+              1.1,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-sq-barrel-1",
+      "name": "Footprint v-sq-barrel-1",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              59.3,
+              8.265,
+              6.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.8,
+              1.1,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-sq-barrel-3",
+      "name": "Footprint v-sq-barrel-3",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              73.9,
+              8.265,
+              18.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.8,
+              1.1,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-sq-barrel-4",
+      "name": "Footprint v-sq-barrel-4",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              55.2,
+              8.265,
+              24.6
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.8,
+              1.1,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-sq-barrel-5",
+      "name": "Footprint v-sq-barrel-5",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              62.5,
+              8.265,
+              4.5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.8,
+              1.1,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-sq-barrel-8",
+      "name": "Footprint v-sq-barrel-8",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              58.4,
+              8.265,
+              22.2
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.8,
+              1.1,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-sq-barrel-9",
+      "name": "Footprint v-sq-barrel-9",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              65.7,
+              8.265,
+              2.1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.8,
+              1.1,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-sq-barrels",
+      "name": "Footprint v-sq-barrels",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              77,
+              8.415,
+              2.5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              1.8,
+              1.4,
+              1.8
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-lamp-sq-0",
+      "name": "Footprint v-lamp-sq-0",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              51,
+              9.215,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.5,
+              3,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-lamp-sq-1",
+      "name": "Footprint v-lamp-sq-1",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              51,
+              9.215,
+              27
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.5,
+              3,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-lamp-sq-2",
+      "name": "Footprint v-lamp-sq-2",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              79,
+              9.215,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.5,
+              3,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-lamp-sq-3",
+      "name": "Footprint v-lamp-sq-3",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              79,
+              9.215,
+              27
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.5,
+              3,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-lamp-sq-4",
+      "name": "Footprint v-lamp-sq-4",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              65,
+              9.215,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.5,
+              3,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-lamp-sq-5",
+      "name": "Footprint v-lamp-sq-5",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              65,
+              9.215,
+              27
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.5,
+              3,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-lamp-sq-6",
+      "name": "Footprint v-lamp-sq-6",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              51,
+              9.215,
+              9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.5,
+              3,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-ob-lamp-sq-7",
+      "name": "Footprint v-lamp-sq-7",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              79,
+              9.215,
+              13.5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              0.5,
+              3,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-fish-stall",
+      "name": "Fish Stall",
+      "prefab": "prefabs/life/fish_stall.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Fish Stall"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            76.5,
+            7.715,
+            9
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.707107,
+            0,
+            0.707107
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-ob-fish-stall",
+      "name": "Footprint (fish stall)",
+      "parent": "l-obstacles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              76.5,
+              8.915,
+              9
+            ],
+            "rotation": [
+              0,
+              -0.707107,
+              0,
+              0.707107
+            ]
+          }
+        },
+        {
+          "type": "engine.BoxCollider",
+          "data": {
+            "size": [
+              3.6,
+              2.4,
+              2.4
+            ]
+          }
+        },
+        {
+          "type": "engine.NavObstacle",
+          "data": {
+            "source": "collider"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-vendor-fish",
+      "name": "Maud (fish vendor)",
+      "prefab": "prefabs/life/vendor.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Maud (fish vendor)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            78.1,
+            7.715,
+            9
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.707107,
+            0,
+            0.707107
+          ]
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "topic",
+          "value": "fish"
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "component": "engine.AudioSpeaker",
+          "field": "speaker",
+          "value": "maud"
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_teal.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-vendor-fruit",
+      "name": "Tobias (fruit vendor)",
+      "prefab": "prefabs/life/vendor.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Tobias (fruit vendor)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            58,
+            7.715,
+            21.3
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            1,
+            0,
+            0
+          ]
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "topic",
+          "value": "fruit"
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "component": "engine.AudioSpeaker",
+          "field": "speaker",
+          "value": "tobias"
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_green.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-brazier",
+      "name": "Brazier",
+      "prefab": "prefabs/life/brazier.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Brazier"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            65,
+            7.715,
+            13.5
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-stops",
+      "name": "Walker Stops",
+      "parent": "l-market-life",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-0",
+      "name": "Stop 1",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              58,
+              7.715,
+              17.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-1",
+      "name": "Stop 2",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              66,
+              7.715,
+              18.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-2",
+      "name": "Stop 3",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              60.399,
+              7.715,
+              9.265
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-3",
+      "name": "Stop 4",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              70,
+              7.715,
+              8.3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-4",
+      "name": "Stop 5",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              74.2,
+              7.715,
+              9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-5",
+      "name": "Stop 6",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              67.2,
+              7.715,
+              14.1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-6",
+      "name": "Stop 7",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              62.8,
+              7.715,
+              12.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-7",
+      "name": "Stop 8",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              51.6,
+              7.715,
+              13.5
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-8",
+      "name": "Stop 9",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              53,
+              7.715,
+              3
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-9",
+      "name": "Stop 10",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              77,
+              7.715,
+              25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-10",
+      "name": "Stop 11",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              53,
+              7.715,
+              25
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-stop-11",
+      "name": "Stop 12",
+      "parent": "l-stops",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              78,
+              7.715,
+              14
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-walker-0",
+      "name": "Townsfolk 1",
+      "prefab": "prefabs/life/townsfolk.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Townsfolk 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            58,
+            7.715,
+            18.1
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "stops",
+          "value": {
+            "$node": "l-stops"
+          }
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "seed",
+          "value": 11
+        },
+        {
+          "component": "engine.NavAgent",
+          "field": "speed",
+          "value": 1.058
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "interval",
+          "value": 12
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_red.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-walker-1",
+      "name": "Townsfolk 2",
+      "prefab": "prefabs/life/townsfolk.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Townsfolk 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            70.337,
+            7.715,
+            8.516
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.398749,
+            0,
+            0.91706
+          ]
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "stops",
+          "value": {
+            "$node": "l-stops"
+          }
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "seed",
+          "value": 18
+        },
+        {
+          "component": "engine.NavAgent",
+          "field": "speed",
+          "value": 1.428
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "interval",
+          "value": 15
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_blue.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-walker-2",
+      "name": "Townsfolk 3",
+      "prefab": "prefabs/life/townsfolk.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Townsfolk 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            63.164,
+            7.715,
+            12.734
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.731354,
+            0,
+            0.681998
+          ]
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "stops",
+          "value": {
+            "$node": "l-stops"
+          }
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "seed",
+          "value": 25
+        },
+        {
+          "component": "engine.NavAgent",
+          "field": "speed",
+          "value": 1.269
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "interval",
+          "value": 18
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_green.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-walker-3",
+      "name": "Townsfolk 4",
+      "prefab": "prefabs/life/townsfolk.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Townsfolk 4"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            77.056,
+            7.715,
+            24.604
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.942641,
+            0,
+            0.333807
+          ]
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "stops",
+          "value": {
+            "$node": "l-stops"
+          }
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "seed",
+          "value": 32
+        },
+        {
+          "component": "engine.NavAgent",
+          "field": "speed",
+          "value": 1.11
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "interval",
+          "value": 21
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_ochre.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-walker-4",
+      "name": "Townsfolk 5",
+      "prefab": "prefabs/life/townsfolk.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Townsfolk 5"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            57.697,
+            7.715,
+            17.439
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.997564,
+            0,
+            -0.069756
+          ]
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "stops",
+          "value": {
+            "$node": "l-stops"
+          }
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "seed",
+          "value": 39
+        },
+        {
+          "component": "engine.NavAgent",
+          "field": "speed",
+          "value": 1.481
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "interval",
+          "value": 12
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_grey.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-walker-5",
+      "name": "Townsfolk 6",
+      "prefab": "prefabs/life/townsfolk.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Townsfolk 6"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            69.616,
+            7.715,
+            8.413
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.887011,
+            0,
+            -0.461749
+          ]
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "stops",
+          "value": {
+            "$node": "l-stops"
+          }
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "seed",
+          "value": 46
+        },
+        {
+          "component": "engine.NavAgent",
+          "field": "speed",
+          "value": 1.322
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "interval",
+          "value": 15
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_plum.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-walker-6",
+      "name": "Townsfolk 7",
+      "prefab": "prefabs/life/townsfolk.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Townsfolk 7"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            62.688,
+            7.715,
+            13.284
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.62932,
+            0,
+            -0.777146
+          ]
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "stops",
+          "value": {
+            "$node": "l-stops"
+          }
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "seed",
+          "value": 53
+        },
+        {
+          "component": "engine.NavAgent",
+          "field": "speed",
+          "value": 1.163
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "interval",
+          "value": 18
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_cream.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-walker-7",
+      "name": "Townsfolk 8",
+      "prefab": "prefabs/life/townsfolk.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Townsfolk 8"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            77.263,
+            7.715,
+            25.302
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0.267238,
+            0,
+            -0.96363
+          ]
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "stops",
+          "value": {
+            "$node": "l-stops"
+          }
+        },
+        {
+          "component": "techdemo.Townsfolk",
+          "field": "seed",
+          "value": 60
+        },
+        {
+          "component": "engine.NavAgent",
+          "field": "speed",
+          "value": 1.534
+        },
+        {
+          "component": "techdemo.Barker",
+          "field": "interval",
+          "value": 21
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        },
+        {
+          "target": [
+            "body"
+          ],
+          "component": "engine.SkinnedMeshRenderer",
+          "field": "material",
+          "value": "asset:materials/townsfolk_teal.material.json"
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-0",
+      "name": "Chimney Smoke (House 1)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 1)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            52.32,
+            17.465,
+            37.08
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-1",
+      "name": "Chimney Smoke (House 2)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 2)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            61.54,
+            19.565,
+            37.76
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-2",
+      "name": "Chimney Smoke (House 4)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 4)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            90.44,
+            22.645,
+            22.24
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-3",
+      "name": "Chimney Smoke (House 5)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 5)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            89.08,
+            18.56,
+            11.68
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-4",
+      "name": "Chimney Smoke (House 6)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 6)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            90.26,
+            20.956,
+            2.96
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-5",
+      "name": "Chimney Smoke (House 8)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 8)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            68.24,
+            21.065,
+            -10.44
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-6",
+      "name": "Chimney Smoke (House 9)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 9)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            77.68,
+            17.465,
+            -9.08
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-7",
+      "name": "Chimney Smoke (House 10)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 10)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            32.901,
+            15.184,
+            36.149
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-8",
+      "name": "Chimney Smoke (House 11)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 11)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            31.355,
+            13.338,
+            -46.533
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-smoke-9",
+      "name": "Chimney Smoke (House 13)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "l-market-life",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (House 13)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            104.127,
+            25.16,
+            34.66
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "l-crowd",
+      "name": "Crowd Murmur",
+      "parent": "l-market-life",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              65,
+              7.715,
+              14
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.AudioZone",
+          "data": {
+            "sound": "asset:audio/market/crowd_murmur.wav",
+            "heard": "edge",
+            "feather": 18,
+            "volume": -4,
+            "width": 30,
+            "depth": 28,
+            "bottom": 0,
+            "top": 8
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-subtitles",
+      "name": "Subtitles",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.SubtitleDisplay",
+          "data": {
+            "position": "bottom",
+            "maxStack": 3,
+            "speakerNames": "always"
+          }
+        }
+      ]
+    },
+    {
+      "id": "l-station-6-life",
+      "name": "Station 6: Market Life (close)",
+      "parent": "viewpoints",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              56,
+              9.915,
+              7.5
+            ],
+            "rotation": [
+              0.046423,
+              0.461116,
+              -0.024166,
+              0.885795
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-tavern",
+      "name": "The Anchor Tavern",
+      "prefab": "prefabs/tavern/tavern.prefab.json",
+      "overrides": [
+        {
+          "name": "The Anchor Tavern"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            45,
+            4.8,
+            -28
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-candle-table-0",
+      "name": "Candle (table 1)",
+      "prefab": "prefabs/tavern/candle.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Candle (table 1)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -3.48,
+            0.785,
+            -1.68
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-candle-table-1",
+      "name": "Candle (table 2)",
+      "prefab": "prefabs/tavern/candle.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Candle (table 2)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -3.48,
+            0.785,
+            2.32
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-candle-table-2",
+      "name": "Candle (table 3)",
+      "prefab": "prefabs/tavern/candle.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Candle (table 3)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -0.28,
+            0.785,
+            0.72
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-candle-table-3",
+      "name": "Candle (table 4)",
+      "prefab": "prefabs/tavern/candle.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Candle (table 4)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            2.72,
+            0.785,
+            2.52
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-candle-bar-0",
+      "name": "Candle (bar 1)",
+      "prefab": "prefabs/tavern/candle.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Candle (bar 1)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -0.4,
+            1.1,
+            -4
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-candle-bar-1",
+      "name": "Candle (bar 2)",
+      "prefab": "prefabs/tavern/candle.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Candle (bar 2)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            1.4,
+            1.1,
+            -4
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-candle-bar-2",
+      "name": "Candle (bar 3)",
+      "prefab": "prefabs/tavern/candle.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Candle (bar 3)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            3.2,
+            1.1,
+            -4
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-lantern-0",
+      "name": "Lantern 1",
+      "prefab": "prefabs/tavern/lantern.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Lantern 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -5,
+            2.75,
+            -1.2
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-lantern-1",
+      "name": "Lantern 2",
+      "prefab": "prefabs/tavern/lantern.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Lantern 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            0,
+            2.75,
+            0.8
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-lantern-2",
+      "name": "Lantern 3",
+      "prefab": "prefabs/tavern/lantern.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Lantern 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            2.5,
+            2.75,
+            -1.2
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-lantern-door",
+      "name": "Lantern (door)",
+      "prefab": "prefabs/tavern/lantern.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Lantern (door)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            4.1,
+            2.5,
+            6.25
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-fiddler",
+      "name": "Fiddler",
+      "prefab": "prefabs/tavern/fiddler.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Fiddler"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            5.2,
+            0,
+            2.6
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.866025,
+            0,
+            0.5
+          ]
+        },
+        {
+          "component": "engine.Animator",
+          "field": "ikTargetNodes",
+          "value": [
+            {
+              "$node": "camera"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-smoke",
+      "name": "Chimney Smoke (tavern)",
+      "prefab": "prefabs/life/chimney_smoke.prefab.json",
+      "parent": "t-tavern",
+      "overrides": [
+        {
+          "name": "Chimney Smoke (tavern)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            6.9,
+            12.159,
+            0
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "t-steps",
+      "name": "Tavern Steps",
+      "parent": "t-tavern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-step-0",
+      "name": "Step 1",
+      "parent": "t-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              -0.663,
+              6.26
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.6,
+              1.326,
+              0.32
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-step-1",
+      "name": "Step 2",
+      "parent": "t-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              -0.749,
+              6.58
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.6,
+              1.155,
+              0.32
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-step-2",
+      "name": "Step 3",
+      "parent": "t-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              -0.834,
+              6.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.6,
+              0.984,
+              0.32
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-step-3",
+      "name": "Step 4",
+      "parent": "t-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              -0.92,
+              7.22
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.6,
+              0.813,
+              0.32
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-step-4",
+      "name": "Step 5",
+      "parent": "t-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              -1.005,
+              7.54
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.6,
+              0.642,
+              0.32
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-step-5",
+      "name": "Step 6",
+      "parent": "t-steps",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3,
+              -1.091,
+              7.86
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.6,
+              0.471,
+              0.32
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/tavern_stone.material.json",
+            "contributeGI": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "t-station-7",
+      "name": "Station 7: The Tavern",
+      "parent": "viewpoints",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              49.6,
+              6.45,
+              -23.6
+            ],
+            "rotation": [
+              0.034394,
+              -0.896023,
+              0.070519,
+              0.43702
             ]
           }
         }

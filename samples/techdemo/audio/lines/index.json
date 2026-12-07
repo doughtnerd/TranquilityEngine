@@ -1,0 +1,9 @@
+{
+  "format": "myco.lineindex@1",
+  "tables": [
+    "audio/vo/market.lines.json"
+  ],
+  "dialogue": [
+    "audio/vo/market.dialogue.json"
+  ]
+}

@@ -1,0 +1,71 @@
+{
+  "format": "myco.translation@1",
+  "language": "fr",
+  "strings": {
+    "bark.fish.1": {
+      "text": "Tout juste débarqué ce matin ! Maquereaux, deux pour un sou !",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fish.2": {
+      "text": "Vous sentez ça ? C'est la mer, ça. Le meilleur hareng de la côte.",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fish.late": {
+      "text": "Le reste de la pêche, à bas prix avant qu'on allume les lanternes !",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fruit.1": {
+      "text": "Des pommes des fermes de la colline, douces à souhait !",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fruit.2": {
+      "text": "Des citrons du marchand du sud. Attention aux pépins !",
+      "status": "translated",
+      "source": null
+    },
+    "bark.fruit.late": {
+      "text": "Moitié prix pour les abîmées, le soleil est presque couché !",
+      "status": "translated",
+      "source": null
+    },
+    "bark.passer.1": {
+      "text": "Bonsoir ! Belle lumière sur l'eau ce soir.",
+      "status": "translated",
+      "source": null
+    },
+    "bark.passer.2": {
+      "text": "Vous avez vu la pinasse passer la pointe ?",
+      "status": "translated",
+      "source": null
+    },
+    "bark.passer.3": {
+      "text": "Gare aux mouettes, elles vous voleraient votre chapeau.",
+      "status": "translated",
+      "source": null
+    },
+    "bark.passer.4": {
+      "text": "Je file à la taverne, le violoneux joue ce soir.",
+      "status": "translated",
+      "source": null
+    },
+    "speaker.maud": {
+      "text": "Maud",
+      "status": "translated",
+      "source": null
+    },
+    "speaker.tobias": {
+      "text": "Tobias",
+      "status": "translated",
+      "source": null
+    },
+    "speaker.townsfolk": {
+      "text": "Villageois",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

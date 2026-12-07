@@ -8,8 +8,8 @@
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { Assets, Buoyancy, CameraShake, DecalProjector, Engine, GameObject, Input, InputContext, Light, LineRenderer, Ragdoll, ReflectionProbe, SceneManager, Terrain, TrailRenderer, WaterSurface, WaterWake } from "../../myco";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { Animator, Assets, Audio, AudioListener, AudioOccluder, AudioReverbZone, AudioZone, Buoyancy, CameraShake, DecalProjector, Engine, FogVolume, GameObject, Input, InputContext, Light, LightProbeVolume, LineRenderer, Locale, NavAgent, Navigation, ParticleSystem, Ragdoll, ReflectionProbe, SceneManager, SubtitleDisplay, Terrain, TrailRenderer, WaterSurface, WaterWake } from "../../myco";
 import { readProject } from "../../node/projectFolder";
 import { parseGraphics } from "../core/graphics";
 import { settingsIssues } from "../core/settings";
@@ -20,18 +20,35 @@ import { decodeWaterDepthMap } from "../render/water/depthMap";
 import { parseTerrain } from "../../plugins/terrain/runtime/format";
 import { parseMaterial } from "../scene/material";
 import { decodePng } from "../../plugins/terrain/runtime/png";
+import { parseParticleGraph } from "../scene/particleGraphFormat";
+import { parseAnimSource } from "../animation/animSource";
+import { parseAnimGraph } from "../animation/animGraph";
+import { parseDialogue } from "../audio/dialogue/format";
+import { parseLineTable } from "../audio/localisation/lines/format";
+import { parseLineIndex } from "../audio/localisation/lines/lineIndex";
+import { parseAudioProject } from "../audio/project/format";
+import { parseStringTable } from "../localisation/strings/format";
+import { parseTranslation } from "../localisation/strings/translation";
+import { parseLanguages } from "../localisation/languages";
+import { parseSubtitleSettings } from "../localisation/subtitleSettings";
+import { parseNavigationSettings } from "../nav/settings";
+import { releaseBakeCaches } from "../nav/bake";
+import { parseIes } from "../render/lights/ies";
 import { FreeFlyCamera } from "../../../samples/techdemo/scripts/behaviors/FreeFlyCamera";
 import { PathSailer } from "../../../samples/techdemo/scripts/behaviors/PathSailer";
 import "../../../samples/techdemo/scripts/behaviors/Glide";
 import { CargoYard } from "../../../samples/techdemo/scripts/behaviors/CargoYard";
 import "../../../samples/techdemo/scripts/behaviors/KnockSensor";
 import "../../../samples/techdemo/scripts/behaviors/RopeLine";
+import { Townsfolk } from "../../../samples/techdemo/scripts/behaviors/Townsfolk";
+import { Barker } from "../../../samples/techdemo/scripts/behaviors/Barker";
+import "../../../samples/techdemo/scripts/behaviors/Flicker";
 
 const SAMPLE = fileURLToPath(new URL("../../../samples/techdemo", import.meta.url));
 /** The size tripwire (plan §4.5). Raise it with a reason in docs/design/techdemo/build-log.md (CLAUDE.md: gates are tripwires). */
 const SIZE_LIMIT_MB = 60;
 /** Code and text that need no licence entry (plan §5.1). */
-const UNLICENSED = [/^scripts\//, /^ui\//, /^strings\//, /^tools\//, /^LICENSES\.md$/, /^README\.md$/, /^project\.json$/, /^sample\.json$/];
+const UNLICENSED = [/^scripts\//, /^ui\//, /^strings\//, /^tools\//, /^LICENSES\.md$/, /^README\.md$/, /^project\.json$/, /^audio\.json$/, /^sample\.json$/];
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((name) => {
@@ -71,6 +88,9 @@ async function startScene(): Promise<Engine> {
   return engine;
 }
 const allOf = GameObject.findObjectsOfType.bind(GameObject);
+afterAll(() => releaseBakeCaches());
+/** Lets loads (the navmesh's bake file, the navigation and animation modules) finish between steps. */
+const settle = () => new Promise<void>((resolve) => setTimeout(resolve, 0));
 
 describe("tech demo sample", () => {
   it("has project settings with the tiers of plan §3, Cinematic above Ultra, and no problems", () => {
@@ -215,7 +235,7 @@ describe("tech demo sample", () => {
     expect(allOf(LineRenderer).length).toBeGreaterThanOrEqual(8);
     expect(allOf(TrailRenderer).length).toBe(4);
     expect(allOf(WaterWake).length).toBe(2);
-    expect(allOf(ReflectionProbe).length).toBe(1);
+    expect(allOf(ReflectionProbe).length).toBe(2); // the harbour's and the tavern's
     expect(allOf(InputContext).map((c) => c.context)).toContain("input/yard.input.json");
     expect(GameObject.findObjectOfType(FreeFlyCamera)!.node.getComponent(CameraShake)).not.toBeNull();
 
@@ -258,6 +278,196 @@ describe("tech demo sample", () => {
     for (let i = 0; i < 60 * 5; i++) engine.step(1 / 60);
     expect(ragdoll.mode).toBe("off");
   }, 120_000);
+
+  it("gives the M4 market life prefabs the components plan §2.2 lists (station 6)", () => {
+    const has = (path: string, ...types: string[]) => {
+      const c = prefabComponents(path);
+      for (const t of types) expect(c.has(t), `${path} has ${t}`).toBe(true);
+      return c;
+    };
+    // Townsfolk: the Rigged Figure with an Animator graph (look-at bound to a node), on the navmesh, with a voice.
+    const walker = has("prefabs/life/townsfolk.prefab.json", "engine.Skeleton", "engine.Animator", "engine.SkinnedMeshRenderer", "engine.NavAgent", "engine.AudioSpeaker", "techdemo.Townsfolk", "techdemo.Barker");
+    expect(walker.get("engine.Animator")![0]).toMatchObject({ graph: "asset:graphs/townsfolk.animgraph.json", ikTargets: ["look"] });
+    expect(walker.get("engine.NavAgent")![0]!.agentType).toBe("villager");
+    has("prefabs/life/vendor.prefab.json", "engine.Animator", "engine.AudioSpeaker", "techdemo.Barker");
+    // Particles: ice mist and feathers at the fish stall, the brazier's fire with its light and crackle, chimney smoke.
+    const effects = (path: string) => prefabComponents(path).get("engine.ParticleSystem")!.map((d) => d.effect);
+    expect(effects("prefabs/life/fish_stall.prefab.json")).toEqual(["asset:effects/ice_mist.particles.json", "asset:effects/gull_feathers.particles.json"]);
+    const brazier = has("prefabs/life/brazier.prefab.json", "engine.ParticleSystem", "engine.Light", "engine.AudioSource", "engine.NavObstacle", "engine.BoxCollider", "techdemo.Flicker");
+    expect(brazier.get("engine.AudioSource")![0]).toMatchObject({ spatial: true, loop: true });
+    expect(effects("prefabs/life/chimney_smoke.prefab.json")).toEqual(["asset:effects/chimney_smoke.particles.json"]);
+  });
+
+  it("parses its effects, clips, graphs, barks, string tables and M4 settings with no problems; every bark has a voice and subtitles in en, fr and de", () => {
+    const all = files(SAMPLE);
+    for (const f of all.filter((x) => x.endsWith(".particles.json"))) expect(parseParticleGraph(json(f), f).problems, f).toEqual([]);
+    const smoke = json("effects/chimney_smoke.particles.json");
+    expect(smoke.settings.effectType).toBe("builtin:effecttype/ambient");
+    expect(smoke.systems[0].output.settings.resolution).toBe("half");
+    expect(smoke.systems[0].extraOutputs.map((o: { type: string }) => o.type)).toEqual(["volumetricFog"]);
+    const sparks = json("effects/brazier_fire.particles.json").systems.find((s: { name: string }) => s.name === "Sparks");
+    expect(sparks.update.blocks.map((b: { type: string }) => b.type)).toContain("update.collisionColliders");
+    expect(sparks.extraOutputs.map((o: { type: string }) => o.type)).toEqual(["trail"]);
+    for (const f of all.filter((x) => x.endsWith(".anim.json"))) expect(parseAnimSource(json(f), f).problems, f).toEqual([]);
+    for (const f of all.filter((x) => x.endsWith(".animgraph.json"))) expect(parseAnimGraph(json(f), f).problems, f).toEqual([]);
+    const graph = json("graphs/townsfolk.animgraph.json");
+    expect(graph.nodes.map((nd: { kind: string }) => nd.kind)).toEqual(expect.arrayContaining(["blendSpace1D", "stateMachine", "lookAt"]));
+    for (const clip of graph.nodes.flatMap((nd: { params?: { clip?: string } }) => (nd.params?.clip ? [nd.params.clip.replace(/^asset:/, "")] : []))) expect(all).toContain(clip);
+
+    const project = json("project.json");
+    expect(parseNavigationSettings(project.navigation).problems).toEqual([]);
+    expect(parseLanguages(project.languages).languages.list.map((l) => l.code)).toEqual(["en", "fr", "de"]);
+    expect(parseLanguages(project.languages).problems).toEqual([]);
+    expect(parseSubtitleSettings(project.subtitles).problems).toEqual([]);
+    const audio = parseAudioProject(json("audio.json"));
+    expect(audio.problems).toEqual([]);
+    expect(audio.project.buses.map((b) => b.name)).toEqual(expect.arrayContaining(["Master", "Music", "Ambience", "SFX", "Voice"]));
+
+    // Barks: the index names the line table and the dialogue; every dialogue line exists; every line has its voice.
+    const index = parseLineIndex(json("audio/lines/index.json"));
+    expect(index.problems).toEqual([]);
+    const lines = new Set<string>();
+    for (const t of index.index.tables) {
+      const { table, problems } = parseLineTable(json(t), t);
+      expect(problems, t).toEqual([]);
+      for (const l of table.lines) {
+        lines.add(l.key);
+        expect(all, l.key).toContain(`audio/vo/en/${table.folder}/${l.key}.wav`);
+      }
+    }
+    for (const d of index.index.dialogue) {
+      const { dialogue, problems } = parseDialogue(json(d), d);
+      expect(problems, d).toEqual([]);
+      for (const e of dialogue.events) for (const p of e.paths) for (const l of p.lines) expect(lines.has(l.key), `${e.name}: ${l.key}`).toBe(true);
+    }
+    // Every string table's keys are translated into French and German (the captions and the subtitles).
+    const tables = all.filter((f) => /^strings\/[^.]+\.strings\.json$/.test(f));
+    expect(tables).toEqual(expect.arrayContaining(["strings/barks.strings.json", "strings/stations.strings.json"]));
+    const keys = new Set<string>();
+    for (const t of tables) {
+      const { table, problems } = parseStringTable(json(t), t);
+      expect(problems, t).toEqual([]);
+      for (const code of ["fr", "de"]) {
+        const path = t.replace(/\.strings\.json$/, `.${code}.strings.json`);
+        const { translation, problems: tp } = parseTranslation(json(path), path);
+        expect(tp, path).toEqual([]);
+        expect(table.strings.filter((e) => !translation.strings[e.key]?.text).map((e) => e.key), path).toEqual([]);
+      }
+      for (const e of table.strings) keys.add(e.key);
+    }
+    for (const key of lines) expect(keys.has(key), key).toBe(true);
+    for (const s of Object.values(project.subtitles.speakers) as { name: string }[]) expect(keys.has(s.name), s.name).toBe(true);
+  });
+
+  it("brings the market square to life headless: smoke on the chimneys, townsfolk walking the baked navmesh, barks subtitled in three languages", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {}); // the navigation runtime's route reports
+    const engine = await startScene();
+    for (let i = 0; i < 20; i++) {
+      await settle();
+      engine.step(1 / 60);
+    }
+    expect(allOf(ParticleSystem).filter((p) => p.effect.replace(/^asset:/, "") === "effects/chimney_smoke.particles.json").length).toBeGreaterThanOrEqual(8);
+    expect(allOf(AudioZone).map((z) => z.sound.replace(/^asset:/, ""))).toContain("audio/market/crowd_murmur.wav");
+    expect(allOf(SubtitleDisplay).length).toBe(1);
+    const camera = GameObject.findObjectOfType(AudioListener)!.node;
+    expect(camera.getComponent(FreeFlyCamera)).not.toBeNull();
+    // The look-at goal of every townsfolk follows the camera (an instance override reaching a scene node).
+    const figures = allOf(Animator).filter((a) => a.graph.replace(/^asset:/, "") === "graphs/townsfolk.animgraph.json");
+    expect(figures.length).toBe(11); // ten on the square, and the tavern's fiddler
+    for (const a of figures) expect(a.ikTargetNodes[0], a.node.name).toBe(camera);
+
+    // The walkers stroll between the stops on the square's navmesh, and the graph leaves Idle for Move.
+    expect(Navigation.loadedChunks.length).toBe(1);
+    const walkers = allOf(Townsfolk).map((t) => ({ agent: t.node.getComponent(NavAgent)!, animator: t.node.getComponent(Animator)!, from: t.transform.worldPosition, moved: 0, states: new Set<string>() }));
+    expect(walkers.length).toBe(8);
+    for (let i = 0; i < 60 * 20; i++) {
+      if (i % 4 === 0) await settle();
+      engine.step(1 / 60);
+      if (i % 15) continue;
+      for (const w of walkers) {
+        const p = w.agent.transform.worldPosition;
+        w.moved = Math.max(w.moved, Math.hypot(p.x - w.from.x, p.z - w.from.z));
+        w.states.add(w.animator.state().name);
+        expect(Math.abs(p.y - w.from.y), w.agent.node.name).toBeLessThan(0.6); // on the paving, not sinking or floating off
+      }
+    }
+    const report = walkers.map((w) => ({ name: w.agent.node.name, moved: +w.moved.toFixed(1), state: w.agent.pathState, states: [...w.states] }));
+    expect(report.filter((r) => r.moved > 3).length, JSON.stringify(report)).toBeGreaterThanOrEqual(6);
+    expect(report.filter((r) => r.state === "failed"), JSON.stringify(report)).toEqual([]);
+    expect(report.some((r) => r.states.includes("Move")), JSON.stringify(report)).toBe(true);
+
+    // A vendor's call: a line picked by topic, its subtitle in the player's language.
+    const vendor = allOf(Barker).find((b) => b.event === "market.vendor" && b.topic === "fish")!;
+    const line = Audio.say("market.vendor", { node: vendor.node, args: { topic: "fish" } });
+    expect(line.key).toMatch(/^bark\.fish\.\d$/);
+    expect(line.speaker).toBe("maud");
+    const english = line.text;
+    expect(english).toMatch(/[A-Za-z]/);
+    await Locale.setLanguage("fr");
+    expect(line.text).not.toBe(english);
+    await Locale.setLanguage("de");
+    expect(line.text).not.toBe(english);
+    await Locale.setLanguage("en");
+  }, 240_000);
+
+  it("gives the M5 tavern prefabs probes, area, IES and point lights, fog shafts, occluding walls and a reverb zone, all ready for the lightmap bake (station 7)", () => {
+    const tavern = prefabComponents("prefabs/tavern/tavern.prefab.json");
+    expect(tavern.get("engine.LightProbeVolume")).toEqual([expect.objectContaining({ refresh: "onLoad", spacing: 1 })]);
+    expect(tavern.get("engine.ReflectionProbe")).toEqual([expect.objectContaining({ refresh: "onLoad", boxProjection: true })]);
+    expect(tavern.get("engine.AudioReverbZone")).toEqual([expect.objectContaining({ preset: "room" })]);
+    expect(tavern.get("engine.AudioZone")![0]).toMatchObject({ heard: "inside" });
+    const lights = tavern.get("engine.Light")!;
+    expect(lights.filter((l) => l.type === "area").length).toBe(3);
+    expect(lights.filter((l) => l.type === "spot" && l.iesProfile === "asset:lights/tavern_bar.ies").length).toBe(1);
+    expect(tavern.get("engine.FogVolume")!.length).toBeGreaterThanOrEqual(4);
+    // Walls and windows block sound: each occluder has its collider on the occlusion layer.
+    const occluders = tavern.get("engine.AudioOccluder")!;
+    expect(occluders.length).toBeGreaterThanOrEqual(12);
+    expect(occluders.filter((o) => o.material === "glass").length).toBe(3);
+    expect(tavern.get("engine.BoxCollider")!.filter((c) => c.layer === "Walls").length).toBe(occluders.length);
+    expect(json("audio.json").settings.occlusion.layers).toEqual(["Walls"]);
+    // Lightmap-ready: the static meshes contribute to GI, every light is mixed or baked, the floor is polished.
+    expect(tavern.get("engine.MeshRenderer")!.filter((m) => m.contributeGI === true).length).toBeGreaterThanOrEqual(80);
+    const candle = prefabComponents("prefabs/tavern/candle.prefab.json");
+    const lantern = prefabComponents("prefabs/tavern/lantern.prefab.json");
+    for (const l of [...lights, ...candle.get("engine.Light")!, ...lantern.get("engine.Light")!]) expect(["mixed", "baked"]).toContain(l.bakeMode);
+    expect(candle.has("techdemo.Flicker")).toBe(true);
+    expect(json("materials/tavern_floor.material.json")).toMatchObject({ roughness: 0.3, clearcoat: 0.75 });
+    // Diegetic music: the fiddler plays the jig from where he stands.
+    const fiddler = prefabComponents("prefabs/tavern/fiddler.prefab.json");
+    expect(fiddler.get("engine.AudioSource")![0]).toMatchObject({ clip: "asset:audio/tavern/fiddle_jig.wav", spatial: true, loop: true, output: "Music" });
+    expect(fiddler.has("engine.Animator")).toBe(true);
+    // The IES profile parses, and the sun's bounce goes into the bake.
+    const ies = parseIes(readFileSync(join(SAMPLE, "lights/tavern_bar.ies"), "utf8"), "lights/tavern_bar.ies");
+    expect(ies.problems).toEqual([]);
+    expect(ies.maxCandela).toBeGreaterThan(0);
+    const sun = (json("scenes/main.scene.json").nodes as PrefabNode[]).find((nd) => nd.id === "sun")!.components!.find((c) => c.type === "engine.Light")!;
+    expect(sun.data!.bakeMode).toBe("mixed");
+  });
+
+  it("lights the tavern headless: its probes, area and IES lights, candles, lanterns, fog shafts and sound zones load with the scene", async () => {
+    vi.spyOn(console, "log").mockImplementation(() => {});
+    const engine = await startScene();
+    for (let i = 0; i < 10; i++) {
+      await settle();
+      engine.step(1 / 60);
+    }
+    expect(allOf(LightProbeVolume).length).toBe(1);
+    expect(allOf(ReflectionProbe).some((p) => p.boxProjection && p.refresh === "onLoad")).toBe(true);
+    const lights = allOf(Light);
+    expect(lights.filter((l) => l.type === "area").length).toBe(3);
+    expect(lights.filter((l) => l.type === "spot" && l.iesProfile.replace(/^asset:/, "") === "lights/tavern_bar.ies").length).toBe(1);
+    // Seven candles flicker round their authored brightness; four lanterns hold steady.
+    const candles = lights.filter((l) => l.node.name === "Candlelight");
+    expect(candles.length).toBe(7);
+    const before = candles.map((l) => l.intensity);
+    for (let i = 0; i < 5; i++) engine.step(1 / 60);
+    expect(candles.some((l, i) => l.intensity !== before[i])).toBe(true);
+    expect(lights.filter((l) => l.node.name === "Lamplight").length).toBe(4);
+    expect(allOf(FogVolume).length).toBeGreaterThanOrEqual(4);
+    expect(allOf(AudioReverbZone).map((z) => z.preset)).toContain("room");
+    expect(allOf(AudioOccluder).length).toBeGreaterThanOrEqual(12);
+  }, 240_000);
 
   it("lists every art file in LICENSES.md", () => {
     const licences = readFileSync(join(SAMPLE, "LICENSES.md"), "utf8");
