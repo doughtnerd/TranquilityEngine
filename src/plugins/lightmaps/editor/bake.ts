@@ -6,9 +6,9 @@
  * without a second UV set occludes and bounces light but gets no texels, with a problem saying so), packs one chart
  * per lightmapped mesh into atlases (`packing.ts`, `texelsPerUnit × lightmapScale`), builds the core's flat scene (each
  * triangle's material: the renderer's material asset's constant colours, else the model's own surface's; textures
- * aren't averaged), traces each atlas with the bake core (`bakeCore.ts`: native in the desktop editor, wasm elsewhere,
- * stepped tile by tile so the page stays responsive), encodes the texels as RGBD and direction PNGs, and writes
- * `<scene>.lightmaps/` (stale atlas files go). Then every light probe volume with `refresh: "baked"` is traced from its
+ * aren't averaged), traces each atlas with the bake core (`bakeCore.ts`: native in the desktop editor, wasm in a Web
+ * Worker in a browser so the page stays responsive, ADR 0695; wasm inline in Node), encodes the texels as RGBD and
+ * direction PNGs, and writes `<scene>.lightmaps/` (stale atlas files go). Then every light probe volume with `refresh: "baked"` is traced from its
  * probes (§4) and written as `.lpv`, the World reads the new bake (`_reloadLightmaps`) and reflection probes capture
  * again so their cubes hold the baked light (§7).
  *

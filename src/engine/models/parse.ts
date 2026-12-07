@@ -273,7 +273,7 @@ async function withLightmapUvs(path: string, data: ModelData, settings: ImportSe
   );
   if (stale.length) warnOnce(`${storedPath} is out of date for ${stale.join(", ")} (the model or its import settings changed since the editor stored its lightmap UVs): ${stale.length === 1 ? "that mesh keeps its" : "those meshes keep their"} own second UV set and can't be lightmapped. Open the project in the editor to store them again.`);
   const kept = entries.filter((e): e is StoredLightmapUv => e !== null);
-  if (host?.store && (generated || !stored || stored.size !== kept.length)) await host.store(storedPath, kept.length ? encodeStoredLightmapUvs(kept) : null);
+  if (host?.store && (generated || !stored || stored.size !== kept.length)) await host.store(storedPath, kept.length ? await encodeStoredLightmapUvs(kept) : null);
   return { ...data, meshes };
 }
 

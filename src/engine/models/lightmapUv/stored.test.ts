@@ -138,16 +138,16 @@ describe("stored lightmap UVs", () => {
     expect(editor.generate).not.toHaveBeenCalled();
   });
 
-  it("round-trip every kind of result through the file, and reject other or cut-short bytes", () => {
+  it("round-trip every kind of result through the file, and reject other or cut-short bytes", async () => {
     const generated = { kind: "generated" as const, uvs: Float32Array.of(0, 0.5, 1, 0.25), source: Uint32Array.of(0, 2), indices: Uint32Array.of(0, 1, 1) };
-    const bytes = encodeStoredLightmapUvs([{ key: "a:1:3", result: generated }, { key: "b:4:6", result: { kind: "kept" } }, { key: "c:4:6", result: { kind: "inUse" } }]);
-    const back = decodeStoredLightmapUvs(bytes)!;
+    const bytes = await encodeStoredLightmapUvs([{ key: "a:1:3", result: generated }, { key: "b:4:6", result: { kind: "kept" } }, { key: "c:4:6", result: { kind: "inUse" } }]);
+    const back = (await decodeStoredLightmapUvs(bytes))!;
     expect([...back.keys()]).toEqual(["a:1:3", "b:4:6", "c:4:6"]);
     expect(back.get("a:1:3")).toEqual(generated);
     expect(back.get("b:4:6")).toEqual({ kind: "kept" });
     expect(back.get("c:4:6")).toEqual({ kind: "inUse" });
-    expect(decodeStoredLightmapUvs(bytes.subarray(0, bytes.length - 4))).toBeNull();
-    expect(decodeStoredLightmapUvs(new Uint8Array(8))).toBeNull();
-    expect(decodeStoredLightmapUvs(new TextEncoder().encode("{}"))).toBeNull();
+    expect(await decodeStoredLightmapUvs(bytes.subarray(0, bytes.length - 4))).toBeNull();
+    expect(await decodeStoredLightmapUvs(new Uint8Array(8))).toBeNull();
+    expect(await decodeStoredLightmapUvs(new TextEncoder().encode("{}"))).toBeNull();
   });
 });

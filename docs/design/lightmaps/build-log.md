@@ -51,3 +51,23 @@ Log of builds, measurements and findings. Newest last.
   the floor). Packing sizes charts by total surface area, so the big faces end up at about 0.6 of the target density (a sixth of the chart for half the area).
   Not fixed (an area-proportional cube unwrap, or packing by the largest face, would); the tech demo lowers the floor's
   `lightmapScale` instead.
+
+## 2026-12-07 — stored lightmap UVs and the worker bake (ADR 0695)
+
+- **Stored UV2:** the editor's import writes `<model>.lightmapuv` beside each `auto` model (an entry per mesh by its
+  cache key; generated layouts as meshoptimizer vertex and index streams). Games read it and never unwrap; the export
+  and `tools/bake-lightmaps.mjs` unwrap only meshes without a current entry (the export warns once per model).
+- **Sizes for the tech demo's 26 models** (measured in Node with the inline host, the store capturing bytes; nothing
+  written into the sample): 19.33 MB as raw arrays, **7.28 MB coded** (38%), beside 15.6 MB of `.glb`. Largest:
+  `island_tree_01` 1.33 MB, `ship_pinnace` 0.88 MB, `coastal_cliff_02` 0.84 MB, `coastal_cliff_01` 0.82 MB. The three
+  lightmapped props: `Barrel_01` 21 KB, `wooden_crate_01` 53 KB, `wicker_basket_01` 87 KB. Unwrap times on this loaded
+  container (what an export without stored files spends): the scans 24–85 s each (`coast_rocks_01` 85 s,
+  `coastal_cliff_01` 84 s), everything else under 6 s. Committed, the sample would be about 52 MB, under its 60 MB tripwire.
+- **Bake hash:** unchanged (mesh version = model file size). `node tools/bake-lightmaps.mjs samples/techdemo --status`
+  still reads `current`, hash `78b4eedd7aa27051`; no re-bake.
+- **Worker bake:** the browser editor's `loadBakeCore()` now returns a core forwarding to one module Worker running the
+  wasm core (`bakeWorkerCore.ts`, `bakeWorker.ts`); progress per tile and cancel at the next tile as before; Tauri keeps
+  the native commands; Node keeps the inline wasm. Over a `MessageChannel` the worker path bakes bit-identical texels and
+  probes to the inline core (`bakeWorkerCore.test.ts`). Not run in a real browser here.
+- **Wasm threads:** not built (nightly `+atomics` std, `wasm-bindgen-rayon`, a cross-origin-isolated editor page);
+  several workers per atlas would need the core to merge tiles before its finish step. Both stay open (ADR 0695 §5).

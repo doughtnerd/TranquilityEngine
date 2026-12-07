@@ -5,8 +5,9 @@
 //   node tools/bake-lightmaps.mjs <projectDir> [scene] [--status | --licences]
 //
 // - Reads the project folder as the Node commands do (`readProject`), instantiates the scene into an Editor World where
-//   nothing runs (as the editor's scene tab and `npm run nav:bake` do), with lightmap UVs generated inline for models
-//   whose sidecar says `lightmapUVs: "auto"` (the export's inline host; the editor's import worker runs the same xatlas).
+//   nothing runs (as the editor's scene tab and `npm run nav:bake` do). Models whose sidecar says `lightmapUVs: "auto"`
+//   use the lightmap UVs the editor stored beside them (`<model>.lightmapuv`, ADR 0695); a model without a current
+//   stored file gets them generated inline (the editor's import worker runs the same xatlas). Nothing is stored.
 // - The settings are the scene file's `settings.lightmapping` (the Lighting panel's), and a mesh's data version for the
 //   input hash is its file's size, as the panel's is, so the editor reads the bake as current.
 // - Writes `<scene>.lightmaps/` and each `refresh: "baked"` light probe volume's `.lpv`. A volume whose `bakedData`
