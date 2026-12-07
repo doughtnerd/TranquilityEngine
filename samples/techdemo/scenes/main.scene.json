@@ -19004,6 +19004,461 @@
           }
         }
       ]
+    },
+    {
+      "id": "lh-lighthouse",
+      "name": "Lighthouse",
+      "prefab": "prefabs/lighthouse/lighthouse.prefab.json",
+      "overrides": [
+        {
+          "name": "Lighthouse"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -196,
+            38.025,
+            198
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "lh-station-9",
+      "name": "Station 9: The Lighthouse",
+      "parent": "viewpoints",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -166,
+              44.025,
+              172
+            ],
+            "rotation": [
+              -0.110896,
+              -0.411602,
+              -0.050538,
+              0.903179
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "h-office",
+      "name": "Harbour Master's Office",
+      "prefab": "prefabs/office/office.prefab.json",
+      "overrides": [
+        {
+          "name": "Harbour Master's Office"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            16,
+            2.55,
+            -46
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h-regatta",
+      "name": "Regatta (bay)",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.RegattaView",
+          "data": {
+            "blueBoat": {
+              "$node": "h-boat-blue"
+            },
+            "redBoat": {
+              "$node": "h-boat-red"
+            },
+            "blueMarker": {
+              "$node": "h-marker-blue"
+            },
+            "redMarker": {
+              "$node": "h-marker-red"
+            },
+            "farMarkLamp": {
+              "$node": "h-mark-2-lamp"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": "h-boat-blue",
+      "name": "Blue Sailboat",
+      "prefab": "prefabs/office/sailboat_blue.prefab.json",
+      "parent": "h-regatta",
+      "overrides": [
+        {
+          "name": "Blue Sailboat"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -30,
+            0,
+            -60
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.5,
+            0,
+            0.866025
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h-marker-blue",
+      "name": "Server Marker (blue)",
+      "prefab": "prefabs/office/server_marker_blue.prefab.json",
+      "parent": "h-regatta",
+      "overrides": [
+        {
+          "name": "Server Marker (blue)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -30,
+            0,
+            -60
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h-boat-red",
+      "name": "Red Sailboat",
+      "prefab": "prefabs/office/sailboat_red.prefab.json",
+      "parent": "h-regatta",
+      "overrides": [
+        {
+          "name": "Red Sailboat"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -33,
+            0,
+            -66
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            -0.5,
+            0,
+            0.866025
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h-marker-red",
+      "name": "Server Marker (red)",
+      "prefab": "prefabs/office/server_marker_red.prefab.json",
+      "parent": "h-regatta",
+      "overrides": [
+        {
+          "name": "Server Marker (red)"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -33,
+            0,
+            -66
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h-mark-0",
+      "name": "Course Mark 1",
+      "prefab": "prefabs/office/course_mark.prefab.json",
+      "parent": "h-regatta",
+      "overrides": [
+        {
+          "name": "Course Mark 1"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -24,
+            0,
+            -50
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h-mark-1",
+      "name": "Course Mark 2",
+      "prefab": "prefabs/office/course_mark.prefab.json",
+      "parent": "h-regatta",
+      "overrides": [
+        {
+          "name": "Course Mark 2"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -70,
+            0,
+            -56
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h-mark-2",
+      "name": "Course Mark 3",
+      "prefab": "prefabs/office/course_mark.prefab.json",
+      "parent": "h-regatta",
+      "overrides": [
+        {
+          "name": "Course Mark 3"
+        },
+        {
+          "component": "engine.Transform",
+          "field": "position",
+          "value": [
+            -50,
+            0,
+            -86
+          ]
+        },
+        {
+          "component": "engine.Transform",
+          "field": "rotation",
+          "value": [
+            0,
+            0,
+            0,
+            1
+          ]
+        }
+      ]
+    },
+    {
+      "id": "h-mark-2-lamp",
+      "name": "Far Mark Lamp",
+      "parent": "h-mark-2",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.5,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ],
+      "active": false
+    },
+    {
+      "id": "h-mark-2-lamp-glow",
+      "name": "Glow",
+      "parent": "h-mark-2-lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.35,
+              0.35,
+              0.35
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/regatta_mark_lamp.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "h-mark-2-lamp-light",
+      "name": "Light",
+      "parent": "h-mark-2-lamp",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 400,
+            "color": [
+              1,
+              0.85,
+              0.5,
+              1
+            ],
+            "range": 14,
+            "volumetricIntensity": 0.8
+          }
+        }
+      ]
+    },
+    {
+      "id": "h-station-12",
+      "name": "Station 12: The Harbour Master's Office",
+      "parent": "viewpoints",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              14,
+              9.55,
+              -31
+            ],
+            "rotation": [
+              0.019945,
+              -0.97625,
+              0.102608,
+              0.189764
+            ]
+          }
+        }
+      ]
     }
   ]
 }

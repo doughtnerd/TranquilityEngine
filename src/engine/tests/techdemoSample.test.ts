@@ -238,7 +238,7 @@ describe("tech demo sample", () => {
       expect(problems, m).toEqual([]);
       for (const tex of [settings.texture, settings.normalMap, settings.metalRoughMap, settings.occlusionMap].filter(Boolean)) expect(all, `${m}: ${tex}`).toContain(tex.replace(/^asset:/, ""));
     }
-    expect(json("project.json").input.actionSets).toEqual(expect.arrayContaining(["input/techdemo.actions.json", "input/tour.actions.json", "input/arcade.actions.json"]));
+    expect(json("project.json").input.actionSets).toEqual(expect.arrayContaining(["input/techdemo.actions.json", "input/tour.actions.json", "input/arcade.actions.json", "input/office.actions.json"]));
     const actions = json("input/techdemo.actions.json").actions.map((a: { name: string }) => a.name);
     for (const m of json("input/yard.input.json").mappings) expect(actions).toContain(m.action);
     const graph = json("graphs/villager.animgraph.json");
@@ -255,7 +255,7 @@ describe("tech demo sample", () => {
     expect(allOf(DecalProjector).length).toBeGreaterThanOrEqual(40);
     expect(allOf(LineRenderer).length).toBeGreaterThanOrEqual(8);
     expect(allOf(TrailRenderer).length).toBe(4);
-    expect(allOf(WaterWake).length).toBe(2);
+    expect(allOf(WaterWake).length).toBe(4); // the pinnace, the Dutch ship and the two regatta sailboats (M7b)
     expect(allOf(ReflectionProbe).length).toBe(2); // the harbour's and the tavern's
     expect(allOf(InputContext).map((c) => c.context)).toContain("input/yard.input.json");
     expect(GameObject.findObjectOfType(FreeFlyCamera)!.node.getComponent(CameraShake)).not.toBeNull();

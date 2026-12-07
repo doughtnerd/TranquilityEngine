@@ -311,6 +311,71 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `ui/creditList.ts` | `tools/ui.mjs` | the credits screen's list |
 <!-- ui:end -->
 
+<!-- lighthouse:begin -->
+### Lighthouse (M7b) (written by `tools/lighthouse.mjs`)
+
+| File | Made by | Notes |
+|---|---|---|
+| `effects/lighthouse_wind.particles.json` | `tools/lighthouse.mjs` | lighthouse spindrift: ambient effect type, stretched streaks blown east |
+| `materials/lh_brass.material.json` | `tools/lighthouse.mjs` | material |
+| `materials/lh_copper.material.json` | `tools/lighthouse.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/lh_glass.material.json` | `tools/lighthouse.mjs` | material |
+| `materials/lh_iron.material.json` | `tools/lighthouse.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/lh_lamp.material.json` | `tools/lighthouse.mjs` | material |
+| `materials/lh_lens.material.json` | `tools/lighthouse.mjs` | material |
+| `materials/lh_plaster.material.json` | `tools/lighthouse.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/lh_prism.material.json` | `tools/lighthouse.mjs` | material |
+| `materials/lh_red.material.json` | `tools/lighthouse.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/lh_roof.material.json` | `tools/lighthouse.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/lh_stone.material.json` | `tools/lighthouse.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/lh_window.material.json` | `tools/lighthouse.mjs` | material |
+| `materials/lh_wood.material.json` | `tools/lighthouse.mjs` | material: ambientCG maps (see Third-party art) |
+| `prefabs/lighthouse/lighthouse.prefab.json` | `tools/lighthouse.mjs` | station 9: the lighthouse (shapes, a turning Fresnel lens with transmission and iridescence, two volumetric spot beams, cliff mist, spindrift, the wind zone) |
+| `strings/lighthouse.de.strings.json` | `tools/lighthouse.mjs` | lighthouse station captions (de) |
+| `strings/lighthouse.fr.strings.json` | `tools/lighthouse.mjs` | lighthouse station captions (fr) |
+| `strings/lighthouse.strings.json` | `tools/lighthouse.mjs` | lighthouse station captions |
+<!-- lighthouse:end -->
+
+<!-- office:begin -->
+### Harbour master's office and regatta (M7b) (written by `tools/office.mjs`)
+
+| File | Made by | Notes |
+|---|---|---|
+| `input/office.actions.json` | `tools/office.mjs` | station 12: the harbour board's action set |
+| `input/office.input.json` | `tools/office.mjs` | station 12: the office's input context (L latency, P loss, B rebind) |
+| `materials/office_flag_blue.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/office_flag_red.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/office_flag_yellow.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/office_iron.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/office_lamp_glow.material.json` | `tools/office.mjs` | material |
+| `materials/office_plaster.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/office_roof.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/office_sign.material.json` | `tools/office.mjs` | material |
+| `materials/office_stone.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/office_window.material.json` | `tools/office.mjs` | material |
+| `materials/office_wood.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/regatta_deck.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/regatta_hull_blue.material.json` | `tools/office.mjs` | material |
+| `materials/regatta_hull_red.material.json` | `tools/office.mjs` | material |
+| `materials/regatta_mark_lamp.material.json` | `tools/office.mjs` | material |
+| `materials/regatta_mark.material.json` | `tools/office.mjs` | material |
+| `materials/regatta_marker_blue.material.json` | `tools/office.mjs` | material |
+| `materials/regatta_marker_red.material.json` | `tools/office.mjs` | material |
+| `materials/regatta_sail.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `materials/regatta_spar.material.json` | `tools/office.mjs` | material: ambientCG maps (see Third-party art) |
+| `prefabs/office/course_mark.prefab.json` | `tools/office.mjs` | station 12: a regatta course mark (shapes, kinematic Buoyancy) |
+| `prefabs/office/office.prefab.json` | `tools/office.mjs` | station 12: the harbour master's office (shapes, sign, signal mast) and its world-space board (UIView world, input context) |
+| `prefabs/office/sailboat_blue.prefab.json` | `tools/office.mjs` | station 12: the blue regatta sailboat on the bay (shapes, kinematic Buoyancy, WaterWake; posed from the client World) |
+| `prefabs/office/sailboat_red.prefab.json` | `tools/office.mjs` | station 12: the red regatta sailboat on the bay (shapes, kinematic Buoyancy, WaterWake; posed from the client World) |
+| `prefabs/office/server_marker_blue.prefab.json` | `tools/office.mjs` | station 12: where the server has the blue boat (a glowing marker, posed from the server World) |
+| `prefabs/office/server_marker_red.prefab.json` | `tools/office.mjs` | station 12: where the server has the red boat (a glowing marker, posed from the server World) |
+| `scenes/regatta.scene.json` | `tools/office.mjs` | station 12: the regatta scene both regatta Worlds load (Replicated sailboats and marks, interest) |
+| `strings/office.de.strings.json` | `tools/office.mjs` | harbour master's office and board strings (de) |
+| `strings/office.fr.strings.json` | `tools/office.mjs` | harbour master's office and board strings (fr) |
+| `strings/office.strings.json` | `tools/office.mjs` | harbour master's office and board strings |
+| `textures/generated/sign_harbour_master.png` | `tools/office.mjs` | the harbour master's sign (SVG drawn by tools/office.mjs) |
+<!-- office:end -->
+
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
 
 Poly Haven models are decimated, compressed (meshopt) and re-encoded (WebP textures) from the sources named;

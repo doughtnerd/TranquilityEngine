@@ -241,7 +241,8 @@
     "actionSets": [
       "input/techdemo.actions.json",
       "input/arcade.actions.json",
-      "input/tour.actions.json"
+      "input/tour.actions.json",
+      "input/office.actions.json"
     ]
   },
   "navigation": {
@@ -317,6 +318,137 @@
       "townsfolk": {
         "name": "speaker.townsfolk",
         "color": "#a9c3dc"
+      }
+    }
+  },
+  "bootstrap": {
+    "worlds": [
+      {
+        "name": "Main"
+      },
+      {
+        "name": "RegattaServer",
+        "tags": [
+          "server"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ],
+        "replication": {
+          "sendRate": 20
+        }
+      },
+      {
+        "name": "RegattaClient",
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
+      }
+    ],
+    "links": [
+      {
+        "from": "RegattaClient",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "calm",
+          "latencyMs": 20,
+          "jitterMs": 0,
+          "loss": 0
+        }
+      },
+      {
+        "from": "RegattaClient Calm",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "calm",
+          "latencyMs": 20,
+          "jitterMs": 0,
+          "loss": 0
+        }
+      },
+      {
+        "from": "RegattaClient Lag",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "lag",
+          "latencyMs": 220,
+          "jitterMs": 30,
+          "loss": 0
+        }
+      },
+      {
+        "from": "RegattaClient Lossy",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "lossy",
+          "latencyMs": 20,
+          "jitterMs": 0,
+          "loss": 0.1
+        }
+      },
+      {
+        "from": "RegattaClient Storm",
+        "to": "RegattaServer",
+        "transport": "loopback",
+        "options": {
+          "path": "storm",
+          "latencyMs": 220,
+          "jitterMs": 30,
+          "loss": 0.1
+        }
+      }
+    ],
+    "templates": {
+      "RegattaClient Calm": {
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
+      },
+      "RegattaClient Lag": {
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
+      },
+      "RegattaClient Lossy": {
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
+      },
+      "RegattaClient Storm": {
+        "tags": [
+          "client"
+        ],
+        "renders": false,
+        "input": false,
+        "scenes": [
+          "scenes/regatta.scene.json"
+        ]
       }
     }
   }

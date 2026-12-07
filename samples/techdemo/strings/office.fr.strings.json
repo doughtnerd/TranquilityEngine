@@ -1,0 +1,101 @@
+{
+  "format": "myco.translation@1",
+  "language": "fr",
+  "strings": {
+    "office.station.name": {
+      "text": "Capitainerie",
+      "status": "translated",
+      "source": null
+    },
+    "office.station.features": {
+      "text": "Le réseau dans une seule page : une régate courue dans un monde serveur et suivie par un monde client sur un lien local, avec bateaux prédits et interpolés, gestion de l’intérêt, latence et pertes réglables. Un tableau d’interface dans la scène, la réaffectation des touches, le lien de débogage.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.title": {
+      "text": "Capitainerie · Régate",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.subtitle": {
+      "text": "Deux bateaux courent dans un monde serveur. La baie les montre tels qu’un monde client les voit, par un lien dans cette page.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.latency": {
+      "text": "Latence : {ms} ms (± {jitter} ms)",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.loss": {
+      "text": "Pertes de paquets : {percent} %",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.toggle": {
+      "text": "Changer [{key}]",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.switching": {
+      "text": "Reconnexion du monde client…",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.connecting": {
+      "text": "Le monde client se connecte…",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.rtt": {
+      "text": "Aller-retour mesuré par le client : {ms} ms",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.blue.predicted": {
+      "text": "Bleu, celui du client : prédit. Il devance sa balise serveur et se recale quand un instantané le contredit.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.blue.waiting": {
+      "text": "Bleu, celui du client : en attente que le serveur le lui confie…",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.red": {
+      "text": "Rouge, celui du serveur : interpolé. Il suit sa balise avec la latence plus un tampon de 100 ms.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.mark.seen": {
+      "text": "Bouée lointaine : pertinente. La gestion de l’intérêt l’envoie tant que le bateau bleu est proche (sa lampe est allumée).",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.mark.hidden": {
+      "text": "Bouée lointaine : non pertinente. Le bateau bleu est trop loin, le serveur ne l’envoie pas (sa lampe est éteinte).",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.rebind": {
+      "text": "Réaffecter : appuyez sur [{key}], puis sur la touche voulue pour la latence (actuellement [{latencyKey}]). Paramètres › Commandes pour le reste.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.rebind.waiting": {
+      "text": "Appuyez sur une touche ou un bouton pour la latence… (Échap annule)",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.debug": {
+      "text": "Lien de débogage : exportez avec le débogage activé, lancez le jeu, puis saisissez le code d’appairage qu’il affiche (F8 le réaffiche) dans la fenêtre Connecter de l’éditeur de bureau pour le profiler en direct.",
+      "status": "translated",
+      "source": null
+    },
+    "office.board.splitscreen": {
+      "text": "Deux joueurs locaux en écran partagé ne font pas partie de cette démo : elle a une caméra et une vue.",
+      "status": "translated",
+      "source": null
+    }
+  }
+}

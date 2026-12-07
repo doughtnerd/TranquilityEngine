@@ -1,0 +1,927 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "office",
+      "name": "Harbour Master's Office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "plinth",
+      "name": "Stone Plinth",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -1.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              7.6,
+              2.2,
+              5.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_stone.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "walls",
+      "name": "Walls",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.5,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              7,
+              3,
+              5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_plaster.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof",
+      "name": "Roof",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0.382683,
+              0.92388
+            ],
+            "scale": [
+              4.95,
+              4.95,
+              5.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_roof.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "door",
+      "name": "Door",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.2,
+              1.05,
+              2.53
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1,
+              2.1,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "door-step",
+      "name": "Door Step",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.2,
+              -0.12,
+              3.05
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.4,
+              0.24,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_stone.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-n-0",
+      "name": "Window (north 1)",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.6,
+              1.7,
+              2.53
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.9,
+              1,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-n-1",
+      "name": "Window (north 2)",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.4,
+              1.7,
+              2.53
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.9,
+              1,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-w-0",
+      "name": "Window (west 1)",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.53,
+              1.7,
+              -1.1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.06,
+              1,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-w-1",
+      "name": "Window (west 2)",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.53,
+              1.7,
+              1.1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.06,
+              1,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "sign",
+      "name": "Sign",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.9,
+              2.82
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              2.4,
+              0.6,
+              0.06
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_sign.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern",
+      "name": "Wall Lantern",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.1,
+              2.4,
+              2.75
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern-glass",
+      "name": "Glass",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.16,
+              0.24,
+              0.16
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_lamp_glow.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern-cap",
+      "name": "Cap",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.15,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.22,
+              0.05,
+              0.22
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/office_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern-light",
+      "name": "Lantern Light",
+      "parent": "lantern",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 320,
+            "color": [
+              1,
+              0.72,
+              0.42,
+              1
+            ],
+            "range": 7,
+            "volumetricIntensity": 0.6
+          }
+        }
+      ]
+    },
+    {
+      "id": "mast",
+      "name": "Signal Mast",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -4.7,
+              0,
+              -1.9
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "mast-pole",
+      "name": "Pole",
+      "parent": "mast",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              4.5,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.16,
+              9,
+              0.16
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/regatta_spar.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "mast-yard",
+      "name": "Yard",
+      "parent": "mast",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              7.4,
+              0
+            ],
+            "rotation": [
+              0.707107,
+              0,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.08,
+              2.6,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/regatta_spar.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "flag-0",
+      "name": "Signal Flag 1",
+      "parent": "mast",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.45,
+              6.9,
+              -1
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.8,
+              0.55,
+              0.02
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_flag_red.material.json",
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "flag-1",
+      "name": "Signal Flag 2",
+      "parent": "mast",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.45,
+              6.9,
+              1
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.8,
+              0.55,
+              0.02
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_flag_yellow.material.json",
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "flag-2",
+      "name": "Signal Flag 3",
+      "parent": "mast",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.45,
+              8.6,
+              0
+            ],
+            "rotation": [
+              0,
+              0.707107,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.8,
+              0.55,
+              0.02
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_flag_blue.material.json",
+            "castShadows": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "board",
+      "name": "Harbour Board",
+      "parent": "office",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.2,
+              -0.851,
+              4.7
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "board-post-w",
+      "name": "Post",
+      "parent": "board",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.3,
+              0.9,
+              -0.05
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.14,
+              4.2,
+              0.14
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "board-post-e",
+      "name": "Post",
+      "parent": "board",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.3,
+              0.9,
+              -0.05
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.14,
+              4.2,
+              0.14
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "board-back",
+      "name": "Backing",
+      "parent": "board",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.9,
+              -0.06
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              2.6,
+              2,
+              0.08
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "board-roof",
+      "name": "Hood",
+      "parent": "board",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3,
+              0.05
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              2.9,
+              0.06,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_roof.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "board-ui",
+      "name": "Board UI",
+      "parent": "board",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              1.9,
+              -0.01
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.UIView",
+          "data": {
+            "component": "asset:ui/HarbourBoard.svelte",
+            "mode": "world",
+            "referenceResolution": [
+              800,
+              600
+            ],
+            "pixelSize": 0.003,
+            "maxUpdateRate": 10
+          }
+        },
+        {
+          "type": "techdemo.HarbourBoard",
+          "data": {
+            "refreshSeconds": 0.25
+          }
+        },
+        {
+          "type": "engine.InputContext",
+          "data": {
+            "context": "input/office.input.json",
+            "priority": 20
+          }
+        }
+      ]
+    }
+  ]
+}

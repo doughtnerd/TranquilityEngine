@@ -1,0 +1,196 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "mark",
+      "name": "Course Mark",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Buoyancy",
+          "data": {
+            "mode": "kinematic",
+            "points": [
+              [
+                -0.5,
+                0,
+                0
+              ],
+              [
+                0.5,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                0.5
+              ],
+              [
+                0,
+                0,
+                -0.5
+              ]
+            ],
+            "follow": 3
+          }
+        }
+      ]
+    },
+    {
+      "id": "float",
+      "name": "Float",
+      "parent": "mark",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.3,
+              1.1,
+              1.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/regatta_mark.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "top",
+      "name": "Top",
+      "parent": "mark",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.75,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.9,
+              0.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/regatta_mark.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole",
+      "name": "Pole",
+      "parent": "mark",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              2.4,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/office_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "flag",
+      "name": "Flag",
+      "parent": "mark",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.35,
+              2.95,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.7,
+              0.45,
+              0.02
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/office_flag_red.material.json"
+          }
+        }
+      ]
+    }
+  ]
+}

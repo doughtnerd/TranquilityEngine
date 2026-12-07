@@ -1,0 +1,82 @@
+{
+  "format": "myco.strings@1",
+  "language": "en",
+  "strings": [
+    {
+      "key": "office.station.name",
+      "text": "Harbour Master’s Office"
+    },
+    {
+      "key": "office.station.features",
+      "text": "Networking in one page: a regatta raced in a server World and watched through a client World over a loopback link, with predicted and interpolated boats, interest management and switchable latency and loss. A world-space UI board, input rebinding, the debug link."
+    },
+    {
+      "key": "office.board.title",
+      "text": "Harbour Master · Regatta"
+    },
+    {
+      "key": "office.board.subtitle",
+      "text": "Two boats race in a server World. The bay shows them as a client World sees them, over a link inside this page."
+    },
+    {
+      "key": "office.board.latency",
+      "text": "Latency: {ms} ms (± {jitter} ms)"
+    },
+    {
+      "key": "office.board.loss",
+      "text": "Packet loss: {percent} %"
+    },
+    {
+      "key": "office.board.toggle",
+      "text": "Change [{key}]"
+    },
+    {
+      "key": "office.board.switching",
+      "text": "Reconnecting the client World…"
+    },
+    {
+      "key": "office.board.connecting",
+      "text": "The client World is connecting…"
+    },
+    {
+      "key": "office.board.rtt",
+      "text": "Round trip the client measures: {ms} ms"
+    },
+    {
+      "key": "office.board.blue.predicted",
+      "text": "Blue, the client’s own: predicted. It sails ahead of its server marker and snaps back when a snapshot disagrees."
+    },
+    {
+      "key": "office.board.blue.waiting",
+      "text": "Blue, the client’s own: waiting for the server to hand it over…"
+    },
+    {
+      "key": "office.board.red",
+      "text": "Red, the server’s: interpolated. It trails its marker by the latency plus a 100 ms buffer."
+    },
+    {
+      "key": "office.board.mark.seen",
+      "text": "Far mark: relevant. Interest management sends it while the blue boat is near (its lamp is lit)."
+    },
+    {
+      "key": "office.board.mark.hidden",
+      "text": "Far mark: not relevant. The blue boat is out of range, so the server doesn’t send it (its lamp is dark)."
+    },
+    {
+      "key": "office.board.rebind",
+      "text": "Rebind: press [{key}], then the key you want for latency (now [{latencyKey}]). Settings › Controls rebinds the rest."
+    },
+    {
+      "key": "office.board.rebind.waiting",
+      "text": "Press a key or button for latency… (Esc cancels)"
+    },
+    {
+      "key": "office.board.debug",
+      "text": "Debug link: export with Debugging on, run the build, then type the pairing code it shows (F8 shows it again) into the desktop editor’s Connect dialog to profile it live."
+    },
+    {
+      "key": "office.board.splitscreen",
+      "text": "Two local players on split screen aren’t part of this demo: it has one camera and one view."
+    }
+  ]
+}

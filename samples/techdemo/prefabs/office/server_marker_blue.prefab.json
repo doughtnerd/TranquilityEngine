@@ -1,0 +1,196 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "marker",
+      "name": "Server Marker (blue)",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Buoyancy",
+          "data": {
+            "mode": "kinematic",
+            "points": [
+              [
+                -0.25,
+                0,
+                0
+              ],
+              [
+                0.25,
+                0,
+                0
+              ],
+              [
+                0,
+                0,
+                0.25
+              ],
+              [
+                0,
+                0,
+                -0.25
+              ]
+            ],
+            "follow": 4
+          }
+        }
+      ]
+    },
+    {
+      "id": "float",
+      "name": "Float",
+      "parent": "marker",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.5,
+              0.35,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/office_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "pole",
+      "name": "Pole",
+      "parent": "marker",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              4.5,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              9,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/office_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cap",
+      "name": "Glow",
+      "parent": "marker",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              9.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.4,
+              0.4,
+              0.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/regatta_marker_blue.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "light",
+      "name": "Light",
+      "parent": "marker",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              9.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 160,
+            "color": "#2b5fae",
+            "range": 8,
+            "volumetricIntensity": 0.4
+          }
+        }
+      ]
+    }
+  ]
+}

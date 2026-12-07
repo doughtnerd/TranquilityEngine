@@ -1,0 +1,3156 @@
+{
+  "format": "myco.scene@6",
+  "nodes": [
+    {
+      "id": "lighthouse",
+      "name": "Lighthouse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.WindZone",
+          "data": {
+            "radius": 45,
+            "noise": "handheld",
+            "strength": 0.8,
+            "frequency": 1.6,
+            "fadeSeconds": 1.5
+          }
+        }
+      ]
+    },
+    {
+      "id": "tower",
+      "name": "Tower",
+      "parent": "lighthouse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "plinth",
+      "name": "Stone Plinth",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -1.05,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              8,
+              4.5,
+              8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_stone.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "drum-0",
+      "name": "Drum 1",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5.6,
+              3.6,
+              5.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_plaster.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "drum-1",
+      "name": "Drum 2",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              6.6,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5.25,
+              3.6,
+              5.25
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_plaster.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "drum-2",
+      "name": "Drum 3",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              10.2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.9,
+              3.6,
+              4.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_plaster.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "drum-3",
+      "name": "Drum 4",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              13.8,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.55,
+              3.6,
+              4.55
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_red.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "drum-4",
+      "name": "Drum 5",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              17.4,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.2,
+              3.6,
+              4.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_plaster.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cornice",
+      "name": "Cornice",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              19.32,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              4.7,
+              0.24,
+              4.7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_stone.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "door",
+      "name": "Door",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.82,
+              2.3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.12,
+              2.2,
+              1.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "door-step",
+      "name": "Door Step",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              3.3,
+              1.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.2,
+              0.2,
+              1.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_stone.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-0",
+      "name": "Stair Window 1",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              4.2,
+              2.78
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.5,
+              0.9,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-1",
+      "name": "Stair Window 2",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              8,
+              -2.605
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.5,
+              0.9,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-2",
+      "name": "Stair Window 3",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              11.8,
+              2.43
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.5,
+              0.9,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "window-3",
+      "name": "Stair Window 4",
+      "parent": "tower",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              15.6,
+              -2.255
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.5,
+              0.9,
+              0.1
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "gallery",
+      "name": "Gallery",
+      "parent": "lighthouse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              19.45,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "gallery-deck",
+      "name": "Gallery Deck",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              5.8,
+              0.2,
+              5.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-0",
+      "name": "Rail Post 1",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.75,
+              0.55,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-0",
+      "name": "Rail 1",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.645,
+              1.05,
+              0.526
+            ],
+            "rotation": [
+              0,
+              -0.098017,
+              0,
+              0.995185
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-1",
+      "name": "Rail Post 2",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.541,
+              0.55,
+              1.052
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-1",
+      "name": "Rail 2",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.243,
+              1.05,
+              1.498
+            ],
+            "rotation": [
+              0,
+              -0.290285,
+              0,
+              0.95694
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-2",
+      "name": "Rail Post 3",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.945,
+              0.55,
+              1.945
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-2",
+      "name": "Rail 3",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.498,
+              1.05,
+              2.243
+            ],
+            "rotation": [
+              0,
+              -0.471397,
+              0,
+              0.881921
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-3",
+      "name": "Rail Post 4",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.052,
+              0.55,
+              2.541
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-3",
+      "name": "Rail 4",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.526,
+              1.05,
+              2.645
+            ],
+            "rotation": [
+              0,
+              -0.634393,
+              0,
+              0.77301
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-4",
+      "name": "Rail Post 5",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.55,
+              2.75
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-4",
+      "name": "Rail 5",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.526,
+              1.05,
+              2.645
+            ],
+            "rotation": [
+              0,
+              -0.77301,
+              0,
+              0.634393
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-5",
+      "name": "Rail Post 6",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.052,
+              0.55,
+              2.541
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-5",
+      "name": "Rail 6",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.498,
+              1.05,
+              2.243
+            ],
+            "rotation": [
+              0,
+              -0.881921,
+              0,
+              0.471397
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-6",
+      "name": "Rail Post 7",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.945,
+              0.55,
+              1.945
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-6",
+      "name": "Rail 7",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.243,
+              1.05,
+              1.498
+            ],
+            "rotation": [
+              0,
+              -0.95694,
+              0,
+              0.290285
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-7",
+      "name": "Rail Post 8",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.541,
+              0.55,
+              1.052
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-7",
+      "name": "Rail 8",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.645,
+              1.05,
+              0.526
+            ],
+            "rotation": [
+              0,
+              -0.995185,
+              0,
+              0.098017
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-8",
+      "name": "Rail Post 9",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.75,
+              0.55,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-8",
+      "name": "Rail 9",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.645,
+              1.05,
+              -0.526
+            ],
+            "rotation": [
+              0,
+              -0.995185,
+              0,
+              -0.098017
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-9",
+      "name": "Rail Post 10",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.541,
+              0.55,
+              -1.052
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-9",
+      "name": "Rail 10",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -2.243,
+              1.05,
+              -1.498
+            ],
+            "rotation": [
+              0,
+              -0.95694,
+              0,
+              -0.290285
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-10",
+      "name": "Rail Post 11",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.945,
+              0.55,
+              -1.945
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-10",
+      "name": "Rail 11",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.498,
+              1.05,
+              -2.243
+            ],
+            "rotation": [
+              0,
+              -0.881921,
+              0,
+              -0.471397
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-11",
+      "name": "Rail Post 12",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.052,
+              0.55,
+              -2.541
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-11",
+      "name": "Rail 12",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.526,
+              1.05,
+              -2.645
+            ],
+            "rotation": [
+              0,
+              -0.77301,
+              0,
+              -0.634393
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-12",
+      "name": "Rail Post 13",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.55,
+              -2.75
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-12",
+      "name": "Rail 13",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.526,
+              1.05,
+              -2.645
+            ],
+            "rotation": [
+              0,
+              -0.634393,
+              0,
+              -0.77301
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-13",
+      "name": "Rail Post 14",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.052,
+              0.55,
+              -2.541
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-13",
+      "name": "Rail 14",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.498,
+              1.05,
+              -2.243
+            ],
+            "rotation": [
+              0,
+              -0.471397,
+              0,
+              -0.881921
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-14",
+      "name": "Rail Post 15",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.945,
+              0.55,
+              -1.945
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-14",
+      "name": "Rail 15",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.243,
+              1.05,
+              -1.498
+            ],
+            "rotation": [
+              0,
+              -0.290285,
+              0,
+              -0.95694
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "post-15",
+      "name": "Rail Post 16",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.541,
+              0.55,
+              -1.052
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.05,
+              1,
+              0.05
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "rail-15",
+      "name": "Rail 16",
+      "parent": "gallery",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.645,
+              1.05,
+              -0.526
+            ],
+            "rotation": [
+              0,
+              -0.098017,
+              0,
+              -0.995185
+            ],
+            "scale": [
+              0.05,
+              0.05,
+              1.113
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern-room",
+      "name": "Lantern Room",
+      "parent": "lighthouse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "lantern-wall",
+      "name": "Lantern Wall",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              20.15,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3.4,
+              0.9,
+              3.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_red.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "glazing",
+      "name": "Glazing",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              21.8,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3.2,
+              2.4,
+              3.2
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_glass.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mullion-0",
+      "name": "Mullion 1",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.497,
+              21.8,
+              0.62
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              2.4,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mullion-1",
+      "name": "Mullion 2",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.62,
+              21.8,
+              1.497
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              2.4,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mullion-2",
+      "name": "Mullion 3",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.62,
+              21.8,
+              1.497
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              2.4,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mullion-3",
+      "name": "Mullion 4",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.497,
+              21.8,
+              0.62
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              2.4,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mullion-4",
+      "name": "Mullion 5",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -1.497,
+              21.8,
+              -0.62
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              2.4,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mullion-5",
+      "name": "Mullion 6",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -0.62,
+              21.8,
+              -1.497
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              2.4,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mullion-6",
+      "name": "Mullion 7",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0.62,
+              21.8,
+              -1.497
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              2.4,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "mullion-7",
+      "name": "Mullion 8",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              1.497,
+              21.8,
+              -0.62
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              2.4,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_iron.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "roof-plate",
+      "name": "Roof Plate",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              23.1,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3.7,
+              0.2,
+              3.7
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_copper.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "dome",
+      "name": "Dome",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              23.2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              3.4,
+              1.9,
+              3.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/lh_copper.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "vent",
+      "name": "Vent Ball",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              24.3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.55,
+              0.55,
+              0.55
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/lh_copper.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "finial",
+      "name": "Finial",
+      "parent": "lantern-room",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              25,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.07,
+              1.1,
+              0.07
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_iron.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "carriage",
+      "name": "Lens Carriage",
+      "parent": "lighthouse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              21.8,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "techdemo.LighthouseLens",
+          "data": {
+            "turnSeconds": 12,
+            "angle": 0
+          }
+        }
+      ]
+    },
+    {
+      "id": "pedestal",
+      "name": "Pedestal",
+      "parent": "lighthouse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              20.3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.5,
+              1.2,
+              0.5
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_brass.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lens",
+      "name": "Fresnel Lens",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.3,
+              1.7,
+              1.3
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_lens.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "prism-0",
+      "name": "Prism Ring 1",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.75,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.42,
+              0.07,
+              1.42
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_prism.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "prism-1",
+      "name": "Prism Ring 2",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.45,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.42,
+              0.07,
+              1.42
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_prism.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "prism-2",
+      "name": "Prism Ring 3",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.15,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.42,
+              0.07,
+              1.42
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_prism.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "prism-3",
+      "name": "Prism Ring 4",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.15,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.42,
+              0.07,
+              1.42
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_prism.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "prism-4",
+      "name": "Prism Ring 5",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.45,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.42,
+              0.07,
+              1.42
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_prism.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "prism-5",
+      "name": "Prism Ring 6",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.75,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.42,
+              0.07,
+              1.42
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_prism.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bullseye-north",
+      "name": "Bull's-eye (north)",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0.68
+            ],
+            "rotation": [
+              0.707107,
+              0,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.9,
+              0.08,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_prism.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "bullseye-south",
+      "name": "Bull's-eye (south)",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              -0.68
+            ],
+            "rotation": [
+              0.707107,
+              0,
+              0,
+              0.707107
+            ],
+            "scale": [
+              0.9,
+              0.08,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_prism.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "frame-top",
+      "name": "Lens Frame (top)",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0.9,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.36,
+              0.1,
+              1.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_brass.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "frame-bottom",
+      "name": "Lens Frame (bottom)",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.9,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.36,
+              0.1,
+              1.36
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cylinder",
+            "material": "asset:materials/lh_brass.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "lamp",
+      "name": "Lamp",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.32,
+              0.32,
+              0.32
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:sphere",
+            "material": "asset:materials/lh_lamp.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "lamp-light",
+      "name": "Lamp Glow",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "point",
+            "unit": "lumen",
+            "intensity": 900,
+            "color": [
+              1,
+              0.9,
+              0.72,
+              1
+            ],
+            "range": 9,
+            "castShadows": false,
+            "volumetricIntensity": 1
+          }
+        }
+      ]
+    },
+    {
+      "id": "beam-north",
+      "name": "Beam (north)",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              0.75
+            ],
+            "rotation": [
+              0.01309,
+              0,
+              0,
+              0.999914
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "unit": "candela",
+            "intensity": 180000,
+            "color": [
+              1,
+              0.93,
+              0.8,
+              1
+            ],
+            "range": 900,
+            "spotAngle": 7,
+            "spotSoftness": 0.5,
+            "castShadows": true,
+            "shadowQuality": "pcss",
+            "sourceRadius": 0.3,
+            "shadowArea": 60,
+            "volumetricIntensity": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "beam-south",
+      "name": "Beam (south)",
+      "parent": "carriage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              0,
+              -0.75
+            ],
+            "rotation": [
+              0,
+              0.999914,
+              -0.01309,
+              0
+            ]
+          }
+        },
+        {
+          "type": "engine.Light",
+          "data": {
+            "type": "spot",
+            "unit": "candela",
+            "intensity": 180000,
+            "color": [
+              1,
+              0.93,
+              0.8,
+              1
+            ],
+            "range": 900,
+            "spotAngle": 7,
+            "spotSoftness": 0.5,
+            "castShadows": true,
+            "shadowQuality": "pcss",
+            "sourceRadius": 0.3,
+            "shadowArea": 60,
+            "volumetricIntensity": 5
+          }
+        }
+      ]
+    },
+    {
+      "id": "cottage",
+      "name": "Keeper's Cottage",
+      "parent": "lighthouse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              9.5,
+              0.432,
+              -1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "cottage-plinth",
+      "name": "Plinth",
+      "parent": "cottage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              -0.6,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              6.4,
+              2.6,
+              4.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_stone.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cottage-walls",
+      "name": "Walls",
+      "parent": "cottage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              2,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              6,
+              2.6,
+              4.4
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_plaster.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cottage-roof",
+      "name": "Roof",
+      "parent": "cottage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              0,
+              3.3,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0.382683,
+              0.92388
+            ],
+            "scale": [
+              3.4,
+              3.4,
+              4.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_roof.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cottage-door",
+      "name": "Door",
+      "parent": "cottage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.02,
+              1.7,
+              0.8
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.1,
+              1.9,
+              0.9
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_wood.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cottage-window",
+      "name": "Window",
+      "parent": "cottage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -3.02,
+              2.1,
+              -1.2
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.1,
+              0.8,
+              0.8
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_window.material.json",
+            "castShadows": false
+          }
+        }
+      ]
+    },
+    {
+      "id": "cottage-chimney",
+      "name": "Chimney",
+      "parent": "cottage",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              2.2,
+              4.2,
+              1.2
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              0.6,
+              1.8,
+              0.6
+            ]
+          }
+        },
+        {
+          "type": "engine.MeshRenderer",
+          "data": {
+            "mesh": "builtin:cube",
+            "material": "asset:materials/lh_stone.material.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "spindrift",
+      "name": "Spindrift",
+      "parent": "lighthouse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -24,
+              4,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        },
+        {
+          "type": "engine.ParticleSystem",
+          "data": {
+            "effect": "asset:effects/lighthouse_wind.particles.json"
+          }
+        }
+      ]
+    },
+    {
+      "id": "cliff-mist",
+      "name": "Cliff Mist",
+      "parent": "lighthouse",
+      "components": [
+        {
+          "type": "engine.Transform",
+          "data": {
+            "position": [
+              -34,
+              -13,
+              0
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ],
+            "scale": [
+              1.2,
+              0.55,
+              2.6
+            ]
+          }
+        },
+        {
+          "type": "engine.FogVolume",
+          "data": {
+            "density": 0.06,
+            "color": [
+              1,
+              0.92,
+              0.84,
+              1
+            ],
+            "falloff": 1.2,
+            "radius": 16,
+            "noise": 0.7,
+            "noiseScale": 9,
+            "wind": [
+              3,
+              0.8,
+              0.4
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -138,7 +138,7 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 | Retargeting (bone maps, `RetargetPanel`) | Quaternius clips retargeted onto the fisherman's rig | partial |
 | Root motion, `BoneAttachment` (0638) | the fisherman's pipe and hat attached to bones | partial |
 | Timelines (`TimelineDirector`: property, activation, audio, control, event, marker, subclip tracks) | `flythrough.timeline.json`, `finale.timeline.json` | partial (M7a: both timelines built; event keys aren't delivered yet, so caption cues are activation tracks) |
-| Tweens (0424) | lighthouse beam rotation, UI cards | partial |
+| Tweens (0424) | lighthouse beam rotation, UI cards | partial (M7b: the lens turns on a looping tween, headless-tested) |
 | Morph targets | the fisherman's blink and jaw (if the chosen head has blend shapes) | partial |
 
 ### 1.14 Physics (Rapier)
@@ -158,7 +158,7 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 | Feature | What to author | Status |
 |---|---|---|
 | Action sets as assets, contexts, triggers, profiles, rebinding, glyphs, gamepads (0336–0340, 0433, 0335) | `input/techdemo.actions.json`; `InputContext` nodes: FreeRoam, Menu, Arcade, Cinematic; Settings > Controls rebinding; glyph prompts | done (M7a: the tour's action set, FreeRoam and Cinematic contexts, Settings > Controls rebinding; Arcade is M6) |
-| Local players (0338) | optional split-screen in free roam (section 2, station 12) | done |
+| Local players (0338) | optional split-screen in free roam (section 2, station 12) | done (M7b: split-screen not built, see the build log) |
 
 ### 1.17 Camera
 | Feature | What to author | Status |
@@ -170,7 +170,7 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 ### 1.18 Networking and lobby
 | Feature | What to author | Status |
 |---|---|---|
-| Netcode: replication, prediction, interest, snapshots, in-page links (0033, 0100–0102, 0121) | **shown, small:** a "regatta" of two sailboats simulated in a server World and seen through a client World over an in-page link (0102). The harbour master's board toggles link conditions (latency, loss) so prediction and interpolation are visible | partial |
+| Netcode: replication, prediction, interest, snapshots, in-page links (0033, 0100–0102, 0121) | **shown, small:** a "regatta" of two sailboats simulated in a server World and seen through a client World over an in-page link (0102). The harbour master's board toggles link conditions (latency, loss) so prediction and interpolation are visible | partial (M7b: built and headless-tested; no game-code call changes a running link's conditions, so the board recreates the client World) |
 | Lobbies, matchmaking, room codes, dedicated server (0068, 0404, 0323) | **skipped, with reason:** they need a lobby or server process, and the demo must run as a static web build. King of Pirates already shows them; the station's plaque points to it | done (shown elsewhere) |
 
 ### 1.19 Localisation and subtitles
@@ -182,7 +182,7 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 ### 1.20 Debug and profiling
 | Feature | What to author | Status |
 |---|---|---|
-| Debug link: a running build connects to the editor's profiler (0376, 0379, 0403) | nothing in data. The README says how to connect an exported build | partial |
+| Debug link: a running build connects to the editor's profiler (0376, 0379, 0403) | nothing in data. The README says how to connect an exported build | partial (M7b: the harbour board says how; README in M10) |
 | Editor views: overdraw (0674), LOD colouring (0542), lightmap texel density (0690), navigation debug draw | used while authoring; listed on the "Under the hood" caption | done / building |
 | In-demo stats overlay | `ui/Stats.svelte` (F3): frame time from `Time`, active tier from `Graphics.tier`, station features | built in M7a (GPU?) |
 | Plugin "diagnostics" contribution point | not built (owner's direction, no accepted ADR) | — |
@@ -192,7 +192,7 @@ Sources: `docs/architecture/implementation-status.md`, the decision table in `do
 |---|---|---|
 | `GameBehavior` scripts, `Waits`, messages (0018, 0303) | `scripts/behaviors/*.ts` (toggle and tune only) | done |
 | Class systems, update groups, typed queries, `any`/`none`, data components, refs, world services (0678–0684, 0680) | `scripts/systems/stations.ts` (a `StationSystem` over `Station` data components), `scripts/systems/lanterns.ts` | done / partial (0680); M7a: `StationSystem`, music, stats and screen-cue systems |
-| Worlds, bootstraps (0032, 0256) | `bootstrap.worlds`: Main; RegattaServer + RegattaClient (in-page) | partial |
+| Worlds, bootstraps (0032, 0256) | `bootstrap.worlds`: Main; RegattaServer + RegattaClient (in-page) | partial (M7b: in `project.json` with four client templates, headless-tested) |
 | Storage (0317) | settings and last station saved | done (M7a: settings and last station) |
 | Game builds: web and desktop (0041, 0090) | `npm run export -- samples/techdemo --target web|desktop` | done |
 
@@ -383,7 +383,7 @@ Milestones are each shippable (the sample opens and plays). Following the repo r
 | **M4 Market life** | particles, NPCs on the navmesh, Animator graphs + IK, crowd audio, barks, subtitles, localisation tables (station 6) | no |
 | **M5 Tavern, real-time** | interior with probe volume (0687 cube bake), reflection probe, area + IES lights, volumetric haze, SSR/SSGI, reverb and occlusion, diegetic music (station 7) | no |
 | **M6 Arcade** | the 2D mini-game, render texture, CRT shader, Arcade input context (station 8) | no |
-| **M7 UI, audio, cinematics** | Title/Loading/Pause/Settings/Credits, captions, plaques, rebinding, interactive music, fly-through and finale timelines, lighthouse, harbour office, regatta Worlds (stations 0, 9, 12, 13) | no |
+| **M7 UI, audio, cinematics** | Title/Loading/Pause/Settings/Credits, captions, plaques, rebinding, interactive music, fly-through and finale timelines, lighthouse, harbour office, regatta Worlds (stations 0, 9, 12, 13) | M7b built (stations 9, 12; headless only) |
 | **M8 Lightmaps** | UV2 import on interior and market meshes, `contributeGI`/`bakeMode`, a bake of the tavern and the market fronts, probe volumes re-baked by the tracer | **0690** |
 | **M9 Materials** | POM on cobbles, bricks, roofs and deck; the close-up character with skin/hair/eye after the owner picks the head (marble bust placeholder before that) | **0691** |
 | **M10 Polish** | perf pass per tier (Low must still run), size budget check, web and desktop exports, README (controls, the debug-link how-to, credits) | — |
