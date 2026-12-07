@@ -1,0 +1,7 @@
+# ADR 0690 (after 0543): the lightmap core builds with one pinned stable toolchain and the wasm target, so the committed
+# wasm and its source hash are reproducible. 1.97.0 is the toolchain this was first built with.
+[toolchain]
+channel = "1.97.0"
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"
+components = ["rustfmt", "clippy"]
