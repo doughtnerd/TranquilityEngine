@@ -10,7 +10,7 @@ import { onOwnerDisposed } from "./materialClone";
 import { MycoProbeBlendPlugin } from "./probeBlend";
 import type { ProbeHit } from "./probes";
 import type { MaterialPropertyValue } from "../components";
-import { applySlotOverrides } from "./materials";
+import { applySlotOverrides } from "./materialOverrides";
 
 /** No slot overrides: `applySlotOverrides` with it gives a copy its base's values. */
 const NO_OVERRIDES: ReadonlyMap<string, MaterialPropertyValue> = new Map();

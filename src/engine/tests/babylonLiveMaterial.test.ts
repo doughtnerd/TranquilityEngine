@@ -15,7 +15,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Assets, Color, Engine, GameObject, SceneManager, Vector2 } from "../index";
 import { MeshRenderer } from "../render/components";
 import { BabylonMaterialLibrary } from "../render/babylon/materialLibrary";
-import { modelBaseMaterial } from "../render/babylon/materials";
+import { modelBaseMaterial } from "../render/babylon/modelMaterials";
 import { babylonUv, type TextureTransform } from "../render/babylon/textureTransform";
 import { loadMeshes, materialSlots, meshesIfLoaded, type ModelMesh, type SurfaceInfo } from "../scene/models";
 

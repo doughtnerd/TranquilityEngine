@@ -33,7 +33,7 @@ import type { WarmMiss } from "../../scene/warmRecording";
 import { nextBatchSize } from "../batchSize";
 import { Graphics } from "../Graphics";
 import { addLodFade, canFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
-import { meshOf } from "./materials";
+import { meshOf } from "./modelVertices";
 import type { MaterialInstancing } from "../../scene/material";
 import "@babylonjs/core/Meshes/instancedMesh.js"; // Mesh.createInstance
 import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*

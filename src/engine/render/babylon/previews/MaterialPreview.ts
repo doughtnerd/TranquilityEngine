@@ -20,7 +20,7 @@ import type { GraphValue, NodePreviewShape, ShaderGraph } from "../../../scene/s
 import { Graphics } from "../../Graphics";
 import { compileShaderGraph, type CompiledShaderGraph } from "../../shaderGraph/compile";
 import { createGraphMaterial, type BabylonGraphMaterial, type GraphShared } from "../graphMaterial";
-import { meshOf } from "../materials";
+import { meshOf } from "../modelVertices";
 import type { BabylonMaterialLibrary } from "../materialLibrary";
 import { createStudioTexture, previewMaterials, renderFrame, renderFrameChecked, useWhenReady } from "./common";
 import { PreviewStage } from "./previewStage";

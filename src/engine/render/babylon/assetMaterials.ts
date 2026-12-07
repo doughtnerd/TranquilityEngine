@@ -18,7 +18,9 @@ import { Graphics } from "../Graphics";
 import { isStampCurrent, resolveMaterial, type AssetRead, type MaterialStamp, type MaterialWarning, type ResolvedMaterial } from "../materialResolution";
 import type { BabylonGraphMaterial, LoadGraphTexture } from "./graphMaterial";
 import type { MaterialCopies } from "./materialCopies";
-import { applyBuiltinSettings, builtinTextureSlots, pbr, tiledTexture } from "./materials";
+import { applyBuiltinSettings, builtinTextureSlots } from "./builtinMaterials";
+import { pbr } from "./enginePbr";
+import { tiledTexture } from "./liveTextureTransforms";
 
 /** @internal A 2D material's sprite shader graph (`BabylonMaterialLibrary.spriteGraph`, ADR 0415). */
 export interface SpriteGraph {

@@ -43,7 +43,7 @@ import "@babylonjs/core/Meshes/thinInstanceMesh.js"; // Mesh.thinInstance*
 import type { AbstractMesh } from "@babylonjs/core/Meshes/abstractMesh.js";
 import type { Scene } from "@babylonjs/core/scene.js";
 import type { UniformBuffer } from "@babylonjs/core/Materials/uniformBuffer.js";
-import { pbr } from "./materials";
+import { pbr } from "./enginePbr";
 import { MycoMaterialPlugin } from "./mycoMaterialPlugin";
 import { Light2DPlugin, type LitQuadSetup } from "./lights2DMaterial";
 

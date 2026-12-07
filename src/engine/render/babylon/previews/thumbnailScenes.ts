@@ -37,7 +37,8 @@ import { frameView, type Bounds } from "../../thumbnailMath";
 import type { PosedPreviewSpec, SceneInstantiator, ThumbnailKind } from "../../previewTypes";
 import type { GraphShared } from "../graphMaterial";
 import { environmentKind } from "../environmentRig";
-import { meshOf, pbr } from "../materials";
+import { meshOf } from "../modelVertices";
+import { pbr } from "../enginePbr";
 import { aimCamera, createPreviewScene, createStudioTexture, previewMaterials, sceneReady } from "./common";
 import { addDefaultLights, useDefaultStudio } from "../defaultRig";
 

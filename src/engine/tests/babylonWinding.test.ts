@@ -13,7 +13,8 @@ import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { BUILTIN_MESHES, builtinMeshData } from "../scene/builtinMeshes";
 import type { MeshData } from "../scene/models";
-import { meshOf, pbr } from "../render/babylon/materials";
+import { meshOf } from "../render/babylon/modelVertices";
+import { pbr } from "../render/babylon/enginePbr";
 
 type V3 = [number, number, number];
 const sub = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];

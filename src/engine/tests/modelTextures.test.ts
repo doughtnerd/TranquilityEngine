@@ -8,7 +8,7 @@ import type { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
 import { Scene } from "@babylonjs/core/scene.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Assets } from "../index";
-import { modelBaseMaterial } from "../render/babylon/materials";
+import { modelBaseMaterial } from "../render/babylon/modelMaterials";
 import { loadMeshes } from "../scene/models";
 
 const file = (path: string) => readFileSync(new URL(`../../../samples/pirates/${path}`, import.meta.url));

@@ -1,0 +1,41 @@
+/**
+ * The engine's PBR material base (ADR 0075, 0164, 0694): every PBR material the Babylon backend makes for engine
+ * geometry (material assets, model surfaces, previews, 2D layers, water) starts here, so they share the tangent frame,
+ * the light count and the light falloff.
+ */
+import { PBRMaterial } from "@babylonjs/core/Materials/PBR/pbrMaterial.js";
+import type { Scene } from "@babylonjs/core/scene.js";
+
+/**
+ * A PBR material for engine geometry. Front faces are Babylon's left-handed default (ADR 0164): the
+ * engine's meshes wind as Babylon's builders do, so a triangle's right-hand-rule normal points inward.
+ */
+export function pbr(name: string, scene: Scene): PBRMaterial {
+  const m = new PBRMaterial(name, scene);
+  useEngineTangentFrame(m);
+  m.maxSimultaneousLights = 8; // Babylon's default is 4
+  useEngineLightFalloff(m);
+  return m;
+}
+
+/**
+ * Light the material as the Light component says: point and spot lights fade with the square of
+ * distance to nothing at their `range`, and a spot's edge is as soft as its `spotSoftness`. That is
+ * Babylon's glTF falloff (KHR_lights_punctual, as three.js lit); its default physical falloff ignores
+ * both the range and a spot's inner angle, so every spot drew as the same soft blob. The clustered
+ * lights (ADR 0079) follow the material's falloff too.
+ */
+export function useEngineLightFalloff(m: PBRMaterial): void {
+  m.useGLTFLightFalloff = true;
+}
+
+/**
+ * Normal maps' tangent frame: Babylon derives it from screen derivatives, and in a left-handed world
+ * screen x × screen y points away from the viewer, which turns its tangent and bitangent round (the
+ * engine's normal maps are +X along u, +Y along v, as glTF). Inverting both turns them back; clear
+ * coat normal maps follow the same flags. `babylonWinding.test.ts` checks the sign.
+ */
+function useEngineTangentFrame(m: PBRMaterial): void {
+  m.invertNormalMapX = true;
+  m.invertNormalMapY = true;
+}

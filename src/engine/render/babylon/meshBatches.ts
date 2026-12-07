@@ -38,7 +38,7 @@ import type { MaterialInstancing } from "../../scene/material";
 import type { ModelMesh } from "../../scene/models";
 import { meshBounds, transformAabb } from "../visibility/bounds";
 import { addLodFade, LOD_FADE_ATTRIBUTE, markFadeSource } from "./lodFade";
-import { meshOf, modelSubMeshes } from "./materials";
+import { meshOf, modelSubMeshes } from "./modelVertices";
 import { aabbInPlanes, type CascadeExpander } from "./shadowCulling";
 
 /** What a drawable is drawn with: the batch it joins. */

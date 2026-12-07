@@ -25,7 +25,7 @@ import type { ShadowRequest } from "../render/babylon/frameGraph";
 import { BabylonLighting, reclusterForNextCamera } from "../render/babylon/lighting";
 import { resolveObjectURL } from "node:buffer";
 import { studioHdrUrl } from "../render/babylon/studioEnvironment";
-import { pbr } from "../render/babylon/materials";
+import { pbr } from "../render/babylon/enginePbr";
 
 /**
  * A box under `scene`'s lights with clean shader defines. The returned function says whether anything
