@@ -71,3 +71,15 @@ Log of builds, measurements and findings. Newest last.
   probes to the inline core (`bakeWorkerCore.test.ts`). Not run in a real browser here.
 - **Wasm threads:** not built (nightly `+atomics` std, `wasm-bindgen-rayon`, a cross-origin-isolated editor page);
   several workers per atlas would need the core to merge tiles before its finish step. Both stay open (ADR 0695 §5).
+
+## 2026-12-07 — only lightmapped models get lightmap UVs (ADR 0695 §6, owner's amendment)
+
+- **Rule:** loading a model never generates its UVs. `storeLightmapUvs` does, called by the Inspector's MeshRenderer
+  section (`contributeGI` on, or the mesh changed), by the bake's new first phase (stage `uvs`, "Lightmap UVs: model i of
+  n") and by `node tools/bake-lightmaps.mjs <project> --uvs`. A stored file marks a model as lightmapped: the editor
+  regenerates it when stale, the export generates only for a stale file, and no file means the model isn't lightmapped.
+  Files aren't pruned when the last use goes away; `keep`/`off` remove them.
+- **Tech demo:** `--uvs` wrote the three lightmapped props' files, committed with their LICENSES.md rows:
+  `Barrel_01.glb.lightmapuv` 21 KB, `wicker_basket_01.glb.lightmapuv` 87 KB, `wooden_crate_01.glb.lightmapuv` 53 KB
+  (161 KB; the other 23 models get none, against 7.28 MB if every `auto` model had one). A second `--uvs` run finds them
+  current. `--status` still reads `current`, hash `78b4eedd7aa27051`; no re-bake.

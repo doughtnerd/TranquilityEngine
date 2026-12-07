@@ -405,6 +405,9 @@ here with where it came from (plan §4, §5.1). `src/engine/tests/techdemoSample
 | `scenes/main.lightmaps/light-0.png` | `tools/bake-lightmaps.mjs` | lightmap atlas: irradiance, RGBD |
 | `scenes/main.lightmaps/lightmaps.json` | `tools/bake-lightmaps.mjs` | which atlas and where each lightmapped renderer samples, the settings and input hash |
 | `scenes/main.probes/probes.lpv` | `tools/bake-lightmaps.mjs` | light probe volume traced by the lightmap baker (L1 SH, validity) |
+| `models/Barrel_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/Barrel_01.glb` (xatlas, ADR 0695) |
+| `models/wicker_basket_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/wicker_basket_01.glb` (xatlas, ADR 0695) |
+| `models/wooden_crate_01.glb.lightmapuv` | `tools/bake-lightmaps.mjs` | lightmap UVs of `models/wooden_crate_01.glb` (xatlas, ADR 0695) |
 <!-- lightmaps:end -->
 
 ## Third-party art (written by `tools/prepare-assets.mjs`; don't edit by hand)
