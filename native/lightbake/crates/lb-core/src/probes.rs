@@ -147,7 +147,13 @@ impl ProbeBake {
                 back += 1;
             }
             add(&mut c0, &mut c1, res.radiance, res.radiance * 2.0, d);
-            for light in &scene.lights {
+            // Bounces-only (`mixed`) lights light dynamic objects in real time: only their bounces go in.
+            for (light, _) in scene
+                .lights
+                .iter()
+                .zip(&scene.bounce_only)
+                .filter(|(_, &b)| !b)
+            {
                 if let Some(ls) = scene.sample_light(light, p, Vec3::ZERO, &mut ctx) {
                     add(&mut c0, &mut c1, ls.value * 0.25, ls.value * 0.5, ls.dir);
                 }

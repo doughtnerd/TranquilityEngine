@@ -43,7 +43,8 @@ export const TexelMask = { padding: 0, covered: 1, insideGeometry: 2 } as const;
  * - `lights`: {@link LIGHT_FLOATS} each: `[0] type ({@link LightType}), [1–3] colour × intensity, [4–6] position,
  *   [7–9] direction it shines (node +Z), [10–12] rectangle width axis (node +X), [13] range (0 = unlimited),
  *   [14] point/spot emitter radius in metres or directional angular radius in radians, [15] spot cos(outer half-angle),
- *   [16] spot cos(inner half-angle), [17] rectangle width, [18] rectangle height, [19] 0`.
+ *   [16] spot cos(inner half-angle), [17] rectangle width, [18] rectangle height, [19] 1 = bounces only (a `mixed`
+ *   light: left out of the direct light at texels and probes, kept where paths reflect), 0 = direct and bounced`.
  * - `environment`: an equirectangular radiance map, RGB, row 0 at the top (+Y), `u = 0.5 + atan2(x, −z)/2π`,
  *   `v = acos(y)/π`. 1 × 1 is a uniform sky; 0 × 0 black.
  * - `atlasMaterials` (optional): per lightmapped atlas, its surfaces' albedo (RGBA) and emission (RGB) rasterised into

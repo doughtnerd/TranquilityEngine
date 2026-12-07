@@ -67,7 +67,10 @@ pub struct Material {
 /// | 15 | spot: cosine of the cone's outer half-angle |
 /// | 16 | spot: cosine of the inner half-angle (where the soft edge starts) |
 /// | 17, 18 | rectangle: width and height in metres |
-/// | 19 | reserved (0) |
+/// | 19 | 1: bounces only (a `mixed` light, ADR 0690 §1); 0: direct and bounced (a `baked` light) |
+///
+/// A bounces-only light is left out of the direct light at lightmap texels and probes (it draws that in real time) but
+/// still lights the surfaces a path reflects from.
 ///
 /// Units follow the engine's lights (`Light` and Babylon with glTF falloff): what the core computes is irradiance
 /// over π, the radiance a white Lambertian surface reflects (the quantity `probeVolume/sh.ts` stores). A directional
@@ -223,6 +226,8 @@ pub struct Scene {
     pub(crate) colors: Option<Vec<[f32; 4]>>,
     pub(crate) materials: Vec<Material>,
     pub(crate) lights: Vec<Light>,
+    /// Per light: whether it only lights bounces (float 19, a `mixed` light).
+    pub(crate) bounce_only: Vec<bool>,
     pub(crate) env: Environment,
     pub(crate) atlas_materials: Vec<(u32, AtlasMaterial)>,
     pub(crate) bvh: Bvh,
@@ -346,6 +351,11 @@ impl Scene {
             .chunks_exact(LIGHT_FLOATS)
             .map(decode_light)
             .collect::<Result<Vec<_>, _>>()?;
+        let bounce_only = input
+            .lights
+            .chunks_exact(LIGHT_FLOATS)
+            .map(|f| f[19] != 0.0)
+            .collect();
         let env = Environment {
             width: ew,
             height: eh,
@@ -368,6 +378,7 @@ impl Scene {
             colors,
             materials,
             lights,
+            bounce_only,
             env,
             atlas_materials: Vec::new(),
             bvh,

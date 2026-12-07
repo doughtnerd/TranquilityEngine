@@ -1,0 +1,18 @@
+/* The Lighting panel (ADR 0690 §8). Theme tokens only (src/editor/theme.ts). */
+.lighting-panel { display: flex; flex-direction: column; gap: 8px; padding: 8px; }
+.lighting-settings { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 6px 8px 8px; border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
+.lighting-settings legend { padding: 0 4px; color: var(--muted); font-size: var(--fs-sm); }
+.lighting-row { display: grid; grid-template-columns: minmax(96px, 40%) 1fr; align-items: center; gap: 8px; color: var(--text); }
+.lighting-row input[type="number"], .lighting-row select { min-width: 0; background: var(--input-bg); color: var(--text); border: 1px solid var(--border); border-radius: 3px; }
+.lighting-row input[type="checkbox"] { justify-self: start; }
+.lighting-actions { display: flex; gap: 8px; }
+.lighting-status { margin: 0; font-size: var(--fs-sm); }
+.lighting-status.muted { color: var(--muted); }
+.lighting-status.warning { color: var(--warning); }
+.lighting-status.danger { color: var(--danger); }
+.lighting-problems { margin: 0; padding: 4px 6px 4px 20px; border: 1px solid var(--warning); border-radius: 4px; background: var(--warning-soft); color: var(--text); font-size: var(--fs-sm); }
+.lighting-atlases { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.lighting-atlas { display: flex; flex-direction: column; gap: 2px; margin: 0; }
+.lighting-atlas canvas { width: 100%; aspect-ratio: 1; object-fit: contain; image-rendering: pixelated; background: var(--bg-sunken); border: 1px solid var(--border); }
+.lighting-atlas figcaption { color: var(--muted); font-size: var(--fs-sm); }
+.lighting-atlas-error { color: var(--danger); font-size: var(--fs-sm); }

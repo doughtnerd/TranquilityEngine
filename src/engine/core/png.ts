@@ -1,5 +1,6 @@
 /**
- * A small PNG codec (ADR 0689 §2) for what the terrain keeps in pngs: 16-bit greyscale heightmaps and RGBA8 splat maps.
+ * A small PNG codec (ADR 0689 §2, 0690 §6): the terrain keeps 16-bit greyscale heightmaps and RGBA8 splat maps in pngs,
+ * and lightmaps their RGBD and direction atlases, which must stay unpremultiplied (a canvas would premultiply them).
  * Browsers decode pngs to 8 bits per channel, which would throw away a heightmap's precision, so the terrain reads and
  * writes them itself. The zlib stream goes through the platform's `CompressionStream` / `DecompressionStream`
  * ("deflate" is zlib), present in browsers and Node, so no dependency is needed.

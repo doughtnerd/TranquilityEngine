@@ -4,7 +4,7 @@
  * volume pointed at the new file takes it at once instead of fetching it back. Never rejects: a failure resolves null
  * with the reason, for the caller to warn about once.
  */
-import { fetchAssetBytes } from "../../scene/Assets";
+import { fetchAssetBytes, normalizeAssetPath } from "../../scene/Assets";
 import { decodeProbeVolume, type ProbeVolumeData } from "./lpvFile";
 
 type Loaded = { data: ProbeVolumeData; error: null } | { data: null; error: string };
@@ -34,4 +34,20 @@ export function loadProbeVolumeFile(url: string): Promise<Loaded> {
 /** `data` is what the file at `url` holds (the editor just wrote it): later loads of `url` take it without fetching. */
 export function primeProbeVolumeFile(url: string, data: ProbeVolumeData): void {
   decoded.set(url, { data, error: null });
+}
+
+/** A file-name-safe version of a node id or name. */
+const safeName = (s: string) => s.replace(/[\\/:*?"<>|#]+/g, "-").trim() || "probes";
+
+/** A scene path without its `.scene.json` / `.prefab.json` (or other) ending: `scenes/hall.scene.json` → `scenes/hall`. */
+const sceneStem = (scenePath: string) => scenePath.replace(/\.(scene|prefab)\.json$/i, "").replace(/\.[^./]*$/, "");
+
+/**
+ * Where a volume's bake goes (the cube-capture bake of ADR 0687 and the lightmap tracer's of ADR 0690 §4): the `.lpv`
+ * file its `bakedData` already names (overwritten), else `<scene>.probes/<node id or name>.lpv`.
+ */
+export function probeVolumeBakePath(scenePath: string, node: { readonly id: string; readonly name: string }, current: unknown): string {
+  const named = typeof current === "string" ? normalizeAssetPath(current).split("#")[0]! : "";
+  if (/\.lpv$/i.test(named)) return named;
+  return `${sceneStem(scenePath)}.probes/${safeName(node.id || node.name)}.lpv`;
 }

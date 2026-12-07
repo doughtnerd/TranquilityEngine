@@ -15,7 +15,7 @@ import { loadMeshes, meshTriangles } from "../scene/models";
 import { parseSky } from "../sky/skyFormat";
 import { decodeWaterDepthMap } from "../render/water/depthMap";
 import { parseTerrain } from "../../plugins/terrain/runtime/format";
-import { decodePng } from "../../plugins/terrain/runtime/png";
+import { decodePng } from "../core/png";
 import "../../../samples/techdemo/scripts/behaviors/FreeFlyCamera";
 
 const SAMPLE = fileURLToPath(new URL("../../../samples/techdemo", import.meta.url));

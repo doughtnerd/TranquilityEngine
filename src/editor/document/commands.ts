@@ -162,6 +162,28 @@ export class SetScenePreload implements Command {
   }
 }
 
+/**
+ * Set one key of the scene's `settings` (ADR 0690 §5: a plugin's own scene settings, such as `lightmapping`). Undefined
+ * removes the key, and `settings` goes too when nothing else is in it; a new `settings` goes before `nodes`.
+ */
+export class SetSceneSetting implements Command {
+  constructor(
+    readonly key: string,
+    readonly value: unknown,
+    readonly label: string,
+  ) {}
+
+  apply(doc: SceneDocument): Change[] {
+    const file = doc._file;
+    const settings: Record<string, unknown> = { ...(file.settings ?? {}) };
+    if (this.value === undefined) delete settings[this.key];
+    else settings[this.key] = structuredClone(this.value);
+    if (Object.keys(settings).length) setKey(file, "settings", settings, ["format"]);
+    else delete (file as { settings?: unknown }).settings;
+    return []; // nothing in the World changes: what reads the setting reads the document
+  }
+}
+
 /** Activate or deactivate a node. Active is the default, so `true` removes the `active` key. */
 export class SetActive implements Command {
   readonly label: string;

@@ -11,7 +11,7 @@ import type { World } from "../../engine/core/World";
 import type { GameObject } from "../../engine/core/GameObject";
 import { liveWorlds } from "../../engine/editor";
 import { beginFieldDrag, writeComponentField, type ComponentPlace, type DocumentComponent, type FieldDrag, type LiveComponent } from "../componentField";
-import type { NodePath } from "../document";
+import { SetSceneSetting, type NodePath } from "../document";
 import { beginEditStep, editStep, whyNotEdit } from "../editGate";
 import type { UndoStep } from "../undoStep";
 import { openScene, openScenes, playing, playState, selectedKeys, selectedNodes, selectedPath, selectedWorldNode, selection, status, type OpenScene } from "../state";
@@ -123,6 +123,13 @@ export interface SceneSurface {
    */
   writeField(place: ComponentPlace, field: string, value: unknown): string | null;
   /**
+   * Set one key of the scene's own `settings` (ADR 0690 §5: a plugin's scene settings, such as `lightmapping`; read
+   * them from `open.doc.settings`) on `target` (the open scene when absent), as an undo step named `label` (joining the
+   * open step). `value` is scene-file JSON; undefined removes the key. Refused through the edit gate like `edit`;
+   * returns why it couldn't, or null.
+   */
+  writeSetting(key: string, value: unknown, label: string, target?: OpenScene | null): string | null;
+  /**
    * Start a drag on a component's fields named `label`: in a document, one undo step through the edit gate (null when
    * refused); on a live node, `cancel()` writes `fields` back as they were. Inspector controls use `useFieldDrag`;
    * viewport tools use `ViewportToolContext.gesture`.
@@ -212,6 +219,12 @@ export const scene: SceneSurface = {
   },
   beginEdit: (label, target) => beginEditStep({ kind: "scene", scene: target }, label),
   writeField: writeComponentField,
+  writeSetting(key, value, label, target) {
+    const why = whyNotEdit({ kind: "scene", scene: target });
+    if (why) return why;
+    editStep({ kind: "scene", scene: target }, label, (s) => s.stack.execute(new SetSceneSetting(key, value, label)));
+    return null;
+  },
   beginFieldDrag,
   whyNotInsert: (templates, under, target) => whyNotInsert(target === undefined ? openScene.peek() : target, { kind: "template", nodes: templates, label: "" }, { kind: "into", key: under ? under.join("/") : null }),
   insert(label, templates, under, target) {

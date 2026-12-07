@@ -4,6 +4,7 @@
 export { SceneDocument, pathKey, sameTarget, type NodePath, type NodeReference, type ComponentEntry, type NodeEntry, type OverrideEntry, type SceneFile } from "./SceneDocument";
 export {
   SetScenePreload,
+  SetSceneSetting,
   AddComponent,
   AddNode,
   RemoveComponent,

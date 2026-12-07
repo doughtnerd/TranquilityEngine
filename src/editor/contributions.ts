@@ -33,7 +33,7 @@ export type LoadComponent<P extends object> = () => Promise<FunctionComponent<P>
 export interface AssetKindContribution<T = any> {
   /** The kind's id, e.g. "sky". Also what `assetKind(path)` returns. */
   readonly id: string;
-  /** File-name endings, lower case with the dot, e.g. [".sky.json"]. The longest match over all kinds wins; of equal ones, the kind registered last (so a plugin can take over a core extension). */
+  /** File-name endings, lower case with the dot, e.g. [".sky.json"]; one with a "/" names a file in a kind of folder (`[".lightmaps/lightmaps.json"]`). The longest match over all kinds wins; of equal ones, the kind registered last (so a plugin can take over a core extension). */
   readonly extensions: readonly string[];
   /** Shown in the Assets panel ("Sky"). */
   readonly label: string;

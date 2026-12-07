@@ -2,26 +2,10 @@
  * The default environment a World without an Environment map reflects (ADR 0043, 0075): a soft
  * studio room, so metals and glossy surfaces don't draw black. It's made here as a small Radiance
  * `.hdr` image in memory (a grey room, brighter overhead, with a few soft box lights) and loaded
- * like a project's HDR map, so it's prefiltered the same way. No file or network request.
+ * like a project's HDR map, so it's prefiltered the same way. No file or network request. The room's radiance is
+ * `studioRoom.ts`'s (renderer-neutral: the lightmap bake reads it too).
  */
-
-/** Radiance at a direction (x, y, z unit vector, +Y up): the room's walls, ceiling glow and soft boxes. */
-function studio(x: number, y: number, z: number): [number, number, number] {
-  const up = Math.max(0, y);
-  let v = 0.18 + 0.32 * up * up + 0.06 * Math.max(0, -y); // walls, a brighter ceiling, a faint floor bounce
-  // Soft boxes: a key light above-front-right, a fill to the left and a rim behind.
-  const boxes: [number, number, number, number, number][] = [
-    [0.5, 0.75, 0.43, 6, 0.08],
-    [-0.8, 0.35, 0.5, 2.5, 0.12],
-    [0.1, 0.5, -0.86, 3, 0.1],
-  ];
-  for (const [bx, by, bz, power, width] of boxes) {
-    const len = Math.hypot(bx, by, bz);
-    const d = 1 - (x * bx + y * by + z * bz) / len; // 0 at the box's centre
-    v += power * Math.exp(-d / width);
-  }
-  return [v, v, v * 0.97];
-}
+import { studioRadiance as studio } from "../studioRoom";
 
 /** Encode linear RGB as RGBE (Radiance's shared-exponent format). */
 function rgbe(r: number, g: number, b: number, out: Uint8Array, at: number): void {

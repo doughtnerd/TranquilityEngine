@@ -5,7 +5,7 @@ import { sculpt, paintLayer, brushWeight } from "./brushes";
 import { formatTerrain, parseTerrain, defaultTerrainSettings, isTerrainResolution } from "./format";
 import { flatHeightmap, HEIGHT_MAX, heightsFromRaw, localHeightAt, localNormalAt, resampleHeights, terrainResolutionFor, type Heightmap } from "./heightmap";
 import { GRID_VERTICES, PATCH_VERTEX_COUNT, patchIndices, patchPositions } from "./patchIndices";
-import { decodePng, encodePng } from "./png";
+import { decodePng, encodePng } from "../../../engine/core/png";
 import { PatchSelection, PATCH_CELLS, STITCH_NEG_X, STITCH_POS_X, STITCH_NEG_Z, STITCH_POS_Z, TerrainTree, type TerrainView } from "./quadtree";
 import { blankSplat, normalizeSplat } from "./splat";
 
